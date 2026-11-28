@@ -216,7 +216,8 @@ def main():
     args = parser.parse_args()
     if args.action == "build":
         # The relink CLI runs LLD in the manifest's input directory.
-        args.lld = args.lld.resolve()
+        # Keep the ld.lld driver name when the executable is a symlink to lld.
+        args.lld = args.lld.absolute()
         build_all(args)
     else:
         execute_all(args)
