@@ -175,16 +175,20 @@ typed call argument printed.
   are the open part of the Go call contract work.
 - The LLVM C whole-image route refuses the x86-64 Linux Rust probes
   ("refusing stale-address fallback") and prints no function.
-- After the printer fix, 178 functions of the 608 corpus, census and
-  coverage images still read a temporary that nothing assigns (291 before):
-  Windows EH outputs (MSVC SEH and C++ EH probes, mingw, clang-cl, ARM
-  `xcpt4`), Go windows-amd64 (7 and 6 functions) and gawk (8). The gawk
-  case at `0x20FE6` is no wrong code: `writeStmts` drops the reload after a
+- After the printer fix, 31 functions of the 608 corpus, census and
+  coverage images still read a temporary that nothing assigns (144 before
+  it): the MSVC x64 C++ EH probes' catch continuations (16, the `return t39`
+  above), gawk (8), `xcpt4` on ARM32 (4: call arguments `t12_3` and
+  `t12_10`) and on clang-cl AArch64 (2: `v268 = t20_18`), and pcre2's
+  `0x860` (1). Count them with comments stripped as well as strings: the
+  exception comment's `encoding=x64-unwind-v1` read as a use of `v1` and
+  once inflated the count to 178. The gawk case at `0x20FE6` is no wrong
+  code: `writeStmts` drops the reload after a
   call the whole image proves never returns (`sub_84D00`, gawk's fatal
   error), and the `if` after it prints only because its body holds a label
   other paths jump to, so its condition, which reads the reload, is never
   evaluated. Printing such a condition-only path as dead would make it
-  read clean; the Windows EH ones still need a cause each.
+  read clean; the others still need a cause each.
 - Three `NeverDLiftTests` cases fail on dev since `2f84583e1b` ("Preserve
   open Win64 integer call arguments in ordinary HighC", which declares such
   callees through `__NEVERD_WIN64_OPEN`):
