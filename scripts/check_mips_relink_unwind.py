@@ -3,6 +3,7 @@
 
 import argparse
 from dataclasses import replace
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import stat
 import tempfile
 
 from check_mips_elf_relink import ABIS, FIXTURES, MODES, Profile, c_target_flags, digest, encode, execute_image, run, verify_elf_profile
-from mips_relink_cxx import build_typed_cxx, execute_typed_cxx, typed_profiles
+from mips_relink_cxx import build_typed_group, execute_typed_cxx, typed_profiles
 
 SOURCES = FIXTURES / "unwind"
 EXITS = {"original": 41, "section": 73, "inplace": 73, "larger-section": 89,
@@ -268,8 +269,8 @@ def main():
     execute = commands.add_parser("execute")
     execute.add_argument("--root", required=True, type=Path)
     for command in (build, execute):
-        command.add_argument("--with-cxx", nargs="?", const="mips16", choices=("mips16", "all-abis"),
-                             help="exercise typed exceptions with the static GNU C++ runtime (MIPS16 o32 LE, or all R2/R6 ABIs)")
+        command.add_argument("--with-cxx", nargs="?", const="mips16", choices=("mips16", "all-abis", "all-encodings"),
+                             help="exercise typed exceptions with the static GNU C++ runtime (MIPS16 o32 LE, all R2/R6 ABIs, or every instruction mode)")
         command.add_argument("--with-cleanups", action="store_true",
                              help="include Release 6 frame walks and run exception cleanups for all profiles")
     args = parser.parse_args()
@@ -279,18 +280,18 @@ def main():
         args.lld = args.lld.absolute()
         build_all(args)
         if args.with_cxx:
-            for profile, output in typed_profiles(args.with_cxx):
-                sdk = args.headers / profile.linux_sysroot / "cxx"
+            for target, profiles in groupby(typed_profiles(args.with_cxx), key=lambda case: case[0].linux_sysroot):
+                sdk = args.headers / target / "cxx"
                 if args.with_cxx == "mips16" and not sdk.is_dir():
                     sdk = args.headers / "mipsel-cxx"  # Original o32-only header bundles.
-                build_typed_cxx(args, profile, sdk, args.root / output)
+                build_typed_group(args, list(profiles), sdk)
     else:
         execute_suite(args.root, include_r6=args.with_cleanups)
         if args.with_cleanups:
             execute_suite(args.root / "cleanup", include_r6=True, cleanup=True)
         if args.with_cxx:
             for profile, output in typed_profiles(args.with_cxx):
-                execute_typed_cxx(args.root / output, profile)
+                execute_typed_cxx(args.root / output, profile, all_encodings=args.with_cxx == "all-encodings")
 
 
 if __name__ == "__main__":
