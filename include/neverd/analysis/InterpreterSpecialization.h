@@ -144,6 +144,10 @@ enum class SpecializationX64CallProfile : uint8_t {
   /// materialized bytes and saved-pointer facts do not survive the write.
   /// This is a caller-supplied call-effect contract, not an import summary.
   ConditionalNormalReturnFrameOutputsV5,
+  /// V5 plus bounded outputs addressed by complete pointer words in outgoing
+  /// Win64 stack argument slots. Every live argument word and output address
+  /// must be proved in the declared entry frame at each physical call.
+  ConditionalNormalReturnStackFrameOutputsV6,
 };
 
 struct SpecializationCallPreservedFrameRange {
@@ -168,6 +172,14 @@ struct SpecializationCallFrameOutput {
   bool operator==(const SpecializationCallFrameOutput &) const = default;
 };
 
+struct SpecializationCallStackFrameOutput {
+  /// Byte offset of a complete pointer argument from caller RSP before CALL.
+  uint64_t CallerStackOffset = 0;
+  /// Positive number of bytes whose post-call values are unrestricted.
+  uint16_t Bytes = 0;
+  bool operator==(const SpecializationCallStackFrameOutput &) const = default;
+};
+
 /// Opt-in relation at an exact native CALL. Every dynamic invocation has fresh
 /// permitted outcomes. Version/profile/extent must be explicitly supplied;
 /// defaults never establish a contract, including at an unused site. The first
@@ -177,9 +189,9 @@ struct SpecializationX64ReturningCall {
   va_t Address = InvalidVA;
   SpecializationX64CallProfile Profile = SpecializationX64CallProfile::None;
   uint64_t OutgoingBytes = 0;
-  /// Versions 2 through 5. Sorted, disjoint, nonempty entry-frame-relative
+  /// Versions 2 through 6. Sorted, disjoint, nonempty entry-frame-relative
   /// spans when present. Versions 2 and 3 require at least one; versions 4
-  /// and 5 may omit them while retaining the caller-frame suffix above the
+  /// through 6 may omit them while retaining the caller-frame suffix above the
   /// outgoing arguments.
   /// Only bytes materialized immediately before the call are retained.
   std::vector<SpecializationCallPreservedFrameRange> PreservedFrameRanges;
@@ -187,11 +199,14 @@ struct SpecializationX64ReturningCall {
   /// nonnull result object at every dynamic invocation. No result address or
   /// memory contents are inferred. Empty for earlier versions.
   std::vector<SpecializationCallObjectExclusion> ResultObjectExclusions;
-  /// Version 5 only. Ordered unique pointer argument registers and bounded
+  /// Versions 5 and 6. Ordered unique pointer argument registers and bounded
   /// output extents. Every byte has a fresh unconstrained value after normal
   /// return, including its old value as a possible outcome, even if the
   /// declared outputs overlap each other or a saved control word.
   std::vector<SpecializationCallFrameOutput> FrameOutputs;
+  /// Version 6 only. Each complete outgoing stack argument must contain a
+  /// pointer proved to lie within the entry frame at every invocation.
+  std::vector<SpecializationCallStackFrameOutput> StackFrameOutputs;
   bool operator==(const SpecializationX64ReturningCall &) const = default;
 };
 
