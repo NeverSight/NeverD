@@ -9130,6 +9130,71 @@ define i64 @after_exchange(i64 %x) {
                std::runtime_error);
 }
 
+TEST(LLVMCValues, AUnitLeavesOutOnlyTheDefinitionThatFailsVerification) {
+  // A definition whose IR fails verification has no C, as one whose C throws
+  // has none: a unit that lists what it leaves out names the verifier's
+  // finding and keeps the others, which call it as a declaration. The unit
+  // was empty before, and its caller printed nothing but notes.
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto Module = llvm::parseAssemblyString(R"ir(
+define i64 @before_join(i64 %x) {
+  %r = add i64 %x, 1
+  ret i64 %r
+}
+define i64 @broken_join(i32 %selector, i64 %x) {
+entry:
+  %a = add i64 %x, 1
+  %b = add i64 %x, 2
+  switch i32 %selector, label %join [ i32 0, label %join ]
+join:
+  %merged = phi i64 [ %a, %entry ], [ %b, %entry ]
+  ret i64 %merged
+}
+define i64 @calls_join(i64 %x) {
+  %r = call i64 @broken_join(i32 1, i64 %x)
+  ret i64 %r
+}
+)ir",
+                                          Error, Context);
+  ASSERT_TRUE(Module) << Error.getMessage().str();
+  Module->setTargetTriple(llvm::Triple("aarch64-linux-gnu"));
+  Module->setDataLayout("e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128");
+  ASSERT_TRUE(llvm::verifyModule(*Module));
+  neverd::CEmitterOptions Options;
+  Options.TheArch = neverd::Arch::AArch64;
+  Options.EmitIncludes = false;
+  std::vector<neverd::CEmitterOptions::RefusedDefinition> Refused;
+  Options.RefusedDefinitions = &Refused;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS, Options));
+  ASSERT_EQ(Refused.size(), 1u) << Source;
+  EXPECT_EQ(Refused.front().Name, "broken_join");
+  EXPECT_TRUE(llvm::StringRef(Refused.front().Reason)
+                  .starts_with("IR verification failed: PHI node "))
+      << Refused.front().Reason;
+  const auto Defines = [&](llvm::StringRef Name) {
+    llvm::SmallVector<llvm::StringRef> Lines;
+    llvm::StringRef(Source).split(Lines, '\n');
+    return llvm::any_of(Lines, [&](llvm::StringRef Line) {
+      return Line.contains((Name + "(").str()) && Line.ends_with(") {");
+    });
+  };
+  EXPECT_TRUE(Defines("before_join")) << Source;
+  EXPECT_TRUE(Defines("calls_join")) << Source;
+  EXPECT_FALSE(Defines("broken_join")) << Source;
+  EXPECT_NE(Source.find("broken_join("), std::string::npos) << Source;
+  // The caller's module keeps the body it gave.
+  EXPECT_FALSE(Module->getFunction("broken_join")->isDeclaration());
+  // Without the list, the unit fails.
+  Options.RefusedDefinitions = nullptr;
+  std::string Unit;
+  llvm::raw_string_ostream UnitOS(Unit);
+  EXPECT_FALSE(neverd::LLVMCEmitter().emit(*Module, UnitOS, Options));
+  EXPECT_TRUE(Unit.empty()) << Unit;
+}
+
 TEST(LLVMCValues, EarlyBodyRefusalRetainsTheCalleeDeclaration) {
   for (bool CalleeLast : {false, true}) {
     SCOPED_TRACE(CalleeLast);

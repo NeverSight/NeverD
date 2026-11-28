@@ -14375,7 +14375,14 @@ blockaddress(...)` for an address inside a function's code). So is one whose
 source requirements, checked before any rendering, fail (`c-emission-failed;
 immediate original memory requires a runtime GPR value or a complete
 occurrence-bound image span`): no rendering reads it, and its callers call it
-as a function outside the unit. Before any C, a body the LLVM emitter refuses,
+as a function outside the unit. So is one whose IR fails verification, as
+given or after the C source passes (`c-emission-failed; IR verification
+failed: PHI node has multiple entries for the same basic block with different
+incoming values!`): a private copy of the module declares it, and the unit is
+written from that copy, so no pass sees the broken body again. IR the
+verifier rejects for anything else, and IR a view of one function cannot
+leave out, fail with `C emission failed: LLVM IR failed verification`; they
+no longer print an empty unit. Before any C, a body the LLVM emitter refuses,
 for a stale code or data address, for an FS/GS offset or REP count it cannot
 rebuild as a raw integer (`refusing raw-integer reconstruction`), or for a
 resolved call its module cannot reconcile, no longer discards its whole shard:

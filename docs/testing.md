@@ -1759,6 +1759,11 @@ when changing the planner; admission, body contents and declarations all matter.
 switch cases reach from one block, checks that the narrow PHI takes one value
 from that block, and executes the projection against the reference IR at O0/O2
 with UBSan.
+`LLVMCValues.AUnitLeavesOutOnlyTheDefinitionThatFailsVerification` gives a
+unit one definition whose IR fails verification: the unit names the
+verifier's finding, writes the others, whose call reaches a declaration, and
+leaves the caller's module as it was; without the list it fails and writes
+nothing.
 `LLVMCValues.EarlyBodyRefusalRetainsTheCalleeDeclaration` rejects an unsupported
 interior block address during expression planning, then compiles and executes
 its retained caller against an independent callee at O0/O2 with UBSan, in both
