@@ -470,6 +470,18 @@ exit syscall and its result. The manual **MIPS ELF relink**
 workflow builds the programs on Linux, macOS and Windows and runs all three
 sets on Linux.
 
+The workflow also builds the fork's freestanding libunwind with the target
+libc headers for each ABI. A guest probe walks through the updated function
+and its caller and checks their instruction ranges and stack pointers.
+The cases cover classic MIPS and microMIPS for all six ABI and byte-order
+combinations, and MIPS16 for both o32 byte orders. A same-frame replacement
+runs in both modes. A larger frame with the same code extent runs in
+`section` mode. Its loaded unwind record changes outside the function, so
+`inplace` rejects the update and preserves the prior output. Removing just
+the function's unwind record causes the guest to report the missing frame.
+Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
+sysroot paths and its `execute` command to replay the generated files.
+
 ## Implementation boundaries
 
 - ELF identification and loading share class, ISA, ABI and encoding checks.

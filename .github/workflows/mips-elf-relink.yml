@@ -7,7 +7,33 @@ permissions:
   contents: read
 
 jobs:
+  headers:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Collect the six target header sets for the fork unwinder
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          mkdir -p packages extracted
+          packages=()
+          for arch in mips mipsel mipsn32 mipsn32el mips64 mips64el; do
+            packages+=("libc6-dev-$arch-cross" "linux-libc-dev-$arch-cross")
+          done
+          (cd packages && apt-get download "${packages[@]}")
+          for package in packages/*.deb; do dpkg-deb -x "$package" extracted; done
+          cd extracted/usr
+          headers=(mips*-linux-*/include)
+          test "${#headers[@]}" -eq 6
+          tar -chzf "$GITHUB_WORKSPACE/mips-unwind-headers.tar.gz" -- "${headers[@]}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mips-unwind-headers
+          path: mips-unwind-headers.tar.gz
+          if-no-files-found: error
+
   relink:
+    needs: headers
     strategy:
       fail-fast: false
       matrix:
@@ -37,7 +63,7 @@ jobs:
             clang
             llvm
             lld
-            libunwind/include
+            libunwind
             third-party
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -111,6 +137,18 @@ jobs:
             --neverd build-check/bin/neverd$suffix --mc build-tools/bin/llvm-mc$suffix \
             --llc build-tools/bin/llc$suffix --lld build-tools/bin/ld.lld$suffix \
             --clang build-tools/bin/clang$suffix
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: mips-unwind-headers
+          path: unwind-inputs
+      - name: Build and relink the fork unwinder with every ABI and byte order
+        run: |
+          suffix=
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
+          python scripts/check_mips_relink_unwind.py build --root products/unwind \
+            --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
+            --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
       - name: Relink original r13 through r18 executables with the current fork
         env:
           LLVM_R13: 24ced447e1718432292dc9d54b6eb229323409d1
@@ -188,6 +226,7 @@ jobs:
           for host in Linux macOS Windows; do
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
+            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --root "$dir/unwind"
             for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c"; do
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
             done
@@ -199,6 +238,7 @@ jobs:
           name: relink-execution
           path: |
             products/*/execution.json
+            products/*/unwind/unwind-execution.json
             products/*/entry-stack-execution.json
             products/*/placements.json
             products/*/from-*/execution.json
