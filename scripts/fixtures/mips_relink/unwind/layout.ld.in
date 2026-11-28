@@ -1,0 +1,23 @@
+ENTRY(_start)
+PHDRS { code PT_LOAD FILEHDR PHDRS FLAGS(5); data PT_LOAD FLAGS(6); }
+SECTIONS {
+  . = IMAGE_BASE + SIZEOF_HEADERS;
+  .text : { *(.text.start) *(.text .text.*) ORIGINAL_CALC } :code
+  UPDATED_SECTION
+  .eh_frame : {
+    __eh_frame_start = .;
+    KEEP(*(.eh_frame .eh_frame.*))
+    __eh_frame_end = .;
+  } :code
+  __eh_frame_hdr_start = 0;
+  __eh_frame_hdr_end = 0;
+  .gcc_except_table : { KEEP(*(.gcc_except_table*)) } :code
+  .rodata : { *(.rodata*) } :code
+  . = ALIGN(0x10000);
+  .MIPS.abiflags : { *(.MIPS.abiflags) } :data
+  .MIPS.options : { *(.MIPS.options) } :data
+  .reginfo : { *(.reginfo) } :data
+  .data : { *(.data*) } :data
+  .got : { *(.got*) } :data
+  .bss : { *(.bss*) } :data
+}
