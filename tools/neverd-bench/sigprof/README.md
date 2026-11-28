@@ -159,7 +159,8 @@ probe requires a single thread throughout initialization.
 
 Use `--entry-files` to sample the SDK and the private executable before spawn
 and again while the child is blocked at entry. Add `LABEL=PATH` arguments for
-other mapped files, including each verified shared-cache subfile. The raw rows
+other mapped files, including each verified shared-cache subfile. The setup
+record saves the watched pathnames and boot session UUID. The raw rows
 record file identities, the system page size, the counts of pages entering and
 leaving residency, and the timestamp bounds of each scan. The entry-tail
 report gives mean gains and losses per file for its slow and middle groups.

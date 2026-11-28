@@ -312,12 +312,18 @@ def measure(args, scratch, output):
     def write(event):
         output.write(json.dumps(event) + "\n")
         output.flush()
-    write({"event": "setup", "sdk_sha256": hashes, "cli_sha256": digest(cli),
-           "marked_sha256": digest(marked), "input_sha256": digest(args.image),
-           "output_sha256": gold, "function": args.function, "cpus": os.cpu_count(),
-           "macos": platform.mac_ver()[0], "arch": platform.machine(),
-           "entry_counters": counters, "controlled_load": args.control_load, "quiet_wait": args.quiet_wait,
-           "rounds": args.rounds, "pairs": args.pairs})
+    setup = {"event": "setup", "sdk_sha256": hashes, "cli_sha256": digest(cli),
+             "marked_sha256": digest(marked), "input_sha256": digest(args.image),
+             "output_sha256": gold, "function": args.function, "cpus": os.cpu_count(),
+             "macos": platform.mac_ver()[0], "arch": platform.machine(),
+             "entry_counters": counters, "controlled_load": args.control_load, "quiet_wait": args.quiet_wait,
+             "rounds": args.rounds, "pairs": args.pairs}
+    if extra_files is not None:
+        setup["boot_session_uuid"] = subprocess.check_output(
+            ["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], text=True).strip()
+        setup["entry_file_paths"] = {label: str(path) for label, path in
+                                     [("sdk", common), ("executable", marked), *extra_files]}
+    write(setup)
     for round_id in range(args.rounds):
         conditions = ["quiet", "busy"] if args.control_load else ["ambient"]
         if round_id % 2:
