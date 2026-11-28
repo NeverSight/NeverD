@@ -1755,6 +1755,10 @@ multiple shards at 1/2/4 worker settings across x86, x64, ARM and AArch64 in COF
 and Mach-O, reverses function order, compares optimized x64 IR, and retains
 ambiguous-label refusal. Compare whole-image LLVM C at the same worker counts
 when changing the planner; admission, body contents and declarations all matter.
+`LLVMCValues.IntegerSlicesGiveEachPredecessorOneJoinValue` slices a join two
+switch cases reach from one block, checks that the narrow PHI takes one value
+from that block, and executes the projection against the reference IR at O0/O2
+with UBSan.
 `LLVMCValues.EarlyBodyRefusalRetainsTheCalleeDeclaration` rejects an unsupported
 interior block address during expression planning, then compiles and executes
 its retained caller against an independent callee at O0/O2 with UBSan, in both

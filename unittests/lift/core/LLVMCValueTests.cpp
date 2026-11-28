@@ -8557,6 +8557,72 @@ int main(void) {
   EXPECT_EQ(Stores, 1u);
 }
 
+TEST(LLVMCValues, IntegerSlicesGiveEachPredecessorOneJoinValue) {
+  using namespace llvm;
+  LLVMContext Context;
+  SMDiagnostic Error;
+  // Two switch cases reach the join from one block, so its PHI has two
+  // entries for that block, and LLVM requires them to agree. Slicing each
+  // entry on its own gave the narrow join two different values for the
+  // block, which failed verification and left the C unit empty.
+  auto Module = parseAssemblyString(R"ir(
+target datalayout = "e-p:64:64"
+define i16 @cases_reference(i32 %selector, i32 %value) {
+entry:
+  %wide = mul i32 %value, 65537
+  switch i32 %selector, label %other [
+    i32 0, label %join
+    i32 1, label %join
+  ]
+other:
+  %alternate = xor i32 %value, 21845
+  br label %join
+join:
+  %merged = phi i32 [ %wide, %entry ], [ %wide, %entry ], [ %alternate, %other ]
+  %low = trunc i32 %merged to i16
+  ret i16 %low
+})ir",
+                                    Error, Context);
+  ASSERT_NE(Module, nullptr);
+  ASSERT_FALSE(verifyModule(*Module, &errs()));
+  std::string Reference;
+  raw_string_ostream ReferenceOS(Reference);
+  Module->print(ReferenceOS, nullptr);
+  auto *F = Module->getFunction("cases_reference");
+  F->setName("cases_projected");
+  std::string Source;
+  raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS));
+  Source += R"c(
+extern uint16_t cases_reference(uint32_t, uint32_t);
+int main(void) {
+  uint32_t seed = 1;
+  for (uint32_t selector = 0; selector < 4; ++selector)
+    for (unsigned i = 0; i < 256; ++i) {
+      seed = seed * 1103515245u + 12345u;
+      if (cases_projected(selector, seed) != cases_reference(selector, seed))
+        return 1;
+    }
+  return 0;
+}
+)c";
+  for (StringRef Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, Reference, true);
+  EXPECT_TRUE(neverd::llvmc::simplifyIntegerSlices(*F));
+  EXPECT_FALSE(verifyFunction(*F, &errs()));
+  const PHINode *Narrow = nullptr;
+  for (const PHINode &Phi : F->back().phis())
+    if (Phi.getType()->isIntegerTy(16))
+      Narrow = &Phi;
+  ASSERT_NE(Narrow, nullptr);
+  SmallVector<const Value *, 2> FromEntry;
+  for (unsigned I = 0; I < Narrow->getNumIncomingValues(); ++I)
+    if (Narrow->getIncomingBlock(I) == &F->front())
+      FromEntry.push_back(Narrow->getIncomingValue(I));
+  ASSERT_EQ(FromEntry.size(), 2u);
+  EXPECT_EQ(FromEntry[0], FromEntry[1]);
+}
+
 TEST(LLVMCValues, ReturnOnlyJoinsKeepEffectsAndFullStatusOnEachEdge) {
   llvm::LLVMContext Context;
   llvm::SMDiagnostic Error;

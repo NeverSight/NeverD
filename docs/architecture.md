@@ -12768,7 +12768,11 @@ The same bit proof projects narrow integer slices through wider producers,
 including binary80 payloads. Unread enclosing register bits disappear before
 the C writer evaluates an unknown value; a demanded unknown bit remains
 explicit. This does not remove freeze or poison promises, discard full-word
-observers or enlarge the proof's work and depth allowances.
+observers or enlarge the proof's work and depth allowances. A PHI is sliced by
+slicing each incoming value at the end of its predecessor, once for each
+predecessor block: a block that reaches the join on several edges, as two
+switch cases with one target do, gives every edge that one slice, as LLVM
+requires a PHI's entries for one block to agree.
 Return-only joins select their PHI operands on the original incoming edges in
 that clone. The writer can then print an edge-owned `return` directly, avoiding
 a shared status temporary and jump label. This bounded normalization duplicates
