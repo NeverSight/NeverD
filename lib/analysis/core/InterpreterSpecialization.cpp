@@ -4382,12 +4382,45 @@ bool Specializer::evaluate(int Id) {
         std::vector<ReturningCallFrameOutput> Outputs;
         Outputs.reserve(Policy.FrameOutputs.size());
         for (const auto &Output : Policy.FrameOutputs) {
-          if (!Output.Pointer.isReg() || Output.Pointer.Size != 8 ||
-              !Output.Bytes)
+          if (!Output.Bytes ||
+              (!Output.CallerStackOffset &&
+               (!Output.Pointer.isReg() || Output.Pointer.Size != 8)))
             return fail(SpecializationStatus::InvalidInput,
                         "invalid returning-call frame output location");
-          const SymRef Pointer =
-              State.read(SymSpace::Register, Output.Pointer.Offset, 8);
+          SymRef Pointer;
+          if (Output.CallerStackOffset) {
+            if (!chargeCallWork(8))
+              return false;
+            const SymRef ArgumentAddress = Ctx.mkAdd(
+                CallerStack, Ctx.mkConst(64, *Output.CallerStackOffset));
+            const auto ArgumentOffset =
+                frameOffset(Ctx, Exec.pathPredicate(), ArgumentAddress,
+                            FrameRoot, FrameOffsetProof::Required);
+            if (Failed)
+              return false;
+            if (!ArgumentOffset) {
+              discover(State, ArgumentAddress, FrameRoot,
+                       ControlDemand::Memory);
+              Refinement.PrecisionFailure = true;
+              return fail(SpecializationStatus::Unsupported,
+                          "returning-call stack argument requires an exact "
+                          "entry-relative address");
+            }
+            const auto &Bounds = *Options.EntryFrameBounds;
+            const int64_t Begin = static_cast<int64_t>(*ArgumentOffset);
+            if (Begin < Bounds.Begin || Begin >= Bounds.End ||
+                uint64_t{8} >
+                    static_cast<uint64_t>(Bounds.End) - *ArgumentOffset ||
+                !State.hasMaterializedRegionRange(FrameRoot, *ArgumentOffset,
+                                                  8))
+              return fail(SpecializationStatus::Unsupported,
+                          "returning-call stack argument requires a "
+                          "complete current frame pointer word");
+            Pointer = State.load(
+                Ctx.mkAdd(FrameRoot, Ctx.mkConst(64, *ArgumentOffset)), 8);
+          } else {
+            Pointer = State.read(SymSpace::Register, Output.Pointer.Offset, 8);
+          }
           const auto Offset =
               frameOffset(Ctx, Exec.pathPredicate(), Pointer, FrameRoot,
                           FrameOffsetProof::Required);
