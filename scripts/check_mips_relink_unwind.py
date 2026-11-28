@@ -11,7 +11,7 @@ import stat
 import tempfile
 
 from check_mips_elf_relink import ABIS, FIXTURES, MODES, Profile, c_target_flags, digest, encode, execute_image, run, verify_elf_profile
-from mips_relink_cxx import build_typed_cxx, execute_typed_cxx
+from mips_relink_cxx import build_typed_cxx, execute_typed_cxx, typed_profiles
 
 SOURCES = FIXTURES / "unwind"
 EXITS = {"original": 41, "section": 73, "inplace": 73, "larger-section": 89,
@@ -33,10 +33,7 @@ def runtime_profiles(include_r6):
 
 def compile_runtime(args, profile, build):
     runtime = args.llvm / "libunwind"
-    arch, env, _ = ABIS[profile.abi]
-    if profile.release == 6:
-        arch = f"mipsisa{profile.release_isa_bits}r6"
-    sysroot = args.headers / (arch + ("el" if profile.little else "") + "-linux-" + env)
+    sysroot = args.headers / profile.linux_sysroot
     flags = [*c_target_flags(profile), "-fno-optimize-sibling-calls", "-funwind-tables",
              "-nostdinc", "-isystem", args.llvm / "clang/lib/Headers", "-isystem", sysroot / "include",
              "-I", runtime / "include", "-D_LIBUNWIND_IS_BAREMETAL", "-D_LIBUNWIND_IS_NATIVE_ONLY",
@@ -271,8 +268,8 @@ def main():
     execute = commands.add_parser("execute")
     execute.add_argument("--root", required=True, type=Path)
     for command in (build, execute):
-        command.add_argument("--with-cxx", action="store_true",
-                             help="exercise typed MIPS16 exceptions with the static o32 little-endian GNU C++ runtime")
+        command.add_argument("--with-cxx", nargs="?", const="mips16", choices=("mips16", "all-abis"),
+                             help="exercise typed exceptions with the static GNU C++ runtime (MIPS16 o32 LE, or all R2/R6 ABIs)")
         command.add_argument("--with-cleanups", action="store_true",
                              help="include Release 6 frame walks and run exception cleanups for all profiles")
     args = parser.parse_args()
@@ -282,13 +279,18 @@ def main():
         args.lld = args.lld.absolute()
         build_all(args)
         if args.with_cxx:
-            build_typed_cxx(args)
+            for profile, output in typed_profiles(args.with_cxx):
+                sdk = args.headers / profile.linux_sysroot / "cxx"
+                if args.with_cxx == "mips16" and not sdk.is_dir():
+                    sdk = args.headers / "mipsel-cxx"  # Original o32-only header bundles.
+                build_typed_cxx(args, profile, sdk, args.root / output)
     else:
         execute_suite(args.root, include_r6=args.with_cleanups)
         if args.with_cleanups:
             execute_suite(args.root / "cleanup", include_r6=True, cleanup=True)
         if args.with_cxx:
-            execute_typed_cxx(args.root / "typed-cxx")
+            for profile, output in typed_profiles(args.with_cxx):
+                execute_typed_cxx(args.root / output, profile)
 
 
 if __name__ == "__main__":

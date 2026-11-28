@@ -167,6 +167,13 @@ class Profile:
         return f"{arch}{'el' if self.little else ''}-unknown-linux-{env}"
 
     @property
+    def linux_sysroot(self):
+        arch, env, _ = ABIS[self.abi]
+        if self.release == 6:
+            arch = f"mipsisa{self.release_isa_bits}r6"
+        return f"{arch}{'el' if self.little else ''}-linux-{env}"
+
+    @property
     def exit_nr(self):
         return ABIS[self.abi][2]
 
