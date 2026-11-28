@@ -7,9 +7,7 @@ Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
 
 - CI run `46172069857` was dispatched on `088cf78d1f` and was running when
   this was written; its repository checks passed. It is the first run to
-  cover the own-label table work (`f63f4f96f2`, `aa4e382e91`, `b8180a4371`,
-  `ccc4482612`, `bdb0414213`; section 5), `184d0b09d9` and `1bad7c4d9e`
-  (section 2), and two DWARF-path fixes:
+  cover `184d0b09d9` and `1bad7c4d9e` (section 2) and two DWARF-path fixes:
   - `a54c0b3c53`: a call argument typed by its callee's declaration prints
     the frame address its variable names (`placeVarText`), as every other
     use does. It passed a local that nothing assigns: Go's
@@ -24,7 +22,9 @@ Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
 - When it ends, dispatch once more on the dev head, which adds `218e0c9072` (the
   outlined caller-frame fix, section 4) and `86623fc348` (the interpreter return-word
   fix below).
-- The run before it, `46127034325` on `9132922fa5`: Linux failed 5 of 56166
+- The run before it, `46127034325` on `9132922fa5`, was the first to cover
+  the own-label table work (`f63f4f96f2`, `aa4e382e91`, `b8180a4371`,
+  `ccc4482612`, `bdb0414213`; section 5): Linux failed 5 of 56166
   (`XCPT4` x3 and the native-CPU
   `PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/1`
   and `/2`), macOS ran out of runner disk (`ld: write() failed, errno=28`)
