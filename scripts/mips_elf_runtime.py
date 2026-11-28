@@ -42,20 +42,22 @@ def map_image(uc, image, pages, bias=0, *, enforce_permissions=False):
             uc.mem_protect(first, end - first, access)
 
 
-def run_micromips64(image, release, exit_nr, expected, *, instruction_limit=256,
-                    set_thread_area=None, thread_pointers=None):
-    from unicorn import (Uc, UC_ARCH_MIPS, UC_HOOK_INTR, UC_MODE_BIG_ENDIAN,
-                         UC_MODE_MIPS64, UC_PROT_READ, UC_PROT_WRITE, UC_TLB_VIRTUAL)
+def micromips_engine(image, release, *, wide):
+    from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_BIG_ENDIAN, UC_MODE_MIPS32, UC_MODE_MIPS64, UC_TLB_VIRTUAL
     from unicorn import mips_const as mips
 
-    mode = UC_MODE_MIPS64 | (0 if image.little_endian else UC_MODE_BIG_ENDIAN)
-    engine = Uc(UC_ARCH_MIPS, mode)
-    engine.ctl_set_cpu_model(mips.UC_CPU_MIPS64_MICROMIPS64R6_GENERIC if release == 6
-                             else mips.UC_CPU_MIPS64_MICROMIPS64R2_GENERIC)
+    mode = UC_MODE_MIPS64 if wide else UC_MODE_MIPS32
+    engine = Uc(UC_ARCH_MIPS, mode | (0 if image.little_endian else UC_MODE_BIG_ENDIAN))
+    if wide:
+        model = mips.UC_CPU_MIPS64_MICROMIPS64R6_GENERIC if release == 6 else mips.UC_CPU_MIPS64_MICROMIPS64R2_GENERIC
+    else:
+        model = mips.UC_CPU_MIPS32_MIPS32R6_GENERIC if release == 6 else mips.UC_CPU_MIPS32_MICROMIPS32R2_GENERIC
+    engine.ctl_set_cpu_model(model)
     engine.ctl_set_tlb_mode(UC_TLB_VIRTUAL)
-    # Enable extended addressing for the n64 image linked above 4 GiB.
     status = mips.UC_MIPS_REG_CP0_STATUS
-    value = engine.reg_read(status) | 0xe0
+    value = engine.reg_read(status)
+    if wide:
+        value |= 0xe0  # Allow n64 addresses above 4 GiB.
     cpr1_size = image.get_section_by_name(".MIPS.abiflags").data()[5]
     if cpr1_size:
         value |= 1 << 29  # CU1
@@ -64,6 +66,15 @@ def run_micromips64(image, release, exit_nr, expected, *, instruction_limit=256,
         else:
             value &= ~(1 << 26)
     engine.reg_write(status, value)
+    return engine
+
+
+def run_micromips64(image, release, exit_nr, expected, *, instruction_limit=256,
+                    set_thread_area=None, thread_pointers=None):
+    from unicorn import UC_HOOK_INTR, UC_PROT_READ, UC_PROT_WRITE
+    from unicorn import mips_const as mips
+
+    engine = micromips_engine(image, release, wide=True)
     map_image(engine, image, set(), enforce_permissions=True)
     # A compiled process entry can spill before calling its first callee.
     # One writable page below 2 GiB serves both n32 and n64. Leave space at

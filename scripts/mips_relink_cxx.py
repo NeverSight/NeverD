@@ -1,5 +1,6 @@
 """Exercise typed C++ exceptions with the GNU and NeverSight MIPS unwinders."""
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import stat
@@ -23,9 +24,14 @@ def typed_profiles(coverage):
                 profile = Profile(abi, little, isa=isa, release=release)
                 name = f"{profile.name}-r{release}"
                 yield profile, Path("typed-cxx") / name
+                if coverage == "all-encodings":
+                    if isa == "mips16":
+                        yield replace(profile, isa="classic"), Path("typed-cxx") / ("classic-" + name)
+                    yield replace(profile, isa="micromips"), Path("typed-cxx") / ("micromips-" + name)
 
 
-def build_typed_cxx(args, profile, sdk, output):
+def build_typed_group(args, profiles, sdk):
+    profile = profiles[0][0]
     runtime = args.llvm / "libunwind"
     target = profile.linux_sysroot
     abi = {"o32": "32", "n32": "n32", "n64": "64"}[profile.abi]
@@ -33,17 +39,9 @@ def build_typed_cxx(args, profile, sdk, output):
              "-ffunction-sections", "-fdata-sections", "-funwind-tables", "-fno-optimize-sibling-calls",
              "-nostdinc", "-isystem", args.llvm / "clang/lib/Headers", "-isystem",
              args.headers / target / "include", "-I", runtime / "include"]
-    cxx = ["-std=c++17", "-fexceptions"]
-    if profile.isa == "mips16":
-        cxx.append("-DTEST_MIPS16_CALC")
     archives = [sdk / name for name in ("libsupc++.a", "libgcc.a", "libgcc_eh.a", "libc.a")]
     with tempfile.TemporaryDirectory(prefix="mips typed unwind ") as temp:
         build = Path(temp)
-        run([args.clang, *flags, *cxx, "-c", SOURCES / "typed_driver.cpp", "-o", build / "main.o"])
-        for name, bias, catch_type in (("calc", 29, "int"), ("updated", 61, "int"), ("outer", 61, "long")):
-            run([args.clang, *flags, *cxx, f"-DBIAS={bias}", f"-DCATCH_TYPE={catch_type}",
-                 "-c", SOURCES / "typed_calc.cpp", "-o", build / (name + ".o")])
-
         fork_objects = []
         for name in ("libunwind.cpp", "UnwindLevel1.c", "UnwindLevel1-gcc-ext.c",
                      "UnwindRegistersSave.S", "UnwindRegistersRestore.S"):
@@ -68,29 +66,39 @@ def build_typed_cxx(args, profile, sdk, output):
         # relocatable inputs. The fixture needs a read/write, non-executable stack.
         partial = [args.lld, "-r", "-z", "noexecstack"]
         run([*partial, "-o", build / "crt-last.o", sdk / "crtend.o", sdk / "crtn.o"])
-        summary = {}
-        for provider, objects in (("fork", fork_objects), ("gnu", [])):
-            out = output / provider
-            out.mkdir(parents=True, exist_ok=True)
-            link_map = build / "support.map"
-            run([*partial, f"-Map={link_map}", "-o", build / "support.o",
-                 sdk / "crt1.o", sdk / "crti.o", sdk / "crtbeginT.o", build / "main.o",
-                 *objects, "--start-group", *archives, "--end-group"])
-            expected = {"__gxx_personality_v0": "libsupc++.a(eh_personality.o)",
-                        "_Unwind_RaiseException": ("UnwindLevel1.o" if provider == "fork"
-                                                   else "libgcc_eh.a(unwind-dw2.o)")}
-            owners = {}
-            origin = ""
-            for line in link_map.read_text(encoding="utf-8").splitlines():
-                if ":(" in line:
-                    origin = line.split(":(", 1)[0]
-                elif words := line.split():
-                    if words[-1] in expected:
-                        owners[words[-1]] = origin
-            if any(not owners.get(name, "").endswith(obj) for name, obj in expected.items()):
-                raise ValueError(f"{provider}: unexpected C++ personality or unwinder in the link map")
-            summary[provider] = link_typed_cxx(args, build, out)
-        encode(output / "products.json", summary)
+        for profile, directory in profiles:
+            output = args.root / directory
+            cxx = ["-std=c++17", "-fexceptions"]
+            if profile.isa != "classic":
+                cxx.append("-DTEST_" + profile.isa.upper() + "_CALC")
+            run([args.clang, *flags, *cxx, "-c", SOURCES / "typed_driver.cpp", "-o", build / "main.o"])
+            for name, bias, catch_type in (("calc", 29, "int"), ("updated", 61, "int"), ("outer", 61, "long")):
+                run([args.clang, *flags, *cxx, f"-DBIAS={bias}", f"-DCATCH_TYPE={catch_type}",
+                     "-c", SOURCES / "typed_calc.cpp", "-o", build / (name + ".o")])
+
+            summary = {}
+            for provider, objects in (("fork", fork_objects), ("gnu", [])):
+                out = output / provider
+                out.mkdir(parents=True, exist_ok=True)
+                link_map = build / "support.map"
+                run([*partial, f"-Map={link_map}", "-o", build / "support.o",
+                     sdk / "crt1.o", sdk / "crti.o", sdk / "crtbeginT.o", build / "main.o",
+                     *objects, "--start-group", *archives, "--end-group"])
+                expected = {"__gxx_personality_v0": "libsupc++.a(eh_personality.o)",
+                            "_Unwind_RaiseException": ("UnwindLevel1.o" if provider == "fork"
+                                                       else "libgcc_eh.a(unwind-dw2.o)")}
+                owners = {}
+                origin = ""
+                for line in link_map.read_text(encoding="utf-8").splitlines():
+                    if ":(" in line:
+                        origin = line.split(":(", 1)[0]
+                    elif words := line.split():
+                        if words[-1] in expected:
+                            owners[words[-1]] = origin
+                if any(not owners.get(name, "").endswith(obj) for name, obj in expected.items()):
+                    raise ValueError(f"{provider}: unexpected C++ personality or unwinder in the link map")
+                summary[provider] = link_typed_cxx(args, build, out)
+            encode(output / "products.json", summary)
 
 
 def link_typed_cxx(args, build, out):
@@ -120,12 +128,16 @@ def link_typed_cxx(args, build, out):
     return {case: digest(out / (case + ".elf")) for case in EXITS}
 
 
-def execute_typed_cxx(root, profile):
+def execute_typed_cxx(root, profile, *, all_encodings=False):
     from elftools.elf.elffile import ELFFile
 
     products = json.loads((root / "products.json").read_text())
     if set(products) != {"gnu", "fork"} or any(set(row) != EXITS.keys() for row in products.values()):
         raise ValueError("Unexpected typed C++ programs")
+    # The distribution supplies an o32 R6 microMIPS Linux CPU. Its other
+    # microMIPS Linux models lack the required GPR width or FPU.
+    qemu = profile.isa != "micromips" or (profile.abi == "o32" and profile.release == 6)
+    model = not qemu or (all_encodings and profile.isa != "mips16")
     results = {}
     for provider, files in products.items():
         placements = {}
@@ -141,7 +153,11 @@ def execute_typed_cxx(root, profile):
                     raise ValueError(f"{provider}/{case}: expected a read/write stack")
                 placement = inspect_elf(image, profile)
                 placements[case] = placement
-                execute_image(path, image, profile, expected)
+                if model:
+                    from mips_glibc_runtime import execute_glibc_fixture
+                    execute_glibc_fixture(image, profile, expected)
+                if qemu:
+                    execute_image(path, image, profile, expected)
         if (placements["inplace"] != placements["original"]
                 or placements["original"]["section"] != ".calc.original"
                 or any(placements[case]["section"] != ".calc.update"

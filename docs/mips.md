@@ -502,6 +502,20 @@ Release 6. The Release 2 o32 caller enters a MIPS16 function. The other ten
 configurations use classic instructions. The shorter `--with-cxx` invocation
 selects the original MIPS16 o32 little-endian case.
 
+The workflow uses `--with-cxx all-encodings` to run 26 configurations. It adds
+classic o32 R2 in both byte orders and microMIPS on all twelve ABI, byte-order
+and release combinations. The compiler builds the classic runtime once per
+sysroot. Each driver calls a function declared in the selected instruction
+mode and checks its callable address and physical unwind PC.
+
+The distribution's Linux QEMU runs the classic guests, MIPS16 and microMIPS
+o32 R6. The pinned NeverSight Unicorn CPU models also execute all classic and
+microMIPS guests from the ELF entry. Their single-threaded test process supplies
+the Linux initial stack, TLS, heap, resource limit, random bytes and read-only
+relocation pages used by static glibc. An unexpected syscall or processor
+exception fails the test. The overlapping cases check both execution paths
+against the same linked file and exit status.
+
 Each guest checks the frame address and one destructor invocation. Catching
 the helper's `int` returns 41 in the original ELF and 73 after either update.
 Changing the inner catch type to `long` sends the exception to the outer
