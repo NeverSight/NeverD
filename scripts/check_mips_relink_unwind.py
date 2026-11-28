@@ -11,6 +11,7 @@ import stat
 import tempfile
 
 from check_mips_elf_relink import ABIS, FIXTURES, MODES, Profile, c_target_flags, digest, encode, execute_image, run, verify_elf_profile
+from mips_relink_cxx import build_typed_cxx, execute_typed_cxx
 
 SOURCES = FIXTURES / "unwind"
 EXITS = {"original": 41, "section": 73, "inplace": 73, "larger-section": 89,
@@ -270,6 +271,8 @@ def main():
     execute = commands.add_parser("execute")
     execute.add_argument("--root", required=True, type=Path)
     for command in (build, execute):
+        command.add_argument("--with-cxx", action="store_true",
+                             help="exercise typed MIPS16 exceptions with the static o32 little-endian GNU C++ runtime")
         command.add_argument("--with-cleanups", action="store_true",
                              help="include Release 6 frame walks and run exception cleanups for all profiles")
     args = parser.parse_args()
@@ -278,10 +281,14 @@ def main():
         # Keep the ld.lld driver name when the executable is a symlink to lld.
         args.lld = args.lld.absolute()
         build_all(args)
+        if args.with_cxx:
+            build_typed_cxx(args)
     else:
         execute_suite(args.root, include_r6=args.with_cleanups)
         if args.with_cleanups:
             execute_suite(args.root / "cleanup", include_r6=True, cleanup=True)
+        if args.with_cxx:
+            execute_typed_cxx(args.root / "typed-cxx")
 
 
 if __name__ == "__main__":
