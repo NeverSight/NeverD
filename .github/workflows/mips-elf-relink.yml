@@ -10,21 +10,22 @@ jobs:
   headers:
     runs-on: ubuntu-24.04
     steps:
-      - name: Collect the six target header sets for the fork unwinder
+      - name: Collect pre-R6 and R6 target headers for the fork unwinder
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           mkdir -p packages extracted
           packages=()
-          for arch in mips mipsel mipsn32 mipsn32el mips64 mips64el; do
+          for arch in mips mipsel mipsn32 mipsn32el mips64 mips64el \
+                      mipsr6 mipsr6el mipsn32r6 mipsn32r6el mips64r6 mips64r6el; do
             packages+=("libc6-dev-$arch-cross" "linux-libc-dev-$arch-cross")
           done
           (cd packages && apt-get download "${packages[@]}")
           for package in packages/*.deb; do dpkg-deb -x "$package" extracted; done
           cd extracted/usr
           headers=(mips*-linux-*/include)
-          test "${#headers[@]}" -eq 6
+          test "${#headers[@]}" -eq 12
           tar -chzf "$GITHUB_WORKSPACE/mips-unwind-headers.tar.gz" -- "${headers[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -64,6 +65,7 @@ jobs:
             llvm
             lld
             libunwind
+            compiler-rt/lib/builtins
             third-party
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -146,7 +148,7 @@ jobs:
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
-          python scripts/check_mips_relink_unwind.py build --root products/unwind \
+          python scripts/check_mips_relink_unwind.py build --with-cleanups --root products/unwind \
             --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
             --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
       - name: Relink original r13 through r18 executables with the current fork
@@ -226,7 +228,7 @@ jobs:
           for host in Linux macOS Windows; do
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
-            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --root "$dir/unwind"
+            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --root "$dir/unwind"
             for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c"; do
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
             done
@@ -239,6 +241,7 @@ jobs:
           path: |
             products/*/execution.json
             products/*/unwind/unwind-execution.json
+            products/*/unwind/cleanup/unwind-execution.json
             products/*/entry-stack-execution.json
             products/*/placements.json
             products/*/from-*/execution.json

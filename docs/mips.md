@@ -479,6 +479,15 @@ runs in both modes. A larger frame with the same code extent runs in
 `section` mode. Its loaded unwind record changes outside the function, so
 `inplace` rejects the update and preserves the prior output. Removing just
 the function's unwind record causes the guest to report the missing frame.
+With `--with-cleanups`, the workflow adds 12 Release 6 frame walks across
+classic MIPS and microMIPS, using the target's NaN2008 libc headers. All
+26 profiles also run the fork's unwinder and C exception personality. An uncaught search leaves both cleanup values
+untouched. A forced unwind then records them in order from the callee and then
+from the replacement. The original returns 41 and both replacements return 73.
+Compiling the replacement without a cleanup table leaves its unwind frame
+present and returns 184. The test checks the loaded exception table and the
+frame's reference to it before running each file.
+
 Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
 sysroot paths and its `execute` command to replay the generated files.
 
