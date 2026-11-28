@@ -1,25 +1,41 @@
-"""Exercise a typed C++ exception across a MIPS16 function and a classic o32 caller."""
+"""Exercise typed C++ exceptions with the GNU and NeverSight MIPS unwinders."""
 
 import json
 from pathlib import Path
 import stat
 import tempfile
 
-from check_mips_elf_relink import FIXTURES, Profile, digest, encode, execute_image, inspect_elf, run
+from check_mips_elf_relink import ABIS, FIXTURES, Profile, digest, encode, execute_image, inspect_elf, run
 
 
 SOURCES = FIXTURES / "unwind"
 EXITS = {"original": 41, "section": 73, "inplace": 73, "outer-catch": 181}
 
 
-def build_typed_cxx(args):
+def typed_profiles(coverage):
+    if coverage == "mips16":
+        yield Profile("o32", True, isa="mips16"), Path("typed-cxx")
+        return
+    for release in (2, 6):
+        for abi in ABIS:
+            for little in (False, True):
+                isa = "mips16" if abi == "o32" and release == 2 else "classic"
+                profile = Profile(abi, little, isa=isa, release=release)
+                name = f"{profile.name}-r{release}"
+                yield profile, Path("typed-cxx") / name
+
+
+def build_typed_cxx(args, profile, sdk, output):
     runtime = args.llvm / "libunwind"
-    sdk = args.headers / "mipsel-cxx"
-    flags = ["--target=mipsel-linux-gnu", "-mabi=32", "-march=mips32r2", "-O2", "-fPIC",
+    target = profile.linux_sysroot
+    abi = {"o32": "32", "n32": "n32", "n64": "64"}[profile.abi]
+    flags = ["--target=" + target, "-mabi=" + abi, "-march=" + profile.cpu, "-O2", "-fPIC",
              "-ffunction-sections", "-fdata-sections", "-funwind-tables", "-fno-optimize-sibling-calls",
              "-nostdinc", "-isystem", args.llvm / "clang/lib/Headers", "-isystem",
-             args.headers / "mipsel-linux-gnu/include", "-I", runtime / "include"]
+             args.headers / target / "include", "-I", runtime / "include"]
     cxx = ["-std=c++17", "-fexceptions"]
+    if profile.isa == "mips16":
+        cxx.append("-DTEST_MIPS16_CALC")
     archives = [sdk / name for name in ("libsupc++.a", "libgcc.a", "libgcc_eh.a", "libc.a")]
     with tempfile.TemporaryDirectory(prefix="mips typed unwind ") as temp:
         build = Path(temp)
@@ -54,7 +70,7 @@ def build_typed_cxx(args):
         run([*partial, "-o", build / "crt-last.o", sdk / "crtend.o", sdk / "crtn.o"])
         summary = {}
         for provider, objects in (("fork", fork_objects), ("gnu", [])):
-            out = args.root / "typed-cxx" / provider
+            out = output / provider
             out.mkdir(parents=True, exist_ok=True)
             link_map = build / "support.map"
             run([*partial, f"-Map={link_map}", "-o", build / "support.o",
@@ -74,7 +90,7 @@ def build_typed_cxx(args):
             if any(not owners.get(name, "").endswith(obj) for name, obj in expected.items()):
                 raise ValueError(f"{provider}: unexpected C++ personality or unwinder in the link map")
             summary[provider] = link_typed_cxx(args, build, out)
-        encode(args.root / "typed-cxx/products.json", summary)
+        encode(output / "products.json", summary)
 
 
 def link_typed_cxx(args, build, out):
@@ -104,13 +120,12 @@ def link_typed_cxx(args, build, out):
     return {case: digest(out / (case + ".elf")) for case in EXITS}
 
 
-def execute_typed_cxx(root):
+def execute_typed_cxx(root, profile):
     from elftools.elf.elffile import ELFFile
 
     products = json.loads((root / "products.json").read_text())
     if set(products) != {"gnu", "fork"} or any(set(row) != EXITS.keys() for row in products.values()):
         raise ValueError("Unexpected typed C++ programs")
-    profile = Profile("o32", True, isa="mips16")
     results = {}
     for provider, files in products.items():
         placements = {}

@@ -10,7 +10,7 @@ jobs:
   headers:
     runs-on: ubuntu-24.04
     steps:
-      - name: Collect target headers and the static o32 little-endian C++ runtime
+      - name: Collect target headers and static C++ runtimes for all MIPS ABIs
         shell: bash
         run: |
           set -euo pipefail
@@ -19,21 +19,30 @@ jobs:
           packages=()
           for arch in mips mipsel mipsn32 mipsn32el mips64 mips64el \
                       mipsr6 mipsr6el mipsn32r6 mipsn32r6el mips64r6 mips64r6el; do
-            packages+=("libc6-dev-$arch-cross" "linux-libc-dev-$arch-cross")
+            multilib=
+            if [[ "$arch" == *n32* ]]; then multilib=n32; fi
+            gcc_arch=${arch/n32/64}
+            packages+=("libc6-dev-$arch-cross" "linux-libc-dev-$arch-cross"
+                       "lib${multilib}gcc-12-dev-$gcc_arch-cross" "lib${multilib}stdc++-12-dev-$gcc_arch-cross")
           done
           (cd packages && apt-get download "${packages[@]}")
           for package in packages/*.deb; do dpkg-deb -x "$package" extracted; done
-          sudo apt-get install --yes --no-install-recommends g++-mipsel-linux-gnu
-          mkdir -p extracted/usr/mipsel-cxx
-          for file in crt1.o crti.o crtbeginT.o crtend.o crtn.o libgcc.a libgcc_eh.a libc.a libsupc++.a; do
-            input_path=$(mipsel-linux-gnu-g++ "-print-file-name=$file")
-            cp -L "$input_path" "extracted/usr/mipsel-cxx/$file"
-          done
-          (cd extracted/usr/mipsel-cxx && sha256sum *.a *.o > SHA256SUMS)
           cd extracted/usr
           headers=(mips*-linux-*/include)
           test "${#headers[@]}" -eq 12
-          tar -chzf "$GITHUB_WORKSPACE/mips-unwind-headers.tar.gz" -- "${headers[@]}" mipsel-cxx
+          runtimes=()
+          for include in "${headers[@]}"; do
+            target=${include%/include}
+            gcc="lib/gcc-cross/${target/gnuabin32/gnuabi64}/12"
+            if [[ "$target" == *gnuabin32 ]]; then gcc+=/n32; fi
+            mkdir -p "$target/cxx"
+            cp -L "$target"/lib/{crt1.o,crti.o,crtn.o,libc.a} \
+              "$gcc"/{crtbeginT.o,crtend.o,libgcc.a,libgcc_eh.a,libsupc++.a} "$target/cxx/"
+            (cd "$target/cxx" && sha256sum *.a *.o > SHA256SUMS)
+            runtimes+=("$target/cxx")
+          done
+          tar --exclude='*/include/c++' -chzf "$GITHUB_WORKSPACE/mips-unwind-headers.tar.gz" \
+            -- "${headers[@]}" "${runtimes[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: mips-unwind-headers
@@ -155,7 +164,7 @@ jobs:
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
-          python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx --root products/unwind \
+          python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx all-abis --root products/unwind \
             --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
             --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
       - name: Relink original r13 through r19 executables with the current fork
@@ -237,7 +246,7 @@ jobs:
           for host in Linux macOS Windows; do
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
-            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx --root "$dir/unwind"
+            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-abis --root "$dir/unwind"
             for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c"; do
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
             done
@@ -251,7 +260,7 @@ jobs:
             products/*/execution.json
             products/*/unwind/unwind-execution.json
             products/*/unwind/cleanup/unwind-execution.json
-            products/*/unwind/typed-cxx/execution.json
+            products/*/unwind/typed-cxx/*/execution.json
             products/*/entry-stack-execution.json
             products/*/placements.json
             products/*/from-*/execution.json

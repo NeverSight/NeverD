@@ -1,3 +1,5 @@
+#include "typed_calc.h"
+
 extern "C" void record_cleanup();
 extern "C" void raise_int();
 
@@ -5,7 +7,7 @@ struct Guard {
   ~Guard() { record_cleanup(); }
 };
 
-extern "C" __attribute__((mips16, noinline, section(".code_calc"))) int calc() {
+extern "C" __attribute__((noinline, section(".code_calc"))) int calc() {
   try {
     Guard guard;
     raise_int();

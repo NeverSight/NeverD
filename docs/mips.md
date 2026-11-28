@@ -496,15 +496,20 @@ Compiling the replacement without a cleanup table leaves its unwind frame
 present and returns 184. The test checks the loaded exception table and the
 frame's reference to it before running each file.
 
-With `--with-cxx`, a static o32 little-endian glibc program calls a MIPS16
-function that catches an `int` thrown by a classic MIPS helper.
-The guest checks the backtrace and one destructor invocation. The original
-returns 41, and both relinked programs return 73. Changing the catch type to
-`long` makes the outer classic handler run and return 181. That change also
-changes loaded exception data, so only the section update fits the contract.
-The suite runs these cases with GNU libsupc++ using both GNU libgcc and the
-fork's libunwind. Both layouts keep glibc's local entry symbol at its original
-address while placing the updated function in its own section.
+With `--with-cxx all-abis`, the suite runs a statically linked glibc C++
+program on o32, n32 and n64, in both byte orders, on MIPS Release 2 and
+Release 6. The Release 2 o32 caller enters a MIPS16 function. The other ten
+configurations use classic instructions. The shorter `--with-cxx` invocation
+selects the original MIPS16 o32 little-endian case.
+
+Each guest checks the frame address and one destructor invocation. Catching
+the helper's `int` returns 41 in the original ELF and 73 after either update.
+Changing the inner catch type to `long` sends the exception to the outer
+handler, which returns 181 after the section update. The same change affects
+loaded exception data outside the function. The inplace update rejects it
+and preserves the previous output. Each configuration runs with the GNU
+libsupc++ personality and both the fork's libunwind and GNU libgcc. Both
+layouts keep glibc's local entry symbol at its original address.
 
 Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
 sysroot paths and its `execute` command to replay the generated files.
