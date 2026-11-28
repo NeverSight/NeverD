@@ -1,0 +1,152 @@
+"""Exercise typed C++ exceptions with the GNU and NeverSight MIPS unwinders."""
+
+import json
+from pathlib import Path
+import stat
+import tempfile
+
+from check_mips_elf_relink import ABIS, FIXTURES, Profile, digest, encode, execute_image, inspect_elf, run
+
+
+SOURCES = FIXTURES / "unwind"
+EXITS = {"original": 41, "section": 73, "inplace": 73, "outer-catch": 181}
+
+
+def typed_profiles(coverage):
+    if coverage == "mips16":
+        yield Profile("o32", True, isa="mips16"), Path("typed-cxx")
+        return
+    for release in (2, 6):
+        for abi in ABIS:
+            for little in (False, True):
+                isa = "mips16" if abi == "o32" and release == 2 else "classic"
+                profile = Profile(abi, little, isa=isa, release=release)
+                name = f"{profile.name}-r{release}"
+                yield profile, Path("typed-cxx") / name
+
+
+def build_typed_cxx(args, profile, sdk, output):
+    runtime = args.llvm / "libunwind"
+    target = profile.linux_sysroot
+    abi = {"o32": "32", "n32": "n32", "n64": "64"}[profile.abi]
+    flags = ["--target=" + target, "-mabi=" + abi, "-march=" + profile.cpu, "-O2", "-fPIC",
+             "-ffunction-sections", "-fdata-sections", "-funwind-tables", "-fno-optimize-sibling-calls",
+             "-nostdinc", "-isystem", args.llvm / "clang/lib/Headers", "-isystem",
+             args.headers / target / "include", "-I", runtime / "include"]
+    cxx = ["-std=c++17", "-fexceptions"]
+    if profile.isa == "mips16":
+        cxx.append("-DTEST_MIPS16_CALC")
+    archives = [sdk / name for name in ("libsupc++.a", "libgcc.a", "libgcc_eh.a", "libc.a")]
+    with tempfile.TemporaryDirectory(prefix="mips typed unwind ") as temp:
+        build = Path(temp)
+        run([args.clang, *flags, *cxx, "-c", SOURCES / "typed_driver.cpp", "-o", build / "main.o"])
+        for name, bias, catch_type in (("calc", 29, "int"), ("updated", 61, "int"), ("outer", 61, "long")):
+            run([args.clang, *flags, *cxx, f"-DBIAS={bias}", f"-DCATCH_TYPE={catch_type}",
+                 "-c", SOURCES / "typed_calc.cpp", "-o", build / (name + ".o")])
+
+        fork_objects = []
+        for name in ("libunwind.cpp", "UnwindLevel1.c", "UnwindLevel1-gcc-ext.c",
+                     "UnwindRegistersSave.S", "UnwindRegistersRestore.S"):
+            obj = build / (Path(name).stem + ".o")
+            options = (["-std=c++17", "-fno-rtti", "-fno-exceptions", "-fno-threadsafe-statics",
+                        "-fno-use-cxa-atexit"] if name.endswith(".cpp") else [])
+            run([args.clang, *flags, "-D_GNU_SOURCE", "-D_LIBUNWIND_IS_BAREMETAL",
+                 "-D_LIBUNWIND_IS_NATIVE_ONLY", "-DNDEBUG", *options, "-c", runtime / "src" / name, "-o", obj])
+            fork_objects.append(obj)
+
+        for mode, section, address in (("inplace", ".calc.original", "ALIGN(16)"),
+                                       ("section", ".calc.update", "(ALIGN(4096) + 4096)")):
+            # The linked glibc __start is local. Both slots follow .text so its address stays fixed.
+            layout = (f"ENTRY(__start)\nSECTIONS {{ {section} {address} : "
+                      "{ *(.code_calc) } } INSERT AFTER .text;\n"
+                      "PROVIDE(__eh_frame_start = ADDR(.eh_frame));\n"
+                      "PROVIDE(__eh_frame_end = ADDR(.eh_frame) + SIZEOF(.eh_frame));\n"
+                      "PROVIDE(__eh_frame_hdr_start = 0);\nPROVIDE(__eh_frame_hdr_end = 0);\n")
+            (build / (mode + ".ld")).write_text(layout)
+
+        # Link the distribution's static CRT, libc and C++ ABI into ordinary
+        # relocatable inputs. The fixture needs a read/write, non-executable stack.
+        partial = [args.lld, "-r", "-z", "noexecstack"]
+        run([*partial, "-o", build / "crt-last.o", sdk / "crtend.o", sdk / "crtn.o"])
+        summary = {}
+        for provider, objects in (("fork", fork_objects), ("gnu", [])):
+            out = output / provider
+            out.mkdir(parents=True, exist_ok=True)
+            link_map = build / "support.map"
+            run([*partial, f"-Map={link_map}", "-o", build / "support.o",
+                 sdk / "crt1.o", sdk / "crti.o", sdk / "crtbeginT.o", build / "main.o",
+                 *objects, "--start-group", *archives, "--end-group"])
+            expected = {"__gxx_personality_v0": "libsupc++.a(eh_personality.o)",
+                        "_Unwind_RaiseException": ("UnwindLevel1.o" if provider == "fork"
+                                                   else "libgcc_eh.a(unwind-dw2.o)")}
+            owners = {}
+            origin = ""
+            for line in link_map.read_text(encoding="utf-8").splitlines():
+                if ":(" in line:
+                    origin = line.split(":(", 1)[0]
+                elif words := line.split():
+                    if words[-1] in expected:
+                        owners[words[-1]] = origin
+            if any(not owners.get(name, "").endswith(obj) for name, obj in expected.items()):
+                raise ValueError(f"{provider}: unexpected C++ personality or unwinder in the link map")
+            summary[provider] = link_typed_cxx(args, build, out)
+        encode(output / "products.json", summary)
+
+
+def link_typed_cxx(args, build, out):
+    objects = ["support.o", "calc.o", "crt-last.o"]
+    manifest = dict(objects=objects, original="calc.o", replacement="updated.o", function="calc",
+                    layout="inplace.ld", sectionLayout="section.ld", section=".calc.update")
+    manifest_path = build / "relink.json"
+    original = out / "original.elf"
+    run([args.lld, "-static", "-T", build / "inplace.ld", "-o", original, *(build / obj for obj in objects)])
+    command = [args.neverd, "patch", original, f"--relink={manifest_path}", f"--linker-path={args.lld}"]
+    for case, mode, replacement in (("section", "section", "updated.o"), ("inplace", "inplace", "updated.o"),
+                                    ("outer-catch", "section", "outer.o")):
+        encode(manifest_path, {**manifest, "replacement": replacement})
+        output = out / (case + ".elf")
+        run([*command, f"--mode={mode}", "-o", output])
+        reference = build / "direct.elf"
+        run([args.lld, "-static", "-T", build / (mode + ".ld"), "-o", reference,
+             build / "support.o", build / replacement, build / "crt-last.o"])
+        if digest(output) != digest(reference):
+            raise ValueError(f"{out.name}/{case}: output differs from the independent full link")
+    # The changed catch type also changes loaded exception data outside calc.
+    previous = out / "inplace.elf"
+    before = digest(previous), stat.S_IMODE(previous.stat().st_mode)
+    run([*command, "--mode=inplace", "-o", previous], error="inplace relink changed other loaded bytes")
+    if before != (digest(previous), stat.S_IMODE(previous.stat().st_mode)):
+        raise ValueError(f"{out.name}: rejected catch-type change replaced the previous executable")
+    return {case: digest(out / (case + ".elf")) for case in EXITS}
+
+
+def execute_typed_cxx(root, profile):
+    from elftools.elf.elffile import ELFFile
+
+    products = json.loads((root / "products.json").read_text())
+    if set(products) != {"gnu", "fork"} or any(set(row) != EXITS.keys() for row in products.values()):
+        raise ValueError("Unexpected typed C++ programs")
+    results = {}
+    for provider, files in products.items():
+        placements = {}
+        for case, expected in EXITS.items():
+            path = root / provider / (case + ".elf")
+            if digest(path) != files[case]:
+                raise ValueError(f"{provider}/{case}: file digest changed")
+            with path.open("rb") as stream:
+                image = ELFFile(stream)
+                stacks = [segment["p_flags"] for segment in image.iter_segments()
+                          if segment["p_type"] == "PT_GNU_STACK"]
+                if stacks != [6]:
+                    raise ValueError(f"{provider}/{case}: expected a read/write stack")
+                placement = inspect_elf(image, profile)
+                placements[case] = placement
+                execute_image(path, image, profile, expected)
+        if (placements["inplace"] != placements["original"]
+                or placements["original"]["section"] != ".calc.original"
+                or any(placements[case]["section"] != ".calc.update"
+                       or placements[case]["va"] == placements["original"]["va"]
+                       for case in ("section", "outer-catch"))):
+            raise ValueError(f"{provider}: incorrect typed C++ function placement")
+        results[provider] = dict(EXITS)
+    encode(root / "execution.json", results)
