@@ -301,8 +301,8 @@ TEST_F(PEFixedImageTest, ReturningCallFrameOutputReplacesPreservedBytes) {
   auto Mismatch = validateSpecializationRawEnvironment(R, Stale);
   EXPECT_TRUE(bool(Mismatch));
   llvm::consumeError(std::move(Mismatch));
-  for (const auto Bad : std::array<SpecializationCallFrameOutput, 3>{
-           {{x86reg::RCX, 0}, {x86reg::RCX, 65}, {x86reg::RSP, 8}}}) {
+  for (const auto Bad : std::array<SpecializationCallFrameOutput, 2>{
+           {{x86reg::RCX, 0}, {x86reg::RSP, 8}}}) {
     auto Invalid = O;
     Invalid.X64ReturningCalls.front().FrameOutputs = {Bad};
     const auto Refused =
@@ -330,6 +330,54 @@ TEST_F(PEFixedImageTest, ReturningCallFrameOutputReplacesPreservedBytes) {
       specializeBinaryInterpreter(*UnknownLoaded, Base + 0x1000, O);
   EXPECT_FALSE(Unproved.complete());
   EXPECT_TRUE(Unproved.Residual.Blocks.empty());
+}
+
+TEST_F(PEFixedImageTest, ReturningCallFrameOutputCoversLastDeclaredByte) {
+  // The last byte of a large caller buffer is initialized before the call.
+  // A short output extent keeps that value; the full extent permits either
+  // post-call branch without assuming the external callee's actual bytes.
+  const std::vector<uint8_t> Code{
+      0xc6, 0x84, 0x24, 0x3f, 0x04, 0x00, 0x00, 0x00, // mov [rsp+0x43f],0
+      0x48, 0x8d, 0x4c, 0x24, 0x40,                   // lea rcx,[rsp+0x40]
+      0x48, 0x83, 0xec, 0x40,                         // sub rsp,0x40
+      0xff, 0xd0,                                     // call rax
+      0x48, 0x83, 0xc4, 0x40,                         // add rsp,0x40
+      0x80, 0xbc, 0x24, 0x3f, 0x04, 0x00, 0x00, 0x00, // cmp [rsp+0x43f],0
+      0x74, 0x01,                                     // je second return
+      0xc3, 0xc3};                                    // two physical RET sites
+  auto Loaded = load(machineExitFixture(Code));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  auto O = returningCallOptions(Base + 0x1011, Base + 0x1021);
+  O.EntryFrameBounds = SpecializationEntryFrameBounds{-128, 0x500};
+  O.X64MachineExits.push_back({1, Base + 0x1022, MachineExitKind::Return});
+  auto &Call = O.X64ReturningCalls.front();
+  Call.Version = 5;
+  Call.Profile =
+      SpecializationX64CallProfile::ConditionalNormalReturnFrameOutputsV5;
+  Call.FrameOutputs = {
+      {x86reg::RCX, limits::analysis::kX64ReturningCallFrameOutputBytesLimit}};
+  const auto Complete = specializeBinaryInterpreter(*Loaded, Base + 0x1000, O);
+  ASSERT_TRUE(Complete.complete()) << Complete.Diagnostic;
+  EXPECT_EQ(Complete.ExternalExits.size(), 2U);
+  auto Valid = validateSpecializationRawEnvironment(Complete, O);
+  EXPECT_FALSE(bool(Valid)) << llvm::toString(std::move(Valid));
+
+  auto Short = O;
+  Short.X64ReturningCalls.front().FrameOutputs.front().Bytes = 64;
+  const auto Unchanged =
+      specializeBinaryInterpreter(*Loaded, Base + 0x1000, Short);
+  ASSERT_TRUE(Unchanged.complete()) << Unchanged.Diagnostic;
+  EXPECT_EQ(Unchanged.ExternalExits.size(), 1U);
+
+  auto TooLarge = O;
+  TooLarge.X64ReturningCalls.front().FrameOutputs.front().Bytes =
+      limits::analysis::kX64ReturningCallFrameOutputBytesLimit + 1;
+  const auto Rejected =
+      specializeBinaryInterpreter(*Loaded, Base + 0x1000, TooLarge);
+  EXPECT_FALSE(Rejected.complete());
+  EXPECT_TRUE(Rejected.Residual.Blocks.empty());
+  EXPECT_NE(Rejected.Diagnostic.find("bounded byte extents"), std::string::npos)
+      << Rejected.Diagnostic;
 }
 
 TEST_F(PEFixedImageTest, ReturningCallFreshResultKeepsBothFeasibleBranches) {
