@@ -49116,9 +49116,14 @@ TEST(HighCPointerAddresses, ImageFunctionNamedLikeLibcIsNotLibc) {
   Img.Symbols.push_back(GSym);
   const std::string HighC = highcOnlyFunction(std::move(Img), Entry);
   EXPECT_EQ(HighC.find("<setjmp.h>"), std::string::npos) << HighC;
-  EXPECT_NE(HighC.find("extern int64_t setjmp_140001020()"), std::string::npos)
+  EXPECT_NE(HighC.find("__NEVERD_WIN64_OPEN(int64_t, setjmp_140001020) "
+                       "__asm__(\"setjmp\")"),
+            std::string::npos)
       << HighC;
-  EXPECT_NE(HighC.find("__asm__(\"setjmp\")"), std::string::npos) << HighC;
+  EXPECT_NE(HighC.find("setjmp_140001020((void *)(uintptr_t)arg0,"),
+            std::string::npos)
+      << HighC;
+  expectCompilesForMsvc(HighC);
 }
 
 namespace {
