@@ -142,6 +142,14 @@ fall-through paths on R2 and R6.
 [LLVM change](https://github.com/NeverSight/llvm-project/pull/28) ·
 [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r19).
 
+The r20 fork emits physical exception call-site ranges and callable landing
+pads for MIPS16 and microMIPS. The unwinder looks up returning frames by
+instruction address and preserves the ISA mode when resuming them. A
+compressed return address immediately past the last instruction finds the
+caller's frame even when another function starts there.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/29) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r20).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
