@@ -2459,7 +2459,8 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
     // After a write that may alias it without a separation proof, its memory
     // mixes the call's return address with stored bytes: that domain names no
     // return target, and the refinement the write requested must prove the
-    // separation first, so neither a carried nor a new domain is proved.
+    // separation first, so no domain is proved for it, whether carried in,
+    // new or hinted.
     const auto MixedReturnWord = [&](uint64_t Slot) {
       return SawUnprovedNativeReturnStore &&
              Frame.NativeReturnSlots.count(Slot);
@@ -2474,7 +2475,9 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
     const auto Hints =
         Refinement.FrameWordHints.find({Successor.Address, Successor.Mode});
     if (Hints != Refinement.FrameWordHints.end())
-      Slots.insert(Hints->second.begin(), Hints->second.end());
+      for (uint64_t Slot : Hints->second)
+        if (!MixedReturnWord(Slot))
+          Slots.insert(Slot);
     for (uint64_t Slot : Slots) {
       bool CompleteWord = false;
       if (State.hasMaterializedRegionRange(Root, Slot, 8)) {
