@@ -238,6 +238,41 @@ if(UNIX AND NOT APPLE)
     endif()
 endif()
 
+# Keep LLVM's C++ initializer code close together so dyld can execute the
+# existing initializer sequence with fewer file-backed text pages.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_NM)
+    set(_neverd_init_libs ${LLVM_LIBS})
+    foreach(_lib IN LISTS LLVM_LIBS)
+        if(TARGET "${_lib}")
+            get_target_property(_deps ${_lib} INTERFACE_LINK_LIBRARIES)
+            list(APPEND _neverd_init_libs ${_deps})
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _neverd_init_libs)
+    set(_neverd_init_archives)
+    foreach(_lib IN LISTS _neverd_init_libs)
+        if(_lib MATCHES "^LLVM" AND TARGET "${_lib}")
+            get_target_property(_type ${_lib} TYPE)
+            if(_type STREQUAL "STATIC_LIBRARY")
+                list(APPEND _neverd_init_archives "$<TARGET_FILE:${_lib}>")
+            endif()
+        endif()
+    endforeach()
+    if(_neverd_init_archives)
+        set(_neverd_init_tool "${PROJECT_SOURCE_DIR}/scripts/macos_sdk_init_order.py")
+        set(_neverd_init_order "${CMAKE_CURRENT_BINARY_DIR}/sdk-initializers-$<CONFIG>.order")
+        add_custom_command(OUTPUT "${_neverd_init_order}"
+            COMMAND "${Python3_EXECUTABLE}" "${_neverd_init_tool}" "${CMAKE_NM}"
+                    "${_neverd_init_order}" ${_neverd_init_archives}
+            DEPENDS "${_neverd_init_tool}" ${_neverd_init_archives}
+            COMMENT "Ordering SDK initializer code" VERBATIM)
+        add_custom_target(neverd_sdk_init_order DEPENDS "${_neverd_init_order}")
+        add_dependencies(neverd_shared neverd_sdk_init_order)
+        target_link_options(neverd_shared PRIVATE "LINKER:-order_file,${_neverd_init_order}")
+        set_property(TARGET neverd_shared APPEND PROPERTY LINK_DEPENDS "${_neverd_init_order}")
+    endif()
+endif()
+
 # On macOS, shared-backed frontends resolve LLVM support APIs from libneverd.
 # Static archives only contribute referenced objects, so force the complete
 # support archive into the dylib (notably InitLLVM and the single command-line
