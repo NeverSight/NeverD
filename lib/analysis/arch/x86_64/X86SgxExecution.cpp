@@ -13,6 +13,7 @@
 #include "X86ModeState.h"
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/Errc.h"
@@ -24,6 +25,7 @@ namespace neverd::analysis::detail {
 using namespace translate;
 namespace {
 namespace le = llvm::support::endian;
+constexpr unsigned ReportTargetAndKeyRequestAlignment = 512;
 constexpr unsigned PageSize = 4096, GprOffset = PageSize - 184;
 constexpr unsigned FlagsOffset = 128, IpOffset = 136, UserSPOffset = 144,
                    UserBPOffset = 152;
@@ -153,6 +155,11 @@ X86SgxExecution::instructionException(llvm::ArrayRef<uint8_t> Bytes,
                                       uint64_t PC, const X86SgxMemory &Memory) {
   if (!Memory.Running)
     return invalid("enclave instruction admission requires a running thread");
+  // These spans fault during ordinary code64 execution. The paged owner
+  // authenticates the bytes and resolves fetch faults before enclave exit.
+  const auto Fault = x86PagedCode64FaultEncoding(Bytes.data(), Bytes.size());
+  if (Fault && Fault->Size == Bytes.size())
+    return std::optional<uint8_t>{};
   const uint64_t XFRM = Memory.Running->XFRM;
   Decoder D;
   if (!D.init(Arch::X64))
@@ -262,17 +269,8 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
   if ((R.RFlags & 0x100) && !S.Debug)
     return invalid("software enclave transfer with TF requires its debug bank");
   if (!Fetched) {
-    if (S.Debug && EPC.instructionBreakpointsAt(R.PC)) {
-      const auto Matches = x86ExecutionBreakpoints(S.Debug->DR, S.Debug->DR7,
-                                                   R.PC, R.RFlags, S.SSBlocked);
-      if (Matches) {
-        x86PublishInstructionDebug(*S.Debug, false, Matches);
-        FaultKind = X86EventKind::InstructionBreakpoint;
-        Out.InstructionAttempted = true;
-        return Fault(1);
-      }
-    }
-    auto OK = fetchX86SystemInstruction(S, M, ExpectedBytes, {}, Out);
+    auto OK =
+        fetchX86SystemInstruction(S, M, ExpectedBytes, {}, Out, FaultKind);
     if (!OK)
       return OK.takeError();
     if (!*OK)
@@ -349,9 +347,13 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
   }
   if (Leaf > 4)
     return Fault(13);
-  if (Leaf != 2 && Leaf != 3)
-    return invalid(
-        "software enclave owner requires an EENTER, ERESUME or EEXIT leaf");
+  if (Leaf < 2) {
+    // TARGETINFO and KEYREQUEST both start on a 512-byte boundary in ELRANGE.
+    if (!EPC.Active || (R.GPR[3] & (ReportTargetAndKeyRequestAlignment - 1)) ||
+        !EPC.Active->contains(R.GPR[3]))
+      return Fault(13);
+    return invalid("enclave EREPORT and EGETKEY require platform key state");
+  }
   if (EPC.Active)
     return Fault(13);
   if (!EPC.X87)
@@ -512,7 +514,7 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
   } else {
     le::write64le(GPR + UserSPOffset, R.GPR[4]);
     le::write64le(GPR + UserBPOffset, R.GPR[5]);
-    R.GPR[1] = R.PC + 3;
+    R.GPR[1] = R.PC + ExpectedBytes.size();
     R.GPR[0] = CSSA;
     R.RFlags &= ~uint64_t(DebugOptIn ? 0x10000 : 0x10100);
     if (DebugOptIn && (R.RFlags & 0x100)) {
