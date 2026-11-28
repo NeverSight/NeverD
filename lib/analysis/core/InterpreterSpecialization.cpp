@@ -2454,13 +2454,23 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
     }
   }
   if (Root) {
-    std::set<uint64_t> Slots;
-    for (const auto &Domain : Incoming.FrameValueDomains)
-      Slots.insert(Domain.first);
     // A live physical return word is a bounded candidate, not an asserted
     // target. Prove its full current domain before carrying it to a successor.
-    Slots.insert(Frame.NativeReturnSlots.begin(),
-                 Frame.NativeReturnSlots.end());
+    // After a write that may alias it without a separation proof, its memory
+    // mixes the call's return address with stored bytes: that domain names no
+    // return target, and the refinement the write requested must prove the
+    // separation first, so neither a carried nor a new domain is proved.
+    const auto MixedReturnWord = [&](uint64_t Slot) {
+      return SawUnprovedNativeReturnStore &&
+             Frame.NativeReturnSlots.count(Slot);
+    };
+    std::set<uint64_t> Slots;
+    for (const auto &Domain : Incoming.FrameValueDomains)
+      if (!MixedReturnWord(Domain.first))
+        Slots.insert(Domain.first);
+    if (!SawUnprovedNativeReturnStore)
+      Slots.insert(Frame.NativeReturnSlots.begin(),
+                   Frame.NativeReturnSlots.end());
     const auto Hints =
         Refinement.FrameWordHints.find({Successor.Address, Successor.Mode});
     if (Hints != Refinement.FrameWordHints.end())
