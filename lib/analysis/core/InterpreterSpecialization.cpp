@@ -2454,17 +2454,30 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
     }
   }
   if (Root) {
-    std::set<uint64_t> Slots;
-    for (const auto &Domain : Incoming.FrameValueDomains)
-      Slots.insert(Domain.first);
     // A live physical return word is a bounded candidate, not an asserted
     // target. Prove its full current domain before carrying it to a successor.
-    Slots.insert(Frame.NativeReturnSlots.begin(),
-                 Frame.NativeReturnSlots.end());
+    // After a write that may alias it without a separation proof, its memory
+    // mixes the call's return address with stored bytes: that domain names no
+    // return target, and the refinement the write requested must prove the
+    // separation first, so no domain is proved for it, whether carried in,
+    // new or hinted.
+    const auto MixedReturnWord = [&](uint64_t Slot) {
+      return SawUnprovedNativeReturnStore &&
+             Frame.NativeReturnSlots.count(Slot);
+    };
+    std::set<uint64_t> Slots;
+    for (const auto &Domain : Incoming.FrameValueDomains)
+      if (!MixedReturnWord(Domain.first))
+        Slots.insert(Domain.first);
+    if (!SawUnprovedNativeReturnStore)
+      Slots.insert(Frame.NativeReturnSlots.begin(),
+                   Frame.NativeReturnSlots.end());
     const auto Hints =
         Refinement.FrameWordHints.find({Successor.Address, Successor.Mode});
     if (Hints != Refinement.FrameWordHints.end())
-      Slots.insert(Hints->second.begin(), Hints->second.end());
+      for (uint64_t Slot : Hints->second)
+        if (!MixedReturnWord(Slot))
+          Slots.insert(Slot);
     for (uint64_t Slot : Slots) {
       bool CompleteWord = false;
       if (State.hasMaterializedRegionRange(Root, Slot, 8)) {
@@ -4372,12 +4385,45 @@ bool Specializer::evaluate(int Id) {
         std::vector<ReturningCallFrameOutput> Outputs;
         Outputs.reserve(Policy.FrameOutputs.size());
         for (const auto &Output : Policy.FrameOutputs) {
-          if (!Output.Pointer.isReg() || Output.Pointer.Size != 8 ||
-              !Output.Bytes)
+          if (!Output.Bytes ||
+              (!Output.CallerStackOffset &&
+               (!Output.Pointer.isReg() || Output.Pointer.Size != 8)))
             return fail(SpecializationStatus::InvalidInput,
                         "invalid returning-call frame output location");
-          const SymRef Pointer =
-              State.read(SymSpace::Register, Output.Pointer.Offset, 8);
+          SymRef Pointer;
+          if (Output.CallerStackOffset) {
+            if (!chargeCallWork(8))
+              return false;
+            const SymRef ArgumentAddress = Ctx.mkAdd(
+                CallerStack, Ctx.mkConst(64, *Output.CallerStackOffset));
+            const auto ArgumentOffset =
+                frameOffset(Ctx, Exec.pathPredicate(), ArgumentAddress,
+                            FrameRoot, FrameOffsetProof::Required);
+            if (Failed)
+              return false;
+            if (!ArgumentOffset) {
+              discover(State, ArgumentAddress, FrameRoot,
+                       ControlDemand::Memory);
+              Refinement.PrecisionFailure = true;
+              return fail(SpecializationStatus::Unsupported,
+                          "returning-call stack argument requires an exact "
+                          "entry-relative address");
+            }
+            const auto &Bounds = *Options.EntryFrameBounds;
+            const int64_t Begin = static_cast<int64_t>(*ArgumentOffset);
+            if (Begin < Bounds.Begin || Begin >= Bounds.End ||
+                uint64_t{8} >
+                    static_cast<uint64_t>(Bounds.End) - *ArgumentOffset ||
+                !State.hasMaterializedRegionRange(FrameRoot, *ArgumentOffset,
+                                                  8))
+              return fail(SpecializationStatus::Unsupported,
+                          "returning-call stack argument requires a "
+                          "complete current frame pointer word");
+            Pointer = State.load(
+                Ctx.mkAdd(FrameRoot, Ctx.mkConst(64, *ArgumentOffset)), 8);
+          } else {
+            Pointer = State.read(SymSpace::Register, Output.Pointer.Offset, 8);
+          }
           const auto Offset =
               frameOffset(Ctx, Exec.pathPredicate(), Pointer, FrameRoot,
                           FrameOffsetProof::Required);

@@ -5,40 +5,12 @@ Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
 
 ## 1. Next action: CI on the current dev head
 
-- CI run `46127034325` was dispatched on `9132922fa5` and was running when
+- CI run `46172069857` was dispatched on `088cf78d1f` and was running when
   this was written; its repository checks passed. It is the first run to
-  cover:
-  - `4f54948cab`: `ELFDynamicRelocations.def` no longer forwards `__VA_ARGS__`
-    into the three-field `NEVERD_ELF_SYMBOL_VALUE`; MSVC's traditional
-    preprocessor passed it on as one argument (C4003 + C2059).
-  - `f63f4f96f2` and `aa4e382e91`: dispatch by value through own-label relative
-    tables (section 5).
-  - `b8180a4371`: Win64 keeps `%rsi` and `%rdi` across calls for own-label table
-    reads and the kept-register filter.
-  - `ccc4482612`: a table jump whose every label reads a kept register keeps its
-    whole table (gimli `FileEntry::clone`).
-  - `bdb0414213`: `OwnInteriorCall.IndirectTailMustRestoreTheParentsStack`
-    expects the x86-64 branch that `d59d652428` keeps when the frame is live.
-- The run before it, `46089267845` on `e0f1a7d18a`, was the first whose Linux
-  job finished the test profile within 6 h: 11 of 56149 failed. Besides the
-  known `XCPT4` x3 and `a64cgo0` x5 (#2705 has since fixed the latter) they were the
-  `OwnInteriorCall` case above and two contributor tests that dev had already
-  fixed (`NeverDSemanticCAPI.LegacySimplificationRemainsMBAOnly` by #2725,
-  `LoadDebugInfoTest.CheckedInNoUUIDDSYMDoesNotAuthenticateSemanticCapabilities`
-  by #2732). Its Windows job failed only in `ELFDynamicRelocations.def`, and
-  its macOS job ran out of runner disk.
-- The run between them, `46121670615` on `05aa3730b7`, stopped in the
-  repository checks: #2734, #2737 and #2738 had not claimed the data-pointer
-  scan surfaces in `docs/capabilities.json`, which #2740 then did, and every
-  build and test job was skipped.
-- Its macOS job ran out of runner disk again (`ld: write() failed,
-  errno=28`).
-- When `46127034325` ends, dispatch once more on the dev head, which adds
-  `184d0b09d9` and `1bad7c4d9e` (section 2) and two DWARF-path fixes:
+  cover `184d0b09d9` and `1bad7c4d9e` (section 2) and two DWARF-path fixes:
   - `a54c0b3c53`: a call argument typed by its callee's declaration prints
     the frame address its variable names (`placeVarText`), as every other
-    use does.
-    It passed a local that nothing assigns: Go's
+    use does. It passed a local that nothing assigns: Go's
     `internal_strconv_FormatInt` handed `formatBase10` an unassigned `t16_18`
     for the buffer it had just zeroed.
   - `8f1bb016a4`: a line-tables-only DWARF unit (Rust's `-Cdebuginfo=1`
@@ -47,7 +19,25 @@ Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
     from 87972 to 30206 unknown markers, and every function the change
     touches renders as it does without DWARF, apart from identifier
     spellings.
-  Dispatch with:
+- When it ends, dispatch once more on the dev head, which adds `218e0c9072` (the
+  outlined caller-frame fix, section 4) and `86623fc348` (the interpreter return-word
+  fix below).
+- The run before it, `46127034325` on `9132922fa5`, was the first to cover
+  the own-label table work (`f63f4f96f2`, `aa4e382e91`, `b8180a4371`,
+  `ccc4482612`, `bdb0414213`; section 5): Linux failed 5 of 56166
+  (`XCPT4` x3 and the native-CPU
+  `PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/1`
+  and `/2`), macOS ran out of runner disk (`ld: write() failed, errno=28`)
+  again, and Windows hit the 6 h cap. `46089267845` on `e0f1a7d18a` was the
+  first whose Linux job finished within 6 h (11 of 56149 failed, since fixed
+  or known), and `46121670615` stopped in the repository checks.
+- `86623fc348`: #2662 proved the domain of a live native return word on every edge,
+  also after a write that may alias the word without a separation proof, and
+  carried the mixture to the RET as seven partially zeroed return addresses.
+  `InterpreterMachineRegionSourceTest.BoundedCopyDiscoversPointerAndCountContexts`
+  then dispatched to them instead of refining, and failed on the context
+  limit; it passes again, with #2662's own test.
+- Dispatch with:
   `git push -f origin <head>:refs/heads/ci/return-contracts`, then
   `gh workflow run ci.yml --repo NeverSight/NeverD --ref ci/return-contracts -f use_prebuilt_llvm=true`.
   Run one CI at a time and do not cancel a running one.
@@ -185,26 +175,20 @@ typed call argument printed.
   are the open part of the Go call contract work.
 - The LLVM C whole-image route refuses the x86-64 Linux Rust probes
   ("refusing stale-address fallback") and prints no function.
-- `InterpreterMachineRegionSourceTest.BoundedCopyDiscoversPointerAndCountContexts`
-  (`NeverDInterpreterMachineStateTests`) fails on dev since #2662
-  ("specialization context budget exhausted" at `0x140001031`; CI passed it
-  on `9132922fa5`). A relinked bisect over `InterpreterSpecialization.cpp`
-  puts it on #2662's four lines in `Specializer::projectEdge`, which prove
-  the live native return slot's domain on every edge. On most edges that
-  word is one constant, on a few it has seven candidates or no complete
-  domain, and the context key (`ReturnSlots`, read from the proved frame
-  bytes) then differs at the same address, so contexts split until the
-  per-address limit.
-- After the printer fix, 178 functions of the 608 corpus, census and
-  coverage images still read a temporary that nothing assigns (291 before):
-  Windows EH outputs (MSVC SEH and C++ EH probes, mingw, clang-cl, ARM
-  `xcpt4`), Go windows-amd64 (7 and 6 functions) and gawk (8). The gawk
-  case at `0x20FE6` is no wrong code: `writeStmts` drops the reload after a
+- After the printer fix, 31 functions of the 608 corpus, census and
+  coverage images still read a temporary that nothing assigns (144 before
+  it): the MSVC x64 C++ EH probes' catch continuations (16, the `return t39`
+  above), gawk (8), `xcpt4` on ARM32 (4: call arguments `t12_3` and
+  `t12_10`) and on clang-cl AArch64 (2: `v268 = t20_18`), and pcre2's
+  `0x860` (1). Count them with comments stripped as well as strings: the
+  exception comment's `encoding=x64-unwind-v1` read as a use of `v1` and
+  once inflated the count to 178. The gawk case at `0x20FE6` is no wrong
+  code: `writeStmts` drops the reload after a
   call the whole image proves never returns (`sub_84D00`, gawk's fatal
   error), and the `if` after it prints only because its body holds a label
   other paths jump to, so its condition, which reads the reload, is never
   evaluated. Printing such a condition-only path as dead would make it
-  read clean; the Windows EH ones still need a cause each.
+  read clean; the others still need a cause each.
 - Three `NeverDLiftTests` cases fail on dev since `2f84583e1b` ("Preserve
   open Win64 integer call arguments in ordinary HighC", which declares such
   callees through `__NEVERD_WIN64_OPEN`):
