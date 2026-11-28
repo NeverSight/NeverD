@@ -87,6 +87,15 @@ class WarmLaunchAnalysis(unittest.TestCase):
             path.write_text("".join(json.dumps(r) + "\n" for r in rows))
             self.assertEqual(current["groups"], report.summarize(path, draws=8)["groups"])
 
+    def test_file_residency_distinguishes_page_replacement_from_net_change(self):
+        before = {"a": (1, 2, 0b110), "b": (3, 4, 0)}
+        after = {"a": (7, 8, 0b011), "b": (9, 10, 0)}
+        changes = launch.macos_file_pages.changes(before, after)
+        self.assertEqual(changes["a"], {"before_ticks": [1, 2], "at_entry_ticks": [7, 8],
+                                        "resident_before": 2, "resident_at_entry": 2,
+                                        "became_resident": 1, "became_nonresident": 1})
+        self.assertEqual(changes["b"]["became_resident"], 0)
+
     def test_ambient_conditions_measured_independently(self):
         def classify(name, before, during, after):
             return report.load_class(dict(condition=name, before=before, during=during, after=after))
@@ -176,6 +185,7 @@ class WarmLaunchBoundaries(unittest.TestCase):
         subprocess.run([*cc, "-DNEVERD_WARM_ENTRY", "-c", source, "-o", entry], check=True)
         fixture = cls.root / "delay.c"
         fixture.write_text("""
+#include <fcntl.h>
 #include <stdint.h>
 #include <time.h>
 #include <pthread.h>
@@ -186,8 +196,17 @@ static void delay(const char *name) {
   const char *phase = getenv("TEST_LAUNCH_PHASE");
   if (phase && strcmp(phase, name) == 0) usleep(35000);
 }
+static void read_fixture(const char *phase) {
+  const char *name = getenv(phase);
+  if (name) {
+    char byte;
+    int fd = open(name, O_RDONLY);
+    if (fd < 0 || pread(fd, &byte, 1, 0) != 1 || close(fd)) abort();
+  }
+}
 static void *worker(void *arg) { return arg; }
 __attribute__((constructor)) static void initialize(void) {
+  read_fixture("READ_BEFORE_MAIN");
   delay("pre");
   const char *phase = getenv("TEST_LAUNCH_PHASE");
   if (phase && strcmp(phase, "joined") == 0) {
@@ -201,7 +220,7 @@ __attribute__((constructor)) static void initialize(void) {
   }
 }
 __attribute__((destructor)) static void finish(void) { delay("teardown"); }
-int main(void) { delay("main"); return 0; }
+int main(void) { read_fixture("READ_IN_MAIN"); delay("main"); return 0; }
 """)
         cls.exe = cls.root / "fixture"
         subprocess.run([*cc, fixture, entry, "-Wl,-e,_neverd_warm_entry", "-o", cls.exe], check=True)
@@ -230,6 +249,39 @@ int main(void) { delay("main"); return 0; }
                 gate = row["probe_to_gate_ms"] + row["gate_to_observer_ms"]
                 self.assertGreaterEqual(upper, minimum)
                 self.assertGreaterEqual(lower + gate, minimum)
+
+    def test_file_observer_stops_before_main_and_leaves_control_pages_cold(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            source.write_bytes(os.urandom(4 * os.sysconf("SC_PAGE_SIZE")))
+            files = {k: root / k for k in ("early", "late", "control")}
+            for path in files.values():
+                subprocess.run(["cp", "-c", source, path], check=True)
+            env = dict(os.environ, READ_BEFORE_MAIN=str(files["early"]), READ_IN_MAIN=str(files["late"]))
+            row = launch.observe(self.clock, [str(self.accounted)], env, True, root / "stderr",
+                                 entry_counters=True, entry_files=files.items())
+            self.assertLess(row["birth_ticks"], row["entry_ticks"])
+            self.assertGreater(row["pid"], 0)
+            self.assertEqual(row["page_size"], os.sysconf("SC_PAGE_SIZE"))
+            summary = report.entry_tail([row])["file_pages"]["slowest_mean"]
+            for name, stats in row["file_pages"].items():
+                self.assertEqual(summary[name]["became_resident"], stats["became_resident"])
+                self.assertEqual(stats["inode"], files[name].stat().st_ino)
+                self.assertEqual(stats["resident_before"], 0)
+                self.assertLessEqual(stats["before_ticks"][1], row["birth_ticks"])
+                self.assertGreaterEqual(stats["at_entry_ticks"][0], row["entry_ticks"])
+                if name == "early":
+                    self.assertGreater(stats["became_resident"], 0)
+                else:
+                    self.assertEqual(stats["became_resident"], 0)
+
+    def test_watching_two_names_for_one_file_rejects_the_sample(self):
+        path = self.root / "alias"
+        os.link(self.exe, path)
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            launch.observe(self.clock, [str(self.accounted)], os.environ, True, self.root / "stderr",
+                           entry_counters=True, entry_files=[("a", self.exe), ("b", path)])
 
     def test_joined_initializer_thread_prevents_wall_partition(self):
         with self.assertRaisesRegex(ValueError, "initializer threads"):

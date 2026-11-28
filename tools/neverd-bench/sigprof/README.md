@@ -157,6 +157,23 @@ launches. Specific SDK operations require a separate loader measurement.
 The stock CLI provides the full-command P95 in both modes. The accounting
 probe requires a single thread throughout initialization.
 
+Use `--entry-files` to sample the SDK and the private executable before spawn
+and again while the child is blocked at entry. Add `LABEL=PATH` arguments for
+other mapped files, including each verified shared-cache subfile. The raw rows
+record file identities, the system page size, the counts of pages entering and
+leaving residency, and the timestamp bounds of each scan. The entry-tail
+report gives mean gains and losses per file for its slow and middle groups.
+Full command timings come from the stock executable.
+
+Resident pages belong to the file across processes. Read-ahead can bring in
+more pages than the child faults on, and another process can change shared
+files during a scan. For a controlled reproduction, use private copies,
+confirm their loaded identities, vary one file's initial residency at a time,
+and keep a warm and an untouched-file control. To attribute individual disk
+reads to a particular launch, correlate a file-backed kernel trace with its
+recorded PID and birth-to-entry Mach ticks from the same boot. Each row
+includes the number of milliseconds per tick.
+
 A separate `DYLD_PRINT_SEGMENTS` trace can time the SDK's segment mappings.
 In Apple's dyld, the SDK's `Mapping` line follows library validation and each
 segment line follows its mapping. Verbose logging changes launch time, so

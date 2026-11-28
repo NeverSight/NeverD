@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
+#include "macos-file-pages.h"
 #include <sys/proc_info.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -102,17 +102,13 @@ static void finish(struct observer *obs, const char *phase, uint64_t start) {
 static void residency(int fd, size_t size) {
   size_t page_size = (size_t)getpagesize();
   size_t pages = (size - 1) / page_size + 1;
-  void *mapping = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
-  if (mapping == MAP_FAILED)
-    err(1, "mmap for mincore");
-  char *states = malloc(pages);
-  if (!states || mincore(mapping, size, states))
-    err(1, "mincore");
+  unsigned char *states = malloc(pages);
+  if (!states || file_page_residency(fd, size, states))
+    err(1, "file page residency");
   size_t resident = 0;
   for (size_t i = 0; i < pages; ++i)
-    resident += (states[i] & MINCORE_INCORE) != 0;
+    resident += states[i];
   free(states);
-  munmap(mapping, size);
   printf("residency %zu %zu\n", resident, pages);
 }
 
