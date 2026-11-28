@@ -1,7 +1,7 @@
 # CLAUDE_TODO
 
 Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
-(dev at `8f1bb016a4`). Items are ordered by what to do next.
+(dev at `779218e5e2`). Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
@@ -20,8 +20,15 @@ Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
     touches renders as it does without DWARF, apart from identifier
     spellings.
 - When it ends, dispatch once more on the dev head, which adds `218e0c9072` (the
-  outlined caller-frame fix, section 4) and `86623fc348` (the interpreter return-word
-  fix below).
+  outlined caller-frame fix, section 4), `86623fc348` and `6a40c168a7` (the
+  interpreter return-word fix below), and two LLVM C fixes:
+  - `14a742416c`: the integer-slice pass gave a switch join two values for
+    one predecessor block; the projection failed verification and 11 corpus
+    whole-image LLVM C units printed nothing (all Linux Rust x86-64 probes,
+    two Windows Rust DLLs, an LDC D program).
+  - `779218e5e2`: a definition whose IR fails verification is left out and
+    named, as one whose C throws is; the C API no longer ignores a failed
+    emission and prints an empty unit.
 - The run before it, `46127034325` on `9132922fa5`, was the first to cover
   the own-label table work (`f63f4f96f2`, `aa4e382e91`, `b8180a4371`,
   `ccc4482612`, `bdb0414213`; section 5): Linux failed 5 of 56166
@@ -173,8 +180,12 @@ typed call argument printed.
   outgoing area), in about 40 functions of each Go image (41 in
   `eh_probe-go1.26.5-linux-amd64-exe-cgo0-symtab-opt`). Go's stack results
   are the open part of the Go call contract work.
-- The LLVM C whole-image route refuses the x86-64 Linux Rust probes
-  ("refusing stale-address fallback") and prints no function.
+- LLVM C whole-image units of the Linux Rust x86-64 probes print again
+  (`14a742416c`: the cause was a PHI the integer-slice pass broke, not the
+  stale-address refusals). Each still leaves out about 30 functions the
+  LLVM emitter refuses: "ambiguous reachable read-only table-base
+  address", "read-only table address ... has an unproved runtime offset",
+  "relocatable code-address value ...".
 - After the printer fix, 31 functions of the 608 corpus, census and
   coverage images still read a temporary that nothing assigns (144 before
   it): the MSVC x64 C++ EH probes' catch continuations (16, the `return t39`
