@@ -11,6 +11,7 @@ SECTIONS {
   } :code
   __eh_frame_hdr_start = 0;
   __eh_frame_hdr_end = 0;
+  .gcc_except_table : { KEEP(*(.gcc_except_table*)) } :code
   .rodata : { *(.rodata*) } :code
   . = ALIGN(0x10000);
   .MIPS.abiflags : { *(.MIPS.abiflags) } :data

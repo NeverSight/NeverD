@@ -394,7 +394,7 @@ replacement section to that size with MIPS16 NOPs. The function symbol
 keeps its shorter size. The original object and final link layout are
 reused, including the original linker's alignment bytes after the function.
 
-The r17 and r18 PIC upgrades keep each release's original direct C caller
+The r17, r18 and r19 PIC upgrades keep each release's original direct C caller
 and startup objects and assemble the replacement from compiler-generated
 text. Each covers 26 ABI, ISA and byte-order combinations across R2 and R6.
 For compressed
@@ -479,6 +479,25 @@ runs in both modes. A larger frame with the same code extent runs in
 `section` mode. Its loaded unwind record changes outside the function, so
 `inplace` rejects the update and preserves the prior output. Removing just
 the function's unwind record causes the guest to report the missing frame.
+With `--with-cleanups`, the workflow adds 12 Release 6 frame walks across
+classic MIPS and microMIPS, using the target's NaN2008 libc headers. All
+26 profiles also run the fork's unwinder and C exception personality. An
+uncaught search leaves both cleanup values untouched. A forced unwind then records them in order from the callee and then
+from the replacement. The original returns 41 and both replacements return 73.
+Compiling the replacement without a cleanup table leaves its unwind frame
+present and returns 184. The test checks the loaded exception table and the
+frame's reference to it before running each file.
+
+With `--with-cxx`, a static o32 little-endian glibc program calls a MIPS16
+function that catches an `int` thrown by a classic MIPS helper.
+The guest checks the backtrace and one destructor invocation. The original
+returns 41, and both relinked programs return 73. Changing the catch type to
+`long` makes the outer classic handler run and return 181. That change also
+changes loaded exception data, so only the section update fits the contract.
+The suite runs these cases with GNU libsupc++ using both GNU libgcc and the
+fork's libunwind. Both layouts keep glibc's local entry symbol at its original
+address while placing the updated function in its own section.
+
 Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
 sysroot paths and its `execute` command to replay the generated files.
 

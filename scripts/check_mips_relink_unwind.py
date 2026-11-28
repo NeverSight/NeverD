@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Relink and execute source-built MIPS programs that walk their own DWARF frames."""
+"""Relink and execute source-built MIPS programs with DWARF frame walks and exception cleanups."""
 
 import argparse
 from dataclasses import replace
@@ -10,20 +10,32 @@ import shutil
 import stat
 import tempfile
 
-from check_mips_elf_relink import ABIS, FIXTURES, MODES, Profile, c_target_flags, digest, encode, run, verify_elf_profile
+from check_mips_elf_relink import ABIS, FIXTURES, MODES, Profile, c_target_flags, digest, encode, execute_image, run, verify_elf_profile
+from mips_relink_cxx import build_typed_cxx, execute_typed_cxx
 
 SOURCES = FIXTURES / "unwind"
 EXITS = {"original": 41, "section": 73, "inplace": 73, "larger-section": 89,
          "direct-larger-inplace": 89, "missing-frame": 170}
+CLEANUP_EXITS = {"original": 41, "section": 73, "inplace": 73, "no-cleanup": 184}
 
 
-def encodings(abi):
-    return ("classic", "micromips", "mips16") if abi == "o32" else ("classic", "micromips")
+def runtime_profiles(include_r6):
+    for abi in ABIS:
+        for little in (False, True):
+            for release in ((2, 6) if include_r6 else (2,)):
+                profile = Profile(abi, little, release=release)
+                group = profile.name + ("-r6" if release == 6 else "")
+                encodings = ("classic", "micromips")
+                if abi == "o32" and release == 2:
+                    encodings += ("mips16",)
+                yield profile, group, encodings
 
 
 def compile_runtime(args, profile, build):
     runtime = args.llvm / "libunwind"
     arch, env, _ = ABIS[profile.abi]
+    if profile.release == 6:
+        arch = f"mipsisa{profile.release_isa_bits}r6"
     sysroot = args.headers / (arch + ("el" if profile.little else "") + "-linux-" + env)
     flags = [*c_target_flags(profile), "-fno-optimize-sibling-calls", "-funwind-tables",
              "-nostdinc", "-isystem", args.llvm / "clang/lib/Headers", "-isystem", sysroot / "include",
@@ -40,14 +52,38 @@ def compile_runtime(args, profile, build):
     return [build / name for name, _, _ in sources], flags
 
 
-def link_profile(args, profile, build, out, runtime, flags):
-    source = SOURCES / "calc.c"
+def compile_cleanup_runtime(args, build, runtime, flags):
+    unwind = args.llvm / "libunwind/src"
+    builtins = args.llvm / "compiler-rt/lib/builtins"
+    personality = builtins / "gcc_personality_v0.c"
+    # The cleanup driver supplies the same entry point as the frame-walk driver.
+    objects = [obj for obj in runtime if obj.name != "driver.o"]
+    # compiler-rt passes __FILE__ to its abort helper. The loaded string must
+    # agree for objects built under different host checkout paths.
+    sources = [(unwind / "UnwindLevel1.c", []), (unwind / "UnwindLevel1-gcc-ext.c", []),
+               (personality, [f"-fmacro-prefix-map={personality}={personality.name}"]),
+               (builtins / "int_util.c", []),
+               (SOURCES / "cleanup_driver.c", ["-fexceptions"])]
+    for source, options in sources:
+        obj = build / (source.stem + ".o")
+        run([args.clang, *flags, *options, "-c", source, "-o", obj])
+        objects.append(obj)
+    return objects
+
+
+def link_profile(args, profile, build, out, runtime, flags, *, cleanup=False):
     if profile.isa != "classic":
         flags = [*flags, "-mips16" if profile.isa == "mips16" else "-mmicromips", "-mlong-calls"]
-    for name, frames, bias in (("calc", 8, 34), ("updated", 8, 66), ("larger", 16, 82), ("missing", 8, 66)):
-        no_table = ["-fno-unwind-tables", "-fno-asynchronous-unwind-tables"] if name == "missing" else []
-        run([args.clang, *flags, *no_table, f"-DFRAME_WORDS={frames}", f"-DBIAS={bias}",
-             "-c", source, "-o", build / (name + ".o")])
+    if cleanup:
+        for name, bias in (("calc", 29), ("updated", 61), ("no-cleanup", 61)):
+            exceptions = "-fno-exceptions" if name == "no-cleanup" else "-fexceptions"
+            run([args.clang, *flags, exceptions, f"-DBIAS={bias}", "-c", SOURCES / "cleanup.c",
+                 "-o", build / (name + ".o")])
+    else:
+        for name, frames, bias in (("calc", 8, 34), ("updated", 8, 66), ("larger", 16, 82), ("missing", 8, 66)):
+            no_table = ["-fno-unwind-tables", "-fno-asynchronous-unwind-tables"] if name == "missing" else []
+            run([args.clang, *flags, *no_table, f"-DFRAME_WORDS={frames}", f"-DBIAS={bias}",
+                 "-c", SOURCES / "calc.c", "-o", build / (name + ".o")])
 
     base = 0x120000000 if profile.abi == "n64" else 0x400000
     template = (SOURCES / "layout.ld.in").read_text()
@@ -80,6 +116,10 @@ def link_profile(args, profile, build, out, runtime, flags):
         if digest(output) != digest(reference):
             raise ValueError(f"{out.name}: {mode} differs from the direct link")
 
+    if cleanup:
+        link("inplace", "no-cleanup.o", out / "no-cleanup.elf")
+        return {name: digest(out / (name + ".elf")) for name in CLEANUP_EXITS}
+
     encode(manifest_path, {**manifest, "replacement": "larger.o"})
     output = out / "larger-section.elf"
     patch("section", output)
@@ -98,25 +138,33 @@ def link_profile(args, profile, build, out, runtime, flags):
 
 
 def build_all(args):
-    products = {}
+    products, cleanups = {}, {}
     with tempfile.TemporaryDirectory(prefix="mips unwind ") as root:
-        for abi in ABIS:
-            for little in (False, True):
-                classic = Profile(abi, little)
-                shared = Path(root) / classic.name
-                shared.mkdir()
-                runtime, flags = compile_runtime(args, classic, shared)
-                for isa in encodings(abi):
-                    profile = replace(classic, isa=isa)
-                    name = f"{isa}-{classic.name}"
-                    build, output = shared / isa, args.root / name
-                    build.mkdir()
-                    output.mkdir(parents=True, exist_ok=True)
-                    products[name] = link_profile(args, profile, build, output, runtime, flags)
+        for classic, group, encodings in runtime_profiles(args.with_cleanups):
+            shared = Path(root) / group
+            shared.mkdir()
+            runtime, flags = compile_runtime(args, classic, shared)
+            if args.with_cleanups:
+                cleanup_runtime = compile_cleanup_runtime(args, shared, runtime, flags)
+            for isa in encodings:
+                profile = replace(classic, isa=isa)
+                name = f"{isa}-{group}"
+                build, output = shared / isa, args.root / name
+                build.mkdir()
+                output.mkdir(parents=True, exist_ok=True)
+                products[name] = link_profile(args, profile, build, output, runtime, flags)
+                if args.with_cleanups:
+                    cleanup_build, cleanup_output = build / "cleanup", args.root / "cleanup" / name
+                    cleanup_build.mkdir()
+                    cleanup_output.mkdir(parents=True, exist_ok=True)
+                    cleanups[name] = link_profile(args, profile, cleanup_build, cleanup_output,
+                                                  cleanup_runtime, flags, cleanup=True)
     encode(args.root / "unwind-products.json", products)
+    if args.with_cleanups:
+        encode(args.root / "cleanup/unwind-products.json", cleanups)
 
 
-def inspect_frame(image, profile, case):
+def inspect_frame(image, profile, case, *, cleanup):
     from elftools.dwarf.callframe import FDE
 
     verify_elf_profile(image, profile, "ET_EXEC")
@@ -129,6 +177,16 @@ def inspect_frame(image, profile, case):
     frames = [f for f in table if isinstance(f, FDE) and (f["initial_location"] & ~1) == start]
     if [f["address_range"] for f in frames] != ([] if case == "missing-frame" else [size]):
         raise ValueError(f"{profile.name}: unexpected frame coverage for {case}")
+    if cleanup:
+        table = image.get_section_by_name(".gcc_except_table")
+        if not table or not any(s["p_type"] == "PT_LOAD" and s.section_in_segment(table) for s in image.iter_segments()):
+            raise ValueError(f"{profile.name}: missing loaded .gcc_except_table")
+        lsda = frames[0].lsda_pointer
+        if case == "no-cleanup":
+            if lsda is not None:
+                raise ValueError(f"{profile.name}: disabled cleanup still has an LSDA")
+        elif lsda is None or not table["sh_addr"] <= lsda < table["sh_addr"] + table["sh_size"]:
+            raise ValueError(f"{profile.name}/{case}: frame does not reference the loaded exception table")
     code = image.get_section(calc["st_shndx"])
     offset = start - code["sh_addr"]
     return start, code.name, code.data()[offset:offset + size]
@@ -158,48 +216,47 @@ def check_loaded_difference(original, alternative, address, size):
             raise ValueError(f"{alternative}: larger frame did not change loaded unwind data")
 
 
-def execute_all(args):
+def execute_suite(root, *, include_r6, cleanup=False):
     from elftools.elf.elffile import ELFFile
     from mips_elf_runtime import run_micromips64
 
-    manifests = json.loads((args.root / "unwind-products.json").read_text())
+    exits = CLEANUP_EXITS if cleanup else EXITS
+    manifests = json.loads((root / "unwind-products.json").read_text())
     results = {}
-    for abi in ABIS:
-        for little in (False, True):
-            classic = Profile(abi, little)
-            for isa in encodings(abi):
-                profile = replace(classic, isa=isa)
-                name = f"{isa}-{classic.name}"
-                row, functions = {}, {}
-                for case, expected in EXITS.items():
-                    path = args.root / name / (case + ".elf")
-                    if digest(path) != manifests[name][case]:
-                        raise ValueError(f"{name}/{case}: file digest changed")
-                    with path.open("rb") as stream:
-                        image = ELFFile(stream)
-                        functions[case] = inspect_frame(image, profile, case)
-                        if isa == "micromips":
-                            run_micromips64(image, profile.release, profile.exit_nr, expected, instruction_limit=1500000)
-                        else:
-                            qemu = {"o32": "mips", "n32": "mipsn32", "n64": "mips64"}[abi]
-                            path.chmod(0o755)
-                            cpu = ["-cpu", "74Kf"] if isa == "mips16" else []
-                            run(["qemu-" + qemu + ("el" if little else ""), *cpu, path], expected=expected)
-                    row[case] = expected
-                original = functions["original"]
-                for case in ("section", "larger-section"):
-                    if functions[case][1] != ".calc.update" or functions[case][0] == original[0]:
-                        raise ValueError(f"{name}/{case}: misplaced function")
-                if (functions["inplace"][:2] != original[:2] or functions["missing-frame"] != functions["inplace"]
+    for classic, group, encodings in runtime_profiles(include_r6):
+        for isa in encodings:
+            profile = replace(classic, isa=isa)
+            name = f"{isa}-{group}"
+            row, functions = {}, {}
+            for case, expected in exits.items():
+                path = root / name / (case + ".elf")
+                if digest(path) != manifests[name][case]:
+                    raise ValueError(f"{name}/{case}: file digest changed")
+                with path.open("rb") as stream:
+                    image = ELFFile(stream)
+                    functions[case] = inspect_frame(image, profile, case, cleanup=cleanup)
+                    if isa == "micromips":
+                        run_micromips64(image, profile.release, profile.exit_nr, expected, instruction_limit=4000000 if cleanup else 1500000)
+                    else:
+                        execute_image(path, image, profile, expected)
+                row[case] = expected
+            original = functions["original"]
+            for case in (("section",) if cleanup else ("section", "larger-section")):
+                if functions[case][1] != ".calc.update" or functions[case][0] == original[0]:
+                    raise ValueError(f"{name}/{case}: misplaced function")
+            if functions["inplace"][:2] != original[:2]:
+                raise ValueError(f"{name}: in-place replacement moved")
+            if not cleanup:
+                if (functions["missing-frame"] != functions["inplace"]
                         or len(functions["direct-larger-inplace"][2]) != len(original[2])):
-                    raise ValueError(f"{name}: unexpected in-place code or missing-frame control")
-                directory = args.root / name
+                    raise ValueError(f"{name}: unexpected code in frame controls")
+                directory = root / name
                 check_loaded_difference(directory / "original.elf", directory / "direct-larger-inplace.elf",
                                         original[0], len(original[2]))
-                results[name] = row
-    if set(results) != set(manifests) or any(set(row) != EXITS.keys() for row in manifests.values()):
+            results[name] = row
+    if set(results) != set(manifests) or any(set(row) != exits.keys() for row in manifests.values()):
         raise ValueError("Unexpected unwind profile or executable in the manifest")
-    encode(args.root / "unwind-execution.json", results)
+    encode(root / "unwind-execution.json", results)
 
 
 def main():
@@ -208,19 +265,30 @@ def main():
     build = commands.add_parser("build")
     build.add_argument("--root", required=True, type=Path)
     build.add_argument("--llvm", required=True, type=Path, help="checkout of the pinned NeverSight LLVM fork")
-    build.add_argument("--headers", required=True, type=Path, help="directory containing the six target sysroots")
+    build.add_argument("--headers", required=True, type=Path, help="target sysroots, including the R6 sysroots with --with-cleanups")
     for tool in ("clang", "lld", "neverd"):
         build.add_argument("--" + tool, required=True, type=Path)
     execute = commands.add_parser("execute")
     execute.add_argument("--root", required=True, type=Path)
+    for command in (build, execute):
+        command.add_argument("--with-cxx", action="store_true",
+                             help="exercise typed MIPS16 exceptions with the static o32 little-endian GNU C++ runtime")
+        command.add_argument("--with-cleanups", action="store_true",
+                             help="include Release 6 frame walks and run exception cleanups for all profiles")
     args = parser.parse_args()
     if args.action == "build":
         # The relink CLI runs LLD in the manifest's input directory.
         # Keep the ld.lld driver name when the executable is a symlink to lld.
         args.lld = args.lld.absolute()
         build_all(args)
+        if args.with_cxx:
+            build_typed_cxx(args)
     else:
-        execute_all(args)
+        execute_suite(args.root, include_r6=args.with_cleanups)
+        if args.with_cleanups:
+            execute_suite(args.root / "cleanup", include_r6=True, cleanup=True)
+        if args.with_cxx:
+            execute_typed_cxx(args.root / "typed-cxx")
 
 
 if __name__ == "__main__":
