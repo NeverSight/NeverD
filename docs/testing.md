@@ -21825,7 +21825,9 @@ the same with arm64's `[x28, #48]`, where the call may change R28: it reads
 the goroutine at its entry and again after the call.
 `GoInternalABI.AClosureReadsTheContextItsCallerPasses` lifts a closure that adds
 two words it loads through RDX, and its arm64 twin through R26: its C reads
-the register at the entry and traps nowhere.
+the register at the entry and traps nowhere. These three also lift their
+images for source, and LLVM C reads each register as HighC does, with no MSVC
+block.
 `GoAssembly.AssemblyEnteredAsAClosureReadsItsContext` lifts internal-ABI
 assembly that loads a word through the context register on x86-64 and arm64:
 it reads the register the same way.

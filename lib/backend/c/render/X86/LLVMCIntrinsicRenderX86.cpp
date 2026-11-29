@@ -16,6 +16,7 @@
 #include "X86SegmentMemory.h"
 #include "X86SystemRegister.h"
 
+#include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
@@ -644,6 +645,14 @@ InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
     if (IsStructReturn || ResultLive || !Args.empty())
       throw std::runtime_error("unsupported INT1 inline assembly contract");
     return {"__asm__ volatile(\"" + AsmStr + "\" ::: \"memory\");\n", false};
+  }
+  // A register Go's internal ABI reserves, read as HighC reads it.
+  if (const auto Read = goRegisterReadOfAssembly(AsmStr, TheArch)) {
+    if (IsStructReturn || !Args.empty())
+      throw std::runtime_error("unsupported Go register read contract");
+    return {(ResultLive && !ResultName.empty() ? ResultName + " = " : "") +
+                goRegisterReadC(*Read) + ";\n",
+            false};
   }
   // A value-returning `int $$N`, as MedLLVM emits it with register operands.
   {
