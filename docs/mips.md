@@ -525,8 +525,23 @@ and preserves the previous output. Each configuration runs with the GNU
 libsupc++ personality and both the fork's libunwind and GNU libgcc. Both
 layouts keep glibc's local entry symbol at its original address.
 
+The r19-to-r20 C++ upgrade also runs all 26 configurations. In the 12 classic
+configurations, the r19 caller, runtime and original ELF can be retained for
+both modes. The r20 replacement is compiled with `-fno-ident`. In the test
+layout an additional compiler string in `.comment` otherwise moves the section
+table and changes its offset in the loaded ELF header.
+
+In MIPS16 and microMIPS, r20 also changes the loaded exception tables. An
+r19 image with the GNU unwinder can take the r20 replacement in `section`
+mode. With the r19 fork unwinder the exception terminates the program.
+For both update modes, keep the r19 caller object and rebuild the callee and
+its exception tables with r20. When using fork libunwind, rebuild it with r20
+as well. The resulting baseline and both updates pass the same catch and
+destructor checks in all 14 compressed configurations.
+
 Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
 sysroot paths and its `execute` command to replay the generated files.
+Use `upgrade-cxx` and `execute-cxx-upgrade` for the r19 caller checks.
 
 ## Implementation boundaries
 

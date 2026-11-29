@@ -30,15 +30,20 @@ def typed_profiles(coverage):
                     yield replace(profile, isa="micromips"), Path("typed-cxx") / ("micromips-" + name)
 
 
-def build_typed_group(args, profiles, sdk):
+def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=None):
     profile = profiles[0][0]
-    runtime = args.llvm / "libunwind"
+    original_clang, original_lld, original_llvm = original_tools or (args.clang, args.lld, args.llvm)
+    caller_clang, caller_llvm = caller_tools or (original_clang, original_llvm)
+    runtime = original_llvm / "libunwind"
     target = profile.linux_sysroot
     abi = {"o32": "32", "n32": "n32", "n64": "64"}[profile.abi]
     flags = ["--target=" + target, "-mabi=" + abi, "-march=" + profile.cpu, "-O2", "-fPIC",
-             "-ffunction-sections", "-fdata-sections", "-funwind-tables", "-fno-optimize-sibling-calls",
-             "-nostdinc", "-isystem", args.llvm / "clang/lib/Headers", "-isystem",
-             args.headers / target / "include", "-I", runtime / "include"]
+             "-ffunction-sections", "-fdata-sections", "-funwind-tables", "-fno-optimize-sibling-calls"]
+
+    def includes(llvm):
+        return ["-nostdinc", "-isystem", llvm / "clang/lib/Headers", "-isystem",
+                args.headers / target / "include", "-I", llvm / "libunwind/include"]
+
     archives = [sdk / name for name in ("libsupc++.a", "libgcc.a", "libgcc_eh.a", "libc.a")]
     with tempfile.TemporaryDirectory(prefix="mips typed unwind ") as temp:
         build = Path(temp)
@@ -48,7 +53,7 @@ def build_typed_group(args, profiles, sdk):
             obj = build / (Path(name).stem + ".o")
             options = (["-std=c++17", "-fno-rtti", "-fno-exceptions", "-fno-threadsafe-statics",
                         "-fno-use-cxa-atexit"] if name.endswith(".cpp") else [])
-            run([args.clang, *flags, "-D_GNU_SOURCE", "-D_LIBUNWIND_IS_BAREMETAL",
+            run([original_clang, *flags, *includes(original_llvm), "-D_GNU_SOURCE", "-D_LIBUNWIND_IS_BAREMETAL",
                  "-D_LIBUNWIND_IS_NATIVE_ONLY", "-DNDEBUG", *options, "-c", runtime / "src" / name, "-o", obj])
             fork_objects.append(obj)
 
@@ -64,16 +69,20 @@ def build_typed_group(args, profiles, sdk):
 
         # Link the distribution's static CRT, libc and C++ ABI into ordinary
         # relocatable inputs. The fixture needs a read/write, non-executable stack.
-        partial = [args.lld, "-r", "-z", "noexecstack"]
+        partial = [original_lld, "-r", "-z", "noexecstack"]
         run([*partial, "-o", build / "crt-last.o", sdk / "crtend.o", sdk / "crtn.o"])
         for profile, directory in profiles:
             output = args.root / directory
             cxx = ["-std=c++17", "-fexceptions"]
             if profile.isa != "classic":
                 cxx.append("-DTEST_" + profile.isa.upper() + "_CALC")
-            run([args.clang, *flags, *cxx, "-c", SOURCES / "typed_driver.cpp", "-o", build / "main.o"])
+            run([caller_clang, *flags, *includes(caller_llvm), *cxx, "-c", SOURCES / "typed_driver.cpp", "-o", build / "main.o"])
             for name, bias, catch_type in (("calc", 29, "int"), ("updated", 61, "int"), ("outer", 61, "long")):
-                run([args.clang, *flags, *cxx, f"-DBIAS={bias}", f"-DCATCH_TYPE={catch_type}",
+                compiler, llvm = (original_clang, original_llvm) if name == "calc" else (args.clang, args.llvm)
+                # The old objects still identify their compiler. A second producer
+                # string can move the section table and change the loaded ELF header.
+                ident = ["-fno-ident"] if original_tools and name != "calc" else []
+                run([compiler, *flags, *includes(llvm), *cxx, *ident, f"-DBIAS={bias}", f"-DCATCH_TYPE={catch_type}",
                      "-c", SOURCES / "typed_calc.cpp", "-o", build / (name + ".o")])
 
             summary = {}
@@ -97,18 +106,21 @@ def build_typed_group(args, profiles, sdk):
                             owners[words[-1]] = origin
                 if any(not owners.get(name, "").endswith(obj) for name, obj in expected.items()):
                     raise ValueError(f"{provider}: unexpected C++ personality or unwinder in the link map")
-                summary[provider] = link_typed_cxx(args, build, out)
+                summary[provider] = link_typed_cxx(args, build, out, original_lld)
             encode(output / "products.json", summary)
 
 
-def link_typed_cxx(args, build, out):
+def link_typed_cxx(args, build, out, original_lld=None):
+    original_lld = original_lld or args.lld
     objects = ["support.o", "calc.o", "crt-last.o"]
     manifest = dict(objects=objects, original="calc.o", replacement="updated.o", function="calc",
                     layout="inplace.ld", sectionLayout="section.ld", section=".calc.update")
     manifest_path = build / "relink.json"
     original = out / "original.elf"
-    run([args.lld, "-static", "-T", build / "inplace.ld", "-o", original, *(build / obj for obj in objects)])
+    run([original_lld, "-static", "-T", build / "inplace.ld", "-o", original, *(build / obj for obj in objects)])
     command = [args.neverd, "patch", original, f"--relink={manifest_path}", f"--linker-path={args.lld}"]
+    if original_lld != args.lld:
+        command.append(f"--original-linker-path={original_lld}")
     for case, mode, replacement in (("section", "section", "updated.o"), ("inplace", "inplace", "updated.o"),
                                     ("outer-catch", "section", "outer.o")):
         encode(manifest_path, {**manifest, "replacement": replacement})
