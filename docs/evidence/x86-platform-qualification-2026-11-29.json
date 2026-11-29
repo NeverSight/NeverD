@@ -434,9 +434,132 @@
       }
     ]
   },
+  "hosted_native_hardware": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46269872153",
+    "attempt": 1,
+    "workflow_commit": "11d4d5aa6edb09861ba253f33ce10fa30e3ba682",
+    "registered_self_hosted_runners": 0,
+    "linux_selftest_source": "7d0a66e4bb9081d75c82ec4957c50034cb0ea449",
+    "linux_selftests": [
+      "enclave.unclobbered_vdso",
+      "enclave.pte_permissions"
+    ],
+    "native_enclave_cases_passed": 0,
+    "native_rsm_with_btf_observations": 0,
+    "images": {
+      "macos-15-intel": {
+        "job_id": 141368150601,
+        "artifact_sha256": "833b92df4fe87e09c68cc887d7ceb757b87cc2e604ce09f8f7b228939f40078c",
+        "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+        "cpuid_sgx": true,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "hvf_vm_create": "0x0",
+        "hvf_vmx_entry_controls": "0xb3ff000091ff",
+        "hvf_smm_entry_allowed": false
+      },
+      "macos-26-intel": {
+        "job_id": 141368150531,
+        "artifact_sha256": "918bb4ce07c1e227958dd1e1e9c073d88231938becfbb88ea4fe699c37a46ea0",
+        "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+        "cpuid_sgx": true,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "hvf_vm_create": "0x0",
+        "hvf_vmx_entry_controls": "0xb3ff000091ff",
+        "hvf_smm_entry_allowed": false
+      },
+      "ubuntu-22.04": {
+        "job_id": 141368150607,
+        "artifact_sha256": "39ddf991545cba975fb2ea09a4cde8d7da34974b9df792ded0e4a761f92b8aed",
+        "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "linux_selftest_driver_open_enoent": 2,
+        "kvm_btf_write": 2,
+        "kvm_btf_readback": 0
+      },
+      "ubuntu-24.04": {
+        "job_id": 141368150622,
+        "artifact_sha256": "e4d1285979563e454e01571b4a10fcd02fa833eb7458352e7c0e0e53c46f2685",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "linux_selftest_driver_open_enoent": 2,
+        "kvm_btf_write": 2,
+        "kvm_btf_readback": 0
+      },
+      "ubuntu-26.04": {
+        "job_id": 141368150586,
+        "artifact_sha256": "1ac322c8f5da176d3f1b26cad0f2f8b1f23606dbbc12f8c137bd359c4d7d1b71",
+        "cpu": "AMD EPYC 9V45 96-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "linux_selftest_driver_open_enoent": 2,
+        "kvm_btf_write": 2,
+        "kvm_btf_readback": 0
+      },
+      "ubuntu-slim": {
+        "job_id": 141368150385,
+        "artifact_sha256": "8e910e7727150b8169179a9090cf12886098b1501f082209d7a664222c8bbd05",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "linux_selftest_driver_open_enoent": 2,
+        "kvm_device_open_errno": 2
+      },
+      "windows-2022": {
+        "job_id": 141368150591,
+        "artifact_sha256": "73570e54e92f395c6dce4d4b8e397444c6e9dd1eaa47dc02c415fb876dbc2cbd",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "windows_enclave_types_supported": [
+          "vbs"
+        ],
+        "whp_apic_smi_exit_trap": true
+      },
+      "windows-2025": {
+        "job_id": 141368150573,
+        "artifact_sha256": "2db6bbbfb839d231eb364416843cf9d228372cddccadef61495b6ca3cf1e6b3f",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "windows_enclave_types_supported": [
+          "vbs"
+        ],
+        "whp_apic_smi_exit_trap": true
+      },
+      "windows-2025-vs2026": {
+        "job_id": 141368150518,
+        "artifact_sha256": "82c10e6205ecf4d833045e408251647184eba0d79428ddacbea822a26b4e19d4",
+        "cpu": "AMD EPYC 9V45 96-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "windows_enclave_types_supported": [
+          "vbs"
+        ],
+        "whp_apic_smi_exit_trap": true
+      }
+    },
+    "smm_references": {
+      "kvm_guest_rsm": "https://github.com/torvalds/linux/blob/7d0a66e4bb9081d75c82ec4957c50034cb0ea449/arch/x86/kvm/emulate.c#L2297-L2305",
+      "whp_smi_exit_capability": "https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvgetcapability",
+      "whp_interrupt_delivery": "https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvrequestinterrupt",
+      "hvf_vmx_capability_mask": "https://developer.apple.com/documentation/hypervisor/1469645-vmx-capabilities"
+    }
+  },
   "release": {
     "production_sdk": "neverd-llvm-v23.0.0-r12",
     "production_llvm_gitlink": "6947b7db63e913244e0aa6de087d1ad2e791e86f",
-    "native_sgx_qualified": false
+    "native_sgx_qualified": false,
+    "native_rsm_with_btf_qualified": false
   }
 }

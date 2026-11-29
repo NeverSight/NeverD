@@ -391,10 +391,18 @@ The hosted SMM comparison checked both save maps, firmware edits before RSM
 and SMI delivery from an I/O APIC pin before and after the software suite.
 The local KVM comparison covered four interrupt and IRETQ paths, two far
 returns, six supervisor shadow-stack instructions and 21 fast-system and
-MSR steps. All three designated runner images reported zero usable EPC
-sections and zero native enclave executions. The production LLVM pin is r12
-pending native enclave qualification.
+MSR steps.
 [Platform, compiler and SGX results](evidence/x86-platform-qualification-2026-11-29.json)
+
+A follow-up on nine hosted x64 images found zero usable EPC sections. On each
+of four Linux images, both upstream SGX tests stopped when opening
+`/dev/sgx_enclave` with `ENOENT`. Three Linux KVM guests read zero after
+writing BTF to IA32_DEBUGCTL. Both Intel Mac VMs disallowed SMM entry in their
+VMX controls. The three Windows images reported the APIC SMI exit capability.
+The public WHP interrupt-delivery API lists no SMI request. The production LLVM
+pin is r12 pending native enclave execution and a hardware observation of RSM
+with BTF enabled.
+[Hosted x64 run](https://github.com/gmh5225/test_mac_intel/actions/runs/46269872153) · [WHP interrupt delivery](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvrequestinterrupt)
 
 ## Qualification at `6f81b8559b`
 
