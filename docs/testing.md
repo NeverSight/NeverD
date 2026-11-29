@@ -3053,6 +3053,12 @@ returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
 `HeaderFor.DataObjectsTheirHeadersDeclare` also checks that
 `re_syntax_options` is <regex.h>'s `reg_syntax_t`.
+`CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
+call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
+every argument, the unit declaring it first.
+`FloatingCallLeftovers.AVariadicLibraryRoutineReadsTheVectorsALCounts` checks
+that a call to a C library's variadic routine with AL zero passes no vector
+register a join left, and passes it while the count is unknown.
 `TypeRender.AFunctionOfNoNamedParameterIsUnprototypedInC` checks that C
 writes a function DWARF gives no named parameter, only unspecified ones, as
 `()`, and C++ as `(...)`.

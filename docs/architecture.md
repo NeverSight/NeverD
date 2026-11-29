@@ -14136,7 +14136,12 @@ they pass any register a summary lists, and it takes it as a parameter, though
 no entry copy names the register (`detectSummaryVectorParams`). HighIR's scan
 of a call to the routine enters that parameter where the register reaches the
 call untouched, and call recovery for LLVM takes no vector register past the
-count, which holds only what earlier code left there. Where a callee's summary
+count, which holds only what earlier code left there. A C library's variadic
+routine, as its tables or its prototype declare it, is such a routine though
+the image holds no body to summarize (`variadicLibraryImport`): gawk's `xor
+eax, eax` before `__isoc23_sscanf` passes no vector, and the XMM0 a double
+returned on another path left was a placeholder argument between its register
+and stack pointers. Where a callee's summary
 lists floating arguments, that recovery passes no integer register past those
 the summary counts, though the callee's own recovery took more as forwarded
 parameters: those positions pass zero, before the floating arguments. A call
@@ -23552,7 +23557,15 @@ the shared bound is applied. Linux's `clone` is one: after its function,
 stack, flags and argument it reads at most the parent's and child's
 thread-id pointers and the TLS descriptor. Unknown to the tables, though the
 platform headers declare it, a stub that jumps to it called it with no
-arguments, and the D probes' output did not compile. On an identified Linux image, a known `syscall`
+arguments, and the D probes' output did not compile.
+A PLT stub that steps aside from the name of a routine the platform headers
+declare at it, though no table lists it, is called by the routine's name where
+C can call that name as it is, as a stub of a listed routine is
+(`headerRoutineOfStub`), and the unit declares the routine, which no header
+it includes declares; a routine the tables list stays the header's. glibc's
+`__isoc23_sscanf`, which `_GNU_SOURCE` makes of `sscanf` from glibc 2.38 on,
+is one: called as gawk's stub, the calls kept the stub's own two parameters
+and dropped every pointer they pass. On an identified Linux image, a known `syscall`
 selector refines the bound through the same architecture-specific argument
 table as direct supervisor-call lowering. Complete finite selector sets use
 their largest bound; unknown selectors and other operating systems retain

@@ -159,6 +159,43 @@ TEST(FloatingCallLeftovers, OnlyEntirelyClobberedJoinsEndSpeculativeArguments) {
         }
 }
 
+TEST(FloatingCallLeftovers, AVariadicLibraryRoutineReadsTheVectorsALCounts) {
+  // The join holds an earlier call's XMM0 on one path and a constant on the
+  // other, which a callee nothing describes takes as a third argument.  A C
+  // library's variadic routine reads as many vector registers as AL counts:
+  // with AL zero, as `xor eax, eax` sets it before gawk's sscanf, XMM0 is no
+  // argument.  An unknown count bounds nothing.
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x3000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xCC);
+  Image.Segments.push_back(std::move(Text));
+  Import Imp;
+  Imp.Module = "libc.so.6";
+  Imp.Name = "__isoc23_sscanf";
+  Imp.IATAddr = 0x5000;
+  Image.Imports.push_back(std::move(Imp));
+  ASSERT_TRUE(Image.recordImportStub(0x3000, 0));
+  for (const int Count : {-1, 0}) {
+    SCOPED_TRACE(Count);
+    auto F = joinedCall(Image.Arch, Image.Format, 1, false);
+    MedOp &Call = F.Blocks.back().Ops[2];
+    ASSERT_EQ(Call.Opcode, NdOp::CALL);
+    // As gawk's sscanf, the routine has no argument summary.
+    Call.CalleeRegisterArgs = -1;
+    Call.VariadicVectorCount = Count;
+    recoverCallAbi(F, Image.Arch, Names, &Image);
+    ASSERT_EQ(F.CallInfos.size(), 3u);
+    EXPECT_EQ(F.CallInfos.back().Args.size(), Count < 0 ? 3u : 2u);
+  }
+}
+
 TEST(FloatingCallLeftovers, KnownFloatingConsumersRetainUnavailableInputs) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
