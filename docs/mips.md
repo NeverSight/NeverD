@@ -157,6 +157,17 @@ retains instruction addresses above 4 GiB.
 [LLVM change](https://github.com/NeverSight/llvm-project/pull/30) ·
 [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r21).
 
+The r22 fork selects narrow loads for microMIPS code using 64-bit general
+registers, including the n32 GOT entry for a C++ type descriptor. It also
+encodes scalar word transfers to and from native 64-bit floating-point
+registers in microMIPS and selects double-precision conditional moves. On
+o32 R2 it uses the active floating-point register width for comparisons,
+conditional moves, and stack saves and restores.
+[Integer load change](https://github.com/NeverSight/llvm-project/pull/31) ·
+[Word transfer change](https://github.com/NeverSight/llvm-project/pull/32) ·
+[o32 floating-point change](https://github.com/NeverSight/llvm-project/pull/33) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r22).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
