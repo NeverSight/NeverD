@@ -2692,39 +2692,57 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
 }
 
 bool NdOpEmulator::executeCopy(const LowOp &Op) {
-  if (Op.NumInputs < 1)
-    return false;
-  const NdVar &Source = Op.Inputs[0];
-  const bool IsCopy =
-      (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT) &&
-      Op.NumInputs == 1;
-  const bool IsLowSlice = Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
-                          Op.Inputs[1].isConst() && Op.Inputs[1].Offset == 0 &&
-                          Op.Output.Size <= Source.Size;
-  // A scalar lookup proves availability and returns the value. writeOutput
-  // truncates it to the destination width for both copies and low slices.
-  if ((IsCopy || IsLowSlice) && Source.Size <= sizeof(uint64_t) &&
+  // A scalar lookup proves availability and returns the truncated value.
+  if (Op.NumInputs == 1 && Op.Inputs[0].Size <= sizeof(uint64_t) &&
       Op.Output.Size <= sizeof(uint64_t) && WideRegisters.empty() &&
       UnknownBits.empty()) {
-    if (auto Value = findScalarOperand(Source)) {
+    if (auto Value = findScalarOperand(Op.Inputs[0])) {
       writeOutput(Op.Output, *Value);
       return true;
     }
   }
-  if (Op.Opcode == NdOp::SUBBYTES) {
-    if (Op.NumInputs != 2 ||
-        !knownOperandBytes(Op.Inputs[1], 0, Op.Inputs[1].Size) ||
-        !knownOperandBytes(Op.Inputs[0], readOperand(Op.Inputs[1]),
-                           Op.Output.Size))
-      return false;
-  }
+  return executeReshape(Op);
+}
 
+bool NdOpEmulator::executeSubBytes(const LowOp &Op) {
+  if (Op.NumInputs != 2)
+    return false;
+  const NdVar &Source = Op.Inputs[0];
+  const NdVar &Offset = Op.Inputs[1];
+  if (Offset.isConst() && Offset.Offset == 0 &&
+      Source.Size <= sizeof(uint64_t) && Op.Output.Size <= Source.Size &&
+      WideRegisters.empty() && UnknownBits.empty()) {
+    auto Value = findScalarOperand(Source);
+    if (!Value)
+      return false;
+    writeOutput(Op.Output, *Value);
+    return true;
+  }
+  if (!knownOperandBytes(Offset, 0, Offset.Size))
+    return false;
+  const uint64_t Start = readOperand(Offset);
+  if (!knownOperandBytes(Source, Start, Op.Output.Size))
+    return false;
+  if (Source.Size <= sizeof(uint64_t)) {
+    if (Start >= sizeof(uint64_t))
+      return false;
+    writeOutput(Op.Output, readOperand(Source) >> (Start * 8));
+    return true;
+  }
+  const auto Bytes = readOperandBytes(Source);
+  writeOutputBytes(Op.Output,
+                   llvm::ArrayRef(Bytes).slice(Start, Op.Output.Size));
+  return true;
+}
+
+bool NdOpEmulator::executeReshape(const LowOp &Op) {
+  if (Op.NumInputs < 1)
+    return false;
   // Pure reshaping cannot establish missing source bytes. Propagate unknown
   // state so a later masked consumer can decide whether it observes the value.
   // In particular, packing a four-register source group must not invent zeros
   // for an unavailable member or retain a stale result from an earlier step.
-  // SUBBYTES keeps its stricter slice/offset proof above.
-  for (unsigned I = 0; Op.Opcode != NdOp::SUBBYTES && I < Op.NumInputs; ++I) {
+  for (unsigned I = 0; I < Op.NumInputs; ++I) {
     const auto &Input = Op.Inputs[I];
     uint64_t Needed = Input.Size;
     if (Op.Opcode == NdOp::CONCAT && Op.NumInputs >= 2)
@@ -2764,17 +2782,6 @@ bool NdOpEmulator::executeCopy(const LowOp &Op) {
       writeOutputBytes(Op.Output, Bytes);
       return true;
     }
-    case NdOp::SUBBYTES: {
-      if (Op.NumInputs < 2)
-        return false;
-      const uint64_t Off = readOperand(Op.Inputs[1]);
-      const std::vector<uint8_t> Input = readOperandBytes(Op.Inputs[0]);
-      if (Off > Input.size() || Op.Output.Size > Input.size() - Off)
-        return false;
-      writeOutputBytes(
-          Op.Output, llvm::ArrayRef<uint8_t>(Input).slice(Off, Op.Output.Size));
-      return true;
-    }
     case NdOp::CONCAT: {
       if (Op.NumInputs < 2)
         return false;
@@ -2809,13 +2816,6 @@ bool NdOpEmulator::executeCopy(const LowOp &Op) {
     } else {
       writeOutput(Op.Output, Val);
     }
-    return true;
-  }
-  case NdOp::SUBBYTES: {
-    uint64_t Off = Op.NumInputs >= 2 ? readOperand(Op.Inputs[1]) : 0;
-    if (Off >= 8)
-      return false;
-    writeOutput(Op.Output, Val >> (Off * 8));
     return true;
   }
   case NdOp::INT_NEGATE:

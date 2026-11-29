@@ -239,6 +239,26 @@ TEST_F(NdOpEmulatorTest, ScalarLowSliceRequiresTheRequestedBytes) {
   }
 }
 
+TEST_F(NdOpEmulatorTest, WideSliceChecksDynamicOffsetBeforeAliasedWrite) {
+  NdOpEmulator Emu(Img);
+  Emu.setStrictMode(true);
+  const std::vector<uint8_t> Source{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+  Emu.setRegisterBytes(0, Source);
+  LowOp Slice;
+  Slice.Opcode = NdOp::SUBBYTES;
+  Slice.Output = NdVar::tmp(0, 2);
+  Slice.addInput(NdVar::reg(0, 16));
+  Slice.addInput(NdVar::reg(16, 8));
+  EXPECT_FALSE(Emu.step(Slice));
+  Emu.setRegister(16, 9);
+  EXPECT_FALSE(Emu.step(Slice));
+  EXPECT_EQ(Emu.getRegisterBytes(0), Source);
+
+  Emu.setRegister(16, 8);
+  ASSERT_TRUE(Emu.step(Slice));
+  EXPECT_EQ(Emu.getRegister(0), 0x0908u);
+}
+
 TEST_F(NdOpEmulatorTest, SelectOp) {
   NdOpEmulator Emu(Img);
   Emu.setRegister(0, 1); // condition true
