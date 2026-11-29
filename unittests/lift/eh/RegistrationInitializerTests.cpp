@@ -346,6 +346,8 @@ TEST(RegistrationCallStackPop, ProvenCalleeCleanupOutlivesAnIncompleteProof) {
   EXPECT_FALSE(registrationCallStackPop(Low, Block, Block.Ops[1]));
   EXPECT_FALSE(registrationCallStackPop(Low, Block, Block.Ops[2]));
   EXPECT_FALSE(registrationCallStackPop(Low, Block, Block.Ops[3]));
+  Low.RegistrationStates->CalleeStacks[0].StackPopRequiresCallerWord = true;
+  EXPECT_FALSE(registrationCallStackPop(Low, Block, Block.Ops[0]));
   const LowOp Elsewhere = Block.Ops[0];
   EXPECT_FALSE(registrationCallStackPop(Low, Block, Elsewhere));
   Low.RegistrationStates.reset();

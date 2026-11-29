@@ -397,7 +397,8 @@ TEST(RegistrationCallABI, CRTImportQueriesKeepTheirStorageProofs) {
       {"exp", "MSVCRT.dll", false, 0},
       {"malloc", "msvcrt.dll", false, 0},
       {"malloc", "MSVCR100.dll", false, 0},
-      {"malloc", "ucrtbase.dll", false, std::nullopt},
+      {"malloc", "ucrtbase.dll", false, 0},
+      {"malloc", "api-ms-win-crt-runtime-l1-1-0.dll", false, std::nullopt},
       {"log", "msvcr100.dll", false, std::nullopt},
       {"_controlfp_s", "kernel32.dll", false, std::nullopt},
       {"_controlfp", "ucrtbase.dll", false, std::nullopt}};
@@ -515,6 +516,10 @@ TEST(RegistrationCallABI, RuntimeProviderSetsKeepDistinctContracts) {
   EXPECT_FALSE(isX86CxxExceptionProvider("msvcrt.dll"));
   EXPECT_TRUE(isX86LegacyCRTProvider("MSVCR100.dll"));
   EXPECT_FALSE(isX86MathCleanupProvider("MSVCR100.dll"));
+  EXPECT_TRUE(isX86MathCleanupProvider("MSVCRT.DLL"));
+  EXPECT_FALSE(isUCRTMathProvider("MSVCRT.DLL"));
+  EXPECT_TRUE(isUCRTMathProvider("UCRTBASED.DLL"));
+  EXPECT_TRUE(isUCRTMathProvider("api-ms-win-crt-math-l1-1-0.dll"));
   EXPECT_TRUE(isX86MathCleanupProvider("api-ms-win-crt-math-l1-1-0.dll"));
   EXPECT_FALSE(isX64CRTStdioProvider("api-ms-win-crt-math-l1-1-0.dll"));
   EXPECT_TRUE(isX64CRTStdioProvider("api-ms-win-crt-stdio-l1-1-0.dll"));
@@ -527,8 +532,8 @@ TEST(RegistrationCallABI, RuntimeProviderSetsKeepDistinctContracts) {
        {isX86ControlFPProvider, isX64ControlFPProvider, isX86SEHHandlerProvider,
         isX86SEH4CommonProvider, isX86RegistrationRuntimeProvider,
         isX86ContinuationRuntimeProvider, isX86CxxExceptionProvider,
-        isX86LegacyCRTProvider, isX86MathCleanupProvider, isX64CRTStdioProvider,
-        isRaiseExceptionProvider}) {
+        isX86LegacyCRTProvider, isX86MathCleanupProvider, isUCRTMathProvider,
+        isX64CRTStdioProvider, isRaiseExceptionProvider}) {
     EXPECT_FALSE(Query(""));
     EXPECT_FALSE(Query("application.dll"));
     EXPECT_FALSE(Query("msvcrt.dll.extra"));
@@ -953,15 +958,16 @@ TEST(RegistrationCallABI, CRTMemoryImportsProveOnlyReturningStackCleanup) {
   struct Case {
     const char *Name;
     unsigned Arguments;
+    bool VCRuntime = false;
   };
   const Case Cases[] = {
       {"malloc", 1},       {"calloc", 2},       {"realloc", 2},
-      {"free", 1},         {"memcpy", 3},       {"memmove", 3},
-      {"memset", 3},       {"??2@YAPAXI@Z", 1}, {"??_U@YAPAXI@Z", 1},
+      {"free", 1},         {"memcpy", 3, true}, {"memmove", 3, true},
+      {"memset", 3, true}, {"??2@YAPAXI@Z", 1}, {"??_U@YAPAXI@Z", 1},
       {"??3@YAXPAX@Z", 1}, {"??_V@YAXPAX@Z", 1}};
   for (const auto &C : Cases)
     for (bool ThroughStub : {false, true})
-      for (unsigned Mutation = 0; Mutation != 19; ++Mutation) {
+      for (unsigned Mutation = 0; Mutation != 22; ++Mutation) {
         SCOPED_TRACE(::testing::Message()
                      << C.Name << ' ' << ThroughStub << ' ' << Mutation);
         ThrowImage F;
@@ -1042,10 +1048,17 @@ TEST(RegistrationCallABI, CRTMemoryImportsProveOnlyReturningStackCleanup) {
           F.Image.ImportStorageSlots.at(ThrowImage::IATVA).Name =
               F.Image.Imports[0].Name;
         }
-        if (Mutation < 2)
+        if (Mutation >= 19)
+          F.Image.Imports[0].Module = "VCRUNTIME140.dll";
+        if (Mutation == 20)
+          F.Image.Imports[0].IsDelayImport = true;
+        if (Mutation == 21)
+          Text.Data[Call + 8] += 4;
+        const bool HasCleanup = Mutation < 2 || (Mutation == 19 && C.VCRuntime);
+        if (HasCleanup)
           ASSERT_TRUE(isFileBackedPEImportSlot(F.Image, ThrowImage::IATVA));
         EXPECT_EQ(getCheckedX86CalleeStackPop(F.Image, ThrowImage::TextVA),
-                  Mutation < 2 ? std::optional<uint32_t>{0} : std::nullopt);
+                  HasCleanup ? std::optional<uint32_t>{0} : std::nullopt);
         // A returning ESP fact cannot authenticate allocation, deallocation,
         // callbacks, global writes or a private caller/object memory borrow.
         EXPECT_FALSE(getCheckedX86RegistrationObjectCalleeABI(
