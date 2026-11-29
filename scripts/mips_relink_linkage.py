@@ -172,7 +172,7 @@ def verify_large_segments(image, profile, symtab):
             raise ValueError(f"{profile.name}: incorrect file extent or permissions for {name}")
 
 
-def inspect_linkage(image, profile, function, text):
+def inspect_linkage(image, profile, function, text, *, aligned_tbss):
     """Verify the actual callable pointer and floating-point ABI in each ET_EXEC."""
     symtab = image.get_section_by_name(".symtab")
     if profile.linkage == "entry-stack":
@@ -269,13 +269,14 @@ def inspect_linkage(image, profile, function, text):
             zeroes, = symtab.get_symbol_by_name("zeroes")
             tdata = image.get_section(seed["st_shndx"])
             tbss = image.get_section(zeroes["st_shndx"])
-            # LLD can put the alignment gap inside .tbss. TLS symbols are
-            # offsets from the template, including that zero-filled gap.
+            # Older layouts put the alignment gap inside .tbss. Every version
+            # keeps the same symbol offsets from the start of the TLS template.
             if ((tls["p_filesz"], tls["p_memsz"], tls["p_align"]) != (4, 515, 256)
                     or seed["st_info"]["type"] != "STT_TLS" or zeroes["st_info"]["type"] != "STT_TLS"
                     or (seed["st_value"], seed["st_size"], tdata.name) != (0, 4, ".tdata")
                     or (zeroes["st_value"], zeroes["st_size"], tbss.name) != (256, 259, ".tbss")
                     or tbss["sh_type"] != "SHT_NOBITS" or tbss["sh_addralign"] != 256
+                    or (aligned_tbss and tbss["sh_addr"] % tbss["sh_addralign"])
                     or not tls["p_vaddr"] + 4 <= tbss["sh_addr"] <= tls["p_vaddr"] + 256
                     or tbss["sh_addr"] + tbss["sh_size"] != tls["p_vaddr"] + 515):
                 raise ValueError(f"{profile.name}: incorrect .tdata/.tbss TLS template")

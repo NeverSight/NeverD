@@ -25,6 +25,8 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
+#include <cinttypes>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -41,6 +43,7 @@ namespace fs = std::filesystem;
 struct LinkManifest {
   std::vector<std::string> Objects;
   std::string Original, Replacement, Function, Layout, SectionLayout, Section;
+  std::optional<uint64_t> LinuxPageSize;
 };
 
 Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
@@ -48,6 +51,28 @@ Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
   if (!Buffer)
     return createFileError(Path, Buffer.getError());
   return std::move(*Buffer);
+}
+
+Error verifyBaseline(StringRef Path, StringRef Remaining) {
+  auto File = sys::fs::openNativeFileForRead(Path);
+  if (!File)
+    return createFileError(Path, File.takeError());
+  scope_exit Close([&] { sys::fs::closeFile(*File); });
+  std::array<char, sys::fs::DefaultReadChunkSize> Chunk;
+  while (true) {
+    auto Count = sys::fs::readNativeFile(*File, Chunk);
+    if (!Count)
+      return createFileError(Path, Count.takeError());
+    if (!*Count) {
+      if (Remaining.empty())
+        return Error::success();
+      break;
+    }
+    if (!Remaining.consume_front(StringRef(Chunk.data(), *Count)))
+      break;
+  }
+  return createStringError(
+      "original objects and layout do not reproduce the input ELF");
 }
 
 Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
@@ -67,6 +92,16 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
       (!Inplace && (!Fields.map("sectionLayout", M.SectionLayout) ||
                     !Fields.map("section", M.Section))))
     return createFileError(Path, Root.getError());
+  if (const auto *Page = Value->getAsObject()->get("linuxPageSize")) {
+    // The MIPS Linux configurations include the R8000 and Octeon page sizes.
+    static constexpr uint64_t PageSizes[] = {4096, 8192, 16384, 32768, 65536};
+    M.LinuxPageSize = Page->getAsUINT64();
+    if (!M.LinuxPageSize || !llvm::is_contained(PageSizes, *M.LinuxPageSize))
+      return createFileError(
+          Path,
+          createStringError(
+              "linuxPageSize must be 4096, 8192, 16384, 32768 or 65536 bytes"));
+  }
   const auto ValidName = [](StringRef S) {
     return !S.empty() && !S.contains('\0');
   };
@@ -184,6 +219,34 @@ Expected<std::vector<LoadSegment>> loadSegments(const ELFObjectFileBase &Obj) {
   return loadSegments(cast<ELF64BEObjectFile>(Obj));
 }
 
+Error verifyLinuxLoadPages(ArrayRef<LoadSegment> Loads, uint64_t PageSize,
+                           uint64_t MaxAddress) {
+  const uint64_t Mask = PageSize - 1;
+  std::optional<uint64_t> PreviousLastByte;
+  for (const LoadSegment &S : Loads) {
+    const uint64_t PageOffset = S.Address & Mask;
+    // Linux includes this leading part of the file page in mmap even for an
+    // unaligned, zero-length load. An aligned empty load maps nothing.
+    if (!S.MemorySize && !PageOffset)
+      continue;
+    if ((S.FileSize || PageOffset) && (S.Offset & Mask) != PageOffset)
+      return createStringError("PT_LOAD at %#" PRIx64 " has incongruent file "
+                               "offset %#" PRIx64 " for linuxPageSize=%" PRIu64,
+                               S.Address, S.Offset, PageSize);
+    const uint64_t LastOffset = S.MemorySize ? S.MemorySize - 1 : 0;
+    if (!rangeInBounds(S.Address, LastOffset, MaxAddress))
+      return createStringError("PT_LOAD exceeds the ELF address width");
+    // Program headers for loadable segments are in virtual address order.
+    if (PreviousLastByte && (S.Address & ~Mask) <= *PreviousLastByte)
+      return createStringError("PT_LOAD pages overlap or are out of address "
+                               "order at %#" PRIx64
+                               " for linuxPageSize=%" PRIu64,
+                               S.Address, PageSize);
+    PreviousLastByte = S.Address + LastOffset;
+  }
+  return Error::success();
+}
+
 struct LinkedImage {
   FunctionRange Function;
   std::vector<LoadSegment> Loads;
@@ -195,17 +258,23 @@ struct LinkedImage {
   bool LittleEndian;
 };
 
-Expected<LinkedImage> inspect(MemoryBufferRef Buffer, StringRef Function) {
+Expected<LinkedImage> inspect(MemoryBufferRef Buffer, const LinkManifest &M) {
   auto Obj = mipsObject(Buffer, ELF::ET_EXEC);
   if (!Obj)
     return Obj.takeError();
   const auto &O = cast<ELFObjectFileBase>(**Obj);
-  auto F = findFunction(O, Function);
+  auto F = findFunction(O, M.Function);
   if (!F)
     return F.takeError();
   auto Loads = loadSegments(O);
   if (!Loads)
     return Loads.takeError();
+  if (M.LinuxPageSize) {
+    const uint64_t MaxAddress =
+        O.getBytesInAddress() == 4 ? UINT32_MAX : UINT64_MAX;
+    if (Error E = verifyLinuxLoadPages(*Loads, *M.LinuxPageSize, MaxAddress))
+      return std::move(E);
+  }
   if (llvm::none_of(*Loads, [&](const LoadSegment &Seg) {
         return Seg.containsExecutableBytes(F->Address, F->Size) &&
                F->Address - Seg.Address + Seg.Offset == F->Offset;
@@ -448,7 +517,7 @@ Error relink(StringRef Output) {
   // Apply the same structural and ISA/ABI checks as an ordinary ELF load.
   if (Error E = ELFLoader().validateBuffer((*Input)->getMemBufferRef()))
     return createFileError(InputFile, std::move(E));
-  auto Old = inspect(**Input, M->Function);
+  auto Old = inspect(**Input, *M);
   if (!Old)
     return createFileError(InputFile, Old.takeError());
 
@@ -515,13 +584,8 @@ Error relink(StringRef Output) {
   };
   if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;
-  auto Baseline = readFile(Candidate);
-  if (!Baseline)
-    return Baseline.takeError();
-  if ((*Baseline)->getBuffer() != (*Input)->getBuffer())
-    return createStringError(
-        "original objects and layout do not reproduce the input ELF");
-  Baseline->reset();
+  if (Error E = verifyBaseline(Candidate, (*Input)->getBuffer()))
+    return E;
   // A successful replacement link must create its own output at this path.
   if (auto EC = sys::fs::remove(Candidate))
     return createFileError(Candidate, EC);
@@ -539,7 +603,7 @@ Error relink(StringRef Output) {
   auto Product = readFile(Candidate);
   if (!Product)
     return Product.takeError();
-  auto New = inspect(**Product, M->Function);
+  auto New = inspect(**Product, *M);
   if (!New)
     return New.takeError();
   if (Error E = verifyProduct(*Old, *New, (*Input)->getBuffer(),

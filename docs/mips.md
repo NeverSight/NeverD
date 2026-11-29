@@ -244,6 +244,16 @@ any previous output. By default both links use `--linker-path`.
 For small links, NeverD uses one worker with drivers named `ld.lld` or
 `ld.lld.exe`. It uses the driver's default parallelism for larger links.
 
+For a Linux program, set `"linuxPageSize": 65536` in the manifest to
+require a 64 KiB page layout. The optional field accepts integer byte
+counts of 4096, 8192, 16384, 32768 and 65536. Both modes check the
+original and rebuilt ELF before publishing. File-backed mappings must
+have congruent file and virtual offsets. Occupied load pages must be in
+ascending order and disjoint, including zero-filled tails. A conflicting
+layout reports the target page size and segment address. Omitting the
+field uses the target-independent MIPS checks. For a single binary that
+runs on several page sizes, select the largest required size.
+
 A shorter LLD producer string can shrink `.comment` and move the section
 table. If the first load segment includes the ELF header, this changes
 `e_shoff` even when the function is the only code that changed. For an
@@ -434,7 +444,8 @@ the ABI-width function pointers in all three arrays and exit with the
 updated value. The n64 layout puts the functions above 4 GiB.
 
 The 52 two-block TLS configurations use a four-byte initialized word and a
-259-byte zero-filled array aligned to 256 bytes. Each program switches
+259-byte zero-filled array aligned to 256 bytes. The current layouts also
+align the start of the NOBITS output section to 256 bytes. Each program switches
 thread pointers in the order A, B, A, B. The second call on each block
 checks its own prior writes to the word and both ends of the array. The
 runner verifies the TLS symbol offsets and the 4-byte file size, 515-byte
@@ -442,9 +453,9 @@ memory size and 256-byte alignment of `PT_TLS`.
 
 The MIPS16 branch programs take both arms of a conditional and swap the
 two destinations in the replacement. The targets are more than 2 KiB ahead
-in the original layout and behind the new `section` placement. Each native
-build produces 1,958 executable images across 598 configurations, including
-1,360 updated images. The upgrade check uses r13, r14 and r15 to build one original
+in the original layout and behind the new `section` placement. The current r22
+qualification produces 2,120 executable files across 652 configurations,
+including 1,468 updates. The upgrade check uses r13, r14 and r15 to build one original
 per ABI and byte order. Twelve more r14 originals use `ld.lld -r` to combine
 the startup, the function and two helpers. Both helpers define the same
 COMDAT function and different weak implementations of `group_choice`.
@@ -509,10 +520,28 @@ original, section and inplace ELF runs with four argument/environment
 combinations and three invalid-input controls. The n32 program reads
 32-bit pointers and ELF32 headers, and the n64 program runs above 4 GiB.
 
-Together, the current and nine upgrade groups produce 2,300 distinct
-whole-file artifacts per host, including 1,588 updates, and retain 938
-relocatable objects for comparison. The entry-stack input variations
-bring the guest invocation count to 2,408 per host.
+The current-fork matrix retains 878 relocatable objects for comparison.
+The entry-stack variations add 108 invocations to the 2,120 executable
+checks. The retained-release and C++ suites run separately.
+
+The Linux kernel qualification runs 14 classic R2 workloads per ABI and
+byte order. It covers both placements, all four second-update orders,
+callback tables, initialization arrays, TLS and process entry arguments.
+On QEMU Malta with a 64-bit Linux 4.19.249 kernel and o32/n32 compatibility,
+the same 282 ELF files passed 390 process checks at each of the 4, 16 and
+64 KiB page sizes. Linux maps complete pages for each load segment. The v25
+callback layouts start the writable pointer table on a separate load page.
+The array and TLS layouts start ordinary writable data on a separate page
+after the RELRO load. The runner checks file offset congruence and load
+page boundaries at 64 KiB. Earlier product manifests retain their original
+layout checks.
+
+To repeat the kernel checks, copy the products from `qualify` to a
+filesystem that allows execution on the MIPS Linux guest. Give the ELF
+files execute permission and run the guest script with the ABI and byte
+order, for example `sh linux-smoke.sh /mnt/products n32 be`. Each run
+checks 65 process exits.
+[Guest smoke script](../scripts/fixtures/mips_relink/linux-smoke.sh).
 
 When the original build uses a static library in a partial link, keep the
 result of that `ld.lld -r` step as the manifest object. Rebuild it from the

@@ -25,7 +25,7 @@ MODES = ("section", "inplace")
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
                    "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade"}
-PRODUCT_VERSION = 24
+PRODUCT_VERSION = 25
 O32_FP_FLAGS = {"fpxx": ("-mfpxx",), "fp64": ("-mfp64", "-modd-spreg"),
                 "fp64a": ("-mfp64", "-mno-odd-spreg")}
 FP_INPUTS = ("caller.o", "start.o", "compare.o", "calc.o")
@@ -340,7 +340,7 @@ def calculator(profile, updated):
     return ir.replace("shl i32 %x, 1", "mul i32 %x, 9").replace("ADJUST", "3")
 
 
-def layout(profile, section, *, split_entry=False, fp_upgrade=False):
+def layout(profile, section, *, split_entry=False, fp_upgrade=False, version=PRODUCT_VERSION):
     base = 0x120000000 if profile.high_address else 0x400000
     map_headers = profile.linkage == "entry-stack" or profile.fp_select
     headers = ""
@@ -366,12 +366,20 @@ def layout(profile, section, *, split_entry=False, fp_upgrade=False):
                           f"KEEP(*(.{name})) __{name}_end = .; }}")
         script = script.replace("  .data :", "\n".join(arrays) + "\n  .data :")
     elif profile.tls_blocks:
-        script = script.replace("  .data :", """  .tdata ALIGN(256) : { *(.tdata*) }
+        # Let LLD align the NOBITS output section using its input alignment.
+        tbss_address = "" if version >= 25 else " ALIGN(256)"
+        script = script.replace("  .data :", f"""  .tdata ALIGN(256) : {{ *(.tdata*) }}
   __tls_image = ADDR(.tdata);
-  .tbss ALIGN(256) (NOLOAD) : { *(.tbss*) }
+  .tbss{tbss_address} (NOLOAD) : {{ *(.tbss*) }}
   .data :""")
     elif profile.tls_model:
         script = script.replace("  .data :", "  .tdata : { *(.tdata*) }\n  __tls_image = ADDR(.tdata);\n  .data :")
+    if version >= 25 and (profile.linkage in ("callback-table", "init-arrays") or profile.tls_model):
+        # PIC callback relocations give .rodata.callbacks a writable input flag.
+        # The arrays and TLS precede ordinary data in a separate RELRO load.
+        # Start the next PT_LOAD on its own page for the Linux ELF loader.
+        boundary = "  .rodata :" if profile.linkage == "callback-table" else "  .data :"
+        script = script.replace(boundary, "  . = ALIGN(CONSTANT(MAXPAGESIZE));\n" + boundary)
     old_calc = "*(.text.calc)"
     if fp_upgrade:
         # A 16-bit callee end can change the phase of LLD's instruction fill.
@@ -681,6 +689,7 @@ def qualify_upgrade(args):
             manifest = build / "manifest.json"
             inputs = dict(objects=objects, original="calc.o", replacement="updated.o",
                           function="calc", layout="base.ld", section=".calc.update", sectionLayout="section.ld")
+            inputs["linuxPageSize"] = 65536
             staged = build / "updated" / "calc.o"
             staged.parent.mkdir()
             for mode in MODES:
@@ -843,6 +852,37 @@ def qualify_named_inputs(args, build, out, profile, expected):
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
 
 
+def check_linux_page_size(args, build, original, profile, manifest, patch):
+    # These callback segments occupy different 4 KiB pages in one 64 KiB page.
+    for separate, name in ((False, "4k.ld"), (True, "4k-section.ld")):
+        write(build / name, layout(profile, separate).replace("CONSTANT(MAXPAGESIZE)", "4096"))
+    sources = [build / name for name in manifest["objects"]]
+    small_original = build / "4k.elf"
+    run([args.lld, "-static", "-T", build / "4k.ld", "-o", small_original, *sources])
+    small = {**manifest, "layout": "4k.ld", "sectionLayout": "4k-section.ld"}
+    path = build / "manifest.json"
+    output = build / "page-check.elf"
+    reference = build / "direct-page-check.elf"
+    for mode in MODES:
+        encode(path, {**small, "linuxPageSize": 4096})
+        patch(mode, output, input_elf=small_original)
+        script = small["sectionLayout" if mode == "section" else "layout"]
+        run([args.lld, "-static", "-T", build / script, "-o", reference,
+             *(build / ("updated.o" if name == manifest["original"] else name) for name in manifest["objects"])])
+        expected = digest(reference)
+        if digest(output) != expected:
+            raise ValueError(f"{profile.name}: incorrect {mode} link for a 4 KiB Linux page")
+        encode(path, small)
+        patch(mode, output, input_elf=small_original, error="for linuxPageSize=65536")
+        if mode == "section":
+            # Also test a valid original and an incompatible replacement layout.
+            encode(path, {**manifest, "sectionLayout": small["sectionLayout"]})
+            patch(mode, output, input_elf=original, error="for linuxPageSize=65536")
+        if digest(output) != expected:
+            raise ValueError(f"{profile.name}: page-size rejection changed the {mode} output")
+    encode(path, manifest)
+
+
 def save_profile_objects(build, out, profile, *, fp_inputs=FP_INPUTS):
     names = ["caller.o", "calc.o"]
     if profile.o32_fp_abi:
@@ -882,8 +922,8 @@ def qualify(args):
                 objects = build_linkage_objects(args, build, profile, run)
             else:
                 objects = build_arithmetic_objects(args, build, profile)
-            write(build / "base.ld", layout(profile, False))
-            section_layout = layout(profile, True, split_entry=profile.fp_select)
+            write(build / "base.ld", layout(profile, False, version=version))
+            section_layout = layout(profile, True, split_entry=profile.fp_select, version=version)
             write(build / "section.ld", section_layout)
             write(build / "wrong-entry.ld", section_layout.replace("ENTRY(_start)", "ENTRY(calc)"))
             original = out / "original.elf"
@@ -892,6 +932,8 @@ def qualify(args):
             manifest = dict(objects=objects, original="calc.o",
                             replacement="updated.o", function="calc", layout="base.ld",
                             section=".calc.update", sectionLayout="section.ld")
+            if version >= 25:
+                manifest["linuxPageSize"] = 65536
             manifest_path = build / "manifest.json"
             encode(manifest_path, manifest)
             options = [f"--relink={manifest_path}", f"--linker-path={args.lld}"]
@@ -902,7 +944,7 @@ def qualify(args):
 
             for mode in MODES:
                 patch(mode, out / f"{mode}.elf")
-                if (profile.c_call or profile.entry_alias or profile.dwarf_version
+                if (profile.c_call or profile.entry_alias or profile.dwarf_version or profile.tls_model
                         or profile.linkage in ("init-arrays", "large-segments", "callback-table",
                                                "relocation-bounds", "branch-slots", "entry-stack")):
                     reference = build / "reference.elf"
@@ -912,6 +954,8 @@ def qualify(args):
                     if digest(reference) != digest(out / f"{mode}.elf"):
                         raise ValueError(f"{name}: {mode} output differs from the direct link")
             results[name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
+            if version >= 25 and profile.linkage == "callback-table":
+                check_linux_page_size(args, build, original, profile, manifest, patch)
             if profile.linkage == "relocation-bounds":
                 for obj, offset in (("below.o", -32769), ("above.o", 32768)):
                     encode(manifest_path, {**manifest, "replacement": obj})
@@ -942,6 +986,12 @@ def qualify(args):
                 if sentinel.read_bytes() != b"existing product\n":
                     raise RuntimeError(f"{name}: failed link published an output")
 
+            if profile == Profile(profile.abi, profile.little):
+                # The complete file includes bytes beyond the section table.
+                longer_input = build / "extra-byte.elf"
+                longer_input.write_bytes(original.read_bytes() + bytes(1))
+                for mode in MODES:
+                    reject(mode, "do not reproduce", input_elf=longer_input)
             reject("inplace", "does not fit", replacement="grown.o")
             entry_error = "program entry is outside file-backed executable load segments"
             write(build / "readonly-entry.ld",
@@ -1033,7 +1083,30 @@ def verify_elf_profile(image, profile, file_type):
             raise ValueError(f"{profile.name}: expected the fork's wide-GPR o32 ELF flags")
 
 
-def inspect_elf(image, profile, *, require_pic_marker=False):
+def verify_linux_load_pages(image, path):
+    # Separate loads must also be disjoint with a 64 KiB MIPS kernel page.
+    page_size = 64 * 1024
+    previous_end = 0
+    for segment in image.iter_segments():
+        if segment["p_type"] != "PT_LOAD":
+            continue
+        start = segment["p_vaddr"]
+        end = start + segment["p_memsz"]
+        first_page = start // page_size
+        end_page = (end + page_size - 1) // page_size
+        if end_page == first_page:
+            continue
+        if end > 1 << image.elfclass:
+            raise ValueError(f"{path}: PT_LOAD at {start:#x} exceeds the ELF address width")
+        if segment["p_filesz"] or start % page_size:
+            if (start - segment["p_offset"]) % page_size:
+                raise ValueError(f"{path}: PT_LOAD at {start:#x} has an incongruent offset for a 64 KiB page")
+        if first_page < previous_end:
+            raise ValueError(f"{path}: PT_LOAD at {start:#x} overlaps a previous 64 KiB load page")
+        previous_end = end_page
+
+
+def inspect_elf(image, profile, *, require_pic_marker=False, version=PRODUCT_VERSION):
     verify_elf_profile(image, profile, "ET_EXEC")
     if bool(image["e_entry"] & 1) != profile.compressed_entry:
         raise ValueError(f"{profile.name}: incorrect program entry ISA at {image['e_entry']:#x}")
@@ -1069,7 +1142,7 @@ def inspect_elf(image, profile, *, require_pic_marker=False):
             or (profile.high_address and va < 1 << 32)):
         raise ValueError(f"{profile.name}: invalid calc range {va:#x}+{size:#x} in {section.name}")
     if profile.linkage or profile.c_pic:
-        inspect_linkage(image, profile, symbol, section)
+        inspect_linkage(image, profile, symbol, section, aligned_tbss=version >= 25)
     return dict(va=va, offset=section["sh_offset"] + va - section["sh_addr"], size=size, section=section.name)
 
 
@@ -1274,7 +1347,10 @@ def execute(args):
                 raise ValueError(f"{path}: SHA-256 mismatch")
             with path.open("rb") as source:
                 image = ELFFile(source)
-                ranges[case] = inspect_elf(image, profile, require_pic_marker=args.partial_link == "pic")
+                if version >= 25:
+                    verify_linux_load_pages(image, path)
+                ranges[case] = inspect_elf(image, profile, require_pic_marker=args.partial_link == "pic",
+                                           version=version)
                 if profile.dwarf_version:
                     verify_dwarf(image, profile.dwarf_version, ranges[case], 14 if case == "original" else 29)
                 inputs = execute_image(path, image, profile, expected)
