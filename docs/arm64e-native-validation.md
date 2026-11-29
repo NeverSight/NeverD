@@ -3041,6 +3041,16 @@ Build the linked model guest with `build-signing-address --loop-exits` in
 authentication modifier and the original address returned and stored for the
 caller after direct O0, direct O2 and O0-to-O2 publication.
 
+On the M4 Max, 424 Release tests passed. Of 132 independent attempts,
+80 produced images and 52 refused without output. The same 66 original
+images gave identical exit rows with the decoder pinned by dev. The regression
+kept 40 provable rows in the rejected images. It checked
+558 authentication rows, 2,232 interrupted loop snapshots and
+372 third-exit snapshots. Arm FVP executed 115,200 calls to the 160 original
+and published bodies across EL0, EL1 and four EnPACM settings.
+[Qualification record](evidence/arm64e-loop-exits-2026-11-29.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46256128450)
+
 ### Native x1 runner qualification
 
 - [ ] Run the r6 native checks for 128-bit LRCPC3, two-modifier PAuth_LR,
