@@ -500,6 +500,11 @@ The [19041.6456 corpus results](evidence/x64-paged-return-entry-inputs-2026-11-2
 list the six root addresses, image digest, original instruction counts and the
 remaining evidence dependency when the XBEGIN observation is absent.
 
+A CR4 write with an unbound optional CPU capability still delivers any fault
+that holds for every possible setting of that capability. This includes a
+reserved bit, a feature excluded by the bound paging profile, and clearing PAE
+in long mode. A successful CR3 change takes effect on the next page walk.
+
 ### Paged entry call views
 
 With `"paged_memory": true` and instruction debug disabled, function activation uses

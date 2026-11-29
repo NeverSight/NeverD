@@ -72,16 +72,25 @@ applyX64PagedSystemForm(X64PagedSystemForm Form, uint64_t PC,
     // Set bits in the original CR4 certify their own availability. An
     // independently enumerated feature mask is needed for newly enabled bits.
     const auto Value = Core.GPR[Form.GPR];
-    uint32_t Other = static_cast<uint32_t>(Controls.CR4);
-    if (Inputs && Inputs->OtherCR4Features)
-      Other = *Inputs->OtherCR4Features;
-    else if (Form.Control == 4 &&
-             (Value & ~uint64_t(translate::x86SupportedCR4(Features, Other))))
+    constexpr auto OtherMask = translate::kX86OtherCR4FeatureMask;
+    const uint32_t Active = static_cast<uint32_t>(Controls.CR4) & OtherMask;
+    const bool Bound = Inputs && Inputs->OtherCR4Features.has_value();
+    const uint32_t Other = Bound ? *Inputs->OtherCR4Features : Active;
+    if (Form.Control == 4 && Bound &&
+        ((Other & ~OtherMask) || (Active & ~Other)))
       return needInput();
     auto Plan = translate::planX86PagingControlWrite(
         Controls, Features, Other, Form.Control, Value, true, false);
-    if (Plan.Exception)
+    if (Plan.Exception) {
+      // A missing optional capability can matter only if allowing every
+      // such capability would eliminate the architectural fault.
+      if (Form.Control == 4 && !Bound && (Value & (OtherMask & ~Active)) &&
+          !translate::planX86PagingControlWrite(Controls, Features, OtherMask,
+                                                4, Value, true, false)
+               .Exception)
+        return needInput();
       return fault(Plan.Exception->Vector);
+    }
     // This engine requires long mode and excludes CET. Leave a legal
     // transition out of the admitted execution domain to its environment.
     // Transitions affecting virtualization or extended register state require

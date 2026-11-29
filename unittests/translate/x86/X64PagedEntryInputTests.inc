@@ -7,6 +7,89 @@
 /// Exercise the real fetch, operand and retirement owners over synthetic RAM.
 //===----------------------------------------------------------------------===//
 
+TEST_F(X64PagedExecutionTest, EntryCR3WriteChangesTheNextDataTranslation) {
+  const std::vector<uint8_t> Bytes{0x0f, 0x22, 0xd8};
+  reset(Bytes);
+  put(0x1a000, 0x1b007);
+  put(0x1b000, 0x1c007);
+  put(0x1c000, 0x1d007);
+  put(0x1d100, 0x31007); // 0x20000 maps to the second data page.
+  put(0x31000, 0x42);
+  Memory = llvm::cantFail(X86PagedMemory::create(RAM, Features, Controls));
+  const auto Read = [&] {
+    std::array<uint8_t, 1> Data{};
+    auto R = llvm::cantFail(
+        Memory->load({0x20000, MemoryAccessKind::Read, 0}, Data));
+    EXPECT_EQ(R.Status, X86PageWalkStatus::Completed);
+    return Data.front();
+  };
+  auto &Core = State.Core.Core.Core.Core;
+  Core.GPR[0] = 0x1a000;
+  EXPECT_EQ(Read(), 0x11);
+  X64PagedExecution Context(*Memory);
+  const auto Result = llvm::cantFail(Context.execute(
+      State, 0x1000, Bytes,
+      [](void *S, void *) {
+        static_cast<X64ContinuationStateV6 *>(S)->Core.Core.Core.Core.PC += 3;
+        return uint64_t(X64PagedExit::EntrySystem);
+      },
+      [](void *, void *) { return uint64_t{0}; }, 0xffbf, 48));
+  ASSERT_TRUE(Result.InstructionCompleted);
+  EXPECT_EQ(Core.PC, 0x1003u);
+  EXPECT_EQ(Memory->controls().CR3, 0x1a000u);
+  EXPECT_EQ(Read(), 0x42);
+}
+
+TEST_F(X64PagedExecutionTest, EntryCR4ReportsFaultsIndependentOfUnboundBits) {
+  enum Outcome { Fault, Input, Complete };
+  struct Case {
+    uint64_t Value;
+    std::optional<uint32_t> Other;
+    Outcome Expected;
+  };
+  constexpr uint32_t PAE = 1u << 5, OSFXSR = 1u << 9, SMAP = 1u << 21;
+  const Case Cases[] = {
+      {PAE | OSFXSR | (uint64_t{1} << 63), {}, Fault},
+      {PAE | SMAP, {}, Fault},
+      {OSFXSR, {}, Fault},
+      {PAE | OSFXSR, {}, Input},
+      {PAE | OSFXSR, 0, Fault},
+      {PAE | OSFXSR, OSFXSR, Complete},
+      {PAE | SMAP, SMAP, Input},
+  };
+  const std::vector<uint8_t> Bytes{0x0f, 0x22, 0xe0};
+  for (const auto &C : Cases) {
+    SCOPED_TRACE(C.Value);
+    reset(Bytes);
+    Memory = llvm::cantFail(X86PagedMemory::create(RAM, Features, Controls));
+    State.Core.Core.Core.Core.GPR[0] = C.Value;
+    const auto Before = State;
+    X64PagedEntryInputs Inputs;
+    Inputs.OtherCR4Features = C.Other;
+    X64PagedExecution Context(*Memory, {.EntryInputs = &Inputs});
+    auto R = llvm::cantFail(Context.execute(
+        State, 0x1000, Bytes,
+        [](void *S, void *) {
+          static_cast<X64ContinuationStateV6 *>(S)->Core.Core.Core.Core.PC += 3;
+          return uint64_t(X64PagedExit::EntrySystem);
+        },
+        [](void *, void *) { return uint64_t{0}; }, 0xffbf, 48));
+    EXPECT_EQ(Memory->controls().CR4, C.Expected == Complete ? C.Value : PAE);
+    if (C.Expected == Fault) {
+      ASSERT_TRUE(R.Exception);
+      EXPECT_EQ(R.Exception->Vector, 13);
+      EXPECT_TRUE(R.InstructionAttempted);
+    } else if (C.Expected == Input) {
+      EXPECT_EQ(R.Exit, uint64_t(X64PagedExit::InputRequired));
+      EXPECT_FALSE(R.InstructionAttempted);
+      EXPECT_TRUE(State == Before);
+    } else {
+      EXPECT_TRUE(R.InstructionCompleted);
+      EXPECT_EQ(State.Core.Core.Core.Core.PC, 0x1003u);
+    }
+  }
+}
+
 TEST_F(X64PagedExecutionTest, EntryClockConsumesOnlyTheMatchingOccurrence) {
   const std::vector<uint8_t> Bytes{0x0f, 0x31};
   reset(Bytes);
