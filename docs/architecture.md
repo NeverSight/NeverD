@@ -5693,7 +5693,13 @@ summaries do on x64.
 A callee the
 pipeline does not decompile returns what its declaration says, as the C
 writers read it, so that a caller returning what a `void` routine left in
-RAX returns nothing too. A routine never returns where its name says so, as
+RAX returns nothing too. Its result read through an integer view,
+`(uint32_t)f()` where `f` is void or never returns, is the call alone: C
+converts no void expression, and nothing reads past a call that never
+returns. The prototype tables answer for a routine's C name: i386 COFF links
+the Universal CRT's `_set_app_type` as `__set_app_type`, the C name of
+msvcrt's setter, so a symbol's C name is looked up before its own spelling.
+A routine never returns where its name says so, as
 the tables (`isNoReturnFunction`) or a `_Noreturn` prototype
 (`resolvePrototype`) do: an import, a symbol, or an export the image's own
 code calls (`NoReturnTargetIndex`). Its declaration query uses
@@ -6805,7 +6811,11 @@ RDX after. An indirect call returns
 every result up to the last register its caller reads (`modelGoCallResults`):
 the call produces them packed, each result register the call left is defined
 from its field, in every block and through PHIs, and HighC prints the record
-(`t = ((struct nd_record_r2_u64_u64_e (*)())f)(...); t.field_1`). Modelled
+(`t = ((struct nd_record_r2_u64_u64_e (*)())f)(...); t.field_1`). The
+local holding such a result is declared with the record, though the IR still
+carries its bytes packed as an integer: a slice of it prints as the member it
+starts (`t.field_0`), one per register in order, and a slice across members
+refuses the function, as C converts no record to an integer. Modelled
 with RAX alone, an interface's data word (`call [rdx]; mov [rsp+8], rbx`)
 printed a placeholder. Its floating results (X0-X14, arm64 F0-F15), which Go
 numbers apart from its integer ones, follow those in the record, each a

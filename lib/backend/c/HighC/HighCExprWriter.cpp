@@ -3558,12 +3558,16 @@ llvm::StringRef HighCWriter::headerDeclaredCallee(const HighExpr &E) const {
 
 const libc::LibCPrototype *
 HighCWriter::prototypeForSymbol(llvm::StringRef Symbol) const {
-  if (const libc::LibCPrototype *Prototype =
-          libc::libcPrototype(Symbol, Opts.Format))
-    return Prototype;
+  // A symbol names the routine of its C name, which can differ from another
+  // routine's C name by the format's underscore alone: i386 COFF links the
+  // Universal CRT's `_set_app_type` as `__set_app_type`, the C name of the
+  // msvcrt setter, whose prototype takes an int, not the header's enum.
   const llvm::StringRef CName =
       cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
-  return CName != Symbol ? libc::libcPrototype(CName, Opts.Format) : nullptr;
+  if (const libc::LibCPrototype *Prototype =
+          libc::libcPrototype(CName, Opts.Format))
+    return Prototype;
+  return CName != Symbol ? libc::libcPrototype(Symbol, Opts.Format) : nullptr;
 }
 
 const libc::LibCPrototype *

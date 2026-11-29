@@ -21,6 +21,8 @@
 #include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
+#include <stdexcept>
+#include <string>
 
 namespace neverd {
 
@@ -773,6 +775,36 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
     uint64_t ByteOff = 0;
     if (E.Operands[1]->Kind == ExprKind::Const)
       ByteOff = E.Operands[1]->ConstVal;
+    // A record a call returns in several registers holds one member per
+    // register, packed in order: a slice is the member it starts, which C
+    // reads by name, as no record converts to an integer.  A local holding
+    // the call's result is declared with the record, though the IR still
+    // carries its bytes as an integer.
+    TypeRef Record = E.Operands[0]->Type;
+    if ((!Record || !Record->RegisterReturnRecord) &&
+        (E.Operands[0]->Kind == ExprKind::Var ||
+         E.Operands[0]->Kind == ExprKind::Phi))
+      Record = declaredTypeOf(*E.Operands[0], exprStr(*E.Operands[0]));
+    if (Record && Record->RegisterReturnRecord && E.Type) {
+      uint64_t Packed = 0;
+      for (size_t I = 0; I < Record->Fields.size(); ++I) {
+        const TypeRef &Member = Record->Fields[I];
+        if (Packed == ByteOff && E.Operands[1]->Kind == ExprKind::Const &&
+            Member && E.Type->Size <= Member->Size &&
+            E.Type->Kind == Member->Kind) {
+          std::string Field =
+              "(" + exprStr(*E.Operands[0]) + ").field_" + std::to_string(I);
+          if (E.Type->Size == Member->Size &&
+              E.Type->IsSigned == Member->IsSigned)
+            return Field;
+          return typedText(E, "(" + typeToC(E.Type) + ")" + Field, E.Type->Size,
+                           E.Type->IsSigned);
+        }
+        Packed += Member ? Member->Size : 0;
+      }
+      throw std::runtime_error(
+          "HighC cannot read a slice across register return members");
+    }
     if (E.Operands[1]->Kind == ExprKind::Const && E.Type &&
         E.Type->Kind == NdTypeKind::Int && E.Type->Size && E.Type->Size <= 8 &&
         ByteOff < 8) {
