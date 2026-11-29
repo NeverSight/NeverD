@@ -13851,6 +13851,9 @@ signed/unsigned comparisons with 1–128-bit inputs and independent result width
 at O0/O2, checking boundary values and producer counts. `FloatingMinMaxKeepNaNsAndSignedZeros`
 checks f32/f64 number-selecting and NaN-propagating variants, both signed zeros,
 infinities and subnormal values at O0/O2.
+`LLVMCIntrinsicSemantics.RandomDrawsSetBothFieldsOfTheirRecord` writes a read
+RDRAND and an unread 16-bit RDSEED: both fields of the first record and the
+second's scratch outputs are set, and the unit builds on an x86 host.
 `LLVMCIntrinsicSemantics.VectorOperationsPrintAsTheirHeaderIntrinsics` prints
 each NEON and x86 header intrinsic it covers, AES-NI's six included, and
 builds the unit where the host has the headers.

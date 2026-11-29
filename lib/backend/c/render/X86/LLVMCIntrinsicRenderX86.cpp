@@ -28,6 +28,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicsX86.h"
@@ -634,6 +635,47 @@ renderX86PrefetchCall(Arch TheArch, const llvm::CallBase &Call,
                            false};
   }
   return Reject();
+}
+
+std::optional<InlineAsmRender>
+renderX86RandomCall(Arch TheArch, const llvm::CallBase &Call,
+                    const std::string &ResultName, bool ResultLive) {
+  const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  if (!Asm)
+    return std::nullopt;
+  const char *Mnemonic = nullptr;
+  for (const Intrinsic Id : {Intrinsic::Rdrand, Intrinsic::Rdseed})
+    if (Asm->getAsmString() ==
+        std::string(intrinsicAsmMnemonic(Id)) + " $0\n\tsetc $1")
+      Mnemonic = intrinsicAsmMnemonic(Id);
+  if (!Mnemonic)
+    return std::nullopt;
+  const auto *Record = llvm::dyn_cast<llvm::StructType>(Call.getType());
+  const unsigned Bits = Record && Record->getNumElements() == 2 &&
+                                Record->getElementType(0)->isIntegerTy() &&
+                                Record->getElementType(1)->isIntegerTy(8)
+                            ? Record->getElementType(0)->getIntegerBitWidth()
+                            : 0;
+  if ((TheArch != Arch::X86 && TheArch != Arch::X64) ||
+      (Bits != 16 && Bits != 32 && (Bits != 64 || TheArch != Arch::X64)) ||
+      !Call.arg_empty() || Call.getNumOperandBundles() ||
+      !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||
+      Asm->getDialect() != llvm::InlineAsm::AD_ATT ||
+      Asm->getConstraintString() != "=r,=q,~{flags}")
+    throw std::invalid_argument("unsupported x86 RDRAND/RDSEED call contract");
+  const std::string Template =
+      std::string("__asm__ volatile(\"") + Mnemonic + " %0\\n\\tsetc %1\" : ";
+  if (ResultLive && !ResultName.empty())
+    return InlineAsmRender{Template + "\"=r\"(" + ResultName +
+                               ".field_0), \"=q\"(" + ResultName +
+                               ".field_1) : : \"cc\");\n",
+                           false};
+  // An unread draw still runs, at the width it has.
+  return InlineAsmRender{"{ uint" + std::to_string(Bits) +
+                             "_t neverd_value; uint8_t neverd_ok; " + Template +
+                             "\"=r\"(neverd_value), \"=q\"(neverd_ok) : : "
+                             "\"cc\"); }\n",
+                         false};
 }
 
 InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,

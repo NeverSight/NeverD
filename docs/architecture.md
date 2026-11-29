@@ -16526,6 +16526,9 @@ writes. Signed, memory, narrow and unaudited encodings remain native requests;
 V1's admission remains unchanged. LLVMC inline assembly uses its exact operand
 contract, including values saved before a branch or guest-memory overwrite.
 Ordinary-call argument inference must never truncate assembly operands.
+RDRAND and RDSEED, which MedLLVM runs as `rdrand $0; setc $1`, write the value
+and the CF byte into the call's two record fields, as HighC writes them
+(`renderX86RandomCall`), and a draw nothing reads still runs at its width.
 x86 assembly LLVM C has no C for prints as an MSVC block, which spells the
 instruction as written (`__asm { serialize }`), with an immediate it takes as
 its one operand spelled as its integer (`__asm { int 0x2C }`). One with any

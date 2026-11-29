@@ -5119,6 +5119,49 @@ define void @interrupts() {
   EXPECT_NE(Text.find("__asm { int 0x2C }"), std::string::npos) << Text;
 }
 
+TEST(LLVMCIntrinsicSemantics, RandomDrawsSetBothFieldsOfTheirRecord) {
+  // RDRAND and RDSEED run as `rdrand $0; setc $1`: a value and its CF byte,
+  // the two fields of the call's record. LLVM C printed each as an MSVC
+  // block, `__asm { rdrand }`, and read both fields unset.
+  const char *IR = R"ir(
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define i64 @draw() {
+  %random = call { i64, i8 } asm sideeffect "rdrand $0\0A\09setc $1", "=r,=q,~{flags}"()
+  %value = extractvalue { i64, i8 } %random, 0
+  %ok = extractvalue { i64, i8 } %random, 1
+  %wide = zext i8 %ok to i64
+  %r = xor i64 %value, %wide
+  ret i64 %r
+}
+define void @discard() {
+  %random = call { i16, i8 } asm sideeffect "rdseed $0\0A\09setc $1", "=r,=q,~{flags}"()
+  ret void
+}
+)ir";
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  const std::string Text =
+      emitUnit(IR, Arch::X64, "x86_64-linux-gnu", Refused, true);
+  EXPECT_TRUE(Refused.empty()) << Refused.front().Reason;
+  EXPECT_NE(Text.find("__asm__ volatile(\"rdrand %0\\n\\tsetc %1\" : \"=r\"("),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find(".field_1) : : \"cc\");"), std::string::npos) << Text;
+  // A draw nothing reads still runs, at its own width.
+  EXPECT_NE(Text.find("{ uint16_t neverd_value; uint8_t neverd_ok; "
+                      "__asm__ volatile(\"rdseed %0\\n\\tsetc %1\""),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("__asm {"), std::string::npos) << Text;
+  // Only an x86 host builds the assembly, as for the header intrinsics.
+  const auto Compiler = llvm::sys::findProgramByName("clang");
+  std::string Diagnostics;
+  if (Compiler &&
+      buildsObject(*Compiler, {}, "#include <immintrin.h>\n", Diagnostics))
+    EXPECT_TRUE(buildsObject(*Compiler, {}, Text, Diagnostics))
+        << Diagnostics << "\n"
+        << Text;
+}
+
 TEST(LLVMCIntrinsicSemantics, AVectorOperationTheHeaderCannotTakeIsRefused) {
   // The header takes these counts as constants in a range. A count that is
   // not one, or lies outside it, has no header spelling, and neither has an
