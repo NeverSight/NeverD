@@ -19007,6 +19007,13 @@ load, then captures the value before any stack change or return-address store.
 Memory-call slot addresses never stand in for loaded callees; immutable reads
 and initialized guest-memory values still require the existing bounded proofs.
 
+`SpecializationContextRegisterOmissionHint` removes one automatically promoted
+register field from the context key at one physical cursor. Explicit control
+registers keep their key identity. The register remains in symbolic state and
+control projection, and the ordinary fixed-point and edge proofs must still
+complete before the graph can be published. The hint supplies no value, loop
+bound, memory separation or return target.
+
 At the explicit machine-state source boundary, guest code and data addresses
 remain their original numeric values, including scalar register outputs that
 observe them. Neither C backend may rebind these values to generated global

@@ -1910,6 +1910,51 @@ TEST(ControlStateRecovery, MemoryPrecisionCanPromoteProvedCursorContexts) {
                   MemoryCursorPositions * (MemoryCursorPositions - 1) / 2);
 }
 
+TEST(ControlStateRecovery, ContextOmissionJoinsOnlyNominatedSuccessor) {
+  auto Provider = makeMemoryCursorProgram();
+  constexpr va_t Left = 0x5b0;
+  constexpr va_t Right = 0x5c0;
+  constexpr va_t Join = 0x5d0;
+  Provider.Code.erase(Exit);
+  Provider.add(
+      Exit,
+      {operation(NdOp::INT_AND, r(ConditionRegister, 1),
+                 {r(InputRegister, 1), c(1, 1)}),
+       operation(NdOp::COND_BR, {}, {c(Left), r(ConditionRegister, 1)})},
+      Right);
+  Provider.add(
+      Left, {operation(NdOp::COPY, r(SelectorRegister), {c(1)}), jump(Join)});
+  Provider.add(
+      Right, {operation(NdOp::COPY, r(SelectorRegister), {c(2)}), jump(Join)});
+  Provider.add(Join, {ret()});
+
+  auto Options = memoryCursorOptions(false, true);
+  const auto Separate = specializeInterpreter(Provider, {Entry}, Options);
+  ASSERT_TRUE(Separate.complete()) << Separate.Diagnostic;
+  ASSERT_GT(Separate.DiscoveredContextFields, 0u);
+
+  Options.ContextRegisterOmissionHints = {{{Join}, {SelectorRegister, 1}}};
+  const auto Joined = specializeInterpreter(Provider, {Entry}, Options);
+  ASSERT_TRUE(Joined.complete()) << Joined.Diagnostic;
+  EXPECT_LT(Joined.Contexts, Separate.Contexts);
+  for (uint64_t Input : {0ULL, 1ULL, 23ULL, ~0ULL})
+    EXPECT_EQ(run(Joined.Residual, Input, 0),
+              MemoryCursorPositions * Input +
+                  MemoryCursorPositions * (MemoryCursorPositions - 1) / 2);
+
+  Options.ContextRegisterOmissionHints.push_back(
+      Options.ContextRegisterOmissionHints.front());
+  const auto Duplicate = specializeInterpreter(Provider, {Entry}, Options);
+  EXPECT_EQ(Duplicate.Status, SpecializationStatus::InvalidInput);
+  EXPECT_TRUE(Duplicate.Residual.Blocks.empty());
+
+  Options.ContextRegisterOmissionHints.pop_back();
+  Options.ControlRegisters.push_back({SelectorRegister, 1});
+  const auto Manual = specializeInterpreter(Provider, {Entry}, Options);
+  EXPECT_EQ(Manual.Status, SpecializationStatus::InvalidInput);
+  EXPECT_TRUE(Manual.Residual.Blocks.empty());
+}
+
 TEST(ControlStateRecovery, MemoryContextPromotionKeepsContextBudget) {
   auto Provider = makeMemoryCursorProgram();
   auto Options = memoryCursorOptions(false, true);
