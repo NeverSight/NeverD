@@ -138,12 +138,14 @@ def build(binary, output):
         staged.rename(output)
 
 
-def build_signing_address(binary, output, *, joins=False):
+def build_signing_address(binary, output, *, joins=False, loop_exits=False):
     if output.exists():
         raise FileExistsError(output)
     profile = CONFIG["signing_address"]
-    if joins:
+    if joins or loop_exits:
         profile = profile | profile["joins"]
+        if loop_exits:
+            profile = profile | profile["loop_exits"]
     source = ROOT / CONFIG["guest_directory"]
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
         scratch = Path(temporary).resolve()
@@ -159,7 +161,7 @@ def build_signing_address(binary, output, *, joins=False):
         entry = scratch / CONFIG["entry_object"]
         driver = scratch / (Path(CONFIG["guest_driver"]).stem + CONFIG["test_object_extension"])
         obj = assembly.with_suffix(CONFIG["test_object_extension"])
-        flags = [profile["define"]] if joins else []
+        flags = [profile["define"]] if "define" in profile else []
         compile_object(source / CONFIG["guest_entry"], entry, flags)
         compile_object(source / CONFIG["guest_driver"], driver, [*CONFIG["driver_flags"], *flags])
         compile_object(assembly, obj)
@@ -333,7 +335,9 @@ def check_signing_address_inventory(manifest):
     version = profile["inventory_property"]
     if manifest.get("return_profile") == profile["joins"]["profile"]:
         joins = profile["joins"]
-        inventories = {**joins["archived_inventories"], joins["inventory"]: joins["bodies"]}
+        loops = joins["loop_exits"]
+        inventories = {**joins["archived_inventories"], joins["inventory"]: joins["bodies"],
+                       loops["inventory"]: loops["bodies"]}
         if manifest.get(version) not in inventories or manifest.get(profile["count_property"]) != inventories[manifest[version]]:
             raise ValueError(CONFIG["bad_inventory"])
         return
@@ -419,7 +423,9 @@ if __name__ == "__main__":
     options = CONFIG["commands"]
     link = commands.add_parser(options["build"])
     signing_link = commands.add_parser(options["build_signing_address"])
-    signing_link.add_argument(options["joined_addresses"], action="store_true")
+    signing_cases = signing_link.add_mutually_exclusive_group()
+    signing_cases.add_argument(options["joined_addresses"], action="store_true")
+    signing_cases.add_argument(options["loop_exits"], action="store_true")
     ordered_link = commands.add_parser(options["build_ordered"])
     native_link = commands.add_parser(options["build_native_ordered"])
     native_execute = commands.add_parser(options["run_native_ordered"])
@@ -442,7 +448,8 @@ if __name__ == "__main__":
     if args.command == options["build"]:
         build(args.tests.resolve(), args.output.resolve())
     elif args.command == options["build_signing_address"]:
-        build_signing_address(args.tests.resolve(), args.output.resolve(), joins=args.joins)
+        build_signing_address(args.tests.resolve(), args.output.resolve(),
+                              joins=args.joins, loop_exits=args.loop_exits)
     elif args.command in (options["build_ordered"], options["build_native_ordered"]):
         build_ordered(args.tests.resolve(), args.output.resolve(), native=args.command == options["build_native_ordered"])
     elif args.command == options["run_native_ordered"]:

@@ -603,6 +603,72 @@ void clobberCallState(State &S) {
   discardInactiveStack(S);
 }
 
+// An address calculation can use a register whose value agrees on every
+// incoming edge. Apply the decoded operand view before the shift.
+std::optional<int64_t> addressDelta(const cs_aarch64_op &Op,
+                                    const State &Before) {
+  uint64_t Bits;
+  if (Op.type == AARCH64_OP_IMM) {
+    Bits = Op.imm;
+  } else if (Op.type == AARCH64_OP_REG) {
+    const auto R = reg(Op.reg);
+    if (!R || !Before.Registers[*R].Constant)
+      return std::nullopt;
+    Bits = *Before.Registers[*R].Constant;
+    switch (Op.ext) {
+    case AARCH64_EXT_INVALID:
+      break;
+#define NEVERD_A64_EXTEND(Name, Bytes, Signed, Spelling)                       \
+  case AARCH64_EXT_##Name:                                                     \
+    Bits = Signed ? uint64_t(llvm::SignExtend64(Bits, Bytes * CHAR_BIT))       \
+                  : Bits & llvm::maskTrailingOnes<uint64_t>(Bytes * CHAR_BIT); \
+    break;
+#include "neverd/decode/AArch64/AArch64RegisterExtend.def"
+    default:
+      return std::nullopt;
+    }
+  } else {
+    return std::nullopt;
+  }
+  switch (Op.shift.type) {
+  case AARCH64_SFT_INVALID:
+    return int64_t(Bits);
+  case AARCH64_SFT_LSL:
+    return int64_t(Bits << Op.shift.value);
+  case AARCH64_SFT_LSR:
+    return int64_t(Bits >> Op.shift.value);
+  case AARCH64_SFT_ASR:
+    return int64_t(Bits) >> Op.shift.value;
+  default:
+    return std::nullopt;
+  }
+}
+
+void adjustAddress(Value &Dest, const Value &Base, const cs_aarch64_op &Index,
+                   const State &Before, bool Subtract) {
+  if (!Base.StackOffset && !Base.CodeAddress)
+    return;
+  const auto Delta = addressDelta(Index, Before);
+  if (!Delta)
+    return;
+  if (Base.StackOffset) {
+    int64_t Offset;
+    const bool Overflow =
+        Subtract ? llvm::SubOverflow(*Base.StackOffset, *Delta, Offset)
+                 : llvm::AddOverflow(*Base.StackOffset, *Delta, Offset);
+    if (!Overflow)
+      Dest.StackOffset = Offset;
+  }
+  if (Base.CodeAddress) {
+    const uint64_t Magnitude = llvm::AbsoluteValue(*Delta);
+    const bool Backward = Subtract != (*Delta < 0);
+    if (Backward ? *Base.CodeAddress >= Magnitude
+                 : Magnitude <= UINT64_MAX - *Base.CodeAddress)
+      Dest.CodeAddress = Backward ? *Base.CodeAddress - Magnitude
+                                  : *Base.CodeAddress + Magnitude;
+  }
+}
+
 bool transfer(State &S, const State &Before, Decoder &Decode,
               const DecodedInsn &I, const BinaryImage &Image,
               llvm::SmallVectorImpl<AArch64FrameAccess> *Accesses) {
@@ -680,24 +746,14 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
     if (Dest < kLR && (Before.Modifiers.Registers & Sources) == Sources)
       S.Modifiers.Registers |= uint32_t(1) << Dest;
   }
-  if ((I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_SUB) && Ops.size() == 3 &&
-      Ops[0].type == AARCH64_OP_REG && Ops[1].type == AARCH64_OP_REG &&
-      Ops[2].type == AARCH64_OP_IMM && (!Ops[2].shift.value || !Ops[2].imm) &&
-      wide(Ops[0].reg) && wide(Ops[1].reg)) {
+  const bool Subtract = I.Id == AARCH64_INS_SUB || I.Id == AARCH64_INS_SUBS;
+  if ((Subtract || I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS) &&
+      Ops.size() == 3 && Ops[0].type == AARCH64_OP_REG &&
+      Ops[1].type == AARCH64_OP_REG && wide(Ops[0].reg) && wide(Ops[1].reg)) {
     const auto Dest = reg(Ops[0].reg), Src = reg(Ops[1].reg);
-    if (Dest && Src && Ops[2].imm > 0) {
-      const auto &Base = Before.Registers[*Src];
-      const uint64_t Magnitude = Ops[2].imm;
-      const bool Subtract = I.Id == AARCH64_INS_SUB;
-      S.Registers[*Dest].StackOffset =
-          add(Base.StackOffset, Subtract ? -Ops[2].imm : Ops[2].imm);
-      if (Base.CodeAddress &&
-          (Subtract ? *Base.CodeAddress >= Magnitude
-                    : Magnitude <= UINT64_MAX - *Base.CodeAddress))
-        S.Registers[*Dest].CodeAddress = Subtract
-                                             ? *Base.CodeAddress - Magnitude
-                                             : *Base.CodeAddress + Magnitude;
-    }
+    if (Dest && Src)
+      adjustAddress(S.Registers[*Dest], Before.Registers[*Src], Ops[2], Before,
+                    Subtract);
   }
   memory(S, Before, I, Accesses);
   if (S.Registers[kSP].StackOffset != Before.Registers[kSP].StackOffset) {

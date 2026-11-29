@@ -3017,6 +3017,40 @@ executed 49,536 calls to the new bodies. Eight archived inventories also passed.
 [Qualification record](evidence/arm64e-nested-signing-loops-2026-11-29.json) ·
 [Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46248606827)
 
+#### Early exits, continues and distinct loop backedges
+
+The loop-exit fixture selects the signing entry, loop route and authentication
+exit independently. It runs zero, one and three outer iterations. The inner
+loop can finish, break, skip its current iteration, continue the outer loop or
+leave directly through any of the three authentication exits. The model checks
+both the actual iteration count and a bit mask of the edges taken.
+
+Darwin unwind recovery follows full-width ADD and SUB frame addresses when the
+index is constant on every incoming edge. It applies the operand's extension
+and shift before resolving a stack cell. The Mach-O publisher emits the same
+operand for the original register computation, including CMP and CMN aliases
+that select a loop edge. At six points in the loops and
+at the third exit, the regression supplies independent register and stack
+snapshots to the system-caller planner. It checks both signing entries and all
+three post-authentication rows. A partial store, released cell or conflicting
+index can invalidate a single exit. That case preserves the provable rows and
+refuses publication of the whole image.
+
+Build the linked model guest with `build-signing-address --loop-exits` in
+`scripts/verify_arm64e_return_model.py`. The guest checks the relocated
+authentication modifier and the original address returned and stored for the
+caller after direct O0, direct O2 and O0-to-O2 publication.
+
+On the M4 Max, 424 Release tests passed. Of 132 independent attempts,
+80 produced images and 52 refused without output. The same 66 original
+images gave identical exit rows with the decoder pinned by dev. The regression
+kept 40 provable rows in the rejected images. It checked
+558 authentication rows, 2,232 interrupted loop snapshots and
+372 third-exit snapshots. Arm FVP executed 115,200 calls to the 160 original
+and published bodies across EL0, EL1 and four EnPACM settings.
+[Qualification record](evidence/arm64e-loop-exits-2026-11-29.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46256128450)
+
 ### Native x1 runner qualification
 
 - [ ] Run the r6 native checks for 128-bit LRCPC3, two-modifier PAuth_LR,

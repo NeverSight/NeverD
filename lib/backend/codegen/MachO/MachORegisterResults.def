@@ -23,12 +23,6 @@
 #define MACHO_REGISTER_HINT(Name)
 #endif
 
-#ifndef MACHO_REGISTER_EXTEND
-#define MACHO_REGISTER_EXTEND(Name, Spelling)
-#endif
-MACHO_REGISTER_EXTEND(UXTW, ", uxtw")
-MACHO_REGISTER_EXTEND(SXTW, ", sxtw")
-MACHO_REGISTER_EXTEND(SXTX, ", sxtx")
 MACHO_REGISTER_TEXT(kShiftAmount, " #")
 MACHO_REGISTER_TEXT(kRecoveredData, "neverd.arm64e.recovered-data-in-code")
 MACHO_REGISTER_TEXT(kRetainedTail, "neverd.arm64e.retained-address-tail")
@@ -65,6 +59,8 @@ MACHO_REGISTER_TEXT(kOperandEnd, ":c}")
 MACHO_REGISTER_TEXT(kSymbolConstraint, "s,")
 MACHO_REGISTER_TEXT(kImmediateConstraint, "i,")
 MACHO_REGISTER_TEXT(kShiftLeft, ", lsl #")
+MACHO_REGISTER_TEXT(kShiftRight, ", lsr #")
+MACHO_REGISTER_TEXT(kShiftSignedRight, ", asr #")
 MACHO_REGISTER_TEXT(kEffects, "~{memory},~{cc}")
 MACHO_REGISTER_TEXT(kCFAOffset, ".cfi_def_cfa_offset ")
 MACHO_REGISTER_TEXT(kCFA, ".cfi_def_cfa ")
@@ -181,7 +177,6 @@ MACHO_REGISTER_MEMORY(STNP)
 
 #undef MACHO_REGISTER_VALUE
 #undef MACHO_REGISTER_TEXT
-#undef MACHO_REGISTER_EXTEND
 #undef MACHO_REGISTER_ALU
 #undef MACHO_REGISTER_MEMORY
 #undef MACHO_REGISTER_HINT

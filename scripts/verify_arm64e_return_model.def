@@ -183,6 +183,11 @@
       "define": "-DRETURN_MODEL_JOINED",
       "inventory": "nested-signing-carriers",
       "bodies": 804,
+      "loop_exits": {
+        "test": "AArch64LiftedImage.LoopExitSigningModifiersFollowEachPath",
+        "inventory": "loop-exit-signing-carriers",
+        "bodies": 160
+      },
       "archived_inventories": {
         "path-proven-modifiers": 36,
         "scratch-free-signing-edges": 54,
@@ -196,6 +201,7 @@
   "commands": {
     "build_signing_address": "build-signing-address",
     "joined_addresses": "--joins",
+    "loop_exits": "--loop-exits",
     "build": "build",
     "run": "run",
     "tests": "--tests",
