@@ -24027,6 +24027,11 @@ finite tuple domain is exhausted. It replays both original paths, including
 an absolute address wrap, and refuses a predecessor that can write the live
 native return cell. Run `NeverDInterpreterSpecializationTests` when changing
 frame-relative range projection or the return-cell separation shortcut.
+`NativeStackSpecialization.BoundedFrameRelativeStorePreservesInternalReturn`
+checks an eight-byte write through a frame-derived address with 512 possible
+offsets. A producer demand must retain a solver-proved modular range across a
+node boundary before the physical internal RET is accepted. It replays
+several inputs through the residual and verifies the caller stack is restored.
 `InterpreterSpecialization.NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration`
 checks that a proved candidate set can pass the physical RET gate before
 iterative word enumeration. A missing candidate requires the ordinary finite
