@@ -6,7 +6,7 @@
   "product_version": 25,
   "product_manifest_sha256": "a5c53d871ea8c7574b668b236f060b3de872369027297b22d0e14ef24c8a18ed",
   "runtime_results_sha256": "85b85baacd22a3db75079cfac830260b04883a3c8ca637395164473d19890886",
-  "platform": "QEMU 8.2.2 system emulation, Linux guests",
+  "platform": "QEMU 8.2.2 system emulation, distribution CPUs and supplemental microMIPS64 CPUs, running Linux guests",
   "kernel_source_6_1": {
     "version": "6.1.128",
     "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.1.128.tar.xz",
@@ -15,17 +15,24 @@
   "scenarios": {
     "total": 652,
     "executables": 2120,
-    "kernel_executed_profiles": 466,
-    "kernel_executed_named_files": 1514,
-    "kernel_process_checks": 3192,
-    "isa_runtime_only": [
-      {
-        "encoding": "micromips",
-        "gpr_width": 64,
-        "workload": "all",
-        "profiles": 186
-      }
-    ]
+    "kernel_executed_profiles": 652,
+    "kernel_executed_named_files": 2120,
+    "kernel_process_checks": 3798,
+    "isa_runtime_only": [],
+    "boots": 66,
+    "distinct_kernel_images": 19,
+    "distribution_qemu": {
+      "profiles": 466,
+      "named_files": 1514,
+      "process_checks": 3192,
+      "boots": 54
+    },
+    "supplemental_qemu": {
+      "profiles": 186,
+      "named_files": 606,
+      "process_checks": 606,
+      "boots": 12
+    }
   },
   "boot_columns": [
     "abi",
@@ -646,6 +653,140 @@
         ]
       ],
       "profiles": 4
+    },
+    "wide-r2": {
+      "description": "Pre-R6 wide-register microMIPS on the supplemental system model.",
+      "cases": 414,
+      "boots": [
+        [
+          "n32",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          87,
+          "310f0c84244c3286bf4d70e24e004b2d9a3f8301d73494125d6daf5f1fac3062",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          87,
+          "72832cb8980b85c8317b5d1ad5c8df4bf0ce424ca5ef4c389df754ffdc57b039",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          87,
+          "2a14e7c2022b5275f3ad82cec93da7cb5658b87742c7e2d4f7880e36beb3459f",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          87,
+          "a5e3b71998cacb2220156b9f521b41d2ec286b8a491d5261c8b2e67d6720eb60",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ],
+        [
+          "o32",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          33,
+          "1b576fdf4c2ead394adb381a6ba4ee0dd50526378a6cd3a9135ca7dde1b604a7",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "o32",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          33,
+          "c30f342fc4b3b8aa3e7a45c79728b795a9ee2c66dd48ce4f08629eec32ef31f4",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ]
+      ],
+      "profiles": 126
+    },
+    "wide-r6": {
+      "description": "Release 6 wide-register microMIPS on the supplemental system model.",
+      "cases": 192,
+      "boots": [
+        [
+          "n32",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          44,
+          "7725fd3a3486b187473faf697594344f667f7a7e2de605006ec314e3b4d55757",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          44,
+          "d6c92ba65c36aa43e8f5f02fef614fc4304dbf9bb7b95682f500d6d312ba8894",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          44,
+          "f9c51f786f81d7c60723b5096b737a0678219d2c8564a9a26e964cffee63d28e",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          44,
+          "ee20933fa716d36bc90362e160973d519279514573f2770e04a548578260c980",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ],
+        [
+          "o32",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          8,
+          "0f470e1c793864a60fe23acb68aeeb5c9363904f772bee3ed50b5925d2d15e5a",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "o32",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          8,
+          "44b017581651925a63fd054bbdfd7096ebb038093d2683c95c63e6acc68636b1",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ]
+      ],
+      "profiles": 60
     }
   },
   "kernel_columns": [
@@ -849,6 +990,42 @@
     ],
     [
       "6.1.128",
+      "microMIPS64R2-linux-test",
+      64,
+      "be",
+      65536,
+      "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162",
+      "565bf13a45c8d1a086ca35bd8c8e683a6d1a7f50e0e663b388403110b4f6acf7"
+    ],
+    [
+      "6.1.128",
+      "microMIPS64R2-linux-test",
+      64,
+      "le",
+      65536,
+      "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9",
+      "cb75c652ca3af7eaa904ef9743537efae8ac5dcde7897b049f2a1549b2b05b8d"
+    ],
+    [
+      "6.1.128",
+      "microMIPS64R6-linux-test",
+      64,
+      "be",
+      65536,
+      "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db",
+      "2373d1ec00a765582dd710b931fb137cd8fe20947c094616ae05660406b6bc25"
+    ],
+    [
+      "6.1.128",
+      "microMIPS64R6-linux-test",
+      64,
+      "le",
+      65536,
+      "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84",
+      "5b354647f247b5d3b2930fa172e7b54d4e312771a237f69a592848d460388edd"
+    ],
+    [
+      "6.1.128",
       "mips32r6-generic",
       32,
       "be",
@@ -899,5 +1076,55 @@
     "independently_linked_kernel_controls": 378,
     "ran": 180,
     "refused": 198
+  },
+  "supplemental_model": {
+    "groups": [
+      "wide-r2",
+      "wide-r6"
+    ],
+    "board": "Malta",
+    "distribution_source": "qemu 1:8.2.2+ds-0ubuntu1.18",
+    "source_archive_sha256": {
+      "qemu_8.2.2+ds-0ubuntu1.18.dsc": "0c7baad16818c5cd29d5031dc8c88cc632f4f8bdb864e80c5c7df9db53a365f2",
+      "qemu_8.2.2+ds-0ubuntu1.18.debian.tar.xz": "7f1993808bbe15fee04c13aeb8ab5bc4f011b0b3b3a15d511c19d8956b34dc48",
+      "qemu_8.2.2+ds.orig.tar.xz": "5e692dd20950a819ff6550cd3974e00319a93f47c0a15f808c58df1a9e4d2478"
+    },
+    "unicorn_revision": "c3b31533f0707790afbb294427d6a99d7232259a",
+    "cpu_source": "https://github.com/NeverSight/unicorn/blob/c3b31533f0707790afbb294427d6a99d7232259a/qemu/target/mips/translate_init.inc.c",
+    "decoder_source": "https://github.com/NeverSight/unicorn/blob/c3b31533f0707790afbb294427d6a99d7232259a/qemu/target/mips/translate.c",
+    "decoder_source_sha256": "5cc0cd7be7547a280b492ed8ec0805c6266372212577ecaab981cec865441407",
+    "source_files": {
+      "target/mips/cpu-defs.c.inc": {
+        "distribution_sha256": "1c9bb8ce6631e2ae9137727f49dfeddb7cd7bf697a4295e801b7f7a832b33c6d",
+        "tested_sha256": "27c1efc4ac3095533ddce4b9cb5d7d10756bb17c1caa84039388ccbbe2b7aca0",
+        "unicorn_sha256": "e442f2cbede288a453fbce519ab19df342e85b8347efb398fbccad9516b8481d"
+      },
+      "target/mips/tcg/micromips_translate.c.inc": {
+        "distribution_sha256": "ae64aee4c9207198b2580d4fdfaa96a2d0c505532bee430603a1ed2e6ca0a190",
+        "tested_sha256": "5aec6123805d0404b7da57b2bdde78449f7a8755c9998e35aab48afb9a99a6f1",
+        "unicorn_sha256": "5cc0cd7be7547a280b492ed8ec0805c6266372212577ecaab981cec865441407"
+      }
+    },
+    "configure": [
+      "--target-list=mips64-softmmu,mips64el-softmmu",
+      "--without-default-features",
+      "--enable-tcg",
+      "--enable-fdt=system",
+      "--enable-pixman",
+      "--disable-werror",
+      "--disable-docs",
+      "--disable-download",
+      "--disable-install-blobs"
+    ],
+    "emulator_sha256": {
+      "qemu-system-mips64": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+      "qemu-system-mips64el": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699"
+    },
+    "r6_processor_id": "0x00010000 (PRID_COMP_MIPS | PRID_IMP_QEMU_GENERIC)",
+    "guest": "The same 64 KiB Linux 6.1.128 kernels used for the distribution R2 and R6 Malta runs. The guest parent used execve and wait4, and reported AT_PAGESZ and each program status on the serial console.",
+    "manifest_order": "Each row contains profile name, product stage, whole-ELF SHA-256, and expected and observed exit code. Within each boot, array position is the CHECK index printed on its serial console.",
+    "execution_manifest": "mips-elf-relink-micromips64-2026-11-29.json",
+    "execution_manifest_sha256": "f6d30e53f0884e1d629a707c8884bca58e878badb4312e29151d9bd16fa28b27",
+    "source_recipe": "scripts/fixtures/mips_relink/linux_micro64_model.py"
   }
 }

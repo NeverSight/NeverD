@@ -540,13 +540,31 @@ Linux 6.1.128 guests also ran MIPS16e, microMIPS32, classic Release 6,
 DSP and MSA programs from the same r22 build. The P5600 ran o32 MSA with
 NaN2008. A little-endian Loongson guest ran n32 and n64 MSA. An I6400
 guest with Linux R2 compatibility and relaxed NaN admission ran the same
-R5 MSA programs in both byte orders. Together, the 4.19 and 6.1 guests
-completed 3,192 process checks using 1,514 named ELF files from 466 of the
-652 configurations. The remaining 186 configurations use microMIPS with
-64-bit general-purpose registers. Their execution coverage comes from the
-instruction runner. The guest record identifies the CPU, kernel image,
-page size and serial log digest for each boot.
-[Linux execution record](evidence/mips-elf-relink-linux-2026-11-29.json).
+R5 MSA programs in both byte orders. Across 54 boots, the distribution
+QEMU CPUs completed 3,192 process checks on 1,514 ELF files from 466
+configurations.
+
+The other 186 configurations need microMIPS with 64-bit general-purpose
+registers. Two supplemental QEMU CPU models use the scalar decoder and
+floating-point register transfers from the pinned NeverSight Unicorn fork.
+Across 12 boots of the same Linux 6.1.128 kernels at 64 KiB, every one of
+their 606 original and updated programs returned its expected exit code.
+Together the guests ran all 2,120 named ELF files in the 652-configuration
+matrix. The records give the kernel and emulator identities, per-boot serial
+digests, and the file SHA-256 and exit code for each supplemental run.
+[Linux execution record](evidence/mips-elf-relink-linux-2026-11-29.json) ·
+[microMIPS64 process results](evidence/mips-elf-relink-micromips64-2026-11-29.json).
+
+To reproduce the supplemental CPUs, unpack the Ubuntu QEMU source package
+and check out the Unicorn revision identified in the execution record.
+Run the command below with those source directories. Copy the two generated
+files into a disposable copy of the QEMU tree at the printed relative paths
+and build it with the recorded configure options. Select
+`microMIPS64R2-linux-test` or `microMIPS64R6-linux-test` on the Malta board.
+
+```sh
+python3 scripts/fixtures/mips_relink/linux_micro64_model.py QEMU_SOURCE UNICORN_SOURCE model-files
+```
 
 To repeat the classic R2 smoke checks, copy the products from `qualify` to a
 filesystem that allows execution on the MIPS Linux guest. Give the ELF
