@@ -1210,9 +1210,8 @@ void checkJoinedSigningModifiers(bool LoopExits) {
                   Row, Range, Range.End, GPRs, Stack));
               GPRs[*InstalledModifier] = Slid;
             }
-            const llvm::ArrayRef<va_t> Available = InstalledModifier
-                                                       ? llvm::ArrayRef(GPRs)
-                                                       : llvm::ArrayRef<va_t>();
+            const llvm::ArrayRef<va_t> Available =
+                SlotsAtEdges ? llvm::ArrayRef(GPRs) : llvm::ArrayRef<va_t>();
             const auto Plan = prepareDarwinArm64eSystemCaller(
                 Row, Range, Range.End, Available, Stack);
             ASSERT_EQ(bool(Plan), Slots != 0);
