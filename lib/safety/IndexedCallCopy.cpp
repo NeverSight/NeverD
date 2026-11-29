@@ -21,7 +21,45 @@ using namespace neverd;
 using namespace neverd::safety;
 using namespace neverd::symbolic;
 
+bool neverd::safety::detail::indexedCallHasLocalContinuation(
+    const LowBlock &Block, va_t Address, va_t Target) {
+  const auto It = llvm::lower_bound(
+      Block.InstructionBoundaries, Address,
+      [](const LowInstructionBoundary &U, va_t A) { return U.Address < A; });
+  if (It == Block.InstructionBoundaries.end() || It->Address != Address ||
+      It->Control != LowInstructionControl::Call || !It->DelaySlot ||
+      (It->Mode != InstructionMode::Default &&
+       It->Mode != InstructionMode::MIPSClassic) ||
+      (It->TargetMode != LowInstructionTargetMode::Preserve &&
+       It->TargetMode != LowInstructionTargetMode::MIPSClassic) ||
+      hasLowInstructionControlFlag(It->ControlFlags,
+                                   LowInstructionControlFlag::NoReturn))
+    return false;
+  const auto Ops = llvm::ArrayRef(Block.Ops).slice(It->FirstOp, It->OpCount);
+  if (Ops.empty() || Ops.back().Opcode != NdOp::CALL ||
+      Ops.back().NumInputs != 1 || !Ops.back().Inputs[0].isConst() ||
+      Ops.back().Inputs[0].Offset != Target)
+    return false;
+  bool Link = false;
+  for (const LowOp &O : Ops.drop_back()) {
+    const NdVar &V = O.Output;
+    if (V.isReg() && V.Offset < mipsreg::RA + 8 &&
+        V.Offset + V.Size > mipsreg::RA)
+      Link = O.Opcode == NdOp::COPY && V.Offset == mipsreg::RA && V.Size == 8 &&
+             O.NumInputs == 1 && O.Inputs[0].isConst() &&
+             O.Inputs[0].Size == 8 && O.Inputs[0].Offset == Address + It->Size;
+  }
+  return Link;
+}
+
 namespace {
+
+bool scalarOperand(const NdVar &V) {
+  return V.Size && V.Size <= 8 &&
+         (V.isConst() || V.isTemp() ||
+          (V.isReg() && V.Offset < mipsreg::r(32) &&
+           V.Size <= mipsreg::r(32) - V.Offset));
+}
 
 class CopyPath {
   const llvm::DenseMap<va_t, const LowFunc *> &Bodies;
@@ -141,10 +179,18 @@ class CopyPath {
                 LowInstructionControlFlag::InstructionGuard) ||
             hasLowInstructionControlFlag(Unit.ControlFlags,
                                          LowInstructionControlFlag::NoReturn) ||
+            (Unit.Control == LowInstructionControl::Branch &&
+             Unit.TargetMode != LowInstructionTargetMode::Preserve &&
+             Unit.TargetMode != LowInstructionTargetMode::MIPSClassic) ||
             Unit.Control == LowInstructionControl::TailCall)
           return false;
       for (const auto &Op : B->Ops) {
-        if (Next || Op.MemoryOrdering != NdMemoryOrdering::None ||
+        if (Next ||
+            (Op.Output.Size &&
+             (!scalarOperand(Op.Output) || Op.Output.isConst())) ||
+            !llvm::all_of(llvm::ArrayRef(Op.Inputs, Op.NumInputs),
+                          scalarOperand) ||
+            Op.MemoryOrdering != NdMemoryOrdering::None ||
             Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
           return false;
         switch (Op.Opcode) {
@@ -164,7 +210,10 @@ class CopyPath {
           if (Op.NumInputs != 1 || !Op.Inputs[0].isConst())
             return false;
           const LowFunc *Body = Bodies.lookup(Op.Inputs[0].Offset);
-          if (!Body || !walk(*Body, Depth + 1))
+          if (!Body ||
+              !detail::indexedCallHasLocalContinuation(*B, Op.Addr,
+                                                       Body->Entry) ||
+              !walk(*Body, Depth + 1))
             return false;
           break;
         }

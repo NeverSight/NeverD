@@ -46,7 +46,20 @@ For a native ELF control, run both `binaries/indexed/<profile>-append.elf` and `
 | PPC32 | Recover the signed bound from the register carrying the OR mask. Follow the updated cursor into `r3`. |
 | RISC-V ILP32D and LP64D | Check the union of four single-byte writes, the final store and the live cursor in `a0`. A validated alignment guard preserves these bytes on normal return. |
 
-One unresolved indexed read contributes `UNKNOWN` to the scan verdict unless an independent finding establishes `UNSAFE`. Zero indexed reads leave this property's verdict `UNKNOWN`. Verify both the JSON and the CLI exit code. For normal library inputs, compare output bytes or a known return value against a reference even when the static result is inconclusive. Standalone musl `memrchr` reads caller-supplied bytes. Its runtime result can be checked exactly while its static write evidence stays unknown. If a caller still invokes an out-of-line `memmove`, proving the wrapper's returned storage requires following the call.
+One unresolved indexed read contributes `UNKNOWN` to the scan verdict unless an independent finding establishes `UNSAFE`. Zero indexed reads leave this property's verdict `UNKNOWN`. Verify both the JSON and the CLI exit code. For normal library inputs, compare output bytes or a known return value against a reference even when the static result is inconclusive. Standalone musl `memrchr` reads caller-supplied bytes. Its runtime result can be checked exactly while its static write evidence stays unknown.
+
+## Check a local n32 call chain
+
+Run `neverd scan` on the big- and little-endian `*-lookup.elf` fixtures. In `indexed_read_output.call_sites`, match `function_va`, `call_va` and `callee_va` to the compiled wrapper. Inspect the partial stores before the call, the one-byte size set in the delay slot, and the actual local `memmove` and `memcpy` bodies. The proof covers every allowed distance and alignment on normal return. A missing body, unresolved branch or exhausted budget leaves the call unresolved.
+
+| Fixture suffix | Written before read | Reaches output |
+| --- | --- | --- |
+| `lookup` | YES | YES |
+| `lookup-caller`, whose input the harness initializes | UNKNOWN | UNKNOWN |
+| `lookup-return-base`, which returns a different address | YES | UNKNOWN |
+| `lookup-constant`, whose local `memcpy` writes a constant | UNKNOWN | UNKNOWN |
+
+The original musl 1.2.5 ELF has one proven call-site read and 60 unresolved reads in the general library inventory. Expect whole-image `UNKNOWN` and exit 1. Rebuild all eight fixtures with the pinned source archive and compare their hashes. Run the same object with initialized inputs across offsets and check both the returned pointer and the complete buffer. [Fixture builder](../../../unittests/safety/fixtures/elf-profiles/indexed/musl/build.py)
 
 ## Interpret the result
 

@@ -2958,15 +2958,19 @@ private:
 
     auto &Inventory = DirectReads->Indexed;
     auto &Site = Inventory.CallSites.emplace_back(
-        IndexedCallSite{F.Entry, callVA(F, CI), CI.TargetAddr});
+        IndexedCallSite{F.Entry, Call.Addr, CI.TargetAddr});
     const auto Output = Proof.address(Dest, At);
     const auto &TRI = getTargetRegInfo(Proof.Target);
+    const LowFunc &Caller = *LowByEntry.lookup(F.Entry);
     const LowFunc *Callee = LowByEntry.lookup(CI.TargetAddr);
     bool Copied = false;
     if (!CI.IsIndirect && Call.Opcode == NdOp::CALL && Call.NumInputs &&
         Call.Inputs[0].isConst() && Call.Inputs[0].ConstVal == CI.TargetAddr &&
-        Callee && internalCallee(CI) && Output && Output->Exact &&
-        !Output->Index &&
+        Callee && internalCallee(CI) && Block.Id >= 0 &&
+        size_t(Block.Id) < Caller.Blocks.size() &&
+        detail::indexedCallHasLocalContinuation(Caller.Blocks[Block.Id],
+                                                Call.Addr, CI.TargetAddr) &&
+        Output && Output->Exact && !Output->Index &&
         detail::isAuthenticatedEntryRegisterLiveIn(F, Output->Base) &&
         llvm::is_contained(TRI.integerParamRegs(In.Img->abiFormat()),
                            Output->Base.RegOff) &&

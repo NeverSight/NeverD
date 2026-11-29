@@ -16,6 +16,10 @@
 
 namespace neverd::safety::detail {
 
+/// A classic direct call whose delay slot preserves its encoded continuation.
+bool indexedCallHasLocalContinuation(const LowBlock &Block, va_t Address,
+                                     va_t Target);
+
 bool provesIndexedCallCopy(const llvm::DenseMap<va_t, const LowFunc *> &Bodies,
                            const LowFunc &Callee, Arch Target,
                            IndexedReadBlock::Range SourceFromDestination,

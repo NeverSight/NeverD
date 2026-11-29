@@ -6,11 +6,14 @@
 
 #include "gtest/gtest.h"
 
+#include "IndexedCallCopy.h"
+
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/BinaryImageModel.h"
 #include "neverd/safety/AllocLifetime.h"
 
@@ -52,6 +55,31 @@ LowOp lowOp(NdOp Opcode, NdVar Output, std::vector<NdVar> Inputs,
   for (NdVar &Input : Inputs)
     Op.addInput(Input);
   return Op;
+}
+
+TEST(IndexedCallCopy, DelaySlotMustPreserveTheNormalContinuation) {
+  constexpr va_t Site = 0x1000, Target = 0x2000;
+  LowBlock B;
+  LowInstructionBoundary Unit;
+  Unit.Address = Site;
+  Unit.Size = 8;
+  Unit.OpCount = 3;
+  Unit.Control = LowInstructionControl::Call;
+  Unit.DelaySlot = LowDelaySlot{4, 4, 1, 1};
+  B.InstructionBoundaries.push_back(Unit);
+  B.Ops = {lowOp(NdOp::COPY, NdVar::reg(mipsreg::RA, 8),
+                 {NdVar::cst(Site + Unit.Size, 8)}, Site),
+           lowOp(NdOp::COPY, NdVar::reg(mipsreg::A2, 8), {NdVar::cst(1, 8)},
+                 Site + 4),
+           lowOp(NdOp::CALL, {}, {NdVar::cst(Target, 8)}, Site)};
+  EXPECT_TRUE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+  EXPECT_FALSE(
+      safety::detail::indexedCallHasLocalContinuation(B, Site, Target + 4));
+  B.Ops[1].Output = NdVar::reg(mipsreg::RA, 8);
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+  B.Ops[1].Output = NdVar::reg(mipsreg::RA + 4, 4);
+  B.Ops[1].Inputs[0] = NdVar::cst(0, 4);
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
 }
 
 LowFunc solverHeavyReturnedPath(va_t EntryVA) {
