@@ -82,12 +82,16 @@ The counters describe lifted operations visited, including a partial inventory i
 
 | Question | Evidence |
 | --- | --- |
-| `written_before_read.YES` | A completed constant store in the same block covers every possible byte of the load. Audit checks the entire access width. An exact shared address or a bounded runtime displacement can establish coverage. |
-| `reaches_output.YES` | All the loaded bytes survive in the explicit scalar machine result (`returned_value`) or in the final store at the address returned by that function (`returned_storage`). |
+| `written_before_read.YES` | Completed writes of known bytes in the same block cover the entire access at every possible index. Audit can combine adjacent or overlapping stores. |
+| `reaches_output.YES` | All the loaded bytes survive in the scalar machine result (`returned_value`) or in the final store at the returned address (`returned_storage`). On a link-register target Audit follows the live primary ABI result register to a definition in the returning block. |
 | `reaches_output.NO` | A constant return has no later observable write from the read, or the function completely replaces its only such write at a returned address whose value is independent of the read. |
 | `UNKNOWN` | Evidence for the question is incomplete. An unresolved source leaves both questions open. A proved source can still have an unresolved output. |
 
-A bounded backwards lookup can use a variable distance into a previously written region. The proof follows same-width SSA address arithmetic, an AND bound or a signed OR bound, and byte-preserving register views. Indexing visible through a truncated or extended address stays in the inventory and has an unresolved address identity. A call, atomic operation, unmodeled effect or control transfer can end the proof. `unmatched_native` counts recognized instruction-local indexed loads missing from machine MedIR. These contribute one `UNKNOWN` to each question.
+A backwards lookup can use a bounded runtime distance into a written region. Audit follows SSA copies of literal masks and checks the entire byte range selected by an AND or signed OR. A gap, a possible clobber or an unresolved address leaves the initialization proof open. On MIPS each partial store covers only its ISA-defined lanes, checked for every possible base alignment.
+
+For a Linux n32 user ELF, completed memory accesses lie in the signed-word user address range. Audit can compare their low words across a 32-bit add and a sign extension. A full-width returned pointer also needs an explicit sign-extended word in the result register. This model requires a loadable executable or shared image with a GNU stack header and user-space load segments. Other width-changing address views retain their uncertainty. [Linux MIPS process address limits](https://github.com/torvalds/linux/blob/master/arch/mips/include/asm/processor.h)
+
+A call, atomic operation, unmodeled effect or control transfer can end the proof. `unmatched_native` counts recognized instruction-local indexed loads missing from machine MedIR. These contribute one `UNKNOWN` to each question.
 
 With any unresolved indexed read, Audit and the overall scan return `UNKNOWN` (exit 1) unless another check establishes `UNSAFE`. `coverage_complete` still refers to completion of the selected inventories. With zero observed indexed reads the property itself is `UNKNOWN` and other checks determine the overall verdict. A proven result describes the modeled function return. Cross-iteration write history, arbitrary transforms, callers and eventual process or device output require their own evidence.
 

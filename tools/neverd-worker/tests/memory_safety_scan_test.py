@@ -139,6 +139,24 @@ def verify_direct_read_initialization(cli, worker, host, root):
         assert findings == ([] if initialized else [("uninitialized_read", "UNSAFE")])
 
 
+def verify_native_indexed_output(cli, host):
+    fixtures = (Path(__file__).resolve().parents[3] / "unittests/safety/fixtures"
+                / "elf-profiles/binaries/indexed")
+    for profile in ("mips-n32", "mipsel-n32", "ppc32", "riscv32-ilp32d", "riscv64-lp64d"):
+        for case, verdict, answer in (("append", "SAFE", "YES"), ("caller", "UNKNOWN", "UNKNOWN")):
+            path = fixtures / f"{profile}-{case}.elf"
+            report, _ = cli_report(cli, path, "--analyzer=audit")
+            audit = report["analyzers"]["audit"]
+            proof = audit["indexed_read_output"]
+            assert audit["state"] == "completed" and report["coverage_complete"], report
+            assert proof["verdict"] == report["verdict"] == verdict, (path, report)
+            assert proof["reads"] == 1 and proof["unmatched_native"] == 0, (path, proof)
+            assert proof["written_before_read"][answer] == proof["reaches_output"][answer] == 1, (path, proof)
+            assert proof["returned_storage"] == int(case == "append"), (path, proof)
+            assert proof["returned_value"] == 0, (path, proof)
+            assert sdk_reports(host, path, analyzers=("audit",))["audit"] == report
+
+
 def verify_indexed_output(cli, worker, host, root):
     # Compiled Win64 routines on an initialized byte array. In the append
     # case the destination is the returned cursor, four bytes past the base.
@@ -248,6 +266,7 @@ def main():
             assert "direct_read_initialization" not in row
         verify_direct_read_initialization(args.cli, args.worker, host, root)
         verify_indexed_output(args.cli, args.worker, host, root)
+        verify_native_indexed_output(args.cli, host)
         verify_cli_options(args.cli, clean, root / "report.json")
         verify_shared_catalog_scope(args.cli, host, mixed, root / "catalog.json")
 

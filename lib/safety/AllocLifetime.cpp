@@ -1065,7 +1065,8 @@ class Auditor {
 public:
   Auditor(const AnalysisInput &In, const SinkCatalog &Cat,
           const SafetyBudgets &Budgets, DirectReadInitialization *DirectReads)
-      : In(In), Cat(Cat), Budgets(Budgets), DirectReads(DirectReads) {
+      : In(In), Cat(Cat), Budgets(Budgets), DirectReads(DirectReads),
+        N32UserAddresses(detail::hasN32UserAddresses(In.Img)) {
     if (In.LowFuncs) {
       LowByEntry.reserve(In.LowFuncs->size());
       for (const LowFunc &F : *In.LowFuncs)
@@ -1115,6 +1116,7 @@ private:
   const SinkCatalog &Cat;
   const SafetyBudgets &Budgets;
   DirectReadInitialization *DirectReads;
+  const bool N32UserAddresses;
   llvm::DenseMap<va_t, const LowFunc *> LowByEntry;
   llvm::DenseMap<va_t, Summary> Summaries;
   bool SummaryFixpointComplete = true;
@@ -1295,9 +1297,11 @@ private:
     return Explicit;
   }
 
-  ReturnCarrierValues abiReturnCarriers(const MedFunc &F, int ReturnBlockId,
+  ReturnCarrierValues abiReturnCarriers(const MedFunc &F,
+                                        const MedBlock &ReturnBlock,
                                         int ReturnOpIndex, const MemModel &Mem,
-                                        const ReturnContract &Contract) const {
+                                        const ReturnContract &Contract,
+                                        bool SameBlockOnly = false) const {
     ReturnCarrierValues Result;
     if (!In.Img) {
       Result.HasPotentialCarrier = true;
@@ -1335,36 +1339,11 @@ private:
           return;
       Result.Values.push_back(Value);
     };
-    const auto BlockFor = [&](int Id) -> const MedBlock * {
-      for (const MedBlock &Block : F.Blocks)
-        if (Block.Id == Id)
-          return &Block;
-      return nullptr;
-    };
-
-    // RETURN operands are not a portable value channel: x86 RETURN commonly
-    // names RAX, while ARM/AArch64 RETURN names LR/X30.  Recover the live
-    // primary integer result from its ABI register along every predecessor
-    // path instead.  SSA PHIs and call-clobber records stop the backward walk
-    // at the same definition the emitter observes.
-    std::deque<std::pair<int, int>> Work;
-    std::set<std::pair<int, int>> Seen;
-    Work.emplace_back(ReturnBlockId, ReturnOpIndex);
-    while (!Work.empty()) {
-      const auto [BlockId, Before] = Work.front();
-      Work.pop_front();
-      if (!Seen.insert({BlockId, Before}).second)
-        continue;
-      const MedBlock *Block = BlockFor(BlockId);
-      if (!Block) {
-        Result.HasPathWithoutCarrier = true;
-        continue;
-      }
-
+    const auto FindDefinition = [&](const MedBlock &Block, int Before) {
       bool FoundDefinition = false;
-      const int Limit = std::min(Before, static_cast<int>(Block->Ops.size()));
+      const int Limit = std::min(Before, static_cast<int>(Block.Ops.size()));
       for (int I = Limit - 1; I >= 0; --I) {
-        const MedOp &Op = Block->Ops[I];
+        const MedOp &Op = Block.Ops[I];
         if (OverlapsReturnCarrier(Op.Output)) {
           // Only the canonical low-base view can describe a result value.
           // A newer overlapping write (notably x86 AH) still kills the older
@@ -1375,8 +1354,7 @@ private:
             Result.HasPathWithoutCarrier = true;
             Result.HasPotentialCarrier = true;
           }
-          FoundDefinition = true;
-          break;
+          return true;
         }
         if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
           continue;
@@ -1397,13 +1375,39 @@ private:
         if (FoundDefinition || !Op.PreservesCallerSaved) {
           if (!FoundDefinition)
             Result.HasPathWithoutCarrier = true;
-          FoundDefinition = true;
-          break;
+          return true;
         }
       }
-      if (FoundDefinition)
-        continue;
+      return false;
+    };
+    if (SameBlockOnly) {
+      if (!FindDefinition(ReturnBlock, ReturnOpIndex))
+        Result.HasPathWithoutCarrier = true;
+      return Result;
+    }
 
+    // RETURN operands are not a portable value channel: x86 RETURN commonly
+    // names RAX, while ARM/AArch64 RETURN names LR/X30.  Recover the live
+    // primary integer result from its ABI register along every predecessor
+    // path instead.  SSA PHIs and call-clobber records stop the backward walk
+    // at the same definition the emitter observes.
+    std::deque<std::pair<int, int>> Work;
+    std::set<std::pair<int, int>> Seen;
+    Work.emplace_back(ReturnBlock.Id, ReturnOpIndex);
+    while (!Work.empty()) {
+      const auto [BlockId, Before] = Work.front();
+      Work.pop_front();
+      if (!Seen.insert({BlockId, Before}).second)
+        continue;
+      const MedBlock *Block = blockAt(F, BlockId);
+      if (!Block) {
+        Result.HasPathWithoutCarrier = true;
+        continue;
+      }
+
+      if (FindDefinition(*Block, Before))
+        continue;
+      bool FoundDefinition = false;
       for (const PhiNode &Phi : Block->Phis)
         if (OverlapsReturnCarrier(Phi.Output)) {
           if (IsReturnCarrier(Phi.Output))
@@ -1433,7 +1437,7 @@ private:
         continue;
       }
       for (int PredId : Block->Preds) {
-        if (const MedBlock *Pred = BlockFor(PredId))
+        if (const MedBlock *Pred = blockAt(F, PredId))
           Work.emplace_back(PredId, static_cast<int>(Pred->Ops.size()));
         else
           Result.HasPathWithoutCarrier = true;
@@ -1551,13 +1555,13 @@ private:
     return Result;
   }
 
-  ReturnAliasState returnAliasAt(const MedFunc &F, int BlockId, int OpIndex,
-                                 const MemModel &Mem,
+  ReturnAliasState returnAliasAt(const MedFunc &F, const MedBlock &Block,
+                                 int OpIndex, const MemModel &Mem,
                                  const llvm::DenseSet<ValueKey> &Aliases,
                                  const llvm::DenseSet<ValueKey> &MustAliases,
                                  const ReturnContract &Contract) const {
     const ReturnCarrierValues Carriers =
-        abiReturnCarriers(F, BlockId, OpIndex, Mem, Contract);
+        abiReturnCarriers(F, Block, OpIndex, Mem, Contract);
     return classifyReturnCarriers(Carriers, Mem, Aliases, MustAliases);
   }
 
@@ -1593,8 +1597,8 @@ private:
       for (int OpIdx = 0; OpIdx < static_cast<int>(Block.Ops.size()); ++OpIdx) {
         if (Block.Ops[OpIdx].Opcode != NdOp::RETURN)
           continue;
-        const ReturnAliasState AtReturn = returnAliasAt(
-            F, Block.Id, OpIdx, Mem, Aliases, MustAliases, Contract);
+        const ReturnAliasState AtReturn =
+            returnAliasAt(F, Block, OpIdx, Mem, Aliases, MustAliases, Contract);
         if (AtReturn.Definite) {
           addAliasEvent(AtReturn, Block.Id, OpIdx);
           continue;
@@ -1626,8 +1630,8 @@ private:
                 PhiCarriers.HasReturnCarrierPhi
                     ? classifyReturnCarriers(PhiCarriers.Carriers, Mem, Aliases,
                                              MustAliases)
-                    : returnAliasAt(F, PredId, EdgeOp, Mem, Aliases,
-                                    MustAliases, Contract);
+                    : returnAliasAt(F, *Pred, EdgeOp, Mem, Aliases, MustAliases,
+                                    Contract);
             IncomingStates.emplace_back(PredId, Incoming);
           }
         }
@@ -2834,7 +2838,8 @@ private:
            detail::sameReadValue(Addr, *Dest);
   }
 
-  void finishIndexedReads(const MedFunc &F, const IndexedReadBlock &Proof,
+  void finishIndexedReads(const MedFunc &F, const MemModel &Mem,
+                          const IndexedReadBlock &Proof,
                           llvm::ArrayRef<int> Written,
                           const IndexedEffects &Effects) const {
     if (Written.empty())
@@ -2842,11 +2847,9 @@ private:
     IndexedReadOutput &Result = DirectReads->Indexed;
     const MedBlock &B = Proof.Block;
     const MedOp &Ret = B.Ops.back();
-    // On link-register ISAs the RETURN operand may be the control target.
-    // Only an explicit machine result can establish an output here.
     if (!In.Img || !B.Succs.empty() || !B.ExceptionalSuccs.empty() ||
         F.ReturnsNoValue || !F.MultiReturn.empty() ||
-        !hasExplicitIntegerReturnValue(Ret, In.Img->Arch, 1)) {
+        Ret.Opcode != NdOp::RETURN || Ret.NumInputs != 1) {
       Result.OutputUnknown += Written.size();
       return;
     }
@@ -2857,8 +2860,31 @@ private:
       Result.OutputUnknown += Written.size();
       return;
     }
-    const MedVar &Value = Ret.Inputs[0];
     const int ReturnIdx = static_cast<int>(B.Ops.size()) - 1;
+    MedVar Value;
+    if (hasExplicitIntegerReturnValue(Ret, In.Img->Arch, 1)) {
+      Value = Ret.Inputs[0];
+    } else {
+      // A link-register RETURN names its control target. Recover the same
+      // primary data carrier used by allocation-return analysis.
+      const auto &TRI = getTargetRegInfo(In.Img->Arch);
+      const auto Carriers = abiReturnCarriers(F, B, ReturnIdx, Mem, Contract,
+                                              /*SameBlockOnly=*/true);
+      if (TRI.ReturnOperandIsValue || Carriers.HasPotentialCarrier ||
+          Carriers.HasPathWithoutCarrier || Carriers.Values.size() != 1 ||
+          !pointerReturnCarrier(Carriers.Values.front())) {
+        Result.OutputUnknown += Written.size();
+        return;
+      }
+      Value = Carriers.Values.front();
+      int Before = ReturnIdx;
+      const MedOp *Def = Proof.definition(Value, Before);
+      if (!Def || (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+                   detail::sameReadValue(Def->Inputs[0], Value))) {
+        Result.OutputUnknown += Written.size();
+        return;
+      }
+    }
     const uint16_t Width =
         Contract.Size ? std::min(Contract.Size, Value.Size) : Value.Size;
     const MedOp *Returned = Proof.loadOrigin(Value, ReturnIdx, Width);
@@ -2867,12 +2893,15 @@ private:
     if (LastStore >= 0 &&
         (Contract.Kind == AuthenticatedReturnKind::Unknown ||
          Contract.isPointerKind()) &&
-        valueHasPointerWidth(Value) && Width == Value.Size) {
+        (valueHasPointerWidth(Value) ||
+         (N32UserAddresses && pointerReturnCarrier(Value))) &&
+        (Width == Value.Size ||
+         (N32UserAddresses && Width == detail::targetPointerBytes(In.Img)))) {
       const MedOp &Store = B.Ops[LastStore];
       const MedVar *Dest = detail::memoryAddress(Store);
       const MedVar *Bytes = detail::storedValue(Store);
       if (Bytes && Dest &&
-          Proof.sameAddress(*Dest, LastStore, Value, ReturnIdx)) {
+          Proof.sameReturnedAddress(*Dest, LastStore, Value, ReturnIdx)) {
         Stored = Proof.loadOrigin(*Bytes, LastStore, Bytes->Size);
         if (Bytes->isConst() && Bytes->Size <= sizeof(Bytes->ConstVal) &&
             Effects.Previous > Effects.Barrier) {
@@ -2919,19 +2948,25 @@ private:
       }
     }
     for (const MedBlock &B : F.Blocks) {
-      IndexedReadBlock Proof{F, B, Mem.OpDef, Mem.AmbiguousDefs};
+      const Arch Target = In.Img ? In.Img->Arch : Arch::Unknown;
+      IndexedReadBlock Proof{
+          F, B, Mem.OpDef, Mem.AmbiguousDefs, Target, N32UserAddresses};
       llvm::SmallVector<int, 4> Written;
       IndexedEffects Effects;
       for (int Oi = 0; Oi < static_cast<int>(B.Ops.size()); ++Oi) {
         const MedOp &Op = B.Ops[Oi];
         const int PriorStore = Effects.lastStore();
-        if (Op.Opcode == NdOp::STORE ||
-            ((PriorStore >= 0 || !Written.empty()) &&
-             !preservesIndexedWrite(Op)))
-          Effects.record(Oi, Op.Opcode == NdOp::STORE &&
-                                 Op.MemoryOrdering == NdMemoryOrdering::None &&
+        if (Op.Opcode == NdOp::STORE) {
+          Effects.record(Oi, Op.MemoryOrdering == NdMemoryOrdering::None &&
                                  Op.MemoryAddressSpace ==
                                      NdMemoryAddressSpace::Default);
+        } else if (Op.Opcode == NdOp::INTRINSIC &&
+                   detail::indexedPartialStore(Op, Target)) {
+          Effects.record(Oi, true);
+        } else if ((PriorStore >= 0 || !Written.empty()) &&
+                   !preservesIndexedWrite(Op, Target)) {
+          Effects.record(Oi, false);
+        }
         if (!detail::isStackMemoryRead(Op.Opcode))
           continue;
         const bool NativeIndex = Op.Opcode == NdOp::LOAD &&
@@ -2961,13 +2996,17 @@ private:
             ValidWidth && Oi > 0 &&
             precedingStoreInitializes(B.Ops[Oi - 1], Op, *Addr, Offset, Mem);
         if (Op.Opcode == NdOp::LOAD && (!Offset || NativeIndex)) {
-          const auto Shape = Proof.address(*Addr, Oi, /*Inventory=*/true);
+          // An instruction-local indexed load is already in the inventory.
+          // With no reaching store its SSA address cannot add a write proof.
+          const auto Shape = NativeIndex && PriorStore < 0
+                                 ? std::nullopt
+                                 : Proof.address(*Addr, Oi, /*Inventory=*/true);
           if (NativeIndex ||
               (Shape &&
                (Shape->Index || Mem.PhiDef.count(keyOf(Shape->Base))))) {
             const bool Covered =
-                ValidWidth && Shape &&
-                Op.MemoryOrdering == NdMemoryOrdering::None &&
+                (ValidWidth || (N32UserAddresses && Addr->Size == 8)) &&
+                Shape && Op.MemoryOrdering == NdMemoryOrdering::None &&
                 Proof.written(*Shape, Op.Output.Size, PriorStore);
             if (Adjacent || Covered)
               Written.push_back(Oi);
@@ -3047,7 +3086,7 @@ private:
         Out.push_back(std::move(Fn));
       }
 
-      finishIndexedReads(F, Proof, Written, Effects);
+      finishIndexedReads(F, Mem, Proof, Written, Effects);
     }
     DirectReads->Indexed.UnmatchedNative += NativeIndexed.size();
 
