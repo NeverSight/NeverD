@@ -25,7 +25,10 @@ MODES = ("section", "inplace")
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
                    "pic-saved-replacement": "c-call-upgrade-pic"}
-PRODUCT_VERSION = 21
+PRODUCT_VERSION = 22
+O32_FP_FLAGS = {"fpxx": ("-mfpxx",), "fp64": ("-mfp64", "-modd-spreg"),
+                "fp64a": ("-mfp64", "-mno-odd-spreg")}
+FP_INPUTS = ("caller.o", "start.o", "compare.o", "calc.o")
 STARTUP = """
     .set noreorder
     SET_NOAT
@@ -118,6 +121,7 @@ class Profile:
     optimization: str = "O2"
     c_pic: bool = False
     fp_select: bool = False
+    o32_fp_abi: str = ""
 
     @property
     def high_address(self):
@@ -141,6 +145,8 @@ class Profile:
     def name(self):
         suffix = f"{self.abi}-{'le' if self.little else 'be'}"
         if self.fp_select:
+            if self.o32_fp_abi:
+                suffix += f"-{self.o32_fp_abi}"
             return f"fp-select-{self.isa}-r{self.release}-{suffix}"
         if self.c_call:
             prefix = "c-call-large-frame" if self.large_frame else "c-call"
@@ -201,7 +207,11 @@ def profiles(version=PRODUCT_VERSION):
             if version >= 21:
                 for isa in ("classic", "micromips"):
                     for release in (2, 6):
-                        yield Profile(abi, little, isa, release, c_call=True, fp_select=True)
+                        profile = Profile(abi, little, isa, release, c_call=True, fp_select=True)
+                        yield profile
+                        if version >= 22 and abi == "o32" and release == 2:
+                            for fp_abi in O32_FP_FLAGS:
+                                yield replace(profile, o32_fp_abi=fp_abi)
             if version == 1:
                 continue
             if version >= 12:
@@ -416,19 +426,28 @@ def c_target_flags(profile):
              "-fno-ident", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables"]
     if profile.isa != "classic":
         flags.append("-mips16" if profile.isa == "mips16" else "-mmicromips")
+    if profile.o32_fp_abi:
+        flags.extend(O32_FP_FLAGS[profile.o32_fp_abi])
     return flags
 
 
 def build_fp_select_objects(args, build, profile):
     sources = FIXTURES / "fp_select"
     entry = replace(profile, isa="classic")
-    assemble_startup(args, build, entry)
+    if profile.o32_fp_abi:
+        # Clang gives the assembly object the same CPR1 width and GNU FP ABI as C.
+        run([args.clang, "--target=" + entry.triple, "-march=" + entry.cpu, "-mabi=32",
+             "-mno-abicalls", *O32_FP_FLAGS[profile.o32_fp_abi], "-x", "assembler",
+             "-c", "-", "-o", build / "start.o"], source=startup(entry))
+    else:
+        assemble_startup(args, build, entry)
+    compare_flags = ["-DCHECK_FP_CONDITION_MOVES"] if profile.o32_fp_abi else []
     for name, source, target, extra in (("caller.o", "start.c", entry, []),
                                         ("compare.o", "compare.c", profile, []),
                                         ("calc.o", "calc.c", profile, []),
                                         ("updated.o", "calc.c", profile, ["-DINVERT"])):
-        run([args.clang, *c_target_flags(target), *extra, "-c", sources / source, "-o", build / name])
-    return ["caller.o", "start.o", "compare.o", "calc.o"]
+        run([args.clang, *c_target_flags(target), *compare_flags, *extra, "-c", sources / source, "-o", build / name])
+    return list(FP_INPUTS)
 
 
 def build_entry_stack_objects(args, build, profile):
@@ -773,9 +792,11 @@ def qualify_named_inputs(args, build, out, profile, expected):
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
 
 
-def save_linkage_objects(build, out, profile):
+def save_profile_objects(build, out, profile):
     names = ["caller.o", "calc.o"]
-    if profile.linkage == "entry-stack":
+    if profile.o32_fp_abi:
+        names = [*FP_INPUTS, "updated.o"]
+    elif profile.linkage == "entry-stack":
         names.append("start.o")
     if profile.c_pic or profile.linkage in ("relocation-bounds", "branch-slots", "entry-stack"):
         names.append("updated.o")
@@ -848,8 +869,8 @@ def qualify(args):
                         patch(mode, target, error=f"out of range: {offset} is not in [-32768, 32767]")
                         if digest(target) != results[name][mode]:
                             raise ValueError(f"{name}: GP offset {offset} changed the {mode} output")
-            if profile.linkage or profile.c_pic:
-                object_hashes[name] = save_linkage_objects(build, out, profile)
+            if profile.linkage or profile.c_pic or profile.o32_fp_abi:
+                object_hashes[name] = save_profile_objects(build, out, profile)
                 continue
             if profile.c_call or profile.dwarf_version or profile.entry_alias:
                 continue
@@ -940,10 +961,18 @@ def verify_elf_profile(image, profile, file_type):
             or flags & 0xf000 != (0x1000 if abi == "o32" else 0)):
         raise ValueError(f"{profile.name}: unexpected ELF header or ABI flags {flags:#x}")
     abi_record = image.get_section_by_name(".MIPS.abiflags")
-    if abi_record is None or abi_record.data()[2:4] != bytes((level, revision)):
+    data = abi_record.data() if abi_record is not None else b""
+    if len(data) < 24:
+        raise ValueError(f"{profile.name}: missing or incomplete .MIPS.abiflags record")
+    if data[2:4] != bytes((level, revision)):
         raise ValueError(f"{profile.name}: expected ISA level {level}, revision {revision} in .MIPS.abiflags")
+    if profile.o32_fp_abi:
+        flags1 = int.from_bytes(data[16:20], "little" if image.little_endian else "big")
+        expected = {"fpxx": (1, 5, 0), "fp64": (2, 6, 1), "fp64a": (2, 7, 0)}[profile.o32_fp_abi]
+        if (data[5], data[7], flags1 & 1) != expected:
+            raise ValueError(f"{profile.name}: unexpected CPR1 width, GNU FP ABI or ODDSPREG flag")
     if abi == "o32" and (profile.historical_isa >= 3 or profile.gp64_o32):
-        if not flags & 0x100 or abi_record.data()[4] != 2:
+        if not flags & 0x100 or data[4] != 2:
             raise ValueError(f"{profile.name}: expected the fork's wide-GPR o32 ELF flags")
 
 
@@ -1022,6 +1051,9 @@ def execute_image(path, image, profile, expected):
         from mips_elf_runtime import run_freestanding_image
         run_freestanding_image(image, profile.release, profile.exit_nr, expected,
                                wide=profile.abi != "o32", instruction_limit=4096)
+        if profile.o32_fp_abi == "fpxx":
+            run_freestanding_image(image, profile.release, profile.exit_nr, expected,
+                                   wide=False, instruction_limit=4096, fpxx_fr1=True)
         # Distribution QEMU provides a microMIPS FPU model for o32 Release 6.
         if profile.isa == "micromips" and (profile.abi != "o32" or profile.release < 6):
             return
@@ -1139,7 +1171,7 @@ def execute(args):
         encode(root / "partial-inputs.json", partial)
     if version >= 4:
         object_hashes = manifest["objects"]
-        if set(object_hashes) != {p.name for p in cases if p.linkage or p.c_pic}:
+        if set(object_hashes) != {p.name for p in cases if p.linkage or p.c_pic or p.o32_fp_abi}:
             raise ValueError("MIPS relink object receipts do not match the expected linkage profiles")
     results, placements, stack_runs = {}, {}, {}
     for profile in cases:
@@ -1151,7 +1183,18 @@ def execute(args):
             original, updated = 43, 89
         elif profile.linkage:
             original, updated = 41, 73
-        if profile.linkage or profile.c_pic:
+        if profile.o32_fp_abi:
+            inputs = object_hashes[profile.name]
+            if set(inputs) != {*FP_INPUTS, "updated.o"}:
+                raise ValueError(f"{profile.name}: unexpected floating-point object set")
+            for obj, expected_hash in inputs.items():
+                path = root / profile.name / obj
+                if digest(path) != expected_hash:
+                    raise ValueError(f"{path}: SHA-256 mismatch")
+                target = replace(profile, isa="classic") if obj in ("caller.o", "start.o") else profile
+                with path.open("rb") as stream:
+                    verify_elf_profile(ELFFile(stream), target, "ET_REL")
+        elif profile.linkage or profile.c_pic:
             verify_linkage_objects(root / profile.name, profile, object_hashes[profile.name], digest)
         expected_results = {"original": original, "section": updated, "inplace": updated}
         if version >= 3 and not (profile.c_call or profile.linkage or profile.dwarf_version or profile.entry_alias):

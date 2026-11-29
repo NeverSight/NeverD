@@ -344,6 +344,14 @@ file must match a complete independent LLD link. All 24 classic and microMIPS
 R2/R6 configurations run on the fork CPU models. QEMU also runs the classic
 cases and the o32 microMIPS R6 cases.
 
+For o32 R2, the same caller runs with FPXX, FP64 and FP64A on classic MIPS
+and microMIPS in both byte orders. It also selects double results using
+ordered and unordered single-precision comparisons. The test checks the
+CPR1 register size, GNU FP ABI and odd-register flag on each input object
+and each linked executable. The fork CPU models run every FPXX executable
+with both paired 32-bit and native 64-bit floating-point registers. QEMU
+independently runs all three classic MIPS variants.
+
 The cross-object arithmetic programs exercise their own stack, function pointer, ELF
 global pointer, 64-bit data and arguments beyond the register argument area.
 The replacement and its classic helper each read the initialized 64-bit

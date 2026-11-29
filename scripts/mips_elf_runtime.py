@@ -42,7 +42,7 @@ def map_image(uc, image, pages, bias=0, *, enforce_permissions=False):
             uc.mem_protect(first, end - first, access)
 
 
-def micromips_engine(image, release, *, wide):
+def micromips_engine(image, release, *, wide, fpxx_fr1=False):
     from unicorn import Uc, UC_ARCH_MIPS, UC_MODE_BIG_ENDIAN, UC_MODE_MIPS32, UC_MODE_MIPS64, UC_TLB_VIRTUAL
     from unicorn import mips_const as mips
 
@@ -58,23 +58,28 @@ def micromips_engine(image, release, *, wide):
     value = engine.reg_read(status)
     if wide:
         value |= 0xe0  # Allow n64 addresses above 4 GiB.
-    cpr1_size = image.get_section_by_name(".MIPS.abiflags").data()[5]
+    abi_flags = image.get_section_by_name(".MIPS.abiflags").data()
+    cpr1_size = abi_flags[5]
+    if fpxx_fr1 and abi_flags[7] != 5:
+        raise ValueError("alternative FR mode requires an FPXX image")
     if cpr1_size:
         value |= 1 << 29  # CU1
-        if release == 6 or cpr1_size >= 2:
+        if release == 6 or cpr1_size >= 2 or fpxx_fr1:
             value |= 1 << 26  # FR=1, 64-bit floating-point registers
         else:
             value &= ~(1 << 26)
     engine.reg_write(status, value)
+    if cpr1_size and (engine.reg_read(status) ^ value) & (1 << 26):
+        raise ValueError("MIPS CPU model did not enter the requested FPR mode")
     return engine
 
 
 def run_freestanding_image(image, release, exit_nr, expected, *, wide, instruction_limit=256,
-                           set_thread_area=None, thread_pointers=None):
+                           set_thread_area=None, thread_pointers=None, fpxx_fr1=False):
     from unicorn import UC_HOOK_INTR, UC_PROT_READ, UC_PROT_WRITE
     from unicorn import mips_const as mips
 
-    engine = micromips_engine(image, release, wide=wide)
+    engine = micromips_engine(image, release, wide=wide, fpxx_fr1=fpxx_fr1)
     map_image(engine, image, set(), enforce_permissions=True)
     # A compiled process entry can spill before calling its first callee.
     # One writable page below 2 GiB fits all three ABIs. Leave space at
