@@ -2056,6 +2056,38 @@ TEST(NativeStackSpecialization,
   }
 }
 
+TEST(NativeStackSpecialization,
+     BoundedFrameRelativeStorePreservesInternalReturn) {
+  StackProvider P;
+  P.add(0x100, {operation(NdOp::INT_AND, r(16), {r(8), c(0x1ff)}),
+                operation(NdOp::INT_ADD, r(48), {r(32), c(0x1000)}),
+                operation(NdOp::INT_ADD, r(48), {r(48), r(16)})});
+  P.nativeCall(0x101, 0x200);
+  P.add(0x102, {operation(NdOp::COPY, r(0), {c(73)})});
+  P.nativeReturn(0x103);
+  P.add(0x200, {branch(0x210)});
+  P.add(0x210, {operation(NdOp::STORE, {}, {r(48), c(7)})});
+  P.nativeReturn(0x211);
+  auto Options = stackOptions();
+  Options.ExternalStoresPreserveEntryReturnSlot = false;
+  Options.DiscoverControlState = true;
+  Options.MaxChainedTransfers = 0;
+  Options.MaxControlTuples = 8;
+  Options.EntryFrameBounds = SpecializationEntryFrameBounds{-32, 8};
+  Options.ProveStoreReturnSlotSeparation = true;
+  Options.ControlProducerHints.push_back({{0x200}, true, 48, 8, UINT64_MAX});
+  Options.ControlProducerHints.push_back({{0x210}, true, 48, 8, UINT64_MAX});
+  const auto Result = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Result.complete()) << Result.Diagnostic;
+  for (uint64_t Input :
+       {uint64_t{0}, uint64_t{1}, uint64_t{7}, uint64_t{0x1ff}, UINT64_MAX}) {
+    const auto Run = execute(Result.Residual, Input);
+    ASSERT_TRUE(Run);
+    EXPECT_EQ(Run->Value, 73u);
+    EXPECT_EQ(Run->Stack, 0x10000u);
+  }
+}
+
 TEST(NativeStackSpecialization, UncertifiedCallsStillFailClosed) {
   StackProvider P;
   P.add(0x100, {call(0x200)});
