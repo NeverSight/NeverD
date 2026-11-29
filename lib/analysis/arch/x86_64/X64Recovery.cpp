@@ -658,18 +658,20 @@ bool isCetDisabledProjection(const SpecializationInstruction &Insn) {
   if (Op.MemoryOrdering != NdMemoryOrdering::None ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
-  // Preserve the strict lifter's opaque intrinsic result. It is never
-  // executed: this profile faults before any architectural state update.
-  if (Read ? (Op.Opcode != NdOp::NOP || Op.Output.Size || Op.NumInputs)
-           : (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 1 ||
-              Op.Output != NdVar::reg(x86reg::RAX, 8) ||
-              !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 2 ||
-              Op.Inputs[0].Offset !=
-                  static_cast<uint64_t>(Intrinsic::CetIncSsp)))
+  const auto Operand = x86cet::decodeCanonicalOperand(
+      Insn.NativeBytes,
+      Read ? x86cet::Operation::Read : x86cet::Operation::Increment);
+  if (!Operand || Op.Output != NdVar{})
     return false;
-  return x86cet::canonicalEncoding(Insn.NativeBytes,
-                                   Read ? x86cet::Operation::Read
-                                        : x86cet::Operation::Increment);
+  if (Read)
+    return Op.Opcode == NdOp::NOP && Op.NumInputs == 0;
+  // The strict lift reads the encoded GPR. The disabled profile faults before
+  // an update to the shadow stack and supplies no normal successor.
+  return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs == 2 &&
+         Op.Inputs[0].isConst() && Op.Inputs[0].Size == 2 &&
+         Op.Inputs[0].Offset == static_cast<uint64_t>(Intrinsic::CetIncSsp) &&
+         Op.Inputs[1] ==
+             NdVar::reg(x86reg::generalReg(Operand->Number), Operand->Size);
 }
 
 bool bindCetDisabledPreservedState(SpecializationInstruction &Insn) {
