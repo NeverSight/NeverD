@@ -50,9 +50,14 @@ emitX64ReturnStackEntries(llvm::raw_ostream &OS, llvm::ArrayRef<va_t> Roots,
       {"resume", kX64ReturnStackResume},
       {"jump_stops", std::move(Jumps)},
       {"stack", "instruction-time guest registers and paged RAM"},
-      {"instruction_inputs", "live state and paged RAM; matching chronological inputs for external values"},
-      {"input_required", "26: original PC retained, no instruction budget consumed"},
-      {"completed_effects", "27 load fence, 28 observed MSR write, 29 interrupt window, 30 STI shadow, 31 prefetch hint, 32 descriptor query"},
+      {"instruction_inputs", "live state and paged RAM; matching chronological "
+                             "inputs for external values"},
+      {"input_required",
+       "26: original PC retained, no instruction budget consumed"},
+      {"completed_effects",
+       "27 load fence, 28 observed MSR write, 29 interrupt window, 30 STI "
+       "shadow, 31 prefetch hint, 32 descriptor query, 33 local APIC "
+       "task-priority write"},
       {"register_epilogue",
        PagedDebug
            ? "SWAPGS and SYSRETQ retain their debug-profile boundary"

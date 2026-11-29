@@ -1037,6 +1037,8 @@ TEST_F(X64PagedExecutionTest, GeneratedInstructionsMatchOriginalCPU) {
 #include "X64PagedEventAccessedTests.inc"
 
 // Later files extend fixtures defined in earlier ones.
+#include "X64PagedEntryInputTests.inc"
+
 // clang-format off
 #include "X64PagedBranchDebugTests.inc"
 #include "X64PagedDebugFunctionTests.inc"

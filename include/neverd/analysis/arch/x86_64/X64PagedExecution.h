@@ -251,6 +251,10 @@ extern "C" uint64_t neverd_x64_paged_debug_step_v2(
     uint8_t *Context, uint8_t *State, uint64_t Address, const uint8_t *Bytes,
     uint64_t Size, X64PagedBody Body, X64PagedBody Validate, uint64_t MXCSRMask,
     uint64_t PagingAddressBits, uint64_t SSBlocked);
+/// Extended operands and exits require the entry runtime at link time.
+extern "C" decltype(neverd_x64_paged_step_v1) neverd_x64_paged_entry_step_v1;
+extern "C" decltype(neverd_x64_paged_debug_step_v2)
+    neverd_x64_paged_entry_debug_step_v1;
 extern "C" uint64_t
 neverd_x64_paged_debug_validate_v2(uint8_t *Context, uint8_t *State,
                                    uint64_t Address, X64PagedBody Validate,

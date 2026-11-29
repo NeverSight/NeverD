@@ -384,3 +384,28 @@ int proof_frame(uint64_t rax) {
   ASSERT_NE(Result, nullptr);
   EXPECT_TRUE(Result->isOne());
 }
+
+TEST_F(X64ContinuationExportTest,
+       QemuXbeginFaultUsesPagedReturnEntryFaultDelivery) {
+  load({0xc7, 0xf8, 5, 0, 0, 0, 0xc6, 0xf8, 0x42, 0x90, 0x90, 0xc3},
+       {{0x1000, 12}});
+  for (bool LLVM : {false, true}) {
+    const auto Fields = xbeginFaultFields(xbeginFaultObservation());
+    const auto [C, Report] =
+        source(request("\"entries\":[4096],\"paged_memory\":true,\"return_"
+                       "stack_events\":true," +
+                       Fields),
+               LLVM);
+    ASSERT_FALSE(C.empty()) << take(neverd_last_error(Session));
+    auto Result = llvm::json::parse(Report);
+    ASSERT_TRUE(bool(Result));
+    auto *Units = Result->getAsObject()->getArray("units");
+    ASSERT_NE(Units, nullptr);
+    ASSERT_FALSE(Units->empty());
+    EXPECT_EQ(Units->front().getAsObject()->getString("paged_entry_domain"),
+              "observed-xbegin-fault");
+    EXPECT_EQ(Units->front().getAsObject()->getBoolean("native_boundary"),
+              false);
+    EXPECT_NE(C.find("neverd_x64_paged_access_v1"), std::string::npos);
+  }
+}

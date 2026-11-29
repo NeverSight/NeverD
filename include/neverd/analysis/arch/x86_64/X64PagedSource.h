@@ -45,6 +45,9 @@ enum class X64PagedExit : uint64_t {
   InterruptShadow = 30,
   PrefetchHint = 31,
   DescriptorQuery = 32,
+  /// Notify the local APIC owner before the next instruction, even if
+  /// unchanged.
+  TaskPriorityWrite = 33,
 };
 
 /// Progress of the last runtime operation, independent of its final status.
@@ -111,7 +114,8 @@ enum class X64PagedAccess : uint64_t {
   /// Bit 3 and bit 5 are access flags; neither may be part of a kind identity.
   /// Only debug v2 source bodies publish this observation.
   BranchDecision = 64,
-  /// Locked scalar operand. Size carries the byte width and the audited operation.
+  /// Locked scalar operand. Size carries the byte width and the audited
+  /// operation.
   Locked = 65,
   /// Address transports the previously loaded 16-bit selector.
   VerifyWrite = 66,
@@ -119,7 +123,17 @@ enum class X64PagedAccess : uint64_t {
   WritePrefetch = 67,
 };
 
-enum class X64PagedLocked : uint8_t { Add, Exchange, CompareExchange, And, Or, Xor, SetBit, ResetBit, ToggleBit };
+enum class X64PagedLocked : uint8_t {
+  Add,
+  Exchange,
+  CompareExchange,
+  And,
+  Or,
+  Xor,
+  SetBit,
+  ResetBit,
+  ToggleBit
+};
 
 constexpr uint64_t x64PagedLockedSize(unsigned Width, X64PagedLocked Op) {
   return Width | (uint64_t(Op) << 8);

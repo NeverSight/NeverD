@@ -25,19 +25,26 @@ X64PagedSystemResult fault(uint8_t Vector) { return {Exit::Exception, Vector}; }
 uint64_t *msrCell(X64ContinuationStateV6 &S, uint32_t Index) {
   auto &V2 = S.Core.Core.Core;
   switch (Index) {
-  case 0xc0000081: return &S.Core.STAR;
-  case 0xc0000100: return &V2.Core.FSBase;
-  case 0xc0000101: return &V2.Core.GSBase;
-  case 0xc0000102: return &V2.KernelGSBase;
-  default: return nullptr;
+  case 0xc0000081:
+    return &S.Core.STAR;
+  case 0xc0000100:
+    return &V2.Core.FSBase;
+  case 0xc0000101:
+    return &V2.Core.GSBase;
+  case 0xc0000102:
+    return &V2.KernelGSBase;
+  default:
+    return nullptr;
   }
 }
 } // namespace
 
-X64PagedSystemResult applyX64PagedSystemForm(
-    X64PagedSystemForm Form, uint64_t PC, X64ContinuationStateV6 &Next,
-    translate::X86PagingState &Controls, const translate::X86PagingFeatures &Features,
-    const X64PagedExecutionOptions &Options) {
+X64PagedSystemResult
+applyX64PagedSystemForm(X64PagedSystemForm Form, uint64_t PC,
+                        X64ContinuationStateV6 &Next,
+                        translate::X86PagingState &Controls,
+                        const translate::X86PagingFeatures &Features,
+                        const X64PagedExecutionOptions &Options) {
   auto *Inputs = Options.EntryInputs;
   auto &Core = Next.Core.Core.Core.Core;
   const unsigned CPL = Next.Core.CS.Selector & 3;
@@ -46,13 +53,17 @@ X64PagedSystemResult applyX64PagedSystemForm(
     // Report the ordering event even though it has no register destination.
     return X64PagedSystemResult{static_cast<Exit>(X64PagedExit::LoadFence), {}};
   if (Form.Kind == K::SetAC || Form.Kind == K::ClearAC) {
-    if (!Features.SMAP || CPL) return fault(6);
-    if (Form.Kind == K::SetAC) Core.RFlags |= uint64_t{1} << 18;
-    else Core.RFlags &= ~(uint64_t{1} << 18);
+    if (!Features.SMAP || CPL)
+      return fault(6);
+    if (Form.Kind == K::SetAC)
+      Core.RFlags |= uint64_t{1} << 18;
+    else
+      Core.RFlags &= ~(uint64_t{1} << 18);
     return X64PagedSystemResult{};
   }
   const bool Timestamp = Form.Kind == K::Timestamp;
-  if (CPL && (!Timestamp || (Controls.CR4 & 4))) return fault(13);
+  if (CPL && (!Timestamp || (Controls.CR4 & 4)))
+    return fault(13);
   if (Form.Kind == K::ReadControl) {
     Core.GPR[Form.GPR] = Form.Control == 3 ? Controls.CR3 : Controls.CR4;
     return X64PagedSystemResult{};
@@ -64,14 +75,17 @@ X64PagedSystemResult applyX64PagedSystemForm(
     uint32_t Other = static_cast<uint32_t>(Controls.CR4);
     if (Inputs && Inputs->OtherCR4Features)
       Other = *Inputs->OtherCR4Features;
-    else if (Form.Control == 4 && (Value & ~uint64_t(translate::x86SupportedCR4(Features, Other))))
+    else if (Form.Control == 4 &&
+             (Value & ~uint64_t(translate::x86SupportedCR4(Features, Other))))
       return needInput();
-    auto Plan = translate::planX86PagingControlWrite(Controls, Features, Other,
-                                                     Form.Control, Value, true, false);
-    if (Plan.Exception) return fault(Plan.Exception->Vector);
+    auto Plan = translate::planX86PagingControlWrite(
+        Controls, Features, Other, Form.Control, Value, true, false);
+    if (Plan.Exception)
+      return fault(Plan.Exception->Vector);
     // This engine requires long mode and excludes CET. Leave a legal
     // transition out of the admitted execution domain to its environment.
-    if (Plan.ReloadPDPTE || (Plan.Controls.CR4 & (1u << 23))) return needInput();
+    if (Plan.ReloadPDPTE || (Plan.Controls.CR4 & (1u << 23)))
+      return needInput();
     if (auto Err = translate::validateX86PagingState(Features, Plan.Controls)) {
       llvm::consumeError(std::move(Err));
       return needInput();
@@ -92,12 +106,14 @@ X64PagedSystemResult applyX64PagedSystemForm(
       return {};
     }
     if (auto *Cell = msrCell(Next, Index)) {
-      if (!Write) publishRead(*Cell);
+      if (!Write)
+        publishRead(*Cell);
       else {
         if (Index != 0xc0000081) {
           if (Value >> 47 != 0 && (Value >> 47) != 0x1ffff) {
             if (!Inputs || !Inputs->BaseMSRAddressBits ||
-                (*Inputs->BaseMSRAddressBits != 48 && *Inputs->BaseMSRAddressBits != 57))
+                (*Inputs->BaseMSRAddressBits != 48 &&
+                 *Inputs->BaseMSRAddressBits != 57))
               return needInput();
             if (!llvm::isIntN(*Inputs->BaseMSRAddressBits, int64_t(Value)))
               return fault(13);
@@ -113,18 +129,23 @@ X64PagedSystemResult applyX64PagedSystemForm(
     }
   }
   using Operation = X64PagedObservedOperation;
-  const auto Kind = Timestamp ? Operation::Timestamp :
-                    Write ? Operation::WriteMSR : Operation::ReadMSR;
-  if (!Inputs || Inputs->Consumed >= Inputs->Observations.size()) return needInput();
+  const auto Kind = Timestamp ? Operation::Timestamp
+                    : Write   ? Operation::WriteMSR
+                              : Operation::ReadMSR;
+  if (!Inputs || Inputs->Consumed >= Inputs->Observations.size())
+    return needInput();
   const auto &Record = Inputs->Observations[Inputs->Consumed];
   if (Record.PC != PC || Record.Operation != Kind || Record.Selector != Index ||
-      (Write && Record.Value != Value)) return needInput();
+      (Write && Record.Value != Value))
+    return needInput();
   if (Record.Outcome == X64PagedObservedOutcome::GeneralProtection) {
-    if (Timestamp) return needInput(); // CR4.TSD/CPL has already decided this.
+    if (Timestamp)
+      return needInput(); // CR4.TSD/CPL has already decided this.
     ++Inputs->Consumed;
     return fault(13);
   }
-  if (Record.Outcome != X64PagedObservedOutcome::Completed) return needInput();
+  if (Record.Outcome != X64PagedObservedOutcome::Completed)
+    return needInput();
   if (Write) {
     // These controls have external, non-RAM speculative effects. A recorded
     // successful write is a published boundary. Arbitrary device/control
@@ -139,7 +160,8 @@ X64PagedSystemResult applyX64PagedSystemForm(
       return needInput();
     }
     ++Inputs->Consumed;
-    return X64PagedSystemResult{static_cast<Exit>(X64PagedExit::ObservedMSRWrite), {}};
+    return X64PagedSystemResult{
+        static_cast<Exit>(X64PagedExit::ObservedMSRWrite), {}};
   }
   publishRead(Record.Value);
   ++Inputs->Consumed;

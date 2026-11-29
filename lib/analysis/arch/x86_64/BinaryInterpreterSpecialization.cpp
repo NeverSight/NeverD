@@ -270,7 +270,8 @@ public:
     const size_t Size = std::min(x86::kMaxInstructionLen, Window.size());
     DecodedInsn Insn{};
     const auto DebugRegister =
-        ContinuationSnapshot && (ContinuationSnapshot->PagedDebug || ContinuationSnapshot->PagedReturnStackEvents)
+        ContinuationSnapshot && (ContinuationSnapshot->PagedDebug ||
+                                 ContinuationSnapshot->PagedReturnStackEvents)
             ? x86DebugRegisterEncoding(Window.take_front(Size), true)
             : std::nullopt;
     const auto FetchFault =

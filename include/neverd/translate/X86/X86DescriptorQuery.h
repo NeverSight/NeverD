@@ -33,9 +33,8 @@ struct X86QueryTables {
 };
 
 llvm::Expected<X86DescriptorQueryResult>
-queryX86Descriptor(const X86QueryTables &State,
-                      X86PagedMemory &Memory, X86DescriptorQuery Query,
-                      uint16_t Selector);
+queryX86Descriptor(const X86QueryTables &State, X86PagedMemory &Memory,
+                   X86DescriptorQuery Query, uint16_t Selector);
 
 } // namespace neverd::translate
 

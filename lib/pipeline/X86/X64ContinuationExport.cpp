@@ -273,11 +273,13 @@ llvm::Expected<Request> readRequest(llvm::json::Value &Binding, va_t ImageBase,
     // Automatic admission makes no CPU assertion. Only remaining native
     // pairs can reach it after the observed instruction is lowered.
     if (Options.Profile != X64ContinuationProfile::KernelEventsNoFaultV6 ||
-        (Options.PagedMemory && !Options.PagedReturnStackEvents) || Options.ScheduledEvents ||
-        Result.NativeRtmRegions || Result.NativeRtmAbortRegions ||
+        (Options.PagedMemory && !Options.PagedReturnStackEvents) ||
+        Options.ScheduledEvents || Result.NativeRtmRegions ||
+        Result.NativeRtmAbortRegions ||
         (Result.RtmSteps.Kind != X64RtmAbortSelection::Off &&
          Result.RtmSteps.Kind != X64RtmAbortSelection::Probe))
-      return invalid("observed XBEGIN fault requires successful-RAM or return-stack V6 with a "
+      return invalid("observed XBEGIN fault requires successful-RAM or "
+                     "return-stack V6 with a "
                      "single CPU binding and no event scheduler");
     auto Capture =
         XbeginObservationJSON.empty()

@@ -26,7 +26,8 @@ inline llvm::Expected<X86DescriptorQueryResult>
 queryLegacyDescriptor(const X86LegacySegmentState &S, X86PagedMemory &M,
                       X86DescriptorQuery Q, uint16_t Selector) {
   return queryX86Descriptor({S.GDTRBase, S.LDTR.Base, S.GDTRLimit, S.LDTR.Limit,
-                             S.CPL, S.LDTR.Unusable, true}, M, Q, Selector);
+                             S.CPL, S.LDTR.Unusable, true},
+                            M, Q, Selector);
 }
 
 } // namespace neverd::translate::detail

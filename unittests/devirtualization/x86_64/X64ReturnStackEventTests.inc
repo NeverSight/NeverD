@@ -272,3 +272,78 @@ int proof_register_transfer(uint64_t rsp, uint64_t gs, uint64_t kernel) {
     }
   }
 }
+
+TEST_F(X64ContinuationExportTest,
+       PagedReturnEntryClassifiesOriginalInstructionInputs) {
+  struct Case {
+    std::vector<uint8_t> Bytes;
+    const char *Domain;
+  };
+  const Case Cases[] = {
+      {{0x0f, 0x29, 0x07}, "xmm-and-paged-memory"},
+      {{0x66, 0x0f, 0xef, 0xc0}, "xmm-and-paged-memory"},
+      {{0x0f, 0xae, 0x17}, "mxcsr-and-paged-memory"},
+      {{0x44, 0x0f, 0x20, 0xc0}, "task-priority"},
+      {{0x0f, 0x20, 0xe1}, "paging-controls"},
+      {{0x0f, 0x22, 0xd8}, "paging-controls"},
+      {{0x0f, 0x21, 0xc0}, "debug-register-bank"},
+      {{0x0f, 0x31}, "per-occurrence-clock"},
+      {{0x0f, 0x32}, "live-msr-selector"},
+      {{0x0f, 0x30}, "live-msr-selector"},
+      {{0x0f, 0x01, 0xcb}, "smap-feature-and-cpl"},
+      {{0x0f, 0xae, 0xe8}, "load-fence"},
+      {{0xfb}, "interrupt-window"},
+      {{0x9c}, "rflags-and-paged-stack"},
+      {{0x48, 0x9c}, "rflags-and-paged-stack"},
+      {{0xf0, 0x48, 0x0f, 0xc1, 0x02}, "serialized-ordinary-ram"},
+      {{0x66, 0xf0, 0x0f, 0xb1, 0x0f}, "serialized-ordinary-ram"},
+      {{0x66, 0xf0, 0x09, 0x07}, "serialized-ordinary-ram"},
+      {{0xf0, 0x0f, 0xba, 0x31, 0x1b}, "serialized-ordinary-ram"},
+      {{0x0f, 0x00, 0x6c, 0x24, 0x20}, "paged-descriptor-query"},
+      {{0x0f, 0x0d, 0x0b}, "cpu-prefetch-hint"},
+  };
+  std::vector<uint8_t> Code;
+  std::vector<std::pair<uint64_t, uint64_t>> Functions;
+  std::string Entries;
+  for (const auto &C : Cases) {
+    const auto PC = 0x1000 + Code.size();
+    Functions.emplace_back(PC, C.Bytes.size() + 1);
+    if (!Entries.empty())
+      Entries += ",";
+    Entries += std::to_string(PC);
+    Code.insert(Code.end(), C.Bytes.begin(), C.Bytes.end());
+    Code.push_back(0xc3);
+  }
+  load(Code, Functions);
+  for (bool LLVM : {false, true}) {
+    const auto Selection =
+        request("\"entries\":[" + Entries +
+                "],\"paged_memory\":true,\"return_stack_events\":true");
+    const char *Report = nullptr;
+    const auto Source = take(neverd_x64_continuation_source_v1(
+        Session, Selection.data(), Selection.size(), LLVM, &Report));
+    ASSERT_FALSE(Source.empty()) << take(neverd_last_error(Session));
+    auto Parsed = llvm::json::parse(take(Report));
+    ASSERT_TRUE(bool(Parsed));
+    auto *Units = Parsed->getAsObject()->getArray("units");
+    ASSERT_NE(Units, nullptr);
+    for (unsigned I = 0; I != std::size(Cases); ++I) {
+      const auto PC = "0x" + llvm::utohexstr(Functions[I].first);
+      auto It = llvm::find_if(*Units, [&](const auto &U) {
+        return U.getAsObject()->getString("pc") == PC;
+      });
+      ASSERT_NE(It, Units->end()) << PC;
+      EXPECT_EQ(It->getAsObject()->getString("paged_entry_domain"),
+                Cases[I].Domain)
+          << PC << " " << llvm::formatv("{0}", *It).str();
+      EXPECT_EQ(It->getAsObject()->getBoolean("native_boundary"), false) << PC;
+    }
+    const auto File = tmpFile("entry-states.c");
+    std::ofstream(File) << Source;
+    const auto Built =
+        exec(NEVERD_TEST_CLANG,
+             {"-std=c11", "-O2", "-Werror=uninitialized", "-Werror=return-type",
+              "-c", File.string(), "-o", tmpFile("entry-states.o").string()});
+    EXPECT_TRUE(Built.ok()) << Built.err;
+  }
+}

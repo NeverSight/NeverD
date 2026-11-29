@@ -17,7 +17,7 @@ namespace neverd::translate {
 
 llvm::Expected<X86DescriptorQueryResult>
 queryX86Descriptor(const X86QueryTables &S, X86PagedMemory &M,
-                      X86DescriptorQuery Query, uint16_t Selector) {
+                   X86DescriptorQuery Query, uint16_t Selector) {
   X86DescriptorQueryResult Result;
   const bool Local = Selector & 4;
   const uint32_t Index = Selector & 0xfff8;
@@ -25,7 +25,8 @@ queryX86Descriptor(const X86QueryTables &S, X86PagedMemory &M,
   if (!(Selector & 0xfffc) || (Local && S.UnusableLDTR) || Index + 7 > Limit)
     return Result;
   uint64_t Address = (Local ? S.LDTRBase : S.GDTRBase) + Index;
-  if (S.Wrap32) Address = uint32_t(Address);
+  if (S.Wrap32)
+    Address = uint32_t(Address);
   std::array<uint8_t, 8> Bytes{};
   auto Read = M.load(
       {Address, MemoryAccessKind::Read, S.CPL, true, false, S.Wrap32}, Bytes);
