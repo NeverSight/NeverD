@@ -150,6 +150,13 @@ caller's frame even when another function starts there.
 [LLVM change](https://github.com/NeverSight/llvm-project/pull/29) ·
 [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r20).
 
+The r21 fork reads the MIPS return-address register directly for DWARF
+lookups. The stored return address keeps the ISA bit required to resume
+MIPS16 or microMIPS code. The n32 lookup uses an ABI-width word and n64
+retains instruction addresses above 4 GiB.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/30) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r21).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
