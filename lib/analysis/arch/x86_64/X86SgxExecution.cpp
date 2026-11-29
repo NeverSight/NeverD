@@ -666,7 +666,7 @@ llvm::Error X86SgxExecution::asynchronousExit(X64ContinuationStateV6 &V,
   if (T.PKRUPhysical) {
     auto *PKRU = EPC.Package->Pages.at(*T.PKRUPhysical).Bytes.data() +
                  (*EPC.Features.PKRUOffset % PageSize);
-    le::write64le(PKRU, Controls.PKRU);
+    le::write32le(PKRU, Controls.PKRU);
     Controls.PKRU = 0;
   }
   transferExtendedState(EPC, R, T.XFRM, T.XFRM, T.ExtendedPages, std::nullopt);

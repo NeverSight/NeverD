@@ -368,8 +368,11 @@ the CPU's choice of whether ECREATE includes it in the measurement.
 CPUID.D standard offsets select the MPX, AVX-512, PKRU, AMX palette 1 and APX
 components in a software SSA. AEX writes the selected registers and installs
 their synthetic state. ERESUME checks the XSAVE header, honors XSTATE_BV and
-reads through the physical pages cached at entry. An XFD-disabled component
-raises #NM at EENTER or ERESUME and publishes XFD_ERR for retry. Vector lanes share the
+reads through the physical pages cached at entry. Component 9 stores PKRU in
+its low four bytes. AEX preserves the other four bytes, and the regression
+compares the saved image with native XSAVE64 when the host enables PKRU.
+An XFD-disabled component raises #NM at EENTER or ERESUME and publishes
+XFD_ERR for retry. Vector lanes share the
 continuation register bank. The software transfer tests also exercise the
 user CET save area, shadow-page permissions, RDSSP, ENDBR64, near relative and
 register and memory-indirect branches and near returns. Indirect targets use

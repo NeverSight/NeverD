@@ -7,8 +7,46 @@
 /// Extended component images, PKRU and extended feature disable on entry.
 //===----------------------------------------------------------------------===//
 
+// AEX uses the standard XSAVE64 layout. Observe component 9 on the host
+// without changing its protection keys or requiring an enclave device.
+static std::optional<std::array<uint8_t, 8>>
+nativePKRUXSave(const std::array<uint8_t, 8> &Seed) {
+#if defined(__linux__) && defined(__x86_64__)
+  unsigned A, B, C, D;
+  if (!__get_cpuid(1, &A, &B, &C, &D) || !(C & (1u << 27)) ||
+      !__get_cpuid_count(7, 0, &A, &B, &C, &D) || !(C & (1u << 4)))
+    return std::nullopt;
+  asm volatile("xgetbv" : "=a"(A), "=d"(D) : "c"(0));
+  if (!(A & X86SgxMemory::PKRUComponent))
+    return std::nullopt;
+  __cpuid_count(0xd, 0, A, B, C, D);
+  const size_t AreaSize = B;
+  __cpuid_count(0xd, 9, A, B, C, D);
+  if (A < Seed.size() || B > AreaSize || AreaSize - B < Seed.size())
+    return std::nullopt;
+  std::vector<uint8_t> Storage(AreaSize + 63);
+  size_t Space = Storage.size();
+  void *Base = Storage.data();
+  auto *Area = static_cast<uint8_t *>(std::align(64, AreaSize, Base, Space));
+  std::copy(Seed.begin(), Seed.end(), Area + B);
+  asm volatile("xsave64 (%0)"
+               :
+               : "r"(Area), "a"(uint32_t(X86SgxMemory::PKRUComponent)), "d"(0)
+               : "memory");
+  std::array<uint8_t, 8> Image;
+  std::copy_n(Area + B, Image.size(), Image.begin());
+  return Image;
+#else
+  return std::nullopt;
+#endif
+}
+
 TEST_F(X86ModeSgxThreadTest, ProtectionKeysUseSelectedStandardStateAndCPInfo) {
   namespace le = llvm::support::endian;
+  std::array<uint8_t, 8> Seed{};
+  le::write32le(Seed.data() + 4, 0xa5a5a5a5);
+  const auto Native = nativePKRUXSave(Seed);
+  RecordProperty("native_xsave_pkru", Native.has_value() ? 1 : 0);
   for (bool SaveKeys : {false, true})
     for (bool ReportCP : {false, true}) {
       SCOPED_TRACE(SaveKeys);
@@ -18,7 +56,7 @@ TEST_F(X86ModeSgxThreadTest, ProtectionKeysUseSelectedStandardStateAndCPInfo) {
       Controls.CR4 |= (1u << 18) | (1u << 22);
       Options.Legacy.ControlRegisters->OtherCR4Features |=
           (1u << 18) | (1u << 22);
-      constexpr uint32_t Keys = 0x80; // data on key zero remains accessible
+      const uint32_t Keys = Native ? le::read32le(Native->data()) : 0x80;
       Controls.PKRU = Keys;
       const uint64_t XFRM = 3 | (SaveKeys ? X86SgxMemory::PKRUComponent : 0);
       le::write64le(Secs.Bytes.data() + 56, XFRM);
@@ -30,6 +68,8 @@ TEST_F(X86ModeSgxThreadTest, ProtectionKeysUseSelectedStandardStateAndCPInfo) {
       F.SupportedXFRM = 3 | X86SgxMemory::PKRUComponent;
       F.PKRUOffset = 4160;
       F.CPInfo = ReportCP;
+      const size_t KeyOffset = *F.PKRUOffset % X86SgxPage::Size;
+      std::copy(Seed.begin(), Seed.end(), Next.Bytes.begin() + KeyOffset);
       auto EPC = llvm::cantFail(
           X86SgxMemory::create({Secs, TCS, Code, Previous, Next}, {}, F));
       llvm::cantFail(EPC->bindX87({}, F.SupportedXFRM));
@@ -65,6 +105,18 @@ TEST_F(X86ModeSgxThreadTest, ProtectionKeysUseSelectedStandardStateAndCPInfo) {
       auto Resumed = llvm::cantFail(Ex.run(Machine, Program, Budget));
       ASSERT_EQ(Resumed.Completions, 1u) << Resumed.OwnerError;
       EXPECT_EQ(Memory->controls().PKRU, SaveKeys ? Keys : 0u);
+      std::array<uint8_t, 8> KeyImage{};
+      ASSERT_EQ(llvm::cantFail(Memory->load({Next.Linear + KeyOffset,
+                                             MemoryAccessKind::Read, 3},
+                                            KeyImage))
+                    .Status,
+                X86PageWalkStatus::Completed);
+      auto Expected = Seed;
+      if (SaveKeys)
+        le::write32le(Expected.data(), Keys);
+      EXPECT_EQ(KeyImage, Expected);
+      if (SaveKeys && Native)
+        EXPECT_EQ(KeyImage, *Native);
       std::array<uint8_t, 184 + 16> Saved{};
       ASSERT_EQ(llvm::cantFail(Memory->load({Next.Linear + GPR - 16,
                                              MemoryAccessKind::Read, 3},
