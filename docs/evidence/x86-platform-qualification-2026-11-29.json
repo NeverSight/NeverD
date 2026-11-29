@@ -1,0 +1,565 @@
+{
+  "neverd_dev_integration": "3312ae0567bc25c6aa8ec7d9c197dd2d95e3a45d",
+  "neverd_local_broad_suite_source": "3312ae0567bc25c6aa8ec7d9c197dd2d95e3a45d",
+  "neverc": "a140ec84ff76e2c7a65864d40a397120441c599c",
+  "llvm_cet_candidate": "6d562dd115cb7bfed1adbdd490f6c5fbe644a994",
+  "llvm_cet_pull_request": "https://github.com/NeverSight/llvm-project/pull/34",
+  "local_linux_x64": {
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13900H",
+    "sdks": {
+      "r12": {
+        "paged_execution_binary_sha256": "719430b03280b08e95d94ac610a05dc726f3334e274d14e4272561492b39444f",
+        "native_paging_binary_sha256": "b35a50df073c9c474f52645b92a529567627254116a25fbac7667a35260fb585",
+        "paged_execution_by_core": {
+          "performance": 325,
+          "efficiency": 325
+        },
+        "paging": {
+          "passed": 860,
+          "LA57_skips": [
+            "IA32e/X86CompatibilityPagingNativeTest.WrapPermissionsAndLimitsMatchCPU/1",
+            "PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/3"
+          ]
+        },
+        "continuation_export": 138,
+        "legacy_source": 265,
+        "RDSSP": 42,
+        "python_sdk": 5,
+        "integrated_platform_cases": 111,
+        "integrated_platform_receipt_sha256": "685088012e64d3266a29c49c0327c6cbbc9ffbc2009133ec56417942c6bdd8eb"
+      },
+      "r17": {
+        "paged_execution_binary_sha256": "b9f7db514787cbfe924c7df1c46620f5fe2b80f13ff9f33143dcbb4fa662152d",
+        "native_paging_binary_sha256": "b35a50df073c9c474f52645b92a529567627254116a25fbac7667a35260fb585",
+        "paged_execution_by_core": {
+          "performance": 325,
+          "efficiency": 325
+        },
+        "paging": {
+          "passed": 860,
+          "LA57_skips": [
+            "IA32e/X86CompatibilityPagingNativeTest.WrapPermissionsAndLimitsMatchCPU/1",
+            "PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/3"
+          ]
+        },
+        "continuation_export": 138,
+        "legacy_source": 265,
+        "RDSSP": 42,
+        "python_sdk": 5,
+        "integrated_platform_cases": 111,
+        "integrated_platform_receipt_sha256": "685088012e64d3266a29c49c0327c6cbbc9ffbc2009133ec56417942c6bdd8eb"
+      }
+    },
+    "supervisor_cet": {
+      "cet_interrupt_roundtrips": 4,
+      "cet_far_returns": 2,
+      "supervisor_shadow_instructions": 6,
+      "cet_system_steps": 21,
+      "compiled_executions": 8,
+      "native_objects_per_compiler": 20
+    },
+    "candidate_compilers": [
+      "fork Clang",
+      "NeverC"
+    ],
+    "user_cet_faults_vector_error_bytes": {
+      "fork_clang-O0": {
+        "RSTORSSP_invalid_token": [
+          21,
+          4,
+          "f30f0128"
+        ],
+        "SAVEPREVSSP_fault": [
+          13,
+          0,
+          "f30f01ea"
+        ]
+      },
+      "fork_clang-O2": {
+        "RSTORSSP_invalid_token": [
+          21,
+          4,
+          "f30f0129"
+        ],
+        "SAVEPREVSSP_fault": [
+          13,
+          0,
+          "f30f01ea"
+        ]
+      },
+      "neverc-O0": {
+        "RSTORSSP_invalid_token": [
+          21,
+          4,
+          "f30f0129"
+        ],
+        "SAVEPREVSSP_fault": [
+          13,
+          0,
+          "f30f01ea"
+        ]
+      },
+      "neverc-O2": {
+        "RSTORSSP_invalid_token": [
+          21,
+          4,
+          "f30f012a"
+        ],
+        "SAVEPREVSSP_fault": [
+          13,
+          0,
+          "f30f01ea"
+        ]
+      }
+    },
+    "neverc_x86_intrinsic_tests": 76
+  },
+  "hosted_platform": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46263764913",
+    "runner": "ubuntu-24.04",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "software_receipt_sha256": "8435c3b1a5e182ea160c97fb2f78932121a7abf5c1d4dba31186c6bd83aaac2b",
+    "passed": 109,
+    "expected": 111,
+    "hardware_skips": [
+      "X86ModeCETEventTest.OriginalSupervisorCetInterruptAndIretMatchKvm",
+      "X86ModeCETEventTest.OriginalFastSystemTransfersAndMsrsMatchKvm"
+    ],
+    "selected_passing_cases": {
+      "encls_construction_and_paging": [
+        "X86ModeSgxSupervisorTest.AugmentRestrictAndTrimRequireTheCorrectPageState",
+        "X86ModeSgxSupervisorTest.AuthenticatedPagingRelocationTrackingAndReplay",
+        "X86ModeSgxSupervisorTest.ConstructionMeasurementAndPageLifecycle",
+        "X86ModeSgxSupervisorTest.InitializesOnlyTheMeasuredEnclaveWithAnAuthorizedSignature",
+        "X86ModeSgxSupervisorTest.PagedSECSRetainsMeasurementOnADifferentEPCPage",
+        "X86ModeSgxSupervisorTest.PrefixAndOperandFaultsDoNotPublishEPC",
+        "X86ModeSgxSupervisorTest.WideBuildAndLaunchUseTheBoundMeasurementFormat",
+        "X86ModeSgxThreadTest.PagingWaitsForPriorEntriesAcrossEexitAndPeerIpi"
+      ],
+      "extended_enclave_state": [
+        "X86ModeSgxThreadTest.ExtendedComponentsCrossPagesAndHonorXstateBV",
+        "X86ModeSgxThreadTest.ExtendedFeatureDisableFaultsEntryAndResumeBeforePublishingState",
+        "X86ModeSgxThreadTest.ProtectionKeysUseSelectedStandardStateAndCPInfo"
+      ],
+      "interrupt_routing": [
+        "X86InterruptRouterTest.DeviceEdgesLevelsMaskAndDirectedEOI",
+        "X86InterruptRouterTest.DevicePinsRouteSystemEdgesAndLevelArbitration",
+        "X86InterruptRouterTest.LogicalMulticastAndIpiShorthandsUseIndependentBanks",
+        "X86InterruptRouterTest.RemappedDevicesAndIpisSharePrioritiesAndInterruptBanks",
+        "X86ModeInterruptTest.OriginalPeerIpiAndDeviceInterruptsMatchKvm"
+      ]
+    },
+    "kvm_comparisons": {
+      "before": {
+        "X86ModeInterruptTest.SoftwareSmmSaveMapAndEditedRsmMatchKvm": {
+          "kvm_save_maps": "2",
+          "kvm_device_smi": "1"
+        },
+        "X86ModeExecutionTest.OriginalModeWritesChooseTheNativeEventFrame": {
+          "continuous_native_event_comparisons": "5",
+          "original_initial_sregs_writes": "5",
+          "original_mode_rewrites": "0"
+        },
+        "X86ModeInterruptTest.OriginalDeadlineMsrsAndPendingEdgesMatchKvm": {
+          "masked_deadline_readback": "37",
+          "after_unmask_irr": "1",
+          "cpu_comparisons": "8"
+        },
+        "X86ModeInterruptTest.OriginalPeerIpiAndDeviceInterruptsMatchKvm": {
+          "peer_device_stages": "5"
+        },
+        "X86ModeCETEventTest.OriginalSupervisorCetInterruptAndIretMatchKvm": "skipped",
+        "X86ModeCETEventTest.OriginalSupervisorBusyTokensAndUserWritesMatchKvm": {
+          "supervisor_shadow_instructions": "6"
+        },
+        "X86ModeCETEventTest.OriginalFarReturnsMatchKvmShadowTokens": {
+          "cet_far_returns": "2"
+        },
+        "X86ModeCETEventTest.OriginalFastSystemTransfersAndMsrsMatchKvm": "skipped"
+      },
+      "after": {
+        "X86ModeInterruptTest.SoftwareSmmSaveMapAndEditedRsmMatchKvm": {
+          "kvm_save_maps": "2",
+          "kvm_device_smi": "1"
+        },
+        "X86ModeExecutionTest.OriginalModeWritesChooseTheNativeEventFrame": {
+          "continuous_native_event_comparisons": "5",
+          "original_initial_sregs_writes": "5",
+          "original_mode_rewrites": "0"
+        },
+        "X86ModeInterruptTest.OriginalDeadlineMsrsAndPendingEdgesMatchKvm": {
+          "masked_deadline_readback": "37",
+          "after_unmask_irr": "1",
+          "cpu_comparisons": "8"
+        },
+        "X86ModeInterruptTest.OriginalPeerIpiAndDeviceInterruptsMatchKvm": {
+          "peer_device_stages": "5"
+        },
+        "X86ModeCETEventTest.OriginalSupervisorCetInterruptAndIretMatchKvm": "skipped",
+        "X86ModeCETEventTest.OriginalSupervisorBusyTokensAndUserWritesMatchKvm": {
+          "supervisor_shadow_instructions": "6"
+        },
+        "X86ModeCETEventTest.OriginalFarReturnsMatchKvmShadowTokens": {
+          "cet_far_returns": "2"
+        },
+        "X86ModeCETEventTest.OriginalFastSystemTransfersAndMsrsMatchKvm": "skipped"
+      }
+    },
+    "sgx_discovery": {
+      "macos-15-intel": {
+        "sgx1": false,
+        "first_epc_section": 0,
+        "enclave_instruction_executions": 0,
+        "sgx_qualified": false,
+        "receipt_sha256": "7481333d8be2c2b3cb8feabf3f65dc54d9b402ce84fd579569d108cf4d0e4f9c"
+      },
+      "macos-26-intel": {
+        "sgx1": false,
+        "first_epc_section": 0,
+        "enclave_instruction_executions": 0,
+        "sgx_qualified": false,
+        "receipt_sha256": "2f6c93eaa6381d26f643097dea822ee4eb38b3beb5777a79d0ffcf141e1c9e32"
+      },
+      "ubuntu-24.04": {
+        "sgx1": false,
+        "first_epc_section": 0,
+        "enclave_instruction_executions": 0,
+        "sgx_qualified": false,
+        "receipt_sha256": "bd76dc6b25fb6927ad709458d6867e4aa6d203829c2c44f6268c54273f9a5d6c"
+      }
+    },
+    "linux_sgx_selftest": "unavailable",
+    "neverc_targets": {
+      "native_pointer_bytes": 8,
+      "accepted_targets": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-apple-macosx15.0.0",
+        "arm64-apple-macosx15.0.0",
+        "x86_64-pc-windows-msvc",
+        "aarch64-pc-windows-msvc"
+      ],
+      "rejected_targets": [
+        "i386-unknown-linux-gnu",
+        "i686-unknown-linux-gnu",
+        "i686-pc-windows-msvc",
+        "i386-apple-darwin",
+        "x86_64-unknown-linux-gnux32",
+        "x86_64-unknown-linux-muslx32",
+        "arm64_32-apple-watchos",
+        "aarch64-unknown-linux-gnu_ilp32",
+        "aarch64-unknown-linux-gnuilp32"
+      ],
+      "rejected_x64_abi_options": [
+        "ilp32",
+        "x32"
+      ]
+    }
+  },
+  "hosted_vmrun": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46265710740",
+    "qa_revision": "6145e1ded592417ad078bd2969b633083822aee9",
+    "guest_backend": "93a7e578d2b105139e938d1da8b502d0689a25a0",
+    "export_sha256": {
+      "high": "58c427f5125e570f2b5360b5c0b796985a30c454ff5094d0e439214b19ef01a4",
+      "llvm": "8994182bbf4e5a732e0369208a3ab4f6f03d4042d2d09d708b6356e2c806f11b"
+    },
+    "hosts": {
+      "ubuntu-22.04-attempt-1": {
+        "cpu": "AMD EPYC 9V74 80-Core Processor",
+        "returned": 6,
+        "GP_0": 6,
+        "kvm_receipt_sha256": "635cc0a5919924010ff4f40f495712a23e4ce7964a68111b549582eed146e386",
+        "rebuild_receipt_sha256": "df5111b1ffe5be337b0b5826b0126cf4263164a7b4f9975d2243ea500c5916e2",
+        "SMM_DEBUGCTL_BTF": {
+          "initial_get_count": 1,
+          "observations": [
+            {
+              "requested": 0,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            },
+            {
+              "requested": 2,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            },
+            {
+              "requested": 0,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            }
+          ],
+          "status": "not_retained"
+        }
+      },
+      "ubuntu-24.04-attempt-3": {
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "returned": 6,
+        "GP_0": 6,
+        "kvm_receipt_sha256": "9efb1400935179858945c5aee5c33c941fbcd5f11f89c14918d9af50538b3040",
+        "rebuild_receipt_sha256": "df5111b1ffe5be337b0b5826b0126cf4263164a7b4f9975d2243ea500c5916e2",
+        "SMM_DEBUGCTL_BTF": {
+          "initial_get_count": 1,
+          "observations": [
+            {
+              "requested": 0,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            },
+            {
+              "requested": 2,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            },
+            {
+              "requested": 0,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            }
+          ],
+          "status": "not_retained"
+        }
+      }
+    },
+    "original_and_generated_instruction": "67 0f 01 d8",
+    "rows_observed_on_both_hosts": [
+      {
+        "route": "original",
+        "optimization": "O0",
+        "rax": "0xfedcba9800106000",
+        "instruction": "0x100245",
+        "vector": 13,
+        "error": "0",
+        "pc": "0x100245",
+        "bytes": "670f01d8"
+      },
+      {
+        "route": "original",
+        "optimization": "O2",
+        "rax": "0xfedcba9800106000",
+        "instruction": "0x100245",
+        "vector": 13,
+        "error": "0",
+        "pc": "0x100245",
+        "bytes": "670f01d8"
+      },
+      {
+        "route": "high",
+        "optimization": "O0",
+        "rax": "0xfedcba9800111000",
+        "instruction": "0x10b045",
+        "vector": 13,
+        "error": "0",
+        "pc": "0x10b045",
+        "bytes": "670f01d8"
+      },
+      {
+        "route": "high",
+        "optimization": "O2",
+        "rax": "0xfedcba980010b000",
+        "instruction": "0x105015",
+        "vector": 13,
+        "error": "0",
+        "pc": "0x105015",
+        "bytes": "670f01d8"
+      },
+      {
+        "route": "llvm",
+        "optimization": "O0",
+        "rax": "0xfedcba9800110000",
+        "instruction": "0x10ab25",
+        "vector": 13,
+        "error": "0",
+        "pc": "0x10ab25",
+        "bytes": "670f01d8"
+      },
+      {
+        "route": "llvm",
+        "optimization": "O2",
+        "rax": "0xfedcba980010b000",
+        "instruction": "0x104fb5",
+        "vector": 13,
+        "error": "0",
+        "pc": "0x104fb5",
+        "bytes": "670f01d8"
+      },
+      {
+        "route": "original",
+        "optimization": "O0",
+        "rax": "0x106000",
+        "instruction": "0x100245",
+        "returned_to": "0x100249"
+      },
+      {
+        "route": "original",
+        "optimization": "O2",
+        "rax": "0x106000",
+        "instruction": "0x100245",
+        "returned_to": "0x100249"
+      },
+      {
+        "route": "high",
+        "optimization": "O0",
+        "rax": "0x111000",
+        "instruction": "0x10b035",
+        "returned_to": "0x10b039"
+      },
+      {
+        "route": "high",
+        "optimization": "O2",
+        "rax": "0x10b000",
+        "instruction": "0x104fe5",
+        "returned_to": "0x104fe9"
+      },
+      {
+        "route": "llvm",
+        "optimization": "O0",
+        "rax": "0x110000",
+        "instruction": "0x10ab15",
+        "returned_to": "0x10ab19"
+      },
+      {
+        "route": "llvm",
+        "optimization": "O2",
+        "rax": "0x10b000",
+        "instruction": "0x104f85",
+        "returned_to": "0x104f89"
+      }
+    ]
+  },
+  "hosted_native_hardware": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46269872153",
+    "attempt": 1,
+    "workflow_commit": "11d4d5aa6edb09861ba253f33ce10fa30e3ba682",
+    "registered_self_hosted_runners": 0,
+    "linux_selftest_source": "7d0a66e4bb9081d75c82ec4957c50034cb0ea449",
+    "linux_selftests": [
+      "enclave.unclobbered_vdso",
+      "enclave.pte_permissions"
+    ],
+    "native_enclave_cases_passed": 0,
+    "native_rsm_with_btf_observations": 0,
+    "images": {
+      "macos-15-intel": {
+        "job_id": 141368150601,
+        "artifact_sha256": "833b92df4fe87e09c68cc887d7ceb757b87cc2e604ce09f8f7b228939f40078c",
+        "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+        "cpuid_sgx": true,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "hvf_vm_create": "0x0",
+        "hvf_vmx_entry_controls": "0xb3ff000091ff",
+        "hvf_smm_entry_allowed": false
+      },
+      "macos-26-intel": {
+        "job_id": 141368150531,
+        "artifact_sha256": "918bb4ce07c1e227958dd1e1e9c073d88231938becfbb88ea4fe699c37a46ea0",
+        "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+        "cpuid_sgx": true,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "hvf_vm_create": "0x0",
+        "hvf_vmx_entry_controls": "0xb3ff000091ff",
+        "hvf_smm_entry_allowed": false
+      },
+      "ubuntu-22.04": {
+        "job_id": 141368150607,
+        "artifact_sha256": "39ddf991545cba975fb2ea09a4cde8d7da34974b9df792ded0e4a761f92b8aed",
+        "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "linux_selftest_driver_open_enoent": 2,
+        "kvm_btf_write": 2,
+        "kvm_btf_readback": 0
+      },
+      "ubuntu-24.04": {
+        "job_id": 141368150622,
+        "artifact_sha256": "e4d1285979563e454e01571b4a10fcd02fa833eb7458352e7c0e0e53c46f2685",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "linux_selftest_driver_open_enoent": 2,
+        "kvm_btf_write": 2,
+        "kvm_btf_readback": 0
+      },
+      "ubuntu-26.04": {
+        "job_id": 141368150586,
+        "artifact_sha256": "1ac322c8f5da176d3f1b26cad0f2f8b1f23606dbbc12f8c137bd359c4d7d1b71",
+        "cpu": "AMD EPYC 9V45 96-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "linux_selftest_driver_open_enoent": 2,
+        "kvm_btf_write": 2,
+        "kvm_btf_readback": 0
+      },
+      "ubuntu-slim": {
+        "job_id": 141368150385,
+        "artifact_sha256": "8e910e7727150b8169179a9090cf12886098b1501f082209d7a664222c8bbd05",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "linux_selftest_driver_open_enoent": 2,
+        "kvm_device_open_errno": 2
+      },
+      "windows-2022": {
+        "job_id": 141368150591,
+        "artifact_sha256": "73570e54e92f395c6dce4d4b8e397444c6e9dd1eaa47dc02c415fb876dbc2cbd",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "windows_enclave_types_supported": [
+          "vbs"
+        ],
+        "whp_apic_smi_exit_trap": true
+      },
+      "windows-2025": {
+        "job_id": 141368150573,
+        "artifact_sha256": "2db6bbbfb839d231eb364416843cf9d228372cddccadef61495b6ca3cf1e6b3f",
+        "cpu": "AMD EPYC 7763 64-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "windows_enclave_types_supported": [
+          "vbs"
+        ],
+        "whp_apic_smi_exit_trap": true
+      },
+      "windows-2025-vs2026": {
+        "job_id": 141368150518,
+        "artifact_sha256": "82c10e6205ecf4d833045e408251647184eba0d79428ddacbea822a26b4e19d4",
+        "cpu": "AMD EPYC 9V45 96-Core Processor",
+        "cpuid_sgx": false,
+        "sgx1": false,
+        "first_epc_bytes": 0,
+        "windows_enclave_types_supported": [
+          "vbs"
+        ],
+        "whp_apic_smi_exit_trap": true
+      }
+    },
+    "smm_references": {
+      "kvm_guest_rsm": "https://github.com/torvalds/linux/blob/7d0a66e4bb9081d75c82ec4957c50034cb0ea449/arch/x86/kvm/emulate.c#L2297-L2305",
+      "whp_smi_exit_capability": "https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvgetcapability",
+      "whp_interrupt_delivery": "https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvrequestinterrupt",
+      "hvf_vmx_capability_mask": "https://developer.apple.com/documentation/hypervisor/1469645-vmx-capabilities"
+    }
+  },
+  "release": {
+    "production_sdk": "neverd-llvm-v23.0.0-r12",
+    "production_llvm_gitlink": "6947b7db63e913244e0aa6de087d1ad2e791e86f",
+    "native_sgx_qualified": false,
+    "native_rsm_with_btf_qualified": false
+  }
+}

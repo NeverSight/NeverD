@@ -1,7 +1,7 @@
 # CLAUDE_TODO
 
 Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
-(dev at `1ccc429f67`). Items are ordered by what to do next.
+(dev at `d076e202e8`). Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
@@ -183,29 +183,30 @@ typed call argument printed.
   read where some path leaves them unset; a read a `v_known ?` flag guards is
   the fail-closed form and does not count. It found the `return v4;` after
   the C++ probes' tries (fixed by `041f598a34`) and the three faults
-  `118bf2248a` fixed. Of the 608 images, 379 outputs compile. The uninitialized
+  `118bf2248a`, `a4066f0a6f`, `019b495052` and `d076e202e8` fixed. Of the 608
+  images, 379 outputs compiled before the last three. The uninitialized
   findings left are the Go stack-result class above and one other (the `ud2`
   item below). What still does not compile, by first error:
-  - An Itanium try whose body code lands after the region while a `goto` in
-    the region names a label nothing prints (`L_3148`, `L_392C`: the clang
-    Linux o0 C++ probes, 4 images; old, not from the work above).
-  - A read, after a label the runtime enters, of a variable whose definition
-    DCE removed and whose declaration went with it (`v27`, the 32-bit
-    clang-cl o0 C++ probes).
-  - A C++ class name used as an identifier (`CxxEhSharedError`, MinGW
+  - A call casts its argument to the pointer type the callee's DWARF
+    parameter has, `(CxxEhSharedError*)`, while the callee's own declaration
+    takes `int64_t` and nothing declares the record (MinGW
     `libcxx_eh_shared` o0).
+  - An Itanium try's body code still lands after its region (the region now
+    prints empty there, with no jump; `019b495052`): the clang -O0 C++
+    probes' `cxx_eh_probe_return_from_try`.
   - A call with no argument to a callee whose prototype takes four (the D
     probes' `clone` wrapper, 4 images).
-  - armv7 Linux: the unit asserts `sizeof(struct _IO_FILE) == 152` (6
-    images), and two initializers are no constant.
-  - Go cgo: a declaration list missing a `;` (1 image); MinGW: `f(...)`
-    with no named parameter under C17 (2 images); gawk: `re_syntax_options`
+  - Go cgo: a declaration list missing a `;` (1 image); MinGW:
+    `GetProcAddress` returns `(*)(...)`, the C23 spelling of DWARF's
+    unprototyped FARPROC, where C17 needs `()` (2 images); gawk:
+    `re_syntax_options`
     declared with another type than regex.h's; bash: an `imaxdiv_t` local
     that integers are assigned to (the call's RAX read is printed as a
     placeholder); coreutils' expr: one more record read as an integer.
   The rest are the check's environment: 176 missing headers (macOS, Windows
   on ARM), 13 Darwin records compiled for Linux, 12 `_setjmp3` (MinGW
-  declares it with two parameters, MSVC variadic).
+  declares it with two parameters, MSVC variadic) and 8 armv7 Linux units
+  read against x86-64 glibc headers (no armhf ones are installed).
 - x86 `ud2` ends a path in the CFG (`X86Lifter::isFunctionTerminator`, not
   resumable), but `intrinsicNeverReturns` leaves it out, so a function whose
   every path ends in `ud2` is not proven not to return. Rust's panic stubs

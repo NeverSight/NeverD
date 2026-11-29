@@ -5691,6 +5691,54 @@ TEST(InterpreterSpecialization,
 }
 
 TEST(InterpreterSpecialization,
+     LaterCallReplacesEarlierUnprovedNativeReturnWrite) {
+  Provider P;
+  P.add(0x100, {op(NdOp::CALL, reg(0), {constant(0x200)})});
+  P.Code.at(0x100).NativeStackControl = SpecializationNativeStackControl::Call;
+  P.add(0x120, {op(NdOp::CALL, reg(0), {constant(0x300)})});
+  P.Code.at(0x120).NativeStackControl = SpecializationNativeStackControl::Call;
+  P.add(0x121, {op(NdOp::COPY, reg(0), {constant(17)}), ret()});
+  P.add(0x123, {op(NdOp::COPY, reg(0), {constant(23)}), ret()});
+  // The first return word may be overwritten, but it is discarded when the
+  // stack is restored. The later CALL writes a complete new return word.
+  P.add(0x200,
+        {op(NdOp::STORE, {}, {reg(16), constant(3, 1)}),
+         op(NdOp::INT_ADD, reg(32), {reg(32), constant(8)}), jump(0x120)});
+  P.add(0x300, {op(NdOp::SELECT, reg(48),
+                   {reg(8, 1), constant(0x121), constant(0x123)}),
+                op(NdOp::STORE, {}, {reg(32), reg(48)}), jump(0x310)});
+  P.add(0x310, {ret()});
+  P.Code.at(0x310).NativeStackControl =
+      SpecializationNativeStackControl::Return;
+
+  auto O = separatedStoreOptions();
+  O.ExternalStoresPreserveEntryReturnSlot = true;
+  O.DiscoverControlState = true;
+  O.MaxChainedTransfers = 0;
+  O.MaxControlRefinements = 0;
+  const auto R = specializeInterpreter(P, {0x100}, O);
+  ASSERT_TRUE(R.complete()) << R.Diagnostic;
+  for (uint64_t Root : {0x1008u, 0x2008u})
+    for (uint64_t Destination : {Root - 8, uint64_t{0x8000}})
+      for (uint64_t Selector : {0u, 1u}) {
+        SCOPED_TRACE(Root);
+        SCOPED_TRACE(Destination);
+        SCOPED_TRACE(Selector);
+        WideByteOracle Actual(llvm::endianness::little);
+        Actual.word(reg(32), Root);
+        Actual.word(reg(16), Destination);
+        Actual.word(reg(8, 1), Selector);
+        for (unsigned I = 0; I != 8; ++I)
+          Actual.Memory[Root - 8 + I] = 0xa0 + I;
+        Actual.Memory[0x8000] = 0x55;
+        ASSERT_TRUE(Actual.run(R.Residual)) << Actual.Diagnostic;
+        EXPECT_EQ(Actual.number(reg(0)), Selector ? 17u : 23u);
+        EXPECT_EQ(Actual.number(reg(32)), Root);
+        EXPECT_EQ(Actual.Memory.at(0x8000), Destination == 0x8000 ? 3u : 0x55u);
+      }
+}
+
+TEST(InterpreterSpecialization,
      NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration) {
   Provider P;
   P.add(0x100, {op(NdOp::CALL, reg(0), {constant(0x200)})});

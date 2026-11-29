@@ -23,6 +23,8 @@ inline void writeDispatchFramePreamble(llvm::raw_ostream &OS) {
         "selector\n"
         " * transfer without a C prologue or dispatcher call. Other incoming\n"
         " * registers remain live; the dispatcher owns execution and return.\n"
+        " * For offline C, select this function with a paged x64 continuation\n"
+        " * entry. The dispatcher reads the supplied guest state.\n"
         " * This body supplies no portable C or exception-unwind contract. */\n"
         "#if !defined(__x86_64__)\n"
         "#error \"physical dispatch bridges require an x86-64 target\"\n"

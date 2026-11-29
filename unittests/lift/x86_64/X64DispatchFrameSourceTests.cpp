@@ -8,6 +8,7 @@
 /// Checks exact recognition and native execution of physical dispatch bridges.
 //===----------------------------------------------------------------------===//
 
+#include "../../../lib/pipeline/X86/X64ReturnStackEvents.h"
 #include "../../HostCompiler.h"
 #include "NeverDLiftFixture.h"
 
@@ -16,11 +17,13 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/pipeline/X64ContinuationExport.h"
 
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -225,6 +228,112 @@ TEST(X64DispatchFrame, RejectsForeignImagesRelocationsAndAssemblyNames) {
 }
 
 class X64DispatchFrameSource : public NeverDLiftTest {};
+
+TEST(X64DispatchFrame, OfflineSelectionIncludesTheEncodedDispatcher) {
+  auto Image = bridgeImage();
+  constexpr llvm::StringLiteral Request =
+      R"({"entries":["0x1100"],"profile":"kernel-events-v6","paged_memory":true,"return_stack_events":true,"dispatch_frames":true,"paging_address_bits":48,"mxcsr_mask":65471})";
+  for (bool LLVM : {false, true}) {
+    auto Source = exportX64Continuation(Image, Request, LLVM);
+    ASSERT_TRUE(bool(Source)) << llvm::toString(Source.takeError());
+    auto Parsed = llvm::json::parse(Source->Manifest);
+    ASSERT_TRUE(bool(Parsed)) << llvm::toString(Parsed.takeError());
+    const auto *Report = Parsed->getAsObject();
+    ASSERT_NE(Report, nullptr);
+    const auto *Contract = Report->getObject("return_stack_events");
+    ASSERT_NE(Contract, nullptr);
+    const auto *Frames = Contract->getArray("dispatch_frames");
+    ASSERT_NE(Frames, nullptr);
+    ASSERT_EQ(Frames->size(), 1u);
+    const auto *Frame = Frames->front().getAsObject();
+    ASSERT_NE(Frame, nullptr);
+    EXPECT_EQ(Frame->getString("dispatcher"), "0x1200");
+    EXPECT_EQ(Frame->getString("linkage"), "0x1000");
+    EXPECT_EQ(Frame->getInteger("selector"), int64_t(0xf1234567u));
+    EXPECT_EQ(Contract->getArray("entries")->size(), 1u);
+    EXPECT_EQ(Contract->getString("transfer_receipt"),
+              "neverd_x64_paged_transfer_v1");
+    EXPECT_EQ(Report->getInteger("native_requests"), 0);
+    const auto *Units = Report->getArray("units");
+    ASSERT_NE(Units, nullptr);
+    EXPECT_TRUE(llvm::any_of(*Units, [](const auto &U) {
+      return U.getAsObject()->getString("pc") == "0x1200";
+    }));
+    EXPECT_EQ(Source->Source.find("neverd.native-bridge"), std::string::npos);
+  }
+  for (bool LLVM : {false, true}) {
+    constexpr llvm::StringLiteral Profile =
+        R"({"profile":"kernel-events-v6","paging_address_bits":48,"mxcsr_mask":65471})";
+    auto Named =
+        exportX64PagedReturnEntry(Image, Entry, Profile, LLVM, nullptr);
+    ASSERT_TRUE(bool(Named)) << llvm::toString(Named.takeError());
+    EXPECT_NE(Named->Manifest.find("neverd_x64_paged_transfer_v1"),
+              std::string::npos);
+  }
+  Image.Segments.front().Data[Entry - Linkage + 3] = 0x90;
+  auto Changed = exportX64Continuation(Image, Request, false);
+  ASSERT_FALSE(bool(Changed));
+  EXPECT_NE(llvm::toString(Changed.takeError())
+                .find("original linked x64 dispatch frame"),
+            std::string::npos);
+}
+
+TEST(X64DispatchFrame, JumpUnwindFrameIdentifiesOnlyTheEnclosingSavedPC) {
+  auto Image = bridgeImage();
+  ExceptionFunction F;
+  F.Encoding = ExceptionEncoding::X64UnwindV2;
+  F.UnwindVersion = 2;
+  F.CodeRange = {Entry, Entry + 0x40};
+  F.PrologueSize = 8;
+  F.UnwindInfoRVA = 0x400;
+  F.UnwindOperations.push_back({UnwindOperationKind::PushMachineFrame, 0, 1});
+  F.Epilogs.push_back({0x30, 0, 0, 3, {}});
+  Image.ExceptionMetadata.Functions.push_back(std::move(F));
+  Image.ExceptionMetadata.rebuildIndex();
+  const auto At = [&](va_t Offset) {
+    return x64JumpMachineFrame(Image, Entry + Offset);
+  };
+  const auto Frame = At(0x18);
+  ASSERT_TRUE(Frame);
+  EXPECT_EQ(Frame->getString("saved_pc_owner"), "enclosing-machine-frame");
+  EXPECT_EQ(Frame->getBoolean("machine_frame_error_code"), true);
+  EXPECT_FALSE(At(4));
+  EXPECT_FALSE(At(0x32));
+  auto &Owner = Image.ExceptionMetadata.Functions.front();
+  Owner.UnwindOperations.front().OpInfo = 0;
+  ASSERT_TRUE(At(0x18));
+  EXPECT_EQ(At(0x18)->getBoolean("machine_frame_error_code"), false);
+  Owner.FrameRegister = 5;
+  Owner.FrameOffset = 0x20;
+  Owner.UnwindOperations.insert(
+      Owner.UnwindOperations.begin(),
+      {{UnwindOperationKind::SetFramePointer, 8},
+       {UnwindOperationKind::AllocateSmall, 4, 0, 1, 0, 0x40}});
+  auto Based = At(0x18);
+  ASSERT_TRUE(Based);
+  ASSERT_NE(Based->getObject("saved_pc_slot"), nullptr);
+  EXPECT_EQ(Based->getObject("saved_pc_slot")->getInteger("gpr"), 5);
+  EXPECT_EQ(Based->getObject("saved_pc_slot")->getInteger("displacement"),
+            0x20);
+  Owner.UnwindOperations.back().OpInfo = 1;
+  EXPECT_EQ(At(0x18)->getObject("saved_pc_slot")->getInteger("displacement"),
+            0x28);
+  Owner.FrameRegister = 4;
+  EXPECT_EQ(At(0x18)->getObject("saved_pc_slot"), nullptr);
+  Owner.FrameRegister = 1;
+  EXPECT_EQ(At(0x18)->getObject("saved_pc_slot"), nullptr);
+  Owner.FrameRegister = 5;
+  Owner.UnwindVersion = 1;
+  Owner.Encoding = ExceptionEncoding::X64UnwindV1;
+  EXPECT_EQ(At(0x18)->getObject("saved_pc_slot"), nullptr);
+  Owner.ParseStatus = ExceptionParseStatus::Partial;
+  EXPECT_FALSE(At(0x18));
+  Owner.ParseStatus = ExceptionParseStatus::Complete;
+  Owner.UnwindOperations.push_back(Owner.UnwindOperations.back());
+  EXPECT_FALSE(At(0x18));
+  Owner.UnwindOperations.clear();
+  EXPECT_FALSE(At(0x18));
+}
 
 TEST_F(X64DispatchFrameSource, ReachedSparseServiceUsesItsExactPublicContract) {
   class Names : public NullDebugContext {

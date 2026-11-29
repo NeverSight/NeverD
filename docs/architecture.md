@@ -5876,7 +5876,20 @@ its range, neither reading a result (`declaredNoValue`). A `__finally`
 funclet left whatever its last statement put in the result register: x64 and
 ARM ones printed it as a result, and ARM64 ones, where a path leaves it
 unknown, as a placeholder (the EH corpus's ARM64 images printed 408 and
-print 60).
+print 60). The directory's word that a function is a filter decides the
+other way: the runtime calls it as a `PEXCEPTION_FILTER` and reads the LONG
+it returns to choose whether the `__except` arm runs, although nothing in
+the image reads it. Void, such a filter made `__except (filter())` no C
+(the Windows ARM and ARM64 `xframe_eh_dll` probes). A filter's result can be
+written blocks above its return: clang-cl's ARM64 `mov w0, wzr; b count`
+hands EXCEPTION_CONTINUE_SEARCH back through a tail-called body that never
+writes w0. Where neither the return's block, its PHIs nor its predecessors
+write the integer return register, MedDCE keeps the definition that reaches
+the return on every path (`seedReachingDef`); the walk over that block and
+its predecessors alone deleted the write, and the return printed a
+placeholder. An ARM32 filter whose result survives a call to a routine that
+leaves r0 alone still prints one: only x64 summarizes which registers a
+callee writes.
 
 A result is no wider than the bytes every return defines (`MedTypePass`'s
 `DefinedLowBytes`): `mov al, 1; ret` over a RAX no argument set returns one
@@ -9952,7 +9965,13 @@ proofs. The Low-to-Med boundary retains lift coverage, and unresolved indirect
 branches still prevent a cycle from establishing the contract. The PE leaf
 pre-screen follows direct branches within its decoded-byte budget; it does not
 infer a call effect from an adjacent entry marker and does not follow data as
-executable code.
+executable code. An i386 function that stores to fs:[0] links a registration
+node, whose handler can catch a throw and resume the function where its graph
+shows no edge: without a complete registration state proof, both proofs
+refuse it (`mayLinkX86ExceptionRegistration`). clang-cl's C++ code links such
+nodes with no table naming the handler; proven never to return, a function
+that throws and catches took its callers' code after the call with it, `main`
+and the CRT start-up's use of its result among them.
 
 AArch64 packed-function discovery admits entry-marker candidates after a block
 end and excludes forward conditional targets collected in the same executable

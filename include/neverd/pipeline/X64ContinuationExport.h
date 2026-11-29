@@ -134,7 +134,9 @@ llvm::Expected<X64ContinuationExport> exportX64ContinuationWithObservation(
 /// RET, audited tail jumps and privilege transitions expose the original exit
 /// and post-transfer state even if their destination is selected. The caller
 /// resumes at the current guest PC. Entry does not read or own a return cell.
-/// An optional request entries list must contain Entry. Both source backends
+/// An optional request entries list must contain Entry. A linked Win64 service
+/// frame also selects its encoded dispatcher unless dispatch_frames is false.
+/// Both source backends
 /// use exactly the same selection, exit policy and paged instruction bodies.
 llvm::Expected<X64ContinuationExport>
 exportX64PagedReturnEntry(const BinaryImage &Image, uint64_t Entry,

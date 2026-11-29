@@ -590,6 +590,31 @@ void LowToMedConverter::runDce(MedFunc &Func) {
       seedReachingStackPointer(Blk, Before);
       for (uint64_t Slot : X87ReturnSlots)
         seedReachingDef(Blk, Before, Slot);
+      // What a return hands back is the newest write of its integer return
+      // register on every path to it, however far up: AArch64's `mov w0,
+      // wzr; b f` sets a filter's result before the tail-called body's
+      // branches.  Where the return's block, its PHIs and its predecessors
+      // write none, the seeding above keeps nothing of it.
+      const auto WritesReturn = [&](const MedBlock &Block, size_t End) {
+        for (size_t J = 0; J < End; ++J)
+          if (Block.Ops[J].Output.Kind == MedVar::Reg &&
+              Block.Ops[J].Output.Size > 0 &&
+              Block.Ops[J].Output.RegOff == TRI.IntReturnReg)
+            return true;
+        return false;
+      };
+      bool Seeded = WritesReturn(Blk, I) ||
+                    llvm::any_of(Blk.Phis, [&](const PhiNode &Phi) {
+                      return Phi.Output.Kind == MedVar::Reg &&
+                             Phi.Output.Size > 0 &&
+                             Phi.Output.RegOff == TRI.IntReturnReg;
+                    });
+      for (int PredId : Blk.Preds)
+        if (!Seeded)
+          if (const MedBlock *Pred = blockById(PredId))
+            Seeded = WritesReturn(*Pred, Pred->Ops.size());
+      if (!Seeded)
+        seedReachingDef(Blk, Before, TRI.IntReturnReg);
     }
 
   // A stack-pointer write whose value is the stack pointer less a runtime byte

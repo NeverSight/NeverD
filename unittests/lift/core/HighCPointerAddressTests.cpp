@@ -38881,6 +38881,126 @@ TEST(HighCPointerAddresses, AnItaniumTryJumpsToNoMissingLabel) {
         << Source;
 }
 
+/// The C of the function at \p Entry of the windows-eh corpus image
+/// \p Probe, run whole; empty when the corpus is absent.
+static std::string windowsEHCorpusFunction(const char *Probe, va_t Entry) {
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    return {};
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh" / Probe;
+  if (!std::filesystem::exists(Path))
+    return {};
+  auto Img = loadBinary(Path, BinaryLoadOptions());
+  if (!Img) {
+    ADD_FAILURE() << llvm::toString(Img.takeError());
+    return {};
+  }
+  llvm::LLVMContext Ctx;
+  PipelineOptions Pipe;
+  Pipe.EmitDumpOutput = false;
+  const auto Result = Pipeline().run(*Img, Ctx, Pipe);
+  if (!Result.Success) {
+    ADD_FAILURE() << Result.Error;
+    return {};
+  }
+  for (const HighFunc &F : Result.HighFuncs)
+    if (F.Entry == Entry) {
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      CEmitterOptions Options;
+      Options.EmitIncludes = false;
+      Options.StructuredExceptionSyntax = false;
+      Options.TheArch = Img->Arch;
+      Options.Format = Img->Format;
+      Options.Image = &*Img;
+      EXPECT_TRUE(HighCEmitter().emit({F}, OS, Options));
+      OS.flush();
+      return Source;
+    }
+  ADD_FAILURE() << "no function at " << std::hex << Entry;
+  return {};
+}
+
+TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {
+  // clang-cl's AArch64 filter is `mov w0, wzr; b count`, which hands back
+  // EXCEPTION_CONTINUE_SEARCH through a tail-called body that never writes
+  // w0.  The runtime reads that LONG; nothing in the image does, so the
+  // filter was void, `__except (filter())` did not compile, and once the
+  // filter returned a value the result's write two blocks above the return
+  // had already gone.
+  const std::string Source =
+      windowsEHCorpusFunction("clang-cl/aarch64/native/gs/o2/windows-seh-tests/"
+                              "xframe_eh_dll-clang-cl-aarch64-native-gs-o2.dll",
+                              0x180001184);
+  if (Source.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  EXPECT_TRUE(std::regex_search(
+      Source, std::regex(R"(int(32|64)_t sub_180001184\(void\) \{)")))
+      << Source;
+  EXPECT_NE(Source.find("return 0;"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("no recovered"), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, AnARMSEHFilterIsNoVoidFunction) {
+  // MSVC's ARM filter sets r0 to EXCEPTION_EXECUTE_HANDLER and calls a
+  // counter that leaves r0 alone.  Whatever its value, the filter returns
+  // one: a void filter makes `__except (filter())` no C.
+  const std::string Source =
+      windowsEHCorpusFunction("msvc/arm/native/gs/o2/windows-seh-tests/"
+                              "xframe_eh_dll-msvc-arm-native-gs-o2.dll",
+                              0x10001A70);
+  if (Source.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  EXPECT_TRUE(std::regex_search(
+      Source, std::regex(R"(int32_t sub_10001A70\(void\) \{)")))
+      << Source;
+}
+
+TEST(HighCPointerAddresses, ASelfLinkedRegistrationCatchesItsThrow) {
+  // clang-cl's i386 sub_4012D0 links its own registration node on fs:[0],
+  // which no table ties to a handler, and throws: its catch resumes it, so
+  // it returns.  Proven never to return, it took main with it, and the CRT
+  // start-up dropped main's result, read later through an undeclared v27.
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    GTEST_SKIP() << "windows-eh corpus root is not configured";
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/clang-cl/x86/native/gs/o0/abi-probe/"
+                    "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe";
+  if (!std::filesystem::exists(Path))
+    GTEST_SKIP() << Path.string() << " is missing";
+  auto Img = loadBinary(Path, BinaryLoadOptions());
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  llvm::LLVMContext Ctx;
+  PipelineOptions Pipe;
+  Pipe.EmitDumpOutput = false;
+  const auto Result = Pipeline().run(*Img, Ctx, Pipe);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  auto Find = [&](va_t Entry) -> const HighFunc * {
+    for (const HighFunc &F : Result.HighFuncs)
+      if (F.Entry == Entry)
+        return &F;
+    return nullptr;
+  };
+  const HighFunc *Thrower = Find(0x4012D0);
+  const HighFunc *Main = Find(0x401000);
+  const HighFunc *Startup = Find(0x401C74);
+  ASSERT_TRUE(Thrower && Main && Startup);
+  EXPECT_FALSE(Thrower->DoesNotReturn);
+  EXPECT_FALSE(Main->DoesNotReturn);
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.StructuredExceptionSyntax = false;
+  Options.TheArch = Img->Arch;
+  Options.Format = Img->Format;
+  Options.Image = &*Img;
+  ASSERT_TRUE(HighCEmitter().emit({*Startup}, OS, Options));
+  OS.flush();
+  EXPECT_TRUE(std::regex_search(Source, std::regex(R"(\w+ = sub_401000\(\);)")))
+      << Source;
+}
+
 TEST(LLVMCPointerAddresses, CorpusCalleeSavesStayOutOfTheFrame) {
   // `mov [rsp+10h], rbx` and `push rdi` save the caller's registers.  The
   // LLVM-C view, like HighC, leaves those saves out of its frame.
