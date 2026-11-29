@@ -1,7 +1,7 @@
 # CLAUDE_TODO
 
 Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
-(dev at `a2d8a69bc1`). Items are ordered by what to do next.
+(dev at `9a3c03a644`). Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
@@ -187,10 +187,16 @@ typed call argument printed.
   i386 self-linked fs:[0] frames), `0de4cde0b6` (void SEH filters),
   `fe4c4c0888` (D's `clone` stub), `7d6274026a` (MinGW's `(...)` FARPROC),
   `3f80d4533e` (gawk's `re_syntax_options`) and `cac145665f`/`f893aa6595`
-  (gawk's sscanf stub) fixed. Windows ARM outputs compile against the x86-64
+  (gawk's sscanf stub) fixed; the DCE half of `0de4cde0b6` also corrected the
+  returned value of 35 images' functions whose newest return-register write
+  sat two blocks above the return (Ada's `return 3`, Rust's `write_fmt`
+  error, Go's `internal/abi.Name.Name` pointer), and `9a3c03a644` keeps the
+  code after gawk's own `err` calls in HighC and LLVM C. Of the 608 images,
+  538 outputs compile; 63 of the 70 others are the check's environment.
+  Windows ARM outputs compile against the x86-64
   MinGW headers with `--target=aarch64-w64-windows-gnu` or
   `thumbv7-w64-windows-gnu` (`-isystem` the x86-64 include directory; select
-  those targets only for ARM images): 138 of their 144 compile. What still
+  those targets only for ARM images). What still
   does not compile, by first error:
   - A call casts its argument to the pointer type the callee's DWARF
     parameter has, a C++ class (`(CxxEhSharedError*)`, `(CleanupCounter*)`),
@@ -210,7 +216,7 @@ typed call argument printed.
     two-register record to `int64_t` in a return (read its low member).
   The rest are the check's environment: 32 missing headers (macOS), 13 Darwin
   records compiled for Linux, 12 `_setjmp3` (MinGW declares it with two
-  parameters, MSVC variadic) and 8 armv7 Linux units read against x86-64
+  parameters, MSVC variadic) and 6 armv7 Linux units read against x86-64
   glibc headers (no armhf ones are installed).
 - MSVC's ARM32 `xframe_eh_dll` SEH filters (4 images) return a placeholder:
   the filter sets r0 to EXCEPTION_EXECUTE_HANDLER and calls a counter that
@@ -225,7 +231,18 @@ typed call argument printed.
   prototypes by name: `error_84C20(int32_t __status, ...)` passes a
   truncated pointer as `err`'s message. The body's `va_start` (`gp_offset`
   8, one named parameter) contradicts the three fixed parameters; a
-  declaration the body contradicts should not bind.
+  declaration the body contradicts should not bind. `fe4c4c0888` made `clone`
+  a known routine, so a program's own C function named `clone` now takes
+  libc's return type and a function-pointer first parameter the same way;
+  treat it as the second case. A restricted (`--func`) run that omits the
+  program's `err` also declares the call's target as libc's `_Noreturn err`.
+- `f893aa6595`'s two restrictions, that a stub's routine name must be one C
+  can call as it is (Darwin's `fdopendir$INODE64` is not) and that a listed
+  routine (`calloc`) stays the header's to declare, have no failing test:
+  the default-route A/B caught both regressions (Go 1.26.5 darwin-amd64,
+  MinGW and Darwin C probes). A writer test needs the CLI's header-library
+  debug context (`loadDebugInfo`'s `Context`) passed to `Pipeline().run` and
+  `emit`; such a helper would serve the other writer tests too.
 - Cosmetic: a label on a statement the writer hides prints a lone `;` after
   it even where another statement follows (two D probe images); a return
   whose value is a placeholder declares an unused `v0`; integer objects a
