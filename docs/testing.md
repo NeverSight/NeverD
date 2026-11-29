@@ -3051,6 +3051,11 @@ FH3 function whose catch continuation lies in the try's IP state: the region
 ends at the continuation, and the reload of the slot the handler wrote is
 returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
+`HighCPointerAddresses.AnSEHFilterReturnsItsDisposition` runs the clang-cl
+ARM64 `xframe_eh_dll` probe whole and checks that its filter returns an
+integer, `return 0;`, with no placeholder;
+`HighCPointerAddresses.AnARMSEHFilterIsNoVoidFunction` checks that the MSVC
+ARM probe's filter is no void function.
 `InternalNoReturn.ASelfLinkedRegistrationMayResume` lifts i386 code that
 links fs:[0] and then traps, and proves it never returns only without the
 link; `HighCPointerAddresses.ASelfLinkedRegistrationCatchesItsThrow` runs the

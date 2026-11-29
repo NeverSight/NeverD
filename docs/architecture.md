@@ -5876,7 +5876,20 @@ its range, neither reading a result (`declaredNoValue`). A `__finally`
 funclet left whatever its last statement put in the result register: x64 and
 ARM ones printed it as a result, and ARM64 ones, where a path leaves it
 unknown, as a placeholder (the EH corpus's ARM64 images printed 408 and
-print 60).
+print 60). The directory's word that a function is a filter decides the
+other way: the runtime calls it as a `PEXCEPTION_FILTER` and reads the LONG
+it returns to choose whether the `__except` arm runs, although nothing in
+the image reads it. Void, such a filter made `__except (filter())` no C
+(the Windows ARM and ARM64 `xframe_eh_dll` probes). A filter's result can be
+written blocks above its return: clang-cl's ARM64 `mov w0, wzr; b count`
+hands EXCEPTION_CONTINUE_SEARCH back through a tail-called body that never
+writes w0. Where neither the return's block, its PHIs nor its predecessors
+write the integer return register, MedDCE keeps the definition that reaches
+the return on every path (`seedReachingDef`); the walk over that block and
+its predecessors alone deleted the write, and the return printed a
+placeholder. An ARM32 filter whose result survives a call to a routine that
+leaves r0 alone still prints one: only x64 summarizes which registers a
+callee writes.
 
 A result is no wider than the bytes every return defines (`MedTypePass`'s
 `DefinedLowBytes`): `mov al, 1; ret` over a RAX no argument set returns one
