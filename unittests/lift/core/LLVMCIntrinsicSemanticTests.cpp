@@ -4989,6 +4989,12 @@ declare <8 x i16> @llvm.x86.sse41.mpsadbw(<16 x i8>, <16 x i8>, i8)
 declare <2 x i64> @llvm.x86.pclmulqdq(<2 x i64>, <2 x i64>, i8)
 declare <8 x i32> @llvm.x86.avx2.permd(<8 x i32>, <8 x i32>)
 declare <4 x i32> @llvm.x86.sha1rnds4(<4 x i32>, <4 x i32>, i8)
+declare <2 x i64> @llvm.x86.aesni.aesenc(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesenclast(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesdec(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesdeclast(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesimc(<2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aeskeygenassist(<2 x i64>, i8)
 define i32 @strings(<16 x i8> %a, <16 x i8> %b, i32 %la, i32 %lb) {
   %i = call i32 @llvm.x86.sse42.pcmpistri128(<16 x i8> %a, <16 x i8> %b, i8 12)
   %c = call i32 @llvm.x86.sse42.pcmpestric128(<16 x i8> %a, i32 %la, <16 x i8> %b, i32 %lb, i8 8)
@@ -5015,15 +5021,43 @@ define <4 x i32> @rounds(<4 x i32> %a, <4 x i32> %b) {
   %r = call <4 x i32> @llvm.x86.sha1rnds4(<4 x i32> %a, <4 x i32> %b, i8 6)
   ret <4 x i32> %r
 }
+define <2 x i64> @aes(<2 x i64> %state, <2 x i64> %key) {
+  %e = call <2 x i64> @llvm.x86.aesni.aesenc(<2 x i64> %state, <2 x i64> %key)
+  %el = call <2 x i64> @llvm.x86.aesni.aesenclast(<2 x i64> %e, <2 x i64> %key)
+  %d = call <2 x i64> @llvm.x86.aesni.aesdec(<2 x i64> %el, <2 x i64> %key)
+  %dl = call <2 x i64> @llvm.x86.aesni.aesdeclast(<2 x i64> %d, <2 x i64> %key)
+  %m = call <2 x i64> @llvm.x86.aesni.aesimc(<2 x i64> %dl)
+  %k = call <2 x i64> @llvm.x86.aesni.aeskeygenassist(<2 x i64> %m, i8 27)
+  ret <2 x i64> %k
+}
 )ir",
        // The instruction reads two bits of SHA1RNDS4's immediate, and the
        // header takes no more.
-       {"_mm_cmpistri((__m128i)(", ", 12)", "_mm_cmpestrc((__m128i)(", "(int)(",
-        "_mm_cmpistrm((__m128i)(", ", 72)", "_mm_mpsadbw_epu8((__m128i)(",
-        "_mm_clmulepi64_si128((__m128i)(", ", 17)",
+       {"_mm_cmpistri((__m128i)(",
+        ", 12)",
+        "_mm_cmpestrc((__m128i)(",
+        "(int)(",
+        "_mm_cmpistrm((__m128i)(",
+        ", 72)",
+        "_mm_mpsadbw_epu8((__m128i)(",
+        "_mm_clmulepi64_si128((__m128i)(",
+        ", 17)",
         "_mm256_permutevar8x32_epi32((__m256i)(",
-        "_mm_sha1rnds4_epu32((__m128i)(", ", 2)", "sse4.2", "sse4.1", "pclmul",
-        "avx2", "sha"}}};
+        "_mm_sha1rnds4_epu32((__m128i)(",
+        ", 2)",
+        "_mm_aesenc_si128((__m128i)(",
+        "_mm_aesenclast_si128((__m128i)(",
+        "_mm_aesdec_si128((__m128i)(",
+        "_mm_aesdeclast_si128((__m128i)(",
+        "_mm_aesimc_si128((__m128i)(",
+        "_mm_aeskeygenassist_si128((__m128i)(",
+        ", 27)",
+        "sse4.2",
+        "sse4.1",
+        "pclmul",
+        "avx2",
+        "sha",
+        "aes"}}};
   const auto Compiler = llvm::sys::findProgramByName("clang");
   for (const Case &Target : Cases) {
     SCOPED_TRACE(Target.Triple);

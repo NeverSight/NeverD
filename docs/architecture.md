@@ -15858,7 +15858,9 @@ since its lanes are not independent, and prints as the header intrinsic that is
 the same operation (`NativeVectorCall.h`): arm_neon.h's by lane type and width
 (`vqshlq_s32`, `vqshrn_n_u16`, `vmull_p8`, `vmulxq_f32`, and the AES, SHA and
 SM3/SM4 forms), and the x86 headers' string comparisons, MPSADBW, PCLMULQDQ,
-VPERMD and SHA-1 steps. Each vector operand is cast to the header's type and
+VPERMD, SHA-1 steps and AES-NI rounds (`_mm_aesenc_si128`; the LLVM emitter
+splits a VAES operation into 128-bit lanes). Each vector operand is cast to
+the header's type and
 the result back to the C vector the value has. A count or lane selector the
 header takes as a constant has to be one, in the header's range, the AArch32
 forms' vector of negated counts included; the carry-less product of two 64-bit

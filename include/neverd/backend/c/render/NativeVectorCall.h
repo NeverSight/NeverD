@@ -500,6 +500,18 @@ nativeVectorCall(const llvm::CallBase &Call, Arch TheArch) {
       return x86(Call, "_mm256_permutevar8x32_epi32", "xx", 256, "avx2");
     case I::x86_pclmulqdq:
       return x86(Call, "_mm_clmulepi64_si128", "xxn", 128, "pclmul");
+    case I::x86_aesni_aesenc:
+      return x86(Call, "_mm_aesenc_si128", "xx", 128, "aes");
+    case I::x86_aesni_aesenclast:
+      return x86(Call, "_mm_aesenclast_si128", "xx", 128, "aes");
+    case I::x86_aesni_aesdec:
+      return x86(Call, "_mm_aesdec_si128", "xx", 128, "aes");
+    case I::x86_aesni_aesdeclast:
+      return x86(Call, "_mm_aesdeclast_si128", "xx", 128, "aes");
+    case I::x86_aesni_aesimc:
+      return x86(Call, "_mm_aesimc_si128", "x", 128, "aes");
+    case I::x86_aesni_aeskeygenassist:
+      return x86(Call, "_mm_aeskeygenassist_si128", "xn", 128, "aes");
     case I::x86_sha1rnds4:
       return x86(Call, "_mm_sha1rnds4_epu32", "xxn", 128, "sha",
                  /*ImmediateBits=*/2);
