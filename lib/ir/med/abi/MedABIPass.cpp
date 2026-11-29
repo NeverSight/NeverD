@@ -2340,15 +2340,18 @@ void recoverCallAbi(
         return UndefinedScratchSlots &&
                holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Stored);
       };
-      // An AArch64 routine of the image that takes no more arguments than
-      // the registers hold reads no stack argument: what is stored below its
-      // call fills this function's frame, as an exception entry saves the
-      // interrupted registers there before it calls a handler.
+      // A local AArch64 callee can fit its full signature in registers.
+      // A Win64 callee's entry summary can also prove that it reads no
+      // stack slots, including when only its caller was selected. A saved
+      // register can occupy the first slot above the Win64 home area.
       const bool NoStackParameters =
-          TheArch == Arch::AArch64 && !CI.IsIndirect && !IsRelocExtern &&
-          !IsDirectImport && !UseExternalArity && !HeaderVariadic &&
-          !OpenVariadicArity && CalleeRegArgs >= 0 && CalleeArgs >= 0 &&
-          CalleeArgs <= static_cast<int>(IntParamRegs.size());
+          !CI.IsIndirect && !IsRelocExtern && !IsDirectImport &&
+          !UseExternalArity && !HeaderVariadic && !OpenVariadicArity &&
+          CalleeArgs <= static_cast<int>(IntParamRegs.size()) &&
+          ((TheArch == Arch::AArch64 && CalleeRegArgs >= 0 &&
+            CalleeArgs >= 0) ||
+           (Func.CC == CallingConv::Win64 && SummarizedIntegerOperands &&
+            Op.CalleeStackArgs == 0 && !CI.ArgumentsInCalleeRegisterOrder));
 
       // A value spilled to the call frame before the call (an outgoing `push` /
       // `str [sp,#k]` landing at or above the call SP) means the ABI has run
