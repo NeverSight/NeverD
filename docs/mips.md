@@ -251,8 +251,9 @@ original and rebuilt ELF before publishing. File-backed mappings must
 have congruent file and virtual offsets. Occupied load pages must be in
 ascending order and disjoint, including zero-filled tails. A conflicting
 layout reports the target page size and segment address. Omitting the
-field uses the target-independent MIPS checks. For a single binary that
-runs on several page sizes, select the largest required size.
+field uses the target-independent MIPS checks. Read the deployment kernel's
+page size with `getconf PAGESIZE` or `getauxval(AT_PAGESZ)`. For a single
+binary that runs on several page sizes, select the largest required size.
 
 A shorter LLD producer string can shrink `.comment` and move the section
 table. If the first load segment includes the ELF header, this changes
@@ -554,6 +555,33 @@ matrix. The records give the kernel and emulator identities, per-boot serial
 digests, and the file SHA-256 and exit code for each supplemental run.
 [Linux execution record](evidence/mips-elf-relink-linux-2026-11-29.json) ·
 [microMIPS64 process results](evidence/mips-elf-relink-micromips64-2026-11-29.json).
+
+Two big-endian Linux 6.1.128 Octeon kernels reported 8,192 and 32,768
+bytes in `AT_PAGESZ`. At each page size, 42 classic R2 configurations
+covering o32, n32 and n64 passed 195 process checks on 141 ELF files.
+These include all four successive update orders, callbacks, TLS and the
+entry-stack argument and environment controls.
+
+The two kernels also ran 162 page-layout and hard/soft-float controls.
+All 90 cases admitted by the selected page contract returned the expected
+status. Among the 72 cases the contract refused, 54 returned the expected
+status on this kernel and 18 terminated with `SIGSEGV`. For each ABI, a
+64 KiB-compatible original ran normally and a 4 KiB-only section update
+failed on both kernels. Selecting the guest page size rejected that
+update and preserved the destination. The inplace update retained the
+original layout and ran. Linux 8 and 32 KiB little-endian kernels were
+cross-built. Guest execution at these sizes covers big-endian Octeon.
+[Octeon process results](evidence/mips-elf-relink-octeon-2026-11-29.json).
+
+To reproduce the Octeon runs, use the EBB7304 board and U-Boot revisions
+in the record. Configure big-endian, 64-bit Linux with
+`CONFIG_CAVIUM_OCTEON_SOC`, `CONFIG_MIPS32_O32` and `CONFIG_MIPS32_N32`.
+Build once with `CONFIG_PAGE_SIZE_8KB` and once with `CONFIG_PAGE_SIZE_32KB`.
+This firmware supplies a zero UART clock in its device tree. Before
+`bootoctlinux`, set `clock-frequency` on `/soc@0/serial@1180000000800`
+to the clock reported by U-Boot's `bdinfo` (1 GHz in these runs).
+Run the classic R2 smoke script for all three ABIs on each guest.
+[EBB7304 board and firmware boot test](https://github.com/patchew-project/qemu/blob/c5144642b37fc7f6e2fd42b018b3fca06360e1b7/tests/functional/mips64/test_octeon3.py).
 
 To reproduce the supplemental CPUs, unpack the Ubuntu QEMU source package
 and check out the Unicorn revision identified in the execution record.

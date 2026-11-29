@@ -852,7 +852,7 @@ def qualify_named_inputs(args, build, out, profile, expected):
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
 
 
-def check_linux_page_size(args, build, original, profile, manifest, patch):
+def check_linux_page_size(args, build, original, profile, manifest, patch, expected_inplace):
     # These callback segments occupy different 4 KiB pages in one 64 KiB page.
     for separate, name in ((False, "4k.ld"), (True, "4k-section.ld")):
         write(build / name, layout(profile, separate).replace("CONSTANT(MAXPAGESIZE)", "4096"))
@@ -880,6 +880,28 @@ def check_linux_page_size(args, build, original, profile, manifest, patch):
             patch(mode, output, input_elf=original, error="for linuxPageSize=65536")
         if digest(output) != expected:
             raise ValueError(f"{profile.name}: page-size rejection changed the {mode} output")
+
+    # The fork's 4 KiB maximum page size also changes PT_LOAD file offsets.
+    # These images run on 4 KiB Linux and fault on the tested big-endian
+    # Octeon guests with 8 and 32 KiB pages.
+    compact = build / "4k-file-offsets.elf"
+    run([args.lld, "-static", "-z", "max-page-size=4096", "-T", build / "4k.ld",
+         "-o", compact, *sources])
+    prior = b"previous output\n"
+    for page in (8192, 32768):
+        encode(path, {**manifest, "sectionLayout": small["sectionLayout"], "linuxPageSize": page})
+        output.write_bytes(prior)
+        output.chmod(0o751)
+        permissions = stat.S_IMODE(output.stat().st_mode)
+        for mode, source, error in (("section", compact, "has incongruent file offset"),
+                                    ("inplace", compact, "has incongruent file offset"),
+                                    ("section", original, "PT_LOAD pages overlap")):
+            patch(mode, output, input_elf=source, error=error)
+            if output.read_bytes() != prior or stat.S_IMODE(output.stat().st_mode) != permissions:
+                raise ValueError(f"{profile.name}: {page}-byte rejection changed the {mode} destination")
+        patch("inplace", output, input_elf=original)
+        if digest(output) != expected_inplace:
+            raise ValueError(f"{profile.name}: {page}-byte inplace link did not preserve the original layout")
     encode(path, manifest)
 
 
@@ -955,7 +977,7 @@ def qualify(args):
                         raise ValueError(f"{name}: {mode} output differs from the direct link")
             results[name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
             if version >= 25 and profile.linkage == "callback-table":
-                check_linux_page_size(args, build, original, profile, manifest, patch)
+                check_linux_page_size(args, build, original, profile, manifest, patch, results[name]["inplace"])
             if profile.linkage == "relocation-bounds":
                 for obj, offset in (("below.o", -32769), ("above.o", 32768)):
                     encode(manifest_path, {**manifest, "replacement": obj})

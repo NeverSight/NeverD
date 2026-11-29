@@ -1066,16 +1066,34 @@
     "invalid_fields": 26,
     "kernel_sizes_bytes": [
       4096,
+      8192,
       16384,
+      32768,
       65536
     ],
-    "structural_only_sizes_bytes": [
+    "structural_only_sizes_bytes": [],
+    "independently_linked_kernel_controls": 378,
+    "ran": 180,
+    "refused": 198,
+    "little_endian_structural_only_sizes_bytes": [
       8192,
       32768
     ],
-    "independently_linked_kernel_controls": 378,
-    "ran": 180,
-    "refused": 198
+    "octeon_big_endian": {
+      "record": "mips-elf-relink-octeon-2026-11-29.json",
+      "record_sha256": "66084e111f4713b46097e42e6311e4ade49e2ea41afec64e78845aed03194fac",
+      "boundary_and_pic_processes": 162,
+      "page_contract_accepted": 90,
+      "accepted_expected_exits": 90,
+      "page_contract_refused": 72,
+      "refused_expected_exits": 54,
+      "refused_signals": 18,
+      "classic_r2_processes": 390,
+      "classic_r2_expected_exits": 390,
+      "classic_r2_profiles": 42,
+      "classic_r2_named_elf_files": 141,
+      "boots": 4
+    }
   },
   "supplemental_model": {
     "groups": [
