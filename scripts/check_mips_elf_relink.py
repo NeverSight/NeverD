@@ -25,7 +25,7 @@ MODES = ("section", "inplace")
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
                    "pic-saved-replacement": "c-call-upgrade-pic"}
-PRODUCT_VERSION = 20
+PRODUCT_VERSION = 21
 STARTUP = """
     .set noreorder
     SET_NOAT
@@ -117,6 +117,7 @@ class Profile:
     large_frame: bool = False
     optimization: str = "O2"
     c_pic: bool = False
+    fp_select: bool = False
 
     @property
     def high_address(self):
@@ -139,6 +140,8 @@ class Profile:
     @property
     def name(self):
         suffix = f"{self.abi}-{'le' if self.little else 'be'}"
+        if self.fp_select:
+            return f"fp-select-{self.isa}-r{self.release}-{suffix}"
         if self.c_call:
             prefix = "c-call-large-frame" if self.large_frame else "c-call"
             if self.c_pic:
@@ -195,6 +198,10 @@ def profiles(version=PRODUCT_VERSION):
             yield Profile(abi, little)
             if version >= 20:
                 yield Profile(abi, little, linkage="entry-stack")
+            if version >= 21:
+                for isa in ("classic", "micromips"):
+                    for release in (2, 6):
+                        yield Profile(abi, little, isa, release, c_call=True, fp_select=True)
             if version == 1:
                 continue
             if version >= 12:
@@ -321,16 +328,16 @@ def calculator(profile, updated):
 
 def layout(profile, section, *, split_entry=False):
     base = 0x120000000 if profile.high_address else 0x400000
-    entry_stack = profile.linkage == "entry-stack"
+    map_headers = profile.linkage == "entry-stack" or profile.fp_select
     headers = ""
-    if split_entry or entry_stack:
-        file_headers = " FILEHDR PHDRS" if entry_stack else ""
+    if split_entry or map_headers:
+        file_headers = " FILEHDR PHDRS" if map_headers else ""
         separate_code = " code PT_LOAD FLAGS(5);" if split_entry else ""
         headers = f"PHDRS {{ startup PT_LOAD{file_headers} FLAGS(5);{separate_code} data PT_LOAD FLAGS(6); }}"
     calc = (".calc.update ALIGN(0x10000) : { *(.text.calc) } :code" if split_entry else
             ".calc.update ALIGN(0x1000) : { *(.text.calc) }")
     script = LAYOUT
-    if entry_stack:
+    if map_headers:
         script = script.replace("BASE_ADDRESS;", "BASE_ADDRESS + SIZEOF_HEADERS;")
     elif profile.linkage == "relocation-bounds":
         anchor = "0x12347fff7fff8000" if profile.abi == "n64" else "0x12348000"
@@ -410,6 +417,18 @@ def c_target_flags(profile):
     if profile.isa != "classic":
         flags.append("-mips16" if profile.isa == "mips16" else "-mmicromips")
     return flags
+
+
+def build_fp_select_objects(args, build, profile):
+    sources = FIXTURES / "fp_select"
+    entry = replace(profile, isa="classic")
+    assemble_startup(args, build, entry)
+    for name, source, target, extra in (("caller.o", "start.c", entry, []),
+                                        ("compare.o", "compare.c", profile, []),
+                                        ("calc.o", "calc.c", profile, []),
+                                        ("updated.o", "calc.c", profile, ["-DINVERT"])):
+        run([args.clang, *c_target_flags(target), *extra, "-c", sources / source, "-o", build / name])
+    return ["caller.o", "start.o", "compare.o", "calc.o"]
 
 
 def build_entry_stack_objects(args, build, profile):
@@ -780,7 +799,9 @@ def qualify(args):
             out.mkdir(exist_ok=True)
             build = Path(temp) / name
             build.mkdir()
-            if profile.c_call:
+            if profile.fp_select:
+                objects = build_fp_select_objects(args, build, profile)
+            elif profile.c_call:
                 size_loop = not profile.large_frame and profile.optimization in ("O2", "Os")
                 objects = build_c_call_objects(args, build, profile, size_loop=size_loop)
             elif profile.linkage == "entry-stack":
@@ -790,7 +811,7 @@ def qualify(args):
             else:
                 objects = build_arithmetic_objects(args, build, profile)
             write(build / "base.ld", layout(profile, False))
-            section_layout = layout(profile, True)
+            section_layout = layout(profile, True, split_entry=profile.fp_select)
             write(build / "section.ld", section_layout)
             write(build / "wrong-entry.ld", section_layout.replace("ENTRY(_start)", "ENTRY(calc)"))
             original = out / "original.elf"
@@ -997,17 +1018,24 @@ def verify_dwarf(image, version, placement, line):
 
 def execute_image(path, image, profile, expected):
     needs_fpu = profile.release < 6 and profile.linkage and not profile.soft_float
-    if profile.isa == "micromips" and (profile.abi != "o32" or profile.gp64_o32 or needs_fpu):
-        from mips_elf_runtime import run_micromips64
+    if profile.fp_select:
+        from mips_elf_runtime import run_freestanding_image
+        run_freestanding_image(image, profile.release, profile.exit_nr, expected,
+                               wide=profile.abi != "o32", instruction_limit=4096)
+        # Distribution QEMU provides a microMIPS FPU model for o32 Release 6.
+        if profile.isa == "micromips" and (profile.abi != "o32" or profile.release < 6):
+            return
+    elif profile.isa == "micromips" and (profile.abi != "o32" or profile.gp64_o32 or needs_fpu):
+        from mips_elf_runtime import run_freestanding_image
         pointers = None
         if profile.tls_blocks:
             blocks, = image.get_section_by_name(".symtab").get_symbol_by_name("tls_blocks")
             first = blocks["st_value"] + 0x7000
             pointers = (first, first + 768) * 2
-        run_micromips64(image, profile.release, profile.exit_nr, expected,
-                        instruction_limit=2048 if profile.linkage else 256,
-                        set_thread_area=SET_THREAD_AREA[profile.abi] if profile.tls_model else None,
-                        thread_pointers=pointers)
+        run_freestanding_image(image, profile.release, profile.exit_nr, expected, wide=True,
+                               instruction_limit=2048 if profile.linkage else 256,
+                               set_thread_area=SET_THREAD_AREA[profile.abi] if profile.tls_model else None,
+                               thread_pointers=pointers)
         return
     arch = {"o32": "mips", "n32": "mipsn32", "n64": "mips64"}[profile.abi]
     qemu = f"qemu-{arch}{'el' if profile.little else ''}"
@@ -1117,7 +1145,9 @@ def execute(args):
     for profile in cases:
         row, ranges = {}, {}
         original, updated = (81, 29) if profile.shrinking else (25, 37)
-        if profile.c_call:
+        if profile.fp_select:
+            original, updated = 41, 73
+        elif profile.c_call:
             original, updated = 43, 89
         elif profile.linkage:
             original, updated = 41, 73

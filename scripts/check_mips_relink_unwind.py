@@ -216,7 +216,7 @@ def check_loaded_difference(original, alternative, address, size):
 
 def execute_suite(root, *, include_r6, cleanup=False):
     from elftools.elf.elffile import ELFFile
-    from mips_elf_runtime import run_micromips64
+    from mips_elf_runtime import run_freestanding_image
 
     exits = CLEANUP_EXITS if cleanup else EXITS
     manifests = json.loads((root / "unwind-products.json").read_text())
@@ -234,7 +234,8 @@ def execute_suite(root, *, include_r6, cleanup=False):
                     image = ELFFile(stream)
                     functions[case] = inspect_frame(image, profile, case, cleanup=cleanup)
                     if isa == "micromips":
-                        run_micromips64(image, profile.release, profile.exit_nr, expected, instruction_limit=4000000 if cleanup else 1500000)
+                        run_freestanding_image(image, profile.release, profile.exit_nr, expected, wide=True,
+                                               instruction_limit=4000000 if cleanup else 1500000)
                     else:
                         execute_image(path, image, profile, expected)
                 row[case] = expected

@@ -69,15 +69,15 @@ def micromips_engine(image, release, *, wide):
     return engine
 
 
-def run_micromips64(image, release, exit_nr, expected, *, instruction_limit=256,
-                    set_thread_area=None, thread_pointers=None):
+def run_freestanding_image(image, release, exit_nr, expected, *, wide, instruction_limit=256,
+                           set_thread_area=None, thread_pointers=None):
     from unicorn import UC_HOOK_INTR, UC_PROT_READ, UC_PROT_WRITE
     from unicorn import mips_const as mips
 
-    engine = micromips_engine(image, release, wide=True)
+    engine = micromips_engine(image, release, wide=wide)
     map_image(engine, image, set(), enforce_permissions=True)
     # A compiled process entry can spill before calling its first callee.
-    # One writable page below 2 GiB serves both n32 and n64. Leave space at
+    # One writable page below 2 GiB fits all three ABIs. Leave space at
     # the aligned SP for an empty argc/argv, environment and auxiliary vector.
     stack = 0x7fff0000
     engine.mem_map(stack, 4096, UC_PROT_READ | UC_PROT_WRITE)
@@ -105,7 +105,7 @@ def run_micromips64(image, release, exit_nr, expected, *, instruction_limit=256,
     # The fork reports EXCP_SYSCALL as interrupt 17. Any other exception or
     # exhaustion of the instruction budget fails the program.
     if observed != expected_events:
-        raise ValueError(f"microMIPS64 R{release}: expected {expected_events}, got {observed}")
+        raise ValueError(f"MIPS R{release}: expected {expected_events}, got {observed}")
 
 
 def check_non_executable_entry(path, release, exit_nr, expected):
@@ -123,7 +123,7 @@ def check_non_executable_entry(path, release, exit_nr, expected):
             stream.seek(image["e_phoff"] + index * image["e_phentsize"])
             stream.write(image.structs.Elf_Phdr.build(header))
     try:
-        run_micromips64(image, release, exit_nr, expected)
+        run_freestanding_image(image, release, exit_nr, expected, wide=True)
     except UcError as error:
         if error.errno != UC_ERR_FETCH_PROT:
             raise

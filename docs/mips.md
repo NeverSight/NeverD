@@ -336,6 +336,14 @@ the call and data relocations in the caller and both callees, and the addresses
 of `calc`, `finish` and `weights` in the GOT of each linked executable,
 including the ISA bit on compressed function pointers.
 
+A separate hard-float C caller selects between two double arguments. It checks
+the exact result bits for signed zeros, NaN payloads, infinities and subnormals,
+then checks single-precision comparisons and volatile double loads and stores.
+The original exits with 41 and either replacement exits with 73. Each updated
+file must match a complete independent LLD link. All 24 classic and microMIPS
+R2/R6 configurations run on the fork CPU models. QEMU also runs the classic
+cases and the o32 microMIPS R6 cases.
+
 The cross-object arithmetic programs exercise their own stack, function pointer, ELF
 global pointer, 64-bit data and arguments beyond the register argument area.
 The replacement and its classic helper each read the initialized 64-bit
@@ -351,7 +359,7 @@ own `GPREL16`, `SUB` and `HI16` or `LO16` relocations.
 | Workload | ISA and ABI |
 | --- | --- |
 | PIC hard and soft float, static GP-relative small data, local-exec and initial-exec TLS | Classic and microMIPS R2/R6 on all three ABIs, MIPS16 R2 on o32 |
-| Scalar FP addition with hard-float arguments | Classic and microMIPS R2/R6 on all three ABIs |
+| Scalar FP addition, comparison and double selection with hard-float arguments | Classic and microMIPS R2/R6 on all three ABIs |
 | Independent TLS blocks with initialized and zero-filled storage, local-exec and initial-exec | Classic and microMIPS R2/R6 on all three ABIs, MIPS16 R2 on o32 |
 | Extended branches to functions in another object | MIPS16 R2 on o32 |
 | Packed-byte DSP arithmetic | Classic R2 on all three ABIs |
@@ -573,7 +581,8 @@ Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
 sysroot paths and its `execute` command to replay the generated files.
 Use `upgrade-cxx` and `execute-cxx-upgrade` for the cross-release checks.
 For original r21 fixtures pass `--original-fixture rethrow` to reproduce
-the nested handler and the high n64 link address. The earlier scalar fixture
+the nested handler and the high n64 link address. The workflow checks the
+original producer and runs each updated program with both unwinders. The earlier scalar fixture
 remains the default for r19 and r20 inputs.
 
 ## Implementation boundaries
