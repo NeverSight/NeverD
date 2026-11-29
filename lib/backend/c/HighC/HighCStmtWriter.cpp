@@ -2610,6 +2610,8 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
       OS << blockLabel(Addr) + ":";
       if (LandingPadLabels.count(Addr))
         OS << " /* landing pad: the unwinder enters here */";
+      if (CatchContinuationLabels.count(Addr))
+        OS << " /* catch continuation: the runtime resumes here */";
       OS << "\n";
       LastLabel = Addr;
       EmittedLabel = true;
@@ -2785,6 +2787,8 @@ void HighCWriter::writeTryBodyUnisolated(const std::vector<HighStmt> &Stmts,
       OS << blockLabel(S.Addr) << ":";
       if (LandingPadLabels.count(S.Addr))
         OS << " /* landing pad: the unwinder enters here */";
+      if (CatchContinuationLabels.count(S.Addr))
+        OS << " /* catch continuation: the runtime resumes here */";
       OS << "\n";
       DeferredFlagsProvedOne.clear();
       emitIndent(Indent);

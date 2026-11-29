@@ -3051,6 +3051,17 @@ FH3 function whose catch continuation lies in the try's IP state: the region
 ends at the continuation, and the reload of the slot the handler wrote is
 returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
+`HighCPointerAddresses.AnFH4ContinuationRunsInItsParentsFrame`,
+`EveryFH4ContinuationKeepsItsCode` and `AContinuationAfterAThrowKeepsItsValue`
+print three functions of the MSVC x64 FH4 /O2 C++ probe: a continuation the
+handler map names reloads the slot its catch wrote, with no parameter or frame
+store invented; three continuations of two catches each print under their
+label with their own value, and nothing follows the throw; and a funclet's
+continuation after its rethrow keeps `v2 = 0` apart from the other arm's
+`v2 = 1`. `EveryFH3ContinuationKeepsItsCode` checks the same three
+continuations in the FH3 build, where the funclets return them, and
+`ARustPanicContinuationKeepsItsCode` the continuation of Rust's windows-msvc
+runtime entry that drops a panic's payload and returns 101.
 `HighCPointerAddresses.AnArrayAccessedWholeGoesThroughAScalar` loads and
 stores eight bytes over a `[2]uint32` member and runs the C: both go through
 `(*(uint64_t*)&m->sigmask)`; it fails where the member is assigned or read as
