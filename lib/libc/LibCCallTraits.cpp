@@ -551,6 +551,10 @@ bool isProgramDefinableNoReturn(std::string_view Name) {
       .Default(false);
 }
 
+bool isNoReturnWhereverDefined(std::string_view Name) {
+  return isNoReturnFunction(Name) && !isProgramDefinableNoReturn(Name);
+}
+
 bool importsSharedCLibrary(const BinaryImage &Img) {
   const auto CLibrary = [](llvm::StringRef Path) {
     if (Path == "/usr/lib/libSystem.B.dylib")

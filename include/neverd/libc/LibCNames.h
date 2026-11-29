@@ -409,6 +409,13 @@ bool isNoReturnImport(const Import &Imp);
 /// that exits only when asked to.
 bool isProgramDefinableNoReturn(std::string_view Name);
 
+/// True if a routine named \p Name never returns wherever it is defined:
+/// isNoReturnFunction's names but those a program may define for itself
+/// (isProgramDefinableNoReturn).  A call to one of those never returns only
+/// where its own proof says so (MedOp::DoesNotReturn), which the image
+/// decides (NoReturnTargetIndex); a consumer of a call's name alone cannot.
+bool isNoReturnWhereverDefined(std::string_view Name);
+
 /// True if \p Img takes its C library from another module (glibc's
 /// libc.so.6, musl's and bionic's libc.so, FreeBSD's libc.so.7, Darwin's
 /// libSystem) and is not that library: a routine it defines under a name

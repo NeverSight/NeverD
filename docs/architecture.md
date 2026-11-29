@@ -5716,7 +5716,13 @@ that `err` ended each of its 14 callers' blocks at the call, and with them
 `msg`, `warning`, `error` and 10 more of gawk's routines; every caller of
 those lost the code after the call. Only its body now says whether it
 returns. A reserved name, `exit`, `abort`, `longjmp`, `pthread_exit` or the
-implementation's own, holds wherever the routine is defined.
+implementation's own, holds wherever the routine is defined. The consumers
+that read a call's name alone, HighIR's block structuring and flow oracles,
+HighC's dead-code pruning, the LLVM emitter's call attribute and LLVM C's
+writer, take only such names (`isNoReturnWhereverDefined`); for the others
+the call's own proof (`MedOp::DoesNotReturn`) decides. By err's name, HighC
+still dropped the store each of gawk's `warning` callers makes after the
+call, and LLVM C printed `__builtin_unreachable()` there.
 The local-type provider can reject missing or returning declarations directly
 from its immutable library, without converting and caching every image symbol's
 parameter/return graph. Positive declarations still pass full prototype

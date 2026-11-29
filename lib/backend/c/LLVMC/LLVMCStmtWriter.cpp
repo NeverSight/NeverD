@@ -9171,7 +9171,7 @@ bool LLVMCWriter::callDoesNotReturn(const llvm::CallBase &Call) const {
   llvm::StringRef Name = Fn->getName();
   if (isX86FastFailName(Name))
     return true;
-  return libc::isNoReturnFunction(Name);
+  return libc::isNoReturnWhereverDefined(Name);
 }
 
 void LLVMCWriter::writeCall(llvm::CallInst &Call, const std::string &Name,

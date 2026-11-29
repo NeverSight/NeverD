@@ -2037,7 +2037,7 @@ static bool endsItsBlock(const HighStmt &S) {
     return false;
   return isTerminatingHighCall(Call) || Call->DoesNotReturn ||
          (Call->IntrinsicId == Intrinsic::None && !Call->CallTarget.empty() &&
-          libc::isNoReturnFunction(Call->CallTarget));
+          libc::isNoReturnWhereverDefined(Call->CallTarget));
 }
 
 bool highStmtEndsItsBlock(const HighStmt &S) { return endsItsBlock(S); }

@@ -3056,6 +3056,12 @@ the continuation's label.
 `CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
 call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
 every argument, the unit declaring it first.
+`SysVCallContract.AProgramsOwnErrReturnsToTheCodeAfterItsCall`,
+`FloatingCallLeftovers.AProgramsOwnErrCallStaysAReturningCall`,
+`MachineInstructionText.ACallToAProgramsOwnErrKeepsTheCodeAfterIt` and
+`HighControlFlowSemantics.AProgramsOwnErrCallEndsNoBlock` check that a call
+to a program's own `err` keeps the code after it in HighC, in the LLVM
+emitter's call, in LLVM C and in HighIR's block structuring.
 `FloatingCallLeftovers.AVariadicLibraryRoutineReadsTheVectorsALCounts` checks
 that a call to a C library's variadic routine with AL zero passes no vector
 register a join left, and passes it while the count is unknown.

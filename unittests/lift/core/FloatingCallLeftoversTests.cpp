@@ -196,6 +196,68 @@ TEST(FloatingCallLeftovers, AVariadicLibraryRoutineReadsTheVectorsALCounts) {
   }
 }
 
+TEST(FloatingCallLeftovers, AProgramsOwnErrCallStaysAReturningCall) {
+  // gawk takes its C library from libc.so.6 and defines its own err, which
+  // returns.  The LLVM emitter marked a call to it noreturn by err's name
+  // alone while the callee was still a declaration, so LLVM C printed
+  // __builtin_unreachable() after each call.  Only the call's own proof
+  // (MedOp::DoesNotReturn) says such a routine never returns.
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Image.DynInfo.NeededLibs = {"libc.so.6"};
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x2000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xC3);
+  Image.Segments.push_back(std::move(Text));
+  Symbol Err = Symbol::makeFunc(0x2000);
+  Err.Name = "err";
+  Image.Symbols.push_back(std::move(Err));
+  const std::map<va_t, std::string> Callees{{0x2000, "err"}};
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.Name = "warn_saved";
+  F.ReturnType = NdType::makeVoid();
+  F.Blocks.resize(1);
+  F.Blocks[0].Id = 0;
+  F.Blocks[0].StartAddr = F.Entry;
+  MedOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.addInput(MedVar::makeConst(0x2000, 8));
+  Call.CallSiteId = 1;
+  Call.CalleeRegisterArgs = 0;
+  Call.CalleeStackArgs = 0;
+  Call.CalleeVectorArgs = 0;
+  Call.Addr = F.Entry;
+  F.Blocks[0].Ops.push_back(Call);
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = F.Entry + 5;
+  F.Blocks[0].Ops.push_back(Return);
+  recoverCallAbi(F, Image.Arch, Callees, &Image);
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  auto Module =
+      Emitter.emit({F}, Context, "own_err", Image.Arch,
+                   {Callees.begin(), Callees.end()}, &Image, Image.Format);
+  ASSERT_TRUE(Module);
+  unsigned Calls = 0;
+  for (const llvm::Function &Function : *Module)
+    for (const llvm::BasicBlock &Block : Function)
+      for (const llvm::Instruction &Instruction : Block)
+        if (const auto *Site = llvm::dyn_cast<llvm::CallBase>(&Instruction))
+          if (const llvm::Function *Callee = Site->getCalledFunction();
+              Callee && Callee->getName() == "err") {
+            ++Calls;
+            EXPECT_FALSE(Site->doesNotReturn());
+          }
+  EXPECT_EQ(Calls, 1u);
+}
+
 TEST(FloatingCallLeftovers, KnownFloatingConsumersRetainUnavailableInputs) {
   BinaryImage Image;
   Image.Arch = Arch::X64;

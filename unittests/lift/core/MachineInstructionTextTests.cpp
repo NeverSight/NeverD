@@ -806,6 +806,26 @@ std::string llvmC(const char *IR, Arch TheArch) {
   return C;
 }
 
+TEST(MachineInstructionText, ACallToAProgramsOwnErrKeepsTheCodeAfterIt) {
+  // A program may define err for itself (gawk does): a call to it without
+  // the noreturn attribute returns, and the store after it is printed.  By
+  // err's name alone, LLVM C ended the path at the call.
+  const std::string C = llvmC(R"(
+@saved = global i32 0
+declare void @err(i32)
+define void @warn_saved(i32 %level) {
+  call void @err(i32 0)
+  store i32 %level, ptr @saved
+  ret void
+}
+)",
+                              Arch::X64);
+  const size_t Call = C.find("err(0)");
+  ASSERT_NE(Call, std::string::npos) << C;
+  EXPECT_NE(C.find("saved", Call), std::string::npos) << C;
+  EXPECT_EQ(C.find("__builtin_unreachable", Call), std::string::npos) << C;
+}
+
 TEST(MachineInstructionText, ControlFlowFailureSitesSurviveOptimization) {
   for (bool Optimize : {false, true}) {
     SCOPED_TRACE(Optimize);
