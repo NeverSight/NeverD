@@ -396,14 +396,17 @@ proveOriginalImageSEHCallee(const BinaryImage &Image,
                                         nullptr, Initialized, &Original);
   if (!Effect || !Effect->HasOrdinaryReturn || !Effect->NativeCall ||
       !Effect->Reads.empty() || !Effect->Writes.empty() ||
-      !Effect->JumpResumes.empty() || !Effect->ReturnValue ||
-      !Effect->ReturnValue->Constant ||
-      *Effect->ReturnValue !=
-          FrameValue::constant(*Effect->ReturnValue->Constant))
+      !Effect->JumpResumes.empty() || !Effect->ReturnValue)
     return std::nullopt;
+  const auto &Returned = *Effect->ReturnValue;
   OriginalImageSEHInvocation Result;
+  if (Returned.Constant && Returned == FrameValue::constant(*Returned.Constant))
+    Result.ReturnValue = *Returned.Constant;
+  else if (Returned.PartialLowByte)
+    Result.ReturnValue = *Returned.PartialLowByte;
+  else
+    return std::nullopt;
   Result.Call = std::move(*Effect->NativeCall);
-  Result.ReturnValue = *Effect->ReturnValue->Constant;
   for (const auto &Argument : Result.Call.Arguments) {
     using Kind = RegistrationSEHBoundArgument::Kind;
     if (!registration_abi::chargeCalleeWork(Work, 1))
@@ -486,7 +489,8 @@ replayBoundOriginalImageSEHCallee(const BinaryImage &Original,
     return std::nullopt;
   auto Before = proveOriginalImageSEHCallee(Original, Original, Op, Parent,
                                             Work, Initialized);
-  if (!Before)
+  // Replay certifies a full scalar return for both images.
+  if (!Before || !std::holds_alternative<uint32_t>(Before->ReturnValue))
     return std::nullopt;
   auto After = proveOriginalImageSEHCallee(Candidate, Original, Op, Parent,
                                            Work, Initialized);
@@ -735,7 +739,14 @@ OriginalImageSEHCallerProof registration_state::analyzeOriginalImageSEHCaller(
       Found = Result.Invocations.emplace(Key, std::move(*Proof)).first;
     }
     BoundCalleeEffect Effect;
-    Effect.ReturnValue = FrameValue::constant(Found->second.ReturnValue);
+    const auto &Scalar = Found->second.ReturnValue;
+    if (const auto *Full = std::get_if<uint32_t>(&Scalar))
+      Effect.ReturnValue = FrameValue::constant(*Full);
+    else {
+      FrameValue Returned;
+      Returned.PartialLowByte = std::get<uint8_t>(Scalar);
+      Effect.ReturnValue = projectX86CallReturnValue(Returned);
+    }
     Effect.NativeCall = Found->second.Call;
     return Effect;
   };

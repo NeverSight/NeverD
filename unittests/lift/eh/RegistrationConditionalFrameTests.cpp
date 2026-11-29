@@ -9,6 +9,7 @@
 #include "../../../lib/ir/low/X86/RegistrationABIPrivate.h"
 #include "../../../lib/ir/low/X86/RegistrationCRTFrame.h"
 #include "../../../lib/ir/low/X86/RegistrationFrameEffects.h"
+#include "../../../lib/ir/low/X86/RegistrationOriginalImage.h"
 #include "../../../lib/ir/low/X86/RegistrationSEHPrivateCall.h"
 #include "../../../lib/ir/low/X86/RegistrationSourceCall.h"
 #include "../../../lib/ir/low/X86/RegistrationStateSolver.h"
@@ -1173,6 +1174,48 @@ TEST(RegistrationCRTFrame, XCPT4HeaderGuardReadsItsImageHeaders) {
     EXPECT_EQ(Read(Image->Base + *NT + 0x18, 2), 0x10bu);
     EXPECT_FALSE(readImmutableImageBytes(*Image, 0x408108, 4));
     EXPECT_FALSE(readImmutableImageBytes(*Image, 0x40b22c, 4));
+  }
+}
+
+TEST(RegistrationCRTFrame, XCPT4TLSGuardsReturnAByteForTheirWritableSlots) {
+  using namespace registration_state;
+  for (bool Selected : {false, true}) {
+    SCOPED_TRACE(Selected);
+    auto Image = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    const auto *Entry = Image->ExceptionMetadata.findFunction(0x406cfd);
+    ASSERT_TRUE(Entry && Entry->CodeRange.contains(0x406d23));
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    const auto Caller = CFGBuilder().buildIntegerFrameProof(
+        *Image, Dec, Entry->CodeRange.Begin, "crt-startup");
+    const std::set<int32_t> Initialized{-64, -63, -62, -61};
+    unsigned Calls = 0;
+    for (const auto &Block : Caller.Blocks)
+      for (const auto &Op : Block.Ops) {
+        if (Op.Opcode != NdOp::CALL ||
+            (Op.Addr != 0x406cfd && Op.Addr != 0x406d23))
+          continue;
+        ASSERT_EQ(Op.NumInputs, 1u);
+        ASSERT_EQ(Op.Inputs[0].Offset, 0x407088u);
+        const uint32_t Slot = Op.Addr == 0x406cfd ? 0x40b564 : 0x40b560;
+        FrameState Parent;
+        Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+            FrameValue::frame(-64);
+        Parent.store(-64, 4, FrameValue::imageAddress(Slot));
+        size_t Work = 0;
+        const auto Proof = proveBoundOriginalImageSEHCallee(*Image, Op, Parent,
+                                                            Work, &Initialized);
+        ASSERT_TRUE(Proof);
+        EXPECT_EQ(Proof->ReturnValue, OriginalImageReturn{uint8_t(0)});
+        EXPECT_FALSE(Proof->Call.ConstantReturn);
+        EXPECT_TRUE(Proof->ReadAddressIdentities.at({0x400274, 4}));
+        Work = 0;
+        EXPECT_FALSE(replayBoundOriginalImageSEHCallee(
+            *Image, *Image, Op, Parent, Work, &Initialized));
+        ++Calls;
+      }
+    EXPECT_EQ(Calls, 2u);
   }
 }
 
