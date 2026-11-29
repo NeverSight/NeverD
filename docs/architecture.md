@@ -19067,7 +19067,12 @@ incomplete or inconclusive candidate set falls back to ordinary finite-value
 enumeration; an exhausted proof or an unproved edge cannot publish a partial
 graph. Hint sites, values, symbolic construction and solver work have separate
 bounds. `ProvenControlTargetHints` counts successful path-specific coverage
-proofs, not distinct sites or source-level certificates.
+proofs at the final indirect transfer, not distinct sites, early native-return
+checks or source-level certificates.
+The physical native-return gate uses the same coverage check before trying
+finite-word enumeration. Its later indirect transfer still checks each
+candidate against the current path and admits only feasible edges. A hint
+never fixes or preserves a stack word by itself.
 
 The temporary visited-node index uses a dense map. Serialization still follows the ordered traversal, so table growth and hash order do not change the key, variable renaming, or budget charges.
 
