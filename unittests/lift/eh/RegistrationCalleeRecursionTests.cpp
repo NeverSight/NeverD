@@ -561,6 +561,8 @@ void expectSameStackContract(
   EXPECT_EQ(Actual->RequiredImports, Expected->RequiredImports);
   EXPECT_EQ(Actual->ImportVeneer, Expected->ImportVeneer);
   EXPECT_EQ(Actual->PreservesImportBindings, Expected->PreservesImportBindings);
+  EXPECT_EQ(Actual->PreservesImportBindingsWithCallerWord,
+            Expected->PreservesImportBindingsWithCallerWord);
 }
 } // namespace
 

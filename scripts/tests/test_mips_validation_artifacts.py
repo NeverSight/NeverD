@@ -100,12 +100,16 @@ with MIPSValidationArtifacts(Path(sys.argv[2]), 'fixture') as run:
         process = subprocess.Popen([sys.executable, "-c", parent, str(ROOT / "scripts"),
                                     str(self.output), child], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.monotonic() + 10
-        while not ready.exists() and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
             if process.poll() is not None:
                 self.fail(process.communicate()[1].decode())
+            if ready.exists() and (child := ready.read_text()):
+                # Interrupt after the producer has recorded the running reader.
+                pending = json.loads((self.output / "pending.json").read_text())
+                if pending[0]["group"] == int(child):
+                    return process, int(child)
             time.sleep(0.01)
-        self.assertTrue(ready.exists())
-        return process, int(ready.read_text())
+        self.fail("producer did not record the running child's process group")
 
     def test_term_finishes_cleanup_and_records_diagnostic(self):
         process, child = self.start_waiting_producer()

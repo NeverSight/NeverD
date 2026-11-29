@@ -118,6 +118,45 @@ TEST(RegistrationOpaqueStack, ExplicitAnchorsNeedNoImportBinding) {
     }
 }
 
+TEST(RegistrationOpaqueStack, OnlyTheFirstReadableArgumentCanCloseACall) {
+  constexpr uint8_t CalleeOffset = 0x20;
+  for (bool Pushed : {false, true})
+    for (bool Write : {false, true})
+      for (uint8_t Displacement : {4, 5, 8}) {
+        SCOPED_TRACE(::testing::Message() << Pushed << ' ' << Write << ' '
+                                          << unsigned(Displacement));
+        std::vector<uint8_t> Code;
+        if (Pushed)
+          Code = {0x6a, 1}; // push 1
+        const uint8_t Relative = CalleeOffset - uint8_t(Code.size()) - 5;
+        Code.insert(Code.end(), {0xe8, Relative, 0, 0, 0});
+        if (Pushed)
+          Code.push_back(0x59); // pop ecx
+        Code.push_back(0xc3);
+        Code.resize(CalleeOffset, 0xcc);
+        // mov eax,[esp+disp8] or mov [esp+disp8],eax, followed by ret.
+        Code.insert(Code.end(), {uint8_t(Write ? 0x89 : 0x8b), 0x44, 0x24,
+                                 Displacement, 0xc3});
+        OpaqueStackImage F(Code);
+        const va_t Callee = F.Entry + CalleeOffset;
+        F.Image.Symbols.push_back(Symbol::makeFunc(Callee));
+        RegistrationCallCalleeIndex Index(F.Image);
+        const bool CoversRead = !Write && Displacement == 4;
+        const auto CheckCallee = [&] {
+          const auto Contract = Index.stackContract(Callee);
+          EXPECT_FALSE(Contract && Contract->PreservesImportBindings);
+          EXPECT_EQ(Contract && Contract->PreservesImportBindingsWithCallerWord,
+                    CoversRead);
+        };
+        CheckCallee();
+        const auto Caller = Index.stackContract(F.Entry);
+        EXPECT_EQ(Caller && Caller->PreservesImportBindings,
+                  Pushed && CoversRead);
+        EXPECT_FALSE(Caller && Caller->PreservesImportBindingsWithCallerWord);
+        CheckCallee();
+      }
+}
+
 TEST(RegistrationOpaqueStack, CallEffectsCannotRestoreAnUnprovedAnchor) {
   for (unsigned Mutation = 0; Mutation != 6; ++Mutation) {
     SCOPED_TRACE(Mutation);

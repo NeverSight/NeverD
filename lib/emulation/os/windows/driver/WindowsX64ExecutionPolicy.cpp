@@ -97,7 +97,7 @@ WindowsX64ExecutionPolicy::inspectUncached(llvm::ArrayRef<uint8_t> Bytes,
     // could enable it. Legacy Unicorn also resets with CR4.CET clear. CPUID
     // declarations supply query results, not a different execution profile.
     static_assert(!(x64::CR4 & (uint64_t{1} << 23)));
-    if (!x86cet::canonicalEncoding(Bytes, x86cet::Operation::Read) ||
+    if (!x86cet::decodeCanonicalOperand(Bytes, x86cet::Operation::Read) ||
         X86.op_count != 1 || X86.operands[0].type != X86_OP_REG ||
         X86.operands[0].size != (Insn->id == X86_INS_RDSSPQ ? 8 : 4))
       return Rejected();

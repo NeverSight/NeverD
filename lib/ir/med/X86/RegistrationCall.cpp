@@ -119,7 +119,8 @@ std::optional<uint32_t> registrationCallStackPop(const LowFunc &Func,
       llvm::none_of(Block.Ops, [&](const LowOp &Op) { return &Op == &Call; }))
     return std::nullopt;
   for (const auto &Stack : Func.RegistrationStates->CalleeStacks)
-    if (!Stack.Indirect && Stack.Target == Call.Inputs[0].Offset)
+    if (!Stack.Indirect && !Stack.StackPopRequiresCallerWord &&
+        Stack.Target == Call.Inputs[0].Offset)
       return Stack.StackPopBytes ? std::optional(Stack.StackPopBytes)
                                  : std::nullopt;
   return std::nullopt;
