@@ -428,7 +428,9 @@ branch-step the original RSM at offset 6, all five systems delivered SIGILL
 with vector 6, a zero error slot and RIP still on `0f aa`. In NeverD, all
 three RSM retirement settings produced #UD before completion in inactive
 SMM, preserving the fault PC without an error code on the x64 stack.
-All ten SMI, SMM and RSM regressions passed with each of r12 and r17.
+After integrating Capstone `63c95dea46`, r12 and r17 each passed all 117
+selected mode-transition, interrupt, SMM, software SGX and CET tests. The
+ten SMI, SMM and RSM regressions are included in that count.
 [Hosted Linux branch-step results](https://github.com/gmh5225/test_mac_intel/actions/runs/46288633380) · [NeverD test and hardware records](evidence/x86-platform-qualification-2026-11-29.json)
 
 The production LLVM pin is r12 pending native enclave execution and a
