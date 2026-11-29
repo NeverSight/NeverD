@@ -57,6 +57,21 @@ struct SpecializationControlPartitionHint {
   }
 };
 
+/// Precision-only request to join an automatically promoted register context
+/// at one physical cursor. The register remains in symbolic state and control
+/// projection; an unproved value, edge or return target cannot be published.
+/// Explicit ControlRegisters retain their key identity.
+struct SpecializationContextRegisterOmissionHint {
+  SpecializationCursor Cursor;
+  symbolic::SymRegisterRange Register;
+
+  bool
+  operator==(const SpecializationContextRegisterOmissionHint &Other) const {
+    return Cursor == Other.Cursor && Register.Offset == Other.Register.Offset &&
+           Register.Bytes == Other.Register.Bytes;
+  }
+};
+
 /// Candidate values for one physical indirect transfer. The solver must
 /// prove that every reachable target is in this set before it can replace
 /// finite-value enumeration. An incomplete proposal uses the ordinary proof
@@ -518,6 +533,11 @@ struct SpecializationOptions {
   /// becomes a context field, within MaxControlFields. An incomplete domain
   /// retains the ordinary conservative edge and cannot publish a partial graph.
   std::vector<SpecializationControlPartitionHint> ControlPartitionHints;
+  /// Omit only the nominated auto-promoted context key at this cursor. This
+  /// can reduce unrelated loop cloning; joins may lose precision and still
+  /// have to pass the ordinary complete fixed-point proof.
+  std::vector<SpecializationContextRegisterOmissionHint>
+      ContextRegisterOmissionHints;
   /// Optional entry-relative frame identity. This enables affine pointers,
   /// complete affine pointer spills, and constant frame-byte propagation.
   /// Bounded alignment refinements cover every entry-root residue; they do
