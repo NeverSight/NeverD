@@ -80,26 +80,21 @@ bool RegistrationStateSolver::initializeContracts() {
     for (const auto &Stack : *Stacks) {
       if (!charge(1) || !Stack.Target || Stack.Target > UINT32_MAX ||
           Stack.StackPopBytes > UINT16_MAX ||
-          !StackPops
-               .emplace(std::make_pair(Stack.Target, Stack.Indirect),
-                        Stack.StackPopBytes)
+          !StackContracts
+               .emplace(std::make_pair(Stack.Target, Stack.Indirect), &Stack)
                .second) {
         Result.Diagnostics.push_back("registration stack contract is invalid");
         return false;
       }
       if (!Stack.Loads.empty() && !Stack.Indirect)
         return false;
-      if (Stack.ImportVeneer) {
-        if (Stack.Indirect || Stack.RequiredImports.size() != 1)
-          return false;
-        StackImportVeneers.insert(Stack.Target);
-      }
-      if (Stack.PreservesImportBindings) {
-        // Ordinary helpers can supply an independently proved normal-return
-        // binding effect too. Only ImportVeneer grants imported-target GPR
-        // preservation; retaining slots never grants that separate identity.
-        StackBindingPreservers.emplace(Stack.Target, Stack.Indirect);
-      }
+      if (Stack.ImportVeneer &&
+          (Stack.Indirect || Stack.RequiredImports.size() != 1))
+        return false;
+      if (Stack.PreservesImportBindingsWithCallerWord &&
+          (Stack.Indirect || Stack.ImportVeneer ||
+           Stack.PreservesImportBindings))
+        return false;
       if (Stack.Indirect) {
         if (!Stack.RequiredImports.empty())
           return false;
@@ -112,8 +107,6 @@ bool RegistrationStateSolver::initializeContracts() {
         StackImportSlots.insert(Slot);
         PreviousImport = Slot;
       }
-      if (!Stack.RequiredImports.empty())
-        StackBindingCallees.insert(Stack.Target);
       for (const auto &Load : Stack.Loads) {
         if (!charge(1))
           return false;
@@ -308,6 +301,29 @@ bool RegistrationStateSolver::validImageRanges(
       return false;
     PreviousEnd = Range.End;
   }
+  return true;
+}
+
+bool RegistrationStateSolver::hasReadableCallerWord(
+    const Domain &State, const BlockFacts &Facts,
+    const LowInstructionBoundary &Boundary, const LowOp &Call, size_t OpIndex) {
+  if (State.Unknown || Facts.Invalid || !State.Parent || State.Callback ||
+      State.Frame.CallbackEntry || !State.Installed || State.Uninstalled ||
+      Chain.RealignedFrame || !Call.Inputs[0].isConst() ||
+      Boundary.Immediate != Call.Inputs[0].Offset ||
+      OpIndex < Boundary.FirstOp ||
+      OpIndex - Boundary.FirstOp >= Boundary.OpCount)
+    return false;
+  const auto &SP =
+      State.Frame.Registers[x86reg::RSP / x86reg::GeneralRegStride];
+  if (!SP.Offset || *SP.Offset > -4 || SP != FrameValue::frame(*SP.Offset) ||
+      !charge(4 + CxxCookieConditions.size()) ||
+      !frameObjectIsDisjointFromAdministration(*SP.Offset,
+                                               int64_t(*SP.Offset) + 4))
+    return false;
+  for (int32_t I = 0; I != 4; ++I)
+    if (!State.InitializedFrameBytes.count(*SP.Offset + I))
+      return false;
   return true;
 }
 
