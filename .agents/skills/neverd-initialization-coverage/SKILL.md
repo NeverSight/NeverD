@@ -34,11 +34,19 @@ Read `analyzers.audit.indexed_read_output`. On a single retained indexed load, t
 | Fully replace the only copied byte at an independent returned address before exit | YES | NO |
 | Use the selected byte to compute the returned address, then overwrite the copied byte | YES | UNKNOWN |
 | The allowed source range extends beyond the known write | UNKNOWN | UNKNOWN |
-| A width-changing address view hides the identity of the original buffer, as in mixed-width MIPS code | UNKNOWN | UNKNOWN |
+| A width-changing address view hides the identity of the original buffer | UNKNOWN | UNKNOWN |
 | Apply arithmetic to an initialized byte before returning it | YES | UNKNOWN for whole-byte transport |
 | A recognized native indexed load vanished from machine MedIR | UNKNOWN | UNKNOWN, with `unmatched_native` |
 
-One unresolved indexed read contributes `UNKNOWN` to the scan verdict unless an independent finding establishes `UNSAFE`. Zero indexed reads leave this property's verdict `UNKNOWN`. Verify both the JSON and the CLI exit code. For normal library inputs, compare output bytes or a known return value against a reference even when the static result is inconclusive.
+For a native ELF control, run both `binaries/indexed/<profile>-append.elf` and `<profile>-caller.elf` under `unittests/safety/fixtures/elf-profiles`. Each has one indexed load. Require `YES/YES` and one `returned_storage` for append, and `UNKNOWN/UNKNOWN` for caller. The caller control uses initialized storage in its reference execution. Its binary supplies no prior write inside the scanned function.
+
+| Profile | Inspect in the compiled append function |
+| --- | --- |
+| MIPS n32, big and little endian | Check the lanes of both partial-word stores at every alignment, including their endian-specific endpoints. Follow the low-word arithmetic to a sign-extended `v0` and include the final delay-slot store. The address proof is scoped to Linux n32 user ELFs with user-range load segments and a GNU stack header. |
+| PPC32 | Recover the signed bound from the register carrying the OR mask. Follow the updated cursor into `r3`. |
+| RISC-V ILP32D and LP64D | Check the union of four single-byte writes, the final store and the live cursor in `a0`. A validated alignment guard preserves these bytes on normal return. |
+
+One unresolved indexed read contributes `UNKNOWN` to the scan verdict unless an independent finding establishes `UNSAFE`. Zero indexed reads leave this property's verdict `UNKNOWN`. Verify both the JSON and the CLI exit code. For normal library inputs, compare output bytes or a known return value against a reference even when the static result is inconclusive. Standalone musl `memrchr` reads caller-supplied bytes. Its runtime result can be checked exactly while its static write evidence stays unknown. If a caller still invokes an out-of-line `memmove`, proving the wrapper's returned storage requires following the call.
 
 ## Interpret the result
 
@@ -50,6 +58,6 @@ For a routine filling a caller's output buffer, identify who initialized the sou
 
 ## Verify a change
 
-Run the direct-read cases in `NeverDSafetyTests` and the native scan adapter test. Compare the integrated CLI, worker and Python SDK reports for the same control. For a hot-path change, use the same input binaries and a Release build for interleaved baseline and candidate measurements.
+Run the direct-read cases in `NeverDSafetyTests` and the native scan adapter test. Compare the integrated CLI, worker and Python SDK reports for the same control. For a hot-path change, alternate baseline and candidate Release builds on the same input hashes. For musl `memrchr`, time a fresh CLI process and a scan of an already loaded SDK session separately. Record P95 wall time, child CPU time, repetitions and a paired interval. The no-input startup control and a timed library load help locate a cold-only difference.
 
-The report contract, proof implementation and machine-code controls are maintained here. [Scan report](../../../docs/memory-safety-scan.md) · [Static audit](../../../lib/safety/AllocLifetime.cpp) · [Indexed byte proof](../../../lib/safety/IndexedReadOutput.h) · [MedIR tests](../../../unittests/safety/AllocLifetimeTests.cpp) · [Native adapter tests](../../../tools/neverd-worker/tests/memory_safety_scan_test.py)
+The report contract, proof implementation and machine-code controls are maintained here. [Scan report](../../../docs/memory-safety-scan.md) · [Static audit](../../../lib/safety/AllocLifetime.cpp) · [Indexed byte proof](../../../lib/safety/IndexedReadOutput.cpp) · [MedIR tests](../../../unittests/safety/AllocLifetimeTests.cpp) · [Native adapter tests](../../../tools/neverd-worker/tests/memory_safety_scan_test.py)

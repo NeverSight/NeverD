@@ -8,10 +8,13 @@
 
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/loader/BinaryImageModel.h"
 #include "neverd/safety/AllocLifetime.h"
+
+#include "llvm/BinaryFormat/ELF.h"
 
 using namespace neverd;
 using namespace neverd::safety;
@@ -2613,6 +2616,129 @@ TEST(AllocLifetime, IndexedWriteRequiresAnUninterruptedMatchingAddress) {
     EXPECT_EQ(Reads.Indexed.WriteUnknown, 1u);
     EXPECT_EQ(Reads.Indexed.ReturnedValue, 0u);
     EXPECT_EQ(Reads.BoundedIndexStore, 0u);
+  }
+}
+
+TEST(AllocLifetime, IndexedReadCombinesOnlyCoveredBytes) {
+  const auto Base = mkReg(0x38, 0);
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  for (unsigned Count : {3u, 4u}) {
+    FB B("lookup", 0x100);
+    int Block = B.block();
+    // The middle bytes arrive first in the backward walk. Dropping offset
+    // one leaves a hole even though both endpoints are initialized.
+    constexpr unsigned Offsets[] = {1, 3, 0, 2};
+    for (unsigned I = 4 - Count; I < 4; ++I) {
+      B.op(Block, NdOp::INT_ADD, temp(10 + I),
+           {Base, MedVar::makeConst(Offsets[I], 8)});
+      B.op(Block, NdOp::STORE, {}, {temp(10 + I), MedVar::makeConst(42, 1)});
+    }
+    B.op(Block, NdOp::INT_AND, temp(20),
+         {mkReg(0x30, 0), MedVar::makeConst(3, 8)});
+    B.op(Block, NdOp::INT_ADD, temp(21), {Base, temp(20)});
+    B.op(Block, NdOp::LOAD, temp(22, 1), {temp(21)});
+    B.ret(Block, {temp(22, 1)});
+    DirectReadInitialization Reads;
+    audit({B.F}, &Img, true, true, nullptr, &Reads);
+    EXPECT_EQ(Reads.Indexed.ReturnedValue, unsigned(Count == 4));
+    EXPECT_EQ(Reads.Indexed.WriteUnknown, unsigned(Count == 3));
+  }
+}
+
+TEST(AllocLifetime, IndexedReturnRequiresAnEstablishedDataCarrier) {
+  BinaryImage Img;
+  Img.Arch = Arch::PPC32;
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const auto Base = mkReg(TRI.IntReturnReg, 0, 4);
+  FB B("incoming_buffer", 0x100);
+  const int Block = B.block();
+  B.op(Block, NdOp::COPY, Base, {Base}); // ABI argument on entry.
+  B.op(Block, NdOp::STORE, {}, {Base, MedVar::makeConst(7, 4)});
+  B.op(Block, NdOp::INT_AND, temp(20, 4),
+       {mkReg(TRI.IntParamRegs[1], 0, 4), MedVar::makeConst(3, 4)});
+  B.op(Block, NdOp::INT_ADD, temp(21, 4), {Base, temp(20, 4)});
+  B.op(Block, NdOp::LOAD, temp(22, 1), {temp(21, 4)});
+  B.op(Block, NdOp::STORE, {}, {Base, temp(22, 1)});
+  B.ret(Block, {mkReg(TRI.LinkRegister, 0, 4)});
+  DirectReadInitialization Reads;
+  audit({B.F}, &Img, true, true, nullptr, &Reads);
+  EXPECT_EQ(Reads.BoundedIndexStore, 1u);
+  EXPECT_EQ(Reads.Indexed.ReturnedStorage, 0u);
+  EXPECT_EQ(Reads.Indexed.OutputUnknown, 1u);
+}
+
+TEST(AllocLifetime, IndexedN32RequiresAllLanesAndCanonicalReturnedPointer) {
+  enum Case {
+    Complete,
+    MissingHalf,
+    WrongEnd,
+    UnknownBytes,
+    WideReturn,
+    NoProcess,
+    KernelMapping,
+    ForeignOS
+  };
+  for (const Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    for (const auto C : {Complete, MissingHalf, WrongEnd, UnknownBytes,
+                         WideReturn, NoProcess, KernelMapping, ForeignOS}) {
+      SCOPED_TRACE(::testing::Message() << int(A) << " case " << C);
+      BinaryImage Img;
+      Img.Arch = A;
+      Img.Format = BinaryFormat::ELF;
+      auto &Meta = Img.ELFMetadata.emplace();
+      Meta.Type = llvm::ELF::ET_EXEC;
+      Meta.OSABI = C == ForeignOS ? llvm::ELF::ELFOSABI_FREEBSD
+                                  : llvm::ELF::ELFOSABI_NONE;
+      Meta.ProgramHeaders.push_back(
+          {.Type = llvm::ELF::PT_LOAD,
+           .VirtualAddress = C == KernelMapping ? 0x80000000ULL : 0x10000ULL,
+           .MemorySize = 4096});
+      if (C != NoProcess)
+        Meta.ProgramHeaders.push_back({.Type = llvm::ELF::PT_GNU_STACK});
+      const auto &TRI = getTargetRegInfo(A);
+      const auto Base = mkReg(TRI.IntParamRegs[0], 0);
+      const auto Index = mkReg(TRI.IntParamRegs[1], 0, 4);
+      FB B("append", 0x100);
+      const int Block = B.block();
+      auto constant = [](uint64_t Value, uint16_t Size) {
+        return MedVar::makeConst(Value, Size);
+      };
+      B.op(Block, NdOp::SUBBYTES, temp(20, 4), {Base, constant(0, 4)});
+      B.op(Block, NdOp::INT_SEXT, temp(21), {temp(20, 4)});
+      B.op(Block, NdOp::INT_ADD, temp(22),
+           {temp(21), constant(C == WrongEnd ? 2 : 3, 8)});
+      auto partial = [&](Intrinsic Id, MedVar Address, MedVar Source) {
+        B.op(Block, NdOp::INTRINSIC, {},
+             {constant(uint64_t(Id), 2), Address, Source});
+      };
+      const bool Little = archLittleEndian(A);
+      partial(Intrinsic::MIPSSwl, Little ? temp(22) : temp(21),
+              constant(17, 4));
+      if (C != MissingHalf)
+        partial(Intrinsic::MIPSSwr, Little ? temp(21) : temp(22),
+                C == UnknownBytes ? Index : constant(34, 4));
+      B.op(Block, NdOp::INT_AND, temp(23, 4), {Index, constant(3, 4)});
+      B.op(Block, NdOp::INT_ADD, temp(24, 4), {temp(20, 4), temp(23, 4)});
+      B.op(Block, NdOp::INT_SEXT, temp(25), {temp(24, 4)});
+      B.op(Block, NdOp::LOAD, temp(26, 1), {temp(25)});
+      B.op(Block, NdOp::INT_ADD, temp(27), {temp(21), constant(4, 8)});
+      B.op(Block, NdOp::STORE, {}, {temp(27), temp(26, 1)});
+      B.op(Block, NdOp::INT_ADD, temp(28, 4), {temp(20, 4), constant(4, 4)});
+      // A wide value with identical low bits cannot authenticate the result.
+      if (C == WideReturn)
+        B.op(Block, NdOp::INT_ADD, temp(29), {Base, constant(4, 8)});
+      else
+        B.op(Block, NdOp::INT_SEXT, temp(29), {temp(28, 4)});
+      B.op(Block, NdOp::COPY, mkReg(TRI.IntReturnReg, 1), {temp(29)});
+      B.ret(Block, {mkReg(TRI.LinkRegister, 0)});
+      DirectReadInitialization Reads;
+      audit({B.F}, &Img, true, true, nullptr, &Reads);
+      EXPECT_EQ(Reads.Indexed.ReturnedStorage, unsigned(C == Complete));
+      EXPECT_EQ(Reads.Indexed.OutputUnknown, unsigned(C == WideReturn));
+      EXPECT_EQ(Reads.Indexed.WriteUnknown,
+                unsigned(C != Complete && C != WideReturn));
+    }
   }
 }
 
