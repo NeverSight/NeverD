@@ -141,6 +141,11 @@ struct ObjectRegisterRange {
   bool operator==(const ObjectRegisterRange &) const = default;
 };
 
+struct ObjectRangeSeed {
+  SymRef Value;
+  SymRef Root;
+};
+
 struct FrameRegisterRange {
   uint64_t Minimum;
   uint64_t Maximum;
@@ -3780,6 +3785,17 @@ bool Specializer::evaluate(int Id) {
     FrameSeeds.emplace(Register, State.read(SymSpace::Register, Register, 8));
   llvm::SaveAndRestore<const std::map<uint64_t, SymRef> *> RestoreFrameSeeds(
       FrameRangeSeeds, &FrameSeeds);
+  std::map<uint64_t, ObjectRangeSeed> ObjectSeeds;
+  if (Options.ProveStoreFrameSeparation) {
+    if (!chargeObjectWork(Draft.Incoming.ObjectRegisterRanges.size()))
+      return false;
+    for (const auto &[Register, Range] : Draft.Incoming.ObjectRegisterRanges)
+      if (Range.RootIndex < ObjectRoots.size())
+        ObjectSeeds.emplace(
+            Register,
+            ObjectRangeSeed{State.read(SymSpace::Register, Register, 8),
+                            ObjectRoots[Range.RootIndex]});
+  }
   LiveNativeCallReturnCells.clear();
   if (!Draft.Incoming.NativeCallReturnCells.empty()) {
     const auto &StackRegister = *Options.FrameBaseRegister;
@@ -5009,7 +5025,64 @@ bool Specializer::evaluate(int Id) {
               const auto Bytes = static_cast<uint64_t>(Bounds.End) -
                                  static_cast<uint64_t>(Bounds.Begin);
               SymRef Distance;
-              const auto Object = objectPointer(Ctx, Address, ObjectRoots);
+              // A joined register can retain a proved object-relative range
+              // after its exact displacement is lost. Reuse that range only
+              // when the executed address differs from the entry value by an
+              // exact nonnegative constant and the same object root is live.
+              if (!ObjectSeeds.empty()) {
+                const size_t ReturnBegin =
+                    Options.EntryFrameExcludedObjects.size() +
+                    Options.EntryFrameLoadedObjects.size();
+                for (const auto &[Register, Range] :
+                     Draft.Incoming.ObjectRegisterRanges) {
+                  if (!chargeObjectWork(1))
+                    return false;
+                  if (Range.RootIndex < ReturnBegin ||
+                      Range.RootIndex >= ObjectRoots.size())
+                    continue;
+                  const size_t Index = Range.RootIndex - ReturnBegin;
+                  const auto Size = Frame.ReturnedObjectSizes.find(Index);
+                  const auto Seed = ObjectSeeds.find(Register);
+                  if (Size == Frame.ReturnedObjectSizes.end() ||
+                      Seed == ObjectSeeds.end() ||
+                      Seed->second.Root != ObjectRoots[Range.RootIndex] ||
+                      Memory.AccessSize > Size->second ||
+                      Range.Minimum > Range.Maximum ||
+                      Range.Maximum > Size->second - Memory.AccessSize)
+                    continue;
+                  const auto Delta =
+                      constantDifference(Ctx, Address, Seed->second.Value);
+                  if (!Delta ||
+                      *Delta > Size->second - Memory.AccessSize - Range.Maximum)
+                    continue;
+                  const auto Known = Frame.ReturnedObjectNonNull.find(Index);
+                  const bool Nonnull =
+                      Known != Frame.ReturnedObjectNonNull.end() &&
+                      Known->second;
+                  bool NullCaseDisjoint = Nonnull;
+                  if (!NullCaseDisjoint) {
+                    if (!chargeObjectWork(Bounds.ExcludedAddressRanges.size()))
+                      return false;
+                    NullCaseDisjoint =
+                        llvm::any_of(Bounds.ExcludedAddressRanges,
+                                     [&](const auto &Excluded) {
+                                       return Excluded.Begin == 0 &&
+                                              Excluded.End >= Size->second;
+                                     });
+                  }
+                  if (!NullCaseDisjoint)
+                    continue;
+                  StorePreservation =
+                      SymStorePreservation{FrameRoot, Bounds.Begin, Bounds.End};
+                  ProvedFrameSeparation = true;
+                  if (Nonnull)
+                    ProvedReturnedObjectWrite = Index;
+                  break;
+                }
+              }
+              std::optional<EntryPointer> Object;
+              if (!StorePreservation)
+                Object = objectPointer(Ctx, Address, ObjectRoots);
               if (Failed)
                 return false;
               if (Object) {
