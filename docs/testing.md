@@ -23926,6 +23926,13 @@ ctest --test-dir build-release -L "^(NeverDPEFixedImageTests|NeverDInterpreterSp
 
 `NeverDSymConditionalStoreTests` also covers selected conditional regions beside proved preservation: partial-byte aliases, untracked unknown epochs, exact and one-short budgets, malformed regions, and atomic old-value publication or refusal.
 
+`InterpreterSpecialization.NativeReturnCellUsesProvedFrameRangeAtJoin` checks
+that two proved frame-relative register offsets survive a join when their
+finite tuple domain is exhausted. It replays both original paths, including
+an absolute address wrap, and refuses a predecessor that can write the live
+native return cell. Run `NeverDInterpreterSpecializationTests` when changing
+frame-relative range projection or the return-cell separation shortcut.
+
 ## Runtime module resources and persistent buffers
 
 The [runtime module reference](runtime-modules.md#verification) lists the focused
