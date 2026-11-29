@@ -25,7 +25,7 @@ MODES = ("section", "inplace")
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
                    "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade"}
-PRODUCT_VERSION = 22
+PRODUCT_VERSION = 23
 O32_FP_FLAGS = {"fpxx": ("-mfpxx",), "fp64": ("-mfp64", "-modd-spreg"),
                 "fp64a": ("-mfp64", "-mno-odd-spreg")}
 FP_INPUTS = ("caller.o", "start.o", "compare.o", "calc.o")
@@ -145,6 +145,8 @@ class Profile:
     @property
     def name(self):
         suffix = f"{self.abi}-{'le' if self.little else 'be'}"
+        if self.gp64_o32:
+            suffix = "gp64-" + suffix
         if self.fp_select:
             if self.o32_fp_abi:
                 suffix += f"-{self.o32_fp_abi}"
@@ -162,8 +164,6 @@ class Profile:
             return f"entry-alias-{self.isa}-{suffix}"
         if self.dwarf_version:
             return f"dwarf{self.dwarf_version}-{suffix}"
-        if self.gp64_o32:
-            suffix = "gp64-" + suffix
         if self.linkage:
             return f"{self.linkage}-{self.isa}-r{self.release}-{suffix}"
         if self.historical_isa:
@@ -212,7 +212,10 @@ def profiles(version=PRODUCT_VERSION):
                         yield profile
                         if version >= 22 and abi == "o32" and release == 2:
                             for fp_abi in O32_FP_FLAGS:
-                                yield replace(profile, o32_fp_abi=fp_abi)
+                                fp_profile = replace(profile, o32_fp_abi=fp_abi)
+                                yield fp_profile
+                                if version >= 23:
+                                    yield replace(fp_profile, gp64_o32=True)
             if version == 1:
                 continue
             if version >= 12:
@@ -1003,6 +1006,12 @@ def verify_elf_profile(image, profile, file_type):
         expected = {"fpxx": (1, 5, 0), "fp64": (2, 6, 1), "fp64a": (2, 7, 0)}[profile.o32_fp_abi]
         if (data[5], data[7], flags1 & 1) != expected:
             raise ValueError(f"{profile.name}: unexpected CPR1 width, GNU FP ABI or ODDSPREG flag")
+        if file_type == "ET_EXEC":
+            # Linux reads the FP ABI from the program header at exec time.
+            segments = [s for s in image.iter_segments() if s["p_type"] == "PT_MIPS_ABIFLAGS"]
+            if (len(segments) != 1 or segments[0]["p_offset"] != abi_record["sh_offset"]
+                    or segments[0]["p_filesz"] < 24):
+                raise ValueError(f"{profile.name}: program header does not identify the o32 FP ABI record")
     if abi == "o32" and (profile.historical_isa >= 3 or profile.gp64_o32):
         if not flags & 0x100 or data[4] != 2:
             raise ValueError(f"{profile.name}: expected the fork's wide-GPR o32 ELF flags")
@@ -1081,11 +1090,15 @@ def execute_image(path, image, profile, expected):
     needs_fpu = profile.release < 6 and profile.linkage and not profile.soft_float
     if profile.fp_select:
         from mips_elf_runtime import run_freestanding_image
+        wide = profile.release_isa_bits == 64
         run_freestanding_image(image, profile.release, profile.exit_nr, expected,
-                               wide=profile.abi != "o32", instruction_limit=4096)
+                               wide=wide, instruction_limit=4096)
         if profile.o32_fp_abi == "fpxx":
             run_freestanding_image(image, profile.release, profile.exit_nr, expected,
-                                   wide=False, instruction_limit=4096, fpxx_fr1=True)
+                                   wide=wide, instruction_limit=4096, fpxx_fr1=True)
+        # Linux-user qemu-mips accepts o32 but models a 32-bit CPU.
+        if profile.gp64_o32:
+            return
         # Distribution QEMU provides a microMIPS FPU model for o32 Release 6.
         if profile.isa == "micromips" and (profile.abi != "o32" or profile.release < 6):
             return

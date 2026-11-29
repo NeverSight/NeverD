@@ -371,16 +371,22 @@ file must match a complete independent LLD link. All 24 classic and microMIPS
 R2/R6 configurations run on the fork CPU models. QEMU also runs the classic
 cases and the o32 microMIPS R6 cases.
 
-For o32 R2, the same caller runs with FPXX, FP64 and FP64A on classic MIPS
-and microMIPS in both byte orders. It also selects double results using
+For o32, the same caller runs with FPXX, FP64 and FP64A on classic MIPS
+and microMIPS in both byte orders, with either `-march=mips32r2` or
+`-march=mips64r2`. It also selects double results using
 ordered and unordered single-precision comparisons. The test checks the
 CPR1 register size, GNU FP ABI and odd-register flag on each input object
-and each linked executable. The fork CPU models run every FPXX executable
-with both paired 32-bit and native 64-bit floating-point registers. QEMU
-independently runs all three classic MIPS variants.
+and each linked executable. It checks that `PT_MIPS_ABIFLAGS` points to
+the record Linux reads at process startup. The fork CPU models run every
+FPXX executable with both paired 32-bit and native 64-bit floating-point
+registers. QEMU linux-user independently runs the classic MIPS32R2 cases.
+The classic MIPS64R2 originals and both replacements also ran on big- and
+little-endian QEMU Malta systems with a 64-bit Linux kernel, o32 compatibility
+and `CONFIG_MIPS_O32_FP64_SUPPORT=y`.
+[Linux MIPS ELF loader](https://github.com/gregkh/linux/blob/v4.19.249/arch/mips/kernel/elf.c#L85-L121).
 
 The r21 upgrade also retains the original startup object, classic caller and
-o32 ELF for those 12 configurations. The old callee selects a double by
+o32 ELF for the 12 MIPS32R2 configurations. The old callee selects a double by
 the sign bit of the input. The r22 replacement selects the first double
 if the comparison is unordered or the first input is greater than or equal
 to the second. The check disassembles the replaced function and requires its
