@@ -2912,9 +2912,31 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
       bool PartialProof = false;
       if (Failed)
         return false;
-      // Manually selected fields can carry proved numeric bounds even when
-      // their complete value set is too large for finite control tuples.
-      if ((Producer || Manual) && !affineDisplacement(Ctx, Value, Root) &&
+      // A manual address carrier can carry proved numeric bounds even when
+      // its complete value set is too large for finite control tuples. With
+      // discovery enabled, avoid optional range queries for manual fields
+      // that have not been nominated by a memory address.
+      bool AddressManual = Manual && !Options.DiscoverControlState;
+      if (Manual && Options.DiscoverControlState) {
+        if (Register) {
+          const auto &Range = Options.ControlRegisters[Field];
+          AddressManual =
+              llvm::any_of(Refinement.AddressRegisters, [&](const auto &Other) {
+                return Other.Offset == Range.Offset &&
+                       Other.Bytes == Range.Bytes;
+              });
+        } else {
+          const auto &Slot =
+              Options
+                  .ControlFrameSlots[Field - Options.ControlRegisters.size()];
+          AddressManual =
+              llvm::any_of(Refinement.AddressSlots, [&](const auto &Other) {
+                return Other.Offset == Slot.Offset && Other.Bytes == Slot.Bytes;
+              });
+        }
+      }
+      if ((Producer || AddressManual) &&
+          !affineDisplacement(Ctx, Value, Root) &&
           (Single.Status == FiniteValueStatus::Unknown ||
            Single.Status == FiniteValueStatus::TooManyValues)) {
         if (!projectRange(Ctx, Predicate, ProjectedValue, Root, Field, Mask,

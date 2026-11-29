@@ -2043,6 +2043,17 @@ TEST(NativeStackSpecialization,
   const auto Incomplete = specializeInterpreter(P, {0x100}, Options);
   EXPECT_FALSE(Incomplete.complete());
   EXPECT_TRUE(Incomplete.Residual.Blocks.empty());
+
+  Options.DiscoverControlState = true;
+  Options.EntryFrameBounds->ExcludedAddressRanges = {{0x8000, 0x8300}};
+  const auto Discovered = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Discovered.complete()) << Discovered.Diagnostic;
+  for (uint64_t Input : {uint64_t{0}, uint64_t{1}, uint64_t{7}, UINT64_MAX}) {
+    const auto Run = execute(Discovered.Residual, Input);
+    ASSERT_TRUE(Run);
+    EXPECT_EQ(Run->Value, 73u);
+    EXPECT_EQ(Run->Stack, 0x10000u);
+  }
 }
 
 TEST(NativeStackSpecialization, UncertifiedCallsStillFailClosed) {
