@@ -95,13 +95,18 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
                            const AArch64UnwindRecoveryLimits &Limits = {});
 
 /// A machine memory transfer in the recovered frame. An unknown address or
-/// extent on a write can overlap any tracked slot. Only a full GPR transfer
-/// from a live frame cell supplies a register identity.
+/// extent on a write can overlap any tracked slot. Register identifies a full
+/// GPR equal to the entire live cell at CFAOffset. ByteRegister identifies the
+/// physical GPR supplying or receiving the low Bytes, including narrow views.
+/// CompletedSigningSlot identifies an entire CFA cell proved equal to the
+/// live LR's signing PC after this store, which may start inside the cell.
 struct AArch64FrameAccess {
   bool Store;
   std::optional<int64_t> CFAOffset;
   unsigned Bytes;
   std::optional<unsigned> Register;
+  std::optional<unsigned> ByteRegister = std::nullopt;
+  std::optional<int64_t> CompletedSigningSlot = std::nullopt;
 };
 
 using AArch64FrameAccesses =
@@ -114,6 +119,16 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
                            const ExceptionFunction &Function,
                            const AArch64UnwindRecoveryLimits &Limits,
                            AArch64FrameAccesses *Accesses);
+
+/// Filter the requested signing sites to those where the live LR still holds
+/// the unsigned incoming return address on every reachable path. CFI may name
+/// a different saved copy of the return address.
+llvm::Expected<std::vector<AArch64RecoveredUnwindRow>>
+recoverDarwinAArch64Unwind(const BinaryImage &Image,
+                           const ExceptionFunction &Function,
+                           const AArch64UnwindRecoveryLimits &Limits,
+                           AArch64FrameAccesses *Accesses,
+                           llvm::SmallVectorImpl<va_t> *UnsignedLRSites);
 
 /// Effective source rows retained while installing a classic B-key/SP object.
 /// They include remembered-state restores. Epilogues are post-AUT directives.

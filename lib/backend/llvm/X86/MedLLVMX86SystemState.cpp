@@ -121,7 +121,10 @@ llvm::Value *MedLLVMEmitter::emitX86SystemState(const MedOp &Op, Intrinsic Id,
       Id, TargetArch, x86SystemStateWidth(Id, Shape), Op.MemoryAddressSpace);
   llvm::CallInst *Call;
   if (Native &&
-      (Id == Intrinsic::X86Skinit || Id == Intrinsic::X86HistoryReset
+      (Id == Intrinsic::X86Skinit || Id == Intrinsic::X86HistoryReset ||
+               Id == Intrinsic::CetIncSsp || Id == Intrinsic::CetSetssbsy ||
+               C.Kind == X86SystemStateKind::ShadowTokenCarry ||
+               Id == Intrinsic::CetSaveprevssp
            ? llvm::Intrinsic::lookupIntrinsicID(Native->LLVMName)
        : Native->AdjustRpl
            // This capability also identifies DS-preserving pointer lowering.

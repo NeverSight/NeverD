@@ -11,6 +11,7 @@
 
 #include "X64FunctionCallSites.h"
 #include "X64FunctionContext.h"
+#include "X64ReturnStackEvents.h"
 
 #include "neverd/analysis/arch/x86_64/X64ContinuationSource.h"
 #include "neverd/analysis/arch/x86_64/X64PagedSource.h"
@@ -24,7 +25,8 @@ inline void emitX64PagedDriver(
     llvm::raw_ostream &OS,
     llvm::ArrayRef<analysis::X64ContinuationInstructionSource> Units,
     const analysis::X64ContinuationSourceOptions &Options, bool FollowCalls,
-    bool FunctionContext, const X64FunctionCallSitePauses &CallSitePauses) {
+    bool FunctionContext, const X64FunctionCallSitePauses &CallSitePauses,
+    const std::set<va_t> *TransferJumps, bool UseLLVM) {
   const auto Names = x64FunctionContextNames(Options.PagedDebug);
   OS << R"C(
 /* Link the NeverD paged execution bridge. Context points to X64PagedExecution.
@@ -61,11 +63,33 @@ extern uint64_t neverd_x64_paged_debug_step_v2(
 extern uint64_t neverd_x64_paged_debug_validate_v2(
     uint8_t *, uint8_t *, uint64_t, neverd_x64_paged_body_v1, uint64_t);
 )C";
-  for (const auto &Unit : Units)
-    for (const auto *Name : {&Unit.Function.Name, &Unit.EntryValidation->Name})
+  if (Options.PagedReturnStackEvents)
+    OS << "extern uint64_t "
+       << (Options.PagedDebug ? "neverd_x64_paged_entry_debug_step_v1"
+                              : "neverd_x64_paged_entry_step_v1")
+       << "(uint8_t *, uint8_t *, uint64_t, const uint8_t *, uint64_t, "
+          "neverd_x64_paged_body_v1, neverd_x64_paged_body_v1, uint64_t, "
+          "uint64_t"
+       << (Options.PagedDebug ? ", uint64_t" : "") << ");\n";
+  for (const auto &Unit : Units) {
+    const auto &Body = Unit.Function.Name;
+    const auto &Validator = Unit.EntryValidation->Name;
+    if (Options.PagedReturnStackEvents) {
+      const char *Pointer = UseLLVM ? "void *" : "uint8_t *";
+      OS << "uint64_t " << Body << "(" << Pointer << "state, " << Pointer
+         << "exchange) {\n"
+         << "    uint64_t status = " << Validator << "(state, exchange);\n"
+         << "    return status ? status : " << Body
+         << "_after_fetch(state, exchange);\n}\n";
+    }
+    for (const auto *Name : {&Body, &Validator})
       OS << "static uint64_t " << *Name
          << "_paged_adapter(void *state, void *exchange) {\n"
-         << "    return " << *Name << "(state, exchange);\n}\n";
+         << "    return " << *Name
+         << (Options.PagedReturnStackEvents && Name == &Body ? "_after_fetch"
+                                                             : "")
+         << "(state, exchange);\n}\n";
+  }
   for (const auto &Unit : Units) {
     OS << "static uint64_t " << Unit.Function.Name
        << (Options.PagedDebug ? "_paged_debug_step" : "_paged_step")
@@ -74,9 +98,12 @@ extern uint64_t neverd_x64_paged_debug_validate_v2(
        << "    static const uint8_t bytes[] = {";
     for (auto Byte : Unit.Bytes)
       OS << unsigned(Byte) << ',';
-    OS << "};\n    return "
-       << (Options.PagedDebug ? "neverd_x64_paged_debug_step_v2"
-                              : "neverd_x64_paged_step_v1")
+    const char *Step = Options.PagedDebug ? "neverd_x64_paged_debug_step_v2"
+                                          : "neverd_x64_paged_step_v1";
+    if (Unit.PagedEntryDomain)
+      Step = Options.PagedDebug ? "neverd_x64_paged_entry_debug_step_v1"
+                                : "neverd_x64_paged_entry_step_v1";
+    OS << "};\n    return " << Step
        << "(context, (uint8_t *)state, "
           "0x"
        << llvm::utohexstr(Unit.Address) << "ULL, bytes, sizeof(bytes), "
@@ -91,12 +118,17 @@ extern uint64_t neverd_x64_paged_debug_validate_v2(
          << "_paged_debug_step(state, context, 0);\n}\n";
   }
   OS << "\nuint64_t "
-     << (FunctionContext ? Names.PagedDriver : "neverd_x64_run_paged_v6")
+     << (TransferJumps     ? kX64ReturnStackResume
+         : FunctionContext ? Names.PagedDriver
+                           : "neverd_x64_run_paged_v6")
      << "(neverd_x64_state_v6 *state, uint8_t *context,\n"
         "                                uint64_t *budget";
   if (FunctionContext)
     OS << ", " << Names.Context << " *function";
   OS << ") {\n";
+  if (TransferJumps)
+    OS << "    if (!state || !context || !budget) return "
+       << uint64_t(analysis::X64ContinuationExitV1::InvalidState) << ";\n";
   if (FunctionContext)
     emitX64FunctionContextGuard(OS, Options.PagedDebug);
   OS << "    uint64_t last = 8;\n"
@@ -117,9 +149,14 @@ extern uint64_t neverd_x64_paged_debug_validate_v2(
       emitX64FunctionContextStep(OS, Unit, "            ", true, "context", {},
                                  Options.PagedDebug ? "0" : "");
       OS << "            break;\n";
-    } else
-      OS << "status = " << Unit.Function.Name
-         << "_paged_step(state, context); break;\n";
+    } else {
+      OS << "status = " << Unit.Function.Name << "_paged_step(state, context);";
+      if (TransferJumps && TransferJumps->contains(Unit.Address))
+        OS << " if (status == "
+           << uint64_t(analysis::X64ContinuationExitV1::Jump)
+           << ") goto transfer_exit;";
+      OS << " break;\n";
+    }
   }
   OS << R"C(
         default: return last == 2 ? 2 : 8;
@@ -130,7 +167,7 @@ extern uint64_t neverd_x64_paged_debug_validate_v2(
      << "        --*budget;\n";
   OS << "        if (status == "
      << uint64_t(analysis::X64PagedExit::RepeatContinue) << ") status = 0;\n";
-  if (FollowCalls) {
+  if (FollowCalls && !TransferJumps) {
     OS << "        if (status == 1 || status == 3) {\n"
           "            switch (state->PC) {\n";
     for (const auto &Unit : Units)
@@ -140,7 +177,14 @@ extern uint64_t neverd_x64_paged_debug_validate_v2(
           "        }\n";
   }
   OS << "        if (status != 0 && status != 2) return status;\n"
-        "        last = status;\n    }\n    return 9;\n}\n";
+        "        last = status;\n    }\n    return 9;\n";
+  if (TransferJumps && !TransferJumps->empty())
+    OS << "transfer_exit:\n"
+       << "    if (neverd_x64_paged_progress_v1(context) & "
+       << analysis::kX64PagedInstructionAttempted << ") --*budget;\n"
+       << "    return " << uint64_t(analysis::X64ContinuationExitV1::Jump)
+       << ";\n";
+  OS << "}\n";
   if (FunctionContext)
     OS << R"C(
 uint64_t neverd_x64_run_paged_v6(neverd_x64_state_v6 *state, uint8_t *context,

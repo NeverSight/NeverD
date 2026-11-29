@@ -574,6 +574,10 @@ TEST(HeaderFor, DataObjectsTheirHeadersDeclare) {
   EXPECT_STREQ(typeOfDataObject("optind"), "int");
   EXPECT_STREQ(typeOfDataObject("timezone"), "long");
   EXPECT_EQ(typeOfDataObject("my_stream"), nullptr);
+  // gawk defines its own regex's re_syntax_options, which <regex.h>
+  // declares as a reg_syntax_t: an int64_t of its own did not compile.
+  EXPECT_STREQ(headerOfDataObject("re_syntax_options"), "regex.h");
+  EXPECT_STREQ(typeOfDataObject("re_syntax_options"), "reg_syntax_t");
   // The GNU objects 398 Debian programs copy (program_invocation_short_name)
   // and 187 reach (__environ), which <errno.h> and <unistd.h> declare under
   // _GNU_SOURCE, as the units define it.
@@ -1030,6 +1034,8 @@ TEST(IsNoReturnFunction, Terminators) {
   EXPECT_TRUE(isNoReturnFunction("_exit"));
   EXPECT_TRUE(isNoReturnFunction("longjmp"));
   EXPECT_TRUE(isNoReturnFunction("_longjmp"));
+  // A fortified longjmp or siglongjmp calls glibc's checked longjmp.
+  EXPECT_TRUE(isNoReturnFunction("__longjmp_chk"));
 }
 
 TEST(IsNoReturnFunction, WindowsNonlocalJumpFamily) {
@@ -1126,6 +1132,96 @@ TEST(IsNoReturnFunction, SometimesReturningExcluded) {
   EXPECT_FALSE(isNoReturnFunction("warn"));
   EXPECT_FALSE(isNoReturnFunction("warnx"));
   EXPECT_FALSE(isNoReturnFunction("printf"));
+}
+
+TEST(IsNoReturnFunction, ProgramDefinableNames) {
+  // <err.h> is no standard's: a program may define err for itself.  The
+  // routines the C standard or POSIX reserve, and the implementation's own
+  // names, never return wherever they are defined.
+  for (const char *Name :
+       {"err", "errx", "verr", "verrx", "errc", "verrc", "abort2", "_err"}) {
+    EXPECT_TRUE(isNoReturnFunction(Name)) << Name;
+    EXPECT_TRUE(isProgramDefinableNoReturn(Name)) << Name;
+  }
+  for (const char *Name : {"exit", "_exit", "_Exit", "abort", "longjmp",
+                           "siglongjmp", "pthread_exit", "__assert_fail",
+                           "__stack_chk_fail", "__cxa_throw", "warn"})
+    EXPECT_FALSE(isProgramDefinableNoReturn(Name)) << Name;
+}
+
+TEST(IsNoReturnTarget, ASharedCLibraryIsAnotherModulesLibrary) {
+  BinaryImage Img;
+  EXPECT_FALSE(importsSharedCLibrary(Img));
+  for (const char *Library :
+       {"libc.so.6", "libc.so", "libc.so.7", "libc.musl-x86_64.so.1",
+        "/usr/lib/libSystem.B.dylib"}) {
+    Img.DynInfo.NeededLibs = {"libm.so.6", Library};
+    EXPECT_TRUE(importsSharedCLibrary(Img)) << Library;
+  }
+  // The C library itself defines its own routines.
+  Img.DynInfo.SOName = "libc.so.6";
+  EXPECT_FALSE(importsSharedCLibrary(Img));
+  Img.DynInfo.SOName.clear();
+  Img.DynInfo.NeededLibs = {"libm.so.6", "libcrypt.so.1", "libcap.so.2"};
+  EXPECT_FALSE(importsSharedCLibrary(Img));
+}
+
+TEST(IsNoReturnTarget, AProgramsOwnErrIsNoCLibraryRoutine) {
+  // gawk defines its own err, which exits only when asked to, and takes its
+  // C library from libc.so.6: <err.h>'s name says nothing about it.  A
+  // static image's err is its C library's copy, an import is the library's
+  // routine, and exit is reserved, so a program's own exit never returns.
+  constexpr va_t ErrVA = 0x1010;
+  constexpr va_t ExitVA = 0x1020;
+  constexpr va_t ImportStubVA = 0x1030;
+  for (const bool Shared : {false, true})
+    for (const bool Restricted : {false, true}) {
+      SCOPED_TRACE(Shared);
+      SCOPED_TRACE(Restricted);
+      BinaryImage Img;
+      Segment Text;
+      Text.VA = 0x1000;
+      Text.Size = 0x100;
+      Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+      Text.Data.resize(Text.Size);
+      Img.Segments.push_back(std::move(Text));
+      if (Shared)
+        Img.DynInfo.NeededLibs = {"libc.so.6"};
+      // A restricted (`--func`) load answers each target lazily.
+      if (Restricted)
+        Img.LoadOnlyFunctionEntries = {ErrVA};
+      Img.Imports.push_back({"", "errx", 0, 0});
+      ASSERT_TRUE(Img.recordImportStub(ImportStubVA, 0));
+      Symbol Err = Symbol::makeFunc(ErrVA);
+      Err.Name = "err";
+      Img.Symbols.push_back(std::move(Err));
+      Symbol Exit = Symbol::makeFunc(ExitVA);
+      Exit.Name = "exit";
+      Img.Symbols.push_back(std::move(Exit));
+      EXPECT_EQ(isNoReturnTarget(Img, ErrVA), !Shared);
+      EXPECT_TRUE(isNoReturnTarget(Img, ExitVA));
+      EXPECT_TRUE(isNoReturnTarget(Img, ImportStubVA));
+      const NoReturnTargetIndex Index(Img);
+      EXPECT_EQ(Index.contains(Img, ErrVA), !Shared);
+      EXPECT_TRUE(Index.contains(Img, ExitVA));
+      EXPECT_TRUE(Index.contains(Img, ImportStubVA));
+    }
+}
+
+TEST(LibCNames, CloneTakesFourFixedArgumentsAndAtMostThreeMore) {
+  // Linux's clone takes its function, stack, flags and argument, then the
+  // thread-id pointers and TLS descriptor its flags ask for.  Unknown, a
+  // stub that jumps to it called it with no arguments.
+  EXPECT_TRUE(isKnownFunction("clone"));
+  EXPECT_EQ(varArgFixedCount("clone", LibCVariant::GNU), 4u);
+  const LibCVariadicForward *Forward = libcVariadicForward("clone");
+  ASSERT_NE(Forward, nullptr);
+  EXPECT_EQ(Forward->TheKind, LibCVariadicForward::Kind::Bounded);
+  EXPECT_EQ(Forward->FixedCount, 4u);
+  EXPECT_EQ(Forward->Count, 3u);
+  EXPECT_TRUE(variadicIn(*Forward, LibCVariant::GNU));
+  EXPECT_TRUE(variadicIn(*Forward, LibCVariant::Musl));
+  EXPECT_FALSE(variadicIn(*Forward, LibCVariant::Darwin));
 }
 
 TEST(IsNoReturnTarget, ResolvesImportVeneerAndStaticSymbol) {

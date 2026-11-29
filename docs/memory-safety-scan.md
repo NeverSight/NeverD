@@ -70,10 +70,36 @@ When Audit reaches the memory pass, `analyzers.audit.direct_read_initialization`
 | Counter | Evidence for the read |
 | --- | --- |
 | `preceding_constant_store` | The immediately preceding ordinary store in the same block wrote constant bytes covering the entire ordinary load. The two operations use the same recovered address or a provably contained stack range. |
+| `bounded_index_store` | A preceding ordinary constant store covers the entire range of a runtime-indexed read. This counter is present when nonzero. |
 | `local_stack` | The entire read lies below the function-entry stack pointer. The local stack analysis checks reaching writes. Consult `uninitialized_read` findings for failures or uncertainty. |
 | `outside_or_unresolved` | The audit has no whole-read proof from the preceding store and cannot assess the entire read as a local stack slot. This includes caller storage, unresolved addresses and unsupported address widths or spaces. |
 
 The counters describe lifted operations visited, including a partial inventory if a scan stops after starting Audit. A missing object means the pass did not run. Reads performed by callees, including cataloged copy functions, have separate checks. A nonzero `outside_or_unresolved` can accompany `SAFE` and `coverage_complete: true`. In a routine that fills a caller-provided buffer, such a result leaves initialization of those bytes open. Proving that a source is within the buffer also leaves its write history open.
+
+### Runtime-indexed reads and function outputs
+
+`analyzers.audit.indexed_read_output` reports two separate questions for an ordinary load with a recovered runtime address calculation. The `written_before_read` and `reaches_output` objects count reads by answer. Each histogram sums to `reads`.
+
+| Question | Evidence |
+| --- | --- |
+| `written_before_read.YES` | Completed writes of known bytes in the same block cover the entire access at every possible index. Audit can combine adjacent or overlapping stores. |
+| `reaches_output.YES` | All the loaded bytes survive in the scalar machine result (`returned_value`) or in the final store at the returned address (`returned_storage`). On a link-register target Audit follows the live primary ABI result register to a definition in the returning block. |
+| `reaches_output.NO` | A constant return has no later observable write from the read, or the function completely replaces its only such write at a returned address whose value is independent of the read. |
+| `UNKNOWN` | Evidence for the question is incomplete. An unresolved source leaves both questions open. A proved source can still have an unresolved output. |
+
+A backwards lookup can use a bounded runtime distance into a written region. Audit follows SSA copies of literal masks and checks the entire byte range selected by an AND or signed OR. A gap, a possible clobber or an unresolved address leaves the initialization proof open. On MIPS each partial store covers only its ISA-defined lanes, checked for every possible base alignment.
+
+For a Linux n32 user ELF, completed memory accesses lie in the signed-word user address range. Audit can compare their low words across a 32-bit add and a sign extension. A full-width returned pointer also needs an explicit sign-extended word in the result register. This model requires a loadable executable or shared image with a GNU stack header and user-space load segments. Other width-changing address views retain their uncertainty. [Linux MIPS process address limits](https://github.com/torvalds/linux/blob/master/arch/mips/include/asm/processor.h)
+
+For a local Linux MIPS n32 call with a bounded backwards source and a one-byte count, Audit can follow the compiled callee and its nested calls. It checks every possible source distance and word alignment, the source load, the store of that same byte, and the normal return. A `call_sites` row identifies the caller, call instruction and callee by virtual address. Its two answers contribute once to the histograms. The row can prove initialization even if the caller returns a different address. A missing prior write, an unproved transfer or an exhausted local proof budget leaves the corresponding answer `UNKNOWN`. The general library functions also contribute their own reads when analyzed without the caller's arguments.
+
+On a completed local proof, `call_sites[].read_context` identifies the physical loads for that call. Each case is one allowed source distance and destination alignment. Within each entered function, `source_reads` identifies a load by `read_va` and its lifted `op_seq`. Its `source_cases` counts the cases in which it read the copied byte. Across the entered bodies these counts sum to `cases`. A read can have known initialization and an unknown contribution to the caller's output. This occurs if the caller returns another address or if the same load also reads a private stack slot (`also_stack`).
+
+Each body counts distinct load origins used exclusively for private frame reloads in `stack_only_loads`. Its `unreached_loads` counts the origins that none of the covered paths executed. These counts apply on normal return from the named call. Context rows explain the existing call-site observation and leave the unrestricted whole-image histograms unchanged. An incomplete path enumeration or missing native origin omits `read_context`.
+
+Other calls, atomic operations, unmodeled effects or control transfers can end the proof. `unmatched_native` counts recognized instruction-local indexed loads missing from machine MedIR. These contribute one `UNKNOWN` to each question.
+
+With any unresolved indexed read, Audit and the overall scan return `UNKNOWN` (exit 1) unless another check establishes `UNSAFE`. `coverage_complete` still refers to completion of the selected inventories. With zero observed indexed reads the property itself is `UNKNOWN` and other checks determine the overall verdict. A proven result describes the modeled function return. Cross-iteration write history, arbitrary transforms, callers and eventual process or device output require their own evidence.
 
 ## MIPS, PowerPC and RISC-V ELF
 

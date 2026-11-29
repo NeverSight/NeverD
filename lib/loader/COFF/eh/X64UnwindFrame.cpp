@@ -6,15 +6,18 @@
 
 #include "neverd/loader/COFF/X64UnwindFrame.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Errc.h"
 
 #include <limits>
 
 namespace neverd {
 
-llvm::Expected<X64UnwindFrame> decodeX64UnwindFrame(const ExceptionFunction &EH,
-                                                    bool AllowFrameRegister,
-                                                    size_t *WorkRemaining) {
+static llvm::Expected<X64UnwindFrame>
+decodeFixedFrame(const ExceptionFunction &EH,
+                 llvm::ArrayRef<UnwindOperation> Operations,
+                 bool AllowFrameRegister, size_t *WorkRemaining) {
   const auto Fail = [](const char *Why) {
     return llvm::createStringError(llvm::errc::not_supported, Why);
   };
@@ -45,7 +48,7 @@ llvm::Expected<X64UnwindFrame> decodeX64UnwindFrame(const ExceptionFunction &EH,
   // X64 CodeOffset is the byte offset of the prologue instruction end.
   uint32_t PreviousOffset = EH.PrologueSize;
   bool SawSetFramePointer = false;
-  for (const UnwindOperation &Op : EH.UnwindOperations) {
+  for (const UnwindOperation &Op : Operations) {
     if (WorkRemaining) {
       if (!*WorkRemaining)
         return Fail("work budget exhausted");
@@ -122,6 +125,52 @@ llvm::Expected<X64UnwindFrame> decodeX64UnwindFrame(const ExceptionFunction &EH,
         {Begin, Begin + static_cast<int64_t>(Bytes)});
   }
   return Frame;
+}
+
+llvm::Expected<X64UnwindFrame> decodeX64UnwindFrame(const ExceptionFunction &EH,
+                                                    bool AllowFrameRegister,
+                                                    size_t *WorkRemaining) {
+  return decodeFixedFrame(EH, EH.UnwindOperations, AllowFrameRegister,
+                          WorkRemaining);
+}
+
+std::optional<X64UnwindMachineFrame>
+x64UnwindMachineFrameAt(const ExceptionFunction &EH, va_t PC) {
+  if (!EH.CodeRange.contains(PC) || EH.UnwindOperations.empty())
+    return std::nullopt;
+  const uint64_t Offset = PC - EH.CodeRange.Begin;
+  if (Offset < EH.PrologueSize ||
+      llvm::any_of(
+          EH.Epilogs,
+          [&](const UnwindEpilog &E) {
+            return E.StartOffset >= 0 && Offset >= uint64_t(E.StartOffset) &&
+                   Offset - uint64_t(E.StartOffset) <= E.LastInstructionOffset;
+          }))
+    return std::nullopt;
+  // The machine frame precedes the fixed prologue in execution order.
+  auto Ops = llvm::ArrayRef(EH.UnwindOperations);
+  const auto &Machine = Ops.back();
+  if (Machine.Kind != UnwindOperationKind::PushMachineFrame ||
+      Machine.CodeOffset || Machine.OpInfo > 1)
+    return std::nullopt;
+  auto Fixed = decodeFixedFrame(EH, Ops.drop_back(), true, nullptr);
+  if (!Fixed) {
+    llvm::consumeError(Fixed.takeError());
+    return std::nullopt;
+  }
+  X64UnwindMachineFrame Result{bool(Machine.OpInfo), std::nullopt};
+  // V2 declares its epilogues. A V1 PC alone cannot exclude a restored FP.
+  // The Win64 nonvolatile GPRs that may anchor a frame independently of RSP.
+  const auto Reg = EH.FrameRegister;
+  const bool StableGPR =
+      Reg == 3 || (Reg >= 5 && Reg <= 7) || (Reg >= 12 && Reg <= 15);
+  if (Fixed->FrameRegister && StableGPR && EH.UnwindVersion == 2) {
+    const auto Delta = int64_t(Fixed->EstablisherBytes) - EH.FrameOffset;
+    const int64_t SkipErrorCode = Result.HasErrorCode ? sizeof(uint64_t) : 0;
+    if (Delta <= std::numeric_limits<int64_t>::max() - SkipErrorCode)
+      Result.FrameRegisterDisplacement = Delta + SkipErrorCode;
+  }
+  return Result;
 }
 
 } // namespace neverd

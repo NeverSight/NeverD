@@ -25,7 +25,7 @@ namespace neverd::analysis::detail {
 using namespace translate;
 namespace {
 namespace le = llvm::support::endian;
-constexpr unsigned PageSize = 4096, GprOffset = PageSize - 184;
+constexpr unsigned PageSize = X86SgxPage::Size, GprOffset = PageSize - 184;
 constexpr unsigned FlagsOffset = 128, IpOffset = 136, UserSPOffset = 144,
                    UserBPOffset = 152;
 constexpr unsigned ExitInfoOffset = 160, FSOffset = 168, GSOffset = 176;
@@ -50,12 +50,14 @@ void restoreBases(X64ContinuationStateV6 &V, const Saved &T) {
   V.Unusable = (V.Unusable & ~0x30u) | T.Unusable;
 }
 
-uint32_t saveExitInfo(uint8_t *GPR, bool ExInfo,
+uint32_t saveExitInfo(uint8_t *GPR, uint32_t MiscSelect,
                       const X64ContinuationEventV1 &E) {
   const bool Exception =
       E.Kind != X86EventKind::Interrupt && E.Kind != X86EventKind::NMI;
-  if (ExInfo && Exception &&
-      (E.Vector == 13 || (E.Vector == 14 && (E.ErrorCode & 4)))) {
+  if (Exception &&
+      (((MiscSelect & 1) &&
+        (E.Vector == 13 || (E.Vector == 14 && (E.ErrorCode & 4)))) ||
+       ((MiscSelect & 2) && E.Vector == 21))) {
     le::write64le(GPR - 16, E.Vector == 14 ? E.FaultAddress : 0);
     le::write32le(GPR - 8, E.ErrorCode);
     le::write32le(GPR - 4, 0);
@@ -75,7 +77,7 @@ uint32_t saveExitInfo(uint8_t *GPR, bool ExInfo,
     default:
       break;
     }
-  if (ExInfo)
+  if (MiscSelect)
     std::fill_n(GPR - 16, 16, 0);
   return 0;
 }
@@ -127,7 +129,7 @@ X86SgxExecution::bindFrame(X86PagedMemory &M, const X86SgxEnclave &Enclave,
       return Ready.takeError();
     if (!*Ready)
       return false;
-    auto &Pages = M.sgxMemory()->EPC;
+    auto &Pages = M.sgxMemory()->Package->Pages;
     const auto I = Pages.find(Physical & ~(uint64_t(PageSize) - 1));
     if (I != Pages.end()) {
       const auto &P = I->second;
@@ -147,8 +149,46 @@ X86SgxExecution::bindFrame(X86PagedMemory &M, const X86SgxEnclave &Enclave,
     return First.takeError();
   if (!*First)
     return false;
+  const auto &EPC = *M.sgxMemory();
+  const auto &SECS = EPC.Package->Pages.at(Enclave.SECS).Bytes;
+  const auto XFRM = le::read64le(SECS.data() + 56);
+  const auto Misc = le::read32le(SECS.data() + 20) ? 16 : 0;
+  if (EPC.Features.xsaveExtent(XFRM) + (PageSize - GprOffset) + Misc >
+      FrameSize) {
+    Out.Exception = X86MemoryException{13, 0, {}};
+    return false;
+  }
+  for (const auto &C : EPC.Features.xsaveComponents()) {
+    if (!(XFRM & C.mask()) || C.Bit == 9)
+      continue;
+    const uint32_t Last = (uint64_t(C.Offset) + C.Size - 1) / PageSize;
+    for (uint32_t Page = C.Offset / PageSize; Page <= Last; ++Page) {
+      if (Progress.ExtendedPages.contains(Page))
+        continue;
+      std::optional<uint64_t> PA =
+          Page == 0 ? Progress.XSavePage : std::nullopt;
+      auto Bound = BindPage(SSA + uint64_t(Page) * PageSize, PA);
+      if (!Bound || !*Bound)
+        return Bound;
+      Progress.ExtendedPages.emplace(Page, *PA);
+    }
+  }
+  if (le::read64le(SECS.data() + 56) & X86SgxMemory::PKRUComponent) {
+    if (!EPC.Features.PKRUOffset)
+      return invalid("enclave PKRU requires its standard XSAVE offset");
+    const auto Offset = *EPC.Features.PKRUOffset;
+    if (auto I = Progress.ExtendedPages.find(Offset / PageSize);
+        I != Progress.ExtendedPages.end())
+      Progress.PKRUPage = I->second;
+    auto Bound = BindPage(SSA + Offset, Progress.PKRUPage);
+    if (!Bound || !*Bound)
+      return Bound;
+  }
   if (FramePages == 1)
     Progress.GprPage = Progress.XSavePage;
+  else if (auto I = Progress.ExtendedPages.find(FramePages - 1);
+           I != Progress.ExtendedPages.end())
+    Progress.GprPage = I->second;
   return BindPage(SSA + FrameSize - PageSize + GprOffset, Progress.GprPage);
 }
 
@@ -175,7 +215,7 @@ llvm::Expected<std::optional<uint8_t>> X86SgxExecution::instructionException(
   const auto &X = Detail.x86;
   const auto Groups = llvm::ArrayRef(Detail.groups, Detail.groups_count);
   for (const auto Group : Groups) {
-    if (Group == X86_GRP_AVX512)
+    if (Group == X86_GRP_AVX512 && !(XFRM & X86SgxFeatures::AVX512))
       return uint8_t{6};
     if (!(XFRM & 4) && (Group == X86_GRP_AVX || Group == X86_GRP_AVX2 ||
                         Group == X86_GRP_F16C || Group == X86_GRP_FMA))
@@ -188,10 +228,12 @@ llvm::Expected<std::optional<uint8_t>> X86SgxExecution::instructionException(
       const auto Reg = Operand.type == X86_OP_REG   ? Operand.reg
                        : Operand.type == X86_OP_MEM ? Operand.mem.index
                                                     : X86_REG_INVALID;
-      if (Reg >= X86_REG_K0 && Reg <= X86_REG_K7)
+      if (Reg >= X86_REG_K0 && Reg <= X86_REG_K7 &&
+          !(XFRM & X86SgxFeatures::AVX512))
         return uint8_t{6};
       if (Reg >= X86_REG_XMM0 && Reg <= X86_REG_ZMM31 &&
-          (X.opcode[0] == 0x62 || !(XFRM & 4)))
+          ((X.opcode[0] == 0x62 && !(XFRM & X86SgxFeatures::AVX512)) ||
+           !(XFRM & 4)))
         return uint8_t{6};
     }
   switch (I.Id) {
@@ -322,6 +364,7 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     const bool TF = T.DebugOptIn ? bool(R.RFlags & 0x100) : T.OutsideTF;
     if (TF && !S.Debug)
       return invalid("single-stepping EEXIT requires the CPU debug bank");
+    leaveCET(EPC, C.CR4, false);
     restoreBases(V, T);
     R.PC = R.GPR[3];
     R.GPR[1] = T.AEP;
@@ -330,10 +373,10 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
       x86PublishInstructionDebug(*S.Debug, true);
       Out.Exception = X86MemoryException{1, 0, {}};
     }
-    le::write64le(EPC.EPC.at(T.TCS).Bytes.data(), 0);
+    le::write64le(EPC.Package->Pages.at(T.TCS).Bytes.data(), 0);
+    EPC.setActive({});
     EPC.Running.reset();
-    EPC.Active.reset();
-    ++EPC.Generation;
+    ++EPC.Package->Generation;
     Out.InstructionCompleted = true;
     return Out;
   }
@@ -341,11 +384,11 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     if (!EPC.Running || !EPC.Active)
       return Fault(13);
     auto &T = *EPC.Running;
-    auto &TCS = EPC.EPC.at(T.TCS);
+    auto &TCS = EPC.Package->Pages.at(T.TCS);
     const auto CSSA = le::read32le(TCS.Bytes.data() + 24);
     if (!CSSA)
       return Fault(13);
-    const auto &SECS = EPC.EPC.at(EPC.Active->SECS);
+    const auto &SECS = EPC.Package->Pages.at(EPC.Active->SECS);
     auto Ready =
         bindFrame(M, *EPC.Active, TCS, le::read32le(SECS.Bytes.data() + 16),
                   CSSA - 1, Progress.Frame, Out);
@@ -353,19 +396,34 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
       return Ready.takeError();
     if (!*Ready)
       return Out;
+    X86SgxCETState Unused;
+    Ready = prepareCET(M, *EPC.Active, TCS, CSSA - 1, false, Progress.Frame,
+                       Unused, Out);
+    if (!Ready)
+      return Ready.takeError();
+    if (!*Ready)
+      return Out;
+    T.CETSaveAddress = Progress.Frame.CETSaveAddress;
     T.XSavePage = *Progress.Frame.XSavePage;
     T.GprPage = *Progress.Frame.GprPage;
+    T.PKRUPhysical = Progress.Frame.PKRUPage;
+    T.ExtendedPages = std::move(Progress.Frame.ExtendedPages);
     le::write32le(TCS.Bytes.data() + 24, CSSA - 1);
-    ++EPC.Generation;
+    ++EPC.Package->Generation;
     retireEnclaveLeaf(S, ExpectedBytes.size(), Out);
     return Out;
   }
   if (Leaf >= 5 && Leaf <= 7 && EPC.Features.SGX2)
     return dynamicMemory(S, M, Progress, ExpectedBytes.size(), std::move(Out));
+  const auto Op = static_cast<KeyReportLeaf>(Leaf);
+  if (Op == KeyReportLeaf::Report || Op == KeyReportLeaf::Key ||
+      (Op == KeyReportLeaf::VerifyReport2 && EPC.Features.VerifyReport2) ||
+      (EPC.Features.SGX256 &&
+       (Op == KeyReportLeaf::Report2 || Op == KeyReportLeaf::Key256)))
+    return keyOrReport(Op, S, M, Progress, ExpectedBytes.size(),
+                       std::move(Out));
   if (Leaf > 4)
     return Fault(13);
-  if (Leaf < 2)
-    return keyOrReport(S, M, Progress, ExpectedBytes.size(), std::move(Out));
   if (EPC.Active)
     return Fault(13);
   if (!EPC.X87)
@@ -389,8 +447,8 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
   }
   const auto Page = [&](uint64_t Physical, uint64_t Linear,
                         X86SgxPageType Type) -> X86SgxPage * {
-    auto I = EPC.EPC.find(Physical);
-    if (I == EPC.EPC.end())
+    auto I = EPC.Package->Pages.find(Physical);
+    if (I == EPC.Package->Pages.end())
       return nullptr;
     auto &P = I->second;
     return P.Valid && !P.Blocked && !P.Pending && !P.Modified &&
@@ -398,16 +456,17 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
                ? &P
                : nullptr;
   };
-  if (!EPC.EPC.contains(TCSPhysical))
+  if (!EPC.Package->Pages.contains(TCSPhysical))
     return Fault(14, 0x8007, TCSLinear);
   if (!canonical(AEP, Bits))
     return Fault(13);
   auto *TCS = Page(TCSPhysical, TCSLinear, X86SgxPageType::TCS);
   if (!TCS)
     return Fault(14, 0x8007, TCSLinear);
-  const auto Root = EPC.EPC.find(TCS->OwnerSECS);
-  if (Root == EPC.EPC.end() || Root->second.Type != X86SgxPageType::SECS ||
-      !Root->second.Valid || Root->second.Blocked)
+  const auto Root = EPC.Package->Pages.find(TCS->OwnerSECS);
+  if (Root == EPC.Package->Pages.end() ||
+      Root->second.Type != X86SgxPageType::SECS || !Root->second.Valid ||
+      Root->second.Blocked)
     return invalid("software TCS has no resident initialized SECS");
   const uint8_t *SECS = Root->second.Bytes.data();
   X86SgxEnclave Enclave{Root->first, le::read64le(SECS + 8),
@@ -417,11 +476,13 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     return Fault(13);
   const uint32_t FramePages = le::read32le(SECS + 16);
   const auto XFRM = le::read64le(SECS + 56);
-  if ((XFRM & 3) != 3 || (XFRM & ~EPC.xcr0()) ||
+  if (!X86SgxFeatures::validXFRM(XFRM) || (XFRM & ~EPC.xcr0()) ||
       (XFRM != 3 && !(C.CR4 & (1u << 18))))
     return Fault(13);
+  if (S.XFD && S.XFD->faults(EPC.xcr0(), XFRM))
+    return Fault(7);
   const auto MiscSelect = le::read32le(SECS + 20);
-  if (!FramePages || (MiscSelect & ~1u) ||
+  if (!FramePages || (MiscSelect & ~EPC.Features.miscMask()) ||
       (Attributes & ~EPC.Features.allowedAttributes()))
     return invalid("unsupported initialized SECS attributes or SSA geometry");
   if (!std::has_single_bit(Enclave.Size) || Enclave.Size < 2 * PageSize ||
@@ -436,7 +497,8 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     return invalid("a debug opt-in TCS requires an imported debug enclave");
   const bool NotifyThread = TcsFlags & 2;
   if ((NotifyThread && !EPC.Features.AEXNotify) ||
-      (!DebugOptIn && NotifyThread != bool(Attributes & X86SgxFeatures::Notify)))
+      (!DebugOptIn &&
+       NotifyThread != bool(Attributes & X86SgxFeatures::Notify)))
     return Fault(13);
   const bool Resume = Leaf == 3;
   const auto CSSA = le::read32le(Thread + 24), NSSA = le::read32le(Thread + 28);
@@ -454,7 +516,8 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     return Ready.takeError();
   if (!*Ready)
     return Out;
-  uint8_t *GPR = EPC.EPC.at(*Frame->GprPage).Bytes.data() + GprOffset;
+  uint8_t *GPR =
+      EPC.Package->Pages.at(*Frame->GprPage).Bytes.data() + GprOffset;
   const bool Notify = Resume && NotifyThread && (GPR[167] & 1);
   if (Notify) {
     if (CSSA >= NSSA)
@@ -465,9 +528,9 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
       return Next.takeError();
     if (!*Next)
       return Out;
-    GPR = EPC.EPC.at(*Frame->GprPage).Bytes.data() + GprOffset;
+    GPR = EPC.Package->Pages.at(*Frame->GprPage).Bytes.data() + GprOffset;
   }
-  uint8_t *FX = EPC.EPC.at(*Frame->XSavePage).Bytes.data();
+  uint8_t *FX = EPC.Package->Pages.at(*Frame->XSavePage).Bytes.data();
   const bool Restore = Resume && !Notify;
   const auto Target = Restore ? le::read64le(GPR + IpOffset)
                               : Enclave.Base + le::read64le(Thread + 32);
@@ -482,6 +545,17 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
        std::any_of(FX + 520, FX + 576, [](uint8_t B) { return B != 0; }) ||
        (le::read32le(FX + 24) & ~MXCSRMask)))
     return Fault(13);
+  X86SgxCETState Incoming;
+  Ready = prepareCET(M, Enclave, *TCS, Restore ? CSSA - 1 : CSSA, Restore,
+                     *Frame, Incoming, Out);
+  if (!Ready)
+    return Ready.takeError();
+  if (!*Ready)
+    return Out;
+  if (Restore &&
+      !transferExtendedState(EPC, R, XFRM, le::read64le(FX + 512),
+                             Frame->ExtendedPages, M.features().LA57 ? 57 : 48))
+    return Fault(13);
   EPC.Running = X86SgxMemory::Thread{
       TCSPhysical,
       TCSLinear,
@@ -494,7 +568,13 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
       uint8_t(V.Unusable & 0x30),
       bool(R.RFlags & 0x100),
       bool(C.CR4 & (1u << 18)),
-      DebugOptIn};
+      DebugOptIn,
+      Frame->PKRUPage,
+      Frame->CETSaveAddress,
+      EPC.CET,
+      std::move(Frame->ExtendedPages)};
+  if (EPC.CET)
+    EPC.CET = Incoming;
   if (Restore) {
     for (unsigned I = 0; I != 16; ++I)
       R.GPR[I] = le::read64le(GPR + I * 8);
@@ -521,6 +601,14 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
           std::fill_n(Dst, 16, 0);
       }
     }
+    if (Frame->PKRUPage) {
+      const auto *PKRU = EPC.Package->Pages.at(*Frame->PKRUPage).Bytes.data() +
+                         (*EPC.Features.PKRUOffset % PageSize);
+      auto Controls = M.controls();
+      Controls.PKRU =
+          XStateBV & X86SgxMemory::PKRUComponent ? le::read32le(PKRU) : 0;
+      llvm::cantFail(M.bindControls(Controls));
+    }
     le::write32le(Thread + 24, CSSA - 1);
   } else {
     le::write64le(GPR + UserSPOffset, R.GPR[4]);
@@ -541,8 +629,8 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
   V.GS = {le::read32le(Thread + 68), 0x0b, DataAttributes};
   V.Unusable &= ~0x30u;
   le::write64le(Thread, 1);
-  EPC.Active = Enclave;
-  ++EPC.Generation;
+  EPC.setActive(Enclave);
+  ++EPC.Package->Generation;
   Out.InstructionCompleted = true;
   return Out;
 }
@@ -550,23 +638,24 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
 llvm::Error X86SgxExecution::asynchronousExit(X64ContinuationStateV6 &V,
                                               X86SgxMemory &EPC,
                                               X64ContinuationEventV1 &Event,
-                                              uint64_t SavedFlags) {
+                                              uint64_t SavedFlags,
+                                              X86PagingState &Controls) {
   if (!EPC.Running || !EPC.X87)
     return invalid("software AEX requires a running TCS and cached SSA frame");
   const auto T = *EPC.Running;
   auto &R = V.Core.Core.Core.Core;
-  auto *FX = EPC.EPC.at(T.XSavePage).Bytes.data();
-  auto *GPR = EPC.EPC.at(T.GprPage).Bytes.data() + GprOffset;
-  auto *TCS = EPC.EPC.at(T.TCS).Bytes.data();
+  auto *FX = EPC.Package->Pages.at(T.XSavePage).Bytes.data();
+  auto *GPR = EPC.Package->Pages.at(T.GprPage).Bytes.data() + GprOffset;
+  auto *TCS = EPC.Package->Pages.at(T.TCS).Bytes.data();
   for (unsigned I = 0; I != 16; ++I)
     le::write64le(GPR + I * 8, R.GPR[I]);
   le::write64le(GPR + FlagsOffset, SavedFlags & ~uint64_t(0x100));
   le::write64le(GPR + IpOffset, Event.SavedPC);
   le::write64le(GPR + FSOffset, R.FSBase);
   le::write64le(GPR + GSOffset, R.GSBase);
-  const auto &Secs = EPC.EPC.at(EPC.Active->SECS);
-  const bool ExInfo = le::read32le(Secs.Bytes.data() + 20) & 1;
-  le::write32le(GPR + ExitInfoOffset, saveExitInfo(GPR, ExInfo, Event));
+  const auto &Secs = EPC.Package->Pages.at(EPC.Active->SECS);
+  le::write32le(GPR + ExitInfoOffset,
+                saveExitInfo(GPR, le::read32le(Secs.Bytes.data() + 20), Event));
   std::copy(EPC.X87->begin(), EPC.X87->end(), FX);
   le::write32le(FX + 24, V.Core.Core.Core.MXCSR);
   for (unsigned I = 0; I != 16; ++I) {
@@ -574,6 +663,13 @@ llvm::Error X86SgxExecution::asynchronousExit(X64ContinuationStateV6 &V,
     if (T.XFRM & 4)
       std::copy_n(R.ZMM[I] + 16, 16, FX + 576 + I * 16);
   }
+  if (T.PKRUPhysical) {
+    auto *PKRU = EPC.Package->Pages.at(*T.PKRUPhysical).Bytes.data() +
+                 (*EPC.Features.PKRUOffset % PageSize);
+    le::write32le(PKRU, Controls.PKRU);
+    Controls.PKRU = 0;
+  }
+  transferExtendedState(EPC, R, T.XFRM, T.XFRM, T.ExtendedPages, std::nullopt);
   le::write64le(FX + 512, T.XFRM);
   std::fill_n(FX + 520, 16, 0);
   const bool Exception =
@@ -597,12 +693,13 @@ llvm::Error X86SgxExecution::asynchronousExit(X64ContinuationStateV6 &V,
   Event.SavedPC = R.PC = T.AEP;
   if (Exception && Event.Vector == 14)
     Event.FaultAddress &= ~uint64_t(PageSize - 1);
+  leaveCET(EPC, Controls.CR4, true);
   restoreBases(V, T);
   le::write32le(TCS + 24, le::read32le(TCS + 24) + 1);
   le::write64le(TCS, 0);
-  EPC.Active.reset();
+  EPC.setActive({});
   EPC.Running.reset();
-  ++EPC.Generation;
+  ++EPC.Package->Generation;
   return llvm::Error::success();
 }
 

@@ -6,12 +6,18 @@
 
 #include "gtest/gtest.h"
 
+#include "IndexedCallCopy.h"
+
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/BinaryImageModel.h"
 #include "neverd/safety/AllocLifetime.h"
+
+#include "llvm/BinaryFormat/ELF.h"
 
 using namespace neverd;
 using namespace neverd::safety;
@@ -49,6 +55,204 @@ LowOp lowOp(NdOp Opcode, NdVar Output, std::vector<NdVar> Inputs,
   for (NdVar &Input : Inputs)
     Op.addInput(Input);
   return Op;
+}
+
+TEST(IndexedCallCopy, RecoveredArgumentsMustMatchThePhysicalIntegerRegisters) {
+  MedBlock B;
+  MedCallInfo Call;
+  Call.Args = {temp(1), temp(2), MedVar::makeConst(1, 8)};
+  for (unsigned I = 0; I < Call.Args.size(); ++I) {
+    MedOp O;
+    O.Opcode = NdOp::COPY;
+    O.Output = mkReg(mipsreg::r(4 + I), 1);
+    O.addInput(Call.Args[I]);
+    B.Ops.push_back(O);
+  }
+  Call.OpIdx = 3;
+  const Arch Target = Arch::MIPS64N32;
+  EXPECT_TRUE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+  std::swap(Call.Args[0], Call.Args[1]);
+  EXPECT_FALSE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+  std::swap(Call.Args[0], Call.Args[1]);
+  MedOp Partial = B.Ops.front();
+  Partial.Output = mkReg(mipsreg::A0 + 4, 2, 4);
+  Partial.Inputs[0] = MedVar::makeConst(0, 4);
+  B.Ops.push_back(Partial);
+  ++Call.OpIdx;
+  EXPECT_FALSE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+}
+
+TEST(IndexedCallCopy, DelaySlotMustPreserveTheNormalContinuation) {
+  constexpr va_t Site = 0x1000, Target = 0x2000;
+  LowBlock B;
+  LowInstructionBoundary Unit;
+  Unit.Address = Site;
+  Unit.Size = 8;
+  Unit.OpCount = 3;
+  Unit.Control = LowInstructionControl::Call;
+  Unit.DelaySlot = LowDelaySlot{4, 4, 1, 1};
+  B.InstructionBoundaries.push_back(Unit);
+  B.Ops = {lowOp(NdOp::COPY, NdVar::reg(mipsreg::RA, 8),
+                 {NdVar::cst(Site + Unit.Size, 8)}, Site),
+           lowOp(NdOp::COPY, NdVar::reg(mipsreg::A2, 8), {NdVar::cst(1, 8)},
+                 Site + 4),
+           lowOp(NdOp::CALL, {}, {NdVar::cst(Target, 8)}, Site)};
+  EXPECT_TRUE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+  EXPECT_FALSE(
+      safety::detail::indexedCallHasLocalContinuation(B, Site, Target + 4));
+  B.Ops[1].Output = NdVar::reg(mipsreg::RA, 8);
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+  B.Ops[1].Output = NdVar::reg(mipsreg::RA + 4, 4);
+  B.Ops[1].Inputs[0] = NdVar::cst(0, 4);
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+}
+
+void layOutCopyBlocks(LowFunc &F) {
+  va_t Address = F.Entry;
+  for (int I = 0; I < static_cast<int>(F.Blocks.size()); ++I) {
+    LowBlock &B = F.Blocks[I];
+    B.Id = I;
+    B.StartAddr = Address;
+    for (int Succ : B.Succs)
+      F.Blocks[Succ].Preds.push_back(I);
+    for (size_t J = 0; J < B.Ops.size(); ++J) {
+      LowOp &Op = B.Ops[J];
+      LowInstructionBoundary Unit;
+      Unit.Address = Address;
+      Unit.Size = 4;
+      Unit.FirstOp = J;
+      Unit.OpCount = 1;
+      if (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR) {
+        Unit.Control = LowInstructionControl::Branch;
+        Unit.ControlFlags = LowInstructionControlFlag::Branch;
+        if (Op.Opcode == NdOp::COND_BR)
+          Unit.ControlFlags |= LowInstructionControlFlag::Conditional;
+        Unit.Immediate = Op.Inputs[0].Offset;
+      } else if (Op.Opcode == NdOp::RETURN) {
+        Unit.Control = LowInstructionControl::Return;
+        Unit.ControlFlags = LowInstructionControlFlag::Return;
+      }
+      B.InstructionBoundaries.push_back(Unit);
+      Op.Addr = Address;
+      Address += 4;
+      ++F.DecodedInstructionCount;
+      ++F.LiftedInstructionCount;
+    }
+    B.EndAddr = Address;
+  }
+}
+
+TEST(IndexedCallCopy, CopyGuardMustHoldForEveryPossibleAddress) {
+  const NdVar Dst = NdVar::reg(mipsreg::A0, 8);
+  const NdVar Src = NdVar::reg(mipsreg::A1, 8);
+  const NdVar Link = NdVar::reg(mipsreg::RA, 8);
+  const NdVar Masked = NdVar::tmp(0, 8);
+  const NdVar Taken = NdVar::tmp(8, 1);
+  const NdVar Byte = NdVar::tmp(16, 1);
+
+  LowFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(3);
+  // if ((dst & mask) < 4) *dst = *src;
+  F.Blocks[0].Ops = {lowOp(NdOp::INT_AND, Masked, {Dst, NdVar::cst(3, 8)}),
+                     lowOp(NdOp::INT_LESS, Taken, {Masked, NdVar::cst(4, 8)}),
+                     lowOp(NdOp::COND_BR, {}, {NdVar::cst(0x1010, 8), Taken})};
+  F.Blocks[0].Succs = {1, 2};
+  F.Blocks[1].Ops = {lowOp(NdOp::RETURN, {}, {Link})};
+  F.Blocks[2].Ops = {lowOp(NdOp::LOAD, Byte, {Src}),
+                     lowOp(NdOp::STORE, {}, {Dst, Byte}),
+                     lowOp(NdOp::RETURN, {}, {Link})};
+
+  layOutCopyBlocks(F);
+  // A second lifted copy of the same native load adds no physical origin.
+  LowBlock Clone = F.Blocks.back();
+  Clone.Id = 3;
+  Clone.Preds.clear();
+  F.Blocks.push_back(std::move(Clone));
+
+  const llvm::DenseMap<va_t, const LowFunc *> Bodies;
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    auto &Mask = F.Blocks[0].Ops.front().Inputs[1];
+    Mask = NdVar::cst(3, 8);
+    safety::detail::IndexedCallLoadCounts Counts;
+    const auto Context = safety::detail::proveIndexedCallCopy(
+        Bodies, F, A, {-4, -1}, {}, Counts);
+    ASSERT_TRUE(Context);
+    EXPECT_EQ(Context->Cases, 16u);
+    ASSERT_EQ(Context->Bodies.size(), 1u);
+    const auto &Body = Context->Bodies.front();
+    EXPECT_EQ(Body.Function, F.Entry);
+    EXPECT_EQ(Body.StackOnlyLoads, 0u);
+    EXPECT_EQ(Body.UnreachedLoads, 0u);
+    ASSERT_EQ(Body.SourceReads.size(), 1u);
+    EXPECT_EQ(Body.SourceReads.front().Address, 0x1010u);
+    EXPECT_EQ(Body.SourceReads.front().SourceCases, Context->Cases);
+    EXPECT_FALSE(Body.SourceReads.front().AlsoStack);
+    // Transport still holds if the load has no publishable native identity.
+    LowFunc Unattributed = F;
+    Unattributed.Blocks[2].Ops.front().Seq = -1;
+    const auto Missing = safety::detail::proveIndexedCallCopy(
+        Bodies, Unattributed, A, {-4, -1}, {}, Counts);
+    ASSERT_TRUE(Missing);
+    EXPECT_EQ(Missing->Cases, 0u);
+    EXPECT_TRUE(Missing->Bodies.empty());
+    LowFunc WrongPC = F;
+    WrongPC.Blocks[2].Ops.front().Addr = F.Entry;
+    const auto Mismatch = safety::detail::proveIndexedCallCopy(
+        Bodies, WrongPC, A, {-4, -1}, {}, Counts);
+    ASSERT_TRUE(Mismatch);
+    EXPECT_TRUE(Mismatch->Bodies.empty());
+    // The specialization fixes two alignment bits. Bit 2 is still symbolic.
+    Mask = NdVar::cst(7, 8);
+    EXPECT_FALSE(safety::detail::proveIndexedCallCopy(Bodies, F, A, {-4, -1},
+                                                      {}, Counts));
+  }
+}
+
+TEST(IndexedCallCopy, OneLoadCanReadBothThePrivateFrameAndTheSource) {
+  const NdVar SP = NdVar::reg(mipsreg::SP, 8);
+  const NdVar Addr = NdVar::tmp(0, 8), Again = NdVar::tmp(8, 1);
+  const NdVar Byte = NdVar::tmp(16, 1), Frame = NdVar::cst(16, 8);
+  LowFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(4);
+  F.Blocks[0].Ops = {lowOp(NdOp::INT_SUB, SP, {SP, Frame}),
+                     lowOp(NdOp::STORE, {}, {SP, NdVar::cst(0x5a, 1)}),
+                     lowOp(NdOp::COPY, Addr, {SP}),
+                     lowOp(NdOp::COPY, Again, {NdVar::cst(1, 1)})};
+  F.Blocks[0].Succs = {1};
+  F.Blocks[1].Ops = {lowOp(NdOp::LOAD, Byte, {Addr}),
+                     lowOp(NdOp::COND_BR, {}, {NdVar::cst(0x1024, 8), Again})};
+  F.Blocks[1].Succs = {2, 3};
+  F.Blocks[2].Ops = {lowOp(NdOp::STORE, {}, {NdVar::reg(mipsreg::A0, 8), Byte}),
+                     lowOp(NdOp::INT_ADD, SP, {SP, Frame}),
+                     lowOp(NdOp::RETURN, {}, {NdVar::reg(mipsreg::RA, 8)})};
+  F.Blocks[3].Ops = {lowOp(NdOp::COPY, Addr, {NdVar::reg(mipsreg::A1, 8)}),
+                     lowOp(NdOp::COPY, Again, {NdVar::cst(0, 1)}),
+                     lowOp(NdOp::BRANCH, {}, {NdVar::cst(0x1010, 8)})};
+  F.Blocks[3].Succs = {1};
+  layOutCopyBlocks(F);
+
+  const llvm::DenseMap<va_t, const LowFunc *> Bodies;
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    safety::detail::IndexedCallLoadCounts Counts;
+    const auto Context = safety::detail::proveIndexedCallCopy(
+        Bodies, F, A, {-4, -1}, {}, Counts);
+    ASSERT_TRUE(Context);
+    ASSERT_EQ(Context->Bodies.size(), 1u);
+    const auto &Body = Context->Bodies.front();
+    EXPECT_EQ(Body.UnreachedLoads, 0u);
+    EXPECT_EQ(Body.StackOnlyLoads, 0u);
+    ASSERT_EQ(Body.SourceReads.size(), 1u);
+    const auto &Read = Body.SourceReads.front();
+    EXPECT_EQ(Read.Address, 0x1010u);
+    EXPECT_EQ(Read.SourceCases, 16u);
+    EXPECT_TRUE(Read.AlsoStack);
+    IndexedCallSite Site{0x2000, 0x2004, F.Entry, true, true, *Context};
+    EXPECT_FALSE(Site.sourceReachesOutput(Read));
+  }
 }
 
 LowFunc solverHeavyReturnedPath(va_t EntryVA) {
@@ -918,6 +1122,29 @@ TEST(AllocLifetime, SelectOfSamePointerCanReleaseAllocation) {
   B.ret(b0, {});
 
   EXPECT_FALSE(has(audit({B.F}), VulnClass::HeapLeak));
+}
+
+TEST(AllocLifetime, ReleasingASelectRequiresBothPointerPaths) {
+  for (bool BothAlias : {false, true}) {
+    SCOPED_TRACE(BothAlias);
+    FB B("f", 0x100);
+    const int Block = B.block();
+    B.call(Block, "malloc", temp(1), {MedVar::makeConst(16, 8)});
+    B.op(Block, NdOp::COPY, temp(2), {temp(1)});
+    B.op(Block, NdOp::COPY, temp(3),
+         {BothAlias ? temp(1) : MedVar::makeConst(0, 8)});
+    B.op(Block, NdOp::SELECT, temp(4), {temp(9), temp(2), temp(3)});
+    B.call(Block, "free", MedVar{}, {temp(4)});
+    B.ret(Block, {});
+    const std::vector<Finding> Findings = audit({B.F});
+    const Finding *Leak = find(Findings, VulnClass::HeapLeak);
+    if (BothAlias) {
+      EXPECT_EQ(Leak, nullptr);
+    } else {
+      ASSERT_NE(Leak, nullptr);
+      EXPECT_EQ(Leak->TheVerdict, Verdict::Unknown);
+    }
+  }
 }
 
 TEST(AllocLifetime, WidthChangingPhiDoesNotProveAllocationReleased) {
@@ -2519,6 +2746,293 @@ TEST(AllocLifetime, DirectReadUsesEntireLocalByteRange) {
     EXPECT_TRUE(F.CallVA == 0x10c || F.CallVA == 0x110);
     EXPECT_EQ(F.TheVerdict, Verdict::Unknown) << F.Detail;
     EXPECT_NE(F.Detail.find("caller-owned"), std::string::npos);
+  }
+}
+
+TEST(AllocLifetime, IndexedReadRequiresAllPossibleBytesWithinTheWrite) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  const MedVar Base = mkReg(0x38, 0), Index = mkReg(0x30, 0);
+  auto check = [&](const char *Case, NdOp Direction, int Bias, NdOp Bound,
+                   MedVar Mask, unsigned ReadBytes, bool Expected) {
+    SCOPED_TRACE(Case);
+    FB B("lookup", 0x100);
+    const int Block = B.block();
+    B.op(Block, NdOp::STORE, MedVar{}, {Base, MedVar::makeConst(7, 4)});
+    B.op(Block, NdOp::INT_ADD, temp(20), {Base, MedVar::makeConst(Bias, 8)});
+    B.op(Block, Bound, temp(21, Mask.Size),
+         {mkReg(Index.RegOff, 0, Mask.Size), Mask});
+    B.op(Block, NdOp::INT_ZEXT, temp(22), {temp(21, Mask.Size)});
+    B.op(Block, Direction, temp(23), {temp(20), temp(22)});
+    B.op(Block, NdOp::LOAD, temp(24, ReadBytes), {temp(23)}, 0x108);
+    B.op(Block, NdOp::INT_ZEXT, temp(25), {temp(24, ReadBytes)});
+    B.ret(Block, {temp(25)});
+    DirectReadInitialization Reads;
+    audit({B.F}, &Img, true, true, nullptr, &Reads);
+    EXPECT_EQ(Reads.BoundedIndexStore, Expected ? 1u : 0u);
+    EXPECT_EQ(Reads.Indexed.ReturnedValue, Expected ? 1u : 0u);
+    EXPECT_EQ(Reads.Indexed.WriteUnknown, Expected ? 0u : 1u);
+    EXPECT_EQ(Reads.Indexed.OutputUnknown, 0u);
+  };
+  const auto Mask = MedVar::makeConst(3, 8);
+  check("bounded byte", NdOp::INT_ADD, 0, NdOp::INT_AND, Mask, 1, true);
+  check("last word crosses store", NdOp::INT_ADD, 0, NdOp::INT_AND, Mask, 2,
+        false);
+  check("backward", NdOp::INT_SUB, 3, NdOp::INT_AND, Mask, 1, true);
+  check("before begin", NdOp::INT_SUB, 2, NdOp::INT_AND, Mask, 1, false);
+  check("negative index", NdOp::INT_ADD, 4, NdOp::INT_OR,
+        MedVar::makeConst(-4, 8), 1, true);
+  check("negative word was zero extended", NdOp::INT_ADD, 4, NdOp::INT_OR,
+        MedVar::makeConst(-4, 4), 1, false);
+  check("address-valued mask", NdOp::INT_ADD, 0, NdOp::INT_AND,
+        MedVar::makeConst(3, 8, ConstantAddressProvenance::DataAddress), 1,
+        false);
+}
+
+TEST(AllocLifetime, IndexedAddressSurvivesWidthChangesOnlyAsAnUnknown) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  const auto Base = mkReg(0x38, 0);
+  FB B("narrow_address", 0x100);
+  const int Block = B.block();
+  B.op(Block, NdOp::STORE, MedVar{}, {Base, MedVar::makeConst(7, 4)});
+  B.op(Block, NdOp::INT_AND, temp(10),
+       {mkReg(0x30, 0), MedVar::makeConst(3, 8)});
+  B.op(Block, NdOp::INT_ADD, temp(11), {Base, temp(10)});
+  B.op(Block, NdOp::SUBBYTES, temp(12, 4), {temp(11), MedVar::makeConst(0, 4)});
+  B.op(Block, NdOp::INT_SEXT, temp(13), {temp(12, 4)});
+  B.op(Block, NdOp::LOAD, temp(14, 1), {temp(13)}, 0x108);
+  B.ret(Block, {temp(14, 1)});
+  DirectReadInitialization Reads;
+  audit({B.F}, &Img, true, true, nullptr, &Reads);
+  EXPECT_EQ(Reads.Indexed.WriteUnknown, 1u);
+  EXPECT_EQ(Reads.Indexed.ReturnedValue, 0u);
+  EXPECT_EQ(Reads.BoundedIndexStore, 0u);
+}
+
+TEST(AllocLifetime, IndexedWriteRequiresAnUninterruptedMatchingAddress) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  for (unsigned Case = 0; Case < 4; ++Case) {
+    SCOPED_TRACE(Case);
+    FB B("read_field", 0x100);
+    const int Entry = B.block();
+    MedVar Base = mkReg(0x38, 0);
+    B.op(Entry, NdOp::STORE, MedVar{}, {Base, MedVar::makeConst(7, 4)});
+    int Block = Entry;
+    if (Case == 0)
+      B.call(Entry, "callback", temp(25), {});
+    if (Case == 1)
+      B.op(Entry, NdOp::STORE, MedVar{}, {mkReg(0x10, 0), temp(26, 1)});
+    if (Case == 2) {
+      Block = B.block();
+      B.succ(Entry, Block);
+    }
+    if (Case == 3)
+      Base.RegOff += 8; // Same id/version, different physical register view.
+    B.op(Block, NdOp::INT_AND, temp(10),
+         {mkReg(0x30, 0), MedVar::makeConst(3, 8)});
+    B.op(Block, NdOp::INT_ADD, temp(11), {Base, temp(10)});
+    B.op(Block, NdOp::LOAD, temp(12, 1), {temp(11)}, 0x108);
+    B.ret(Block, {temp(12, 1)});
+    DirectReadInitialization Reads;
+    audit({B.F}, &Img, true, true, nullptr, &Reads);
+    EXPECT_EQ(Reads.Indexed.WriteUnknown, 1u);
+    EXPECT_EQ(Reads.Indexed.ReturnedValue, 0u);
+    EXPECT_EQ(Reads.BoundedIndexStore, 0u);
+  }
+}
+
+TEST(AllocLifetime, IndexedReadCombinesOnlyCoveredBytes) {
+  const auto Base = mkReg(0x38, 0);
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  for (unsigned Count : {3u, 4u}) {
+    FB B("lookup", 0x100);
+    int Block = B.block();
+    // The middle bytes arrive first in the backward walk. Dropping offset
+    // one leaves a hole even though both endpoints are initialized.
+    constexpr unsigned Offsets[] = {1, 3, 0, 2};
+    for (unsigned I = 4 - Count; I < 4; ++I) {
+      B.op(Block, NdOp::INT_ADD, temp(10 + I),
+           {Base, MedVar::makeConst(Offsets[I], 8)});
+      B.op(Block, NdOp::STORE, {}, {temp(10 + I), MedVar::makeConst(42, 1)});
+    }
+    B.op(Block, NdOp::INT_AND, temp(20),
+         {mkReg(0x30, 0), MedVar::makeConst(3, 8)});
+    B.op(Block, NdOp::INT_ADD, temp(21), {Base, temp(20)});
+    B.op(Block, NdOp::LOAD, temp(22, 1), {temp(21)});
+    B.ret(Block, {temp(22, 1)});
+    DirectReadInitialization Reads;
+    audit({B.F}, &Img, true, true, nullptr, &Reads);
+    EXPECT_EQ(Reads.Indexed.ReturnedValue, unsigned(Count == 4));
+    EXPECT_EQ(Reads.Indexed.WriteUnknown, unsigned(Count == 3));
+  }
+}
+
+TEST(AllocLifetime, IndexedReturnRequiresAnEstablishedDataCarrier) {
+  BinaryImage Img;
+  Img.Arch = Arch::PPC32;
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  const auto Base = mkReg(TRI.IntReturnReg, 0, 4);
+  FB B("incoming_buffer", 0x100);
+  const int Block = B.block();
+  B.op(Block, NdOp::COPY, Base, {Base}); // ABI argument on entry.
+  B.op(Block, NdOp::STORE, {}, {Base, MedVar::makeConst(7, 4)});
+  B.op(Block, NdOp::INT_AND, temp(20, 4),
+       {mkReg(TRI.IntParamRegs[1], 0, 4), MedVar::makeConst(3, 4)});
+  B.op(Block, NdOp::INT_ADD, temp(21, 4), {Base, temp(20, 4)});
+  B.op(Block, NdOp::LOAD, temp(22, 1), {temp(21, 4)});
+  B.op(Block, NdOp::STORE, {}, {Base, temp(22, 1)});
+  B.ret(Block, {mkReg(TRI.LinkRegister, 0, 4)});
+  DirectReadInitialization Reads;
+  audit({B.F}, &Img, true, true, nullptr, &Reads);
+  EXPECT_EQ(Reads.BoundedIndexStore, 1u);
+  EXPECT_EQ(Reads.Indexed.ReturnedStorage, 0u);
+  EXPECT_EQ(Reads.Indexed.OutputUnknown, 1u);
+}
+
+TEST(AllocLifetime, IndexedN32RequiresAllLanesAndCanonicalReturnedPointer) {
+  enum Case {
+    Complete,
+    MissingHalf,
+    WrongEnd,
+    UnknownBytes,
+    WideReturn,
+    NoProcess,
+    KernelMapping,
+    ForeignOS
+  };
+  for (const Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    for (const auto C : {Complete, MissingHalf, WrongEnd, UnknownBytes,
+                         WideReturn, NoProcess, KernelMapping, ForeignOS}) {
+      SCOPED_TRACE(::testing::Message() << int(A) << " case " << C);
+      BinaryImage Img;
+      Img.Arch = A;
+      Img.Format = BinaryFormat::ELF;
+      auto &Meta = Img.ELFMetadata.emplace();
+      Meta.Type = llvm::ELF::ET_EXEC;
+      Meta.OSABI = C == ForeignOS ? llvm::ELF::ELFOSABI_FREEBSD
+                                  : llvm::ELF::ELFOSABI_NONE;
+      Meta.ProgramHeaders.push_back(
+          {.Type = llvm::ELF::PT_LOAD,
+           .VirtualAddress = C == KernelMapping ? 0x80000000ULL : 0x10000ULL,
+           .MemorySize = 4096});
+      if (C != NoProcess)
+        Meta.ProgramHeaders.push_back({.Type = llvm::ELF::PT_GNU_STACK});
+      const auto &TRI = getTargetRegInfo(A);
+      const auto Base = mkReg(TRI.IntParamRegs[0], 0);
+      const auto Index = mkReg(TRI.IntParamRegs[1], 0, 4);
+      FB B("append", 0x100);
+      const int Block = B.block();
+      auto constant = [](uint64_t Value, uint16_t Size) {
+        return MedVar::makeConst(Value, Size);
+      };
+      B.op(Block, NdOp::SUBBYTES, temp(20, 4), {Base, constant(0, 4)});
+      B.op(Block, NdOp::INT_SEXT, temp(21), {temp(20, 4)});
+      B.op(Block, NdOp::INT_ADD, temp(22),
+           {temp(21), constant(C == WrongEnd ? 2 : 3, 8)});
+      auto partial = [&](Intrinsic Id, MedVar Address, MedVar Source) {
+        B.op(Block, NdOp::INTRINSIC, {},
+             {constant(uint64_t(Id), 2), Address, Source});
+      };
+      const bool Little = archLittleEndian(A);
+      partial(Intrinsic::MIPSSwl, Little ? temp(22) : temp(21),
+              constant(17, 4));
+      if (C != MissingHalf)
+        partial(Intrinsic::MIPSSwr, Little ? temp(21) : temp(22),
+                C == UnknownBytes ? Index : constant(34, 4));
+      B.op(Block, NdOp::INT_AND, temp(23, 4), {Index, constant(3, 4)});
+      B.op(Block, NdOp::INT_ADD, temp(24, 4), {temp(20, 4), temp(23, 4)});
+      B.op(Block, NdOp::INT_SEXT, temp(25), {temp(24, 4)});
+      B.op(Block, NdOp::LOAD, temp(26, 1), {temp(25)});
+      B.op(Block, NdOp::INT_ADD, temp(27), {temp(21), constant(4, 8)});
+      B.op(Block, NdOp::STORE, {}, {temp(27), temp(26, 1)});
+      B.op(Block, NdOp::INT_ADD, temp(28, 4), {temp(20, 4), constant(4, 4)});
+      // A wide value with identical low bits cannot authenticate the result.
+      if (C == WideReturn)
+        B.op(Block, NdOp::INT_ADD, temp(29), {Base, constant(4, 8)});
+      else
+        B.op(Block, NdOp::INT_SEXT, temp(29), {temp(28, 4)});
+      B.op(Block, NdOp::COPY, mkReg(TRI.IntReturnReg, 1), {temp(29)});
+      B.ret(Block, {mkReg(TRI.LinkRegister, 0)});
+      DirectReadInitialization Reads;
+      audit({B.F}, &Img, true, true, nullptr, &Reads);
+      EXPECT_EQ(Reads.Indexed.ReturnedStorage, unsigned(C == Complete));
+      EXPECT_EQ(Reads.Indexed.OutputUnknown, unsigned(C == WideReturn));
+      EXPECT_EQ(Reads.Indexed.WriteUnknown,
+                unsigned(C != Complete && C != WideReturn));
+    }
+  }
+}
+
+TEST(AllocLifetime, IndexedOutputDistinguishesFinalValueAndUncertainty) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  enum class Result {
+    Returned,
+    Stored,
+    Replaced,
+    Partial,
+    IndexedDestination,
+    Conflict,
+    OtherPointer,
+    Barrier,
+    Constant
+  };
+  for (auto Case :
+       {Result::Returned, Result::Stored, Result::Replaced, Result::Partial,
+        Result::OtherPointer, Result::IndexedDestination, Result::Conflict,
+        Result::Barrier, Result::Constant}) {
+    SCOPED_TRACE(static_cast<int>(Case));
+    FB B("select_word", 0x100);
+    const int Block = B.block();
+    const auto Base = mkReg(0x38, 0);
+    auto Output = mkReg(0x10, 0);
+    B.op(Block, NdOp::STORE, MedVar{}, {Base, MedVar::makeConst(7, 8)});
+    B.op(Block, NdOp::INT_AND, temp(10),
+         {mkReg(0x30, 0), MedVar::makeConst(3, 8)});
+    B.op(Block, NdOp::INT_ADD, temp(11), {Base, temp(10)});
+    B.op(Block, NdOp::LOAD, temp(12, 2), {temp(11)}, 0x108);
+    if (Case == Result::IndexedDestination) {
+      B.op(Block, NdOp::INT_ZEXT, temp(16), {temp(12, 2)});
+      B.op(Block, NdOp::INT_ADD, temp(17), {Output, temp(16)});
+      Output = temp(17);
+    }
+    MedVar Ret = Output;
+    if (Case == Result::Returned || Case == Result::Conflict) {
+      B.op(Block, NdOp::INT_ZEXT, temp(13), {temp(12, 2)});
+      Ret = temp(13);
+    } else if (Case == Result::Constant) {
+      Ret = MedVar::makeConst(7, 4);
+    } else {
+      B.op(Block, NdOp::STORE, MedVar{}, {Output, temp(12, 2)});
+      if (Case == Result::Replaced || Case == Result::Partial ||
+          Case == Result::IndexedDestination)
+        B.op(Block, NdOp::STORE, MedVar{},
+             {Output, MedVar::makeConst(1, Case == Result::Partial ? 1 : 2)});
+      if (Case == Result::OtherPointer)
+        Ret = Base;
+      if (Case == Result::Barrier)
+        B.call(Block, "callback", temp(18), {});
+    }
+    B.ret(Block, {Ret});
+    TypedFunctionDebug Debug(B.F.Entry, B.F.Name, {}, NdType::makeVoid());
+    if (Case == Result::Conflict)
+      B.F.ReturnValueEvidence = MedReturnValueEvidence::ReturnsValue;
+    DirectReadInitialization Reads;
+    audit({B.F}, &Img, true, true, Case == Result::Conflict ? &Debug : nullptr,
+          &Reads);
+    EXPECT_EQ(Reads.BoundedIndexStore, 1u);
+    EXPECT_EQ(Reads.Indexed.ReturnedValue, unsigned(Case == Result::Returned));
+    EXPECT_EQ(Reads.Indexed.ReturnedStorage, unsigned(Case == Result::Stored));
+    EXPECT_EQ(Reads.Indexed.NoOutput,
+              unsigned(Case == Result::Replaced || Case == Result::Constant));
+    EXPECT_EQ(Reads.Indexed.OutputUnknown,
+              unsigned(Case == Result::Partial ||
+                       Case == Result::OtherPointer ||
+                       Case == Result::IndexedDestination ||
+                       Case == Result::Conflict || Case == Result::Barrier));
   }
 }
 

@@ -18,16 +18,22 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/IntegerMemory.h"
-#include "neverd/ir/intrinsics/RISCV/RISCVCycle.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVFloating.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/Compiler.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
+
+#include <climits>
 
 namespace neverd::riscv {
 namespace {
 using llvm::SignExtend32;
 using llvm::SignExtend64;
+
+#include "RISCVBitPermutation.inc"
 
 va_t atXLen(Arch A, va_t Value) {
   return isRISCV32(A) ? uint32_t(Value) : Value;
@@ -41,7 +47,7 @@ va_t jalrAddress(Arch A, va_t Base, uint32_t Word) {
   return atXLen(A, Base + SignExtend64<12>(Word >> 20)) & ~va_t(1);
 }
 
-std::optional<uint32_t> word(Arch A, RISCVProfile P, const cs_insn &I) {
+std::optional<uint32_t> word(Arch A, const RISCVProfile &P, const cs_insn &I) {
   if (I.size == 4)
     return llvm::support::endian::read32le(I.bytes);
   if (I.size == 2 && P.hasCompressed())
@@ -51,7 +57,7 @@ std::optional<uint32_t> word(Arch A, RISCVProfile P, const cs_insn &I) {
 }
 
 IntegerControl branch(Arch A, uint32_t W, va_t PC) {
-  const unsigned Op = W & 127, Rd = W >> 7 & 31, F = W >> 12 & 7,
+  const unsigned Op = W & opcode::MajorMask, Rd = W >> 7 & 31, F = W >> 12 & 7,
                  Rs = W >> 15 & 31;
   if (Op == opcode::Jalr && !F) {
     if (!Rs) {
@@ -109,6 +115,82 @@ NdVar mulDiv(State &S, unsigned F, NdVar A, NdVar B) {
   NdOp Op = Rem ? (Signed ? NdOp::INT_SREM : NdOp::INT_REM)
                 : (Signed ? NdOp::INT_SDIV : NdOp::INT_DIV);
   return S.select(Zero, Rem ? A : Ones, S.op(Op, A, Divisor));
+}
+
+NdVar reverseBitsInBytes(State &S, NdVar X) {
+  for (const BitGroupStage &Stage : BitGroupStages) {
+    if (Stage.Distance >= CHAR_BIT)
+      break;
+    NdVar Shift = S.imm(Stage.Distance);
+    NdVar Mask = S.imm(Stage.LowMask);
+    NdVar Up = S.op(NdOp::INT_LEFT, S.op(NdOp::INT_AND, X, Mask), Shift);
+    NdVar Down = S.op(NdOp::INT_AND, S.op(NdOp::INT_RIGHT, X, Shift), Mask);
+    X = S.op(NdOp::INT_OR, Up, Down);
+  }
+  return X;
+}
+
+NdVar permuteHalfwords(State &S, NdVar X, bool Zip) {
+  X = S.resize(X, sizeof(uint64_t));
+  auto OrShift = [&](NdVar V, NdOp Op, unsigned Bits) {
+    return S.op(NdOp::INT_OR, V, S.op(Op, V, NdVar::scalar(Bits, V.Size)));
+  };
+  if (Zip) {
+    // Spread both halfwords into the even bits of separate 32-bit lanes.
+    for (const BitGroupStage &Stage : llvm::reverse(BitGroupStages))
+      X = S.op(NdOp::INT_AND, OrShift(X, NdOp::INT_LEFT, Stage.Distance),
+               NdVar::scalar(Stage.LowMask, X.Size));
+    return OrShift(X, NdOp::INT_RIGHT, ZipLaneShift);
+  }
+  // Split even and odd bits into those lanes and gather them in reverse order.
+  X = OrShift(X, NdOp::INT_LEFT, ZipLaneShift);
+  for (const BitGroupStage &Stage : BitGroupStages)
+    X = OrShift(S.op(NdOp::INT_AND, X, NdVar::scalar(Stage.LowMask, X.Size)),
+                NdOp::INT_RIGHT, Stage.Distance);
+  return X;
+}
+
+bool liftBitPermutation(State &S, uint32_t W, unsigned Rd, NdVar X) {
+  const uint32_t Form = W & opcode::UnaryFormMask;
+  switch (Form) {
+  case opcode::Brev8:
+    if (Rd)
+      S.write(Rd, reverseBitsInBytes(S, X));
+    return true;
+  case opcode::Zip:
+  case opcode::Unzip:
+    if (S.Width != sizeof(uint32_t))
+      return false;
+    if (Rd)
+      S.write(Rd, permuteHalfwords(S, X, Form == opcode::Zip));
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool liftPack(State &S, uint32_t W, unsigned Rd, const NdVar &X,
+              const NdVar &Y) {
+  uint16_t PartBytes;
+  const unsigned Form = W & opcode::RegisterFormMask;
+  switch (Form) {
+  case opcode::Pack:
+    PartBytes = S.Width / 2;
+    break;
+  case opcode::PackH:
+    PartBytes = sizeof(uint8_t);
+    break;
+  case opcode::PackW:
+    PartBytes = sizeof(uint16_t);
+    break;
+  default:
+    return false;
+  }
+  NdVar Low = S.resize(X, PartBytes);
+  NdVar High = S.resize(Y, PartBytes);
+  S.write(Rd, S.op(NdOp::CONCAT, High, Low, 2 * PartBytes),
+          Form == opcode::PackW);
+  return true;
 }
 
 bool basicBitManipulation(State &S, uint32_t W, bool Imm, bool Word,
@@ -201,8 +283,8 @@ bool basicBitManipulation(State &S, uint32_t W, bool Imm, bool Word,
   }
 }
 
-bool bitManipulation(State &S, RISCVProfile P, uint32_t W, bool Imm, bool Word,
-                     unsigned Rd, NdVar X, NdVar Y) {
+bool bitManipulation(State &S, const RISCVProfile &P, uint32_t W, bool Imm,
+                     bool Word, unsigned Rd, NdVar X, NdVar Y) {
   const unsigned IndexMask = S.Width * 8 - 1;
   // RV64 encodes shamt[5] in bit 25. It is an opcode bit on RV32 and
   // in register forms on both targets.
@@ -262,8 +344,8 @@ bool bitManipulation(State &S, RISCVProfile P, uint32_t W, bool Imm, bool Word,
 
 // Floating loads, stores, moves and sign injection transfer the IEEE encoding
 // without changing rounding mode or exception flags. Preserve the payload bits.
-bool floating(State &S, RISCVProfile P, uint32_t W) {
-  const unsigned Op = W & 127, Rd = W >> 7 & 31, F = W >> 12 & 7;
+bool floating(State &S, const RISCVProfile &P, uint32_t W) {
+  const unsigned Op = W & opcode::MajorMask, Rd = W >> 7 & 31, F = W >> 12 & 7;
   const unsigned R1 = W >> 15 & 31, R2 = W >> 20 & 31, F7 = W >> 25;
   const unsigned FLen = P.DoubleFloat ? 8 : 4;
   const auto Reg = [FLen](unsigned Index) {
@@ -367,31 +449,26 @@ bool floating(State &S, RISCVProfile P, uint32_t W) {
   return true;
 }
 
-bool liftCycleRead(State &S, Arch A, uint32_t W, unsigned Rd) {
+bool liftCounterRead(State &S, Arch A, uint32_t W, unsigned Rd) {
   Intrinsic Id;
   switch (W & opcode::ExceptRdMask) {
-#define NEVERD_RISCV_CYCLE(Name, Value, Word, High, Text)                      \
+#define NEVERD_RISCV_COUNTER(Name, Value, Word, Kind, High, Text)              \
   case Word:                                                                   \
     Id = Intrinsic::Name;                                                      \
     break;
-#include "neverd/ir/intrinsics/RISCV/RISCVCycle.def"
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
   default:
     return false;
   }
-  if (!cycleRead(Id)->admits(A))
+  if (!counterRead(Id)->admits(A))
     return false;
   S.emitIntrinsic(Id, Rd ? S.reg(Rd) : S.makeTemp(S.Width), {});
   return true;
 }
 
-bool integer(State &S, Arch A, RISCVProfile P, uint32_t W) {
-  const unsigned Op = W & 127, Rd = W >> 7 & 31, F = W >> 12 & 7;
-  const unsigned R1 = W >> 15 & 31, R2 = W >> 20 & 31, F7 = W >> 25;
-  if (Op == opcode::LoadFP || Op == opcode::StoreFP || Op == opcode::OpFP ||
-      Op == 0x43 || Op == 0x47 || Op == 0x4b || Op == 0x4f)
-    return floating(S, P, W);
-  if (Op == opcode::System && P.SingleFloat && (W >> 20) >= 1 &&
-      (W >> 20) <= 3 && (F & 3)) {
+bool liftSystem(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
+  const unsigned Rd = W >> 7 & 31, F = W >> 12 & 7, R1 = W >> 15 & 31;
+  if (P.SingleFloat && (W >> 20) >= 1 && (W >> 20) <= 3 && (F & 3)) {
     const unsigned Action = R1 == 0 && (F & 3) != 1 ? 0 : F & 3;
     const auto Code = NdVar::scalar(((W >> 20) << 2) | Action, 2);
     const auto Out = Rd ? S.reg(Rd) : S.makeTemp(S.Width);
@@ -402,6 +479,18 @@ bool integer(State &S, Arch A, RISCVProfile P, uint32_t W) {
       S.emitIntrinsic(Intrinsic::RISCVFPControl, Out, {Code});
     return true;
   }
+  return P.Zicntr && liftCounterRead(S, A, W, Rd);
+}
+
+// CSR instructions do not need the stack frame used by general integer lifting.
+LLVM_ATTRIBUTE_NOINLINE bool integer(State &S, Arch A, const RISCVProfile &P,
+                                     uint32_t W) {
+  const unsigned Op = W & opcode::MajorMask, Rd = W >> 7 & 31, F = W >> 12 & 7;
+  const unsigned R1 = W >> 15 & 31, R2 = W >> 20 & 31, F7 = W >> 25;
+  if (Op == opcode::LoadFP || Op == opcode::StoreFP || Op == opcode::OpFP ||
+      Op == opcode::FMAdd || Op == opcode::FMSub || Op == opcode::FNMSub ||
+      Op == opcode::FNMAdd)
+    return floating(S, P, W);
   const uint64_t Immediate = SignExtend64<12>(W >> 20);
   NdVar X = S.read(R1);
   NdVar Y = S.read(R2);
@@ -487,10 +576,13 @@ bool integer(State &S, Arch A, RISCVProfile P, uint32_t W) {
   const bool Imm = Op == opcode::OpImm || Op == opcode::OpImm32;
   const bool Word = Op == opcode::OpImm32 || Op == opcode::Op32;
   if (!Imm && Op != opcode::Op && Op != opcode::Op32)
-    return Op == opcode::System && P.Zicntr && liftCycleRead(S, A, W, Rd);
+    return false;
   if (Word && S.Width != 8)
     return false;
   if (F7 && P.Zbb && basicBitManipulation(S, W, Imm, Word, Rd, X, Y))
+    return true;
+  if (F7 && P.Zbkb &&
+      (Imm ? liftBitPermutation(S, W, Rd, X) : liftPack(S, W, Rd, X, Y)))
     return true;
   if (F7 && (P.Zba || P.Zbs) && bitManipulation(S, P, W, Imm, Word, Rd, X, Y))
     return true;
@@ -536,11 +628,17 @@ bool integer(State &S, Arch A, RISCVProfile P, uint32_t W) {
   S.write(Rd, S.op(Kind, X, Y, F == 2 || F == 3 ? 1 : Bytes), Word);
   return true;
 }
+
+bool liftWord(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
+  if ((W & opcode::MajorMask) == opcode::System)
+    return liftSystem(S, A, P, W);
+  return integer(S, A, P, W);
+}
 } // namespace
 
-std::optional<va_t> pcRelativeCall(Arch A, RISCVProfile P, uint32_t Upper,
-                                   const cs_insn &I) {
-  if ((Upper & 127) != opcode::Auipc)
+std::optional<va_t> pcRelativeCall(Arch A, const RISCVProfile &P,
+                                   uint32_t Upper, const cs_insn &I) {
+  if ((Upper & opcode::MajorMask) != opcode::Auipc)
     return std::nullopt;
   const unsigned Base = Upper >> 7 & 31;
   const auto W = word(A, P, I);
@@ -550,7 +648,7 @@ std::optional<va_t> pcRelativeCall(Arch A, RISCVProfile P, uint32_t Upper,
   return jalrAddress(A, auipcAddress(A, Upper, I.address - 4), *W);
 }
 
-IntegerControl control(Arch A, RISCVProfile P, const cs_insn &I) {
+IntegerControl control(Arch A, const RISCVProfile &P, const cs_insn &I) {
   if (auto W = word(A, P, I)) {
     auto Flow = branch(A, *W, I.address);
     if (Flow.Target == InvalidVA || P.hasCompressed() || !(Flow.Target & 3))
@@ -559,9 +657,10 @@ IntegerControl control(Arch A, RISCVProfile P, const cs_insn &I) {
   return {};
 }
 
-void lift(Arch A, RISCVProfile P, const cs_insn &I, std::vector<LowOp> &Ops) {
+void lift(Arch A, const RISCVProfile &P, const cs_insn &I,
+          std::vector<LowOp> &Ops) {
   State S(I.address, I.size, Ops, isRISCV64(A) ? 8 : 4);
-  if (auto W = word(A, P, I); W && integer(S, A, P, *W)) {
+  if (auto W = word(A, P, I); W && liftWord(S, A, P, *W)) {
     if (S.OpsStart == Ops.size())
       S.emit(NdOp::NOP, {}, {});
     return;

@@ -44,12 +44,14 @@ uint64_t paeReserved(const X86PagingFeatures &F) {
 class Walker {
 public:
   Walker(GuestMemoryRuntime &Memory, const X86PagingFeatures &Features,
-         const X86PagingState &State, const X86LinearAccess &Access)
+         const X86PagingState &State, const X86LinearAccess &Access,
+         bool EnclaveMode)
       : Memory(Memory), F(Features), S(State), A(Access),
         LongMode(S.EFER & LMA), Legacy(!(S.CR4 & PAE)),
         UserAccess(A.CPL == 3 && !A.ImplicitSupervisor),
         Write(A.Kind == MemoryAccessKind::Write),
-        Execute(A.Kind == MemoryAccessKind::Execute) {}
+        Execute(A.Kind == MemoryAccessKind::Execute),
+        OutsideShadow(A.ShadowStack && !EnclaveMode) {}
 
   X86PageWalkResult run() {
     if (!(S.CR0 & PG)) {
@@ -96,6 +98,7 @@ public:
         break;
       }
 
+      const bool HigherWritable = AllowWrite;
       AllowUser &= bool(Entry & User);
       AllowWrite &= bool(Entry & Writable);
       AllowExecute &= Legacy || !(Entry & NX);
@@ -118,14 +121,18 @@ public:
                       ((Pair & 2) && Write && (UserAccess || (S.CR0 & WP)));
         }
       }
+      const bool ShadowMapping =
+          HigherWritable && !(Entry & Writable) && (Entry & Dirty);
       const bool Denied =
-          (UserAccess && !AllowUser) ||
-          (Write && !AllowWrite && (UserAccess || (S.CR0 & WP))) ||
-          (Execute &&
-           (!AllowExecute || (!UserAccess && AllowUser && (S.CR4 & SMEP)))) ||
-          (!Execute && !UserAccess && AllowUser && (S.CR4 & SMAP) &&
-           (A.ImplicitSupervisor || !(S.RFlags & AC))) ||
-          KeyDenied;
+          OutsideShadow
+              ? (!ShadowMapping || UserAccess != AllowUser || KeyDenied)
+              : (UserAccess && !AllowUser) ||
+                    (Write && !AllowWrite && (UserAccess || (S.CR0 & WP))) ||
+                    (Execute && (!AllowExecute || (!UserAccess && AllowUser &&
+                                                   (S.CR4 & SMEP)))) ||
+                    (!Execute && !UserAccess && AllowUser && (S.CR4 & SMAP) &&
+                     (A.ImplicitSupervisor || !(S.RFlags & AC))) ||
+                    KeyDenied;
       if (Denied) {
         pageFault(1 | (KeyDenied ? 32 : 0));
         break;
@@ -133,7 +140,7 @@ public:
       // An admitted supervisor write with WP=0 still sets D in a read-only
       // leaf. CET's concurrent R/W-clearing guarantee does not change this
       // case; CR4.CET itself requires WP=1 and is a separate access contract.
-      if (Write && !update(EntryAddress, Width, Entry, Dirty))
+      if (Write && !OutsideShadow && !update(EntryAddress, Width, Entry, Dirty))
         break;
       const unsigned PageBits = Leaf && IsLarge ? Shift : 12;
       uint64_t Base =
@@ -204,7 +211,7 @@ private:
   const X86PagingFeatures &F;
   const X86PagingState &S;
   const X86LinearAccess &A;
-  bool LongMode, Legacy, UserAccess, Write, Execute;
+  bool LongMode, Legacy, UserAccess, Write, Execute, OutsideShadow;
   X86PageWalkResult Result;
 };
 
@@ -217,7 +224,8 @@ X86MemoryException x86PageFault(uint32_t Reason, const X86PagingState &S,
   const bool UserAccess = A.CPL == 3 && !A.ImplicitSupervisor;
   return {14,
           Reason | (A.Kind == MemoryAccessKind::Write ? 2u : 0u) |
-              (UserAccess ? 4u : 0u) | (Fetch ? 16u : 0u),
+              (UserAccess ? 4u : 0u) | (Fetch ? 16u : 0u) |
+              (A.ShadowStack ? 64u : 0u),
           A.Address};
 }
 
@@ -242,10 +250,12 @@ llvm::Error validateX86PagingState(const X86PagingFeatures &F,
       ((S.CR4 & PKE) && !F.PKU) || ((S.CR4 & PKS) && !F.PKS))
     return invalid(
         "paging protection control is not supported by the bound CPU");
-  if ((S.CR4 & (CET | bit(27) | bit(28))) ||
+  if ((S.CR4 & CET) &&
+      (!(S.CR0 & WP) || !(F.CETShadowStack || F.CETIndirectBranch)))
+    return invalid("CR4.CET requires an enumerated CET feature and CR0.WP");
+  if ((S.CR4 & (bit(27) | bit(28))) ||
       ((S.EFER & LMA) && (S.CR3 & (bit(61) | bit(62)))))
-    return invalid(
-        "CET, LASS and LAM require a separate memory-access contract");
+    return invalid("LASS and LAM require a separate memory-access contract");
   if ((S.EFER & LMA) && (S.CR3 & ~lowBits(F.PhysicalAddressBits)))
     return invalid("IA-32e CR3 has reserved physical-address bits");
   if ((S.CR0 & PG) && (S.CR4 & PAE) && !(S.EFER & LMA))
@@ -258,6 +268,8 @@ llvm::Error validateX86PagingState(const X86PagingFeatures &F,
 llvm::Expected<std::optional<X86MemoryException>>
 checkX86LinearAccess(const X86PagingState &S, const X86LinearAccess &A,
                      uint64_t Bytes) {
+  if (A.ShadowStack && (!(S.CR4 & CET) || A.Kind == MemoryAccessKind::Execute))
+    return invalid("shadow-stack accesses require CET and a data operand");
   if (A.CPL > 3 ||
       (A.Kind != MemoryAccessKind::Read && A.Kind != MemoryAccessKind::Write &&
        A.Kind != MemoryAccessKind::Execute))
@@ -289,7 +301,8 @@ checkX86LinearAccess(const X86PagingState &S, const X86LinearAccess &A,
 llvm::Expected<X86PageWalkResult> walkX86PageTables(GuestMemoryRuntime &Memory,
                                                     const X86PagingFeatures &F,
                                                     const X86PagingState &S,
-                                                    const X86LinearAccess &A) {
+                                                    const X86LinearAccess &A,
+                                                    bool EnclaveMode) {
   if (auto Error = validateX86PagingState(F, S))
     return std::move(Error);
   auto Check = checkX86LinearAccess(S, A, 1);
@@ -301,7 +314,9 @@ llvm::Expected<X86PageWalkResult> walkX86PageTables(GuestMemoryRuntime &Memory,
     Result.Exception = *Check;
     return Result;
   }
-  return Walker(Memory, F, S, A).run();
+  if (A.ShadowStack && !F.CETShadowStack)
+    return invalid("shadow-stack access requires CPUID.CET_SS");
+  return Walker(Memory, F, S, A, EnclaveMode).run();
 }
 
 llvm::Expected<X86PageWalkResult>

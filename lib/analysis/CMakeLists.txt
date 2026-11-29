@@ -23,17 +23,36 @@ add_neverd_component_library(NeverDBinaryInterpreterSpecialization
 add_neverd_component_library(NeverDX64PagedEventDelivery
   arch/x86_64/X64PagedEventDelivery.cpp
   arch/x86_64/X64PagedExecution.cpp
+  arch/x86_64/X64PagedEntrySystem.cpp
+  arch/x86_64/X86InterruptRouter.cpp
   arch/x86_64/X86ModeExecution.cpp
   arch/x86_64/X86ModeStartup.cpp
   arch/x86_64/X86ModeSystemInstruction.cpp
   arch/x86_64/X86SmmExecution.cpp
   arch/x86_64/X86SmmSaveMap.cpp
+  arch/x86_64/X86SgxCET.cpp
+  arch/x86_64/X86SgxCETBranch.cpp
+  arch/x86_64/X86SgxShadowStack.cpp
   arch/x86_64/X86SgxDynamicMemory.cpp
   arch/x86_64/X86SgxExecution.cpp
   arch/x86_64/X86SgxKeyReport.cpp
+  arch/x86_64/X86SgxLaunch.cpp
+  arch/x86_64/X86SgxPaging.cpp
+  arch/x86_64/X86SgxPagingCipher.cpp
+  arch/x86_64/X86SgxReport2.cpp
+  arch/x86_64/X86SgxSupervisor.cpp
+  arch/x86_64/X86SgxSupervisorDynamic.cpp
+  arch/x86_64/X86SgxXSave.cpp
   arch/x86_64/X64PagedPortIO.cpp
-  LINK_COMPONENTS BinaryInterpreterSpecialization Translate
+  LINK_COMPONENTS BinaryInterpreterSpecialization Digest Translate
 )
+
+# Authenticated software EPC paging uses the system cryptography provider.
+find_package(OpenSSL QUIET COMPONENTS Crypto)
+if(OpenSSL_Crypto_FOUND)
+  target_compile_definitions(NeverDX64PagedEventDelivery PRIVATE NEVERD_SGX_OPENSSL=1)
+  target_link_libraries(NeverDX64PagedEventDelivery PRIVATE OpenSSL::Crypto)
+endif()
 
 add_neverd_component_library(NeverDLLVMInterpreterModel
   llvm/LLVMInterpreterModel.cpp

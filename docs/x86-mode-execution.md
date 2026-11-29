@@ -302,6 +302,17 @@ latched machine checks, SMI, INIT, SIPI, NMI and fixed local APIC vectors.
 `interrupt` accepts an already selected IRQ or NMI. The embedding supplies
 error records, controller arrivals and startup signals.
 
+### Local timer and halted execution
+
+A bound deadline timer receives the full EDX:EAX value on WRMSR and returns
+it on RDMSR. Pass an absolute guest TSC with the interrupt bank to sample
+expiry. A deadline can become pending while IF is clear, while HLT is waiting,
+or on the boundary that admits SMI. The regression programs the deadline in
+code64, executes HLT, runs RSM from private real-mode firmware and checks the
+fixed interrupt's saved return PC against the instruction following HLT.
+Eight original KVM comparisons check deadline-mode selection, expiry, masking,
+MSR readback and IRR. [Local APIC timer binding](x86-local-apic.md#local-tsc-deadline) · [Execution receipts](evidence/x86-code64-prefix-faults-2026-11-28.json)
+
 ### Conventional machine checks
 
 Bind `X86ModeState::MCA` to the virtual CPU's banks and optional global control
@@ -351,6 +362,79 @@ keeps that enclave's EPC pages and ownership available for a later ERESUME.
 This profile accepts one logical processor outside VMX operation.
 [Linux KVM INIT and SIPI](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kvm/lapic.c)
 [Intel SGX section 40.9](https://cdrdv2-public.intel.com/843859/332831-sdm-vol-3d-dec-24.pdf)
+
+### Returning from SMM with branch single-stepping
+
+RSM reads the save area and checks the restored control and debug state before
+a branch single step can retire. An invalid save image shuts the CPU down. A
+missing physical page for a restored PAE PDPT suspends the instruction in SMM.
+A valid return with firmware TF and BTF uses the processor's
+`RsmCountsAsBranch` binding. If the processor takes the trap, NeverD sets
+DR6.BS, clears BTF and delivers #DB through the restored IDT with the saved
+return PC. An unbound retirement stays at the firmware instruction.
+
+The local P- and E-core KVM vCPUs read zero back after writing BTF in
+IA32_DEBUGCTL. The two retirement choices are software-model coverage. The
+separate KVM save-map checks execute SMI and RSM with ordinary debug state.
+[Intel branch single-stepping](https://cdrdv2-public.intel.com/874250/253669-090-sdm-vol-3b.pdf) · [Qualification record](evidence/x86-sgx-256bit-2026-11-28.json)
+
+## November 29 x64 platform qualification
+
+At `3312ae0567`, two AMD KVM hosts executed the original `67 0f 01 d8`
+and the HighC and LLVM-to-C projections built by 64-bit NeverC at O0 and O2.
+Each host returned at RIP+4 in all six cases with zero upper RAX bits.
+With the upper dword set to `0xfedcba98`, all six delivered #GP(0). Each
+saved fault PC identified the four-byte VMRUN in its own image.
+[VMRUN on Ubuntu 22.04 and 24.04](https://github.com/gmh5225/test_mac_intel/actions/runs/46265710740)
+
+The hosted SMM comparison checked both save maps, firmware edits before RSM
+and SMI delivery from an I/O APIC pin before and after the software suite.
+The local KVM comparison covered four interrupt and IRETQ paths, two far
+returns, six supervisor shadow-stack instructions and 21 fast-system and
+MSR steps.
+[Platform, compiler and SGX results](evidence/x86-platform-qualification-2026-11-29.json)
+
+Nine hosted x64 images reported zero usable EPC sections. Both Linux SGX
+selftests stopped at `open("/dev/sgx_enclave")` with `ENOENT` on all four
+Linux images. On an Intel Xeon 6975P-C, the Intel SDK built and signed the
+x64 hardware enclave. Its hardware runtime returned `SGX_ERROR_NO_DEVICE`
+(`0x2006`) from `sgx_create_enclave` before the first ECALL. The SGX
+qualification job failed at that step. On three Windows images, all six
+`CreateEnclave` calls for SGX and SGX2 returned `ERROR_NOT_SUPPORTED` (50).
+[Intel hardware-mode run](https://github.com/gmh5225/test_mac_intel/actions/runs/46286094534) · [Nine-image results](https://github.com/gmh5225/test_mac_intel/actions/runs/46286913560)
+
+Three Linux KVM guests and three Windows WHP guests read zero after writing
+BTF. In ordinary x64 mode, each Windows guest faulted on the original
+`0f aa` at RIP `0x403a` with #UD (vector 6, no error code). WHP reported
+the APIC SMI exit capability on these hosts. Its public interrupt-delivery
+API lists no SMI injection type. The macOS 15 and 26 Intel vCPUs both
+accepted a BTF write, read back `2` and restored `0`. Both the global and
+per-vCPU VM-entry capabilities cleared the SMM-entry bit.
+[Windows and Mac observations](https://github.com/gmh5225/test_mac_intel/actions/runs/46286913560) · [WHP capabilities](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvgetcapability) · [WHP interrupt delivery](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvrequestinterrupt)
+
+Both Intel Mac guest-execution jobs timed out before publishing a result, so
+the effect of BTF during guest execution is unknown. A separate native
+user-mode test set TF in front of a NOP and an RSM. On both Mac images, the
+NOP produced vector 1 with RIP on the following instruction. The RSM
+produced vector 6 with RIP on `0f aa` and a zero error slot. This test ran
+outside SMM and requested ordinary single-stepping.
+[Guest-execution timeouts](https://github.com/gmh5225/test_mac_intel/actions/runs/46287820532) · [Native Mac signal frames](https://github.com/gmh5225/test_mac_intel/actions/runs/46289216479)
+
+The Linux user-mode test compared instruction stepping with branch stepping.
+On the local i9-13900H, instruction stepping stopped after the NOP
+(offset 1) and branch stepping stopped at the taken jump target (offset 5).
+On all four hosted Linux images, both stopped at offset 1. When asked to
+branch-step the original RSM at offset 6, all five systems delivered SIGILL
+with vector 6, a zero error slot and RIP still on `0f aa`. In NeverD, all
+three RSM retirement settings produced #UD before completion in inactive
+SMM, preserving the fault PC without an error code on the x64 stack.
+After integrating Capstone `63c95dea46`, r12 and r17 each passed all 117
+selected mode-transition, interrupt, SMM, software SGX and CET tests. The
+ten SMI, SMM and RSM regressions are included in that count.
+[Hosted Linux branch-step results](https://github.com/gmh5225/test_mac_intel/actions/runs/46288633380) · [NeverD test and hardware records](evidence/x86-platform-qualification-2026-11-29.json)
+
+The production LLVM pin is r12 pending native enclave execution and a
+return from active SMM with BTF enabled.
 
 ## Qualification at `6f81b8559b`
 
@@ -588,3 +672,22 @@ acceptance. Eight additional debug-receipt cases preserve the accessed-write
 match through repeated stops. The complete affected matrix passes 551 tests
 with 1 LA57 skip per SDK. Cross-line updates, remaining machine owners and
 physical SGX still gate the final LLVM release; NeverC remains host/source x64.
+
+### Interprocessor and device interrupts
+
+`X86InterruptRouter` connects x2APIC guest MSRs to a separate interrupt bank
+for each logical processor. Physical IDs, cluster destinations and ICR
+shorthands route fixed interrupts, NMI, SMI, INIT and SIPI. The scheduler
+admits events at the receiving CPU's instruction boundary. TPR, PPR, ISR,
+TMR and IRR reads expose the same bank used for dispatch. An optional chipset
+profile selects the lowest TPR class and rotates between equally ranked CPUs.
+
+Device inputs include physical compatibility-format MSI, fixed or
+lowest-priority messages delivered by an external interrupt remapper, and
+I/O APIC pins. A pin can target a physical CPU, a translated logical group or
+a broadcast destination. Fixed and lowest-priority level pins retain remote
+IRR until broadcast or directed EOI, then redeliver if still asserted and
+unmasked. SMI, NMI and INIT pins latch an edge in each selected processor.
+The KVM comparison routes an I/O APIC pin to the x64 guest's SMM handler,
+checks the 512-byte save map, edits the saved accumulator and executes RSM.
+[Intel PCH redirection table](https://edc.intel.com/content/www/us/en/design/products-and-solutions/processors-and-chipsets/comet-lake-u/intel-400-series-chipset-on-package-platform-controller-hub-register-database/1.2/redirection-table-entry-0-rte0-offset-10/)

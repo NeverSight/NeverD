@@ -159,6 +159,105 @@ TEST(FloatingCallLeftovers, OnlyEntirelyClobberedJoinsEndSpeculativeArguments) {
         }
 }
 
+TEST(FloatingCallLeftovers, AVariadicLibraryRoutineReadsTheVectorsALCounts) {
+  // The join holds an earlier call's XMM0 on one path and a constant on the
+  // other, which a callee nothing describes takes as a third argument.  A C
+  // library's variadic routine reads as many vector registers as AL counts:
+  // with AL zero, as `xor eax, eax` sets it before gawk's sscanf, XMM0 is no
+  // argument.  An unknown count bounds nothing.
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x3000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xCC);
+  Image.Segments.push_back(std::move(Text));
+  Import Imp;
+  Imp.Module = "libc.so.6";
+  Imp.Name = "__isoc23_sscanf";
+  Imp.IATAddr = 0x5000;
+  Image.Imports.push_back(std::move(Imp));
+  ASSERT_TRUE(Image.recordImportStub(0x3000, 0));
+  for (const int Count : {-1, 0}) {
+    SCOPED_TRACE(Count);
+    auto F = joinedCall(Image.Arch, Image.Format, 1, false);
+    MedOp &Call = F.Blocks.back().Ops[2];
+    ASSERT_EQ(Call.Opcode, NdOp::CALL);
+    // As gawk's sscanf, the routine has no argument summary.
+    Call.CalleeRegisterArgs = -1;
+    Call.VariadicVectorCount = Count;
+    recoverCallAbi(F, Image.Arch, Names, &Image);
+    ASSERT_EQ(F.CallInfos.size(), 3u);
+    EXPECT_EQ(F.CallInfos.back().Args.size(), Count < 0 ? 3u : 2u);
+  }
+}
+
+TEST(FloatingCallLeftovers, AProgramsOwnErrCallStaysAReturningCall) {
+  // gawk takes its C library from libc.so.6 and defines its own err, which
+  // returns.  The LLVM emitter marked a call to it noreturn by err's name
+  // alone while the callee was still a declaration, so LLVM C printed
+  // __builtin_unreachable() after each call.  Only the call's own proof
+  // (MedOp::DoesNotReturn) says such a routine never returns.
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  Image.DynInfo.NeededLibs = {"libc.so.6"};
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = 0x1000;
+  Text.Size = 0x2000;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xC3);
+  Image.Segments.push_back(std::move(Text));
+  Symbol Err = Symbol::makeFunc(0x2000);
+  Err.Name = "err";
+  Image.Symbols.push_back(std::move(Err));
+  const std::map<va_t, std::string> Callees{{0x2000, "err"}};
+  MedFunc F;
+  F.Entry = 0x1000;
+  F.Name = "warn_saved";
+  F.ReturnType = NdType::makeVoid();
+  F.Blocks.resize(1);
+  F.Blocks[0].Id = 0;
+  F.Blocks[0].StartAddr = F.Entry;
+  MedOp Call;
+  Call.Opcode = NdOp::CALL;
+  Call.addInput(MedVar::makeConst(0x2000, 8));
+  Call.CallSiteId = 1;
+  Call.CalleeRegisterArgs = 0;
+  Call.CalleeStackArgs = 0;
+  Call.CalleeVectorArgs = 0;
+  Call.Addr = F.Entry;
+  F.Blocks[0].Ops.push_back(Call);
+  MedOp Return;
+  Return.Opcode = NdOp::RETURN;
+  Return.Addr = F.Entry + 5;
+  F.Blocks[0].Ops.push_back(Return);
+  recoverCallAbi(F, Image.Arch, Callees, &Image);
+  llvm::LLVMContext Context;
+  MedLLVMEmitter Emitter;
+  auto Module =
+      Emitter.emit({F}, Context, "own_err", Image.Arch,
+                   {Callees.begin(), Callees.end()}, &Image, Image.Format);
+  ASSERT_TRUE(Module);
+  unsigned Calls = 0;
+  for (const llvm::Function &Function : *Module)
+    for (const llvm::BasicBlock &Block : Function)
+      for (const llvm::Instruction &Instruction : Block)
+        if (const auto *Site = llvm::dyn_cast<llvm::CallBase>(&Instruction))
+          if (const llvm::Function *Callee = Site->getCalledFunction();
+              Callee && Callee->getName() == "err") {
+            ++Calls;
+            EXPECT_FALSE(Site->doesNotReturn());
+          }
+  EXPECT_EQ(Calls, 1u);
+}
+
 TEST(FloatingCallLeftovers, KnownFloatingConsumersRetainUnavailableInputs) {
   BinaryImage Image;
   Image.Arch = Arch::X64;

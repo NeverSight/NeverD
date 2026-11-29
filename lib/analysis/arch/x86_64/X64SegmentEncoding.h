@@ -40,13 +40,17 @@ struct X64SegmentMemoryOperand {
 
 /// One prefix per group, followed by at most one final REX. A caller that
 /// handles a LOCK/REP encoding fault can request its presence explicitly.
+/// Near indirect branches can also recognize 3E alongside an FS/GS override.
 inline bool x64SegmentPrefixes(llvm::ArrayRef<uint8_t> Bytes, size_t &P,
                                X64SegmentPrefixes &F,
-                               bool *SawLockOrRep = nullptr) {
+                               bool *SawLockOrRep = nullptr,
+                               bool *NoTrack = nullptr) {
   if (Bytes.empty() || Bytes.size() > x86::kMaxInstructionLen)
     return false;
   if (SawLockOrRep)
     *SawLockOrRep = false;
+  if (NoTrack)
+    *NoTrack = false;
   bool Segment = false;
   while (P < Bytes.size()) {
     if (SawLockOrRep && !*SawLockOrRep &&
@@ -56,6 +60,8 @@ inline bool x64SegmentPrefixes(llvm::ArrayRef<uint8_t> Bytes, size_t &P,
       F.Operand16 = true;
     else if (Bytes[P] == 0x67 && F.AddressBytes == 8)
       F.AddressBytes = 4;
+    else if (NoTrack && !*NoTrack && Bytes[P] == 0x3e)
+      *NoTrack = true;
     else if ((Bytes[P] == 0x26 || Bytes[P] == 0x2e || Bytes[P] == 0x36 ||
               Bytes[P] == 0x3e || Bytes[P] == 0x64 || Bytes[P] == 0x65) &&
              !Segment) {

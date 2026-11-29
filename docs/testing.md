@@ -889,6 +889,15 @@ budgets use the specialization suite. The core retains only exhaustive pair
 projections and widens missing predecessor facts; these checks do not certify
 ordinary source ABIs or native fault behavior.
 
+`InterpreterSpecialization.IndirectTargetCandidatesRequireFreshCompleteCoverageProof`
+checks a proved indirect target set, unreachable and noncanonical extra
+candidates, a missing candidate that must fall back to full enumeration, an
+over-limit domain and an unbounded target that must refuse. The native-return
+finite-word regression also replays candidates at a physical return and checks
+both return targets.
+Run `NeverDInterpreterSpecializationTests` for this precision API; observed
+candidates alone grant no control edge or source ABI.
+
 `InterpreterSpecialization.UnsignedRanges*` checks bounded subtraction across
 recovery cuts, register/frame carriers and masked values with unrelated high
 payload bits. Unsigned bounds require exhaustive Boolean proofs; joins widen
@@ -1746,6 +1755,15 @@ multiple shards at 1/2/4 worker settings across x86, x64, ARM and AArch64 in COF
 and Mach-O, reverses function order, compares optimized x64 IR, and retains
 ambiguous-label refusal. Compare whole-image LLVM C at the same worker counts
 when changing the planner; admission, body contents and declarations all matter.
+`LLVMCValues.IntegerSlicesGiveEachPredecessorOneJoinValue` slices a join two
+switch cases reach from one block, checks that the narrow PHI takes one value
+from that block, and executes the projection against the reference IR at O0/O2
+with UBSan.
+`LLVMCValues.AUnitLeavesOutOnlyTheDefinitionThatFailsVerification` gives a
+unit one definition whose IR fails verification: the unit names the
+verifier's finding, writes the others, whose call reaches a declaration, and
+leaves the caller's module as it was; without the list it fails and writes
+nothing.
 `LLVMCValues.EarlyBodyRefusalRetainsTheCalleeDeclaration` rejects an unsupported
 interior block address during expression planning, then compiles and executes
 its retained caller against an independent callee at O0/O2 with UBSan, in both
@@ -3028,6 +3046,74 @@ they do not qualify native execution or standalone cache reconstruction.
 `NeverDDebugInfoTests` rejects automatic container companion discovery while
 retaining explicit per-image debug-file diagnostics.
 
+`HighCPointerAddresses.ACatchContinuationFollowsItsTry` prints an MSVC x64
+FH3 function whose catch continuation lies in the try's IP state: the region
+ends at the continuation, and the reload of the slot the handler wrote is
+returned after the throw; with the handlers attached the try still leaves for
+the continuation's label.
+`HeaderFor.DataObjectsTheirHeadersDeclare` also checks that
+`re_syntax_options` is <regex.h>'s `reg_syntax_t`.
+`CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
+call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
+every argument, the unit declaring it first.
+`SysVCallContract.AProgramsOwnErrReturnsToTheCodeAfterItsCall`,
+`FloatingCallLeftovers.AProgramsOwnErrCallStaysAReturningCall`,
+`MachineInstructionText.ACallToAProgramsOwnErrKeepsTheCodeAfterIt` and
+`HighControlFlowSemantics.AProgramsOwnErrCallEndsNoBlock` check that a call
+to a program's own `err` keeps the code after it in HighC, in the LLVM
+emitter's call, in LLVM C and in HighIR's block structuring.
+`FloatingCallLeftovers.AVariadicLibraryRoutineReadsTheVectorsALCounts` checks
+that a call to a C library's variadic routine with AL zero passes no vector
+register a join left, and passes it while the count is unknown.
+`TypeRender.AFunctionOfNoNamedParameterIsUnprototypedInC` checks that C
+writes a function DWARF gives no named parameter, only unspecified ones, as
+`()`, and C++ as `(...)`.
+`LibCNames.CloneTakesFourFixedArgumentsAndAtMostThreeMore` and
+`CSymbolNames.ACloneStubPassesItsThreadArgumentsOn` check that Linux's clone
+takes four fixed arguments and that a stub jumping to it passes on the three
+it may read after them, its function parameter declared as a function
+pointer.
+`IsNoReturnFunction.ProgramDefinableNames`,
+`IsNoReturnTarget.ASharedCLibraryIsAnotherModulesLibrary` and
+`IsNoReturnTarget.AProgramsOwnErrIsNoCLibraryRoutine` check which names a
+program may define for itself and that an image linked to libc.so.6 owns its
+`err`, for the live lookup and the index, whole and restricted;
+`InternalNoReturn.AProgramsOwnErrReturns` checks that a call to such an `err`
+whose body returns keeps its block, and that a static image's still ends it.
+`HighCPointerAddresses.AnSEHFilterReturnsItsDisposition` runs the clang-cl
+ARM64 `xframe_eh_dll` probe whole and checks that its filter returns an
+integer, `return 0;`, with no placeholder;
+`HighCPointerAddresses.AnARMSEHFilterIsNoVoidFunction` checks that the MSVC
+ARM probe's filter is no void function.
+`InternalNoReturn.ASelfLinkedRegistrationMayResume` lifts i386 code that
+links fs:[0] and then traps, and proves it never returns only without the
+link; `HighCPointerAddresses.ASelfLinkedRegistrationCatchesItsThrow` runs the
+32-bit clang-cl o0 C++ probe whole and checks that its throwing function and
+`main` return and that the CRT start-up keeps `main`'s result.
+`HighCPointerAddresses.AnItaniumTryJumpsToNoMissingLabel` prints a clang
+Linux o0 C++ probe function whose Itanium try ends in a jump to the code
+after it, and checks every printed `goto` has its label.
+`HighCPointerAddresses.AnI386CRTCallTakesItsCNamesPrototype` checks that a
+32-bit clang-cl probe declares `_set_app_type` with corecrt_startup.h's enum,
+not msvcrt's int, and `ARegisterPairRecordReadsItsLowMember` that a Rust
+Linux probe reads the RAX of a call returning RAX and RDX as the record's
+`field_0`. `HighCSourceCalls.AViewOfAVoidCallThatNeverReturnsIsTheCall`
+emits `v = (uint32_t)(fail())` for a void callee that never returns and
+compiles the unit: the call is the statement. `AHeaderVoidRoutineGivesNoValue`
+does the same for `v = free(p)`, which stdlib.h declares void.
+`HighCPointerAddresses.AnFH4ContinuationRunsInItsParentsFrame`,
+`EveryFH4ContinuationKeepsItsCode` and `AContinuationAfterAThrowKeepsItsValue`
+print three functions of the MSVC x64 FH4 /O2 C++ probe: a continuation the
+handler map names reloads the slot its catch wrote, with no parameter or frame
+store invented; three continuations of two catches each print under their
+label with their own value, and nothing follows the throw; and a funclet's
+try, whose IP range also takes in the arm that shares its continuation's
+epilogue, ends at the continuation, which keeps `v2 = 0` apart from the other
+arm's `v2 = 1`, with no fallback region. `EveryFH3ContinuationKeepsItsCode`
+checks the same three continuations in the FH3 build, where the funclets
+return them, and `ARustPanicContinuationKeepsItsCode` the continuation of
+Rust's windows-msvc runtime entry that drops a panic's payload and returns
+101.
 `HighCPointerAddresses.AnArrayAccessedWholeGoesThroughAScalar` loads and
 stores eight bytes over a `[2]uint32` member and runs the C: both go through
 `(*(uint64_t*)&m->sigmask)`; it fails where the member is assigned or read as
@@ -7794,6 +7880,11 @@ fails where the pass copies the tail over such a jump.
 `HighControlFlowSemantics.MemoryBoundaryLeavesRetainTheirAncestors` checks
 boundary-bearing leaves, shared parents and indirect call targets, including
 fresh analysis after boundary metadata changes and root-order reversal.
+`HighControlFlowSemantics.ABlockAfterAThrowKeepsItsJoinValue` structures
+`if (x) { throw; L: v = 0; } else { v = 1; }` where L starts a block a catch
+resumes at: the `v = 0` after the throw stays; it fails where the throw-arm
+rule moves the arms' common assignment past the if and keeps the other
+arm's value.
 The x87 classification test
 executes ordinary HighC against native extended-precision encodings; ARM mode
 tests execute both ordinary and explicitly enhanced source.
@@ -8989,6 +9080,19 @@ bionic's ptrace request an int.
 `CSymbolNames.ACallToTheFirstOfSameNamedDefinitionsTakesItsPrototype` gives a
 call to the first of two same-named definitions only that definition's
 parameters.
+`CDisplayFrameRecord.TheEntryFramePointerIsTheParentsOnlyInFunclets` names
+no own slot through a frame pointer the function never set unless its EH
+model calls funclets (the Windows x64 unwind data does; DWARF, compact
+unwind, ARM EHABI and Go do not).
+`HighCReturnJoin.AnOutlinedSequenceReadsItsCallersFrame` decompiles
+`test_outlined_caller_frame_a64.exe`, whose `ocf_outlined` sets up no frame
+and reads `[x29, #-8]`: the read fails closed on the incoming register
+instead of naming a local `var_m8` that nothing assigns.
+`X86_64_DebugParams.CallsPassTheFrameAddressTheirArgumentHolds` decompiles
+`test_debug_frame_argument.exe`, whose callers set the first argument to the
+address of their buffer on both paths to one call: each call to a callee whose
+`-g` DWARF declares its parameters passes that address, as an integer and as a
+pointer, never a local that nothing assigns.
 `HighCStoreForwarding.ALandingPadStoresTheExceptionTheUnwinderHandsIt` keeps a
 landing pad's store of `eh_exception` after a call that returns and one that
 does not. `TypeRender.UnitsTakeTheSystemsOwnTypesFromItsHeaders` takes glibc's
@@ -9004,7 +9108,12 @@ typedef parameters need, and `IndirectCallsTakeNoSignatureFromTheirCaller`
 keeps the caller's signature off an indirect call inside it.
 `X86_32_DebugParams.ParametersAfterAPointerTakeTheNextSlot` decompiles
 `test_debug_params32.o`, built with `-g`, whose parameters follow a pointer of
-four bytes. `ReadsTheDefinitionsOfTheProgramsTypes` reads a unit's
+four bytes. `X86_64_DebugParams.LineTablesOnlyRecordNoSignature` decompiles
+`test_debug_line_tables.exe`, built with `-gline-tables-only` and a build ID:
+its DWARF names `dlt_add` and records no type, and the call still passes both
+arguments and `dlt_add` still returns its sum. The same code built with `-g`
+(`test_debug_full_signatures.exe`) keeps `void dfs_none(void)`.
+`ReadsTheDefinitionsOfTheProgramsTypes` reads a unit's
 local types definitions back in C as written, whole in C++, and in Rust and
 Go as far as their structures lay them out, saying why for the rest.
 `TheProgramsTypesSpellTheirRecordsAndTheirMembers` gives Rust and Go the
@@ -10687,21 +10796,32 @@ ModR/M, SIB or first displacement byte on an absent page in code64. Both
 fetch profiles run with zero, eleven, twelve and thirteen `66` prefixes
 through HighC and LLVM-to-C, Clang and 64-bit NeverC at O0/O2.
 `UD0RefusesMissingOrInvalidFetchProfile` checks fail-loud admission
-for bare, `67`, `66`, `66 67` and thirteen-prefix UD0 before CPU or RAM effects.
+for bare, `67`, `66`, `66 67`, LOCK and thirteen-prefix UD0 before CPU or RAM effects.
 `X64PagedUD0PrefixTest.QualifiedPrefixesMatchTheDecoder` checks every one of
-the 703 decoded zero-to-two-prefix combinations and rejects LOCK.
+the 703 decoded zero-to-two-prefix combinations and the separate paged recognition of LOCK.
 `ExtendedPrefixesAndLengthBoundaryMatchTheDecoder` checks each of the 26
 qualified prefix bytes repeated at lengths 3–13, plus five mixed sequences
-at those lengths. LOCK and an opcode beyond the 15-byte instruction limit
-remain explicit boundaries.
+at those lengths. It also checks LOCK at three positions and distinguishes
+a valid fifteen-byte instruction from an incomplete opcode escape.
+`PagedEntriesEndAtPrefixFaults` exercises entry discovery at the fault and
+after a fallthrough. `PrefixLengthFaultAuthenticatesOnlyTheFirst15Bytes`
+changes bytes 15 and 16 independently and checks the unbound profile.
+`PrefixLengthFaultMatchesOriginalBreakpointAndFetchPriority` compares 384
+original KVM and generated executions per core across CPL0–3, RF, breakpoint
+matches and the accessible prefix span. `VirtualInterruptPrecedesRsmAndEncluBreakpointsAndFetch`
+compares the original RSM, ENCLU and HLT with the mixed-mode executor.
+Its 129 cases per core cover CR4.PVI, VIF/VIP, execution breakpoints, missing
+code pages and four ENCLU prefixes that raise #UD after successful fetch.
+`PendingVirtualInterruptRestartsEnclaveExit` follows the software #GP(0)
+through AEX, the outside frame, ERESUME and the original EEXIT.
 `UD0AddressExtentUsesLiveBytesAfterTheOpcode`
 exports an image ending at the two-byte opcode, then changes its live ModR/M
 and SIB to distinguish #UD from a displacement-fetch #PF without relifting;
 the same case uses a three-byte `67` prefix-plus-opcode image in code64.
 The register-indirect data address is noncanonical and is never read.
 Pin `UD0FetchPriorityMatchesOriginalHybridCPU` to the qualified P and E cores
-separately; compare 21 representative prefix sequences, three encoded address
-tails and eight generated compiler/route/optimization lanes (504 comparisons
+separately. Compare 32 representative prefix sequences, three page-boundary
+placements and eight generated compiler/route/optimization lanes (768 comparisons
 per core when x64 NeverC is configured) through the original KVM handler,
 fault stack RIP/error code, CR2, all GPRs, flags and RAM with each generated
 lane. The model's execution binding is intentionally independent of the host
@@ -10712,13 +10832,34 @@ Capstone rejects. It records the original signal, trap vector, fault RIP,
 page-fault error and fault address; these user-mode observations do not replace
 the KVM/generated-C comparisons. A separate repeated-`66` length sweep
 observes P-core #GP at 13 prefixes while the E core still raises #UD; both
-raise #GP at 14 prefixes. The extended probe checks 5,208 length, tail and
-page-boundary combinations on each core using every qualified byte repeated
-and five mixed sequences. On the P core, attempting the sixteenth encoded
-byte raises #GP before a missing-page #PF; the E core raises #UD after the
-opcode. The bound continuation follows this measured order through the
-fifteen-byte opcode limit. See the
-[prefix qualification](evidence/x86-code64-ud0-prefixes-2026-11-24.json).
+raise #GP at 14 prefixes. The extended probe checks 7,175 cases on each core,
+including 1,295 with an overlong prefix or escape. These cases place a protected page at every
+offset from the original RIP through the end of the supplied stream.
+The probe verifies the signal, vector, error code, original RIP and page-fault
+address. The generated enclave regression also follows an inaccessible live
+address tail into the EPC page and checks the external frame, SSA and resumed
+instruction. [Qualification record](evidence/x86-code64-prefix-faults-2026-11-28.json)
+
+For SGX1 key/report changes, run the `X86ModeSgxThreadTest` cases in
+`NeverDX64PagedExecutionTests`. They check fault priority, the SSA and resumed
+PC, unchanged failed destinations, successful 16-byte key stores, and every byte
+of a local report. The Intel SDK reference contains its own verified public
+report and target. The x64 NeverC qualification also rebuilds both generated
+VMRUN routes at O0/O2 and compares all eight object and guest-image digests to
+the executed AMD KVM guests.
+[Intel SDK reference](https://github.com/gmh5225/test_mac_intel/actions/runs/46139290670)
+
+For SGX2 dynamic memory changes, run the `X86ModeSgxThreadTest` acceptance,
+copy, permission, timestamp and paging-retry cases. Check that
+`CompiledBodiesUseTheAcceptedPrivatePage` reports eight executions with x64
+NeverC installed. HighC and LLVM-to-C each read and write the newly accepted
+page using Clang and NeverC at O0 and O2. The fault cases check the SSA's
+original instruction address, the page-fault address and the order of competing
+operand faults. The standalone signed Intel SDK simulation covers its
+implemented SGX1 leaves. For a hardware result, check the EPC discovery and
+the number of enclave instructions executed in the runner's native report.
+[SGX2 cases and hardware discovery](https://github.com/gmh5225/test_mac_intel/actions/runs/46143175318)
+
 On Linux x64, build the independent probes against the configured Capstone
 archive, then pin each run to an identified P or E core:
 
@@ -13537,6 +13678,9 @@ all expected observations and no retained refusal.
 `OversizedIndexConstraintsDoNotRepeatDoomedGraphBuilds` repeats queries on
 functions above the structural proof budget across all four architectures and
 checks bounded work; a smaller guarded runtime load must still be proved.
+`AnEmittedFunctionWalksItsIndexViewOnce` asks the same guarded load 64 times
+while its function is emitted: the work stays under twice the first query's,
+and outside an emission each query builds its own view and proves the same.
 `DenseReachingStoresRetainSourcesAndInitialization` checks dense branch merges,
 distinct constant provenance, uninitialized and partial-write paths, recovery
 by a later full-width overwrite, and reversed block storage. Its 32, 128 and
@@ -13775,11 +13919,27 @@ offsets. The emitted C keeps modular integer arithmetic instead of forming an
 out-of-bounds pointer; O0/O2 execution also checks the narrowed base bits.
 `LLVMConstantUse.IndexKeeps*` checks merge boundaries, scalar masks, full-width
 constant keys, per-root traversal budgets and per-function cache ownership.
+`HighCPointerAddresses.DisplacedInvpcidDescriptorPrintsSourceIntrinsic` lifts
+an INVPCID of a stack descriptor: both C routes print `_invpcid` and name the
+`invpcid` target feature, and LLVM C prints no MSVC block.
 `LLVMCIntrinsicSemantics.ThreeWayComparisonKeepsWidthsSignsAndProducers` executes
 signed/unsigned comparisons with 1–128-bit inputs and independent result widths
 at O0/O2, checking boundary values and producer counts. `FloatingMinMaxKeepNaNsAndSignedZeros`
 checks f32/f64 number-selecting and NaN-propagating variants, both signed zeros,
 infinities and subnormal values at O0/O2.
+`LLVMCIntrinsicSemantics.RandomDrawsSetBothFieldsOfTheirRecord` writes a read
+RDRAND and an unread 16-bit RDSEED: both fields of the first record and the
+second's scratch outputs are set, and the unit builds on an x86 host.
+`LLVMCIntrinsicSemantics.VectorOperationsPrintAsTheirHeaderIntrinsics` prints
+each NEON and x86 header intrinsic it covers, AES-NI's six included, and
+builds the unit where the host has the headers.
+`LLVMCIntrinsicSemantics.AUnitLeavesOutOnlyTheBodyItsVectorsRefuse` gives an
+x64 unit a body that calls an arm64 AES intrinsic between two others: the
+unit leaves out that body alone, names it, and its caller calls a declaration.
+`LLVMCIntrinsicSemantics.AnMSVCBlockTakesNoOperandAndSetsNoResult` gives a unit
+x86 assembly with an operand and a result, assembly with neither, and an
+interrupt with an immediate: it leaves out the first, naming it, and keeps
+the other two blocks.
 
 `NeverDBytecodeAnalysisTests` uses independently constructed instruction
 languages. It checks malformed encodings, overlapping CFGs, budgets, typed
@@ -14462,6 +14622,11 @@ Entry-alignment regressions cover finer partitions, every allowed residue, diffe
 producer-bit candidates across independent runs, checks concrete loop outputs,
 and requires budget and malformed-hint refusal without a partial residual.
 The candidate list does not bind a code image or certify a path by itself.
+`ControlStateRecovery.ContextOmissionJoinsOnlyNominatedSuccessor` checks a
+shared return join after automatic memory refinement. Omitting its promoted
+selector byte reduces context cloning while preserving residual outputs;
+duplicate hints and attempts to omit an explicit control register fail before
+publishing a graph.
 `InterpreterSpecialization.ProducerHintProvesFiniteFrameWordAtJoin` checks a
 saved frame pointer across two possible external writes, each independently
 proved disjoint from the declared frame. It compares residual results with an
@@ -21752,7 +21917,9 @@ the same with arm64's `[x28, #48]`, where the call may change R28: it reads
 the goroutine at its entry and again after the call.
 `GoInternalABI.AClosureReadsTheContextItsCallerPasses` lifts a closure that adds
 two words it loads through RDX, and its arm64 twin through R26: its C reads
-the register at the entry and traps nowhere.
+the register at the entry and traps nowhere. These three also lift their
+images for source, and LLVM C reads each register as HighC does, with no MSVC
+block.
 `GoAssembly.AssemblyEnteredAsAClosureReadsItsContext` lifts internal-ABI
 assembly that loads a word through the context register on x86-64 and arm64:
 it reads the register the same way.
@@ -23020,6 +23187,48 @@ explicitly skips native execution on Windows, which lacks `<unistd.h>`.
 
 The `Lift native qualification` workflow owns the 108 previously unqualified cases (62 failures and 46 skips). It installs Clang 23 or newer, GNU GCC and the i386 development libraries on a native Linux x86-64 runner, and initializes the pinned binary corpus. `unittests/Inputs/lift-qualification.json` retains every original test identity. `scripts/run_lift_qualification.py` rejects missing, duplicate, disabled, skipped or failed cases and a nonzero process exit; `qualification.json` records individual passes, source/corpus revisions, compiler versions and binary hashes.
 
+The general GoogleTest runner writes a sibling `*.verification.json` for successful
+runs and for rejected runs, including discovery errors and missing or malformed
+result XML. The `*.qualification.json` receipt still requires a successful audit.
+The native Lift profile writes the same report to `verification.json` in its
+output directory, including failures during inventory, host and toolchain checks.
+To read the verification report, run the following command.
+
+```bash
+python3 scripts/verification_report.py result.verification.json
+```
+
+The top entry identifies the first recorded blocker, the diagnostic and any
+specific missing evidence. The stage list shows which later checks ran. A
+rejected GoogleTest case retains its XML diagnostic. A test can identify a
+missing observation with `RecordProperty("neverd_missing_evidence", description)`.
+The runner reads optional execution observations from the root GoogleTest
+property `neverd_execution_evidence`. A global test environment can record this
+JSON object at teardown. Both runners first match the XML test identities to the
+expected inventory and the test binary to its pre-run digest. If either check
+fails, the report leaves comparison counts unrecorded and caller execution
+unknown. After both checks pass, a skipped or failed case can still carry
+observations from the run. A property on an individual test applies only to that
+test. An ordinary GoogleTest pass count supplies neither execution observation.
+
+Other producers can use the same reader with a local JSON document. Supply the
+schema `neverd.verification.v1` and a `stages` array in the producer's check
+order. Each stage has a `path` array of names and a `state` of `passed`,
+`failed`, `blocked`, `not_run` or `unknown`. The optional `diagnostic` and
+`missing_evidence` strings carry the producer's explanation. The root property
+and the standalone document use the same two optional execution fields shown below.
+
+```json
+{"record_comparison": {"total": 3, "compared": 3, "matches": 0}, "caller_loop": "not_run"}
+```
+
+Comparison counts describe individually checked records. Omit `total` when the
+inventory size is unknown. The independent `caller_loop` observation can be
+`unknown`, `not_run`, `started` or `completed`. Missing observations remain
+unknown. Pass `--json` to print the normalized document. The reader's exit
+status indicates whether it could read and render the report. The qualification
+runner retains responsibility for the test verdict.
+
 The profile executes native i386/x86-64 controls, x87 extended precision, and generated Swift SSE result, state and unmasked-trap checks at both optimization levels. The AArch64 parity controls decode the actual `.text` of a pinned Rust runtime. Cross-target decoding does not establish native execution on that target; use the separate source-patch native process jobs for Windows/Linux x64/ARM64 and the local macOS checks.
 
 ```bash
@@ -23795,7 +24004,11 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 `ReturningCallRepeatedContainedWritesReuseNonnullProof` checks that a bounded sequence of in-object writes retains all physical stores under a solver-query allowance that requires reuse of the proven nonnull result. The old evaluator exhausts that allowance; the new one completes without adding an alias premise.
 `ReturningCallObjectExclusionSavesCurrentGlobalProofQueries` checks the version-4 caller premise with a current image pointer word followed by an in-object clear and a later reload. The same program completes under version 3 but requires more alias queries; a tight query limit completes only under version 4. The test also verifies complete stores, raw receipt binding and malformed or legacy exclusion refusal. The exclusion is an explicit test contract; the test does not authenticate any allocator or observed runtime address.
 `ReturningCallResultObjectBoundsSymbolicOffset` checks a solver-bounded dynamic offset with a nullable result and explicit low-range frame exclusion. It also refuses the same store without that exclusion, refuses an offset that can cross the object boundary, and accepts the bounded store after a proved nonnull branch without the exclusion.
-`ReturningCallFrameOutputReplacesPreservedBytes` checks that a version-5 output pointer replaces an initialized caller-frame word, retains both post-call branches, and binds the output extent into the raw receipt. The version-2 control keeps the old word; malformed argument registers and extents and a proven out-of-frame output refuse. This checks the declared conditional effect, not an actual callee or source ABI.
+`ReturningCallObjectRangeSurvivesInternalCall` checks a physical helper CALL whose STORE adds a constant to an incoming object-relative register range. A tight solver-query budget distinguishes range reuse from repeating the full alias proof. Removing the null-case frame exclusion or allowing the helper write to cross the declared object end still refuses.
+`ReturningCallFrameOutputReplacesPreservedBytes` checks that a version-5 output pointer replaces an initialized caller-frame word, retains both post-call branches, and binds the output extent into the raw receipt. It also checks an empty earlier-frame span list against an overlapping-span refusal. The version-2 control keeps the old word; malformed argument registers and extents and a proven out-of-frame output refuse. This checks the declared conditional effect, not an actual callee or source ABI.
+
+`ReturningCallStackArgumentOutputNeedsCurrentPointer` checks version 6 with a fifth Win64 argument word containing a current caller-frame pointer. Both post-call branches remain feasible, and changing the declared output extent invalidates the raw receipt. Missing argument materialization, a complete zero pointer word, an out-of-frame pointer, and argument offsets outside the complete outgoing area refuse. Run `NeverDPEFixedImageTests` and the direct returning-call state tests after changes to stack-argument output handling.
+`ReturningCallFrameOutputCoversLastDeclaredByte` checks that the last byte of a 1,024-byte output extent becomes fresh, retaining both post-call branches. A shorter declared extent leaves the initialized byte unchanged and retains only one branch. The ordinary per-output byte limit still rejects a larger extent.
 
 `PEFixedImageTest.ReturningCallCanRetainDeclaredEarlierFrameBytes` in `NeverDPEFixedImageTests` distinguishes the version 2 frame-span relation from version 1 and rejects overlap with the call stack area. `RetainsDisjointCurrentFrameSpans` in `NeverDSymMemoryKnowledgeTests` checks that only current bytes in the declared intervals survive, with bounded atomic failure. Run these focused targets for changes to this relation; neither test authenticates an external callee's actual writes.
 
@@ -23807,6 +24020,18 @@ ctest --test-dir build-release -L "^(NeverDPEFixedImageTests|NeverDInterpreterSp
 `NeverDSymConditionalStoreTests` covers bounded byte effects across absolute and symbolic banks, both byte orders, overlap, wrapping, unknown epochs and exact budgets. Executor tests cover STORE, scalar atomic ADD/XCHG/CMPXCHG, aliased address/value/output registers, delayed Old publication, malformed shapes and refusal havoc. `SymStorePreservation` checks the same atomic write path with explicit frame preservation and exact versus one-short budgets. Ordinary execution without a descriptor retains its existing behavior; these checks do not certify access permissions or whole-program recovery.
 
 `NeverDSymConditionalStoreTests` also covers selected conditional regions beside proved preservation: partial-byte aliases, untracked unknown epochs, exact and one-short budgets, malformed regions, and atomic old-value publication or refusal.
+
+`InterpreterSpecialization.NativeReturnCellUsesProvedFrameRangeAtJoin` checks
+that two proved frame-relative register offsets survive a join when their
+finite tuple domain is exhausted. It replays both original paths, including
+an absolute address wrap, and refuses a predecessor that can write the live
+native return cell. Run `NeverDInterpreterSpecializationTests` when changing
+frame-relative range projection or the return-cell separation shortcut.
+`InterpreterSpecialization.NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration`
+checks that a proved candidate set can pass the physical RET gate before
+iterative word enumeration. A missing candidate requires the ordinary finite
+proof instead. It replays several selectors and compares charged solver
+queries.
 
 ## Runtime module resources and persistent buffers
 
@@ -25962,7 +26187,7 @@ prototypes. The native pointer suite compiles a complete public MinGW toy and
 checks both matching CRT layouts and rejection of mismatched MSVCRT/UCRT
 headers or same-offset fields of a different type. These source checks do not certify native kernel or ARM64 execution.
 
-`LLVMCSourceParameters.DebugWordRequiresUnobservedUpperBits` checks the C definition and a separately selected direct caller against a 32-bit header. It covers truncation, masking, upper-bit reads, a stored function address and exact LLVM-type export.
+`LLVMCSourceParameters.DebugWordRequiresUnobservedUpperBits` checks the C definition and a separately selected direct caller against a 32-bit header. It covers truncation, masking, upper-bit reads, a stored function address and exact LLVM-type export. `NarrowDebugParametersRespectObservedBits` compiles byte and signed halfword declarations with the generated C, executes all 16-bit inputs, and checks that an observed bit above the declared width preserves the wider parameter.
 
 ## Repeated image memory in C
 

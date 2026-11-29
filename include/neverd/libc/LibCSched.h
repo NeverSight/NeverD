@@ -27,6 +27,8 @@ inline constexpr std::array kSchedFunctions = {
     "__sched_cpualloc",
     "__sched_cpucount",
     "__sched_cpufree",
+    // glibc, musl and bionic declare clone here under _GNU_SOURCE.
+    "clone",
 };
 
 /// Fixed arity of the sched.h functions.  {IntArgs, FpArgs}.

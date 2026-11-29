@@ -285,6 +285,7 @@
           "neverd_version_number",
           "neverd_visit_metadata_items",
           "neverd_warm_functions_json",
+          "neverd_warm_initial_view_json",
           "neverd_xrefs_from_json",
           "neverd_xrefs_scan",
           "neverd_xrefs_to_json"
@@ -1739,6 +1740,7 @@
           "neverd_user_facts_analysis_reads_json",
           "neverd_user_reads_renamed_json",
           "neverd_warm_functions_json",
+          "neverd_warm_initial_view_json",
           "neverd_xrefs_from_json",
           "neverd_xrefs_to_json"
         ]
@@ -15672,7 +15674,8 @@
           "neverd_devirtualize_source_v12",
           "neverd_devirtualize_machine_source_v12",
           "neverd_x64_continuation_source_v1",
-          "neverd_x64_continuation_source_with_observation_v1"
+          "neverd_x64_continuation_source_with_observation_v1",
+          "neverd_x64_paged_return_entry_source_v1"
         ],
         "python": [],
         "cli": [

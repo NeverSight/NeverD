@@ -57,7 +57,7 @@
 #include "neverd/backend/MIPS/MIPSScalarFPSource.h"
 #include "neverd/backend/MachineInstructionText.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
-#include "neverd/backend/RISCV/RISCVCycleSource.h"
+#include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
@@ -4759,6 +4759,18 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   }
   if (const auto Native = nativeVectorCall(Call, Opts.TheArch)) {
     emitIndent(Indent);
+    if (Native->Operands.empty()) {
+      // AltiVec C dialects treat explicit vector casts differently. A builtin
+      // with the LLVM signature already accepts these values as they are.
+      if (!Call.use_empty())
+        OS << getName(&Call) << " = ";
+      OS << Native->Name << "(";
+      llvm::interleaveComma(Call.args(), OS, [&](const llvm::Use &Arg) {
+        OS << valueStr(Arg.get());
+      });
+      OS << ");\n";
+      return true;
+    }
     if (!Call.use_empty())
       OS << getName(&Call) << " = (" << typeToCLLVM(Call.getType()) << ")";
     if (Native->ResultThrough)
@@ -5106,21 +5118,21 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
          << ";\n";
       return true;
     }
-    const riscv::CycleRead *Read = nullptr;
-#define NEVERD_RISCV_CYCLE(Id, Value, Word, High, Text)                        \
+    const riscv::CounterRead *Read = nullptr;
+#define NEVERD_RISCV_COUNTER(Id, Value, Word, Kind, High, Text)                \
   if (IA->getAsmString() == Text " $0")                                        \
-    Read = riscv::cycleRead(Intrinsic::Id);
-#include "neverd/ir/intrinsics/RISCV/RISCVCycle.def"
+    Read = riscv::counterRead(Intrinsic::Id);
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
     if (Read) {
       if (!Read->admits(Opts.TheArch) || !IA->hasSideEffects() ||
           IA->getConstraintString() != "=r" || !Call.arg_empty() ||
           !Call.getType()->isIntegerTy(
               getTargetRegInfo(Opts.TheArch).PointerSize * 8))
-        throw std::invalid_argument("invalid RISC-V cycle read assembly");
+        throw std::invalid_argument("invalid RISC-V counter read assembly");
       emitIndent(Indent);
       if (!Call.use_empty())
         OS << Name << " = ";
-      OS << riscv::cycleSource(*Read) << ";\n";
+      OS << riscv::counterSource(*Read) << ";\n";
       return true;
     }
   }
@@ -6287,6 +6299,11 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
   if (auto Prefetch = renderX86PrefetchCall(Opts.TheArch, Call, ArgStrs)) {
     emitIndent(Indent);
     OS << Prefetch->Code;
+    return true;
+  }
+  if (auto Random = renderX86RandomCall(Opts.TheArch, Call, Name, ResultLive)) {
+    emitIndent(Indent);
+    OS << Random->Code;
     return true;
   }
 
@@ -9154,7 +9171,7 @@ bool LLVMCWriter::callDoesNotReturn(const llvm::CallBase &Call) const {
   llvm::StringRef Name = Fn->getName();
   if (isX86FastFailName(Name))
     return true;
-  return libc::isNoReturnFunction(Name);
+  return libc::isNoReturnWhereverDefined(Name);
 }
 
 void LLVMCWriter::writeCall(llvm::CallInst &Call, const std::string &Name,

@@ -30,6 +30,9 @@ inline constexpr unsigned kPermanentConjunctsMaxPermanentConjunctWork = 1U
 
 // lib/solver/bv/SymSynthVerifier.cpp
 inline constexpr size_t kSymSynthVerifierMaxTerms = 64;
+// Bound optional word-level proofs independently of the subsequent SAT search.
+inline constexpr size_t kSymSynthWordProofWork = size_t(1) << 16;
+inline constexpr size_t kSymSynthWordProofBytes = size_t(1) << 20;
 
 // lib/solver/cnf/CnfEncoder.cpp
 /// Beyond this many operands an exclusive-or is built as a chain of two-input

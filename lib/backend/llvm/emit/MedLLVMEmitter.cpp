@@ -1289,6 +1289,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   SegmentDataBases.clear();
   WritableSegmentGlobals.clear();
   CodePtrTableGlobals.clear();
+  VerifiedCodePtrRuns.clear();
   ImageFunctionSymbolsIndexed = false;
   ImageFunctionEntrySymbols.clear();
   ImageFunctionEndSymbols.clear();

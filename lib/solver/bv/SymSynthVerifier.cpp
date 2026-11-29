@@ -12,10 +12,12 @@
 #include "neverd/solver/Z3Solver.h"
 #include "neverd/symbolic/SymExpr.h"
 #include "neverd/symbolic/SymSynth.h"
+#include "neverd/symbolic/SymWordProof.h"
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -152,26 +154,37 @@ SymSynthVerifier::operator()(symbolic::SymContext &Ctx,
     } else if (Original == Candidate) {
       Result = EquivResult::Equal;
     } else {
-      BitVectorSolver Solver(Ctx, Options);
       symbolic::SymRef Left = Original, Right = Candidate;
       cancelCommonAddends(Ctx, Left, Right);
-      Solver.assertDistinct(Left, Right);
-      switch (Solver.check()) {
-      case SatResult::Unsat:
+      using namespace ::neverd::limits::solver;
+      const size_t Work =
+          Options.Blast.MaxGates
+              ? std::min(Options.Blast.MaxGates, kSymSynthWordProofWork)
+              : kSymSynthWordProofWork;
+      if (Left == Right ||
+          symbolic::proveWordIdentity(Ctx, Left, Right, Work,
+                                      kSymSynthWordProofBytes)) {
         Result = EquivResult::Equal;
-        break;
-      case SatResult::Sat:
-        Result = EquivResult::Different;
-        Counterexample = Solver.model();
-        break;
-      case SatResult::Unknown:
-        Result = EquivResult::Unknown;
-        break;
-      case SatResult::Invalid:
-        Result = EquivResult::Invalid;
-        break;
+      } else {
+        BitVectorSolver Solver(Ctx, Options);
+        Solver.assertDistinct(Left, Right);
+        switch (Solver.check()) {
+        case SatResult::Unsat:
+          Result = EquivResult::Equal;
+          break;
+        case SatResult::Sat:
+          Result = EquivResult::Different;
+          Counterexample = Solver.model();
+          break;
+        case SatResult::Unknown:
+          Result = EquivResult::Unknown;
+          break;
+        case SatResult::Invalid:
+          Result = EquivResult::Invalid;
+          break;
+        }
+        addStats(Solver.stats());
       }
-      addStats(Solver.stats());
     }
   }
 

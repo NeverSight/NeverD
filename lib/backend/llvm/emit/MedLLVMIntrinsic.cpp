@@ -14,6 +14,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/IntegerMemorySource.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
@@ -24,11 +25,11 @@
 #include "neverd/ir/X86/X87BCD.h"
 #include "neverd/ir/X86/X87Constant.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
-#include "neverd/ir/intrinsics/RISCV/RISCVCycle.h"
+#include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/intrinsics/X86/X86Sgx.h"
-#include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-intrinsic"
 #include "neverd/ir/intrinsics/IntrinsicInstructionText.h"
@@ -42,6 +43,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/IntrinsicsPowerPC.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/TargetParser/Triple.h"
 
@@ -130,7 +132,7 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
         " n_in=" + std::to_string(Op.NumInputs) +
         " target=" + std::to_string(static_cast<unsigned>(TargetArch)));
   };
-  if (IC == I::PPCVaddubm) {
+  if (auto Form = ppc::vmxBinaryForm(IC)) {
     if (!isPowerPC(TargetArch) || Op.NumInputs != 3 ||
         Op.Output.Size != ppc::VectorBytes ||
         Op.Inputs[1].Size != ppc::VectorBytes ||
@@ -139,12 +141,29 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     if (!PortableBody)
       Builder.GetInsertBlock()->getParent()->addFnAttr("target-features",
                                                        ppc::VMXFeature);
-    auto *Bytes =
-        llvm::FixedVectorType::get(Builder.getInt8Ty(), ppc::VectorBytes);
-    auto *Left = Builder.CreateBitCast(getVar(Op.Inputs[1], Builder), Bytes);
-    auto *Right = Builder.CreateBitCast(getVar(Op.Inputs[2], Builder), Bytes);
-    return Builder.CreateBitCast(Builder.CreateAdd(Left, Right),
-                                 sizeToType(Op.Output.Size));
+    const unsigned LaneBytes = Form->LaneBytes;
+    auto *Lanes = llvm::FixedVectorType::get(Builder.getIntNTy(8 * LaneBytes),
+                                             ppc::VectorBytes / LaneBytes);
+    auto *Left = Builder.CreateBitCast(getVar(Op.Inputs[1], Builder), Lanes);
+    auto *Right = Builder.CreateBitCast(getVar(Op.Inputs[2], Builder), Lanes);
+    llvm::Value *Result;
+    switch (Form->Operation) {
+    case ppc::VMXOperation::Add:
+      Result = Builder.CreateAdd(Left, Right);
+      break;
+    case ppc::VMXOperation::Sub:
+      Result = Builder.CreateSub(Left, Right);
+      break;
+      // A generic vector compare can select VSX on a POWER8 compilation target.
+      // These VMX operations also run when only AltiVec is enabled.
+#define NEVERD_PPC_VMX_CARRY(Op, Name)                                         \
+  case ppc::VMXOperation::Op:                                                  \
+    Result = Builder.CreateIntrinsic(                                          \
+        Lanes, llvm::Intrinsic::ppc_altivec_##Name, {Left, Right});            \
+    break;
+#include "neverd/backend/PowerPC/PowerPCVMXCarry.def"
+    }
+    return Builder.CreateBitCast(Result, sizeToType(Op.Output.Size));
   }
   if (IC == I::RISCVFloating || IC == I::RISCVFPControl) {
     const unsigned XLen = getTargetRegInfo(TargetArch).PointerSize;
@@ -186,7 +205,7 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
              llvm::ConstantAsMetadata::get(Builder.getInt32(Selector))}));
     return Builder.CreateBitCast(Call, Builder.getIntNTy(Op.Output.Size * 8));
   }
-  if (const auto *Read = riscv::cycleRead(IC)) {
+  if (const auto *Read = riscv::counterRead(IC)) {
     const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;
     if (!Read->admits(TargetArch) || Op.NumInputs != 1 ||
         Op.Output.Size != Bytes)
@@ -396,27 +415,25 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
   // The goroutine Go's internal ABI keeps in a register of its own: R14 or
   // R28, which the code reads where getg() does.
   if (IC == I::GoCurrentGoroutine) {
-    if (Op.NumInputs != 1 || Op.Output.Size != 8 ||
-        (TargetArch != Arch::X64 && TargetArch != Arch::AArch64))
+    const auto Read = goRegisterRead(IC, TargetArch);
+    if (Op.NumInputs != 1 || Op.Output.Size != 8 || !Read)
       llvm::report_fatal_error("Go goroutine read of a malformed shape");
     return Builder.CreateCall(
         llvm::InlineAsm::get(
             llvm::FunctionType::get(Builder.getInt64Ty(), false),
-            TargetArch == Arch::X64 ? "movq %r14, $0" : "mov $0, x28", "=r",
-            /*hasSideEffects=*/true),
+            Read->LLVMAssembly, "=r", /*hasSideEffects=*/true),
         {}, "go.g");
   }
   // The closure context Go's internal ABI passes a func value in a register
   // of its own: RDX or R26, which a closure reads at its entry.
   if (IC == I::GoClosureContext) {
-    if (Op.NumInputs != 1 || Op.Output.Size != 8 ||
-        (TargetArch != Arch::X64 && TargetArch != Arch::AArch64))
+    const auto Read = goRegisterRead(IC, TargetArch);
+    if (Op.NumInputs != 1 || Op.Output.Size != 8 || !Read)
       llvm::report_fatal_error("Go closure context of a malformed shape");
     return Builder.CreateCall(
         llvm::InlineAsm::get(
             llvm::FunctionType::get(Builder.getInt64Ty(), false),
-            TargetArch == Arch::X64 ? "movq %rdx, $0" : "mov $0, x26", "=r",
-            /*hasSideEffects=*/true),
+            Read->LLVMAssembly, "=r", /*hasSideEffects=*/true),
         {}, "go.closure");
   }
 

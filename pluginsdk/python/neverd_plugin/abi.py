@@ -1714,6 +1714,12 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_warm_initial_view_json",
+    "const char *",
+    ["neverd_session_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_prepare_call_summaries_json",
     "const char *",
     ["neverd_session_t"],
@@ -2460,6 +2466,13 @@ _declare(
     "const char *",
     ["neverd_session_t", "const char *", "size_t", "const char *",
      "size_t", "int", "const char * *"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
+    "neverd_x64_paged_return_entry_source_v1",
+    "const char *",
+    ["neverd_session_t", "neverd_va_t", "const char *", "size_t", "int",
+     "const char * *"],
     ownership=Ownership.OWNED_STRING,
 )
 _declare(

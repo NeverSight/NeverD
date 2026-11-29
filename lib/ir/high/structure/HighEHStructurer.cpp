@@ -844,6 +844,103 @@ void addCxxCandidates(const ExceptionFunction &EH, const MedFunc &Med,
   }
 }
 
+va_t blockStart(const MedBlock &B) {
+  return B.StartAddr != 0 || B.Ops.empty() ? B.StartAddr : B.Ops.front().Addr;
+}
+
+/// Whether the code of \p Med from \p Continuation up to \p End runs only
+/// after a catch handler returned to \p Continuation: no ordinary or
+/// exceptional edge enters its first block, and none enters the span from
+/// outside it.
+bool continuationOnlySpan(const MedFunc &Med, va_t Continuation, va_t End) {
+  std::map<int, va_t> Starts;
+  for (const MedBlock &B : Med.Blocks)
+    Starts.emplace(B.Id, blockStart(B));
+  bool Entered = false;
+  for (const MedBlock &B : Med.Blocks) {
+    const va_t Start = blockStart(B);
+    if (Start < Continuation || Start >= End)
+      continue;
+    if (!B.ExceptionalPreds.empty())
+      return false;
+    if (Start == Continuation) {
+      if (!B.Preds.empty())
+        return false;
+      Entered = true;
+      continue;
+    }
+    for (int Pred : B.Preds) {
+      const auto It = Starts.find(Pred);
+      if (It == Starts.end() || It->second < Continuation || It->second >= End)
+        return false;
+    }
+  }
+  return Entered;
+}
+
+/// Whether no code of \p Med from \p Continuation up to \p End calls: built
+/// for synchronous exceptions only (/EHs), it raises no C++ exception, so
+/// no catch of the try that maps it is ever entered from there.
+bool spanMakesNoCall(const MedFunc &Med, va_t Continuation, va_t End) {
+  for (const MedBlock &B : Med.Blocks) {
+    const va_t Start = blockStart(B);
+    if (Start < Continuation || Start >= End)
+      continue;
+    if (!B.ExceptionalPreds.empty())
+      return false;
+    for (const MedOp &Op : B.Ops)
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        return false;
+  }
+  return true;
+}
+
+/// MSVC leaves the code a catch handler returns to in the state of the try
+/// it follows when that code cannot throw (a reload and a RET), so the IP
+/// map stretches the try, and the scopes nested in it, over code that runs
+/// only after the handler left them: their regions held it after the throw,
+/// where C reaches nothing. End each such x64 scope where that code begins,
+/// when only the continuation enters the code after it, or, in a function
+/// built for synchronous exceptions, when that code makes no call: the
+/// other arm of a branch that shares the continuation's epilogue then stays
+/// out of the try too. A continuation of an enclosing try ends an inner
+/// scope too; one of a try nested in the scope does not, as the scope still
+/// protects it. Only the continuations the lifter entered with the
+/// handler's frame count: those a funclet returns and those an FH4 handler
+/// map names (Med.CxxContinuationEntries).
+void endCxxScopesAtCatchContinuations(
+    const ExceptionFunction &EH, const MedFunc &Med,
+    std::vector<RegionCandidate> &Candidates) {
+  if (!EH.Cxx || EH.Registration || Med.CxxContinuationEntries.empty())
+    return;
+  const CxxExceptionInfo &Cxx = *EH.Cxx;
+  auto continuationsOf = [&](const CxxTryBlock &Try) {
+    std::vector<va_t> Continuations;
+    for (const CxxCatchHandler &Catch : Try.Handlers)
+      for (const auto &Entry : Med.CxxContinuationEntries)
+        if (Entry.SourceEntry == Catch.HandlerVA)
+          Continuations.push_back(Entry.Target);
+    return Continuations;
+  };
+  for (RegionCandidate &Candidate : Candidates) {
+    if (Candidate.Kind != StmtKind::CxxTry || !Candidate.HasTryStates ||
+        !Candidate.Cover.empty())
+      continue;
+    va_t End = Candidate.Range.End;
+    for (const CxxTryBlock &Try : Cxx.TryBlocks) {
+      if (Try.TryLow > Candidate.TryLow || Candidate.TryHigh > Try.TryHigh)
+        continue;
+      for (va_t Continuation : continuationsOf(Try))
+        if (Continuation > Candidate.Range.Begin && Continuation < End &&
+            (continuationOnlySpan(Med, Continuation, Candidate.Range.End) ||
+             (Cxx.IsSynchronous &&
+              spanMakesNoCall(Med, Continuation, Candidate.Range.End))))
+          End = Continuation;
+    }
+    Candidate.Range.End = End;
+  }
+}
+
 /// Every object an FH3/FH4 frame constructs has an unwind action: the
 /// cleanup that runs while an exception leaves the object's lifetime.  Each
 /// becomes a scope of its own over the IPs where the object is live, which
@@ -1909,6 +2006,7 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
     addRegistrationCandidates(EH, Registration, Candidates, Rejected);
     addCxxCandidates(EH, Med, Image, Registration, Candidates, Rejected);
     addCxxCleanupOnlyCandidates(EH, Registration, Candidates, Rejected);
+    endCxxScopesAtCatchContinuations(EH, Med, Candidates);
     addItaniumCandidates(EH, Candidates, Rejected);
   } else {
     Rejected += EH.SEH ? static_cast<unsigned>(EH.SEH->Scopes.size()) : 0;

@@ -566,8 +566,8 @@ enum class Intrinsic : uint16_t {
   Id = Value, RecordId = RecordValue,
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.def"
 
-#define NEVERD_RISCV_CYCLE(Id, Value, ...) Id = Value,
-#include "neverd/ir/intrinsics/RISCV/RISCVCycle.def"
+#define NEVERD_RISCV_COUNTER(Id, Value, ...) Id = Value,
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
 #define NEVERD_PPC_VMX(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
 
@@ -616,7 +616,11 @@ enum class X86SystemStateKind : uint8_t {
   LockedLogic,
   LockedBit,
   StreamStore128,
-  TlbSync
+  TlbSync,
+  ShadowAdvance,
+  ShadowTokenCarry,
+  ShadowRestore = ShadowTokenCarry,
+  ShadowSave
 };
 
 struct X86SystemStateContract {
@@ -1364,6 +1368,9 @@ constexpr bool intrinsicMemoryAddressSpaceShapeIsValid(
     // [id, effective-address] -> ZF, or no output once ZF is dead.
     return NumInputs == 2 && (OutputSize == 1 || OutputSize == 0) &&
            AddressSize == 8;
+  case Intrinsic::CetRstorssp:
+  case Intrinsic::CetClrssbsy:
+    return NumInputs == 2 && OutputSize == 1 && AddressSize == 8;
   case Intrinsic::CetWrss:
   case Intrinsic::CetWruss:
     // [id, effective-address, scalar-source].  The source's NdVar width is

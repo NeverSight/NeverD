@@ -93,7 +93,7 @@ void reportHighFlowOracle(const HighFunc &Func, const MedFunc &Med,
     return isTerminatingHighCall(*Call) || (*Call)->DoesNotReturn ||
            (!Callee.empty() && (NoReturn.count(Callee) ||
                                 ((*Call)->IntrinsicId == Intrinsic::None &&
-                                 libc::isNoReturnFunction(Callee))));
+                                 libc::isNoReturnWhereverDefined(Callee))));
   });
   if (!G.Complete) {
     std::fprintf(stderr, "FLOWORACLE stage=%s entry=%llx incomplete\n",

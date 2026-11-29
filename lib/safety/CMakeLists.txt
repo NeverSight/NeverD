@@ -17,6 +17,8 @@ add_neverd_component_library(NeverDSafety
   ObjectModel.cpp
   HuntEngine.cpp
   AllocLifetime.cpp
+  IndexedReadOutput.cpp
+  IndexedCallCopy.cpp
   SafetyScan.cpp
   Safety.cpp
 

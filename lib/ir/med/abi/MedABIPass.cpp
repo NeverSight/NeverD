@@ -786,6 +786,21 @@ boundFloatingCallArguments(const MedOp &Op, Arch A, BinaryFormat F) {
                                             : std::nullopt;
 }
 
+/// Whether a call to \p Target reaches a C library routine its tables or
+/// prototype declare variadic, through the import's stub or slot.
+static bool variadicLibraryImport(const BinaryImage *Img, va_t Target) {
+  if (!Img)
+    return false;
+  const std::string Import = importCalleeCName(*Img, Target);
+  if (Import.empty())
+    return false;
+  if (const libc::LibCPrototype *Prototype =
+          libc::libcPrototype(Import, Img->abiFormat()))
+    return Prototype->Variadic;
+  return libc::isKnownFunction(Import) &&
+         libc::varArgFixedCount(Import, libc::libcVariantOf(*Img)) > 0;
+}
+
 bool recoveredVariadicVectorArgument(const MedCallInfo &Call, size_t Index,
                                      Arch A, BinaryFormat F) {
   const bool SeparateBanks =
@@ -2340,15 +2355,18 @@ void recoverCallAbi(
         return UndefinedScratchSlots &&
                holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Stored);
       };
-      // An AArch64 routine of the image that takes no more arguments than
-      // the registers hold reads no stack argument: what is stored below its
-      // call fills this function's frame, as an exception entry saves the
-      // interrupted registers there before it calls a handler.
+      // A local AArch64 callee can fit its full signature in registers.
+      // A Win64 callee's entry summary can also prove that it reads no
+      // stack slots, including when only its caller was selected. A saved
+      // register can occupy the first slot above the Win64 home area.
       const bool NoStackParameters =
-          TheArch == Arch::AArch64 && !CI.IsIndirect && !IsRelocExtern &&
-          !IsDirectImport && !UseExternalArity && !HeaderVariadic &&
-          !OpenVariadicArity && CalleeRegArgs >= 0 && CalleeArgs >= 0 &&
-          CalleeArgs <= static_cast<int>(IntParamRegs.size());
+          !CI.IsIndirect && !IsRelocExtern && !IsDirectImport &&
+          !UseExternalArity && !HeaderVariadic && !OpenVariadicArity &&
+          CalleeArgs <= static_cast<int>(IntParamRegs.size()) &&
+          ((TheArch == Arch::AArch64 && CalleeRegArgs >= 0 &&
+            CalleeArgs >= 0) ||
+           (Func.CC == CallingConv::Win64 && SummarizedIntegerOperands &&
+            Op.CalleeStackArgs == 0 && !CI.ArgumentsInCalleeRegisterOrder));
 
       // A value spilled to the call frame before the call (an outgoing `push` /
       // `str [sp,#k]` landing at or above the call SP) means the ABI has run
@@ -3672,10 +3690,14 @@ void recoverCallAbi(
         // A variadic callee that saves the vector registers (System V) reads
         // as many as the call's AL counts.  Past them a register holds what
         // earlier code left there, which the call passes on no more than
-        // HighIR's scan takes it (an unknown count bounds nothing).
+        // HighIR's scan takes it (an unknown count bounds nothing).  A C
+        // library's variadic routine is one, as its tables or prototype say:
+        // gawk's `xor eax, eax` before `sscanf` passes no vector, whatever an
+        // earlier conversion left in XMM0.
         if (!CI.IsIndirect && Op.VariadicVectorCount >= 0 &&
-            VectorArgumentCallees &&
-            VectorArgumentCallees->count(CI.TargetAddr))
+            ((VectorArgumentCallees &&
+              VectorArgumentCallees->count(CI.TargetAddr)) ||
+             variadicLibraryImport(Img, CI.TargetAddr)))
           FPLimit = std::min<int>(FPLimit, Op.VariadicVectorCount);
         // Width and count of FP arguments a pure tail-call forwarder passes
         // straight through.  External libc callees are NOT in CalleeFPArity

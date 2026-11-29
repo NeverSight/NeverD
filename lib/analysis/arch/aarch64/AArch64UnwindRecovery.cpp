@@ -89,24 +89,148 @@ bool wide(unsigned R) {
          R == AARCH64_REG_XZR || (R >= AARCH64_REG_X0 && R <= AARCH64_REG_X28);
 }
 
+// Min and Max fill unknown bits with zero and one respectively. Extension
+// and fixed shifts only select, replicate or discard bits. Their results
+// agree for all incoming values exactly when both completions agree.
+struct IndexBits {
+  uint64_t Min = 0;
+  uint64_t Max = UINT64_MAX;
+  bool operator==(const IndexBits &) const = default;
+
+  static IndexBits constant(uint64_t V) { return {V, V}; }
+
+  std::optional<int64_t> offset(auto Transform) const {
+    const std::optional<int64_t> Result = Transform(Min);
+    if (Min != Max && Result != Transform(Max))
+      return std::nullopt;
+    return Result;
+  }
+};
+
 struct Value {
   std::optional<int64_t> StackOffset;
   std::optional<va_t> CodeAddress;
-  std::optional<uint64_t> Constant;
+  IndexBits Index;
   std::optional<unsigned> IncomingRegister;
   std::optional<AArch64ReturnAddressState> Return;
   bool operator==(const Value &) const = default;
 };
 
-// Different signing instructions can reach the same PC. Preserve only the
-// relation that holds on every path between live LR and a full-width GPR.
+// Low bytes of a GPR may still denote part of the signing PC after an
+// extraction. First identifies the position in the original signing PC.
+struct SigningBytes {
+  unsigned First = 0, Count = 0;
+  bool operator==(const SigningBytes &) const = default;
+
+  SigningBytes extract(unsigned Skip, unsigned Width) const {
+    return Skip < Count
+               ? SigningBytes{First + Skip, std::min(Width, Count - Skip)}
+               : SigningBytes{};
+  }
+  SigningBytes common(SigningBytes Other) const {
+    return Count && Other.Count && First == Other.First
+               ? SigningBytes{First, std::min(Count, Other.Count)}
+               : SigningBytes{};
+  }
+};
+
+// Different signing instructions can reach the same PC. Track the GPRs and
+// frame bytes that match the live LR's signing address on every incoming path.
 struct SigningModifiers {
+  static constexpr uint8_t AllBytes =
+      llvm::maskTrailingOnes<uint8_t>(kRegisterBytes);
+  struct Slot {
+    int64_t Offset;
+    uint8_t Mask;
+    bool operator==(const Slot &) const = default;
+  };
+
   AArch64RAKey Key = AArch64RAKey::A;
   uint32_t Registers = 0;
   llvm::SmallVector<va_t, 2> SigningPCs;
-  llvm::SmallVector<int64_t, 0> Slots;
+  llvm::SmallVector<Slot, 0> Slots;
 
-  bool hasCarrier() const { return Registers || !Slots.empty(); }
+  // Full GPRs use the bitset above. Only extracted registers need entries.
+  llvm::SmallVector<std::pair<unsigned, SigningBytes>, 0> Fragments;
+
+  bool hasEvidence() const {
+    return Registers || !Slots.empty() || !Fragments.empty();
+  }
+  SigningBytes registerBytes(unsigned R) const {
+    if (Registers & (uint32_t(1) << R))
+      return {0, kRegisterBytes};
+    for (const auto &[Reg, Bytes] : Fragments)
+      if (Reg == R)
+        return Bytes;
+    return {};
+  }
+  void setRegister(unsigned R, SigningBytes Bytes = {}) {
+    const uint32_t Mask = uint32_t(1) << R;
+    Registers &= ~Mask;
+    if (Bytes.Count == kRegisterBytes)
+      Registers |= Mask;
+    if (Fragments.empty() && (!Bytes.Count || Bytes.Count == kRegisterBytes))
+      return;
+    auto It =
+        llvm::lower_bound(Fragments, R, [](const auto &Item, unsigned Reg) {
+          return Item.first < Reg;
+        });
+    if (Bytes.Count && Bytes.Count < kRegisterBytes) {
+      if (It == Fragments.end() || It->first != R)
+        Fragments.insert(It, {R, Bytes});
+      else
+        It->second = Bytes;
+    } else if (It != Fragments.end() && It->first == R)
+      Fragments.erase(It);
+  }
+  void intersectRegisters(const SigningModifiers &Other) {
+    if (Fragments.empty() && Other.Fragments.empty()) {
+      Registers &= Other.Registers;
+      return;
+    }
+    for (unsigned R = 0; R < kLR; ++R)
+      setRegister(R, registerBytes(R).common(Other.registerBytes(R)));
+  }
+  SigningBytes stackBytes(int64_t At, unsigned Width) const {
+    SigningBytes Best;
+    for (const auto &Cell : Slots) {
+      const uint64_t Delta = uint64_t(At) - uint64_t(Cell.Offset);
+      if (At < Cell.Offset || Delta >= kRegisterBytes)
+        continue;
+      const unsigned Count = std::countr_one(unsigned(Cell.Mask) >> Delta);
+      if (Count > Best.Count) {
+        Best = {unsigned(Delta), std::min(Width, Count)};
+        if (Best.Count == Width)
+          break;
+      }
+    }
+    return Best;
+  }
+  uint8_t slotMask(int64_t Offset) const {
+    for (auto &Cell : Slots)
+      if (Cell.Offset == Offset)
+        return Cell.Mask;
+    return 0;
+  }
+  std::optional<int64_t> completeSlot() const {
+    for (auto &Cell : Slots)
+      if (Cell.Mask == AllBytes)
+        return Cell.Offset;
+    return std::nullopt;
+  }
+  void intersectSlots(auto MaskAt) {
+    for (auto &Cell : Slots)
+      Cell.Mask &= MaskAt(Cell.Offset);
+    llvm::erase_if(Slots, [](const Slot &Cell) { return !Cell.Mask; });
+  }
+  void recordBytes(int64_t Offset, uint8_t Mask = AllBytes) {
+    for (auto &Cell : Slots)
+      if (Cell.Offset == Offset) {
+        Cell.Mask |= Mask;
+        return;
+      }
+    Slots.push_back({Offset, Mask});
+  }
   bool operator==(const SigningModifiers &) const = default;
 };
 
@@ -128,44 +252,60 @@ bool intersect(std::optional<T> &A, const std::optional<T> &B) {
 bool intersect(Value &A, const Value &B) {
   bool Changed = intersect(A.StackOffset, B.StackOffset);
   Changed |= intersect(A.CodeAddress, B.CodeAddress);
-  Changed |= intersect(A.Constant, B.Constant);
+  const IndexBits Common{A.Index.Min & B.Index.Min, A.Index.Max | B.Index.Max};
+  Changed |= A.Index != Common;
+  A.Index = Common;
   Changed |= intersect(A.IncomingRegister, B.IncomingRegister);
   Changed |= intersect(A.Return, B.Return);
   return Changed;
 }
 
-SigningModifiers signingModifiers(const State &S) {
-  auto Result = S.Modifiers;
+std::optional<va_t> liveSigningPC(const State &S) {
   const auto &LR = S.Registers[kLR].Return;
   if (LR && LR->Kind == AArch64RASigningKind::SPAndPC &&
-      LR->Recipe == AArch64RARecipe::NonHintPAuthLR && LR->SigningPC) {
-    Result.Key = LR->Key;
+      LR->Recipe == AArch64RARecipe::NonHintPAuthLR)
+    return LR->SigningPC;
+  return std::nullopt;
+}
+
+SigningBytes signingBytes(const State &S, unsigned R) {
+  if (const auto PC = S.Registers[R].CodeAddress; PC && PC == liveSigningPC(S))
+    return {0, kRegisterBytes};
+  return S.Modifiers.registerBytes(R);
+}
+
+SigningModifiers signingModifiers(const State &S) {
+  auto Result = S.Modifiers;
+  if (const auto PC = liveSigningPC(S)) {
+    Result.Key = S.Registers[kLR].Return->Key;
     for (unsigned R = 0; R < kLR; ++R)
-      if (S.Registers[R].CodeAddress == LR->SigningPC)
-        Result.Registers |= uint32_t(1) << R;
+      if (S.Registers[R].CodeAddress == PC)
+        Result.setRegister(R, {0, kRegisterBytes});
     if (auto SP = S.Registers[kSP].StackOffset)
       for (auto It = S.Stack.lower_bound(*SP);
            It != S.Stack.end() && It->first <= -int(kRegisterBytes); ++It)
-        if (It->second.CodeAddress == LR->SigningPC &&
-            !llvm::is_contained(Result.Slots, It->first))
-          Result.Slots.push_back(It->first);
-    if (Result.hasCarrier())
-      Result.SigningPCs.assign(1, *LR->SigningPC);
+        if (It->second.CodeAddress == PC)
+          Result.recordBytes(It->first);
+    if (Result.hasEvidence())
+      Result.SigningPCs.assign(1, *PC);
   }
   return Result;
 }
 
 bool merge(State &A, const State &B) {
   bool Changed = intersect(A.PACM, B.PACM);
-  if (A.Modifiers.hasCarrier() || B.Modifiers.hasCarrier() ||
+  if (A.Modifiers.hasEvidence() || B.Modifiers.hasEvidence() ||
       A.Registers[kLR].Return != B.Registers[kLR].Return) {
     auto Common = signingModifiers(A);
     const auto Other = signingModifiers(B);
-    Common.Registers &= Common.Key == Other.Key ? Other.Registers : 0;
-    llvm::erase_if(Common.Slots, [&](int64_t Slot) {
-      return Common.Key != Other.Key || !llvm::is_contained(Other.Slots, Slot);
+    if (Common.Key != Other.Key)
+      Common = {};
+    else
+      Common.intersectRegisters(Other);
+    Common.intersectSlots([&](int64_t Offset) {
+      return Common.Key == Other.Key ? Other.slotMask(Offset) : 0;
     });
-    if (Common.hasCarrier()) {
+    if (Common.hasEvidence()) {
       for (va_t PC : Other.SigningPCs) {
         auto It = llvm::lower_bound(Common.SigningPCs, PC);
         if (It == Common.SigningPCs.end() || *It != PC)
@@ -331,7 +471,7 @@ bool pointerOperation(State &S, const State &Before, uint32_t Word, va_t PC) {
     if (Dest == kLR)
       S.Modifiers = {};
     else
-      S.Modifiers.Registers &= ~(uint32_t(1) << Dest);
+      S.Modifiers.setRegister(Dest);
     if (Dest != kLR || Modifier != Operand::SP || !Before.PACM)
       return;
     const auto Op = *aarch64PAuthOperation(Id);
@@ -360,7 +500,7 @@ bool pointerOperation(State &S, const State &Before, uint32_t Word, va_t PC) {
   }
   const auto UpdateExplicit = [&](Intrinsic Id, Operand Pointer, Operand Mod2) {
     if (Pointer != Operand::X30) {
-      S.Modifiers.Registers &= ~(uint32_t(1) << kHintDestination);
+      S.Modifiers.setRegister(kHintDestination);
       S.Registers[kHintDestination] = {};
       return;
     }
@@ -452,21 +592,45 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
     else
       for (auto &[Offset, Cell] : S.Stack) {
         Cell.CodeAddress.reset();
-        Cell.Constant.reset();
+        Cell.Index = {};
       }
   };
+  if (Bytes && Bytes < kRegisterBytes && liveSigningPC(S))
+    S.Modifiers = signingModifiers(S);
   const auto DiscardOverlapping = [&](int64_t Address, unsigned Size) {
-    const auto Overlaps = [&](int64_t Cell) {
-      return Cell <= Address
-                 ? uint64_t(Address) - uint64_t(Cell) < kRegisterBytes
-                 : uint64_t(Cell) - uint64_t(Address) < Size;
+    // Compare distances before narrowing them. End addresses could overflow.
+    const auto Overwritten = [&](int64_t Cell,
+                                 unsigned BitsPerByte) -> uint64_t {
+      const uint64_t Start = Cell < Address ? uint64_t(Address) - Cell : 0;
+      const uint64_t Skip = Cell > Address ? uint64_t(Cell) - Address : 0;
+      if (Start >= kRegisterBytes || Skip >= Size)
+        return 0;
+      const unsigned Count =
+          std::min(kRegisterBytes - unsigned(Start), Size - unsigned(Skip));
+      return llvm::maskTrailingOnes<uint64_t>(Count * BitsPerByte)
+             << (Start * BitsPerByte);
     };
-    llvm::erase_if(S.Modifiers.Slots, Overlaps);
+    // Partial signing cells are evidence only for subsequent repairs. The
+    // unwinder can expose a slot only when every byte matches the live signer.
+    S.Modifiers.intersectSlots(
+        [&](int64_t Offset) { return ~Overwritten(Offset, 1); });
     for (auto It = S.Stack.begin(); It != S.Stack.end();) {
-      if (Overlaps(It->first))
-        It = S.Stack.erase(It);
-      else
+      const uint64_t Mask = Overwritten(It->first, CHAR_BIT);
+      if (!Mask) {
         ++It;
+        continue;
+      }
+      // Keep undisturbed numeric bits in Darwin's little-endian stack cells.
+      if (It->second.Index != IndexBits{}) {
+        const IndexBits Remaining{It->second.Index.Min & ~Mask,
+                                  It->second.Index.Max | Mask};
+        if (Remaining != IndexBits{}) {
+          It->second = Value{.Index = Remaining};
+          ++It;
+          continue;
+        }
+      }
+      It = S.Stack.erase(It);
     }
   };
   const auto Ops = llvm::ArrayRef(D.operands, D.op_count);
@@ -484,13 +648,13 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
     const auto BaseOffset = Before.Registers[*Base].StackOffset;
     if (BaseOffset && AddressOp && AddressOp->hasRegisterIndex()) {
       const auto IndexReg = AddressOp->index();
-      const auto IndexValue = IndexReg == kAddressMemoryRegisterMask
-                                  ? std::optional<uint64_t>(0)
-                                  : Before.Registers[IndexReg].Constant;
-      if (IndexValue)
-        Address =
-            add(BaseOffset,
-                static_cast<int64_t>(AddressOp->addressOffset(*IndexValue)));
+      const auto Index = IndexReg == kAddressMemoryRegisterMask
+                             ? IndexBits::constant(0)
+                             : Before.Registers[IndexReg].Index;
+      if (auto Delta = Index.offset([&](uint64_t Bits) {
+            return int64_t(AddressOp->addressOffset(Bits));
+          }))
+        Address = add(BaseOffset, *Delta);
     } else if (Op.mem.index == AARCH64_REG_INVALID) {
       Address = add(BaseOffset, D.post_index ? 0 : Op.mem.disp);
     }
@@ -539,8 +703,6 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
       }
       if (Store)
         DiscardOverlapping(*Slot, Bytes);
-      const auto GPR =
-          wide(Reg) && Bytes == kRegisterBytes ? reg(Reg) : std::nullopt;
       const auto SP = Before.Registers[kSP].StackOffset;
       // A pre-indexed allocation makes its new slot live at this instruction.
       const auto Lower = Store && I.Raw->detail->writeback && *Base == kSP
@@ -548,20 +710,48 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
                              : SP;
       const bool Active =
           Lower && *Slot >= *Lower && *Slot <= -int(kRegisterBytes);
-      if (Accesses && (Store || GPR))
-        Accesses->push_back({Store, Slot, Bytes, Active ? GPR : std::nullopt});
-      if (GPR && *GPR < kLR && Active) {
-        if (Store && (Before.Modifiers.Registers & (uint32_t(1) << *GPR)))
-          S.Modifiers.Slots.push_back(*Slot);
-        if (Load && llvm::is_contained(Before.Modifiers.Slots, *Slot))
-          S.Modifiers.Registers |= uint32_t(1) << *GPR;
+      const auto Physical = reg(Reg);
+      const bool ActiveTransfer =
+          Lower && *Slot >= *Lower && *Slot <= -int(Bytes);
+      const auto Operand =
+          ActiveTransfer && Bytes <= kRegisterBytes ? Physical : std::nullopt;
+      auto WholeRegister =
+          wide(Reg) && Bytes == kRegisterBytes ? Operand : std::nullopt;
+      std::optional<int64_t> Completed;
+      if (Operand && *Operand < kLR &&
+          (Before.Modifiers.hasEvidence() || liveSigningPC(Before))) {
+        if (Store) {
+          const auto Source = signingBytes(Before, *Operand);
+          const auto Part = Source.extract(0, Bytes);
+          const auto Cell = add(Slot, -int(Part.First));
+          if (Part.Count && Cell && *Cell >= *Lower &&
+              *Cell <= -int(kRegisterBytes)) {
+            S.Modifiers.recordBytes(*Cell,
+                                    llvm::maskTrailingOnes<uint8_t>(Part.Count)
+                                        << Part.First);
+            if (Part.Count < kRegisterBytes &&
+                S.Modifiers.slotMask(*Cell) == SigningModifiers::AllBytes) {
+              Completed = Cell;
+              if (Source.Count == kRegisterBytes)
+                WholeRegister = Operand;
+            }
+          }
+        } else {
+          // Read only consecutive, known lanes. A hole terminates the proof
+          // even when some later bytes happen to have the expected value.
+          S.Modifiers.setRegister(*Operand,
+                                  S.Modifiers.stackBytes(*Slot, Bytes));
+        }
       }
+      if (Accesses && (Store || Operand))
+        Accesses->push_back(
+            {Store, Slot, Bytes, WholeRegister, Operand, Completed});
       const auto Transfer = [&](unsigned R, int64_t Offset) {
         if (Store) {
           auto Cell = Before.Registers[R];
           if (!Active) {
             Cell.CodeAddress.reset();
-            Cell.Constant.reset();
+            Cell.Index = {};
           }
           if (Cell != Value{})
             S.Stack[Offset] = Cell;
@@ -603,6 +793,71 @@ void clobberCallState(State &S) {
   discardInactiveStack(S);
 }
 
+std::optional<int64_t> operandOffset(const cs_aarch64_op &Op, uint64_t Bits) {
+  if (Op.type == AARCH64_OP_REG) {
+    switch (Op.ext) {
+    case AARCH64_EXT_INVALID:
+      break;
+#define NEVERD_A64_EXTEND(Name, Bytes, Signed, Spelling)                       \
+  case AARCH64_EXT_##Name:                                                     \
+    Bits = Signed ? uint64_t(llvm::SignExtend64(Bits, Bytes * CHAR_BIT))       \
+                  : Bits & llvm::maskTrailingOnes<uint64_t>(Bytes * CHAR_BIT); \
+    break;
+#include "neverd/decode/AArch64/AArch64RegisterExtend.def"
+    default:
+      return std::nullopt;
+    }
+  }
+  switch (Op.shift.type) {
+  case AARCH64_SFT_INVALID:
+    return int64_t(Bits);
+  case AARCH64_SFT_LSL:
+    return int64_t(Bits << Op.shift.value);
+  case AARCH64_SFT_LSR:
+    return int64_t(Bits >> Op.shift.value);
+  case AARCH64_SFT_ASR:
+    return int64_t(Bits) >> Op.shift.value;
+  default:
+    return std::nullopt;
+  }
+}
+
+std::optional<int64_t> addressDelta(const cs_aarch64_op &Op,
+                                    const State &Before) {
+  if (Op.type == AARCH64_OP_IMM)
+    return operandOffset(Op, Op.imm);
+  if (Op.type == AARCH64_OP_REG)
+    if (const auto R = reg(Op.reg))
+      return Before.Registers[*R].Index.offset(
+          [&](uint64_t Bits) { return operandOffset(Op, Bits); });
+  return std::nullopt;
+}
+
+void adjustAddress(Value &Dest, const Value &Base, const cs_aarch64_op &Index,
+                   const State &Before, bool Subtract) {
+  if (!Base.StackOffset && !Base.CodeAddress)
+    return;
+  const auto Delta = addressDelta(Index, Before);
+  if (!Delta)
+    return;
+  if (Base.StackOffset) {
+    int64_t Offset;
+    const bool Overflow =
+        Subtract ? llvm::SubOverflow(*Base.StackOffset, *Delta, Offset)
+                 : llvm::AddOverflow(*Base.StackOffset, *Delta, Offset);
+    if (!Overflow)
+      Dest.StackOffset = Offset;
+  }
+  if (Base.CodeAddress) {
+    const uint64_t Magnitude = llvm::AbsoluteValue(*Delta);
+    const bool Backward = Subtract != (*Delta < 0);
+    if (Backward ? *Base.CodeAddress >= Magnitude
+                 : Magnitude <= UINT64_MAX - *Base.CodeAddress)
+      Dest.CodeAddress = Backward ? *Base.CodeAddress - Magnitude
+                                  : *Base.CodeAddress + Magnitude;
+  }
+}
+
 bool transfer(State &S, const State &Before, Decoder &Decode,
               const DecodedInsn &I, const BinaryImage &Image,
               llvm::SmallVectorImpl<AArch64FrameAccess> *Accesses) {
@@ -619,7 +874,7 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
       if (*Number == kLR)
         S.Modifiers = {};
       else
-        S.Modifiers.Registers &= ~(uint32_t(1) << *Number);
+        S.Modifiers.setRegister(*Number);
     } else if (const auto D = preservedDSlot(R)) {
       S.Registers[*D] = {};
       S.Registers[*D + NDArm64ePreservedDCount] = {};
@@ -663,48 +918,66 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
     if (const auto R = reg(Ops.front().reg))
       S.Registers[*R].CodeAddress =
           machORebasedLiteralAddress(Image, Word, I.Addr);
-  if (I.Raw->alias_id == AARCH64_INS_ALIAS_MOV && Ops.size() == 2 &&
-      Ops[0].type == AARCH64_OP_REG && Ops[1].type == AARCH64_OP_IMM)
-    if (const auto R = reg(Ops[0].reg); R && *R < kSP)
-      S.Registers[*R].Constant =
-          wide(Ops[0].reg) ? uint64_t(Ops[1].imm) : uint32_t(Ops[1].imm);
-  if (const auto Copy = neverd::aarch64::fullWidthRegisterCopy(I)) {
-    const auto Dest = *reg(Copy->first), Src = *reg(Copy->second);
-    S.Registers[Dest] = Before.Registers[Src];
-    if (Dest == kLR && Src == kLR)
-      S.Modifiers = Before.Modifiers;
-    if (Dest < kLR && (Before.Modifiers.Registers & (uint32_t(1) << Src)))
-      S.Modifiers.Registers |= uint32_t(1) << Dest;
-  }
-  if ((I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_SUB) && Ops.size() == 3 &&
-      Ops[0].type == AARCH64_OP_REG && Ops[1].type == AARCH64_OP_REG &&
-      Ops[2].type == AARCH64_OP_IMM && (!Ops[2].shift.value || !Ops[2].imm) &&
-      wide(Ops[0].reg) && wide(Ops[1].reg)) {
-    const auto Dest = reg(Ops[0].reg), Src = reg(Ops[1].reg);
-    if (Dest && Src && Ops[2].imm > 0) {
-      const auto &Base = Before.Registers[*Src];
-      const uint64_t Magnitude = Ops[2].imm;
-      const bool Subtract = I.Id == AARCH64_INS_SUB;
-      S.Registers[*Dest].StackOffset =
-          add(Base.StackOffset, Subtract ? -Ops[2].imm : Ops[2].imm);
-      if (Base.CodeAddress &&
-          (Subtract ? *Base.CodeAddress >= Magnitude
-                    : Magnitude <= UINT64_MAX - *Base.CodeAddress))
-        S.Registers[*Dest].CodeAddress = Subtract
-                                             ? *Base.CodeAddress - Magnitude
-                                             : *Base.CodeAddress + Magnitude;
+  if ((I.Raw->alias_id == AARCH64_INS_ALIAS_MOV || I.Id == AARCH64_INS_MOV) &&
+      Ops.size() == 2 && Ops[0].type == AARCH64_OP_REG)
+    if (const auto R = reg(Ops[0].reg); R && *R < kSP) {
+      if (Ops[1].type == AARCH64_OP_IMM)
+        S.Registers[*R].Index = IndexBits::constant(
+            wide(Ops[0].reg) ? uint64_t(Ops[1].imm) : uint32_t(Ops[1].imm));
+      else if (!wide(Ops[0].reg) && Ops[1].type == AARCH64_OP_REG &&
+               !Ops[1].shift.value && Ops[1].ext == AARCH64_EXT_INVALID) {
+        // A W copy zero-extends numeric bits and discards pointer provenance.
+        if (const auto Src = reg(Ops[1].reg)) {
+          const auto Index = Before.Registers[*Src].Index;
+          S.Registers[*R].Index = {uint32_t(Index.Min), uint32_t(Index.Max)};
+        } else if (Ops[1].reg == AARCH64_REG_WZR)
+          S.Registers[*R].Index = IndexBits::constant(0);
+      }
     }
+  if (const auto Copy = neverd::aarch64::fullWidthRegisterTransfer(I)) {
+    const auto Dest = *reg(Copy->Destination), First = *reg(Copy->First),
+               Second = *reg(Copy->Second);
+    S.Registers[Dest] = Before.Registers[First];
+    if (First != Second)
+      intersect(S.Registers[Dest], Before.Registers[Second]);
+    if (Dest == kLR && First == kLR && Second == kLR)
+      S.Modifiers = Before.Modifiers;
+    if (Dest < kLR)
+      S.Modifiers.setRegister(
+          Dest,
+          signingBytes(Before, First).common(signingBytes(Before, Second)));
+  } else if (auto Extract = neverd::aarch64::registerByteExtract(I)) {
+    const auto Dest = reg(Extract->Destination), Src = reg(Extract->Source);
+    if (Dest && *Dest < kLR && Src)
+      S.Modifiers.setRegister(
+          *Dest,
+          signingBytes(Before, *Src).extract(Extract->First, Extract->Count));
+  }
+  const bool Subtract = I.Id == AARCH64_INS_SUB || I.Id == AARCH64_INS_SUBS;
+  if ((Subtract || I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS) &&
+      Ops.size() == 3 && Ops[0].type == AARCH64_OP_REG &&
+      Ops[1].type == AARCH64_OP_REG && wide(Ops[0].reg) && wide(Ops[1].reg)) {
+    const auto Dest = reg(Ops[0].reg), Src = reg(Ops[1].reg);
+    if (Dest && Src)
+      adjustAddress(S.Registers[*Dest], Before.Registers[*Src], Ops[2], Before,
+                    Subtract);
   }
   memory(S, Before, I, Accesses);
+  if (S.Modifiers.SigningPCs.empty() && S.Modifiers.hasEvidence())
+    if (const auto PC = liveSigningPC(S)) {
+      S.Modifiers.Key = S.Registers[kLR].Return->Key;
+      S.Modifiers.SigningPCs.push_back(*PC);
+    }
   if (S.Registers[kSP].StackOffset != Before.Registers[kSP].StackOffset) {
     const auto SP = S.Registers[kSP].StackOffset;
-    llvm::erase_if(S.Modifiers.Slots,
-                   [&](int64_t Slot) { return !SP || Slot < *SP; });
+    llvm::erase_if(S.Modifiers.Slots, [&](const SigningModifiers::Slot &Slot) {
+      return !SP || Slot.Offset < *SP;
+    });
     // A released cell cannot re-establish a signing address on reallocation.
     const auto End = SP ? S.Stack.lower_bound(*SP) : S.Stack.end();
     for (auto It = S.Stack.begin(); It != End; ++It) {
       It->second.CodeAddress.reset();
-      It->second.Constant.reset();
+      It->second.Index = {};
     }
   }
   if (cs_insn_group(Decode.getHandle(), I.Raw, CS_GRP_CALL))
@@ -745,7 +1018,8 @@ FrameRow instructionFrameRow(const State &S, const FrameRow *Declared,
     const auto Holds = [&](const Value &V) {
       return R == kLR ? V.Return.has_value() : V.IncomingRegister == R;
     };
-    if (Holds(S.Registers[R]) || (R == kLR && S.Modifiers.hasCarrier()))
+    if (Holds(S.Registers[R]) ||
+        (R == kLR && (S.Modifiers.Registers || S.Modifiers.completeSlot())))
       continue;
     auto &Rule = Row.Registers[R];
     Rule.Location = AArch64UnwindRegister::Undefined;
@@ -992,7 +1266,8 @@ llvm::Expected<std::vector<AArch64RecoveredUnwindRow>> recoverImplicitFrame(
     const BinaryImage &Image, const ExceptionFunction &Function,
     llvm::ArrayRef<va_t> Roots, const AArch64UnwindRecoveryLimits &Limits,
     const AArch64ClassicReturnCFI *Source = nullptr,
-    AArch64FrameAccesses *Accesses = nullptr) {
+    AArch64FrameAccesses *Accesses = nullptr,
+    llvm::SmallVectorImpl<va_t> *UnsignedLRSites = nullptr) {
   const auto Start = Function.CodeRange.Begin;
   const uint64_t Size = Function.Dwarf ? Function.Dwarf->AddressRange
                                        : Function.Compact->CodeRange.size();
@@ -1272,6 +1547,18 @@ llvm::Expected<std::vector<AArch64RecoveredUnwindRow>> recoverImplicitFrame(
       Queue(Index + 1, After);
     }
   }
+  if (UnsignedLRSites) {
+    llvm::erase_if(*UnsignedLRSites, [&](va_t PC) {
+      const auto Offset = PC - Start;
+      if (Offset >= Size || Offset % neverd::aarch64::kInsnSize)
+        return true;
+      const State *At = StateAt(Offset / neverd::aarch64::kInsnSize);
+      if (!At)
+        return true;
+      const auto &LR = At->Registers[kLR].Return;
+      return !LR || LR->Kind != AArch64RASigningKind::Unsigned;
+    });
+  }
   // At an unreachable word only a declared CFI transition can change the
   // row. End every reached run explicitly so a gap never inherits its LR.
   llvm::SmallVector<size_t> Boundaries;
@@ -1304,15 +1591,15 @@ llvm::Expected<std::vector<AArch64RecoveredUnwindRow>> recoverImplicitFrame(
       Rule = instructionFrameRow(
           S, Declared, Function.Compact ? &*Function.Compact : nullptr);
       Signing = savedReturn(S, Rule);
-      if (!Signing && Rule.CFARegister && S.Modifiers.hasCarrier() &&
-          Rule.Registers[kLR].Location == AArch64UnwindRegister::SameValue)
-        Live.emplace(S.Modifiers.Registers
-                         ? unsigned(std::countr_zero(S.Modifiers.Registers))
-                         : kRegisters,
-                     S.Modifiers.Key, S.Modifiers.SigningPCs,
-                     S.Modifiers.Slots.empty()
-                         ? std::nullopt
-                         : std::optional(S.Modifiers.Slots.front()));
+      if (!Signing && Rule.CFARegister &&
+          Rule.Registers[kLR].Location == AArch64UnwindRegister::SameValue) {
+        const auto Slot = S.Modifiers.completeSlot();
+        if (S.Modifiers.Registers || Slot)
+          Live.emplace(S.Modifiers.Registers
+                           ? unsigned(std::countr_zero(S.Modifiers.Registers))
+                           : kRegisters,
+                       S.Modifiers.Key, S.Modifiers.SigningPCs, Slot);
+      }
       // Local epilogue edges use the source unwind contract. Check that
       // every reached instruction also reproduces its effective source row.
       if (CheckSourceRows && !matchesClassicRow(S, *Declared, Signing,
@@ -1448,6 +1735,15 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
                            const ExceptionFunction &Function,
                            const AArch64UnwindRecoveryLimits &Limits,
                            AArch64FrameAccesses *Accesses) {
+  return recoverDarwinAArch64Unwind(Image, Function, Limits, Accesses, nullptr);
+}
+
+llvm::Expected<std::vector<AArch64RecoveredUnwindRow>>
+recoverDarwinAArch64Unwind(const BinaryImage &Image,
+                           const ExceptionFunction &Function,
+                           const AArch64UnwindRecoveryLimits &Limits,
+                           AArch64FrameAccesses *Accesses,
+                           llvm::SmallVectorImpl<va_t> *UnsignedLRSites) {
   const auto Range = Function.CodeRange;
   if (!Image.isArm64e() || Range.End <= Range.Begin)
     return fail(kProfile);
@@ -1463,15 +1759,19 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
     const auto Query = queryAArch64UnwindSigning(Image, Function, Range.Begin);
     if (implicitProfile(Image, Function, Query)) {
       auto Rows = recoverImplicitFrame(Image, Function, Roots, Limits, nullptr,
-                                       Accesses);
+                                       Accesses, UnsignedLRSites);
       if (!Rows || Forwarders.empty())
         return Rows;
       Base = std::move(*Rows);
     } else if (Forwarders.empty()) {
       return fail(kProfile);
     } else {
+      if (UnsignedLRSites)
+        UnsignedLRSites->clear();
       Base.emplace_back(); // Other entries have no instruction-derived row.
     }
+  } else if (UnsignedLRSites) {
+    UnsignedLRSites->clear();
   }
   std::vector<AArch64RecoveredUnwindRow> Rows;
   for (size_t I = 0; I < Roots.size(); ++I) {

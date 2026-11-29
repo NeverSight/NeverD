@@ -2816,10 +2816,11 @@ returns and stores of the address retain its original value.
 A full-width signed-PC modifier can also reach an authenticator through an
 active stack slot. The proof follows the slot relative to the caller's CFA
 through each predecessor, including a store on each arm before a join. A
-partial overwrite, a write that may alias the slot or a release and reuse of
-the slot invalidates that proof. An interruption while the only surviving
-copy is on the stack requires a bounded snapshot beginning at the interrupted
-SP. The five-argument `prepareDarwinArm64eSystemCaller` checks that the entire
+partial overwrite from an unrelated value invalidates the complete slot until
+the damaged bytes are restored. A write that may alias the slot or a release
+and reuse of its storage discards the slot's provenance. An interruption while
+the only surviving copy is on the stack requires a bounded snapshot beginning
+at the interrupted SP. The five-argument `prepareDarwinArm64eSystemCaller` checks that the entire
 slot is available and that its loaded value matches a proved signing PC at the
 image's load address.
 
@@ -2953,6 +2954,172 @@ the disabled-feature control for every inventory.
 [Hosted macOS Release](https://github.com/gmh5225/test_mac_intel/actions/runs/46143020794) ·
 [M4 export on Arm FVP](https://github.com/gmh5225/test_mac_intel/actions/runs/46143293586) ·
 [Hosted export on Arm FVP](https://github.com/gmh5225/test_mac_intel/actions/runs/46147038399)
+
+#### Cross-block copies, stack reuse and three authentication exits
+
+Two signing entries feed a diamond of full-width register copies, followed by
+three independently selectable authentication exits. The fixtures cover a loop
+backedge, selects with separately produced operands, and a backup modifier
+that survives the release of only part of a frame. After a full frame release,
+a later allocation requires a fresh store from a proven source. At the third
+exit an interrupted-stack check puts the other entry's valid signing PC into
+stale cells. The recovered row must select a cell that still belongs to the
+interrupted path.
+
+The unwinder intersects the facts of both possible CSEL operands. The
+publisher follows each operand back to its signing instruction on the same
+incoming path. A flag-setting arithmetic or logical copy preserves the source
+address for ordinary uses and computes NZCV. When multiple exits share a
+scratch register, the last preparation reaching each exit must match its LR.
+A physical clobber makes that scratch unavailable on the affected path.
+
+For multi-exit publication the forward analysis also checks the live LR before
+each contributing signer, after the frame dataflow has converged. A CFI rule
+may describe a separately saved return address. The input is refused when the
+live register at a signer has lost the caller's return or already holds a
+signature. Each other exit retains its own independently proved unwind row.
+
+On the M4 Max, all 68 valid direct publications succeeded and all 68 invalid
+attempts left no output. On the same inputs the prior development revision
+rejected 40 valid attempts, accepted 16 invalid attempts and produced incorrect
+exit rows for 20 original images. The regression checked 510 exit rows across
+original and published images, plus 136 interrupted stack snapshots in the
+original images.
+
+The Arm model ran all six combinations of signing path and exit for each of
+the 136 new original or published bodies. Across EL0, EL1 and the four
+EnPACM settings, the full inventory made 14,880 calls. Seven archived
+inventories and all eight disabled-feature controls also passed.
+[Qualification record](evidence/arm64e-cross-block-signing-2026-11-29.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46168244442)
+
+#### Nested loops and three authentication exits
+
+Each IA and IB fixture places the nested loop before all three exits or inside
+the third exit. The outer loop runs zero, one or three times. Each iteration
+runs the inner loop twice. The guest checks both counters, the selected exit,
+the returned address, both values stored by a pair and NZCV. Authentication
+uses the relocated signing PC while these ordinary results retain the source
+address.
+
+The original frame is interrupted at the inner backedge and before the third
+exit. Each stale cell is filled with the other entry's valid signing PC. A
+partial overwrite requires proof that each damaged byte was restored before
+the cell can identify the return modifier. An unknown indexed store or a
+released cell requires a new complete copy. A late
+overwrite on just the third exit leaves the first two unwind rows usable and
+prevents whole-image publication.
+
+The M4 Max passed all 420 Release cases. Independent O0 and O2 runs on
+the same 136 originals produced 172 valid images and refused 100 invalid
+attempts without output. The previous revision refused 120 valid attempts.
+The regression checked 1,182 exit rows, 272 backedge snapshots and
+272 third-exit snapshots. On Arm FVP the 8 EL0/EL1 and EnPACM configurations
+executed 49,536 calls to the new bodies. Eight archived inventories also passed.
+[Qualification record](evidence/arm64e-nested-signing-loops-2026-11-29.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46248606827)
+
+#### Early exits, continues and distinct loop backedges
+
+The loop-exit fixture selects the signing entry, loop route and authentication
+exit independently. It runs zero, one and three outer iterations. The inner
+loop can finish, break, skip its current iteration, continue the outer loop or
+leave directly through any of the three authentication exits. The model checks
+both the actual iteration count and a bit mask of the edges taken.
+
+These fixtures exercise full-width ADD and SUB frame addresses with a constant
+raw index on every incoming edge. Unwind recovery applies the operand's
+extension and shift before resolving a stack cell. The Mach-O publisher emits the same
+operand for the original register computation, including CMP and CMN aliases
+that select a loop edge. At six points in the loops and
+at the third exit, the regression supplies independent register and stack
+snapshots to the system-caller planner. It checks both signing entries and all
+three post-authentication rows. A partial store, released cell or conflicting
+index can invalidate a single exit. That case preserves the provable rows and
+refuses publication of the whole image.
+
+Build the linked model guest with `build-signing-address --loop-exits` in
+`scripts/verify_arm64e_return_model.py`. The guest checks the relocated
+authentication modifier and the original address returned and stored for the
+caller after direct O0, direct O2 and O0-to-O2 publication.
+
+On the M4 Max, 424 Release tests passed. Of 132 independent attempts,
+80 produced images and 52 refused without output. The same 66 original
+images gave identical exit rows with the decoder pinned by dev. The regression
+kept 40 provable rows in the rejected images. It checked
+558 authentication rows, 2,232 interrupted loop snapshots and
+372 third-exit snapshots. Arm FVP executed 115,200 calls to the 160 original
+and published bodies across EL0, EL1 and four EnPACM settings.
+[Qualification record](evidence/arm64e-loop-exits-2026-11-29.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46256128450)
+
+#### Convergent frame indices and repairs on selected exits
+
+Two loop backedges can carry different raw indices to the same frame cell.
+Darwin unwind recovery retains the bits that agree at a join. It applies the
+instruction's extension and shift to those bits before resolving the CFA offset.
+This covers both ADD/SUB address calculations and register-indexed loads and
+stores. A W-register copy zero-extends its numeric value. An overlapping store
+to a spilled index discards the bits in the bytes it touches.
+
+For a signing-address cell, each tracked byte must belong to the live LR's
+signing PC on every incoming path. A byte or halfword overwrite makes the
+affected cell unavailable to the unwinder. A word store from the matching
+register can restore it when all untouched bytes still match. The publisher
+then follows that register at the repair site. A repair at another exit, a
+different signer's register or a write leaving a damaged byte outstanding
+cannot establish the missing cell.
+
+The IA and IB fixtures exercise all three exits after zero, one and three
+outer iterations, including early exits from the inner loop. They cover all
+eight combinations of provable exit rows. A single unproved exit prevents
+whole-image publication. The other exits retain their own unwind results.
+
+The M4 Max matrix compared 158 byte-identical originals before and after the
+change. Independent O0 and O2 runs produced 176 images and refused 140 attempts
+without output. The previous dev build falsely refused 96 of those publications.
+The rejected originals kept 108 provable exit rows. At each of their 210
+exits the test supplied both candidate PCs in the authentication register.
+The pre-AUT unwinder accepted 216 snapshots and rejected 204. Across original
+and published images, the regression checked 1,266 authentication rows, 5,064
+loop snapshots and 844 third-exit snapshots. The decoder pinned by dev
+reproduced the same results on every original.
+
+Arm FVP executed 253,440 calls to the 352 linked bodies across EL0, EL1 and
+four EnPACM settings. Of those calls, 138,240 exercised the added index and
+repair cases. The guest checked the original signing address returned or
+stored for the caller and authenticated using the signing site in the running
+image. Ten earlier inventories and their disabled-feature controls also passed.
+[Qualification record](evidence/arm64e-convergent-indices-2026-11-29.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46261236574)
+
+#### Overlapping byte and halfword repairs across loop backedges
+
+For an explicit IA or IB return signature, the frame analysis tracks which
+bytes of a live stack slot came from that path's signing PC. A store invalidates
+every lane it touches. A repair can load a fragment from another live slot,
+copy it through a W register or extract it from a GPR. At a control-flow join
+only the lanes proved on every incoming edge survive. When all eight lanes
+match, the publisher traces the completing store back to the address producer
+on each path. Authentication uses the relocated PC and ordinary reads still
+observe the original image address.
+
+The regression checks three authenticated exits, six loop markers, and zero,
+one and three outer iterations. The two backedges can leave different lanes
+pending. A later halfword can finish either repair. An omitted byte, bits from
+the wrong position, or a byte from the other signing entry keeps its exit
+unproved even when the numerical byte is identical. A subsequent write of
+the correct byte can restore the proof.
+
+On M4 Max, 20 fixture variants under IA and IB produced 40 original images.
+Independent O0 and O2 runs published all 14 complete originals at both
+levels and refused all 52 attempts with an unproved exit. The 26 refused
+originals retained 32 provable exit rows. All 429 M4 Release tests passed.
+Arm FVP executed 40,320 calls to the newly
+added bodies, including comparisons of the caller-visible address on each
+exit. Its 12 disabled-feature controls reported the expected mismatch.
+[Qualification record](evidence/arm64e-overlapping-spill-repairs-2026-11-30.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46287596730)
 
 ### Native x1 runner qualification
 

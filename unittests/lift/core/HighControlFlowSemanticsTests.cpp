@@ -2639,6 +2639,71 @@ TEST(HighControlFlowSemantics, NestedDiamondKeepsOuterSinglePredecessorEntry) {
     EXPECT_EQ(execute(F, Input), Input == 0 ? 1u : Input == 1 ? 0u : 2u);
 }
 
+TEST(HighControlFlowSemantics, AProgramsOwnErrCallEndsNoBlock) {
+  // A program may define err for itself (gawk does): a call to it ends its
+  // block only where its own proof says the call never returns, as a call
+  // to exit ends one by its name alone.
+  const auto Statement = [](const char *Callee, bool Proven) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.CallExpr = HighExpr::makeCall(Callee, 0x2000, {});
+    S.CallExpr->DoesNotReturn = Proven;
+    return S;
+  };
+  EXPECT_FALSE(highStmtEndsItsBlock(Statement("err", false)));
+  EXPECT_TRUE(highStmtEndsItsBlock(Statement("err", true)));
+  EXPECT_TRUE(highStmtEndsItsBlock(Statement("exit", false)));
+}
+
+TEST(HighControlFlowSemantics, ABlockAfterAThrowKeepsItsJoinValue) {
+  // `if (x) { throw; L: v = 0; } else { v = 1; } return v;`: a catch resumes
+  // at L, a block of its own after the throw.  The rule that takes what
+  // follows a throw for dead moved the arms' common `v =` past the if, and
+  // the copy it kept was the other arm's, so L returned 1.
+  HighFunc F;
+  F.Entry = 0x1000;
+  HighStmt Branch;
+  Branch.Kind = StmtKind::IfElse;
+  Branch.Addr = 0x1000;
+  Branch.Cond = local(0);
+  HighStmt Throw;
+  Throw.Kind = StmtKind::Call;
+  Throw.Addr = 0x1010;
+  Throw.CallExpr = HighExpr::makeCall("_CxxThrowException", 0x5000, {});
+  Branch.Body = {Throw, assign(0x1020, 1, 0)};
+  Branch.ElseBody = {assign(0x1030, 1, 1)};
+  F.Body = {Branch, result(0x1040, local(1))};
+
+  MedFunc Med;
+  Med.Entry = F.Entry;
+  const va_t Starts[] = {0x1000, 0x1010, 0x1020, 0x1030, 0x1040};
+  const NdOp Last[] = {NdOp::COND_BR, NdOp::CALL, NdOp::BRANCH, NdOp::BRANCH,
+                       NdOp::RETURN};
+  Med.Blocks.resize(5);
+  for (int I = 0; I < 5; ++I) {
+    Med.Blocks[I].Id = I;
+    Med.Blocks[I].StartAddr = Starts[I];
+    MedOp Op;
+    Op.Addr = Starts[I];
+    Op.Opcode = Last[I];
+    Med.Blocks[I].Ops = {Op};
+  }
+  Med.Blocks[0].Succs = {1, 3};
+  Med.Blocks[1].Preds = {0};
+  Med.Blocks[2].Succs = {4};
+  Med.Blocks[3].Preds = {0};
+  Med.Blocks[3].Succs = {4};
+  Med.Blocks[4].Preds = {2, 3};
+
+  structureIfElse(F, 10, &Med);
+  bool Zero = false;
+  walkStmts(F.Body, [&](const HighStmt &S) {
+    Zero |= S.Kind == StmtKind::Assign && S.Val &&
+            S.Val->Kind == ExprKind::Const && S.Val->ConstVal == 0;
+  });
+  EXPECT_TRUE(Zero) << "the continuation's own `v = 0` was dropped";
+}
+
 TEST(HighControlFlowSemantics, TargetReturnIsNotAnEarlyFallthroughReturn) {
   HighFunc F;
   auto Nested = conditional(0x1004, 0x1040);

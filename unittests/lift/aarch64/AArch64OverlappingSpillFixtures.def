@@ -1,0 +1,200 @@
+//===- AArch64OverlappingSpillFixtures.def - Signing address fragments ---===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#ifdef ASYNC_FRAME_VALUE
+ASYNC_FRAME_VALUE(unsigned, kFragmentForeignByteShift, 16)
+#endif
+
+#ifdef ASYNC_FRAME_TEXT
+ASYNC_FRAME_TEXT(kFragmentLoop, "-DFLOW_FRAGMENT")
+ASYNC_FRAME_TEXT(kFragmentPrelude, R"asm(
+#define FLOW_INDEXED
+ .macro flow_index
+ .endm
+ .macro flow_indexed_load
+  ldr x11, [sp, #16]
+ .endm
+
+ // The two halfwords share lane 2. The byte overwrites their intersection.
+ .macro flow_dirty_cell
+  strh w6, [sp, #($0 + 1)]
+  strh w6, [sp, #($0 + 2)]
+  strb w6, [sp, #($0 + 2)]
+ .endm
+ .macro flow_overlap
+  flow_dirty_cell 8
+  flow_dirty_cell 16
+ .endm
+
+ // A and continue leave lane 2 stale. B leaves lane 3 stale. A size-two
+ // store at lane 1 can restore lane 2 after it has been overwritten twice.
+ .macro flow_primary_bytes
+  lsr x10, x13, #8
+  .if $0 == 1
+   strb w10, [sp, #9]
+  .else
+   strh w10, [sp, #9]
+  .endif
+  .if $0 != 2
+   lsr x10, x13, #24
+   strb w10, [sp, #11]
+#if defined(FRAGMENT_FOREIGN_LATCH) || defined(FRAGMENT_HEALED_LATCH)
+  .else
+   adr x11, Lleft
+   lsr x10, x11, #24
+   strb w10, [sp, #11]
+#endif
+  .endif
+ .endm
+ .macro flow_backup_bytes
+  ubfx x10, x14, #8, #16
+  strh w10, [sp, #17]
+  lsr x10, x14, #24
+  strb w10, [sp, #19]
+ .endm
+
+ // Both latches reach the next header. B can also leave through the outer
+ // choice without another iteration. Repair their common destination.
+ .macro flow_finish_latch
+#if defined(FRAGMENT_LOST_LATCH) || defined(FRAGMENT_FOREIGN_LATCH)
+  ldrb w10, [sp, #18]
+  strb w10, [sp, #10]
+#else
+  ldrh w10, [sp, #18]
+  strh w10, [sp, #10]
+#endif
+  mov x10, xzr
+ .endm
+
+ .macro flow_damage
+  ldr x13, [sp, #16]
+  flow_overlap
+#ifdef FRAGMENT_REBUILD
+  stp xzr, xzr, [sp, #8]
+#endif
+#ifdef FRAGMENT_HIGH
+  strh w6, [sp, #14]
+  strb w6, [sp, #15]
+  strh w6, [sp, #22]
+  strb w6, [sp, #23]
+#endif
+ .endm
+
+#if defined(FRAGMENT_MISS_FIRST) || defined(FRAGMENT_WRONG_FIRST)
+#define BAD_EXITS 1
+#elif defined(FRAGMENT_MISS_SECOND) || defined(FRAGMENT_WRONG_SECOND)
+#define BAD_EXITS 2
+#elif defined(FRAGMENT_MISS_THIRD) || defined(FRAGMENT_WRONG_THIRD)
+#define BAD_EXITS 4
+#elif defined(FRAGMENT_MISS_ALL) || defined(FRAGMENT_SPLIT) || defined(FRAGMENT_MISALIGNED) || defined(FRAGMENT_SHORT) || defined(FRAGMENT_SWAPPED)
+#define BAD_EXITS 7
+#else
+#define BAD_EXITS 0
+#endif
+
+ .macro flow_exit_bytes
+#ifdef FRAGMENT_REBUILD
+  strh w13, [sp, #$0]
+  lsr x10, x13, #32
+  strh w10, [sp, #($0 + 4)]
+  lsr x10, x13, #48
+  strh w10, [sp, #($0 + 6)]
+#endif
+#ifdef FRAGMENT_HIGH
+  lsr x10, x13, #48
+  strb w10, [sp, #($0 + 6)]
+  asr x10, x10, #8
+  strb w10, [sp, #($0 + 7)]
+#endif
+  lsr x10, x13, #8
+#ifdef FRAGMENT_SPLIT
+  cbnz x1, 81f
+  strh w10, [sp, #($0 + 1)]
+  b 82f
+81:
+  lsr x10, x13, #16
+  strh w10, [sp, #($0 + 2)]
+82:
+#else
+  strb w10, [sp, #($0 + 1)]
+  lsr x10, x13, #24
+  strb w10, [sp, #($0 + 3)]
+  .if !(BAD_EXITS & (1 << $1))
+   lsr x10, x13, #16
+#ifdef FRAGMENT_RELOAD
+   lsr x10, x13, #8
+   sturh w10, [sp, #25]
+   mov x10, xzr
+   .if $1 == 0
+    ldurb w10, [sp, #26]
+   .else
+    ldurh w10, [sp, #25]
+    lsr w10, w10, #8
+   .endif
+#elif defined(FRAGMENT_COPY)
+   mov w11, w10
+   mov x10, x11
+#endif
+   sturb w10, [sp, #($0 + 2)]
+  .endif
+#if defined(FRAGMENT_WRONG_FIRST) || defined(FRAGMENT_WRONG_SECOND) || defined(FRAGMENT_WRONG_THIRD) || defined(FRAGMENT_FIX_AGAIN)
+  .if (BAD_EXITS & (1 << $1)) || !BAD_EXITS
+   adr x11, Lleft
+   lsr x10, x11, #16
+   strb w10, [sp, #($0 + 2)]
+#ifdef FRAGMENT_FIX_AGAIN
+   lsr x10, x13, #8
+   strh w10, [sp, #($0 + 1)]
+#endif
+  .endif
+#elif defined(FRAGMENT_MISALIGNED)
+  lsr x10, x13, #15
+  strb w10, [sp, #($0 + 2)]
+#elif defined(FRAGMENT_SHORT)
+  ubfx x10, x13, #16, #7
+  strb w10, [sp, #($0 + 2)]
+#elif defined(FRAGMENT_SWAPPED)
+  lsr x10, x13, #24
+  strb w10, [sp, #($0 + 2)]
+#endif
+#endif
+ .endm
+ .macro flow_repair
+  .if $0 == 0
+   flow_exit_bytes 8, $0
+  .else
+   flow_exit_bytes 16, $0
+  .endif
+  flow_clear
+ .endm
+)asm")
+#endif
+
+#ifdef FRAGMENT_EXIT_CASE
+// Physical AUT order is second, first, third. The six following edge masks
+// are observed with all temporary GPRs cleared.
+FRAGMENT_EXIT_CASE("-DFRAGMENT_ROUTED", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_RELOAD", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_COPY", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_HIGH", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_REBUILD", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_FIX_AGAIN", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_HEALED_LATCH", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_FOREIGN_LATCH", 5, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_LOST_LATCH", 5, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_MISS_FIRST", 5, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_MISS_SECOND", 6, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_MISS_THIRD", 3, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_MISS_ALL", 0, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_WRONG_FIRST", 5, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_WRONG_SECOND", 6, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_WRONG_THIRD", 3, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPLIT", 0, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_MISALIGNED", 0, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SHORT", 0, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SWAPPED", 0, 0, 2, 2, 2, 3, 3, 3)
+#undef FRAGMENT_EXIT_CASE
+#endif

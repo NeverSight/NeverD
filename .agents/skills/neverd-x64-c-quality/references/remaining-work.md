@@ -1,5 +1,11 @@
 # Remaining x64 C-quality work
 
+Paged return-stack entries report each original instruction’s input domain.
+Aligned SSE, MXCSR, task priority, controls, descriptors and serialized locked
+RAM share the paged executor. Clock/MSR results and a hidden-RTM XBEGIN need
+the matching original observation when register and RAM state is insufficient.
+See [instruction-time inputs and effects](../../../../docs/x64-continuation-source.md#instruction-time-inputs-and-effects).
+
 The APIC owner now distinguishes CR8 reads, real writes and paired-state
 import. Same-value writes clear TPR subpriority; reads/imports retain it.
 Reserved-bit writes and mismatched CPU/APIC imports reject without effects.
@@ -18,6 +24,13 @@ one progress receipt to charge the attempt and distinguish an execution
 breakpoint from a post-commit trap. TPR aliases, device routing, source
 arbitration and complete environment import remain open. The registry inputs
 have the ordinary scalar binding below.
+
+For physical entries whose return stack can change, the V6 paged
+`return_stack_events` interface supplies named C entry points on both routes.
+The producer supplies the current offline state and paged memory once per
+invocation. Each instruction obtains its operands at its original PC. CALL,
+RET, audited unproved jumps and privilege returns expose their distinct exits.
+See [the invocation and resumption contract](../../../../docs/x64-continuation-source.md#paged-entries-with-a-changing-return-stack).
 
 The single-function ordinary C view can take an original V6 pre-CALL state
 directly, including a bounded stack window for offline analysis. Its checked
@@ -50,10 +63,20 @@ retains its recovered value. The default source imports the original word
 and preserves the registry call through optimization. The physical word
 can differ across invocations with identical ordinary entry parameters.
 Single-entry HighC exports also keep mapped direct callees distinct from
-MinGW header declarations when only the PDB names the omitted routine. In
-original-state exports the Win64 integer calls whose parameter types are
-unknown use open declarations. Calls retain their default argument promotions
-and original linker symbols in both GNU C11 and C23.
+MinGW header declarations when only the PDB names the omitted routine.
+Ordinary and original-state HighC exports use open declarations for direct
+Win64 calls with unknown parameter types when every use passes only integer
+or pointer slots. Both GNU C11 and C23 retain the argument promotions and
+original linker symbols. For a plain external C name, the assembler label
+uses the compilation target's C symbol prefix. An explicit binary label
+keeps its exact spelling. The macOS source execution tests cover both a
+separately defined helper and a visible zero-argument prototype in Clang C11.
+A focused PE export resolves the two code operands
+of a verified native dispatch frame from exact PDB publics. The same
+instruction check lets the register analysis use a reached service's
+documented parameters when its public was omitted at load. A direct Win64
+call can retain its physical RCX result across the x87 context transport,
+with both the call target and the two x87 state transfers preserved.
 The V6 `native_rtm_abort_steps` binding handles an authenticated immediate
 abort pair under declared RTM support as one translated step. It preserves
 early-abort EAX and the original fallback. The earlier environment-budget
@@ -1999,6 +2022,13 @@ segmented floating/aggregate or x86 assembly qword support.
   segmented operands and address-size overrides retain their previous limits.
 
 ## Physical dispatch wrappers
+
+Named paged entries recognize a verified dispatch frame automatically. The
+bulk `dispatch_frames` option selects every verified
+wrapper's encoded dispatcher once. Both C routes use the same guest-state
+instructions and completed-transfer receipt. At a paged jump stop, a complete
+enclosing PE machine-frame unwind record identifies the saved PC's owner.
+See [offline Windows service dispatch](../../../../docs/x64-continuation-source.md#offline-windows-service-dispatch).
 
 Canonical PE x64 dispatch wrappers now have an explicit native source bridge
 in both C routes. The wrapper's original register/stack transfer and selector

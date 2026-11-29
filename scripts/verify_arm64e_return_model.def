@@ -181,19 +181,29 @@
       "test": "AArch64LiftedImage.JoinedSigningModifiersFollowEachIncomingPath",
       "environment": "NEVERD_ARM64E_JOINED_SIGNING_FIXTURES",
       "define": "-DRETURN_MODEL_JOINED",
-      "inventory": "combined-signing-carriers",
-      "bodies": 324,
+      "inventory": "nested-signing-carriers",
+      "bodies": 804,
+      "loop_exits": {
+        "test": "AArch64LiftedImage.LoopExitSigningModifiersFollowEachPath",
+        "inventory": "overlapping-signing-byte-repairs",
+        "bodies": 408
+      },
       "archived_inventories": {
         "path-proven-modifiers": 36,
         "scratch-free-signing-edges": 54,
         "distant-joined-signers": 84,
-        "shared-signing-carriers": 138
+        "shared-signing-carriers": 138,
+        "combined-signing-carriers": 324,
+        "cross-block-signing-carriers": 460,
+        "loop-exit-signing-carriers": 160,
+        "convergent-index-signing-carriers": 352
       }
     }
   },
   "commands": {
     "build_signing_address": "build-signing-address",
     "joined_addresses": "--joins",
+    "loop_exits": "--loop-exits",
     "build": "build",
     "run": "run",
     "tests": "--tests",

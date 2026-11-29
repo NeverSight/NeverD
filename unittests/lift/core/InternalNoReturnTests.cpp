@@ -294,6 +294,58 @@ TEST(InternalNoReturn, LocalFloatingStateKeepsTheFullProof) {
       }
 }
 
+TEST(InternalNoReturn, AProgramsOwnErrReturns) {
+  // caller: call err; ret.  The image defines err as a routine that
+  // returns.  Where it takes its C library from libc.so.6, err is its own,
+  // as gawk's is, and the call returns; in a static image err is the C
+  // library's copy, which never does.
+  for (const bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    std::vector<uint8_t> Code(0x20, 0xcc);
+    putCall(Code, Base, Base + 0x10);
+    Code[5] = 0xc3;
+    Code[0x10] = 0xc3;
+    BinaryImage Image =
+        imageWith(std::move(Code), {{Base, "caller"}, {Base + 0x10, "err"}});
+    if (Shared)
+      Image.DynInfo.NeededLibs = {"libc.so.6"};
+    EXPECT_EQ(callAtBaseEndsItsBlock(Image), !Shared);
+  }
+}
+
+TEST(InternalNoReturn, ASelfLinkedRegistrationMayResume) {
+  // `mov fs:[0], esp` links a registration node, as clang-cl's i386 C++
+  // code does where no table names its handler: the handler can catch what
+  // follows and resume the function, so the `int 29h` after it proves no
+  // termination.  Without the link it does.
+  for (const bool Links : {false, true}) {
+    SCOPED_TRACE(Links);
+    std::vector<uint8_t> Code = {0x90, 0x90, 0x90, 0x90, 0x90,
+                                 0x90, 0x90, 0xcd, 0x29};
+    if (Links) {
+      const uint8_t Link[] = {0x64, 0x89, 0x25, 0x00, 0x00, 0x00, 0x00};
+      std::copy(std::begin(Link), std::end(Link), Code.begin());
+    }
+    BinaryImage Image;
+    Image.Arch = Arch::X86;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::COFF;
+    Image.Base = Base;
+    Segment Text;
+    Text.VA = Base;
+    Text.Size = Code.size();
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Data = Code;
+    Image.Segments.push_back(std::move(Text));
+    Image.Symbols.push_back(Symbol::makeFunc(Base));
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Image));
+    CFGBuilder Builder;
+    const LowFunc Function = Builder.build(Image, Dec, Base, "links");
+    EXPECT_EQ(lowFunctionNeverReturns(Function, Arch::X86), !Links);
+  }
+}
+
 TEST(InternalNoReturn, TerminationProjectionPreservesExceptionHandlers) {
   for (Arch Architecture : {Arch::X86, Arch::X64})
     for (unsigned Handler = 0; Handler != 3; ++Handler) {

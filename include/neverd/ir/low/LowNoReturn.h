@@ -35,6 +35,17 @@ inline bool hasUnmodeledRegistrationResumption(
          (Metadata->Cxx && !Metadata->Cxx->TryBlocks.empty());
 }
 
+/// Whether a store to \p Space at \p Address (a constant when \p Constant)
+/// may write the i386 thread's exception list, fs:[0]: the function links a
+/// registration node, whose handler can resume it after a throw where the
+/// graph has no edge to show it unless a complete state proof models it.
+inline bool mayLinkX86ExceptionRegistration(Arch TheArch,
+                                            NdMemoryAddressSpace Space,
+                                            bool Constant, uint64_t Address) {
+  return TheArch == Arch::X86 && Space == NdMemoryAddressSpace::X86FS &&
+         (!Constant || Address == 0);
+}
+
 bool isArchitecturalNoReturn(const LowOp &Op);
 inline bool isArchitecturalNoReturn(const LowOp &Op, Arch) {
   return isArchitecturalNoReturn(Op);

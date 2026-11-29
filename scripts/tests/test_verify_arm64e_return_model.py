@@ -98,7 +98,9 @@ class ModelProfileTests(unittest.TestCase):
         version, count = policy["inventory_property"], policy["count_property"]
         correct = {"return_profile": family["profile"], version: family["inventory"], count: family["bodies"]}
         model.check_signing_address_inventory(correct)
-        for label, bodies in family["archived_inventories"].items():
+        loops = family["loop_exits"]
+        alternatives = family["archived_inventories"] | {loops["inventory"]: loops["bodies"]}
+        for label, bodies in alternatives.items():
             model.check_signing_address_inventory(correct | {version: label, count: bodies})
             with self.assertRaises(ValueError):
                 model.check_signing_address_inventory(correct | {version: label})

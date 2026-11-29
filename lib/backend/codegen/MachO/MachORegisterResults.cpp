@@ -140,7 +140,7 @@ bool independent(const DecodedInsn &I) {
     return D.op_count == unsigned(PCSigning->Authenticate) &&
            (!D.op_count || D.operands[0].type == AARCH64_OP_IMM ||
             D.operands[0].type == AARCH64_OP_REG);
-  if (aarch64::fullWidthRegisterCopy(I))
+  if (aarch64::fullWidthRegisterTransfer(I))
     return true;
   switch (I.Id) {
 #define MACHO_REGISTER_ALU(Name) case AARCH64_INS_##Name:
@@ -291,14 +291,53 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
     OS << cs_reg_name(Decode.getHandle(), R);
     return true;
   };
+  const bool AddSub = I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS ||
+                      I.Id == AARCH64_INS_SUB || I.Id == AARCH64_INS_SUBS;
+  const auto Modifier = [&](const cs_aarch64_op &Op, bool ArithmeticIndex) {
+    if (Op.type == AARCH64_OP_MEM && Op.ext == AARCH64_EXT_INVALID &&
+        Op.shift.type != AARCH64_SFT_INVALID &&
+        Op.shift.type != AARCH64_SFT_LSL)
+      return false;
+    if (Op.ext != AARCH64_EXT_INVALID) {
+      if (!ArithmeticIndex &&
+          (Op.type != AARCH64_OP_MEM ||
+           (Op.ext != AARCH64_EXT_UXTW && Op.ext != AARCH64_EXT_SXTW &&
+            Op.ext != AARCH64_EXT_SXTX)))
+        return false;
+      switch (Op.ext) {
+#define NEVERD_A64_EXTEND(Name, Bytes, Signed, Spelling)                       \
+  case AARCH64_EXT_##Name:                                                     \
+    OS << kSeparator << Spelling;                                              \
+    break;
+#include "neverd/decode/AArch64/AArch64RegisterExtend.def"
+      default:
+        return false;
+      }
+      if (Op.shift.value)
+        OS << kShiftAmount;
+    } else if (Op.shift.value) {
+      if (Op.shift.type == AARCH64_SFT_LSL)
+        OS << kShiftLeft;
+      else if (ArithmeticIndex && Op.shift.type == AARCH64_SFT_LSR)
+        OS << kShiftRight;
+      else if (ArithmeticIndex && Op.shift.type == AARCH64_SFT_ASR)
+        OS << kShiftSignedRight;
+      else
+        return false;
+    }
+    if (Op.shift.value)
+      Immediate(Op.shift.value);
+    return true;
+  };
   for (const auto &[N, Op] :
        llvm::enumerate(llvm::ArrayRef(D.operands, D.op_count))) {
     if (N)
       OS << kSeparator;
     else
       OS << ' ';
-    if (Op.type != AARCH64_OP_MEM && Op.ext != AARCH64_EXT_INVALID)
-      return false;
+    // CMP and CMN omit the discarded destination in the decoded operands.
+    const bool ArithmeticIndex =
+        AddSub && N + 1 == D.op_count && Op.type == AARCH64_OP_REG;
     switch (Op.type) {
     case AARCH64_OP_REG:
       if (Op.is_vreg || !Reg(Op.reg))
@@ -318,26 +357,8 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
         OS << kSeparator;
         if (!Reg(Op.mem.index))
           return false;
-        switch (Op.ext) {
-        case AARCH64_EXT_INVALID:
-          if (Op.shift.type != AARCH64_SFT_INVALID &&
-              Op.shift.type != AARCH64_SFT_LSL)
-            return false;
-          if (Op.shift.value)
-            OS << kShiftLeft;
-          break;
-#define MACHO_REGISTER_EXTEND(Name, Spelling)                                  \
-  case AARCH64_EXT_##Name:                                                     \
-    OS << Spelling;                                                            \
-    if (Op.shift.value)                                                        \
-      OS << kShiftAmount;                                                      \
-    break;
-#include "MachORegisterResults.def"
-        default:
+        if (!Modifier(Op, false))
           return false;
-        }
-        if (Op.shift.value)
-          Immediate(Op.shift.value);
         OS << ']';
         continue;
       }
@@ -358,12 +379,8 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
     default:
       return false;
     }
-    if (Op.shift.value) {
-      if (Op.shift.type != AARCH64_SFT_LSL)
-        return false;
-      OS << kShiftLeft;
-      Immediate(Op.shift.value);
-    }
+    if (!Modifier(Op, ArithmeticIndex))
+      return false;
   }
   return true;
 }
@@ -903,10 +920,10 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
     while (!Unreached.empty() && Unreached.front().second <= PC)
       Unreached = Unreached.drop_front();
     const bool OutsideCFG = !Unreached.empty() && Unreached.front().first <= PC;
-    // Some register-copy aliases carry an implicit shift or condition outside
-    // the operand list. Preserve that word while leaving ordinary register
-    // moves and immediate operands visible to the native ABI verifier.
-    const bool EncodedCopy =
+    // Register copies and bitfield aliases can carry a shift, extension or
+    // condition outside the printed operands. Preserve such words exactly.
+    // Ordinary moves and explicit bitfield immediates remain LLVM operands.
+    const bool EncodedOperands =
         (D.cc != AArch64CC_Invalid ||
          llvm::any_of(Ops,
                       [](const auto &Op) {
@@ -914,9 +931,10 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
                                (Op.shift.type != AARCH64_SFT_INVALID ||
                                 Op.ext != AARCH64_EXT_INVALID);
                       })) &&
-        aarch64::fullWidthRegisterCopy(I);
-    const bool KeepEncoding =
-        EncodedCopy || (OutsideCFG && !PCSigning && !PACM && independent(I));
+        (I.Id == AARCH64_INS_UBFM || I.Id == AARCH64_INS_SBFM ||
+         aarch64::fullWidthRegisterTransfer(I));
+    const bool KeepEncoding = EncodedOperands || (OutsideCFG && !PCSigning &&
+                                                  !PACM && independent(I));
     const bool RecoveredCode = OutsideCFG && !Body.RecoveredData.empty();
     const auto *BranchTable = Dispatch.BranchTables.lookup(PC);
     const auto Targets = BranchTable
@@ -1139,9 +1157,13 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
         Sign = Joined->second;
       const va_t Use = NumericPage ? NextPC + Word : NextPC;
       if (Sign.Use == MachOSigningAddress::None && !OutsideCFG &&
-          Joins.SigningPCs.contains(Target) &&
-          machOObservesSigningAddress(Decode, *Source, Start, Use, Reg))
-        Sign.Use = MachOSigningAddress::Observable;
+          Joins.SigningPCs.contains(Target)) {
+        // A previous publication can prepare the same scratch more than
+        // once. An overwritten ADR still refers to the current local signer.
+        Sign.Use = machOSigningRegisterUse(Decode, *Source, Start, Use, Reg);
+        if (Sign.Use == MachOSigningAddress::Local && (NumericPage || Rebased))
+          Sign.Use = MachOSigningAddress::Observable;
+      }
       if (Sign.Use == MachOSigningAddress::None)
         for (auto SigningWord : Joins.RetainedSigningWords)
           if (retainedSigningWord(Image, Functions, Start, Target,

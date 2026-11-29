@@ -25,6 +25,7 @@ add_neverd_component_library(NeverDTranslate
   X86/X86TranslationBlockLowerer.cpp
   X86/X86Paging.cpp
   X86/X86SgxMemory.cpp
+  X86/X86SgxTracking.cpp
   X86/X86MachineCheck.cpp
   X86/X86PagedMemory.cpp
   X86/X86PortIO.cpp
@@ -38,7 +39,7 @@ add_neverd_component_library(NeverDTranslate
   X86/X86LegacySourceExecution.cpp
   X86/X86LegacyScalarEncoding.cpp
   X86/X86LegacyBMI.cpp
-  X86/X86LegacyDescriptorQuery.cpp
+  X86/X86DescriptorQuery.cpp
   X86/X86LegacySystemSelector.cpp
   X86/X86LegacyScalarExecution.cpp
   X86/X86LegacyStackExecution.cpp

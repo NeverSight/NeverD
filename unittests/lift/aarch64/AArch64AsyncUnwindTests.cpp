@@ -42,6 +42,7 @@
 #include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -916,7 +917,7 @@ TEST(AArch64AsyncUnwind, SignalReturnResumesCallerWithRecoveredVectorLanes) {
 #endif
 }
 
-TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
+void checkJoinedSigningModifiers(bool LoopExits) {
 #if defined(__APPLE__) && defined(__aarch64__)
   llvm::SmallString<128> Dir;
   ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory(kDirectory, Dir));
@@ -926,17 +927,42 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
   const char *Export = std::getenv(kJoinedModelExport);
   unsigned Published = 0, Refused = 0, ModelCases = 0, VerifiedRows = 0,
            ResolvedPCs = 0, VerifiedIslands = 0, StackPCs = 0, SharedExits = 0,
-           RejectedExitRows = 0, SpillSnapshots = 0;
+           RejectedExitRows = 0, SpillSnapshots = 0, CrossSlotSnapshots = 0,
+           CrossExitRows = 0, NestedExitRows = 0, NestedBackedges = 0,
+           NestedExitSnapshots = 0, NestedModelBodies = 0;
+  unsigned LoopRows = 0, EdgeSnapshots = 0, TerminalSnapshots = 0;
   std::string Calls, Bodies;
   constexpr auto Word = aarch64::kInsnSize;
   enum Use { Common, Distinct, Local, Returns, Refuse };
+  struct NestedLoop {
+    unsigned Slots;
+    bool ThirdOnly;
+    bool SetsFlags;
+  };
+  using EdgeSlots = std::array<unsigned, kLoopExitMarkers.size()>;
   struct Case {
     const char *Flag;
     Use Behavior;
     const char *Copy = nullptr;
     const char *Save = nullptr;
     const char *Reload = nullptr;
+    std::optional<unsigned> ValidExits = std::nullopt;
+    unsigned ValidSlots = 0;
+    int Carry = kCrossIgnoreCarry;
+    std::optional<NestedLoop> Loop = std::nullopt;
+    std::optional<EdgeSlots> SlotsAtEdges = std::nullopt;
+    const char *Repair = nullptr;
   };
+  constexpr auto ThreeExitCase =
+      [](const char *Flag, unsigned Exits, unsigned Slots, int Carry,
+         std::optional<NestedLoop> Loop = std::nullopt) {
+        return Case{.Flag = Flag,
+                    .Behavior = Exits == kCrossAllExits ? Distinct : Refuse,
+                    .ValidExits = Exits,
+                    .ValidSlots = Slots,
+                    .Carry = Carry,
+                    .Loop = Loop};
+      };
   constexpr Case Cases[] = {
       {kJoinAddZero, Distinct},
       {kJoinSubZero, Distinct},
@@ -982,9 +1008,46 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
   {kCombined##Mode, Behavior, kCombined##Copy, kCombinedSave##Slot,            \
    kCombinedLoad##Slot},
 #include "AArch64CombinedSigningFixtures.def"
+#define CROSS_BLOCK_CASE(Name, Flag, Exits, Slots, Carry)                      \
+  ThreeExitCase(Flag, Exits, Slots, Carry),
+#include "AArch64CrossBlockSigningFixtures.def"
+#define NESTED_SIGNING_CASE(Flag, SharedExits, ThirdExits, AtLoop, AtEnd,      \
+                            Flags)                                             \
+  ThreeExitCase(Flag, SharedExits, AtEnd, kCrossIgnoreCarry,                   \
+                NestedLoop{AtLoop, false, Flags}),                             \
+      ThreeExitCase(Flag, ThirdExits, AtEnd, kCrossIgnoreCarry,                \
+                    NestedLoop{AtLoop, true, Flags}),
+#include "AArch64NestedSigningFixtures.def"
   };
+  constexpr auto LoopExitCase = [](const char *Flag, const char *Repair,
+                                   unsigned Exits, unsigned Terminal,
+                                   EdgeSlots Slots) {
+    return Case{.Flag = Flag,
+                .Behavior = Exits == kCrossAllExits ? Distinct : Refuse,
+                .ValidExits = Exits,
+                .ValidSlots = Terminal,
+                .SlotsAtEdges = Slots,
+                .Repair = Repair};
+  };
+  constexpr Case LoopCases[] = {
+#define LOOP_EXIT_CASE(Option, Exits, Terminal, ...)                           \
+  LoopExitCase(Option, nullptr, Exits, Terminal, {__VA_ARGS__}),
+#include "AArch64LoopExitSigningFixtures.def"
+#define INDEX_EXIT_CASE(Option, Repair, Exits, Terminal, ...)                  \
+  LoopExitCase(Option, Repair, Exits, Terminal, {__VA_ARGS__}),
+#include "AArch64JoinedIndexFixtures.def"
+#define FRAGMENT_EXIT_CASE(Option, Exits, Terminal, ...)                       \
+  LoopExitCase(Option, kFragmentLoop, Exits, Terminal, {__VA_ARGS__}),
+#include "AArch64OverlappingSpillFixtures.def"
+  };
+  const auto SelectedCases =
+      LoopExits ? llvm::ArrayRef(LoopCases) : llvm::ArrayRef(Cases);
+  const auto NestedBody =
+      llvm::formatv(kNestedLoopBody, kNestedSnapshotWord).str();
   for (bool KeyB : {false, true})
-    for (auto [Flag, Behavior, Copy, Save, Reload] : Cases) {
+    for (auto [Flag, Behavior, Copy, Save, Reload, ValidExits, ValidSlots,
+               Carry, Loop, SlotsAtEdges, Repair] : SelectedCases) {
+      const bool ThirdOnly = Loop && Loop->ThirdOnly;
       const bool DualExit =
           Copy || Flag == kJoinTwoCommon || Flag == kJoinTwoDistinct;
       const bool Forward =
@@ -994,7 +1057,23 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
       const bool Pressure =
           Forward || Far || Limit || Flag == kJoinPressureStore ||
           Flag == kJoinPressureReturn || Flag == kJoinPressurePrefix;
-      if (Copy)
+      if (ValidExits) {
+        const llvm::StringRef Body = SlotsAtEdges
+                                         ? llvm::StringRef(kLoopExitBody)
+                                     : Loop ? llvm::StringRef(NestedBody)
+                                            : llvm::StringRef();
+        std::ofstream Out(Source);
+        if (Repair)
+          Out << (Repair == kFragmentLoop ? kFragmentPrelude
+                                          : kJoinedIndexPrelude);
+        Out << llvm::formatv(kCrossBlockBody, kCrossSnapshotWord,
+                             ThirdOnly ? llvm::StringRef() : Body,
+                             ThirdOnly ? Body : llvm::StringRef(),
+                             (Loop || SlotsAtEdges)
+                                 ? llvm::StringRef(kNestedReturnedPair)
+                                 : llvm::StringRef())
+                   .str();
+      } else if (Copy)
         std::ofstream(Source)
             << llvm::formatv(kCombinedBody, Copy, Save, Reload).str();
       else
@@ -1002,10 +1081,14 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
       SCOPED_TRACE(Copy ? Copy : Flag);
       SCOPED_TRACE(Save ? Save : Flag);
       SCOPED_TRACE(Flag);
+      SCOPED_TRACE(Repair ? Repair : Flag);
+      SCOPED_TRACE(ThirdOnly);
       SCOPED_TRACE(KeyB);
       std::string Input = (Root / kOriginal).string();
       llvm::SmallVector<llvm::StringRef> Args{kCompiler, kTargetFlag, kTarget,
                                               kDylib, Flag};
+      if (Repair)
+        Args.push_back(Repair);
       if (KeyB)
         Args.push_back(kSigningAddressKeyB);
       Args.append({Source, kOutput, Input});
@@ -1028,12 +1111,30 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
         llvm::SmallVector<va_t, 2> Signs;
         llvm::SmallVector<va_t, 2> Auths;
         llvm::SmallVector<std::pair<va_t, va_t>> Branches;
+        std::optional<va_t> Snapshot, Backedge;
+        std::array<std::optional<va_t>, kLoopExitMarkers.size()> Edges{};
         const bool Split = Pressure && !Original.empty();
         for (size_t Offset = 0; Offset < Body->Bytes.size(); Offset += Word) {
           DecodedInsn I{};
           ASSERT_EQ(Decode.decodeOne(Body->Bytes.data() + Offset, Word,
                                      Owner + Offset, I),
                     int(Word));
+          if (ValidExits) {
+            const auto Bits = readLE<uint32_t>(I.Raw->bytes);
+            if (SlotsAtEdges)
+              for (auto [Index, Marker] : llvm::enumerate(kLoopExitMarkers))
+                if (Bits == Marker) {
+                  ASSERT_FALSE(Edges[Index]);
+                  Edges[Index] = Owner + Offset;
+                }
+            if (Bits == kCrossSnapshotWord) {
+              ASSERT_FALSE(Snapshot);
+              Snapshot = Owner + Offset;
+            } else if (Loop && Bits == kNestedSnapshotWord) {
+              ASSERT_FALSE(Backedge);
+              Backedge = Owner + Offset;
+            }
+          }
           if (Split && I.Id == AARCH64_INS_B) {
             const auto &D = I.Raw->detail->aarch64;
             if (D.op_count == 1 && D.operands[0].type == AARCH64_OP_IMM)
@@ -1054,13 +1155,26 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
             Auths.push_back(Owner + Offset);
           }
         }
-        ASSERT_EQ(Auths.size(), Split || DualExit ? 2u : 1u);
+        ASSERT_EQ(Auths.size(), ValidExits          ? kCrossExits
+                                : Split || DualExit ? 2u
+                                                    : 1u);
+        if (SlotsAtEdges)
+          LoopRows += Auths.size();
+        else if (Loop)
+          NestedExitRows += Auths.size();
+        else if (ValidExits)
+          CrossExitRows += Auths.size();
         if (DualExit && Behavior != Refuse)
           SharedExits += Auths.size();
         ASSERT_EQ(Signs.size(), Behavior == Common ? 1u : 2u);
         constexpr auto MaxDistance =
             kAArch64PAuthLRImmMask * kAArch64PAuthLRScale;
         if (Original.empty()) {
+          // Mixed-entry fixtures store an identical numerical byte from the
+          // wrong signer. Only its provenance can distinguish the two paths.
+          if (Repair == kFragmentLoop)
+            EXPECT_EQ(Signs.front() >> kFragmentForeignByteShift,
+                      Signs.back() >> kFragmentForeignByteShift);
           if (Forward)
             EXPECT_LT(Auths.front(), Signs.front());
           if (Far)
@@ -1071,6 +1185,84 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
         }
         auto Rows = recoverDarwinAArch64Unwind(*Image, *Frame);
         ASSERT_TRUE(bool(Rows)) << llvm::toString(Rows.takeError());
+        std::optional<unsigned> InstalledModifier;
+        if (SlotsAtEdges && Owner != SourceOwner) {
+          // Read the physical modifier from the installed instructions,
+          // independently of the unwind rows that will consume the snapshot.
+          for (va_t PC : Signs) {
+            ASSERT_LE(PC - Owner + 2 * Word, Body->Bytes.size());
+            const auto Setup =
+                readLE<uint32_t>(Body->Bytes.data() + (PC - Owner) + Word);
+            ASSERT_EQ(aarch64::decodePCRelativeAddress(Setup, PC + Word), PC);
+            const unsigned R = Setup & aarch64::kRdMask;
+            ASSERT_LT(R, aarch64_unwind::kRegisters);
+            if (InstalledModifier)
+              ASSERT_EQ(*InstalledModifier, R);
+            InstalledModifier = R;
+          }
+          for (va_t PC : Auths) {
+            const auto Auth =
+                readLE<uint32_t>(Body->Bytes.data() + (PC - Owner));
+            EXPECT_EQ((Auth >> kAArch64PAuthLRImmShift) &
+                          kAArch64PAuthLRRegMask,
+                      *InstalledModifier);
+          }
+        }
+        const auto CheckSnapshot = [&](std::optional<va_t> At, unsigned Slots) {
+          ASSERT_TRUE(At);
+          SCOPED_TRACE(*At);
+          const auto Range = Frame->CodeRange;
+          const auto &Row = aarch64UnwindRowAt(*Rows, *At - Owner);
+          ASSERT_EQ(Row.StackOffset, -int(kJoinStackBytes));
+          // The source clears its register copies. Its valid cells retain the
+          // original address even after publication. Use the other admissible
+          // PC in stale cells, and the relocated PC in the installed register.
+          for (auto [Index, Sign] : llvm::enumerate(Signs)) {
+            const va_t Slid = Sign + Range.size();
+            const va_t Visible = Original[Index] + Range.size();
+            const va_t Other =
+                (Index ? Original.front() : Original.back()) + Range.size();
+            std::array<uint8_t, kJoinStackBytes> Stack{};
+            writeLE<va_t>(Stack.data() + kCrossPrimaryOffset,
+                          Slots & kCrossPrimarySlot ? Visible : Other);
+            writeLE<va_t>(Stack.data() + kCrossBackupOffset,
+                          Slots & kCrossBackupSlot ? Visible : Other);
+            std::array<va_t, aarch64_unwind::kRegisters> GPRs{};
+            if (InstalledModifier) {
+              GPRs[*InstalledModifier] = Visible;
+              EXPECT_FALSE(prepareDarwinArm64eSystemCaller(
+                  Row, Range, Range.End, GPRs, Stack));
+              GPRs[*InstalledModifier] = Slid;
+            }
+            const llvm::ArrayRef<va_t> Available =
+                SlotsAtEdges ? llvm::ArrayRef(GPRs) : llvm::ArrayRef<va_t>();
+            const auto Plan = prepareDarwinArm64eSystemCaller(
+                Row, Range, Range.End, Available, Stack);
+            ASSERT_EQ(bool(Plan), Slots != 0);
+            if (Plan) {
+              EXPECT_EQ(Plan->Frame.SigningPC, Slid);
+              EXPECT_EQ(Plan->Frame.Signing, KeyB ? NDArm64eSignedIBWithCFAPC
+                                                  : NDArm64eSignedIAWithCFAPC);
+            }
+          }
+        };
+        if (SlotsAtEdges) {
+          ASSERT_NO_FATAL_FAILURE(CheckSnapshot(Snapshot, ValidSlots));
+          TerminalSnapshots += Signs.size();
+          for (auto [Edge, Slots] : llvm::zip(Edges, *SlotsAtEdges)) {
+            ASSERT_NO_FATAL_FAILURE(CheckSnapshot(Edge, Slots));
+            EdgeSnapshots += Signs.size();
+          }
+        } else if (ValidExits && Owner == SourceOwner) {
+          ASSERT_NO_FATAL_FAILURE(CheckSnapshot(Snapshot, ValidSlots));
+          if (Loop) {
+            NestedExitSnapshots += Signs.size();
+            ASSERT_NO_FATAL_FAILURE(CheckSnapshot(Backedge, Loop->Slots));
+            NestedBackedges += Signs.size();
+          } else {
+            CrossSlotSnapshots += Signs.size();
+          }
+        }
         if (Behavior == Refuse) {
           // A rejected image can still have one independently valid exit.
           for (auto [Index, Auth] : llvm::enumerate(Auths)) {
@@ -1078,9 +1270,42 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
                 Flag == kCombinedBadSP || Flag == kCombinedBadCopy ||
                 Flag == kCombinedLostLR || Flag == kCombinedCall ||
                 Flag == kCombinedResign || Flag == kCombinedWrongKey;
-            const bool Unsigned = Flag == kCombinedBrokenCFI ||
-                                  (Index == 0 && FirstValid) ||
-                                  (Index == 1 && Flag == kCombinedBadFirst);
+            const bool Unsigned =
+                ValidExits ? (*ValidExits & (1u << Index)) != 0
+                           : Flag == kCombinedBrokenCFI ||
+                                 (Index == 0 && FirstValid) ||
+                                 (Index == 1 && Flag == kCombinedBadFirst);
+            if (SlotsAtEdges) {
+              // At AUT the source frame has already been released. Supply
+              // each admissible PC in the actual operand, even for a stale
+              // exit, and query the row before it can change the LR.
+              const auto Range = Frame->CodeRange;
+              const auto &Before =
+                  aarch64UnwindRowAt(*Rows, Auth - Range.Begin);
+              const auto Bits =
+                  readLE<uint32_t>(Body->Bytes.data() + (Auth - Owner));
+              const unsigned R =
+                  (Bits >> kAArch64PAuthLRImmShift) & kAArch64PAuthLRRegMask;
+              ASSERT_LT(R, aarch64_unwind::kRegisters);
+              ASSERT_EQ(bool(Before.LiveSigningModifier), Unsigned);
+              if (Unsigned) {
+                EXPECT_EQ(Before.LiveSigningModifier->Register, R);
+                EXPECT_EQ(Before.LiveSigningModifier->SigningPCs, Signs);
+              }
+              std::array<va_t, aarch64_unwind::kRegisters> GPRs{};
+              for (va_t Sign : Signs) {
+                GPRs[R] = Range.End + (Sign - Range.Begin);
+                const auto Plan = prepareDarwinArm64eSystemCaller(
+                    Before, Range, Range.End, GPRs);
+                ASSERT_EQ(bool(Plan), Unsigned);
+                if (Plan) {
+                  EXPECT_EQ(Plan->Frame.SigningPC, GPRs[R]);
+                  EXPECT_EQ(Plan->Frame.Signing,
+                            KeyB ? NDArm64eSignedIBWithCFAPC
+                                 : NDArm64eSignedIAWithCFAPC);
+                }
+              }
+            }
             const auto &After =
                 aarch64UnwindRowAt(*Rows, Auth + Word - Frame->CodeRange.Begin)
                     .Signing;
@@ -1094,7 +1319,7 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
           }
           return;
         }
-        if (Copy) {
+        if (Copy || ValidExits) {
           ASSERT_NO_FATAL_FAILURE(checkSpillRows(
               *Rows, Frame->CodeRange, Signs, HistoricalSigns, SpillSnapshots));
           HistoricalSigns.append(Signs);
@@ -1224,14 +1449,35 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
           EXPECT_EQ(Selected, Signs);
         }
         if (Export) {
-          Calls +=
-              llvm::formatv(
-                  kJoinModelCall, ModelCases, int64_t(Original.front() - Owner),
-                  int64_t(Original.back() - Owner), unsigned(Behavior != Local),
-                  unsigned(Behavior != Returns && Behavior != Local),
-                  unsigned(Pressure), unsigned(Flag == kJoinPressurePrefix),
-                  unsigned(DualExit))
-                  .str();
+          if (SlotsAtEdges) {
+            Calls += llvm::formatv(kLoopExitModelCall, ModelCases,
+                                   int64_t(Original.front() - Owner),
+                                   int64_t(Original.back() - Owner))
+                         .str();
+          } else if (Loop) {
+            Calls +=
+                llvm::formatv(kNestedModelCall, ModelCases,
+                              int64_t(Original.front() - Owner),
+                              int64_t(Original.back() - Owner),
+                              unsigned(ThirdOnly), unsigned(Loop->SetsFlags))
+                    .str();
+            ++NestedModelBodies;
+          } else if (ValidExits)
+            Calls += llvm::formatv(kCrossModelCall, ModelCases,
+                                   int64_t(Original.front() - Owner),
+                                   int64_t(Original.back() - Owner), Carry)
+                         .str();
+          else
+            Calls +=
+                llvm::formatv(
+                    kJoinModelCall, ModelCases,
+                    int64_t(Original.front() - Owner),
+                    int64_t(Original.back() - Owner),
+                    unsigned(Behavior != Local),
+                    unsigned(Behavior != Returns && Behavior != Local),
+                    unsigned(Pressure), unsigned(Flag == kJoinPressurePrefix),
+                    unsigned(DualExit))
+                    .str();
           Bodies += llvm::formatv(kSigningModelPage, branch::A64PageBytes,
                                   Owner % branch::A64PageBytes)
                         .str();
@@ -1252,10 +1498,20 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
           }
         }
       };
-      if (Behavior != Refuse || Copy)
+      if (Behavior != Refuse || Copy || ValidExits)
         ASSERT_NO_FATAL_FAILURE(Inspect());
-      for (const char *Name : {kPublished, kRepublishedSigningImage}) {
+      llvm::SmallVector<const char *, 3> Outputs{kPublished,
+                                                 kRepublishedSigningImage};
+      if (ValidExits)
+        Outputs.push_back(kCrossDirectO2);
+      for (const char *Name : Outputs) {
         SCOPED_TRACE(Name);
+        if (Name == kCrossDirectO2) {
+          Input = (Root / kOriginal).string();
+          Owner = SourceOwner;
+          Image = Reader->load(Input);
+          ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        }
         auto Output = (Root / Name).string();
         std::filesystem::remove(Output);
         llvm::LLVMContext Context;
@@ -1297,24 +1553,49 @@ TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
     std::filesystem::create_directories(Export);
     const auto Path = std::filesystem::path(Export) / kSigningModelFile;
     std::ofstream Out(Path);
-    Out << kSigningModelBegin << Calls << kSigningModelEnd << Bodies;
+    Out << kSigningModelBegin;
+    if (LoopExits)
+      Out << kLoopExitModelMacros;
+    Out << Calls << kSigningModelEnd;
+    if (LoopExits)
+      Out << kLoopExitModelTable;
+    Out << Bodies;
     Out.close();
     ASSERT_TRUE(Out);
-    RecordProperty(kSigningModelPath, Path.string());
+    testing::Test::RecordProperty(kSigningModelPath, Path.string());
   }
-  RecordProperty(kPublishedSigningUses, Published);
-  RecordProperty(kSigningRows, VerifiedRows);
-  RecordProperty(kSigningRefusals, Refused);
-  RecordProperty(kJoinedSnapshotCases, ResolvedPCs);
-  RecordProperty(kJoinVerifiedIslands, VerifiedIslands);
-  RecordProperty(kJoinedStackCases, StackPCs);
-  RecordProperty(kJoinedDualExits, SharedExits);
-  RecordProperty(kRejectedExitRows, RejectedExitRows);
-  RecordProperty(kSpillSnapshots, SpillSnapshots);
-  RecordProperty(kSigningModelCases, ModelCases);
+  testing::Test::RecordProperty(kPublishedSigningUses, Published);
+  testing::Test::RecordProperty(kSigningRows, VerifiedRows);
+  testing::Test::RecordProperty(kSigningRefusals, Refused);
+  testing::Test::RecordProperty(kJoinedSnapshotCases, ResolvedPCs);
+  testing::Test::RecordProperty(kJoinVerifiedIslands, VerifiedIslands);
+  testing::Test::RecordProperty(kJoinedStackCases, StackPCs);
+  testing::Test::RecordProperty(kJoinedDualExits, SharedExits);
+  testing::Test::RecordProperty(kRejectedExitRows, RejectedExitRows);
+  testing::Test::RecordProperty(kSpillSnapshots, SpillSnapshots);
+  testing::Test::RecordProperty(kCrossExitRows, CrossExitRows);
+  testing::Test::RecordProperty(kCrossSlotSnapshots, CrossSlotSnapshots);
+  testing::Test::RecordProperty(kNestedRows, NestedExitRows);
+  testing::Test::RecordProperty(kNestedSnapshots, NestedBackedges);
+  testing::Test::RecordProperty(kNestedExitSnapshots, NestedExitSnapshots);
+  testing::Test::RecordProperty(kNestedBodies, NestedModelBodies);
+  if (LoopExits) {
+    testing::Test::RecordProperty(kLoopExitRows, LoopRows);
+    testing::Test::RecordProperty(kLoopEdgeSnapshots, EdgeSnapshots);
+    testing::Test::RecordProperty(kLoopTerminalSnapshots, TerminalSnapshots);
+  }
+  testing::Test::RecordProperty(kSigningModelCases, ModelCases);
 #else
   GTEST_SKIP() << kUnavailable;
 #endif
+}
+
+TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
+  checkJoinedSigningModifiers(false);
+}
+
+TEST(AArch64LiftedImage, LoopExitSigningModifiersFollowEachPath) {
+  checkJoinedSigningModifiers(true);
 }
 
 TEST(AArch64LiftedImage, ObservableSigningAddressesKeepBothIdentities) {

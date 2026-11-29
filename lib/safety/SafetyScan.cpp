@@ -97,6 +97,40 @@ json::Array events(const std::vector<FindingEvent> &Path) {
   return Result;
 }
 
+json::Object indexedCallSite(const IndexedCallSite &S) {
+  json::Object Site{
+      {"function_va", address(S.Function)},
+      {"call_va", address(S.Call)},
+      {"callee_va", address(S.Target)},
+      {"written_before_read", S.WrittenBeforeRead ? "YES" : "UNKNOWN"},
+      {"reaches_output", S.ReturnedStorage ? "YES" : "UNKNOWN"}};
+  if (!S.Context.Cases)
+    return Site;
+
+  json::Array Bodies;
+  for (const IndexedCallBody &B : S.Context.Bodies) {
+    json::Array Reads;
+    for (const IndexedCallSourceRead &R : B.SourceReads) {
+      json::Object Read{
+          {"read_va", address(R.Address)},
+          {"op_seq", R.Seq},
+          {"source_cases", R.SourceCases},
+          {"written_before_read", "YES"},
+          {"reaches_output", S.sourceReachesOutput(R) ? "YES" : "UNKNOWN"}};
+      if (R.AlsoStack)
+        Read["also_stack"] = true;
+      Reads.push_back(std::move(Read));
+    }
+    Bodies.push_back(json::Object{{"function_va", address(B.Function)},
+                                  {"unreached_loads", B.UnreachedLoads},
+                                  {"stack_only_loads", B.StackOnlyLoads},
+                                  {"source_reads", std::move(Reads)}});
+  }
+  Site["read_context"] =
+      json::Object{{"cases", S.Context.Cases}, {"bodies", std::move(Bodies)}};
+  return Site;
+}
+
 json::Object findingGroup(const Finding &F) {
   json::Object Scope{{"kind", scopeKind(F)}, {"sink", F.Sink}};
   if (F.SharedCheck || F.Origin == Track::Hunt)
@@ -158,10 +192,43 @@ std::string neverd::safety::toJson(const ScanReport &Scan, bool Pretty) {
          R.BudgetHit || Result.State == ScanState::BudgetExhausted}};
     if (Result.DirectReads) {
       const DirectReadInitialization &Reads = *Result.DirectReads;
-      Summary["direct_read_initialization"] = json::Object{
+      json::Object Direct{
           {"preceding_constant_store", Reads.PrecedingConstantStore},
           {"local_stack", Reads.LocalStack},
           {"outside_or_unresolved", Reads.OutsideOrUnresolved}};
+      if (Reads.BoundedIndexStore)
+        Direct["bounded_index_store"] = Reads.BoundedIndexStore;
+      Summary["direct_read_initialization"] = std::move(Direct);
+
+      const auto &I = Reads.Indexed;
+      const uint64_t Output = I.ReturnedValue + I.ReturnedStorage;
+      const uint64_t Written = Output + I.NoOutput + I.OutputUnknown;
+      const uint64_t WriteUnknown = I.WriteUnknown + I.UnmatchedNative;
+      const uint64_t OutputUnknown = I.OutputUnknown + WriteUnknown;
+      const uint64_t Total = Written + WriteUnknown;
+      const auto Property = Finished && Total && !OutputUnknown
+                                ? Verdict::Safe
+                                : Verdict::Unknown;
+      json::Object Indexed{
+          {"reads", Total},
+          {"verdict", toString(Property)},
+          {"written_before_read",
+           json::Object{{"YES", Written}, {"UNKNOWN", WriteUnknown}}},
+          {"reaches_output", json::Object{{"YES", Output},
+                                          {"NO", I.NoOutput},
+                                          {"UNKNOWN", OutputUnknown}}},
+          {"returned_value", I.ReturnedValue},
+          {"returned_storage", I.ReturnedStorage},
+          {"unmatched_native", I.UnmatchedNative}};
+      if (!I.CallSites.empty()) {
+        json::Array Sites;
+        for (const IndexedCallSite &S : I.CallSites)
+          Sites.push_back(indexedCallSite(S));
+        Indexed["call_sites"] = std::move(Sites);
+      }
+      Summary["indexed_read_output"] = std::move(Indexed);
+      if (Total)
+        V = combine(V, Property);
     }
     if (Enabled) {
       Complete &= Finished;

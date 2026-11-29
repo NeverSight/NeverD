@@ -558,7 +558,7 @@ class SourceFlow {
         const bool RuntimeDeclaration =
             Call && Call->Kind == ExprKind::Call && !Call->IsIndirectCall &&
             !Call->SourceCallHint && Call->IntrinsicId == Intrinsic::None &&
-            libc::isNoReturnFunction(Call->CallTarget);
+            libc::isNoReturnWhereverDefined(Call->CallTarget);
         if (!terminates(Call) && !RuntimeDeclaration)
           fail("nonterminal exception handler needs an exception flow graph",
                HighSourceFlowIssue::Exception);
