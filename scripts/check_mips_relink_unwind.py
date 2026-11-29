@@ -261,23 +261,45 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     build = commands.add_parser("build")
-    build.add_argument("--root", required=True, type=Path)
-    build.add_argument("--llvm", required=True, type=Path, help="checkout of the pinned NeverSight LLVM fork")
-    build.add_argument("--headers", required=True, type=Path, help="target sysroots, including the R6 sysroots with --with-cleanups")
-    for tool in ("clang", "lld", "neverd"):
-        build.add_argument("--" + tool, required=True, type=Path)
     execute = commands.add_parser("execute")
-    execute.add_argument("--root", required=True, type=Path)
+    upgrade = commands.add_parser("upgrade-cxx", help="relink C++ programs with an r19 caller in each instruction mode")
+    check_upgrade = commands.add_parser("execute-cxx-upgrade", help="run the cross-release C++ programs")
+    for command in (build, execute, upgrade, check_upgrade):
+        command.add_argument("--root", required=True, type=Path)
+    for command in (build, upgrade):
+        command.add_argument("--llvm", required=True, type=Path, help="current LLVM headers and libunwind source tree")
+        command.add_argument("--headers", required=True, type=Path, help="target Linux sysroots")
+        for tool in ("clang", "lld", "neverd"):
+            command.add_argument("--" + tool, required=True, type=Path)
+    upgrade.add_argument("--original-clang", required=True, type=Path)
+    upgrade.add_argument("--original-lld", required=True, type=Path)
+    upgrade.add_argument("--original-llvm", required=True, type=Path, help="r19 LLVM headers and libunwind source tree")
     for command in (build, execute):
         command.add_argument("--with-cxx", nargs="?", const="mips16", choices=("mips16", "all-abis", "all-encodings"),
                              help="exercise typed exceptions with the static GNU C++ runtime (MIPS16 o32 LE, all R2/R6 ABIs, or every instruction mode)")
         command.add_argument("--with-cleanups", action="store_true",
                              help="include Release 6 frame walks and run exception cleanups for all profiles")
     args = parser.parse_args()
-    if args.action == "build":
+    if args.action in ("build", "upgrade-cxx"):
         # The relink CLI runs LLD in the manifest's input directory.
         # Keep the ld.lld driver name when the executable is a symlink to lld.
         args.lld = args.lld.absolute()
+    if args.action == "upgrade-cxx":
+        previous = (args.original_clang, args.original_lld.absolute(), args.original_llvm)
+        for target, profiles in groupby(typed_profiles("all-encodings"), key=lambda case: case[0].linux_sysroot):
+            cases = list(profiles)
+            sdk = args.headers / target / "cxx"
+            build_typed_group(args, [case for case in cases if case[0].isa == "classic"], sdk, original_tools=previous)
+            # Compressed code needs the current exception tables and unwinder.
+            # Preserve the original caller across the baseline rebuild and both updates.
+            build_typed_group(args, [case for case in cases if case[0].isa != "classic"], sdk,
+                              caller_tools=(args.original_clang, args.original_llvm))
+        return
+    if args.action == "execute-cxx-upgrade":
+        for profile, output in typed_profiles("all-encodings"):
+            execute_typed_cxx(args.root / output, profile, all_encodings=True)
+        return
+    if args.action == "build":
         build_all(args)
         if args.with_cxx:
             for target, profiles in groupby(typed_profiles(args.with_cxx), key=lambda case: case[0].linux_sysroot):

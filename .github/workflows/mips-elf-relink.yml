@@ -179,7 +179,8 @@ jobs:
         run: |
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          mkdir current-tools
+          mkdir current-tools current-llvm
+          git -C toolchain-src archive HEAD clang/lib/Headers libunwind | tar -x -C current-llvm
           for tool in clang llc ld.lld llvm-ar llvm-mc llvm-readobj; do
             cp -L "build-tools/bin/$tool$suffix" "current-tools/$tool$suffix"
           done
@@ -208,6 +209,12 @@ jobs:
               build-tools/bin/clang$suffix --version | tee "$root/clang.txt"
               grep -F "$revision" "$root/clang.txt"
               python scripts/check_mips_elf_relink.py upgrade --root "$root-c" --c-calls "$c_calls" "${args[@]}"
+            fi
+            if [[ "$release" == r19 ]]; then
+              python scripts/check_mips_relink_unwind.py upgrade-cxx --root "$root-cxx" \
+                --original-llvm toolchain-src --llvm current-llvm --headers unwind-inputs --neverd "build-check/bin/neverd$suffix" \
+                --original-clang "build-tools/bin/clang$suffix" --original-lld "build-tools/bin/ld.lld$suffix" \
+                --clang "current-tools/clang$suffix" --lld "current-tools/ld.lld$suffix"
             fi
             case "$release" in r16|r17|r18|r19) continue ;; esac
             python scripts/check_mips_elf_relink.py upgrade --root "$root" "${args[@]}"
@@ -247,6 +254,7 @@ jobs:
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-encodings --root "$dir/unwind"
+            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-r19-cxx"
             for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c"; do
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
             done
@@ -261,6 +269,7 @@ jobs:
             products/*/unwind/unwind-execution.json
             products/*/unwind/cleanup/unwind-execution.json
             products/*/unwind/typed-cxx/*/execution.json
+            products/*/from-r19-cxx/typed-cxx/*/execution.json
             products/*/entry-stack-execution.json
             products/*/placements.json
             products/*/from-*/execution.json
