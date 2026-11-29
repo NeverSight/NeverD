@@ -536,7 +536,19 @@ after the RELRO load. The runner checks file offset congruence and load
 page boundaries at 64 KiB. Earlier product manifests retain their original
 layout checks.
 
-To repeat the kernel checks, copy the products from `qualify` to a
+Linux 6.1.128 guests also ran MIPS16e, microMIPS32, classic Release 6,
+DSP and MSA programs from the same r22 build. The P5600 ran o32 MSA with
+NaN2008. A little-endian Loongson guest ran n32 and n64 MSA. An I6400
+guest with Linux R2 compatibility and relaxed NaN admission ran the same
+R5 MSA programs in both byte orders. Together, the 4.19 and 6.1 guests
+completed 3,192 process checks using 1,514 named ELF files from 466 of the
+652 configurations. The remaining 186 configurations use microMIPS with
+64-bit general-purpose registers. Their execution coverage comes from the
+instruction runner. The guest record identifies the CPU, kernel image,
+page size and serial log digest for each boot.
+[Linux execution record](evidence/mips-elf-relink-linux-2026-11-29.json).
+
+To repeat the classic R2 smoke checks, copy the products from `qualify` to a
 filesystem that allows execution on the MIPS Linux guest. Give the ELF
 files execute permission and run the guest script with the ABI and byte
 order, for example `sh linux-smoke.sh /mnt/products n32 be`. Each run
