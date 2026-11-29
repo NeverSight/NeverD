@@ -72,16 +72,59 @@ def observation():
         "nonempty": "poi(@$t1) != poi(@$t1+4)",
         "room": "poi(@$t1+4) != poi(@$t1+8)",
     }
-    def stop_at(address):
+    def require_stop(address):
         # CDB also stops on first-chance exceptions. A sample at that stop
         # carries no evidence about the requested instruction.
-        return ["bp /1 " + address, "g", ".lastevent",
+        return ["g", ".lastevent",
                 '.if (@eip != (' + address + ')) { .echo XCPT4_UNEXPECTED_STOP; qd }']
 
+    def stop_at(address):
+        return ["bp /1 " + address, *require_stop(address)]
+
+    # The application guard is the last file-backed byte we need in .data.
+    # The following exit tables begin in its virtual zero-fill tail.
+    guard = "@$exentry+0x43c7"
+    first = "@$exentry+0x43ca"
+    initial = {
+        "guard_zero": f"by({guard}) == 0",
+        "table_zero": f"poi({first}) == 0",
+        "app_type_export": entry["app_type_export"],
+        "commode_export": entry["commode_export"],
+        "mode0_zero": entry["mode0_zero"],
+        "mode1_zero": entry["mode1_zero"],
+    }
+    frame = {
+        "same_ebp": "@ebp == @$t2",
+        "same_esp": "@esp == (@ebp - 0x34)",
+        "above_stack_limit": "(@ebp - 0x34) >= poi(@$teb+8)",
+        "below_stack_base": "@ebp < poi(@$teb+4)",
+    }
+    first_store = {"table_set": default_table, "guard_zero": initial["guard_zero"]}
+    guard_store = {"table_set": default_table, "guard_one": f"by({guard}) == 1"}
+    startup = {
+        "PROCESS": initial,
+        "LOCAL_BYTE": frame,
+        "TRY_LEVEL": {**frame, "local_zero": "by(@ebp-0x19) == 0"},
+        "LOCK_BYTE": {**frame, "level_zero": "poi(@ebp-4) == 0"},
+        "INITIALIZER": {**initial, "mode_one": "poi(@ebp+8) == 1"},
+        "FIRST_STORE": first_store,
+        "GUARD_STORE": guard_store,
+    }
     steps = [
         ".expr /s masm", *stop_at("@$exentry"), ".echo XCPT4_PROCESS_ENTRY",
-        *stop_at("@$exentry-0x272"),
-        "r $t0 = poi(@$exentry+0x127a)-0x61640", marker("ENTRY", entry),
+        "r $t0 = poi(@$exentry+0x127a)-0x61640", marker("PROCESS", initial),
+        "ba w 1 " + guard, "ba w 4 " + first,
+        "ba w 4 @$t0+0x1043c4", "ba w 4 @$t0+0x1043c8",
+        *stop_at("@$exentry-0x1d3"), "r $t2 = @ebp",
+        *stop_at("@$exentry-0x1c1"), marker("LOCAL_BYTE", frame),
+        *stop_at("@$exentry-0x1be"), marker("TRY_LEVEL", startup["TRY_LEVEL"]),
+        *stop_at("@$exentry-0x1b5"), marker("LOCK_BYTE", startup["LOCK_BYTE"]),
+        *stop_at("@$exentry+0x1ce"), marker("INITIALIZER", startup["INITIALIZER"]),
+        # Resume directly. Each expected write breakpoint reports the PC
+        # after its store. A write to either allocator mode stops elsewhere.
+        *require_stop("@$exentry+0x220"), marker("FIRST_STORE", first_store),
+        *require_stop("@$exentry+0x245"), marker("GUARD_STORE", guard_store),
+        *stop_at("@$exentry-0x272"), "bc *", marker("ENTRY", entry),
         *stop_at("@$exentry+0x338"), marker("DISPATCH", dispatch),
         *stop_at("@$t0+0x616e0"), "r $t1 = poi(@esp+4)",
         '.if ((@$t1 != (@$t0+0x10475c)) and (@$t1 != (@$exentry+0x43ca))) { .echo XCPT4_UNKNOWN_TABLE; qd }',
@@ -90,7 +133,8 @@ def observation():
         *stop_at("@$exentry-0x26d"), marker("RETURN", returned),
         "qd",
     ]
-    return steps, {"ENTRY": entry, "DISPATCH": dispatch, "TABLE": table, "COMPARE": comparison, "RETURN": returned}
+    return steps, {**startup, "ENTRY": entry, "DISPATCH": dispatch, "TABLE": table,
+                   "COMPARE": comparison, "RETURN": returned}
 
 
 def parse_markers(output, groups):
@@ -129,6 +173,10 @@ def main():
                   if re.search(r"last event:|xcpt4.*\+0x[0-9a-f]+:$|\be\s+[0-9a-f]{8}\b|XCPT4_PROCESS_ENTRY$|XCPT4_UNEXPECTED_STOP$", line, re.I)]
         raise ValueError(f"CDB stopped outside the fixed startup observations: {events[-20:]}")
     results = parse_markers(completed.stdout, groups)
+    for name in ("PROCESS", "LOCAL_BYTE", "TRY_LEVEL", "LOCK_BYTE", "INITIALIZER",
+                 "FIRST_STORE", "GUARD_STORE"):
+        if not all(results[name].values()):
+            raise ValueError(f"The original startup observation differs at {name}: {results[name]}")
     before, dispatch, table, branch, after = (results[n] for n in ("ENTRY", "DISPATCH", "TABLE", "COMPARE", "RETURN"))
     if not (all(before[key] for key in ("pc", "app_type_export", "commode_export", "callback"))
             and table["pc"] and table["callback"] and table["ucrt_table"] != table["program_table"]
