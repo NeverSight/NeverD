@@ -14,6 +14,7 @@
 #include "neverd/ir/X86/X86ExceptionDelivery.h"
 #include "neverd/ir/X86/X86MpxContext.h"
 #include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
+#include "neverd/translate/X86/X86ControlRegisters.h"
 #include "neverd/translate/X86/X86EventDeliveryOptions.h"
 #include "neverd/translate/X86/X86LegacySegmentExecution.h"
 #include "neverd/translate/X86/X86PortIO.h"
@@ -226,7 +227,8 @@ enum class X86LegacyMachineStatusProfile : uint8_t { FullCR0 };
 /// CR4 capability bits not owned by X86PagingFeatures: VME/PVI/TSD/DE,
 /// MCE/PGE/PCE, OSFXSR/OSXMMEXCPT/UMIP, VMXE/SMXE, FSGSBASE/PCIDE/OSXSAVE,
 /// KL/CET/UINTR/LASS/LAM. Reserved bits are not CPU capabilities.
-inline constexpr uint32_t kX86LegacyOtherCR4FeatureMask = 0x1a8f6fcf;
+inline constexpr uint32_t kX86LegacyOtherCR4FeatureMask =
+    kX86OtherCR4FeatureMask;
 
 /// Intel, outside VMX/SMX/SMM/transactions, with exclusive ordinary RAM and
 /// fresh page walks. Arithmetic flags are preserved; CR0 ignores reserved low

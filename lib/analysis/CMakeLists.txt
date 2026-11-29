@@ -23,6 +23,7 @@ add_neverd_component_library(NeverDBinaryInterpreterSpecialization
 add_neverd_component_library(NeverDX64PagedEventDelivery
   arch/x86_64/X64PagedEventDelivery.cpp
   arch/x86_64/X64PagedExecution.cpp
+  arch/x86_64/X64PagedEntrySystem.cpp
   arch/x86_64/X86InterruptRouter.cpp
   arch/x86_64/X86ModeExecution.cpp
   arch/x86_64/X86ModeStartup.cpp

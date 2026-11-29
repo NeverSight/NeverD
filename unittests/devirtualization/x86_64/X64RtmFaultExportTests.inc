@@ -384,3 +384,46 @@ int proof_frame(uint64_t rax) {
   ASSERT_NE(Result, nullptr);
   EXPECT_TRUE(Result->isOne());
 }
+
+TEST_F(X64ContinuationExportTest,
+       QemuXbeginFaultUsesPagedReturnEntryFaultDelivery) {
+  load({0xc7, 0xf8, 5, 0, 0, 0, 0xc6, 0xf8, 0x42, 0x90, 0x90, 0xc3},
+       {{0x1000, 12}});
+  for (bool LLVM : {false, true}) {
+    const auto Bare = request(
+        R"("entries":[4096],"paged_memory":true,"return_stack_events":true)");
+    const char *UnboundReport = nullptr;
+    ASSERT_FALSE(take(neverd_x64_continuation_source_v1(Session, Bare.data(),
+                                                        Bare.size(), LLVM,
+                                                        &UnboundReport))
+                     .empty());
+    auto Unbound = llvm::json::parse(take(UnboundReport));
+    ASSERT_TRUE(bool(Unbound));
+    auto *UnboundUnits = Unbound->getAsObject()->getArray("units");
+    ASSERT_TRUE(UnboundUnits && !UnboundUnits->empty());
+    EXPECT_EQ(
+        UnboundUnits->front().getAsObject()->getString("paged_entry_domain"),
+        "xbegin-outcome-required");
+    EXPECT_EQ(
+        UnboundUnits->front().getAsObject()->getBoolean("native_boundary"),
+        true);
+    const auto Fields = xbeginFaultFields(xbeginFaultObservation());
+    const auto Request = request("\"entries\":[4096],\"paged_memory\":true,"
+                                 "\"return_stack_events\":true," +
+                                 Fields);
+    const char *Report = nullptr;
+    const auto C = take(neverd_x64_continuation_source_v1(
+        Session, Request.data(), Request.size(), LLVM, &Report));
+    ASSERT_FALSE(C.empty()) << take(neverd_last_error(Session));
+    auto Result = llvm::json::parse(take(Report));
+    ASSERT_TRUE(bool(Result));
+    auto *Units = Result->getAsObject()->getArray("units");
+    ASSERT_NE(Units, nullptr);
+    ASSERT_FALSE(Units->empty());
+    EXPECT_EQ(Units->front().getAsObject()->getString("paged_entry_domain"),
+              "observed-xbegin-fault");
+    EXPECT_EQ(Units->front().getAsObject()->getBoolean("native_boundary"),
+              false);
+    EXPECT_NE(C.find("neverd_x64_paged_access_v1"), std::string::npos);
+  }
+}

@@ -1,4 +1,4 @@
-//===- X86LegacyDescriptorQuery.cpp - Faultable descriptor queries -------===//
+//===- X86DescriptorQuery.cpp - Faultable descriptor queries -------===//
 //
 // NeverD Decompiler
 //
@@ -7,27 +7,29 @@
 /// Invalid selectors clear ZF; descriptor page/backing failures still fault.
 //===----------------------------------------------------------------------===//
 
-#include "X86LegacyDescriptorQuery.h"
+#include "neverd/translate/X86/X86DescriptorQuery.h"
 
 #include <array>
 #include <cstdint>
 #include <utility>
 
-namespace neverd::translate::detail {
+namespace neverd::translate {
 
-llvm::Expected<X86LegacyDescriptorQueryResult>
-queryLegacyDescriptor(const X86LegacySegmentState &S, X86PagedMemory &M,
-                      X86LegacyDescriptorQuery Query, uint16_t Selector) {
-  X86LegacyDescriptorQueryResult Result;
+llvm::Expected<X86DescriptorQueryResult>
+queryX86Descriptor(const X86QueryTables &S, X86PagedMemory &M,
+                   X86DescriptorQuery Query, uint16_t Selector) {
+  X86DescriptorQueryResult Result;
   const bool Local = Selector & 4;
   const uint32_t Index = Selector & 0xfff8;
-  const uint32_t Limit = Local ? S.LDTR.Limit : S.GDTRLimit;
-  if (!(Selector & 0xfffc) || (Local && S.LDTR.Unusable) || Index + 7 > Limit)
+  const uint32_t Limit = Local ? S.LDTRLimit : S.GDTRLimit;
+  if (!(Selector & 0xfffc) || (Local && S.UnusableLDTR) || Index + 7 > Limit)
     return Result;
-  const uint32_t Address = (Local ? S.LDTR.Base : S.GDTRBase) + Index;
+  uint64_t Address = (Local ? S.LDTRBase : S.GDTRBase) + Index;
+  if (S.Wrap32)
+    Address = uint32_t(Address);
   std::array<uint8_t, 8> Bytes{};
   auto Read = M.load(
-      {Address, MemoryAccessKind::Read, S.CPL, true, false, true}, Bytes);
+      {Address, MemoryAccessKind::Read, S.CPL, true, false, S.Wrap32}, Bytes);
   if (!Read)
     return Read.takeError();
   static_cast<X86MemoryAccessResult &>(Result) = std::move(*Read);
@@ -42,7 +44,7 @@ queryLegacyDescriptor(const X86LegacySegmentState &S, X86PagedMemory &M,
   const bool Conforming = Segment && (Type & 12) == 12;
   if (!Conforming && (S.CPL > DPL || (Selector & 3) > DPL))
     return Result;
-  using QueryKind = X86LegacyDescriptorQuery;
+  using QueryKind = X86DescriptorQuery;
   if (Query == QueryKind::Read || Query == QueryKind::Write) {
     Result.Visible =
         Segment && (Query == QueryKind::Write ? (Type & 10) == 2
@@ -70,4 +72,4 @@ queryLegacyDescriptor(const X86LegacySegmentState &S, X86PagedMemory &M,
   return Result;
 }
 
-} // namespace neverd::translate::detail
+} // namespace neverd::translate
