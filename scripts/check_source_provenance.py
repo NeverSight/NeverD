@@ -425,6 +425,28 @@ class HistoryAllowance:
 
 HISTORY_ALLOWED: tuple[HistoryAllowance, ...] = (
     HistoryAllowance(
+        path="docs/evidence/x86-code64-prefix-faults-2026-11-28.json",
+        rule="private-path",
+        commits=frozenset({"150b5436a310a7036dd75d4bc8d17f27dd5d1059"}),
+        line="",
+        reason=(
+            "Reviewed removal of the CI runner checkout prefix from the code64 "
+            "prefix fault evidence. Only the exact deleted lines in the "
+            "cleanup commit are covered. Test outcomes, artifact hashes and "
+            "source revisions are unchanged; current and future private paths "
+            "remain findings."
+        ),
+        line_sha256=frozenset({
+            "12a2040958a1a47460392e46827492178f6dfce93dcc73810460a2e09b141d68",
+            "33168561ba6657f1ddd4648ac7a1a6b7226a5f5dc4f7df4104777c4443826e7a",
+            "541b552a83efb57a8b714ce79da00f180f2c7d0baefafc08a3f22b6760eedc8b",
+            "7a0a13fe534d39f767de4a897a61e5049b3e3fbb93cf36ed52442e1fc8f819f6",
+            "bb62c89077a774963a71a12c4e97bca687c2d19b89db51c794c8aef6ae06412b",
+            "cdcb6b40fee2f3751f8b0a480673e3f12acaf050c5dbc2e699212381bd18051e",
+            "df9c4fc3b4e5ea19ffb61b2679dca06a91b51f383b21986a20311522b0954809",
+        }),
+    ),
+    HistoryAllowance(
         path="docs/evidence/x86-mode-smm-sgx-events-2026-11-21.json",
         rule="private-path",
         commits=frozenset({"5cea55c481916a6c959960bb9f08199f4d9256b2"}),
