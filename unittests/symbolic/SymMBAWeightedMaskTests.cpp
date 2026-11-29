@@ -499,3 +499,79 @@ TEST(SymMBAWeightedMask, IndependentZ3ProvesFullWidthWeightedPartitions) {
 }
 
 } // namespace
+
+TEST(SymMBAWeightedMask, WideDisconnectedMasksShareACoefficientProof) {
+  for (unsigned Width : {257u, 2049u, 8193u}) {
+    SCOPED_TRACE(Width);
+    SymContext C;
+    auto X = C.mkVar("x", Width), Y = C.mkVar("y", Width);
+    llvm::APInt Mask = llvm::APInt::getBitsSet(Width, 1, 65);
+    Mask.setBits(126, 193);
+    Mask.setBit(Width - 1);
+    auto M = C.mkConst(Mask);
+    auto Complement = C.mkConst(~Mask);
+    auto Word = C.mkLShr(X, C.mkConst(Width, 1));
+    auto Input =
+        C.mkSub(C.mkAdd({Y, Word, C.mkAnd(M, Word)}), C.mkOr(Word, Complement));
+    auto Expected = C.mkSub(C.mkAdd(Y, C.mkAnd(M, Word)),
+                            C.mkAnd(Complement, C.mkNot(Word)));
+    detail::WorkBudget Budget(65536);
+    auto Reduced =
+        detail::contractMaskedUnionDifference(C, Input, Budget, 1 << 20);
+    ASSERT_EQ(Reduced, Expected);
+    for (unsigned Bit : {0u, 64u, 128u, Width - 1}) {
+      auto Delta = C.mkAnd(Y, C.mkConst(llvm::APInt::getOneBitSet(Width, Bit)));
+      detail::WorkBudget Check(65536);
+      EXPECT_FALSE(detail::proveMaskedSumIdentity(
+          C, Input, C.mkAdd(Expected, Delta), Word, Check));
+    }
+    detail::WorkBudget Tiny(1);
+    EXPECT_EQ(detail::contractMaskedUnionDifference(C, Input, Tiny, 128),
+              Input);
+
+    // Overlapping runs with a repeated membership class at opposite ends.
+    auto A = C.mkConst(Width, 3);
+    auto B = C.mkConst(Width, 7);
+    auto Slices =
+        C.mkAdd({C.mkMul(A, C.mkAnd(M, X)), C.mkMul(A, C.mkAnd(Complement, X)),
+                 C.mkMul(B, C.mkAnd(M, X))});
+    auto Reference = C.mkAdd(C.mkMul(A, X), C.mkMul(B, C.mkAnd(M, X)));
+    if (Width >= 2049) {
+      auto Partition = C.mkAdd(C.mkMul(A, C.mkAnd(M, X)),
+                               C.mkMul(A, C.mkAnd(Complement, X)));
+      MBAOptions Options;
+      Options.MaxTableBytes = 1 << 20;
+      detail::WorkBudget Construction(65536);
+      detail::SolveReport Report;
+      EXPECT_EQ(detail::solveWeightedMasks(C, Partition, Options, Construction,
+                                           Report),
+                C.mkMul(A, X));
+      EXPECT_EQ(Report.Evidence, MBAEvidence::Derivation);
+    }
+    detail::WorkBudget Full(65536);
+    EXPECT_TRUE(
+        detail::proveMaskedSumIdentity(C, Slices, Reference, X, Full, 1 << 20));
+    for (unsigned Bit : {63u, 126u, Width - 1}) {
+      auto Extra = C.mkAnd(X, C.mkConst(llvm::APInt::getOneBitSet(Width, Bit)));
+      detail::WorkBudget FullNegative(65536);
+      EXPECT_FALSE(detail::proveMaskedSumIdentity(
+          C, Slices, C.mkAdd(Reference, Extra), X, FullNegative, 1 << 20));
+    }
+  }
+}
+
+TEST(SymMBAWeightedMask, WideUnionKeepsItsReferenceUnderSmallWorkBudget) {
+  constexpr unsigned Width = 65536;
+  SymContext C;
+  auto U = C.mkLShr(C.mkVar("x", Width), C.mkConst(Width, 1));
+  auto M = C.mkConst(llvm::APInt::getOneBitSet(Width, Width - 5) | 65);
+  auto K = C.mkConst(llvm::APInt::getOneBitSet(Width, Width - 1) | 11);
+  auto Input = C.mkSub(C.mkAdd(U, C.mkAnd(K, U)), C.mkOr(M, U));
+  auto Reference =
+      C.mkSub(C.mkAnd(U, C.mkConst(Width, 11)), C.mkAnd(M, C.mkNot(U)));
+  MBAOptions Options;
+  Options.MaxWork = 10000;
+  auto Reduced = simplifyMBADeep(C, Input, Options);
+  EXPECT_LE(Reduced.SizeAfter, C.readabilityCost(Reference));
+  EXPECT_LE(Reduced.Work, Options.MaxWork);
+}
