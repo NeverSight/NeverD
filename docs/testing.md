@@ -13605,6 +13605,9 @@ all expected observations and no retained refusal.
 `OversizedIndexConstraintsDoNotRepeatDoomedGraphBuilds` repeats queries on
 functions above the structural proof budget across all four architectures and
 checks bounded work; a smaller guarded runtime load must still be proved.
+`AnEmittedFunctionWalksItsIndexViewOnce` asks the same guarded load 64 times
+while its function is emitted: the work stays under twice the first query's,
+and outside an emission each query builds its own view and proves the same.
 `DenseReachingStoresRetainSourcesAndInitialization` checks dense branch merges,
 distinct constant provenance, uninitialized and partial-write paths, recovery
 by a later full-width overwrite, and reversed block storage. Its 32, 128 and

@@ -12072,6 +12072,13 @@ Index constraints visit every structural block before producing a bound.
 When the block count alone exceeds their existing node budget, the shared
 query refuses immediately rather than repeatedly allocating doomed indexes.
 This does not change which constraints the bounded proof can establish.
+Both proofs read one view of the whole function: its blocks by id, the
+block of each operation, each block's predecessors, the blocks an
+exceptional edge enters and each value's definitions
+(`MedLLVMIndexConstraint.h`). emitFunc keeps the view of the function it
+emits, so a function's table loads build it once where each built it again;
+each proof still charges the walks the view stands for to its own node
+budget, so a kept view proves exactly what a fresh one does.
 
 Exact frame reload proofs use the shared write transfer to walk backward from
 one LOAD. Every path stops at its nearest full-width STORE or invalidating

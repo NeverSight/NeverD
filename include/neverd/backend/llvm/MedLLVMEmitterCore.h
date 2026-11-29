@@ -74,6 +74,9 @@
 
 namespace neverd {
 
+namespace index_constraint {
+struct FunctionIndex;
+} // namespace index_constraint
 struct SyscallConvention;
 class DebugContext;
 struct MedDynamicStackLookups;
@@ -2344,6 +2347,12 @@ private:
   // all PHI arms: it does not call feasibility/recurrence analysis and
   // therefore cannot re-enter or depend on feasible-edge cache construction.
   mutable const MedFunc *CodeIdentityOccurrenceCacheFor = nullptr;
+  /// The function emitFunc emits, whose view the index-constraint proofs
+  /// may keep from one query to the next, and that view. Outside emitFunc
+  /// each query builds its own.
+  mutable const MedFunc *IndexConstraintScope = nullptr;
+  mutable std::shared_ptr<index_constraint::FunctionIndex> IndexConstraintView;
+  std::shared_ptr<index_constraint::FunctionIndex> *indexConstraintView() const;
   mutable std::map<std::pair<AddressProvenanceVarKey, bool>, bool>
       CodeIdentityOccurrenceCache;
 
