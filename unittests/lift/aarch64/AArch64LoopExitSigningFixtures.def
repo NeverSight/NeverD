@@ -194,13 +194,23 @@ LflowInner:
  strb w6, [sp, #11]
  strh w6, [sp, #18]
  tbnz w6, #0, LflowB
+#ifdef FLOW_FLAGS
+ mov w11, #0x101
+ cmp w9, w11, uxtb
+#else
  cmp w9, #1
+#endif
  b.eq LflowBreak
  cmp w9, #2
  b.eq LflowSkip
  cmp w9, #3
  b.eq LflowOuterSkip
+#ifdef FLOW_FLAGS
+ mov w11, #-16
+ cmn w9, w11, asr #2
+#else
  cmp w9, #4
+#endif
  b.eq LflowEarly
 LflowA:
 #ifndef FLOW_A_STALE

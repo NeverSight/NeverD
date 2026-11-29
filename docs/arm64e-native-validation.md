@@ -3028,7 +3028,8 @@ both the actual iteration count and a bit mask of the edges taken.
 Darwin unwind recovery follows full-width ADD and SUB frame addresses when the
 index is constant on every incoming edge. It applies the operand's extension
 and shift before resolving a stack cell. The Mach-O publisher emits the same
-operand for the original register computation. At six points in the loops and
+operand for the original register computation, including CMP and CMN aliases
+that select a loop edge. At six points in the loops and
 at the third exit, the regression supplies independent register and stack
 snapshots to the system-caller planner. It checks both signing entries and all
 three post-authentication rows. A partial store, released cell or conflicting

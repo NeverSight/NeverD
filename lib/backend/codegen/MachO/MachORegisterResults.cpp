@@ -335,7 +335,9 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
       OS << kSeparator;
     else
       OS << ' ';
-    const bool ArithmeticIndex = AddSub && N == 2 && Op.type == AARCH64_OP_REG;
+    // CMP and CMN omit the discarded destination in the decoded operands.
+    const bool ArithmeticIndex =
+        AddSub && N + 1 == D.op_count && Op.type == AARCH64_OP_REG;
     switch (Op.type) {
     case AARCH64_OP_REG:
       if (Op.is_vreg || !Reg(Op.reg))
