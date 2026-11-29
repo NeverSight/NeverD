@@ -38859,6 +38859,28 @@ TEST(HighCPointerAddresses, ARegisterPairRecordReadsItsLowMember) {
       << Source;
 }
 
+TEST(HighCPointerAddresses, AnItaniumTryJumpsToNoMissingLabel) {
+  // The try of `cxx_eh_probe_return_from_try` ends in a jump to the code
+  // right after its region.  Goto-target collection left that jump's label
+  // out, as a try body's trailing jump to where it falls through prints as
+  // nothing, but the Itanium region printed every statement of its body:
+  // `goto L_392C;` and no `L_392C:`, which no compiler takes.
+  const std::string Source =
+      cxxProbeFunction("corpus/cxx-itanium-eh/clang/x86_64-linux-gnu/o0/"
+                       "symtab/exe/cxx_eh_probe-clang-x86_64-linux-gnu-o0-"
+                       "symtab",
+                       0x38E0);
+  if (Source.empty())
+    GTEST_SKIP() << "cxx-itanium-eh corpus is not configured";
+  ASSERT_NE(Source.find("/* Itanium try ["), std::string::npos) << Source;
+  const std::regex Goto(R"(goto (L_[0-9A-F]+);)");
+  for (auto It = std::sregex_iterator(Source.begin(), Source.end(), Goto);
+       It != std::sregex_iterator(); ++It)
+    EXPECT_NE(Source.find("\n" + (*It)[1].str() + ":"), std::string::npos)
+        << (*It)[1].str() << "\n"
+        << Source;
+}
+
 TEST(LLVMCPointerAddresses, CorpusCalleeSavesStayOutOfTheFrame) {
   // `mov [rsp+10h], rbx` and `push rdi` save the caller's registers.  The
   // LLVM-C view, like HighC, leaves those saves out of its frame.

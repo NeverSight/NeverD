@@ -3051,6 +3051,9 @@ FH3 function whose catch continuation lies in the try's IP state: the region
 ends at the continuation, and the reload of the slot the handler wrote is
 returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
+`HighCPointerAddresses.AnItaniumTryJumpsToNoMissingLabel` prints a clang
+Linux o0 C++ probe function whose Itanium try ends in a jump to the code
+after it, and checks every printed `goto` has its label.
 `HighCPointerAddresses.AnI386CRTCallTakesItsCNamesPrototype` checks that a
 32-bit clang-cl probe declares `_set_app_type` with corecrt_startup.h's enum,
 not msvcrt's int, and `ARegisterPairRecordReadsItsLowMember` that a Rust

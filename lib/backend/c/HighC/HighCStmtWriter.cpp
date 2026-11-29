@@ -1958,7 +1958,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
        << ") recovered from the call-site table */\n";
     emitIndent(Indent);
     OS << "{\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
+    // A try body like any other: a trailing goto to what follows the region
+    // is left out, as goto-target collection leaves its label out.
+    writeTryBody(Stmt.Body, Indent + 1);
     emitIndent(Indent);
     OS << "}\n";
     // Every clause of an Itanium region enters the same landing pad, which is
