@@ -1009,6 +1009,62 @@ TEST_F(PEFixedImageTest, ReturningCallResultObjectBoundsSymbolicOffset) {
   EXPECT_TRUE(Guarded.complete()) << Guarded.Diagnostic;
 }
 
+TEST_F(PEFixedImageTest, ReturningCallObjectRangeSurvivesInternalCall) {
+  // The helper sees an object-relative register range across a physical
+  // CALL. Its STORE adds a constant to that register. The returned object
+  // may be null, so the low-address frame exclusion covers that case.
+  const std::vector<uint8_t> Code{
+      0xba, 0x40, 0,    0,    0,    // mov edx,64
+      0x48, 0x83, 0xec, 0x40,       // sub rsp,64
+      0xff, 0xd7,                   // call rdi
+      0x48, 0x83, 0xc4, 0x40,       // add rsp,64
+      0x83, 0xe1, 0x1f,             // and ecx,31
+      0x48, 0x8d, 0x4c, 0x08, 0x08, // lea rcx,[rax+rcx+8]
+      0xe8, 0x01, 0,    0,    0,    // call helper
+      0xc3,                         // ret
+      0x48, 0x89, 0x51, 0x08,       // helper: mov [rcx+8],rdx
+      0xc3};                        // ret
+  auto Loaded = load(machineExitFixture(Code));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  auto O = returningCallOptions(Base + 0x1009, Base + 0x101c);
+  O.EntryFrameBounds = SpecializationEntryFrameBounds{-128, 8};
+  O.EntryFrameBounds->ExcludedAddressRanges.push_back({0, 64});
+  O.EntryReturnSlot = SpecializationFrameSlot{0, 8};
+  O.ProveStoreFrameSeparation = true;
+  O.ProveStoreReturnSlotSeparation = true;
+  O.MaxChainedTransfers = 0;
+  O.MaxSolverQueries = 61;
+  auto &Call = O.X64ReturningCalls.front();
+  Call.Version = 3;
+  Call.Profile =
+      SpecializationX64CallProfile::ConditionalNormalReturnResultObjectV3;
+  Call.PreservedFrameRanges = {{-112, -104}};
+  const auto R = specializeBinaryInterpreter(*Loaded, Base + 0x1000, O);
+  ASSERT_TRUE(R.complete()) << R.Diagnostic;
+  EXPECT_EQ(R.ReturningCalls.size(), 1U);
+  EXPECT_GE(R.Residual.Blocks.size(), 2U);
+
+  auto WithoutLowExclusion = O;
+  WithoutLowExclusion.MaxSolverQueries =
+      SpecializationOptions{}.MaxSolverQueries;
+  WithoutLowExclusion.EntryFrameBounds->ExcludedAddressRanges.clear();
+  const auto Unproved =
+      specializeBinaryInterpreter(*Loaded, Base + 0x1000, WithoutLowExclusion);
+  EXPECT_FALSE(Unproved.complete());
+  EXPECT_TRUE(Unproved.Residual.Blocks.empty());
+
+  auto OutOfBounds = Code;
+  OutOfBounds[17] = 0x3f; // the helper write may cross the object boundary
+  auto WideLoaded = load(machineExitFixture(OutOfBounds));
+  ASSERT_TRUE(bool(WideLoaded)) << llvm::toString(WideLoaded.takeError());
+  auto WideOptions = O;
+  WideOptions.MaxSolverQueries = SpecializationOptions{}.MaxSolverQueries;
+  const auto Wide =
+      specializeBinaryInterpreter(*WideLoaded, Base + 0x1000, WideOptions);
+  EXPECT_FALSE(Wide.complete());
+  EXPECT_TRUE(Wide.Residual.Blocks.empty());
+}
+
 TEST_F(PEFixedImageTest,
        ReturningCallRepeatedNativeSiteHasFiniteStaticReceipts) {
   // The saved nonvolatile counter is two. The same opaque site executes twice;
