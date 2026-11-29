@@ -6456,7 +6456,11 @@ register System V keeps. It merges or moves none, since a call may change the
 goroutine. Every arm64 Go function reads R28 so, before the internal ABI too:
 Go has kept the arm64 goroutine there since its port, where x86-64 kept it in
 thread-local storage until R14 took it. C reads the register itself, as `getg()` does; `runtime.canpanic`
-read each `getg().m` as a trap. A call through a func value passes the
+read each `getg().m` as a trap. The instruction comes from one place
+(`goRegisterRead`): the LLVM emitter runs it as inline assembly, HighC prints
+it in an `asm` statement, and LLVM C prints the inline assembly it is given as
+HighC does; x86 printed it as an MSVC block, `__asm { movq }`, that set
+nothing. A call through a func value passes the
 value's address in RDX (R26 on arm64, `goClosureContextRegister`), through
 which a closure reads what it captured, so the incoming value of that register
 is the closure context (`defineGoClosureContext`,
@@ -15861,12 +15865,17 @@ since its lanes are not independent, and prints as the header intrinsic that is
 the same operation (`NativeVectorCall.h`): arm_neon.h's by lane type and width
 (`vqshlq_s32`, `vqshrn_n_u16`, `vmull_p8`, `vmulxq_f32`, and the AES, SHA and
 SM3/SM4 forms), and the x86 headers' string comparisons, MPSADBW, PCLMULQDQ,
-VPERMD and SHA-1 steps. Each vector operand is cast to the header's type and
+VPERMD, SHA-1 steps and AES-NI rounds (`_mm_aesenc_si128`; the LLVM emitter
+splits a VAES operation into 128-bit lanes). Each vector operand is cast to
+the header's type and
 the result back to the C vector the value has. A count or lane selector the
 header takes as a constant has to be one, in the header's range, the AArch32
 forms' vector of negated counts included; the carry-less product of two 64-bit
 polynomials goes through `vreinterpretq_u8_p128`. A call with no entry is
-refused as an unsupported vector instruction. An x86 function names the target
+refused as an unsupported vector instruction, as is vector local storage: a
+unit that names what it leaves out leaves out the function that holds it, and
+its callers call the declaration, whose vector signature C must still write.
+An x86 function names the target
 feature the header declares each of these with too; an ARM unit builds for a
 processor that has the instruction, as its HighC does.
 
@@ -16524,6 +16533,20 @@ writes. Signed, memory, narrow and unaudited encodings remain native requests;
 V1's admission remains unchanged. LLVMC inline assembly uses its exact operand
 contract, including values saved before a branch or guest-memory overwrite.
 Ordinary-call argument inference must never truncate assembly operands.
+RDRAND and RDSEED, which MedLLVM runs as `rdrand $0; setc $1`, write the value
+and the CF byte into the call's two record fields, as HighC writes them
+(`renderX86RandomCall`), and a draw nothing reads still runs at its width.
+x86 assembly LLVM C has no C for prints as an MSVC block, which spells the
+instruction as written (`__asm { serialize }`), with an immediate it takes as
+its one operand spelled as its integer (`__asm { int 0x2C }`). One with any
+other operand, or with a result something reads, refuses its function
+(`unsupported x86 inline assembly in C: rdpru`), as it would print
+`__asm { rdpru selector }` and leave the result unset.
+
+INVPCID, which the LLVM emitter runs as `invpcid ($1), $0` for the source's
+`_invpcid(type, descriptor)`, prints as that intrinsic in both C routes
+(`X86InvpcidSource.h`), and its function names the `invpcid` target feature
+Clang's header declares the intrinsic with.
 
 The lifter owns exact byte/detail audits for CR8 moves, LFENCE, segmented MXCSR
 accesses, non-LOCK memory bit tests and legacy register PXOR. Control-register
@@ -22349,6 +22372,18 @@ Version 2 of this conditional relation can explicitly preserve sorted, disjoint 
 For declared memory JMP exits, `NativeStackControl` converts the authenticated constant-slot form into an eight-byte runtime load followed by the physical transfer. The slot address is not the target PC. Its scratch carrier must be disjoint from original operands, effects and reserved temporaries; the expanded operation count and digest are rebound while the original evidence stays intact. Direct and register jumps retain their value semantics.
 
 `ProveStoreReturnSlotSeparation` also proves preservation of individual live native return cells across ordinary non-frame stores with 64-bit addresses. Each complete eight-byte cell must be disjoint under the current path. Only existing bytes in the accepted range union survive; gaps, unproved cells and other banks keep normal alias invalidation. Proof and preservation share the existing budgets and add no stack-ownership assumption.
+
+When a register has a complete entry-frame-relative offset domain on each
+incoming edge, specialization retains a conservative unsigned interval after
+the finite tuple set widens. An edge may carry that interval only across a
+syntactically exact modular displacement from its seeded register; a proven
+finite domain can replace it. The merged interval widens toward binary
+boundaries, and a full-width interval becomes unknown. A store can preserve a
+live native return cell from this relation only when its actual address is an
+exact displacement from the seeded register and the entire translated access
+interval misses that cell, including modular wraparound. Other stores keep the
+ordinary symbolic alias proof. These bounds come from predecessor proofs,
+never from observed runtime addresses.
 
 Current saved frame-address cells reuse this per-write separation proof. Successful proofs retain their materialized bytes and affine relations across ordinary or conditional writes. Later overlapping writes still invalidate those relations. Each cell is checked independently; no interval between accepted cells becomes protected, and no observation supplies a new alias premise.
 

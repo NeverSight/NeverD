@@ -16,7 +16,9 @@
 #include "X86SegmentMemory.h"
 #include "X86SystemRegister.h"
 
+#include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/Limits.h"
+#include "neverd/backend/X86/X86InvpcidSource.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
@@ -26,6 +28,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicsX86.h"
@@ -634,6 +637,47 @@ renderX86PrefetchCall(Arch TheArch, const llvm::CallBase &Call,
   return Reject();
 }
 
+std::optional<InlineAsmRender>
+renderX86RandomCall(Arch TheArch, const llvm::CallBase &Call,
+                    const std::string &ResultName, bool ResultLive) {
+  const auto *Asm = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
+  if (!Asm)
+    return std::nullopt;
+  const char *Mnemonic = nullptr;
+  for (const Intrinsic Id : {Intrinsic::Rdrand, Intrinsic::Rdseed})
+    if (Asm->getAsmString() ==
+        std::string(intrinsicAsmMnemonic(Id)) + " $0\n\tsetc $1")
+      Mnemonic = intrinsicAsmMnemonic(Id);
+  if (!Mnemonic)
+    return std::nullopt;
+  const auto *Record = llvm::dyn_cast<llvm::StructType>(Call.getType());
+  const unsigned Bits = Record && Record->getNumElements() == 2 &&
+                                Record->getElementType(0)->isIntegerTy() &&
+                                Record->getElementType(1)->isIntegerTy(8)
+                            ? Record->getElementType(0)->getIntegerBitWidth()
+                            : 0;
+  if ((TheArch != Arch::X86 && TheArch != Arch::X64) ||
+      (Bits != 16 && Bits != 32 && (Bits != 64 || TheArch != Arch::X64)) ||
+      !Call.arg_empty() || Call.getNumOperandBundles() ||
+      !Asm->hasSideEffects() || Asm->isAlignStack() || Asm->canThrow() ||
+      Asm->getDialect() != llvm::InlineAsm::AD_ATT ||
+      Asm->getConstraintString() != "=r,=q,~{flags}")
+    throw std::invalid_argument("unsupported x86 RDRAND/RDSEED call contract");
+  const std::string Template =
+      std::string("__asm__ volatile(\"") + Mnemonic + " %0\\n\\tsetc %1\" : ";
+  if (ResultLive && !ResultName.empty())
+    return InlineAsmRender{Template + "\"=r\"(" + ResultName +
+                               ".field_0), \"=q\"(" + ResultName +
+                               ".field_1) : : \"cc\");\n",
+                           false};
+  // An unread draw still runs, at the width it has.
+  return InlineAsmRender{"{ uint" + std::to_string(Bits) +
+                             "_t neverd_value; uint8_t neverd_ok; " + Template +
+                             "\"=r\"(neverd_value), \"=q\"(neverd_ok) : : "
+                             "\"cc\"); }\n",
+                         false};
+}
+
 InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
                                    const std::string &Mnemonic,
                                    bool IsStructReturn,
@@ -644,6 +688,14 @@ InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
     if (IsStructReturn || ResultLive || !Args.empty())
       throw std::runtime_error("unsupported INT1 inline assembly contract");
     return {"__asm__ volatile(\"" + AsmStr + "\" ::: \"memory\");\n", false};
+  }
+  // A register Go's internal ABI reserves, read as HighC reads it.
+  if (const auto Read = goRegisterReadOfAssembly(AsmStr, TheArch)) {
+    if (IsStructReturn || !Args.empty())
+      throw std::runtime_error("unsupported Go register read contract");
+    return {(ResultLive && !ResultName.empty() ? ResultName + " = " : "") +
+                goRegisterReadC(*Read) + ";\n",
+            false};
   }
   // A value-returning `int $$N`, as MedLLVM emits it with register operands.
   {
@@ -752,6 +804,14 @@ InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
     throw std::invalid_argument(
         "x86 system register assembly needs a checked call");
 
+  // INVPCID as the LLVM emitter runs the source's _invpcid(type,
+  // descriptor), printed as HighC prints it.
+  if (AsmStr == X86InvpcidAssembly) {
+    if (IsStructReturn || Args.size() != 2)
+      throw std::runtime_error("unsupported INVPCID inline assembly contract");
+    return {x86InvpcidSource(Args[0], Args[1]) + ";\n", true};
+  }
+
   const char *X86C = lookupX86AsmToC(AsmStr.c_str());
   if (!X86C)
     X86C = lookupX86AsmToC(Mnemonic.c_str());
@@ -787,13 +847,20 @@ InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
     return {Result, true};
   }
 
-  std::string Result = "__asm { " + Mnemonic;
-  for (size_t I = 0; I < Args.size(); ++I) {
-    Result += (I == 0 ? " " : ", ");
-    Result += Args[I];
-  }
-  Result += " }\n";
-  return {Result, false};
+  // An MSVC block spells the instruction as written: its mnemonic, and an
+  // immediate it takes as its one operand (`int $0`), as the integer that
+  // is. It has no place for any other operand, and it leaves a result
+  // something reads unset.
+  int64_t Immediate = 0;
+  const bool LiteralImmediate =
+      AsmStr == Mnemonic + " $0" && Args.size() == 1 &&
+      !llvm::StringRef(Args[0]).getAsInteger(0, Immediate);
+  if (((AsmStr != Mnemonic || !Args.empty()) && !LiteralImmediate) ||
+      ResultLive || IsStructReturn)
+    throw std::runtime_error("unsupported x86 inline assembly in C: " + AsmStr);
+  return {"__asm { " + Mnemonic + (LiteralImmediate ? " " + Args[0] : "") +
+              " }\n",
+          false};
 }
 
 std::string renderX86Fence(llvm::AtomicOrdering Ordering) {

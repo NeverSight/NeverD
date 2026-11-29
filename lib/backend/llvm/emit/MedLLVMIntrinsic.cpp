@@ -14,6 +14,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/IntegerMemorySource.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
@@ -399,27 +400,25 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
   // The goroutine Go's internal ABI keeps in a register of its own: R14 or
   // R28, which the code reads where getg() does.
   if (IC == I::GoCurrentGoroutine) {
-    if (Op.NumInputs != 1 || Op.Output.Size != 8 ||
-        (TargetArch != Arch::X64 && TargetArch != Arch::AArch64))
+    const auto Read = goRegisterRead(IC, TargetArch);
+    if (Op.NumInputs != 1 || Op.Output.Size != 8 || !Read)
       llvm::report_fatal_error("Go goroutine read of a malformed shape");
     return Builder.CreateCall(
         llvm::InlineAsm::get(
             llvm::FunctionType::get(Builder.getInt64Ty(), false),
-            TargetArch == Arch::X64 ? "movq %r14, $0" : "mov $0, x28", "=r",
-            /*hasSideEffects=*/true),
+            Read->LLVMAssembly, "=r", /*hasSideEffects=*/true),
         {}, "go.g");
   }
   // The closure context Go's internal ABI passes a func value in a register
   // of its own: RDX or R26, which a closure reads at its entry.
   if (IC == I::GoClosureContext) {
-    if (Op.NumInputs != 1 || Op.Output.Size != 8 ||
-        (TargetArch != Arch::X64 && TargetArch != Arch::AArch64))
+    const auto Read = goRegisterRead(IC, TargetArch);
+    if (Op.NumInputs != 1 || Op.Output.Size != 8 || !Read)
       llvm::report_fatal_error("Go closure context of a malformed shape");
     return Builder.CreateCall(
         llvm::InlineAsm::get(
             llvm::FunctionType::get(Builder.getInt64Ty(), false),
-            TargetArch == Arch::X64 ? "movq %rdx, $0" : "mov $0, x26", "=r",
-            /*hasSideEffects=*/true),
+            Read->LLVMAssembly, "=r", /*hasSideEffects=*/true),
         {}, "go.closure");
   }
 

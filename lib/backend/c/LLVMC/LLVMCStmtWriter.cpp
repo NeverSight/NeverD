@@ -6289,6 +6289,11 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
     OS << Prefetch->Code;
     return true;
   }
+  if (auto Random = renderX86RandomCall(Opts.TheArch, Call, Name, ResultLive)) {
+    emitIndent(Indent);
+    OS << Random->Code;
+    return true;
+  }
 
   auto Render =
       renderInlineAsm(Opts.TheArch, AsmStr, Call.getType()->isStructTy(), Name,

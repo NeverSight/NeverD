@@ -96,6 +96,8 @@ NEVERD_X86_TARGET_FEATURE(Sha1Msg2, "sha")
 NEVERD_X86_TARGET_FEATURE(Sha256Rnds2, "sha")
 NEVERD_X86_TARGET_FEATURE(Sha256Msg1, "sha")
 NEVERD_X86_TARGET_FEATURE(Sha256Msg2, "sha")
+// _invpcid, which Clang's header declares with its feature.
+NEVERD_X86_TARGET_FEATURE(X86Invalidate, "invpcid")
 
 // AVX and AVX2
 NEVERD_X86_TARGET_FEATURE(Perm2f128, "avx")

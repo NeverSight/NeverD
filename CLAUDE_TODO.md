@@ -1,7 +1,7 @@
 # CLAUDE_TODO
 
 Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
-(dev at `779218e5e2`). Items are ordered by what to do next.
+(dev at `3073bf0bc3`). Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
@@ -29,6 +29,19 @@ Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
   - `779218e5e2`: a definition whose IR fails verification is left out and
     named, as one whose C throws is; the C API no longer ignores a failed
     emission and prints an empty unit.
+- It also adds six LLVM C commits, `f5b2936777`..`3073bf0bc3`: Go's
+  goroutine and closure registers read as HighC reads them (`f5b2936777`),
+  INVPCID as `_invpcid` with its target feature in both routes
+  (`ef7cf14db4`), x86 assembly an MSVC block would print without its
+  operands refused (`c878b559ae`), a body whose vectors C cannot write left
+  out alone (`d01feed7bf`), AES-NI as the header intrinsics (`b41558663a`),
+  and RDRAND/RDSEED into their record fields (`3073bf0bc3`). The 17 amd64 Go
+  programs of the corpus print complete LLVM C units where they printed
+  nothing.
+- The three `NeverDLiftTests` cases that failed on dev since `2f84583e1b`
+  (Win64 open-call spellings) pass again since `5fddca2186` (#2779); the
+  next run should show only `XCPT4` x3 and the native paging pair failing on
+  Linux.
 - The run before it, `46127034325` on `9132922fa5`, was the first to cover
   the own-label table work (`f63f4f96f2`, `aa4e382e91`, `b8180a4371`,
   `ccc4482612`, `bdb0414213`; section 5): Linux failed 5 of 56166
@@ -180,6 +193,18 @@ typed call argument printed.
   outgoing area), in about 40 functions of each Go image (41 in
   `eh_probe-go1.26.5-linux-amd64-exe-cgo0-symtab-opt`). Go's stack results
   are the open part of the Go call contract work.
+- LLVM C: a global whose initializer holds a code address inside a
+  function (`blockaddress`) fails the whole unit; the writer leaves out
+  only a function whose body holds one. Go 1.26's linux-amd64 PIE probe
+  (`runtime.itabInit`) prints nothing for it. A unit could declare such a
+  global and name it, as it does a left-out function.
+- LLVM C takes more than 20 minutes on Go 1.16's darwin-arm64 probe (it hit
+  the 1200 s limit before and after the series above); profile it.
+- x86 renderers on hand-written LLVM: an `rdssp` assembly no owner wrote
+  ends the process (`report_fatal_error("unowned shadow stack read C
+  projection")`), and a system instruction with a mismatched contract
+  throws before the writer's per-function isolation. The LLVM emitter's own
+  IR reaches neither.
 - LLVM C whole-image units of the Linux Rust x86-64 probes print again
   (`14a742416c`: the cause was a PHI the integer-slice pass broke, not the
   stale-address refusals). Each still leaves out about 30 functions the
@@ -200,17 +225,6 @@ typed call argument printed.
   other paths jump to, so its condition, which reads the reload, is never
   evaluated. Printing such a condition-only path as dead would make it
   read clean; the others still need a cause each.
-- Three `NeverDLiftTests` cases fail on dev since `2f84583e1b` ("Preserve
-  open Win64 integer call arguments in ordinary HighC", which declares such
-  callees through `__NEVERD_WIN64_OPEN`):
-  `CSymbolNames.MicrosoftImportsLinkByTheirDecoratedNames` and
-  `HighCPointerAddresses.ImageFunctionNamedLikeLibcIsNotLibc` still expect
-  the old `extern T name()` spelling, and
-  `HighCPointerAddresses.CorpusCalleeSavesAreNotStoresOfLaterArguments`
-  expects `sub_140002C00()` where the call now passes an `rcx` that nothing
-  set, as a trap. That reverses `936bbbb654` for Win64 (section 3,
-  "Undescribed callee arguments"), so it needs the maintainer's decision
-  before the tests or the rendering change.
 
 ## 5. Reference: dispatch by value through own-label tables
 

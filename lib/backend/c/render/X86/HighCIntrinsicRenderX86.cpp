@@ -21,6 +21,7 @@
 #include "X87NativeState.h"
 
 #include "neverd/Limits.h"
+#include "neverd/backend/X86/X86InvpcidSource.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
@@ -2310,8 +2311,7 @@ std::string renderX86IntrinsicCall(Intrinsic Id,
                                          X86InvalidateKind::Invpcid)))
       llvm::report_fatal_error("x86 invalidation has an unknown kind");
     HasCIntrinsics = true;
-    return "_invpcid((unsigned int)(" + Ops[2] + "), (void *)(uintptr_t)(" +
-           Ops[0] + "))";
+    return x86InvpcidSource(Ops[2], Ops[0]);
   }
   case I::Cpuid: {
     std::string Leaf = Ops.empty() ? "0" : Ops[0];

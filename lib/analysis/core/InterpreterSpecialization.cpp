@@ -141,6 +141,12 @@ struct ObjectRegisterRange {
   bool operator==(const ObjectRegisterRange &) const = default;
 };
 
+struct FrameRegisterRange {
+  uint64_t Minimum;
+  uint64_t Maximum;
+  bool operator==(const FrameRegisterRange &) const = default;
+};
+
 struct Projection {
   uint32_t FrameResidue = 0;
   Constants Scalars;
@@ -151,6 +157,9 @@ struct Projection {
   /// register domains retain no correlations or symbolic identities. Absence
   /// denotes Top; joins union offsets and widen when the tuple cap is exceeded.
   std::map<uint64_t, std::vector<uint64_t>> FrameRegisterOffsets;
+  /// Proved nonwrapping modular offsets from the physical entry frame. A
+  /// missing range is Top; joins widen only values proved on each edge.
+  std::map<uint64_t, FrameRegisterRange> FrameRegisterRanges;
   /// Every value equals the current returned-object root plus an offset in
   /// this proved inclusive range. Missing means unconstrained. This relation
   /// survives joins that discard differing exact pointer displacements.
@@ -254,6 +263,32 @@ std::optional<uint64_t> affineDisplacement(SymContext &Ctx, SymRef Value,
   return detail::frameRelativeOffset(Ctx, Value, Root);
 }
 
+std::optional<uint64_t> constantDifference(SymContext &Ctx, SymRef Value,
+                                           SymRef Base) {
+  if (!Value || !Base || Ctx.width(Value) != 64 || Ctx.width(Base) != 64)
+    return std::nullopt;
+  if (const auto Difference = Ctx.asConst(Ctx.mkSub(Value, Base)))
+    return Difference->getZExtValue();
+  return std::nullopt;
+}
+
+bool frameRangeMissesCell(const FrameRegisterRange &Range, uint64_t Delta,
+                          uint64_t AccessBytes, uint64_t Cell) {
+  if (!AccessBytes)
+    return false;
+  const uint64_t Minimum = Range.Minimum + Delta;
+  const uint64_t Maximum = Range.Maximum + Delta;
+  // A single unsigned interval cannot express a modular wrap. Fall back to
+  // the symbolic proof instead of dropping either half of the range.
+  if (Minimum > Maximum)
+    return false;
+  const uint64_t DangerousBegin = Cell - (AccessBytes - 1);
+  const uint64_t DangerousEnd = Cell + 7;
+  if (DangerousBegin <= DangerousEnd)
+    return Maximum < DangerousBegin || Minimum > DangerousEnd;
+  return Minimum > DangerousEnd && Maximum < DangerousBegin;
+}
+
 std::optional<uint64_t> nativeStackRelativeOffset(const SymContext &Ctx,
                                                   SymRef Value, SymRef Base) {
   if (!Value || !Base || Ctx.width(Value) != 64 || Ctx.width(Base) != 64)
@@ -314,6 +349,11 @@ void seed(SymContext &Ctx, SymState &State, SymRef Root,
       if (!Values.AffineRegisters.count(Register))
         State.write(SymSpace::Register, Register,
                     Ctx.mkAdd(Root, Ctx.mkFreshVar(64, "frame_offset")));
+    for (const auto &[Register, Range] : Values.FrameRegisterRanges)
+      if (!Values.AffineRegisters.count(Register) &&
+          !Values.FrameRegisterOffsets.count(Register))
+        State.write(SymSpace::Register, Register,
+                    Ctx.mkAdd(Root, Ctx.mkFreshVar(64, "frame_range_offset")));
     for (const auto &[Register, Range] : Values.ObjectRegisterRanges)
       if (!Values.AffineRegisters.count(Register) &&
           Range.RootIndex < ObjectRoots.size())
@@ -546,6 +586,31 @@ bool intersect(Projection &Into, const Projection &Incoming,
     if (Joined != It->second) {
       It->second = std::move(Joined);
       Changed = true;
+    }
+    ++It;
+  }
+  for (auto It = Into.FrameRegisterRanges.begin();
+       It != Into.FrameRegisterRanges.end();) {
+    const auto Found = Incoming.FrameRegisterRanges.find(It->first);
+    if (Found == Incoming.FrameRegisterRanges.end()) {
+      It = Into.FrameRegisterRanges.erase(It);
+      Changed = true;
+      continue;
+    }
+    if (Found->second.Minimum < It->second.Minimum) {
+      It->second.Minimum = std::bit_floor(Found->second.Minimum);
+      Changed = true;
+    }
+    if (Found->second.Maximum > It->second.Maximum) {
+      It->second.Maximum =
+          llvm::APInt::getLowBitsSet(64, std::bit_width(Found->second.Maximum))
+              .getZExtValue();
+      Changed = true;
+    }
+    if (!It->second.Minimum && It->second.Maximum == UINT64_MAX) {
+      It = Into.FrameRegisterRanges.erase(It);
+      Changed = true;
+      continue;
     }
     ++It;
   }
@@ -1268,6 +1333,8 @@ private:
   SpecializationResult Result;
   // Borrowed only while evaluate() owns the matching context and cache.
   MBARewriteCache *FrameRewrites = nullptr;
+  // Borrowed only while evaluate() owns the matching fresh symbolic state.
+  const std::map<uint64_t, SymRef> *FrameRangeSeeds = nullptr;
   // Borrowed only while emitTargets() projects this transfer's successors.
   detail::ControlDependencyCache *DependencyCache = nullptr;
   std::vector<Node> Nodes;
@@ -2613,10 +2680,29 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
       ++Result.EvaluatedOperations;
       const auto Exact = Out.AffineRegisters.find(Register);
       if (Exact != Out.AffineRegisters.end()) {
-        if (Exact->second.isFrame())
+        if (Exact->second.isFrame()) {
           Out.FrameRegisterOffsets.emplace(
               Register, std::vector<uint64_t>{Exact->second.Offset});
+          Out.FrameRegisterRanges.emplace(
+              Register,
+              FrameRegisterRange{Exact->second.Offset, Exact->second.Offset});
+        }
         continue;
+      }
+      if (FrameRangeSeeds) {
+        const auto Range = Incoming.FrameRegisterRanges.find(Register);
+        const auto Seed = FrameRangeSeeds->find(Register);
+        if (Range != Incoming.FrameRegisterRanges.end() &&
+            Seed != FrameRangeSeeds->end())
+          if (const auto Delta = constantDifference(
+                  Ctx, State.read(SymSpace::Register, Register, 8),
+                  Seed->second)) {
+            const uint64_t Minimum = Range->second.Minimum + *Delta;
+            const uint64_t Maximum = Range->second.Maximum + *Delta;
+            if (Minimum <= Maximum && (Minimum || Maximum != UINT64_MAX))
+              Out.FrameRegisterRanges.emplace(
+                  Register, FrameRegisterRange{Minimum, Maximum});
+          }
       }
       if (!RootDependent)
         continue;
@@ -2636,6 +2722,10 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
       Offsets.reserve(Domain.Tuples.size());
       for (const auto &Tuple : Domain.Tuples)
         Offsets.push_back(Tuple.front());
+      const auto [Minimum, Maximum] =
+          std::minmax_element(Offsets.begin(), Offsets.end());
+      if (*Minimum || *Maximum != UINT64_MAX)
+        Out.FrameRegisterRanges[Register] = {*Minimum, *Maximum};
       Out.FrameRegisterOffsets.emplace(Register, std::move(Offsets));
     }
 
@@ -3669,6 +3759,11 @@ bool Specializer::evaluate(int Id) {
   Result.EvaluatedOperations += Draft.Incoming.FrameValueDomains.size();
   seed(Ctx, State, FrameRoot, ObjectRoots, Draft.Incoming,
        Options.EntryReturnSlot);
+  std::map<uint64_t, SymRef> FrameSeeds;
+  for (const auto &[Register, Range] : Draft.Incoming.FrameRegisterRanges)
+    FrameSeeds.emplace(Register, State.read(SymSpace::Register, Register, 8));
+  llvm::SaveAndRestore<const std::map<uint64_t, SymRef> *> RestoreFrameSeeds(
+      FrameRangeSeeds, &FrameSeeds);
   LiveNativeCallReturnCells.clear();
   if (!Draft.Incoming.NativeCallReturnCells.empty()) {
     const auto &StackRegister = *Options.FrameBaseRegister;
@@ -3757,6 +3852,23 @@ bool Specializer::evaluate(int Id) {
     if (Ctx.numNodes() > Options.MaxSymbolicNodes)
       return fail(SpecializationStatus::BudgetExceeded,
                   "frame offset predicate symbolic-node budget exhausted");
+  }
+  for (const auto &[Register, Range] : Draft.Incoming.FrameRegisterRanges) {
+    if (Draft.Incoming.AffineRegisters.count(Register) ||
+        Draft.Incoming.FrameRegisterOffsets.count(Register))
+      continue;
+    if (2 > Options.MaxOperations - Result.EvaluatedOperations)
+      return fail(SpecializationStatus::BudgetExceeded,
+                  "frame range predicate budget exhausted");
+    Result.EvaluatedOperations += 2;
+    const auto Offset =
+        Ctx.mkSub(State.read(SymSpace::Register, Register, 8), FrameRoot);
+    IncomingPredicate = Ctx.mkAnd(
+        {IncomingPredicate, Ctx.mkUle(Ctx.mkConst(64, Range.Minimum), Offset),
+         Ctx.mkUle(Offset, Ctx.mkConst(64, Range.Maximum))});
+    if (Ctx.numNodes() > Options.MaxSymbolicNodes)
+      return fail(SpecializationStatus::BudgetExceeded,
+                  "frame range predicate symbolic-node budget exhausted");
   }
   for (const auto &[Register, Range] : Draft.Incoming.ObjectRegisterRanges) {
     if (Range.RootIndex >= ObjectRoots.size() ||
@@ -5043,6 +5155,36 @@ bool Specializer::evaluate(int Id) {
                 if ((!Slot && Options.X64MachineExits.empty()) ||
                     Begin > std::numeric_limits<int64_t>::max() - 8)
                   continue;
+                bool RangeMissesCell = false;
+                if (FrameRangeSeeds)
+                  for (const auto &[Register, Range] :
+                       Draft.Incoming.FrameRegisterRanges) {
+                    if (Result.EvaluatedOperations >= Options.MaxOperations)
+                      return fail(SpecializationStatus::BudgetExceeded,
+                                  "native return-cell range budget exhausted");
+                    ++Result.EvaluatedOperations;
+                    const auto Seed = FrameRangeSeeds->find(Register);
+                    if (Seed == FrameRangeSeeds->end())
+                      continue;
+                    const auto Delta =
+                        constantDifference(Ctx, Address, Seed->second);
+                    if (Delta && frameRangeMissesCell(
+                                     Range, *Delta, Memory.AccessSize, Slot)) {
+                      RangeMissesCell = true;
+                      break;
+                    }
+                  }
+                if (Ctx.numNodes() > Options.MaxSymbolicNodes)
+                  return fail(SpecializationStatus::BudgetExceeded,
+                              "native return-cell range node budget exhausted");
+                if (RangeMissesCell) {
+                  if (!StorePreservation)
+                    StorePreservation =
+                        SymStorePreservation{FrameRoot, Begin, Begin + 8};
+                  else
+                    ProvedStoreRanges.push_back({Begin, Begin + 8});
+                  continue;
+                }
                 const auto Cell = Ctx.mkAdd(FrameRoot, Ctx.mkConst(64, Slot));
                 const auto Overlap = memoryExtentsOverlap(
                     Ctx, Address, Memory.AccessSize, Cell, 8);

@@ -13843,11 +13843,27 @@ offsets. The emitted C keeps modular integer arithmetic instead of forming an
 out-of-bounds pointer; O0/O2 execution also checks the narrowed base bits.
 `LLVMConstantUse.IndexKeeps*` checks merge boundaries, scalar masks, full-width
 constant keys, per-root traversal budgets and per-function cache ownership.
+`HighCPointerAddresses.DisplacedInvpcidDescriptorPrintsSourceIntrinsic` lifts
+an INVPCID of a stack descriptor: both C routes print `_invpcid` and name the
+`invpcid` target feature, and LLVM C prints no MSVC block.
 `LLVMCIntrinsicSemantics.ThreeWayComparisonKeepsWidthsSignsAndProducers` executes
 signed/unsigned comparisons with 1–128-bit inputs and independent result widths
 at O0/O2, checking boundary values and producer counts. `FloatingMinMaxKeepNaNsAndSignedZeros`
 checks f32/f64 number-selecting and NaN-propagating variants, both signed zeros,
 infinities and subnormal values at O0/O2.
+`LLVMCIntrinsicSemantics.RandomDrawsSetBothFieldsOfTheirRecord` writes a read
+RDRAND and an unread 16-bit RDSEED: both fields of the first record and the
+second's scratch outputs are set, and the unit builds on an x86 host.
+`LLVMCIntrinsicSemantics.VectorOperationsPrintAsTheirHeaderIntrinsics` prints
+each NEON and x86 header intrinsic it covers, AES-NI's six included, and
+builds the unit where the host has the headers.
+`LLVMCIntrinsicSemantics.AUnitLeavesOutOnlyTheBodyItsVectorsRefuse` gives an
+x64 unit a body that calls an arm64 AES intrinsic between two others: the
+unit leaves out that body alone, names it, and its caller calls a declaration.
+`LLVMCIntrinsicSemantics.AnMSVCBlockTakesNoOperandAndSetsNoResult` gives a unit
+x86 assembly with an operand and a result, assembly with neither, and an
+interrupt with an immediate: it leaves out the first, naming it, and keeps
+the other two blocks.
 
 `NeverDBytecodeAnalysisTests` uses independently constructed instruction
 languages. It checks malformed encodings, overlapping CFGs, budgets, typed
@@ -21900,7 +21916,9 @@ the same with arm64's `[x28, #48]`, where the call may change R28: it reads
 the goroutine at its entry and again after the call.
 `GoInternalABI.AClosureReadsTheContextItsCallerPasses` lifts a closure that adds
 two words it loads through RDX, and its arm64 twin through R26: its C reads
-the register at the entry and traps nowhere.
+the register at the entry and traps nowhere. These three also lift their
+images for source, and LLVM C reads each register as HighC does, with no MSVC
+block.
 `GoAssembly.AssemblyEnteredAsAClosureReadsItsContext` lifts internal-ABI
 assembly that loads a word through the context register on x86-64 and arm64:
 it reads the register the same way.
@@ -24000,6 +24018,13 @@ ctest --test-dir build-release -L "^(NeverDPEFixedImageTests|NeverDInterpreterSp
 `NeverDSymConditionalStoreTests` covers bounded byte effects across absolute and symbolic banks, both byte orders, overlap, wrapping, unknown epochs and exact budgets. Executor tests cover STORE, scalar atomic ADD/XCHG/CMPXCHG, aliased address/value/output registers, delayed Old publication, malformed shapes and refusal havoc. `SymStorePreservation` checks the same atomic write path with explicit frame preservation and exact versus one-short budgets. Ordinary execution without a descriptor retains its existing behavior; these checks do not certify access permissions or whole-program recovery.
 
 `NeverDSymConditionalStoreTests` also covers selected conditional regions beside proved preservation: partial-byte aliases, untracked unknown epochs, exact and one-short budgets, malformed regions, and atomic old-value publication or refusal.
+
+`InterpreterSpecialization.NativeReturnCellUsesProvedFrameRangeAtJoin` checks
+that two proved frame-relative register offsets survive a join when their
+finite tuple domain is exhausted. It replays both original paths, including
+an absolute address wrap, and refuses a predecessor that can write the live
+native return cell. Run `NeverDInterpreterSpecializationTests` when changing
+frame-relative range projection or the return-cell separation shortcut.
 
 ## Runtime module resources and persistent buffers
 
