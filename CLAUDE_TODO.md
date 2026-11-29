@@ -1,7 +1,7 @@
 # CLAUDE_TODO
 
 Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
-(dev at `041f598a34`). Items are ordered by what to do next.
+(dev at `665485f61d`). Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
@@ -28,6 +28,9 @@ Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
     and every continuation prints: no return is synthesized after a try that
     never completes, a continuation away from its try keeps a label and its
     code, and if/else structuring keeps the code after a throw.
+  - `665485f61d`: a try in a function built for synchronous exceptions ends at its
+    continuation when nothing after it calls, so the C++ probes' catch
+    funclets that rethrow print a structured try again.
 - The three `NeverDLiftTests` cases that failed on dev since `2f84583e1b`
   (Win64 open-call spellings) pass again since `5fddca2186` (#2779); the
   next run should show only `XCPT4` x3 and the native paging pair failing on
@@ -173,17 +176,25 @@ typed call argument printed.
   `mov x29, sp`) now fail closed on 8 reads each where the old names were
   0x60 bytes off. Modeling the helper's write to x29 as part of the call
   would give them their real slots.
-- FH4 catch funclets with a try of their own whose continuation shares the
-  epilogue with the other arm (one in each of the six FH4 /O2 C++ probes,
-  `0x140002080` in `msvc/x86_64/fh4/no-gs/o2`): the try's IP range takes in
-  that arm, so the try prints as a fallback region over the whole funclet.
-  Ending the try at its continuation needs proof that nothing after it can
-  throw; the FH4 header's EHs bit (synchronous exceptions only) would give
-  it.
-- The never-assigned scan misses a local read where only another path
-  assigned it: `return v4;` after the tries of the C++ probes' `0x140001170`
-  was one (fixed by `041f598a34`). A path-sensitive scan of the rendered C would
-  find the rest of that class.
+- Path-sensitive check of the rendered C: clang's `-Wuninitialized
+  -Wsometimes-uninitialized` (Windows outputs against MinGW headers, with
+  `__try`/`__except` approximated as `if`/`else if` and `__ud2()` as a trap)
+  flags locals read where some path leaves them unset; a read a `v_known ?`
+  flag guards is the fail-closed form and does not count. It found the
+  `return v4;` after the C++ probes' tries (fixed by `041f598a34`). Over the
+  608 images 264 outputs compile: the Go images hold most findings (the
+  stack-result class above), and one other is real (the `ud2` item below).
+  The other 344 do not compile yet (macOS, Windows on ARM, Linux outputs with
+  header gaps); making them compile widens the check.
+- x86 `ud2` ends a path in the CFG (`X86Lifter::isFunctionTerminator`, not
+  resumable), but `intrinsicNeverReturns` leaves it out, so a function whose
+  every path ends in `ud2` is not proven not to return. Rust's panic stubs
+  under `panic=abort` are such functions (`sub_140015E20` in the x86-64
+  windows-msvc abort o2 probe), and their callers print dead code after the
+  call: `sub_140016A14` returns `var_m20`, which only the callee's result
+  write would set. Adding `Ud0`/`Ud1`/`Ud2` there would match the lifter, but
+  a Linux kernel `WARN` resumes after its `ud2` (listed in `__bug_table`);
+  read that table first so such a `ud2` falls through.
 - clang-cl i386 C++ probes (`cxx_eh_probe-clang-cl-x86-native-*-o2`): the
   catch handlers printed inside their parent read an incoming register that
   has no definition (`__builtin_trap(), 0 /* incoming register has no
