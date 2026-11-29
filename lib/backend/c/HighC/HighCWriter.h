@@ -426,6 +426,9 @@ public:
   /// Landing pads no clause names: their labels say the unwinder enters
   /// them, since nothing in the C jumps there.
   std::set<va_t> LandingPadLabels;
+  /// Catch continuations no try falls into: their labels say the runtime
+  /// resumes there, since nothing in the C jumps there either.
+  std::set<va_t> CatchContinuationLabels;
   void writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
                   size_t End = static_cast<size_t>(-1));
   bool tryWriteCursorForLoop(const std::vector<HighStmt> &Stmts, size_t I,

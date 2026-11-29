@@ -553,6 +553,50 @@ void HighCWriter::collectLabelTargets(const HighFunc &Func) {
           Func.ExceptionMetadata->ownsCode(Site.LandingPadVA) &&
           GotoTargets.insert(Site.LandingPadVA).second)
         LandingPadLabels.insert(Site.LandingPadVA);
+  // A catch continuation that follows its try is where the try completes.
+  // Any other one, as after a return or after another continuation, only the
+  // runtime enters: without a label its code would read as dead.  Where a
+  // jump names it, as an attached catch body's does, the label needs no note.
+  CatchContinuationLabels.clear();
+  if (!Func.CxxContinuationTargets.empty()) {
+    // The continuations a statement completes into: its own, and those of a
+    // try that ends its body.
+    std::function<bool(const HighStmt &, va_t)> CompletesInto =
+        [&](const HighStmt &Stmt, va_t Target) {
+          if (Stmt.Kind != StmtKind::CxxTry)
+            return false;
+          for (const HighEHClause &Clause : Stmt.EHClauses)
+            if (llvm::is_contained(Clause.ContinuationVAs, Target))
+              return true;
+          return !Stmt.Body.empty() && CompletesInto(Stmt.Body.back(), Target);
+        };
+    std::set<va_t> Seen;
+    std::function<void(const std::vector<HighStmt> &)> Visit =
+        [&](const std::vector<HighStmt> &Stmts) {
+          for (size_t I = 0; I < Stmts.size(); ++I) {
+            const HighStmt &Stmt = Stmts[I];
+            if (Func.CxxContinuationTargets.count(Stmt.Addr) &&
+                Seen.insert(Stmt.Addr).second) {
+              size_t Previous = I;
+              while (Previous && stmtHiddenFromC(Stmts[Previous - 1]))
+                --Previous;
+              if ((!Previous ||
+                   !CompletesInto(Stmts[Previous - 1], Stmt.Addr)) &&
+                  GotoTargets.insert(Stmt.Addr).second &&
+                  !GotoTargetUses.count(Stmt.Addr))
+                CatchContinuationLabels.insert(Stmt.Addr);
+            }
+            Visit(Stmt.Body);
+            Visit(Stmt.ElseBody);
+            for (const auto &Case : Stmt.Cases)
+              Visit(Case.Body);
+            Visit(Stmt.DefaultBody);
+            for (const auto &ClauseBody : Stmt.EHClauseBodies)
+              Visit(ClauseBody);
+          }
+        };
+    Visit(Func.Body);
+  }
   FallthroughTryExits.clear();
   {
     std::set<std::pair<va_t, va_t>> Kept;

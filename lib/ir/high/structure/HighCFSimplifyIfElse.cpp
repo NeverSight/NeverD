@@ -5358,8 +5358,20 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
         continue;
       }
       // `if (!c) { v = 0; } else { throw; v = 0; }` → `if (c) throw; v = 0;`
+      // A block that starts after the throw is entered some other way, as a
+      // catch continuation is: what follows it there runs.
+      auto liveAfterThrow = [&](const std::vector<HighStmt> &Arm) {
+        bool Thrown = false;
+        for (const HighStmt &S : Arm) {
+          if (Thrown && HasEntry(S.Addr))
+            return true;
+          Thrown |= isThrowStmt(S);
+        }
+        return false;
+      };
       if (Stmt.Kind == StmtKind::IfElse && Stmt.Cond &&
-          armHasThrow(Stmt.Body) != armHasThrow(Stmt.ElseBody)) {
+          armHasThrow(Stmt.Body) != armHasThrow(Stmt.ElseBody) &&
+          !liveAfterThrow(armHasThrow(Stmt.Body) ? Stmt.Body : Stmt.ElseBody)) {
         if (!armHasThrow(Stmt.Body)) {
           Stmt.Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, Stmt.Cond);
           std::swap(Stmt.Body, Stmt.ElseBody);

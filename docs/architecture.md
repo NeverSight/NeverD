@@ -9892,9 +9892,25 @@ and every scope nested in it, ends where a continuation the lifter entered
 with the handler's frame begins, when only that continuation enters the code
 after it (`endCxxScopesAtCatchContinuations`). The region had held that code
 after the throw, where C reaches nothing, and the return synthesized after the
-try read a value nothing set. A continuation only an FH4 table names is lifted
-at the entry's stack pointer, so its frame reads would name the wrong slots;
-it keeps its old place.
+try read a value nothing set.
+An x64 FH4 handler map names its catch's continuations itself; its funclet
+returns which one. The CFG builder makes each continuation in the parent's
+range an ordinary root, which MedSSA would enter with the entry stack pointer,
+so a reload read the caller's frame: parameters the function does not take and
+a store past the end of its frame. Root discovery publishes each one as a
+continuation entry of its catch (`LowCxxContinuationEntryEvidence` with no
+RETURN), as for an address an FH3 funclet returns, and MedSSA proves the frame
+it runs in. A continuation the code also takes the address of, by a
+relocation or a LEA, keeps the ordinary root alone.
+A try whose body ends in a throw or a return never completes, so no return is
+synthesized after it. A continuation the try falls into prints after it; any
+other one, after a return or another continuation, gets a label, which says
+the runtime resumes there unless a jump (an attached catch body's) names it.
+Every continuation is a dispatcher entry to control-flow cleanup, which
+otherwise drops code no jump reaches, and a labelled one is an entry to value
+availability, as a landing pad is. If/else structuring no longer drops what
+follows a throw when a block starts there: the continuation's own value is
+not the other arm's.
 The fixed LLVM C++ prologue has its own COFF decoder. It authenticates the
 saved-register prefix, allocation, all node fields and six-byte FS publication.
 `RegistrationChainInfo` owns translation from runtime EBP to the source frame;
