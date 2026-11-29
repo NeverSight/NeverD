@@ -28,6 +28,12 @@
 
 namespace neverd::analysis {
 
+class X86InterruptRouter;
+struct X86InterruptEndpoint {
+  X86InterruptRouter &Router;
+  uint32_t APICID;
+};
+
 enum class X86ExecutionMode : uint8_t {
   Protected16,
   Protected32,
@@ -180,6 +186,11 @@ public:
   run(X86ModeState &State, llvm::ArrayRef<X86ModeInstruction> Instructions,
       uint64_t &Budget, X86ModeInterrupts &Interrupts);
 
+  /// Execute on one registered x2APIC processor, including guest APIC MSRs.
+  llvm::Expected<X86ModeExecutionResult>
+  run(X86ModeState &State, llvm::ArrayRef<X86ModeInstruction> Instructions,
+      uint64_t &Budget, X86InterruptEndpoint Endpoint);
+
   /// Supply an externally selected IRQ or NMI at the current instruction
   /// boundary. Arrival/priority/APIC policy belongs to the producer. The CPU
   /// owns saved PC and inhibition. A deferred/refused input has no effects;
@@ -197,9 +208,11 @@ private:
   llvm::Expected<X86ModeExecutionResult>
   runBoundaries(X86ModeState &State,
                 llvm::ArrayRef<X86ModeInstruction> Instructions,
-                uint64_t &Budget, X86ModeInterrupts *Interrupts);
+                uint64_t &Budget, X86ModeInterrupts *Interrupts,
+                const X86InterruptEndpoint *Endpoint = nullptr);
   llvm::Expected<X86ModeExecutionResult>
-  step(X86ModeState &State, const X86ModeInstruction *Instruction);
+  step(X86ModeState &State, const X86ModeInstruction *Instruction,
+       const X86InterruptEndpoint *Endpoint);
 };
 
 } // namespace neverd::analysis

@@ -16,6 +16,8 @@
 #include "X86SgxExecution.h"
 #include "X86SmmExecution.h"
 
+#include "neverd/analysis/arch/x86_64/X86InterruptRouter.h"
+
 #include "llvm/Support/Errc.h"
 #include "llvm/Support/MathExtras.h"
 
@@ -43,6 +45,8 @@ struct X86ModeContinuation {
   uint64_t EnclaveGeneration = 0;
   bool AttemptConsumed = false;
   bool PendingSystemFetch = false;
+  X86InterruptRouter *PendingRouter = nullptr;
+  uint32_t PendingAPICID = 0;
   bool SoftwareINT = false;
   bool CompletionReported = false;
   bool AcceptanceReported = false;
@@ -412,7 +416,8 @@ X86ModeExecution::mode(const X86ModeState &S) const {
 }
 
 llvm::Expected<X86ModeExecutionResult>
-X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I) {
+X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I,
+                       const X86InterruptEndpoint *Endpoint) {
   auto Active = memoryFor(S);
   if (!Active)
     return Active.takeError();
@@ -510,7 +515,8 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I) {
     }
   }
   const auto Index = uint32_t(modeRegisters(S).GPR[1]);
-  if (!Locked && ((S.MCA && X86MachineCheckState::ownsMSR(Index)) ||
+  const bool APICMSR = Endpoint && X86InterruptRouter::ownsMSR(Index);
+  if (!Locked && (APICMSR || (S.MCA && X86MachineCheckState::ownsMSR(Index)) ||
                   (S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR) ||
                   (SEP && detail::sysenterMSR(Index)))) {
     Op = SystemOp::ReadMSR;
@@ -523,11 +529,19 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I) {
   if (Locked) {
     X86EventKind Kind = X86EventKind::Fault;
     auto Got = detail::executeModeSystemInstruction(
-        S, Memory, Binding, O, Op, *Locked, Kind, NormalMemory.sgxMemory());
+        S, Memory, Binding, O, Op, *Locked, Kind, NormalMemory.sgxMemory(),
+        Endpoint);
     if (!Got)
       return Got.takeError();
     P->PendingSystemFetch =
         Got->Status == X86LegacyExecutionStatus::BackingFault;
+    if (P->PendingSystemFetch && APICMSR &&
+        (Op == SystemOp::ReadMSR || Op == SystemOp::WriteMSR)) {
+      P->PendingRouter = &Endpoint->Router;
+      P->PendingAPICID = Endpoint->APICID;
+    } else {
+      P->PendingRouter = nullptr;
+    }
     return FinishSystem(std::move(*Got), Kind);
   }
   auto Rsm = systemLockPrefix(Binding.Bytes, RsmOpcode,
@@ -548,10 +562,14 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I) {
   const auto Enclu = Long64 && Memory.sgxMemory()
                          ? detail::x64EncluEncoding(Binding.Bytes)
                          : std::nullopt;
+  const auto Encls = Long64 && Memory.sgxMemory()
+                         ? detail::x64EnclsEncoding(Binding.Bytes)
+                         : std::nullopt;
   std::optional<uint8_t> EnclaveException;
   if (Enclu == detail::X64EncluForm::Undefined)
     EnclaveException = 6;
-  else if (!Enclu && Memory.sgxMemory() && Memory.sgxMemory()->active() &&
+  else if (!Enclu && !Encls && Memory.sgxMemory() &&
+           Memory.sgxMemory()->active() &&
            (!Binding.Body || !Binding.Validate)) {
     auto Denied = detail::X86SgxExecution::instructionException(
         Binding.Bytes, Binding.Address, Memory);
@@ -559,13 +577,18 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I) {
       return Denied.takeError();
     EnclaveException = *Denied;
   }
-  if (Long64 && Memory.sgxMemory() && (Enclu || EnclaveException)) {
+  if (Long64 && Memory.sgxMemory() && (Encls || Enclu || EnclaveException)) {
     if (!P->PendingSGX)
       P->PendingSGX.emplace();
     X86EventKind FaultKind = X86EventKind::Fault;
-    auto Got = detail::X86SgxExecution::instruction(
-        S, Memory, P->AttemptConsumed, Binding.Bytes, EnclaveException,
-        *P->PendingSGX, O.MXCSRMask, FaultKind);
+    auto Got =
+        Encls ? detail::X86SgxExecution::supervisor(
+                    S, Memory, Binding.Bytes, P->AttemptConsumed,
+                    *Encls == detail::X64EncluForm::Undefined, *P->PendingSGX,
+                    FaultKind)
+              : detail::X86SgxExecution::instruction(
+                    S, Memory, P->AttemptConsumed, Binding.Bytes,
+                    EnclaveException, *P->PendingSGX, O.MXCSRMask, FaultKind);
     if (!Got)
       return Got.takeError();
     R = std::move(*Got);
@@ -776,9 +799,21 @@ X86ModeExecution::run(X86ModeState &S,
   return runBoundaries(S, Instructions, Budget, &Interrupts);
 }
 
-llvm::Expected<X86ModeExecutionResult> X86ModeExecution::runBoundaries(
-    X86ModeState &S, llvm::ArrayRef<X86ModeInstruction> Instructions,
-    uint64_t &Budget, X86ModeInterrupts *Interrupts) {
+llvm::Expected<X86ModeExecutionResult>
+X86ModeExecution::run(X86ModeState &S,
+                      llvm::ArrayRef<X86ModeInstruction> Instructions,
+                      uint64_t &Budget, X86InterruptEndpoint Endpoint) {
+  auto Inputs = Endpoint.Router.inputs(Endpoint.APICID);
+  if (!Inputs)
+    return Inputs.takeError();
+  return runBoundaries(S, Instructions, Budget, &*Inputs, &Endpoint);
+}
+
+llvm::Expected<X86ModeExecutionResult>
+X86ModeExecution::runBoundaries(X86ModeState &S,
+                                llvm::ArrayRef<X86ModeInstruction> Instructions,
+                                uint64_t &Budget, X86ModeInterrupts *Interrupts,
+                                const X86InterruptEndpoint *Endpoint) {
   uint64_t Attempts = 0, Completions = 0;
   X86ModeExecutionResult Last;
   const auto Finish = [&]() {
@@ -792,7 +827,10 @@ llvm::Expected<X86ModeExecutionResult> X86ModeExecution::runBoundaries(
       return Active.takeError();
     auto &Memory = *Active;
     if (S.Pending) {
-      if (!detail::sameModeState(S, S.Pending->Expected) ||
+      if ((S.Pending->PendingRouter &&
+           (!Endpoint || &Endpoint->Router != S.Pending->PendingRouter ||
+            Endpoint->APICID != S.Pending->PendingAPICID)) ||
+          !detail::sameModeState(S, S.Pending->Expected) ||
           Memory.controls() != S.Pending->Controls ||
           Memory.features() != S.Pending->Features ||
           Memory.sgxBank() != S.Pending->EnclaveBank ||
@@ -916,7 +954,7 @@ llvm::Expected<X86ModeExecutionResult> X86ModeExecution::runBoundaries(
         return Finish();
       }
     }
-    auto Got = step(S, I);
+    auto Got = step(S, I, Endpoint);
     if (!Got)
       return Got.takeError();
     Last = std::move(*Got);

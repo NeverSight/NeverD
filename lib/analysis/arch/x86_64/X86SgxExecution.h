@@ -17,14 +17,15 @@
 
 namespace neverd::analysis::detail {
 struct X86SgxFrameProgress {
-  std::optional<uint64_t> XSavePage, GprPage;
+  std::optional<uint64_t> XSavePage, GprPage, PKRUPage;
 };
 
 struct X86SgxInstructionProgress {
-  std::optional<uint64_t> TCSPhysical;
+  std::optional<uint64_t> TCSPhysical, VersionSlot;
   X86SgxFrameProgress Frame, NotificationFrame;
   // Retain a completed KEYREQUEST/TARGETINFO read across a later backing stop.
   std::vector<uint8_t> Request;
+  std::vector<uint8_t> PageInfo, SecurityInfo;
   std::optional<std::array<uint8_t, 64>> ReportData;
   // Completed page walks survive a later missing page-table backing.
   std::optional<uint64_t> SecInfo, Destination, Source;
@@ -41,13 +42,34 @@ public:
               std::optional<uint8_t> InstructionException,
               X86SgxInstructionProgress &Progress, uint32_t MXCSRMask,
               X86EventKind &FaultKind);
+  static llvm::Expected<X86ModeExecutionResult>
+  supervisor(X86ModeState &State, translate::X86PagedMemory &Memory,
+             llvm::ArrayRef<uint8_t> Bytes, bool Fetched, bool Undefined,
+             X86SgxInstructionProgress &Progress, X86EventKind &FaultKind);
   /// Called after CPU event admission and before handler frame accesses.
   static llvm::Error asynchronousExit(X64ContinuationStateV6 &State,
                                       translate::X86SgxMemory &Memory,
                                       X64ContinuationEventV1 &Event,
-                                      uint64_t SavedFlags);
+                                      uint64_t SavedFlags,
+                                      translate::X86PagingState &Controls);
 
 private:
+  static llvm::Expected<bool> readSupervisor(translate::X86PagedMemory &M,
+                                             X86ModeExecutionResult &Out,
+                                             uint64_t Address, unsigned Size,
+                                             std::vector<uint8_t> &Saved);
+  static llvm::Expected<bool>
+  resolveSupervisor(translate::X86PagedMemory &M, X86ModeExecutionResult &Out,
+                    uint64_t Address, translate::MemoryAccessKind Kind,
+                    std::optional<uint64_t> &Physical);
+  static llvm::Expected<X86ModeExecutionResult>
+  initialize(X86ModeState &S, translate::X86PagedMemory &M,
+             translate::X86SgxPage &Page, X86SgxInstructionProgress &Progress,
+             unsigned InstructionSize, X86ModeExecutionResult Out);
+  static llvm::Expected<X86ModeExecutionResult>
+  pageIO(X86ModeState &S, translate::X86PagedMemory &M,
+         translate::X86SgxPage &Page, X86SgxInstructionProgress &Progress,
+         unsigned InstructionSize, X86ModeExecutionResult Out);
   static constexpr unsigned Report2Size = 1024, Report2PayloadSize = 768;
   static llvm::Expected<std::array<uint8_t, Report2Size>>
   buildReport2(const translate::X86SgxKeyPlatform &Platform,

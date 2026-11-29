@@ -34,11 +34,11 @@ constexpr bool x86DebugException(X86EventKind Kind, uint8_t Vector) {
           Kind == X86EventKind::DebugRegisterFault);
 }
 
-inline constexpr unsigned kX86FaultVectors[]{0,  1,  5,  6,  7,  10, 11,
-                                             12, 13, 14, 16, 17, 19, 20};
+inline constexpr unsigned kX86FaultVectors[]{0,  1,  5,  6,  7,  10, 11, 12,
+                                             13, 14, 16, 17, 19, 20, 21};
 inline constexpr unsigned kX86TrapVectors[]{1, 3, 4};
 inline constexpr unsigned kX86AbortVectors[]{8, 18};
-inline constexpr unsigned kX86ErrorCodeVectors[]{8, 10, 11, 12, 13, 14, 17};
+inline constexpr unsigned kX86ErrorCodeVectors[]{8, 10, 11, 12, 13, 14, 17, 21};
 
 constexpr bool x86EventHasErrorCode(X86EventKind Kind, uint8_t Vector) {
   if (Kind != X86EventKind::Fault && Kind != X86EventKind::Abort)

@@ -126,12 +126,17 @@ localReport(const X86SgxKeyPlatform &Platform, const X86SgxPage &SECS,
   auto *Body = Result.data();
   std::copy_n(Identity->CPUSVN.begin(), 16, Body);
   std::copy_n(SECS.Bytes.data() + 20, 4, Body + 16); // MISCSELECT.
-  std::copy_n(Identity->ISVExtProdID.begin(), 16, Body + 32);
+  std::copy_n(
+      (SECS.Launch ? SECS.Launch->ExtendedProductID : Identity->ISVExtProdID)
+          .begin(),
+      16, Body + 32);
   std::copy_n(SECS.Bytes.data() + 48, 48, Body + 48); // ATTRIBUTES, MRENCLAVE.
   std::copy_n(SECS.Bytes.data() + 128, 32, Body + 128); // MRSIGNER.
   // CONFIGID, ISVPRODID, ISVSVN and CONFIGSVN have the same offsets.
   std::copy_n(SECS.Bytes.data() + 192, 70, Body + 192);
-  std::copy_n(Identity->ISVFamilyID.begin(), 16, Body + 304);
+  std::copy_n(
+      (SECS.Launch ? SECS.Launch->FamilyID : Identity->ISVFamilyID).begin(), 16,
+      Body + 304);
   std::copy(Data.begin(), Data.end(), Body + 320);
   std::copy_n(Identity->ReportKeyID.begin(), 32, Body + 384);
   auto MAC = Platform.reportMAC(SECS, Target, Identity->ReportKeyID,

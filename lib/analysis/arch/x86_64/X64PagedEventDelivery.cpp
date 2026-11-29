@@ -541,7 +541,7 @@ llvm::Expected<X64PagedEventResult> deliverEventSequence(
         .execute(NdVar::scalar(0, 8));
     if (W.AEXFlags) {
       if (auto E = detail::X86SgxExecution::asynchronousExit(
-              State, *Memory.sgxMemory(), Event, *W.AEXFlags))
+              State, *Memory.sgxMemory(), Event, *W.AEXFlags, Controls))
         return std::move(E);
       Result.InputAccepted = true;
       EnclaveExitFrame = true;

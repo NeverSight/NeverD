@@ -11,6 +11,7 @@
 
 #include "X86ModeState.h"
 
+#include "neverd/analysis/arch/x86_64/X86InterruptRouter.h"
 #include "neverd/ir/X86/X86FastSystemRules.h"
 
 #include "llvm/Support/Errc.h"
@@ -71,7 +72,8 @@ bool fastTransfer(X86ModeState &S, const X86PagedMemory &Memory,
 llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
     X86ModeState &S, X86PagedMemory &Memory, const X86ModeInstruction &I,
     const X86ModeExecutionOptions &O, X86ModeSystemOp Operation, bool Locked,
-    X86EventKind &FaultKind, X86SgxMemory *Enclaves) {
+    X86EventKind &FaultKind, X86SgxMemory *Enclaves,
+    const X86InterruptEndpoint *Endpoint) {
   X86ModeExecutionResult R;
   auto &Regs = modeRegisters(S);
   const uint32_t Index = uint32_t(Regs.GPR[1]);
@@ -79,7 +81,8 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
                    Operation == X86ModeSystemOp::WriteMSR;
   const bool Fast = !MSR && Operation != X86ModeSystemOp::Halt;
   const bool Deadline = S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR;
-  if (MSR && !sysenterMSR(Index) && !Deadline)
+  const bool APIC = Endpoint && X86InterruptRouter::ownsMSR(Index);
+  if (MSR && !sysenterMSR(Index) && !Deadline && !APIC)
     if (auto E = S.MCA->validate())
       return std::move(E);
   const uint8_t CPL = modeCPL(S, Memory.controls());
@@ -113,7 +116,14 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
   } else {
     if (Operation == X86ModeSystemOp::ReadMSR) {
       std::optional<uint64_t> Value;
-      if (Deadline)
+      if (APIC) {
+        if (Index == X86InterruptRouter::ICRMsr) {
+          auto Read = Endpoint->Router.readICR(Endpoint->APICID);
+          if (!Read)
+            return Read.takeError();
+          Value = *Read;
+        }
+      } else if (Deadline)
         Value = S.DeadlineTimer->read();
       else if (sysenterMSR(Index))
         Value = sysenterRegister(S.Core, Index);
@@ -130,7 +140,16 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
     } else {
       const uint64_t Value = uint32_t(Regs.GPR[0]) | (Regs.GPR[2] << 32);
       bool ClearedBankEnables = false;
-      if (Deadline) {
+      if (APIC) {
+        auto Written =
+            Endpoint->Router.writeMSR(Endpoint->APICID, Index, Value);
+        if (!Written)
+          return Written.takeError();
+        if (!*Written) {
+          R.Exception = X86MemoryException{13, 0, {}};
+          return R;
+        }
+      } else if (Deadline) {
         S.DeadlineTimer->write(Value);
       } else if (sysenterMSR(Index)) {
         const bool FullAddress = Index != 0x174 && Memory.features().LongMode;

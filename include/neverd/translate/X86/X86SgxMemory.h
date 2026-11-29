@@ -12,6 +12,8 @@
 
 #include "neverd/translate/X86/X86Paging.h"
 
+#include "llvm/Support/SHA256.h"
+
 #include <array>
 #include <map>
 #include <memory>
@@ -20,7 +22,8 @@
 
 namespace neverd::analysis::detail {
 class X86SgxExecution;
-}
+class X86SgxPagingCipher;
+} // namespace neverd::analysis::detail
 
 namespace neverd::translate {
 
@@ -32,6 +35,10 @@ enum class X86SgxPageType : uint8_t {
   SECS,
   VersionArray,
   Trimmed
+};
+
+struct X86SgxLaunchIdentity {
+  std::array<uint8_t, 16> FamilyID, ExtendedProductID;
 };
 
 struct X86SgxPage {
@@ -50,6 +57,9 @@ struct X86SgxPage {
   /// epoch observation for EACCEPT in this serialized processor model.
   bool PermissionRestricted = false;
   std::optional<bool> TrackingComplete{};
+  std::optional<X86SgxLaunchIdentity> Launch{};
+  /// Private identifier of a resident SECS in the software paging domain.
+  uint64_t EnclaveID = 0;
 };
 
 /// Intel ISE 319433-063 gives a 768-byte EREPORT2 store in its operation
@@ -91,6 +101,17 @@ struct X86SgxFeatures {
   std::optional<X86SgxVerifyReport2Profile> VerifyReport2{};
   std::optional<X86SgxVerifyReport2Flags> VerifyReport2Flags{};
 
+  /// CPUID.12H.0:EDX[15:8] and CPUID.12H.1:ECX, for ECREATE.
+  std::optional<uint8_t> MaxEnclaveSize64{};
+  uint64_t SupportedXFRM = 3;
+  /// CPUID.(0DH,9):EBX for the 8-byte standard PKRU component.
+  std::optional<uint32_t> PKRUOffset{};
+  /// CPUID.(12H,0):EBX[1], control protection EXINFO reporting.
+  bool CPInfo = false;
+  /// Value of IA32_SGXLEPUBKEYHASH[0..3] at launch.
+  std::optional<std::array<uint8_t, 32>> LaunchKeyHash{};
+  uint32_t miscMask() const { return 1u | (CPInfo ? 2u : 0u); }
+
   static constexpr uint64_t Provision = 1u << 4, InitToken = 1u << 5,
                             KSS = 1u << 7, Notify = 1u << 10, SHA384 = 1u << 11;
   uint64_t allowedAttributes() const {
@@ -129,6 +150,7 @@ public:
   llvm::Error bindX87(std::array<uint8_t, 160> Image, uint64_t XCR0);
   const std::optional<std::array<uint8_t, 160>> &x87() const { return X87; }
   const std::optional<X86SgxEnclave> &active() const { return Active; }
+  static constexpr uint64_t PKRUComponent = uint64_t{1} << 9;
   uint64_t xcr0() const {
     return Running && Running->SwitchXCR0 ? Running->XFRM : OutsideXCR0;
   }
@@ -138,6 +160,9 @@ public:
   /// or type change. The platform supplies completion of the enclave shootdown.
   llvm::Error bindPageTracking(uint64_t Physical, uint64_t OwnerSECS,
                                bool Complete);
+  /// Finalize a copy of the currently measured build transcript.
+  std::optional<std::array<uint8_t, 32>>
+  buildingMeasurement(uint64_t SECS) const;
   bool hasRunningThread() const { return Running.has_value(); }
   uint64_t generation() const { return Generation; }
   bool enabled() const { return Enabled; }
@@ -162,6 +187,15 @@ private:
   Access resolve(const X86LinearAccess &Request, const X86PagingState &Controls,
                  uint64_t Physical);
   std::map<uint64_t, X86SgxPage> EPC;
+  std::map<uint64_t, llvm::SHA256> Measurements;
+  struct EvictedSECS {
+    uint64_t EnclaveID;
+    std::optional<llvm::SHA256> Measurement;
+    std::optional<X86SgxLaunchIdentity> Launch;
+  };
+  std::map<uint64_t, EvictedSECS> EvictedRoots;
+  std::shared_ptr<const analysis::detail::X86SgxPagingCipher> PagingCipher;
+  uint64_t NextVersion = 1, NextEnclaveID = 1;
   std::optional<X86SgxEnclave> Active;
   struct SavedSegment {
     uint64_t Base;
@@ -173,6 +207,7 @@ private:
     SavedSegment FS, GS;
     uint8_t Unusable;
     bool OutsideTF, SwitchXCR0, DebugOptIn;
+    std::optional<uint64_t> PKRUPhysical{};
   };
   std::optional<Thread> Running;
   std::optional<std::array<uint8_t, 160>> X87;

@@ -49,6 +49,11 @@ public:
   reportMAC(const X86SgxPage &SECS, std::span<const uint8_t, 512> TargetInfo,
             std::span<const uint8_t, 32> KeyID,
             std::span<const uint8_t, 384> Body) const = 0;
+  /// Verify the AES-CMAC of a launch token with the platform launch key.
+  virtual llvm::Expected<bool>
+  verifyLaunchMAC(std::span<const uint8_t, 304>) const {
+    return llvm::createStringError("EINIT requires its processor launch key");
+  }
   /// Use the 256-bit derivation for EGETKEY256. The platform owns the hidden
   /// measurements selected by SECS.ATTRIBUTES.SHA384 and the key hierarchy.
   virtual llvm::Expected<std::array<uint8_t, 32>>

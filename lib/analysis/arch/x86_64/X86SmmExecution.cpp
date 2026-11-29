@@ -71,9 +71,13 @@ enterX86Smm(X86ModeState &S, X86PagedMemory &Normal, X86PagedMemory &SMRAM,
     }
     X64ContinuationEventV1 Event{modeRegisters(S).PC, 0, 0, 0,
                                  X86EventKind::Interrupt};
+    auto Interrupted = Normal.controls();
     if (auto E = X86SgxExecution::asynchronousExit(
-            S.Core.Core, *Normal.sgxMemory(), Event, modeRegisters(S).RFlags))
+            S.Core.Core, *Normal.sgxMemory(), Event, modeRegisters(S).RFlags,
+            Interrupted))
       return std::move(E);
+    C.PKRU = Interrupted.PKRU;
+    llvm::cantFail(Normal.bindControls(Interrupted));
   }
   auto B = saveX86SmmState(S, Normal.controls(), Normal.features().LongMode);
   const uint64_t Base = S.SMM->SMBase;

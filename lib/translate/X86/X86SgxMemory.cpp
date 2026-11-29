@@ -52,6 +52,15 @@ X86SgxMemory::create(std::vector<X86SgxPage> Pages,
       (!Verification || (Flags != X86SgxVerifyReport2Flags::SetStatus &&
                          Flags != X86SgxVerifyReport2Flags::Preserve)))
     return invalid("invalid EVERIFYREPORT2 status-flag binding");
+  if (Features.MaxEnclaveSize64 &&
+      (*Features.MaxEnclaveSize64 < 13 || *Features.MaxEnclaveSize64 >= 64))
+    return invalid(
+        "SGX max enclave size must be a representable CPUID exponent");
+  if (Features.PKRUOffset &&
+      (*Features.PKRUOffset < (Features.SupportedXFRM & 4 ? 832u : 576u) ||
+       (*Features.PKRUOffset & 7) || *Features.PKRUOffset > UINT32_MAX - 8 ||
+       !(Features.SupportedXFRM & PKRUComponent)))
+    return invalid("invalid standard PKRU component or SGX enumeration");
   auto Memory = std::make_unique<X86SgxMemory>();
   Memory->Features = Features;
   for (auto &Page : Pages) {
@@ -62,6 +71,10 @@ X86SgxMemory::create(std::vector<X86SgxPage> Pages,
         (hasPermission(Page.Permissions, MemoryPermission::Write) &&
          !hasPermission(Page.Permissions, MemoryPermission::Read)))
       return invalid("invalid software EPCM page");
+    if (Page.EnclaveID)
+      return invalid("a fresh EPC import starts a new private paging domain");
+    if (Page.Valid && Page.Type == X86SgxPageType::SECS)
+      Page.EnclaveID = Memory->NextEnclaveID++;
     if (!Memory->EPC.emplace(Page.Physical, std::move(Page)).second)
       return invalid("duplicate software EPC physical page");
   }
@@ -72,13 +85,23 @@ X86SgxMemory::create(std::vector<X86SgxPage> Pages,
 
 llvm::Error X86SgxMemory::bindX87(std::array<uint8_t, 160> Image,
                                   uint64_t Value) {
-  if (Running || (Value != 3 && Value != 7))
+  if (Running || (Value & 3) != 3 ||
+      (Value & ~(uint64_t{7} | (Features.PKRUOffset ? PKRUComponent : 0))))
     return invalid(
-        "software SGX x87 import requires an idle CPU and XCR0=3 or 7");
+        "software SGX requires an idle CPU and a bound layout for XCR0");
   X87 = Image;
   OutsideXCR0 = Value;
   ++Generation;
   return llvm::Error::success();
+}
+
+std::optional<std::array<uint8_t, 32>>
+X86SgxMemory::buildingMeasurement(uint64_t SECS) const {
+  auto It = Measurements.find(SECS);
+  if (It == Measurements.end())
+    return {};
+  auto Copy = It->second;
+  return Copy.final();
 }
 
 void X86SgxMemory::bindKeyPlatform(
