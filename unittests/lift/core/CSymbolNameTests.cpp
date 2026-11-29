@@ -1376,9 +1376,8 @@ TEST(CSymbolNames, MicrosoftImportsLinkByTheirDecoratedNames) {
     const std::string Source =
         emitHighC({function("caller", 0x1000, {callStatement(Symbol, 0x2000)})},
                   BinaryFormat::COFF, Target);
-    EXPECT_NE(Source.find((llvm::Twine("Contoso_MemManager_Get") +
-                           "() __asm__(\"" + Symbol + "\")")
-                              .str()),
+    EXPECT_NE(Source.find("Contoso_MemManager_Get();"), NotFound) << Source;
+    EXPECT_NE(Source.find((llvm::Twine("__asm__(\"") + Symbol + "\")").str()),
               NotFound)
         << Source;
     EXPECT_NE(Source.find("Contoso::MemManager::Get(void)"), NotFound)

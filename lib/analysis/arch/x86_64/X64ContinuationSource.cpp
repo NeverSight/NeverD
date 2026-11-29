@@ -12,6 +12,7 @@
 #include "NativeStackControl.h"
 #include "StringTransfer.h"
 #include "X64ArchitecturalValues.h"
+#include "X64CETEncoding.h"
 #include "X64ContinuationDelivery.h"
 #include "X64ContinuationDivision.h"
 #include "X64ContinuationEvents.h"
@@ -27,8 +28,11 @@
 #include "X64ContinuationTaskPriority.h"
 #include "X64ContinuationUserInterrupts.h"
 #include "X64ControlTransitions.h"
+#include "X64EncluEncoding.h"
 #include "X64FredReturnEncoding.h"
 #include "X64MachineFlags.h"
+#include "X64PagedEntrySystem.h"
+#include "X64PagedRegisterTransfer.h"
 #include "X64PortIOEncoding.h"
 #include "X64Recovery.h"
 #include "X64RepeatedString.h"
@@ -39,7 +43,6 @@
 #include "neverd/decode/X86/X86TransactionEncoding.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/ir/TargetRegInfo.h"
-#include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86SystemState.h"
 #include "neverd/ir/low/LowScalarConstant.h"
@@ -456,17 +459,21 @@ bool fenceIntrinsic(const LowOp &Op,
 
 bool writePrefetchIntrinsic(const LowOp &Op,
                             const X64ContinuationSourceOptions &Options) {
-  return Options.NativeWritePrefetch && Op.Opcode == NdOp::INTRINSIC &&
-         !Op.Output.Size && Op.NumInputs == 2 && Op.Inputs[0].isConst() &&
-         Op.Inputs[0].Size == 2 &&
+  return (Options.NativeWritePrefetch || Options.PagedReturnStackEvents) &&
+         Op.Opcode == NdOp::INTRINSIC && !Op.Output.Size && Op.NumInputs == 2 &&
+         Op.Inputs[0].isConst() && Op.Inputs[0].Size == 2 &&
          Op.Inputs[0].Offset == uint64_t(Intrinsic::PrefetchW) &&
          Op.Inputs[1].Size == 8;
 }
 
 bool descriptorQueryIntrinsic(const LowOp &Op,
                               const X64ContinuationSourceOptions &Options) {
-  if (!Options.NativeDescriptorQueries || Op.Opcode != NdOp::INTRINSIC ||
-      Op.NumInputs != 2 || !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 2)
+  if ((!Options.NativeDescriptorQueries && !Options.PagedReturnStackEvents) ||
+      Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 2 ||
+      !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 2)
+    return false;
+  if (!Options.NativeDescriptorQueries &&
+      Op.Inputs[0].Offset != uint64_t(Intrinsic::Verw))
     return false;
   switch (static_cast<Intrinsic>(Op.Inputs[0].Offset)) {
   case Intrinsic::Sgdt:
@@ -1007,7 +1014,10 @@ struct Writer {
     emit(NdOp::COPY, NdVar::reg(x86reg::RDX, 8), {constant(Bytes)});
     emit(NdOp::COPY, NdVar::reg(x86reg::RCX, 8),
          {constant(uint64_t(Kind) | (Stack ? kX64PagedStackAccess : 0) |
-                   (Sse ? kX64PagedSseAccess : 0))});
+                   (Sse ? kX64PagedSseAccess : 0) |
+                   (Sse && PagedRoles.AlignedSseMemory
+                        ? kX64PagedAlignedSseAccess
+                        : 0))});
     emit(NdOp::CALL, {}, {constant(kX64PagedAccessAddress)});
     const auto Bad = temporary(1);
     emit(NdOp::INT_NOTEQUAL, Bad, {NdVar::reg(x86reg::RAX, 8), constant(0)});
@@ -1025,6 +1035,11 @@ struct Writer {
   }
 
   void operation(LowOp Op) {
+    // The full linear operand callback orders SSE availability, canonicality
+    // and alignment ahead of the page walk. Checking it early here would
+    // incorrectly turn an architectural fault into an invalid invocation.
+    if (PagedRoles.AlignedSseMemory && alignmentIntrinsic(Op))
+      return;
     const NdVar NativeOutput = Op.Output;
     const bool LowSlice =
         Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
@@ -1061,6 +1076,34 @@ struct Writer {
                   PagedRoles.Sse);
       if (!Write)
         emit(NdOp::LOAD, Op.Output, {Context});
+    } else if (PagedRoles.Locked &&
+               Op.MemoryOrdering != NdMemoryOrdering::None) {
+      const auto Kind = *detail::x64PagedLockedOperation(Op);
+      const bool Intrin = Op.Opcode == NdOp::INTRINSIC;
+      const auto Context = NdVar::tmp(PagedContextPointer, 8);
+      const auto Arg = Op.Inputs[Intrin ? 2 : 1];
+      NdVar Payload = Arg;
+      if (Kind == X64PagedLocked::CompareExchange) {
+        // One packed store preserves the exchange pointer's provenance and
+        // never touches the transaction pointer, including for 64-bit inputs.
+        Payload = temporary(2 * Arg.Size);
+        emit(NdOp::CONCAT, Payload, {Op.Inputs[2], Arg});
+      }
+      emit(NdOp::STORE, {}, {Context, Payload});
+      pagedAccess(Op.Inputs[Intrin ? 1 : 0], x64PagedLockedSize(Arg.Size, Kind),
+                  X64PagedAccess::Locked, PagedRoles.StackWrite);
+      emit(NdOp::LOAD, Op.Output, {Context});
+    } else if (PagedRoles.VerifyWrite &&
+               descriptorQueryIntrinsic(Op, Options)) {
+      const auto Context = NdVar::tmp(PagedContextPointer, 8);
+      const auto Selector = temporary(2);
+      pagedAccess(Op.Inputs[1], 2, X64PagedAccess::Load, PagedRoles.StackRead);
+      emit(NdOp::LOAD, Selector, {Context});
+      pagedAccess(Selector, 0, X64PagedAccess::VerifyWrite, false);
+      emit(NdOp::LOAD, Op.Output, {Context});
+    } else if (PagedRoles.WritePrefetch &&
+               writePrefetchIntrinsic(Op, Options)) {
+      pagedAccess(Op.Inputs[1], 0, X64PagedAccess::WritePrefetch, false);
     } else if (divisionPreconditionIntrinsic(Op)) {
       // Reject a faulting invocation before any architectural write. Check the
       // complete double-width dividend and signedness for both DIV and IDIV.
@@ -1138,9 +1181,31 @@ struct Writer {
       const auto Transition = x64::mxcsr::lowerScalarOperation(
           Op, Slot, *Options.MXCSRMask,
           [&](uint16_t Bytes) { return temporary(Bytes); });
-      append(Transition->Ops);
-      if (Transition->Rejected)
-        rejectIf(*Transition->Rejected);
+      if (PagedRoles.MxcsrMemory) {
+        // Reuse the MXCSR owner's checked value transition. Only the
+        // instruction operand is paged; Slot is private working state.
+        for (const auto &Step : Transition->Ops) {
+          if (Step.Opcode == NdOp::LOAD || Step.Opcode == NdOp::STORE) {
+            const bool Write = Step.Opcode == NdOp::STORE;
+            const auto Context = NdVar::tmp(PagedContextPointer, 8);
+            if (Write)
+              emit(NdOp::STORE, {}, {Context, Step.Inputs[1]});
+            pagedAccess(Step.Inputs[0], 4,
+                        Write ? X64PagedAccess::Store : X64PagedAccess::Load,
+                        Write ? PagedRoles.StackWrite : PagedRoles.StackRead,
+                        true);
+            if (!Write)
+              emit(NdOp::LOAD, Step.Output, {Context});
+          } else
+            Block->Ops.push_back(Step);
+        }
+        if (Transition->Rejected)
+          exitIf(*Transition->Rejected, [&] { fault(13); });
+      } else {
+        append(Transition->Ops);
+        if (Transition->Rejected)
+          rejectIf(*Transition->Rejected);
+      }
       if (Transition->OutputState)
         store(offsetof(StateV2, MXCSR), Slot);
     } else if (x64::legacygs::supportsOperation(Op, controlOptions(Options))) {
@@ -1240,7 +1305,8 @@ SourceFunctionTypeHint sourceABI(bool Paged = false) {
 llvm::Expected<X64ContinuationInstructionSource>
 buildInstruction(SpecializationInstruction Instruction,
                  const X64ContinuationSourceOptions &Options,
-                 va_t ValidationAddress) {
+                 va_t ValidationAddress, Decoder *PagedDecoder,
+                 bool SeparateGuard) {
   X64ContinuationInstructionSource Result;
   Result.Address = Instruction.Origin.Address;
   Result.Bytes = Instruction.NativeBytes;
@@ -1357,6 +1423,22 @@ buildInstruction(SpecializationInstruction Instruction,
       PrivilegeReturn && Instruction.Ops.size() == 1 &&
       sysretIntrinsic(Instruction.Ops.front(), Options) &&
       Instruction.Origin.Control == LowInstructionControl::Terminator;
+  const auto EntryForm =
+      Options.PagedReturnStackEvents
+          ? detail::x64PagedSystemForm(Instruction.NativeBytes)
+          : detail::X64PagedSystemForm{};
+  const bool EntrySystem = EntryForm.Kind != detail::X64PagedSystemKind::None;
+  const auto RegisterTransfer =
+      Options.PagedReturnStackEvents && !Options.PagedDebug
+          ? detail::x64PagedRegisterTransfer(Instruction.NativeBytes)
+          : detail::X64PagedRegisterTransfer::Other;
+  const bool PagedSysret =
+      Sysret && RegisterTransfer == detail::X64PagedRegisterTransfer::SysretQ;
+  const bool PagedSwapGS =
+      RegisterTransfer == detail::X64PagedRegisterTransfer::SwapGS &&
+      Instruction.Ops.size() == 1 &&
+      x64::legacygs::supportsOperation(Instruction.Ops.front(),
+                                       controlOptions(Options));
   const bool Sysenter =
       FastSystem && Instruction.Ops.size() == 1 &&
       eventIntrinsic(Instruction.Ops.front(), Intrinsic::X86Sysenter, 1) &&
@@ -1386,12 +1468,14 @@ buildInstruction(SpecializationInstruction Instruction,
                    Instruction.Ops.size() == 1 &&
                    eventIntrinsic(Instruction.Ops.front(), Intrinsic::Ud2, 1);
   const bool Ud0 =
+      Options.PagedMemory && Instruction.ProfileProjection ==
+                                 InterpreterProfileProjection::X64PagedUD0;
+  const bool PrefixLengthFault =
       Options.PagedMemory &&
-      x86PagedCode64UD0OpcodeOffset(Instruction.NativeBytes.data(),
-                                    Instruction.NativeBytes.size()) &&
-      Instruction.Ops.size() == 1 &&
-      eventIntrinsic(Instruction.Ops.front(), Intrinsic::Ud0, 1);
-  const bool UndefinedInstruction = Ud0 || Ud2 || ObservedXbegin;
+      Instruction.ProfileProjection ==
+          InterpreterProfileProjection::X64PagedPrefixLengthFault;
+  const bool FaultingInstruction =
+      Ud0 || PrefixLengthFault || Ud2 || ObservedXbegin;
   // These unprefixed encodings have the same meaning in compatibility mode.
   // REX-prefixed forms cannot share that entry domain: there REX is an opcode.
   const bool CompatibilityFastEntry =
@@ -1404,8 +1488,16 @@ buildInstruction(SpecializationInstruction Instruction,
   const bool FarReturn = Return && !Return->Interrupt;
   const auto Interrupt =
       Events ? softwareInterruptVector(Instruction) : std::nullopt;
+  const bool EndBranch =
+      Options.PagedMemory && detail::x64EndBranch(Instruction.NativeBytes) &&
+      Instruction.ProfileProjection == InterpreterProfileProjection::None &&
+      Instruction.Origin.Control != LowInstructionControl::Terminator &&
+      Instruction.UndefinedEffects.Effects.empty() &&
+      llvm::all_of(Instruction.Ops, [](const LowOp &Op) {
+        return Op.Opcode == NdOp::NOP && !Op.NumInputs && !Op.Output.Size;
+      });
   const bool DebugRegister =
-      Options.PagedDebug &&
+      (Options.PagedDebug || Options.PagedReturnStackEvents) &&
       Instruction.ProfileProjection ==
           InterpreterProfileProjection::X64DebugRegisterV1;
   const bool DebugTrap =
@@ -1460,13 +1552,13 @@ buildInstruction(SpecializationInstruction Instruction,
       Instruction.NativeBytes == std::vector<uint8_t>({0x0f, 0xaa});
   if (SmmState && !SmmReturn)
     RequireNative("the SMM profile only owns canonical native RSM");
-  const bool SgxTransfer =
-      SgxState &&
-      Instruction.ProfileProjection ==
-          InterpreterProfileProjection::X64SgxTransferV1 &&
-      Instruction.NativeBytes == std::vector<uint8_t>({0x0f, 0x01, 0xd7});
+  const bool SgxTransfer = SgxState &&
+                           Instruction.ProfileProjection ==
+                               InterpreterProfileProjection::X64SgxTransferV1 &&
+                           detail::x64EncluEncoding(Instruction.NativeBytes) ==
+                               detail::X64EncluForm::Transfer;
   if (SgxState && !SgxTransfer)
-    RequireNative("the SGX profile only owns canonical original-site ENCLU");
+    RequireNative("the SGX profile requires a valid original-site ENCLU");
   const auto Vmrun = SvmState && Instruction.ProfileProjection ==
                                      InterpreterProfileProjection::X64SvmRunV1
                          ? x64VmrunAddressWidth(Instruction.NativeBytes)
@@ -1495,15 +1587,15 @@ buildInstruction(SpecializationInstruction Instruction,
       Instruction.UndefinedEffects.Effects.empty();
   if ((!FarPointer && !SegmentMove && !Repeated && !PortIO && !UserInterrupt &&
        !FredReturn && !Vmrun && !Mpx && !Hypercall && !Snp && !Hle &&
-       !SmmReturn && !SgxTransfer && !UndefinedInstruction && !DebugTrap &&
-       !DebugRegister &&
+       !SmmReturn && !SgxTransfer && !FaultingInstruction && !DebugTrap &&
+       !DebugRegister && !EndBranch &&
        (Instruction.ProfileProjection != InterpreterProfileProjection::None ||
         (!OwnedFrameReturn && Instruction.UndefinedEffects.Coverage !=
                                   LowUndefinedCoverage::Complete))) ||
       (Instruction.Origin.Control == LowInstructionControl::Terminator &&
        !Sysret && !Sysenter && !Sysexit && !Iret && !FarReturn && !Interrupt &&
        !UserInterrupt && !FredReturn && !Vmrun && !Hypercall && !Snp && !Hle &&
-       !SmmReturn && !SgxTransfer && !UndefinedInstruction && !DebugTrap &&
+       !SmmReturn && !SgxTransfer && !FaultingInstruction && !DebugTrap &&
        !DebugRegister))
     RequireNative("instruction requires an explicit native environment");
   if (Instruction.UndefinedEffects.Effects.size() >
@@ -1567,8 +1659,8 @@ buildInstruction(SpecializationInstruction Instruction,
                      (Op.Opcode == NdOp::INTRINSIC && !Alignment) ||
                      Op.MemoryOrdering != NdMemoryOrdering::None;
     if (!Timestamp && !Sysret && !Sysenter && !Sysexit && !Iret && !FarReturn &&
-        !Interrupt && !SmmReturn && !SgxTransfer && !UndefinedInstruction &&
-        !PortIO && !DebugTrap && !DebugRegister &&
+        !Interrupt && !SmmReturn && !SgxTransfer && !FaultingInstruction &&
+        !PortIO && !DebugTrap && !DebugRegister && !EntrySystem &&
         !supportedOperation(Op, Options, Division)) {
       std::string Detail = "unsupported continuation operation: ";
       Detail += ndOpName(Op.Opcode);
@@ -1589,29 +1681,40 @@ buildInstruction(SpecializationInstruction Instruction,
     }
   }
   const bool PagedTaskPriority =
-      Options.PagedMemory && Options.NotifyCr8Writes &&
+      Options.PagedMemory &&
+      (Options.NotifyCr8Writes || Options.PagedReturnStackEvents) &&
       !Result.RequiresNativeExecution && Instruction.Ops.size() == 1 &&
       detail::taskPriorityOperation(Instruction.Ops.front()).has_value();
   detail::X64PagedMemoryRoles PagedRoles;
   if (Options.PagedMemory) {
     // Audited MOV CR8 has one register operand and no data memory. Its
     // undefined-effects certificate already checked the original encoding.
-    PagedRoles = (Repeated || PortIO || DebugRegister || PagedTaskPriority || Ud0)
-                     ? detail::X64PagedMemoryRoles{.Supported = true}
-                     : detail::x64PagedMemoryRoles(Instruction);
+    PagedRoles =
+        (Repeated || PortIO || DebugRegister || PagedTaskPriority || Ud0 ||
+         PrefixLengthFault || PagedSysret || PagedSwapGS || EntrySystem)
+            ? detail::X64PagedMemoryRoles{.Supported = true}
+            : detail::x64PagedMemoryRoles(
+                  Instruction, Options.PagedReturnStackEvents, *PagedDecoder);
     if ((!PagedRoles.Supported && !Iret && !FarReturn && !FarPointer &&
          !SegmentMove) ||
-        Sysret || Sysenter || Sysexit)
+        (Sysret && !PagedSysret) || Sysenter || Sysexit)
       RequireNative(
           "paged execution requires a scalar instruction commit model");
     for (const auto &Op : Instruction.Ops) {
       if (Op.Opcode == NdOp::INTRINSIC && !divisionPreconditionIntrinsic(Op) &&
-          !alignmentIntrinsic(Op) && !UndefinedInstruction && !Interrupt &&
+          !alignmentIntrinsic(Op) && !FaultingInstruction && !Interrupt &&
           !Iret && !FarReturn && !FarPointer && !SegmentMove && !PortIO &&
-          !DebugTrap && !PagedTaskPriority &&
-          !(Options.PagedDebug &&
-            (PoppedFlags ||
-             Instruction.NativeBytes == std::vector<uint8_t>{0x9c})) &&
+          !DebugTrap && !PagedTaskPriority && !PagedSysret && !PagedSwapGS &&
+          !EntrySystem && !(Options.PagedDebug && PoppedFlags) &&
+          !((PagedRoles.PushFlags ||
+             (Options.PagedDebug &&
+              Instruction.NativeBytes == std::vector<uint8_t>{0x9c})) &&
+            Op.Output.isTemp() && Op.Output.Size == 8 &&
+            eventIntrinsic(Op, Intrinsic::Pushf, 1, Op.Output)) &&
+          !(PagedRoles.VerifyWrite && descriptorQueryIntrinsic(Op, Options)) &&
+          !(PagedRoles.WritePrefetch && writePrefetchIntrinsic(Op, Options)) &&
+          !(PagedRoles.Locked && detail::x64PagedLockedOperation(Op)) &&
+          !PagedRoles.MxcsrMemory &&
           !detail::x64InterruptFlagValue(Op, flagsProfile(Options)))
         RequireNative(
             "paged execution has no binding for this native intrinsic");
@@ -1625,13 +1728,67 @@ buildInstruction(SpecializationInstruction Instruction,
         if (!FarPointer && !SegmentMove && !RegisterAllowed(Op.Inputs[I]))
           RequireNative("paged scalar execution requires GPR or flags inputs");
     }
-    if (!Options.ScheduledEvents &&
+    if (!Options.ScheduledEvents && !Options.PagedReturnStackEvents &&
         std::any_of(Instruction.Ops.begin(), Instruction.Ops.end(),
                     [&](const LowOp &Op) {
                       return detail::x64InterruptFlagValue(
                                  Op, flagsProfile(Options)) == true;
                     }))
       RequireNative("paged STI requires persistent interrupt scheduling");
+  }
+  if (Options.PagedReturnStackEvents && !Result.RequiresNativeExecution) {
+    using K = detail::X64PagedSystemKind;
+    switch (EntryForm.Kind) {
+    case K::Fence:
+      Result.PagedEntryDomain = "load-fence";
+      break;
+    case K::SetAC:
+    case K::ClearAC:
+      Result.PagedEntryDomain = "smap-feature-and-cpl";
+      break;
+    case K::ReadControl:
+    case K::WriteControl:
+      Result.PagedEntryDomain = "paging-controls";
+      break;
+    case K::Timestamp:
+      Result.PagedEntryDomain = "per-occurrence-clock";
+      break;
+    case K::ReadMSR:
+    case K::WriteMSR:
+      Result.PagedEntryDomain = "live-msr-selector";
+      break;
+    case K::None:
+      break;
+    }
+    if (DebugRegister)
+      Result.PagedEntryDomain = "debug-register-bank";
+    else if (PagedRoles.Locked)
+      Result.PagedEntryDomain = "serialized-ordinary-ram";
+    else if (PagedRoles.VerifyWrite)
+      Result.PagedEntryDomain = "paged-descriptor-query";
+    else if (PagedRoles.WritePrefetch)
+      Result.PagedEntryDomain = "cpu-prefetch-hint";
+    else if (PagedRoles.Sse)
+      Result.PagedEntryDomain = "xmm-and-paged-memory";
+    else if (PagedRoles.MxcsrMemory)
+      Result.PagedEntryDomain = "mxcsr-and-paged-memory";
+    else if (Result.IsSti)
+      Result.PagedEntryDomain = "interrupt-window";
+    else if (PagedTaskPriority)
+      Result.PagedEntryDomain = "task-priority";
+    else if (ObservedXbegin)
+      Result.PagedEntryDomain = "observed-xbegin-fault";
+    else if (PagedRoles.PushFlags)
+      Result.PagedEntryDomain = "rflags-and-paged-stack";
+  }
+  if (Options.PagedReturnStackEvents && Result.RequiresNativeExecution &&
+      !ObservedXbegin && !Instruction.NativeBytes.empty() &&
+      Instruction.NativeBytes.front() == 0xc7 &&
+      x86TransactionBeginEncoding(Instruction.NativeBytes, Result.Address,
+                                  true)) {
+    Result.PagedEntryDomain = "xbegin-outcome-required";
+    Result.Diagnostic =
+        "XBEGIN requires the original CPU outcome at this instruction";
   }
   if (ObservedXbegin && Result.RequiresNativeExecution)
     return invalid(Result.Diagnostic);
@@ -1642,7 +1799,7 @@ buildInstruction(SpecializationInstruction Instruction,
   // virtualizing their writes must not turn a native abort into a commit.
   Result.SupportsRtmBody =
       !Options.PagedMemory && !Result.RequiresNativeExecution &&
-      !UndefinedInstruction &&
+      !FaultingInstruction &&
       Instruction.ProfileProjection == InterpreterProfileProjection::None &&
       Kind <= Exit::Return &&
       std::all_of(Instruction.Ops.begin(), Instruction.Ops.end(),
@@ -1671,7 +1828,7 @@ buildInstruction(SpecializationInstruction Instruction,
   const size_t MaxBlocks =
       Instruction.Ops.size() + 3 + ExtraMSRBlocks +
       // A paged CR8 guard and its fault callback each split two blocks.
-      (PagedTaskPriority ? 3 : 0) +
+      (PagedTaskPriority ? 3 : 0) + (PagedRoles.MxcsrMemory ? 4 : 0) +
       unsigned(PagedRoles.Sse && !PagedRoles.SseMemory) +
       (UserInterrupt == detail::X64UserInterrupt::Return ? 2 : 0);
   if (MaxBlocks > Options.MaxOperations ||
@@ -1694,6 +1851,7 @@ buildInstruction(SpecializationInstruction Instruction,
   if (Options.PagedMemory)
     Guard.emit(NdOp::COPY, NdVar::tmp(PagedContextPointer, 8),
                {NdVar::reg(x86reg::RSI, 8)});
+  const size_t ArgumentOps = Entry.Ops.size();
   const NdVar PCBad = Guard.temporary(1), FlagBits = Guard.temporary();
   const NdVar FlagsBad = Guard.temporary(1), Fixed = Guard.temporary();
   const NdVar FixedBad = Guard.temporary(1), Bad0 = Guard.temporary(1);
@@ -1707,7 +1865,7 @@ buildInstruction(SpecializationInstruction Instruction,
                 Flags::IOPLMask | Flags::VirtualInterruptMask |
                 (Options.PagedDebug ? 0x100 : 0) |
                 ((Iret || FarReturn || FarPointer || SegmentMove || Repeated ||
-                  PortIO)
+                  PortIO || PagedSysret || PagedSwapGS)
                      ? 0x4000
                      : 0)
       : SgxTransfer ? 0x240ed7 // CPL3 POPF, IF=1; no TF/RF/NT/VM/IOPL/VIF/VIP.
@@ -1882,14 +2040,29 @@ buildInstruction(SpecializationInstruction Instruction,
     for (auto &Block : Entry.Blocks)
       finishBlock(Block);
   }
+  if (SeparateGuard) {
+    // The executor has already called EntryValidation on this exact state.
+    // Keep the two ABI inputs live across memory callbacks. Instruction-local
+    // rejections can still branch to the original rejected block.
+    Entry.Ops.resize(ArgumentOps);
+    Entry.Succs = {Body.Id};
+    Rejected.Preds.clear();
+    Guard.emit(NdOp::BRANCH, {}, {NdVar::cst(Body.StartAddr, 8)});
+  }
   Writer W{Function, &Body, Options};
   W.PagedRoles = PagedRoles;
   if (MpxState)
     detail::X64ContinuationMpx<Writer>(W).validate();
   if (Result.RequiresNativeExecution) {
     W.leave(Exit::NativeInstruction);
-  } else if (UndefinedInstruction) {
-    W.fault(6);
+  } else if (EntrySystem) {
+    Result.UndefinedEffects = Instruction.UndefinedEffects.Effects;
+    for (size_t I = 0; I != Result.UndefinedEffects.size(); ++I)
+      W.undefined(Result.UndefinedEffects[I], I);
+    W.leave(static_cast<Exit>(X64PagedExit::EntrySystem),
+            constant(Instruction.Fallthrough.Address));
+  } else if (FaultingInstruction) {
+    W.fault(PrefixLengthFault ? 13 : 6);
   } else if (Hle) {
     detail::emitX64HleStep(W, *Hle, Instruction.Fallthrough.Address);
   } else if (Snp) {
@@ -1959,6 +2132,9 @@ buildInstruction(SpecializationInstruction Instruction,
                   false);
     Result.CompatibilityChoices = detail::x64CompatibilityChoices(false);
     W.leave(static_cast<Exit>(X64PagedExit::AccessFault));
+  } else if (EndBranch) {
+    W.pagedAccess(constant(0), 0, X64PagedAccess::EndBranch, false);
+    W.leave(Exit::Continue, constant(Instruction.Fallthrough.Address, 8));
   } else if (Options.PagedMemory && Interrupt) {
     W.pagedAccess(constant(*Interrupt), Instruction.Fallthrough.Address,
                   X64PagedAccess::SoftwareInterrupt, false);
@@ -2048,7 +2224,17 @@ buildInstruction(SpecializationInstruction Instruction,
       W.codeTarget(NextPC);
     if (Options.PagedDebug && Kind == Exit::Jump)
       W.pagedAccess(TakenBranch, 0, X64PagedAccess::BranchDecision, false);
-    W.leave(Kind, NextPC);
+    W.leave(PagedSwapGS ? static_cast<Exit>(X64PagedExit::RegisterTransfer)
+            : W.WritesCr8 && Options.PagedReturnStackEvents
+                ? static_cast<Exit>(X64PagedExit::TaskPriorityWrite)
+            : PagedRoles.VerifyWrite
+                ? static_cast<Exit>(X64PagedExit::DescriptorQuery)
+            : PagedRoles.WritePrefetch
+                ? static_cast<Exit>(X64PagedExit::PrefetchHint)
+            : Result.IsSti && Options.PagedReturnStackEvents
+                ? static_cast<Exit>(X64PagedExit::InterruptWindow)
+                : Kind,
+            NextPC);
   }
   Result.WritesCr8 = W.WritesCr8;
   if (Function.Blocks.size() > Options.MaxOperations ||
@@ -2063,11 +2249,16 @@ buildInstruction(SpecializationInstruction Instruction,
 }
 } // namespace
 
-llvm::Expected<std::vector<X64ContinuationInstructionSource>>
-buildX64ContinuationSource(const BinaryImage &Image,
-                           llvm::ArrayRef<va_t> Addresses,
-                           const X64ContinuationSourceOptions &Options) {
+static llvm::Expected<std::vector<X64ContinuationInstructionSource>>
+buildContinuationSource(const BinaryImage &Image,
+                        llvm::ArrayRef<va_t> Addresses,
+                        const X64ContinuationSourceOptions &Options,
+                        bool SeparateGuard) {
   const bool Controls = hasControlState(Options);
+  if (Options.PagedReturnStackEvents &&
+      (!Options.PagedMemory || Options.ScheduledEvents))
+    return invalid(
+        "paged return stack events require unscheduled paged memory");
   if (Options.PagedDebug && !Options.PagedMemory)
     return invalid("paged_debug requires paged_memory");
   if (Options.PagedMemory &&
@@ -2170,12 +2361,13 @@ buildX64ContinuationSource(const BinaryImage &Image,
       return invalid("invalid or duplicate continuation instruction address");
   if (Options.ObservedXbeginFault &&
       (Options.Profile != X64ContinuationProfile::KernelEventsNoFaultV6 ||
-       Options.PagedMemory || Options.ScheduledEvents ||
+       (Options.PagedMemory && !Options.PagedReturnStackEvents) ||
+       Options.ScheduledEvents ||
        !Unique.contains(Options.ObservedXbeginFault->Address)))
-    return invalid(
-        "observed XBEGIN requires its selected successful-RAM V6 site");
-  auto Instructions = readBinaryX64ContinuationInstructions(Image, Addresses,
-                                                            Options.PagedDebug);
+    return invalid("observed XBEGIN requires its selected V6 site and matching "
+                   "memory profile");
+  auto Instructions =
+      readBinaryX64ContinuationInstructions(Image, Addresses, Options);
   if (!Instructions)
     return Instructions.takeError();
   uint64_t Work = Addresses.size();
@@ -2185,12 +2377,16 @@ buildX64ContinuationSource(const BinaryImage &Image,
   // labels belong to each copied entry guard; the original-PC comparison is
   // an ordinary value and remains bound to the actual instruction address.
   va_t ValidationAddress = InvalidVA - 3;
+  std::optional<Decoder> PagedDecoder;
+  if (Options.PagedMemory && !PagedDecoder.emplace().init(Arch::X64))
+    return invalid("failed to initialize the paged operand decoder");
   for (auto &Instruction : *Instructions) {
     if (Options.ScheduledEvents || Options.PagedMemory)
       while (Unique.count(ValidationAddress))
         ValidationAddress -= 3;
-    auto Unit =
-        buildInstruction(std::move(Instruction), Options, ValidationAddress);
+    auto Unit = buildInstruction(
+        std::move(Instruction), Options, ValidationAddress,
+        PagedDecoder ? &*PagedDecoder : nullptr, SeparateGuard);
     ValidationAddress -= 3;
     if (!Unit)
       return Unit.takeError();
@@ -2208,6 +2404,22 @@ buildX64ContinuationSource(const BinaryImage &Image,
     Result.push_back(std::move(*Unit));
   }
   return Result;
+}
+
+llvm::Expected<std::vector<X64ContinuationInstructionSource>>
+buildX64ContinuationSource(const BinaryImage &Image,
+                           llvm::ArrayRef<va_t> Addresses,
+                           const X64ContinuationSourceOptions &Options) {
+  return buildContinuationSource(Image, Addresses, Options, false);
+}
+
+llvm::Expected<std::vector<X64ContinuationInstructionSource>>
+buildX64PagedReturnEntryBodies(const BinaryImage &Image,
+                               llvm::ArrayRef<va_t> Addresses,
+                               const X64ContinuationSourceOptions &Options) {
+  if (!Options.PagedReturnStackEvents)
+    return invalid("post-fetch bodies require the paged return entry driver");
+  return buildContinuationSource(Image, Addresses, Options, true);
 }
 
 llvm::Expected<X64ContinuationInstructionSource>

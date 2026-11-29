@@ -1,0 +1,15 @@
+//===- AArch64RegisterCopy.def - AArch64 accumulator copies ---------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#ifdef NEVERD_A64_ZERO_PRODUCT
+NEVERD_A64_ZERO_PRODUCT(MADD, XZR)
+NEVERD_A64_ZERO_PRODUCT(MSUB, XZR)
+NEVERD_A64_ZERO_PRODUCT(SMADDL, WZR)
+NEVERD_A64_ZERO_PRODUCT(UMADDL, WZR)
+NEVERD_A64_ZERO_PRODUCT(SMSUBL, WZR)
+NEVERD_A64_ZERO_PRODUCT(UMSUBL, WZR)
+#undef NEVERD_A64_ZERO_PRODUCT
+#endif

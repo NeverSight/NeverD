@@ -17,6 +17,7 @@ PROFILES = (
     "mips", "mipsel", "mips64", "mips64el", "mips64n32", "mips64n32el",
     "mips64o32", "mips64o32el", "powerpc", "powerpcle", "powerpc64",
     "powerpc64le", "powerpc64-elfv1", "powerpc64le-elfv1", "riscv32", "riscv64",
+    "riscv32-ilp32d", "riscv64-lp64d",
 )
 HISTORICAL = {"mips64o32", "mips64o32el"}
 
@@ -46,14 +47,52 @@ def verify_frame(cli, image, name):
         for report in reports.values():
             translation_unavailable(report, name)
     else:
-        verdict = "UNKNOWN" if name in ("mips64n32", "mips64n32el") else "UNSAFE"
-        assert both["coverage_complete"] and both["verdict"] == audit["verdict"] == verdict, name
+        assert both["coverage_complete"] and both["verdict"] == audit["verdict"] == "UNSAFE", name
         assert hunt["coverage_complete"] and hunt["verdict"] == "SAFE" and not hunt["findings"], name
         # Only first reads the slot before initialization. Second initializes
         # a slot of the same size before reading it.
         found = [(f["function"], f["class"], f["verdict"]) for f in observations(both, "audit")]
-        assert found == [("first", "uninitialized_read", verdict)], (name, found)
+        assert found == [("first", "uninitialized_read", "UNSAFE")], (name, found)
     return reports
+
+
+def verify_ownership(cli, directory, name, temporary):
+    def scan(variant, *flags):
+        image = directory / "ownership" / (name + "-" + variant)
+        return cli_report(cli, image, *flags)[0]
+
+    for flags in (("--analyzer=audit",), ()):
+        report = scan("released", *flags)
+        audit = report["analyzers"]["audit"]
+        assert report["verdict"] == "SAFE" and report["coverage_complete"], (name, report)
+        assert audit["scanned"] == 1 and audit["unknown"] == 0 and not report["findings"], name
+
+    for variant in ("unreleased", "free-null"):
+        report = scan(variant, "--analyzer=audit")
+        assert report["coverage_complete"] and report["verdict"] == "UNSAFE", (name, report)
+        audit = report["analyzers"]["audit"]
+        assert audit["scanned"] == 1 and audit["unknown"] == 0, (name, report)
+        assert [(f["function"], f["name"], f["class"], f["verdict"])
+                for f in observations(report, "audit")] == [
+            ("sample", "malloc", "heap_leak", "UNSAFE")
+        ], (name, report)
+
+    # Publication to a global requires a stronger write-set proof. A change
+    # in the version provider also removes the known allocation contract.
+    report = scan("unrelated-store", "--analyzer=audit")
+    assert report["verdict"] == "UNKNOWN" and not report["coverage_complete"], (name, report)
+    model = temporary.with_suffix(".json")
+    model.write_text(json.dumps({"sinks": [
+        {"name": "free", "kind": "free", "handle": 0, "release_may_fail": True}
+    ]}))
+    report = scan("released", "--analyzer=audit", "--sinks=" + str(model))
+    assert report["verdict"] == "UNKNOWN" and not report["coverage_complete"], (name, report)
+
+    original = (directory / "ownership" / (name + "-released")).read_bytes()
+    assert original.count(b"libc.so.6\0") == 1, name
+    temporary.write_bytes(original.replace(b"libc.so.6\0", b"libc.so.5\0"))
+    report, _ = cli_report(cli, temporary, "--analyzer=audit")
+    assert report["verdict"] == "UNKNOWN" and not report["coverage_complete"], (name, report)
 
 
 def verify_import(cli, image, name, catalog, arity):
@@ -80,6 +119,9 @@ def verify_import(cli, image, name, catalog, arity):
             # and the format argument resolves to the immutable literal "OK".
             assert report["verdict"] == group["verdict"] == "SAFE", name
             assert items[0]["finding"]["detail"] == "format string is a mapped constant", name
+        elif name in ("riscv32-ilp32d", "riscv64-lp64d"):
+            assert group["verdict"] == "UNKNOWN", name
+            assert items[0]["finding"]["detail"] == "dynamic call-site analysis is unavailable for this ABI", name
     else:
         assert [i["analyzer"] for i in items] == ["audit", "hunt"], name
         assert all(i["finding"]["verdict"] == "UNKNOWN" for i in items), name
@@ -100,7 +142,7 @@ def main():
         for name in PROFILES:
             shutil.copyfile(args.directory / name, image)
             reports = verify_frame(args.cli, image, name)
-            if name in ("mips64n32el", "powerpc64-elfv1", "riscv32"):
+            if name in ("mips64n32el", "powerpc64-elfv1", "riscv32", "riscv64-lp64d"):
                 assert reports == sdk_reports(host, image), name
                 if args.worker:
                     with Client(args.worker) as worker:
@@ -109,6 +151,8 @@ def main():
                         assert reply["status"] == "ok", (name, reply)
                         reply = worker.call("memory_safety_scan", timeout=90)
                         assert reply["status"] == "ok" and reply["payload"] == reports["both"], name
+            if name in ("mips64n32", "mips64n32el"):
+                verify_ownership(args.cli, args.directory, name, image)
             if not name.endswith("-elfv1"):
                 shutil.copyfile(args.directory / "imports" / name, image)
                 for arity in (1, 7):

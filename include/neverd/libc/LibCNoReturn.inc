@@ -17,6 +17,9 @@ LIBC_NO_RETURN_SYMBOL("Exit")
 LIBC_NO_RETURN_SYMBOL("quick_exit")
 LIBC_NO_RETURN_SYMBOL("longjmp")
 LIBC_NO_RETURN_SYMBOL("siglongjmp")
+// glibc's checked longjmp, which longjmp and siglongjmp call under
+// _FORTIFY_SOURCE; its header declares it noreturn too.
+LIBC_NO_RETURN_SYMBOL("longjmp_chk")
 LIBC_NO_RETURN_SYMBOL("pthread_exit")
 LIBC_NO_RETURN_SYMBOL("thrd_exit")
 LIBC_NO_RETURN_SYMBOL("err")

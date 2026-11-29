@@ -60,6 +60,20 @@ void appendReturningCallDeclaration(RecoveryDigest &H,
       H.number(Range.End);
     }
   }
+  if (D.Version >= 5 || !D.FrameOutputs.empty()) {
+    H.number(D.FrameOutputs.size());
+    for (const auto &Output : D.FrameOutputs) {
+      H.number(Output.PointerRegister);
+      H.number(Output.Bytes);
+    }
+  }
+  if (D.Version >= 6 || !D.StackFrameOutputs.empty()) {
+    H.number(D.StackFrameOutputs.size());
+    for (const auto &Output : D.StackFrameOutputs) {
+      H.number(Output.CallerStackOffset);
+      H.number(Output.Bytes);
+    }
+  }
 }
 
 llvm::Error validateReturningCallDeclarations(const SpecializationOptions &O) {
@@ -77,7 +91,8 @@ llvm::Error validateReturningCallDeclarations(const SpecializationOptions &O) {
     const bool V1 =
         D.Version == 1 &&
         D.Profile == SpecializationX64CallProfile::ConditionalNormalReturnV1 &&
-        D.PreservedFrameRanges.empty() && D.ResultObjectExclusions.empty();
+        D.PreservedFrameRanges.empty() && D.ResultObjectExclusions.empty() &&
+        D.FrameOutputs.empty() && D.StackFrameOutputs.empty();
     const bool V2 =
         D.Version == 2 &&
         D.Profile ==
@@ -85,7 +100,8 @@ llvm::Error validateReturningCallDeclarations(const SpecializationOptions &O) {
         !D.PreservedFrameRanges.empty() &&
         D.PreservedFrameRanges.size() <=
             limits::analysis::kX64ReturningCallPreservedFrameRangesLimit &&
-        D.ResultObjectExclusions.empty();
+        D.ResultObjectExclusions.empty() && D.FrameOutputs.empty() &&
+        D.StackFrameOutputs.empty();
     const bool V3 =
         D.Version == 3 &&
         D.Profile == SpecializationX64CallProfile::
@@ -93,18 +109,41 @@ llvm::Error validateReturningCallDeclarations(const SpecializationOptions &O) {
         !D.PreservedFrameRanges.empty() &&
         D.PreservedFrameRanges.size() <=
             limits::analysis::kX64ReturningCallPreservedFrameRangesLimit &&
-        D.ResultObjectExclusions.empty();
+        D.ResultObjectExclusions.empty() && D.FrameOutputs.empty() &&
+        D.StackFrameOutputs.empty();
     const bool V4 =
         D.Version == 4 &&
         D.Profile == SpecializationX64CallProfile::
                          ConditionalNormalReturnResultObjectExcludedV4 &&
-        !D.PreservedFrameRanges.empty() &&
         D.PreservedFrameRanges.size() <=
             limits::analysis::kX64ReturningCallPreservedFrameRangesLimit &&
         !D.ResultObjectExclusions.empty() &&
         D.ResultObjectExclusions.size() <=
-            limits::analysis::kX64ReturningCallObjectExclusionsLimit;
-    if ((!V1 && !V2 && !V3 && !V4) || D.Address == InvalidVA ||
+            limits::analysis::kX64ReturningCallObjectExclusionsLimit &&
+        D.FrameOutputs.empty() && D.StackFrameOutputs.empty();
+    const bool V5 =
+        D.Version == 5 &&
+        D.Profile == SpecializationX64CallProfile::
+                         ConditionalNormalReturnFrameOutputsV5 &&
+        D.PreservedFrameRanges.size() <=
+            limits::analysis::kX64ReturningCallPreservedFrameRangesLimit &&
+        D.ResultObjectExclusions.empty() && !D.FrameOutputs.empty() &&
+        D.StackFrameOutputs.empty() &&
+        D.FrameOutputs.size() <=
+            limits::analysis::kX64ReturningCallFrameOutputsLimit;
+    const bool V6 =
+        D.Version == 6 &&
+        D.Profile == SpecializationX64CallProfile::
+                         ConditionalNormalReturnStackFrameOutputsV6 &&
+        D.PreservedFrameRanges.size() <=
+            limits::analysis::kX64ReturningCallPreservedFrameRangesLimit &&
+        D.ResultObjectExclusions.empty() && !D.StackFrameOutputs.empty() &&
+        D.FrameOutputs.size() <=
+            limits::analysis::kX64ReturningCallFrameOutputsLimit &&
+        D.StackFrameOutputs.size() <=
+            limits::analysis::kX64ReturningCallFrameOutputsLimit -
+                D.FrameOutputs.size();
+    if ((!V1 && !V2 && !V3 && !V4 && !V5 && !V6) || D.Address == InvalidVA ||
         D.OutgoingBytes < kHomeBytes || D.OutgoingBytes > INT64_MAX ||
         D.OutgoingBytes % kAddressBytes)
       return invalid("invalid explicit returning-call relation");
@@ -123,6 +162,34 @@ llvm::Error validateReturningCallDeclarations(const SpecializationOptions &O) {
                        "ordered, disjoint and nonempty");
       PreviousExclusionEnd = Range.End;
     }
+    uint64_t PreviousPointer = 0;
+    for (const auto &Output : D.FrameOutputs) {
+      if (Output.PointerRegister <= PreviousPointer ||
+          (Output.PointerRegister != x86reg::RCX &&
+           Output.PointerRegister != x86reg::RDX &&
+           Output.PointerRegister != x86reg::R8 &&
+           Output.PointerRegister != x86reg::R9) ||
+          !Output.Bytes ||
+          Output.Bytes >
+              limits::analysis::kX64ReturningCallFrameOutputBytesLimit)
+        return invalid("returning-call frame outputs require ordered x64 "
+                       "argument pointers and bounded byte extents");
+      PreviousPointer = Output.PointerRegister;
+    }
+    uint64_t PreviousStackOffset = kHomeBytes - kAddressBytes;
+    for (const auto &Output : D.StackFrameOutputs) {
+      if (D.OutgoingBytes < kHomeBytes + kAddressBytes ||
+          Output.CallerStackOffset <= PreviousStackOffset ||
+          Output.CallerStackOffset % kAddressBytes ||
+          Output.CallerStackOffset > D.OutgoingBytes - kAddressBytes ||
+          !Output.Bytes ||
+          Output.Bytes >
+              limits::analysis::kX64ReturningCallFrameOutputBytesLimit)
+        return invalid("returning-call stack frame outputs require ordered "
+                       "complete x64 outgoing pointer words and bounded "
+                       "byte extents");
+      PreviousStackOffset = Output.CallerStackOffset;
+    }
     for (size_t J = 0; J < I; ++J)
       if (D.Address == O.X64ReturningCalls[J].Address)
         return invalid("duplicate returning-call declaration");
@@ -139,7 +206,10 @@ returningCallDeclarationWords(const SpecializationX64ReturningCall &D) {
       D.Version == 1   ? "neverd-x64-conditional-normal-return-v1"
       : D.Version == 2 ? "neverd-x64-conditional-normal-return-frame-v2"
       : D.Version == 3 ? "neverd-x64-conditional-normal-return-object-v3"
-                       : "neverd-x64-conditional-normal-return-object-v4");
+      : D.Version == 4 ? "neverd-x64-conditional-normal-return-object-v4"
+      : D.Version == 5
+          ? "neverd-x64-conditional-normal-return-outputs-v5"
+          : "neverd-x64-conditional-normal-return-stack-outputs-v6");
   appendReturningCallDeclaration(H, D);
   const auto Bytes = llvm::fromHex(H.finish());
   std::array<uint64_t, 4> Words;
@@ -172,10 +242,17 @@ returningCallTransition(const SpecializationX64ReturningCall &D) {
   Policy.PreservedFrameRanges.reserve(D.PreservedFrameRanges.size());
   for (const auto &Range : D.PreservedFrameRanges)
     Policy.PreservedFrameRanges.push_back({Range.Begin, Range.End});
-  if (D.Version >= 3)
+  if (D.Version == 3 || D.Version == 4)
     Policy.ReturnedObject = RecoveryCallTransition::ResultObject{
         NdVar::reg(x86reg::RAX, kAddressBytes),
         NdVar::reg(x86reg::RDX, kAddressBytes), D.ResultObjectExclusions};
+  for (const auto &Output : D.FrameOutputs)
+    Policy.FrameOutputs.push_back(
+        {NdVar::reg(Output.PointerRegister, kAddressBytes), std::nullopt,
+         Output.Bytes});
+  for (const auto &Output : D.StackFrameOutputs)
+    Policy.FrameOutputs.push_back(
+        {NdVar{}, Output.CallerStackOffset, Output.Bytes});
   return Policy;
 }
 

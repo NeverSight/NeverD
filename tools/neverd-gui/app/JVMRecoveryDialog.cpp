@@ -10,14 +10,18 @@
 
 #include "JVMRecoveryDialog.h"
 
+#include "../Config.h"
+
 #include "neverd/analysis/JVMVersions.h"
 
 #include <QApplication>
+#include <QCache>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QFont>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -25,13 +29,20 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPlainTextDocumentLayout>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStringTokenizer>
+#include <QStringView>
 #include <QTabWidget>
 #include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QVBoxLayout>
+#include <algorithm>
 
 using namespace neverd::gui;
 namespace {
@@ -55,7 +66,146 @@ QString diagnostics(QJsonObject R) {
   }
   return L.join(QStringLiteral("\n"));
 }
+QFont literalFont(QFont Font) {
+  Font.setStyleStrategy(static_cast<QFont::StyleStrategy>(
+      Font.styleStrategy() | QFont::PreferNoShaping));
+  return Font;
+}
+// Measuring and painting reuse the first screen's glyphs. Keep the cache
+// proportional to the viewport even when a single JSON string is very long.
+void cacheFirstScreen(QPlainTextEdit &View) {
+  const auto Metrics = View.fontMetrics();
+  const int Lines = View.viewport()->height() / Metrics.lineSpacing() + 1;
+  const int Columns =
+      View.viewport()->width() / qMax(1, Metrics.averageCharWidth()) + 1;
+  auto Block = View.document()->begin();
+  for (int I = 0; I < Lines && Block.isValid(); ++I, Block = Block.next())
+    if (Block.length() <= Columns)
+      Block.layout()->setCacheEnabled(true);
+}
+// An ASCII JSON line occupies one document block. Replace the text within
+// changed blocks so the matching rows keep their native layouts.
+void updateJSONLines(QTextDocument &Document, const QString &Text,
+                     QStringView SavedText) {
+  QTextCursor Edit(&Document);
+  Edit.beginEditBlock();
+  auto Block = Document.begin();
+  qsizetype Offset = 0;
+  for (QStringView Line : QStringView(Text).tokenize(u'\n')) {
+    const int Length = Block.length() - 1;
+    const bool Matches = SavedText.isNull()
+                             ? Line == Block.text()
+                             : Line == SavedText.sliced(Offset, Length);
+    if (!Matches) {
+      Edit.setPosition(Block.position());
+      Edit.setPosition(Block.position() + Length, QTextCursor::KeepAnchor);
+      Edit.insertText(Line.toString());
+    }
+    Offset += Length + 1;
+    Block = Block.next();
+  }
+  Edit.endEditBlock();
+  Document.setModified(false);
+}
+
+using DocumentCache = QCache<int, QTextDocument>;
+
+void setDocumentFont(QTextDocument &Document, const QFont &Font) {
+  if (Document.defaultFont() != Font)
+    Document.setDefaultFont(Font);
+}
+
+// The block count selects a document with reusable paragraphs. The incoming
+// report still supplies every line, including when a different method fits.
+bool updateJSONDocument(QPlainTextEdit &View, DocumentCache &Inactive,
+                        const QString &Text, const QFont &Font) {
+  auto *Current = View.document();
+  if (Current->isEmpty() || Text.isEmpty())
+    return false;
+  const int Blocks = int(Text.count(u'\n')) + 1;
+  auto *Next = Current;
+  if (Blocks != Current->blockCount()) {
+    if (Text.size() + 1 > Inactive.maxCost())
+      return false;
+    Next = Inactive.take(Blocks);
+    if (!Next) {
+      if (Current->characterCount() > Inactive.maxCost())
+        return false;
+      Next = new QTextDocument(&View);
+      Next->setDocumentLayout(new QPlainTextDocumentLayout(Next));
+      Next->setDocumentMargin(Current->documentMargin());
+      Next->setDefaultTextOption(Current->defaultTextOption());
+      Next->setUndoRedoEnabled(false);
+    }
+  }
+  setDocumentFont(*Next, Font);
+  if (Next->isEmpty()) {
+    Next->setPlainText(Text);
+    Next->setModified(false);
+  } else {
+    // A detached document fits the per-pane budget. Read its underlying text
+    // once before editing. The active document can be arbitrarily larger.
+    const QString SavedText = Next == Current ? QString{} : Next->toRawText();
+    updateJSONLines(*Next, Text, SavedText);
+  }
+  if (Next != Current) {
+    // The editor owns the installed document and the cache owns detached ones.
+    Current->setParent(nullptr);
+    Next->setParent(&View);
+    View.setDocument(Next);
+    Inactive.insert(Current->blockCount(), Current, Current->characterCount());
+  }
+  View.setTextCursor(QTextCursor(Next));
+  View.horizontalScrollBar()->setValue(View.horizontalScrollBar()->minimum());
+  View.verticalScrollBar()->setValue(View.verticalScrollBar()->minimum());
+  return true;
+}
+
+void setCodeText(QPlainTextEdit &View, const QString &Text,
+                 DocumentCache *Inactive = nullptr) {
+  const bool ASCII = std::all_of(Text.cbegin(), Text.cend(),
+                                 [](QChar C) { return C.unicode() < 0x80; });
+  const QFont Font = ASCII ? literalFont(View.font()) : View.font();
+  if (!Inactive || !ASCII || !updateJSONDocument(View, *Inactive, Text, Font)) {
+    setDocumentFont(*View.document(), Font);
+    View.setPlainText(Text);
+  }
+  cacheFirstScreen(View);
+}
 } // namespace
+
+class JVMRecoveryDialog::DetailView final : public QPlainTextEdit {
+public:
+  explicit DetailView(JVMRecoveryDialog &Dialog) : Dialog(Dialog) {
+    setUndoRedoEnabled(false);
+  }
+
+  void clearReport() {
+    Inactive.clear();
+    clear();
+  }
+  void invalidate() { Dirty = true; }
+  void prepare() {
+    if (!Dirty)
+      return;
+    Dirty = false;
+    setCodeText(*this, Dialog.detailText(this), &Inactive);
+  }
+  void setVisible(bool Visible) override {
+    // Showing a plain-text editor lays out its document to size the scrollbars.
+    // Install the selected method's text before Qt measures the page.
+    if (Visible)
+      prepare();
+    QPlainTextEdit::setVisible(Visible);
+  }
+
+private:
+  DocumentCache Inactive{
+      neverd::limits::gui_config::kJVMDetailInactiveCharacters};
+  JVMRecoveryDialog &Dialog;
+  bool Dirty = false;
+};
+
 JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
     : QDialog(Parent) {
   setAttribute(Qt::WA_DeleteOnClose);
@@ -121,22 +271,33 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   Layout->addWidget(Results);
   auto *Split = new QSplitter;
   Tabs = new QTabWidget;
-  auto pane = [&](QString Title, QString Name) {
-    auto *P = new QPlainTextEdit;
+  Tabs->setDocumentMode(true);
+  auto pane = [&](auto *P, QString Title, QString Name) {
     P->setReadOnly(true);
     P->setObjectName(Name);
     P->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     Tabs->addTab(P, Title);
     return P;
   };
-  Java = pane(tr("Java source"), "jvmSource");
-  Bytecode = pane(tr("Bytecode"), "jvmBytecode");
-  IR = pane(tr("Typed IR"), "jvmIR");
-  Evidence = pane(tr("Evidence"), "jvmEvidence");
+  Java = pane(new QPlainTextEdit, tr("Java source"), "jvmSource");
+  Bytecode = pane(new DetailView(*this), tr("Bytecode"), "jvmBytecode");
+  IR = pane(new DetailView(*this), tr("Typed IR"), "jvmIR");
+  Evidence = pane(new DetailView(*this), tr("Evidence"), "jvmEvidence");
   Mappings = new QListWidget;
   Mappings->setObjectName("jvmMappings");
+  // Each row contains a decimal PC, a hex offset and an ASCII JVM mnemonic.
+  Mappings->setFont(literalFont(Mappings->font()));
   Mappings->setAccessibleName(tr("Bytecode mappings"));
-  Split->addWidget(Tabs);
+  // The splitter asks for its children's minimum sizes on each page switch.
+  // Let a layout cache the tab widget's size hints between geometry changes.
+  auto *TabPane = new QWidget;
+  TabPane->setSizePolicy(Tabs->sizePolicy());
+  // The inherited window background lets Qt clip ancestor paints at the pane.
+  TabPane->setAutoFillBackground(true);
+  auto *TabLayout = new QVBoxLayout(TabPane);
+  TabLayout->setContentsMargins(0, 0, 0, 0);
+  TabLayout->addWidget(Tabs);
+  Split->addWidget(TabPane);
   Split->addWidget(Mappings);
   Split->setStretchFactor(0, 3);
   Split->setStretchFactor(1, 1);
@@ -184,7 +345,8 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
   connect(Classes, &QComboBox::currentIndexChanged, this,
           [this] { methods(); });
   connect(Results, &QComboBox::currentIndexChanged, this, [this] { select(); });
-  connect(Tabs, &QTabWidget::currentChanged, this, [this] { updateActions(); });
+  connect(Tabs, &QTabWidget::currentChanged, this,
+          [this] { showCurrentTab(); });
   connect(Mappings, &QListWidget::currentRowChanged, this, [this](int N) {
     if (N < 0)
       return;
@@ -244,6 +406,8 @@ JVMRecoveryDialog::JVMRecoveryDialog(const QString &Worker, QWidget *Parent)
 void JVMRecoveryDialog::resetIndex() {
   Index = {};
   Report = {};
+  for (auto *View : {Bytecode, IR, Evidence})
+    View->clearReport();
   Results->clear();
   classes();
   select();
@@ -326,59 +490,74 @@ void JVMRecoveryDialog::receive(const QJsonObject &M) {
     }
   }
 
-  select();
-  if (Inventory)
-    Tabs->setCurrentWidget(Evidence);
-  else if (!Java->document()->isEmpty())
-    Tabs->setCurrentWidget(Java);
-  else if (!IR->document()->isEmpty())
-    Tabs->setCurrentWidget(IR);
-  else if (!Bytecode->document()->isEmpty())
-    Tabs->setCurrentWidget(Bytecode);
-  else
-    Tabs->setCurrentWidget(Evidence);
+  select(true);
   updateActions();
 }
-void JVMRecoveryDialog::select() {
-  auto Fs = Report["functions"].toArray();
-  auto F = Fs.at(Results->currentIndex()).toObject();
+QJsonObject JVMRecoveryDialog::currentFunction() const {
+  return Report["functions"].toArray().at(Results->currentIndex()).toObject();
+}
+void JVMRecoveryDialog::select(bool ChooseTab) {
+  const auto F = currentFunction();
+  for (auto *View : {Bytecode, IR, Evidence})
+    View->invalidate();
   QSignalBlocker Guard(Java);
-  Java->setPlainText(F["source"].toString());
-  IR->setPlainText(json(F["ir"]));
-  auto Instructions = F["instructions"].toArray();
-  Bytecode->setPlainText(Instructions.isEmpty() ? QString()
-                                                : json(Instructions));
-  if (Report.isEmpty())
-    Evidence->clear();
-  else if (F.isEmpty()) {
-    auto Details = Report;
-    Details.remove("functions");
-    Evidence->setPlainText(json(Details));
-  } else {
-    auto Details = F;
-    for (auto K : {"source", "instructions", "ir"})
-      Details.remove(K);
-    Evidence->setPlainText(json(Details));
-  }
+  setCodeText(*Java, F["source"].toString());
+  const auto Instructions = F["instructions"].toArray();
   Mappings->clear();
   for (auto V : Instructions) {
     auto I = V.toObject();
     auto *Item = new QListWidgetItem(QStringLiteral("%1   0x%2   %3")
                                          .arg(I["pc"].toInt())
                                          .arg(I["offset"].toInteger(), 0, 16)
-                                         .arg(I["opcode"].toString()),
-                                     Mappings);
+                                         .arg(I["opcode"].toString()));
     QVariantList Lines;
     for (auto S : I["source_spans"].toArray())
       Lines.push_back(S.toObject()["line"].toInt());
     Item->setData(Qt::UserRole, Lines);
+    Mappings->addItem(Item);
   }
   auto Flags = QStringList{Report["status"].toString(), F["status"].toString(),
                            diagnostics(Report), diagnostics(F)};
   Flags.removeAll(QString());
   Flags.removeDuplicates();
   Status->setText(Flags.join(QStringLiteral(" · ")));
-  updateActions();
+  if (ChooseTab) {
+    QPlainTextEdit *View = Evidence;
+    if (!Inventory && !Java->document()->isEmpty())
+      View = Java;
+    else if (!Inventory && (F["ir"].isObject() || F["ir"].isArray()))
+      View = IR;
+    else if (!Inventory && !Instructions.isEmpty())
+      View = Bytecode;
+    if (Tabs->currentWidget() != View) {
+      Tabs->setCurrentWidget(View);
+      return;
+    }
+  }
+  showCurrentTab();
+}
+void JVMRecoveryDialog::showCurrentTab() {
+  if (auto *View = Tabs->currentWidget(); View != Java)
+    static_cast<DetailView *>(View)->prepare();
+  updateViewActions();
+}
+QString JVMRecoveryDialog::detailText(const DetailView *View) const {
+  const auto F = currentFunction();
+  if (View == Bytecode) {
+    const auto Instructions = F["instructions"].toArray();
+    return Instructions.isEmpty() ? QString() : json(Instructions);
+  }
+  if (View == IR)
+    return json(F["ir"]);
+  if (Report.isEmpty())
+    return {};
+  auto Details = F.isEmpty() ? Report : F;
+  if (F.isEmpty())
+    Details.remove("functions");
+  else
+    for (auto K : {"source", "instructions", "ir"})
+      Details.remove(K);
+  return json(Details);
 }
 bool JVMRecoveryDialog::exportView(const QString &Dest, bool Full) {
   if (Report.isEmpty() || (!Full && !Save->isEnabled()))
@@ -400,12 +579,7 @@ bool JVMRecoveryDialog::exportView(const QString &Dest, bool Full) {
 }
 QByteArray JVMRecoveryDialog::selectedText() const {
   if (Tabs->currentWidget() == Java)
-    return Report["functions"]
-        .toArray()
-        .at(Results->currentIndex())
-        .toObject()["source"]
-        .toString()
-        .toUtf8();
+    return currentFunction()["source"].toString().toUtf8();
   return qobject_cast<QPlainTextEdit *>(Tabs->currentWidget())
       ->toPlainText()
       .toUtf8();
@@ -423,16 +597,14 @@ void JVMRecoveryDialog::updateActions() {
   Preview->setEnabled(Idle && Release->currentData().toInt() >= 12);
   Classes->setEnabled(Idle);
   Methods->setEnabled(Idle);
+  Export->setEnabled(!Report.isEmpty());
+}
+void JVMRecoveryDialog::updateViewActions() {
   bool Has = Tabs->currentWidget() == Java
-                 ? Report["functions"]
-                       .toArray()
-                       .at(Results->currentIndex())
-                       .toObject()["source"]
-                       .isString()
+                 ? currentFunction()["source"].isString()
                  : !qobject_cast<QPlainTextEdit *>(Tabs->currentWidget())
                         ->document()
                         ->isEmpty();
   Copy->setEnabled(Has);
   Save->setEnabled(Has);
-  Export->setEnabled(!Report.isEmpty());
 }

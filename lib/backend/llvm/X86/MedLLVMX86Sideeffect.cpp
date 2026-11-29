@@ -14,6 +14,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "neverd/backend/X86/X86InvpcidSource.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
 #include "neverd/backend/llvm/X86/LLVMX86StackEffects.h"
@@ -1006,7 +1007,7 @@ bool MedLLVMEmitter::emitX86Sideeffect(const MedOp &Op, Intrinsic IC,
     auto *FnTy = llvm::FunctionType::get(
         llvm::Type::getVoidTy(*Ctx), {Type->getType(), Descriptor->getType()},
         false);
-    auto *IA = llvm::InlineAsm::get(FnTy, "invpcid ($1), $0", "r,r,~{memory}",
+    auto *IA = llvm::InlineAsm::get(FnTy, X86InvpcidAssembly, "r,r,~{memory}",
                                     /*hasSideEffects=*/true);
     Builder.CreateCall(IA, {Type, Descriptor});
     return true;

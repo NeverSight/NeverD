@@ -21,6 +21,7 @@
 #include "neverd/analysis/AArch64UnwindRecovery.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/AArch64/LLVMAArch64ReturnProtection.h"
+#include "neverd/decode/AArch64/AArch64RegisterCopy.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
@@ -49,6 +50,7 @@
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Errc.h"
+#include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/LEB128.h"
 #include "llvm/Support/ModRef.h"
 #include "llvm/Support/raw_ostream.h"
@@ -138,6 +140,8 @@ bool independent(const DecodedInsn &I) {
     return D.op_count == unsigned(PCSigning->Authenticate) &&
            (!D.op_count || D.operands[0].type == AARCH64_OP_IMM ||
             D.operands[0].type == AARCH64_OP_REG);
+  if (aarch64::fullWidthRegisterTransfer(I))
+    return true;
   switch (I.Id) {
 #define MACHO_REGISTER_ALU(Name) case AARCH64_INS_##Name:
 #include "MachORegisterResults.def"
@@ -145,6 +149,8 @@ bool independent(const DecodedInsn &I) {
         llvm::ArrayRef(D.operands, D.op_count), [](const cs_aarch64_op &Op) {
           return Op.type == AARCH64_OP_IMM || Op.type == AARCH64_OP_REG;
         });
+#define NEVERD_A64_ACQUIRE_RELEASE(Name, Load, Bytes) case AARCH64_INS_##Name:
+#include "neverd/decode/AArch64/AArch64AcquireRelease.def"
 #define MACHO_REGISTER_MEMORY(Name) case AARCH64_INS_##Name:
 #include "MachORegisterResults.def"
     return llvm::any_of(
@@ -250,36 +256,12 @@ addressedReturnTail(Decoder &Decode, const BinaryImage &Image,
   return std::nullopt;
 }
 
-// A forwarding entry can have a one-word unwind range. Its old instruction
-// bytes still have an address, even though Darwin no longer unwinds there.
 bool retainedSigningWord(const BinaryImage &Image, const Entries &Functions,
                          va_t Current, va_t Address, uint32_t Word) {
   const auto Next = Functions.upper_bound(Address);
-  if (Next == Functions.begin())
-    return false;
-  va_t Entry = std::prev(Next)->first;
-  const auto *Section = Image.getSectionFor(Entry);
-  if (Entry == Current || Entry == Address || !Section ||
-      Section != Image.getSectionFor(Address) ||
-      !rangeInBounds(Address - Section->VA, aarch64::kInsnSize,
-                     Section->FileSz) ||
-      !machODataInCodeRanges(Image.MachODataInCode, Address, aarch64::kInsnSize)
-           .empty())
-    return false;
-  const auto *Bytes = Image.readVA(Address, aarch64::kInsnSize);
-  if (!Bytes || readLE<uint32_t>(Bytes) != Word)
-    return false;
-  llvm::SmallDenseSet<va_t, 4> Seen;
-  while (Entry != Current) {
-    if (!Seen.insert(Entry).second)
-      return false;
-    const auto Source =
-        machOLiftedSource(Image, Entry, Entry + aarch64::kInsnSize);
-    if (!Source || !Source->ForwardTarget)
-      return false;
-    Entry = *Source->ForwardTarget;
-  }
-  return true;
+  return Next != Functions.begin() &&
+         machORetainsSigningWord(Image, Current, std::prev(Next)->first,
+                                 Address, Word);
 }
 
 // Keep the constants and callees as actual LLVM operands. In particular a
@@ -309,14 +291,53 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
     OS << cs_reg_name(Decode.getHandle(), R);
     return true;
   };
+  const bool AddSub = I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS ||
+                      I.Id == AARCH64_INS_SUB || I.Id == AARCH64_INS_SUBS;
+  const auto Modifier = [&](const cs_aarch64_op &Op, bool ArithmeticIndex) {
+    if (Op.type == AARCH64_OP_MEM && Op.ext == AARCH64_EXT_INVALID &&
+        Op.shift.type != AARCH64_SFT_INVALID &&
+        Op.shift.type != AARCH64_SFT_LSL)
+      return false;
+    if (Op.ext != AARCH64_EXT_INVALID) {
+      if (!ArithmeticIndex &&
+          (Op.type != AARCH64_OP_MEM ||
+           (Op.ext != AARCH64_EXT_UXTW && Op.ext != AARCH64_EXT_SXTW &&
+            Op.ext != AARCH64_EXT_SXTX)))
+        return false;
+      switch (Op.ext) {
+#define NEVERD_A64_EXTEND(Name, Bytes, Signed, Spelling)                       \
+  case AARCH64_EXT_##Name:                                                     \
+    OS << kSeparator << Spelling;                                              \
+    break;
+#include "neverd/decode/AArch64/AArch64RegisterExtend.def"
+      default:
+        return false;
+      }
+      if (Op.shift.value)
+        OS << kShiftAmount;
+    } else if (Op.shift.value) {
+      if (Op.shift.type == AARCH64_SFT_LSL)
+        OS << kShiftLeft;
+      else if (ArithmeticIndex && Op.shift.type == AARCH64_SFT_LSR)
+        OS << kShiftRight;
+      else if (ArithmeticIndex && Op.shift.type == AARCH64_SFT_ASR)
+        OS << kShiftSignedRight;
+      else
+        return false;
+    }
+    if (Op.shift.value)
+      Immediate(Op.shift.value);
+    return true;
+  };
   for (const auto &[N, Op] :
        llvm::enumerate(llvm::ArrayRef(D.operands, D.op_count))) {
     if (N)
       OS << kSeparator;
     else
       OS << ' ';
-    if (Op.type != AARCH64_OP_MEM && Op.ext != AARCH64_EXT_INVALID)
-      return false;
+    // CMP and CMN omit the discarded destination in the decoded operands.
+    const bool ArithmeticIndex =
+        AddSub && N + 1 == D.op_count && Op.type == AARCH64_OP_REG;
     switch (Op.type) {
     case AARCH64_OP_REG:
       if (Op.is_vreg || !Reg(Op.reg))
@@ -336,26 +357,8 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
         OS << kSeparator;
         if (!Reg(Op.mem.index))
           return false;
-        switch (Op.ext) {
-        case AARCH64_EXT_INVALID:
-          if (Op.shift.type != AARCH64_SFT_INVALID &&
-              Op.shift.type != AARCH64_SFT_LSL)
-            return false;
-          if (Op.shift.value)
-            OS << kShiftLeft;
-          break;
-#define MACHO_REGISTER_EXTEND(Name, Spelling)                                  \
-  case AARCH64_EXT_##Name:                                                     \
-    OS << Spelling;                                                            \
-    if (Op.shift.value)                                                        \
-      OS << kShiftAmount;                                                      \
-    break;
-#include "MachORegisterResults.def"
-        default:
+        if (!Modifier(Op, false))
           return false;
-        }
-        if (Op.shift.value)
-          Immediate(Op.shift.value);
         OS << ']';
         continue;
       }
@@ -376,12 +379,8 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
     default:
       return false;
     }
-    if (Op.shift.value) {
-      if (Op.shift.type != AARCH64_SFT_LSL)
-        return false;
-      OS << kShiftLeft;
-      Immediate(Op.shift.value);
-    }
+    if (!Modifier(Op, ArithmeticIndex))
+      return false;
   }
   return true;
 }
@@ -853,6 +852,8 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
   struct LocalReference {
     va_t From, To;
     uint32_t Branch;
+    int64_t WithinInstruction = 0;
+    std::optional<Intrinsic> Authentication{};
   };
   llvm::SmallVector<LocalReference> References;
   if (PAuthLR)
@@ -919,8 +920,20 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
     while (!Unreached.empty() && Unreached.front().second <= PC)
       Unreached = Unreached.drop_front();
     const bool OutsideCFG = !Unreached.empty() && Unreached.front().first <= PC;
+    // Some register-copy aliases carry an implicit shift or condition outside
+    // the operand list. Preserve that word while leaving ordinary register
+    // moves and immediate operands visible to the native ABI verifier.
+    const bool EncodedCopy =
+        (D.cc != AArch64CC_Invalid ||
+         llvm::any_of(Ops,
+                      [](const auto &Op) {
+                        return Op.type == AARCH64_OP_REG &&
+                               (Op.shift.type != AARCH64_SFT_INVALID ||
+                                Op.ext != AARCH64_EXT_INVALID);
+                      })) &&
+        aarch64::fullWidthRegisterTransfer(I);
     const bool KeepEncoding =
-        OutsideCFG && !PCSigning && !PACM && independent(I);
+        EncodedCopy || (OutsideCFG && !PCSigning && !PACM && independent(I));
     const bool RecoveredCode = OutsideCFG && !Body.RecoveredData.empty();
     const auto *BranchTable = Dispatch.BranchTables.lookup(PC);
     const auto Targets = BranchTable
@@ -1039,7 +1052,6 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
         Flow[(Target - Start) / Word].Predecessors.push_back(Index);
       if (!Jump)
         Fallthrough();
-      References.push_back({PC, Target, Encoding});
       OS << I.Raw->mnemonic << ' ';
       if (TestReg)
         OS << cs_reg_name(Decode.getHandle(), Ops.front().reg) << kSeparator;
@@ -1052,7 +1064,18 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
                     kImmediateConstraint);
         OS << kSeparator;
       }
-      OS << kLocal << (Target - Start) / Word << '\n';
+      if (auto Route = Joins.BranchRoutes.find(PC);
+          Route != Joins.BranchRoutes.end()) {
+        const auto [AuthPC, Index] = Route->second;
+        const auto Within =
+            int64_t(Joins.Dispatches.at(AuthPC).routeEntry(Index)) * Word;
+        References.push_back({PC, AuthPC, Encoding, int64_t(Within)});
+        OS << kLocal << (AuthPC - Start) / Word << kSigningRouteSuffix << Index;
+      } else {
+        References.push_back({PC, Target, Encoding});
+        OS << kLocal << (Target - Start) / Word;
+      }
+      OS << '\n';
       continue;
     }
     if (PCSigning && PCSigning->Authenticate && Ops.size() == 1 &&
@@ -1131,6 +1154,15 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
       const auto Joined = Joins.Addresses.find(PC);
       if (Joined != Joins.Addresses.end())
         Sign = Joined->second;
+      const va_t Use = NumericPage ? NextPC + Word : NextPC;
+      if (Sign.Use == MachOSigningAddress::None && !OutsideCFG &&
+          Joins.SigningPCs.contains(Target)) {
+        // A previous publication can prepare the same scratch more than
+        // once. An overwritten ADR still refers to the current local signer.
+        Sign.Use = machOSigningRegisterUse(Decode, *Source, Start, Use, Reg);
+        if (Sign.Use == MachOSigningAddress::Local && (NumericPage || Rebased))
+          Sign.Use = MachOSigningAddress::Observable;
+      }
       if (Sign.Use == MachOSigningAddress::None)
         for (auto SigningWord : Joins.RetainedSigningWords)
           if (retainedSigningWord(Image, Functions, Start, Target,
@@ -1157,28 +1189,33 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
         // Changing a register consumer to an immediate requires its sole
         // reaching definition. A branch or exceptional entry at the AUT
         // keeps the incoming register meaningful.
-        if (Joined != Joins.Addresses.end() && Sign.Authentication) {
-          const auto &A = *Sign.Authentication;
-          if (A.Consumer.PrepareAtSource)
+        MachOLiftedSourceAddress Site{PC, Target,
+                                      NumericPage ? MachOAddressForm::PagePair
+                                                  : MachOAddressForm::Single};
+        for (const auto &A : Sign.Authentications)
+          Site.Authentications.push_back(A.Consumer);
+        if (Joined != Joins.Addresses.end()) {
+          for (unsigned R : Site.preparedRegisters())
             OS << kAddress
-               << cs_reg_name(Decode.getHandle(),
-                              AARCH64_REG_X0 + *A.Consumer.ModifierRegister)
-               << kSeparator << kLocal << (A.Signer - Start) / Word << '\n';
-          else
-            References.push_back({A.Consumer.Instruction, A.Signer, 0});
-        } else if (Sign.Authentication) {
+               << cs_reg_name(Decode.getHandle(), AARCH64_REG_X0 + R)
+               << kSeparator << kLocal << (Target - Start) / Word << '\n';
+          for (const auto &A : Sign.Authentications)
+            if (!A.Consumer.PrepareAtSource && A.Consumer.Routes.empty())
+              References.push_back({A.Consumer.Instruction, A.Signer, 0});
+        } else if (!Sign.Authentications.empty()) {
+          const auto &A = Sign.Authentications.front();
           if (!ControlFlow) {
             OriginalControl = CFGBuilder().build(Image, Decode, Start);
             ControlFlow = &*OriginalControl;
           }
-          const va_t AuthPC = Sign.Authentication->Consumer.Instruction;
+          const va_t AuthPC = A.Consumer.Instruction;
           if (!llvm::any_of(ControlFlow->Blocks, [&](const LowBlock &B) {
                 return B.StartAddr <= PC && AuthPC < B.EndAddr;
               }))
             return std::nullopt;
-          if (!Sign.Authentication->Consumer.ModifierRegister)
+          if (!A.Consumer.ModifierRegister)
             References.push_back({AuthPC, Target, 0});
-          NextAuthentication = Sign.Authentication;
+          NextAuthentication = A;
         }
         Body.HasObservableSigningAddress |=
             Sign.Use == MachOSigningAddress::Observable;
@@ -1195,19 +1232,13 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
                                       *Sign.InstalledSigner)))
               return std::nullopt;
           }
-          const va_t Use = NumericPage ? NextPC + Word : NextPC;
           if (Sign.Use != MachOSigningAddress::Observable &&
               !darwinAddressValueEscapes(Decode, Source->Bytes, Start, Use,
                                          Reg))
             return std::nullopt;
         }
-        Body.SourceAddresses.push_back(
-            {PC, Target,
-             NumericPage ? MachOAddressForm::PagePair
-                         : MachOAddressForm::Single,
-             OS.tell(), true,
-             Sign.Authentication ? std::optional(Sign.Authentication->Consumer)
-                                 : std::nullopt});
+        Site.AssemblyOffset = OS.tell();
+        Body.SourceAddresses.push_back(std::move(Site));
         if (Rebased)
           Body.SourcePointerSlots.push_back(
               aarch64::decodeLiteralLoad(Encoding, PC)->Address);
@@ -1259,6 +1290,73 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
     if (KeepEncoding || SIMDData || PCSigning || PACM || Literal) {
       const bool Replace =
           NextAuthentication && NextAuthentication->Consumer.Instruction == PC;
+      if (auto It = Joins.Dispatches.find(PC); It != Joins.Dispatches.end()) {
+        const auto &Auth = It->second;
+        const auto Base = *machOPCRelativeAuthentication(PCSigning->Id, PC, PC);
+        const va_t Prefix = PC - Auth.PrefixWords * Word;
+        if (Auth.PrefixWords) {
+          // Alternate copies share the authenticator's frame and language
+          // scope. An intervening rule or cleanup boundary needs its own row.
+          const auto InsidePrefix = [=](va_t At) {
+            return Prefix < At && At <= PC;
+          };
+          if ((Frame->Dwarf &&
+               llvm::any_of(Frame->Dwarf->Instructions,
+                            [&](const auto &Row) {
+                              return Row.Kind != CFIOpKind::Nop &&
+                                     Row.Kind != CFIOpKind::AdvanceLoc &&
+                                     InsidePrefix(Start + Row.CodeOffset);
+                            })) ||
+              (Frame->Itanium &&
+               llvm::any_of(Frame->Itanium->CallSites, [&](const auto &Site) {
+                 return InsidePrefix(Site.GuardedRange.Begin) ||
+                        InsidePrefix(Site.GuardedRange.End);
+               })))
+            return std::nullopt;
+          for (va_t At = Prefix; At < PC; At += Word) {
+            DecodedInsn Copy{};
+            if (Decode.decodeOne(Code + At - Start, Word, At, Copy) !=
+                    int(Word) ||
+                !Copy.Raw || !Copy.Raw->detail || !independent(Copy) ||
+                machOPCSigningInstruction(Copy.Id) ||
+                (Copy.Id == AARCH64_INS_HINT &&
+                 Copy.Raw->alias_id != AARCH64_INS_ALIAS_NOP))
+              return std::nullopt;
+          }
+        }
+        // Use same-section label differences so MC accounts for every widened
+        // numeric address between the signer and its authenticator.
+        for (auto [Index, Route] : llvm::enumerate(Auth.Routes)) {
+          if (Index) {
+            OS << kLocal << (PC - Start) / Word << kSigningRouteSuffix << Index
+               << kEndLabel;
+            for (va_t At = Prefix; At < PC; At += Word)
+              OS << kInstructionWord << readLE<uint32_t>(Code + At - Start)
+                 << '\n';
+          }
+          if (Route.IslandWord) {
+            References.push_back({PC, Route.Signer, aarch64::kB_Op,
+                                  (int64_t(Route.IslandWord) -
+                                   int64_t(Index * Auth.routeWords())) *
+                                      int64_t(Word)});
+            OS << kTail << kLocal << (PC - Start) / Word << kSigningIslandSuffix
+               << Index << '\n';
+            if (!Auth.Returns)
+              OS << kLocal << (PC - Start) / Word << kSigningResumeSuffix
+                 << Index << kEndLabel;
+          } else {
+            References.push_back({PC, Route.Signer, 0,
+                                  -int64_t(Index * Auth.routeWords() * Word),
+                                  PCSigning->Id});
+            OS << llvm::formatv(kSigningRouteWord, Base, kLocal,
+                                (Route.Signer - Start) / Word,
+                                kAArch64PAuthLRScale, kAArch64PAuthLRImmShift);
+          }
+          if (!Auth.Returns && Index + 1 != Auth.Routes.size())
+            OS << kTail << kLocal << (NextPC - Start) / Word << '\n';
+        }
+        continue;
+      }
       const auto Joined = Joins.Consumers.find(PC);
       OS << kInstructionWord
          << (Joined != Joins.Consumers.end() ? Joined->second
@@ -1305,6 +1403,24 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
         return std::nullopt;
       OS << kSignWithPC;
     }
+    if (auto It = Joins.Islands.find(PC); It != Joins.Islands.end()) {
+      OS << kTail << kLocal << (NextPC - Start) / Word << '\n';
+      for (const auto &Island : It->second) {
+        const auto &Auth = Joins.Dispatches.at(Island.Consumer);
+        OS << kLocal << (Island.Consumer - Start) / Word << kSigningIslandSuffix
+           << Island.Route << kEndLabel << kInstructionWord << Island.Encoding
+           << '\n';
+        if (!Auth.Returns) {
+          References.push_back(
+              {PC, Island.Consumer, aarch64::kB_Op,
+               (int64_t(Island.Route * Auth.routeWords()) -
+                int64_t(Auth.Routes[Island.Route].IslandWord)) *
+                   int64_t(Word)});
+          OS << kTail << kLocal << (Island.Consumer - Start) / Word
+             << kSigningResumeSuffix << Island.Route << '\n';
+        }
+      }
+    }
   }
   // A classic compact recipe can carry a live PC-signed LR across a
   // frameless leaf. A call or spill needs an indexed or PAuth_LR recipe.
@@ -1318,7 +1434,7 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
     const bool SymbolicSites =
         llvm::any_of(Body.SourceAddresses, [](const auto &S) {
           return S.Form == MachOAddressForm::Single ||
-                 S.insertsSigningModifier();
+                 S.expandsAuthentication();
         });
     const bool Rebuild =
         SymbolicSites || !canBindMachOLanguageTable(Image, *Frame->Itanium);
@@ -1359,11 +1475,10 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
     };
     llvm::SmallVector<va_t> Insertions;
     for (const auto &Site : Sites)
-      if (Site.insertsSigningModifier())
-        Insertions.append(Site.Authentication->insertedWords(),
-                          Site.modifierSite());
+      Site.forEachSigningExpansion(
+          [&](va_t At, unsigned Words) { Insertions.append(Words, At); });
     llvm::sort(Insertions);
-    for (const auto &[From, To, Branch] : References) {
+    for (const auto &[From, To, Branch, Within, Authentication] : References) {
       const auto [Low, High] = std::minmax(From, To);
       const auto Inside = llvm::make_range(Before(Low), Before(High));
       const int64_t Extra =
@@ -1376,10 +1491,13 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
                                 llvm::lower_bound(Insertions, Low)) *
                                int64_t(Word);
       const auto Fits = [&](int64_t Growth) {
+        const int64_t Delta =
+            int64_t(To - From) + Within + (To < From ? -Growth : Growth);
+        if (Authentication)
+          return Delta <= 0 && bool(machOPCRelativeAuthentication(
+                                   *Authentication, -Delta, 0));
         if (!Branch)
           return Growth == 0;
-        const int64_t Delta =
-            int64_t(To - From) + (To < From ? -Growth : Growth);
         return branch::a64ConditionalBranchDisplacement(Branch)
                    ? bool(branch::withA64ConditionalBranchDisplacement(Branch,
                                                                        Delta))

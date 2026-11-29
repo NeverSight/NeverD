@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ffb9cc2753916bb01223ed5f796ce889835795af5d3c24fe97fd3cb12ff50b59 -->
+<!-- i18n-source: b7c405e65c30bcea36d093eedd43e2a855fc9e01a4e2ca89055a252a0ed3d523 -->
 
 <div align="center">
 
@@ -68,8 +68,8 @@ Los destinos ELF de enteros experimentales admiten la traducción estricta de in
 
 | Destino | Perfiles ELF verificados |
 |---|---|
-| RISC-V | RV32I/ILP32 y RV64I/LP64 en little-endian. La información de ELF selecciona M, A y C de enteros o las extensiones individuales Zmmul, Zaamo, Zalrsc y Zca. El atributo ISA del archivo ELF también habilita Zba 1.0, Zbb 1.0, Zbs 1.0 y Zicond 1.0. |
-| PowerPC | PPC32 System V y PPC64 ELFv1/ELFv2 en ambos órdenes de bytes. PPC32 admite llamadas entre módulos a través de la PLT segura y de la BSS-PLT clásica. Ambas ABI de PPC64 admiten llamadas entre módulos a través de la PLT y cambios de TOC. ELFv1 utiliza descriptores de función y ELFv2 admite puntos de entrada globales y locales. Las operaciones escalares verificadas incluyen la división con y sin signo, la multiplicación que devuelve la palabra alta del producto y la multiplicación con indicación de desbordamiento, junto con sus efectos en CR0 y XER. En PPC64 también se admiten las instrucciones con prefijo de POWER10 para sumar, cargar y almacenar enteros. |
+| RISC-V | RV32 (ILP32, ILP32D) y RV64 (LP64, LP64D) en little-endian. La información de ELF selecciona M, A y C de enteros o las extensiones individuales Zmmul, Zaamo, Zalrsc y Zca. El atributo ISA del archivo ELF también habilita Zba 1.0, Zbb 1.0, Zbs 1.0 y Zicond 1.0. Zicntr 2.0 admite `rdcycle`, `rdtime` y `rdinstret`. En RV32 también se pueden leer los 32 bits superiores de cada contador. Zbkb 1.0 habilita `pack`, `packh` y, en RV64, `packw`. Ambos anchos admiten `brev8`, y RV32 también admite `zip` y `unzip`. |
+| PowerPC | PPC32 System V y PPC64 ELFv1/ELFv2 en ambos órdenes de bytes. PPC32 admite llamadas entre módulos a través de la PLT segura y de la BSS-PLT clásica. Ambas ABI de PPC64 admiten llamadas entre módulos a través de la PLT y cambios de TOC. ELFv1 utiliza descriptores de función y ELFv2 admite puntos de entrada globales y locales. Las operaciones escalares verificadas incluyen la división con y sin signo, la multiplicación que devuelve la palabra alta del producto y la multiplicación con indicación de desbordamiento, junto con sus efectos en CR0 y XER. En PPC64 también se admiten las instrucciones con prefijo de POWER10 para sumar, cargar y almacenar enteros. Las instrucciones VMX `vaddubm`, `vadduhm` y `vadduwm` suman elementos sin signo de 8, 16 y 32 bits, respectivamente, y descartan el acarreo de cada elemento. Las restas modulares correspondientes son `vsububm`, `vsubuhm` y `vsubuwm`. `vaddcuw` y `vsubcuw` devuelven el acarreo de la suma y la resta de cada palabra sin signo. |
 
 La reescritura de código nativo sigue pendiente para estos perfiles. [Cobertura de RISC-V y PowerPC (en inglés)](../riscv-powerpc.md)
 
@@ -341,6 +341,7 @@ Repita la opción para otras entradas ambiguas, usando `:arm` cuando corresponda
 | `funcs` | Funciones descubiertas |
 | `disasm` | Desensamblar (`--func` nombre o hex) |
 | `sym-explore` | Exploración acotada de rutas LowIR nativas (`--func`; salida JSON) |
+| `scan --gguf` | [Inspeccionar modelos locales, comparar tensores y verificar un archivo GGUF reconstruido por separado](../model-scan.md) |
 | `scan` | [Comprueba la vida útil de los objetos, la inicialización, los límites y las cadenas de formato (JSON)](../memory-safety-scan.md) |
 | `hex` | Volcado hex en una dirección |
 | `cfg` / `callgraph` | CFG / grafo de llamadas (JSON; DOT/SVG opcional) |

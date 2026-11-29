@@ -95,24 +95,24 @@ void SinkCatalog::addSink(SinkEntry E) {
     return;
   }
 
-  std::vector<std::string> Keys = E.Aliases;
-  Keys.push_back(E.Name);
-  const bool RebindsKnownIdentity =
-      std::any_of(Keys.begin(), Keys.end(), [&](const std::string &Key) {
-        const std::string Normalized = normalize(Key);
-        return !Normalized.empty() &&
-               (SinkIndex.find(Normalized) != SinkIndex.end() ||
-                SourceIndex.find(Normalized) != SourceIndex.end() ||
-                ConfiguredEffectIndex.find(Normalized) !=
-                    ConfiguredEffectIndex.end() ||
-                ConfiguredSourceEffectShadows.contains(Normalized));
-      });
+  bool RebindsKnownIdentity = false;
+  const auto Bind = [&](llvm::StringRef Key) {
+    if (Key.empty())
+      return;
+    auto [Slot, NewKey] = SinkIndex.try_emplace(Key, Idx);
+    // Two aliases on this entry may normalize to the same spelling.
+    if (!NewKey && Slot->second != Idx) {
+      Slot->second = Idx;
+      RebindsKnownIdentity = true;
+    }
+    RebindsKnownIdentity = RebindsKnownIdentity || SourceIndex.contains(Key) ||
+                           ConfiguredEffectIndex.contains(Key) ||
+                           ConfiguredSourceEffectShadows.contains(Key);
+  };
   SinkList.push_back(std::move(E));
-  for (const std::string &K : Keys) {
-    std::string Norm = normalize(K);
-    if (!Norm.empty())
-      SinkIndex[Norm] = Idx; // later entries win: overrides replace defaults.
-  }
+  for (const std::string &Alias : SinkList[Idx].Aliases)
+    Bind(normalize(Alias));
+  Bind(Canonical);
   if (RebindsKnownIdentity)
     // Discovery-only programmatic aliases must not borrow an executable
     // contract from the identity they displaced.  A JSON merge publishes its

@@ -209,15 +209,22 @@ bool simplifyIntegerSlices(llvm::Function &Function, unsigned WorkLimit) {
         Narrow->setDebugLoc(Slice->getDebugLoc());
         // Publish before visiting the new slices, including loop backedges.
         NarrowJoins.try_emplace(Key, Narrow);
+        // A predecessor can reach the join on several edges, as a switch's
+        // cases do, and a PHI takes one value from each predecessor: slice
+        // that value once and give it to each of the predecessor's edges.
+        SmallDenseMap<BasicBlock *, Value *, 8> PredecessorSlices;
         for (unsigned I = 0; I < Phi->getNumIncomingValues(); ++I) {
           auto *Pred = Phi->getIncomingBlock(I);
-          IRBuilder<> Builder(Pred->getTerminator());
-          Builder.SetCurrentDebugLocation(Slice->getDebugLoc());
-          Value *Incoming =
-              Builder.CreateTrunc(Phi->getIncomingValue(I), Slice->getType());
+          Value *&Incoming = PredecessorSlices[Pred];
+          if (!Incoming) {
+            IRBuilder<> Builder(Pred->getTerminator());
+            Builder.SetCurrentDebugLocation(Slice->getDebugLoc());
+            Incoming =
+                Builder.CreateTrunc(Phi->getIncomingValue(I), Slice->getType());
+            if (auto *Next = dyn_cast<TruncInst>(Incoming))
+              Slices.push_back(Next);
+          }
           Narrow->addIncoming(Incoming, Pred);
-          if (auto *Next = dyn_cast<TruncInst>(Incoming))
-            Slices.push_back(Next);
         }
       }
       Slice->replaceAllUsesWith(Narrow);

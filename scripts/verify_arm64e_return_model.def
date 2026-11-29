@@ -115,6 +115,8 @@
   "test_failed": "Oracle did not complete exactly once: {name}",
   "bad_export": "Unexpected object directory: {path}",
   "bad_tests": "Incomplete oracle test inventory: {names}",
+  "first_stack_symbol": "_returnModelFirstStack",
+  "stack_overlap": "Static guest overlaps its first stack block: {path}",
   "bad_map": "Static guest has a non-flat segment map: {path}",
   "bad_version": "Unexpected model version: {version}",
   "bad_inventory": "Incomplete model guest inventory",
@@ -178,13 +180,29 @@
       "profile": "joined-signing-address",
       "test": "AArch64LiftedImage.JoinedSigningModifiersFollowEachIncomingPath",
       "environment": "NEVERD_ARM64E_JOINED_SIGNING_FIXTURES",
-      "inventory": "path-proven-modifiers",
-      "bodies": 36
+      "define": "-DRETURN_MODEL_JOINED",
+      "inventory": "nested-signing-carriers",
+      "bodies": 804,
+      "loop_exits": {
+        "test": "AArch64LiftedImage.LoopExitSigningModifiersFollowEachPath",
+        "inventory": "convergent-index-signing-carriers",
+        "bodies": 352
+      },
+      "archived_inventories": {
+        "path-proven-modifiers": 36,
+        "scratch-free-signing-edges": 54,
+        "distant-joined-signers": 84,
+        "shared-signing-carriers": 138,
+        "combined-signing-carriers": 324,
+        "cross-block-signing-carriers": 460,
+        "loop-exit-signing-carriers": 160
+      }
     }
   },
   "commands": {
     "build_signing_address": "build-signing-address",
     "joined_addresses": "--joins",
+    "loop_exits": "--loop-exits",
     "build": "build",
     "run": "run",
     "tests": "--tests",

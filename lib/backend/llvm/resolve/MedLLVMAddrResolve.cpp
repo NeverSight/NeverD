@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../data/MedLLVMFailureSnapshot.h"
+#include "MedLLVMIndexConstraint.h"
 #include "MedLLVMScalarProof.h"
 
 #include "neverd/Common.h"
@@ -38,9 +39,11 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace neverd {
@@ -244,9 +247,11 @@ conditionIndexConstraint(MedVar Condition, bool Truth, LookupDefFn &&LookupDef,
 
 template <typename LookupDefFn, typename NumericFn>
 std::optional<LoadIndexConstraint>
-predecessorIndexConstraint(const MedFunc *Func, const MedOp *Load,
-                           const BinaryImage *Image, LookupDefFn &&LookupDef,
-                           NumericFn &&IsNumeric, uint64_t &VisitedNodes) {
+predecessorIndexConstraint(const index_constraint::FunctionIndex &Index,
+                           const MedOp *Load, const BinaryImage *Image,
+                           LookupDefFn &&LookupDef, NumericFn &&IsNumeric,
+                           uint64_t &VisitedNodes) {
+  const MedFunc *Func = Index.Func;
   if (!Func || !Load)
     return std::nullopt;
   size_t Remaining = static_cast<size_t>(limits::kMaxSSANodes);
@@ -257,20 +262,14 @@ predecessorIndexConstraint(const MedFunc *Func, const MedOp *Load,
     ++VisitedNodes;
     return true;
   };
-  std::map<int, const MedBlock *> Blocks;
-  const MedBlock *Site = nullptr;
-  for (const MedBlock &Block : Func->Blocks) {
-    if (!consume())
-      return std::nullopt;
-    if (!Blocks.emplace(Block.Id, &Block).second)
-      return std::nullopt;
-    for (const MedOp &Op : Block.Ops) {
-      if (!consume())
-        return std::nullopt;
-      if (&Op == Load)
-        Site = &Block;
-    }
-  }
+  // The walk over every block and operation, as the view counts it.
+  if (Index.DuplicateBlock || Index.BlockOpNodes > Remaining)
+    return std::nullopt;
+  Remaining -= Index.BlockOpNodes;
+  const std::map<int, const MedBlock *> &Blocks = Index.Blocks;
+  const auto SiteBlock = Index.OpBlocks.find(Load);
+  const MedBlock *Site =
+      SiteBlock == Index.OpBlocks.end() ? nullptr : SiteBlock->second;
   if (!Site || Site == &Func->Blocks.front() || !Site->ExceptionalPreds.empty())
     return std::nullopt;
   const bool Countdown =
@@ -293,21 +292,14 @@ predecessorIndexConstraint(const MedFunc *Func, const MedOp *Load,
   if (Guard.Succs.size() != 2 || Guard.Succs[0] == Guard.Succs[1] ||
       !Guard.ExceptionalSuccs.empty() || Guard.Ops.empty())
     return std::nullopt;
-  std::set<int> Incoming;
-  for (const auto &[Id, Block] : Blocks) {
-    for (int Succ : Block->Succs) {
-      if (!consume())
-        return std::nullopt;
-      if (Succ == Site->Id)
-        Incoming.insert(Id);
-    }
-    for (const ExceptionalEdge &Edge : Block->ExceptionalSuccs) {
-      if (!consume())
-        return std::nullopt;
-      if (Edge.BlockId == Site->Id)
-        return std::nullopt;
-    }
-  }
+  // The walk over every edge, which an exceptional edge into the site ends.
+  if (Index.ExceptionalIncoming.count(Site->Id) || Index.EdgeNodes > Remaining)
+    return std::nullopt;
+  Remaining -= Index.EdgeNodes;
+  static const std::set<int> NoBlocks;
+  const auto SiteIncoming = Index.Incoming.find(Site->Id);
+  const std::set<int> &Incoming =
+      SiteIncoming == Index.Incoming.end() ? NoBlocks : SiteIncoming->second;
   if (Incoming != std::set<int>(Site->Preds.begin(), Site->Preds.end()))
     return std::nullopt;
   auto terminates = [](const MedOp &Op) {
@@ -406,9 +398,11 @@ predecessorIndexConstraint(const MedFunc *Func, const MedOp *Load,
 // structural predecessor and independent/exceptional entry.
 template <typename LookupDefFn, typename NumericFn>
 std::optional<LoadIndexConstraint>
-postTestedIndexConstraint(const MedFunc *Func, const MedOp *SiteOp,
-                          const BinaryImage *Image, LookupDefFn &&LookupDef,
-                          NumericFn &&IsNumeric, uint64_t &VisitedNodes) {
+postTestedIndexConstraint(const index_constraint::FunctionIndex &Index,
+                          const MedOp *SiteOp, const BinaryImage *Image,
+                          LookupDefFn &&LookupDef, NumericFn &&IsNumeric,
+                          uint64_t &VisitedNodes) {
+  const MedFunc *Func = Index.Func;
   if (!Func || !SiteOp || Func->Blocks.empty())
     return std::nullopt;
   size_t Budget = static_cast<size_t>(limits::kMaxSSANodes);
@@ -419,73 +413,24 @@ postTestedIndexConstraint(const MedFunc *Func, const MedOp *SiteOp,
     ++VisitedNodes;
     return true;
   };
-  auto key = [](const MedVar &V) {
-    const uint64_t Storage =
-        V.Kind == MedVar::Reg || V.Kind == MedVar::Param ? V.RegOff
-        : V.Kind == MedVar::Stack ? static_cast<uint64_t>(V.StackOff)
-                                  : 0;
-    return std::make_tuple(V.Kind, V.TheArch, V.RenameTag, V.Id, V.SSAVer,
-                           V.Size, Storage);
+  const auto key = index_constraint::valueKey;
+  using Key = index_constraint::ValueKey;
+  using Definition = index_constraint::Definition;
+  // The walk over the whole function, as the view counts it.
+  if (Index.DuplicateBlock || Index.DefinitionNodes > Budget)
+    return std::nullopt;
+  Budget -= Index.DefinitionNodes;
+  const std::map<Key, Definition> &Definitions = Index.Definitions;
+  const std::map<int, const MedBlock *> &Blocks = Index.Blocks;
+  const std::set<int> &ExceptionalIncoming = Index.ExceptionalIncoming;
+  static const std::set<int> NoBlocks;
+  const auto incoming = [&](int Id) -> const std::set<int> & {
+    const auto It = Index.Incoming.find(Id);
+    return It == Index.Incoming.end() ? NoBlocks : It->second;
   };
-  using Key = decltype(key(MedVar{}));
-  struct Definition {
-    const MedBlock *Block = nullptr;
-    const PhiNode *Phi = nullptr;
-    const MedOp *Op = nullptr;
-    size_t Position = 0;
-    unsigned Count = 0;
-  };
-  std::map<Key, Definition> Definitions;
-  std::map<int, const MedBlock *> Blocks;
-  std::map<int, std::set<int>> Incoming;
-  std::set<int> ExceptionalIncoming;
-  const MedBlock *Site = nullptr;
-  for (const MedBlock &B : Func->Blocks) {
-    if (!consume() || !Blocks.emplace(B.Id, &B).second)
-      return std::nullopt;
-    for (const PhiNode &P : B.Phis) {
-      if (!consume())
-        return std::nullopt;
-      auto &D = Definitions[key(P.Output)];
-      D = {&B, &P, nullptr, 0, D.Count + 1};
-    }
-    for (size_t I = 0; I < B.Ops.size(); ++I) {
-      if (!consume())
-        return std::nullopt;
-      const MedOp &Op = B.Ops[I];
-      if (&Op == SiteOp)
-        Site = &B;
-      auto add = [&](const MedVar &V) {
-        if (V.isConst() || !V.Size)
-          return;
-        auto &D = Definitions[key(V)];
-        D = {&B, nullptr, &Op, I, D.Count + 1};
-      };
-      add(Op.Output);
-      for (const MedVar &V : Op.IntrinsicOutputs) {
-        if (!consume())
-          return std::nullopt;
-        add(V);
-      }
-    }
-    for (int Successor : B.Succs) {
-      if (!consume())
-        return std::nullopt;
-      Incoming[Successor].insert(B.Id);
-    }
-    for (const ExceptionalEdge &E : B.ExceptionalSuccs) {
-      if (!consume())
-        return std::nullopt;
-      ExceptionalIncoming.insert(E.BlockId);
-    }
-  }
-  for (const MedCallClobber &Clobber : Func->CallClobbers) {
-    if (!consume())
-      return std::nullopt;
-    // An implicit runtime definition cannot simultaneously be an induction
-    // PHI, step, or guard definition, even if malformed SSA reuses its key.
-    Definitions[key(Clobber.Value)].Count += 2;
-  }
+  const auto SiteBlock = Index.OpBlocks.find(SiteOp);
+  const MedBlock *Site =
+      SiteBlock == Index.OpBlocks.end() ? nullptr : SiteBlock->second;
   if (!Site)
     return std::nullopt;
   auto definition = [&](const MedVar &V) -> const Definition * {
@@ -519,8 +464,8 @@ postTestedIndexConstraint(const MedFunc *Func, const MedOp *SiteOp,
            !B.ExceptionalPreds.empty() || ExceptionalIncoming.count(B.Id);
   };
   auto validIncoming = [&](const MedBlock &B) {
-    return B.Preds.size() == Incoming[B.Id].size() &&
-           std::set<int>(B.Preds.begin(), B.Preds.end()) == Incoming[B.Id];
+    return B.Preds.size() == incoming(B.Id).size() &&
+           std::set<int>(B.Preds.begin(), B.Preds.end()) == incoming(B.Id);
   };
   auto dominates = [&](const MedBlock &Header, const MedBlock &Use) {
     std::vector<int> Work{Use.Id};
@@ -585,7 +530,7 @@ postTestedIndexConstraint(const MedFunc *Func, const MedOp *SiteOp,
         Latch = It->second;
       }
     }
-    if (!Initial || !BackValue || PhiPreds != Incoming[Header.Id] ||
+    if (!Initial || !BackValue || PhiPreds != incoming(Header.Id) ||
         !dominates(Header, *Site) || !dominates(Header, *Latch) ||
         Latch->Succs.size() != 2 || Latch->Succs[0] == Latch->Succs[1] ||
         !Latch->ExceptionalSuccs.empty() || Latch->Ops.empty())
@@ -685,19 +630,33 @@ postTestedIndexConstraint(const MedFunc *Func, const MedOp *SiteOp,
   return std::nullopt;
 }
 
+/// The bound an index the operation \p Op uses has. \p View, when given,
+/// keeps the function view from one query of \p Func to the next.
 template <typename LookupDefFn, typename NumericFn>
-std::optional<LoadIndexConstraint>
-operationIndexConstraint(const MedFunc *Func, const MedOp *Op,
-                         const BinaryImage *Image, LookupDefFn &&LookupDef,
-                         NumericFn &&IsNumeric, uint64_t &VisitedNodes) {
+std::optional<LoadIndexConstraint> operationIndexConstraint(
+    const MedFunc *Func, const MedOp *Op, const BinaryImage *Image,
+    LookupDefFn &&LookupDef, NumericFn &&IsNumeric, uint64_t &VisitedNodes,
+    std::shared_ptr<index_constraint::FunctionIndex> *View) {
   // Both proofs visit every block before returning a constraint. When the
-  // blocks alone exceed their budget, building per-query maps cannot succeed.
-  if (Func && Func->Blocks.size() > static_cast<size_t>(limits::kMaxSSANodes))
+  // blocks alone exceed their budget, no view of the function can succeed.
+  if (!Func || !Op ||
+      Func->Blocks.size() > static_cast<size_t>(limits::kMaxSSANodes))
     return std::nullopt;
-  if (auto Bound = predecessorIndexConstraint(Func, Op, Image, LookupDef,
+  std::shared_ptr<index_constraint::FunctionIndex> Index =
+      View && *View && (*View)->Func == Func ? *View : nullptr;
+  if (!Index) {
+    Index = std::make_shared<index_constraint::FunctionIndex>(
+        index_constraint::buildFunctionIndex(
+            *Func, static_cast<uint64_t>(limits::kMaxSSANodes)));
+    VisitedNodes +=
+        Index->BlockOpNodes + Index->EdgeNodes + Index->DefinitionNodes;
+    if (View)
+      *View = Index;
+  }
+  if (auto Bound = predecessorIndexConstraint(*Index, Op, Image, LookupDef,
                                               IsNumeric, VisitedNodes))
     return Bound;
-  return postTestedIndexConstraint(Func, Op, Image, LookupDef, IsNumeric,
+  return postTestedIndexConstraint(*Index, Op, Image, LookupDef, IsNumeric,
                                    VisitedNodes);
 }
 
@@ -1175,6 +1134,72 @@ IndexedPointerLaneSummary analyzeIndexedPointerLane(
 }
 
 } // namespace
+
+namespace index_constraint {
+
+FunctionIndex buildFunctionIndex(const MedFunc &Func, uint64_t NodeLimit) {
+  FunctionIndex Index;
+  Index.Func = &Func;
+  for (const MedBlock &B : Func.Blocks) {
+    Index.BlockOpNodes += 1 + B.Ops.size();
+    Index.EdgeNodes += B.Succs.size() + B.ExceptionalSuccs.size();
+    Index.DefinitionNodes += 1 + B.Phis.size() + B.Ops.size() + B.Succs.size() +
+                             B.ExceptionalSuccs.size();
+    for (const MedOp &Op : B.Ops)
+      Index.DefinitionNodes += Op.IntrinsicOutputs.size();
+  }
+  Index.DefinitionNodes += Func.CallClobbers.size();
+  // The definitions' walk covers the others: when even the first walk
+  // exceeds the limit, both proofs refuse before reading a table.
+  if (Index.BlockOpNodes > NodeLimit)
+    return Index;
+  const bool Definitions = Index.DefinitionNodes <= NodeLimit;
+  for (const MedBlock &B : Func.Blocks) {
+    if (!Index.Blocks.emplace(B.Id, &B).second) {
+      Index.DuplicateBlock = true;
+      return Index;
+    }
+    if (Definitions)
+      for (const PhiNode &P : B.Phis) {
+        auto &D = Index.Definitions[valueKey(P.Output)];
+        D = {&B, &P, nullptr, 0, D.Count + 1};
+      }
+    for (size_t I = 0; I < B.Ops.size(); ++I) {
+      const MedOp &Op = B.Ops[I];
+      Index.OpBlocks.emplace(&Op, &B);
+      if (!Definitions)
+        continue;
+      auto add = [&](const MedVar &V) {
+        if (V.isConst() || !V.Size)
+          return;
+        auto &D = Index.Definitions[valueKey(V)];
+        D = {&B, nullptr, &Op, I, D.Count + 1};
+      };
+      add(Op.Output);
+      for (const MedVar &V : Op.IntrinsicOutputs)
+        add(V);
+    }
+    for (int Successor : B.Succs)
+      Index.Incoming[Successor].insert(B.Id);
+    for (const ExceptionalEdge &E : B.ExceptionalSuccs)
+      Index.ExceptionalIncoming.insert(E.BlockId);
+  }
+  // An implicit runtime definition cannot simultaneously be an induction
+  // PHI, step, or guard definition, even if malformed SSA reuses its key.
+  if (Definitions)
+    for (const MedCallClobber &Clobber : Func.CallClobbers)
+      Index.Definitions[valueKey(Clobber.Value)].Count += 2;
+  return Index;
+}
+
+} // namespace index_constraint
+
+std::shared_ptr<index_constraint::FunctionIndex> *
+MedLLVMEmitter::indexConstraintView() const {
+  return IndexConstraintScope && IndexConstraintScope == CurMedFunc
+             ? &IndexConstraintView
+             : nullptr;
+}
 
 //===----------------------------------------------------------------------===//
 // Conservative control-flow feasibility
@@ -2225,7 +2250,7 @@ bool MedLLVMEmitter::valueIsGuardedScalarOffset(const MedVar &Value) const {
   const auto Constraint = operationIndexConstraint(
       CurMedFunc, Scale, Img, [&](const MedVar &V) { return lookupDef(V); },
       [&](const MedVar &V) { return constantIsStableAddressOffset(V); },
-      AddressProvenanceWork.IndexConstraintNodes);
+      AddressProvenanceWork.IndexConstraintNodes, indexConstraintView());
   if (!Constraint || !Constraint->Maximum ||
       *Constraint->Maximum >= limits::kMaxJumpTableEntries ||
       Constraint->Value.Size == 0 || Constraint->Value.Size > PointerSize)
@@ -4113,7 +4138,8 @@ bool MedLLVMEmitter::valueIsStableAddressOffsetImpl(const MedVar &V,
                 [&](const MedVar &V) {
                   return constantIsStableAddressOffset(V);
                 },
-                AddressProvenanceWork.IndexConstraintNodes));
+                AddressProvenanceWork.IndexConstraintNodes,
+                indexConstraintView()));
       };
       IndexedPointerLaneSummary ScalarLane = scalarLanes(Def, nullptr, nullptr);
       std::vector<MedVar> PointerIndexTerms;
@@ -6089,7 +6115,7 @@ MedLLVMEmitter::classifyPointerTableLoadRoles(const MedVar &V,
             CurMedFunc, Result.Load, Img,
             [&](const MedVar &V) { return lookupDef(V); },
             [&](const MedVar &V) { return isStableNumericOffset(V); },
-            AddressProvenanceWork.IndexConstraintNodes));
+            AddressProvenanceWork.IndexConstraintNodes, indexConstraintView()));
   };
   if (!Domain.Complete || Domain.Seeds.empty()) {
     IndexedPointerLaneSummary Lane;

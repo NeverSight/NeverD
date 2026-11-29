@@ -3,6 +3,7 @@ neverd_add_text_acceleration()
 
 add_neverd_component_library(NeverDDigest
   SHA256.cpp
+  SHA512.cpp
   LLVM_COMPONENTS Support TargetParser
 )
 
@@ -30,6 +31,7 @@ add_neverd_component_library(NeverDZip
   ../web/archives/Zip.cpp
   ../web/archives/ZipPayload.cpp
   ../web/BlobStore.cpp
+  LINK_COMPONENTS Digest
   LLVM_COMPONENTS Support
   LINK_LIBS ZLIB::ZLIB
 )

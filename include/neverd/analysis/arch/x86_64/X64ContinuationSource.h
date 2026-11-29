@@ -399,9 +399,9 @@ enum class X64ContinuationProfile : uint8_t {
   /// SegmentBaseMSRAddressBits binds the CPU's canonical MSR width.
   NativeSmmNoFaultV12,
   /// Native CPL3 code64 SGX with XCR0=7, IF=1, IOPL=0 and CET disabled. Only
-  /// canonical ENCLU leaves 2/3/4 are admitted. Restore explicit GPRs, flags
-  /// and x87/SSE/AVX, then jump to the original immutable executable ENCLU.
-  /// EENTER's next-PC output remains the original site plus three. The old C
+  /// ENCLU leaves 2/3/4 with optional segment, address and final REX prefixes
+  /// are admitted. Restore GPRs, flags and x87/SSE/AVX, then jump to the
+  /// original immutable ENCLU. EENTER returns the actual next PC. The old C
   /// frame and bounded driver are abandoned; original continuations execute
   /// natively. Native EPC/TCS/SSA, FS/GS caches, debug/supervisor state and
   /// mappings must already match the original environment. State/image and
@@ -526,6 +526,10 @@ struct X64ContinuationSourceOptions {
   /// belong to that executor. ScheduledEvents selects its faultable scheduler;
   /// native bindings and the no-fault EventDelivery interface remain separate.
   bool PagedMemory = false;
+  /// Physical-entry exits use the instruction-time guest stack. The
+  /// unscheduled, non-debug executor also owns the exact register-only
+  /// SWAPGS/SYSRETQ epilogue in its captured paging context.
+  bool PagedReturnStackEvents = false;
   /// Bind TF/ICEBP to the paged runtime's explicit debug bank. Distinct
   /// bridges carry current MOV-SS inhibition and require the bank before
   /// polling/fetch. Ordinary no-fault profiles retain their earlier domain.
@@ -592,6 +596,9 @@ struct X64ContinuationInstructionSource {
   /// have no choice. No original instruction-local operation index is implied.
   std::vector<X64ContinuationCompatibilityChoice> CompatibilityChoices;
   bool RequiresNativeExecution = false;
+  /// Static storage; the manifest distinguishes supplied dynamic information
+  /// from effects computed entirely from the original register and RAM state.
+  const char *PagedEntryDomain = nullptr;
   /// This step changes only ordinary RAM, GPR/vector values and status flags
   /// through the shared instruction semantics. A native RTM region may call
   /// it while retaining its outer checkpoint. System-state projections and
@@ -615,6 +622,14 @@ llvm::Expected<std::vector<X64ContinuationInstructionSource>>
 buildX64ContinuationSource(const BinaryImage &Image,
                            llvm::ArrayRef<va_t> Addresses,
                            const X64ContinuationSourceOptions &Options);
+
+/// Build the checked entry validators and their post-fetch bodies. The paged
+/// entry driver calls the validator before fetch and exposes a checked wrapper
+/// for each original symbol. Only the executor may invoke the body directly.
+llvm::Expected<std::vector<X64ContinuationInstructionSource>>
+buildX64PagedReturnEntryBodies(const BinaryImage &Image,
+                               llvm::ArrayRef<va_t> Addresses,
+                               const X64ContinuationSourceOptions &Options);
 
 /// Build the two-pointer (state, immutable event) delivery entry. This is not
 /// a decoded instruction and must not be counted as instruction coverage.

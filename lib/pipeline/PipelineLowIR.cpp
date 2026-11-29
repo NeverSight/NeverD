@@ -54,6 +54,7 @@
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/X86/X64DispatchFrame.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -2621,6 +2622,44 @@ EHContinuationRootDiscovery collectWindowsEHContinuationRoots(
   // above.
   if (Img.Arch != Arch::X64)
     return Result;
+
+  // An FH4 handler that records its continuations names where the runtime
+  // resumes its parent: in the parent's frame, as at an address an FH3
+  // funclet returns.  The CFG builder already made each one in the parent's
+  // range an ordinary root, entered with the entry SP; this entry gives it
+  // the frame it runs in.  A continuation the code also takes the address of
+  // is entered from there too, so it keeps the ordinary root alone.
+  std::optional<detail::AbsoluteRelocationRootIndex> MapTargetRelocations;
+  for (const LowFunc &Func : Funcs) {
+    if (!Func.ExceptionMetadata)
+      continue;
+    const ExceptionFunction &EH = *Func.ExceptionMetadata;
+    if (EH.Kind != RuntimeFunctionKind::Primary ||
+        EH.ParseStatus != ExceptionParseStatus::Complete || !EH.Cxx ||
+        EH.Cxx->NativeEncoding != CxxExceptionInfo::Encoding::FH4 ||
+        EH.CodeRange.Begin != Func.Entry)
+      continue;
+    for (const CxxTryBlock &Try : EH.Cxx->TryBlocks)
+      for (const CxxCatchHandler &Handler : Try.Handlers)
+        for (va_t Target : Handler.ContinuationVAs) {
+          Target = normalizeCodeAddress(Target, Img.Arch, Img.Mode);
+          if (Target <= EH.CodeRange.Begin || Target >= EH.CodeRange.End ||
+              !Func.OrdinaryModuleAnalysisRoots.count(Target) ||
+              llvm::is_contained(Func.CodeRefTargets, Target))
+            continue;
+          if (!MapTargetRelocations)
+            MapTargetRelocations.emplace(Img);
+          std::map<va_t, std::set<va_t>> Sources;
+          if (!MapTargetRelocations->collectOrdinarySources(
+                  Img, Target - 1, Target + 1, Sources) ||
+              !Sources.empty())
+            continue;
+          Result.EntriesByOwner[Func.Entry].push_back(
+              {Target,
+               normalizeCodeAddress(Handler.HandlerVA, Img.Arch, Img.Mode),
+               InvalidVA, -1});
+        }
+  }
 
   const auto ReturnsContinuation = [](const CxxExceptionInfo &Cxx) {
     return Cxx.NativeEncoding == CxxExceptionInfo::Encoding::FH3 ||
@@ -5243,21 +5282,33 @@ bool computeCallRegisterEffects(
       FixedEntryStackArgs[Entry] =
           Proto->ArgCount > std::size(Win64Args) ? Proto->ArgCount : 0;
     };
-    std::set<va_t> Callees;
-    for (const auto &[Entry, Effect] : Effects)
-      Callees.insert(Entry);
-    if (FunctionNames) {
-      // What functionNamesAt gives these: the analysis cache read every
-      // named address of the image once.
-      for (const va_t Entry : Callees)
-        if (const auto Named = FunctionNames->find(Entry);
-            Named != FunctionNames->end())
-          Classify(Entry, Named->second);
-        else
-          Classify(Entry, (kAutoFuncPrefix + llvm::utohexstr(Entry)).str());
-    } else {
-      for (const auto &[Entry, Name] : functionNamesAt(Img, Callees))
+    // A focused PE load keeps only requested publics in the image. A
+    // reached native service still has its header contract. Read its exact
+    // public only when its complete dispatch instructions match.
+    const bool SparsePublics = Dbg && !Img.LoadOnlyFunctionEntries.empty();
+    const auto ClassifyCallee = [&](va_t Entry, llvm::StringRef Name) {
+      if (!isSynthesizedFuncName(Name)) {
         Classify(Entry, Name);
+        return;
+      }
+      if (SparsePublics && decodeX64DispatchFrame(Img, Entry))
+        if (const auto Public = Dbg->functionName(Entry))
+          Classify(Entry, *Public);
+    };
+    if (FunctionNames) {
+      // Effects already contains one entry per reached callee.
+      for (const auto &[Entry, Effect] : Effects) {
+        const auto Named = FunctionNames->find(Entry);
+        ClassifyCallee(Entry, Named != FunctionNames->end()
+                                  ? llvm::StringRef(Named->second)
+                                  : llvm::StringRef());
+      }
+    } else {
+      std::set<va_t> Callees;
+      for (const auto &[Entry, Effect] : Effects)
+        Callees.insert(Entry);
+      for (const auto &[Entry, Name] : functionNamesAt(Img, Callees))
+        ClassifyCallee(Entry, Name);
     }
     for (const Import &Imp : Img.Imports)
       Classify(Imp.IATAddr, Imp.Name);
@@ -6574,7 +6625,10 @@ void Pipeline::buildLowIR(
               StableCxxContinuationEntriesByOwner.find(AllLow[I].Entry);
           Found != StableCxxContinuationEntriesByOwner.end())
         for (const auto &Entry : Found->second)
-          if (!BaselineOrdinaryRoots[AllLow[I].Entry].count(Entry.Target))
+          // A continuation the FH4 handler map names is an ordinary root of
+          // the baseline because the map names it.
+          if (Entry.declaredByHandlerMap() ||
+              !BaselineOrdinaryRoots[AllLow[I].Entry].count(Entry.Target))
             AllLow[I].CxxContinuationEntries.push_back(Entry);
       if (!StableCxxContinuationExitAnalysisCompleteByFunction[I])
         continue;

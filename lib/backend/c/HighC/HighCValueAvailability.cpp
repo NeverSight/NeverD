@@ -392,7 +392,7 @@ void HighCWriter::buildAvailabilityFlow(const HighFunc &Func) {
     const HighStmt &S = *Structured.Nodes[I].Statement;
     Node &N = Flow.Nodes[I];
     AvailabilityPoints[&S] = {I, 0};
-    if (LandingPadLabels.count(S.Addr))
+    if (LandingPadLabels.count(S.Addr) || CatchContinuationLabels.count(S.Addr))
       N.Entry = true;
     // These structural statements are absent from C, rather than a test
     // whose taken body can publish a flag. Bypass them as the writer does.

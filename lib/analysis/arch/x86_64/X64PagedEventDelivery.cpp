@@ -14,6 +14,7 @@
 #include "X64ContinuationEvents.h"
 #include "X64ContinuationSegmentMoves.h"
 #include "X64FarPointerEncoding.h"
+#include "X64PagedCETTransfers.h"
 #include "X86SgxExecution.h"
 
 #include "neverd/ir/TargetRegInfo.h"
@@ -43,6 +44,7 @@ struct X64PagedTransitionProgress {
   translate::X86PagingFeatures Features;
   llvm::SmallVector<X64PagedEventContinuation::Access> CompletedAccesses;
   X64PagedAlignmentPriority AlignmentPriority;
+  std::optional<X64PagedEventContinuation::CETBanks> CET;
   bool AttemptConsumed = false;
 };
 struct X64PagedReturnContinuation : X64PagedTransitionProgress {
@@ -62,6 +64,15 @@ using translate::MemoryAccessKind;
 using translate::X86MemoryException;
 using translate::X86PagedMemory;
 using translate::X86PageWalkStatus;
+
+std::optional<X64PagedEventContinuation::CETBanks>
+currentCET(const X86PagedMemory &M) {
+  if (!(M.controls().CR4 & (1u << 23)) || !M.sgxMemory() ||
+      !M.sgxMemory()->cet())
+    return {};
+  return X64PagedEventContinuation::CETBanks{*M.sgxMemory()->cet(),
+                                             M.sgxMemory()->systemCET()};
+}
 
 template <class T> uint64_t nativeValue(const uint8_t *Bytes) {
   T Value;
@@ -119,6 +130,8 @@ public:
   std::optional<uint64_t> AEXFlags;
   bool EnclaveExitFrame = false;
   bool CaptureAccesses = false;
+  using Token = X64PagedEventContinuation::Access::Token;
+  std::optional<detail::X64PagedCETTransfer> CET;
   llvm::SmallVector<X64PagedEventContinuation::Access> CompletedAccesses;
   size_t AccessCursor = 0;
 
@@ -126,6 +139,11 @@ public:
                    const X64ContinuationEventV1 &Event, uint32_t MXCSRMask)
       : State(State), Memory(Memory), Event(Event) {
     Options.MXCSRMask = MXCSRMask;
+    if ((Memory.controls().CR4 & (1u << 23)) && Memory.sgxMemory() &&
+        Memory.sgxMemory()->cet())
+      CET.emplace(*Memory.sgxMemory()->cet(), Memory.sgxMemory()->systemCET(),
+                  Memory.controls().CR4 & (1u << 12) ? 57u : 48u,
+                  Memory.features().LA57 ? 57u : 48u);
   }
 
   NdVar temporary(uint16_t Bytes = 8) {
@@ -301,6 +319,71 @@ public:
     }
   }
 
+  uint64_t cetRead(uint64_t Address, uint8_t CPL, bool Shadow) {
+    if (Stopped)
+      return 0;
+    translate::X86LinearAccess A{Address, MemoryAccessKind::Read, CPL, !Shadow};
+    A.ShadowStack = Shadow;
+    const auto V = temporary();
+    memory(NdOp::LOAD, V, {NdVar::scalar(Address, 8)}, false, A);
+    return value(V);
+  }
+
+  void cetStore(uint64_t Address, uint64_t V, uint8_t Size, uint8_t CPL) {
+    if (Stopped)
+      return;
+    translate::X86LinearAccess A{Address, MemoryAccessKind::Write, CPL};
+    A.ShadowStack = true;
+    memory(NdOp::STORE, {}, {NdVar::scalar(Address, 8), NdVar::scalar(V, Size)},
+           false, A);
+  }
+
+  uint64_t cetToken(uint64_t Address, uint8_t CPL, Token Action) {
+    if (Stopped)
+      return 0;
+    translate::X86LinearAccess A{Address, MemoryAccessKind::Write, CPL};
+    A.ShadowStack = true;
+    const auto V = temporary();
+    memory(NdOp::STORE, V, {NdVar::scalar(Address, 8), NdVar::scalar(0, 8)},
+           false, A, Action);
+    return value(V);
+  }
+
+  void cetFault(uint8_t Vector, uint32_t Code) {
+    if (!Stopped) {
+      Fault = X86MemoryException{Vector, Code, {}};
+      Stopped = true;
+    }
+  }
+
+  void prepareEventCET(NdVar OldCPL, NdVar NewCPL, NdVar IST) {
+    if (CET && !Stopped)
+      CET->prepare(*this, value(OldCPL), value(NewCPL), value(IST));
+  }
+  void enterEventCET(NdVar CS, NdVar IP, NdVar NewCPL, NdVar IST) {
+    if (CET && !Stopped) {
+      const auto &Old = State.Core.CS;
+      const uint64_t LIP =
+          Old.Attributes & 0x2000 ? value(IP) : uint32_t(Old.Base + value(IP));
+      CET->enter(*this, value(CS), LIP, value(NewCPL), value(IST));
+    }
+  }
+  void returnCET(NdVar OldCPL, NdVar CS, NdVar IP, NdVar Base, NdVar Compat,
+                 bool Interrupt) {
+    if (CET && !Stopped) {
+      const uint64_t LIP =
+          value(Compat) ? uint32_t(value(Base) + value(IP)) : value(IP);
+      CET->returnFrame(*this, value(OldCPL), value(CS), LIP, value(Compat),
+                       Interrupt);
+    }
+  }
+  llvm::Error commitCET() {
+    if (CET && (*Memory.sgxMemory()->cet() != CET->Live ||
+                Memory.sgxMemory()->systemCET() != CET->System))
+      return Memory.sgxMemory()->bindCET(CET->Live, CET->System);
+    return llvm::Error::success();
+  }
+
   void beginReturn() {
     if (!Stopped) {
       State.NMIBlocked = 0;
@@ -346,21 +429,27 @@ public:
 
 private:
   void memory(NdOp Code, NdVar Output, std::initializer_list<NdVar> Inputs,
-              bool DescriptorAccessed = false) {
+              bool DescriptorAccessed = false,
+              std::optional<translate::X86LinearAccess> Override = {},
+              Token ShadowToken = Token::None) {
     const bool Write = Code == NdOp::STORE;
     const unsigned Size = Write ? Inputs.begin()[1].Size : Output.Size;
     assert(Size && Size <= 8);
     std::array<uint8_t, 8> Bytes{};
-    const translate::X86LinearAccess Access{
+    const auto Access = Override.value_or(translate::X86LinearAccess{
         value(*Inputs.begin()),
         Write ? MemoryAccessKind::Write : MemoryAccessKind::Read,
-        Explicit ? AccessCPL : uint8_t(0), !Explicit, Stack};
+        Explicit ? AccessCPL : uint8_t(0), !Explicit, Stack});
+    const bool ReadModifyWrite =
+        DescriptorAccessed || ShadowToken != Token::None;
     if (AccessCursor < CompletedAccesses.size()) {
       const auto &Completed = CompletedAccesses[AccessCursor++];
       if (Completed.Address != Access.Address || Completed.Bytes != Size ||
           Completed.Write != Write ||
           Completed.DescriptorAccessed != DescriptorAccessed ||
-          (Write && !DescriptorAccessed &&
+          Completed.ShadowStack != Access.ShadowStack ||
+          Completed.ShadowToken != ShadowToken ||
+          (Write && !ReadModifyWrite &&
            Completed.Value != value(Inputs.begin()[1]))) {
         Error = llvm::createStringError(
             llvm::errc::invalid_argument,
@@ -368,12 +457,12 @@ private:
         Stopped = true;
         return;
       }
-      if (!Write || DescriptorAccessed)
+      if (!Write || ReadModifyWrite)
         Values[Output.Offset] = Completed.Value;
       return;
     }
     const bool AlignmentFault =
-        AlignmentPriority && Explicit && AccessCPL == 3 &&
+        AlignmentPriority && !Override && Explicit && AccessCPL == 3 &&
         (Memory.controls().CR0 & 0x40000) &&
         (Memory.controls().RFlags & 0x40000) && (Access.Address & (Size - 1));
     if (AlignmentFault &&
@@ -392,6 +481,7 @@ private:
       for (unsigned I = 0; I != Size; ++I)
         Bytes[I] = Value >> (I * 8);
     }
+    uint64_t OldToken = 0;
     auto AccessMemory =
         [&]() -> llvm::Expected<translate::X86MemoryAccessResult> {
       if (!Write)
@@ -403,6 +493,9 @@ private:
       // A post-translation #AC must retain page-walk effects without
       // publishing the explicit selector store.
       if (Prepared->Status == X86PageWalkStatus::Completed && !AlignmentFault) {
+        if (ShadowToken != Token::None)
+          return Memory.updateSupervisorShadowToken(
+              *Prepared, ShadowToken == Token::Claim, OldToken);
         if (DescriptorAccessed) {
           // Use the exact prepared physical fragments. Its page walks can
           // update A/D bits inside this descriptor; a second translation or
@@ -434,9 +527,10 @@ private:
       Fault = X86MemoryException{17, 0, std::nullopt};
       Stopped = true;
     } else {
-      uint64_t Value =
-          Write && !DescriptorAccessed ? value(Inputs.begin()[1]) : 0;
-      if (!Write || DescriptorAccessed) {
+      uint64_t Value = Write && !ReadModifyWrite ? value(Inputs.begin()[1]) : 0;
+      if (ShadowToken != Token::None) {
+        Value = Values[Output.Offset] = OldToken;
+      } else if (!Write || DescriptorAccessed) {
         for (unsigned I = 0; I != Size; ++I)
           Value |= uint64_t(Bytes[I]) << (I * 8);
         Values[Output.Offset] = Value;
@@ -444,8 +538,9 @@ private:
         InstructionEffects = true;
       }
       if (CaptureAccesses) {
-        CompletedAccesses.push_back(
-            {Access.Address, Value, uint8_t(Size), Write, DescriptorAccessed});
+        CompletedAccesses.push_back({Access.Address, Value, uint8_t(Size),
+                                     Write, DescriptorAccessed,
+                                     Access.ShadowStack, ShadowToken});
         ++AccessCursor;
       }
     }
@@ -483,12 +578,22 @@ llvm::Expected<X64PagedEventResult> deliverEventSequence(
     return llvm::createStringError(
         llvm::errc::invalid_argument,
         "unaccepted event cannot retain partial accesses");
-  for (const auto &Access : CompletedAccesses)
-    if (Access.DescriptorAccessed && (!Access.Write || Access.Bytes != 8 ||
-                                      !(Access.Value & (uint64_t{1} << 40))))
+  for (const auto &Access : CompletedAccesses) {
+    if (Access.DescriptorAccessed &&
+        (!Access.Write || Access.Bytes != 8 || Access.ShadowStack ||
+         !(Access.Value & (uint64_t{1} << 40))))
       return llvm::createStringError(
           llvm::errc::invalid_argument,
           "invalid completed event descriptor update");
+    using Token = X64PagedEventContinuation::Access::Token;
+    if (Access.ShadowToken != Token::None &&
+        (!Access.Write || !Access.ShadowStack || Access.Bytes != 8 ||
+         (Access.Address & 7) ||
+         (Access.ShadowToken != Token::Claim &&
+          Access.ShadowToken != Token::Release)))
+      return llvm::createStringError(llvm::errc::invalid_argument,
+                                     "invalid completed CET token update");
+  }
   if (!(Memory.controls().EFER & 0x400))
     return llvm::createStringError(
         llvm::errc::not_supported,
@@ -504,6 +609,11 @@ llvm::Expected<X64PagedEventResult> deliverEventSequence(
                                 DebugProfile, Controls.CR4, Debug->PendingData))
     return llvm::createStringError(llvm::errc::invalid_argument,
                                    "invalid event debug bank or profile");
+  if ((Controls.CR4 & (uint64_t{1} << 23)) &&
+      (!Memory.sgxMemory() || !Memory.sgxMemory()->ordinaryIDTAvailable()))
+    return llvm::createStringError(
+        llvm::errc::not_supported,
+        "IDT delivery requires the active CET banks");
   if (Controls.CR4 & (uint64_t(1) << 32))
     return llvm::createStringError(llvm::errc::not_supported,
                                    "paged V6 IDT delivery requires CR4.FRED=0");
@@ -528,7 +638,8 @@ llvm::Expected<X64PagedEventResult> deliverEventSequence(
                                                       Result.SoftwareCompleted,
                                                       false,
                                                       DescriptorCanonicality,
-                                                      EnclaveExitFrame};
+                                                      EnclaveExitFrame,
+                                                      currentCET(Memory)};
       return Result;
     }
     TransitionWriter W(State, Memory, Event, MXCSRMask);
@@ -541,7 +652,7 @@ llvm::Expected<X64PagedEventResult> deliverEventSequence(
         .execute(NdVar::scalar(0, 8));
     if (W.AEXFlags) {
       if (auto E = detail::X86SgxExecution::asynchronousExit(
-              State, *Memory.sgxMemory(), Event, *W.AEXFlags))
+              State, *Memory.sgxMemory(), Event, *W.AEXFlags, Controls))
         return std::move(E);
       Result.InputAccepted = true;
       EnclaveExitFrame = true;
@@ -575,8 +686,11 @@ llvm::Expected<X64PagedEventResult> deliverEventSequence(
                                       Result.SoftwareCompleted,
                                       true,
                                       DescriptorCanonicality,
-                                      EnclaveExitFrame};
+                                      EnclaveExitFrame,
+                                      currentCET(Memory)};
       if (Result.Status == X64PagedEventStatus::Delivered) {
+        if (auto E = W.commitCET())
+          return std::move(E);
         Result.DeliveredVector = Event.Vector;
         const bool Software = Event.Kind == X64ContinuationEventKind::Software;
         Result.SoftwareCompleted |= Software;
@@ -654,6 +768,9 @@ resumeX64PagedEvent(X64ContinuationStateV6 &State, X86PagedMemory &Memory,
                     uint32_t MXCSRMask, X64PagedDebugState *Debug,
                     X86InstructionDebugProfile DebugProfile,
                     const translate::X86EventDeliveryOptions &Options) {
+  if (Continuation.CET != currentCET(Memory))
+    return llvm::createStringError(llvm::errc::invalid_argument,
+                                   "paged event resume changed CET registers");
   return deliverEventSequence(
       State, Memory, Continuation.Event, MXCSRMask, Continuation.FaultPC,
       Options, Continuation.DescriptorCanonicality, Continuation.LastException,
@@ -670,6 +787,7 @@ void retainProgress(detail::X64PagedTransitionProgress &Pending,
   Pending.State = State;
   Pending.Controls = Memory.controls();
   Pending.Features = Memory.features();
+  Pending.CET = currentCET(Memory);
   Pending.CompletedAccesses = std::move(Writer.CompletedAccesses);
   Pending.AlignmentPriority = *Writer.AlignmentPriority;
   Pending.AttemptConsumed = AttemptConsumed;
@@ -681,7 +799,8 @@ validateProgress(const X64ContinuationStateV6 &State,
                  const detail::X64PagedTransitionProgress *Pending) {
   if (!Pending || State != Pending->State ||
       Memory.controls() != Pending->Controls ||
-      Memory.features() != Pending->Features)
+      Memory.features() != Pending->Features ||
+      currentCET(Memory) != Pending->CET)
     return llvm::createStringError(
         llvm::errc::invalid_argument,
         "paged transition resume changed CPU, paging controls or features");
@@ -697,6 +816,13 @@ returnFrame(X64ContinuationStateV6 &State, X86PagedMemory &Memory,
             const detail::X64PagedReturnContinuation *Continuation = nullptr) {
   assert((FieldBytes == 2 || FieldBytes == 4 || FieldBytes == 8) &&
          "authenticated return operand size");
+  if (Memory.controls().CR4 & (1u << 23)) {
+    const auto *EPC = Memory.sgxMemory();
+    if (!EPC || !EPC->cet() || EPC->active())
+      return llvm::createStringError(
+          llvm::errc::not_supported,
+          "return requires the active CET transfer binding");
+  }
   auto Next = State;
   const X64ContinuationEventV1 Event{};
   TransitionWriter W(Next, Memory, Event, 0);
@@ -736,6 +862,8 @@ returnFrame(X64ContinuationStateV6 &State, X86PagedMemory &Memory,
     Result.Continuation = std::move(Pending);
   }
   if (Result.Completed) {
+    if (auto E = W.commitCET())
+      return std::move(E);
     State = Next;
     auto Controls = Memory.controls();
     Controls.RFlags = State.Core.Core.Core.Core.RFlags;

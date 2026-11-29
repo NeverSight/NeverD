@@ -155,10 +155,14 @@ TEST_F(X86ModeInterruptTest, InactiveRsmDeliversOriginalUndefinedOpcode) {
 
 #if defined(__linux__) && defined(__x86_64__)
 TEST_F(X86ModeInterruptTest, SoftwareSmmSaveMapAndEditedRsmMatchKvm) {
-  for (bool Wide : {true, false}) {
+  unsigned Maps = 0, DeviceEntries = 0;
+  for (auto [Wide, FromPin] :
+       {std::pair{true, false}, {false, false}, {true, true}}) {
     SCOPED_TRACE(Wide);
+    SCOPED_TRACE(FromPin);
     X64PagedNativeCPU Native;
-    ASSERT_NO_FATAL_FAILURE(Native.initialize());
+    ASSERT_NO_FATAL_FAILURE(
+        Native.initialize(FromPin ? std::optional<unsigned>(0) : std::nullopt));
     if (Native.CPU < 0 ||
         ioctl(Native.KVM, KVM_CHECK_EXTENSION, KVM_CAP_X86_SMM) <= 0)
       GTEST_SKIP() << "KVM SMM unavailable";
@@ -181,6 +185,10 @@ TEST_F(X86ModeInterruptTest, SoftwareSmmSaveMapAndEditedRsmMatchKvm) {
     std::fill(std::begin(R.GPR), std::end(R.GPR), 0);
     R.GPR[4] = SP;
     R.GPR[3] = BX;
+    // If the pin misses its destination the original CPU signals that exit
+    // immediately instead of executing uninitialized guest memory.
+    if (FromPin)
+      add(0x1000, Mode::Long64, {0xe6, 0xef});
     ASSERT_NO_FATAL_FAILURE(initializeOriginal(Native));
     auto &V = Machine.Core.Core;
     V.LDTR = {0x7900, 0x7f, 0x38, 0x82};
@@ -217,15 +225,49 @@ TEST_F(X86ModeInterruptTest, SoftwareSmmSaveMapAndEditedRsmMatchKvm) {
       ASSERT_EQ(ioctl(Native.CPU, KVM_SET_GUEST_DEBUG, &D), 0);
     };
     ASSERT_NO_FATAL_FAILURE(Break(0x38000));
-    ASSERT_EQ(ioctl(Native.CPU, KVM_SMI, 0), 0);
+    constexpr unsigned Pin = 18;
+    if (FromPin) {
+      kvm_lapic_state Lapic{};
+      ASSERT_EQ(ioctl(Native.CPU, KVM_GET_LAPIC, &Lapic), 0);
+      llvm::support::endian::write32le(Lapic.regs + 0xf0, 0x1ff);
+      ASSERT_EQ(ioctl(Native.CPU, KVM_SET_LAPIC, &Lapic), 0);
+      kvm_irqchip Chip{};
+      Chip.chip_id = KVM_IRQCHIP_IOAPIC;
+      ASSERT_EQ(ioctl(Native.VM, KVM_GET_IRQCHIP, &Chip), 0);
+      Chip.chip.ioapic.redirtbl[Pin].bits = 2u << 8; // SMI, edge, CPU 0
+      ASSERT_EQ(ioctl(Native.VM, KVM_SET_IRQCHIP, &Chip), 0);
+      kvm_irq_level Line{};
+      Line.irq = Pin;
+      Line.level = 1;
+      ASSERT_EQ(ioctl(Native.VM, KVM_IRQ_LINE_STATUS, &Line), 0);
+      ASSERT_GT(Line.status, 0);
+      ASSERT_EQ(ioctl(Native.VM, KVM_GET_IRQCHIP, &Chip), 0);
+      EXPECT_EQ(Chip.chip.ioapic.redirtbl[Pin].bits & (1u << 14), 0u);
+    } else {
+      ASSERT_EQ(ioctl(Native.CPU, KVM_SMI, 0), 0);
+    }
     ASSERT_EQ(ioctl(Native.CPU, KVM_RUN, 0), 0) << errno;
     ASSERT_EQ(Native.Run->exit_reason, unsigned(KVM_EXIT_DEBUG));
     bindMemory();
     auto System =
         llvm::cantFail(X86PagedMemory::create(SystemImage, Features, Controls));
     X86ModeExecution Execution(*Memory, Options, *System);
-    ASSERT_TRUE(llvm::cantFail(Execution.systemManagementInterrupt(Machine))
-                    .EventAccepted);
+    if (FromPin) {
+      X86InterruptRouter Router;
+      llvm::cantFail(
+          Router.addProcessor(0, {*X86LocalApicFixed::fromState({}, 0)}));
+      llvm::cantFail(Router.bindPin(
+          Pin, {.Destination = 0, .Mode = X86InterruptRouter::Delivery::SMI}));
+      llvm::cantFail(Router.setPinAsserted(Pin, true));
+      uint64_t NoInstructions = 0;
+      auto Entry = llvm::cantFail(
+          Execution.run(Machine, {}, NoInstructions, {Router, 0}));
+      ASSERT_TRUE(Entry.EventAccepted) << Entry.OwnerError;
+      EXPECT_FALSE(llvm::cantFail(Router.inputs(0)).SMIPending);
+    } else {
+      ASSERT_TRUE(llvm::cantFail(Execution.systemManagementInterrupt(Machine))
+                      .EventAccepted);
+    }
     auto Saved = bytes(*System);
     for (unsigned At = 0x3fe00; At != 0x40000; ++At)
       EXPECT_EQ(Saved[At], Private[At]) << "SMRAM byte " << At;
@@ -274,7 +316,13 @@ TEST_F(X86ModeInterruptTest, SoftwareSmmSaveMapAndEditedRsmMatchKvm) {
     ASSERT_EQ(ioctl(Native.CPU, KVM_GET_SREGS, &Original), 0);
     EXPECT_EQ(Memory->controls().EFER, Original.efer);
     EXPECT_EQ(R.RFlags & ~uint64_t(0x10000), After.rflags & ~uint64_t(0x10000));
+    if (FromPin)
+      ++DeviceEntries;
+    else
+      ++Maps;
   }
+  RecordProperty("kvm_save_maps", Maps);
+  RecordProperty("kvm_device_smi", DeviceEntries);
 }
 #endif
 
@@ -348,4 +396,88 @@ TEST_F(X86ModeInterruptTest,
             EXPECT_EQ(bool(R.RFlags & 0x100), OutsideTF);
           }
         }
+}
+
+TEST_F(X86ModeInterruptTest, RsmChecksTheSaveImageBeforeBranchSingleStepping) {
+  const std::optional<bool> Profiles[] = {std::nullopt, false, true};
+  enum class Save { Valid, InvalidDebug, MissingPDPTE };
+  unsigned Cases = 0;
+  for (auto Profile : Profiles)
+    for (auto Image : {Save::Valid, Save::InvalidDebug, Save::MissingPDPTE}) {
+      SCOPED_TRACE(testing::Message()
+                   << "branch=" << (Profile ? int(*Profile) : -1)
+                   << " save=" << int(Image));
+      start(Mode::Long64);
+      Machine.SMM.emplace();
+      Machine.Debug.emplace();
+      Options.Legacy.Debug = Options.Long.DebugProfile =
+          X86InstructionDebugProfile::BranchWatchpoints;
+      Options.RsmCountsAsBranch = Profile;
+      auto &R = Machine.Core.Core.Core.Core.Core.Core;
+      R.GPR[4] = 0xf000;
+      auto Firmware = RAM;
+      Firmware.Memory.front().Bytes[0x38000] = 0x0f;
+      Firmware.Memory.front().Bytes[0x38001] = 0xaa;
+      Program = {{0x38000, Mode::Real16, {0x0f, 0xaa}}};
+      bindMemory();
+      auto Private =
+          llvm::cantFail(X86PagedMemory::create(Firmware, Features, Controls));
+      X86ModeExecution Execution(*Memory, Options, *Private);
+      ASSERT_TRUE(llvm::cantFail(Execution.systemManagementInterrupt(Machine))
+                      .EventAccepted);
+      R.RFlags = 0x102;
+      Machine.Debug->DebugCTL = kX86BranchTraceFlag;
+      const auto Edit = [&](uint64_t Address, uint64_t Value) {
+        ASSERT_EQ(Private->physicalMemory()
+                      .storeScalar(Address, GuestScalarWidth::I64, Value)
+                      .Status,
+                  GuestMemoryAccessStatus::Completed);
+      };
+      if (Image == Save::InvalidDebug)
+        ASSERT_NO_FATAL_FAILURE(Edit(0x3ff68, uint64_t{1} << 32));
+      if (Image == Save::MissingPDPTE) {
+        ASSERT_NO_FATAL_FAILURE(Edit(0x3fed0, 0));          // EFER without LMA.
+        ASSERT_NO_FATAL_FAILURE(Edit(0x3ff48, 0x20));       // CR4.PAE.
+        ASSERT_NO_FATAL_FAILURE(Edit(0x3ff50, 0x40000));    // Unbacked PDPT.
+        ASSERT_NO_FATAL_FAILURE(Edit(0x3ff58, 0x80000011)); // CR0.PG and PE.
+      }
+      uint64_t Budget = 1;
+      auto Result = Execution.run(Machine, Program, Budget);
+      ++Cases;
+      if (Image == Save::MissingPDPTE) {
+        ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+        EXPECT_EQ(Result->Status, X86LegacyExecutionStatus::BackingFault);
+        EXPECT_TRUE(Result->BackingFault.has_value());
+        EXPECT_EQ(Result->Completions, 0u);
+        EXPECT_FALSE(Machine.Shutdown);
+      } else if (Image == Save::InvalidDebug) {
+        ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+        EXPECT_EQ(Result->Status, X86LegacyExecutionStatus::Shutdown);
+        EXPECT_EQ(Result->Completions, 0u);
+        EXPECT_TRUE(Machine.Shutdown);
+      } else if (!Profile) {
+        ASSERT_FALSE(bool(Result));
+        EXPECT_NE(
+            llvm::toString(Result.takeError()).find("branch single-stepping"),
+            std::string::npos);
+      } else {
+        ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
+        ASSERT_EQ(Result->Completions, 1u);
+        EXPECT_FALSE(Machine.SMM->Active);
+        EXPECT_EQ(Result->DeliveredVector, *Profile ? 1u : 0u);
+        EXPECT_EQ(Machine.Debug->DR6 & 0x4000, *Profile ? 0x4000u : 0u);
+        EXPECT_EQ(Machine.Debug->DebugCTL, *Profile ? 0u : kX86BranchTraceFlag);
+        if (*Profile) {
+          EXPECT_EQ(word(bytes(*Memory), uint32_t(R.GPR[4]), 8), 0x1000u);
+        } else {
+          EXPECT_EQ(R.PC, 0x1000u);
+        }
+        continue;
+      }
+      EXPECT_TRUE(Machine.SMM->Active);
+      EXPECT_EQ(R.PC, 0x8000u);
+      EXPECT_EQ(Machine.Debug->DR6 & 0x4000, 0u);
+      EXPECT_EQ(Machine.Debug->DebugCTL, kX86BranchTraceFlag);
+    }
+  RecordProperty("software_profile_cases", Cases);
 }

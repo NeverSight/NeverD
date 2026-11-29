@@ -39,15 +39,21 @@ private:
   QPushButton *Browse, *Deps, *Clear, *Inspect, *Analyze, *Cancel, *Copy, *Save,
       *Export;
   QTabWidget *Tabs;
-  QPlainTextEdit *Java, *IR, *Bytecode, *Evidence;
+  class DetailView;
+  QPlainTextEdit *Java;
+  DetailView *IR, *Bytecode, *Evidence;
   QListWidget *Mappings;
   QJsonObject Report, Index;
   void request(bool InventoryOnly);
   void receive(const QJsonObject &Message);
   void updateActions();
+  void updateViewActions();
   void classes();
   void methods();
-  void select();
+  QJsonObject currentFunction() const;
+  void select(bool ChooseTab = false);
+  void showCurrentTab();
+  QString detailText(const DetailView *View) const;
   void resetIndex();
   QByteArray selectedText() const;
 };

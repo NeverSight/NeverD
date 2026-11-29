@@ -326,17 +326,41 @@ share descriptor/frame decisions. Recursive delivery owns #DF classification,
 CR2 publication and shutdown. `X64PagedExecution` binds generated scalar steps
 to that memory, authenticates instruction fetches, stages restart state and
 commits prepared stores. `ir/X86/X86UndefinedOpcodeRules` owns the explicit
-processor choice for UD0 fetch priority. The paged code64 continuation admits
-original UD0 with up to thirteen qualified non-LOCK legacy/REX prefixes and
-the audited terminal intrinsic; an opcode beyond the fifteen-byte instruction
-limit remains an explicit native or invalid-decode boundary.
-`X64PagedExecution` requires the target CPU's choice before fetch, then
-authenticates the prefix and opcode bytes and, for the complete-fetch choice, reads
-the remaining ModR/M, SIB and displacement bytes from live executable RAM.
-It raises #GP before a fetch that would require the sixteenth instruction byte.
-No data operand is read, and the existing fault owner delivers #UD, #GP or a
-preceding instruction-fetch #PF. The legacy protected executor uses the
-same profile type for its segmented original-byte fetch.
+processor choice for UD0 fetch priority. In code64, the paged source reader
+records up to thirteen legacy or REX prefixes, including LOCK, followed by
+`0F FF`. With a complete-fetch CPU binding, the executor reads the live
+ModR/M, SIB and displacement from executable memory before reporting #UD. It
+reports #GP(0) if another byte would exceed the fifteen-byte limit. The
+opcode-only binding reports #UD after the two opcode bytes.
+
+Fifteen prefixes, or fourteen prefixes followed by `0F`, prove a length fault
+within the first fifteen bytes. The separate `PrefixLengthFaultAfter15Bytes`
+CPU binding checks an enabled instruction breakpoint before fetching that span
+in address order. A fetch fault within the span takes precedence over #GP(0).
+A changed byte requests a new lift. The CFG retains a terminal decode failure
+for paged entry selection only when its bytes belong to the selected function,
+have an executable owner and contain no unapplied relocation. Software SGX
+uses the same span and preserves the original PC across AEX and ERESUME.
+The legacy protected executor uses the same UD0 profile type for segmented fetch.
+
+The mixed-mode fetch for HLT, fast system transfers, bound MSRs, RSM and
+software enclave instructions shares the virtual-interrupt and execution
+breakpoint checks. A pending virtual-interrupt conflict at CPL3 raises #GP(0)
+before an instruction breakpoint or code-page access. Already accepted
+instruction work resumes at its saved stage.
+
+`X86SgxMemory` binds the enclave's platform key operations and freezes their
+identity during a suspended instruction. The mixed-mode executor validates
+TARGETINFO, KEYREQUEST and destination permissions in architectural order,
+assembles the public report body and commits the prepared store. The platform
+supplies the processor-specific key derivation and local report MAC. The same
+EPC bank owns the contents, permissions and tracking result of each SGX2 page.
+EACCEPTCOPY publishes a page and its access rights together after both operands
+have been checked. For EREPORT2 the executor assembles the report and submits its
+authentication prefix to the platform. EVERIFYREPORT2 checks the CPU security
+version before authenticating the 224-byte prefix. EGETKEY256 requests a distinct
+32-byte key derivation.
+[Wide keys and reports](x86-sgx-transfer.md#egetkey256-and-ereport2) · [Software SGX1](x86-sgx-transfer.md#software-sgx1-enclave-execution) · [SGX2 page operations](x86-sgx-transfer.md#sgx2-dynamic-enclave-pages)
 
 Faultable IRET and RETF reuse the same continuation
 return and descriptor templates through that concrete evaluator. Their bound
@@ -2945,9 +2969,15 @@ LowIR facts without inventing live-in register values. Exact ordinary scalar
 loads share `readImmutableImageScalar` with MedIR: only uniquely mapped,
 immutable data or supported instruction storage without overlapping fixups
 can supply bits, and pointer-width address candidates retain their separate
-relocation proof. Cold reads charge the image metadata inventory against the
-existing evidence budget; repeated reads cache successes and failures within
-one CFG build. An unaffordable read leaves arithmetic-only proofs usable.
+relocation proof. An image that runs at its link address
+(`BinaryImage::LoadsAtLinkAddress`) holds every address it stores unchanged,
+and the walk only follows a value to the code it names, so there
+`readImmutableBranchScalar` returns those candidates too: the Go 1.20 and
+1.21 runtimes index an absolute table with a constant (`mov $5, %ecx; lea
+table(%rip), %rdx; jmp *(%rdx,%rcx,8)`), and the jump becomes a branch to the
+label its word names, which must still be a decoded instruction start. Cold
+reads charge the image metadata inventory against the existing evidence
+budget; repeated reads cache successes and failures within one CFG build. An unaffordable read leaves arithmetic-only proofs usable.
 If ordinary constant propagation cannot resolve a target, a bounded,
 straight-path symbolic query may prove that its full-width scalar expression
 is constant for every input. `LowScalarSymbolic` shares integer semantics with
@@ -3046,9 +3076,15 @@ relocation-proven pointers outside the code hold, which are roots of the
 function already. A jump that reads its table through an exact field takes only
 the labels of that table's run, which ends where another field of the code
 names an address. An edge is kept only where every callee-saved register the
-label's code reads before writing has been written on every path to the jump:
+label's code reads before writing has been written on every path to the jump
+(under the image's calling convention, so Win64 counts `%rsi` and `%rdi` too):
 a table has words its index never selects, and following one must not turn a
-register the caller keeps into an input of the function. Jumps are decided in
+register the caller keeps into an input of the function. A jump through a
+table of its own labels goes to one of them whenever control reaches it, so
+when every label reads such a register, the reads are the program's own
+(gimli's `FileEntry::clone` stores the `%r15` its prologue saved as an unused
+payload): that jump keeps its whole table, and the function's table jumps stop
+testing those registers. Jumps are decided in
 the order control reaches them and the result is checked once more as a whole.
 `LowFunc::ValueDispatches` holds the result beside the recovered tables,
 because it recovers none; MedIR lists it with them, marked
@@ -3059,9 +3095,55 @@ that names no kept label fails as loudly as before. The comparison needs every
 label as a number. HighC prints the image's words as numbers already. The LLVM
 mirror of a relocated slot that holds such a label keeps the label's original
 address as a plain integer for the same reason: LLVM defines no comparison of
-block addresses, and an optimizer may give two labels one. The proof-based
+block addresses, and an optimizer may give two labels one. A linked AArch64
+Mach-O executable reads its label slots after dyld has applied the image slide.
+When recompiling a function into that image, the emitter compares each loaded
+label's offset from the original function entry with the corresponding case
+offset. Both addresses move together. The proof-based
 recoveries run first and are unchanged; a dispatch by value claims no table
 storage, no index and no relocation suppression.
+
+A linked image holds no relocation for a relative table, so that list is empty
+for a jump through one, and nothing may bound the jump's index: Rust compiles a
+`match` on an enum's discriminant read from memory to `lea table(%rip), %rcx;
+movslq (%rcx,%rax,4), %rdx; add %rcx, %rdx; jmp *%rdx` with no compare, since
+the type allows no other value. After the scalar recoveries,
+`CFGBuilder::recoverOwnLabelTableBranches` reads such a jump's target back
+through the blocks that are each the only way into the next, starting with
+the constants every path into the first of them leaves in a register (a
+table address hoisted out of a loop; a call keeps only what the image's
+calling convention preserves, which under Win64 includes `%rsi` and `%rdi`):
+the table's address plus its 32-bit slot,
+read from a read-only, non-executable section.
+The labels are the table's leading slots, up to the first slot that names
+anything but code of the function, an instruction start of one linear decode
+of it, and no address inside an instruction recursive descent already decoded.
+The linear decode is kept only when every instruction recursive descent decoded
+in the function is one of its starts. Nothing proves how many slots the table
+has, so no index domain is claimed; a slot read past the table's end names
+code the machine would run for that index too, and only adds an edge. A jump
+whose index domain ran out of evidence still dispatches, since the dispatch
+claims no domain; one whose table evidence, or its function's marker evidence,
+ran out is left opaque. The labels are published as the jump's targets so that
+the code they reach is decoded, and a jump there through another such table (a
+`match` after a `match`, or a loop unrolled around one) dispatches the same
+way, round by round up to `kMaxOwnLabelTableRounds`; the linear decode is made
+once and checked again each round. After each round every dispatch is read
+again on the grown graph, and withdrawn for good if its table read changed:
+code its labels reach can enter its blocks another way, with another address
+in the register. The resolver's fixed point is not run
+again: that would retry proofs whose evidence ran out and drop the
+incompleteness they recorded. `dispatchUnprovedBranchesByValue` then keeps an
+edge only where the
+same callee-saved-register test admits it, and withdraws all of them if it
+cannot decide. The table's address is no address of the lifted program,
+so neither is the jump's value, but the slot is the same number in both: the
+dispatch's selector occurrence is the LOAD of the slot and its case keys are
+the labels' offsets from the table (`CFGBuilder::OwnLabelTableReads`). HighC
+and the LLVM emitter bind that occurrence through the switch selector plan,
+and the default arm still traps. No resolver stage sees such a dispatch, so it
+never counts as a published table, and losing its labels loses no validated
+one.
 
 A direct branch, or the end of a block, can reach an address where the image
 maps no code: data, bytes the file does not hold, the end of a section.
@@ -4155,7 +4237,7 @@ DBI cannot be newer than Info. GUID and effective age must still match the PE.
 `PDBSectionIdentity.h` shares the native section checks: only a trailing
 resource/relocation suffix permits layout changes, and names and permissions
 must still agree. The name hint keeps its indexed GSI bucket lookup and does
-not construct a full debug context. NB10 retains its separate reader.
+not construct a full debug context. NB10 retains its separate reader. For Windows x64 and ARM64, a native PDB can authenticate an individual `void` or pointer return from an ordinary CodeView procedure. The scan requires an exact entry and a single executable contribution covering the whole procedure. Folded contributions and untranslated OMAP addresses provide no return declaration.
 
 `PDBDebugContext::inspect` owns manual PE/PDB validation. A missing CodeView
 identity allows machine- and section-checked inspection without changing the
@@ -5611,7 +5693,15 @@ summaries do on x64.
 A callee the
 pipeline does not decompile returns what its declaration says, as the C
 writers read it, so that a caller returning what a `void` routine left in
-RAX returns nothing too. A routine never returns where its name says so, as
+RAX returns nothing too. Its result read through an integer view,
+`(uint32_t)f()` where `f` is void or never returns, is the call alone: C
+converts no void expression, and nothing reads past a call that never
+returns. A routine a C library header declares returns what the header says
+(`libcResult`): `v = free(p)` prints as the call, and the copy read later is
+unknown, as for a routine the prototype tables declare void. The prototype tables answer for a routine's C name: i386 COFF links
+the Universal CRT's `_set_app_type` as `__set_app_type`, the C name of
+msvcrt's setter, so a symbol's C name is looked up before its own spelling.
+A routine never returns where its name says so, as
 the tables (`isNoReturnFunction`) or a `_Noreturn` prototype
 (`resolvePrototype`) do: an import, a symbol, or an export the image's own
 code calls (`NoReturnTargetIndex`). Its declaration query uses
@@ -5786,7 +5876,20 @@ its range, neither reading a result (`declaredNoValue`). A `__finally`
 funclet left whatever its last statement put in the result register: x64 and
 ARM ones printed it as a result, and ARM64 ones, where a path leaves it
 unknown, as a placeholder (the EH corpus's ARM64 images printed 408 and
-print 60).
+print 60). The directory's word that a function is a filter decides the
+other way: the runtime calls it as a `PEXCEPTION_FILTER` and reads the LONG
+it returns to choose whether the `__except` arm runs, although nothing in
+the image reads it. Void, such a filter made `__except (filter())` no C
+(the Windows ARM and ARM64 `xframe_eh_dll` probes). A filter's result can be
+written blocks above its return: clang-cl's ARM64 `mov w0, wzr; b count`
+hands EXCEPTION_CONTINUE_SEARCH back through a tail-called body that never
+writes w0. Where neither the return's block, its PHIs nor its predecessors
+write the integer return register, MedDCE keeps the definition that reaches
+the return on every path (`seedReachingDef`); the walk over that block and
+its predecessors alone deleted the write, and the return printed a
+placeholder. An ARM32 filter whose result survives a call to a routine that
+leaves r0 alone still prints one: only x64 summarizes which registers a
+callee writes.
 
 A result is no wider than the bytes every return defines (`MedTypePass`'s
 `DefinedLowBytes`): `mov al, 1; ret` over a RAX no argument set returns one
@@ -6374,7 +6477,11 @@ register System V keeps. It merges or moves none, since a call may change the
 goroutine. Every arm64 Go function reads R28 so, before the internal ABI too:
 Go has kept the arm64 goroutine there since its port, where x86-64 kept it in
 thread-local storage until R14 took it. C reads the register itself, as `getg()` does; `runtime.canpanic`
-read each `getg().m` as a trap. A call through a func value passes the
+read each `getg().m` as a trap. The instruction comes from one place
+(`goRegisterRead`): the LLVM emitter runs it as inline assembly, HighC prints
+it in an `asm` statement, and LLVM C prints the inline assembly it is given as
+HighC does; x86 printed it as an MSVC block, `__asm { movq }`, that set
+nothing. A call through a func value passes the
 value's address in RDX (R26 on arm64, `goClosureContextRegister`), through
 which a closure reads what it captured, so the incoming value of that register
 is the closure context (`defineGoClosureContext`,
@@ -6719,7 +6826,11 @@ RDX after. An indirect call returns
 every result up to the last register its caller reads (`modelGoCallResults`):
 the call produces them packed, each result register the call left is defined
 from its field, in every block and through PHIs, and HighC prints the record
-(`t = ((struct nd_record_r2_u64_u64_e (*)())f)(...); t.field_1`). Modelled
+(`t = ((struct nd_record_r2_u64_u64_e (*)())f)(...); t.field_1`). The
+local holding such a result is declared with the record, though the IR still
+carries its bytes packed as an integer: a slice of it prints as the member it
+starts (`t.field_0`), one per register in order, and a slice across members
+refuses the function, as C converts no record to an integer. Modelled
 with RAX alone, an interface's data word (`call [rdx]; mov [rsp+8], rbx`)
 printed a placeholder. Its floating results (X0-X14, arm64 F0-F15), which Go
 numbers apart from its integer ones, follow those in the record, each a
@@ -7194,6 +7305,21 @@ reads Go's results where the unit's `DW_AT_producer` records `regabi`
 Where the DWARF states nothing, the lift's recovery decides, as it does without
 DWARF. A unit built with the stack ABI returns no register value. Results are
 never parameters.
+
+A unit built with line tables only (rustc's `-Cdebuginfo=1`, the level of the
+Rust standard library; clang's `-gline-tables-only`; gcc's `-g1`) names its
+functions and records the type of none: no subprogram has a `DW_AT_type`, a
+prototype, a parameter or `...`. Read as full DWARF, each of its functions
+returned nothing and took nothing, so its callers passed it no argument and
+every parameter it reads printed as an unknown value, and its result was lost
+(`__rust_alloc` forwarding `__rdl_alloc`'s pointer became a void call). The
+loader asks the unit first (`unitDescribesSignatures`): where no subprogram of
+it records a signature, a function that records none itself, directly or
+through its declaration or abstract instance, states nothing about its return.
+Without an authenticated return state its declaration binds no argument
+(`hasFixedPlatformCallDeclaration`), and the lift's recovery decides, as it
+does without DWARF. A unit built with `-g` keeps every declaration, `void
+f(void)` included.
 
 Go's parameter list names no positions either: a string takes two registers.
 The DWARF parameters bind nothing (`bindDebugParams`), and the C writer prints
@@ -9123,7 +9249,9 @@ take their bodies from the landing pad, as the pad runs for each clause's
 selector (`attachItaniumHandlerBodies`); `__cxa_begin_catch` becomes the catch
 parameter and `__cxa_end_catch` the end of the catch. A pad whose code this
 cannot follow exactly, or that also dispatches an enclosing try's clause,
-keeps the region in its commented form with the pad in place. The pad's
+keeps the region in its commented form with the pad in place. That form
+prints its body as any try body: a trailing jump to the code after the
+region is left out, as goto-target collection leaves its label out. The pad's
 copies of the exception are followed through the frame (`ExceptionTrack`): to
 a slot it is spilled to, through a variable holding that slot's address, and,
 in a frame too large for an immediate offset, through a copy of the base
@@ -9785,6 +9913,35 @@ funclet's continuation tail back to a state of that try. The funclet gets no
 region of it, and the fallback view of a function under an IP-to-state map
 lists only the try blocks holding its own states and the cleanups those states
 run.
+The code a catch handler returns to is outside the try too, though MSVC leaves
+it in the try's state when it cannot throw (a reload and a RET). An x64 try,
+and every scope nested in it, ends where a continuation the lifter entered
+with the handler's frame begins, when only that continuation enters the code
+after it (`endCxxScopesAtCatchContinuations`). The region had held that code
+after the throw, where C reaches nothing, and the return synthesized after the
+try read a value nothing set. In a function built for synchronous exceptions
+(the FuncInfo's EHs flag) the try also ends there when no code after the
+continuation calls: only a call raises a C++ exception, so the other arm of a
+branch that shares the continuation's epilogue, which the IP range takes in as
+well, stays out of the try instead of turning it into a fallback region.
+An x64 FH4 handler map names its catch's continuations itself; its funclet
+returns which one. The CFG builder makes each continuation in the parent's
+range an ordinary root, which MedSSA would enter with the entry stack pointer,
+so a reload read the caller's frame: parameters the function does not take and
+a store past the end of its frame. Root discovery publishes each one as a
+continuation entry of its catch (`LowCxxContinuationEntryEvidence` with no
+RETURN), as for an address an FH3 funclet returns, and MedSSA proves the frame
+it runs in. A continuation the code also takes the address of, by a
+relocation or a LEA, keeps the ordinary root alone.
+A try whose body ends in a throw or a return never completes, so no return is
+synthesized after it. A continuation the try falls into prints after it; any
+other one, after a return or another continuation, gets a label, which says
+the runtime resumes there unless a jump (an attached catch body's) names it.
+Every continuation is a dispatcher entry to control-flow cleanup, which
+otherwise drops code no jump reaches, and a labelled one is an entry to value
+availability, as a landing pad is. If/else structuring no longer drops what
+follows a throw when a block starts there: the continuation's own value is
+not the other arm's.
 The fixed LLVM C++ prologue has its own COFF decoder. It authenticates the
 saved-register prefix, allocation, all node fields and six-byte FS publication.
 `RegistrationChainInfo` owns translation from runtime EBP to the source frame;
@@ -9808,7 +9965,13 @@ proofs. The Low-to-Med boundary retains lift coverage, and unresolved indirect
 branches still prevent a cycle from establishing the contract. The PE leaf
 pre-screen follows direct branches within its decoded-byte budget; it does not
 infer a call effect from an adjacent entry marker and does not follow data as
-executable code.
+executable code. An i386 function that stores to fs:[0] links a registration
+node, whose handler can catch a throw and resume the function where its graph
+shows no edge: without a complete registration state proof, both proofs
+refuse it (`mayLinkX86ExceptionRegistration`). clang-cl's C++ code links such
+nodes with no table naming the handler; proven never to return, a function
+that throws and catches took its callers' code after the call with it, `main`
+and the CRT start-up's use of its result among them.
 
 AArch64 packed-function discovery admits entry-marker candidates after a block
 end and excludes forward conditional targets collected in the same executable
@@ -11471,6 +11634,10 @@ Their bounds describe the exact index occurrence used by the table load,
 including any subtraction or shift already performed. Source-label
 normalization must not adjust those bounds again: it belongs only to case-label
 recovery. Reapplying it can silently remove a reachable final case.
+When arithmetic is distributed over the incoming states of a loop, a
+normalized arm can be newer than the selector expression used to search for
+reciprocal division. The bounded SAT query checks that arm directly. A
+reachable out-of-range state prevents publication of the table.
 A loader-normalized absolute table may use the same exact, point-sensitive
 finite-domain proof as a relative table. The physical pointer run supplies a
 read ceiling, not a selector bound. An AArch64 indexed load whose address
@@ -11622,14 +11789,17 @@ A writer that copies an extended narrower value hides the extension: MSVC's
 ECX guard's lane names an opaque RCX occurrence. When neither identity binds
 such a lane, both queries retry rooted at the narrower value the lane carries
 unchanged, found through whole-width copies and extensions in the guard's
-block. The resolver still proves both, the narrow-lane bound check keeps the
-domain below that value's sign bit, and a failed retry changes nothing.
+block. The resolver still proves both, and a failed retry changes nothing.
 A narrow bound past the sign bit, such as GCC's `cmpb $0xb8, %dl; ja` before
 `movzbl %dl, %esi` in sqlite3VdbeExec, stands only when every index leaf of
 the selected guards reaches the table index zero-extended: a structural leaf,
-or one whose identity query also holds with sign extension excluded. Those
-queries spend a copy of the account, so a lane they cannot prove fails as
-before; a sign-extended lane keeps the dispatch unresolved. A compared byte
+or one whose identity also holds with sign extension excluded. That identity
+is the one that bound the leaf: its index query, the extended lane's query,
+or the lane source's. pcre2's set_start_bits compares the low lane of the
+register `movzbl` loaded and indexes with that register, a leaf only the
+extended lane binds. Those queries spend a copy of the account, so a lane
+they cannot prove fails as before; a sign-extended lane keeps the dispatch
+unresolved. A compared byte
 copied into the index's own lane before the compare (`mov %dl, %al`) is the
 index only when the index has that width or a later zero-extend covers the
 whole index: otherwise the index keeps its earlier upper bits, which no
@@ -11644,7 +11814,35 @@ predecessor's operations followed by its own, for at most
 `kMaxJumpTableGuardFlagSearchBlocks` blocks. This only proposes syntax: every
 definition unfolded there keeps its all-path definition query, so a second
 path into the block refuses the guard, and an index written after the compare
-is no longer the compared value.
+is no longer the compared value. A compare of a narrower low lane of the index
+register that the block never writes walks on the same way to the lane's
+definition, whose extension ties the lane to the index. sqlite's
+`sqlite3VdbeRecordCompareWithSkip` loads a byte with `movzbl`, bounds it with
+`cmp $9, %eax; ja`, and three blocks later with `cmp $6, %al; ja`, then
+indexes with `%rax`. Without that definition the lane was an unknown leaf, the
+dword guard admitted ten slots, and the dispatch stayed unresolved. The walk
+serves only a guard whose branch reaches the index's block, directly or by
+falling through blocks that only it enters and that leave the index register
+alone, and it keeps the blocks it walked only once the definition is in view.
+libzstd's sequence decoder also compares `%dl` after a shift, long before a
+dispatch that indexes with `%rdx`: that compare keeps the syntax it had,
+since unfolding it into the shift makes a condition the proof cannot use.
+The structural rule that a compared lane is the index looks for the lane's
+zero extension the same way: when the compare's block writes no byte of the
+register, it follows the blocks each entered only by falling through from
+the one before, and no call may run between the extension and the compare.
+It stops at a block also entered another way, as a function entry or a
+root of the proof such as a relocated label or a landing pad: that entry
+skips the extension, and no all-path query checks a structural leaf.
+Such a compare of the index lane also decides which view the proof keeps,
+since guards over different widths share no symbolic index: a full-width
+guard wins only when one of them is such a compare too, or no guard is.
+A routine of bash's command printer loads a field with
+`movl 0x18(%rbx), %eax`, tests `(%eax - 4) & ~4` on the full register and
+branches away on 4 and 8, and bounds `%eax` by twenty in the next block.
+Keeping that full-width test alone left two holes and no bound; the
+compare's view now bounds the dispatch, and dropping the test only enlarges
+the domain.
 The address-role proof takes a table load's scale from the role's own index
 occurrence first. An AArch64 extended-register operand widens the index into
 a temporary the same instruction scales. An x86 32-bit write widens it into
@@ -11720,14 +11918,16 @@ When separate predecessor arms guard one selector, scalar comparison literals
 can propose a finite envelope even though no single guard dominates the load.
 The joined-domain query must prove every incoming value and a dense prefix;
 the proposal supplies no table capacity or range authority. That envelope may
-reach 128 values, where an ordinary finite set stops at one 64-bit word. Each
+reach 255 values, where an ordinary finite set stops at one 64-bit word. Each
 arm's solver proves the envelope, then reads one feasible coordinate per call
 from a model and excludes it; members an earlier arm proved are excluded
 first. The calls therefore follow the members, not the proposed envelope, and
 an unrelated wide literal elsewhere in the function costs a few calls. bash
 enters a 97-case dispatch this way from a zero byte that skips its range
-guard. The ceiling stays below a byte lane's 256 values, so a byte read on an
-unguarded path is a counterexample rather than a domain proved by width. A dominating
+guard, and pcre2's set_start_bits a 173-case dispatch whose two entry paths
+each compare the opcode with 0xac. The ceiling stays below a byte lane's 256
+values, so a byte read on an unguarded path can be 255, a counterexample
+rather than a domain proved by width. A dominating
 equality, or a dominating signed upper bound, that is not itself an unsigned
 dense prefix does not discard those predecessor ranges: the same query proves
 the prefix and keeps the dominating edge constraints. A dominating range that
@@ -11879,7 +12079,11 @@ when a data address inside it is resolved (`InCodeObjectAddr`), its slots
 becoming the mirror's relocatable fields and its bytes copied from the
 segment; the read GEPs into it at the slot's offset. A segment within the
 limit keeps its whole-segment mirror, and every code pointer in the run must
-still resolve to a lifted owner or the emission fails closed.
+still resolve to a lifted owner or the emission fails closed. A run whose
+relocated slots already passed the mirror's checks returns its mirror at once
+(`VerifiedCodePtrRuns`): the checks read only the image and module state fixed
+before any function is emitted, and walking every relocated slot of the image
+to find the run's own cost each later lookup of the run that much.
 An identity-matched RSDS PDB can also supply a read-only storage interval
 through `DebugContext::readOnlyDataRegion`. `PDBDataContributions.h` indexes
 the linker's [section contributions](https://llvm.org/docs/PDB/DbiStream.html#section-contribution-substream)
@@ -11934,6 +12138,13 @@ Index constraints visit every structural block before producing a bound.
 When the block count alone exceeds their existing node budget, the shared
 query refuses immediately rather than repeatedly allocating doomed indexes.
 This does not change which constraints the bounded proof can establish.
+Both proofs read one view of the whole function: its blocks by id, the
+block of each operation, each block's predecessors, the blocks an
+exceptional edge enters and each value's definitions
+(`MedLLVMIndexConstraint.h`). emitFunc keeps the view of the function it
+emits, so a function's table loads build it once where each built it again;
+each proof still charges the walks the view stands for to its own node
+budget, so a kept view proves exactly what a fresh one does.
 
 Exact frame reload proofs use the shared write transfer to walk backward from
 one LOAD. Every path stops at its nearest full-width STORE or invalidating
@@ -12536,6 +12747,40 @@ identity or source ABI. Successful classification emits an explicit
 successorless `INDIR_BR`. An unresolved transfer without a usable switch
 remains an explicit failure path.
 
+An x86-64 candidate has no link register to restore: its caller's CALL left
+the return address on the stack, so `restoredX64IndirectTailFrames`
+(`X86/IndirectTailFrameX86.cpp`) requires every reaching path to leave RSP at
+its incoming value. The proof follows what each register and temporary
+derives from the incoming RSP: pushes, pops, constant adjustments, LEAVE and
+copies through RBP or a temporary carry an exact offset, and any other
+operation of a derived value, a partial or guarded write and a disagreeing
+join keep the derivation and lose the offset. A call keeps RSP and the
+registers both x86-64 conventions preserve. Landing pads and other roots
+enter at an unknown offset. An unknown or nonzero offset keeps the indirect
+branch. A value read from memory, an argument or a call's result derives
+from nothing here, so a jump whose RSP derives from nothing on every path
+resumes saved state on another stack, as `gogo<>`, longjmp and a fiber switch
+do, and stays a tail call, as does PLT0's jump through the DT_PLTGOT slot the
+dynamic linker fills with its lazy-binding resolver
+(`RuntimeCallablePointerSlotKind::ELFLazyResolver`), which receives the word
+PLT0 pushes. Before the condition, a jump inside its frame through a
+relative table the resolver could not bound became a call of its case labels
+in a stripped library, which no relocation names the table in: liblzma's
+encoder, libjq, gawk, sqlite3Parser and bash each had one. The proof also
+follows which registers and temporaries may hold an address of the function's
+own code, or a value read through or computed from a table of them: a value
+an instruction computes from constants alone that is such an address, or
+that starts read-only data whose first 32-bit offset from it, or whose first
+word, names the function's code, and anything derived from one. Only that
+computed value counts, since a RIP-relative operand starts from the next
+instruction's address, which lies in the function. A call keeps only the
+preserved registers' marks. A jump to such a value stays within the function
+whatever its frame, so a frameless function's unbounded relative table no
+longer becomes a call of its case labels. Writable memory is no such table,
+nor is a slot the loader fills, such as a Control Flow Guard dispatch slot: a
+GOT slot names its PLT stub until the dynamic linker binds it, and the stub's
+jump through it stays a tail call.
+
 The CLI parses commands in `tools/neverd`, creates a `neverd_session_t`, and
 calls the public API in `include/neverd/sdk/NeverDCAPI.h`. Engine state lives in
 `lib/sdk/SessionImpl.h`; `neverd_session_load` selects a loader and builds a
@@ -12600,7 +12845,11 @@ The same bit proof projects narrow integer slices through wider producers,
 including binary80 payloads. Unread enclosing register bits disappear before
 the C writer evaluates an unknown value; a demanded unknown bit remains
 explicit. This does not remove freeze or poison promises, discard full-word
-observers or enlarge the proof's work and depth allowances.
+observers or enlarge the proof's work and depth allowances. A PHI is sliced by
+slicing each incoming value at the end of its predecessor, once for each
+predecessor block: a block that reaches the join on several edges, as two
+switch cases with one target do, gives every edge that one slice, as LLVM
+requires a PHI's entries for one block to agree.
 Return-only joins select their PHI operands on the original incoming edges in
 that clone. The writer can then print an edge-owned `return` directly, avoiding
 a shared status temporary and jump label. This bounded normalization duplicates
@@ -12936,7 +13185,14 @@ Its root is the entry stack pointer, a temporary no statement assigns, or a
 callee-saved register: a register the convention does not preserve holds an
 argument or what the caller left there, never the frame (`[r9+8]` in Go code
 named the slot of another argument), while an EH funclet's EBP, R11 or X19 may
-hold its parent's frame.
+hold its parent's frame. Where the EH runtime calls no funclets (the
+Itanium, compact unwind, ARM EHABI and Go models of `ExceptionModel`), a
+frame pointer that a function reads without setting it is the parent's only
+inside an EH clause body printed in its parent. Anywhere else it is the
+caller's: a machine-outlined sequence or a cold part split from its
+function reads its caller's memory through it, and that read fails closed
+instead of naming a slot of its own (`ldur w0, [x29, #-0xa8]` read a
+`var_mA8` that nothing assigned).
 Failed proofs retain ordinary address expressions instead of inventing frame
 members, and each query observes the current aliases and frame layout.
 Typed pointer offsets and frame overlays also reject unrepresentable signed
@@ -12950,7 +13206,11 @@ Addresses print as the member holding them: `(uintptr_t)&stack_storage.var_m48`,
 `(CStringT*)&stack_storage.var_m48` for a pointer parameter, or
 `&stack_storage.var_m48[8]` inside an array. Frame aliases print the address
 they hold at each use, so a frame pointer joined across a try's normal and
-exceptional edges is one address and never a variable. A 16-byte integer that
+exceptional edges is one address and never a variable. So does every other
+printer of a variable, a call argument typed by its callee's declaration and
+the object of a virtual call included: each asks `placeVarText` and
+`frameSlotVarText` what the variable names before it prints its name, as
+`exprStr` does. A 16-byte integer that
 no member may hold at its alignment is one copy of its bytes:
 `__builtin_memset(&stack_storage.var_m50, 0, 16)`, or a `__builtin_memcpy` from
 a fresh carrier of its exact width. A member keeps the slot's name from before
@@ -13726,7 +13986,19 @@ those slots shows they are no arguments (an -O0 spill near the call), so they
 end with it.
 That count is the named parameters of a variadic callee and zero for a callee
 nothing describes. Below it the callee reads the register, and the unknown
-value stays. The named count of an AAPCS64, Windows ARM64 or AAPCS32 variadic
+value stays. On System V x86-64 a direct callee nothing describes also ends
+its integer and floating registers at one that every way into the call
+leaves holding either such a leftover or the value the register entered the
+function with where no parameter arrives, and some way the former: neither
+the function nor its caller set it for an argument, and a compiler sets each
+argument of a call on every way to it. A write on any way keeps the
+register, since one call instruction can serve calls of different arity
+(`printf("%d", x)` and `printf("hi")` cross-jumped), as does a parameter's
+incoming value, which the function may pass on. sqlite's `parse.o` called
+`sqlite3ErrorMsg(pParse, "too many terms in compound SELECT")` with two more
+unknown values from such joins, and `printf.o` passed `sqlite3_value_int64`,
+which takes one pointer, two.
+The named count of an AAPCS64, Windows ARM64 or AAPCS32 variadic
 routine comes from its register save area, which spills the argument registers
 from the first unnamed one to the last (`MedFunc::VariadicFirstRegister`).
 Windows ARM64 has no va_list record: va_start spills x(first) through x7 to
@@ -14180,7 +14452,14 @@ blockaddress(...)` for an address inside a function's code). So is one whose
 source requirements, checked before any rendering, fail (`c-emission-failed;
 immediate original memory requires a runtime GPR value or a complete
 occurrence-bound image span`): no rendering reads it, and its callers call it
-as a function outside the unit. Before any C, a body the LLVM emitter refuses,
+as a function outside the unit. So is one whose IR fails verification, as
+given or after the C source passes (`c-emission-failed; IR verification
+failed: PHI node has multiple entries for the same basic block with different
+incoming values!`): a private copy of the module declares it, and the unit is
+written from that copy, so no pass sees the broken body again. IR the
+verifier rejects for anything else, and IR a view of one function cannot
+leave out, fail with `C emission failed: LLVM IR failed verification`; they
+no longer print an empty unit. Before any C, a body the LLVM emitter refuses,
 for a stale code or data address, for an FS/GS offset or REP count it cannot
 rebuild as a raw integer (`refusing raw-integer reconstruction`), or for a
 resolved call its module cannot reconcile, no longer discards its whole shard:
@@ -15652,12 +15931,17 @@ since its lanes are not independent, and prints as the header intrinsic that is
 the same operation (`NativeVectorCall.h`): arm_neon.h's by lane type and width
 (`vqshlq_s32`, `vqshrn_n_u16`, `vmull_p8`, `vmulxq_f32`, and the AES, SHA and
 SM3/SM4 forms), and the x86 headers' string comparisons, MPSADBW, PCLMULQDQ,
-VPERMD and SHA-1 steps. Each vector operand is cast to the header's type and
+VPERMD, SHA-1 steps and AES-NI rounds (`_mm_aesenc_si128`; the LLVM emitter
+splits a VAES operation into 128-bit lanes). Each vector operand is cast to
+the header's type and
 the result back to the C vector the value has. A count or lane selector the
 header takes as a constant has to be one, in the header's range, the AArch32
 forms' vector of negated counts included; the carry-less product of two 64-bit
 polynomials goes through `vreinterpretq_u8_p128`. A call with no entry is
-refused as an unsupported vector instruction. An x86 function names the target
+refused as an unsupported vector instruction, as is vector local storage: a
+unit that names what it leaves out leaves out the function that holds it, and
+its callers call the declaration, whose vector signature C must still write.
+An x86 function names the target
 feature the header declares each of these with too; an ARM unit builds for a
 processor that has the instruction, as its HighC does.
 
@@ -16315,6 +16599,20 @@ writes. Signed, memory, narrow and unaudited encodings remain native requests;
 V1's admission remains unchanged. LLVMC inline assembly uses its exact operand
 contract, including values saved before a branch or guest-memory overwrite.
 Ordinary-call argument inference must never truncate assembly operands.
+RDRAND and RDSEED, which MedLLVM runs as `rdrand $0; setc $1`, write the value
+and the CF byte into the call's two record fields, as HighC writes them
+(`renderX86RandomCall`), and a draw nothing reads still runs at its width.
+x86 assembly LLVM C has no C for prints as an MSVC block, which spells the
+instruction as written (`__asm { serialize }`), with an immediate it takes as
+its one operand spelled as its integer (`__asm { int 0x2C }`). One with any
+other operand, or with a result something reads, refuses its function
+(`unsupported x86 inline assembly in C: rdpru`), as it would print
+`__asm { rdpru selector }` and leave the result unset.
+
+INVPCID, which the LLVM emitter runs as `invpcid ($1), $0` for the source's
+`_invpcid(type, descriptor)`, prints as that intrinsic in both C routes
+(`X86InvpcidSource.h`), and its function names the `invpcid` target feature
+Clang's header declares the intrinsic with.
 
 The lifter owns exact byte/detail audits for CR8 moves, LFENCE, segmented MXCSR
 accesses, non-LOCK memory bit tests and legacy register PXOR. Control-register
@@ -18798,6 +19096,13 @@ load, then captures the value before any stack change or return-address store.
 Memory-call slot addresses never stand in for loaded callees; immutable reads
 and initialized guest-memory values still require the existing bounded proofs.
 
+`SpecializationContextRegisterOmissionHint` removes one automatically promoted
+register field from the context key at one physical cursor. Explicit control
+registers keep their key identity. The register remains in symbolic state and
+control projection, and the ordinary fixed-point and edge proofs must still
+complete before the graph can be published. The hint supplies no value, loop
+bound, memory separation or return target.
+
 At the explicit machine-state source boundary, guest code and data addresses
 remain their original numeric values, including scalar register outputs that
 observe them. Neither C backend may rebind these values to generated global
@@ -18825,6 +19130,22 @@ singletons under the same reachable predicate. A complete masked domain is
 omitted as an unconstrained factor only after the shared bit-origin proof
 establishes independence from the predicate and all other columns. Marginal
 domains alone never authorize a Cartesian-product assumption.
+
+`SpecializationControlTargetHint` supplies sorted candidate values at one
+physical indirect transfer, including a native return. It is a precision
+request, not a control-flow or environment declaration. When structural
+targets are unavailable, the core proves under the current path that no
+target lies outside the candidates before trying their guarded edges. An
+incomplete or inconclusive candidate set falls back to ordinary finite-value
+enumeration; an exhausted proof or an unproved edge cannot publish a partial
+graph. Hint sites, values, symbolic construction and solver work have separate
+bounds. `ProvenControlTargetHints` counts successful path-specific coverage
+proofs at the final indirect transfer, not distinct sites, early native-return
+checks or source-level certificates.
+The physical native-return gate uses the same coverage check before trying
+finite-word enumeration. Its later indirect transfer still checks each
+candidate against the current path and admits only feasible edges. A hint
+never fixes or preserves a stack word by itself.
 
 The temporary visited-node index uses a dense map. Serialization still follows the ordered traversal, so table growth and hash order do not change the key, variable renaming, or budget charges.
 
@@ -19478,7 +19799,7 @@ for the 12-cell backend grid. See the [testing guide](testing.md) for commands.
 
 ### Experimental RISC-V and PowerPC ELF analysis
 
-The ELF loader admits little-endian RV32I/ILP32 and RV64I/LP64, classic PPC32
+The ELF loader admits little-endian RISC-V ILP32, LP64, ILP32D and LP64D, classic PPC32
 System V, and PPC64 ELFv1 and ELFv2 in either byte order. On PPC32 the runtime
 jump table identifies the secure PLT's pointer slots or the classic BSS-PLT's
 executable entries. For a secure PIC stub, MedIR binds the call to a slot
@@ -19493,7 +19814,7 @@ reaching r2 and carries its saved value through the return edge. For ELFv2,
 reads the global prologue for its TOC and associates linkage stubs with
 eight-byte jump slots. MedIR checks the register required at the selected
 entry and tracks the native save and reload at 24(r1).
-RISC-V extension evidence belongs to the image. Decode,
+RISC-V extension evidence belongs to the image. The double-float ABI uses `fa0` through `fa7` for named floating arguments and `fa0`/`fa1` for results. Source placement also handles mixed scalar records and the integer convention for unnamed arguments. Decode,
 lift and function discovery share the physical instruction size and
 control-transfer semantics.
 Both families feed the existing LowIR, ABI recovery, HighC and LLVM backends.
@@ -19730,6 +20051,8 @@ file and guest-process execution remain separate capabilities.
 [MIPS profiles and native output](mips.md#native-llvm-output).
 
 ## Where to edit
+
+`lib/model` owns seekable local model inputs, storage ranges, template findings, graph inventories and compatible-baseline comparison. The independent `neverd_model_scan_json_v1` entry point serves the explicit CLI scan and the workbench worker before any native image session is loaded. See the [model report](model-scan.md).
 
 Some lifters share instruction forms through local tables. PowerPC and
 RISC-V use integer opcode tables. MIPS uses
@@ -20453,6 +20776,8 @@ rejects.
 The shared `SourceABI` owner distinguishes a logical by-value record from its physical address carrier. Darwin ARM64 C declarations for six or sixteen doubles keep the complete record type and use an eight-byte integer-register or naturally aligned stack carrier, independently of floating argument registers and the x8 result pointer. ABI equality and projection batching retain this distinction, calling convention and parameter roles. Partial, overlapping, incompatible or stale carriers are rejected. This declaration alone does not bind LowIR calls, project entries, emit HighC calls or authorize frame borrows: those require a separate copy-storage proof. Compiler and native ABI tests cover register exhaustion, stack packing, arbitrary floating bits, copy mutation isolation and independent indirect results; they are not a complete `setTransform:` recovery test.
 
 Debug signatures name recovered parameters by where they arrive, never by position. `SourceParameterPlacement` places each source parameter under the ordinary convention of its target: System V x86-64, Microsoft x64, AAPCS64 and i386 cdecl/stdcall, each in its own file. It returns the registers and stack slots that hold each parameter's pieces, and the hidden result pointer. HighC binds a recovered parameter to the piece at its register or entry stack offset; an i386 stack parameter's offset counts from the lowest stack parameter number, since MedABIPass numbers the stack parameters before it promotes a register parameter a call passes on. LLVM-C binds its arguments the same way, through the binding the two writers share (`bindDebugParams`, `lib/backend/c/DebugParamBinding`): the LLVM emitter records where each argument arrives in the `neverd.parameter-sites` function metadata, its register or the MedIR parameter index that numbers its stack slot. An argument of no recorded place binds by position only while every parameter before it fills one integer slot, as in every convention, and an MSVC indirect result keeps its arguments' positions in both writers. A later piece is named after its parameter and byte offset (`p_8`), and the declared type applies only where the location holds the whole value as its bytes. A DWARF pointer is as wide as its unit's addresses, four bytes on i386 and 32-bit ARM, so the parameter after it is the next slot's. An i386 function whose DWARF says its parameters enter it in registers is placed where it says (`FunctionSym::ParamEntryLocations`, `placeEnteredParameters`): GCC passes a local function's first three in EAX, EDX and ECX (regparm), clang its first two in ECX and EDX (fastcc), and the rest follow in stack slots while every parameter before has a known place. No call to such a function takes argument types by position. Unoptimized code locates parameters only in their spill slots, so it binds by cdecl's. Placement stops at the first parameter whose place the rules cannot be sure of: a record whose passing the source does not state, a scalar wider than a register, a memory record of unknown alignment, or an Apple arm64 aggregate spill without a described layout. Later parameters keep their machine names, and functions of languages with their own conventions, such as Go, bind nothing. The DWARF loader gives parameter and result types alone a passing mode and scalar layout: C records pass by value, C++ classes as `DW_AT_calling_convention` states, and `_Complex` values as complex numbers. Rust records stay unknown, because Rust's own ABI and `extern "C"` pass some records differently. PDB records follow the Microsoft C++ ABI: i386 passes them as their bytes, while x64 passes them as their bytes or as an address in the same position. Call prototypes and argument casts still come only from signatures that map by position, whose parameters are all integers or all floating values.
+
+On 64-bit targets, LLVM-C keeps a declared 8-, 16- or 32-bit integer parameter when it binds to one wider 32- or 64-bit argument and every use truncates or masks the value to the declared width or less. The definition and declarations for direct callers use the same signed or unsigned type. A wider observation or a stored function address keeps the machine signature. Exact LLVM-type export also retains that signature.
 
 The shared `SourceFrameAnalysis` can check initialized private by-value copies at an original call when independent effect certificates describe the consumer and any complete indirect-result producer. It checks all reaching paths and loop backedges, exact active ranges, other argument aliases and later uses. Consuming a copy invalidates its initialization and saved-byte identities; a later read requires a new definite write. Initialization facts also expire on possible writes and frame release, while retained Swift scratch obligations remain intact. The query returns parameter extents only after complete frame restoration; it grants no machine identity, SDK effect, call binding or source-publication permission. Tests include branches, loops, partial writes, aliases and retained scratch; native ARM64 fixtures with real ObjC/CALayer reject reads of consumed copies and accept independently initialized disposable copies.
 
@@ -22046,6 +22371,10 @@ The version-3 conditional result-object profile adds a nullable RAX result whose
 
 Version 4 extends that conditional result-object contract with sorted, disjoint absolute exclusions. For every normal return with a nonnull result, the entire exact result object must miss each declared range; a null result grants no object extent. The x64 owner validates and hashes the ranges, while the common evaluator assumes the declared relation at each fresh result and reestablishes it at successor nodes. A complete current absolute cell inside an excluded range survives a write only after the same write is proved contained in the current nonnull object. Other cells retain ordinary per-write alias checks and conservative invalidation. These ranges are caller-supplied preconditions about every invocation, not facts authenticated by a single observed address or an image section. Raw integrity binds them, but ordinary source and native proof consumers still reject the conditional call domain.
 
+Version 5 is a separate extension of the version-2 frame-span relation for explicit caller-frame outputs. Earlier preserved frame spans are optional; an empty list preserves none below the ordinary outgoing call area. Each declared full-width x64 argument pointer must be proved an exact entry-frame offset at every call occurrence, and its bounded byte span of at most 1,024 bytes must fit the declared frame. Normal return gives every byte in those spans a fresh unconstrained value after the ordinary call forgetting; unchanged old values remain permitted. Overlapping saved-pointer facts and the opaque entry caller-word fact are retired; live native return locations remain live, with their changed contents subject to later target proof. The x64 owner validates and hashes the argument registers and extents, and raw validation binds them to each retained call marker. This is a caller-owned conditional effect for every invocation, not an inferred import prototype or a concrete observation. Incomplete pointer proof, an out-of-frame output or an earlier span overlapping the outgoing call area refuses recovery. Source and native adapters still reject the raw call event.
+
+Version 6 also admits explicit output pointers passed in complete outgoing Win64 stack argument words. The x64 declaration names sorted eight-byte-aligned offsets beginning after the 32-byte home area, wholly within the declared outgoing area. At each invocation the common evaluator first proves the argument word's exact entry-frame address and current complete materialization, then loads its live pointer and proves the entire output extent lies in the entry frame. The existing fresh-output transition applies only after these proofs. Missing or stale argument bytes, imprecise pointer values, and out-of-frame outputs refuse recovery. Stack offsets and output extents are included in the raw declaration digest and validation budget. This remains an explicit conditional callee-effect premise rather than an inferred import prototype.
+
 Within one specialization node, a proved nonnull result may be reused for later stores because path constraints only accumulate. The cache is keyed by the fresh object root; a later invocation at the same static call site receives a new root and cannot inherit the old proof. A must-nonnull fact projected across an edge is also valid for that node's current root.
 
 A write with a symbolic result-object offset can use the same separation only after the solver proves its complete byte extent is inside the exact current object. The nonnull case uses the declared object/frame disjointness. If nonnull is not proved, an `EntryFrameBounds.ExcludedAddressRanges` premise covering `[0, object size)` must also separate the possible null-result write from the frame. Without either a nonnull proof or that explicit low-range exclusion, the ordinary alias proof remains mandatory. No null-page layout is inferred from the image or a concrete run.
@@ -22057,6 +22386,18 @@ Version 2 of this conditional relation can explicitly preserve sorted, disjoint 
 For declared memory JMP exits, `NativeStackControl` converts the authenticated constant-slot form into an eight-byte runtime load followed by the physical transfer. The slot address is not the target PC. Its scratch carrier must be disjoint from original operands, effects and reserved temporaries; the expanded operation count and digest are rebound while the original evidence stays intact. Direct and register jumps retain their value semantics.
 
 `ProveStoreReturnSlotSeparation` also proves preservation of individual live native return cells across ordinary non-frame stores with 64-bit addresses. Each complete eight-byte cell must be disjoint under the current path. Only existing bytes in the accepted range union survive; gaps, unproved cells and other banks keep normal alias invalidation. Proof and preservation share the existing budgets and add no stack-ownership assumption.
+
+When a register has a complete entry-frame-relative offset domain on each
+incoming edge, specialization retains a conservative unsigned interval after
+the finite tuple set widens. An edge may carry that interval only across a
+syntactically exact modular displacement from its seeded register; a proven
+finite domain can replace it. The merged interval widens toward binary
+boundaries, and a full-width interval becomes unknown. A store can preserve a
+live native return cell from this relation only when its actual address is an
+exact displacement from the seeded register and the entire translated access
+interval misses that cell, including modular wraparound. Other stores keep the
+ordinary symbolic alias proof. These bounds come from predecessor proofs,
+never from observed runtime addresses.
 
 Current saved frame-address cells reuse this per-write separation proof. Successful proofs retain their materialized bytes and affine relations across ordinary or conditional writes. Later overlapping writes still invalidate those relations. Each cell is checked independently; no interval between accepted cells becomes protected, and no observation supplies a new alias premise.
 
@@ -23094,6 +23435,8 @@ The x64 adapter admits only the complete canonical `CPUID` bundle; the lifter in
 `EntryFrameLoadedObjects` separately declares complete eight-byte pointer fields at fixed entry memory addresses. Each field must lie inside a caller-declared absolute frame exclusion; that exclusion and nonfaulting field accessibility remain explicit environment premises. The field value is a fresh symbolic object root, bounded and disjoint from the entry frame in the same way as a register object. Initial seeding and per-node projections retain only current complete pointer words; an aliasing store or returning call can erase the fact. The declaration never supplies a concrete observed pointer, immutable memory, or a general store exemption. Raw integrity binds field addresses, extents and order. Machine-region source reads the declared field and checks the loaded object range before guest writes or queries; ordinary source and native proof APIs still reject the raw domain.
 
 Core retains exact root/offset relations through complete registers and frame spills, intersects them at joins and forgets overwritten or possibly corrupted relations. Fresh node roots restore only retained relations; lost entry bindings are never recreated. Physical frame addresses and native stack offsets remain frame-only. `ProveStoreFrameSeparation` separately proves that each complete executed write misses the frame, including wide, conditional atomic and full segmented addresses. Declarations grant no unchecked store exemption. Preparation, operations and symbolic nodes use existing budgets. Raw integrity binds every declaration field and order; an empty vector preserves the prior digest encoding. Ordinary source and native proof consumers still refuse this raw domain. Explicit machine-region source now checks each complete entry object against the nonwrapping entry frame before guest accesses, state writes or tape reservations. Symbolic recovery and the source guard share the inclusive root-bound calculation. First/last-byte comparisons retain adjacency and a last byte at UINT64_MAX; no accessibility, object-to-object separation or absolute-exclusion check is inferred.
+
+For a returned object, an exact register-to-STORE address difference can reuse a solver-proved object offset range from the incoming context. The whole access must fit the current declared object size, and the root must still be the one that established the range. Frame preservation also requires a proved nonnull result or an explicit frame exclusion covering the complete null-object range. A changed root, missing range or partial access falls back to the ordinary proof.
 
 Before original calls, `SourceFrameAnalysis` can observe proven private bytes on x64/ARM64 in a bounded, call-free, acyclic prefix. `observeSourceFrameBytes` authenticates immutable image loads without relocations; HighC and LLVM C show terminated text as comments without changing operations. Exact alignment guards remain active. These observations grant no ABI or native-rewrite authority.
 
@@ -24233,9 +24576,11 @@ SIMD import in `X64ContinuationAvxImage.h`. The LLVM terminal context intrinsic
 owns the final control/MSR writes and inseparable XRSTOR/RSM sequence; neither
 source emitter models a vendor's private SMRAM layout.
 
-The native SGX continuation projection owns canonical ENCLU leaves 2/3/4 in
-`X64ContinuationSgx.h`, using that same XSAVE image authority. Its terminal
-LLVM/NeverC interface restores the explicit input bank and jumps to the
+The native SGX continuation projection owns ENCLU leaves 2/3/4 in
+`X64ContinuationSgx.h`, using that same XSAVE image authority. It shares
+prefix classification with the mixed-mode software SGX executor. Both accept
+a segment override, an address-size override and a final REX in code64.
+The terminal LLVM/NeverC interface restores the explicit input bank and jumps to the
 immutable original instruction site. The original ENCLU therefore owns its
 PC-dependent outputs and native enclave/AEP continuation. Neither C emitter
 relocates EENTER and substitutes a guessed RCX value or models EPC/SSA/AEX.

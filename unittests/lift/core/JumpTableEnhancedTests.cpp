@@ -4892,6 +4892,131 @@ TEST_F(JTE_X86_64, NarrowGuardPastTheSignBitBoundsOnlyAZeroExtendedIndex) {
   }
 }
 
+static fs::path narrowLoadX64Obj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_narrow_load.o";
+}
+
+// `cmpb $0x81, %al; ja` bounds the low lane of the register the byte was
+// loaded into, which is also the table index (pcre2's set_start_bits).  A
+// `movzbl` lane binds through the extended lane's identity and a `movzbq`
+// lane through the lane source's, and each dispatch reads all 130 slots.
+// After `movsbl; cltq` and `movsbq` those identities hold only with sign
+// extension, and after a bare `movsbl` not at all, so those dispatches stay
+// unresolved.
+TEST_F(JTE_X86_64, LoadedByteLanePastTheSignBitBoundsAZeroExtendedIndex) {
+  auto ImageOrErr = neverd::loadBinary(narrowLoadX64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  const neverd::Section *Rodata = nullptr;
+  for (const neverd::Section &Section : Image.Sections)
+    if (Section.Name == ".rodata")
+      Rodata = &Section;
+  ASSERT_NE(Rodata, nullptr);
+  // Each table holds 130 entries and a zero word.
+  const auto TableBase = [&](size_t Table) {
+    return Rodata->VA + Table * 131 * 4;
+  };
+  const auto Entries = [&](size_t Table) {
+    std::vector<neverd::va_t> Targets;
+    for (size_t Slot = 0; Slot < 130; ++Slot) {
+      const uint8_t *Bytes = Image.readVA(TableBase(Table) + Slot * 4, 4);
+      if (!Bytes)
+        return std::vector<neverd::va_t>{};
+      int32_t Entry = 0;
+      std::memcpy(&Entry, Bytes, sizeof(Entry));
+      Targets.push_back(TableBase(Table) + static_cast<int64_t>(Entry));
+    }
+    return Targets;
+  };
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  const auto Build = [&](const char *Name) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    if (!Function)
+      return neverd::LowFunc{};
+    neverd::CFGBuilder Builder;
+    return Builder.build(Image, Decoder, Function->Addr, Function->Name);
+  };
+
+  for (const auto &[Name, Table] : {std::pair{"jt_load_movzbl", size_t{0}},
+                                    std::pair{"jt_load_movzbq", size_t{1}}}) {
+    SCOPED_TRACE(Name);
+    const std::vector<neverd::va_t> Expected = Entries(Table);
+    ASSERT_EQ(Expected.size(), 130u);
+    const neverd::LowFunc Low = Build(Name);
+    ASSERT_EQ(Low.JumpTables.size(), 1u);
+    EXPECT_FALSE(Low.JumpTables.front().AnalysisOnly);
+    EXPECT_EQ(Low.JumpTables.front().BaseAddr, TableBase(Table));
+    EXPECT_EQ(Low.JumpTables.front().Targets, Expected);
+    EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+  }
+
+  for (const char *Name :
+       {"jt_load_cltq", "jt_load_movsbq", "jt_load_movsbl"}) {
+    SCOPED_TRACE(Name);
+    const neverd::LowFunc Refused = Build(Name);
+    EXPECT_FALSE(Refused.UnsafeIndirectBranchAddresses.empty());
+    for (const neverd::JumpTable &Table : Refused.JumpTables)
+      EXPECT_TRUE(Table.AnalysisOnly);
+  }
+}
+
+static fs::path laneEntryPathsX64Obj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_lane_entry_paths.o";
+}
+
+// Each of two entry paths loads a byte with `movzbl` and compares it with
+// `cmpb $0xac` (pcre2's set_start_bits), so no compare dominates the table
+// load and the joined predecessor domain has to prove all 173 slots.  A
+// sign-extended second byte, a second path without a compare, and a signed
+// `jg` on that path each admit a value past the table, so those dispatches
+// stay unresolved.
+TEST_F(JTE_X86_64, ByteComparedOnEachEntryPathBoundsAJoinedDomain) {
+  auto ImageOrErr = neverd::loadBinary(laneEntryPathsX64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  const neverd::Section *Rodata = nullptr;
+  for (const neverd::Section &Section : Image.Sections)
+    if (Section.Name == ".rodata")
+      Rodata = &Section;
+  ASSERT_NE(Rodata, nullptr);
+  std::vector<neverd::va_t> Expected;
+  for (size_t Slot = 0; Slot < 173; ++Slot) {
+    const uint8_t *Bytes = Image.readVA(Rodata->VA + Slot * 4, 4);
+    ASSERT_NE(Bytes, nullptr);
+    int32_t Entry = 0;
+    std::memcpy(&Entry, Bytes, sizeof(Entry));
+    Expected.push_back(Rodata->VA + static_cast<int64_t>(Entry));
+  }
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  const auto Build = [&](const char *Name) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    if (!Function)
+      return neverd::LowFunc{};
+    neverd::CFGBuilder Builder;
+    return Builder.build(Image, Decoder, Function->Addr, Function->Name);
+  };
+
+  const neverd::LowFunc Joined = Build("jt_lane_paths");
+  ASSERT_EQ(Joined.JumpTables.size(), 1u);
+  EXPECT_FALSE(Joined.JumpTables.front().AnalysisOnly);
+  EXPECT_EQ(Joined.JumpTables.front().BaseAddr, Rodata->VA);
+  EXPECT_EQ(Joined.JumpTables.front().Targets, Expected);
+  EXPECT_TRUE(Joined.UnsafeIndirectBranchAddresses.empty());
+
+  for (const char *Name :
+       {"jt_lane_paths_sext", "jt_lane_paths_open", "jt_lane_paths_signed"}) {
+    SCOPED_TRACE(Name);
+    const neverd::LowFunc Refused = Build(Name);
+    EXPECT_FALSE(Refused.UnsafeIndirectBranchAddresses.empty());
+    for (const neverd::JumpTable &Table : Refused.JumpTables)
+      EXPECT_TRUE(Table.AnalysisOnly);
+  }
+}
+
 static fs::path reloadCursorX64Obj() {
   return fs::path(TEST_OBJ_DIR) / "test_jumptable_reload_cursor.o";
 }
@@ -5023,6 +5148,315 @@ TEST_F(JTE_X86_64, GuardReadsFlagsItsPredecessorCompareSet) {
     EXPECT_TRUE(Table.AnalysisOnly || Table.Targets != RootedSlots);
 }
 
+static fs::path laneCarryX64Obj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_lane_carry.o";
+}
+
+// `movzbl (%rdi), %eax; cmp $9, %eax; ja` and, in a later block,
+// `cmp $6, %al; ja` before the dispatch indexes with %rax (GCC in sqlite's
+// sqlite3VdbeRecordCompareWithSkip).  The lane compare's block never writes
+// %al, so the guard proof follows the blocks' only predecessors to the zero
+// extension that ties the lane to the index, and both dispatches read seven
+// entries rather than the ten the dword guard admits.  A second path into the
+// lane compare that loads all of %rax, a load of all of %rax before both
+// compares, or a write of %ah between them leaves the dispatch unresolved.
+TEST_F(JTE_X86_64, LaneGuardFindsItsExtensionInAnEarlierBlock) {
+  auto ImageOrErr = neverd::loadBinary(laneCarryX64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  const neverd::Section *Rodata = nullptr;
+  for (const neverd::Section &Section : Image.Sections)
+    if (Section.Name == ".rodata")
+      Rodata = &Section;
+  ASSERT_NE(Rodata, nullptr);
+  // Each table holds seven entries and a zero word.
+  const auto TableBase = [&](size_t Table) {
+    return Rodata->VA + Table * 8 * 4;
+  };
+  const auto Entries = [&](size_t Table) {
+    std::vector<neverd::va_t> Targets;
+    for (size_t Slot = 0; Slot < 7; ++Slot) {
+      const uint8_t *Bytes = Image.readVA(TableBase(Table) + Slot * 4, 4);
+      if (!Bytes)
+        return std::vector<neverd::va_t>{};
+      int32_t Entry = 0;
+      std::memcpy(&Entry, Bytes, sizeof(Entry));
+      Targets.push_back(TableBase(Table) + static_cast<int64_t>(Entry));
+    }
+    return Targets;
+  };
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  const auto Build = [&](const char *Name) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    if (!Function)
+      return neverd::LowFunc{};
+    neverd::CFGBuilder Builder;
+    return Builder.build(Image, Decoder, Function->Addr, Function->Name);
+  };
+
+  for (const auto &[Name, Table] :
+       {std::pair{"jt_lane_carry", size_t(0)},
+        std::pair{"jt_lane_carry_chain", size_t(1)}}) {
+    SCOPED_TRACE(Name);
+    const std::vector<neverd::va_t> Expected = Entries(Table);
+    ASSERT_EQ(Expected.size(), 7u);
+    const neverd::LowFunc Func = Build(Name);
+    ASSERT_EQ(Func.JumpTables.size(), 1u);
+    EXPECT_FALSE(Func.JumpTables.front().AnalysisOnly);
+    EXPECT_EQ(Func.JumpTables.front().BaseAddr, TableBase(Table));
+    EXPECT_EQ(Func.JumpTables.front().Targets, Expected);
+    EXPECT_TRUE(Func.UnsafeIndirectBranchAddresses.empty());
+  }
+
+  for (const char *Name :
+       {"jt_lane_two_paths", "jt_lane_wide_load", "jt_lane_high_byte"}) {
+    SCOPED_TRACE(Name);
+    const neverd::LowFunc Refused = Build(Name);
+    ASSERT_FALSE(Refused.Blocks.empty());
+    EXPECT_FALSE(Refused.UnsafeIndirectBranchAddresses.empty());
+    for (const neverd::JumpTable &Table : Refused.JumpTables)
+      EXPECT_TRUE(Table.AnalysisOnly);
+  }
+}
+
+static fs::path walkedExtendX64Obj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_walked_extend.o";
+}
+
+// `movl 0x18(%rdi), %eax` widens %eax into %rax, a block tests
+// `(%eax - 4) & ~4` on the full register and branches away on 4 and 8, and
+// the next block bounds %eax by ten before the dispatch indexes with %rax
+// (GCC in a routine of bash's command printer).  The compare names the index
+// lane, whose zero extension the proof finds in the earlier block, so its
+// bound wins over the full-width test that only cuts holes, and the dispatch
+// reads its ten entries.  A second path into the compare that loads all of
+// %rax, a call between the load and the compare, or an address of the compare
+// block that .data holds leaves the dispatch unresolved.
+TEST_F(JTE_X86_64, LaneCompareBoundWinsOverAWideTest) {
+  auto ImageOrErr = neverd::loadBinary(walkedExtendX64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  const neverd::Section *Rodata = nullptr;
+  for (const neverd::Section &Section : Image.Sections)
+    if (Section.Name == ".rodata")
+      Rodata = &Section;
+  ASSERT_NE(Rodata, nullptr);
+  // Each table holds ten entries and a zero word.
+  const auto TableBase = [&](size_t Table) {
+    return Rodata->VA + Table * 11 * 4;
+  };
+  std::vector<neverd::va_t> Expected;
+  for (size_t Slot = 0; Slot < 10; ++Slot) {
+    const uint8_t *Bytes = Image.readVA(TableBase(0) + Slot * 4, 4);
+    ASSERT_NE(Bytes, nullptr);
+    int32_t Entry = 0;
+    std::memcpy(&Entry, Bytes, sizeof(Entry));
+    Expected.push_back(TableBase(0) + static_cast<int64_t>(Entry));
+  }
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  const auto Build = [&](const char *Name) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    if (!Function)
+      return neverd::LowFunc{};
+    neverd::CFGBuilder Builder;
+    return Builder.build(Image, Decoder, Function->Addr, Function->Name);
+  };
+
+  const neverd::LowFunc Func = Build("jt_walked_extend");
+  ASSERT_EQ(Func.JumpTables.size(), 1u);
+  EXPECT_FALSE(Func.JumpTables.front().AnalysisOnly);
+  EXPECT_EQ(Func.JumpTables.front().BaseAddr, TableBase(0));
+  EXPECT_EQ(Func.JumpTables.front().Targets, Expected);
+  EXPECT_TRUE(Func.UnsafeIndirectBranchAddresses.empty());
+
+  for (const char *Name : {"jt_walked_two_preds", "jt_walked_call"}) {
+    SCOPED_TRACE(Name);
+    const neverd::LowFunc Refused = Build(Name);
+    ASSERT_FALSE(Refused.Blocks.empty());
+    EXPECT_FALSE(Refused.UnsafeIndirectBranchAddresses.empty());
+    for (const neverd::JumpTable &Table : Refused.JumpTables)
+      EXPECT_TRUE(Table.AnalysisOnly);
+  }
+
+  // .data holds the address of jt_walked_rooted's compare block, so that
+  // entry skips the extension and brings any %rax: its ten slots are no
+  // proved table.
+  const neverd::LowFunc Rooted = Build("jt_walked_rooted");
+  ASSERT_FALSE(Rooted.Blocks.empty());
+  for (const neverd::JumpTable &Table : Rooted.JumpTables)
+    EXPECT_TRUE(Table.AnalysisOnly || Table.BaseAddr != TableBase(3));
+}
+
+static fs::path ownLabelDispatchX64Obj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_own_label_dispatch.o";
+}
+
+// A jump through a relative table of its function's own code that nothing
+// bounds, as Rust compiles a `match` on a discriminant read from memory,
+// dispatches by value on the labels the table's leading slots name: no table
+// is published, and the jump traps on every other value.  The dispatch
+// compares the slot, which holds each label as its offset from the table and
+// is the same number in the lifted program.  A label whose code reads a
+// register the caller keeps that no path to the jump has written is left out,
+// an address inside an instruction ends what the table is taken to hold, a
+// table address hoisted out of the loop is found where every path leaves it,
+// a dispatch that code its labels reach enters with another table's address
+// is withdrawn, and a table in writable memory gives no labels.
+TEST_F(JTE_X86_64, AnUnboundedOwnLabelTableDispatchesByValue) {
+  auto ImageOrErr = neverd::loadBinary(ownLabelDispatchX64Obj());
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  const neverd::Section *Rodata = nullptr;
+  for (const neverd::Section &Section : Image.Sections)
+    if (Section.Name == ".rodata")
+      Rodata = &Section;
+  ASSERT_NE(Rodata, nullptr);
+  const auto Label = [&](neverd::va_t Table, size_t Slot) {
+    const uint8_t *Bytes = Image.readVA(Table + Slot * 4, 4);
+    int32_t Entry = 0;
+    if (Bytes)
+      std::memcpy(&Entry, Bytes, sizeof(Entry));
+    return Table + static_cast<int64_t>(Entry);
+  };
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  const auto Build = [&](const char *Name) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    if (!Function)
+      return neverd::LowFunc{};
+    neverd::CFGBuilder Builder;
+    return Builder.build(Image, Decoder, Function->Addr, Function->Name);
+  };
+
+  // jt_own_enum's table holds six slots and a zero word.
+  const neverd::va_t Enum = Rodata->VA;
+  const neverd::LowFunc Func = Build("jt_own_enum");
+  EXPECT_TRUE(Func.JumpTables.empty());
+  ASSERT_EQ(Func.ValueDispatches.size(), 1u);
+  const neverd::JumpTable &Dispatch = Func.ValueDispatches.front();
+  EXPECT_TRUE(Dispatch.ValueDispatch);
+  EXPECT_TRUE(Dispatch.MutatedUnsafe);
+  EXPECT_FALSE(Dispatch.HasBaseAddr);
+  const std::vector<neverd::va_t> Labels{Label(Enum, 0), Label(Enum, 1),
+                                         Label(Enum, 3)};
+  EXPECT_EQ(Dispatch.Targets, Labels);
+  ASSERT_EQ(Dispatch.CaseLabels.size(), Labels.size());
+  for (size_t Case = 0; Case < Labels.size(); ++Case)
+    EXPECT_EQ(Dispatch.CaseLabels[Case],
+              static_cast<int32_t>(static_cast<uint32_t>(Labels[Case] - Enum)));
+  ASSERT_EQ(Dispatch.SelectorUseRefs.size(), 1u);
+  EXPECT_EQ(Dispatch.SelectorUseRefs.front().ExpectedOpcode,
+            neverd::NdOp::LOAD);
+  EXPECT_EQ(Dispatch.SelectorUseRefs.front().ExpectedSize, 4u);
+  EXPECT_EQ(Func.UnsafeIndirectBranchAddresses.count(Dispatch.InsnAddr), 1u);
+
+  // jt_own_kept's table holds three slots and a zero word after the first.
+  const neverd::va_t Kept = Enum + 7 * 4;
+  const neverd::LowFunc KeptFunc = Build("jt_own_kept");
+  ASSERT_EQ(KeptFunc.ValueDispatches.size(), 1u);
+  EXPECT_EQ(KeptFunc.ValueDispatches.front().Targets,
+            std::vector<neverd::va_t>{Label(Kept, 0)});
+
+  const neverd::va_t Inside = Kept + 4 * 4;
+  const neverd::LowFunc InsideFunc = Build("jt_own_inside");
+  ASSERT_EQ(InsideFunc.ValueDispatches.size(), 1u);
+  EXPECT_EQ(InsideFunc.ValueDispatches.front().Targets,
+            std::vector<neverd::va_t>{Label(Inside, 0)});
+
+  const neverd::va_t Hoisted = Inside + 4 * 4;
+  const neverd::LowFunc HoistedFunc = Build("jt_own_hoisted");
+  ASSERT_EQ(HoistedFunc.ValueDispatches.size(), 1u);
+  EXPECT_EQ(HoistedFunc.ValueDispatches.front().Targets,
+            (std::vector<neverd::va_t>{Label(Hoisted, 0), Label(Hoisted, 1),
+                                       Label(Hoisted, 2)}));
+
+  const neverd::LowFunc Shared = Build("jt_own_shared");
+  ASSERT_FALSE(Shared.Blocks.empty());
+  EXPECT_TRUE(Shared.ValueDispatches.empty());
+  EXPECT_TRUE(Shared.JumpTables.empty());
+
+  const neverd::LowFunc Writable = Build("jt_own_writable");
+  ASSERT_FALSE(Writable.Blocks.empty());
+  EXPECT_TRUE(Writable.ValueDispatches.empty());
+  EXPECT_TRUE(Writable.JumpTables.empty());
+
+  // Every label of jt_own_join reads %r15 before a write on one path: the
+  // read is the program's own, so both labels stay.  Its table follows the
+  // three-word tables of jt_own_shared.
+  const neverd::va_t Join = Hoisted + (4 + 3 + 3) * 4;
+  const neverd::LowFunc JoinFunc = Build("jt_own_join");
+  ASSERT_EQ(JoinFunc.ValueDispatches.size(), 1u);
+  EXPECT_EQ(JoinFunc.ValueDispatches.front().Targets,
+            (std::vector<neverd::va_t>{Label(Join, 0), Label(Join, 1)}));
+}
+
+static fs::path ownLabelDispatchWin64Obj() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_own_label_win64.obj";
+}
+
+// Win64 also keeps %rsi and %rdi.  A label that reads %rsi before any write
+// reads the caller's value, so its edge is left out, and a table address in
+// %rsi survives a call, so the jump after it still dispatches by value.
+TEST_F(JTE_X86_64, AWin64OwnLabelDispatchKeepsRsiAndRdi) {
+  const fs::path Path = ownLabelDispatchWin64Obj();
+  if (!fs::exists(Path))
+    GTEST_SKIP() << "Win64 fixture not built: " << Path;
+  auto ImageOrErr = neverd::loadBinary(Path);
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  ASSERT_EQ(Image.abiFormat(), neverd::BinaryFormat::COFF);
+  const neverd::Section *Rdata = nullptr;
+  for (const neverd::Section &Section : Image.Sections)
+    if (Section.Name == ".rdata")
+      Rdata = &Section;
+  ASSERT_NE(Rdata, nullptr);
+  const auto Label = [&](neverd::va_t Table, size_t Slot) {
+    const uint8_t *Bytes = Image.readVA(Table + Slot * 4, 4);
+    int32_t Entry = 0;
+    if (Bytes)
+      std::memcpy(&Entry, Bytes, sizeof(Entry));
+    return Table + static_cast<int64_t>(Entry);
+  };
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  // A COFF object's symbols carry no sizes: each function ends at the next
+  // entry, which the lift pipeline hands the builder from discovery.
+  std::set<neverd::va_t> Entries;
+  for (const char *Name :
+       {"jt_win64_kept", "jt_win64_call_keeps", "jt_win64_ext"}) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    ASSERT_NE(Function, nullptr) << Name;
+    Entries.insert(Function->Addr);
+  }
+  const auto Build = [&](const char *Name) {
+    const neverd::Symbol *Function = Image.findSymbol(Name);
+    if (!Function)
+      return neverd::LowFunc{};
+    neverd::CFGBuilder Builder;
+    Builder.setKnownFuncEntries(&Entries);
+    return Builder.build(Image, Decoder, Function->Addr, Function->Name);
+  };
+
+  // jt_win64_kept's table holds three slots and a zero word.
+  const neverd::va_t Kept = Rdata->VA;
+  const neverd::LowFunc KeptFunc = Build("jt_win64_kept");
+  ASSERT_EQ(KeptFunc.ValueDispatches.size(), 1u);
+  EXPECT_EQ(KeptFunc.ValueDispatches.front().Targets,
+            std::vector<neverd::va_t>{Label(Kept, 0)});
+
+  const neverd::va_t Called = Kept + 4 * 4;
+  const neverd::LowFunc CalledFunc = Build("jt_win64_call_keeps");
+  ASSERT_EQ(CalledFunc.ValueDispatches.size(), 1u);
+  EXPECT_EQ(CalledFunc.ValueDispatches.front().Targets,
+            (std::vector<neverd::va_t>{Label(Called, 0), Label(Called, 1)}));
+}
+
 static fs::path scalarRetractedX64So() {
   return fs::path(TEST_OBJ_DIR) / "test_jumptable_scalar_retracted.so";
 }
@@ -5076,6 +5510,52 @@ TEST_F(JTE_X86_64, WithdrawnScalarGuessKeepsTheProvedTable) {
   EXPECT_FALSE(Unbounded.UnsafeIndirectBranchAddresses.empty());
   for (const neverd::JumpTable &Table : Unbounded.JumpTables)
     EXPECT_TRUE(Table.AnalysisOnly);
+}
+
+static fs::path fixedConstantIndexX64Exe() {
+  return fs::path(TEST_OBJ_DIR) / "test_jumptable_fixed_constant_index.exe";
+}
+
+// An image that runs at its link address holds the addresses its absolute
+// table stores, so a constant index makes the jump a branch to the one label
+// that word names, as the Go 1.20 and 1.21 runtimes compile it.
+TEST_F(JTE_X86_64, AConstantIndexIntoAFixedImageTableBranchesToItsLabel) {
+  const fs::path Path = fixedConstantIndexX64Exe();
+  if (!fs::exists(Path))
+    GTEST_SKIP() << "ld.lld did not link " << Path.string();
+  auto ImageOrErr = neverd::loadBinary(Path);
+  ASSERT_TRUE(static_cast<bool>(ImageOrErr))
+      << llvm::toString(ImageOrErr.takeError());
+  neverd::BinaryImage &Image = *ImageOrErr;
+  ASSERT_TRUE(Image.LoadsAtLinkAddress);
+  const neverd::Symbol *Table = Image.findSymbol("fixed_table");
+  ASSERT_NE(Table, nullptr);
+  const auto Label = [&](size_t Slot) {
+    const uint8_t *Bytes = Image.readVA(Table->Addr + Slot * 8, 8);
+    uint64_t Entry = 0;
+    if (Bytes)
+      std::memcpy(&Entry, Bytes, sizeof(Entry));
+    return static_cast<neverd::va_t>(Entry);
+  };
+  const neverd::Symbol *Function = Image.findSymbol("fixed_const_index");
+  ASSERT_NE(Function, nullptr);
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image.Arch, Image.Mode));
+  neverd::CFGBuilder Builder;
+  const neverd::LowFunc Func =
+      Builder.build(Image, Decoder, Function->Addr, Function->Name);
+
+  std::set<neverd::va_t> Starts;
+  for (const neverd::LowBlock &Block : Func.Blocks) {
+    Starts.insert(Block.StartAddr);
+    for (const neverd::LowOp &Op : Block.Ops)
+      EXPECT_NE(Op.Opcode, neverd::NdOp::INDIR_BR)
+          << "unresolved jump at 0x" << std::hex << Op.Addr;
+  }
+  EXPECT_TRUE(Func.UnsafeIndirectBranchAddresses.empty());
+  EXPECT_EQ(Starts.count(Label(5)), 1u);
+  EXPECT_EQ(Starts.count(Label(4)), 0u);
+  EXPECT_EQ(Starts.count(Label(6)), 0u);
 }
 
 static fs::path scaleAfterExtendX64Obj() {
@@ -6729,6 +7209,14 @@ expectIndirectDispatchHasNoStaticSuccessors(const std::string &Body) {
   EXPECT_NE(Body.find(ByValue), std::string::npos) << Header << '\n' << Body;
 }
 
+/// Whether the LowIR text \p Body dispatches by value: a jump no table was
+/// proved for, through a table of its own code, goes to the labels the
+/// table's slots name and traps on every other value.  A proved table
+/// leaves no such dispatch for its jump.
+static void expectDispatchByValue(const std::string &Body) {
+  EXPECT_NE(Body.find("dispatch-by-value: "), std::string::npos) << Body;
+}
+
 #define JUMP_TABLE_ENTRY_OBSERVATION_TEXT(Name, Text)                          \
   static constexpr char Name[] = Text;
 #define JUMP_TABLE_ENTRY_OBSERVATION_VALUE(Type, Name, Value)                  \
@@ -6864,18 +7352,17 @@ TEST_F(JTE_X86_64, GuardOnAFieldBoundsTheReloadedIndex) {
 }
 
 // A store between the two loads may write the field, and a load through
-// another pointer reads another value: the guard bounds neither, and slot 3
-// is never a case.
+// another pointer reads another value: the guard bounds neither, so no table
+// is proved.  The index may then be 3, and the jump dispatches by value on
+// the labels the slots name, slot 3's among them.
 TEST_F(JTE_X86_64, GuardOnAFieldBoundsNoOtherLoad) {
   auto R = liftToLowIR(fieldReloadObj());
   ASSERT_EQ(R.exitCode, 0) << R.err;
-  for (const auto &[Name, Poison] :
-       {std::pair{"jt_field_reload_store", "cst:0x26B:4"},
-        std::pair{"jt_field_reload_other", "cst:0x275:4"}}) {
+  for (const char *Name : {"jt_field_reload_store", "jt_field_reload_other"}) {
     SCOPED_TRACE(Name);
     const std::string Body = lowFunctionBody(R.out, Name);
     ASSERT_FALSE(Body.empty()) << R.out;
-    EXPECT_EQ(Body.find(Poison), std::string::npos) << Body;
+    expectDispatchByValue(Body);
   }
 }
 
@@ -9566,27 +10053,29 @@ TEST_F(JTE_X86_64,
   ASSERT_FALSE(LowBody.empty()) << Low.out;
   expectIndirectDispatchHasNoStaticSuccessors(LowBody);
 
+  // No table is proved: a dispatch by value on the labels the slots name,
+  // whose default traps, is the only switch either route may print.
   auto High = liftToHighIR(rawRelativeDomainObj());
   ASSERT_EQ(High.exitCode, 0) << High.err;
   const std::string HighBody =
       lowFunctionBody(High.out, "jt_raw_relative_capacity");
   ASSERT_FALSE(HighBody.empty()) << High.out;
-  EXPECT_EQ(HighBody.find("switch"), std::string::npos) << HighBody;
+  EXPECT_EQ(recoveredHighSwitchCount(HighBody), 0u) << HighBody;
 
   // The LLVM backend may conservatively reject the unresolved relocatable
   // target instead of materializing an opaque indirect tail call.  Either
-  // outcome is fail-closed, but neither may synthesize a static switch.
+  // outcome is fail-closed, but neither may synthesize a table's switch.
   auto LLVM = liftToLLVMIRUnopt(rawRelativeDomainObj());
   if (LLVM.exitCode == 0) {
     const std::string LLVMBody =
         llvmFunctionBody(LLVM.out, "jt_raw_relative_capacity");
     ASSERT_FALSE(LLVMBody.empty()) << LLVM.out;
-    EXPECT_EQ(LLVMBody.find("switch i"), std::string::npos) << LLVMBody;
+    EXPECT_EQ(recoveredSwitchCount(LLVMBody), 0u) << LLVMBody;
   } else {
     EXPECT_NE(LLVM.err.find("refusing stale-address fallback"),
               std::string::npos)
         << LLVM.err;
-    EXPECT_EQ(LLVM.out.find("switch i"), std::string::npos) << LLVM.out;
+    EXPECT_EQ(recoveredSwitchCount(LLVM.out), 0u) << LLVM.out;
   }
 }
 
@@ -9719,6 +10208,9 @@ TEST_F(JTE_X86_64, MaskBoundAuthenticatesOffsetTransform) {
   EXPECT_EQ(Body.find("cst:0x9C3:4"), std::string::npos) << Body;
 }
 
+// The mask-bound rejections below prove no table: each jump stays a branch
+// and dispatches by value on the labels its table's slots name, since its
+// index may reach any of them.
 TEST_F(JTE_X86_64, MaskBoundRejectsUnprovedNegativeOffsetDomain) {
   auto R = liftToLowIR(identityCfgLaneObj());
   ASSERT_EQ(R.exitCode, 0) << R.err;
@@ -9726,8 +10218,7 @@ TEST_F(JTE_X86_64, MaskBoundRejectsUnprovedNegativeOffsetDomain) {
   ASSERT_FALSE(Body.empty()) << R.out;
   EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0x9C4:4"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xA27:4"), std::string::npos) << Body;
+  expectDispatchByValue(Body);
 }
 
 TEST_F(JTE_X86_64, MaskBoundClosesMultipleCheckedOffsets) {
@@ -9751,8 +10242,7 @@ TEST_F(JTE_X86_64, MaskBoundRejectsUnknownOffsetDependency) {
   ASSERT_FALSE(Body.empty()) << R.out;
   EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xA8C:4"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xAEF:4"), std::string::npos) << Body;
+  expectDispatchByValue(Body);
 }
 
 TEST_F(JTE_X86_64, MaskBoundRejectsRuntimeMaskDependency) {
@@ -9762,8 +10252,7 @@ TEST_F(JTE_X86_64, MaskBoundRejectsRuntimeMaskDependency) {
   ASSERT_FALSE(Body.empty()) << R.out;
   EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xAF0:4"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xB53:4"), std::string::npos) << Body;
+  expectDispatchByValue(Body);
 }
 
 TEST_F(JTE_X86_64, MaskBoundRejectsNarrowArithmeticWrap) {
@@ -9773,8 +10262,7 @@ TEST_F(JTE_X86_64, MaskBoundRejectsNarrowArithmeticWrap) {
   ASSERT_FALSE(Body.empty()) << R.out;
   EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xB54:4"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xBB7:4"), std::string::npos) << Body;
+  expectDispatchByValue(Body);
 }
 
 TEST_F(JTE_X86_64, MaskBoundPreservesPartialRegisterDependencies) {
@@ -9784,9 +10272,7 @@ TEST_F(JTE_X86_64, MaskBoundPreservesPartialRegisterDependencies) {
   ASSERT_FALSE(Body.empty()) << R.out;
   EXPECT_NE(Body.find("INDIR_BR"), std::string::npos) << Body;
   EXPECT_EQ(Body.find("INDIR_CALL"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xBB8:4"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xBB9:4"), std::string::npos) << Body;
-  EXPECT_EQ(Body.find("cst:0xC1B:4"), std::string::npos) << Body;
+  expectDispatchByValue(Body);
 }
 
 TEST_F(JTE_X86_64, MaskBoundIntersectsNestedMaskDomains) {
@@ -10114,7 +10600,6 @@ TEST_F(JTE_X86_64, MaskFixedPointRejectsPrescaledBackedgeWidening) {
   bool SawMask56 = false;
   bool SawLiteral120 = false;
   const neverd::LowBlock *Dispatch = nullptr;
-  neverd::va_t DispatchAddr = neverd::InvalidVA;
   for (const neverd::LowBlock &Block : Low.Blocks)
     for (const neverd::LowOp &Op : Block.Ops) {
       if (Op.Opcode == neverd::NdOp::INT_AND)
@@ -10126,7 +10611,6 @@ TEST_F(JTE_X86_64, MaskFixedPointRejectsPrescaledBackedgeWidening) {
         ASSERT_EQ(Dispatch, nullptr)
             << "the fixture must contain one indirect dispatch";
         Dispatch = &Block;
-        DispatchAddr = Op.Addr;
       }
     }
   ASSERT_TRUE(SawMask56)
@@ -10134,13 +10618,12 @@ TEST_F(JTE_X86_64, MaskFixedPointRejectsPrescaledBackedgeWidening) {
   ASSERT_TRUE(SawLiteral120)
       << "case seven must expose the widened pre-scaled selector";
   EXPECT_TRUE(Low.JumpTables.empty());
-  if (Dispatch) {
-    EXPECT_TRUE(Dispatch->Succs.empty());
-    EXPECT_EQ(Low.UnsafeIndirectBranchAddresses.count(DispatchAddr), 1u);
-  } else {
-    EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_CALL));
-    EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::RETURN));
-  }
+  // The table holds this function's own labels, and case seven enters the
+  // dispatch from a label no proof follows, so the jump is no tail call: no
+  // table proves its successors.
+  ASSERT_NE(Dispatch, nullptr);
+  EXPECT_TRUE(hasNoProvedSuccessor(Low, *Dispatch));
+  EXPECT_FALSE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_CALL));
 }
 
 TEST_F(JTE_X86_64,
@@ -11435,11 +11918,15 @@ TEST_F(JTE_X86_64, RegisterABIMemcpyRejectsCdeclStackDecoys) {
   neverd::LowFunc Low = buildNamedLowFunction(
       *ImageOrErr, "jt_stack_memcpy_register_abi_cdecl_decoys");
 
-  EXPECT_TRUE(Low.JumpTables.empty());
-  EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_CALL));
-  EXPECT_FALSE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_BR))
-      << "cdecl-shaped decoys must not promote a register-ABI tail transfer "
-         "to a local-table candidate";
+  EXPECT_TRUE(Low.JumpTables.empty())
+      << "cdecl-shaped decoys must not promote the jump to a local-table "
+         "candidate";
+  // The copied table holds this function's own labels and the frame is live
+  // at the jump, so it is no tail call: the labels its value can name are
+  // dispatched by value.
+  EXPECT_FALSE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_CALL));
+  EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_BR));
+  EXPECT_EQ(Low.ValueDispatches.size(), 1u);
   EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
 }
 
@@ -14077,6 +14564,30 @@ TEST_F(JTE_ARM32, InlineStateDomainRejectsUnrelatedPredicateAndZeroBackedge) {
     EXPECT_TRUE(Low.JumpTables.empty());
     EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_BR));
     EXPECT_FALSE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_CALL));
+  }
+}
+
+TEST_F(JTE_ARM32, NormalizedMergedStatesRequireEveryArmInRange) {
+  auto Image = neverd::loadBinary(fs::path(TEST_OBJ_DIR) /
+                                  "test_inline_state_domain_arm.o");
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  neverd::Decoder Decoder;
+  ASSERT_TRUE(Decoder.init(Image->Arch, Image->Mode));
+  for (const char *Name : {"arm_inline_merged_states",
+                           "arm_inline_merged_outside"}) {
+    SCOPED_TRACE(Name);
+    const auto *Entry = Image->findSymbol(Name);
+    ASSERT_NE(Entry, nullptr);
+    neverd::CFGBuilder Builder;
+    const auto Low = Builder.build(*Image, Decoder, Entry->Addr, Entry->Name);
+    if (Entry->Name == "arm_inline_merged_states") {
+      ASSERT_EQ(Low.JumpTables.size(), 1u);
+      EXPECT_EQ(Low.JumpTables.front().Targets.size(), 4u);
+      EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.empty());
+    } else {
+      EXPECT_TRUE(Low.JumpTables.empty());
+      EXPECT_TRUE(lowFunctionHasOpcode(Low, neverd::NdOp::INDIR_BR));
+    }
   }
 }
 

@@ -302,6 +302,17 @@ latched machine checks, SMI, INIT, SIPI, NMI and fixed local APIC vectors.
 `interrupt` accepts an already selected IRQ or NMI. The embedding supplies
 error records, controller arrivals and startup signals.
 
+### Local timer and halted execution
+
+A bound deadline timer receives the full EDX:EAX value on WRMSR and returns
+it on RDMSR. Pass an absolute guest TSC with the interrupt bank to sample
+expiry. A deadline can become pending while IF is clear, while HLT is waiting,
+or on the boundary that admits SMI. The regression programs the deadline in
+code64, executes HLT, runs RSM from private real-mode firmware and checks the
+fixed interrupt's saved return PC against the instruction following HLT.
+Eight original KVM comparisons check deadline-mode selection, expiry, masking,
+MSR readback and IRR. [Local APIC timer binding](x86-local-apic.md#local-tsc-deadline) · [Execution receipts](evidence/x86-code64-prefix-faults-2026-11-28.json)
+
 ### Conventional machine checks
 
 Bind `X86ModeState::MCA` to the virtual CPU's banks and optional global control
@@ -351,6 +362,47 @@ keeps that enclave's EPC pages and ownership available for a later ERESUME.
 This profile accepts one logical processor outside VMX operation.
 [Linux KVM INIT and SIPI](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kvm/lapic.c)
 [Intel SGX section 40.9](https://cdrdv2-public.intel.com/843859/332831-sdm-vol-3d-dec-24.pdf)
+
+### Returning from SMM with branch single-stepping
+
+RSM reads the save area and checks the restored control and debug state before
+a branch single step can retire. An invalid save image shuts the CPU down. A
+missing physical page for a restored PAE PDPT suspends the instruction in SMM.
+A valid return with firmware TF and BTF uses the processor's
+`RsmCountsAsBranch` binding. If the processor takes the trap, NeverD sets
+DR6.BS, clears BTF and delivers #DB through the restored IDT with the saved
+return PC. An unbound retirement stays at the firmware instruction.
+
+The local P- and E-core KVM vCPUs read zero back after writing BTF in
+IA32_DEBUGCTL. The two retirement choices are software-model coverage. The
+separate KVM save-map checks execute SMI and RSM with ordinary debug state.
+[Intel branch single-stepping](https://cdrdv2-public.intel.com/874250/253669-090-sdm-vol-3b.pdf) · [Qualification record](evidence/x86-sgx-256bit-2026-11-28.json)
+
+## November 29 x64 platform qualification
+
+At `3312ae0567`, two AMD KVM hosts executed the original `67 0f 01 d8`
+and the HighC and LLVM-to-C projections built by 64-bit NeverC at O0 and O2.
+Each host returned at RIP+4 in all six cases with zero upper RAX bits.
+With the upper dword set to `0xfedcba98`, all six delivered #GP(0). Each
+saved fault PC identified the four-byte VMRUN in its own image.
+[VMRUN on Ubuntu 22.04 and 24.04](https://github.com/gmh5225/test_mac_intel/actions/runs/46265710740)
+
+The hosted SMM comparison checked both save maps, firmware edits before RSM
+and SMI delivery from an I/O APIC pin before and after the software suite.
+The local KVM comparison covered four interrupt and IRETQ paths, two far
+returns, six supervisor shadow-stack instructions and 21 fast-system and
+MSR steps.
+[Platform, compiler and SGX results](evidence/x86-platform-qualification-2026-11-29.json)
+
+A follow-up on nine hosted x64 images found zero usable EPC sections. On each
+of four Linux images, both upstream SGX tests stopped when opening
+`/dev/sgx_enclave` with `ENOENT`. Three Linux KVM guests read zero after
+writing BTF to IA32_DEBUGCTL. Both Intel Mac VMs disallowed SMM entry in their
+VMX controls. The three Windows images reported the APIC SMI exit capability.
+The public WHP interrupt-delivery API lists no SMI request. The production LLVM
+pin is r12 pending native enclave execution and a hardware observation of RSM
+with BTF enabled.
+[Hosted x64 run](https://github.com/gmh5225/test_mac_intel/actions/runs/46269872153) · [WHP interrupt delivery](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvrequestinterrupt)
 
 ## Qualification at `6f81b8559b`
 
@@ -588,3 +640,22 @@ acceptance. Eight additional debug-receipt cases preserve the accessed-write
 match through repeated stops. The complete affected matrix passes 551 tests
 with 1 LA57 skip per SDK. Cross-line updates, remaining machine owners and
 physical SGX still gate the final LLVM release; NeverC remains host/source x64.
+
+### Interprocessor and device interrupts
+
+`X86InterruptRouter` connects x2APIC guest MSRs to a separate interrupt bank
+for each logical processor. Physical IDs, cluster destinations and ICR
+shorthands route fixed interrupts, NMI, SMI, INIT and SIPI. The scheduler
+admits events at the receiving CPU's instruction boundary. TPR, PPR, ISR,
+TMR and IRR reads expose the same bank used for dispatch. An optional chipset
+profile selects the lowest TPR class and rotates between equally ranked CPUs.
+
+Device inputs include physical compatibility-format MSI, fixed or
+lowest-priority messages delivered by an external interrupt remapper, and
+I/O APIC pins. A pin can target a physical CPU, a translated logical group or
+a broadcast destination. Fixed and lowest-priority level pins retain remote
+IRR until broadcast or directed EOI, then redeliver if still asserted and
+unmasked. SMI, NMI and INIT pins latch an edge in each selected processor.
+The KVM comparison routes an I/O APIC pin to the x64 guest's SMM handler,
+checks the 512-byte save map, edits the saved accumulator and executes RSM.
+[Intel PCH redirection table](https://edc.intel.com/content/www/us/en/design/products-and-solutions/processors-and-chipsets/comet-lake-u/intel-400-series-chipset-on-package-platform-controller-hub-register-database/1.2/redirection-table-entry-0-rte0-offset-10/)

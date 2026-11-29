@@ -2175,6 +2175,8 @@ alias_done:
     return TRI.isSubRegOf(A.Offset, A.Size, B.Offset, B.Size) ||
            TRI.isSubRegOf(B.Offset, B.Size, A.Offset, A.Size);
   };
+  // The proof's roots, read once if a structural walk needs them.
+  std::optional<std::set<va_t>> WalkRoots;
   auto structuralRegisterIndex = [&](const NdVar &Compared, va_t CompareAddr,
                                      int CompareSeq,
                                      va_t GuardBranchAddr) -> bool {
@@ -2294,6 +2296,60 @@ alias_done:
           LaneExtend = &Op;
           LaneExtendGuarded = Insn.IsInstructionGuard;
         }
+      }
+      // The lane's writer can precede the compare's block: bash loads a
+      // field with `movl 0x18(%rbx), %eax`, branches away on a test of it,
+      // and compares %eax in the block the test falls into. Follow the chain
+      // of blocks each entered only by falling through from the one before,
+      // as the guard walk does; the span below still excludes calls. A block
+      // also entered another way, as a function entry or a root of the proof
+      // (a relocated label, a landing pad), would skip the extension there,
+      // and nothing all-path checks a structural leaf, so the walk stops.
+      va_t Scan = *CompareBlock;
+      for (uint32_t Hop = 0;
+           !LaneExtend && Hop < limits::kMaxJumpTableGuardFlagSearchBlocks;
+           ++Hop) {
+        if ((CurrentFuncRange && Scan == CurrentFuncRange->first) ||
+            isKnownFunctionEntry(Scan))
+          break;
+        if (!WalkRoots)
+          WalkRoots = jumpTableProofRoots(Info);
+        if (WalkRoots->count(Scan))
+          break;
+        const auto Entering = blocksEntering(Scan);
+        if (!Entering || Entering->size() != 1 || *Entering->begin() >= Scan)
+          break;
+        const va_t Pred = *Entering->begin();
+        const InsnRecord *Last = nullptr;
+        const LowOp *Writer = nullptr;
+        bool WriterGuarded = false;
+        for (auto It = Insns.lower_bound(Pred);
+             It != Insns.end() && It->first < Scan; ++It) {
+          if (!consumeCandidateEvidence())
+            return false;
+          const auto Here = blockContaining(It->first);
+          if (!Here || *Here != Pred)
+            break;
+          Last = &It->second;
+          for (const LowOp &Op : It->second.Ops) {
+            if (!consumeCandidateEvidence())
+              return false;
+            if (overlapsCompared(Op.Output)) {
+              Writer = &Op;
+              WriterGuarded = It->second.IsInstructionGuard;
+            }
+          }
+        }
+        if (!Last)
+          break;
+        const auto Entry = entersBlock(*Last, Scan);
+        if (!Entry || !Entry->Falls || Entry->Named)
+          break;
+        if (Writer) {
+          LaneExtend = Writer;
+          LaneExtendGuarded = WriterGuarded;
+        }
+        Scan = Pred;
       }
       const bool ExtendsLane =
           LaneExtend && !LaneExtendGuarded &&
@@ -3337,8 +3393,60 @@ alias_done:
                Right.Offset < Left.Offset + Left.Size;
       };
       std::vector<va_t> Walked{BlockStart};
-      for (uint32_t Hop = 0; Hop < limits::kMaxJumpTableGuardFlagSearchBlocks;
-           ++Hop) {
+      // A compare of a narrower low lane of the index register binds that
+      // lane through its definition, whose extension ties the lane to the
+      // index: GCC compares `%al` after `cmp $9, %eax` on what `movzbl`
+      // loaded blocks earlier. When nothing here writes the lane, that
+      // definition precedes this block, so the walk goes on for it as for a
+      // flag. It does so only where the lane can still be the index: the
+      // guard's branch enters the index's block, directly or by falling
+      // through blocks that only it enters and that leave the index register
+      // alone. It keeps what it walked only once the definition is in view,
+      // so other compares of the register's lanes keep the syntax they had.
+      const NdVar &Index = Info.IndexValueAtUse;
+      bool LaneWalk = false;
+      if (Index.isReg() && Info.IndexUseAddr != InvalidVA)
+        if (const auto IndexBlock = blockContaining(Info.IndexUseAddr)) {
+          auto Term = Insns.find(BranchAddr);
+          for (uint32_t Step = 0;
+               Term != Insns.end() &&
+               Step <= limits::kMaxJumpTableGuardFlagSearchBlocks;
+               ++Step) {
+            const InsnRecord &Rec = Term->second;
+            const auto Entry = entersBlock(Rec, *IndexBlock);
+            if (!Entry)
+              break;
+            if (Entry->Falls || Entry->Named) {
+              LaneWalk = true;
+              break;
+            }
+            if (!Rec.IsCond || !Rec.IsBranch || Rec.IsIndirect || Rec.IsCall ||
+                Rec.IsRet || Rec.Size == 0 || Rec.Addr > InvalidVA - Rec.Size)
+              break;
+            const va_t Next = Rec.Addr + Rec.Size;
+            const auto Entering = blocksEntering(Next);
+            if (!Entering || Entering->size() != 1)
+              break;
+            auto Last = Insns.end();
+            bool WritesIndex = false;
+            for (auto It = Insns.lower_bound(Next);
+                 It != Insns.end() && blockContaining(It->first) == Next &&
+                 !WritesIndex;
+                 ++It) {
+              if (!consumeCandidateEvidence())
+                break;
+              for (const LowOp &Op : It->second.Ops)
+                WritesIndex |= overlaps(Op.Output, Index);
+              Last = It;
+            }
+            if (WritesIndex || GuardBuildExhausted)
+              break;
+            Term = Last;
+          }
+        }
+      std::optional<std::pair<std::vector<LowOp>, int>> BeforeLane;
+      bool LaneCarried = false;
+      for (uint32_t Hop = 0;; ++Hop) {
         // The flags the branch instruction reads before it writes them.
         int First = CondIndex;
         while (First > 0 && Ops[First - 1].Addr == BranchAddr)
@@ -3359,21 +3467,56 @@ alias_done:
           }
         }
         // Drop the flags an earlier operation writes, the nearest first.
+        int FlagWriter = -1;
         for (int I = First - 1; I >= 0 && !Carried.empty(); --I) {
           if (!consumeCandidateEvidence())
             break;
           const NdVar &Out = Ops[I].Output;
+          const size_t Unwritten = Carried.size();
           Carried.erase(std::remove_if(Carried.begin(), Carried.end(),
                                        [&](const NdVar &Flag) {
                                          return overlaps(Out, Flag);
                                        }),
                         Carried.end());
+          if (FlagWriter < 0 && Carried.size() != Unwritten)
+            FlagWriter = I;
+        }
+        // The compared lanes of the index register nothing here writes.
+        LaneCarried = false;
+        if (LaneWalk && Carried.empty() && FlagWriter >= 0) {
+          const va_t CompareAddr = Ops[FlagWriter].Addr;
+          int CompareFirst = FlagWriter;
+          while (CompareFirst > 0 && Ops[CompareFirst - 1].Addr == CompareAddr)
+            --CompareFirst;
+          for (int I = CompareFirst; I <= FlagWriter && !GuardBuildExhausted;
+               ++I) {
+            for (int J = 0; J < Ops[I].NumInputs; ++J) {
+              const NdVar &Input = Ops[I].Inputs[J];
+              if (!Input.isReg() || Input.Space != Index.Space ||
+                  Input.Offset != Index.Offset || Input.Size == 0 ||
+                  Input.Size >= Index.Size)
+                continue;
+              bool Written = false;
+              for (int K = 0; K < I && !Written; ++K) {
+                if (!consumeCandidateEvidence())
+                  break;
+                Written = overlaps(Ops[K].Output, Input);
+              }
+              if (!Written) {
+                Carried.push_back(Input);
+                LaneCarried = true;
+              }
+            }
+          }
         }
         if (GuardBuildExhausted) {
           Info.IncompleteGuardDomain = true;
           return false;
         }
-        if (Carried.empty())
+        if (LaneCarried && !BeforeLane)
+          BeforeLane.emplace(Ops, CondIndex);
+        if (Carried.empty() ||
+            Hop == limits::kMaxJumpTableGuardFlagSearchBlocks)
           break;
         const auto Entering = blocksEntering(Walked.back());
         if (GuardBuildExhausted) {
@@ -3411,6 +3554,10 @@ alias_done:
         Ops.insert(Ops.begin(), Prefix.begin(), Prefix.end());
         CondIndex += static_cast<int>(Prefix.size());
         Walked.push_back(Predecessor);
+      }
+      if (LaneCarried && BeforeLane) {
+        Ops = std::move(BeforeLane->first);
+        CondIndex = BeforeLane->second;
       }
     }
 
@@ -3967,6 +4114,11 @@ alias_done:
     ProofQueryComplete.insert(ProofQueryComplete.end(),
                               FallbackQueryComplete.begin(),
                               FallbackQueryComplete.end());
+    // ProofQueries[I] stays the query behind ProofResults[I]: the narrow-lane
+    // extension check below asks a bound leaf's identity again.
+    ProofQueries.insert(ProofQueries.end(),
+                        std::make_move_iterator(FallbackQueries.begin()),
+                        std::make_move_iterator(FallbackQueries.end()));
   }
   // Lane-source identities only add evidence: they run for lanes no query
   // above bound, and a pair that fails or cannot complete leaves its guard
@@ -4007,6 +4159,9 @@ alias_done:
       ProofResults.push_back(LaneResults[2 * I + 1]);
       ProofQueryComplete.push_back(LaneQueryComplete[2 * I + 1]);
     }
+    ProofQueries.insert(ProofQueries.end(),
+                        std::make_move_iterator(LaneQueries.begin()),
+                        std::make_move_iterator(LaneQueries.end()));
   }
   std::map<const GuardSyntaxNode *, GuardExprPtr> ExprMemo;
   // The syntax leaf behind each materialized index leaf, for the narrow-lane
@@ -4168,6 +4323,9 @@ alias_done:
     GuardExprPtr Expr;
     bool TableCondition = false;
     uint16_t IndexWidth = 0;
+    /// The guard compares the index lane itself (GuardSyntaxNode::
+    /// ContainsStructuralIndex).
+    bool Structural = false;
   };
   std::vector<MaterializedGuard> MaterializedGuards;
   if (!consumeGuardBuildWork(GuardRoots.size()))
@@ -4269,7 +4427,8 @@ alias_done:
         }
         return failIncomplete();
       }
-      MaterializedGuards.push_back({std::move(Expr), TableCondition, *Width});
+      MaterializedGuards.push_back({std::move(Expr), TableCondition, *Width,
+                                    Root && Root->ContainsStructuralIndex});
     }
   }
 
@@ -4290,7 +4449,26 @@ alias_done:
       break;
     }
   }
-  if (!HasCanonicalGuard && !MaterializedGuards.empty())
+  // A compare of the index lane itself, whose zero-extension into the index
+  // the structural proof established, is written over the index as directly
+  // as a full-width guard. When it is the only such compare, its view wins
+  // over full-width expressions of the index: bash tests `(%eax - 4) & ~4`
+  // on the full register before `cmp $0x13, %eax`, and keeping only that
+  // test left holes and no bound.
+  const bool CanonicalStructural =
+      std::any_of(MaterializedGuards.begin(), MaterializedGuards.end(),
+                  [&](const MaterializedGuard &Guard) {
+                    return Guard.Structural &&
+                           Guard.IndexWidth == Info.IndexValueAtUse.Size;
+                  });
+  const auto NarrowStructural = std::find_if(
+      MaterializedGuards.begin(), MaterializedGuards.end(),
+      [&](const MaterializedGuard &Guard) {
+        return Guard.Structural && Guard.IndexWidth < Info.IndexValueAtUse.Size;
+      });
+  if (!CanonicalStructural && NarrowStructural != MaterializedGuards.end())
+    SelectedIndexWidth = NarrowStructural->IndexWidth;
+  else if (!HasCanonicalGuard && !MaterializedGuards.empty())
     SelectedIndexWidth = MaterializedGuards.front().IndexWidth;
   for (MaterializedGuard &Guard : MaterializedGuards) {
     if (!consumeGuardBuildWork())
@@ -5002,7 +5180,11 @@ alias_done:
   // longer agree. The bound still names the index when every index leaf of
   // the selected guards reaches the table index zero-extended: a structural
   // leaf (the lane itself, its zero-extend, or an AND keeping the whole lane),
-  // or a leaf whose identity query also holds with sign extension excluded.
+  // or a leaf whose identity also holds with sign extension excluded. That
+  // identity is the one Materialize bound the leaf with: its index query, the
+  // extended lane's query, or the lane source's. A lane read again on each
+  // entry path binds only through the extended lane: the narrowed index query
+  // names one definition, which another path does not reach.
   // Those queries run on a copy of the account, charged only when they hold,
   // so a lane they cannot prove fails exactly as before.
   auto selectedLaneZeroExtended = [&]() {
@@ -5039,10 +5221,18 @@ alias_done:
                Query < ProofQueryComplete.size() && ProofQueryComplete[Query] &&
                ProofResults[Query];
       };
-      if (!holds(Leaf.IndexQuery) ||
-          (Leaf.IndexQueryUsesDefinition && !holds(Leaf.DefQuery)))
+      size_t Identity;
+      if (holds(Leaf.IndexQuery) &&
+          (!Leaf.IndexQueryUsesDefinition || holds(Leaf.DefQuery)))
+        Identity = Leaf.IndexQuery;
+      else if (holds(Leaf.ExtendedLaneQuery))
+        Identity = Leaf.ExtendedLaneQuery;
+      else if (holds(Leaf.LaneSourceIndexQuery) &&
+               holds(Leaf.LaneSourceDefQuery))
+        Identity = Leaf.LaneSourceIndexQuery;
+      else
         return false;
-      JumpTableValueQuery Query = ProofQueries[Leaf.IndexQuery];
+      JumpTableValueQuery Query = ProofQueries[Identity];
       Query.AllowSignExtension = false;
       ZeroQueries.push_back(std::move(Query));
     }

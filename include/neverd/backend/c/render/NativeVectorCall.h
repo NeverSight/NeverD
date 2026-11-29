@@ -25,8 +25,10 @@
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsAArch64.h"
 #include "llvm/IR/IntrinsicsARM.h"
+#include "llvm/IR/IntrinsicsPowerPC.h"
 #include "llvm/IR/IntrinsicsX86.h"
 
 #include <cstdint>
@@ -47,6 +49,8 @@ struct NativeVectorCall {
   };
   /// The header's name of the intrinsic.
   std::string Name;
+  /// C argument conversions and immediates. Empty when the builtin accepts
+  /// the original arguments and result directly.
   llvm::SmallVector<Operand, 5> Operands;
   /// A header function that turns the intrinsic's result into a vector, for
   /// a result type C cannot cast to one (poly128_t).
@@ -254,6 +258,21 @@ nativeVectorCall(const llvm::CallBase &Call, Arch TheArch) {
       !llvm::isa<llvm::CallInst>(Call))
     return std::nullopt;
   const auto Id = Callee->getIntrinsicID();
+  if (isPowerPC(TheArch)) {
+    const char *Name;
+    switch (Id) {
+#define NEVERD_PPC_VMX_CARRY(Op, Stem)                                         \
+  case I::ppc_altivec_##Stem:                                                  \
+    Name = "__builtin_altivec_" #Stem;                                         \
+    break;
+#include "neverd/backend/PowerPC/PowerPCVMXCarry.def"
+    default:
+      return std::nullopt;
+    }
+    if (Call.getFunctionType() != I::getType(Call.getContext(), Id))
+      return std::nullopt;
+    return NativeVectorCall{Name, {}};
+  }
   const bool IsA64 = TheArch == Arch::AArch64;
   const bool IsARM = TheArch == Arch::ARM;
   const bool IsX86 = TheArch == Arch::X86 || TheArch == Arch::X64;
@@ -500,6 +519,18 @@ nativeVectorCall(const llvm::CallBase &Call, Arch TheArch) {
       return x86(Call, "_mm256_permutevar8x32_epi32", "xx", 256, "avx2");
     case I::x86_pclmulqdq:
       return x86(Call, "_mm_clmulepi64_si128", "xxn", 128, "pclmul");
+    case I::x86_aesni_aesenc:
+      return x86(Call, "_mm_aesenc_si128", "xx", 128, "aes");
+    case I::x86_aesni_aesenclast:
+      return x86(Call, "_mm_aesenclast_si128", "xx", 128, "aes");
+    case I::x86_aesni_aesdec:
+      return x86(Call, "_mm_aesdec_si128", "xx", 128, "aes");
+    case I::x86_aesni_aesdeclast:
+      return x86(Call, "_mm_aesdeclast_si128", "xx", 128, "aes");
+    case I::x86_aesni_aesimc:
+      return x86(Call, "_mm_aesimc_si128", "x", 128, "aes");
+    case I::x86_aesni_aeskeygenassist:
+      return x86(Call, "_mm_aeskeygenassist_si128", "xn", 128, "aes");
     case I::x86_sha1rnds4:
       return x86(Call, "_mm_sha1rnds4_epu32", "xxn", 128, "sha",
                  /*ImmediateBits=*/2);

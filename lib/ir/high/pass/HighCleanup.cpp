@@ -387,6 +387,25 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
 // Ensure trailing return
 //===----------------------------------------------------------------------===//
 
+/// Whether \p S never completes: it ends in a call that does not return.  A
+/// C++ try region whose body returns or ends in a call MedIR knows does not
+/// return (a throw) never completes either: the runtime resumes its catches
+/// at continuations, statements of their own, not past the region.
+static bool neverCompletes(const HighStmt &S, bool InTry = false) {
+  if (InTry && S.Kind == StmtKind::Return)
+    return true;
+  const bool CallStmt = S.Kind == StmtKind::Call ||
+                        S.Kind == StmtKind::Assign ||
+                        S.Kind == StmtKind::ExprStmt;
+  const ExprPtr &Call = S.Kind == StmtKind::Call ? S.CallExpr : S.Val;
+  if (CallStmt &&
+      (isTerminatingHighCall(Call) ||
+       (InTry && Call && Call->Kind == ExprKind::Call && Call->DoesNotReturn)))
+    return true;
+  return (S.Kind == StmtKind::CxxTry || (InTry && S.Kind == StmtKind::Block)) &&
+         !S.Body.empty() && neverCompletes(S.Body.back(), true);
+}
+
 void MedToHighConverter::ensureTrailingReturn(HighFunc &Func,
                                               const MedFunc &Med) {
   if (Med.DoesNotReturn)
@@ -395,10 +414,7 @@ void MedToHighConverter::ensureTrailingReturn(HighFunc &Func,
     return;
   if (Func.Body.empty())
     return;
-  const auto &Last = Func.Body.back();
-  if ((Last.Kind == StmtKind::Call && isTerminatingHighCall(Last.CallExpr)) ||
-      ((Last.Kind == StmtKind::Assign || Last.Kind == StmtKind::ExprStmt) &&
-       isTerminatingHighCall(Last.Val)))
+  if (neverCompletes(Func.Body.back()))
     return;
 
   // A verified void source ABI owns the return contract even when imperfect

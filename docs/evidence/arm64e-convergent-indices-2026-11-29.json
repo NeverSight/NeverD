@@ -1,0 +1,401 @@
+{
+  "software_revision": "997466933619dbf498be1e95614d8085e7b9b8de",
+  "comparison_revision": "99cb2a507c157883cb24da78628cfcc18cc61025",
+  "dev_capstone_revision": "e9c9b08bbfcd2874cd71d03b6cc4b3fa9caa7963",
+  "llvm_prebuilt": "neverd-llvm-v23.0.0-r6",
+  "llvm_sdk_sha256": "ffada4ba7a77b9394d02665dc1893f378a82f076af0ea057157d9cbfaab40fad",
+  "direct_publication": {
+    "keys": [
+      "IA",
+      "IB"
+    ],
+    "optimizations": [
+      "O0",
+      "O2"
+    ],
+    "exit_mask_order": [
+      "second",
+      "first",
+      "third"
+    ],
+    "set_bit": "The LR is unsigned after that exit authenticates. A clear bit has unknown provenance.",
+    "comparison": {
+      "original_images": 158,
+      "attempts": 316,
+      "published": 80,
+      "refused_without_output": 236,
+      "false_refusals": 96,
+      "false_accepts": 0,
+      "originals_with_wrong_exit_rows": 64
+    },
+    "candidate": {
+      "original_images": 158,
+      "attempts": 316,
+      "published": 176,
+      "refused_without_output": 140,
+      "false_refusals": 0,
+      "false_accepts": 0,
+      "originals_with_wrong_exit_rows": 0
+    },
+    "new_cases": {
+      "comparison": {
+        "original_images": 92,
+        "attempts": 184,
+        "published": 0,
+        "refused_without_output": 184,
+        "false_refusals": 96,
+        "false_accepts": 0,
+        "originals_with_wrong_exit_rows": 64
+      },
+      "candidate": {
+        "original_images": 92,
+        "attempts": 184,
+        "published": 96,
+        "refused_without_output": 88,
+        "false_refusals": 0,
+        "false_accepts": 0,
+        "originals_with_wrong_exit_rows": 0
+      }
+    },
+    "refused_originals_by_exit": {
+      "first": {
+        "proven": 18,
+        "unknown": 52
+      },
+      "second": {
+        "proven": 48,
+        "unknown": 22
+      },
+      "third": {
+        "proven": 42,
+        "unknown": 28
+      }
+    },
+    "proven_exits_in_refused_originals": 108,
+    "unknown_exits_in_refused_originals": 102,
+    "pre_auth_register_snapshots_in_refused_originals": {
+      "accepted": 216,
+      "refused": 204
+    },
+    "new_proven_exits_in_refused_originals": 68,
+    "sha256_by_key_and_expected_exit_mask": {
+      "INDEX_UXTB/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "157eb748a9b51637c08648f96a2b3b99198b446761a303719a74e65d299a1bf4",
+        "IB": "00f3baaab59e0a3d21d0f3d9cd60423d4bae93257cf3b5467639bb80829b131f"
+      },
+      "INDEX_UXTH/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "ec734fbd85ad3eed90df67e3343c96c3db0e8029fc85482fba17dfd840dcd7a9",
+        "IB": "54f941edf0b2d14671f15560817222c99635bbcd5774e917055c7a2e7de348c4"
+      },
+      "INDEX_UXTW/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "c17b4c273e6b6776e7e37e316c6bee0429a9b404582e10ac81d6085a3c86650f",
+        "IB": "4c45e4d65ac088f779b6d3181fb40a855a776ceafa6af26df6a10b908e2ee9f6"
+      },
+      "INDEX_SXTB/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "641c2806c08c3827149641aa75d5ba06f1f508adbbaf89f291b72b74ea3f97b9",
+        "IB": "f1437100204c8fab77f4b9c6755816dd2e014da22d885354ba1c1ead83ea3f59"
+      },
+      "INDEX_SXTH/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "a32d96a5250f191ec05db34579dc0c1e559f4461c1d6c49c876253cb4a5817dd",
+        "IB": "fede336eed5dce57709800a4a5b9942d756c7b9448b95b7376da5368ef5498c3"
+      },
+      "INDEX_SXTW/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "8ff067bc2c153d83764c466e13933afbd30799679b558e6de82758e570f4d883",
+        "IB": "09a9018e5e16a2d7cf7e53b521040d0c93d46f6873fb3ecd0966cbda8222c994"
+      },
+      "INDEX_LSL/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "6b03449ae4f6ba8eccd0bd935dbeb81bddc6df52d3751175bf45a5290be7f8d5",
+        "IB": "271d8b2632c90a1d355ea3901b20f9d9348bca2d8e24f74d1ad5fa8e92a966ad"
+      },
+      "INDEX_LSR/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "b6b4358d7899005c17d017ed26a0dc520289ca683ad99cc328d9c9e5c0a5ae1a",
+        "IB": "0c23b37c621d6e639574a0a320214e0ecccf6ae0a51d210521ef6a9c9feea98c"
+      },
+      "INDEX_ASR/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "b50da9e7fc17001d9089e32d862b9197e294bc904a2ce67dc9590292f971369f",
+        "IB": "4633f9cca486cdde22624022e713f6ad748dff134ac4c151b2a159a6293688a7"
+      },
+      "INDEX_UXTX/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "aa457bf9afb3aa8ce34b2199f391110acb0386b55a3c7ca97f40b0cc9738e94b",
+        "IB": "2205f60f5f79ef1f705e0625171bfb7944691bae4e25bd6e344d2e302e15c9fc"
+      },
+      "INDEX_SXTX/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "de993a3d2515c1b5153c4584b80907c9d0624f4435bac24c17fc4a6b4befbb06",
+        "IB": "885e13984b53caf666214c79f0defd3d8f39d4e9926bdf59d25f6ad5873d79c4"
+      },
+      "INDEX_LSL63/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "9e82f4d2afe1500f305d4cc29489323fba5f050a59921270352d0fd948245443",
+        "IB": "f62ff69f9f47f6d967d121dcd91dc53763fdb6ad14b460721461c018da5b117f"
+      },
+      "INDEX_LSR63/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "1528a6035b5f4748f590b57c5503a6561e90535f3de6f6a85e54b58a8d2daaf4",
+        "IB": "cd01e9762100984f846b4258d095df956c184ec042034bf141aa0d4d2a24ba50"
+      },
+      "INDEX_ASR63/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "ab16fab55df7af73d533f78cb6c4d2733d24a61e1e1751cdb2a1e76b6d1223ab",
+        "IB": "b4b789dc731e19e46880b1c61507bb803569def4f22cf21b7cf5c52a48ea43b8"
+      },
+      "INDEX_DIRECT_W/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "b276a01499e80a90aa3933e070610151600a3c93d3b62344eff2038a03b1e36d",
+        "IB": "b01cc8a19a16cdb20cf58c29c410bf1446fa0b1e7b29a6ab05522a74caf9c508"
+      },
+      "INDEX_DIRECT_SIGNED/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "bbbf915e4ad316640e0a1a4e42d0dcdcd965e0d4bd528bd23d2a3c54a19c4e8b",
+        "IB": "dd6dc55b348e8f74279c65db73f042ac85573bbc18816b302549678a0c101df2"
+      },
+      "INDEX_DIRECT_X/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "718bedd9c87705efa37337bc763d88665b8a8b3395d9f0a2b1067e0949823a97",
+        "IB": "654403b2d00abb24698664380b3edb068a1570e41203bba55d9dc9c9504b5478"
+      },
+      "INDEX_WCOPY/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "771d920cb03c60f97b1159018845878914efec5309ed9c72ffdf1243e3fd60e0",
+        "IB": "81920bf60a154c39fd7908d898ce75617a1fe88b03cb550d6a453e53bb7c6260"
+      },
+      "INDEX_SPILL/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "22c272082aafb17e520d12db04e3d3c315751de64df073e2791896cf100943bc",
+        "IB": "a382094df158d08c911989a6b0d4b412483ba507f1e7d64f4213b75d82d182fa"
+      },
+      "INDEX_SPILL_HIGH/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "d41e0dcddbe6abe39acee2866491673c7c3f0aab5b2f14d99512db16b583161d",
+        "IB": "1899f1d2dc5f481f618c55c0c4b57d87f48c00284a2ab450279af08c5af64044"
+      },
+      "INDEX_SELECT/REPAIR_ROUTED": {
+        "mask": 7,
+        "IA": "28969b98def6e1e6d7e3be196411d71deebbf2953aa5b7e15fef1f92c921069f",
+        "IB": "143639dada81ebbf9d7f65cb0618bcc08fe19f5e0d5ead752df6adb0238ed4a8"
+      },
+      "INDEX_BYTE_BAD/REPAIR_UNTOUCHED": {
+        "mask": 5,
+        "IA": "6bf69a527ffed0f166f6ec9ab682aec9925c83e18180bb5069e024f76dc82bd2",
+        "IB": "6d13bb6084f61df18e0249d793a157b496baffd4430d825957781ce38582181f"
+      },
+      "INDEX_LSR_BAD/REPAIR_UNTOUCHED": {
+        "mask": 5,
+        "IA": "1a02dc42ad2f9e6df13ef079bd1afd1b48baf3a21ebf9ff7c9a8ea9b5944e1d5",
+        "IB": "3df30779698aa98a32cc4343a2479144701720107491643fae0388e82a5d6114"
+      },
+      "INDEX_ASR_BAD/REPAIR_UNTOUCHED": {
+        "mask": 5,
+        "IA": "42fa706949399d2e63da9e432e6cf232327d45aca483b1e159220dfe5c49542c",
+        "IB": "30d8cfc182f6b93a5609e23f417f8c71b1bf587b1f4a36819bf5dce4a0b616ac"
+      },
+      "INDEX_UNKNOWN/REPAIR_UNTOUCHED": {
+        "mask": 5,
+        "IA": "e7b029ef4faeec58bd062c848806831924bbe44a23846abfeebf52c5cfa1ccd9",
+        "IB": "3c6b4ceb0dbc8e0a46a1d189cfa95f3784605899209f1a017efc785be0195a30"
+      },
+      "INDEX_SPILL_LOW/REPAIR_UNTOUCHED": {
+        "mask": 5,
+        "IA": "1301a35bf88d29c29107692e1f3153fb3b151e51e76339a7db1f1b4ce06107e4",
+        "IB": "94af98dea39fb467232ed6a45461c69beeb0730fc62335eb4850e9765bd57193"
+      },
+      "INDEX_SPILL_GONE/REPAIR_UNTOUCHED": {
+        "mask": 5,
+        "IA": "b5a96bc7f7db2b1793ee242778270846023c9a5a7f8091f37195d80eb43c6c96",
+        "IB": "176953ddc79bbf4f08eac8f232bf9bcc7619e05ab12fa042fe5c8fc42c5c942f"
+      },
+      "INDEX_DIRECT_BAD/REPAIR_UNTOUCHED": {
+        "mask": 0,
+        "IA": "7e8ae26a992075e855e748e0ca00bec4193298d77be65b2e3f3c88582310b83c",
+        "IB": "ffd870b5ef2f4bbf9173f627f7d824728e78b0045f9e6d8bb2411cfc51782d41"
+      },
+      "INDEX_UXTB/REPAIR_NONE": {
+        "mask": 0,
+        "IA": "1f58a2e33d5afe5d10b399d4c13fa9b0eb5a96c02ebee128bb7f8966f13bbdf7",
+        "IB": "1bea0a929b78a2f131a0d099dfc60adf0b30acceeef36f9fa7f2702b40b94bf9"
+      },
+      "INDEX_UXTH/REPAIR_FIRST": {
+        "mask": 2,
+        "IA": "82344705944d799113704db4e1f4c81dcb9489c3ffa9caccc6faf10d3bc88824",
+        "IB": "1987b150c76f21faafc102cd243ff2ad0fdbf8f6c2837cde5b9aa7656270e942"
+      },
+      "INDEX_SXTW/REPAIR_SECOND": {
+        "mask": 1,
+        "IA": "24eb11b95d8f1f0c6dd198d9d1eee0fafe3b871bb72bf7b1ba33c3e70b68a238",
+        "IB": "9210c555244d4f244e287f00f59cf47028ae9eea134ffbd7fa0ad60cc4df932c"
+      },
+      "INDEX_LSR/REPAIR_THIRD": {
+        "mask": 4,
+        "IA": "ea7b843d3f5a496f784db214b2bdce106912ea77612fbf64b0d5ea44682e62c3",
+        "IB": "3c625f3c8b68cec2a10a343282ca3628e70f033c7c646d5fc5a0628a4cbdee60"
+      },
+      "INDEX_ASR/REPAIR_FIRST_SECOND": {
+        "mask": 3,
+        "IA": "76c2a0fc877047929e4e9b844d0982ff765933a8f376be0cd744521a2fa45b07",
+        "IB": "a47496d7d283ef8a9defc3c24c79367a4d0a2adb662d861dbe13f84001be621d"
+      },
+      "INDEX_LSL/REPAIR_FIRST_THIRD": {
+        "mask": 6,
+        "IA": "e1554a57aa99ac5d8f50c3dde6684ae995ce82f92faba37413e066254dfce45f",
+        "IB": "e9f350ab77d8a3a7a5eabd136618b8eae70ab826046a8a5c9d8f98f33c0847eb"
+      },
+      "INDEX_DIRECT_W/REPAIR_SECOND_THIRD": {
+        "mask": 5,
+        "IA": "0cce15ea23ffaf510af39c50bbd1e25b624899d6dcf14b5c446ef761985a97c4",
+        "IB": "ce929197a70e5e46dbffc96a95ac502a9684ea10692305088dcf573905af5443"
+      },
+      "INDEX_UXTW/REPAIR_NARROW_FIRST": {
+        "mask": 7,
+        "IA": "5e249f079fde5f8344e17f8604edd35e13b3041769f87a600c8b3c1841daf306",
+        "IB": "e6b6caa8ebcee1cc635d3e0d4a407b9d0d500dffe14aead9eacbf852b875fb41"
+      },
+      "INDEX_UXTB/REPAIR_NARROW_STALE": {
+        "mask": 5,
+        "IA": "130124aeb47612c1990833f9f8e97e2bffc960332f56648791af8cbbc067cb9e",
+        "IB": "09804d0428cc38877443ecd3568f7a0f559c0ac40cf1d65e0c4fb8d4c184fc37"
+      },
+      "INDEX_ASR/REPAIR_NARROW_HIGH": {
+        "mask": 5,
+        "IA": "632afb4c2e63914c76223053fd7021418f8c71029e72449007bcee3860002404",
+        "IB": "547f6990caed4d1bfabc4b5a8de8a77c96c32c8654275426fb1b0792f9e17036"
+      },
+      "INDEX_LSL/REPAIR_NARROW_WRONG": {
+        "mask": 5,
+        "IA": "8719d85a58382abf4c17fa11876e2d4930937b29dffe7a8bfa4f13a39fe21ab3",
+        "IB": "34ee5e878cc00c9c74dbfa0d456217a52cdd527bacbdda5d228b08e4277c6c1e"
+      },
+      "INDEX_UXTH/REPAIR_NARROW_ONLY_FIRST": {
+        "mask": 2,
+        "IA": "6c658dddc69f224aec65866f1b7059ebcc8b6fac672699700cf122b9108f0be4",
+        "IB": "f24bb7ec7efe6a49a84988784d3a3b841d8b423156f8e447bf9c2a65f0c67a52"
+      },
+      "INDEX_LSR/REPAIR_NARROW_SECOND": {
+        "mask": 1,
+        "IA": "095b0c58a0a09cc28a95ea351934cdd06001475c7a72f11aa0e1b6d6a46f5e06",
+        "IB": "ca0abfc398a065cbb1c32cff6a85de4089aa1001788515057b1f1b44a28f9976"
+      },
+      "INDEX_SXTW/REPAIR_NARROW_THIRD": {
+        "mask": 4,
+        "IA": "bf3f386c6e0faf87f5ccd192c35dd9cdf8980dc4337724daf3a7e9f6e677980b",
+        "IB": "4bcd25578238c8f18ec4e58e15af5b2cdfb4999e126def4fdca222f0b3def023"
+      },
+      "INDEX_DIRECT_X/REPAIR_NARROW_ALL": {
+        "mask": 7,
+        "IA": "f553459ba2202a6edbcbc6e3f2f758941c374bb68407c00d786e9439cd62a52d",
+        "IB": "1d145cceb8d811a6099b3b69f1ec7ec0bcfdc28de4e1f33d3e18211c7a9be4d5"
+      },
+      "INDEX_SXTH/REPAIR_WRONG_THIRD": {
+        "mask": 3,
+        "IA": "6ac289983807c9a82756077c0e6f60a084dff9452ae536985afa497d761e7f95",
+        "IB": "e0856cec9613b6243c1ea7d57edad3ac02a4c165775cf965731623dd69f61ee9"
+      },
+      "INDEX_UXTB/REPAIR_DEFER": {
+        "mask": 7,
+        "IA": "d98118eacb283740318c2ba1a0f8e6879d4d8c7c03eda210e8899422e6cf25e1",
+        "IB": "a68a885f955ea033498613bc8587438435520e5246d6ea9d852ebfaeeef73d54"
+      },
+      "INDEX_LSR/REPAIR_BREAK_STALE": {
+        "mask": 5,
+        "IA": "c10d0b1a5b2384b5f7767020690612b836eb46891ace33b40e5425701e9781a1",
+        "IB": "d18f645f8c783532ff586001a673be01b64511d32267f76fe8c19bb037100049"
+      }
+    },
+    "comparison_report_sha256": "61dc0de6432f2c0e1f0396a7f7b7cc0073cd66c9efed583998a63ea4cc1d6de9",
+    "candidate_report_sha256": "000cbd8a381d9cd2b0e77df34f5383da7cb4c13e3b05953064377fc2348a24c7"
+  },
+  "m4_release": {
+    "hardware": "Apple M4 Max",
+    "passed": {
+      "lifted_image_and_async_unwind": 225,
+      "other": 63,
+      "unwind": 46,
+      "discovery": 34,
+      "language": 53,
+      "operands": 3
+    },
+    "distinct_tests": 424,
+    "skipped": 0,
+    "images_test_binary_sha256": "98f6c59d65acbfdc1d90628a5f27e95f778aa73457cf2ec17cf830b3ca46a500",
+    "build_receipt_sha256": "9149f48a86dc6cfe75b38977e8b110f6e3a869d687679aeb325c60c97089333d",
+    "original_and_published_rows": {
+      "verified_loop_exit_authentication_rows": 1266,
+      "verified_loop_edge_snapshots": 5064,
+      "verified_loop_terminal_snapshots": 844,
+      "published_signing_address_images": 264,
+      "refused_signing_address_cases": 210,
+      "rejected_image_exit_rows": 210,
+      "resolved_interrupted_signing_pcs": 2112,
+      "resolved_active_spill_snapshots": 12112
+    },
+    "dev_decoder": {
+      "matched_originals": 158,
+      "test_totals": {
+        "NeverDArm64eUnwindRecoveryTests": 46,
+        "NeverDArm64eLiftedImageTests": 1
+      },
+      "linked_guest_sha256": "38b31bc25c7e0c97c83c5347afdab2babfd795c422c65eaea69cbf4ab54437e4",
+      "release_guest_sha256": "38b31bc25c7e0c97c83c5347afdab2babfd795c422c65eaea69cbf4ab54437e4",
+      "integration_test_binary_sha256": "3cd0b0ab92a5c7053efe14a3953f1f8b452459539a1bf88b2eb75f38e402a268"
+    },
+    "integration": {
+      "revision": "997466933619dbf498be1e95614d8085e7b9b8de",
+      "binary_sha256": {
+        "NeverDArm64eLiftedImageTests": "26232fe71210d7aae947f78334ca57eeb9a57bc540bbe62f21bf57991e1d729e",
+        "NeverDImageAnalysisBoundaryTests": "7cba5e5ec50a4f8e21b9818880f55f8985619210756c120fa5a4679437a51877",
+        "NeverDArm64eUnwindRecoveryTests": "bdd5ba797f41af4cffc898edc90ff2ab6f84ca85b923e3153af7ac3b39255d28"
+      },
+      "loop_exit_ctest_passed": true,
+      "rebuilt_targets": [
+        "NeverDArm64eLiftedImageTests"
+      ],
+      "receipt_sha256": "51fd68691e83da7c252b1d6c12792accfbb2f796f53622b89eaca0423947a64e"
+    }
+  },
+  "arm_fvp": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46261236574",
+    "workflow_revision": "cc67f99960bd9c373be525984722f69791cf791c",
+    "version": "11.32+19",
+    "model_sha256": "22dc2c236b2857241882e796e510230b87db9714281de8e5d1a2f6c944796168",
+    "bodies": 352,
+    "new_bodies": 192,
+    "signing_entries": 2,
+    "exits": 3,
+    "trip_counts": [
+      0,
+      1,
+      3
+    ],
+    "branch_modes": 5,
+    "configurations": 8,
+    "calls_per_body_per_configuration": 90,
+    "calls_across_configurations": 253440,
+    "new_calls_across_configurations": 138240,
+    "inventories": {
+      "loop-exits": 352,
+      "early-exits": 160,
+      "joins": 804,
+      "cross-block": 460,
+      "combined": 324,
+      "carriers": 138,
+      "distant": 84,
+      "scratch-free": 54,
+      "previous": 36,
+      "guests": 96,
+      "legacy": 66
+    },
+    "disabled_feature_controls": 11,
+    "guest_manifest_sha256": "96c9935f9f62d98e95d19f186216b3834b8e8138cf7262f07c98379af59c5f48",
+    "execution_report_sha256": "a48504f88efb1a9b5d5f3bb0160df669c77babae3b99f5f9b4fbc413da834976"
+  },
+  "hardware_todo": "Native arm64e.x1 execution of LRCPC3 128-bit, two-modifier PAuth_LR, PACM-PC, CPTA-on and checked writeback on a capable free runner."
+}

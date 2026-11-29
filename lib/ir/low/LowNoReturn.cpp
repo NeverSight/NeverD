@@ -31,6 +31,17 @@ bool lowFunctionNeverReturns(
   if (hasUnmodeledRegistrationResumption(Func.ExceptionMetadata,
                                          Func.RegistrationStates))
     return false;
+  // A registration node the function links itself, as clang-cl's i386 C++
+  // code does with no table naming its handler, catches its own throws.
+  if (!Func.RegistrationStates || !Func.RegistrationStates->Complete)
+    for (const LowBlock &Block : Func.Blocks)
+      for (const LowOp &Op : Block.Ops)
+        if (const auto Memory = lowMemoryOperands(Op);
+            Op.Opcode == NdOp::STORE && Memory.Address &&
+            mayLinkX86ExceptionRegistration(TheArch, Op.MemoryAddressSpace,
+                                            Memory.Address->isConst(),
+                                            Memory.Address->Offset))
+          return false;
   // A tail call stands for `call target; ret`: the return is reached only
   // if the target returns.
   const auto endsInTailCall = [&](const LowInstructionBoundary &Insn) {

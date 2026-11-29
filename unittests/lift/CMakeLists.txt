@@ -3565,8 +3565,13 @@ set(X86_64_TEST_SOURCES
   x86_64/test_jumptable_two_machines_escape.s
   x86_64/test_jumptable_open_donor.s
   x86_64/test_jumptable_narrow_guard.s
+  x86_64/test_jumptable_narrow_load.s
+  x86_64/test_jumptable_lane_entry_paths.s
   x86_64/test_jumptable_reload_cursor.s
   x86_64/test_jumptable_flags_carry.s
+  x86_64/test_jumptable_lane_carry.s
+  x86_64/test_jumptable_walked_extend.s
+  x86_64/test_jumptable_own_label_dispatch.s
   x86_64/test_jumptable_scale_after_extend.s
   x86_64/test_jumptable_alias_share.s
   x86_64/test_jumptable_guard_session.s
@@ -4621,6 +4626,18 @@ if(LLD_LINK_EXEC)
     COMMENT "Linking MinGW-style x64 SEH startup fixture")
   list(APPEND TEST_OBJECTS ${mingw_startup_seh_obj} ${mingw_startup_seh_exe})
 
+  set(own_label_win64_src
+      "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_jumptable_own_label_win64.s")
+  set(own_label_win64_obj
+      "${CMAKE_CURRENT_BINARY_DIR}/test_jumptable_own_label_win64.obj")
+  add_custom_command(
+    OUTPUT ${own_label_win64_obj}
+    COMMAND ${CLANG_EXEC} -target x86_64-pc-windows-msvc -c
+            ${own_label_win64_src} -o ${own_label_win64_obj}
+    DEPENDS ${own_label_win64_src}
+    COMMENT "Compiling Win64 own-label table dispatch fixture")
+  list(APPEND TEST_OBJECTS ${own_label_win64_obj})
+
   set(coff_cxx_fh3_src
       "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_patch_coff_cxx_fh3.s")
   set(coff_cxx_fh3_obj
@@ -4962,6 +4979,28 @@ if(LLD_EXEC)
                                 ${entry_like_stripped})
   endforeach()
 
+  # x86-64 indirect jumps with restored, live and unknown stack frames,
+  # linked and stripped so no relocation names the table one of them reads.
+  set(tail_frame_x64_src
+      "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_indirect_tail_frame_x64.s")
+  set(tail_frame_x64_obj
+      "${CMAKE_CURRENT_BINARY_DIR}/test_indirect_tail_frame_x64.o")
+  set(tail_frame_x64_so
+      "${CMAKE_CURRENT_BINARY_DIR}/test_indirect_tail_frame_x64.so")
+  add_custom_command(
+    OUTPUT ${tail_frame_x64_obj}
+    COMMAND ${CLANG_EXEC} -target x86_64-linux-gnu -c ${tail_frame_x64_src}
+            -o ${tail_frame_x64_obj}
+    DEPENDS ${tail_frame_x64_src}
+    COMMENT "Compiling x86-64 indirect tail frame fixture")
+  add_custom_command(
+    OUTPUT ${tail_frame_x64_so}
+    COMMAND ${LLD_EXEC} -shared --eh-frame-hdr -s -o ${tail_frame_x64_so}
+            ${tail_frame_x64_obj}
+    DEPENDS ${tail_frame_x64_obj}
+    COMMENT "Linking x86-64 indirect tail frame fixture")
+  list(APPEND ELF_EXECUTABLES ${tail_frame_x64_obj} ${tail_frame_x64_so})
+
   # A state machine whose first state is a constant, linked so its table holds
   # plain offsets: exact scalar recovery first takes the dispatch as a direct
   # branch, then withdraws that guess once the cases loop back.
@@ -4985,6 +5024,116 @@ if(LLD_EXEC)
     COMMENT "Linking x86-64 withdrawn scalar dispatch fixture")
   list(APPEND ELF_EXECUTABLES ${scalar_retracted_x64_obj}
                               ${scalar_retracted_x64_so})
+
+  # A constant index into an absolute table, linked as a static executable
+  # that runs at its link address, so the table holds plain addresses.
+  set(fixed_const_index_x64_src
+      "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_jumptable_fixed_constant_index.s")
+  set(fixed_const_index_x64_obj
+      "${CMAKE_CURRENT_BINARY_DIR}/test_jumptable_fixed_constant_index.o")
+  set(fixed_const_index_x64_exe
+      "${CMAKE_CURRENT_BINARY_DIR}/test_jumptable_fixed_constant_index.exe")
+  add_custom_command(
+    OUTPUT ${fixed_const_index_x64_obj}
+    COMMAND ${CLANG_EXEC} -target x86_64-linux-gnu -c
+            ${fixed_const_index_x64_src} -o ${fixed_const_index_x64_obj}
+    DEPENDS ${fixed_const_index_x64_src}
+    COMMENT "Compiling x86-64 fixed-image constant-index fixture")
+  add_custom_command(
+    OUTPUT ${fixed_const_index_x64_exe}
+    COMMAND ${LLD_EXEC} -static -e _start -o ${fixed_const_index_x64_exe}
+            ${fixed_const_index_x64_obj}
+    DEPENDS ${fixed_const_index_x64_obj}
+    COMMENT "Linking x86-64 fixed-image constant-index fixture")
+  list(APPEND ELF_EXECUTABLES ${fixed_const_index_x64_obj}
+                              ${fixed_const_index_x64_exe})
+
+  # A static executable whose build ID authenticates the -g DWARF of two
+  # callees, called with the address of their caller's buffer merged from
+  # two paths into the argument register.
+  set(frame_argument_src
+      "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_debug_frame_argument.c")
+  set(frame_argument_callers_src
+      "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_debug_frame_argument_callers.s")
+  set(frame_argument_obj
+      "${CMAKE_CURRENT_BINARY_DIR}/test_debug_frame_argument_exe.o")
+  set(frame_argument_callers_obj
+      "${CMAKE_CURRENT_BINARY_DIR}/test_debug_frame_argument_callers.o")
+  set(frame_argument_exe
+      "${CMAKE_CURRENT_BINARY_DIR}/test_debug_frame_argument.exe")
+  add_custom_command(
+    OUTPUT ${frame_argument_obj}
+    COMMAND ${CLANG_EXEC} -target x86_64-linux-gnu -O1 -fno-pic -g -c
+            ${frame_argument_src} -o ${frame_argument_obj}
+    DEPENDS ${frame_argument_src}
+    COMMENT "Compiling x86-64 debug frame argument callees")
+  add_custom_command(
+    OUTPUT ${frame_argument_callers_obj}
+    COMMAND ${CLANG_EXEC} -target x86_64-linux-gnu -c
+            ${frame_argument_callers_src} -o ${frame_argument_callers_obj}
+    DEPENDS ${frame_argument_callers_src}
+    COMMENT "Assembling x86-64 debug frame argument callers")
+  add_custom_command(
+    OUTPUT ${frame_argument_exe}
+    COMMAND ${LLD_EXEC} --build-id -static -e _start -o ${frame_argument_exe}
+            ${frame_argument_callers_obj} ${frame_argument_obj}
+    DEPENDS ${frame_argument_obj} ${frame_argument_callers_obj}
+    COMMENT "Linking x86-64 debug frame argument fixture")
+  list(APPEND ELF_EXECUTABLES ${frame_argument_obj}
+       ${frame_argument_callers_obj} ${frame_argument_exe})
+
+  # An AArch64 executable whose FDEs give each function exception metadata:
+  # a machine-outlined sequence reads its caller's frame through x29.
+  set(outlined_frame_a64_src
+      "${CMAKE_CURRENT_SOURCE_DIR}/aarch64/test_outlined_caller_frame_a64.s")
+  set(outlined_frame_a64_obj
+      "${CMAKE_CURRENT_BINARY_DIR}/test_outlined_caller_frame_a64_exe.o")
+  set(outlined_frame_a64_exe
+      "${CMAKE_CURRENT_BINARY_DIR}/test_outlined_caller_frame_a64.exe")
+  add_custom_command(
+    OUTPUT ${outlined_frame_a64_obj}
+    COMMAND ${CLANG_EXEC} -target aarch64-linux-gnu -c
+            ${outlined_frame_a64_src} -o ${outlined_frame_a64_obj}
+    DEPENDS ${outlined_frame_a64_src}
+    COMMENT "Assembling AArch64 outlined caller-frame fixture")
+  add_custom_command(
+    OUTPUT ${outlined_frame_a64_exe}
+    COMMAND ${LLD_EXEC} -static -e ocf_caller -o ${outlined_frame_a64_exe}
+            ${outlined_frame_a64_obj}
+    DEPENDS ${outlined_frame_a64_obj}
+    COMMENT "Linking AArch64 outlined caller-frame fixture")
+  list(APPEND ELF_EXECUTABLES ${outlined_frame_a64_obj}
+       ${outlined_frame_a64_exe})
+
+  # Two static executables whose build ID authenticates their DWARF: one
+  # built with line tables only, which records no signature, and one built
+  # with -g, which records every one, `void dfs_none(void)` included.
+  foreach(debug_level line_tables full_signatures)
+    set(debug_src
+        "${CMAKE_CURRENT_SOURCE_DIR}/x86_64/test_debug_${debug_level}.c")
+    set(debug_obj "${CMAKE_CURRENT_BINARY_DIR}/test_debug_${debug_level}_exe.o")
+    set(debug_exe "${CMAKE_CURRENT_BINARY_DIR}/test_debug_${debug_level}.exe")
+    if(debug_level STREQUAL "line_tables")
+      set(debug_flag -gline-tables-only)
+      set(debug_entry dlt_caller)
+    else()
+      set(debug_flag -g)
+      set(debug_entry dfs_caller)
+    endif()
+    add_custom_command(
+      OUTPUT ${debug_obj}
+      COMMAND ${CLANG_EXEC} -target x86_64-linux-gnu -O1 -fno-pic
+              ${debug_flag} -c ${debug_src} -o ${debug_obj}
+      DEPENDS ${debug_src}
+      COMMENT "Compiling x86-64 ${debug_level} debug fixture")
+    add_custom_command(
+      OUTPUT ${debug_exe}
+      COMMAND ${LLD_EXEC} --build-id -static -e ${debug_entry}
+              -o ${debug_exe} ${debug_obj}
+      DEPENDS ${debug_obj}
+      COMMENT "Linking x86-64 ${debug_level} debug fixture")
+    list(APPEND ELF_EXECUTABLES ${debug_obj} ${debug_exe})
+  endforeach()
 
   # Functions that never return, and callers whose compiler knew it, linked
   # and stripped.

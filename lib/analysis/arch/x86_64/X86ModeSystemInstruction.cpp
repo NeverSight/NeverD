@@ -10,7 +10,9 @@
 #include "X86ModeSystemInstruction.h"
 
 #include "X86ModeState.h"
+#include "X86SgxExecution.h"
 
+#include "neverd/analysis/arch/x86_64/X86InterruptRouter.h"
 #include "neverd/ir/X86/X86FastSystemRules.h"
 
 #include "llvm/Support/Errc.h"
@@ -71,14 +73,20 @@ bool fastTransfer(X86ModeState &S, const X86PagedMemory &Memory,
 llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
     X86ModeState &S, X86PagedMemory &Memory, const X86ModeInstruction &I,
     const X86ModeExecutionOptions &O, X86ModeSystemOp Operation, bool Locked,
-    X86EventKind &FaultKind, X86SgxMemory *Enclaves) {
+    X86EventKind &FaultKind, X86SgxMemory *Enclaves,
+    const X86InterruptEndpoint *Endpoint) {
   X86ModeExecutionResult R;
   auto &Regs = modeRegisters(S);
   const uint32_t Index = uint32_t(Regs.GPR[1]);
   const bool MSR = Operation == X86ModeSystemOp::ReadMSR ||
                    Operation == X86ModeSystemOp::WriteMSR;
   const bool Fast = !MSR && Operation != X86ModeSystemOp::Halt;
-  if (MSR && !sysenterMSR(Index))
+  const bool Deadline = S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR;
+  const bool APIC = Endpoint && X86InterruptRouter::ownsMSR(Index);
+  const bool XFD = S.XFD && X86ExtendedFeatureDisable::ownsMSR(Index);
+  const bool CET = Memory.sgxMemory() && Memory.sgxMemory()->cet() &&
+                   X86SgxExecution::ownsCETMSR(Index);
+  if (MSR && !sysenterMSR(Index) && !Deadline && !APIC && !XFD && !CET)
     if (auto E = S.MCA->validate())
       return std::move(E);
   const uint8_t CPL = modeCPL(S, Memory.controls());
@@ -87,25 +95,8 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
     return llvm::createStringError(
         llvm::errc::invalid_argument,
         "single-step system instruction requires the CPU debug bank");
-  R.InstructionAttempted = true;
-  if (x86PendingVirtualInterrupt(CPL, Memory.controls().CR4, Regs.RFlags)) {
-    R.Exception = X86MemoryException{13, 0, {}};
-    return R;
-  }
-  if (S.Debug && (!Memory.sgxMemory() ||
-                  Memory.sgxMemory()->instructionBreakpointsAt(I.Address))) {
-    const auto Matches = x86ExecutionBreakpoints(
-        S.Debug->DR, S.Debug->DR7, I.Address, Regs.RFlags, S.SSBlocked);
-    if (Matches) {
-      x86PublishInstructionDebug(*S.Debug, false, Matches);
-      R.Exception = X86MemoryException{1, 0, {}};
-      FaultKind = X86EventKind::InstructionBreakpoint;
-      return R;
-    }
-  }
-  R.InstructionAttempted = false;
-  auto Fetch = fetchX86SystemInstruction(S, Memory, I.Bytes,
-                                         O.Legacy.Segments.FullLimitChoice, R);
+  auto Fetch = fetchX86SystemInstruction(
+      S, Memory, I.Bytes, O.Legacy.Segments.FullLimitChoice, R, FaultKind);
   if (!Fetch)
     return Fetch.takeError();
   if (!*Fetch)
@@ -126,12 +117,26 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
       R.Exception = X86MemoryException{13, 0, {}};
       return R;
     }
+    X86SgxExecution::fastSystemCET(Memory, CPL, Enter);
   } else {
     if (Operation == X86ModeSystemOp::ReadMSR) {
-      std::optional<uint64_t> Value =
-          sysenterMSR(Index)
-              ? std::optional<uint64_t>(sysenterRegister(S.Core, Index))
-              : S.MCA->readMSR(Index);
+      std::optional<uint64_t> Value;
+      if (APIC) {
+        auto Read = Endpoint->Router.readMSR(Endpoint->APICID, Index);
+        if (!Read)
+          return Read.takeError();
+        Value = *Read;
+      } else if (CET)
+        Value = X86SgxExecution::readCETMSR(Memory, Index);
+      else if (XFD)
+        Value = Index == X86ExtendedFeatureDisable::ControlMSR ? S.XFD->Disabled
+                                                               : S.XFD->Error;
+      else if (Deadline)
+        Value = S.DeadlineTimer->read();
+      else if (sysenterMSR(Index))
+        Value = sysenterRegister(S.Core, Index);
+      else
+        Value = S.MCA->readMSR(Index);
       if (!Value) {
         R.Exception = X86MemoryException{13, 0, {}};
         return R;
@@ -143,7 +148,30 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
     } else {
       const uint64_t Value = uint32_t(Regs.GPR[0]) | (Regs.GPR[2] << 32);
       bool ClearedBankEnables = false;
-      if (sysenterMSR(Index)) {
+      if (APIC) {
+        auto Written =
+            Endpoint->Router.writeMSR(Endpoint->APICID, Index, Value);
+        if (!Written)
+          return Written.takeError();
+        if (!*Written) {
+          R.Exception = X86MemoryException{13, 0, {}};
+          return R;
+        }
+        if (Index == X86InterruptRouter::TPRMsr)
+          S.Core.Core.Core.Core.Core.CR8 = Value >> 4;
+      } else if (CET) {
+        if (!X86SgxExecution::writeCETMSR(Memory, Index, Value)) {
+          R.Exception = X86MemoryException{13, 0, {}};
+          return R;
+        }
+      } else if (XFD) {
+        if (!S.XFD->write(Index, Value)) {
+          R.Exception = X86MemoryException{13, 0, {}};
+          return R;
+        }
+      } else if (Deadline) {
+        S.DeadlineTimer->write(Value);
+      } else if (sysenterMSR(Index)) {
         const bool FullAddress = Index != 0x174 && Memory.features().LongMode;
         if (FullAddress &&
             !llvm::isIntN(Memory.features().LA57 ? 57 : 48, int64_t(Value))) {

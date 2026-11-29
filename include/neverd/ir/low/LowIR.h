@@ -1469,14 +1469,22 @@ struct LowCxxContinuationExitEvidence {
   }
 };
 
-/// A complete catch RETURN routed to a continuation in this parent function.
-/// Published with the exit snapshot after module root closure; a mere code
-/// reference or a caller-supplied root does not establish an exception frame.
+/// A continuation in this parent function that the runtime resumes in the
+/// parent's frame after the catch SourceEntry: the address a complete catch
+/// RETURN (ReturnAddr, ReturnSeq) gives, or one the x64 FH4 handler map of the
+/// parent names for that catch, which leaves the RETURN unset. Published with
+/// the exit snapshot after module root closure; a mere code reference or a
+/// caller-supplied root does not establish an exception frame.
 struct LowCxxContinuationEntryEvidence {
   va_t Target = InvalidVA;
   va_t SourceEntry = InvalidVA;
   va_t ReturnAddr = InvalidVA;
   int ReturnSeq = -1;
+
+  /// The parent's FH4 handler map names Target, as no RETURN does.
+  bool declaredByHandlerMap() const {
+    return ReturnAddr == InvalidVA && ReturnSeq < 0;
+  }
 };
 
 /// A code address used only as the target of this function's authenticated

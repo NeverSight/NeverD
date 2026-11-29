@@ -103,6 +103,12 @@ renderX86SystemRegisterCall(Arch TheArch, BinaryFormat Format,
 std::optional<InlineAsmRender>
 renderX86PrefetchCall(Arch TheArch, const llvm::CallBase &Call,
                       const std::vector<std::string> &Args);
+/// RDRAND or RDSEED as MedLLVM runs it: the value, and the CF byte SETC
+/// stores, into the call's two record fields, \p ResultName's when the
+/// record is read.
+std::optional<InlineAsmRender>
+renderX86RandomCall(Arch TheArch, const llvm::CallBase &Call,
+                    const std::string &ResultName, bool ResultLive);
 const char *lookupX86AsmToC(const char *Mnem);
 InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
                                    const std::string &Mnemonic,

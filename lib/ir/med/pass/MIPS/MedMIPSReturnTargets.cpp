@@ -176,7 +176,9 @@ bool nativeArgumentsAreNonFrame(
 
 bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
                                 Arch Target, BinaryFormat Format,
-                                unsigned SourceResultOperands) {
+                                unsigned SourceResultOperands,
+                                llvm::ArrayRef<uint32_t> StaticAllocatorCalls,
+                                bool *UsedAllocator, bool *PrivateStores) {
   if (auto Error = validateLowInstructionBoundaries(
           Low, LowInstructionBoundaryRequirement::Required)) {
     llvm::consumeError(std::move(Error));
@@ -240,7 +242,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   std::vector<MedVar> MemoryAddresses;
   std::map<const MedBlock *, int> BlockIndices;
   bool QualifiedMemory = true;
-  bool HasMergeStores = false;
+  llvm::SmallVector<const MedOp *, 2> MergeStores;
   size_t CallCount = 0;
   mips::NativeCallSites NativeCalls;
   struct CallFrame {
@@ -323,7 +325,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
         if (Op.NumInputs && Op.Inputs[0].isConst() &&
             mips::mergeStore(static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) &&
             mipsScalarMedShapeIsValid(Op, Target))
-          HasMergeStores = true;
+          MergeStores.push_back(&Op);
         else
           QualifiedMemory = false;
       }
@@ -336,7 +338,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   const auto &TRI = getTargetRegInfo(Target);
   std::map<int, MedVar> BlockSP;
   const auto CallSP =
-      HasCalls && QualifiedMemory
+      (HasCalls || PrivateStores) && QualifiedMemory
           ? sourceCallStackPointers(Function, Target, Remaining, BlockSP)
           : std::map<const MedOp *, MedVar>{};
   for (const auto &[Call, SP] : CallSP)
@@ -344,7 +346,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   // One static call can produce and consume different words on a loop edge.
   const bool MayForward =
       (isMIPSN32(Target) || isMIPSN64(Target)) && !NativeCalls.empty();
-  if (MayForward && QualifiedMemory && !HasMergeStores) {
+  if ((MayForward || PrivateStores) && QualifiedMemory) {
     for (const auto &Entry : BlockSP)
       MemoryAddresses.push_back(Entry.second);
     for (const auto &B : Function.Blocks)
@@ -364,12 +366,43 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
     const auto It = Offsets.find(key(V));
     return It == Offsets.end() ? std::nullopt : It->second;
   };
+  if (PrivateStores) {
+    *PrivateStores =
+        QualifiedMemory && MergeStores.empty() &&
+        llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
+          const auto Entry = BlockSP.find(B.Id);
+          std::optional<int64_t> SP =
+              Entry == BlockSP.end() ? std::nullopt : Offset(Entry->second);
+          for (const MedOp &Op : B.Ops) {
+            const auto &Out = Op.Output;
+            const unsigned Width = TRI.addressRegisterBytes();
+            if (Out.Kind == MedVar::Reg && Out.Size &&
+                Out.RegOff < TRI.StackPointer + Width &&
+                Out.RegOff + Out.Size > TRI.StackPointer)
+              SP = Out.RegOff == TRI.StackPointer && Out.Size == Width
+                       ? Offset(Out)
+                       : std::nullopt;
+            if (Op.Opcode == NdOp::INDIR_BR)
+              return false;
+            if (Op.Opcode != NdOp::STORE)
+              continue;
+            const auto *Addr = safety::detail::memoryAddress(Op);
+            const auto *Value = safety::detail::storedValue(Op);
+            const auto At = Addr ? Offset(*Addr) : std::nullopt;
+            if (!Value || !Value->Size || !SP ||
+                *SP < -limits::ir::kSourceFrameAnalysisMaxFrame || !At ||
+                *At < *SP || *At >= 0 || *At + Value->Size > 0)
+              return false;
+          }
+          return true;
+        });
+  }
   MedDefSiteIndex Definitions(Function);
   safety::detail::ExactPhiGraph Graph(Function);
-  // Only the byte-by-byte record walk tracks the addresses and register
-  // lanes of a merge store. The whole-slot reaching-store proof cannot.
+  // Establish merge-store provenance before any whole-slot load can supply
+  // evidence. A merge that touches private bytes needs the byte-level walk.
   const bool RecordFrameMemory = QualifiedMemory;
-  QualifiedMemory &= !HasMergeStores;
+  QualifiedMemory &= MergeStores.empty();
   const auto BeforeFrameEscape = [&](const MedBlock &LoadBlock,
                                      size_t LoadIndex) {
     // An external read cannot recover this function's frame address before
@@ -551,10 +584,24 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
         break;
       case NdOp::CALL:
       case NdOp::INDIR_CALL:
+        if (!QualifiedMemory && !MergeStores.empty())
+          break;
         // Follow a bound numerical result only when the target and every
         // argument have no provenance in this frame. Spilling that result
         // beside the saved link does not escape the link slot. Unknown and
         // pointer-returning calls still provide no such proof.
+        if (UsedAllocator && isMIPSN32(Target) &&
+            Op.Opcode == NdOp::INDIR_CALL && Op.Output.Kind == MedVar::Reg &&
+            Op.Output.RegOff == TRI.IntReturnReg &&
+            Op.Output.Size == TRI.addressRegisterBytes() &&
+            llvm::is_contained(StaticAllocatorCalls, Op.CallSiteId) &&
+            BeforeFrameEscape(*D.Block, &Op - D.Block->Ops.data())) {
+          // A bound allocator returns null or fresh storage disjoint from this
+          // frame. The scan verifies the image's writes and reachable calls.
+          Safe = true;
+          *UsedAllocator = true;
+          break;
+        }
         if (const auto Call = Calls.find(&Op);
             Call != Calls.end() &&
             First + Bytes <= Call->second.NumericResultBytes) {
@@ -569,6 +616,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
       case NdOp::INT_ADD:
       case NdOp::INT_SUB:
       case NdOp::INT_AND:
+      case NdOp::INT_NOT:
       case NdOp::INT_OR:
       case NdOp::INT_XOR:
       case NdOp::INT_MULT:
@@ -599,6 +647,14 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
       ProvenNonFrame.insert(K);
     return Safe;
   };
+  if (RecordFrameMemory && !MergeStores.empty()) {
+    // Neither the destination nor the bytes published by a partial store
+    // may derive from this frame. Evaluate all operands with load-based
+    // provenance disabled so no merge can justify ignoring its own write.
+    QualifiedMemory = llvm::all_of(MergeStores, [&](const MedOp *Op) {
+      return IsNonFrame(Op->Inputs[1]) && IsNonFrame(Op->Inputs[2]);
+    });
+  }
   const auto IntegerLayout = TRI.integerArgumentLayout(Format);
   const auto CallPrivateStart =
       [&](const MedOp &Call) -> std::optional<int64_t> {

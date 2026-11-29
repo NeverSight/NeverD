@@ -20,6 +20,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Error.h"
 
@@ -65,6 +66,12 @@ bool canBindMachOLanguageTable(const BinaryImage &Image,
 bool needsMachONativeRegisterBody(const MedFunc &Function,
                                   const BinaryImage &Image, const LowFunc *CFG);
 
+/// Sorted FunctionStarts bound source storage when a published image has
+/// forwarding entries beyond the original Mach-O function starts.
+bool needsMachONativeRegisterBody(const MedFunc &Function,
+                                  const BinaryImage &Image, const LowFunc *CFG,
+                                  llvm::ArrayRef<va_t> FunctionStarts);
+
 /// Lower audited patch-mode entries that use Darwin variadic cursors, indexed
 /// SP accesses, ordinary indexed/writeback memory, scalar FP/NEON data
 /// operations, compact FP/frameless saved frames (including PAuth_LR FP
@@ -82,6 +89,17 @@ lowerMachORegisterResults(llvm::Module &Module, const BinaryImage &Image,
 
 enum class MachOAddressForm { Single, PagePair, Expanded };
 
+/// Direct entries selecting one copy of an authenticator. The first copy also
+/// serves the ordinary fallthrough edge.
+struct MachOSigningRoute {
+  va_t Signer;
+  llvm::SmallVector<va_t, 1> Branches;
+  /// Word offset of a distant route's authenticator from its installed signer.
+  unsigned IslandWord = 0;
+  /// Added words at the signer, including its shared fallthrough branch once.
+  unsigned IslandWords = 0;
+};
+
 /// An AUT or authenticated return which must consume the installed signing PC.
 struct MachOSigningConsumer {
   va_t Instruction;
@@ -93,7 +111,19 @@ struct MachOSigningConsumer {
   /// Each predecessor sets the register before its own numeric address.
   bool PrepareAtSource = false;
 
+  /// Each additional route repeats the shared prefix and authenticates with
+  /// its own signing PC. Only a fallthrough AUT needs a branch to the join.
+  llvm::SmallVector<MachOSigningRoute, 0> Routes{};
+  bool Returns = false;
+  unsigned PrefixWords = 0;
+
+  unsigned routeWords() const { return PrefixWords + (Returns ? 1 : 2); }
+  unsigned routeEntry(unsigned Index) const {
+    return Index * routeWords() - PrefixWords;
+  }
   unsigned insertedWords() const {
+    if (!Routes.empty())
+      return (Routes.size() - 1) * routeWords();
     return ModifierRegister ? 1 + restoreWords() : 0;
   }
   unsigned restoreWords() const { return RestoreSource ? 2 : 0; }
@@ -109,15 +139,34 @@ struct MachOLiftedSourceAddress {
   uint64_t AssemblyOffset = 0;
   /// Inserting a word here preserves the body's local PC-relative encodings.
   bool CanExpand = true;
-  std::optional<MachOSigningConsumer> Authentication;
+  llvm::SmallVector<MachOSigningConsumer, 0> Authentications{};
 
-  va_t modifierSite() const {
-    return Authentication->PrepareAtSource ? Instruction
-                                           : Authentication->Instruction;
+  /// Each live modifier is prepared once here, even if two exits use it.
+  llvm::SmallVector<unsigned, 1> preparedRegisters() const {
+    llvm::SmallVector<unsigned, 1> Result;
+    for (const auto &Auth : Authentications)
+      if (Auth.PrepareAtSource &&
+          !llvm::is_contained(Result, *Auth.ModifierRegister))
+        Result.push_back(*Auth.ModifierRegister);
+    return Result;
   }
 
-  bool insertsSigningModifier() const {
-    return Authentication && Authentication->ModifierRegister.has_value();
+  template <typename Fn> void forEachSigningExpansion(Fn Visit) const {
+    if (const auto Count = preparedRegisters().size())
+      Visit(Instruction, Count);
+    for (const auto &Auth : Authentications) {
+      if (!Auth.PrepareAtSource && Auth.insertedWords())
+        Visit(Auth.Instruction, Auth.insertedWords());
+      for (const auto &Route : Auth.Routes)
+        if (Route.IslandWords)
+          Visit(Route.Signer, Route.IslandWords);
+    }
+  }
+
+  bool expandsAuthentication() const {
+    return llvm::any_of(Authentications, [](const auto &Auth) {
+      return Auth.insertedWords() || !Auth.Routes.empty();
+    });
   }
 };
 

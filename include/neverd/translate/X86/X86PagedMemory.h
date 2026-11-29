@@ -114,6 +114,11 @@ public:
   llvm::Expected<X86MemoryAccessResult>
   loadPreparedStore(const PreparedStore &Store,
                     llvm::MutableArrayRef<uint8_t> Output);
+  /// Claim or release the busy bit using the prepared shadow-stack write.
+  /// Return the originally observed token, including on a comparison mismatch.
+  llvm::Expected<X86MemoryAccessResult>
+  updateSupervisorShadowToken(const PreparedStore &Store, bool Claim,
+                              uint64_t &Observed);
   void commitStore(const PreparedStore &Store, llvm::ArrayRef<uint8_t> Input);
 
 private:
