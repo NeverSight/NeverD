@@ -57,6 +57,31 @@ LowOp lowOp(NdOp Opcode, NdVar Output, std::vector<NdVar> Inputs,
   return Op;
 }
 
+TEST(IndexedCallCopy, RecoveredArgumentsMustMatchThePhysicalIntegerRegisters) {
+  MedBlock B;
+  MedCallInfo Call;
+  Call.Args = {temp(1), temp(2), MedVar::makeConst(1, 8)};
+  for (unsigned I = 0; I < Call.Args.size(); ++I) {
+    MedOp O;
+    O.Opcode = NdOp::COPY;
+    O.Output = mkReg(mipsreg::r(4 + I), 1);
+    O.addInput(Call.Args[I]);
+    B.Ops.push_back(O);
+  }
+  Call.OpIdx = 3;
+  const Arch Target = Arch::MIPS64N32;
+  EXPECT_TRUE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+  std::swap(Call.Args[0], Call.Args[1]);
+  EXPECT_FALSE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+  std::swap(Call.Args[0], Call.Args[1]);
+  MedOp Partial = B.Ops.front();
+  Partial.Output = mkReg(mipsreg::A0 + 4, 2, 4);
+  Partial.Inputs[0] = MedVar::makeConst(0, 4);
+  B.Ops.push_back(Partial);
+  ++Call.OpIdx;
+  EXPECT_FALSE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+}
+
 TEST(IndexedCallCopy, DelaySlotMustPreserveTheNormalContinuation) {
   constexpr va_t Site = 0x1000, Target = 0x2000;
   LowBlock B;

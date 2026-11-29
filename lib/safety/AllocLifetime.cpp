@@ -2974,6 +2974,7 @@ private:
         detail::isAuthenticatedEntryRegisterLiveIn(F, Output->Base) &&
         llvm::is_contained(TRI.integerParamRegs(In.Img->abiFormat()),
                            Output->Base.RegOff) &&
+        detail::indexedCallArgumentsMatch(Block, CI, Proof.Target) &&
         Proof.signExtendedWord(Src, At) && Proof.signExtendedWord(Dest, At) &&
         Proof.written(*Read, 1, LastWrite)) {
       for (unsigned J = 0; J != 2; ++J) {

@@ -16,6 +16,10 @@
 
 namespace neverd::safety::detail {
 
+/// Match the recovered arguments to the last full writes to a0, a1 and a2.
+bool indexedCallArgumentsMatch(const MedBlock &Block, const MedCallInfo &Call,
+                               Arch Target);
+
 /// A classic direct call whose delay slot preserves its encoded continuation.
 bool indexedCallHasLocalContinuation(const LowBlock &Block, va_t Address,
                                      va_t Target);

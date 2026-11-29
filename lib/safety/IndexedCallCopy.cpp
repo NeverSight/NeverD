@@ -21,6 +21,40 @@ using namespace neverd;
 using namespace neverd::safety;
 using namespace neverd::symbolic;
 
+bool neverd::safety::detail::indexedCallArgumentsMatch(const MedBlock &Block,
+                                                       const MedCallInfo &Call,
+                                                       Arch Target) {
+  // Argument summaries can describe other banks or a callee-specific order.
+  // The specialization below seeds these three physical integer registers.
+  constexpr uint64_t Registers[] = {mipsreg::A0, mipsreg::A1, mipsreg::A2};
+  if (Call.Args.size() != std::size(Registers))
+    return false;
+  for (unsigned Arg = 0; Arg != std::size(Registers); ++Arg) {
+    const uint64_t Reg = Registers[Arg];
+    bool Found = false;
+    for (const MedOp &O :
+         llvm::reverse(llvm::ArrayRef(Block.Ops).take_front(Call.OpIdx))) {
+      if (!preservesIndexedWrite(O, Target))
+        break;
+      if (O.Output.Kind != MedVar::Reg || O.Output.RegOff >= Reg + 8 ||
+          O.Output.RegOff + O.Output.Size <= Reg)
+        continue;
+      if (O.Opcode == NdOp::COPY && O.NumInputs == 1 &&
+          O.Output.RegOff == Reg && O.Output.Size == 8 &&
+          O.Inputs[0].Size == 8) {
+        const MedVar &V = O.Inputs[0];
+        const auto Literal = unsignedConstant(V);
+        Found = sameReadValue(V, Call.Args[Arg]) ||
+                (Literal && Literal == unsignedConstant(Call.Args[Arg]));
+      }
+      break;
+    }
+    if (!Found)
+      return false;
+  }
+  return true;
+}
+
 bool neverd::safety::detail::indexedCallHasLocalContinuation(
     const LowBlock &Block, va_t Address, va_t Target) {
   const auto It = llvm::lower_bound(
