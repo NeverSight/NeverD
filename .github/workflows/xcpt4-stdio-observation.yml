@@ -1,0 +1,57 @@
+name: Original xcpt4 native x86 CRT formats
+on:
+  push:
+    branches: [codex/pe32-xcpt4-stdio]
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    env:
+      FIXTURE: original-case/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/testbins
+          ref: 071a867fc0ab620d6f01b1a4251807044f4d6cbd
+          path: original-case
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe
+      - name: Prepare the 207 original formats
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD:unittests/corpus) -ne (git -C original-case rev-parse HEAD)) {
+            throw "Unexpected fixture revision"
+          }
+          python scripts/check_xcpt4_stdio.py $env:FIXTURE "$env:RUNNER_TEMP/xcpt4-stdio"
+          exit $LASTEXITCODE
+      - name: Compile with the native MSVC x86 runtime
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC x86 tools are required" }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars32.bat'
+          $build = "$env:RUNNER_TEMP\xcpt4-stdio"
+          $command = 'call "{0}" && cl /nologo /std:c11 /O2 /W4 /WX /MD /I"{1}" /Fo"{1}\exercise.obj" /Fe"{1}\exercise.exe" scripts\fixtures\xcpt4_stdio.c' -f $vcvars, $build
+          & $env:ComSpec /d /c $command
+          exit $LASTEXITCODE
+      - name: Check native return lengths and exact stream output
+        shell: pwsh
+        run: |
+          python scripts/check_xcpt4_stdio.py $env:FIXTURE "$env:RUNNER_TEMP/xcpt4-stdio" --execute | Tee-Object -FilePath xcpt4-stdio.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: ${{ always() }}
+        with:
+          name: xcpt4-native-stdio
+          path: xcpt4-stdio.json
+          if-no-files-found: warn
+          retention-days: 14
