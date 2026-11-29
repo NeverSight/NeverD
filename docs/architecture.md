@@ -10154,6 +10154,9 @@ actual reaching parent cells. Its result owns every accepted image invocation
 alongside the dependent caller states; it never changes the input LowFunc or
 the ordinary CFG/summary entry points. Repeated visits may reuse a receipt only
 when the current stack coordinate and every consumed input still match.
+A callee that sets only AL can resolve a subsequent byte comparison. The caller
+keeps the upper EAX bits opaque. Comparing the full register and replaying a
+scalar result in a candidate PE both require a full-width value.
 Different or unknown inputs at one physical call revoke the invocation set,
 even when the resulting scalar bits would agree. An earlier ordinary proof
 also remains a separate observation; a later image proof cannot erase it.

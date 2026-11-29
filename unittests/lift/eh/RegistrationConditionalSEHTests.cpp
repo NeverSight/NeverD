@@ -226,7 +226,8 @@ TEST(RegistrationConditionalSEH, NestedHeaderReadsCannotBecomeNativeConstants) {
         const auto Scoped = proveBoundOriginalImageSEHCallee(
             F.Image, F.Call, F.Parent, Work, &F.Initialized);
         ASSERT_TRUE(Scoped);
-        EXPECT_EQ(Scoped->ReturnValue, FixedResult ? 37u : Count);
+        EXPECT_EQ(Scoped->ReturnValue,
+                  OriginalImageReturn{FixedResult ? 37u : Count});
         EXPECT_FALSE(Scoped->Call.ConstantReturn);
         ASSERT_EQ(Scoped->Reads.size(), 1u);
         EXPECT_EQ(Scoped->Reads.at({Base + 0x86, 2}).Value, Count);
@@ -593,7 +594,7 @@ TEST(RegistrationConditionalSEH, OriginalImageDifferenceStaysScoped) {
     const auto Scoped = proveBoundOriginalImageSEHCallee(
         F.Image, F.Call, F.Parent, Work, &F.Initialized);
     ASSERT_TRUE(Scoped);
-    EXPECT_EQ(Scoped->ReturnValue, 64u);
+    EXPECT_EQ(Scoped->ReturnValue, OriginalImageReturn{64u});
     EXPECT_FALSE(Scoped->Call.ConstantReturn);
     EXPECT_EQ(Scoped->Arguments.at(-64), FrameValue::imageAddress(Target + 64));
     EXPECT_EQ(Scoped->Addresses, (std::set<uint32_t>{Target, Target + 64}));
@@ -646,7 +647,7 @@ TEST(RegistrationConditionalSEH, OriginalImageReadRecordsExactInputsAndBytes) {
       ASSERT_EQ(bool(Scoped), Mode == 0);
       if (!Scoped)
         continue;
-      EXPECT_EQ(Scoped->ReturnValue, 37u);
+      EXPECT_EQ(Scoped->ReturnValue, OriginalImageReturn{37u});
       EXPECT_FALSE(Scoped->Call.ConstantReturn);
       EXPECT_EQ(Scoped->Arguments.at(-64), FrameValue::imageAddress(Address));
       ASSERT_EQ(Scoped->Reads.size(), 1u);
@@ -701,8 +702,8 @@ TEST(RegistrationConditionalSEH, CandidateReplayBindsTheOriginalCall) {
       ASSERT_EQ(bool(Replay), Mode < 3);
       if (!Replay)
         continue;
-      EXPECT_EQ(Replay->Original.ReturnValue, 1u);
-      EXPECT_EQ(Replay->Candidate.ReturnValue, 1u);
+      EXPECT_EQ(Replay->Original.ReturnValue, OriginalImageReturn{1u});
+      EXPECT_EQ(Replay->Candidate.ReturnValue, OriginalImageReturn{1u});
       EXPECT_FALSE(Replay->Original.Call.ConstantReturn);
       EXPECT_FALSE(Replay->Candidate.Call.ConstantReturn);
       EXPECT_EQ(Replay->Original.Code, Replay->Candidate.Code);
@@ -765,7 +766,8 @@ TEST(RegistrationConditionalSEH, OriginalImageReadsRetainAddressProvenance) {
           ASSERT_EQ(bool(Proof), Nested || FixedResult || !IntegerAddress);
           if (!Proof)
             continue;
-          EXPECT_EQ(Proof->ReturnValue, FixedResult ? 37u : 5u);
+          EXPECT_EQ(Proof->ReturnValue,
+                    OriginalImageReturn{FixedResult ? 37u : 5u});
           EXPECT_FALSE(Proof->Call.ConstantReturn);
           ASSERT_EQ(Proof->Reads.size(), 1u);
           ASSERT_EQ(Proof->ReadAddressIdentities.size(), 1u);
@@ -797,7 +799,7 @@ TEST(RegistrationConditionalSEH, IndexedPEHeaderReadUsesTheCurrentOffset) {
       F.Parent.store(-64, 4, FrameValue::constant(Offset));
       const auto Proof = Prove();
       ASSERT_TRUE(Proof);
-      EXPECT_EQ(Proof->ReturnValue, Value);
+      EXPECT_EQ(Proof->ReturnValue, OriginalImageReturn{Value});
       EXPECT_FALSE(Proof->Call.ConstantReturn);
       EXPECT_EQ(Proof->CodeOperands.at(Field), Base);
       EXPECT_TRUE(Proof->ReadAddressIdentities.at({Base + Offset, 2}));
@@ -879,7 +881,7 @@ TEST(RegistrationConditionalSEH, CookieAddressObservationsKeepProtocolValues) {
       const auto Proof = proveBoundOriginalImageSEHCallee(
           F.Image, F.Call, F.Parent, Work, &F.Initialized);
       ASSERT_TRUE(Proof);
-      EXPECT_EQ(Proof->ReturnValue, 37u);
+      EXPECT_EQ(Proof->ReturnValue, OriginalImageReturn{37u});
       EXPECT_TRUE(Proof->Reads.empty());
       EXPECT_TRUE(Proof->ReadAddressIdentities.empty());
       EXPECT_EQ(Proof->CookieReadAddressIdentities,
@@ -906,7 +908,8 @@ TEST(RegistrationConditionalSEH, RetainedReplayClosesProtocolDependencies) {
     const auto Initial = replayRetainedOriginalImageSEHCallee(
         F.Image, F.Image, F.Call, F.Parent, Required, &F.Initialized);
     ASSERT_TRUE(Initial);
-    EXPECT_EQ(Initial->Invocation.Original.ReturnValue, 37u);
+    EXPECT_EQ(Initial->Invocation.Original.ReturnValue,
+              OriginalImageReturn{37u});
     EXPECT_FALSE(Initial->Invocation.Original.Call.ConstantReturn);
     EXPECT_EQ(Initial->Invocation.Original.ProtocolCode.size(), 4u);
     EXPECT_EQ(Initial->ScopeRange.Begin, Base + 0x2100);

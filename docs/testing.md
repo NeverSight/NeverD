@@ -21667,7 +21667,10 @@ offset loss and preferred-VA overflow refuse. `PointerArgumentIdentityUsesTheSha
 checks the same bounded declaration owner and an absent argument index. These
 tests grant no mapped-object extent or atomic-call permission.
 `RegistrationOriginalImageCaller` in `NeverDSEHRuntimeMemoryTests` binds an
-authored parent's actual PUSH to a header-reading SEH helper at two bases.
+authored parent's actual PUSH to a header-reading SEH helper at two bases. Its
+byte-return case checks the same input with CMP AL and CMP EAX. Only the byte
+comparison can consume the partial result. In the original xcpt4 executable,
+both TLS guards return AL equal to zero for their writable slot addresses.
 A changed header result exposes the private frame and makes the caller
 incomplete. Fresh caller edits cover a different image word, equal scalar bits,
 a missing PUSH, an unknown input and partial initialization. A loop revisits
