@@ -1,43 +1,33 @@
 # CLAUDE_TODO
 
-Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
-(dev at `3073bf0bc3`). Items are ordered by what to do next.
+Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
+(dev at `041f598a34`). Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
-- CI run `46172069857` was dispatched on `088cf78d1f` and was running when
-  this was written; its repository checks passed. It is the first run to
-  cover `184d0b09d9` and `1bad7c4d9e` (section 2) and two DWARF-path fixes:
-  - `a54c0b3c53`: a call argument typed by its callee's declaration prints
-    the frame address its variable names (`placeVarText`), as every other
-    use does. It passed a local that nothing assigns: Go's
-    `internal_strconv_FormatInt` handed `formatBase10` an unassigned `t16_18`
-    for the buffer it had just zeroed.
-  - `8f1bb016a4`: a line-tables-only DWARF unit (Rust's `-Cdebuginfo=1`
-    standard library, `-gline-tables-only`, `-g1`) states no signature, so its
-    functions no longer read as `void f(void)`. The 16 Linux Rust probes fell
-    from 87972 to 30206 unknown markers, and every function the change
-    touches renders as it does without DWARF, apart from identifier
-    spellings.
-- When it ends, dispatch once more on the dev head, which adds `218e0c9072` (the
-  outlined caller-frame fix, section 4), `86623fc348` and `6a40c168a7` (the
-  interpreter return-word fix below), and two LLVM C fixes:
-  - `14a742416c`: the integer-slice pass gave a switch join two values for
-    one predecessor block; the projection failed verification and 11 corpus
-    whole-image LLVM C units printed nothing (all Linux Rust x86-64 probes,
-    two Windows Rust DLLs, an LDC D program).
-  - `779218e5e2`: a definition whose IR fails verification is left out and
-    named, as one whose C throws is; the C API no longer ignores a failed
-    emission and prints an empty unit.
-- It also adds six LLVM C commits, `f5b2936777`..`3073bf0bc3`: Go's
-  goroutine and closure registers read as HighC reads them (`f5b2936777`),
-  INVPCID as `_invpcid` with its target feature in both routes
-  (`ef7cf14db4`), x86 assembly an MSVC block would print without its
-  operands refused (`c878b559ae`), a body whose vectors C cannot write left
-  out alone (`d01feed7bf`), AES-NI as the header intrinsics (`b41558663a`),
-  and RDRAND/RDSEED into their record fields (`3073bf0bc3`). The 17 amd64 Go
-  programs of the corpus print complete LLVM C units where they printed
-  nothing.
+- CI run `46210617644` was dispatched on `6a5e5b3ee8` and was still running
+  when this was written. It covers the DWARF-path fixes `a54c0b3c53` and
+  `8f1bb016a4`, the outlined caller-frame fix `218e0c9072` (section 4), the
+  interpreter return-word fix `86623fc348` and `6a40c168a7`, the LLVM C
+  verification fixes `14a742416c` and `779218e5e2`, and the LLVM C assembly
+  and vector series `f5b2936777`..`3073bf0bc3`; each commit message has the
+  details. Its source provenance check failed on CI runner paths in the
+  code64 prefix fault evidence, fixed since by `150b5436a3` and `e50521754b`.
+- When it ends, read its results and dispatch once more on the dev head, which
+  adds:
+  - `31f46a1af8` and `ad421d7e4a`: the LLVM emitter keeps one index view per
+    emitted function and returns a verified pointer run's mirror at once.
+    LLVM C CPU over the 543 corpus images with identical output fell from
+    2244 s to 1804 s, and Go 1.16's darwin-arm64 probe prints the same C in
+    824 s where it took 2983 s.
+  - `09a7a9f265`: an x64 C++ try ends where its catch continuation begins, so
+    the MSVC and clang-cl FH3 /O2 probes return the slot the catch wrote
+    instead of a temporary nothing sets.
+  - `041f598a34`: FH4 catch continuations run in their parent's frame (the FH4 /O2
+    probes had invented parameters and a store past the end of the frame),
+    and every continuation prints: no return is synthesized after a try that
+    never completes, a continuation away from its try keeps a label and its
+    code, and if/else structuring keeps the code after a throw.
 - The three `NeverDLiftTests` cases that failed on dev since `2f84583e1b`
   (Win64 open-call spellings) pass again since `5fddca2186` (#2779); the
   next run should show only `XCPT4` x3 and the native paging pair failing on
@@ -183,11 +173,22 @@ typed call argument printed.
   `mov x29, sp`) now fail closed on 8 reads each where the old names were
   0x60 bytes off. Modeling the helper's write to x29 as part of the call
   would give them their real slots.
-- MSVC C++ EH, analysis-only rendering: after `_CxxThrowException` the catch
-  continuation's return value prints as a temporary nothing assigns
-  (`uint32_t t39; ... return t39;` in `cxx_eh_probe` fh3/fh4 o2 at
-  `0x140001100`). The value comes from the catch funclet, which the
-  rendering does not model; it should fail closed.
+- FH4 catch funclets with a try of their own whose continuation shares the
+  epilogue with the other arm (one in each of the six FH4 /O2 C++ probes,
+  `0x140002080` in `msvc/x86_64/fh4/no-gs/o2`): the try's IP range takes in
+  that arm, so the try prints as a fallback region over the whole funclet.
+  Ending the try at its continuation needs proof that nothing after it can
+  throw; the FH4 header's EHs bit (synchronous exceptions only) would give
+  it.
+- The never-assigned scan misses a local read where only another path
+  assigned it: `return v4;` after the tries of the C++ probes' `0x140001170`
+  was one (fixed by `041f598a34`). A path-sensitive scan of the rendered C would
+  find the rest of that class.
+- clang-cl i386 C++ probes (`cxx_eh_probe-clang-cl-x86-native-*-o2`): the
+  catch handlers printed inside their parent read an incoming register that
+  has no definition (`__builtin_trap(), 0 /* incoming register has no
+  definition ... */`); they run with the parent's EBP, which the runtime
+  restores.
 - Go: stack slots read before any write, `var_N` (the incoming stack
   argument area) and `var_mN` (results a callee writes into the caller's
   outgoing area), in about 40 functions of each Go image (41 in
@@ -198,8 +199,9 @@ typed call argument printed.
   only a function whose body holds one. Go 1.26's linux-amd64 PIE probe
   (`runtime.itabInit`) prints nothing for it. A unit could declare such a
   global and name it, as it does a left-out function.
-- LLVM C takes more than 20 minutes on Go 1.16's darwin-arm64 probe (it hit
-  the 1200 s limit before and after the series above); profile it.
+- LLVM C on Go 1.16's darwin-arm64 probe takes 824 s since `ad421d7e4a`
+  (2983 s before); what is left is spread over the emitter, with no single
+  hot spot.
 - x86 renderers on hand-written LLVM: an `rdssp` assembly no owner wrote
   ends the process (`report_fatal_error("unowned shadow stack read C
   projection")`), and a system instruction with a mismatched contract
@@ -211,10 +213,9 @@ typed call argument printed.
   LLVM emitter refuses: "ambiguous reachable read-only table-base
   address", "read-only table address ... has an unproved runtime offset",
   "relocatable code-address value ...".
-- After the printer fix, 31 functions of the 608 corpus, census and
-  coverage images still read a temporary that nothing assigns (144 before
-  it): the MSVC x64 C++ EH probes' catch continuations (16, the `return t39`
-  above), gawk (8), `xcpt4` on ARM32 (4: call arguments `t12_3` and
+- 15 functions of the 608 corpus, census and coverage images still read a
+  temporary that nothing assigns (144 before the printer fix, 31 before
+  `09a7a9f265`): gawk (8), `xcpt4` on ARM32 (4: call arguments `t12_3` and
   `t12_10`) and on clang-cl AArch64 (2: `v268 = t20_18`), and pcre2's
   `0x860` (1). Count them with comments stripped as well as strings: the
   exception comment's `encoding=x64-unwind-v1` read as a use of `v1` and
