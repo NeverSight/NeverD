@@ -84,6 +84,24 @@ X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
   if (User && CET && (EPC.cet()->UserCET & X86SgxCETState::IBT) &&
       (EPC.cet()->UserCET & X86SgxCETState::Tracker))
     return RegisterOp::MissingEndBranch;
+  if (User && llvm::is_contained(Bytes, uint8_t{0x0f}) &&
+      (llvm::is_contained(Bytes, uint8_t{0xf3}) ||
+       llvm::is_contained(Bytes, uint8_t{0xf6}))) {
+    Decoder D;
+    DecodedInsn I{};
+    if (D.init(Arch::X64) &&
+        D.decodeOne(Bytes.data(), Bytes.size(), 0, I) > 0 &&
+        I.Size == Bytes.size())
+      switch (I.Id) {
+      case X86_INS_INCSSPD:
+      case X86_INS_INCSSPQ:
+      case X86_INS_RSTORSSP:
+      case X86_INS_SAVEPREVSSP:
+      case X86_INS_WRSSD:
+      case X86_INS_WRSSQ:
+        return RegisterOp::ShadowData;
+      }
+  }
   if (User && CET &&
       (EPC.cet()->UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT))) {
     if (Bytes.size() == 5 && Bytes.front() == 0xe8)
@@ -136,6 +154,8 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::executeRegister(
       return Out;
   }
   switch (Op) {
+  case RegisterOp::ShadowData:
+    return shadowData(S, M, Bytes, Progress, std::move(Out));
   case RegisterOp::RelativeCall:
   case RegisterOp::RegisterCall:
   case RegisterOp::RegisterJump:

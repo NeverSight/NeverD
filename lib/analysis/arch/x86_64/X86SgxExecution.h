@@ -58,7 +58,8 @@ public:
     RelativeCall,
     RegisterCall,
     RegisterJump,
-    NearReturn
+    NearReturn,
+    ShadowData
   };
   static std::optional<RegisterOp>
   registerOperation(llvm::ArrayRef<uint8_t> Bytes,
@@ -111,6 +112,12 @@ private:
   cetBranch(X86ModeState &S, translate::X86PagedMemory &Memory,
             llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,
             X86SgxInstructionProgress &Progress, X86ModeExecutionResult Out);
+  static llvm::Expected<X86ModeExecutionResult>
+  shadowData(X86ModeState &S, translate::X86PagedMemory &Memory,
+             llvm::ArrayRef<uint8_t> Bytes, X86SgxInstructionProgress &Progress,
+             X86ModeExecutionResult Out);
+  static bool recordAccess(X86ModeExecutionResult &Out,
+                           const translate::X86MemoryAccessResult &Access);
   static bool transferExtendedState(translate::X86SgxMemory &EPC,
                                     X64ContinuationStateV1 &Registers,
                                     uint64_t XFRM, uint64_t XStateBV,

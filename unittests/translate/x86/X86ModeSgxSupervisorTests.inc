@@ -478,6 +478,93 @@ TEST_F(X86ModeSgxThreadTest,
   EXPECT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{0, OutsideSSP}));
 }
 
+TEST_F(X86ModeSgxThreadTest, FreshShadowStackLinksRestoresAndChecksItsTokens) {
+  namespace le = llvm::support::endian;
+  startThread();
+  Features.CETShadowStack = true;
+  Controls.CR4 |= 1u << 23;
+  le::write64le(Secs.Bytes.data() + 48, 5 | X86SgxFeatures::CET);
+  Secs.Bytes[32] = 3;
+  le::write32le(Secs.Bytes.data() + 20, 2);
+  le::write64le(TCS.Bytes.data() + 72, 0x4040);
+  X86SgxPage Rest{.Physical = Base + 0x4000,
+                  .Linear = Base + 0x4000,
+                  .OwnerSECS = Root,
+                  .Type = X86SgxPageType::ShadowRest,
+                  .Permissions =
+                      MemoryPermission::Read | MemoryPermission::Write};
+  X86SgxPage First = Rest;
+  First.Linear = First.Physical = Base + 0x5000;
+  First.Type = X86SgxPageType::ShadowFirst;
+  const uint64_t Top = First.Linear + First.Bytes.size();
+  le::write64le(First.Bytes.data() + First.Bytes.size() - 8, Top | 1);
+  constexpr uint64_t Slot = Base + 0x4f78;
+  le::write64le(Rest.Bytes.data() + (Slot - Rest.Linear), (Slot + 8) | 1);
+  privateInstruction(0, {0xf3, 0x0f, 0x01, 0x2f});       // RSTORSSP [RDI]
+  privateInstruction(4, {0xf3, 0x48, 0x0f, 0xae, 0xe8}); // INCSSPQ RAX
+  privateInstruction(9, {0x4d, 0x0f, 0x38, 0xf6, 0x08}); // WRSSQ [R8], R9
+  privateInstruction(14, {0xf3, 0x0f, 0x01, 0x2f});
+  privateInstruction(18, {0xf3, 0x0f, 0x01, 0xea}); // SAVEPREVSSP
+  privateInstruction(22, {0xf3, 0x0f, 0xae, 0xe8}); // INCSSPD EAX
+  privateInstruction(26, {0xf3, 0x0f, 0x01, 0x2f});
+  X86SgxFeatures F;
+  F.ShadowStack = F.CPInfo = true;
+  auto EPC = llvm::cantFail(X86SgxMemory::create(
+      {Secs, TCS, Code, Previous, Next, Rest, First}, {}, F));
+  llvm::cantFail(EPC->bindX87({}, 3));
+  llvm::cantFail(EPC->bindCET({}));
+  Memory = llvm::cantFail(
+      X86PagedMemory::createWithSgx(RAM, Features, Controls, std::move(EPC)));
+  X86ModeExecution Ex(*Memory, Options);
+  auto &R = Machine.Core.Core.Core.Core.Core.Core;
+  auto Run = [&](uint64_t Budget) {
+    return llvm::cantFail(Ex.run(Machine, Program, Budget));
+  };
+  auto Read = [&](uint64_t Address) {
+    std::array<uint8_t, 8> Data{};
+    EXPECT_EQ(
+        llvm::cantFail(Memory->load({Address, MemoryAccessKind::Read, 3}, Data))
+            .Status,
+        X86PageWalkStatus::Completed);
+    return le::read64le(Data.data());
+  };
+  auto Enter = Run(1);
+  ASSERT_EQ(Enter.Completions, 1u) << Enter.OwnerError;
+  ASSERT_EQ(Memory->sgxMemory()->cet()->SSP, 0u);
+  R.GPR[7] = Top - 8;
+  auto Restore = Run(1);
+  ASSERT_EQ(Restore.Completions, 1u) << Restore.OwnerError;
+  EXPECT_EQ(Memory->sgxMemory()->cet()->SSP, Top - 8);
+  EXPECT_EQ(Read(Top - 8), 3u);
+  R.GPR[0] = 0x101;
+  R.GPR[8] = First.Linear + 16;
+  R.GPR[9] = 0xabcdef9876543210ULL;
+  auto Write = Run(2);
+  ASSERT_EQ(Write.Completions, 2u) << Write.OwnerError;
+  EXPECT_EQ(Read(R.GPR[8]), R.GPR[9]);
+  EXPECT_EQ(Memory->sgxMemory()->cet()->SSP, Top);
+  R.GPR[7] = Slot;
+  Restore = Run(1);
+  ASSERT_EQ(Restore.Completions, 1u) << Restore.OwnerError;
+  EXPECT_EQ(Memory->sgxMemory()->cet()->SSP, Slot);
+  EXPECT_EQ(Read(Slot), Top | 3);
+  auto Link = Run(1);
+  ASSERT_EQ(Link.Completions, 1u) << Link.OwnerError;
+  EXPECT_EQ(Read(Top - 8), Top | 1);
+  EXPECT_EQ(Memory->sgxMemory()->cet()->SSP, Slot + 8);
+  auto Advance = Run(1);
+  ASSERT_EQ(Advance.Completions, 1u) << Advance.OwnerError;
+  EXPECT_EQ(Memory->sgxMemory()->cet()->SSP, Slot + 12);
+  auto Fault = Run(1);
+  ASSERT_EQ(Fault.DeliveredVector, 21u) << Fault.OwnerError;
+  EXPECT_EQ(word(bytes(*Memory), R.GPR[4], 8), 0x8004u);
+  ASSERT_FALSE(Memory->sgxMemory()->active());
+  llvm::cantFail(
+      Memory->sgxMemory()->bindActive(X86SgxEnclave{Root, Base, 0x8000}));
+  EXPECT_EQ(Read(Previous.Linear + GPR + 136), Code.Linear + 26);
+  EXPECT_EQ(Read(Slot), Top | 3);
+}
+
 TEST_F(X86ModeSgxThreadTest, ExtendedComponentsCrossPagesAndHonorXstateBV) {
   namespace le = llvm::support::endian;
   for (bool Initial : {false, true}) {

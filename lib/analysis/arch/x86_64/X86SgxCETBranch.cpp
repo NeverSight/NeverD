@@ -45,14 +45,7 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
     return A;
   };
   auto Complete = [&](const X86MemoryAccessResult &A) {
-    Out.SelfModifications.insert(Out.SelfModifications.end(),
-                                 A.SelfModifications.begin(),
-                                 A.SelfModifications.end());
-    Out.Exception = A.Exception;
-    Out.BackingFault = A.BackingFault;
-    if (A.BackingFault)
-      Out.Status = X86LegacyExecutionStatus::BackingFault;
-    return A.Status == X86PageWalkStatus::Completed;
+    return recordAccess(Out, A);
   };
   // Alignment-check versus page-fault priority and debug watchpoints need the
   // corresponding processor profile on non-default stack accesses.

@@ -353,7 +353,11 @@ their synthetic state. ERESUME checks the XSAVE header, honors XSTATE_BV and
 reads through the physical pages cached at entry. Vector lanes share the
 continuation register bank. The software transfer tests also exercise the
 user CET save area, shadow-page permissions, RDSSP, ENDBR64, near relative and
-register calls, register jumps and near returns. The underlying CPU model must
+register calls, register jumps and near returns. With a fresh zero SSP,
+RSTORSSP consumes the first shadow page's restore token. INCSSPD/Q, WRSSD/Q
+and SAVEPREVSSP use the same checked shadow-page access path. An invalid
+restore token raises #CP with the faulting PC retained in the SSA.
+The underlying CPU model must
 supply any additional instruction or supervisor CET state it executes.
 
 The designated hosts reported zero usable EPC sections. Native enclave

@@ -31,6 +31,7 @@ add_neverd_component_library(NeverDX64PagedEventDelivery
   arch/x86_64/X86SmmSaveMap.cpp
   arch/x86_64/X86SgxCET.cpp
   arch/x86_64/X86SgxCETBranch.cpp
+  arch/x86_64/X86SgxShadowStack.cpp
   arch/x86_64/X86SgxDynamicMemory.cpp
   arch/x86_64/X86SgxExecution.cpp
   arch/x86_64/X86SgxKeyReport.cpp
