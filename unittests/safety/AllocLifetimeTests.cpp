@@ -107,6 +107,41 @@ TEST(IndexedCallCopy, DelaySlotMustPreserveTheNormalContinuation) {
   EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
 }
 
+void layOutCopyBlocks(LowFunc &F) {
+  va_t Address = F.Entry;
+  for (int I = 0; I < static_cast<int>(F.Blocks.size()); ++I) {
+    LowBlock &B = F.Blocks[I];
+    B.Id = I;
+    B.StartAddr = Address;
+    for (int Succ : B.Succs)
+      F.Blocks[Succ].Preds.push_back(I);
+    for (size_t J = 0; J < B.Ops.size(); ++J) {
+      LowOp &Op = B.Ops[J];
+      LowInstructionBoundary Unit;
+      Unit.Address = Address;
+      Unit.Size = 4;
+      Unit.FirstOp = J;
+      Unit.OpCount = 1;
+      if (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR) {
+        Unit.Control = LowInstructionControl::Branch;
+        Unit.ControlFlags = LowInstructionControlFlag::Branch;
+        if (Op.Opcode == NdOp::COND_BR)
+          Unit.ControlFlags |= LowInstructionControlFlag::Conditional;
+        Unit.Immediate = Op.Inputs[0].Offset;
+      } else if (Op.Opcode == NdOp::RETURN) {
+        Unit.Control = LowInstructionControl::Return;
+        Unit.ControlFlags = LowInstructionControlFlag::Return;
+      }
+      B.InstructionBoundaries.push_back(Unit);
+      Op.Addr = Address;
+      Address += 4;
+      ++F.DecodedInstructionCount;
+      ++F.LiftedInstructionCount;
+    }
+    B.EndAddr = Address;
+  }
+}
+
 TEST(IndexedCallCopy, CopyGuardMustHoldForEveryPossibleAddress) {
   const NdVar Dst = NdVar::reg(mipsreg::A0, 8);
   const NdVar Src = NdVar::reg(mipsreg::A1, 8);
@@ -128,42 +163,95 @@ TEST(IndexedCallCopy, CopyGuardMustHoldForEveryPossibleAddress) {
                      lowOp(NdOp::STORE, {}, {Dst, Byte}),
                      lowOp(NdOp::RETURN, {}, {Link})};
 
-  va_t Address = F.Entry;
-  for (int I = 0; I < 3; ++I) {
-    LowBlock &B = F.Blocks[I];
-    B.Id = I;
-    B.StartAddr = Address;
-    if (I != 0)
-      B.Preds = {0};
-    for (size_t J = 0; J < B.Ops.size(); ++J) {
-      LowInstructionBoundary Unit;
-      Unit.Address = Address;
-      Unit.Size = 4;
-      Unit.FirstOp = J;
-      Unit.OpCount = 1;
-      if (J + 1 == B.Ops.size())
-        Unit.Control = I == 0 ? LowInstructionControl::Branch
-                              : LowInstructionControl::Return;
-      B.InstructionBoundaries.push_back(Unit);
-      B.Ops[J].Addr = Address;
-      Address += 4;
-      ++F.DecodedInstructionCount;
-      ++F.LiftedInstructionCount;
-    }
-    B.EndAddr = Address;
-  }
+  layOutCopyBlocks(F);
+  // A second lifted copy of the same native load adds no physical origin.
+  LowBlock Clone = F.Blocks.back();
+  Clone.Id = 3;
+  Clone.Preds.clear();
+  F.Blocks.push_back(std::move(Clone));
 
   const llvm::DenseMap<va_t, const LowFunc *> Bodies;
   for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
     SCOPED_TRACE(static_cast<int>(A));
     auto &Mask = F.Blocks[0].Ops.front().Inputs[1];
     Mask = NdVar::cst(3, 8);
-    EXPECT_TRUE(
-        safety::detail::provesIndexedCallCopy(Bodies, F, A, {-4, -1}, {}));
+    safety::detail::IndexedCallLoadCounts Counts;
+    const auto Context = safety::detail::proveIndexedCallCopy(
+        Bodies, F, A, {-4, -1}, {}, Counts);
+    ASSERT_TRUE(Context);
+    EXPECT_EQ(Context->Cases, 16u);
+    ASSERT_EQ(Context->Bodies.size(), 1u);
+    const auto &Body = Context->Bodies.front();
+    EXPECT_EQ(Body.Function, F.Entry);
+    EXPECT_EQ(Body.StackOnlyLoads, 0u);
+    EXPECT_EQ(Body.UnreachedLoads, 0u);
+    ASSERT_EQ(Body.SourceReads.size(), 1u);
+    EXPECT_EQ(Body.SourceReads.front().Address, 0x1010u);
+    EXPECT_EQ(Body.SourceReads.front().SourceCases, Context->Cases);
+    EXPECT_FALSE(Body.SourceReads.front().AlsoStack);
+    // Transport still holds if the load has no publishable native identity.
+    LowFunc Unattributed = F;
+    Unattributed.Blocks[2].Ops.front().Seq = -1;
+    const auto Missing = safety::detail::proveIndexedCallCopy(
+        Bodies, Unattributed, A, {-4, -1}, {}, Counts);
+    ASSERT_TRUE(Missing);
+    EXPECT_EQ(Missing->Cases, 0u);
+    EXPECT_TRUE(Missing->Bodies.empty());
+    LowFunc WrongPC = F;
+    WrongPC.Blocks[2].Ops.front().Addr = F.Entry;
+    const auto Mismatch = safety::detail::proveIndexedCallCopy(
+        Bodies, WrongPC, A, {-4, -1}, {}, Counts);
+    ASSERT_TRUE(Mismatch);
+    EXPECT_TRUE(Mismatch->Bodies.empty());
     // The specialization fixes two alignment bits. Bit 2 is still symbolic.
     Mask = NdVar::cst(7, 8);
-    EXPECT_FALSE(
-        safety::detail::provesIndexedCallCopy(Bodies, F, A, {-4, -1}, {}));
+    EXPECT_FALSE(safety::detail::proveIndexedCallCopy(Bodies, F, A, {-4, -1},
+                                                      {}, Counts));
+  }
+}
+
+TEST(IndexedCallCopy, OneLoadCanReadBothThePrivateFrameAndTheSource) {
+  const NdVar SP = NdVar::reg(mipsreg::SP, 8);
+  const NdVar Addr = NdVar::tmp(0, 8), Again = NdVar::tmp(8, 1);
+  const NdVar Byte = NdVar::tmp(16, 1), Frame = NdVar::cst(16, 8);
+  LowFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(4);
+  F.Blocks[0].Ops = {lowOp(NdOp::INT_SUB, SP, {SP, Frame}),
+                     lowOp(NdOp::STORE, {}, {SP, NdVar::cst(0x5a, 1)}),
+                     lowOp(NdOp::COPY, Addr, {SP}),
+                     lowOp(NdOp::COPY, Again, {NdVar::cst(1, 1)})};
+  F.Blocks[0].Succs = {1};
+  F.Blocks[1].Ops = {lowOp(NdOp::LOAD, Byte, {Addr}),
+                     lowOp(NdOp::COND_BR, {}, {NdVar::cst(0x1024, 8), Again})};
+  F.Blocks[1].Succs = {2, 3};
+  F.Blocks[2].Ops = {lowOp(NdOp::STORE, {}, {NdVar::reg(mipsreg::A0, 8), Byte}),
+                     lowOp(NdOp::INT_ADD, SP, {SP, Frame}),
+                     lowOp(NdOp::RETURN, {}, {NdVar::reg(mipsreg::RA, 8)})};
+  F.Blocks[3].Ops = {lowOp(NdOp::COPY, Addr, {NdVar::reg(mipsreg::A1, 8)}),
+                     lowOp(NdOp::COPY, Again, {NdVar::cst(0, 1)}),
+                     lowOp(NdOp::BRANCH, {}, {NdVar::cst(0x1010, 8)})};
+  F.Blocks[3].Succs = {1};
+  layOutCopyBlocks(F);
+
+  const llvm::DenseMap<va_t, const LowFunc *> Bodies;
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    safety::detail::IndexedCallLoadCounts Counts;
+    const auto Context = safety::detail::proveIndexedCallCopy(
+        Bodies, F, A, {-4, -1}, {}, Counts);
+    ASSERT_TRUE(Context);
+    ASSERT_EQ(Context->Bodies.size(), 1u);
+    const auto &Body = Context->Bodies.front();
+    EXPECT_EQ(Body.UnreachedLoads, 0u);
+    EXPECT_EQ(Body.StackOnlyLoads, 0u);
+    ASSERT_EQ(Body.SourceReads.size(), 1u);
+    const auto &Read = Body.SourceReads.front();
+    EXPECT_EQ(Read.Address, 0x1010u);
+    EXPECT_EQ(Read.SourceCases, 16u);
+    EXPECT_TRUE(Read.AlsoStack);
+    IndexedCallSite Site{0x2000, 0x2004, F.Entry, true, true, *Context};
+    EXPECT_FALSE(Site.sourceReachesOutput(Read));
   }
 }
 

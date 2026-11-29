@@ -42,7 +42,8 @@
                       "call_va": {"$ref": "#/$defs/address"},
                       "callee_va": {"$ref": "#/$defs/address"},
                       "written_before_read": {"enum": ["YES", "UNKNOWN"]},
-                      "reaches_output": {"enum": ["YES", "UNKNOWN"]}
+                      "reaches_output": {"enum": ["YES", "UNKNOWN"]},
+                      "read_context": {"$ref": "#/$defs/indexedCallContext"}
                     }
                   }
                 }
@@ -68,6 +69,35 @@
   "$defs": {
     "verdict": {"enum": ["SAFE", "UNSAFE", "UNKNOWN"]},
     "count": {"type": "integer", "minimum": 0},
+    "indexedCallContext": {
+      "type": "object", "required": ["cases", "bodies"],
+      "properties": {
+        "cases": {"type": "integer", "minimum": 1},
+        "bodies": {
+          "type": "array", "minItems": 1, "items": {
+            "type": "object", "required": ["function_va", "unreached_loads", "stack_only_loads", "source_reads"],
+            "properties": {
+              "function_va": {"$ref": "#/$defs/address"},
+              "unreached_loads": {"$ref": "#/$defs/count"},
+              "stack_only_loads": {"$ref": "#/$defs/count"},
+              "source_reads": {
+                "type": "array", "items": {
+                  "type": "object", "required": ["read_va", "op_seq", "source_cases", "written_before_read", "reaches_output"],
+                  "properties": {
+                    "read_va": {"$ref": "#/$defs/address"},
+                    "op_seq": {"$ref": "#/$defs/count"},
+                    "source_cases": {"type": "integer", "minimum": 1},
+                    "also_stack": {"const": true},
+                    "written_before_read": {"const": "YES"},
+                    "reaches_output": {"enum": ["YES", "UNKNOWN"]}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "writeEvidence": {
       "type": "object",
       "required": ["YES", "UNKNOWN"],

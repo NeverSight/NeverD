@@ -28,11 +28,38 @@
 
 namespace neverd::safety {
 
+/// One native LOAD, identified by instruction address and lifted op sequence.
+struct IndexedCallSourceRead {
+  va_t Address;
+  int Seq;
+  unsigned SourceCases;
+  bool AlsoStack; ///< The same occurrence can also reload a private frame.
+};
+
+struct IndexedCallBody {
+  va_t Function;
+  uint64_t UnreachedLoads = 0;
+  uint64_t StackOnlyLoads = 0;
+  std::vector<IndexedCallSourceRead> SourceReads;
+};
+
+/// A completed enumeration of source distance and destination alignment.
+struct IndexedCallContext {
+  unsigned Cases = 0;
+  std::vector<IndexedCallBody> Bodies;
+};
+
 /// One bounded call-site query, distinct from an unrestricted callee entry.
 struct IndexedCallSite {
   va_t Function, Call, Target;
   bool WrittenBeforeRead = false;
   bool ReturnedStorage = false;
+  IndexedCallContext Context;
+
+  /// A private reload has a reaching store, but it may restore unrelated data.
+  bool sourceReachesOutput(const IndexedCallSourceRead &Read) const {
+    return ReturnedStorage && !Read.AlsoStack;
+  }
 };
 
 /// Evidence for reads with a recovered runtime index, on normal return.

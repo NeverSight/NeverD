@@ -12,7 +12,12 @@
 
 #include "IndexedReadOutput.h"
 
-#include "neverd/safety/SafetyTypes.h"
+#include "neverd/safety/AllocLifetime.h"
+
+#include "llvm/ADT/DenseMap.h"
+
+#include <cstddef>
+#include <optional>
 
 namespace neverd::safety::detail {
 
@@ -24,10 +29,16 @@ bool indexedCallArgumentsMatch(const MedBlock &Block, const MedCallInfo &Call,
 bool indexedCallHasLocalContinuation(const LowBlock &Block, va_t Address,
                                      va_t Target);
 
-bool provesIndexedCallCopy(const llvm::DenseMap<va_t, const LowFunc *> &Bodies,
-                           const LowFunc &Callee, Arch Target,
-                           IndexedReadBlock::Range SourceFromDestination,
-                           const SafetyBudgets &Budgets);
+/// Cache the distinct native LOAD origins of bodies used by completed proofs.
+using IndexedCallLoadCounts =
+    llvm::DenseMap<const LowFunc *, std::optional<std::size_t>>;
+
+/// An engaged result proves byte transport. Cases are published only when all
+/// visited functions also have a complete inventory of native LOAD origins.
+std::optional<IndexedCallContext> proveIndexedCallCopy(
+    const llvm::DenseMap<va_t, const LowFunc *> &Bodies, const LowFunc &Callee,
+    Arch Target, IndexedReadBlock::Range SourceFromDestination,
+    const SafetyBudgets &Budgets, IndexedCallLoadCounts &Counts);
 
 } // namespace neverd::safety::detail
 
