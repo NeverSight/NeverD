@@ -56,8 +56,7 @@ public:
     WritePKRU,
     MissingEndBranch,
     RelativeCall,
-    RegisterCall,
-    RegisterJump,
+    IndirectBranch,
     NearReturn,
     ShadowData
   };
@@ -108,6 +107,7 @@ private:
              X86SgxFrameProgress &Progress, translate::X86SgxCETState &Incoming,
              X86ModeExecutionResult &Result);
   static void leaveCET(translate::X86SgxMemory &EPC, uint64_t CR4, bool AEX);
+  static bool isCETIndirectBranch(llvm::ArrayRef<uint8_t> Bytes);
   static llvm::Expected<X86ModeExecutionResult>
   cetBranch(X86ModeState &S, translate::X86PagedMemory &Memory,
             llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,

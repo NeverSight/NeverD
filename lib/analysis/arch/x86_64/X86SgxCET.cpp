@@ -109,14 +109,8 @@ X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
     if ((Bytes.size() == 1 && Bytes.front() == 0xc3) ||
         (Bytes.size() == 3 && Bytes.front() == 0xc2))
       return RegisterOp::NearReturn;
-    if ((Bytes.size() == 2 ||
-         (Bytes.size() == 3 && (Bytes.front() & 0xf0) == 0x40)) &&
-        Bytes[Bytes.size() - 2] == 0xff) {
-      if ((Bytes.back() & 0xf8) == 0xd0)
-        return RegisterOp::RegisterCall;
-      if ((Bytes.back() & 0xf8) == 0xe0)
-        return RegisterOp::RegisterJump;
-    }
+    if (isCETIndirectBranch(Bytes))
+      return RegisterOp::IndirectBranch;
   }
   if (User && EPC.Features.ShadowStack &&
       (Bytes.size() == 4 || Bytes.size() == 5) && Bytes[0] == 0xf3) {
@@ -157,8 +151,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::executeRegister(
   case RegisterOp::ShadowData:
     return shadowData(S, M, Bytes, Progress, std::move(Out));
   case RegisterOp::RelativeCall:
-  case RegisterOp::RegisterCall:
-  case RegisterOp::RegisterJump:
+  case RegisterOp::IndirectBranch:
   case RegisterOp::NearReturn:
     return cetBranch(S, M, Bytes, Op, Progress, std::move(Out));
   case RegisterOp::MissingEndBranch:

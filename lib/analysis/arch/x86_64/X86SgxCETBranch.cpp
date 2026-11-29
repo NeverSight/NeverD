@@ -7,6 +7,7 @@
 /// Near CALL, JMP and RET over the bound user shadow stack and IBT tracker.
 //===----------------------------------------------------------------------===//
 
+#include "X64SegmentEncoding.h"
 #include "X86ModeState.h"
 #include "X86SgxExecution.h"
 
@@ -16,6 +17,41 @@
 namespace neverd::analysis::detail {
 using namespace translate;
 namespace le = llvm::support::endian;
+namespace {
+struct IndirectTransfer : X64SegmentMemoryOperand {
+  bool Call = false, NoTrack = false;
+  std::optional<unsigned> Register;
+};
+
+std::optional<IndirectTransfer>
+indirectTransfer(llvm::ArrayRef<uint8_t> Bytes) {
+  X64SegmentPrefixes Prefix;
+  IndirectTransfer F;
+  size_t P = 0;
+  if (!x64SegmentPrefixes(Bytes, P, Prefix, nullptr, &F.NoTrack) ||
+      Prefix.Operand16 || P + 2 > Bytes.size() || Bytes[P++] != 0xff)
+    return {};
+  const uint8_t ModRM = Bytes[P++];
+  const unsigned Extension = (ModRM >> 3) & 7;
+  if (Extension != 2 && Extension != 4)
+    return {};
+  F.Call = Extension == 2;
+  F.Segment = Prefix.Segment;
+  F.AddressBytes = Prefix.AddressBytes;
+  F.NoTrack &= !F.Segment;
+  if (ModRM >= 0xc0) {
+    if (P != Bytes.size())
+      return {};
+    F.Register = (ModRM & 7) + (Prefix.Rex & 1 ? 8 : 0);
+  } else if (!x64SegmentMemoryOperand(Bytes, P, ModRM, Prefix.Rex, F))
+    return {};
+  return F;
+}
+} // namespace
+
+bool X86SgxExecution::isCETIndirectBranch(llvm::ArrayRef<uint8_t> Bytes) {
+  return indirectTransfer(Bytes).has_value();
+}
 
 llvm::Expected<X86ModeExecutionResult>
 X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
@@ -28,15 +64,17 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
   const uint64_t Next = R.PC + Bytes.size();
   const bool Ret = Op == RegisterOp::NearReturn,
              Relative = Op == RegisterOp::RelativeCall;
-  const bool Push = Op == RegisterOp::RegisterCall || Relative;
+  const auto Indirect =
+      Op == RegisterOp::IndirectBranch ? indirectTransfer(Bytes) : std::nullopt;
+  const bool Push = Relative || (Indirect && Indirect->Call);
   const int64_t Disp = Relative ? int32_t(le::read32le(Bytes.data() + 1)) : 0;
   const bool Shadow =
       (CET.UserCET & X86SgxCETState::Shadow) && (!Relative || Disp != 0);
-  const bool IBT = (CET.UserCET & X86SgxCETState::IBT) &&
-                   !(CET.UserCET & X86SgxCETState::Suppress);
-  const unsigned Reg =
-      (Bytes.back() & 7) + (Bytes.size() == 3 && (Bytes.front() & 1) ? 8 : 0);
-  uint64_t Target = Relative ? Next + Disp : R.GPR[Reg];
+  const bool Track =
+      Indirect && (CET.UserCET & X86SgxCETState::IBT) &&
+      !(CET.UserCET & X86SgxCETState::Suppress) &&
+      !(Indirect->NoTrack && (CET.UserCET & X86SgxCETState::NoTrack));
+  uint64_t Target = Next + Disp;
   auto Access = [&](uint64_t Addr, bool SS, bool Write) {
     X86LinearAccess A{
         Addr, Write ? MemoryAccessKind::Write : MemoryAccessKind::Read, 3};
@@ -59,10 +97,31 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
   if (S.Debug && (S.Debug->DR7 & 0xff))
     return llvm::createStringError(
         "CET stack accesses require their data-breakpoint execution profile");
-  if (Ret) {
+  if (Indirect && Indirect->Register)
+    Target = R.GPR[*Indirect->Register];
+  if (Ret || (Indirect && !Indirect->Register)) {
+    auto Operand = Access(R.GPR[4], false, false);
+    if (!Ret) {
+      const auto &F = *Indirect;
+      uint64_t Offset = F.Displacement + (F.Relative ? Next : 0);
+      if (F.Base)
+        Offset += R.GPR[*F.Base];
+      if (F.Index)
+        Offset += R.GPR[*F.Index] * F.Scale;
+      if (F.AddressBytes == 4)
+        Offset = uint32_t(Offset);
+      Operand.Address = Offset + (F.Segment == 1   ? R.FSBase
+                                  : F.Segment == 2 ? R.GSBase
+                                                   : 0);
+      Operand.Stack = !F.Segment && (F.Base == 4 || F.Base == 5);
+      if ((Operand.Address & 7) && (M.controls().CR0 & (1u << 18)) &&
+          (R.RFlags & (1u << 18)))
+        return llvm::createStringError(
+            "unaligned indirect CET target requires alignment priority");
+    }
     std::array<uint8_t, 8> Value{};
     if (Progress.Request.empty()) {
-      auto Load = M.load(Access(R.GPR[4], false, false), Value);
+      auto Load = M.load(Operand, Value);
       if (!Load)
         return Load.takeError();
       if (!Complete(*Load))
@@ -70,7 +129,7 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
       Progress.Request.assign(Value.begin(), Value.end());
     }
     Target = le::read64le(Progress.Request.data());
-    if (Shadow) {
+    if (Ret && Shadow) {
       auto Load = M.load(Access(CET.SSP, true, false), Value);
       if (!Load)
         return Load.takeError();
@@ -112,7 +171,7 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
     if (Shadow)
       CET.SSP += 8;
   }
-  if (!Relative && !Ret && IBT)
+  if (Track)
     CET.UserCET |= X86SgxCETState::Tracker;
   R.PC = Target;
   R.RFlags &= ~uint64_t{0x10000};

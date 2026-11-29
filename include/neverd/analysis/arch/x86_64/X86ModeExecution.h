@@ -12,6 +12,7 @@
 
 #include "neverd/analysis/arch/x86_64/X64PagedExecution.h"
 #include "neverd/translate/X86/X86LegacyExecution.h"
+#include "neverd/translate/X86/X86ExtendedFeatureDisable.h"
 #include "neverd/translate/X86/X86LocalApic.h"
 #include "neverd/translate/X86/X86MachineCheck.h"
 #include "neverd/translate/X86/X86TscDeadlineTimer.h"
@@ -85,6 +86,7 @@ struct X86ModeState {
   /// Private instruction/event progress and frozen execution bindings. Keep
   /// this with CPU/RAM while repairing backing or rebuilding the executor.
   std::shared_ptr<const detail::X86ModeContinuation> Pending;
+  std::optional<translate::X86ExtendedFeatureDisable> XFD{};
 };
 
 /// GPR0..7 upper-half choices use the existing V1 Undefined slots. Crossing

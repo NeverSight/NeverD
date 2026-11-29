@@ -478,6 +478,8 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
   if (!X86SgxFeatures::validXFRM(XFRM) || (XFRM & ~EPC.xcr0()) ||
       (XFRM != 3 && !(C.CR4 & (1u << 18))))
     return Fault(13);
+  if (S.XFD && S.XFD->faults(EPC.xcr0(), XFRM))
+    return Fault(7);
   const auto MiscSelect = le::read32le(SECS + 20);
   if (!FramePages || (MiscSelect & ~EPC.Features.miscMask()) ||
       (Attributes & ~EPC.Features.allowedAttributes()))

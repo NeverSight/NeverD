@@ -221,6 +221,8 @@ llvm::Error admit(const X86ModeState &S, const X86ModeExecutionOptions &O,
       !M.sgxMemory()->hasRunningThread())
     return invalid(
         "mixed-mode enclave execution requires a complete running thread");
+  if (S.XFD && !S.XFD->valid())
+    return invalid("XFD state includes a component without CPUID.D support");
   if (V.NMIBlocked > 1 || Controls.CR8 > 15 || Controls.Reserved ||
       Controls.ReservedTail || V.Core.Core.Reserved || V.Core.Reserved ||
       V.GDTR.Reserved || V.GDTR.ReservedTail || V.IDTR.Reserved ||
@@ -540,9 +542,11 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I,
   }
   const auto Index = uint32_t(modeRegisters(S).GPR[1]);
   const bool APICMSR = Endpoint && X86InterruptRouter::ownsMSR(Index);
-  if (!Locked && (APICMSR || (S.MCA && X86MachineCheckState::ownsMSR(Index)) ||
-                  (S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR) ||
-                  (SEP && detail::sysenterMSR(Index)))) {
+  if (!Locked &&
+      (APICMSR || (S.XFD && X86ExtendedFeatureDisable::ownsMSR(Index)) ||
+       (S.MCA && X86MachineCheckState::ownsMSR(Index)) ||
+       (S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR) ||
+       (SEP && detail::sysenterMSR(Index)))) {
     Op = SystemOp::ReadMSR;
     Locked = systemLockPrefix(Binding.Bytes, ReadMSR, Long64);
     if (!Locked) {

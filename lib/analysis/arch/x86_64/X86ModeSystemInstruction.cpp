@@ -82,7 +82,8 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
   const bool Fast = !MSR && Operation != X86ModeSystemOp::Halt;
   const bool Deadline = S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR;
   const bool APIC = Endpoint && X86InterruptRouter::ownsMSR(Index);
-  if (MSR && !sysenterMSR(Index) && !Deadline && !APIC)
+  const bool XFD = S.XFD && X86ExtendedFeatureDisable::ownsMSR(Index);
+  if (MSR && !sysenterMSR(Index) && !Deadline && !APIC && !XFD)
     if (auto E = S.MCA->validate())
       return std::move(E);
   const uint8_t CPL = modeCPL(S, Memory.controls());
@@ -121,7 +122,10 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
         if (!Read)
           return Read.takeError();
         Value = *Read;
-      } else if (Deadline)
+      } else if (XFD)
+        Value = Index == X86ExtendedFeatureDisable::ControlMSR ? S.XFD->Disabled
+                                                               : S.XFD->Error;
+      else if (Deadline)
         Value = S.DeadlineTimer->read();
       else if (sysenterMSR(Index))
         Value = sysenterRegister(S.Core, Index);
@@ -149,6 +153,11 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
         }
         if (Index == X86InterruptRouter::TPRMsr)
           S.Core.Core.Core.Core.Core.CR8 = Value >> 4;
+      } else if (XFD) {
+        if (!S.XFD->write(Index, Value)) {
+          R.Exception = X86MemoryException{13, 0, {}};
+          return R;
+        }
       } else if (Deadline) {
         S.DeadlineTimer->write(Value);
       } else if (sysenterMSR(Index)) {

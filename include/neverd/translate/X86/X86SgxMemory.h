@@ -151,7 +151,7 @@ struct X86SgxFeatures {
 
 struct X86SgxCETState {
   uint64_t UserCET = 0, SSP = 0;
-  static constexpr uint64_t Shadow = 1, IBT = 4, Legacy = 8,
+  static constexpr uint64_t Shadow = 1, IBT = 4, Legacy = 8, NoTrack = 16,
                             Suppress = 1u << 10, Tracker = 1u << 11;
   bool operator==(const X86SgxCETState &) const = default;
 };
