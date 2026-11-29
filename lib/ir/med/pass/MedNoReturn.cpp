@@ -84,6 +84,18 @@ bool provesNoReturn(const MedFunc &Func, Arch TheArch,
       hasUnmodeledRegistrationResumption(Func.ExceptionMetadata,
                                          Func.RegistrationStates))
     return false;
+  // A registration node the function links itself, as clang-cl's i386 C++
+  // code does with no table naming its handler, catches its own throws.
+  if (!Func.RegistrationStates || !Func.RegistrationStates->Complete)
+    for (const MedBlock &Block : Func.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2) {
+          const MedVar &Address = Op.Inputs[Op.NumInputs >= 3 ? 1 : 0];
+          if (mayLinkX86ExceptionRegistration(TheArch, Op.MemoryAddressSpace,
+                                              Address.isConst(),
+                                              Address.ConstVal))
+            return false;
+        }
 
   std::map<int, const MedBlock *> BlocksById;
   for (const MedBlock &Block : Func.Blocks)

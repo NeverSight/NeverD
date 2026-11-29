@@ -9952,7 +9952,13 @@ proofs. The Low-to-Med boundary retains lift coverage, and unresolved indirect
 branches still prevent a cycle from establishing the contract. The PE leaf
 pre-screen follows direct branches within its decoded-byte budget; it does not
 infer a call effect from an adjacent entry marker and does not follow data as
-executable code.
+executable code. An i386 function that stores to fs:[0] links a registration
+node, whose handler can catch a throw and resume the function where its graph
+shows no edge: without a complete registration state proof, both proofs
+refuse it (`mayLinkX86ExceptionRegistration`). clang-cl's C++ code links such
+nodes with no table naming the handler; proven never to return, a function
+that throws and catches took its callers' code after the call with it, `main`
+and the CRT start-up's use of its result among them.
 
 AArch64 packed-function discovery admits entry-marker candidates after a block
 end and excludes forward conditional targets collected in the same executable

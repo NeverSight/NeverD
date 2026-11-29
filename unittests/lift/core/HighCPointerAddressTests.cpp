@@ -38881,6 +38881,51 @@ TEST(HighCPointerAddresses, AnItaniumTryJumpsToNoMissingLabel) {
         << Source;
 }
 
+TEST(HighCPointerAddresses, ASelfLinkedRegistrationCatchesItsThrow) {
+  // clang-cl's i386 sub_4012D0 links its own registration node on fs:[0],
+  // which no table ties to a handler, and throws: its catch resumes it, so
+  // it returns.  Proven never to return, it took main with it, and the CRT
+  // start-up dropped main's result, read later through an undeclared v27.
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    GTEST_SKIP() << "windows-eh corpus root is not configured";
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/clang-cl/x86/native/gs/o0/abi-probe/"
+                    "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe";
+  if (!std::filesystem::exists(Path))
+    GTEST_SKIP() << Path.string() << " is missing";
+  auto Img = loadBinary(Path, BinaryLoadOptions());
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  llvm::LLVMContext Ctx;
+  PipelineOptions Pipe;
+  Pipe.EmitDumpOutput = false;
+  const auto Result = Pipeline().run(*Img, Ctx, Pipe);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  auto Find = [&](va_t Entry) -> const HighFunc * {
+    for (const HighFunc &F : Result.HighFuncs)
+      if (F.Entry == Entry)
+        return &F;
+    return nullptr;
+  };
+  const HighFunc *Thrower = Find(0x4012D0);
+  const HighFunc *Main = Find(0x401000);
+  const HighFunc *Startup = Find(0x401C74);
+  ASSERT_TRUE(Thrower && Main && Startup);
+  EXPECT_FALSE(Thrower->DoesNotReturn);
+  EXPECT_FALSE(Main->DoesNotReturn);
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.StructuredExceptionSyntax = false;
+  Options.TheArch = Img->Arch;
+  Options.Format = Img->Format;
+  Options.Image = &*Img;
+  ASSERT_TRUE(HighCEmitter().emit({*Startup}, OS, Options));
+  OS.flush();
+  EXPECT_TRUE(std::regex_search(Source, std::regex(R"(\w+ = sub_401000\(\);)")))
+      << Source;
+}
+
 TEST(LLVMCPointerAddresses, CorpusCalleeSavesStayOutOfTheFrame) {
   // `mov [rsp+10h], rbx` and `push rdi` save the caller's registers.  The
   // LLVM-C view, like HighC, leaves those saves out of its frame.
