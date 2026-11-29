@@ -419,6 +419,131 @@ no additional per-instruction work. Omitting `function_calls` retains the
 previous source and manifest. The owner is
 [`X64FunctionCalls.cpp`](../lib/pipeline/X86/X64FunctionCalls.cpp).
 
+### Paged entries with a changing return stack
+
+An ordinary C caller can enter an interrupt or stack-switching routine using
+its current offline V6 register state, the embedding caller's
+`X64PagedExecution` over owned guest RAM, and an instruction budget. Use
+`--func` with a continuation request declaring the captured CPU's
+`profile`, `mxcsr_mask` and `paging_address_bits`.
+
+```sh
+neverd decompile input.exe --func 0x140001000 --x64-continuation=cpu.json \
+  --continuation-report=entry.json -o entry.c
+```
+
+Adding `--llvm` selects the LLVM-to-C route. The single-entry SDK export is
+`neverd_x64_paged_return_entry_source_v1`. To put multiple entry points in one
+C file, select `entries`, `paged_memory: true` and `return_stack_events: true`
+in the general continuation request. All entries share one instruction switch.
+The generated C invocation for the example is
+
+```c
+uint64_t exit = neverd_x64_enter_paged_140001000_v6(state, context, &budget);
+```
+
+The named entry requires the guest PC to match. Each original instruction
+reads its operands using its current registers, page tables and guest RAM.
+A near RET reads the word at the RSP it actually consumes, including after a
+stack switch. The caller receives the instruction's status and updated state.
+CALL (1), audited unproved JMP (2), RET (3) and privilege return (6) stop even
+at selected targets. The manifest lists the exact jump stops. Other branches
+retain bounded dispatch. Exceptions, missing backing, changed bytes and native
+requests retain their paged status and budget rules. To continue at the
+current PC, call `neverd_x64_resume_paged_transfers_v6(state, context, &budget)`
+with the same working context. Link the matching paged execution bridge from
+the NeverD analysis component into the embedding program. An instruction or
+event with a separate pending
+delivery uses its existing paged resumption contract.
+
+For the non-debug SWAPGS/SYSRETQ epilogue the executor authenticates the
+instruction bytes, tests the original CPL and reads EFER.SCE from the guest
+paging controls. SWAPGS exchanges the two captured GS bases. A successful
+SYSRETQ installs the RCX/R11/STAR return context and preserves RSP. Disabled
+SCE delivers #UD, and an enabled SYSRETQ at nonzero CPL delivers #GP(0).
+A noncanonical supervisor target exposes a native request because the fault
+context depends on the original CPU. Debug-profile exports retain their
+existing native boundaries at these two encodings.
+
+#### Instruction-time inputs and effects
+
+The `return_stack_events` manifest names each additional instruction's
+`paged_entry_domain`. Both source routes use the same instruction body and
+paged execution contract. The driver authenticates code against the live
+instruction mapping before reading the operand or consuming an observation.
+The executor checks the original entry state once, before fetch. Its private
+post-fetch body retains every instruction-specific fault and operand check.
+Calling the named instruction function directly uses its checked wrapper.
+
+| Original operation | Inputs and completion |
+| --- | --- |
+| MOVAPS, MOVDQA, register PXOR, LDMXCSR, STMXCSR | The XMM bank, original CR0/CR4, effective MXCSR mask and paged operand determine values and faults. Aligned vector moves check the full linear address before the page walk. A reserved MXCSR value faults after the operand read. |
+| PUSHFQ, MOV CR8, MOV CR3/CR4, STAC/CLAC | The current flags, stack, CPL, paging controls and target features own the transition. New CR4 feature bits can require the target's supported-bit mask. The paged model uses fresh translations. A CR8 write returns 33 for the local APIC owner, including a same-value write. |
+| MOV DR | Supply the original debug bank and register profile in `X64PagedExecutionOptions`. A transfer enabling active debug controls returns 34 before the next instruction. Active breakpoints and single-step execution use the instruction-debug bridge. |
+| Locked scalar arithmetic, compare/exchange, logic and bit updates | Bind `SerializedLockedRAM` for confined ordinary RAM and a target without split/bus-lock traps. One writable translation supplies the old bytes and the final store, including unsuccessful CMPXCHG. Guest faults precede register, flags and data publication. |
+| VERW | Read the original selector, then the visible descriptor through the current GDTR/LDTR and paging controls. The completed query returns 32, allowing the embedding to observe a target-specific buffer-clearing effect. |
+| LFENCE, PREFETCHW, STI | Completed fence, supported write-prefetch hint and interrupt-window transitions return 27, 31 and 29 respectively. The prefetch receipt includes the effective address. The original CPU profile can also identify an ignored hint or an invalid opcode. STI changing IF from zero to one returns 30. The event owner retains the one-instruction shadow and arbitrates interrupts across the stop. |
+| RDMSR, WRMSR, RDTSC | ECX selects the MSR at the instruction. Modeled register cells use their captured values. External reads use a chronological observation from the same occurrence. Speculation-control and supported DEBUGCTL writes require a matching recorded outcome and return 28 on completion. Timestamp bits come from the original occurrence. |
+| XBEGIN | A validated `qemu_xbegin_fault_v1` record binds the observed original bytes and site to vector 6 for that CPU profile. Exception delivery reads the *current* IDT and stack through paged memory. Other CPU profiles require their own evidence. |
+
+Pass `X64PagedEntryInputs` through the paged execution options when the selected
+instructions need additional inputs. Retain the same observation cursor across
+stops. Each external read or write compares the next record's PC, operation and
+selector. Writes also compare the complete EDX:EAX input. A missing binding or
+mismatch returns 26 at the original PC with zero instruction charge. A matched
+architectural fault consumes its observation at the instruction attempt, even
+when subsequent exception delivery stops. A completed external effect returns
+after retirement, so resumption uses the advanced PC. These exports perform
+no native MSR access, clock read, cache hint or debugger probe.
+
+The [19041.6456 corpus results](evidence/x64-paged-return-entry-inputs-2026-11-28.json)
+list the six root addresses, image digest, original instruction counts and the
+remaining evidence dependency when the XBEGIN observation is absent.
+
+A CR4 write with an unbound optional CPU capability still delivers any fault
+that holds for every possible setting of that capability. This includes a
+reserved bit, a feature excluded by the bound paging profile, and clearing PAE
+in long mode. A successful CR3 change takes effect on the next page walk.
+
+#### Offline Windows service dispatch
+
+The named paged return entry (`--func` or SDK) recognizes a linked Win64
+service wrapper automatically. For a selection of wrappers, pass
+`"dispatch_frames": true` to the multi-entry request. A true value requires
+every selected root to match. An explicit false value selects only the regions
+requested by the existing CFG options. The exporter verifies each wrapper
+against its original instruction bytes and includes each distinct dispatcher
+in the same selection wave. The named C entries still correspond to the
+requested wrappers. Other direct jumps follow the request's ordinary policy.
+
+For example, pass the following file to `--x64-continuation` together with
+`--func` for an original CPU with this paging width and MXCSR mask.
+
+```json
+{"profile":"kernel-events-v6","paging_address_bits":48,"mxcsr_mask":"0xffbf"}
+```
+
+Call the named entry with the original guest registers, paged memory context
+and instruction budget. The dispatcher reads thread state, descriptor limits,
+service-table words and stack arguments through the ordinary paged instruction
+bodies. The manifest lists the wrapper's selector, linkage and dispatcher.
+At a completed CALL, `neverd_x64_paged_transfer_v1` supplies the source PC and
+the target guest address. The source PC distinguishes a service call from an
+intermediate helper call. Interrupt-window events, faults and missing backing
+keep their usual resumption contracts. Service implementation and later return
+are separate from dispatch selection.
+
+For an audited jump, `jump_unwind_frames` identifies any complete enclosing
+PE x64 unwind record whose prologue describes a machine frame. It reports
+the owner of the saved PC and whether the frame contains an error-code word.
+When a V2 frame register locates the interrupted RIP, `saved_pc_slot` gives
+its V6 GPR index, signed displacement in bytes and operand width.
+A near jump creates no new return address. The ordinary stack-top value still
+comes from the current guest context. The jump remains an observable transfer.
+
+The [19041.6456 dispatch and machine-frame results](evidence/x64-offline-zw-dispatch-2026-11-29.json)
+cover both C routes, 46 service wrappers and six physical entries.
+
 ### Paged entry call views
 
 With `"paged_memory": true` and instruction debug disabled, function activation uses
@@ -1357,12 +1482,20 @@ The exporter verifies it against the image and the V6 request.
 
 Pass the observed load base as a second argument when the image was relocated.
 Use `neverd-xbegin-capture cancel` to disarm before resuming. The destination
-file must be new. The resulting fragment can be reused in an existing request
-without a debugger connection.
+file must be new. To reuse the observation offline, pass the GDB fragment or
+the complete request saved by the QEMU probe alongside the target request.
 
 ```sh
-jq --slurpfile capture /tmp/xbegin.json '. + $capture[0]' request.json > bound-request.json
+neverd decompile image.exe --x64-continuation=request.json \
+  --x64-xbegin-observation=/tmp/xbegin.json --continuation-report=report.json -o state.c
 ```
+
+The target request selects the instructions or entries, dispatch and RTM
+options. Only the saved `qemu_xbegin_fault_v1` field is imported. An identical
+inline record can be supplied again. Conflicting records fail before output.
+The report embeds the complete bound request for subsequent offline exports.
+SDK clients can pass the two buffers to
+`neverd_x64_continuation_source_with_observation_v1`.
 
 | Capture field | Contents |
 | --- | --- |
@@ -1599,10 +1732,11 @@ compiler frame; it does not return a dispatcher status.
 
 ## Native SGX input transfer
 
-`native-sgx-v13` exports a 2464-byte state and canonical ENCLU leaves 2/3/4
-through `llvm.x86.enclu.transfer.at.context` and its NeverC builtin. It imports
-the complete represented input bank and jumps to the original executable
-instruction site, preserving EENTER's PC-dependent RCX result. Native
+`native-sgx-v13` exports a 2464-byte state and ENCLU leaves 2/3/4 through
+`llvm.x86.enclu.transfer.at.context` and its NeverC builtin. It imports the
+represented registers and jumps to the original executable instruction.
+A segment override, address-size override and final REX can accompany ENCLU.
+EENTER's RCX points past the entire original instruction. Native
 enclave/AEP/continuation code owns execution thereafter; no ordinary C return
 survives. See [the SGX contract](x86-sgx-transfer.md) for admission, native
 environment requirements and the distinction between input-state validation

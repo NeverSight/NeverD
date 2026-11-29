@@ -25,6 +25,7 @@
 #include "HighlightLocks.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
+#include "JVMRecoveryDialog.h"
 #include "JumpDialog.h"
 #include "Language.h"
 #include "LineageDialog.h"
@@ -34,6 +35,7 @@
 #include "LocalTypesView.h"
 #include "MapPromptDialog.h"
 #include "MicrosoftSymbols.h"
+#include "ModelScanDialog.h"
 #include "ModelessDialog.h"
 #include "NavigationBand.h"
 #include "OutputWindow.h"
@@ -1150,11 +1152,23 @@ MainWindow::Dock *MainWindow::chooserDock(ChooserKind kind) {
     connectPatchedBytes(view);
   connect(view, &ChooserView::activated, this,
           [this](Address address) { navigate(address); });
-  // Lists reload when a session opens; one first shown later loads now.
-  if (session_.loaded())
-    view->model().reload();
   auto *dock = makeDock(id, nullptr, view->model().iconName(), view);
   dock->setTitle(view->model().title());
+  if (kind == ChooserKind::Strings || kind == ChooserKind::StringReferences) {
+    // Restoring a desktop also constructs its hidden tabs. Scan the image
+    // when the user can see the results, including a restored current tab.
+    const auto updateVisibility = [dock, view] {
+      view->model().setPageVisible(dock->isOpen() &&
+                                   dock->dockWidget()->isCurrentTab());
+    };
+    updateVisibility();
+    connect(dock, &Dock::isCurrentTabChanged, view, updateVisibility,
+            Qt::QueuedConnection);
+    connect(dock, &Dock::isOpenChanged, view, updateVisibility,
+            Qt::QueuedConnection);
+  }
+  if (session_.loaded())
+    view->model().reload();
   return dock;
 }
 
@@ -2187,6 +2201,13 @@ void MainWindow::connectActions() {
     comparison_->raise();
     comparison_->activateWindow();
   });
+  on(ActionId::FileJVMRecovery, [this] {
+    if (!jvmRecovery_)
+      jvmRecovery_ = new JVMRecoveryDialog(session_.workerPath(), this);
+    jvmRecovery_->show();
+    jvmRecovery_->raise();
+    jvmRecovery_->activateWindow();
+  });
   on(ActionId::FilePythonRecovery, [this] {
     if (!pythonRecovery_) {
       pythonRecovery_ = new ScriptRecoveryDialog(session_.workerPath(), this,
@@ -2585,6 +2606,13 @@ void MainWindow::connectActions() {
     showModelessDialog(new PluginManagerDialog(session_.pluginServices(), this),
                        this);
   });
+  on(ActionId::OptionsModelScan, [this] {
+    auto *dialog = new ModelScanDialog(session_.workerPath(), this);
+    connect(dialog, &ModelScanDialog::nativeComponentRequested, this,
+            &MainWindow::openFile);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->show();
+  });
   on(ActionId::OptionsMemorySafetyScan, [this] {
     auto *dialog = new SafetyScanDialog(session_.queries(), commandView());
     showModelessDialog(dialog, dialog->parentWidget(), &session_);
@@ -2782,6 +2810,7 @@ void MainWindow::updateActions() {
                         name == QLatin1String("FileOpen") ||
                         name == QLatin1String("FilePackageReview") ||
                         name == QLatin1String("FileLuaRecovery") ||
+                        name == QLatin1String("FileJVMRecovery") ||
                         name == QLatin1String("FilePythonRecovery") ||
                         name == QLatin1String("FileCompare") ||
                         name == QLatin1String("FileExit") ||

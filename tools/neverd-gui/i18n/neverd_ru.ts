@@ -4,6 +4,22 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Model Security Scan...</source>
+        <translation>Проверка безопасности модели...</translation>
+    </message>
+    <message>
+        <source>Inspect local model files and package templates</source>
+        <translation>Проверить локальные файлы моделей и сопутствующие шаблоны</translation>
+    </message>
+    <message>
+        <source>Inspect JVM classes and JARs…</source>
+        <translation>Исследовать классы JVM и JAR-файлы…</translation>
+    </message>
+    <message>
+        <source>Inspect Java bytecode, typed IR and reconstructed methods</source>
+        <translation>Исследовать байт-код Java, типизированное промежуточное представление и восстановленные методы</translation>
+    </message>
+    <message>
         <source>Memory Safety Scan...</source>
         <translation>Проверка безопасности памяти...</translation>
     </message>
@@ -11260,16 +11276,16 @@ Your previous graph is still available.</source>
         <translation>&amp;Анализаторы</translation>
     </message>
     <message>
-        <source>Audit and Hunt</source>
-        <translation>Audit и Hunt</translation>
+        <source>All checks</source>
+        <translation>Все проверки</translation>
     </message>
     <message>
-        <source>Audit</source>
-        <translation>Audit</translation>
+        <source>Lifetime and initialization</source>
+        <translation>Время жизни и инициализация</translation>
     </message>
     <message>
-        <source>Hunt</source>
-        <translation>Hunt</translation>
+        <source>Bounds and format strings</source>
+        <translation>Границы и строки формата</translation>
     </message>
     <message>
         <source>Findings</source>
@@ -11329,6 +11345,109 @@ Your previous graph is still available.</source>
     </message>
 </context>
 <context>
+    <name>neverd::gui::JVMRecoveryDialog</name>
+    <message>
+        <source>Inspect JVM classes and JARs</source>
+        <translation>Исследовать классы JVM и JAR-файлы</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Обзор…</translation>
+    </message>
+    <message>
+        <source>Artifact</source>
+        <translation>Артефакт</translation>
+    </message>
+    <message>
+        <source>Base JAR entries</source>
+        <translation>Базовые записи JAR</translation>
+    </message>
+    <message>
+        <source>Enable preview</source>
+        <translation>Включить предварительные возможности</translation>
+    </message>
+    <message>
+        <source>Runtime</source>
+        <translation>Среда выполнения</translation>
+    </message>
+    <message>
+        <source>Local dependencies…</source>
+        <translation>Локальные зависимости…</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Очистить</translation>
+    </message>
+    <message>
+        <source>Dependencies</source>
+        <translation>Зависимости</translation>
+    </message>
+    <message>
+        <source>Class or member</source>
+        <translation>Класс или элемент</translation>
+    </message>
+    <message>
+        <source>Method</source>
+        <translation>Метод</translation>
+    </message>
+    <message>
+        <source>Inspect inventory</source>
+        <translation>Показать состав</translation>
+    </message>
+    <message>
+        <source>Analyze selection</source>
+        <translation>Анализировать выбранное</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Отмена</translation>
+    </message>
+    <message>
+        <source>Java source</source>
+        <translation>Исходный код Java</translation>
+    </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>Байт-код</translation>
+    </message>
+    <message>
+        <source>Typed IR</source>
+        <translation>Типизированное промежуточное представление</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>Сведения</translation>
+    </message>
+    <message>
+        <source>Bytecode mappings</source>
+        <translation>Соответствия байт-кода</translation>
+    </message>
+    <message>
+        <source>Copy view</source>
+        <translation>Копировать представление</translation>
+    </message>
+    <message>
+        <source>Export view…</source>
+        <translation>Экспортировать представление…</translation>
+    </message>
+    <message>
+        <source>Export report…</source>
+        <translation>Экспортировать отчёт…</translation>
+    </message>
+    <message>
+        <source>Open JVM artifact</source>
+        <translation>Открыть артефакт JVM</translation>
+    </message>
+    <message>
+        <source>Selected runtime view</source>
+        <translation>Представление выбранной среды</translation>
+    </message>
+    <message>
+        <source>All methods</source>
+        <translation>Все методы</translation>
+    </message>
+</context>
+<context>
     <name>neverd::gui::ScriptRecoveryDialog</name>
     <message>
         <source>Recover Lua source</source>
@@ -11353,6 +11472,10 @@ Your previous graph is still available.</source>
     <message>
         <source>LuaJIT</source>
         <translation>LuaJIT</translation>
+    </message>
+    <message>
+        <source>Upstream Luau</source>
+        <translation>Официальный Luau</translation>
     </message>
     <message>
         <source>Upstream Luau 0.659</source>
@@ -11509,6 +11632,193 @@ Your previous graph is still available.</source>
     <message>
         <source>Save native component to a new file</source>
         <translation>Сохранить нативный компонент в новый файл</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ModelScanDialog</name>
+    <message>
+        <source>Inferred projection layouts</source>
+        <translation>Предполагаемые структуры проекций</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Отключено</translation>
+    </message>
+    <message>
+        <source>&amp;Quantization sample (KiB)</source>
+        <translation>Выборка &amp;квантования (КиБ)</translation>
+    </message>
+    <message>
+        <source>Model Security Scan</source>
+        <translation>Проверка безопасности модели</translation>
+    </message>
+    <message>
+        <source>Folder…</source>
+        <translation>Папка…</translation>
+    </message>
+    <message>
+        <source>File…</source>
+        <translation>Файл…</translation>
+    </message>
+    <message>
+        <source>Select model package</source>
+        <translation>Выбрать пакет модели</translation>
+    </message>
+    <message>
+        <source>Select model file</source>
+        <translation>Выбрать файл модели</translation>
+    </message>
+    <message>
+        <source>&amp;Model</source>
+        <translation>&amp;Модель</translation>
+    </message>
+    <message>
+        <source>&amp;Baseline (optional)</source>
+        <translation>&amp;Эталон (необязательно)</translation>
+    </message>
+    <message>
+        <source>Scan</source>
+        <translation>Проверить</translation>
+    </message>
+    <message>
+        <source>Cancel scan</source>
+        <translation>Отменить проверку</translation>
+    </message>
+    <message>
+        <source>Starting analysis worker…</source>
+        <translation>Запуск процесса анализа…</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>Данные анализа</translation>
+    </message>
+    <message>
+        <source>Status or type</source>
+        <translation>Состояние или тип</translation>
+    </message>
+    <message>
+        <source>Selected evidence</source>
+        <translation>Выбранные данные проверки</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>Предыдущая страница</translation>
+    </message>
+    <message>
+        <source>Next page</source>
+        <translation>Следующая страница</translation>
+    </message>
+    <message>
+        <source>Export report…</source>
+        <translation>Экспортировать отчёт…</translation>
+    </message>
+    <message>
+        <source>Save report to a new file</source>
+        <translation>Сохранить отчёт в новом файле</translation>
+    </message>
+    <message>
+        <source>JSON (*.json)</source>
+        <translation>JSON (*.json)</translation>
+    </message>
+    <message>
+        <source>Analysis worker stopped.</source>
+        <translation>Процесс анализа остановлен.</translation>
+    </message>
+    <message>
+        <source>Reading model artifacts…</source>
+        <translation>Чтение файлов модели…</translation>
+    </message>
+    <message>
+        <source>Model scanning is unavailable in this worker.</source>
+        <translation>Этот процесс анализа не поддерживает проверку моделей.</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Отменено</translation>
+    </message>
+    <message>
+        <source>%1 tensors</source>
+        <translation>Тензоров: %1</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>Результаты</translation>
+    </message>
+    <message>
+        <source>Coverage gaps</source>
+        <translation>Непроверенные области</translation>
+    </message>
+    <message>
+        <source>Artifacts</source>
+        <translation>Файлы модели</translation>
+    </message>
+    <message>
+        <source>Templates</source>
+        <translation>Шаблоны</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>Тензоры</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>Метаданные</translation>
+    </message>
+    <message>
+        <source>Exported graphs</source>
+        <translation>Экспортированные графы</translation>
+    </message>
+    <message>
+        <source>Layers inferred from names</source>
+        <translation>Слои, определённые по именам</translation>
+    </message>
+    <message>
+        <source>Baseline comparison</source>
+        <translation>Сравнение с эталоном</translation>
+    </message>
+    <message>
+        <source>Tensor comparison</source>
+        <translation>Сравнение тензоров</translation>
+    </message>
+    <message>
+        <source>Component changes</source>
+        <translation>Изменения компонентов</translation>
+    </message>
+    <message>
+        <source>Advanced options (JSON)</source>
+        <translation>Дополнительные параметры (JSON)</translation>
+    </message>
+    <message>
+        <source>Search tensors or operators</source>
+        <translation>Поиск тензоров или операторов</translation>
+    </message>
+    <message>
+        <source>Graph scope</source>
+        <translation>Область графа</translation>
+    </message>
+    <message>
+        <source>Declarations</source>
+        <translation>Объявления</translation>
+    </message>
+    <message>
+        <source>Rebuild GGUF…</source>
+        <translation>Пересобрать GGUF…</translation>
+    </message>
+    <message>
+        <source>Set template_policy to keep, remove or replace in Advanced options.</source>
+        <translation>В дополнительных параметрах задайте для template_policy значение keep, remove или replace.</translation>
+    </message>
+    <message>
+        <source>Dependencies</source>
+        <translation>Зависимости</translation>
+    </message>
+    <message>
+        <source>Provenance</source>
+        <translation>Происхождение</translation>
+    </message>
+    <message>
+        <source>Adapter matrices</source>
+        <translation>Матрицы адаптера</translation>
     </message>
 </context>
 </TS>

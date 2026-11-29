@@ -89,7 +89,7 @@ bool endsPath(const HighStmt &S) {
   const std::string &Callee = (*Call)->CallTarget;
   return isTerminatingHighCall(*Call) || (*Call)->DoesNotReturn ||
          (!Callee.empty() && (*Call)->IntrinsicId == Intrinsic::None &&
-          libc::isNoReturnFunction(Callee));
+          libc::isNoReturnWhereverDefined(Callee));
 }
 
 /// \p E with integer views peeled: the selector is compared through them.

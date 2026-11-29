@@ -939,6 +939,37 @@ TEST(MIPSReturnTargets, NativeCallsObserveOnlyReachingArgumentWrites) {
         }
 }
 
+TEST(MIPSReturnTargets, PartialStoresMustLeaveTheSavedLinkAndFramePrivate) {
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    for (auto [Base, Data] : {std::pair{4u, 5u}, {29u, 5u}, {4u, 29u}}) {
+      SCOPED_TRACE(testing::Message()
+                   << getArchName(A) << ' ' << Base << ' ' << Data);
+      const unsigned At = Base == 29 ? 8 : 0;
+      const unsigned Left = At + (archLittleEndian(A) ? 3 : 0);
+      const unsigned Right = At + (archLittleEndian(A) ? 0 : 3);
+      const uint32_t Words[] = {
+          0x27bdfff0,
+          0xffbf0008, // allocate 16 bytes and save the full link
+          0xa8000000u | (Base << 21) | (Data << 16) | Left,
+          0xb8000000u | (Base << 21) | (Data << 16) | Right,
+          0x0320f809,
+          0, // jalr t9; nop
+          0xdfbf0008,
+          0x03e00008,
+          0x27bd0010};
+      auto Image = image(Words, A);
+      auto Low = build(Image);
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      if (Base == 4 && Data == 5)
+        EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
+      else
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+    }
+  }
+}
+
 TEST(MIPSReturnTargets, UnboundResultReachesTheNextCallUntilOverwritten) {
   for (Arch A :
        {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})

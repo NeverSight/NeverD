@@ -560,6 +560,11 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             SymRef Carrier, WorkBudget &Budget,
                             size_t MaxBytes = MBAOptions{}.MaxTableBytes);
 
+/// Cancel a whole word against its negated literal union inside a modular sum.
+/// The same full-width check and work accounting serve MBA and synthesis.
+SymRef contractMaskedUnionDifference(SymContext &Ctx, SymRef E,
+                                     WorkBudget &Budget, size_t MaxBytes);
+
 //===----------------------------------------------------------------------===//
 // Solving
 //===----------------------------------------------------------------------===//

@@ -87,8 +87,12 @@ static int realMain(int Argc, char *Argv[]) {
   // works from one binary at a path: plugins needs no input at all, diff takes
   // its own -a/-b operands, simplify's input is an expression, and optimize-ir
   // reads textual LLVM IR.
+  if (ScanCmd && modelScanRequested())
+    return runModelScan();
   if (PluginsCmd)
     return runPlugins(Argv[0]);
+  if (JavaCmd)
+    return runJavaRecovery();
   if (LuaCmd || PythonCmd)
     return runScriptRecovery();
   // identify reads the input's headers only; a file NeverD cannot load still
@@ -280,9 +284,10 @@ static int realMain(int Argc, char *Argv[]) {
   // same one-function PE path as a known hex address.  The hint is checked
   // against the loaded name table below; normal loading remains authoritative.
   neverd_va_t NameHint = 0;
-  // Interpreter recovery and callee closure need the image-wide function,
-  // relocation and exception inventory before selecting their work set.
-  if (!ExportFunc.empty() && !Devirtualize && !DecompileCallees) {
+  // State-source recovery and callee closure need the full PE relocation,
+  // function and exception inventory even when selecting one entry.
+  if (!ExportFunc.empty() && !Devirtualize && !DecompileCallees &&
+      !X64Continuation.getNumOccurrences()) {
     StringRef FuncRef(ExportFunc.getValue());
     if (FuncRef.consume_front("0x") || FuncRef.consume_front("0X")) {
       uint64_t Addr = 0;
@@ -387,13 +392,12 @@ static int realMain(int Argc, char *Argv[]) {
       !loadAnalysisSections(Sess))
     return 1;
   if ((LiftCmd || DecompileCmd || DisasmCmd || CfgCmd || SymbolicCmd ||
-       ScanCmd || AuditCmd || HuntCmd) &&
+       ScanCmd) &&
       !configureAnalysisSession(Sess))
     return 1;
 
-  // Hunt and audit name callees through the same identity view as the rest of
-  // the engine, so optional signature matching has to land before they run.
-  if ((ScanCmd || AuditCmd || HuntCmd || DecompileCmd || FuncsCmd) &&
+  // Apply requested signatures before resolving callee names.
+  if ((ScanCmd || DecompileCmd || FuncsCmd) &&
       (SigAuto || !SigBase.getValue().empty() || !SigFile.getValue().empty() ||
        !SigDir.getValue().empty())) {
     Expected<int> MatchCount = applyRequestedSignatures(Sess, Argv[0]);
@@ -403,8 +407,8 @@ static int realMain(int Argc, char *Argv[]) {
     }
   }
 
-  if (!PatchBytesCmd && !JsonOutput && !SymbolicCmd && !ScanCmd && !AuditCmd &&
-      !HuntCmd && !(PatchCmd && PatchReport)) {
+  if (!PatchBytesCmd && !JsonOutput && !SymbolicCmd && !ScanCmd &&
+      !(PatchCmd && PatchReport)) {
     const char *ArchStr = neverd_session_arch_name(Sess);
     outs() << "=== " << ProjectName << " v" << VersionString << " (" << Command
            << ") ===\n";
@@ -480,10 +484,6 @@ static int realMain(int Argc, char *Argv[]) {
     return runSymbolicExplore(Sess);
   if (ScanCmd)
     return runScan(Sess);
-  if (AuditCmd)
-    return runAudit(Sess);
-  if (HuntCmd)
-    return runHunt(Sess);
   if (XrefsCmd)
     return runXrefs(Sess);
   if (CallGraphCmd)

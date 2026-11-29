@@ -4,6 +4,22 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Model Security Scan...</source>
+        <translation>فحص أمان النموذج...</translation>
+    </message>
+    <message>
+        <source>Inspect local model files and package templates</source>
+        <translation>فحص ملفات النماذج المحلية والقوالب المرفقة</translation>
+    </message>
+    <message>
+        <source>Inspect JVM classes and JARs…</source>
+        <translation>فحص أصناف JVM وملفات JAR…</translation>
+    </message>
+    <message>
+        <source>Inspect Java bytecode, typed IR and reconstructed methods</source>
+        <translation>فحص تعليمات Java البايتية والتمثيل الوسيط المزوّد بالأنواع والطرق المعاد بناؤها</translation>
+    </message>
+    <message>
         <source>Memory Safety Scan...</source>
         <translation>فحص سلامة الذاكرة...</translation>
     </message>
@@ -11368,16 +11384,16 @@ Your previous graph is still available.</source>
         <translation>أدوات ال&amp;تحليل</translation>
     </message>
     <message>
-        <source>Audit and Hunt</source>
-        <translation>Audit وHunt</translation>
+        <source>All checks</source>
+        <translation>كل الفحوص</translation>
     </message>
     <message>
-        <source>Audit</source>
-        <translation>Audit</translation>
+        <source>Lifetime and initialization</source>
+        <translation>عمر الكائنات والتهيئة</translation>
     </message>
     <message>
-        <source>Hunt</source>
-        <translation>Hunt</translation>
+        <source>Bounds and format strings</source>
+        <translation>الحدود وسلاسل التنسيق</translation>
     </message>
     <message>
         <source>Findings</source>
@@ -11437,6 +11453,109 @@ Your previous graph is still available.</source>
     </message>
 </context>
 <context>
+    <name>neverd::gui::JVMRecoveryDialog</name>
+    <message>
+        <source>Inspect JVM classes and JARs</source>
+        <translation>فحص أصناف JVM وملفات JAR</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>استعراض…</translation>
+    </message>
+    <message>
+        <source>Artifact</source>
+        <translation>الملف المراد تحليله</translation>
+    </message>
+    <message>
+        <source>Base JAR entries</source>
+        <translation>المدخلات الأساسية في JAR</translation>
+    </message>
+    <message>
+        <source>Enable preview</source>
+        <translation>تفعيل ميزات المعاينة</translation>
+    </message>
+    <message>
+        <source>Runtime</source>
+        <translation>بيئة التشغيل</translation>
+    </message>
+    <message>
+        <source>Local dependencies…</source>
+        <translation>التبعيات المحلية…</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>مسح</translation>
+    </message>
+    <message>
+        <source>Dependencies</source>
+        <translation>التبعيات</translation>
+    </message>
+    <message>
+        <source>Class or member</source>
+        <translation>الصنف أو العضو</translation>
+    </message>
+    <message>
+        <source>Method</source>
+        <translation>الطريقة</translation>
+    </message>
+    <message>
+        <source>Inspect inventory</source>
+        <translation>فحص المحتويات</translation>
+    </message>
+    <message>
+        <source>Analyze selection</source>
+        <translation>تحليل التحديد</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Java source</source>
+        <translation>مصدر Java</translation>
+    </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>التعليمات البايتية</translation>
+    </message>
+    <message>
+        <source>Typed IR</source>
+        <translation>التمثيل الوسيط المزوّد بالأنواع</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>الأدلة</translation>
+    </message>
+    <message>
+        <source>Bytecode mappings</source>
+        <translation>تعيينات التعليمات البايتية</translation>
+    </message>
+    <message>
+        <source>Copy view</source>
+        <translation>نسخ العرض</translation>
+    </message>
+    <message>
+        <source>Export view…</source>
+        <translation>تصدير العرض…</translation>
+    </message>
+    <message>
+        <source>Export report…</source>
+        <translation>تصدير التقرير…</translation>
+    </message>
+    <message>
+        <source>Open JVM artifact</source>
+        <translation>فتح ملف JVM</translation>
+    </message>
+    <message>
+        <source>Selected runtime view</source>
+        <translation>عرض بيئة التشغيل المحددة</translation>
+    </message>
+    <message>
+        <source>All methods</source>
+        <translation>جميع الطرق</translation>
+    </message>
+</context>
+<context>
     <name>neverd::gui::ScriptRecoveryDialog</name>
     <message>
         <source>Recover Lua source</source>
@@ -11461,6 +11580,10 @@ Your previous graph is still available.</source>
     <message>
         <source>LuaJIT</source>
         <translation>LuaJIT</translation>
+    </message>
+    <message>
+        <source>Upstream Luau</source>
+        <translation>Luau الرسمي</translation>
     </message>
     <message>
         <source>Upstream Luau 0.659</source>
@@ -11617,6 +11740,193 @@ Your previous graph is still available.</source>
     <message>
         <source>Save native component to a new file</source>
         <translation>حفظ المكوّن الأصلي في ملف جديد</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ModelScanDialog</name>
+    <message>
+        <source>Inferred projection layouts</source>
+        <translation>بنى الإسقاط المستنتجة</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>متوقف</translation>
+    </message>
+    <message>
+        <source>&amp;Quantization sample (KiB)</source>
+        <translation>عينة ال&amp;تكميم (KiB)</translation>
+    </message>
+    <message>
+        <source>Model Security Scan</source>
+        <translation>فحص أمان النموذج</translation>
+    </message>
+    <message>
+        <source>Folder…</source>
+        <translation>مجلد…</translation>
+    </message>
+    <message>
+        <source>File…</source>
+        <translation>ملف…</translation>
+    </message>
+    <message>
+        <source>Select model package</source>
+        <translation>اختر حزمة النموذج</translation>
+    </message>
+    <message>
+        <source>Select model file</source>
+        <translation>اختر ملف النموذج</translation>
+    </message>
+    <message>
+        <source>&amp;Model</source>
+        <translation>ال&amp;نموذج</translation>
+    </message>
+    <message>
+        <source>&amp;Baseline (optional)</source>
+        <translation>ال&amp;مرجع (اختياري)</translation>
+    </message>
+    <message>
+        <source>Scan</source>
+        <translation>فحص</translation>
+    </message>
+    <message>
+        <source>Cancel scan</source>
+        <translation>إلغاء الفحص</translation>
+    </message>
+    <message>
+        <source>Starting analysis worker…</source>
+        <translation>جارٍ بدء عملية التحليل…</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>الأدلة</translation>
+    </message>
+    <message>
+        <source>Status or type</source>
+        <translation>الحالة أو النوع</translation>
+    </message>
+    <message>
+        <source>Selected evidence</source>
+        <translation>الدليل المحدد</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>الصفحة السابقة</translation>
+    </message>
+    <message>
+        <source>Next page</source>
+        <translation>الصفحة التالية</translation>
+    </message>
+    <message>
+        <source>Export report…</source>
+        <translation>تصدير التقرير…</translation>
+    </message>
+    <message>
+        <source>Save report to a new file</source>
+        <translation>حفظ التقرير في ملف جديد</translation>
+    </message>
+    <message>
+        <source>JSON (*.json)</source>
+        <translation>JSON (*.json)</translation>
+    </message>
+    <message>
+        <source>Analysis worker stopped.</source>
+        <translation>توقفت عملية التحليل.</translation>
+    </message>
+    <message>
+        <source>Reading model artifacts…</source>
+        <translation>جارٍ قراءة ملفات النموذج…</translation>
+    </message>
+    <message>
+        <source>Model scanning is unavailable in this worker.</source>
+        <translation>لا تدعم عملية التحليل هذه فحص النماذج.</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>أُلغي</translation>
+    </message>
+    <message>
+        <source>%1 tensors</source>
+        <translation>عدد الموترات %1</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>النتائج</translation>
+    </message>
+    <message>
+        <source>Coverage gaps</source>
+        <translation>النطاقات غير المفحوصة</translation>
+    </message>
+    <message>
+        <source>Artifacts</source>
+        <translation>ملفات النموذج</translation>
+    </message>
+    <message>
+        <source>Templates</source>
+        <translation>القوالب</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>الموترات</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>البيانات الوصفية</translation>
+    </message>
+    <message>
+        <source>Exported graphs</source>
+        <translation>الرسوم البيانية المصدّرة</translation>
+    </message>
+    <message>
+        <source>Layers inferred from names</source>
+        <translation>الطبقات المستنتجة من الأسماء</translation>
+    </message>
+    <message>
+        <source>Baseline comparison</source>
+        <translation>المقارنة بالمرجع</translation>
+    </message>
+    <message>
+        <source>Tensor comparison</source>
+        <translation>مقارنة الموترات</translation>
+    </message>
+    <message>
+        <source>Component changes</source>
+        <translation>تغييرات المكونات</translation>
+    </message>
+    <message>
+        <source>Advanced options (JSON)</source>
+        <translation>خيارات متقدمة (JSON)</translation>
+    </message>
+    <message>
+        <source>Search tensors or operators</source>
+        <translation>البحث عن موترات أو معاملات</translation>
+    </message>
+    <message>
+        <source>Graph scope</source>
+        <translation>نطاق الرسم البياني</translation>
+    </message>
+    <message>
+        <source>Declarations</source>
+        <translation>التصريحات</translation>
+    </message>
+    <message>
+        <source>Rebuild GGUF…</source>
+        <translation>إعادة بناء GGUF…</translation>
+    </message>
+    <message>
+        <source>Set template_policy to keep, remove or replace in Advanced options.</source>
+        <translation>حدّد قيمة template_policy في الخيارات المتقدمة إلى keep أو remove أو replace.</translation>
+    </message>
+    <message>
+        <source>Dependencies</source>
+        <translation>التبعيات</translation>
+    </message>
+    <message>
+        <source>Provenance</source>
+        <translation>المنشأ</translation>
+    </message>
+    <message>
+        <source>Adapter matrices</source>
+        <translation>مصفوفات المحوّل</translation>
     </message>
 </context>
 </TS>

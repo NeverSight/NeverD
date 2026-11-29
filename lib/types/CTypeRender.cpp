@@ -402,8 +402,12 @@ std::string CWriter::declare(const TypeExpr &Type, std::string Declarator,
       Params += Param.Type ? declare(*Param.Type, memberName(Param.Name))
                            : builtin(Builtin::Int);
     }
+    // Before C23, C writes a function of no named parameter that takes
+    // arguments, as DWARF's DW_TAG_unspecified_parameters alone says
+    // (MinGW's `INT_PTR (*FARPROC)()`), unprototyped: `(...)` needs a named
+    // parameter before it.
     if (Function.Variadic)
-      Params += Params.empty() ? "..." : ", ...";
+      Params += Params.empty() ? (Cpp ? "..." : "") : ", ...";
     else if (Params.empty() && !Cpp)
       Params = "void";
     std::string Inner = Declarator;

@@ -8,6 +8,8 @@
 
 #include "CallEffects.h"
 #include "CopySemantics.h"
+#include "IndexedCallCopy.h"
+#include "IndexedReadOutput.h"
 #include "SourceSemantics.h"
 #include "StackSlotFlow.h"
 
@@ -15,6 +17,8 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/loader/BinaryImageModel.h"
 #include "neverd/safety/Limits.h"
 #include "neverd/safety/SinkScanner.h"
@@ -39,11 +43,13 @@ using namespace neverd::safety;
 
 namespace {
 
-using ValueKey = std::tuple<uint8_t, int, int>;
-
-ValueKey keyOf(const MedVar &V) {
-  return {static_cast<uint8_t>(V.Kind), V.Id, V.SSAVer};
-}
+using detail::IndexedEffects;
+using detail::IndexedReadBlock;
+using detail::keyOf;
+using detail::nativeIndexedLoad;
+using detail::preservesIndexedWrite;
+using detail::unsignedConstant;
+using detail::ValueKey;
 
 enum class StringDuplicationKind : uint8_t {
   None,
@@ -76,16 +82,6 @@ minimumStringDuplicationReadBytes(StringDuplicationKind Kind,
   }
 }
 
-std::optional<uint64_t> unsignedConstant(const MedVar &Value) {
-  if (!Value.isConst() || Value.Size == 0 || Value.Size > sizeof(uint64_t) ||
-      isAddressProvenance(Value.Provenance))
-    return std::nullopt;
-  const unsigned Bits = static_cast<unsigned>(Value.Size) * 8;
-  const uint64_t Mask = Bits == 64 ? std::numeric_limits<uint64_t>::max()
-                                   : (uint64_t{1} << Bits) - 1;
-  return Value.ConstVal & Mask;
-}
-
 bool mayForwardPointerInput(NdOp Op, unsigned Input) {
   switch (Op) {
   case NdOp::COPY:
@@ -104,12 +100,8 @@ bool mayForwardPointerInput(NdOp Op, unsigned Input) {
   }
 }
 
-bool mustForwardPointerValue(const MedOp &Op,
-                             const llvm::DenseSet<ValueKey> &Aliases) {
-  auto aliases = [&](unsigned Input) {
-    return Input < Op.NumInputs && !Op.Inputs[Input].isConst() &&
-           Aliases.count(keyOf(Op.Inputs[Input]));
-  };
+bool forwardsWholePointer(const MedOp &Op) {
+  auto variable = [&](unsigned I) { return !Op.Inputs[I].isConst(); };
   auto sameSize = [&](unsigned Input) {
     return Input < Op.NumInputs && Op.Output.Size == Op.Inputs[Input].Size;
   };
@@ -124,22 +116,68 @@ bool mustForwardPointerValue(const MedOp &Op,
   case NdOp::CAST:
   case NdOp::INT_ZEXT:
   case NdOp::INT_SEXT:
-    return Op.NumInputs == 1 && aliases(0) && sameSize(0);
+    return Op.NumInputs == 1 && variable(0) && sameSize(0);
   case NdOp::SUBBYTES:
     return (Op.NumInputs == 1 || (Op.NumInputs == 2 && isZero(1))) &&
-           aliases(0) && sameSize(0);
+           variable(0) && sameSize(0);
   case NdOp::INT_ADD:
-    return Op.NumInputs == 2 && ((aliases(0) && sameSize(0) && isZero(1)) ||
-                                 (isZero(0) && aliases(1) && sameSize(1)));
+    return Op.NumInputs == 2 && ((variable(0) && sameSize(0) && isZero(1)) ||
+                                 (isZero(0) && variable(1) && sameSize(1)));
   case NdOp::INT_SUB:
-    return Op.NumInputs == 2 && aliases(0) && sameSize(0) && isZero(1);
+    return Op.NumInputs == 2 && variable(0) && sameSize(0) && isZero(1);
   case NdOp::SELECT:
-    return Op.NumInputs == 3 && aliases(1) && sameSize(1) && aliases(2) &&
+    return Op.NumInputs == 3 && variable(1) && sameSize(1) && variable(2) &&
            sameSize(2);
   default:
     return false;
   }
 }
+
+// These rules describe SSA forwarding and the actual values reaching stack
+// reloads. A possible alias needs any input. A whole-pointer alias needs
+// every input of an exact rule, including every PHI or reload alternative.
+class PointerAliasFlow {
+  struct Rule {
+    ValueKey Output;
+    size_t Inputs;
+    bool Exact;
+  };
+  std::vector<Rule> Rules;
+  llvm::DenseMap<ValueKey, llvm::SmallVector<size_t, 2>> Uses;
+
+public:
+  void add(const ValueKey &Output, llvm::ArrayRef<ValueKey> Inputs,
+           bool Exact) {
+    if (Inputs.empty())
+      return;
+    const size_t Index = Rules.size();
+    Rules.push_back({Output, Inputs.size(), Exact});
+    for (const ValueKey &Input : Inputs)
+      Uses[Input].push_back(Index);
+  }
+
+  llvm::DenseSet<ValueKey> closure(const ValueKey &Seed, bool Exact) const {
+    llvm::DenseSet<ValueKey> Aliases;
+    Aliases.insert(Seed);
+    llvm::SmallVector<ValueKey, 16> Work{Seed};
+    llvm::SmallVector<size_t, 16> Seen;
+    if (Exact)
+      Seen.resize(Rules.size());
+    while (!Work.empty()) {
+      const auto It = Uses.find(Work.pop_back_val());
+      if (It == Uses.end())
+        continue;
+      for (size_t I : It->second) {
+        const Rule &R = Rules[I];
+        if (Exact && (!R.Exact || ++Seen[I] != R.Inputs))
+          continue;
+        if (Aliases.insert(R.Output).second)
+          Work.push_back(R.Output);
+      }
+    }
+    return Aliases;
+  }
+};
 
 // A per-function memory model that resolves stack-slot addresses and records
 // the spill/reload traffic, so a handle kept in a local slot is still tracked
@@ -148,12 +186,14 @@ struct MemModel {
   const MedFunc &F;
   uint64_t SP = 0, FP = 0;
   bool Have = false;
+  mutable std::optional<EntryStackOffsetProof> MixedWidthStack;
   llvm::DenseMap<ValueKey, std::pair<int, int>> OpDef;
   llvm::DenseMap<ValueKey, std::pair<int, int>> PhiDef;
   llvm::DenseSet<ValueKey> AmbiguousDefs;
   llvm::DenseMap<int, unsigned> BlockIdCounts;
   llvm::DenseMap<int, llvm::DenseSet<int>> NormalPredecessors;
   llvm::DenseSet<int> BlocksWithDuplicateIncomingEdges;
+  std::optional<PointerAliasFlow> AliasFlow;
   static constexpr unsigned MaxProofSteps =
       ::neverd::limits::safety::kAllocLifetimeMaxProofSteps;
 
@@ -161,6 +201,9 @@ struct MemModel {
     SP = In.StackPointerReg;
     FP = In.FramePointerReg;
     Have = In.StackRegsKnown;
+    if (Have && In.Img && hasMIPS32BitAddressIn64BitGPR(In.Img->Arch))
+      MixedWidthStack.emplace(F, In.Img->Arch, In.Img->abiFormat(),
+                              F.EntryKind);
     const auto RecordDefinition = [&](auto &Definitions, const ValueKey &Key,
                                       std::pair<int, int> Location) {
       if (AmbiguousDefs.count(Key))
@@ -304,6 +347,11 @@ struct MemModel {
   }
 
   std::optional<int64_t> stackOffset(const MedVar &V) const {
+    // The target's stack proof recognizes a signed word adjustment to a
+    // full-width address register on n32 and MIPS III o32.
+    if (MixedWidthStack)
+      if (auto Offset = MixedWidthStack->offset(V))
+        return Offset;
     llvm::DenseSet<ValueKey> Seen;
     return stackOffsetRec(V, 0, Seen);
   }
@@ -773,88 +821,56 @@ struct MemModel {
                                        /*InvalidateEscapedAddresses=*/false);
   }
 
-  llvm::DenseSet<ValueKey> aliasClosureImpl(const MedVar &Seed,
-                                            bool RequireExactAlias) const {
-    llvm::DenseSet<ValueKey> Set;
-    if (!RequireExactAlias || !AmbiguousDefs.count(keyOf(Seed)))
-      Set.insert(keyOf(Seed));
-    bool Changed = true;
-    while (Changed) {
-      Changed = false;
-      for (int Bi = 0; Bi < static_cast<int>(F.Blocks.size()); ++Bi) {
-        const MedBlock &B = F.Blocks[Bi];
-        for (const PhiNode &Phi : B.Phis) {
-          if (Phi.Output.isConst() || Phi.Args.empty())
-            continue;
-          const ValueKey OutputKey = keyOf(Phi.Output);
-          if (RequireExactAlias && AmbiguousDefs.count(OutputKey))
-            continue;
-          bool AnyAlias = false;
-          bool AllAlias = hasCompletePhiIncoming(Bi, Phi);
-          for (const auto &[Pred, Arg] : Phi.Args) {
-            (void)Pred;
-            const bool Aliases = !Arg.isConst() && Set.count(keyOf(Arg));
-            AnyAlias |= Aliases;
-            AllAlias &= Aliases && Arg.Size == Phi.Output.Size;
-          }
-          if ((RequireExactAlias ? AllAlias : AnyAlias) &&
-              Set.insert(OutputKey).second)
-            Changed = true;
-        }
-        for (const MedOp &Op : B.Ops) {
-          if (Op.Output.isConst() || Op.Output.Size == 0)
-            continue;
-          const ValueKey OutputKey = keyOf(Op.Output);
-          if (RequireExactAlias) {
-            if (!AmbiguousDefs.count(OutputKey) &&
-                mustForwardPointerValue(Op, Set) &&
-                Set.insert(OutputKey).second)
-              Changed = true;
-            continue;
-          }
-          for (unsigned I = 0; I < Op.NumInputs; ++I)
-            if (mayForwardPointerInput(Op.Opcode, I) &&
-                !Op.Inputs[I].isConst() && Set.count(keyOf(Op.Inputs[I])) &&
-                Set.insert(OutputKey).second)
-              Changed = true;
-        }
+  void buildAliasFlow() {
+    PointerAliasFlow &Flow = AliasFlow.emplace();
+    llvm::SmallVector<ValueKey, 4> Inputs;
+    for (int Bi = 0; Bi < static_cast<int>(F.Blocks.size()); ++Bi) {
+      const MedBlock &B = F.Blocks[Bi];
+      for (const PhiNode &Phi : B.Phis) {
+        if (Phi.Output.isConst())
+          continue;
+        Inputs.clear();
+        for (const auto &[Pred, Arg] : Phi.Args)
+          if (!Arg.isConst())
+            Inputs.push_back(keyOf(Arg));
+        Flow.add(keyOf(Phi.Output), Inputs,
+                 Inputs.size() == Phi.Args.size() &&
+                     hasCompletePhiIncoming(Bi, Phi));
       }
-      for (const MedBlock &B : F.Blocks)
-        for (int Oi = 0; Oi < static_cast<int>(B.Ops.size()); ++Oi) {
-          const MedOp &Op = B.Ops[Oi];
-          if (!detail::isStackMemoryRead(Op.Opcode) || Op.Output.isConst() ||
-              Op.Output.Size == 0)
-            continue;
-          const ValueKey OutputKey = keyOf(Op.Output);
-          if (RequireExactAlias && AmbiguousDefs.count(OutputKey))
-            continue;
-          detail::ReachingStackValues Reaching = reachingLoad(B, Oi, Op);
+      for (int Oi = 0; Oi < static_cast<int>(B.Ops.size()); ++Oi) {
+        const MedOp &Op = B.Ops[Oi];
+        if (Op.Output.isConst() || !Op.Output.Size)
+          continue;
+        Inputs.clear();
+        bool Exact;
+        if (detail::isStackMemoryRead(Op.Opcode)) {
+          const auto Reaching = reachingLoad(B, Oi, Op);
           if (!Reaching.Reachable)
             continue;
-          bool AnyAlias = false;
-          bool AllAlias = Reaching.Complete && !Reaching.Values.empty();
-          for (const MedVar &Source : Reaching.Values)
-            if (!Source.isConst() && Set.count(keyOf(Source)))
-              AnyAlias = true;
-            else
-              AllAlias = false;
-          if ((RequireExactAlias ? AllAlias : AnyAlias) &&
-              Set.insert(OutputKey).second)
-            Changed = true;
+          for (const MedVar &V : Reaching.Values)
+            if (!V.isConst())
+              Inputs.push_back(keyOf(V));
+          Exact = Reaching.Complete && Inputs.size() == Reaching.Values.size();
+        } else {
+          for (unsigned I = 0; I < Op.NumInputs; ++I)
+            if (mayForwardPointerInput(Op.Opcode, I) && !Op.Inputs[I].isConst())
+              Inputs.push_back(keyOf(Op.Inputs[I]));
+          Exact = forwardsWholePointer(Op);
         }
+        const ValueKey Output = keyOf(Op.Output);
+        Flow.add(Output, Inputs, Exact && !AmbiguousDefs.count(Output));
+      }
     }
-    return Set;
   }
 
-  // Every value that may alias the seed, by SSA forwarding and by
-  // spill/reload through a stack slot.
-  llvm::DenseSet<ValueKey> aliasClosure(const MedVar &Seed) const {
-    return aliasClosureImpl(Seed, /*RequireExactAlias=*/false);
-  }
-
-  // Values that are guaranteed to derive from the seed on every PHI arm.
-  llvm::DenseSet<ValueKey> mustAliasClosure(const MedVar &Seed) const {
-    return aliasClosureImpl(Seed, /*RequireExactAlias=*/true);
+  std::pair<llvm::DenseSet<ValueKey>, llvm::DenseSet<ValueKey>>
+  pointerAliases(const MedVar &Seed) {
+    if (!AliasFlow)
+      buildAliasFlow();
+    const ValueKey K = keyOf(Seed);
+    return {AliasFlow->closure(K, false), AmbiguousDefs.count(K)
+                                              ? llvm::DenseSet<ValueKey>{}
+                                              : AliasFlow->closure(K, true)};
   }
 };
 
@@ -965,6 +981,7 @@ struct ReturnContract {
   AuthenticatedReturnKind Kind = AuthenticatedReturnKind::Unknown;
   uint16_t Size = 0;
   bool HasValueWithoutCarrier = false;
+  bool Conflicting = false;
 
   bool isPointerKind() const {
     return Kind == AuthenticatedReturnKind::Pointer;
@@ -1059,9 +1076,14 @@ bool containsForbiddenAfter(const symbolic::SymPath &Path,
 class Auditor {
 public:
   Auditor(const AnalysisInput &In, const SinkCatalog &Cat,
-          const SafetyBudgets &Budgets, bool IncludeStackReads)
-      : In(In), Cat(Cat), Budgets(Budgets),
-        IncludeStackReads(IncludeStackReads) {
+          const SafetyBudgets &Budgets, DirectReadInitialization *DirectReads)
+      : In(In), Cat(Cat), Budgets(Budgets), DirectReads(DirectReads),
+        N32UserAddresses(detail::hasN32UserAddresses(In.Img)) {
+    if (In.LowFuncs) {
+      LowByEntry.reserve(In.LowFuncs->size());
+      for (const LowFunc &F : *In.LowFuncs)
+        LowByEntry.try_emplace(F.Entry, &F);
+    }
     buildSummaries();
   }
 
@@ -1105,7 +1127,10 @@ private:
   const AnalysisInput &In;
   const SinkCatalog &Cat;
   const SafetyBudgets &Budgets;
-  bool IncludeStackReads = false;
+  DirectReadInitialization *DirectReads;
+  const bool N32UserAddresses;
+  llvm::DenseMap<va_t, const LowFunc *> LowByEntry;
+  detail::IndexedCallLoadCounts CallLoadCounts;
   llvm::DenseMap<va_t, Summary> Summaries;
   bool SummaryFixpointComplete = true;
 
@@ -1168,6 +1193,28 @@ private:
     return detail::callArgumentHasTargetPointerWidth(In.Img, CI, ArgIndex);
   }
 
+  bool releaseArgumentHasPointerWidth(const MedCallInfo &CI, int Index) const {
+    if (argumentHasPointerWidth(CI, Index))
+      return true;
+    if (!In.Img || !isMIPSN32(In.Img->Arch) || Index < 0 ||
+        static_cast<size_t>(Index) >= CI.Args.size())
+      return false;
+    const MedVar &Arg = CI.Args[Index];
+    const auto &TRI = getTargetRegInfo(In.Img->Arch);
+    const auto Registers = TRI.integerParamRegs(In.Img->abiFormat());
+    if (static_cast<size_t>(Index) >= Registers.size() ||
+        Arg.Size != TRI.addressRegisterBytes())
+      return false;
+    // SSA can propagate a full-register literal NULL from a call delay slot.
+    if (Arg.isConst())
+      return Arg.ConstVal == 0 &&
+             Arg.Provenance == ConstantAddressProvenance::Scalar;
+    // SSA may retain the ABI argument register or propagate v0 directly
+    // into it. Release still needs the allocation's exact alias at the call.
+    return Arg.Kind == MedVar::Reg &&
+           (Arg.RegOff == Registers[Index] || Arg.RegOff == TRI.IntReturnReg);
+  }
+
   bool argumentHasSizeCarrierWidth(const MedCallInfo &CI, int ArgIndex) const {
     if (ArgIndex < 0 || ArgIndex >= static_cast<int>(CI.Args.size()))
       return false;
@@ -1193,6 +1240,18 @@ private:
     return detail::hasTargetPointerWidth(In.Img, Value);
   }
 
+  // n32 returns a C pointer in the full v0 register. A wide temporary or
+  // memory value has no such ABI contract.
+  bool pointerReturnCarrier(const MedVar &Value) const {
+    if (valueHasPointerWidth(Value))
+      return true;
+    if (!In.Img || !isMIPSN32(In.Img->Arch) || Value.Kind != MedVar::Reg)
+      return false;
+    const auto &TRI = getTargetRegInfo(In.Img->Arch);
+    return Value.RegOff == TRI.IntReturnReg &&
+           Value.Size == TRI.addressRegisterBytes();
+  }
+
   bool pointerContractCompatible(const ReturnContract &Contract) const {
     if (!Contract.isPointerKind())
       return false;
@@ -1203,7 +1262,7 @@ private:
 
   ReturnContract returnContract(const MedFunc &F) const {
     ReturnContract Declared;
-    if (In.Dbg && In.Dbg->hasAuthenticatedFunctionSignatures()) {
+    if (In.Dbg && In.Dbg->hasAuthenticatedReturnDeclarations()) {
       const AuthenticatedReturnValueState State =
           In.Dbg->resolveAuthenticatedReturnValueState(F.Entry);
       Declared = {State.Kind, State.Size};
@@ -1239,21 +1298,23 @@ private:
     // result is more convenient for the analysis.  Preserve the uncertainty.
     if (Declared.Kind == AuthenticatedReturnKind::NoValue &&
         Explicit.HasValueWithoutCarrier)
-      return {};
+      return {.Conflicting = true};
     if (Declared.Kind != AuthenticatedReturnKind::Unknown &&
         Explicit.Kind != AuthenticatedReturnKind::Unknown &&
         (Declared.Kind != Explicit.Kind ||
          (Declared.Size != 0 && Explicit.Size != 0 &&
           Declared.Size != Explicit.Size)))
-      return {};
+      return {.Conflicting = true};
     if (Declared.Kind != AuthenticatedReturnKind::Unknown)
       return Declared;
     return Explicit;
   }
 
-  ReturnCarrierValues abiReturnCarriers(const MedFunc &F, int ReturnBlockId,
+  ReturnCarrierValues abiReturnCarriers(const MedFunc &F,
+                                        const MedBlock &ReturnBlock,
                                         int ReturnOpIndex, const MemModel &Mem,
-                                        const ReturnContract &Contract) const {
+                                        const ReturnContract &Contract,
+                                        bool SameBlockOnly = false) const {
     ReturnCarrierValues Result;
     if (!In.Img) {
       Result.HasPotentialCarrier = true;
@@ -1282,7 +1343,7 @@ private:
     const auto Add = [&](const MedVar &Value) {
       if (!IsReturnCarrier(Value))
         return;
-      if (!UsesFloatingCarrier && Value.Size != TRI.PointerSize &&
+      if (!UsesFloatingCarrier && !pointerReturnCarrier(Value) &&
           !TRI.writeZeroExtends(Value.RegOff, Value.Size))
         Result.HasPotentialCarrier = true;
       const ValueKey Key = keyOf(Value);
@@ -1291,36 +1352,11 @@ private:
           return;
       Result.Values.push_back(Value);
     };
-    const auto BlockFor = [&](int Id) -> const MedBlock * {
-      for (const MedBlock &Block : F.Blocks)
-        if (Block.Id == Id)
-          return &Block;
-      return nullptr;
-    };
-
-    // RETURN operands are not a portable value channel: x86 RETURN commonly
-    // names RAX, while ARM/AArch64 RETURN names LR/X30.  Recover the live
-    // primary integer result from its ABI register along every predecessor
-    // path instead.  SSA PHIs and call-clobber records stop the backward walk
-    // at the same definition the emitter observes.
-    std::deque<std::pair<int, int>> Work;
-    std::set<std::pair<int, int>> Seen;
-    Work.emplace_back(ReturnBlockId, ReturnOpIndex);
-    while (!Work.empty()) {
-      const auto [BlockId, Before] = Work.front();
-      Work.pop_front();
-      if (!Seen.insert({BlockId, Before}).second)
-        continue;
-      const MedBlock *Block = BlockFor(BlockId);
-      if (!Block) {
-        Result.HasPathWithoutCarrier = true;
-        continue;
-      }
-
+    const auto FindDefinition = [&](const MedBlock &Block, int Before) {
       bool FoundDefinition = false;
-      const int Limit = std::min(Before, static_cast<int>(Block->Ops.size()));
+      const int Limit = std::min(Before, static_cast<int>(Block.Ops.size()));
       for (int I = Limit - 1; I >= 0; --I) {
-        const MedOp &Op = Block->Ops[I];
+        const MedOp &Op = Block.Ops[I];
         if (OverlapsReturnCarrier(Op.Output)) {
           // Only the canonical low-base view can describe a result value.
           // A newer overlapping write (notably x86 AH) still kills the older
@@ -1331,8 +1367,7 @@ private:
             Result.HasPathWithoutCarrier = true;
             Result.HasPotentialCarrier = true;
           }
-          FoundDefinition = true;
-          break;
+          return true;
         }
         if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
           continue;
@@ -1353,13 +1388,39 @@ private:
         if (FoundDefinition || !Op.PreservesCallerSaved) {
           if (!FoundDefinition)
             Result.HasPathWithoutCarrier = true;
-          FoundDefinition = true;
-          break;
+          return true;
         }
       }
-      if (FoundDefinition)
-        continue;
+      return false;
+    };
+    if (SameBlockOnly) {
+      if (!FindDefinition(ReturnBlock, ReturnOpIndex))
+        Result.HasPathWithoutCarrier = true;
+      return Result;
+    }
 
+    // RETURN operands are not a portable value channel: x86 RETURN commonly
+    // names RAX, while ARM/AArch64 RETURN names LR/X30.  Recover the live
+    // primary integer result from its ABI register along every predecessor
+    // path instead.  SSA PHIs and call-clobber records stop the backward walk
+    // at the same definition the emitter observes.
+    std::deque<std::pair<int, int>> Work;
+    std::set<std::pair<int, int>> Seen;
+    Work.emplace_back(ReturnBlock.Id, ReturnOpIndex);
+    while (!Work.empty()) {
+      const auto [BlockId, Before] = Work.front();
+      Work.pop_front();
+      if (!Seen.insert({BlockId, Before}).second)
+        continue;
+      const MedBlock *Block = blockAt(F, BlockId);
+      if (!Block) {
+        Result.HasPathWithoutCarrier = true;
+        continue;
+      }
+
+      if (FindDefinition(*Block, Before))
+        continue;
+      bool FoundDefinition = false;
       for (const PhiNode &Phi : Block->Phis)
         if (OverlapsReturnCarrier(Phi.Output)) {
           if (IsReturnCarrier(Phi.Output))
@@ -1389,7 +1450,7 @@ private:
         continue;
       }
       for (int PredId : Block->Preds) {
-        if (const MedBlock *Pred = BlockFor(PredId))
+        if (const MedBlock *Pred = blockAt(F, PredId))
           Work.emplace_back(PredId, static_cast<int>(Pred->Ops.size()));
         else
           Result.HasPathWithoutCarrier = true;
@@ -1421,7 +1482,7 @@ private:
         Result.MayReturnNonOwnedNonNull |= !Mem.isProvenZero(Carrier);
         continue;
       }
-      if (MustAliases.count(Key) && valueHasPointerWidth(Carrier)) {
+      if (MustAliases.count(Key) && pointerReturnCarrier(Carrier)) {
         Result.SomeDefinite = true;
       } else {
         AnyPossible = true;
@@ -1471,7 +1532,7 @@ private:
                             TRI.PointerSize);
     };
     const auto Add = [&](const MedVar &Value, const MedVar &Output) {
-      if (!UsesFloatingCarrier && Output.Size != TRI.PointerSize &&
+      if (!UsesFloatingCarrier && !pointerReturnCarrier(Output) &&
           !TRI.writeZeroExtends(Output.RegOff, Output.Size))
         Result.Carriers.HasPotentialCarrier = true;
       const ValueKey Key = keyOf(Value);
@@ -1507,13 +1568,13 @@ private:
     return Result;
   }
 
-  ReturnAliasState returnAliasAt(const MedFunc &F, int BlockId, int OpIndex,
-                                 const MemModel &Mem,
+  ReturnAliasState returnAliasAt(const MedFunc &F, const MedBlock &Block,
+                                 int OpIndex, const MemModel &Mem,
                                  const llvm::DenseSet<ValueKey> &Aliases,
                                  const llvm::DenseSet<ValueKey> &MustAliases,
                                  const ReturnContract &Contract) const {
     const ReturnCarrierValues Carriers =
-        abiReturnCarriers(F, BlockId, OpIndex, Mem, Contract);
+        abiReturnCarriers(F, Block, OpIndex, Mem, Contract);
     return classifyReturnCarriers(Carriers, Mem, Aliases, MustAliases);
   }
 
@@ -1549,8 +1610,8 @@ private:
       for (int OpIdx = 0; OpIdx < static_cast<int>(Block.Ops.size()); ++OpIdx) {
         if (Block.Ops[OpIdx].Opcode != NdOp::RETURN)
           continue;
-        const ReturnAliasState AtReturn = returnAliasAt(
-            F, Block.Id, OpIdx, Mem, Aliases, MustAliases, Contract);
+        const ReturnAliasState AtReturn =
+            returnAliasAt(F, Block, OpIdx, Mem, Aliases, MustAliases, Contract);
         if (AtReturn.Definite) {
           addAliasEvent(AtReturn, Block.Id, OpIdx);
           continue;
@@ -1582,8 +1643,8 @@ private:
                 PhiCarriers.HasReturnCarrierPhi
                     ? classifyReturnCarriers(PhiCarriers.Carriers, Mem, Aliases,
                                              MustAliases)
-                    : returnAliasAt(F, PredId, EdgeOp, Mem, Aliases,
-                                    MustAliases, Contract);
+                    : returnAliasAt(F, *Pred, EdgeOp, Mem, Aliases, MustAliases,
+                                    Contract);
             IncomingStates.emplace_back(PredId, Incoming);
           }
         }
@@ -1739,8 +1800,9 @@ private:
       if (E->Kind == SinkKind::Realloc && ArgIndex == E->HandleArg)
         return EscapeState::Unknown;
     if (ArgIndex == catalogFreeArg(CI))
-      return argumentHasPointerWidth(CI, ArgIndex) ? EscapeState::No
-                                                   : EscapeState::Unknown;
+      return releaseArgumentHasPointerWidth(CI, ArgIndex)
+                 ? EscapeState::No
+                 : EscapeState::Unknown;
 
     if (const MedFunc *Internal = internalCallee(CI)) {
       if (!argumentHasPointerWidth(CI, ArgIndex))
@@ -1773,11 +1835,11 @@ private:
   Summary summarize(const MedFunc &F) const {
     Summary S;
     MemModel Mem(F, In);
+    const ReturnContract HeapContract = returnContract(F);
     for (int PI = 0; PI < static_cast<int>(F.Params.size()); ++PI) {
       if (F.Params[PI].isConst())
         continue;
-      llvm::DenseSet<ValueKey> Alias = Mem.aliasClosure(F.Params[PI]);
-      llvm::DenseSet<ValueKey> MustAlias = Mem.mustAliasClosure(F.Params[PI]);
+      auto [Alias, MustAlias] = Mem.pointerAliases(F.Params[PI]);
       std::vector<FreeEvent> DefiniteFrees;
       bool HasPotentialFree = false;
       for (const MedCallInfo &CI : F.CallInfos) {
@@ -1786,7 +1848,7 @@ private:
               CI.Args[FA].isConst())
             continue;
           const ValueKey ArgKey = keyOf(CI.Args[FA]);
-          if (!argumentHasPointerWidth(CI, FA)) {
+          if (!releaseArgumentHasPointerWidth(CI, FA)) {
             HasPotentialFree |= Alias.count(ArgKey) != 0;
             continue;
           }
@@ -1809,16 +1871,9 @@ private:
         S.MayFreeParam.insert(PI);
         S.UnknownParam.insert(PI);
       }
-    }
 
-    for (int PI = 0; PI < static_cast<int>(F.Params.size()); ++PI) {
-      if (F.Params[PI].isConst())
-        continue;
-      const ReturnContract Contract = returnContract(F);
-      llvm::DenseSet<ValueKey> Alias = Mem.aliasClosure(F.Params[PI]);
-      llvm::DenseSet<ValueKey> MustAlias = Mem.mustAliasClosure(F.Params[PI]);
       ReturnEscapeEvents ReturnEvents =
-          returnEscapeEvents(F, Mem, Alias, MustAlias, Contract);
+          returnEscapeEvents(F, Mem, Alias, MustAlias, HeapContract);
       std::vector<FreeEvent> DefiniteEscapes = std::move(ReturnEvents.Definite);
       bool HasPotentialEscape = !ReturnEvents.Potential.empty();
       for (const MedBlock &B : F.Blocks) {
@@ -1870,7 +1925,6 @@ private:
         S.UnknownParam.insert(PI);
     }
 
-    const ReturnContract HeapContract = returnContract(F);
     if (HeapContract.hasNoValue())
       return S;
 
@@ -1884,10 +1938,9 @@ private:
         continue;
       const MedOp *Op = opAt(F, CI.BlockId, CI.OpIdx);
       if (!Op || Op->Output.isConst() || Op->Output.Size == 0 ||
-          !valueHasPointerWidth(Op->Output))
+          !pointerReturnCarrier(Op->Output))
         continue;
-      llvm::DenseSet<ValueKey> Alias = Mem.aliasClosure(Op->Output);
-      llvm::DenseSet<ValueKey> MustAlias = Mem.mustAliasClosure(Op->Output);
+      auto [Alias, MustAlias] = Mem.pointerAliases(Op->Output);
       const ReturnEscapeEvents ReturnEvents =
           returnEscapeEvents(F, Mem, Alias, MustAlias, HeapContract);
       std::vector<FreeEvent> DefiniteFrees;
@@ -1901,7 +1954,7 @@ private:
           if (!Alias.count(FreeKey))
             continue;
           if (MustAlias.count(FreeKey) &&
-              argumentHasPointerWidth(FC, FreeArg) &&
+              releaseArgumentHasPointerWidth(FC, FreeArg) &&
               !freeArgMayFail(FC, FreeArg)) {
             DefiniteFrees.push_back({FC.BlockId, FC.OpIdx});
           } else {
@@ -2164,7 +2217,7 @@ private:
           return true;
       for (int FreeArg : freeArgsOf(CI))
         if (FreeArg < 0 || FreeArg >= static_cast<int>(CI.Args.size()) ||
-            !argumentHasPointerWidth(CI, FreeArg))
+            !releaseArgumentHasPointerWidth(CI, FreeArg))
           return true;
       if (CI.Args.empty() && catalogSink(CI) == nullptr && !internalCallee(CI))
         return true;
@@ -2234,7 +2287,7 @@ private:
         Fn.RequireNonNullCallVA != 0 && !Fn.RequiredPathEvents.empty();
     if (!ConfirmUnsafe && !FilterUnknownLeakPath)
       return true;
-    const LowFunc *LF = In.findLowFunc(Fn.FuncEntry);
+    const LowFunc *LF = LowByEntry.lookup(Fn.FuncEntry);
     auto failClosed = [&](llvm::StringRef Reason, bool Budget = false) {
       if (ConfirmUnsafe) {
         Fn.TheVerdict = Verdict::Unknown;
@@ -2266,10 +2319,23 @@ private:
             : ::neverd::limits::safety::kDefaultExplorationLoopVisits;
     if (In.Img) {
       const TargetRegInfo &TRI = getTargetRegInfo(In.Img->Arch);
+      if (isMIPSN32(In.Img->Arch)) {
+        Opts.WordCheckTarget = In.Img->Arch;
+        Opts.ByteOrder = archLittleEndian(In.Img->Arch)
+                             ? llvm::endianness::little
+                             : llvm::endianness::big;
+      }
       const uint16_t Bytes = TRI.PointerSize ? TRI.PointerSize : 8;
       for (const TargetRegisterRange &R :
-           TRI.callPreservedRanges(In.Img->abiFormat()))
-        Opts.CallPreservedRegisters.push_back({R.Offset, R.Bytes});
+           TRI.callPreservedRanges(In.Img->abiFormat())) {
+        // The prologue and epilogue test the full n32 stack register. The
+        // high word of a preserved SP does not become a fresh call result.
+        const uint16_t Preserved = Opts.WordCheckTarget != Arch::Unknown &&
+                                           R.Offset == TRI.StackPointer
+                                       ? TRI.addressRegisterBytes()
+                                       : R.Bytes;
+        Opts.CallPreservedRegisters.push_back({R.Offset, Preserved});
+      }
       Opts.TrackedCallResultRegister =
           symbolic::SymRegisterRange{TRI.IntReturnReg, Bytes};
     }
@@ -2316,6 +2382,14 @@ private:
         if (Matches != 1 || !CallResult.isValid()) {
           SawUnmodelled = true;
           continue;
+        }
+        if (In.Img && isMIPSN32(In.Img->Arch) && Ctx.width(CallResult) == 64) {
+          // An n32 allocator returns the sign extension of a C pointer.
+          // Unconstrained high bits must not turn a null pointer into a leak.
+          const symbolic::SymRef Pointer = Ctx.mkExtract(CallResult, 0, 32);
+          symbolic::SymRef Valid[] = {
+              Pred, Ctx.mkEq(CallResult, Ctx.mkSExt(Pointer, 64))};
+          Pred = Ctx.mkAnd(Valid);
         }
         symbolic::SymRef NonNull =
             Ctx.mkNe(CallResult, Ctx.mkZero(Ctx.width(CallResult)));
@@ -2426,9 +2500,10 @@ private:
       }
     }
 
-    if (IncludeStackReads)
+    if (DirectReads)
       auditUninitializedStackReads(F, Mem, Out);
 
+    std::optional<ReturnContract> Contract;
     for (size_t I = 0; I < F.CallInfos.size(); ++I) {
       const MedCallInfo &CI = F.CallInfos[I];
       const HeapReturnState Allocation = allocationState(CI);
@@ -2464,7 +2539,7 @@ private:
         emitAllocationFinding(std::move(Fn));
         continue;
       }
-      if (!valueHasPointerWidth(AllocOp->Output)) {
+      if (!pointerReturnCarrier(AllocOp->Output)) {
         Finding Fn = baseFinding(F, VulnClass::HeapLeak, callVA(F, CI),
                                  callName(CI), CI.TargetAddr, CI.IsIndirect);
         Fn.TheVerdict = Verdict::Unknown;
@@ -2474,9 +2549,7 @@ private:
         continue;
       }
 
-      llvm::DenseSet<ValueKey> Alias = Mem.aliasClosure(AllocOp->Output);
-      llvm::DenseSet<ValueKey> MustAlias =
-          Mem.mustAliasClosure(AllocOp->Output);
+      auto [Alias, MustAlias] = Mem.pointerAliases(AllocOp->Output);
       const va_t AllocVA = callVA(F, CI);
       const std::vector<FreeEvent> AllocationSite = {
           {CI.BlockId, CI.OpIdx, AllocVA, CI.TargetAddr, callName(CI),
@@ -2489,7 +2562,7 @@ private:
         for (int FA : freeArgsOf(FC)) {
           if (FA < 0 || FA >= static_cast<int>(FC.Args.size()))
             continue;
-          if (!argumentHasPointerWidth(FC, FA)) {
+          if (!releaseArgumentHasPointerWidth(FC, FA)) {
             HasPotentialFree = true;
             continue;
           }
@@ -2509,7 +2582,10 @@ private:
         }
       }
 
-      const EscapeState Escape = escapes(F, Mem, Alias, MustAlias, CI);
+      if (!Contract)
+        Contract = returnContract(F);
+      const EscapeState Escape =
+          escapes(F, Mem, Alias, MustAlias, CI, *Contract);
       const bool UnresolvedLifecycle =
           HasPotentialFree || hasUnresolvedLifecycleCall(F, G, CI);
 
@@ -2737,23 +2813,323 @@ private:
     }
   }
 
+  // A completed ordinary store of literal bytes initializes a following
+  // ordinary load on the same path. Keep this write proof separate from
+  // reaching-value recovery, which needs the exact value and width.
+  bool precedingStoreInitializes(const MedOp &Store, const MedOp &Load,
+                                 const MedVar &Addr,
+                                 std::optional<int64_t> ReadOffset,
+                                 const MemModel &Mem) const {
+    if (Store.Opcode != NdOp::STORE || Load.Opcode != NdOp::LOAD ||
+        Store.MemoryOrdering != NdMemoryOrdering::None ||
+        Load.MemoryOrdering != NdMemoryOrdering::None)
+      return false;
+    const MedVar *Value = detail::storedValue(Store);
+    const MedVar *Dest = detail::memoryAddress(Store);
+    // Address provenance describes how to interpret a constant. Its stored
+    // bytes are defined even when the lifter has not classified their use.
+    if (!Value || !Value->isConst() || Value->Size > sizeof(Value->ConstVal) ||
+        Value->Size < Load.Output.Size || !Dest || Dest->Size != Addr.Size)
+      return false;
+    if (ReadOffset) {
+      const auto Written = Mem.stackOffsetThroughReloads(*Dest);
+      return Written && *Written <= *ReadOffset &&
+             uint64_t(*ReadOffset) - uint64_t(*Written) <=
+                 unsigned(Value->Size - Load.Output.Size);
+    }
+    return !Mem.AmbiguousDefs.count(keyOf(Addr)) &&
+           detail::sameReadValue(Addr, *Dest);
+  }
+
+  std::optional<MedVar>
+  indexedReturnValue(const MedFunc &F, const MemModel &Mem,
+                     const IndexedReadBlock &Proof,
+                     const ReturnContract &Contract) const {
+    const MedBlock &B = Proof.Block;
+    const MedOp &Ret = B.Ops.back();
+    if (!In.Img || !B.Succs.empty() || !B.ExceptionalSuccs.empty() ||
+        F.ReturnsNoValue || !F.MultiReturn.empty() ||
+        Ret.Opcode != NdOp::RETURN || Ret.NumInputs != 1) {
+      return std::nullopt;
+    }
+    if (Contract.Conflicting || Contract.hasNoValue() ||
+        Contract.Kind == AuthenticatedReturnKind::FloatingPoint ||
+        Contract.Kind == AuthenticatedReturnKind::Aggregate) {
+      return std::nullopt;
+    }
+    const int ReturnIdx = static_cast<int>(B.Ops.size()) - 1;
+    MedVar Value;
+    if (hasExplicitIntegerReturnValue(Ret, In.Img->Arch, 1)) {
+      Value = Ret.Inputs[0];
+    } else {
+      // A link-register RETURN names its control target. Recover the same
+      // primary data carrier used by allocation-return analysis.
+      const auto &TRI = getTargetRegInfo(In.Img->Arch);
+      const auto Carriers = abiReturnCarriers(F, B, ReturnIdx, Mem, Contract,
+                                              /*SameBlockOnly=*/true);
+      if (TRI.ReturnOperandIsValue || Carriers.HasPotentialCarrier ||
+          Carriers.HasPathWithoutCarrier || Carriers.Values.size() != 1 ||
+          !pointerReturnCarrier(Carriers.Values.front())) {
+        return std::nullopt;
+      }
+      Value = Carriers.Values.front();
+      int Before = ReturnIdx;
+      const MedOp *Def = Proof.definition(Value, Before);
+      if (!Def || (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+                   detail::sameReadValue(Def->Inputs[0], Value))) {
+        return std::nullopt;
+      }
+    }
+    return Value;
+  }
+
+  void finishIndexedReads(const MedFunc &F, const MemModel &Mem,
+                          const IndexedReadBlock &Proof,
+                          llvm::ArrayRef<int> Written,
+                          const IndexedEffects &Effects) const {
+    if (Written.empty())
+      return;
+    IndexedReadOutput &Result = DirectReads->Indexed;
+    const MedBlock &B = Proof.Block;
+    const ReturnContract Contract = returnContract(F);
+    const auto Carrier = indexedReturnValue(F, Mem, Proof, Contract);
+    if (!Carrier) {
+      Result.OutputUnknown += Written.size();
+      return;
+    }
+    const int ReturnIdx = static_cast<int>(B.Ops.size()) - 1;
+    const MedVar Value = *Carrier;
+    const uint16_t Width =
+        Contract.Size ? std::min(Contract.Size, Value.Size) : Value.Size;
+    const MedOp *Returned = Proof.loadOrigin(Value, ReturnIdx, Width);
+    const MedOp *Stored = nullptr, *Replaced = nullptr;
+    const int LastStore = Effects.lastStore();
+    if (LastStore >= 0 &&
+        (Contract.Kind == AuthenticatedReturnKind::Unknown ||
+         Contract.isPointerKind()) &&
+        (valueHasPointerWidth(Value) ||
+         (N32UserAddresses && pointerReturnCarrier(Value))) &&
+        (Width == Value.Size ||
+         (N32UserAddresses && Width == detail::targetPointerBytes(In.Img)))) {
+      const MedOp &Store = B.Ops[LastStore];
+      const MedVar *Dest = detail::memoryAddress(Store);
+      const MedVar *Bytes = detail::storedValue(Store);
+      if (Bytes && Dest &&
+          Proof.sameReturnedAddress(*Dest, LastStore, Value, ReturnIdx)) {
+        Stored = Proof.loadOrigin(*Bytes, LastStore, Bytes->Size);
+        if (Bytes->isConst() && Bytes->Size <= sizeof(Bytes->ConstVal) &&
+            Effects.Previous > Effects.Barrier) {
+          const MedOp &Prior = B.Ops[Effects.Previous];
+          const MedVar *PriorDest = detail::memoryAddress(Prior);
+          const MedVar *PriorValue = detail::storedValue(Prior);
+          if (PriorDest && PriorValue && PriorValue->Size <= Bytes->Size &&
+              Proof.sameAddress(*PriorDest, Effects.Previous, *Dest, LastStore))
+            Replaced = Proof.loadOrigin(*PriorValue, Effects.Previous,
+                                        PriorValue->Size);
+        }
+      }
+    }
+    const auto PointerBase =
+        Replaced ? Proof.pointerBaseDefinition(Value, ReturnIdx) : std::nullopt;
+    for (int Index : Written) {
+      if (Index <= Effects.Barrier)
+        ++Result.OutputUnknown;
+      else if (&B.Ops[Index] == Returned)
+        ++Result.ReturnedValue;
+      else if (&B.Ops[Index] == Stored)
+        ++Result.ReturnedStorage;
+      else if ((Value.isConst() && Index > Effects.Last) ||
+               (&B.Ops[Index] == Replaced && Index > Effects.BeforePrevious &&
+                PointerBase && Index > *PointerBase))
+        ++Result.NoOutput;
+      else
+        ++Result.OutputUnknown;
+    }
+  }
+
+  void auditIndexedCall(const MedFunc &F, const MemModel &Mem,
+                        const IndexedReadBlock &Proof, const MedCallInfo &CI,
+                        int LastWrite) {
+    const int At = CI.OpIdx;
+    const auto &Block = Proof.Block;
+    const MedOp &Call = Block.Ops[At];
+    const MedVar &Dest = CI.Args[0], &Src = CI.Args[1];
+    const auto Read = Proof.address(Src, At, /*Inventory=*/true);
+    if (!Read || !Read->Index)
+      return;
+
+    auto &Inventory = DirectReads->Indexed;
+    auto &Site = Inventory.CallSites.emplace_back(
+        IndexedCallSite{F.Entry, Call.Addr, CI.TargetAddr});
+    const auto Output = Proof.address(Dest, At);
+    const auto &TRI = getTargetRegInfo(Proof.Target);
+    const LowFunc &Caller = *LowByEntry.lookup(F.Entry);
+    const LowFunc *Callee = LowByEntry.lookup(CI.TargetAddr);
+    std::optional<IndexedCallContext> Context;
+    if (!CI.IsIndirect && Call.Opcode == NdOp::CALL && Call.NumInputs &&
+        Call.Inputs[0].isConst() && Call.Inputs[0].ConstVal == CI.TargetAddr &&
+        Callee && internalCallee(CI) && Block.Id >= 0 &&
+        size_t(Block.Id) < Caller.Blocks.size() &&
+        detail::indexedCallHasLocalContinuation(Caller.Blocks[Block.Id],
+                                                Call.Addr, CI.TargetAddr) &&
+        Output && Output->Exact && !Output->Index &&
+        detail::isAuthenticatedEntryRegisterLiveIn(F, Output->Base) &&
+        llvm::is_contained(TRI.integerParamRegs(In.Img->abiFormat()),
+                           Output->Base.RegOff) &&
+        detail::indexedCallArgumentsMatch(Block, CI, Proof.Target) &&
+        Proof.signExtendedWord(Src, At) && Proof.signExtendedWord(Dest, At) &&
+        Proof.written(*Read, 1, LastWrite)) {
+      for (unsigned J = 0; J != 2; ++J) {
+        const auto R = Proof.sourceRange(*Read, J, 1);
+        if (!R || !detail::sameReadValue(R->Base, Output->Base))
+          continue;
+        const auto First =
+            detail::checkedStackOffset(R->Offsets.Min, Output->Offset, true);
+        const auto Last =
+            detail::checkedStackOffset(R->Offsets.Max, Output->Offset, true);
+        if (First && Last) {
+          Context = detail::proveIndexedCallCopy(LowByEntry, *Callee,
+                                                 Proof.Target, {*First, *Last},
+                                                 Budgets, CallLoadCounts);
+          if (Context)
+            break;
+        }
+      }
+    }
+    if (!Context) {
+      ++Inventory.WriteUnknown;
+      return;
+    }
+    Site.Context = std::move(*Context);
+    Site.WrittenBeforeRead = true;
+    const ReturnContract Contract = returnContract(F);
+    const auto Value = indexedReturnValue(F, Mem, Proof, Contract);
+    const int End = static_cast<int>(Block.Ops.size()) - 1;
+    if (Value &&
+        (Contract.Kind == AuthenticatedReturnKind::Unknown ||
+         Contract.isPointerKind()) &&
+        (!Contract.Size || Contract.Size == 4 ||
+         Contract.Size == Value->Size) &&
+        llvm::all_of(llvm::ArrayRef(Block.Ops).drop_front(At + 1),
+                     [&](const MedOp &O) {
+                       return preservesIndexedWrite(O, Proof.Target);
+                     }) &&
+        Proof.sameReturnedAddress(Dest, At, *Value, End)) {
+      Site.ReturnedStorage = true;
+      ++Inventory.ReturnedStorage;
+    } else {
+      ++Inventory.OutputUnknown;
+    }
+  }
+
   void auditUninitializedStackReads(const MedFunc &F, const MemModel &Mem,
-                                    std::vector<Finding> &Out) const {
-    for (const MedBlock &B : F.Blocks)
+                                    std::vector<Finding> &Out) {
+    llvm::SmallDenseMap<std::pair<int, int>, const MedCallInfo *, 4> ByteCalls;
+    if (N32UserAddresses && !F.SkippedSSA && LowByEntry.contains(F.Entry)) {
+      for (const MedCallInfo &CI : F.CallInfos)
+        if (CI.Args.size() == 3 && CI.Args[0].Size == 8 &&
+            CI.Args[1].Size == 8 && CI.Args[2].Size == 8 &&
+            detail::unsignedConstant(CI.Args[2]) == 1)
+          ByteCalls.try_emplace({CI.BlockId, CI.OpIdx}, &CI);
+    }
+    // A dead source load may disappear from machine MedIR. Preserve the
+    // native indexed occurrence as a coverage gap, using its exact origin.
+    llvm::SmallDenseSet<std::pair<va_t, int>, 4> NativeIndexed;
+    if (const LowFunc *Low = LowByEntry.lookup(F.Entry)) {
+      for (const LowBlock &B : Low->Blocks) {
+        for (size_t I = 1; I < B.Ops.size(); ++I) {
+          const LowOp &Load = B.Ops[I];
+          if (Load.Opcode == NdOp::LOAD && nativeIndexedLoad(B, I))
+            NativeIndexed.insert({Load.Addr, Load.Seq});
+        }
+      }
+    }
+    for (const MedBlock &B : F.Blocks) {
+      const Arch Target = In.Img ? In.Img->Arch : Arch::Unknown;
+      IndexedReadBlock Proof{
+          F, B, Mem.OpDef, Mem.AmbiguousDefs, Target, N32UserAddresses};
+      llvm::SmallVector<int, 4> Written;
+      IndexedEffects Effects;
       for (int Oi = 0; Oi < static_cast<int>(B.Ops.size()); ++Oi) {
         const MedOp &Op = B.Ops[Oi];
-        if (!detail::isStackMemoryRead(Op.Opcode) || Op.Output.Size == 0)
+        const int PriorStore = Effects.lastStore();
+        if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+            !ByteCalls.empty())
+          if (const auto *CI = ByteCalls.lookup({B.Id, Oi}))
+            auditIndexedCall(F, Mem, Proof, *CI, PriorStore);
+        if (Op.Opcode == NdOp::STORE) {
+          Effects.record(Oi, Op.MemoryOrdering == NdMemoryOrdering::None &&
+                                 Op.MemoryAddressSpace ==
+                                     NdMemoryAddressSpace::Default);
+        } else if (Op.Opcode == NdOp::INTRINSIC &&
+                   detail::indexedPartialStore(Op, Target)) {
+          Effects.record(Oi, true);
+        } else if ((PriorStore >= 0 || !Written.empty()) &&
+                   !preservesIndexedWrite(Op, Target)) {
+          Effects.record(Oi, false);
+        }
+        if (!detail::isStackMemoryRead(Op.Opcode))
           continue;
+        const bool NativeIndex = Op.Opcode == NdOp::LOAD &&
+                                 !NativeIndexed.empty() &&
+                                 NativeIndexed.erase({Op.Addr, Op.OriginSeq});
         const MedVar *Addr = detail::memoryAddress(Op);
-        if (!Addr)
+        if (!Addr || Op.Output.Size == 0) {
+          const MedVar *Raw = detail::rawMemoryAddress(Op);
+          const auto Shape = Op.Opcode == NdOp::LOAD && Raw
+                                 ? Proof.address(*Raw, Oi, /*Inventory=*/true)
+                                 : std::nullopt;
+          DirectReads->Indexed.WriteUnknown +=
+              NativeIndex || (Shape && Shape->Index);
+          ++DirectReads->OutsideOrUnresolved;
           continue;
+        }
         const std::optional<int64_t> Offset =
             Mem.stackOffsetThroughReloads(*Addr);
-        // Positive entry-SP offsets are caller-owned argument/ABI storage.
-        // This audit only claims local frame bytes below the entry SP.
-        if (!Offset || *Offset >= 0)
+        // In a mixed-width frame a memory operation can address through
+        // the full GPR that carries the ABI's four-byte pointer.
+        const bool FullAddressRegister =
+            Mem.MixedWidthStack &&
+            Addr->Size == getTargetRegInfo(In.Img->Arch).addressRegisterBytes();
+        const bool ValidWidth = valueHasPointerWidth(*Addr) ||
+                                (Offset && *Offset < 0 && FullAddressRegister);
+        const bool Adjacent =
+            ValidWidth && Oi > 0 &&
+            precedingStoreInitializes(B.Ops[Oi - 1], Op, *Addr, Offset, Mem);
+        if (Op.Opcode == NdOp::LOAD && (!Offset || NativeIndex)) {
+          // An instruction-local indexed load is already in the inventory.
+          // With no reaching store its SSA address cannot add a write proof.
+          const auto Shape = NativeIndex && PriorStore < 0
+                                 ? std::nullopt
+                                 : Proof.address(*Addr, Oi, /*Inventory=*/true);
+          if (NativeIndex ||
+              (Shape &&
+               (Shape->Index || Mem.PhiDef.count(keyOf(Shape->Base))))) {
+            const bool Covered =
+                (ValidWidth || (N32UserAddresses && Addr->Size == 8)) &&
+                Shape && Op.MemoryOrdering == NdMemoryOrdering::None &&
+                Proof.written(*Shape, Op.Output.Size, PriorStore);
+            if (Adjacent || Covered)
+              Written.push_back(Oi);
+            else
+              ++DirectReads->Indexed.WriteUnknown;
+            if (Covered && !Adjacent) {
+              ++DirectReads->BoundedIndexStore;
+              continue;
+            }
+          }
+        }
+        if (Adjacent) {
+          ++DirectReads->PrecedingConstantStore;
           continue;
-        if (!valueHasPointerWidth(*Addr)) {
+        }
+        if (!Offset || *Offset >= 0) {
+          ++DirectReads->OutsideOrUnresolved;
+          continue;
+        }
+        // Bytes at or above the entry SP belong to the caller.
+        if (!ValidWidth || Op.Output.Size > uint64_t{0} - uint64_t(*Offset)) {
+          ++DirectReads->OutsideOrUnresolved;
           Finding Fn;
           Fn.Origin = Track::Audit;
           Fn.Class = VulnClass::UninitializedRead;
@@ -2766,7 +3142,10 @@ private:
           Fn.CallVA = Op.Addr;
           Fn.Source = NameSource::Synthetic;
           Fn.Flow = ArgFlow::Unknown;
-          Fn.Detail = "memory address has incompatible target pointer width";
+          Fn.Detail =
+              ValidWidth
+                  ? "read extends into caller-owned stack storage"
+                  : "memory address has incompatible target pointer width";
           if (In.Dbg)
             if (auto Loc = In.Dbg->sourceLocation(Op.Addr);
                 Loc && !Loc->File.empty())
@@ -2774,6 +3153,7 @@ private:
           Out.push_back(std::move(Fn));
           continue;
         }
+        ++DirectReads->LocalStack;
         const detail::ReachingStackValues Reaching =
             Mem.reachingRead(B, Oi, *Addr, Op.Output.Size);
         if (!Reaching.Reachable ||
@@ -2806,6 +3186,10 @@ private:
             Fn.SourceLoc = Loc->File + ":" + std::to_string(Loc->Line);
         Out.push_back(std::move(Fn));
       }
+
+      finishIndexedReads(F, Mem, Proof, Written, Effects);
+    }
+    DirectReads->Indexed.UnmatchedNative += NativeIndexed.size();
 
     auto auditCallStackSource = [&](const MedCallInfo &CI, int SourceArg,
                                     std::optional<uint64_t> Bytes,
@@ -2842,13 +3226,19 @@ private:
         Out.push_back(std::move(Fn));
         return;
       }
-      if (!Bytes || *Bytes > std::numeric_limits<uint16_t>::max()) {
+      const bool CrossesEntry =
+          Bytes && *Bytes > uint64_t{0} - uint64_t(*Offset);
+      if (CrossesEntry || !Bytes ||
+          *Bytes > std::numeric_limits<uint16_t>::max()) {
         Finding Fn = baseFinding(F, VulnClass::UninitializedRead, callVA(F, CI),
                                  callName(CI), CI.TargetAddr, CI.IsIndirect);
         Fn.ArgIndex = SourceArg;
         Fn.TheVerdict = Verdict::Unknown;
         Fn.TheConfidence = Confidence::Low;
-        Fn.Detail = UnknownDetail.str();
+        Fn.Detail =
+            CrossesEntry
+                ? "call source read extends into caller-owned stack storage"
+                : UnknownDetail.str();
         Out.push_back(std::move(Fn));
         return;
       }
@@ -3194,8 +3584,8 @@ private:
   EscapeState escapes(const MedFunc &F, const MemModel &Mem,
                       const llvm::DenseSet<ValueKey> &Alias,
                       const llvm::DenseSet<ValueKey> &MustAlias,
-                      const MedCallInfo &Alloc) const {
-    const ReturnContract Contract = returnContract(F);
+                      const MedCallInfo &Alloc,
+                      const ReturnContract &Contract) const {
     ReturnEscapeEvents ReturnEvents =
         returnEscapeEvents(F, Mem, Alias, MustAlias, Contract);
     std::vector<FreeEvent> DefiniteEscapes = std::move(ReturnEvents.Definite);
@@ -3269,7 +3659,7 @@ private:
 std::vector<Finding> neverd::safety::auditHeap(const AnalysisInput &In,
                                                const SinkCatalog &Cat,
                                                const SafetyBudgets &Budgets) {
-  Auditor A(In, Cat, Budgets, /*IncludeStackReads=*/false);
+  Auditor A(In, Cat, Budgets, nullptr);
   return A.run();
 }
 
@@ -3283,6 +3673,16 @@ std::vector<Finding>
 neverd::safety::auditMemory(const AnalysisInput &In, const SinkCatalog &Cat,
                             const SafetyBudgets &Budgets,
                             llvm::function_ref<bool()> Canceled) {
-  Auditor A(In, Cat, Budgets, /*IncludeStackReads=*/true);
+  DirectReadInitialization DirectReads;
+  return auditMemory(In, Cat, Budgets, Canceled, DirectReads);
+}
+
+std::vector<Finding>
+neverd::safety::auditMemory(const AnalysisInput &In, const SinkCatalog &Cat,
+                            const SafetyBudgets &Budgets,
+                            llvm::function_ref<bool()> Canceled,
+                            DirectReadInitialization &DirectReads) {
+  DirectReads = {};
+  Auditor A(In, Cat, Budgets, &DirectReads);
   return A.run(Canceled);
 }

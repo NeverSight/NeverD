@@ -98,34 +98,12 @@ NdVar AArch64Lifter::operandRead(LiftState &S, const cs_aarch64_op &Op) {
       unsigned ExtractSz = 8;
       bool Signed = false;
       switch (Op.ext) {
-      case AARCH64_EXT_SXTB:
-        ExtractSz = 1;
-        Signed = true;
-        break;
-      case AARCH64_EXT_SXTH:
-        ExtractSz = 2;
-        Signed = true;
-        break;
-      case AARCH64_EXT_SXTW:
-        ExtractSz = 4;
-        Signed = true;
-        break;
-      case AARCH64_EXT_SXTX:
-        ExtractSz = 8;
-        Signed = true;
-        break;
-      case AARCH64_EXT_UXTB:
-        ExtractSz = 1;
-        break;
-      case AARCH64_EXT_UXTH:
-        ExtractSz = 2;
-        break;
-      case AARCH64_EXT_UXTW:
-        ExtractSz = 4;
-        break;
-      case AARCH64_EXT_UXTX:
-        ExtractSz = 8;
-        break;
+#define NEVERD_A64_EXTEND(Name, Bytes, Sign, Spelling)                         \
+  case AARCH64_EXT_##Name:                                                     \
+    ExtractSz = Bytes;                                                         \
+    Signed = Sign;                                                             \
+    break;
+#include "neverd/decode/AArch64/AArch64RegisterExtend.def"
       default:
         break;
       }

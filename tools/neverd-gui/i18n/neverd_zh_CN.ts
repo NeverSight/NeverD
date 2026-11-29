@@ -4,6 +4,22 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Model Security Scan...</source>
+        <translation>模型安全扫描...</translation>
+    </message>
+    <message>
+        <source>Inspect local model files and package templates</source>
+        <translation>检查本地模型文件和随附模板</translation>
+    </message>
+    <message>
+        <source>Inspect JVM classes and JARs…</source>
+        <translation>查看 JVM 类和 JAR 文件…</translation>
+    </message>
+    <message>
+        <source>Inspect Java bytecode, typed IR and reconstructed methods</source>
+        <translation>查看 Java 字节码、带类型的中间表示和重建的方法</translation>
+    </message>
+    <message>
         <source>Memory Safety Scan...</source>
         <translation>内存安全扫描...</translation>
     </message>
@@ -11188,16 +11204,16 @@ Your previous graph is still available.</source>
         <translation>分析器(&amp;A)</translation>
     </message>
     <message>
-        <source>Audit and Hunt</source>
-        <translation>Audit 和 Hunt</translation>
+        <source>All checks</source>
+        <translation>全部检查</translation>
     </message>
     <message>
-        <source>Audit</source>
-        <translation>Audit</translation>
+        <source>Lifetime and initialization</source>
+        <translation>生命周期与初始化</translation>
     </message>
     <message>
-        <source>Hunt</source>
-        <translation>Hunt</translation>
+        <source>Bounds and format strings</source>
+        <translation>边界与格式字符串</translation>
     </message>
     <message>
         <source>Findings</source>
@@ -11257,6 +11273,109 @@ Your previous graph is still available.</source>
     </message>
 </context>
 <context>
+    <name>neverd::gui::JVMRecoveryDialog</name>
+    <message>
+        <source>Inspect JVM classes and JARs</source>
+        <translation>查看 JVM 类和 JAR 文件</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>浏览…</translation>
+    </message>
+    <message>
+        <source>Artifact</source>
+        <translation>制品</translation>
+    </message>
+    <message>
+        <source>Base JAR entries</source>
+        <translation>JAR 基础条目</translation>
+    </message>
+    <message>
+        <source>Enable preview</source>
+        <translation>启用预览特性</translation>
+    </message>
+    <message>
+        <source>Runtime</source>
+        <translation>运行时</translation>
+    </message>
+    <message>
+        <source>Local dependencies…</source>
+        <translation>本地依赖项…</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>清除</translation>
+    </message>
+    <message>
+        <source>Dependencies</source>
+        <translation>依赖项</translation>
+    </message>
+    <message>
+        <source>Class or member</source>
+        <translation>类或成员</translation>
+    </message>
+    <message>
+        <source>Method</source>
+        <translation>方法</translation>
+    </message>
+    <message>
+        <source>Inspect inventory</source>
+        <translation>查看清单</translation>
+    </message>
+    <message>
+        <source>Analyze selection</source>
+        <translation>分析所选项</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Java source</source>
+        <translation>Java 源码</translation>
+    </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>字节码</translation>
+    </message>
+    <message>
+        <source>Typed IR</source>
+        <translation>带类型的中间表示</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>证据</translation>
+    </message>
+    <message>
+        <source>Bytecode mappings</source>
+        <translation>字节码映射</translation>
+    </message>
+    <message>
+        <source>Copy view</source>
+        <translation>复制视图</translation>
+    </message>
+    <message>
+        <source>Export view…</source>
+        <translation>导出视图…</translation>
+    </message>
+    <message>
+        <source>Export report…</source>
+        <translation>导出报告…</translation>
+    </message>
+    <message>
+        <source>Open JVM artifact</source>
+        <translation>打开 JVM 制品</translation>
+    </message>
+    <message>
+        <source>Selected runtime view</source>
+        <translation>所选运行时视图</translation>
+    </message>
+    <message>
+        <source>All methods</source>
+        <translation>所有方法</translation>
+    </message>
+</context>
+<context>
     <name>neverd::gui::ScriptRecoveryDialog</name>
     <message>
         <source>Recover Lua source</source>
@@ -11281,6 +11400,10 @@ Your previous graph is still available.</source>
     <message>
         <source>LuaJIT</source>
         <translation>LuaJIT</translation>
+    </message>
+    <message>
+        <source>Upstream Luau</source>
+        <translation>上游 Luau</translation>
     </message>
     <message>
         <source>Upstream Luau 0.659</source>
@@ -11437,6 +11560,193 @@ Your previous graph is still available.</source>
     <message>
         <source>Save native component to a new file</source>
         <translation>将原生组件保存到新文件</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ModelScanDialog</name>
+    <message>
+        <source>Inferred projection layouts</source>
+        <translation>从张量推断的投影结构</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>&amp;Quantization sample (KiB)</source>
+        <translation>量化抽样（KiB）(&amp;Q)</translation>
+    </message>
+    <message>
+        <source>Model Security Scan</source>
+        <translation>模型安全扫描</translation>
+    </message>
+    <message>
+        <source>Folder…</source>
+        <translation>文件夹…</translation>
+    </message>
+    <message>
+        <source>File…</source>
+        <translation>文件…</translation>
+    </message>
+    <message>
+        <source>Select model package</source>
+        <translation>选择模型包</translation>
+    </message>
+    <message>
+        <source>Select model file</source>
+        <translation>选择模型文件</translation>
+    </message>
+    <message>
+        <source>&amp;Model</source>
+        <translation>模型(&amp;M)</translation>
+    </message>
+    <message>
+        <source>&amp;Baseline (optional)</source>
+        <translation>基线（可选）(&amp;B)</translation>
+    </message>
+    <message>
+        <source>Scan</source>
+        <translation>扫描</translation>
+    </message>
+    <message>
+        <source>Cancel scan</source>
+        <translation>取消扫描</translation>
+    </message>
+    <message>
+        <source>Starting analysis worker…</source>
+        <translation>正在启动分析工作进程…</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>证据</translation>
+    </message>
+    <message>
+        <source>Status or type</source>
+        <translation>状态或类型</translation>
+    </message>
+    <message>
+        <source>Selected evidence</source>
+        <translation>所选证据</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>上一页</translation>
+    </message>
+    <message>
+        <source>Next page</source>
+        <translation>下一页</translation>
+    </message>
+    <message>
+        <source>Export report…</source>
+        <translation>导出报告…</translation>
+    </message>
+    <message>
+        <source>Save report to a new file</source>
+        <translation>将报告保存到新文件</translation>
+    </message>
+    <message>
+        <source>JSON (*.json)</source>
+        <translation>JSON (*.json)</translation>
+    </message>
+    <message>
+        <source>Analysis worker stopped.</source>
+        <translation>分析工作进程已停止。</translation>
+    </message>
+    <message>
+        <source>Reading model artifacts…</source>
+        <translation>正在读取模型文件…</translation>
+    </message>
+    <message>
+        <source>Model scanning is unavailable in this worker.</source>
+        <translation>此分析进程不支持模型扫描。</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>已取消</translation>
+    </message>
+    <message>
+        <source>%1 tensors</source>
+        <translation>%1 个张量</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>发现项</translation>
+    </message>
+    <message>
+        <source>Coverage gaps</source>
+        <translation>未覆盖的范围</translation>
+    </message>
+    <message>
+        <source>Artifacts</source>
+        <translation>模型文件</translation>
+    </message>
+    <message>
+        <source>Templates</source>
+        <translation>模板</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>张量</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>元数据</translation>
+    </message>
+    <message>
+        <source>Exported graphs</source>
+        <translation>导出的计算图</translation>
+    </message>
+    <message>
+        <source>Layers inferred from names</source>
+        <translation>根据名称推断的层</translation>
+    </message>
+    <message>
+        <source>Baseline comparison</source>
+        <translation>基线比对</translation>
+    </message>
+    <message>
+        <source>Tensor comparison</source>
+        <translation>张量比对</translation>
+    </message>
+    <message>
+        <source>Component changes</source>
+        <translation>组件差异</translation>
+    </message>
+    <message>
+        <source>Advanced options (JSON)</source>
+        <translation>高级选项（JSON）</translation>
+    </message>
+    <message>
+        <source>Search tensors or operators</source>
+        <translation>搜索张量或算子</translation>
+    </message>
+    <message>
+        <source>Graph scope</source>
+        <translation>计算图作用域</translation>
+    </message>
+    <message>
+        <source>Declarations</source>
+        <translation>声明</translation>
+    </message>
+    <message>
+        <source>Rebuild GGUF…</source>
+        <translation>重建 GGUF…</translation>
+    </message>
+    <message>
+        <source>Set template_policy to keep, remove or replace in Advanced options.</source>
+        <translation>请在高级选项中将 template_policy 设为 keep、remove 或 replace。</translation>
+    </message>
+    <message>
+        <source>Dependencies</source>
+        <translation>依赖项</translation>
+    </message>
+    <message>
+        <source>Provenance</source>
+        <translation>来源证据</translation>
+    </message>
+    <message>
+        <source>Adapter matrices</source>
+        <translation>适配器矩阵</translation>
     </message>
 </context>
 </TS>

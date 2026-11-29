@@ -12,20 +12,29 @@
 
 #include "neverd/analysis/arch/x86_64/X64PagedExecution.h"
 #include "neverd/translate/X86/X86LegacyExecution.h"
+#include "neverd/translate/X86/X86ExtendedFeatureDisable.h"
 #include "neverd/translate/X86/X86LocalApic.h"
 #include "neverd/translate/X86/X86MachineCheck.h"
+#include "neverd/translate/X86/X86TscDeadlineTimer.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/Error.h"
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace neverd::analysis {
+
+class X86InterruptRouter;
+struct X86InterruptEndpoint {
+  X86InterruptRouter &Router;
+  uint32_t APICID;
+};
 
 enum class X86ExecutionMode : uint8_t {
   Protected16,
@@ -67,6 +76,7 @@ struct X86ModeState {
   std::optional<X86SmmState> SMM;
   std::optional<translate::X86MachineCheckState> MCA;
   std::optional<X86StartupState> Startup;
+  std::optional<translate::X86TscDeadlineTimer> DeadlineTimer;
   /// The first protected far transfer replaces the pre-PE code cache.
   bool RetainedRealCS = false;
   bool STIBlocked = false;
@@ -76,6 +86,7 @@ struct X86ModeState {
   /// Private instruction/event progress and frozen execution bindings. Keep
   /// this with CPU/RAM while repairing backing or rebuilding the executor.
   std::shared_ptr<const detail::X86ModeContinuation> Pending;
+  std::optional<translate::X86ExtendedFeatureDisable> XFD{};
 };
 
 /// GPR0..7 upper-half choices use the existing V1 Undefined slots. Crossing
@@ -96,6 +107,12 @@ struct X86ModeExecutionOptions {
   unsigned PagingAddressBits = 0;
   std::optional<X86ModeUndefinedState> Undefined;
   bool EFERSystemCall = false;
+  /// Whether this CPU counts a retired RSM as a taken branch under TF+BTF.
+  /// Ordinary single stepping and an RSM that shuts down do not use this.
+  std::optional<bool> RsmCountsAsBranch{};
+  /// Sample the platform's unmasked event input during EINIT signature
+  /// verification. An absent producer leaves this serialized window quiet.
+  std::function<bool()> EinitUnmaskedEvent{};
 };
 
 /// The full address and mode jointly identify an original instruction.
@@ -124,6 +141,9 @@ struct X86ModeInterrupts {
   std::optional<uint8_t> StartupVector;
   /// Imported local APIC CMCI LVT delivery mode, vector and mask.
   std::optional<uint32_t> LocalVectorCMCI;
+  /// Absolute guest TSC at this observation. The caller selects timed
+  /// boundaries, including while the processor is halted.
+  std::optional<uint64_t> SampledTSC;
 };
 
 struct X86ModeExecutionResult : translate::X86LegacyExecutionResult {
@@ -148,6 +168,8 @@ class X86ModeExecution final {
   X86ModeExecutionOptions Options;
 
 public:
+  /// True when the linked runtime supplies authenticated software EPC paging.
+  static bool supportsAuthenticatedSgxPaging();
   X86ModeExecution(translate::X86PagedMemory &Memory,
                    const X86ModeExecutionOptions &Options)
       : NormalMemory(Memory), Options(Options) {}
@@ -172,6 +194,11 @@ public:
   run(X86ModeState &State, llvm::ArrayRef<X86ModeInstruction> Instructions,
       uint64_t &Budget, X86ModeInterrupts &Interrupts);
 
+  /// Execute on one registered x2APIC processor, including guest APIC MSRs.
+  llvm::Expected<X86ModeExecutionResult>
+  run(X86ModeState &State, llvm::ArrayRef<X86ModeInstruction> Instructions,
+      uint64_t &Budget, X86InterruptEndpoint Endpoint);
+
   /// Supply an externally selected IRQ or NMI at the current instruction
   /// boundary. Arrival/priority/APIC policy belongs to the producer. The CPU
   /// owns saved PC and inhibition. A deferred/refused input has no effects;
@@ -189,9 +216,11 @@ private:
   llvm::Expected<X86ModeExecutionResult>
   runBoundaries(X86ModeState &State,
                 llvm::ArrayRef<X86ModeInstruction> Instructions,
-                uint64_t &Budget, X86ModeInterrupts *Interrupts);
+                uint64_t &Budget, X86ModeInterrupts *Interrupts,
+                const X86InterruptEndpoint *Endpoint = nullptr);
   llvm::Expected<X86ModeExecutionResult>
-  step(X86ModeState &State, const X86ModeInstruction *Instruction);
+  step(X86ModeState &State, const X86ModeInstruction *Instruction,
+       const X86InterruptEndpoint *Endpoint);
 };
 
 } // namespace neverd::analysis

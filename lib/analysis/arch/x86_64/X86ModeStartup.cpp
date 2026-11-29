@@ -32,8 +32,11 @@ llvm::Error initializeProcessor(X86ModeState &S, translate::X86PagedMemory &M,
   auto &R = modeRegisters(S);
   if (auto *EPC = M.sgxMemory(); EPC && EPC->active()) {
     X64ContinuationEventV1 Arrival{R.PC, 0, 0, 0, X86EventKind::Interrupt};
-    if (auto E = X86SgxExecution::asynchronousExit(V, *EPC, Arrival, R.RFlags))
+    auto BeforeReset = M.controls();
+    if (auto E = X86SgxExecution::asynchronousExit(V, *EPC, Arrival, R.RFlags,
+                                                   BeforeReset))
       return E;
+    Paging.PKRU = BeforeReset.PKRU;
   }
 
   llvm::cantFail(M.bindControls(Paging));
@@ -65,6 +68,8 @@ llvm::Error initializeProcessor(X86ModeState &S, translate::X86PagedMemory &M,
   Inputs.APIC = *translate::X86LocalApicFixed::fromState({});
   if (Inputs.LocalVectorCMCI)
     Inputs.LocalVectorCMCI = 1u << 16;
+  if (S.DeadlineTimer)
+    S.DeadlineTimer.emplace();
   Inputs.INITPending = Inputs.NMIPending = Inputs.SMIPending = false;
   return llvm::Error::success();
 }

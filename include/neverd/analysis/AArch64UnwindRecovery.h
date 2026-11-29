@@ -16,6 +16,7 @@
 #include "neverd/runtime/DarwinArm64eUnwindRow.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Error.h"
 
@@ -38,6 +39,17 @@ struct AArch64UnwindRegister {
   bool operator==(const AArch64UnwindRegister &) const = default;
 };
 
+/// Every incoming path put its live LR's own signing PC in the indicated
+/// carrier. Register is kRegisters when only the active CFA slot survives.
+/// PCs are image addresses, prior to the runtime slide.
+struct AArch64LiveSigningModifier {
+  unsigned Register;
+  dwarf_eh::AArch64RAKey Key;
+  llvm::SmallVector<va_t, 2> SigningPCs;
+  std::optional<int64_t> CFASlot = std::nullopt;
+  bool operator==(const AArch64LiveSigningModifier &) const = default;
+};
+
 struct AArch64RecoveredUnwindRow {
   uint64_t CodeOffset = 0;
   std::optional<unsigned> CFARegister;
@@ -52,6 +64,7 @@ struct AArch64RecoveredUnwindRow {
   std::optional<int64_t> FramePointerOffset;
   /// One authenticated entry instruction tail-branches before entering a scope.
   bool IsForwardingEntry = false;
+  std::optional<AArch64LiveSigningModifier> LiveSigningModifier;
 };
 
 struct AArch64UnwindRecoveryLimits {
@@ -59,6 +72,12 @@ struct AArch64UnwindRecoveryLimits {
   size_t MaxTransitions = aarch64_unwind::kMaxTransitions;
   size_t MaxStackCells = aarch64_unwind::kMaxStackCells;
 };
+
+/// Whether a relocated instruction may inherit the same declared CFA,
+/// saved-register rules and language exception scope at each of these PCs.
+bool sameDarwinAArch64UnwindScope(const BinaryImage &Image,
+                                  const ExceptionFunction &Function,
+                                  llvm::ArrayRef<va_t> PCs);
 
 /// Rows start at exact instruction boundaries and extend to the next row or
 /// frame end. Unknown joins and unreachable instructions remain Unknown.
@@ -74,6 +93,42 @@ llvm::Expected<std::vector<AArch64RecoveredUnwindRow>>
 recoverDarwinAArch64Unwind(const BinaryImage &Image,
                            const ExceptionFunction &Function,
                            const AArch64UnwindRecoveryLimits &Limits = {});
+
+/// A machine memory transfer in the recovered frame. An unknown address or
+/// extent on a write can overlap any tracked slot. Register identifies a full
+/// GPR equal to the entire live cell at CFAOffset. ByteRegister identifies the
+/// physical GPR supplying or receiving the low Bytes, including narrow views.
+/// CompletedSigningSlot identifies an entire CFA cell proved equal to the
+/// live LR's signing PC after this store, which may start inside the cell.
+struct AArch64FrameAccess {
+  bool Store;
+  std::optional<int64_t> CFAOffset;
+  unsigned Bytes;
+  std::optional<unsigned> Register;
+  std::optional<unsigned> ByteRegister = std::nullopt;
+  std::optional<int64_t> CompletedSigningSlot = std::nullopt;
+};
+
+using AArch64FrameAccesses =
+    llvm::DenseMap<va_t, llvm::SmallVector<AArch64FrameAccess, 1>>;
+
+/// Collect the transfers used by the unwind analysis for a path-wise
+/// reaching-definition proof in the image publisher.
+llvm::Expected<std::vector<AArch64RecoveredUnwindRow>>
+recoverDarwinAArch64Unwind(const BinaryImage &Image,
+                           const ExceptionFunction &Function,
+                           const AArch64UnwindRecoveryLimits &Limits,
+                           AArch64FrameAccesses *Accesses);
+
+/// Filter the requested signing sites to those where the live LR still holds
+/// the unsigned incoming return address on every reachable path. CFI may name
+/// a different saved copy of the return address.
+llvm::Expected<std::vector<AArch64RecoveredUnwindRow>>
+recoverDarwinAArch64Unwind(const BinaryImage &Image,
+                           const ExceptionFunction &Function,
+                           const AArch64UnwindRecoveryLimits &Limits,
+                           AArch64FrameAccesses *Accesses,
+                           llvm::SmallVectorImpl<va_t> *UnsignedLRSites);
 
 /// Effective source rows retained while installing a classic B-key/SP object.
 /// They include remembered-state restores. Epilogues are post-AUT directives.
@@ -114,6 +169,19 @@ std::optional<AArch64SystemCallerPlan>
 prepareDarwinArm64eSystemCaller(const AArch64RecoveredUnwindRow &Row,
                                 ExceptionAddressRange Range,
                                 va_t LoadedFrameStart);
+
+/// A snapshot at this exact instruction can resolve a live modifier at a
+/// control-flow join. The GPR must contain one of the proven, slid signing PCs.
+std::optional<AArch64SystemCallerPlan> prepareDarwinArm64eSystemCaller(
+    const AArch64RecoveredUnwindRow &Row, ExceptionAddressRange Range,
+    va_t LoadedFrameStart, llvm::ArrayRef<va_t> InterruptedGPRs);
+
+/// ActiveStack begins at the interrupted SP. A stack-only signing modifier
+/// can be resolved only when the complete proven slot is in this snapshot.
+std::optional<AArch64SystemCallerPlan> prepareDarwinArm64eSystemCaller(
+    const AArch64RecoveredUnwindRow &Row, ExceptionAddressRange Range,
+    va_t LoadedFrameStart, llvm::ArrayRef<va_t> InterruptedGPRs,
+    llvm::ArrayRef<uint8_t> ActiveStack);
 
 /// Bind the instruction and its recovery row to the language table and its
 /// actual load address. A forwarding range contains no cleanup. A protected

@@ -22,14 +22,16 @@
 #include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/Path.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <set>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace neverd::libc {
 namespace {
@@ -540,6 +542,31 @@ bool isNoReturnImport(const Import &Imp) {
   return isNoReturnFunction(Imp.Name) || isNoReturnModuleExport(Imp);
 }
 
+bool isProgramDefinableNoReturn(std::string_view Name) {
+  return llvm::StringSwitch<bool>(stripLeadingUnderscores(Name))
+#define LIBC_NO_RETURN_SYMBOL(Name)
+#define LIBC_DEFINABLE_NO_RETURN_SYMBOL(Name) .Case(Name, true)
+#include "neverd/libc/LibCNoReturn.inc"
+#undef LIBC_NO_RETURN_SYMBOL
+      .Default(false);
+}
+
+bool isNoReturnWhereverDefined(std::string_view Name) {
+  return isNoReturnFunction(Name) && !isProgramDefinableNoReturn(Name);
+}
+
+bool importsSharedCLibrary(const BinaryImage &Img) {
+  const auto CLibrary = [](llvm::StringRef Path) {
+    if (Path == "/usr/lib/libSystem.B.dylib")
+      return true;
+    const llvm::StringRef File = llvm::sys::path::filename(Path);
+    return File == "libc.so" || File.starts_with("libc.so.") ||
+           File.starts_with("libc.musl-");
+  };
+  return !CLibrary(Img.DynInfo.SOName) &&
+         llvm::any_of(Img.DynInfo.NeededLibs, CLibrary);
+}
+
 bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
   if (Target == InvalidVA)
     return false;
@@ -569,12 +596,19 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
         It->second.Addend == 0 && isNoReturnFunction(It->second.Name))
       return true;
   }
+  // A routine the image defines, as its symbol names it or as it exports
+  // it, which its own code calls; isProgramDefinableNoReturn's names only
+  // where the image holds its C library's copy.
+  const bool OwnNames = importsSharedCLibrary(Img);
+  const auto DefinedNoReturn = [&](std::string_view Name) {
+    return isNoReturnFunction(Name) &&
+           !(OwnNames && isProgramDefinableNoReturn(Name));
+  };
   if (const Symbol *Sym = Img.findSymbolAt(Target))
-    if (isNoReturnFunction(Sym->Name))
+    if (DefinedNoReturn(Sym->Name))
       return true;
-  // A routine the image exports, which its own code calls.
   if (const Export *Exp = Img.findExportAt(Target))
-    if (isNoReturnFunction(Exp->Name))
+    if (DefinedNoReturn(Exp->Name))
       return true;
   return false;
 }
@@ -590,6 +624,12 @@ NoReturnTargetIndex::NoReturnTargetIndex(const BinaryImage &Img,
   };
   const auto NoReturnImport = [&](const Import &Imp) {
     return NoReturn(Imp.Name) || isNoReturnModuleExport(Imp);
+  };
+  // A routine the image defines under a name a program may also give its
+  // own routine is that routine where the image imports its C library.
+  const bool OwnNames = importsSharedCLibrary(Img);
+  const auto DefinedNoReturn = [&](llvm::StringRef Name) {
+    return NoReturn(Name) && !(OwnNames && isProgramDefinableNoReturn(Name));
   };
   // Preserve first-IAT precedence even when its name is empty or returning.
   // Only an address absent from the IAT map can use an exact stub spelling.
@@ -615,18 +655,23 @@ NoReturnTargetIndex::NoReturnTargetIndex(const BinaryImage &Img,
   // export at an address proves it too: the image's own code calls the
   // routines it exports, such as the kernel's ExRaiseStatus.
   if (SymbolsIndexed) {
-    // Which symbol is first at an address is all the sets answer: hashed,
-    // they cost a fraction of ordered ones over an image's symbols.
-    std::unordered_set<va_t> SymbolAddresses;
-    SymbolAddresses.reserve(Img.Symbols.size());
+    // Track first names for all 64-bit addresses. Nearby addresses share one
+    // word. The word number also leaves DenseMap's reserved keys unused.
+    const auto FirstAt = [](llvm::DenseMap<va_t, uint64_t> &Words, va_t Addr) {
+      const uint64_t Mask = uint64_t{1} << (Addr % 64);
+      uint64_t &Word = Words[Addr / 64];
+      const bool First = (Word & Mask) == 0;
+      Word |= Mask;
+      return First;
+    };
+    llvm::DenseMap<va_t, uint64_t> SymbolWords;
     for (const Symbol &Sym : Img.Symbols)
-      if (!Sym.IsSection && SymbolAddresses.insert(Sym.Addr).second &&
-          NoReturn(Sym.Name))
+      if (!Sym.IsSection && FirstAt(SymbolWords, Sym.Addr) &&
+          DefinedNoReturn(Sym.Name))
         Targets.insert(Sym.Addr);
-    std::unordered_set<va_t> ExportAddresses;
-    ExportAddresses.reserve(Img.Exports.size());
+    llvm::DenseMap<va_t, uint64_t> ExportWords;
     for (const Export &Exp : Img.Exports)
-      if (ExportAddresses.insert(Exp.Addr).second && NoReturn(Exp.Name))
+      if (FirstAt(ExportWords, Exp.Addr) && DefinedNoReturn(Exp.Name))
         Targets.insert(Exp.Addr);
   }
   // The Go runtime routines Go's compiler gives no continuation.
@@ -675,14 +720,19 @@ bool NoReturnTargetIndex::contains(const BinaryImage &Img, va_t Target) const {
       It->second = NoReturn(Imp->Name) || isNoReturnModuleExport(*Imp);
   if (SymbolsIndexed || It->second)
     return It->second;
+  // A definition, as in the whole-image walk.
+  const bool OwnNames = importsSharedCLibrary(Img);
+  const auto DefinedNoReturn = [&](llvm::StringRef Name) {
+    return NoReturn(Name) && !(OwnNames && isProgramDefinableNoReturn(Name));
+  };
   if (const Symbol *Sym = Img.findSymbolAt(Target))
-    It->second = NoReturn(Sym->Name);
+    It->second = DefinedNoReturn(Sym->Name);
   else if (ResolveName)
     if (std::optional<std::string> Name = ResolveName(Target))
-      It->second = NoReturn(*Name);
+      It->second = DefinedNoReturn(*Name);
   if (!It->second)
     if (const Export *Exp = Img.findExportAt(Target))
-      It->second = NoReturn(Exp->Name);
+      It->second = DefinedNoReturn(Exp->Name);
   return It->second;
 }
 

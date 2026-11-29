@@ -1,6 +1,6 @@
 **語言**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](README.md) | [日本語](../ja/README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 60734d2802eb560e54b24aa381d8afac817379bfeb83be79327e965e54f95431 -->
+<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
 
 [← NeverD 專案](project.md)
 
@@ -18,6 +18,7 @@
 | [貢獻指南](CONTRIBUTING.md) | 開發環境、建置設定、工作流程、風格與 PR 要求 |
 | [架構](architecture.md) | IR 路徑、元件邊界、嚴格提升、支援深度與修改位置 |
 | [原始碼與原生物件 patch](source-patching.md) | 編譯器選擇、原生物件、位址繫結、例外、發佈交易與已驗證設定 |
+| [離線模型安全掃描（英文）](../model-scan.md) | GGUF、分片 Safetensors、配套範本、ONNX 結構與本機基準比對 |
 | [離線 Web 分析（英文）](../web-analysis.md) | C++ 製品、原始碼、繫結與映射檢查，中繼資料策略、SDK 與目前驗證範圍 |
 | [JavaScript 基礎重寫（英文）](../web-source-rewrite-profile.md) | 明確處理步驟、局部替換檢查、精確逆轉換與受驗證憑據約束的本機匯出 |
 | [Bun 獨立程式設定（英文）](../web-bun-profile.md) | 限定範圍的 x64/ARM64 ELF、單架構 Mach-O 與 PE 擷取、原始範圍及固定測試樣本的來源 |
@@ -40,12 +41,13 @@
 | [macOS/iOS 行程環境](darwin-emulation.md) | Mach-O 啟動、裝置與模擬器平台、Darwin 服務及分頁規則 |
 | [macOS HVF](macos-hvf.md) | 主機同架構硬體執行、簽章權限、封裝與驗證 |
 | [Windows 驅動程式模擬](driver-emulation.md) | 有界 x64 WDM/KMDF 生命週期、請求、硬體情境、SEH、PnP 子集、後端選擇及限制 |
-| [記憶體安全稽核與獵取](memory-safety.md) | 堆積生命週期與拷貝越界分析：各格式身分契約、匯/源目錄、判定、預算與 JSON 模式 |
+| [記憶體安全掃描](memory-safety.md) | 堆積生命週期與拷貝越界分析：各格式身分契約、匯/源目錄、判定、預算與 JSON 模式 |
 | [行程外掛 SDK（英文）](../process-plugin-sdk.md) | 獨立 Python 輔助程式、通訊協定與獨立範例 |
 | [Tools 層（英文）](../tools-layer.md) | 精確外掛呼叫、凍結的使用方步驟與操作記錄 |
 | [GUI 行程外掛（英文）](../gui-plugins.md) | 管理員、功能表位置、工作結果與行程提供程式通訊協定 |
 | [NPH 行程外掛宿主（英文）](../plugin-host.md) | 共用擁有權、工作准入、通訊協定與行程生命週期 |
 | [原生外掛](plugins.md) | 純 C 描述元 ABI、回呼與事件、建置/連結流程、探索順序及相容性規則 |
+| [Java 產物還原](../jvm-recovery.md) | JVM class 檔版本、JAR 版本選擇、具型別的 IR 及逐方法 Java 還原 |
 | [Python 產物還原](../python-recovery.md) | CPython 版本支援、PyInstaller 元件、原生程式分析與原始碼驗證 |
 | [Python 外掛](python-plugins.md) | 外掛撰寫、工作階段與事件 API、隔離、測試及發佈 |
 | [行動平台支援總覽](mobile.md) | Android / iOS 輸入、原始碼輸出、CLI 流程與限制 |

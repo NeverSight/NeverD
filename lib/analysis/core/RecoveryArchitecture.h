@@ -157,6 +157,14 @@ struct RecoveryCallTransition {
     std::vector<SpecializationCallObjectExclusion> Exclusions;
   };
   std::optional<ResultObject> ReturnedObject;
+  struct FrameOutput {
+    NdVar Pointer;
+    /// When present, read a complete pointer word from the caller's outgoing
+    /// stack area before the physical CALL. The architecture owns the offset.
+    std::optional<uint64_t> CallerStackOffset;
+    uint16_t Bytes;
+  };
+  std::vector<FrameOutput> FrameOutputs;
 };
 
 struct RecoveryResultObjectSite {

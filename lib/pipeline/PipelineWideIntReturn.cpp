@@ -18,6 +18,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
@@ -40,6 +41,53 @@
 namespace neverd {
 
 namespace {
+
+// The falling-through iteration sampled equal high words around the low
+// word. Both return registers carry this sample across the return itself.
+bool returnsRV32Counter(const LowFunc &F, const TargetRegInfo &TRI) {
+  if (F.Blocks.size() != 2)
+    return false;
+  const LowBlock &Loop = F.Blocks.front(), &Exit = F.Blocks.back();
+  if (Loop.StartAddr != F.Entry || Loop.Ops.size() != 5 ||
+      Loop.Succs.size() != 2 || !Loop.hasSucc(Loop.Id) ||
+      !Loop.hasSucc(Exit.Id) || !Exit.Succs.empty() || Exit.Ops.empty() ||
+      Exit.Ops.back().Opcode != NdOp::RETURN ||
+      llvm::any_of(Exit.Ops, [&](const LowOp &Op) {
+        return Op.Addr != Exit.StartAddr || Op.Output.isReg();
+      }))
+    return false;
+
+  auto Sample = [&](const LowOp &Op) -> const riscv::CounterRead * {
+    if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 1 ||
+        !Op.Inputs[0].isConst() || Op.Inputs[0].Size != sizeof(Intrinsic) ||
+        Op.Inputs[0].Offset >= unsigned(Intrinsic::_Count) ||
+        Op.MemoryOrdering != NdMemoryOrdering::None ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !Op.Output.isReg() || Op.Output.Size != TRI.PointerSize)
+      return nullptr;
+    return riscv::counterRead(static_cast<Intrinsic>(Op.Inputs[0].Offset));
+  };
+  const LowOp &First = Loop.Ops[0], &Low = Loop.Ops[1], &Last = Loop.Ops[2];
+  const auto *HighRead = Sample(First), *LowRead = Sample(Low);
+  if (!HighRead || !HighRead->HighHalf || !LowRead || LowRead->HighHalf ||
+      HighRead->Kind != LowRead->Kind || Sample(Last) != HighRead ||
+      Low.Output.Offset != TRI.IntReturnReg || First.Output == Last.Output ||
+      First.Output == Low.Output || Last.Output == Low.Output ||
+      (First.Output.Offset != TRI.IntReturnReg2 &&
+       Last.Output.Offset != TRI.IntReturnReg2))
+    return false;
+  const LowOp &Compare = Loop.Ops[3], &Branch = Loop.Ops[4];
+  return Compare.Opcode == NdOp::INT_NOTEQUAL && Compare.NumInputs == 2 &&
+         Compare.Output.isTemp() &&
+         ((Compare.Inputs[0] == First.Output &&
+           Compare.Inputs[1] == Last.Output) ||
+          (Compare.Inputs[1] == First.Output &&
+           Compare.Inputs[0] == Last.Output)) &&
+         Branch.Opcode == NdOp::COND_BR && Branch.NumInputs == 2 &&
+         Branch.Inputs[0].isConst() &&
+         Branch.Inputs[0].Offset == Loop.StartAddr &&
+         Branch.Inputs[1] == Compare.Output;
+}
 
 bool isDoubleWordShift(llvm::StringRef Name) {
   return llvm::StringSwitch<bool>(Name)
@@ -456,7 +504,11 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                returnsDoubleWordSum(MF, TRI)) ||
               (Index < Result.LowFuncs.size() &&
                Result.LowFuncs[Index].Entry == MF.Entry &&
-               returnsDoubleWordShift(Result.LowFuncs[Index], MF, TRI, Order)))
+               ((isRISCV32(Img.Arch) && !MF.SourceTypeHint &&
+                 !MF.SourceParametersBound && MF.MultiReturn.empty() &&
+                 returnsRV32Counter(Result.LowFuncs[Index], TRI)) ||
+                returnsDoubleWordShift(Result.LowFuncs[Index], MF, TRI,
+                                       Order))))
             Proven.insert(MF.Entry);
         }
       }

@@ -1,6 +1,6 @@
 **Languages**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](README.md) | [한국어](../ko/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 60734d2802eb560e54b24aa381d8afac817379bfeb83be79327e965e54f95431 -->
+<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
 
 [← NeverD プロジェクト](project.md)
 
@@ -18,6 +18,7 @@
 | [貢献ガイド](CONTRIBUTING.md) | 開発環境、ビルドプロファイル、ワークフロー、スタイル、PR 要件 |
 | [アーキテクチャ](architecture.md) | IR 経路、コンポーネント境界、strict lifting、サポート深度、変更箇所 |
 | [ソースとネイティブオブジェクトのパッチ](source-patching.md) | コンパイラ選択、ネイティブオブジェクト、束縛、例外、公開処理と検証済みプロファイル |
+| [オフラインモデルセキュリティスキャン（英語）](../model-scan.md) | GGUF、分割 Safetensors、付属テンプレート、ONNX 構造、ローカル基準モデルとの比較 |
 | [オフライン Web 解析（英語）](../web-analysis.md) | C++ による成果物・ソース・バインディング・マップの検査、メタデータ方針、SDK と現在の検証範囲 |
 | [JavaScript の基本書き換え（英語）](../web-source-rewrite-profile.md) | 明示的なパス、局所置換の検証、厳密な逆変換、検証記録に結び付いたローカル出力 |
 | [Bun 単体実行ファイルのプロファイル（英語）](../web-bun-profile.md) | 範囲を限定した x64/ARM64 の ELF、単一アーキテクチャ Mach-O、PE 抽出、元の範囲と固定テスト素材の出所 |
@@ -40,12 +41,13 @@
 | [macOS/iOS プロセス環境](darwin-emulation.md) | Mach-O 起動、デバイスとシミュレータの区別、Darwin サービスとページ規則 |
 | [macOS HVF](macos-hvf.md) | ホストと同じ ISA のハードウェア実行、署名権限、パッケージと検証 |
 | [Windows ドライバーエミュレーション](driver-emulation.md) | 有界 x64 WDM/KMDF ライフサイクル、要求、ハードウェアシナリオ、SEH、PnP サブセット、バックエンド選択と制限 |
-| [メモリ安全性の監査とハント](memory-safety.md) | ヒープ寿命とコピー越境解析：形式ごとの識別契約、シンク／ソースカタログ、判定、予算、JSON スキーマ |
+| [メモリ安全性スキャン](memory-safety.md) | ヒープ寿命とコピー越境解析：形式ごとの識別契約、シンク／ソースカタログ、判定、予算、JSON スキーマ |
 | [プロセスプラグイン SDK（英語）](../process-plugin-sdk.md) | 独立した Python ヘルパー、プロトコルとサンプル |
 | [Tools 層（英語）](../tools-layer.md) | 厳密なプラグイン呼び出し、固定された利用側ステップと操作記録 |
 | [GUI プロセスプラグイン（英語）](../gui-plugins.md) | マネージャー、メニュー配置、タスク結果とプロセスプロトコル |
 | [NPH プロセスプラグインホスト（英語）](../plugin-host.md) | 共有の所有権、タスク受付、プロトコルとプロセスの寿命 |
 | [ネイティブプラグイン](plugins.md) | 純粋 C descriptor ABI、callback と event、build/link workflow、discovery、互換性規則 |
+| [Java 成果物の復元](../jvm-recovery.md) | JVM クラスファイルのバージョン、JAR 内の選択、型付き IR、メソッド単位の Java 復元 |
 | [Python 成果物の復元](../python-recovery.md) | CPython のバージョン別対応状況、PyInstaller の構成要素、ネイティブ解析、ソースの検証 |
 | [Python プラグイン](python-plugins.md) | プラグイン作成、セッション／イベント API、分離、テスト、公開 |
 | [モバイル対応の概要](mobile.md) | Android / iOS の入力、ソース出力、CLI の流れと制限 |

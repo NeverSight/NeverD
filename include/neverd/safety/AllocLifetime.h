@@ -23,9 +23,64 @@
 
 #include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <cstdint>
 #include <vector>
 
 namespace neverd::safety {
+
+/// One native LOAD, identified by instruction address and lifted op sequence.
+struct IndexedCallSourceRead {
+  va_t Address;
+  int Seq;
+  unsigned SourceCases;
+  bool AlsoStack; ///< The same occurrence can also reload a private frame.
+};
+
+struct IndexedCallBody {
+  va_t Function;
+  uint64_t UnreachedLoads = 0;
+  uint64_t StackOnlyLoads = 0;
+  std::vector<IndexedCallSourceRead> SourceReads;
+};
+
+/// A completed enumeration of source distance and destination alignment.
+struct IndexedCallContext {
+  unsigned Cases = 0;
+  std::vector<IndexedCallBody> Bodies;
+};
+
+/// One bounded call-site query, distinct from an unrestricted callee entry.
+struct IndexedCallSite {
+  va_t Function, Call, Target;
+  bool WrittenBeforeRead = false;
+  bool ReturnedStorage = false;
+  IndexedCallContext Context;
+
+  /// A private reload has a reaching store, but it may restore unrelated data.
+  bool sourceReachesOutput(const IndexedCallSourceRead &Read) const {
+    return ReturnedStorage && !Read.AlsoStack;
+  }
+};
+
+/// Evidence for reads with a recovered runtime index, on normal return.
+struct IndexedReadOutput {
+  uint64_t ReturnedValue = 0;
+  uint64_t ReturnedStorage = 0;
+  uint64_t NoOutput = 0;
+  uint64_t OutputUnknown = 0; ///< The source bytes were proved initialized.
+  uint64_t WriteUnknown = 0;
+  uint64_t UnmatchedNative = 0; ///< A native indexed load has no MedIR origin.
+  std::vector<IndexedCallSite> CallSites;
+};
+
+/// Counts direct MedIR loads and read-modify-write operations visited by Audit.
+struct DirectReadInitialization {
+  uint64_t PrecedingConstantStore = 0;
+  uint64_t LocalStack = 0;
+  uint64_t OutsideOrUnresolved = 0;
+  uint64_t BoundedIndexStore = 0;
+  IndexedReadOutput Indexed;
+};
 
 /// Run the heap-lifetime audit over every lifted function and return one
 /// finding per detected defect.
@@ -43,6 +98,13 @@ std::vector<Finding> auditMemory(const AnalysisInput &In,
                                  const SinkCatalog &Cat,
                                  const SafetyBudgets &Budgets,
                                  llvm::function_ref<bool()> Canceled);
+
+/// Collect initialization coverage in the same traversal as the audit.
+std::vector<Finding> auditMemory(const AnalysisInput &In,
+                                 const SinkCatalog &Cat,
+                                 const SafetyBudgets &Budgets,
+                                 llvm::function_ref<bool()> Canceled,
+                                 DirectReadInitialization &DirectReads);
 
 } // namespace neverd::safety
 

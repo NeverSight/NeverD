@@ -1479,6 +1479,70 @@ TEST(SysVCallContract, ASharedCallTakesTheFormatAnotherBodyGivesIt) {
   }
 }
 
+TEST(SysVCallContract, AProgramsOwnErrReturnsToTheCodeAfterItsCall) {
+  // gawk takes its C library from libc.so.6 and defines its own err, which
+  // returns: its warning saves a global, sets it, calls err and restores it.
+  // The CFG keeps the code after the call, but by err's name alone both C
+  // writers dropped the restoring store.
+  constexpr va_t Warn = Text, Err = Text + 0x40, Global = 0x404000;
+  std::vector<uint8_t> Code(0x50, 0xCC);
+  std::vector<uint8_t> WarnCode = {0x53, 0x8B, 0x1D}; // push rbx; mov ebx,
+  const auto Rip = [&](va_t Target) {                 //   [rip + Target]
+    for (uint8_t B : rel32(Warn + WarnCode.size() + 4, Target))
+      WarnCode.push_back(B);
+  };
+  Rip(Global);
+  WarnCode.insert(WarnCode.end(), {0x89, 0x3D}); // mov [rip + Global], edi
+  Rip(Global);
+  WarnCode.push_back(0xE8); // call err
+  Rip(Err);
+  WarnCode.insert(WarnCode.end(), {0x89, 0x1D}); // mov [rip + Global], ebx
+  Rip(Global);
+  WarnCode.insert(WarnCode.end(), {0x5B, 0xC3}); // pop rbx; ret
+  put(Code, Warn, WarnCode);
+  put(Code, Err, {0xC3});
+  BinaryImage Img =
+      makeImportImage(Code, {{Warn, "warn_saved"}, {Err, "err"}}, {});
+  Img.DynInfo.NeededLibs = {"libc.so.6"};
+  // gawk exports its err, which keeps the name in LLVM's module.
+  Export Exported;
+  Exported.Name = "err";
+  Exported.Addr = Err;
+  Img.Exports.push_back(Exported);
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Global;
+  Data.Size = Data.FileSz = 8;
+  Data.Data.assign(8, 0);
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.Segments.push_back(std::move(Data));
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = LLVM;
+    const auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions Emit;
+    Emit.TheArch = Img.Arch;
+    Emit.Format = Img.Format;
+    Emit.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(
+        LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, OS, Emit, nullptr, &Img)
+             : HighCEmitter().emit(Result.HighFuncs, OS, Emit));
+    OS.flush();
+    const std::string Body = body(Source, "warn_saved");
+    ASSERT_FALSE(Body.empty()) << Source;
+    const size_t Call = Body.find("err");
+    ASSERT_NE(Call, std::string::npos) << Body;
+    EXPECT_NE(Body.find(" = ", Call), std::string::npos) << Body;
+  }
+}
+
 TEST(SysVCallContract, AVariadicImportsFixedArgumentsReachItFromAJoin) {
   // wrap(flag) picks the format in either arm of an `if` and calls
   // __fprintf_chk(0, 2, fmt) after the join: the format reaches the call as

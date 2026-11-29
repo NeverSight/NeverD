@@ -1,6 +1,6 @@
 **언어**: [English](../README.md) | [简体中文](../zh-CN/README.md) | [繁體中文](../zh-TW/README.md) | [日本語](../ja/README.md) | [한국어](README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Español](../es/README.md) | [Italiano](../it/README.md) | [Русский](../ru/README.md) | [العربية](../ar/README.md)
 
-<!-- i18n-source: 60734d2802eb560e54b24aa381d8afac817379bfeb83be79327e965e54f95431 -->
+<!-- i18n-source: 5a80af8799dc800d65c3ba227cdb578e8edce910f296be92b37bf16083b2a22f -->
 
 [← NeverD 프로젝트](project.md)
 
@@ -18,6 +18,7 @@
 | [기여 가이드](CONTRIBUTING.md) | 개발 환경, 빌드 프로필, 워크플로, 스타일, PR 요구 사항 |
 | [아키텍처](architecture.md) | IR 경로, 구성 요소 경계, strict lifting, 지원 깊이, 수정 위치 |
 | [소스 및 네이티브 오브젝트 패치](source-patching.md) | 컴파일러 선택, 네이티브 오브젝트, 바인딩, 예외, 출력 및 검증 프로파일 |
+| [오프라인 모델 보안 검사(영문)](../model-scan.md) | GGUF, 분할 Safetensors, 동봉된 템플릿, ONNX 구조 및 로컬 기준 모델 비교 |
 | [오프라인 Web 분석 (영문)](../web-analysis.md) | C++ 산출물·소스·바인딩·맵 검사, 메타데이터 정책, SDK 및 현재 검증 범위 |
 | [JavaScript 기본 재작성 (영문)](../web-source-rewrite-profile.md) | 명시적 패스, 지역 치환 검사, 정확한 역변환 및 검증 기록에 연결된 로컬 내보내기 |
 | [Bun 독립 실행 파일 프로필 (영문)](../web-bun-profile.md) | x64/ARM64 ELF, 단일 아키텍처 Mach-O 및 PE의 한정된 추출 범위, 원본 범위와 고정 테스트 자료의 출처 |
@@ -40,12 +41,13 @@
 | [macOS/iOS 프로세스 환경](darwin-emulation.md) | Mach-O 시작, 기기와 시뮬레이터 구분, Darwin 서비스와 페이지 규칙 |
 | [macOS HVF](macos-hvf.md) | 호스트와 동일한 ISA의 하드웨어 실행, 서명 권한, 패키징과 검증 |
 | [Windows 드라이버 에뮬레이션](driver-emulation.md) | 제한된 x64 WDM/KMDF 수명 주기, 요청, 하드웨어 시나리오, SEH, PnP 하위 집합, 백엔드 선택 및 제한 |
-| [메모리 안전성 감사와 헌트](memory-safety.md) | 힙 수명과 복사 오버플로 분석: 형식별 신원 계약, 싱크/소스 카탈로그, 판정, 예산, JSON 스키마 |
+| [메모리 안전성 검사](memory-safety.md) | 힙 수명과 복사 오버플로 분석: 형식별 신원 계약, 싱크/소스 카탈로그, 판정, 예산, JSON 스키마 |
 | [프로세스 플러그인 SDK(영문)](../process-plugin-sdk.md) | 독립 Python 도우미, 프로토콜 및 예제 |
 | [Tools 계층(영문)](../tools-layer.md) | 정확한 플러그인 호출, 고정된 소비자 단계 및 작업 기록 |
 | [GUI 프로세스 플러그인(영문)](../gui-plugins.md) | 관리자, 메뉴 배치, 작업 결과 및 프로세스 프로토콜 |
 | [NPH 프로세스 플러그인 호스트(영문)](../plugin-host.md) | 공유 소유권, 작업 수락, 프로토콜 및 프로세스 수명 |
 | [네이티브 플러그인](plugins.md) | 순수 C descriptor ABI, callback과 event, build/link workflow, discovery 및 호환성 규칙 |
+| [Java 산출물 복원](../jvm-recovery.md) | JVM 클래스 파일 버전, JAR 항목 선택, 타입이 지정된 IR 및 Java 메서드 복원 |
 | [Python 산출물 복원](../python-recovery.md) | CPython 버전별 지원, PyInstaller 구성 요소, 네이티브 분석, 소스 검증 |
 | [Python 플러그인](python-plugins.md) | 플러그인 작성, 세션·이벤트 API, 격리, 테스트 및 배포 |
 | [모바일 지원 개요](mobile.md) | Android / iOS 입력, 소스 출력, CLI 흐름 및 제한 |

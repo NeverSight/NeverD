@@ -1,27 +1,32 @@
-# RISC-V and PowerPC integer ELF analysis
+# RISC-V and PowerPC ELF analysis
 
 ## Experimental ELF profiles
 
 | ELF machine | Class and byte order | ABI used for integer arguments and returns | Encoding |
 | --- | --- | --- | --- |
-| RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zba, Zbb, Zbs |
-| RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zba, Zbb, Zbs |
-| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset |
-| PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar and POWER10 prefixed fixed-point forms |
+| RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zba, Zbb, Zbs, Zbkb packing and bit permutations, Zicond, Zicntr cycle, time and instret reads |
+| RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zba, Zbb, Zbs, Zbkb packing and bit permutations, Zicond, Zicntr cycle, time and instret reads |
+| RISC-V | ELF32 or ELF64, little-endian | ILP32D or LP64D, eight floating argument registers and two floating result registers | Integer profile plus scalar F/D arithmetic, conversions, comparisons, sign injection, register and memory transfers, compressed floating memory forms and floating-point control/status registers |
+| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX modulo addition and subtraction and word carry-out |
+| PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX modulo addition and subtraction and word carry-out |
 
-For RISC-V, the ELF class selects XLEN. The loader accepts the integer ABI and
+For RISC-V, the ELF class selects XLEN. The float ABI flag selects the integer or double-float calling convention. A double-float image with an explicit ISA attribute must advertise D. The loader
 reads normalized `Tag_RISCV_arch` attributes for M, A and their integer
 subextensions. Zmmul permits multiplication, Zaamo permits atomic
 read-modify-write operations, and Zalrsc permits load-reserved/store-conditional.
 LLVM functions retain the evidenced features, including Zca on a Zca-only
 image. An explicit stack alignment must match the 16-byte ILP32/LP64
-convention. Either the RVC ELF
+convention, including its D variants. Either the RVC ELF
 flag or the C/Zca attribute permits halfword instruction boundaries. Without
 extension evidence the decoder uses the base integer profile. A 32-bit
 instruction can follow a 16-bit instruction at a halfword address. The lifter
 uses the physical instruction length for the link address.
 [Unprivileged ISA, 20260120](https://docs.riscv.org/reference/isa/v20260120/unpriv/unpriv-index.html).
 [RISC-V ELF psABI](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/).
+
+The double-float ABI passes named floating values in `fa0`–`fa7` while integer arguments independently consume `a0`–`a7`. A qualifying one- or two-member record can use both register files. Unnamed variadic arguments follow the integer convention. Single-precision register values are NaN-boxed in the 64-bit floating register file. Loads, stores and raw register moves retain payload bits. Sign injection checks narrow operand boxing. [RISC-V hardware floating-point calling convention](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/#_hardware_floating_point_calling_convention).
+
+Scalar F/D arithmetic supports the five standard rounding modes. An instruction with dynamic rounding reads `frm`. Arithmetic, square root, fused multiply-add, conversions and comparisons accrue the applicable exceptions in `fflags`. CSR reads, swaps, bit sets and clears access `fflags`, `frm` and their shared representation in `fcsr`. The concrete emulator takes an explicit initial FCSR. Native RISC-V output executes these operations in the guest's floating-point environment. [RISC-V F extension](https://docs.riscv.org/reference/isa/v20260120/unpriv/f-st-ext.html). [RISC-V D extension](https://docs.riscv.org/reference/isa/v20260120/unpriv/d-st-ext.html).
 
 Zba 1.0 enables the three XLEN-wide shift-and-add forms. On RV64,
 `add.uw`, `sh1add.uw`, `sh2add.uw`, `sh3add.uw` and `slli.uw`
@@ -34,6 +39,32 @@ extension, `orc.b` and `rev8`. RV64 word rotates sign-extend bit 31. Word
 counts examine the low 32 bits, and counting the leading or trailing zeros
 of a zero word yields 32. The ELF ISA attribute selects each extension.
 [RISC-V Bit Manipulation specification](https://docs.riscv.org/reference/isa/unpriv/b-st-ext.html).
+
+Zbkb 1.0 enables register packing. `pack` places the low half of the first
+source below the low half of the second. `packh` packs their low bytes in
+the same order and zero-extends the result. RV64 `packw` packs the low
+halfwords and sign-extends bit 31. With a zero second source, RV32 `pack`
+and RV64 `packw` also encode the Zbb instruction `zext.h`.
+`brev8` reverses the bits within each byte on either XLEN. RV32 `zip`
+interleaves the low and high halfwords into the even and odd bit positions
+respectively. `unzip` applies the inverse permutation.
+[RISC-V scalar cryptography specification](https://docs.riscv.org/reference/isa/v20240411/unpriv/scalar-crypto.html).
+
+Zicond 1.0 adds `czero.eqz` and `czero.nez`. They compare the whole second
+source register with zero. When the named condition holds, the result is
+zero. Otherwise the result is the first source register. Linked ELF inputs
+need the `zicond1p0` ISA attribute, and rebuilt LLVM functions retain
+`+zicond`. [RISC-V Zicond specification](https://docs.riscv.org/reference/isa/unpriv/zicond.html).
+
+With the Zicntr 2.0 ELF attribute, `rdcycle`, `rdtime` and `rdinstret`
+read XLEN bits from the cycle, real-time and retired-instruction counters.
+RV32 reads the low 32 bits and uses `rdcycleh`, `rdtimeh` and `rdinstreth`
+for the upper 32. Each read samples separately, including reads into x0.
+RV32 recovers a 64-bit result when a high/low/high loop retries until two
+high reads from the same counter agree. Native C and LLVM read the guest CSR.
+LowIR emulation calls the source installed for that counter with
+`setRISCVCounterReader` once per instruction and stops if the selected counter is unavailable.
+[RISC-V counter extensions](https://docs.riscv.org/reference/isa/unpriv/counters.html).
 
 Linked RV32 and RV64 executables and shared libraries support the default
 psABI PLT. The loader reads `R_RISCV_JUMP_SLOT` from the program's dynamic
@@ -132,6 +163,11 @@ the counter update and materializes the PC without introducing a callee.
 For a conditional CTR jump, LowIR retains the register target and the
 fallthrough. Source and LLVM projections require a proven set of local taken
 targets, including cases where the fallthrough is also a taken target.
+An `isel` can choose between local label addresses before `mtctr`. Both
+addresses are checked after alignment, independently of the condition on
+`bcctr`. An unknown selectable address leaves the target set unresolved.
+The native CFG marks each taken CTR edge as true and the fallthrough as false.
+When both reach one block, JSON and DOT show both edges.
 An untyped register callback forwards the integer argument registers on the
 taken edge. ELFv1 descriptor and ELFv2 global-entry checks apply there.
 [Power ISA, Book I, Branch Processor](https://openpowerfoundation.org/specifications/isa/).
@@ -143,14 +179,24 @@ currently rejected. [OpenPOWER ELFv2 ABI](https://openpower.foundation/specifica
 The scalar encodings and flag definitions follow Books I and II of versions
 2.07b and 3.1c of the ISA. [OpenPOWER ISA](https://openpowerfoundation.org/specifications/isa/).
 
+PowerPC VMX `vaddubm`, `vadduhm` and `vadduwm` add unsigned elements
+of 8, 16 and 32 bits respectively. `vsububm`, `vsubuhm` and `vsubuwm`
+subtract the second source from the first at those widths. Each lane wraps independently in
+both byte orders. `vaddcuw` writes the unsigned addition carry into each
+32-bit result lane. `vsubcuw` writes 1 when the first unsigned word is at
+least the second (no borrow) and 0 otherwise. Both C projections use the
+AltiVec carry builtins. LLVM IR uses the corresponding PowerPC intrinsics,
+so recompiling either carry requires only VMX. The AltiVec ABI passes vectors in v2 through
+v13 and returns a vector in v2. [AltiVec Programming Environments Manual](https://www.nxp.com/docs/en/reference-manual/ALTIVECPOWERISAPEM.pdf).
+
 ## Analysis coverage
 
 | Stage | RISC-V | PowerPC |
 | --- | --- | --- |
 | Identify and load | ELF class, machine, flags and attributes | ELF class, machine, ABI flag and byte order |
-| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, integer compressed forms, fences and atomics | Integer ALU, signed and unsigned word/doubleword division, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
-| CFG and calling convention | Direct and indirect jumps/calls, return through ra, integer register arguments | Direct and conditional branches, CTR loops, conditional direct and indirect calls, CTR jumps and guarded LR returns, integer register arguments |
-| Source and LLVM | HighC, LLVM IR and LLVM-derived C for the qualified integer subset | Same stages in target byte order |
+| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, integer compressed forms, fences, atomics, register packing and bit permutations, base counter reads, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX modulo byte, halfword and word addition and subtraction, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
+| CFG and calling convention | Direct and indirect jumps/calls, return through ra, integer and double-float ABI argument registers | Direct and conditional branches, CTR loops, conditional direct and indirect calls, CTR jumps and guarded LR returns, integer register arguments |
+| Source and LLVM | HighC, LLVM IR and LLVM-derived C for the qualified integer subset and scalar F/D operations, including RISC-V rounding and FCSR | Same stages in target byte order for the qualified PowerPC subset |
 | Native rewrite | Unsupported | Unsupported |
 
 When selected on its own, a straight-line RV32 or PPC32 leaf can establish a
@@ -228,13 +274,13 @@ displacement and boundary rules for a PC-relative linkage stub.
 [Power ISA, Book I](https://openpowerfoundation.org/specifications/isa/).
 
 The strict lifters report unsupported instructions at their original VA.
-RISC-V system/CSR, FP, V and vendor extensions, along with PowerPC VLE, SPE,
-VMX, VSX, other prefixed forms and system instructions, still require lifting support.
+Other RISC-V system and CSR instructions, V and vendor extensions still
+require lifting support. Additional PowerPC VMX operations, VLE, SPE, VSX,
+other prefixed forms and system instructions also remain outside this profile.
 Relative relocations write the link-time pointer in target byte order.
 Full-width absolute relocations retain the symbol and addend. RISC-V and
 ELFv2 jump slots retain their import binding. PPC32 PIC stubs require a
-proven r30-relative jump slot. FP arguments, variadic and
-aggregate calls require separate ABI coverage. Link objects with relocations
+proven r30-relative jump slot. PowerPC floating arguments, variadic and aggregate calls require separate ABI coverage. Link objects with relocations
 against allocated sections before analysis. Raw firmware mapping and native
 guest execution have separate entry points and coverage.
 
@@ -321,7 +367,7 @@ python3 unittests/lift/elf-integer/wide_shifts.py \
   --neverd build-release/bin/neverd --clang /path/to/clang --ld /path/to/ld.lld
 ```
 
-The bit-operation fixture executes all Zbb instructions and the indexed
+The bit-operation fixture executes all Zbb instructions, the Zbkb packing and bit-permutation forms and the indexed
 byte-reversed transfers and trailing-zero counts. A separate caller compares each register result and
 each affected or surrounding byte with a Python oracle. It checks the
 original and all three rebuilt projections at two optimization levels on
@@ -341,6 +387,8 @@ C projections use the `-fno-strict-aliasing` flag specified in their prelude.
 
 The conditional-transfer fixture checks original machine execution and
 relocated HighC, LLVM C and LLVM IR rebuilds at both optimization levels.
+It varies the `isel` choice independently of the branch condition and checks
+the diagnostic when one of the selectable addresses comes from a parameter.
 Use GNU PowerPC64 ld with `--ppc64-abi elfv1 --profiles powerpc64 powerpc64le`
 to exercise descriptors in both byte orders.
 
@@ -349,9 +397,27 @@ python3 unittests/lift/elf-integer/conditional_branches.py \
   --neverd /path/to/neverd --clang /path/to/clang --ld /path/to/ld.lld
 ```
 
+The counter and VMX fixture links each rebuilt callee to a separately compiled
+native caller. ILP32, ILP32D, LP64 and LP64D runs bracket each counter read
+with independent guest reads under QEMU. Deterministic samples force an RV32
+rollover and check which counter each instruction observes. PPC32 and PPC64
+callers test all 65,536 byte pairs, carries, borrows and wraparound at halfword and
+word boundaries, and a chain that changes element width. They run in both
+byte orders. The word-carry C outputs also run under Clang’s XL and GCC
+AltiVec source compatibility modes. Pass `--elfv1-ld /path/to/powerpc64-linux-gnu-ld`
+to exercise ELFv1 function descriptors as well.
+
+```sh
+python3 unittests/lift/elf-integer/counter_vmx.py \
+  --neverd build-release/bin/neverd --clang /path/to/clang --ld /path/to/ld.lld \
+  --qemu-dir /usr/bin
+```
+
 The extended scalar fixture runs linked RV32, RV64 and both byte orders of
-POWER10 PPC64 under Linux QEMU user mode. A separately compiled scalar
-oracle checks return values and each byte of the PPC64 stores. It runs again
+POWER10 PPC64 under Linux QEMU user mode. For Zicond, the RV32 and RV64
+fixtures combine both instructions in a branchless select. A caller compiled
+for the base ISA checks zero, nonzero and high-bit-only conditions. The PPC64
+oracle checks return values and each byte of the stores. It runs again
 after recompiling HighC, LLVM-derived C and LLVM IR at `-O0` and `-O2`, with
 the original code and data addresses outside the rebuilt mappings.
 

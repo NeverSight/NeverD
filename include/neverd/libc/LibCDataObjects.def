@@ -46,5 +46,8 @@ NEVERD_LIBC_DATA_OBJECT("in6addr_loopback", "netinet/in.h",
                         "const struct in6_addr")
 // The sign lgamma leaves.
 NEVERD_LIBC_DATA_OBJECT("signgam", "math.h", "int")
+// GNU regex's syntax bits, which a program carrying its own copy of the
+// library defines (gawk does).
+NEVERD_LIBC_DATA_OBJECT("re_syntax_options", "regex.h", "reg_syntax_t")
 
 #undef NEVERD_LIBC_DATA_OBJECT

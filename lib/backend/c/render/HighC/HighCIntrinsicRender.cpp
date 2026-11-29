@@ -13,6 +13,7 @@
 
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 
+#include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64ExceptionReturn.h"
@@ -136,24 +137,18 @@ std::string renderIntrinsicCall(Intrinsic Id, Arch TheArch,
   // The goroutine Go's internal ABI keeps in a register of its own, which C
   // reads from that register, as the runtime's getg() does.
   if (Id == Intrinsic::GoCurrentGoroutine) {
-    if (!Ops.empty() || (TheArch != Arch::X64 && TheArch != Arch::AArch64))
+    const auto Read = goRegisterRead(Id, TheArch);
+    if (!Ops.empty() || !Read)
       throw std::invalid_argument("Go goroutine read of a malformed shape");
-    return TheArch == Arch::X64
-               ? "({ uint64_t __g; __asm__ volatile(\"movq %%r14, %0\" : "
-                 "\"=r\"(__g)); __g; })"
-               : "({ uint64_t __g; __asm__ volatile(\"mov %0, x28\" : "
-                 "\"=r\"(__g)); __g; })";
+    return goRegisterReadC(*Read);
   }
   // The closure context Go's internal ABI passes a func value in a register
   // of its own, which C reads from that register at the closure's entry.
   if (Id == Intrinsic::GoClosureContext) {
-    if (!Ops.empty() || (TheArch != Arch::X64 && TheArch != Arch::AArch64))
+    const auto Read = goRegisterRead(Id, TheArch);
+    if (!Ops.empty() || !Read)
       throw std::invalid_argument("Go closure context of a malformed shape");
-    return TheArch == Arch::X64
-               ? "({ uint64_t __ctx; __asm__ volatile(\"movq %%rdx, %0\" : "
-                 "\"=r\"(__ctx)); __ctx; })"
-               : "({ uint64_t __ctx; __asm__ volatile(\"mov %0, x26\" : "
-                 "\"=r\"(__ctx)); __ctx; })";
+    return goRegisterReadC(*Read);
   }
   std::string Result;
   if (TheArch == Arch::ARM || TheArch == Arch::AArch64) {

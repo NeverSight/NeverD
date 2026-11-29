@@ -11,6 +11,7 @@
 #include "neverd/analysis/BinaryInterpreterSpecialization.h"
 #include "neverd/analysis/InterpreterLLVMRefinement.h"
 #include "neverd/analysis/InterpreterMachineState.h"
+#include "neverd/analysis/Limits.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -27,6 +28,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <map>
 #include <vector>

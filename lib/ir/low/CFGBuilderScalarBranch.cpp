@@ -139,7 +139,10 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
     return true;
   };
   // Numeric and symbolic walks borrow only the same authenticated image
-  // bytes. The cache is scoped to this unchanged-image CFG construction.
+  // bytes. The cache is scoped to this unchanged-image CFG construction. The
+  // walk only follows values to the code they name, so an image that runs at
+  // its link address also yields the addresses it stores (a Go table read
+  // with a constant index).
   auto ReadImage = [&](const LowOp &Op,
                        uint64_t Address) -> std::optional<uint64_t> {
     // The image's own headers describe the image that runs, not this file:
@@ -154,8 +157,8 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
     const auto Key = std::make_pair(Address, Op.Output.Size);
     auto [It, Inserted] = ImageScalars.try_emplace(Key);
     if (Inserted)
-      It->second = readImmutableImageScalar(Img, Address, Op.Output.Size,
-                                            &RemainingWork);
+      It->second = readImmutableBranchScalar(Img, Address, Op.Output.Size,
+                                             &RemainingWork);
     return It->second;
   };
   auto Restore = [&](InsnRecord &Rec) {
@@ -378,15 +381,15 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
                   (Op.Opcode == NdOp::INDIR_BR ||
                    (Op.Opcode == NdOp::BRANCH &&
                     Terminator.ScalarBranchInput))) {
-                Target = constantScalarExpression(
-                    Operations,
+                symbolic::SymContext Ctx;
+                const auto Expr = symbolicScalarExpression(
+                    Ctx, Operations,
                     Terminator.ScalarBranchInput.value_or(Op.Inputs[0]),
                     Terminator.Addr, RemainingWork, ReadImage);
+                Target = constantScalarExpression(Ctx, Expr, RemainingWork);
                 if (!Target && AllowFinite)
-                  FiniteTargets = finiteScalarExpression(
-                      Operations,
-                      Terminator.ScalarBranchInput.value_or(Op.Inputs[0]),
-                      Terminator.Addr, RemainingWork, ReadImage);
+                  FiniteTargets =
+                      finiteScalarExpression(Ctx, Expr, RemainingWork);
                 Bounded = false;
                 break;
               }
@@ -394,6 +397,12 @@ bool CFGBuilder::recoverScalarConstantBranches(const BinaryImage &Img,
               // hold for arbitrary input on this straight sequence.
               if (Path.DirectEdges.contains(Instruction) &&
                   (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR))
+                continue;
+              // Reaching the indirect transfer means its own instruction
+              // guard fell through. Keep the selector independent of the
+              // predicate and leave every earlier control boundary intact.
+              if (Instruction == &Terminator && Terminator.IsInstructionGuard &&
+                  Op.Opcode == NdOp::COND_BR)
                 continue;
               if (Operations.size() ==
                   limits::kMaxScalarBranchSymbolicOperations) {

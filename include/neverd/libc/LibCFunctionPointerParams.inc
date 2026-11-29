@@ -52,3 +52,6 @@ LIBC_FUNCTION_POINTER_PARAM("dl_iterate_phdr", 0,
 
 // ucontext.h
 LIBC_FUNCTION_POINTER_PARAM("makecontext", 1, "void (*)(void)")
+
+// sched.h
+LIBC_FUNCTION_POINTER_PARAM("clone", 0, "int (*)(void *)")

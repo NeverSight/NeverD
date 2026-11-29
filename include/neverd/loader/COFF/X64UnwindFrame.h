@@ -56,6 +56,16 @@ llvm::Expected<X64UnwindFrame>
 decodeX64UnwindFrame(const ExceptionFunction &EH, bool AllowFrameRegister,
                      size_t *WorkRemaining = nullptr);
 
+/// The interrupted PC belongs to this machine frame. With a proven live frame
+/// register its eight-byte slot has a fixed displacement from that register.
+struct X64UnwindMachineFrame {
+  bool HasErrorCode = false;
+  std::optional<int64_t> FrameRegisterDisplacement;
+};
+
+std::optional<X64UnwindMachineFrame>
+x64UnwindMachineFrameAt(const ExceptionFunction &EH, va_t PC);
+
 } // namespace neverd
 
 #endif // NEVERD_LOADER_COFF_X64UNWINDFRAME_H

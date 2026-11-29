@@ -1,0 +1,213 @@
+//===- AArch64NestedSigningFixtures.def - Iterated arm64e carrier paths ---===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#ifdef ASYNC_FRAME_VALUE
+ASYNC_FRAME_VALUE(uint32_t, kNestedSnapshotWord, 0xaa1f03e9)
+#endif
+
+#ifdef ASYNC_FRAME_TEXT
+ASYNC_FRAME_TEXT(kNestedRows, "verified_nested_authentication_rows")
+ASYNC_FRAME_TEXT(kNestedSnapshots, "verified_nested_backedge_snapshots")
+ASYNC_FRAME_TEXT(kNestedExitSnapshots, "verified_nested_exit_snapshots")
+ASYNC_FRAME_TEXT(kNestedBodies, "exported_nested_signing_bodies")
+ASYNC_FRAME_TEXT(kNestedModelCall, R"asm(
+ .irp exit, 0, 1, 2
+  run_nested {0}, 0, {1}, \exit, {3}, {4}
+  run_nested {0}, 1, {2}, \exit, {3}, {4}
+ .endr
+)asm")
+ASYNC_FRAME_TEXT(kNestedReturnedPair, R"asm(
+#if defined(NEST_NON_TEMP) || defined(NEST_FIRST_LANE) || defined(NEST_SECOND_LANE)
+ stnp x15, x15, [x0, #24]
+#else
+ stp x15, x15, [x0, #24]
+#endif
+)asm")
+ASYNC_FRAME_TEXT(kNestedLoopBody, R"asm(
+ mov w8, wzr
+ mov w2, wzr
+ mov w4, w7
+ cbz w4, LnestDone
+LnestOuter:
+ add w8, w8, #1
+ mov w6, #2
+LnestInner:
+ add w2, w2, #1
+ ldr x11, [sp, #16]
+ orr x12, xzr, x11
+ mov x11, xzr
+ tbz w6, #0, LnestEven
+ tbz w4, #0, LnestOddEven
+#if defined(NEST_MADD_LEFT)
+ madd x13, xzr, x6, x12
+#elif defined(NEST_MADD_RIGHT)
+ madd x13, x6, xzr, x12
+#elif defined(NEST_MSUB)
+ msub x13, x6, xzr, x12
+#elif defined(NEST_SMADDL)
+ smaddl x13, wzr, w6, x12
+#elif defined(NEST_UMADDL)
+ umaddl x13, w6, wzr, x12
+#elif defined(NEST_SMSUBL)
+ smsubl x13, w6, wzr, x12
+#elif defined(NEST_UMSUBL)
+ umsubl x13, wzr, w6, x12
+#elif defined(NEST_MADD_NARROW)
+ madd w13, wzr, w6, w12
+#elif defined(NEST_WIDE_NONZERO)
+ smaddl x13, w6, w6, x12
+#elif defined(NEST_MADD_BAD)
+ madd x13, x6, x6, x12
+#elif defined(NEST_BIC)
+ bic x13, x12, xzr, lsl #3
+#elif defined(NEST_BIC_BAD)
+ bic x13, x12, x6
+#elif defined(NEST_BICS)
+ bics x13, x12, xzr
+#elif defined(NEST_CSINC)
+ csinc x13, x12, x6, al
+#elif defined(NEST_CSINV)
+ csinv x13, x12, x6, nv
+#elif defined(NEST_CSNEG)
+ csneg x13, x12, x6, al
+#elif defined(NEST_CSINC_BAD)
+ csinc x13, x12, x6, ne
+#elif defined(NEST_TRUNCATE)
+ mov w13, w12
+#else
+ mov x13, x12
+#endif
+ b LnestStore
+LnestOddEven:
+ sub x13, x12, xzr
+ b LnestStore
+LnestEven:
+ mov x14, x12
+ csel x13, x12, x14, eq
+LnestStore:
+ mov x12, xzr
+ strh w6, [sp, #10]
+ str x13, [sp, #8]
+ mov x13, xzr
+ ldr x14, [sp, #8]
+ strb w6, [sp, #19]
+#if defined(NEST_PAIR) || defined(NEST_NON_TEMP) || defined(NEST_NON_TEMP_NARROW) || defined(NEST_FIRST_LANE) || defined(NEST_SECOND_LANE) || defined(NEST_WRONG_LANE)
+#ifdef NEST_PAIR
+ stp x14, x14, [sp, #8]
+ ldp x13, x11, [sp, #8]
+#elif defined(NEST_NON_TEMP_NARROW)
+ stnp w14, w14, [sp, #8]
+ ldnp x13, x11, [sp, #8]
+#else
+#if defined(NEST_FIRST_LANE)
+ stnp x14, xzr, [sp, #8]
+#elif defined(NEST_SECOND_LANE) || defined(NEST_WRONG_LANE)
+ stnp xzr, x14, [sp, #8]
+#else
+ stnp x14, x14, [sp, #8]
+#endif
+ ldnp x13, x11, [sp, #8]
+#endif
+#if defined(NEST_FIRST_LANE) || defined(NEST_WRONG_LANE)
+ stp x13, x13, [sp, #8]
+#elif defined(NEST_SECOND_LANE)
+ stp x11, x11, [sp, #8]
+#else
+ stp x11, x13, [sp, #8]
+#endif
+#elif defined(NEST_FIXED_INDEX) || defined(NEST_UNKNOWN_INDEX)
+#ifdef NEST_FIXED_INDEX
+ mov w11, #2
+#else
+ mov w11, w6
+#endif
+ str x14, [sp, x11, lsl #3]
+#elif defined(NEST_DEALLOCATE) || defined(NEST_DEALLOCATE_STALE)
+ add sp, sp, #32
+ .cfi_def_cfa_offset 0
+ sub sp, sp, #32
+ .cfi_def_cfa_offset 32
+#if defined(NEST_DEALLOCATE)
+ stp x14, x14, [sp, #8]
+#endif
+#elif defined(NEST_PARTIAL_REBUILD) || defined(NEST_PARTIAL_STALE)
+ add sp, sp, #16
+ .cfi_def_cfa_offset 16
+ sub sp, sp, #16
+ .cfi_def_cfa_offset 32
+ str x14, [sp, #16]
+#ifdef NEST_PARTIAL_REBUILD
+ str x14, [sp, #8]
+#endif
+#else
+ str x14, [sp, #16]
+#endif
+#if defined(NEST_LATE_REPAIR) || defined(NEST_LATE_STALE) || defined(NEST_LATE_SIGNER)
+ tbz w4, #1, LnestRestored
+#ifdef NEST_LATE_SIGNER
+ adr x11, Lleft
+ str x11, [sp, #16]
+#else
+ strh w6, [sp, #20]
+#ifdef NEST_LATE_REPAIR
+ mov x11, x14
+ str x11, [sp, #16]
+#endif
+#endif
+LnestRestored:
+#endif
+ mov x11, xzr
+ mov x13, xzr
+ mov x14, xzr
+ .inst {0}
+ sub w6, w6, #1
+ cbnz w6, LnestInner
+ sub w4, w4, #1
+ cbnz w4, LnestOuter
+LnestDone:
+)asm")
+#endif
+
+#ifdef NESTED_SIGNING_CASE
+// Each layout runs with the loop before all exits and with the loop confined
+// to the third exit. Masks describe the common exits, third-only exits, slots
+// at the backedge and slots at the final third-exit snapshot, respectively.
+NESTED_SIGNING_CASE("-DNEST_CONTROL", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_MADD_LEFT", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_MADD_RIGHT", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_MSUB", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_SMADDL", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_UMADDL", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_SMSUBL", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_UMSUBL", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_MADD_NARROW", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_WIDE_NONZERO", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_MADD_BAD", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_BIC", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_BIC_BAD", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_BICS", 7, 7, 3, 3, true)
+NESTED_SIGNING_CASE("-DNEST_CSINC", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_CSINV", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_CSNEG", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_CSINC_BAD", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_TRUNCATE", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_PAIR", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_NON_TEMP", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_FIRST_LANE", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_SECOND_LANE", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_WRONG_LANE", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_NON_TEMP_NARROW", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_FIXED_INDEX", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_UNKNOWN_INDEX", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_DEALLOCATE", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_DEALLOCATE_STALE", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_PARTIAL_REBUILD", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_PARTIAL_STALE", 5, 7, 2, 3, false)
+NESTED_SIGNING_CASE("-DNEST_LATE_REPAIR", 7, 7, 3, 3, false)
+NESTED_SIGNING_CASE("-DNEST_LATE_STALE", 0, 3, 0, 0, false)
+NESTED_SIGNING_CASE("-DNEST_LATE_SIGNER", 0, 3, 0, 0, false)
+#undef NESTED_SIGNING_CASE
+#endif

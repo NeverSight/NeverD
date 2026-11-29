@@ -4,6 +4,22 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Model Security Scan...</source>
+        <translation>Analyse de sécurité du modèle...</translation>
+    </message>
+    <message>
+        <source>Inspect local model files and package templates</source>
+        <translation>Inspecter les fichiers de modèles locaux et les gabarits associés</translation>
+    </message>
+    <message>
+        <source>Inspect JVM classes and JARs…</source>
+        <translation>Examiner les classes JVM et les JAR…</translation>
+    </message>
+    <message>
+        <source>Inspect Java bytecode, typed IR and reconstructed methods</source>
+        <translation>Examiner le bytecode Java, la RI typée et les méthodes reconstruites</translation>
+    </message>
+    <message>
         <source>Memory Safety Scan...</source>
         <translation>Analyse de la sûreté mémoire...</translation>
     </message>
@@ -11224,16 +11240,16 @@ Votre graphe précédent reste disponible.</translation>
         <translation>&amp;Analyseurs</translation>
     </message>
     <message>
-        <source>Audit and Hunt</source>
-        <translation>Audit et Hunt</translation>
+        <source>All checks</source>
+        <translation>Toutes les vérifications</translation>
     </message>
     <message>
-        <source>Audit</source>
-        <translation>Audit</translation>
+        <source>Lifetime and initialization</source>
+        <translation>Durée de vie et initialisation</translation>
     </message>
     <message>
-        <source>Hunt</source>
-        <translation>Hunt</translation>
+        <source>Bounds and format strings</source>
+        <translation>Bornes et chaînes de format</translation>
     </message>
     <message>
         <source>Findings</source>
@@ -11293,6 +11309,109 @@ Votre graphe précédent reste disponible.</translation>
     </message>
 </context>
 <context>
+    <name>neverd::gui::JVMRecoveryDialog</name>
+    <message>
+        <source>Inspect JVM classes and JARs</source>
+        <translation>Examiner les classes JVM et les JAR</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>Parcourir…</translation>
+    </message>
+    <message>
+        <source>Artifact</source>
+        <translation>Artefact</translation>
+    </message>
+    <message>
+        <source>Base JAR entries</source>
+        <translation>Entrées de base du JAR</translation>
+    </message>
+    <message>
+        <source>Enable preview</source>
+        <translation>Activer les fonctionnalités en aperçu</translation>
+    </message>
+    <message>
+        <source>Runtime</source>
+        <translation>Environnement d’exécution</translation>
+    </message>
+    <message>
+        <source>Local dependencies…</source>
+        <translation>Dépendances locales…</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Effacer</translation>
+    </message>
+    <message>
+        <source>Dependencies</source>
+        <translation>Dépendances</translation>
+    </message>
+    <message>
+        <source>Class or member</source>
+        <translation>Classe ou membre</translation>
+    </message>
+    <message>
+        <source>Method</source>
+        <translation>Méthode</translation>
+    </message>
+    <message>
+        <source>Inspect inventory</source>
+        <translation>Examiner l’inventaire</translation>
+    </message>
+    <message>
+        <source>Analyze selection</source>
+        <translation>Analyser la sélection</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Java source</source>
+        <translation>Source Java</translation>
+    </message>
+    <message>
+        <source>Bytecode</source>
+        <translation>Bytecode</translation>
+    </message>
+    <message>
+        <source>Typed IR</source>
+        <translation>RI typée</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>Éléments de preuve</translation>
+    </message>
+    <message>
+        <source>Bytecode mappings</source>
+        <translation>Correspondances du bytecode</translation>
+    </message>
+    <message>
+        <source>Copy view</source>
+        <translation>Copier la vue</translation>
+    </message>
+    <message>
+        <source>Export view…</source>
+        <translation>Exporter la vue…</translation>
+    </message>
+    <message>
+        <source>Export report…</source>
+        <translation>Exporter le rapport…</translation>
+    </message>
+    <message>
+        <source>Open JVM artifact</source>
+        <translation>Ouvrir un artefact JVM</translation>
+    </message>
+    <message>
+        <source>Selected runtime view</source>
+        <translation>Vue de l’environnement sélectionné</translation>
+    </message>
+    <message>
+        <source>All methods</source>
+        <translation>Toutes les méthodes</translation>
+    </message>
+</context>
+<context>
     <name>neverd::gui::ScriptRecoveryDialog</name>
     <message>
         <source>Recover Lua source</source>
@@ -11317,6 +11436,10 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>LuaJIT</source>
         <translation>LuaJIT</translation>
+    </message>
+    <message>
+        <source>Upstream Luau</source>
+        <translation>Luau officiel</translation>
     </message>
     <message>
         <source>Upstream Luau 0.659</source>
@@ -11473,6 +11596,193 @@ Votre graphe précédent reste disponible.</translation>
     <message>
         <source>Save native component to a new file</source>
         <translation>Enregistrer le composant natif dans un nouveau fichier</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::ModelScanDialog</name>
+    <message>
+        <source>Inferred projection layouts</source>
+        <translation>Structures de projection déduites</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Désactivé</translation>
+    </message>
+    <message>
+        <source>&amp;Quantization sample (KiB)</source>
+        <translation>Échantillon de &amp;quantification (Kio)</translation>
+    </message>
+    <message>
+        <source>Model Security Scan</source>
+        <translation>Analyse de sécurité du modèle</translation>
+    </message>
+    <message>
+        <source>Folder…</source>
+        <translation>Dossier…</translation>
+    </message>
+    <message>
+        <source>File…</source>
+        <translation>Fichier…</translation>
+    </message>
+    <message>
+        <source>Select model package</source>
+        <translation>Choisir un paquet de modèle</translation>
+    </message>
+    <message>
+        <source>Select model file</source>
+        <translation>Choisir un fichier de modèle</translation>
+    </message>
+    <message>
+        <source>&amp;Model</source>
+        <translation>&amp;Modèle</translation>
+    </message>
+    <message>
+        <source>&amp;Baseline (optional)</source>
+        <translation>&amp;Référence (facultatif)</translation>
+    </message>
+    <message>
+        <source>Scan</source>
+        <translation>Analyser</translation>
+    </message>
+    <message>
+        <source>Cancel scan</source>
+        <translation>Annuler l’analyse</translation>
+    </message>
+    <message>
+        <source>Starting analysis worker…</source>
+        <translation>Démarrage du processus d’analyse…</translation>
+    </message>
+    <message>
+        <source>Evidence</source>
+        <translation>Éléments probants</translation>
+    </message>
+    <message>
+        <source>Status or type</source>
+        <translation>État ou type</translation>
+    </message>
+    <message>
+        <source>Selected evidence</source>
+        <translation>Élément sélectionné</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>Page précédente</translation>
+    </message>
+    <message>
+        <source>Next page</source>
+        <translation>Page suivante</translation>
+    </message>
+    <message>
+        <source>Export report…</source>
+        <translation>Exporter le rapport…</translation>
+    </message>
+    <message>
+        <source>Save report to a new file</source>
+        <translation>Enregistrer le rapport dans un nouveau fichier</translation>
+    </message>
+    <message>
+        <source>JSON (*.json)</source>
+        <translation>JSON (*.json)</translation>
+    </message>
+    <message>
+        <source>Analysis worker stopped.</source>
+        <translation>Le processus d’analyse s’est arrêté.</translation>
+    </message>
+    <message>
+        <source>Reading model artifacts…</source>
+        <translation>Lecture des fichiers du modèle…</translation>
+    </message>
+    <message>
+        <source>Model scanning is unavailable in this worker.</source>
+        <translation>Ce processus d’analyse ne prend pas en charge les modèles.</translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation>Annulé</translation>
+    </message>
+    <message>
+        <source>%1 tensors</source>
+        <translation>%1 tenseurs</translation>
+    </message>
+    <message>
+        <source>Findings</source>
+        <translation>Résultats</translation>
+    </message>
+    <message>
+        <source>Coverage gaps</source>
+        <translation>Zones non inspectées</translation>
+    </message>
+    <message>
+        <source>Artifacts</source>
+        <translation>Fichiers du modèle</translation>
+    </message>
+    <message>
+        <source>Templates</source>
+        <translation>Gabarits</translation>
+    </message>
+    <message>
+        <source>Tensors</source>
+        <translation>Tenseurs</translation>
+    </message>
+    <message>
+        <source>Metadata</source>
+        <translation>Métadonnées</translation>
+    </message>
+    <message>
+        <source>Exported graphs</source>
+        <translation>Graphes exportés</translation>
+    </message>
+    <message>
+        <source>Layers inferred from names</source>
+        <translation>Couches déduites des noms</translation>
+    </message>
+    <message>
+        <source>Baseline comparison</source>
+        <translation>Comparaison avec la référence</translation>
+    </message>
+    <message>
+        <source>Tensor comparison</source>
+        <translation>Comparaison des tenseurs</translation>
+    </message>
+    <message>
+        <source>Component changes</source>
+        <translation>Modifications des composants</translation>
+    </message>
+    <message>
+        <source>Advanced options (JSON)</source>
+        <translation>Options avancées (JSON)</translation>
+    </message>
+    <message>
+        <source>Search tensors or operators</source>
+        <translation>Rechercher des tenseurs ou des opérateurs</translation>
+    </message>
+    <message>
+        <source>Graph scope</source>
+        <translation>Portée du graphe</translation>
+    </message>
+    <message>
+        <source>Declarations</source>
+        <translation>Déclarations</translation>
+    </message>
+    <message>
+        <source>Rebuild GGUF…</source>
+        <translation>Reconstruire le GGUF…</translation>
+    </message>
+    <message>
+        <source>Set template_policy to keep, remove or replace in Advanced options.</source>
+        <translation>Dans les options avancées, définissez template_policy sur keep, remove ou replace.</translation>
+    </message>
+    <message>
+        <source>Dependencies</source>
+        <translation>Dépendances</translation>
+    </message>
+    <message>
+        <source>Provenance</source>
+        <translation>Provenance</translation>
+    </message>
+    <message>
+        <source>Adapter matrices</source>
+        <translation>Matrices de l’adaptateur</translation>
     </message>
 </context>
 </TS>

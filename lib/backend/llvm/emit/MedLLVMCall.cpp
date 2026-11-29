@@ -2449,9 +2449,11 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // attaching only declaration attributes silently loses returns-twice on
     // those calls, allowing live values to be stranded in volatile registers.
     std::optional<llvm::Attribute::AttrKind> ControlAttribute;
+    // A name a program may define for itself (gawk's own `err`) never
+    // returns only where the call's proof says so (MedOp::DoesNotReturn).
     if (libc::isReturnsTwiceFunction(Routine))
       ControlAttribute = llvm::Attribute::ReturnsTwice;
-    else if (libc::isNoReturnFunction(Routine))
+    else if (libc::isNoReturnWhereverDefined(Routine))
       ControlAttribute = llvm::Attribute::NoReturn;
     if (ControlAttribute) {
       Emitted->addFnAttr(*ControlAttribute);

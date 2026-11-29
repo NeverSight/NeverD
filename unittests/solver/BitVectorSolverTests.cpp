@@ -1581,3 +1581,33 @@ TEST(RootFacts, FalsifiedSolverDoesNotExposeAdditionalConstants) {
   EXPECT_EQ(S.rootValue(A), SatValue::Unknown);
   EXPECT_FALSE(E.isConstant(A));
 }
+
+TEST(BitVectorSolver, SynthesisChecksWideWordCoefficientsBeforeEncoding) {
+  for (unsigned W : {65u, 257u, 2049u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    auto X = C.mkVar("x", W), Y = C.mkVar("y", W), Z = C.mkVar("z", W);
+    auto U = C.mkLShr(X, C.mkConst(W, 1));
+    auto Mask = C.mkConst(llvm::APInt::getBitsSet(W, 62, W));
+    auto Before = C.mkSub(C.mkAdd(Y, U), C.mkOr(U, Mask));
+    auto After = C.mkSub(Y, C.mkAnd(Mask, C.mkNot(U)));
+    auto Product = C.mkMul(C.mkAdd(X, Y), Z);
+    auto Expanded = C.mkAdd(C.mkMul(X, Z), C.mkMul(Y, Z));
+    SolverOptions O;
+    O.Blast.MaxWidth = 32;
+    SymSynthVerifier Verify(O);
+    EXPECT_EQ(Verify(C, Before, After), SynthVerification::Equivalent);
+    EXPECT_EQ(Verify(C, Product, Expanded), SynthVerification::Equivalent);
+    auto Top = C.mkConst(llvm::APInt::getOneBitSet(W, W - 1));
+    EXPECT_NE(Verify(C, Before, C.mkAdd(After, C.mkAnd(Y, Top))),
+              SynthVerification::Equivalent);
+    EXPECT_NE(Verify(C, Product, C.mkAdd(Expanded, C.mkAnd(Z, Top))),
+              SynthVerification::Equivalent);
+    if (W <= 65) {
+      SymSynthVerifier WithModel;
+      EXPECT_EQ(WithModel(C, Before, C.mkAdd(After, C.mkAnd(Y, Top))),
+                SynthVerification::Different);
+      EXPECT_TRUE(WithModel.report().Counterexample.has_value());
+    }
+  }
+}

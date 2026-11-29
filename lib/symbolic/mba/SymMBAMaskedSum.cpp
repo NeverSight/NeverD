@@ -9,12 +9,21 @@
 #include "Limits.h"
 #include "SymMBADetail.h"
 
+#include "neverd/symbolic/SymWordProof.h"
+
+#include "llvm/ADT/DenseSet.h"
+
 #include <bit>
 #include <map>
 #include <vector>
 
 namespace neverd::symbolic::detail {
 namespace {
+
+bool smallCoefficientTable(unsigned Width) {
+  const uint64_t Limbs = uint64_t(Width) * llvm::APInt::getNumWords(Width);
+  return Limbs <= limits::kDenseMaskCoefficientBytes / sizeof(uint64_t);
+}
 
 class MaskResources {
   WorkBudget &Work;
@@ -40,6 +49,23 @@ public:
 
   bool product(size_t A, size_t B) {
     return (!A || B <= std::numeric_limits<size_t>::max() / A) && charge(A * B);
+  }
+
+  std::optional<llvm::APInt> scaled(const llvm::APInt &Scale,
+                                    const llvm::APInt &Value) {
+    const size_t Words = Scale.getNumWords();
+    if (smallCoefficientTable(Scale.getBitWidth()))
+      return product(Words, Words) ? std::optional(Scale * Value)
+                                   : std::nullopt;
+    if (!charge(3 * Words))
+      return std::nullopt;
+    if (Scale.isAllOnes())
+      return -Value;
+    if (Scale.isIntN(64))
+      return Value * Scale.getZExtValue();
+    if (Value.isIntN(64))
+      return Scale * Value.getZExtValue();
+    return product(Words, Words) ? std::optional(Scale * Value) : std::nullopt;
   }
 };
 
@@ -221,10 +247,11 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
     auto Value = checkBitwiseView(Ctx, R, Carrier, Resources);
     if (!Value)
       return residual(R, Scale);
-    if (!Resources.product(Words, Words))
-      return false;
     const auto &[Zero, One] = *Value;
-    Constant += Scale * Zero;
+    auto Offset = Resources.scaled(Scale, Zero);
+    if (!Offset)
+      return false;
+    Constant += *Offset;
     auto Positive = One & ~Zero, Negative = Zero & ~One;
     return (Positive.isZero() || append(Scale, Positive)) &&
            (Negative.isZero() || append(-Scale, Negative));
@@ -241,9 +268,10 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
       continue;
     }
     if (Ctx.isConst(R)) {
-      if (!Resources.product(Words, Words))
+      auto Offset = Resources.scaled(Current.Scale, Ctx.constValue(R));
+      if (!Offset)
         return false;
-      Constant += Current.Scale * Ctx.constValue(R);
+      Constant += *Offset;
       continue;
     }
     auto Ops = Ctx.operands(R);
@@ -253,13 +281,14 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
       for (SymRef Operand : Ops)
         Work.push_back({Operand, Current.Scale});
     } else if (Ctx.op(R) == SymOp::Mul && Ctx.isConst(Ops[0])) {
-      if (!Resources.product(Words, Words))
+      const auto Scale =
+          Resources.scaled(Current.Scale, Ctx.constValue(Ops[0]));
+      if (!Scale)
         return false;
-      const auto Scale = Current.Scale * Ctx.constValue(Ops[0]);
       if (Ops.size() == 2) {
         if (!Resources.charge(0, EntryBytes))
           return false;
-        Work.push_back({Ops[1], Scale});
+        Work.push_back({Ops[1], *Scale});
       } else {
         // The canonical builder flattens K * (x * y) into K * x * y.
         // Match all factors exactly; unrelated products remain unsupported.
@@ -267,7 +296,7 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
           return false;
         if (Ctx.op(Carrier) == SymOp::Mul &&
             Ops.drop_front() == Ctx.operands(Carrier)) {
-          if (!append(Scale, llvm::APInt::getAllOnes(Width)))
+          if (!append(*Scale, llvm::APInt::getAllOnes(Width)))
             return false;
         } else if (!residual(R, Current.Scale)) {
           return false;
@@ -307,6 +336,34 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
       return false;
     Active |= Term.Mask;
   }
+  if (!smallCoefficientTable(Width) && Active.popcount() > Terms.size()) {
+    // Bits with identical membership in every term have the same unshifted
+    // difference D. If D * 2^First vanishes, it also vanishes at every higher
+    // bit in that class, including disconnected runs and a partial top word.
+    if (!Resources.charge(Words, 3 * Words * sizeof(uint64_t)))
+      return false;
+    while (!Active.isZero()) {
+      if (!Resources.charge(3 * Words))
+        return false;
+      const unsigned First = Active.countr_zero();
+      auto Same = Active;
+      llvm::APInt Difference(Width, 0);
+      for (const auto &Term : Terms) {
+        if (!Resources.charge(1 + 2 * Words))
+          return false;
+        if (Term.Mask[First]) {
+          Same &= Term.Mask;
+          Difference += Term.Coefficient;
+        } else {
+          Same &= ~Term.Mask;
+        }
+      }
+      if (Difference.countr_zero() < Width - First)
+        return false;
+      Active ^= Same;
+    }
+    return true;
+  }
   return visitMaskBits(Active, Resources, Words, [&](unsigned Bit) {
     llvm::APInt Difference(Width, 0);
     for (const auto &Term : Terms) {
@@ -330,6 +387,69 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
   return proveMaskIdentity(Ctx, Before, After, Carrier, Resources);
 }
 
+SymRef contractMaskedUnionDifference(SymContext &Ctx, SymRef E,
+                                     WorkBudget &Budget, size_t MaxBytes) {
+  if (Ctx.op(E) != SymOp::Add)
+    return E;
+  const auto Terms = Ctx.operands(E);
+  if (!Budget.canConsume(Terms.size()))
+    return E;
+  const size_t Words = llvm::APInt::getNumWords(Ctx.width(E));
+  llvm::SmallDenseSet<uint32_t, 8> Present;
+  for (SymRef Negative : Terms) {
+    if (Ctx.op(Negative) != SymOp::Mul || Ctx.numOperands(Negative) != 2 ||
+        !Ctx.isConst(Ctx.operand(Negative, 0)))
+      continue;
+    const auto Union = Ctx.operand(Negative, 1);
+    if (Ctx.op(Union) != SymOp::Or || Ctx.numOperands(Union) != 2 ||
+        !Ctx.isConst(Ctx.operand(Union, 0)))
+      continue;
+    if (!Budget.canConsume(Words))
+      return E;
+    if (!Ctx.isConstOnes(Ctx.operand(Negative, 0)))
+      continue;
+    Budget.consume(Words);
+    if (Present.empty()) {
+      constexpr size_t BytesPerTerm = 32;
+      if (Terms.size() > MaxBytes / BytesPerTerm ||
+          !Budget.consume(Terms.size()))
+        return E;
+      MaxBytes -= Terms.size() * BytesPerTerm;
+      for (SymRef Term : Terms)
+        Present.insert(Term.index());
+    }
+    const auto Word = Ctx.operand(Union, 1);
+    if (!Present.contains(Word.index()))
+      continue;
+    const auto Mask = Ctx.operand(Union, 0);
+    if (Words > MaxBytes / (3 * sizeof(uint64_t)) ||
+        !Budget.consume(Terms.size() + Words))
+      return E;
+    // U | M is U plus the disjoint bits in M & ~U. Cancel the complete U,
+    // retaining every unrelated addend. Own the list before interning nodes.
+    llvm::SmallVector<SymRef, 8> Rest;
+    for (SymRef Term : Terms)
+      if (Term != Word && Term != Negative)
+        Rest.push_back(Term);
+    const auto Missing = Ctx.mkAnd(Mask, Ctx.mkNot(Word));
+    Rest.push_back(Ctx.mkNeg(Missing));
+    const auto Candidate = Ctx.mkAdd(Rest);
+    if (readingScore(Ctx, Candidate) >= readingScore(Ctx, E))
+      return E;
+    // Check the generated subterm independently. For each carrier bit set to
+    // zero it must supply exactly M, and for each one it must supply zero.
+    // Therefore Word and Missing are disjoint and their sum equals the union.
+    // Untouched summands cancel by construction, even for opaque residuals.
+    MaskResources Proof(Budget, MaxBytes - 3 * Words * sizeof(uint64_t));
+    auto View = checkBitwiseView(Ctx, Missing, Word, Proof);
+    return View && Proof.charge(2 * Words) &&
+                   View->first == Ctx.constValue(Mask) && View->second.isZero()
+               ? Candidate
+               : E;
+  }
+  return E;
+}
+
 SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
                           WorkBudget &Budget, SolveReport &Rep) {
   if (Ctx.op(E) != SymOp::Add ||
@@ -337,6 +457,13 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
           ::neverd::symbolic::detail::limits::
               kSymMBAMaskedSumSolveWeightedMasksOptsMaxTableBytesLimit)
     return E;
+  if (auto Reduced =
+          contractMaskedUnionDifference(Ctx, E, Budget, Opts.MaxTableBytes);
+      Reduced != E) {
+    Rep.Outcome = MBAOutcome::Rewritten;
+    Rep.Evidence = MBAEvidence::Derivation;
+    return Reduced;
+  }
   const auto Summands = Ctx.operands(E);
   if (!Budget.canConsume(Summands.size()))
     return E;
@@ -414,10 +541,11 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
     }
     if (Ctx.op(Body) == SymOp::Mul && Ctx.numOperands(Body) == 2 &&
         Ctx.isConst(Ctx.operand(Body, 0))) {
-      if (!Resources.product(Words, Words) || !Resources.charge(0, EntryBytes))
+      auto Product =
+          Resources.scaled(Scale, Ctx.constValue(Ctx.operand(Body, 0)));
+      if (!Product || !Resources.charge(0, EntryBytes))
         return E;
-      Pending.push_back(
-          {Ctx.operand(Body, 1), Scale * Ctx.constValue(Ctx.operand(Body, 0))});
+      Pending.push_back({Ctx.operand(Body, 1), std::move(*Product)});
       continue;
     }
     if (!isLiteralView(Ctx, Body)) {
@@ -478,41 +606,88 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
       retain();
       continue;
     }
-    // Cover the coefficient vector, worst-case bucket tree, masks and emitted
-    // DAG nodes before allocating. Charges remain cumulative across groups.
-    if (!Resources.array(Width, 256 + 8 * Words * sizeof(uint64_t)))
-      return E;
-    std::vector<llvm::APInt> Coefficients(Width, llvm::APInt(Width, 0));
     llvm::APInt Constant =
         GroupLiteral ? Ctx.constValue(GroupLiteral) : llvm::APInt(Width, 0);
-    llvm::APInt Active(Width, 0);
+    std::map<llvm::APInt, llvm::APInt, CoefficientLess> Buckets;
+    // Within a run where both Boolean views of every term are constant, one
+    // coefficient describes every carrier bit. Bound the number of term
+    // visits by the width; irregular masks keep the sparse set-bit collector.
+    const bool Partition = !smallCoefficientTable(Width);
+    if (Partition && !Resources.charge(0, 4 * Words * sizeof(uint64_t)))
+      return E;
+    llvm::APInt Changes(Width, 0);
     for (const auto &Term : Terms) {
-      if (!Resources.product(Words, Words) || !Resources.charge(2 * Words))
+      auto Offset = Resources.scaled(Term.Coefficient, Term.Zero);
+      if (!Offset)
         return E;
-      Constant += Term.Coefficient * Term.Zero;
-      // If both carrier assignments give the same bit, its contribution is
-      // already in Constant. Visit only positions that can change.
-      const auto Vary = Term.One ^ Term.Zero;
-      Active |= Vary;
-      if (!visitMaskBits(Vary, Resources, 1 + Words, [&](unsigned Bit) {
-            if (Term.One[Bit])
-              Coefficients[Bit] += Term.Coefficient;
+      Constant += *Offset;
+      if (Partition) {
+        if (!Resources.charge(6 * Words))
+          return E;
+        Changes |=
+            (Term.One ^ Term.One.shl(1)) | (Term.Zero ^ Term.Zero.shl(1));
+      }
+    }
+    Changes.clearBit(0);
+    const size_t Runs = 1 + size_t(Changes.popcount());
+    if (Partition && Runs <= Width / Terms.size()) {
+      if (!Resources.array(Runs, 256 + 8 * Words * sizeof(uint64_t)))
+        return E;
+      unsigned First = 0;
+      auto collectRun = [&](unsigned End) {
+        llvm::APInt K(Width, 0);
+        for (const auto &Term : Terms) {
+          if (!Resources.charge(1 + Words))
+            return false;
+          if (Term.One[First] != Term.Zero[First]) {
+            if (Term.One[First])
+              K += Term.Coefficient;
             else
-              Coefficients[Bit] -= Term.Coefficient;
+              K -= Term.Coefficient;
+          }
+        }
+        const unsigned Limit = std::min(End, Width - K.countr_zero());
+        if (First < Limit) {
+          auto It = Buckets.try_emplace(K, Width, 0).first;
+          It->second.setBits(First, Limit);
+        }
+        First = End;
+        return true;
+      };
+      if (!visitMaskBits(Changes, Resources, 1 + Words, collectRun) ||
+          !collectRun(Width))
+        return E;
+    } else {
+      if (!Resources.array(Width, 256 + 8 * Words * sizeof(uint64_t)))
+        return E;
+      std::vector<llvm::APInt> Coefficients(Width, llvm::APInt(Width, 0));
+      llvm::APInt Active(Width, 0);
+      for (const auto &Term : Terms) {
+        if (!Resources.charge(2 * Words))
+          return E;
+        // If both carrier assignments give the same bit, its contribution is
+        // already in Constant. Visit only positions that can change.
+        const auto Vary = Term.One ^ Term.Zero;
+        Active |= Vary;
+        if (!visitMaskBits(Vary, Resources, 1 + Words, [&](unsigned Bit) {
+              if (Term.One[Bit])
+                Coefficients[Bit] += Term.Coefficient;
+              else
+                Coefficients[Bit] -= Term.Coefficient;
+              return true;
+            }))
+          return E;
+      }
+      if (!visitMaskBits(Active, Resources, 1 + Words, [&](unsigned Bit) {
+            const auto &K = Coefficients[Bit];
+            if (!K.shl(Bit).isZero()) {
+              auto [It, Added] = Buckets.try_emplace(K, Width, 0);
+              It->second.setBit(Bit);
+            }
             return true;
           }))
         return E;
     }
-    std::map<llvm::APInt, llvm::APInt, CoefficientLess> Buckets;
-    if (!visitMaskBits(Active, Resources, 1 + Words, [&](unsigned Bit) {
-          const auto &K = Coefficients[Bit];
-          if (!K.shl(Bit).isZero()) {
-            auto [It, Added] = Buckets.try_emplace(K, Width, 0);
-            It->second.setBit(Bit);
-          }
-          return true;
-        }))
-      return E;
     SymRef Carrier(Index);
     llvm::SmallVector<SymRef, 8> Parts, Originals;
     SymRef SingleScale, SingleWord;
@@ -526,10 +701,12 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
       if (auto Opposite = Buckets.find(-K); Opposite != Buckets.end()) {
         Flip = Opposite->second;
         Buckets.erase(Opposite);
-        if (!Resources.product(Words, 2 * Words))
+        auto Flipped = Resources.scaled(K, Flip);
+        auto Unflipped = Resources.scaled(K, Mask);
+        if (!Flipped || !Unflipped)
           return E;
-        auto Forward = Constant - K * Flip;
-        auto Reverse = Constant + K * Mask;
+        auto Forward = Constant - *Flipped;
+        auto Reverse = Constant + *Unflipped;
         // Both XOR orientations are exact. Prefer the one that removes the
         // constant, including negative weights and narrow modular weights.
         if (Reverse.isZero() && !Forward.isZero()) {
@@ -604,3 +781,45 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
 }
 
 } // namespace neverd::symbolic::detail
+
+namespace neverd::symbolic {
+
+bool proveWordIdentity(SymContext &Ctx, SymRef A, SymRef B, size_t MaxWork,
+                       size_t MaxBytes) {
+  detail::WorkBudget Budget(MaxWork);
+  SymRef Carrier;
+  bool Distributed = false;
+  for (SymRef Side : {A, B}) {
+    const auto Terms = Ctx.op(Side) == SymOp::Add ? Ctx.operands(Side)
+                                                  : llvm::ArrayRef(&Side, 1);
+    if (!Budget.consume(Terms.size()))
+      return false;
+    for (SymRef Term : Terms) {
+      if (Ctx.op(Term) != SymOp::Mul)
+        continue;
+      const auto Factors = Ctx.operands(Term);
+      if (!Budget.consume(Factors.size()))
+        return false;
+      const auto Words =
+          Ctx.isConst(Factors.front()) ? Factors.drop_front() : Factors;
+      if (Words.size() == 1) {
+        const auto Word = Words.front();
+        if (Ctx.op(Word) == SymOp::Or && Ctx.numOperands(Word) == 2 &&
+            Ctx.isConst(Ctx.operand(Word, 0)))
+          Carrier = Ctx.operand(Word, 1);
+      } else {
+        for (SymRef Word : Words)
+          Distributed |= Ctx.op(Word) == SymOp::Add;
+      }
+    }
+  }
+  // These shapes only choose a certificate to try. Each checker independently
+  // reads both complete words and requires exact modular coefficient equality.
+  if (Carrier.isValid() &&
+      detail::proveMaskedSumIdentity(Ctx, A, B, Carrier, Budget, MaxBytes))
+    return true;
+  return Distributed &&
+         detail::proveArithmeticIdentity(Ctx, A, B, Budget, MaxBytes, false);
+}
+
+} // namespace neverd::symbolic

@@ -78,6 +78,9 @@ protected:
   }
 
 #if defined(__linux__) && defined(__x86_64__)
+  void initializeDeadlineVM(X64PagedNativeCPU &Native, bool DeadlineMode,
+                            bool Masked);
+  void observeMaskedDeadline(X86TscDeadlineTimer::MaskedExpiration &Policy);
   void initializeOriginal(X64PagedNativeCPU &Native) {
     const auto &V = Machine.Core.Core;
     const auto &R = V.Core.Core.Core.Core;

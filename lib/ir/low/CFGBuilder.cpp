@@ -25,6 +25,7 @@
 #include "neverd/decode/InstructionRelocations.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/low/AArch64ImmediateMemoryImage.h"
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GuardedZeroSelect.h"
@@ -1389,6 +1390,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   PotentialJumpTableBranches.clear();
   EverPublishedJumpTableBranches.clear();
   LostValidatedJumpTableBranches.clear();
+  OwnLabelTableReads.clear();
   StackTableEvidenceIncompleteBranches.clear();
   FrameLabelTableSources.clear();
   IndexDomainEvidenceIncompleteBranches.clear();
@@ -1673,6 +1675,12 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
           It != Insns.end() && It->second.IsBranch && It->second.IsIndirect &&
           !It->second.IsCall && It->second.JumpTableTargets.empty())
         LostValidatedJumpTableBranches.insert(Addr);
+  // A jump through a table of this function's own code that nothing bounds
+  // dispatches by value on the labels the table's leading slots name.  The
+  // resolver's fixed point is complete and stays as it is: running it again
+  // would retry proofs whose evidence ran out and forget the incompleteness
+  // it recorded.
+  recoverOwnLabelTableBranches(Img, Dec, Func);
   convertIndirectTailCalls(Func);
   dispatchUnprovedBranchesByValue(Img, Func);
   closeRegistrationCxxContinuations(Img, Dec, Func);
@@ -2717,6 +2725,16 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       int Sz = Dec.decodeUnitForLift(Seg->Data.data() + Off, Remain, Cur, Unit);
       const DecodedInsn &DI = Unit.Head;
       if (Sz <= 0) {
+        // Preserve the failed decode. A paged continuation may bind a known
+        // terminal fetch fault only if its entire span belongs to this path.
+        if (Img.Arch == Arch::X64 && PathMode == InstructionMode::Default) {
+          const auto Fault =
+              x86PagedCode64FaultEncoding(Seg->Data.data() + Off, Remain);
+          if (Fault && Img.hasExecutableCodeOwnerRange(Cur, Fault->Size) &&
+              instructionFitsCurrentOwnership(Cur, Fault->Size) &&
+              !Img.hasUnappliedCodeRelocation(Cur, Fault->Size))
+            UnsupportedInstructionAddresses.insert(Cur);
+        }
         DecodeFailureAddresses.insert(Cur);
         break;
       }

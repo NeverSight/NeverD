@@ -7,8 +7,10 @@
 /// Return the same owned recovery report to both frontends.
 //===----------------------------------------------------------------------===//
 
+#include "neverd/analysis/JVMRecovery.h"
 #include "neverd/analysis/LuaRecovery.h"
 #include "neverd/analysis/PythonRecovery.h"
+#include "neverd/model/Artifact.h"
 #include "neverd/sdk/NeverDCAPISession.h"
 
 #include <cstdlib>
@@ -28,6 +30,24 @@ template <class Build> const char *ownedReport(Build Make) {
   }
 }
 } // namespace
+const char *neverd_model_scan_json_v1(const char *Path, const char *Settings,
+                                      neverd_cancel_probe_fn Stop,
+                                      void *Context) {
+  return ownedReport([&] {
+    return neverd::model::scanJSON(Path, Settings,
+                                   [&] { return Stop && Stop(Context); });
+  });
+}
+const char *neverd_model_rebuild_gguf_json_v1(const char *Input,
+                                              const char *Output,
+                                              const char *Settings,
+                                              neverd_cancel_probe_fn Stop,
+                                              void *Context) {
+  return ownedReport([&] {
+    return neverd::model::rebuildGGUF(Input, Output, Settings,
+                                      [&] { return Stop && Stop(Context); });
+  });
+}
 const char *neverd_lua_recover_json_v1(const char *Path, const char *Profile,
                                        neverd_cancel_probe_fn Stop,
                                        void *Context) {
@@ -42,9 +62,9 @@ const char *neverd_python_recover_json_v1(const char *Path, const char *Profile,
                                           neverd_cancel_probe_fn Stop,
                                           void *Context) {
   return ownedReport([&] {
-    return neverd::python::serializeReport(neverd::python::recoverFile(
+    return neverd::python::recoverFileJSON(
         Path ? Path : "", Profile ? Profile : "auto",
-        [&] { return Stop && Stop(Context); }, Component));
+        [&] { return Stop && Stop(Context); }, Component);
   });
 }
 const char *neverd_python_export_native_json_v1(
@@ -56,5 +76,15 @@ const char *neverd_python_export_native_json_v1(
         Path ? Path : "", Profile ? Profile : "auto", Component,
         ExpectedSHA256 ? ExpectedSHA256 : "", Destination ? Destination : "",
         [&] { return Stop && Stop(Context); }));
+  });
+}
+
+const char *neverd_jvm_recover_json_v1(const char *Path, const char *Options,
+                                       neverd_cancel_probe_fn Stop,
+                                       void *Context) {
+  return ownedReport([&] {
+    return neverd::jvm::recoverFileJSON(Path ? Path : "",
+                                        Options ? Options : "{}",
+                                        [&] { return Stop && Stop(Context); });
   });
 }

@@ -94,6 +94,19 @@ x86SystemStateAsm(Intrinsic Id, Arch TargetArch, uint16_t Width,
   case K::WriteBase:
     P.Text += " " + Input(0);
     break;
+  case K::ShadowAdvance:
+    P.Text += Width == 8 ? "q " : "d ";
+    P.Text += Input(0);
+    break;
+  case K::ShadowTokenCarry:
+    P.Text += " " + Memory(0) + "\n\tsetc $0";
+    break;
+  case K::ShadowSave:
+    // The instruction needs the lifted CF even when intervening host code
+    // modified flags. BT only examines bit zero of the register.
+    P.Text = "# saveprevssp\n\tbtl $$0, $0\n\tsaveprevssp";
+    P.ChangesFlags = true;
+    break;
   case K::Void:
   case K::Void64:
     break;

@@ -20,6 +20,14 @@ namespace neverd::limits::safety {
 
 // lib/safety/AllocLifetime.cpp
 inline constexpr unsigned kAllocLifetimeMaxProofSteps = 4096;
+// Bound same-block SSA walks for a byte range or returned value independently
+// of function size. A longer chain retains an unknown proof.
+inline constexpr unsigned kIndexedReadMaxValueSteps = 32;
+// Enumerate short runtime distances and word alignments only. This is a
+// per-call budget across all cases, including nested local callees.
+inline constexpr unsigned kIndexedCallMaxDistances = 8;
+inline constexpr unsigned kIndexedCallMaxSteps = 8192;
+inline constexpr unsigned kIndexedCallMaxDepth = 4;
 
 // lib/safety/ArgSlicer.cpp
 inline constexpr unsigned kArgSlicerMaxProofSteps = 4096;

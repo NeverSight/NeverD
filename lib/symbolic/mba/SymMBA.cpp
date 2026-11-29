@@ -338,10 +338,122 @@ SymRef foldLiteralXorEquality(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
   return Root;
 }
 
+// A common shift commutes with pointwise Boolean operations, including the
+// replicated sign bit of AShr. Keep intermediate spellings when plain
+// factoring would hide a lane from its enclosing arithmetic expression.
+SymRef factorBitwiseShift(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
+                          size_t &Storage, SymRef Match = {}) {
+  const auto Op = Ctx.op(Root);
+  if (Op != SymOp::And && Op != SymOp::Or && Op != SymOp::Xor)
+    return Root;
+  const auto Inputs = Ctx.operands(Root);
+  if (Inputs.size() > detail::limits::kMaxProjectedBitWindowOperands)
+    return Root;
+  const SymRef First = Inputs.front();
+  const auto Shift = Ctx.op(First);
+  const bool Scale = Shift == SymOp::Mul;
+  if (Shift != SymOp::Shl && Shift != SymOp::LShr && Shift != SymOp::AShr &&
+      !Scale)
+    return Root;
+  if (Ctx.numOperands(First) != 2)
+    return Root;
+  const unsigned CountIndex = Scale ? 0 : 1;
+  const SymRef Count = Ctx.operand(First, CountIndex);
+  if (Scale && !Ctx.isConst(Count))
+    return Root;
+  if (Match && (Ctx.op(Match) != Shift || Ctx.numOperands(Match) != 2 ||
+                Ctx.operand(Match, CountIndex) != Count))
+    return Root;
+  bool Nested = false;
+  size_t SourceTerms = 0;
+  for (SymRef R : Inputs) {
+    if (Ctx.op(R) != Shift || Ctx.numOperands(R) != 2 ||
+        Ctx.operand(R, CountIndex) != Count)
+      return Root;
+    const auto Source = Ctx.operand(R, 1 - CountIndex);
+    const bool Flattened = Ctx.op(Source) == Op;
+    Nested |= Flattened;
+    SourceTerms = llvm::SaturatingAdd(
+        SourceTerms, Flattened ? Ctx.numOperands(Source) : size_t(1));
+  }
+  if (!Match && !Nested)
+    return Root;
+  const size_t Words = llvm::APInt::getNumWords(Ctx.width(Root));
+  const size_t Allowance =
+      std::min(Budget.available(), Storage / sizeof(SymRef));
+  if (SourceTerms > Allowance || Inputs.size() > Allowance - SourceTerms)
+    return Root;
+  const size_t Terms = SourceTerms + Inputs.size();
+  const size_t Bytes = Terms * sizeof(SymRef);
+  if (Words > (Storage - Bytes) / sizeof(uint64_t) ||
+      Words > Budget.available() - Terms)
+    return Root;
+  if (Scale && !Ctx.constValue(Count).isPowerOf2())
+    return Root;
+  Budget.consume(Terms + Words);
+  Storage -= Bytes + Words * sizeof(uint64_t);
+  llvm::SmallVector<SymRef, 8> Sources;
+  for (SymRef R : Inputs)
+    Sources.push_back(Ctx.operand(R, 1 - CountIndex));
+  const auto Combined = Ctx.rebuild(Root, Sources);
+  if (Match)
+    return Combined == Ctx.operand(Match, 1 - CountIndex) ? Match : Root;
+  if (Ctx.op(Combined) == Op && Ctx.numOperands(Combined) >= Sources.size())
+    return Root;
+  const auto Result = Scale ? Ctx.mkMul(Count, Combined)
+                            : Ctx.rebuild(First, {Combined, Count});
+  return doesNotGrow(Ctx, Result, Root) ? Result : Root;
+}
+
+SymRef foldShiftedBits(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
+                       size_t &Storage) {
+  if (!Budget.canConsume(1) || Storage < 128)
+    return Root;
+  const auto Op = Ctx.op(Root);
+  if (Op == SymOp::Xor && Ctx.numOperands(Root) == 2) {
+    const auto A = Ctx.operand(Root, 0), B = Ctx.operand(Root, 1);
+    if (factorBitwiseShift(Ctx, A, Budget, Storage, B) == B ||
+        factorBitwiseShift(Ctx, B, Budget, Storage, A) == A)
+      return Ctx.mkZero(Ctx.width(Root));
+  }
+  if (Op == SymOp::Add &&
+      Ctx.numOperands(Root) <= detail::limits::kMaxProjectedBitWindowOperands) {
+    for (size_t J = 0; J < Ctx.numOperands(Root); ++J) {
+      const auto Neg = Ctx.operand(Root, J);
+      if (Ctx.op(Neg) != SymOp::Mul || Ctx.numOperands(Neg) != 2 ||
+          !Ctx.isConstOnes(Ctx.operand(Neg, 0)))
+        continue;
+      const auto B = Ctx.operand(Neg, 1);
+      for (size_t I = 0; I < Ctx.numOperands(Root); ++I) {
+        const auto A = Ctx.operand(Root, I);
+        if (A == Neg)
+          continue;
+        if (factorBitwiseShift(Ctx, A, Budget, Storage, B) != B &&
+            factorBitwiseShift(Ctx, B, Budget, Storage, A) != A)
+          continue;
+        const size_t Count = Ctx.numOperands(Root);
+        if (Count > Storage / sizeof(SymRef) || !Budget.canConsume(Count))
+          return Root;
+        Budget.consume(Count);
+        Storage -= Count * sizeof(SymRef);
+        llvm::SmallVector<SymRef, 8> Rest;
+        for (SymRef R : Ctx.operands(Root))
+          if (R != Neg && R != A)
+            Rest.push_back(R);
+        return Rest.empty() ? Ctx.mkZero(Ctx.width(Root)) : Ctx.mkAdd(Rest);
+      }
+    }
+  }
+  return factorBitwiseShift(Ctx, Root, Budget, Storage);
+}
+
 SymRef foldObservedWindow(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
                           size_t &Storage) {
   if (Budget.exhausted() || !Budget.canConsume(1) || Storage < 128)
     return Root;
+  if (auto Shifted = foldShiftedBits(Ctx, Root, Budget, Storage);
+      Shifted != Root)
+    return Shifted;
   if (SymRef Parity = foldProductParity(Ctx, Root, Budget, Storage);
       Parity != Root)
     return Parity;
@@ -374,6 +486,31 @@ SymRef foldObservedWindow(SymContext &Ctx, SymRef Root, WorkBudget &Budget,
         return doesNotGrow(Ctx, Window, Root) ? Window : Root;
       }
     }
+  }
+  const SymOp Outer = Ctx.op(Root);
+  if (Outer == SymOp::LShr || Outer == SymOp::AShr) {
+    const SymRef Inner = Ctx.operand(Root, 0);
+    const SymOp Op = Ctx.op(Inner);
+    if (Op != SymOp::LShr && (Op != SymOp::AShr || Outer != SymOp::AShr))
+      return Root;
+    const SymRef A = Ctx.operand(Inner, 1), B = Ctx.operand(Root, 1);
+    if (!Ctx.isConst(A) || !Ctx.isConst(B))
+      return Root;
+    // Both literal counts in a surviving shift are positive and below the
+    // value width. A logical inner shift therefore clears the sign bit.
+    const unsigned Width = Ctx.width(Root);
+    const size_t Words = llvm::APInt::getNumWords(Width);
+    if (Words > Storage / sizeof(uint64_t) || !Budget.consume(1 + Words))
+      return Root;
+    Storage -= Words * sizeof(uint64_t);
+    const uint64_t Total =
+        Ctx.constWords(A).front() + Ctx.constWords(B).front();
+    const SymRef Source = Ctx.operand(Inner, 0);
+    if (Op == SymOp::LShr)
+      return Total >= Width ? Ctx.mkZero(Width)
+                            : Ctx.mkLShr(Source, Ctx.mkConst(Width, Total));
+    return Ctx.mkAShr(Source,
+                      Ctx.mkConst(Width, std::min<uint64_t>(Total, Width - 1)));
   }
   if (Ctx.op(Root) != SymOp::And || Ctx.numOperands(Root) < 2 ||
       !Ctx.isConst(Ctx.operand(Root, 0)))
@@ -2415,6 +2552,17 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
         isReconstructedProgression(Ctx, R, Budget))
       recordReconstructedProgression(Ctx, Rebuilt, Budget, RefinementStorage);
 
+    // A rewritten child can conceal identical shifted operands on the other
+    // side of a cancellation. Check that complete original relation first.
+    if (Rebuilt != R) {
+      auto Original = foldShiftedBits(Ctx, R, Budget, RefinementStorage);
+      if (Original != R) {
+        if (auto Finished = Solved.lookup(Original.index()))
+          Original = Finished;
+        if (readingScore(Ctx, Original) < readingScore(Ctx, Rebuilt))
+          Rebuilt = Original;
+      }
+    }
     RebuiltInput = Rebuilt;
     if (hasCompletedResidueReading(Ctx, R, Budget, true)) {
       // These nodes were just emitted from an exact observed-word proof.

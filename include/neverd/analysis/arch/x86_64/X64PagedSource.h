@@ -30,6 +30,26 @@ enum class X64PagedExit : uint64_t {
   DeviceUnavailable = 22,
   /// Resume the retained event before executing another instruction.
   EventBudgetExhausted = 23,
+  /// Internal only. The register-only epilogue is staged; the paged executor
+  /// must qualify the original CPL and controls before committing any state.
+  RegisterTransfer = 24,
+  /// Internal; original bytes identify the register-only operation.
+  EntrySystem = 25,
+  /// No matching dynamic observation or target CPU binding. No retirement.
+  InputRequired = 26,
+  /// Completed external ordering and speculation-control effects.
+  LoadFence = 27,
+  ObservedMSRWrite = 28,
+  /// Completed STI. The producer owns event arbitration at this boundary.
+  InterruptWindow = 29,
+  InterruptShadow = 30,
+  PrefetchHint = 31,
+  DescriptorQuery = 32,
+  /// Notify the local APIC owner before the next instruction, even if
+  /// unchanged.
+  TaskPriorityWrite = 33,
+  /// A nondebug entry enabled execution breakpoints or general detect.
+  DebugControlsChanged = 34,
 };
 
 /// Progress of the last runtime operation, independent of its final status.
@@ -54,6 +74,8 @@ inline constexpr const char *kX64PagedDebugAccessName =
 inline constexpr uint64_t kX64PagedStackAccess = 8;
 /// Attach SSE preflight to the same single 16-byte operand callback.
 inline constexpr uint64_t kX64PagedSseAccess = 32;
+/// An aligned legacy vector operand has an architectural 16-byte #GP check.
+inline constexpr uint64_t kX64PagedAlignedSseAccess = 128;
 inline constexpr uint64_t kX64PagedRepeatSource = 1;
 inline constexpr uint64_t kX64PagedRepeatDestination = 2;
 inline constexpr uint64_t kX64PagedRepeatCompare = 4;
@@ -94,7 +116,34 @@ enum class X64PagedAccess : uint64_t {
   /// Bit 3 and bit 5 are access flags; neither may be part of a kind identity.
   /// Only debug v2 source bodies publish this observation.
   BranchDecision = 64,
+  /// Locked scalar operand. Size carries the byte width and the audited
+  /// operation.
+  /// CMPXCHG packs the expected and replacement words consecutively in the
+  /// payload.
+  Locked = 65,
+  /// Address transports the previously loaded 16-bit selector.
+  VerifyWrite = 66,
+  /// Address is a hint only. It does not trigger a data access.
+  WritePrefetch = 67,
+  /// ENDBR64 retires against the CET tracker for the current privilege.
+  EndBranch = 68,
 };
+
+enum class X64PagedLocked : uint8_t {
+  Add,
+  Exchange,
+  CompareExchange,
+  And,
+  Or,
+  Xor,
+  SetBit,
+  ResetBit,
+  ToggleBit
+};
+
+constexpr uint64_t x64PagedLockedSize(unsigned Width, X64PagedLocked Op) {
+  return Width | (uint64_t(Op) << 8);
+}
 
 struct X64PagedExchange {
   // Scalar bodies use only Value; legacy SSE uses the contiguous 16-byte

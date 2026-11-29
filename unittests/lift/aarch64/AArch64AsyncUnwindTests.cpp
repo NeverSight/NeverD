@@ -12,12 +12,15 @@
 #include "neverd/backend/codegen/MachO/MachOSigner.h"
 #include "neverd/backend/codegen/PatchObject.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/loader/DWARF/AArch64ReturnAddressState.h"
 #include "neverd/loader/Loader.h"
 #include "neverd/loader/MachO/CompactUnwind.h"
 #include "neverd/loader/MachO/FunctionBody.h"
 #include "neverd/loader/ReturnAddressSigning.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/AArch64Literal.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/DwarfEH.h"
 #include "neverd/support/TargetCodegenInfo.h"
 
@@ -33,11 +36,13 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -239,6 +244,60 @@ void checkLanguageLandingPads(
   }
   EXPECT_TRUE(Catch);
   EXPECT_TRUE(Cleanup);
+}
+// Interrupt each distinct unwind row while the fixture's spill frame is live.
+// The frame slide is the same for its current and historical numeric addresses.
+void checkSpillRows(llvm::ArrayRef<AArch64RecoveredUnwindRow> Rows,
+                    ExceptionAddressRange Range, llvm::ArrayRef<va_t> Signs,
+                    llvm::ArrayRef<va_t> OldSigns, unsigned &Checked) {
+  unsigned LiveRows = 0;
+  for (const auto &Row : Rows) {
+    if (!Row.StackOffset || *Row.StackOffset >= 0)
+      continue;
+    SCOPED_TRACE(Row.CodeOffset);
+    ++LiveRows;
+    if (Row.Signing.State) {
+      ASSERT_TRUE(Row.Signing.State->SigningPC);
+      ASSERT_TRUE(llvm::is_contained(Signs, *Row.Signing.State->SigningPC));
+      const auto Plan = prepareDarwinArm64eSystemCaller(Row, Range, Range.End);
+      ASSERT_TRUE(Plan);
+      EXPECT_EQ(Plan->Frame.SigningPC,
+                *Row.Signing.State->SigningPC + Range.size());
+      ++Checked;
+      continue;
+    }
+    ASSERT_TRUE(Row.LiveSigningModifier);
+    const auto &Live = *Row.LiveSigningModifier;
+    EXPECT_TRUE(llvm::equal(Live.SigningPCs, Signs));
+    std::array<va_t, aarch64_unwind::kRegisters> GPRs{};
+    std::array<uint8_t, kJoinStackBytes> Stack{};
+    const bool HasGPR = Live.Register < GPRs.size();
+    ASSERT_TRUE(HasGPR || Live.CFASlot);
+    size_t Offset = 0;
+    if (Live.CFASlot) {
+      ASSERT_GE(*Live.CFASlot, *Row.StackOffset);
+      Offset = size_t(*Live.CFASlot - *Row.StackOffset);
+      ASSERT_LE(Offset + sizeof(va_t), Stack.size());
+    }
+    const auto Resolve = [&](va_t PC) {
+      if (HasGPR)
+        GPRs[Live.Register] = PC + Range.size();
+      if (Live.CFASlot)
+        writeLE<va_t>(Stack.data() + Offset, PC + Range.size());
+      return prepareDarwinArm64eSystemCaller(Row, Range, Range.End, GPRs,
+                                             Stack);
+    };
+    for (va_t PC : Signs) {
+      const auto Plan = Resolve(PC);
+      ASSERT_TRUE(Plan);
+      EXPECT_EQ(Plan->Frame.SigningPC, PC + Range.size());
+      ++Checked;
+    }
+    for (va_t PC : OldSigns)
+      if (!llvm::is_contained(Signs, PC))
+        EXPECT_FALSE(Resolve(PC));
+  }
+  EXPECT_GT(LiveRows, 0U);
 }
 #endif
 
@@ -858,57 +917,1008 @@ TEST(AArch64AsyncUnwind, SignalReturnResumesCallerWithRecoveredVectorLanes) {
 #endif
 }
 
-TEST(AArch64LiftedImage, RegisterSigningAddressRequiresLocalUsesOnEveryPath) {
+void checkJoinedSigningModifiers(bool LoopExits) {
 #if defined(__APPLE__) && defined(__aarch64__)
   llvm::SmallString<128> Dir;
   ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory(kDirectory, Dir));
   const std::filesystem::path Root(Dir.str().str());
   auto Cleanup = llvm::scope_exit([&] { std::filesystem::remove_all(Root); });
   const auto Source = (Root / kFrameSource).string();
-  const auto Input = (Root / kOriginal).string();
-  const auto Output = (Root / kPublished).string();
-  std::ofstream(Source) << kSigningAddressBody;
-  const char *const Uses[] = {nullptr, kSigningAddressCopy,
-                              kSigningAddressStore};
-  unsigned Refused = 0, Published = 0;
-  for (const char *Escape : Uses) {
-    SCOPED_TRACE(Escape ? Escape : kOriginal);
-    llvm::SmallVector<llvm::StringRef> Args{kCompiler, kTargetFlag, kTarget,
-                                            kDylib};
-    if (Escape)
-      Args.push_back(Escape);
-    Args.append({Source, kOutput, Input});
-    ASSERT_EQ(llvm::sys::ExecuteAndWait(kCompiler, Args), 0);
-    auto Image = Loader::create(BinaryFormat::MachO)->load(Input);
-    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
-    llvm::LLVMContext Context;
-    PipelineOptions Options;
-    Options.PatchMode = true;
-    Options.EmitDumpOutput = false;
-    auto Result = Pipeline().run(*Image, Context, Options);
-    if (!Result.Success) {
-      ASSERT_NE(Escape, nullptr) << Result.Error;
-      EXPECT_TRUE(llvm::StringRef(Result.Error).contains(kStaleSigningAddress))
-          << Result.Error;
-      EXPECT_FALSE(std::filesystem::exists(Output));
-      ++Refused;
-      continue;
+  const char *Export = std::getenv(kJoinedModelExport);
+  unsigned Published = 0, Refused = 0, ModelCases = 0, VerifiedRows = 0,
+           ResolvedPCs = 0, VerifiedIslands = 0, StackPCs = 0, SharedExits = 0,
+           RejectedExitRows = 0, SpillSnapshots = 0, CrossSlotSnapshots = 0,
+           CrossExitRows = 0, NestedExitRows = 0, NestedBackedges = 0,
+           NestedExitSnapshots = 0, NestedModelBodies = 0;
+  unsigned LoopRows = 0, EdgeSnapshots = 0, TerminalSnapshots = 0;
+  std::string Calls, Bodies;
+  constexpr auto Word = aarch64::kInsnSize;
+  enum Use { Common, Distinct, Local, Returns, Refuse };
+  struct NestedLoop {
+    unsigned Slots;
+    bool ThirdOnly;
+    bool SetsFlags;
+  };
+  using EdgeSlots = std::array<unsigned, kLoopExitMarkers.size()>;
+  struct Case {
+    const char *Flag;
+    Use Behavior;
+    const char *Copy = nullptr;
+    const char *Save = nullptr;
+    const char *Reload = nullptr;
+    std::optional<unsigned> ValidExits = std::nullopt;
+    unsigned ValidSlots = 0;
+    int Carry = kCrossIgnoreCarry;
+    std::optional<NestedLoop> Loop = std::nullopt;
+    std::optional<EdgeSlots> SlotsAtEdges = std::nullopt;
+    const char *Repair = nullptr;
+  };
+  constexpr auto ThreeExitCase =
+      [](const char *Flag, unsigned Exits, unsigned Slots, int Carry,
+         std::optional<NestedLoop> Loop = std::nullopt) {
+        return Case{.Flag = Flag,
+                    .Behavior = Exits == kCrossAllExits ? Distinct : Refuse,
+                    .ValidExits = Exits,
+                    .ValidSlots = Slots,
+                    .Carry = Carry,
+                    .Loop = Loop};
+      };
+  constexpr Case Cases[] = {
+      {kJoinAddZero, Distinct},
+      {kJoinSubZero, Distinct},
+      {kJoinShiftedZero, Distinct},
+      {kJoinKeepLR, Distinct},
+      {kJoinTwoCommon, Common},
+      {kJoinTwoDistinct, Distinct},
+      {kJoinSpill, Distinct},
+      {kJoinSpillClear, Distinct},
+      {kJoinSpillArms, Distinct},
+      {kJoinSpillPartial, Refuse},
+      {kJoinSpillAlias, Refuse},
+      {kJoinSpillReused, Refuse},
+      {kJoinSpillOverwrite, Refuse},
+      {kJoinHalfCopy, Refuse},
+      {kJoinAdjustedCopy, Refuse},
+      {kJoinTwoWrong, Refuse},
+      {kJoinForwardStore, Distinct},
+      {kJoinForwardReturn, Returns},
+      {kJoinFarStore, Distinct},
+      {kJoinFarReturn, Returns},
+      {kJoinLimitStore, Distinct},
+      {kJoinForwardScope, Refuse},
+      {kJoinForwardConflict, Refuse},
+      {kJoinCommon, Common},
+      {kJoinDistinct, Distinct},
+      {kJoinCopyPage, Distinct},
+      {kJoinLocal, Local},
+      {kJoinReturn, Returns},
+      {kJoinScratch, Distinct},
+      {kJoinPressureStore, Distinct},
+      {kJoinPressureReturn, Returns},
+      {kJoinPressurePrefix, Distinct},
+      {kJoinPressureConflict, Refuse},
+      {kJoinPressureScope, Refuse},
+      {kJoinUnknown, Refuse},
+      {kJoinCrossed, Refuse},
+      {kJoinSwapped, Refuse},
+      {kJoinOverwrite, Refuse},
+      {kJoinClobber, Refuse},
+      {kJoinWrongKey, Refuse},
+#define COMBINED_SIGNING_CASE(Copy, Slot, Mode, Behavior)                      \
+  {kCombined##Mode, Behavior, kCombined##Copy, kCombinedSave##Slot,            \
+   kCombinedLoad##Slot},
+#include "AArch64CombinedSigningFixtures.def"
+#define CROSS_BLOCK_CASE(Name, Flag, Exits, Slots, Carry)                      \
+  ThreeExitCase(Flag, Exits, Slots, Carry),
+#include "AArch64CrossBlockSigningFixtures.def"
+#define NESTED_SIGNING_CASE(Flag, SharedExits, ThirdExits, AtLoop, AtEnd,      \
+                            Flags)                                             \
+  ThreeExitCase(Flag, SharedExits, AtEnd, kCrossIgnoreCarry,                   \
+                NestedLoop{AtLoop, false, Flags}),                             \
+      ThreeExitCase(Flag, ThirdExits, AtEnd, kCrossIgnoreCarry,                \
+                    NestedLoop{AtLoop, true, Flags}),
+#include "AArch64NestedSigningFixtures.def"
+  };
+  constexpr auto LoopExitCase = [](const char *Flag, const char *Repair,
+                                   unsigned Exits, unsigned Terminal,
+                                   EdgeSlots Slots) {
+    return Case{.Flag = Flag,
+                .Behavior = Exits == kCrossAllExits ? Distinct : Refuse,
+                .ValidExits = Exits,
+                .ValidSlots = Terminal,
+                .SlotsAtEdges = Slots,
+                .Repair = Repair};
+  };
+  constexpr Case LoopCases[] = {
+#define LOOP_EXIT_CASE(Option, Exits, Terminal, ...)                           \
+  LoopExitCase(Option, nullptr, Exits, Terminal, {__VA_ARGS__}),
+#include "AArch64LoopExitSigningFixtures.def"
+#define INDEX_EXIT_CASE(Option, Repair, Exits, Terminal, ...)                  \
+  LoopExitCase(Option, Repair, Exits, Terminal, {__VA_ARGS__}),
+#include "AArch64JoinedIndexFixtures.def"
+#define FRAGMENT_EXIT_CASE(Option, Exits, Terminal, ...)                       \
+  LoopExitCase(Option, kFragmentLoop, Exits, Terminal, {__VA_ARGS__}),
+#include "AArch64OverlappingSpillFixtures.def"
+  };
+  const auto SelectedCases =
+      LoopExits ? llvm::ArrayRef(LoopCases) : llvm::ArrayRef(Cases);
+  const auto NestedBody =
+      llvm::formatv(kNestedLoopBody, kNestedSnapshotWord).str();
+  for (bool KeyB : {false, true})
+    for (auto [Flag, Behavior, Copy, Save, Reload, ValidExits, ValidSlots,
+               Carry, Loop, SlotsAtEdges, Repair] : SelectedCases) {
+      const bool ThirdOnly = Loop && Loop->ThirdOnly;
+      const bool DualExit =
+          Copy || Flag == kJoinTwoCommon || Flag == kJoinTwoDistinct;
+      const bool Forward =
+          Flag == kJoinForwardStore || Flag == kJoinForwardReturn;
+      const bool Far = Flag == kJoinFarStore || Flag == kJoinFarReturn;
+      const bool Limit = Flag == kJoinLimitStore;
+      const bool Pressure =
+          Forward || Far || Limit || Flag == kJoinPressureStore ||
+          Flag == kJoinPressureReturn || Flag == kJoinPressurePrefix;
+      if (ValidExits) {
+        const llvm::StringRef Body = SlotsAtEdges
+                                         ? llvm::StringRef(kLoopExitBody)
+                                     : Loop ? llvm::StringRef(NestedBody)
+                                            : llvm::StringRef();
+        std::ofstream Out(Source);
+        if (Repair)
+          Out << (Repair == kFragmentLoop ? kFragmentPrelude
+                                          : kJoinedIndexPrelude);
+        Out << llvm::formatv(kCrossBlockBody, kCrossSnapshotWord,
+                             ThirdOnly ? llvm::StringRef() : Body,
+                             ThirdOnly ? Body : llvm::StringRef(),
+                             (Loop || SlotsAtEdges)
+                                 ? llvm::StringRef(kNestedReturnedPair)
+                                 : llvm::StringRef())
+                   .str();
+      } else if (Copy)
+        std::ofstream(Source)
+            << llvm::formatv(kCombinedBody, Copy, Save, Reload).str();
+      else
+        std::ofstream(Source) << kJoinedSigningBody;
+      SCOPED_TRACE(Copy ? Copy : Flag);
+      SCOPED_TRACE(Save ? Save : Flag);
+      SCOPED_TRACE(Flag);
+      SCOPED_TRACE(Repair ? Repair : Flag);
+      SCOPED_TRACE(ThirdOnly);
+      SCOPED_TRACE(KeyB);
+      std::string Input = (Root / kOriginal).string();
+      llvm::SmallVector<llvm::StringRef> Args{kCompiler, kTargetFlag, kTarget,
+                                              kDylib, Flag};
+      if (Repair)
+        Args.push_back(Repair);
+      if (KeyB)
+        Args.push_back(kSigningAddressKeyB);
+      Args.append({Source, kOutput, Input});
+      ASSERT_EQ(llvm::sys::ExecuteAndWait(kCompiler, Args), 0);
+      auto Reader = Loader::create(BinaryFormat::MachO);
+      auto Image = Reader->load(Input);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      const auto *Entry = Image->findSymbol(kSignalTickSymbol);
+      ASSERT_NE(Entry, nullptr);
+      const va_t SourceOwner = Entry->Addr;
+      va_t Owner = SourceOwner;
+      llvm::SmallVector<va_t, 2> Original, HistoricalSigns;
+      const auto Inspect = [&] {
+        const auto *Frame = Image->ExceptionMetadata.findFunction(Owner);
+        ASSERT_NE(Frame, nullptr);
+        auto Body = machOLiftedSource(*Image, Owner, Frame->CodeRange.End);
+        ASSERT_TRUE(Body && !Body->ForwardTarget);
+        Decoder Decode;
+        ASSERT_TRUE(Decode.init(*Image));
+        llvm::SmallVector<va_t, 2> Signs;
+        llvm::SmallVector<va_t, 2> Auths;
+        llvm::SmallVector<std::pair<va_t, va_t>> Branches;
+        std::optional<va_t> Snapshot, Backedge;
+        std::array<std::optional<va_t>, kLoopExitMarkers.size()> Edges{};
+        const bool Split = Pressure && !Original.empty();
+        for (size_t Offset = 0; Offset < Body->Bytes.size(); Offset += Word) {
+          DecodedInsn I{};
+          ASSERT_EQ(Decode.decodeOne(Body->Bytes.data() + Offset, Word,
+                                     Owner + Offset, I),
+                    int(Word));
+          if (ValidExits) {
+            const auto Bits = readLE<uint32_t>(I.Raw->bytes);
+            if (SlotsAtEdges)
+              for (auto [Index, Marker] : llvm::enumerate(kLoopExitMarkers))
+                if (Bits == Marker) {
+                  ASSERT_FALSE(Edges[Index]);
+                  Edges[Index] = Owner + Offset;
+                }
+            if (Bits == kCrossSnapshotWord) {
+              ASSERT_FALSE(Snapshot);
+              Snapshot = Owner + Offset;
+            } else if (Loop && Bits == kNestedSnapshotWord) {
+              ASSERT_FALSE(Backedge);
+              Backedge = Owner + Offset;
+            }
+          }
+          if (Split && I.Id == AARCH64_INS_B) {
+            const auto &D = I.Raw->detail->aarch64;
+            if (D.op_count == 1 && D.operands[0].type == AARCH64_OP_IMM)
+              Branches.emplace_back(Owner + Offset, va_t(D.operands[0].imm));
+          }
+          if (I.Id == (KeyB ? AARCH64_INS_PACIBSPPC : AARCH64_INS_PACIASPPC))
+            Signs.push_back(Owner + Offset);
+          if ((Flag == kCombinedWrongKey &&
+               I.Id ==
+                   (KeyB ? AARCH64_INS_AUTIASPPC : AARCH64_INS_AUTIBSPPC)) ||
+              I.Id == (KeyB ? AARCH64_INS_AUTIBSPPC : AARCH64_INS_AUTIASPPC) ||
+              I.Id == (KeyB ? AARCH64_INS_RETABSPPC : AARCH64_INS_RETAASPPC)) {
+            ASSERT_NE(I.Raw, nullptr);
+            ASSERT_NE(I.Raw->detail, nullptr);
+            if (Split)
+              EXPECT_EQ(I.Raw->detail->aarch64.operands[0].type,
+                        AARCH64_OP_IMM);
+            Auths.push_back(Owner + Offset);
+          }
+        }
+        ASSERT_EQ(Auths.size(), ValidExits          ? kCrossExits
+                                : Split || DualExit ? 2u
+                                                    : 1u);
+        if (SlotsAtEdges)
+          LoopRows += Auths.size();
+        else if (Loop)
+          NestedExitRows += Auths.size();
+        else if (ValidExits)
+          CrossExitRows += Auths.size();
+        if (DualExit && Behavior != Refuse)
+          SharedExits += Auths.size();
+        ASSERT_EQ(Signs.size(), Behavior == Common ? 1u : 2u);
+        constexpr auto MaxDistance =
+            kAArch64PAuthLRImmMask * kAArch64PAuthLRScale;
+        if (Original.empty()) {
+          // Mixed-entry fixtures store an identical numerical byte from the
+          // wrong signer. Only its provenance can distinguish the two paths.
+          if (Repair == kFragmentLoop)
+            EXPECT_EQ(Signs.front() >> kFragmentForeignByteShift,
+                      Signs.back() >> kFragmentForeignByteShift);
+          if (Forward)
+            EXPECT_LT(Auths.front(), Signs.front());
+          if (Far)
+            EXPECT_GT(Auths.front() - Signs.front(), MaxDistance);
+          if (Limit)
+            EXPECT_EQ(Auths.front() - Signs.front(), MaxDistance);
+          Original = Signs;
+        }
+        auto Rows = recoverDarwinAArch64Unwind(*Image, *Frame);
+        ASSERT_TRUE(bool(Rows)) << llvm::toString(Rows.takeError());
+        std::optional<unsigned> InstalledModifier;
+        if (SlotsAtEdges && Owner != SourceOwner) {
+          // Read the physical modifier from the installed instructions,
+          // independently of the unwind rows that will consume the snapshot.
+          for (va_t PC : Signs) {
+            ASSERT_LE(PC - Owner + 2 * Word, Body->Bytes.size());
+            const auto Setup =
+                readLE<uint32_t>(Body->Bytes.data() + (PC - Owner) + Word);
+            ASSERT_EQ(aarch64::decodePCRelativeAddress(Setup, PC + Word), PC);
+            const unsigned R = Setup & aarch64::kRdMask;
+            ASSERT_LT(R, aarch64_unwind::kRegisters);
+            if (InstalledModifier)
+              ASSERT_EQ(*InstalledModifier, R);
+            InstalledModifier = R;
+          }
+          for (va_t PC : Auths) {
+            const auto Auth =
+                readLE<uint32_t>(Body->Bytes.data() + (PC - Owner));
+            EXPECT_EQ((Auth >> kAArch64PAuthLRImmShift) &
+                          kAArch64PAuthLRRegMask,
+                      *InstalledModifier);
+          }
+        }
+        const auto CheckSnapshot = [&](std::optional<va_t> At, unsigned Slots) {
+          ASSERT_TRUE(At);
+          SCOPED_TRACE(*At);
+          const auto Range = Frame->CodeRange;
+          const auto &Row = aarch64UnwindRowAt(*Rows, *At - Owner);
+          ASSERT_EQ(Row.StackOffset, -int(kJoinStackBytes));
+          // The source clears its register copies. Its valid cells retain the
+          // original address even after publication. Use the other admissible
+          // PC in stale cells, and the relocated PC in the installed register.
+          for (auto [Index, Sign] : llvm::enumerate(Signs)) {
+            const va_t Slid = Sign + Range.size();
+            const va_t Visible = Original[Index] + Range.size();
+            const va_t Other =
+                (Index ? Original.front() : Original.back()) + Range.size();
+            std::array<uint8_t, kJoinStackBytes> Stack{};
+            writeLE<va_t>(Stack.data() + kCrossPrimaryOffset,
+                          Slots & kCrossPrimarySlot ? Visible : Other);
+            writeLE<va_t>(Stack.data() + kCrossBackupOffset,
+                          Slots & kCrossBackupSlot ? Visible : Other);
+            std::array<va_t, aarch64_unwind::kRegisters> GPRs{};
+            if (InstalledModifier) {
+              GPRs[*InstalledModifier] = Visible;
+              EXPECT_FALSE(prepareDarwinArm64eSystemCaller(
+                  Row, Range, Range.End, GPRs, Stack));
+              GPRs[*InstalledModifier] = Slid;
+            }
+            const llvm::ArrayRef<va_t> Available =
+                SlotsAtEdges ? llvm::ArrayRef(GPRs) : llvm::ArrayRef<va_t>();
+            const auto Plan = prepareDarwinArm64eSystemCaller(
+                Row, Range, Range.End, Available, Stack);
+            ASSERT_EQ(bool(Plan), Slots != 0);
+            if (Plan) {
+              EXPECT_EQ(Plan->Frame.SigningPC, Slid);
+              EXPECT_EQ(Plan->Frame.Signing, KeyB ? NDArm64eSignedIBWithCFAPC
+                                                  : NDArm64eSignedIAWithCFAPC);
+            }
+          }
+        };
+        if (SlotsAtEdges) {
+          ASSERT_NO_FATAL_FAILURE(CheckSnapshot(Snapshot, ValidSlots));
+          TerminalSnapshots += Signs.size();
+          for (auto [Edge, Slots] : llvm::zip(Edges, *SlotsAtEdges)) {
+            ASSERT_NO_FATAL_FAILURE(CheckSnapshot(Edge, Slots));
+            EdgeSnapshots += Signs.size();
+          }
+        } else if (ValidExits && Owner == SourceOwner) {
+          ASSERT_NO_FATAL_FAILURE(CheckSnapshot(Snapshot, ValidSlots));
+          if (Loop) {
+            NestedExitSnapshots += Signs.size();
+            ASSERT_NO_FATAL_FAILURE(CheckSnapshot(Backedge, Loop->Slots));
+            NestedBackedges += Signs.size();
+          } else {
+            CrossSlotSnapshots += Signs.size();
+          }
+        }
+        if (Behavior == Refuse) {
+          // A rejected image can still have one independently valid exit.
+          for (auto [Index, Auth] : llvm::enumerate(Auths)) {
+            const bool FirstValid =
+                Flag == kCombinedBadSP || Flag == kCombinedBadCopy ||
+                Flag == kCombinedLostLR || Flag == kCombinedCall ||
+                Flag == kCombinedResign || Flag == kCombinedWrongKey;
+            const bool Unsigned =
+                ValidExits ? (*ValidExits & (1u << Index)) != 0
+                           : Flag == kCombinedBrokenCFI ||
+                                 (Index == 0 && FirstValid) ||
+                                 (Index == 1 && Flag == kCombinedBadFirst);
+            if (SlotsAtEdges) {
+              // At AUT the source frame has already been released. Supply
+              // each admissible PC in the actual operand, even for a stale
+              // exit, and query the row before it can change the LR.
+              const auto Range = Frame->CodeRange;
+              const auto &Before =
+                  aarch64UnwindRowAt(*Rows, Auth - Range.Begin);
+              const auto Bits =
+                  readLE<uint32_t>(Body->Bytes.data() + (Auth - Owner));
+              const unsigned R =
+                  (Bits >> kAArch64PAuthLRImmShift) & kAArch64PAuthLRRegMask;
+              ASSERT_LT(R, aarch64_unwind::kRegisters);
+              ASSERT_EQ(bool(Before.LiveSigningModifier), Unsigned);
+              if (Unsigned) {
+                EXPECT_EQ(Before.LiveSigningModifier->Register, R);
+                EXPECT_EQ(Before.LiveSigningModifier->SigningPCs, Signs);
+              }
+              std::array<va_t, aarch64_unwind::kRegisters> GPRs{};
+              for (va_t Sign : Signs) {
+                GPRs[R] = Range.End + (Sign - Range.Begin);
+                const auto Plan = prepareDarwinArm64eSystemCaller(
+                    Before, Range, Range.End, GPRs);
+                ASSERT_EQ(bool(Plan), Unsigned);
+                if (Plan) {
+                  EXPECT_EQ(Plan->Frame.SigningPC, GPRs[R]);
+                  EXPECT_EQ(Plan->Frame.Signing,
+                            KeyB ? NDArm64eSignedIBWithCFAPC
+                                 : NDArm64eSignedIAWithCFAPC);
+                }
+              }
+            }
+            const auto &After =
+                aarch64UnwindRowAt(*Rows, Auth + Word - Frame->CodeRange.Begin)
+                    .Signing;
+            ASSERT_EQ(After.State.has_value(), Unsigned);
+            if (Unsigned)
+              EXPECT_EQ(After.State->Kind,
+                        dwarf_eh::AArch64RASigningKind::Unsigned);
+            else
+              EXPECT_EQ(After.Status, dwarf_eh::AArch64RAQueryStatus::Unknown);
+            ++RejectedExitRows;
+          }
+          return;
+        }
+        if (Copy || ValidExits) {
+          ASSERT_NO_FATAL_FAILURE(checkSpillRows(
+              *Rows, Frame->CodeRange, Signs, HistoricalSigns, SpillSnapshots));
+          HistoricalSigns.append(Signs);
+        }
+        if (Owner == SourceOwner &&
+            (Copy || Flag == kJoinSpillClear || Flag == kJoinSpillArms)) {
+          const auto StackOnly = llvm::find_if(*Rows, [](const auto &Row) {
+            return Row.LiveSigningModifier &&
+                   Row.LiveSigningModifier->CFASlot &&
+                   Row.LiveSigningModifier->Register ==
+                       aarch64_unwind::kRegisters;
+          });
+          ASSERT_NE(StackOnly, Rows->end());
+          std::array<uint8_t, kJoinStackBytes> Stack{};
+          ASSERT_TRUE(StackOnly->StackOffset);
+          const auto Offset = *StackOnly->LiveSigningModifier->CFASlot -
+                              *StackOnly->StackOffset;
+          ASSERT_GE(Offset, 0);
+          ASSERT_LE(size_t(Offset) + sizeof(va_t), Stack.size());
+          const auto Range = Frame->CodeRange;
+          EXPECT_FALSE(
+              prepareDarwinArm64eSystemCaller(*StackOnly, Range, Range.End));
+          EXPECT_FALSE(prepareDarwinArm64eSystemCaller(*StackOnly, Range,
+                                                       Range.End, {}, Stack));
+          for (va_t Sign : Signs) {
+            const va_t Slid = Range.End + Sign - Range.Begin;
+            writeLE<va_t>(Stack.data() + Offset, Slid);
+            const auto Plan = prepareDarwinArm64eSystemCaller(
+                *StackOnly, Range, Range.End, {}, Stack);
+            ASSERT_TRUE(Plan);
+            EXPECT_EQ(Plan->Frame.SigningPC, Slid);
+            EXPECT_FALSE(prepareDarwinArm64eSystemCaller(
+                *StackOnly, Range, Range.End, {},
+                llvm::ArrayRef(Stack).take_front(Offset + sizeof(Slid) - 1)));
+            ++StackPCs;
+          }
+        }
+        for (auto PC : Signs) {
+          const auto &Row =
+              aarch64UnwindRowAt(*Rows, PC + Word - Frame->CodeRange.Begin)
+                  .Signing;
+          ASSERT_TRUE(Row.State);
+          EXPECT_EQ(Row.State->SigningPC, PC);
+          ++VerifiedRows;
+        }
+        const auto Range = Frame->CodeRange;
+        llvm::SmallVector<va_t, 2> Selected;
+        for (va_t Auth : Auths) {
+          const auto &Before = aarch64UnwindRowAt(*Rows, Auth - Range.Begin);
+          if (Split) {
+            ASSERT_TRUE(Before.Signing.State);
+            ASSERT_TRUE(Before.Signing.State->SigningPC);
+            const auto Signer = *Before.Signing.State->SigningPC;
+            Selected.push_back(Signer);
+            const auto Bits =
+                readLE<uint32_t>(Body->Bytes.data() + (Auth - Owner));
+            const auto Distance =
+                ((Bits >> kAArch64PAuthLRImmShift) & kAArch64PAuthLRImmMask) *
+                kAArch64PAuthLRScale;
+            EXPECT_EQ(Auth - Distance, Signer);
+            if (Forward || ((Far || Limit) && Signer == Signs.front())) {
+              EXPECT_TRUE(llvm::is_contained(
+                  Branches,
+                  std::pair(Signer + Word,
+                            Auth + (Behavior == Returns ? Word : 2 * Word))));
+              const auto Incoming = llvm::find_if(
+                  Branches, [&](auto Edge) { return Edge.second == Auth; });
+              ASSERT_NE(Incoming, Branches.end());
+              const auto &Dispatch =
+                  aarch64UnwindRowAt(*Rows, Incoming->first - Owner);
+              ASSERT_TRUE(Dispatch.Signing.State);
+              EXPECT_EQ(Dispatch.Signing.State->SigningPC, Signer);
+              if (Behavior != Returns) {
+                EXPECT_TRUE(llvm::is_contained(
+                    Branches, std::pair(Auth + Word, Incoming->first + Word)));
+                const auto &Resume =
+                    aarch64UnwindRowAt(*Rows, Incoming->first + Word - Owner);
+                ASSERT_TRUE(Resume.Signing.State);
+                EXPECT_EQ(Resume.Signing.State->Kind,
+                          dwarf_eh::AArch64RASigningKind::Unsigned);
+              }
+              ++VerifiedIslands;
+            }
+            const auto Plan =
+                prepareDarwinArm64eSystemCaller(Before, Range, Range.End);
+            ASSERT_TRUE(Plan);
+            EXPECT_EQ(Plan->Frame.SigningPC,
+                      Range.End + (Signer - Range.Begin));
+            EXPECT_EQ(Plan->Frame.Signing, KeyB ? NDArm64eSignedIBWithCFAPC
+                                                : NDArm64eSignedIAWithCFAPC);
+          } else if (Signs.size() == 1) {
+            ASSERT_TRUE(Before.Signing.State);
+            EXPECT_EQ(Before.Signing.State->SigningPC, Signs.front());
+          } else {
+            EXPECT_EQ(Before.Signing.Status,
+                      dwarf_eh::AArch64RAQueryStatus::Unknown);
+            ASSERT_TRUE(Before.LiveSigningModifier);
+            EXPECT_EQ(Before.LiveSigningModifier->SigningPCs, Signs);
+            std::array<va_t, aarch64_unwind::kRegisters> GPRs{};
+            const auto R = Before.LiveSigningModifier->Register;
+            ASSERT_LT(R, GPRs.size());
+            EXPECT_FALSE(
+                prepareDarwinArm64eSystemCaller(Before, Range, Range.End));
+            for (va_t Sign : Signs) {
+              GPRs[R] = Range.End + (Sign - Range.Begin);
+              auto Plan = prepareDarwinArm64eSystemCaller(Before, Range,
+                                                          Range.End, GPRs);
+              ASSERT_TRUE(Plan);
+              EXPECT_EQ(Plan->Frame.SigningPC, GPRs[R]);
+              EXPECT_EQ(Plan->Frame.Signing, KeyB ? NDArm64eSignedIBWithCFAPC
+                                                  : NDArm64eSignedIAWithCFAPC);
+              ++ResolvedPCs;
+            }
+          }
+          if (Behavior != Returns) {
+            const auto &After =
+                aarch64UnwindRowAt(*Rows, Auth + Word - Frame->CodeRange.Begin)
+                    .Signing;
+            ASSERT_TRUE(After.State);
+            EXPECT_EQ(After.State->Kind,
+                      dwarf_eh::AArch64RASigningKind::Unsigned);
+            ++VerifiedRows;
+          }
+        }
+        if (Split) {
+          llvm::sort(Selected);
+          EXPECT_EQ(Selected, Signs);
+        }
+        if (Export) {
+          if (SlotsAtEdges) {
+            Calls += llvm::formatv(kLoopExitModelCall, ModelCases,
+                                   int64_t(Original.front() - Owner),
+                                   int64_t(Original.back() - Owner))
+                         .str();
+          } else if (Loop) {
+            Calls +=
+                llvm::formatv(kNestedModelCall, ModelCases,
+                              int64_t(Original.front() - Owner),
+                              int64_t(Original.back() - Owner),
+                              unsigned(ThirdOnly), unsigned(Loop->SetsFlags))
+                    .str();
+            ++NestedModelBodies;
+          } else if (ValidExits)
+            Calls += llvm::formatv(kCrossModelCall, ModelCases,
+                                   int64_t(Original.front() - Owner),
+                                   int64_t(Original.back() - Owner), Carry)
+                         .str();
+          else
+            Calls +=
+                llvm::formatv(
+                    kJoinModelCall, ModelCases,
+                    int64_t(Original.front() - Owner),
+                    int64_t(Original.back() - Owner),
+                    unsigned(Behavior != Local),
+                    unsigned(Behavior != Returns && Behavior != Local),
+                    unsigned(Pressure), unsigned(Flag == kJoinPressurePrefix),
+                    unsigned(DualExit))
+                    .str();
+          Bodies += llvm::formatv(kSigningModelPage, branch::A64PageBytes,
+                                  Owner % branch::A64PageBytes)
+                        .str();
+          Bodies += llvm::formatv(kSigningModelLabel, ModelCases++).str();
+          auto Bytes = Body->Bytes;
+          while (!Bytes.empty()) {
+            const auto Bits = readLE<uint32_t>(Bytes.data());
+            size_t Run = Word;
+            while (Run < Bytes.size() &&
+                   readLE<uint32_t>(Bytes.data() + Run) == Bits)
+              Run += Word;
+            if (Run == Word)
+              Bodies += llvm::formatv(kSigningModelWord, Bits).str();
+            else
+              Bodies += llvm::formatv(kSigningModelFill, Run / Word, Word, Bits)
+                            .str();
+            Bytes = Bytes.drop_front(Run);
+          }
+        }
+      };
+      if (Behavior != Refuse || Copy || ValidExits)
+        ASSERT_NO_FATAL_FAILURE(Inspect());
+      llvm::SmallVector<const char *, 3> Outputs{kPublished,
+                                                 kRepublishedSigningImage};
+      if (ValidExits)
+        Outputs.push_back(kCrossDirectO2);
+      for (const char *Name : Outputs) {
+        SCOPED_TRACE(Name);
+        if (Name == kCrossDirectO2) {
+          Input = (Root / kOriginal).string();
+          Owner = SourceOwner;
+          Image = Reader->load(Input);
+          ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        }
+        auto Output = (Root / Name).string();
+        std::filesystem::remove(Output);
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.PatchMode = true;
+        Options.NoOpt = Name == kPublished;
+        Options.EmitDumpOutput = false;
+        auto Lifted = Pipeline().run(*Image, Context, Options);
+        if (!Lifted.Success && Behavior == Refuse) {
+          EXPECT_FALSE(std::filesystem::exists(Output));
+          ++Refused;
+          continue;
+        }
+        ASSERT_TRUE(Lifted.Success) << Lifted.Error;
+        MachOPatcher Patcher;
+        Patcher.setImageContext(&*Image);
+        const auto Patch =
+            Patcher.patch(Input, Output, *Lifted.LlvmModule, Image->Arch);
+        if (Behavior == Refuse) {
+          EXPECT_FALSE(Patch.Success);
+          EXPECT_FALSE(std::filesystem::exists(Output));
+          ++Refused;
+          continue;
+        }
+        ASSERT_TRUE(Patch.Success);
+        const auto Installed =
+            llvm::find_if(Patch.PatchedFunctions,
+                          [&](const auto &F) { return F.OriginalVA == Owner; });
+        ASSERT_NE(Installed, Patch.PatchedFunctions.end());
+        Owner = Installed->OwnerVA;
+        Image = Reader->load(Output);
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        Input = Output;
+        ASSERT_NO_FATAL_FAILURE(Inspect());
+        ++Published;
+      }
     }
-    MachOPatcher Patcher;
-    Patcher.setImageContext(&*Image);
-    const auto Patched =
-        Patcher.patch(Input, Output, *Result.LlvmModule, Image->Arch);
-    EXPECT_EQ(Patched.Success, !Escape);
-    EXPECT_EQ(std::filesystem::exists(Output), !Escape);
-    if (Patched.Success) {
-      ++Published;
-      ASSERT_TRUE(std::filesystem::remove(Output));
-    } else {
-      ++Refused;
-    }
+  if (Export) {
+    std::filesystem::create_directories(Export);
+    const auto Path = std::filesystem::path(Export) / kSigningModelFile;
+    std::ofstream Out(Path);
+    Out << kSigningModelBegin;
+    if (LoopExits)
+      Out << kLoopExitModelMacros;
+    Out << Calls << kSigningModelEnd;
+    if (LoopExits)
+      Out << kLoopExitModelTable;
+    Out << Bodies;
+    Out.close();
+    ASSERT_TRUE(Out);
+    testing::Test::RecordProperty(kSigningModelPath, Path.string());
   }
+  testing::Test::RecordProperty(kPublishedSigningUses, Published);
+  testing::Test::RecordProperty(kSigningRows, VerifiedRows);
+  testing::Test::RecordProperty(kSigningRefusals, Refused);
+  testing::Test::RecordProperty(kJoinedSnapshotCases, ResolvedPCs);
+  testing::Test::RecordProperty(kJoinVerifiedIslands, VerifiedIslands);
+  testing::Test::RecordProperty(kJoinedStackCases, StackPCs);
+  testing::Test::RecordProperty(kJoinedDualExits, SharedExits);
+  testing::Test::RecordProperty(kRejectedExitRows, RejectedExitRows);
+  testing::Test::RecordProperty(kSpillSnapshots, SpillSnapshots);
+  testing::Test::RecordProperty(kCrossExitRows, CrossExitRows);
+  testing::Test::RecordProperty(kCrossSlotSnapshots, CrossSlotSnapshots);
+  testing::Test::RecordProperty(kNestedRows, NestedExitRows);
+  testing::Test::RecordProperty(kNestedSnapshots, NestedBackedges);
+  testing::Test::RecordProperty(kNestedExitSnapshots, NestedExitSnapshots);
+  testing::Test::RecordProperty(kNestedBodies, NestedModelBodies);
+  if (LoopExits) {
+    testing::Test::RecordProperty(kLoopExitRows, LoopRows);
+    testing::Test::RecordProperty(kLoopEdgeSnapshots, EdgeSnapshots);
+    testing::Test::RecordProperty(kLoopTerminalSnapshots, TerminalSnapshots);
+  }
+  testing::Test::RecordProperty(kSigningModelCases, ModelCases);
+#else
+  GTEST_SKIP() << kUnavailable;
+#endif
+}
+
+TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
+  checkJoinedSigningModifiers(false);
+}
+
+TEST(AArch64LiftedImage, LoopExitSigningModifiersFollowEachPath) {
+  checkJoinedSigningModifiers(true);
+}
+
+TEST(AArch64LiftedImage, ObservableSigningAddressesKeepBothIdentities) {
+#if defined(__APPLE__) && defined(__aarch64__)
+  llvm::SmallString<128> Dir;
+  ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory(kDirectory, Dir));
+  const std::filesystem::path Root(Dir.str().str());
+  auto Cleanup = llvm::scope_exit([&] { std::filesystem::remove_all(Root); });
+  const auto Source = (Root / kFrameSource).string();
+  const auto Original = (Root / kOriginal).string();
+  std::ofstream(Source) << kSigningAddressBody;
+  const char *Export = std::getenv(kSigningModelExport);
+  std::string Calls, Bodies;
+  unsigned Published = 0, SignedRows = 0, ModelCases = 0, Refused = 0;
+  constexpr auto Word = aarch64::kInsnSize;
+  for (bool KeyB : {false, true})
+    for (const char *Use :
+         {static_cast<const char *>(nullptr), kSigningAddressCopy,
+          kSigningAddressStore, kSigningPairStore, kSigningAddressBoth,
+          kSigningAddressReturn, kSigningBeforeAuth, kSigningPagePair,
+          kSigningForwardReturn, kSigningForwardStore, kBothIPLive,
+          kAllSigningScratchLive, kLiveModifierCopy, kLiveFallthrough,
+          kLivePage, kSigningReturnAliases, kOtherModifierEntry}) {
+      SCOPED_TRACE(Use ? Use : kOriginal);
+      SCOPED_TRACE(KeyB);
+      const bool Fallthrough = Use == kLiveFallthrough;
+      const auto *Compiler = Fallthrough ? kCxxCompiler : kCompiler;
+      llvm::SmallVector<llvm::StringRef> Args{Compiler, kTargetFlag, kTarget,
+                                              kDylib};
+      if (KeyB)
+        Args.push_back(kSigningAddressKeyB);
+      if (Use)
+        Args.push_back(Use);
+      const bool OtherEntry = Use == kOtherModifierEntry;
+      const bool ForwardReturn =
+          Use == kSigningForwardReturn || Use == kSigningReturnAliases;
+      const bool IPPair = Use == kBothIPLive;
+      const bool LiveCopy = Use == kLiveModifierCopy;
+      const bool LivePage = Use == kLivePage;
+      const bool AllLive =
+          Use == kAllSigningScratchLive || LiveCopy || Fallthrough || LivePage;
+      const bool Refusal = OtherEntry;
+      const bool ForwardStore =
+          Use == kSigningForwardStore || IPPair || AllLive;
+      const bool Forward = ForwardReturn || ForwardStore;
+      const bool AuthReturn = Use == kSigningAddressReturn || ForwardReturn;
+      const bool Before = Use == kSigningBeforeAuth;
+      const bool Page = Use == kSigningPagePair || LivePage;
+      if (Use == kSigningReturnAliases)
+        Args.push_back(kSigningForwardReturn);
+      if (OtherEntry)
+        Args.push_back(kSigningAddressStore);
+      if (Use == kSigningPagePair)
+        Args.push_back(kSigningAddressBoth);
+      if (AllLive && Use != kAllSigningScratchLive)
+        Args.push_back(kAllSigningScratchLive);
+      if (IPPair || AllLive)
+        Args.push_back(kSigningForwardStore);
+      Args.append({Source, kOutput, Original});
+      ASSERT_EQ(llvm::sys::ExecuteAndWait(Compiler, Args), 0);
+      auto Reader = Loader::create(BinaryFormat::MachO);
+      auto Image = Reader->load(Original);
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      const auto *Public = Image->findSymbol(kSignalTickSymbol);
+      ASSERT_NE(Public, nullptr);
+      va_t Owner = Public->Addr;
+      const bool Returns = Use == kSigningAddressCopy ||
+                           Use == kSigningAddressBoth || AuthReturn || Before ||
+                           Page || ForwardStore;
+      const bool Stores =
+          Use == kSigningAddressStore || Use == kSigningPairStore ||
+          Use == kSigningAddressBoth || Before || Page || ForwardStore;
+      const auto ExportBody = [&](const BinaryImage &Candidate, va_t Entry,
+                                  va_t Observable) {
+        if (!Export || Refusal)
+          return;
+        const auto *F = Candidate.ExceptionMetadata.findFunction(Entry);
+        ASSERT_NE(F, nullptr);
+        auto Body = machOLiftedSource(Candidate, Entry, F->CodeRange.End);
+        ASSERT_TRUE(Body && !Body->ForwardTarget);
+        Calls += llvm::formatv(kSigningModelCall, ModelCases,
+                               int64_t(Observable - Entry), unsigned(Returns),
+                               unsigned(Stores),
+                               unsigned(AuthReturn || Before || ForwardStore),
+                               unsigned(Before || ForwardStore),
+                               unsigned(AllLive), unsigned(Fallthrough))
+                     .str();
+        if (Page || AllLive)
+          Bodies += llvm::formatv(kSigningModelPage, branch::A64PageBytes,
+                                  Entry % branch::A64PageBytes)
+                        .str();
+        Bodies += llvm::formatv(kSigningModelLabel, ModelCases++).str();
+        for (size_t Offset = 0; Offset < Body->Bytes.size(); Offset += Word)
+          Bodies += llvm::formatv(kSigningModelWord,
+                                  readLE<uint32_t>(Body->Bytes.data() + Offset))
+                        .str();
+      };
+      // The Apple-linked input determines the three instruction offsets; new
+      // instructions and data references are checked against it on each lift.
+      const auto *InputFrame = Image->ExceptionMetadata.findFunction(Owner);
+      ASSERT_NE(InputFrame, nullptr);
+      const auto InputBody =
+          machOLiftedSource(*Image, Owner, InputFrame->CodeRange.End);
+      ASSERT_TRUE(InputBody);
+      Decoder SourceDecode;
+      ASSERT_TRUE(SourceDecode.init(*Image));
+      std::optional<size_t> SourceSign, SourceAddress, SourceAuth;
+      for (size_t Offset = 0; Offset < InputBody->Bytes.size();
+           Offset += Word) {
+        DecodedInsn I{};
+        ASSERT_EQ(SourceDecode.decodeOne(InputBody->Bytes.data() + Offset, Word,
+                                         Owner + Offset, I),
+                  int(Word));
+        if (I.Id == (KeyB ? AARCH64_INS_PACIBSPPC : AARCH64_INS_PACIASPPC)) {
+          ASSERT_FALSE(SourceSign);
+          SourceSign = Offset;
+        } else if (I.Id == AARCH64_INS_ADR || I.Id == AARCH64_INS_ADRP) {
+          ASSERT_FALSE(SourceAddress);
+          SourceAddress = Offset;
+        } else if (I.Id ==
+                       (KeyB ? AARCH64_INS_AUTIBSPPC : AARCH64_INS_AUTIASPPC) ||
+                   I.Id ==
+                       (KeyB ? AARCH64_INS_RETABSPPC : AARCH64_INS_RETAASPPC)) {
+          ASSERT_FALSE(SourceAuth);
+          SourceAuth = Offset;
+        }
+      }
+      ASSERT_TRUE(SourceSign && SourceAddress && SourceAuth);
+      const auto SignOffset = *SourceSign;
+      ASSERT_NO_FATAL_FAILURE(ExportBody(*Image, Owner, Owner + SignOffset));
+      std::string Input = Original;
+      for (auto Name : {kPublished, kRepublishedSigningImage}) {
+        SCOPED_TRACE(Name);
+        const auto Output = (Root / Name).string();
+        llvm::LLVMContext Context;
+        PipelineOptions Options;
+        Options.PatchMode = true;
+        Options.NoOpt = Name == kPublished;
+        Options.EmitDumpOutput = false;
+        auto Lifted = Pipeline().run(*Image, Context, Options);
+        if (!Lifted.Success && Refusal) {
+          EXPECT_FALSE(std::filesystem::exists(Output));
+          ++Refused;
+          break;
+        }
+        ASSERT_TRUE(Lifted.Success) << Lifted.Error;
+        MachOPatcher Patcher;
+        Patcher.setImageContext(&*Image);
+        const auto Patch =
+            Patcher.patch(Input, Output, *Lifted.LlvmModule, Image->Arch);
+        if (Refusal) {
+          EXPECT_FALSE(Patch.Success);
+          EXPECT_FALSE(std::filesystem::exists(Output));
+          ++Refused;
+          break;
+        }
+        ASSERT_TRUE(Patch.Success) << Input;
+        const auto It =
+            llvm::find_if(Patch.PatchedFunctions,
+                          [&](const auto &F) { return F.OriginalVA == Owner; });
+        ASSERT_NE(It, Patch.PatchedFunctions.end());
+        Owner = It->OwnerVA;
+        Input = Output;
+        Image = Reader->load(Input);
+        ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+        Public = Image->findSymbol(kSignalTickSymbol);
+        ASSERT_NE(Public, nullptr);
+        const va_t Sign = Owner + SignOffset +
+                          (AllLive   ? 3 * Word
+                           : Forward ? Word
+                                     : 0);
+        const va_t OriginalSign = Public->Addr + SignOffset;
+        ASSERT_NE(OriginalSign, Sign);
+        const va_t AddressPC = Owner + *SourceAddress;
+        const va_t AuthPC = Owner + *SourceAuth + (Forward ? Word : 0);
+        if (LivePage)
+          EXPECT_FALSE(aarch64::encodePCRelativeAddress(
+              aarch64::AddressInstruction::ADR, 0, AddressPC, OriginalSign));
+        const auto *SignedWord = Image->readVA(Sign, Word);
+        const auto *AddressBytes =
+            Image->readVA(AddressPC, AuthPC - AddressPC + Word);
+        ASSERT_NE(SignedWord, nullptr);
+        ASSERT_NE(AddressBytes, nullptr);
+        Decoder Decode;
+        ASSERT_TRUE(Decode.init(*Image));
+        DecodedInsn I{};
+        ASSERT_EQ(Decode.decodeOne(SignedWord, Word, Sign, I), int(Word));
+        ASSERT_EQ(I.Id, KeyB ? AARCH64_INS_PACIBSPPC : AARCH64_INS_PACIASPPC);
+        const auto AddressWord = readLE<uint32_t>(AddressBytes);
+        auto Address =
+            aarch64::isPointerLiteralLoad(AddressWord)
+                ? machORebasedLiteralAddress(*Image, AddressWord, AddressPC)
+                : aarch64::decodePCRelativeAddress(AddressWord, AddressPC);
+        if (Page) {
+          ASSERT_TRUE(Address);
+          ASSERT_EQ(Decode.decodeOne(AddressBytes, Word, AddressPC, I),
+                    int(Word));
+          ASSERT_EQ(I.Id, AARCH64_INS_ADRP);
+          ASSERT_EQ(
+              Decode.decodeOne(AddressBytes + Word, Word, AddressPC + Word, I),
+              int(Word));
+          ASSERT_EQ(I.Id, AARCH64_INS_ADD);
+          const auto &Add = I.Raw->detail->aarch64;
+          ASSERT_EQ(Add.op_count, 3u);
+          EXPECT_EQ(Add.operands[0].reg, AARCH64_REG_X15);
+          EXPECT_EQ(Add.operands[1].reg, AARCH64_REG_X15);
+          ASSERT_EQ(Add.operands[2].type, AARCH64_OP_IMM);
+          *Address += Add.operands[2].imm;
+        }
+        EXPECT_EQ(Address, Use ? OriginalSign : Sign);
+        const auto *AuthWord = AddressBytes + (AuthPC - AddressPC);
+        ASSERT_EQ(Decode.decodeOne(AuthWord, Word, AuthPC, I), int(Word));
+        ASSERT_EQ(I.Id,
+                  AuthReturn
+                      ? (KeyB ? AARCH64_INS_RETABSPPC : AARCH64_INS_RETAASPPC)
+                      : (KeyB ? AARCH64_INS_AUTIBSPPC : AARCH64_INS_AUTIASPPC));
+        const auto &D = I.Raw->detail->aarch64;
+        ASSERT_EQ(D.op_count, 1u);
+        if (Forward) {
+          ASSERT_EQ(D.operands[0].type, AARCH64_OP_REG);
+          const auto Scratch = LiveCopy       ? AARCH64_REG_X0
+                               : AllLive      ? AARCH64_REG_X15
+                               : IPPair       ? AARCH64_REG_X10
+                               : ForwardStore ? AARCH64_REG_X17
+                                              : AARCH64_REG_X16;
+          EXPECT_EQ(D.operands[0].reg, Scratch);
+          ASSERT_EQ(Decode.decodeOne(AuthWord - Word, Word, AuthPC - Word, I),
+                    int(Word));
+          ASSERT_EQ(I.Id, AARCH64_INS_ADR);
+          EXPECT_EQ(I.Raw->detail->aarch64.operands[0].reg, Scratch);
+          EXPECT_EQ(va_t(I.Raw->detail->aarch64.operands[1].imm), Sign);
+        } else if (Use) {
+          ASSERT_EQ(D.operands[0].type, AARCH64_OP_IMM);
+          const auto Distance =
+              ((readLE<uint32_t>(AuthWord) >> kAArch64PAuthLRImmShift) &
+               kAArch64PAuthLRImmMask) *
+              kAArch64PAuthLRScale;
+          EXPECT_EQ(AuthPC - Distance, Sign);
+        } else {
+          ASSERT_EQ(D.operands[0].type, AARCH64_OP_REG);
+          EXPECT_EQ(D.operands[0].reg, AARCH64_REG_X15);
+        }
+        const auto *Frame = Image->ExceptionMetadata.findFunction(Sign);
+        ASSERT_NE(Frame, nullptr);
+        if (IPPair || AllLive) {
+          ASSERT_TRUE(Frame->Dwarf);
+          EXPECT_TRUE(
+              llvm::any_of(Frame->Dwarf->Instructions, [&](const auto &CFI) {
+                return CFI.Kind == CFIOpKind::SameValue &&
+                       CFI.Register == kSigningFrameSameValueRegister &&
+                       CFI.CodeOffset == AuthPC - Word - Owner;
+              }));
+        }
+        if (AllLive) {
+          EXPECT_TRUE(
+              llvm::any_of(Frame->Dwarf->Instructions, [&](const auto &CFI) {
+                return CFI.Kind == CFIOpKind::Restore &&
+                       CFI.Register == kSigningFrameSameValueRegister &&
+                       CFI.CodeOffset == AuthPC + Word - Owner;
+              }));
+          const auto *Restore = Image->readVA(AuthPC + Word, 2 * Word);
+          ASSERT_NE(Restore, nullptr);
+          auto Base = aarch64::decodePCRelativeAddress(
+              readLE<uint32_t>(Restore), AuthPC + Word);
+          ASSERT_TRUE(Base);
+          ASSERT_EQ(
+              Decode.decodeOne(Restore + Word, Word, AuthPC + 2 * Word, I),
+              int(Word));
+          ASSERT_EQ(I.Id, AARCH64_INS_ADD);
+          const auto &Add = I.Raw->detail->aarch64;
+          const auto Reg = LiveCopy ? AARCH64_REG_X0 : AARCH64_REG_X15;
+          ASSERT_EQ(Add.operands[0].reg, Reg);
+          ASSERT_EQ(Add.operands[1].reg, Reg);
+          EXPECT_EQ(*Base + Add.operands[2].imm, OriginalSign);
+        }
+        if (Fallthrough) {
+          ASSERT_TRUE(Frame->Itanium);
+          const auto &Sites = Frame->Itanium->CallSites;
+          ASSERT_EQ(Sites.size(), 2u);
+          EXPECT_EQ(Sites[0].GuardedRange.End, AuthPC + Word);
+          EXPECT_EQ(Sites[1].GuardedRange.Begin, AuthPC + Word);
+          EXPECT_EQ(Sites[0].LandingPadVA, AuthPC + 3 * Word);
+          EXPECT_GT(Sites[1].LandingPadVA, Sites[0].LandingPadVA);
+        }
+        auto Rows = recoverDarwinAArch64Unwind(*Image, *Frame);
+        ASSERT_TRUE(bool(Rows)) << llvm::toString(Rows.takeError());
+        const auto &Signed =
+            aarch64UnwindRowAt(*Rows, AuthPC - Frame->CodeRange.Begin).Signing;
+        ASSERT_TRUE(Signed.State);
+        EXPECT_EQ(Signed.State->Key,
+                  KeyB ? dwarf_eh::AArch64RAKey::B : dwarf_eh::AArch64RAKey::A);
+        EXPECT_EQ(Signed.State->Recipe,
+                  dwarf_eh::AArch64RARecipe::NonHintPAuthLR);
+        EXPECT_EQ(Signed.State->SigningPC, Sign);
+        ++SignedRows;
+        if (!AuthReturn) {
+          const auto &After =
+              aarch64UnwindRowAt(*Rows, AuthPC + Word - Frame->CodeRange.Begin)
+                  .Signing;
+          ASSERT_TRUE(After.State);
+          EXPECT_EQ(After.State->Kind,
+                    dwarf_eh::AArch64RASigningKind::Unsigned);
+          ++SignedRows;
+        }
+        ASSERT_NO_FATAL_FAILURE(ExportBody(*Image, Owner, OriginalSign));
+        ++Published;
+      }
+      for (const auto Name : {kPublished, kRepublishedSigningImage})
+        std::filesystem::remove(Root / Name);
+    }
+  if (Export) {
+    std::filesystem::create_directories(Export);
+    const auto Path = std::filesystem::path(Export) / kSigningModelFile;
+    std::ofstream Assembly(Path);
+    Assembly << kSigningModelBegin << Calls << kSigningModelEnd << Bodies;
+    Assembly.close();
+    ASSERT_TRUE(Assembly);
+    RecordProperty(kSigningModelPath, Path.string());
+  }
+  RecordProperty(kSigningModelCases, ModelCases);
   RecordProperty(kPublishedSigningUses, Published);
-  RecordProperty(kRejectedSigningUses, Refused);
+  RecordProperty(kSigningRows, SignedRows);
+  RecordProperty(kSigningRefusals, Refused);
 #else
   GTEST_SKIP() << kUnavailable;
 #endif

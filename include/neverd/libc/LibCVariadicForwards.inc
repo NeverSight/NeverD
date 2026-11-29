@@ -105,6 +105,11 @@ LIBC_BOUNDED_VARARGS("ulimit", "long", "", 1, "long", "int")
 #ifdef LIBC_ELF_BOUNDED_VARARGS
 LIBC_ELF_BOUNDED_VARARGS("ptrace", "long", "sys/ptrace.h", 3, "long",
                          "enum __ptrace_request")
+// After its argument, clone reads the parent's and the child's thread-id
+// pointers and the TLS descriptor, as CLONE_PARENT_SETTID, CLONE_SETTLS and
+// CLONE_CHILD_SETTID ask.  Linux's C libraries alone declare it.
+LIBC_ELF_BOUNDED_VARARGS("clone", "int", "", 3, "void *", "int (*)(void *)",
+                         "void *", "int", "void *")
 #undef LIBC_ELF_BOUNDED_VARARGS
 #endif
 
