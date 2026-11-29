@@ -4759,6 +4759,18 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   }
   if (const auto Native = nativeVectorCall(Call, Opts.TheArch)) {
     emitIndent(Indent);
+    if (Native->Operands.empty()) {
+      // AltiVec C dialects treat explicit vector casts differently. A builtin
+      // with the LLVM signature already accepts these values as they are.
+      if (!Call.use_empty())
+        OS << getName(&Call) << " = ";
+      OS << Native->Name << "(";
+      llvm::interleaveComma(Call.args(), OS, [&](const llvm::Use &Arg) {
+        OS << valueStr(Arg.get());
+      });
+      OS << ");\n";
+      return true;
+    }
     if (!Call.use_empty())
       OS << getName(&Call) << " = (" << typeToCLLVM(Call.getType()) << ")";
     if (Native->ResultThrough)

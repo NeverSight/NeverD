@@ -18,10 +18,14 @@ from roundtrip import DATA, PROFILES, RETURN, STACK, compile_elf, compiler_flags
 
 COUNTERS = ("rdcycle", "rdtime", "rdinstret")
 VMX_TYPES = {
-    "vaddubm": ("unsigned char", 1, "+"), "vadduhm": ("unsigned short", 2, "+"),
-    "vadduwm": ("unsigned int", 4, "+"),
-    "vsububm": ("unsigned char", 1, "-"), "vsubuhm": ("unsigned short", 2, "-"),
-    "vsubuwm": ("unsigned int", 4, "-"),
+    "vaddubm": ("unsigned char", 1, "a + b", operator.add),
+    "vadduhm": ("unsigned short", 2, "a + b", operator.add),
+    "vadduwm": ("unsigned int", 4, "a + b", operator.add),
+    "vsububm": ("unsigned char", 1, "a - b", operator.sub),
+    "vsubuhm": ("unsigned short", 2, "a - b", operator.sub),
+    "vsubuwm": ("unsigned int", 4, "a - b", operator.sub),
+    "vaddcuw": ("unsigned int", 4, "__builtin_altivec_vaddcuw(a, b)", lambda a, b: (a + b) >> 32),
+    "vsubcuw": ("unsigned int", 4, "__builtin_altivec_vsubcuw(a, b)", operator.ge),
 }
 
 
@@ -245,9 +249,9 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
     else:
         mixed = name in ("mixed", "mixed-sub")
         first = {"mixed": "vadduhm", "mixed-sub": "vsubuhm"}.get(name, name)
-        scalar, lane_bytes, symbol = VMX_TYPES[first]
+        scalar, lane_bytes, expression, op = VMX_TYPES[first]
         types = f"typedef {scalar} Vec __attribute__((vector_size(16)));\n"
-        params, values, expression = "Vec a, Vec b", "in[0], in[1]", f"a {symbol} b"
+        params, values = "Vec a, Vec b", "in[0], in[1]"
         if unused_vector:
             params, values = "Vec unused, " + params, "(Vec){0}, " + values
         if mixed:
@@ -267,7 +271,7 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
             subprocess.run([args.qemu_dir / qemu if args.qemu_dir else qemu, binary],
                            check=True, timeout=30)
         else:
-            check_vector(binary, profile, lane_bytes, mixed, operator.add if symbol == "+" else operator.sub)
+            check_vector(binary, profile, lane_bytes, mixed, op)
 
     original = work / "original.elf"
     linked = work / "linked.elf"
@@ -290,9 +294,16 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
     print(f"{target} original executed", flush=True)
     for route in ("highc", "llvmc", "llvm"):
         output = project(args, work, original, route)
+        # XL and GCC compatibility modes disagree on the C type of a vector
+        # comparison. A word carry must remain a vector in both dialects.
+        carry_c = name in ("vaddcuw", "vsubcuw") and route != "llvm"
         for optimization in ("-O0", "-O2"):
+            rebuild_flags = flags
+            if carry_c:
+                dialect = "xl" if optimization == "-O0" else "gcc"
+                rebuild_flags = [*flags, "-faltivec-src-compat=" + dialect]
             rebuilt = work / f"{route}{optimization}.elf"
-            compile_elf(args, work, profile, output, rebuilt, "check", optimization, [obj], flags)
+            compile_elf(args, work, profile, output, rebuilt, "check", optimization, [obj], rebuild_flags)
             execute(rebuilt)
             print(f"{target} {route} {optimization} executed", flush=True)
 

@@ -675,6 +675,13 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
       break;
     }
   }
+  // A counter read needs only its reader and destination. Keep the full
+  // architectural-state frame off this path, as for scalar arithmetic above.
+  if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs && Op.Inputs[0].isConst()) {
+    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (const auto *Read = riscv::counterRead(Id))
+      return executeRISCVCounter(Op, *Read);
+  }
   return stepWithState(Op, Following, Alignment, CPAChecks);
 }
 
@@ -686,8 +693,6 @@ bool NdOpEmulator::stepWithState(
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
     if (const auto D = ppc::fixedPoint(Id))
       return executePowerPCFixedPoint(Op, *D, Following);
-    if (const auto *Read = riscv::counterRead(Id))
-      return executeRISCVCounter(Op, *Read);
   }
   if (MIPSReservationGranule) {
     if (Op.NumInputs > std::size(Op.Inputs))

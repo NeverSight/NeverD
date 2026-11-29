@@ -21,14 +21,19 @@
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVFloating.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
+
+#include <climits>
 
 namespace neverd::riscv {
 namespace {
 using llvm::SignExtend32;
 using llvm::SignExtend64;
+
+#include "RISCVBitPermutation.inc"
 
 va_t atXLen(Arch A, va_t Value) {
   return isRISCV32(A) ? uint32_t(Value) : Value;
@@ -110,6 +115,58 @@ NdVar mulDiv(State &S, unsigned F, NdVar A, NdVar B) {
   NdOp Op = Rem ? (Signed ? NdOp::INT_SREM : NdOp::INT_REM)
                 : (Signed ? NdOp::INT_SDIV : NdOp::INT_DIV);
   return S.select(Zero, Rem ? A : Ones, S.op(Op, A, Divisor));
+}
+
+NdVar reverseBitsInBytes(State &S, NdVar X) {
+  for (const BitGroupStage &Stage : BitGroupStages) {
+    if (Stage.Distance >= CHAR_BIT)
+      break;
+    NdVar Shift = S.imm(Stage.Distance);
+    NdVar Mask = S.imm(Stage.LowMask);
+    NdVar Up = S.op(NdOp::INT_LEFT, S.op(NdOp::INT_AND, X, Mask), Shift);
+    NdVar Down = S.op(NdOp::INT_AND, S.op(NdOp::INT_RIGHT, X, Shift), Mask);
+    X = S.op(NdOp::INT_OR, Up, Down);
+  }
+  return X;
+}
+
+NdVar permuteHalfwords(State &S, NdVar X, bool Zip) {
+  X = S.resize(X, sizeof(uint64_t));
+  auto OrShift = [&](NdVar V, NdOp Op, unsigned Bits) {
+    return S.op(NdOp::INT_OR, V, S.op(Op, V, NdVar::scalar(Bits, V.Size)));
+  };
+  if (Zip) {
+    // Spread both halfwords into the even bits of separate 32-bit lanes.
+    for (const BitGroupStage &Stage : llvm::reverse(BitGroupStages))
+      X = S.op(NdOp::INT_AND, OrShift(X, NdOp::INT_LEFT, Stage.Distance),
+               NdVar::scalar(Stage.LowMask, X.Size));
+    return OrShift(X, NdOp::INT_RIGHT, ZipLaneShift);
+  }
+  // Split even and odd bits into those lanes and gather them in reverse order.
+  X = OrShift(X, NdOp::INT_LEFT, ZipLaneShift);
+  for (const BitGroupStage &Stage : BitGroupStages)
+    X = OrShift(S.op(NdOp::INT_AND, X, NdVar::scalar(Stage.LowMask, X.Size)),
+                NdOp::INT_RIGHT, Stage.Distance);
+  return X;
+}
+
+bool liftBitPermutation(State &S, uint32_t W, unsigned Rd, NdVar X) {
+  const uint32_t Form = W & opcode::UnaryFormMask;
+  switch (Form) {
+  case opcode::Brev8:
+    if (Rd)
+      S.write(Rd, reverseBitsInBytes(S, X));
+    return true;
+  case opcode::Zip:
+  case opcode::Unzip:
+    if (S.Width != sizeof(uint32_t))
+      return false;
+    if (Rd)
+      S.write(Rd, permuteHalfwords(S, X, Form == opcode::Zip));
+    return true;
+  default:
+    return false;
+  }
 }
 
 bool liftPack(State &S, uint32_t W, unsigned Rd, const NdVar &X,
@@ -524,7 +581,8 @@ LLVM_ATTRIBUTE_NOINLINE bool integer(State &S, Arch A, const RISCVProfile &P,
     return false;
   if (F7 && P.Zbb && basicBitManipulation(S, W, Imm, Word, Rd, X, Y))
     return true;
-  if (F7 && P.Zbkb && liftPack(S, W, Rd, X, Y))
+  if (F7 && P.Zbkb &&
+      (Imm ? liftBitPermutation(S, W, Rd, X) : liftPack(S, W, Rd, X, Y)))
     return true;
   if (F7 && (P.Zba || P.Zbs) && bitManipulation(S, P, W, Imm, Word, Rd, X, Y))
     return true;

@@ -43,6 +43,7 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/InlineAsm.h"
+#include "llvm/IR/IntrinsicsPowerPC.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/TargetParser/Triple.h"
 
@@ -145,9 +146,23 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
                                              ppc::VectorBytes / LaneBytes);
     auto *Left = Builder.CreateBitCast(getVar(Op.Inputs[1], Builder), Lanes);
     auto *Right = Builder.CreateBitCast(getVar(Op.Inputs[2], Builder), Lanes);
-    auto *Result = Form->Operation == ppc::VMXOperation::Sub
-                       ? Builder.CreateSub(Left, Right)
-                       : Builder.CreateAdd(Left, Right);
+    llvm::Value *Result;
+    switch (Form->Operation) {
+    case ppc::VMXOperation::Add:
+      Result = Builder.CreateAdd(Left, Right);
+      break;
+    case ppc::VMXOperation::Sub:
+      Result = Builder.CreateSub(Left, Right);
+      break;
+      // A generic vector compare can select VSX on a POWER8 compilation target.
+      // These VMX operations also run when only AltiVec is enabled.
+#define NEVERD_PPC_VMX_CARRY(Op, Name)                                         \
+  case ppc::VMXOperation::Op:                                                  \
+    Result = Builder.CreateIntrinsic(                                          \
+        Lanes, llvm::Intrinsic::ppc_altivec_##Name, {Left, Right});            \
+    break;
+#include "neverd/backend/PowerPC/PowerPCVMXCarry.def"
+    }
     return Builder.CreateBitCast(Result, sizeToType(Op.Output.Size));
   }
   if (IC == I::RISCVFloating || IC == I::RISCVFPControl) {

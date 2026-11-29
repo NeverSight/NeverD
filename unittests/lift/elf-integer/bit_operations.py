@@ -47,7 +47,7 @@ def zbb_results(x, y, bits):
     return result
 
 
-def pack_results(x, y, bits):
+def zbkb_results(x, y, bits):
     half = bits // 2
     mask = (1 << half) - 1
     packed = (x & mask) | ((y & mask) << half)
@@ -55,6 +55,11 @@ def pack_results(x, y, bits):
               (x & 255) | ((y & 255) << 8), x & mask, (y & 255) << 8]
     if bits == 64:
         result.extend((signed((x & 0xffff) | ((y & 0xffff) << 16), 32), x & 0xffff))
+    # Follow the bit numbering directly, independently of the lift's swap masks.
+    result.append(sum(((x >> i) & 1) << (i ^ 7) for i in range(bits)))
+    if bits == 32:
+        result.append(sum(((x >> i) & 1) << (2 * (i % half) + i // half) for i in range(bits)))
+        result.append(sum(((x >> i) & 1) << (i // 2 + (i % 2) * half) for i in range(bits)))
     return result
 
 
@@ -62,11 +67,13 @@ def riscv_oracle(bits, operation):
     mask = (1 << bits) - 1
     values = (0, mask, 0x80000000, 0x0080000100ff007f & mask,
               0x0123456789abcdef & mask, 1 << (bits - 1), 0xff80)
+    inputs = [(x, y) for x in values for y in (0, 1, 31, 32, 63, 64, 0x8000, mask, x)]
+    if operation is zbkb_results:
+        inputs.extend((1 << bit, 0) for bit in range(bits))
     cases = []
-    for x in values:
-        for y in (0, 1, 31, 32, 63, 64, 0x8000, mask, x):
-            result = operation(x, y, bits)
-            cases.append(f"{{{x:#x}UL,{y:#x}UL,{{{words(v & mask for v in result)}}}}}")
+    for x, y in inputs:
+        result = operation(x, y, bits)
+        cases.append(f"{{{x:#x}UL,{y:#x}UL,{{{words(v & mask for v in result)}}}}}")
     count = len(result)
     return f"""
 typedef unsigned long Word;
@@ -158,7 +165,7 @@ def check(args, work, profile, ppc64_abi="elfv2", riscv_extension="zbb", double_
     fixture = "riscv-pack.S" if riscv_extension == "zbkb" else "riscv-zbb.S"
     source = HERE / (fixture if rv else "powerpc-byte-reversed.S")
     oracle = work / "check.c"
-    operation = pack_results if riscv_extension == "zbkb" else zbb_results
+    operation = zbkb_results if riscv_extension == "zbkb" else zbb_results
     oracle.write_text(riscv_oracle(bits, operation) if rv else ppc_oracle(bits, profile.endswith("le")))
     # Compile the oracle without the tested extension and retain four-byte IALIGN.
     caller_flags = compiler_flags(profile) + ([f"-march={rv_base}", *abi] if rv else abi)
