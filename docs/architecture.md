@@ -16521,6 +16521,12 @@ writes. Signed, memory, narrow and unaudited encodings remain native requests;
 V1's admission remains unchanged. LLVMC inline assembly uses its exact operand
 contract, including values saved before a branch or guest-memory overwrite.
 Ordinary-call argument inference must never truncate assembly operands.
+x86 assembly LLVM C has no C for prints as an MSVC block, which spells the
+instruction as written (`__asm { serialize }`), with an immediate it takes as
+its one operand spelled as its integer (`__asm { int 0x2C }`). One with any
+other operand, or with a result something reads, refuses its function
+(`unsupported x86 inline assembly in C: rdpru`), as it would print
+`__asm { rdpru selector }` and leave the result unset.
 
 INVPCID, which the LLVM emitter runs as `invpcid ($1), $0` for the source's
 `_invpcid(type, descriptor)`, prints as that intrinsic in both C routes

@@ -805,13 +805,20 @@ InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
     return {Result, true};
   }
 
-  std::string Result = "__asm { " + Mnemonic;
-  for (size_t I = 0; I < Args.size(); ++I) {
-    Result += (I == 0 ? " " : ", ");
-    Result += Args[I];
-  }
-  Result += " }\n";
-  return {Result, false};
+  // An MSVC block spells the instruction as written: its mnemonic, and an
+  // immediate it takes as its one operand (`int $0`), as the integer that
+  // is. It has no place for any other operand, and it leaves a result
+  // something reads unset.
+  int64_t Immediate = 0;
+  const bool LiteralImmediate =
+      AsmStr == Mnemonic + " $0" && Args.size() == 1 &&
+      !llvm::StringRef(Args[0]).getAsInteger(0, Immediate);
+  if (((AsmStr != Mnemonic || !Args.empty()) && !LiteralImmediate) ||
+      ResultLive || IsStructReturn)
+    throw std::runtime_error("unsupported x86 inline assembly in C: " + AsmStr);
+  return {"__asm { " + Mnemonic + (LiteralImmediate ? " " + Args[0] : "") +
+              " }\n",
+          false};
 }
 
 std::string renderX86Fence(llvm::AtomicOrdering Ordering) {
