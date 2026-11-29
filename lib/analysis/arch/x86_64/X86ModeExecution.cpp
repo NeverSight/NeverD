@@ -251,9 +251,10 @@ llvm::Error admit(const X86ModeState &S, const X86ModeExecutionOptions &O,
                  : Address <= UINT32_MAX;
     };
     if (!ValidMSR(S.Core.SysenterEIP) || !ValidMSR(S.Core.SysenterESP) ||
-        (M.controls().CR4 & (1u << 23)))
-      return invalid(
-          "Intel SEP requires valid SYSENTER MSRs and a CPU without CET");
+        ((M.controls().CR4 & (1u << 23)) &&
+         (!M.sgxMemory() || !M.sgxMemory()->cet())))
+      return invalid("Intel SEP requires valid SYSENTER MSRs and a binding for "
+                     "enabled CET");
   }
   const bool VM86 = R.RFlags & 0x20000;
   if (S.RetainedRealCS &&
@@ -564,11 +565,13 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I,
   }
   const auto Index = uint32_t(modeRegisters(S).GPR[1]);
   const bool APICMSR = Endpoint && X86InterruptRouter::ownsMSR(Index);
-  if (!Locked &&
-      (APICMSR || (S.XFD && X86ExtendedFeatureDisable::ownsMSR(Index)) ||
-       (S.MCA && X86MachineCheckState::ownsMSR(Index)) ||
-       (S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR) ||
-       (SEP && detail::sysenterMSR(Index)))) {
+  const bool CETMSR = Memory.sgxMemory() && Memory.sgxMemory()->cet() &&
+                      detail::X86SgxExecution::ownsCETMSR(Index);
+  if (!Locked && (APICMSR || CETMSR ||
+                  (S.XFD && X86ExtendedFeatureDisable::ownsMSR(Index)) ||
+                  (S.MCA && X86MachineCheckState::ownsMSR(Index)) ||
+                  (S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR) ||
+                  (SEP && detail::sysenterMSR(Index)))) {
     Op = SystemOp::ReadMSR;
     Locked = systemLockPrefix(Binding.Bytes, ReadMSR, Long64);
     if (!Locked) {

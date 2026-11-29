@@ -70,8 +70,22 @@ public:
   checkIndirectTarget(X86ModeState &State, translate::X86PagedMemory &Memory,
                       llvm::ArrayRef<uint8_t> Bytes, bool Fetched,
                       X86ModeExecutionResult &Result, X86EventKind &FaultKind);
+  static constexpr uint32_t UserCETMSR = 0x6a0, SupervisorCETMSR = 0x6a2,
+                            FirstSSPMSR = 0x6a4, InterruptTableMSR = 0x6a8;
+  static constexpr bool ownsCETMSR(uint32_t Index) {
+    return Index == UserCETMSR || Index == SupervisorCETMSR ||
+           (Index >= FirstSSPMSR && Index <= InterruptTableMSR);
+  }
+  static std::optional<uint64_t>
+  readCETMSR(const translate::X86PagedMemory &Memory, uint32_t Index);
+  static bool writeCETMSR(translate::X86PagedMemory &Memory, uint32_t Index,
+                          uint64_t Value);
+  static void fastSystemCET(translate::X86PagedMemory &Memory, uint8_t OldCPL,
+                            bool Enter);
+  static void completeEndBranch(translate::X86PagedMemory &Memory, uint8_t CPL);
   static bool permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes, uint64_t PC,
-                                 const translate::X86SgxMemory &EPC);
+                                 const translate::X86SgxMemory &EPC,
+                                 uint8_t CPL);
   static llvm::Expected<X86ModeExecutionResult>
   executeRegister(X86ModeState &S, translate::X86PagedMemory &Memory,
                   llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,

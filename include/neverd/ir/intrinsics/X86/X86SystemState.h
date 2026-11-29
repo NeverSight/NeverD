@@ -82,8 +82,8 @@ x86SystemStateLayout(Intrinsic Id, Arch TargetArch, uint16_t Width,
     if ((Width != 4 && Width != 8) || (TargetArch == Arch::X86 && Width == 8))
       return std::nullopt;
     return X86SystemStateLayout{0, 1, {Width}};
-  case K::ShadowRestore:
-    // RSTORSSP publishes the original token's alignment-hole bit in CF.
+  case K::ShadowTokenCarry:
+    // Both token operations write CF after their eight-byte shadow access.
     return X86SystemStateLayout{1, 1, {8}, 0, true};
   case K::ShadowSave:
     // Bit zero carries the architectural CF. The full register lets BT set
@@ -231,7 +231,7 @@ inline uint16_t x86SystemStateMemoryBytes(Intrinsic Id, uint16_t Width) {
     // A table entry, not an unconditional access to the whole table. Sparse
     // and empty masks must not cause eager loads or page/alignment checks.
     return 8;
-  case X86SystemStateKind::ShadowRestore:
+  case X86SystemStateKind::ShadowTokenCarry:
     return 8;
   default:
     return 2;

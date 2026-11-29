@@ -61,6 +61,8 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
   auto &R = modeRegisters(S);
   auto &EPC = *M.sgxMemory();
   auto &CET = *EPC.CET;
+  const auto CPL = modeCPL(S, M.controls());
+  auto &Config = CPL == 3 ? CET.UserCET : EPC.SystemCET.SupervisorCET;
   const uint64_t Next = R.PC + Bytes.size();
   const bool Ret = Op == RegisterOp::NearReturn,
              Relative = Op == RegisterOp::RelativeCall;
@@ -69,15 +71,14 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
   const bool Push = Relative || (Indirect && Indirect->Call);
   const int64_t Disp = Relative ? int32_t(le::read32le(Bytes.data() + 1)) : 0;
   const bool Shadow =
-      (CET.UserCET & X86SgxCETState::Shadow) && (!Relative || Disp != 0);
-  const bool Track =
-      Indirect && (CET.UserCET & X86SgxCETState::IBT) &&
-      !(CET.UserCET & X86SgxCETState::Suppress) &&
-      !(Indirect->NoTrack && (CET.UserCET & X86SgxCETState::NoTrack));
+      (Config & X86SgxCETState::Shadow) && (!Relative || Disp != 0);
+  const bool Track = Indirect && (Config & X86SgxCETState::IBT) &&
+                     !(Config & X86SgxCETState::Suppress) &&
+                     !(Indirect->NoTrack && (Config & X86SgxCETState::NoTrack));
   uint64_t Target = Next + Disp;
   auto Access = [&](uint64_t Addr, bool SS, bool Write) {
     X86LinearAccess A{
-        Addr, Write ? MemoryAccessKind::Write : MemoryAccessKind::Read, 3};
+        Addr, Write ? MemoryAccessKind::Write : MemoryAccessKind::Read, CPL};
     A.Stack = !SS;
     A.ShadowStack = SS;
     return A;
@@ -87,8 +88,8 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
   };
   // Alignment-check versus page-fault priority and debug watchpoints need the
   // corresponding processor profile on non-default stack accesses.
-  if ((Ret || Push) && (R.GPR[4] & 7) && (M.controls().CR0 & (1u << 18)) &&
-      (R.RFlags & (1u << 18)))
+  if (CPL == 3 && (Ret || Push) && (R.GPR[4] & 7) &&
+      (M.controls().CR0 & (1u << 18)) && (R.RFlags & (1u << 18)))
     return llvm::createStringError(
         "unaligned CET stack access requires alignment priority");
   if ((Ret || Push) && Shadow && (CET.SSP & 7))
@@ -114,8 +115,8 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
                                   : F.Segment == 2 ? R.GSBase
                                                    : 0);
       Operand.Stack = !F.Segment && (F.Base == 4 || F.Base == 5);
-      if ((Operand.Address & 7) && (M.controls().CR0 & (1u << 18)) &&
-          (R.RFlags & (1u << 18)))
+      if (CPL == 3 && (Operand.Address & 7) &&
+          (M.controls().CR0 & (1u << 18)) && (R.RFlags & (1u << 18)))
         return llvm::createStringError(
             "unaligned indirect CET target requires alignment priority");
     }
@@ -172,7 +173,7 @@ X86SgxExecution::cetBranch(X86ModeState &S, X86PagedMemory &M,
       CET.SSP += 8;
   }
   if (Track)
-    CET.UserCET |= X86SgxCETState::Tracker;
+    Config |= X86SgxCETState::Tracker;
   R.PC = Target;
   R.RFlags &= ~uint64_t{0x10000};
   Out.InstructionCompleted = true;

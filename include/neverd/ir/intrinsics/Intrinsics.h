@@ -618,7 +618,8 @@ enum class X86SystemStateKind : uint8_t {
   StreamStore128,
   TlbSync,
   ShadowAdvance,
-  ShadowRestore,
+  ShadowTokenCarry,
+  ShadowRestore = ShadowTokenCarry,
   ShadowSave
 };
 
@@ -1368,6 +1369,7 @@ constexpr bool intrinsicMemoryAddressSpaceShapeIsValid(
     return NumInputs == 2 && (OutputSize == 1 || OutputSize == 0) &&
            AddressSize == 8;
   case Intrinsic::CetRstorssp:
+  case Intrinsic::CetClrssbsy:
     return NumInputs == 2 && OutputSize == 1 && AddressSize == 8;
   case Intrinsic::CetWrss:
   case Intrinsic::CetWruss:

@@ -11,6 +11,7 @@
 
 #include "neverd/translate/TranslationResult.h"
 
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/Errc.h"
 
 #include <algorithm>
@@ -274,6 +275,24 @@ X86PagedMemory::readFragments(llvm::ArrayRef<Fragment> Fragments,
   }
   std::copy(Bytes.begin(), Bytes.end(), Output.begin());
   return std::nullopt;
+}
+
+llvm::Expected<X86MemoryAccessResult>
+X86PagedMemory::updateSupervisorShadowToken(const PreparedStore &Store,
+                                            bool Claim, uint64_t &Observed) {
+  if (Store.Owner != this || !Store.Access.ShadowStack || Store.Bytes != 8 ||
+      (Store.Access.Address & 7))
+    return invalid("a supervisor token needs an aligned shadow-stack qword");
+  std::array<uint8_t, 8> Image{};
+  auto Read = loadPreparedStore(Store, Image);
+  if (!Read || Read->Status != X86PageWalkStatus::Completed)
+    return Read;
+  Observed = llvm::support::endian::read64le(Image.data());
+  const uint64_t Address = Store.Access.Address;
+  if (Observed == (Address | uint64_t(!Claim)))
+    llvm::support::endian::write64le(Image.data(), Address | uint64_t(Claim));
+  commitStore(Store, Image);
+  return Read;
 }
 
 void X86PagedMemory::commitStore(const PreparedStore &Store,

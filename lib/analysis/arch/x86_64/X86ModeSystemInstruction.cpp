@@ -10,6 +10,7 @@
 #include "X86ModeSystemInstruction.h"
 
 #include "X86ModeState.h"
+#include "X86SgxExecution.h"
 
 #include "neverd/analysis/arch/x86_64/X86InterruptRouter.h"
 #include "neverd/ir/X86/X86FastSystemRules.h"
@@ -83,7 +84,9 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
   const bool Deadline = S.DeadlineTimer && Index == X86TscDeadlineTimer::MSR;
   const bool APIC = Endpoint && X86InterruptRouter::ownsMSR(Index);
   const bool XFD = S.XFD && X86ExtendedFeatureDisable::ownsMSR(Index);
-  if (MSR && !sysenterMSR(Index) && !Deadline && !APIC && !XFD)
+  const bool CET = Memory.sgxMemory() && Memory.sgxMemory()->cet() &&
+                   X86SgxExecution::ownsCETMSR(Index);
+  if (MSR && !sysenterMSR(Index) && !Deadline && !APIC && !XFD && !CET)
     if (auto E = S.MCA->validate())
       return std::move(E);
   const uint8_t CPL = modeCPL(S, Memory.controls());
@@ -114,6 +117,7 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
       R.Exception = X86MemoryException{13, 0, {}};
       return R;
     }
+    X86SgxExecution::fastSystemCET(Memory, CPL, Enter);
   } else {
     if (Operation == X86ModeSystemOp::ReadMSR) {
       std::optional<uint64_t> Value;
@@ -122,7 +126,9 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
         if (!Read)
           return Read.takeError();
         Value = *Read;
-      } else if (XFD)
+      } else if (CET)
+        Value = X86SgxExecution::readCETMSR(Memory, Index);
+      else if (XFD)
         Value = Index == X86ExtendedFeatureDisable::ControlMSR ? S.XFD->Disabled
                                                                : S.XFD->Error;
       else if (Deadline)
@@ -153,6 +159,11 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
         }
         if (Index == X86InterruptRouter::TPRMsr)
           S.Core.Core.Core.Core.Core.CR8 = Value >> 4;
+      } else if (CET) {
+        if (!X86SgxExecution::writeCETMSR(Memory, Index, Value)) {
+          R.Exception = X86MemoryException{13, 0, {}};
+          return R;
+        }
       } else if (XFD) {
         if (!S.XFD->write(Index, Value)) {
           R.Exception = X86MemoryException{13, 0, {}};

@@ -382,8 +382,32 @@ the same RIP using its original execution budget. With a fresh zero SSP,
 RSTORSSP consumes the first shadow page's restore token. INCSSPD/Q, WRSSD/Q
 and SAVEPREVSSP use the same checked shadow-page access path. An invalid
 restore token raises #CP with the faulting PC retained in the SSA.
-The underlying CPU model must
-supply any additional instruction or supervisor CET state it executes.
+Outside an enclave, the x64 paged IDT and IRETQ use the live SSP, IA32_U_CET,
+IA32_S_CET, privilege SSPs and interrupt SSP table. The selected IDT gate and
+IST determine the shadow frame and supervisor token. A backing-memory stop
+retains completed accesses and checks the bound CET registers before resuming.
+A mismatched shadow CS or return address raises #CP(2) at the original IRETQ.
+The original KVM guest checks the busy token, shadow frame, SSP and tracker
+through same-privilege and CPL3-to-CPL0 interrupts, with and without IST.
+RETF checks the same shadow CS and return address. A same-privilege RETF
+preserves the busy token, and an outer return releases the supervisor token
+after checking the destination stack.
+
+SETSSBSY claims the supervisor token. CLRSSBSY clears it, resets the SSP
+and returns the invalid-token bit in CF. WRUSSD/Q accesses a user shadow
+page at CPL0 even with both shadow stacks disabled while CR4.CET is set.
+Guest RDMSR and WRMSR use the same seven CET register bindings, including
+when CR4.CET is clear. Original SYSENTER sets the supervisor SSP to zero
+and arms its IBT tracker. SYSEXITQ and SYSRETQ restore the user SSP from
+IA32_PL3_SSP. The hardware comparison checks the state before and after
+the handler's ENDBR64. A reserved control bit written by WRMSR raises
+#GP(0) at the original instruction.
+[Intel SDM volume 4, architectural CET registers](https://cdrdv2-public.intel.com/812401/335592-sdm-vol-4.pdf)
+
+The KVM comparison follows both results of CLRSSBSY and the exact bytes
+written by each operand width. HighC and LLVM-to-C preserve the CLRSSBSY
+address, segment override and flag result.
+[Intel SDM, CET and x86 instruction reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
 
 The designated hosts reported zero usable EPC sections. Native enclave
 qualification and processor-specific report bindings remain open.

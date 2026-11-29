@@ -193,7 +193,8 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
       Compare |= C->Compare && TargetArch == Arch::X64;
     }
     if (E->IntrinsicId == Intrinsic::CetIncSsp ||
-        E->IntrinsicId == Intrinsic::CetRstorssp ||
+        x86SystemStateContract(E->IntrinsicId).Kind ==
+            X86SystemStateKind::ShadowTokenCarry ||
         E->IntrinsicId == Intrinsic::CetSaveprevssp)
       Required.insert("shstk");
     if (const auto C = x86SystemStateContract(E->IntrinsicId); C.Mnemonic)
@@ -280,6 +281,8 @@ std::string x86NativeFunctionPreamble(const llvm::Function &Function,
         const auto Text = llvm::StringRef(Asm->getAsmString()).trim();
         const auto Mnemonic = Text.substr(0, Text.find_first_of(" \t\r\n"));
         Sgx |= Mnemonic == "encls" || Mnemonic == "enclv";
+        if (Text.starts_with("# saveprevssp\n"))
+          Required.insert("shstk");
         // An older SDK's owned assembly can select a native C builtin later.
         // Its feature requirement must survive that assembly representation.
         if (const auto *Feature =

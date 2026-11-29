@@ -450,13 +450,15 @@ bool liftLegacyExt(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     S.emitIntrinsic(Intrinsic::CetSaveprevssp, {}, {Carry});
     break;
   }
-  case X86_INS_RSTORSSP: {
+  case X86_INS_RSTORSSP:
+  case X86_INS_CLRSSBSY: {
     if (X86.op_count != 1 || X86.operands[0].type != X86_OP_MEM)
       throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
     const auto &Operand = X86.operands[0];
-    S.emitIntrinsic(Intrinsic::CetRstorssp, NdVar::reg(x86reg::CF, 1),
-                    {S.computeEA(Operand)}, NdMemoryOrdering::None,
-                    S.memoryAddressSpace(Operand));
+    const auto Id = InsnId == X86_INS_RSTORSSP ? Intrinsic::CetRstorssp
+                                               : Intrinsic::CetClrssbsy;
+    S.emitIntrinsic(Id, NdVar::reg(x86reg::CF, 1), {S.computeEA(Operand)},
+                    NdMemoryOrdering::None, S.memoryAddressSpace(Operand));
     for (auto Flag :
          {x86reg::ZF, x86reg::PF, x86reg::AF, x86reg::OF, x86reg::SF})
       S.emit(NdOp::COPY, NdVar::reg(Flag, 1), {NdVar::scalar(0, 1)});
@@ -490,10 +492,9 @@ bool liftLegacyExt(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     break;
   }
   case X86_INS_SETSSBSY:
-    S.emitIntrinsic(Intrinsic::CetSetssbsy);
-    break;
-  case X86_INS_CLRSSBSY:
-    S.emitIntrinsic(Intrinsic::CetClrssbsy);
+    if (X86.op_count != 0)
+      throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
+    S.emitVoidIntrinsic(Intrinsic::CetSetssbsy);
     break;
 
   // MOVDIRI — scalar direct store.

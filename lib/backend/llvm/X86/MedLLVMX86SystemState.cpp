@@ -122,7 +122,8 @@ llvm::Value *MedLLVMEmitter::emitX86SystemState(const MedOp &Op, Intrinsic Id,
   llvm::CallInst *Call;
   if (Native &&
       (Id == Intrinsic::X86Skinit || Id == Intrinsic::X86HistoryReset ||
-               Id == Intrinsic::CetIncSsp || Id == Intrinsic::CetRstorssp ||
+               Id == Intrinsic::CetIncSsp || Id == Intrinsic::CetSetssbsy ||
+               C.Kind == X86SystemStateKind::ShadowTokenCarry ||
                Id == Intrinsic::CetSaveprevssp
            ? llvm::Intrinsic::lookupIntrinsicID(Native->LLVMName)
        : Native->AdjustRpl

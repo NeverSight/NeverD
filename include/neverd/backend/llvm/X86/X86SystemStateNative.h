@@ -35,6 +35,8 @@ inline constexpr X86NativeFeature X86SystemNativeFeatures[] = {
     {"llvm.x86.xabort", "rtm"},        {"llvm.x86.xtest", "rtm"},
     {"llvm.x86.clzero", "clzero"},     {"llvm.x86.hreset", "hreset"},
     {"llvm.x86.incsspd", "shstk"},     {"llvm.x86.incsspq", "shstk"},
+    {"llvm.x86.clrssbsy", "shstk"},    {"llvm.x86.rstorssp", "shstk"},
+    {"llvm.x86.clrssbsy.cf", "shstk"}, {"llvm.x86.setssbsy", "shstk"},
     {"llvm.x86.rstorssp.cf", "shstk"}, {"llvm.x86.saveprevssp.cf", "shstk"}};
 
 inline const char *x86SystemNativeTargetFeature(std::string_view Name) {
@@ -61,6 +63,8 @@ inline constexpr Intrinsic X86SystemStateNativeInventory[] = {
     Intrinsic::Xend,
     Intrinsic::Xabort,
     Intrinsic::CetIncSsp,
+    Intrinsic::CetClrssbsy,
+    Intrinsic::CetSetssbsy,
     Intrinsic::CetRstorssp,
     Intrinsic::CetSaveprevssp,
     Intrinsic::Clac,
@@ -138,7 +142,7 @@ inline std::optional<X86SystemStateNative> x86SystemStateNative(
       Name += ".address32";
   } else if (C.Kind == X86SystemStateKind::ShadowAdvance) {
     Name += Width == 8 ? "q" : "d";
-  } else if (C.Kind == X86SystemStateKind::ShadowRestore ||
+  } else if (C.Kind == X86SystemStateKind::ShadowTokenCarry ||
              C.Kind == X86SystemStateKind::ShadowSave) {
     Name += ".cf";
   } else if (Plan.DescriptorQuery) {

@@ -168,6 +168,15 @@ struct X86SgxCETState {
   bool operator==(const X86SgxCETState &) const = default;
 };
 
+/// Per-logical-processor MSRs shared by ordinary x64 event entry and IRET.
+/// They remain outside the user CET state swapped by SGX transitions.
+struct X86SystemCETState {
+  uint64_t SupervisorCET = 0;
+  std::array<uint64_t, 4> PrivilegeSSP{};
+  uint64_t InterruptSSPTable = 0;
+  bool operator==(const X86SystemCETState &) const = default;
+};
+
 struct X86SgxEnclave {
   uint64_t SECS = 0;
   uint64_t Base = 0;
@@ -222,13 +231,16 @@ public:
   buildingMeasurement(uint64_t SECS) const;
   std::optional<std::vector<uint8_t>>
   buildingMeasurementBytes(uint64_t SECS) const;
-  /// Bind an x64 user CET bank on a processor whose supervisor CET is disabled.
+  /// Bind the live SSP and user MSR, optionally supplying the system MSRs.
   llvm::Error bindCET(X86SgxCETState State);
+  llvm::Error bindCET(X86SgxCETState State, X86SystemCETState System);
   const std::optional<X86SgxCETState> &cet() const { return CET; }
+  const X86SystemCETState &systemCET() const { return SystemCET; }
   bool ordinaryIDTAvailable() const {
-    const auto &Outside = Running ? Running->OutsideCET : CET;
-    return Outside &&
-           !(Outside->UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT));
+    return (Running ? Running->OutsideCET : CET).has_value();
+  }
+  uint64_t cetControl(unsigned CPL) const {
+    return CPL == 3 ? CET->UserCET : SystemCET.SupervisorCET;
   }
   bool hasRunningThread() const { return Running.has_value(); }
   uint64_t generation() const { return Generation + Package->Generation; }
@@ -311,6 +323,7 @@ private:
   };
   std::optional<Thread> Running;
   std::optional<X86SgxCETState> CET;
+  X86SystemCETState SystemCET;
   std::optional<std::array<uint8_t, 160>> X87;
   std::map<unsigned, std::vector<uint8_t>> ExtendedRegisters;
   static bool validXStateImage(unsigned Bit, llvm::ArrayRef<uint8_t> Image);

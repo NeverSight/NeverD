@@ -125,6 +125,8 @@ enum class X64PagedAccess : uint64_t {
   VerifyWrite = 66,
   /// Address is a hint only. It does not trigger a data access.
   WritePrefetch = 67,
+  /// ENDBR64 retires against the CET tracker for the current privilege.
+  EndBranch = 68,
 };
 
 enum class X64PagedLocked : uint8_t {

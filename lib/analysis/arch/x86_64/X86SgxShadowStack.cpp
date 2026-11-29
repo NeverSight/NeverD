@@ -77,6 +77,8 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::shadowData(
   auto &R = modeRegisters(S);
   auto &EPC = *M.sgxMemory();
   auto &CET = *EPC.CET;
+  const auto CPL = modeCPL(S, M.controls());
+  const auto Config = EPC.cetControl(CPL);
   Decoder D;
   DecodedInsn I{};
   if (!D.init(Arch::X64) ||
@@ -84,47 +86,76 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::shadowData(
       I.Size != Bytes.size())
     return llvm::createStringError("invalid original shadow stack instruction");
   const cs_x86 &X = I.Raw->detail->x86;
-  const bool Write = I.Id == X86_INS_WRSSD || I.Id == X86_INS_WRSSQ;
+  const bool UserWrite = I.Id == X86_INS_WRUSSD || I.Id == X86_INS_WRUSSQ;
+  const bool Write =
+      I.Id == X86_INS_WRSSD || I.Id == X86_INS_WRSSQ || UserWrite;
+  const bool Claim = I.Id == X86_INS_SETSSBSY,
+             Release = I.Id == X86_INS_CLRSSBSY;
   const bool Advance = I.Id == X86_INS_INCSSPD || I.Id == X86_INS_INCSSPQ;
   const bool Restore = I.Id == X86_INS_RSTORSSP;
   const unsigned Width =
-      I.Id == X86_INS_WRSSD || I.Id == X86_INS_INCSSPD ? 4 : 8;
+      I.Id == X86_INS_WRSSD || I.Id == X86_INS_WRUSSD || I.Id == X86_INS_INCSSPD
+          ? 4
+          : 8;
   auto Fault = [&](uint8_t Vector, uint32_t Error = 0) {
     Out.Exception = X86MemoryException{Vector, Error, {}};
     return Out;
   };
+  const auto Required = Claim || Release ? EPC.SystemCET.SupervisorCET : Config;
   if (!EPC.Features.ShadowStack || !(M.controls().CR4 & (1u << 23)) ||
-      !(CET.UserCET & X86SgxCETState::Shadow) || (Write && !(CET.UserCET & 2)))
+      (!UserWrite && !(Required & X86SgxCETState::Shadow)) ||
+      (Write && !UserWrite && !(Config & 2)))
     return Fault(6);
+  if ((Claim || Release || UserWrite) && CPL != 0)
+    return Fault(13);
   if (S.Debug && (S.Debug->DR7 & 0xff))
     return llvm::createStringError(
         "shadow stack data accesses require their processor debug profile");
-  auto Access = [](uint64_t Address, MemoryAccessKind Kind) {
-    X86LinearAccess A{Address, Kind, 3};
+  auto Access = [CPL](uint64_t Address, MemoryAccessKind Kind) {
+    X86LinearAccess A{Address, Kind, CPL};
     A.ShadowStack = true;
     return A;
   };
   std::array<uint8_t, 8> Value{};
-  uint64_t Addr = CET.SSP;
-  if (Restore || Write) {
-    if (!X.op_count || X.operands[0].type != X86_OP_MEM)
-      return Fault(6);
-    auto EA = address(R, X, X.operands[0].mem, I.Size);
-    if (!EA)
-      return EA.takeError();
-    Addr = *EA;
+  uint64_t Addr = Claim ? EPC.SystemCET.PrivilegeSSP[0] : CET.SSP;
+  if (Restore || Write || Claim || Release) {
+    bool Stack = false;
+    if (!Claim) {
+      if (!X.op_count || X.operands[0].type != X86_OP_MEM)
+        return Fault(6);
+      const auto &Mem = X.operands[0].mem;
+      auto EA = address(R, X, Mem, I.Size);
+      if (!EA)
+        return EA.takeError();
+      Addr = *EA;
+      Stack = isStackDefaultBase(Mem.base) && Mem.segment != X86_REG_FS &&
+              Mem.segment != X86_REG_GS;
+    }
     if (Addr & (Width - 1))
       return Fault(13);
     auto Operand = Access(Addr, MemoryAccessKind::Write);
-    const auto &Mem = X.operands[0].mem;
-    Operand.Stack = isStackDefaultBase(Mem.base) && Mem.segment != X86_REG_FS &&
-                    Mem.segment != X86_REG_GS;
+    Operand.Stack = Stack;
+    if (UserWrite)
+      Operand.CPL = 3;
     auto Dest = M.prepareStore(Operand, Width);
     if (!Dest)
       return Dest.takeError();
     if (!recordAccess(Out, *Dest))
       return Out;
-    if (Write) {
+    if (Claim || Release) {
+      uint64_t Observed = 0;
+      auto Update = M.updateSupervisorShadowToken(*Dest, Claim, Observed);
+      if (!Update)
+        return Update.takeError();
+      if (!recordAccess(Out, *Update))
+        return Out;
+      const bool Match = Observed == (Addr | uint64_t(Release));
+      if (Claim && !Match)
+        return Fault(21, 5);
+      CET.SSP = Claim ? Addr : 0;
+      if (Release)
+        R.RFlags = (R.RFlags & ~uint64_t{0x8d5}) | uint64_t(!Match);
+    } else if (Write) {
       if (X.op_count != 2 || X.operands[1].type != X86_OP_REG)
         return Fault(6);
       auto Reg = regValue(R, X.operands[1].reg);
