@@ -21,7 +21,14 @@ namespace neverd::analysis::detail {
 // The lifter's complete undefined-output audit already authenticates the
 // original legacy encoding. Restrict this fault model to unaligned moves and
 // register XOR; memory XOR needs its separate #GP alignment precondition.
-inline bool x64PagedSseInstruction(unsigned Id, const cs_x86 &X86) {
+inline bool x64PagedSseInstruction(unsigned Id, const cs_x86 &X86,
+                                   bool ReturnEntries) {
+  if (ReturnEntries && X86.op_count == 2 &&
+      X86.operands[0].size == 16 && X86.operands[1].size == 16 &&
+      (Id == X86_INS_MOVAPS || Id == X86_INS_MOVDQA ||
+       (Id == X86_INS_PXOR && X86.operands[0].type == X86_OP_REG &&
+        X86.operands[1].type == X86_OP_REG)))
+    return true;
   return Id == X86_INS_MOVUPS || Id == X86_INS_MOVDQU ||
          (Id == X86_INS_XORPS && X86.op_count == 2 &&
           X86.operands[1].type == X86_OP_REG);

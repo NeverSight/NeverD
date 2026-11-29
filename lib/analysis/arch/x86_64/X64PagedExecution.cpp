@@ -11,6 +11,9 @@
 #include "neverd/analysis/arch/x86_64/X64PagedExecution.h"
 
 #include "X64MachineFlags.h"
+#include "X64PagedEntrySystem.h"
+#include "X64PagedLocked.h"
+#include "neverd/translate/X86/X86DescriptorQuery.h"
 #include "X64PagedRegisterTransfer.h"
 #include "X64PagedSse.h"
 #include "X64SegmentMoveEncoding.h"
@@ -85,6 +88,10 @@ struct Transaction {
   std::optional<X64PagedSseAlignment> SseAlignment;
   const X86RepeatDebugBinding *RepeatDebug = nullptr;
   bool Watchpoints = false;
+  X64PagedEntryInputs *EntryInputs = nullptr;
+  X64PagedExecutionResult *Receipt = nullptr;
+  bool NeedsInput = false;
+  bool QueriedDescriptor = false;
   unsigned SseAlignmentBytes = 0;
   bool Repeated = false, PortIO = false, DebugRegister = false;
   bool TakenBranch = false;
@@ -153,10 +160,42 @@ extern "C" uint64_t neverd_x64_paged_access_v1(void *Opaque, uint64_t Address,
   auto &T = *static_cast<Transaction *>(Exchange.Transaction);
   const bool SseMemory = Flags & kX64PagedSseAccess;
   const auto Kind =
-      X64PagedAccess(Flags & ~(kX64PagedStackAccess | kX64PagedSseAccess));
-  if (Kind == X64PagedAccess::BranchDecision) {
-    T.TakenBranch = Address != 0;
-    return 0;
+      X64PagedAccess(Flags & ~(kX64PagedStackAccess | kX64PagedSseAccess |
+                               kX64PagedAlignedSseAccess));
+  if (Flags & uint64_t(X64PagedAccess::BranchDecision)) {
+    if (Kind == X64PagedAccess::BranchDecision) {
+      T.TakenBranch = Address != 0;
+      return 0;
+    }
+    if (Kind == X64PagedAccess::WritePrefetch) {
+      if (!T.EntryInputs || !T.EntryInputs->PrefetchW.value_or(false)) {
+        T.NeedsInput = true;
+        return 1;
+      }
+      T.Receipt->PrefetchAddress = Address;
+      return 0;
+    }
+    if (Kind == X64PagedAccess::VerifyWrite) {
+      const auto &S = T.StagedState;
+      auto Result = translate::queryX86Descriptor(
+          {S.GDTR.Base, S.LDTR.Base, S.GDTR.Limit, S.LDTR.Limit, T.CPL,
+           bool(S.Unusable & (1u << 6)), false},
+          T.Memory, translate::X86DescriptorQuery::Write, uint16_t(Address));
+      if (!Result) { T.Error = Result.takeError(); return 1; }
+      T.Access = *Result;
+      if (T.Access.Status != X86PageWalkStatus::Completed) return 1;
+      Exchange.Value = Result->Visible;
+      T.QueriedDescriptor = true;
+      return 0;
+    }
+    if (Kind != X64PagedAccess::Locked) {
+      T.Error = invalid("unknown paged entry memory operation");
+      return 1;
+    }
+    if (!T.EntryInputs || !T.EntryInputs->SerializedLockedRAM) {
+      T.NeedsInput = true;
+      return 1;
+    }
   }
   if (Kind == X64PagedAccess::BeginSse || SseMemory) {
     const auto &Controls = T.Memory.controls();
@@ -167,7 +206,20 @@ extern "C" uint64_t neverd_x64_paged_access_v1(void *Opaque, uint64_t Address,
       return 1;
     }
     T.SseAlignmentBytes = 1;
-    if (SseMemory && T.CPL == 3 && (Controls.CR0 & 0x40000) &&
+    if ((Flags & kX64PagedAlignedSseAccess) && (Address & 15)) {
+      X86LinearAccess Access{Address, MemoryAccessKind::Read, T.CPL, false,
+                             bool(Flags & kX64PagedStackAccess)};
+      auto Check = translate::checkX86LinearAccess(Controls, Access, Size);
+      if (!Check)
+        T.Error = Check.takeError();
+      else {
+        T.Access.Status = X86PageWalkStatus::Exception;
+        T.Access.Exception = Check->value_or(X86MemoryException{13, 0, {}});
+      }
+      return 1;
+    }
+    if (SseMemory && Size == 16 && !(Flags & kX64PagedAlignedSseAccess) &&
+        T.CPL == 3 && (Controls.CR0 & 0x40000) &&
         (Controls.RFlags & 0x40000)) {
       T.SseAlignmentBytes =
           T.SseAlignment ? detail::x64PagedSseAlignmentBytes(*T.SseAlignment)
@@ -270,9 +322,13 @@ extern "C" uint64_t neverd_x64_paged_access_v1(void *Opaque, uint64_t Address,
     T.Access.Exception = X86MemoryException{uint8_t(Address), 0, std::nullopt};
     return 1;
   }
+  const auto LockedKind = static_cast<X64PagedLocked>(Size >> 8);
+  if (Kind == X64PagedAccess::Locked) Size &= 0xff;
   assert((Size == 1 || Size == 2 || Size == 4 || Size == 8 ||
           (Size == 16 && T.SseAlignmentBytes)) &&
-         (Flags & ~kX64PagedSseAccess) <= (kX64PagedStackAccess | 2) &&
+         (Kind == X64PagedAccess::Locked ||
+          (Flags & ~(kX64PagedSseAccess | kX64PagedAlignedSseAccess)) <=
+             (kX64PagedStackAccess | 2)) &&
          !T.Store &&
          "source admission owns operand widths and the final store boundary");
   X86LinearAccess A{Address, MemoryAccessKind::Read, T.CPL, false,
@@ -296,6 +352,19 @@ extern "C" uint64_t neverd_x64_paged_access_v1(void *Opaque, uint64_t Address,
     T.Access = *Prepared;
     if (T.Access.Status != X86PageWalkStatus::Completed)
       return 1;
+    if (Kind == X64PagedAccess::Locked) {
+      if (T.alignmentFault(Address, Size)) return 1;
+      T.Bytes.resize(Size);
+      if (!T.accept(T.Memory.loadPreparedStore(*Prepared, T.Bytes))) return 1;
+      uint64_t Old = 0;
+      for (unsigned I = 0; I != Size; ++I) Old |= uint64_t(T.Bytes[I]) << (8 * I);
+      const auto Result = detail::x64PagedLockedValue(LockedKind, Size, Old,
+                                                       Exchange.Value, Exchange.ValueHigh);
+      Exchange.Value = Result.Output;
+      for (unsigned I = 0; I != Size; ++I) T.Bytes[I] = Result.Memory >> (8 * I);
+      T.Store = std::move(*Prepared);
+      return 0;
+    }
     if (Kind == X64PagedAccess::Store) {
       if (T.alignmentFault(Address, Size))
         return 1;
@@ -551,7 +620,7 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
                 Next,
                 Options.SseAlignment,
                 Options.RepeatDebug ? &*Options.RepeatDebug : nullptr,
-                x86DebugWatchpoints(Options.DebugProfile)};
+                x86DebugWatchpoints(Options.DebugProfile), Options.EntryInputs, &Last};
   // Generated 128-bit exchange accesses cover only the adjacent value words.
   static_assert(offsetof(X64PagedExchange, ValueHigh) == 8);
   static_assert(offsetof(X64PagedExchange, Transaction) == 16);
@@ -685,8 +754,12 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
     return Last;
   }
   if (T.DebugRegister) {
-    if (!DebugSSBlocked || !x86DebugRegisters(Options.DebugProfile))
-      return invalid("MOV-DR requires the debug-register profile and bridge");
+    if (!Options.Debug || !x86DebugRegisters(Options.DebugProfile)) {
+      if (DebugSSBlocked)
+        return invalid("MOV-DR requires the debug-register profile and bridge");
+      Last.Exit = uint64_t(X64PagedExit::InputRequired);
+      return Last;
+    }
     const auto Move = x86DebugRegisterEncoding(Bytes, true);
     if (!Move || Move->Size != Bytes.size())
       return invalid("invalid paged MOV-DR byte binding");
@@ -817,6 +890,34 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
   const bool Partial =
       T.Repeated && Exit == uint64_t(X64PagedExit::RepeatContinue);
   if (Exit > uint64_t(X64ContinuationExitV1::Return) && !Partial) {
+    if (T.NeedsInput) {
+      Last.Exit = uint64_t(X64PagedExit::InputRequired);
+      return Last;
+    }
+    if ((Exit == uint64_t(X64PagedExit::DescriptorQuery) && T.QueriedDescriptor) ||
+        (Exit == uint64_t(X64PagedExit::PrefetchHint) && Last.PrefetchAddress)) {
+      // The completed original effect is externally observable at retirement.
+    } else if (Exit == uint64_t(X64PagedExit::EntrySystem)) {
+    const auto Form = detail::x64PagedSystemForm(Bytes);
+    if (Form.Kind == detail::X64PagedSystemKind::None)
+      return invalid("paged system body disagrees with original instruction");
+    auto Result = detail::applyX64PagedSystemForm(Form, Address, Next, Controls,
+                                                  Memory.features(), Options);
+    if (Result.Fault) {
+      T.Access.Exception = X86MemoryException{*Result.Fault, 0, {}};
+      return DeliverInstructionEvent();
+    }
+    Exit = uint64_t(Result.Exit);
+    if (Exit == uint64_t(X64PagedExit::InputRequired)) {
+      Last.Exit = Exit;
+      return Last;
+    }
+  } else if (Exit == uint64_t(X64PagedExit::InterruptWindow)) {
+    if (Bytes.size() != 1 || Bytes[0] != 0xfb || !T.SetsInterruptFlag)
+      return invalid("paged STI body disagrees with its interruptibility state");
+    if (!(Original.RFlags & 0x200) && (Next.Core.Core.Core.Core.RFlags & 0x200))
+      Exit = uint64_t(X64PagedExit::InterruptShadow);
+  } else {
     if (Exit != uint64_t(X64PagedExit::RegisterTransfer)) {
       if (Exit != uint64_t(X64ContinuationExitV1::NativeInstruction) &&
           Exit != uint64_t(X64ContinuationExitV1::InvalidState))
@@ -843,6 +944,7 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
     Exit = uint64_t(Kind == detail::X64PagedRegisterTransfer::SysretQ
                         ? X64ContinuationExitV1::PrivilegeReturn
                         : X64ContinuationExitV1::Continue);
+  }
   }
   if (T.Store)
     Memory.commitStore(*T.Store, T.Bytes);

@@ -596,6 +596,9 @@ struct X64ContinuationInstructionSource {
   /// have no choice. No original instruction-local operation index is implied.
   std::vector<X64ContinuationCompatibilityChoice> CompatibilityChoices;
   bool RequiresNativeExecution = false;
+  /// Static storage; the manifest distinguishes supplied dynamic information
+  /// from effects computed entirely from the original register and RAM state.
+  const char *PagedEntryDomain = nullptr;
   /// This step changes only ordinary RAM, GPR/vector values and status flags
   /// through the shared instruction semantics. A native RTM region may call
   /// it while retaining its outer checkpoint. System-state projections and
