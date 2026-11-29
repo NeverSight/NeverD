@@ -378,6 +378,24 @@ IA32_DEBUGCTL. The two retirement choices are software-model coverage. The
 separate KVM save-map checks execute SMI and RSM with ordinary debug state.
 [Intel branch single-stepping](https://cdrdv2-public.intel.com/874250/253669-090-sdm-vol-3b.pdf) · [Qualification record](evidence/x86-sgx-256bit-2026-11-28.json)
 
+## November 29 x64 platform qualification
+
+At `3312ae0567`, two AMD KVM hosts executed the original `67 0f 01 d8`
+and the HighC and LLVM-to-C projections built by 64-bit NeverC at O0 and O2.
+Each host returned at RIP+4 in all six cases with zero upper RAX bits.
+With the upper dword set to `0xfedcba98`, all six delivered #GP(0). Each
+saved fault PC identified the four-byte VMRUN in its own image.
+[VMRUN on Ubuntu 22.04 and 24.04](https://github.com/gmh5225/test_mac_intel/actions/runs/46265710740)
+
+The hosted SMM comparison checked both save maps, firmware edits before RSM
+and SMI delivery from an I/O APIC pin before and after the software suite.
+The local KVM comparison covered four interrupt and IRETQ paths, two far
+returns, six supervisor shadow-stack instructions and 21 fast-system and
+MSR steps. All three designated runner images reported zero usable EPC
+sections and zero native enclave executions. The production LLVM pin is r12
+pending native enclave qualification.
+[Platform, compiler and SGX results](evidence/x86-platform-qualification-2026-11-29.json)
+
 ## Qualification at `6f81b8559b`
 
 | Build | Machine execution | Paging | C source regression | Python SDK integration |
