@@ -107,6 +107,66 @@ TEST(IndexedCallCopy, DelaySlotMustPreserveTheNormalContinuation) {
   EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
 }
 
+TEST(IndexedCallCopy, CopyGuardMustHoldForEveryPossibleAddress) {
+  const NdVar Dst = NdVar::reg(mipsreg::A0, 8);
+  const NdVar Src = NdVar::reg(mipsreg::A1, 8);
+  const NdVar Link = NdVar::reg(mipsreg::RA, 8);
+  const NdVar Masked = NdVar::tmp(0, 8);
+  const NdVar Taken = NdVar::tmp(8, 1);
+  const NdVar Byte = NdVar::tmp(16, 1);
+
+  LowFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(3);
+  // if ((dst & mask) < 4) *dst = *src;
+  F.Blocks[0].Ops = {lowOp(NdOp::INT_AND, Masked, {Dst, NdVar::cst(3, 8)}),
+                     lowOp(NdOp::INT_LESS, Taken, {Masked, NdVar::cst(4, 8)}),
+                     lowOp(NdOp::COND_BR, {}, {NdVar::cst(0x1010, 8), Taken})};
+  F.Blocks[0].Succs = {1, 2};
+  F.Blocks[1].Ops = {lowOp(NdOp::RETURN, {}, {Link})};
+  F.Blocks[2].Ops = {lowOp(NdOp::LOAD, Byte, {Src}),
+                     lowOp(NdOp::STORE, {}, {Dst, Byte}),
+                     lowOp(NdOp::RETURN, {}, {Link})};
+
+  va_t Address = F.Entry;
+  for (int I = 0; I < 3; ++I) {
+    LowBlock &B = F.Blocks[I];
+    B.Id = I;
+    B.StartAddr = Address;
+    if (I != 0)
+      B.Preds = {0};
+    for (size_t J = 0; J < B.Ops.size(); ++J) {
+      LowInstructionBoundary Unit;
+      Unit.Address = Address;
+      Unit.Size = 4;
+      Unit.FirstOp = J;
+      Unit.OpCount = 1;
+      if (J + 1 == B.Ops.size())
+        Unit.Control = I == 0 ? LowInstructionControl::Branch
+                              : LowInstructionControl::Return;
+      B.InstructionBoundaries.push_back(Unit);
+      B.Ops[J].Addr = Address;
+      Address += 4;
+      ++F.DecodedInstructionCount;
+      ++F.LiftedInstructionCount;
+    }
+    B.EndAddr = Address;
+  }
+
+  const llvm::DenseMap<va_t, const LowFunc *> Bodies;
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    auto &Mask = F.Blocks[0].Ops.front().Inputs[1];
+    Mask = NdVar::cst(3, 8);
+    EXPECT_TRUE(
+        safety::detail::provesIndexedCallCopy(Bodies, F, A, {-4, -1}, {}));
+    // The specialization fixes two alignment bits. Bit 2 is still symbolic.
+    Mask = NdVar::cst(7, 8);
+    EXPECT_FALSE(
+        safety::detail::provesIndexedCallCopy(Bodies, F, A, {-4, -1}, {}));
+  }
+}
+
 LowFunc solverHeavyReturnedPath(va_t EntryVA) {
   constexpr uint64_t kInputA = 16;
   constexpr uint64_t kInputB = 24;
@@ -974,6 +1034,29 @@ TEST(AllocLifetime, SelectOfSamePointerCanReleaseAllocation) {
   B.ret(b0, {});
 
   EXPECT_FALSE(has(audit({B.F}), VulnClass::HeapLeak));
+}
+
+TEST(AllocLifetime, ReleasingASelectRequiresBothPointerPaths) {
+  for (bool BothAlias : {false, true}) {
+    SCOPED_TRACE(BothAlias);
+    FB B("f", 0x100);
+    const int Block = B.block();
+    B.call(Block, "malloc", temp(1), {MedVar::makeConst(16, 8)});
+    B.op(Block, NdOp::COPY, temp(2), {temp(1)});
+    B.op(Block, NdOp::COPY, temp(3),
+         {BothAlias ? temp(1) : MedVar::makeConst(0, 8)});
+    B.op(Block, NdOp::SELECT, temp(4), {temp(9), temp(2), temp(3)});
+    B.call(Block, "free", MedVar{}, {temp(4)});
+    B.ret(Block, {});
+    const std::vector<Finding> Findings = audit({B.F});
+    const Finding *Leak = find(Findings, VulnClass::HeapLeak);
+    if (BothAlias) {
+      EXPECT_EQ(Leak, nullptr);
+    } else {
+      ASSERT_NE(Leak, nullptr);
+      EXPECT_EQ(Leak->TheVerdict, Verdict::Unknown);
+    }
+  }
 }
 
 TEST(AllocLifetime, WidthChangingPhiDoesNotProveAllocationReleased) {
