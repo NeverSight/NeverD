@@ -12,6 +12,10 @@ extern "C" __attribute__((noinline, section(".code_calc"))) int calc() {
     raise_int();
   } catch (CATCH_TYPE value) {
     return value + BIAS;
+#ifdef TEST_CLASS_CATCH
+  } catch (const ExceptionValue &value) {
+    return is_caught_subobject(value) ? value.value : 186;
+#endif
   }
   return 180;
 }

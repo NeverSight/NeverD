@@ -276,6 +276,8 @@ def main():
     upgrade.add_argument("--original-clang", required=True, type=Path)
     upgrade.add_argument("--original-lld", required=True, type=Path)
     upgrade.add_argument("--original-llvm", required=True, type=Path, help="original LLVM headers and libunwind source tree")
+    upgrade.add_argument("--original-fixture", choices=("scalar", "rethrow", "class"), default="scalar",
+                         help="reproduce the original C++ program and its n64 link address")
     upgrade.add_argument("--keep-compressed-inputs", action="store_true",
                          help="keep the original compressed ELF, runtime and exception tables when the releases are compatible")
     for command in (build, execute):
@@ -294,13 +296,14 @@ def main():
             cases = list(profiles)
             sdk = args.headers / target / "cxx"
             if args.keep_compressed_inputs:
-                build_typed_group(args, cases, sdk, original_tools=previous)
+                build_typed_group(args, cases, sdk, original_tools=previous, original_fixture=args.original_fixture)
                 continue
-            build_typed_group(args, [case for case in cases if case[0].isa == "classic"], sdk, original_tools=previous)
+            build_typed_group(args, [case for case in cases if case[0].isa == "classic"], sdk,
+                              original_tools=previous, original_fixture=args.original_fixture)
             # r19 compressed code needs the current exception tables and unwinder.
             # Preserve the original caller across the baseline rebuild and both updates.
             build_typed_group(args, [case for case in cases if case[0].isa != "classic"], sdk,
-                              caller_tools=(args.original_clang, args.original_llvm))
+                              caller_tools=(args.original_clang, args.original_llvm), original_fixture=args.original_fixture)
         return
     if args.action == "execute-cxx-upgrade":
         producer = None

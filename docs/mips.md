@@ -531,6 +531,13 @@ once and both calls return the same result. On n64 the current fixture places
 the entry point, updated function and exception tables above 4 GiB in both
 byte orders. The Unicorn process also uses a 64-bit stack address.
 
+The current C++ fixture also throws a derived object and rethrows it across
+the updated function. Its handler catches the second nonempty base by
+reference. The guest checks the exact subobject address, a four-byte offset
+on o32 and n32 or an eight-byte offset on n64, and one destruction of the
+exception object. A position-independent microMIPS n32 call passes its
+RTTI address from a 32-bit GOT entry in a 64-bit argument register.
+
 Catching the helper's `int` returns 41 in the original ELF and 73 after
 either update.
 Changing the inner catch type to `long` sends the exception to the outer
@@ -565,6 +572,9 @@ registers in both layouts.
 Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
 sysroot paths and its `execute` command to replay the generated files.
 Use `upgrade-cxx` and `execute-cxx-upgrade` for the cross-release checks.
+For original r21 fixtures pass `--original-fixture rethrow` to reproduce
+the nested handler and the high n64 link address. The earlier scalar fixture
+remains the default for r19 and r20 inputs.
 
 ## Implementation boundaries
 

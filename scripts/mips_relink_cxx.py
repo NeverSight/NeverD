@@ -30,11 +30,11 @@ def typed_profiles(coverage):
                     yield replace(profile, isa="micromips"), Path("typed-cxx") / ("micromips-" + name)
 
 
-def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=None):
+def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=None, original_fixture="scalar"):
     profile = profiles[0][0]
     original_clang, original_lld, original_llvm = original_tools or (args.clang, args.lld, args.llvm)
     caller_clang, caller_llvm = caller_tools or (original_clang, original_llvm)
-    current_fixture = original_tools is None and caller_tools is None
+    fixture = original_fixture if original_tools or caller_tools else "class"
     runtime = original_llvm / "libunwind"
     target = profile.linux_sysroot
     abi = {"o32": "32", "n32": "n32", "n64": "64"}[profile.abi]
@@ -58,7 +58,7 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
                  "-D_LIBUNWIND_IS_NATIVE_ONLY", "-DNDEBUG", *options, "-c", runtime / "src" / name, "-o", obj])
             fork_objects.append(obj)
 
-        high_layout = (SOURCES / "n64_high.ld").read_text() if current_fixture and profile.abi == "n64" else ""
+        high_layout = (SOURCES / "n64_high.ld").read_text() if fixture != "scalar" and profile.abi == "n64" else ""
         for mode, section, address in (("inplace", ".calc.original", "ALIGN(16)"),
                                        ("section", ".calc.update", "(ALIGN(4096) + 4096)")):
             # The linked glibc __start is local. Both slots follow .text so its address stays fixed.
@@ -76,8 +76,10 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
         for profile, directory in profiles:
             output = args.root / directory
             cxx = ["-std=c++17", "-fexceptions"]
-            if current_fixture:
+            if fixture != "scalar":
                 cxx.append("-DTEST_NESTED_RETHROW")
+            if fixture == "class":
+                cxx.append("-DTEST_CLASS_CATCH")
             if profile.isa != "classic":
                 cxx.append("-DTEST_" + profile.isa.upper() + "_CALC")
             run([caller_clang, *flags, *includes(caller_llvm), *cxx, "-c", SOURCES / "typed_driver.cpp", "-o", build / "main.o"])

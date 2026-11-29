@@ -21,6 +21,13 @@ constexpr unsigned expected_calc_isa_bit = 0;
 #endif
 
 extern "C" TEST_CALC_ISA int calc();
+#ifdef TEST_CLASS_CATCH
+struct ExceptionValue {
+  int value;
+};
+
+extern "C" bool is_caught_subobject(const ExceptionValue &value);
+#endif
 #ifdef TEST_NESTED_RETHROW
 extern "C" TEST_CALC_ISA void raise_int();
 #else
