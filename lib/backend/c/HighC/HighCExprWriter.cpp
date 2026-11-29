@@ -1782,8 +1782,14 @@ std::string HighCWriter::headerRoutineOfStub(const HighFunc &Func) const {
                     Opts.Format, Opts.TheArch)
           .str();
   const auto Identifier = FunctionIdentifiers.find(&Func);
-  // A routine the user declares is called as the user declares it.
-  if (!copiesHeaderRoutine(Routine, Opts.Format) ||
+  // A routine the user declares is called as the user declares it.  The
+  // stub copies the routine by the same rule that made it step aside from
+  // the routine's name: a C library's routine, or one a C library's headers
+  // declare at the stub (glibc's `__isoc23_sscanf`) whose name C can call
+  // as it is.  Darwin's `fdopendir$INODE64` is spelled another way.
+  if (!(copiesHeaderRoutine(Routine, Opts.Format) ||
+        (libraryDeclaresDefinition(Func) &&
+         canonicalizeCProjectionIdentifier(Routine) == Routine)) ||
       userDeclaresCallee(Routine) || Identifier == FunctionIdentifiers.end() ||
       Identifier->second == Routine)
     return {};
