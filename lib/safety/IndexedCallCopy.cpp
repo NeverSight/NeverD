@@ -16,6 +16,7 @@
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/solver/BitVectorSolver.h"
 #include "neverd/symbolic/SymExec.h"
+#include "neverd/symbolic/SymKnownBits.h"
 
 using namespace neverd;
 using namespace neverd::safety;
@@ -102,6 +103,7 @@ class CopyPath {
   unsigned MaxDepth;
   solver::SolverOptions Options;
   SymContext Ctx;
+  SymKnownBits Known{Ctx};
   SymState State;
   SymExec Exec;
   SymRef Destination, Source, Byte;
@@ -126,6 +128,10 @@ class CopyPath {
   std::optional<uint64_t> constant(SymRef V) {
     if (Ctx.isConst(V))
       return Ctx.constValue(V).getZExtValue();
+    // The low alignment bits of a bounded address often decide the branch.
+    unsigned Work = SymKnownBits::MaxQueryWork;
+    if (const auto Bits = Known.query(V, Work); Bits && Bits->isConstant())
+      return Bits->getConstant().getZExtValue();
     const uint64_t Value = Ctx.evalU64(V, {});
     if (equal(V, Ctx.mkConst(Ctx.width(V), Value)))
       return Value;
