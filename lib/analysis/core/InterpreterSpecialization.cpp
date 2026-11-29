@@ -2912,7 +2912,9 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
       bool PartialProof = false;
       if (Failed)
         return false;
-      if (Producer && !affineDisplacement(Ctx, Value, Root) &&
+      // Manually selected fields can carry proved numeric bounds even when
+      // their complete value set is too large for finite control tuples.
+      if ((Producer || Manual) && !affineDisplacement(Ctx, Value, Root) &&
           (Single.Status == FiniteValueStatus::Unknown ||
            Single.Status == FiniteValueStatus::TooManyValues)) {
         if (!projectRange(Ctx, Predicate, ProjectedValue, Root, Field, Mask,
