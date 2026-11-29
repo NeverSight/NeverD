@@ -18,6 +18,13 @@
 #include "neverd/symbolic/SymExec.h"
 #include "neverd/symbolic/SymKnownBits.h"
 
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/Error.h"
+
+#include <tuple>
+#include <utility>
+
 using namespace neverd;
 using namespace neverd::safety;
 using namespace neverd::symbolic;
@@ -96,14 +103,47 @@ bool scalarOperand(const NdVar &V) {
            V.Size <= mipsreg::r(32) - V.Offset));
 }
 
+using LoadOrigin = std::pair<va_t, int>;
+struct LoadVisits {
+  unsigned SourceCases = 0;
+  bool Stack = false;
+};
+using BodyLoads = llvm::SmallDenseMap<LoadOrigin, LoadVisits, 4>;
+using CallLoads = llvm::SmallDenseMap<const LowFunc *, BodyLoads, 2>;
+
+std::optional<LoadOrigin> nativeLoadOrigin(const LowOp &Op) {
+  if (Op.Addr == InvalidVA || Op.Seq < 0)
+    return std::nullopt;
+  return LoadOrigin{Op.Addr, Op.Seq};
+}
+
+std::optional<size_t> nativeLoadCount(const LowFunc &F) {
+  if (llvm::Error E = validateLowInstructionBoundaries(
+          F, LowInstructionBoundaryRequirement::Required)) {
+    llvm::consumeError(std::move(E));
+    return std::nullopt;
+  }
+  llvm::SmallDenseSet<LoadOrigin, 8> Origins;
+  for (const LowBlock &B : F.Blocks)
+    for (const LowOp &Op : B.Ops)
+      if (Op.Opcode == NdOp::LOAD) {
+        const auto Origin = nativeLoadOrigin(Op);
+        if (!Origin)
+          return std::nullopt;
+        Origins.insert(*Origin);
+      }
+  return Origins.size();
+}
+
 class CopyPath {
   const llvm::DenseMap<va_t, const LowFunc *> &Bodies;
   Arch Target;
   unsigned &Remaining;
+  CallLoads &Visits;
   unsigned MaxDepth;
   solver::SolverOptions Options;
-  SymContext Ctx;
-  SymKnownBits Known{Ctx};
+  SymContext &Ctx;
+  SymKnownBits &Known;
   SymState State;
   SymExec Exec;
   SymRef Destination, Source, Byte;
@@ -150,7 +190,7 @@ class CopyPath {
     SymRef Value;
   };
 
-  bool memory(const LowOp &Op, SymRef EntrySP,
+  bool memory(const LowFunc &F, const LowOp &Op, SymRef EntrySP,
               llvm::SmallVectorImpl<Slot> &Slots) {
     const auto M = lowMemoryOperands(Op);
     if (!M.Complete || !M.Address || !M.AccessSize || M.AccessSize > 8)
@@ -169,6 +209,8 @@ class CopyPath {
         if (Read || Stored)
           return false;
         Read = true;
+        if (const auto Origin = nativeLoadOrigin(Op))
+          ++Visits[&F][*Origin].SourceCases;
         writeResult(Byte);
       } else {
         if (!Read || Stored || !equal(Exec.operandValue(*M.StoredValue), Byte))
@@ -186,6 +228,8 @@ class CopyPath {
     if (Load) {
       for (const Slot &S : Slots)
         if (S.Offset == *At && S.Bytes == M.AccessSize) {
+          if (const auto Origin = nativeLoadOrigin(Op))
+            Visits[&F][*Origin].Stack = true;
           writeResult(S.Value);
           return true;
         }
@@ -202,6 +246,7 @@ class CopyPath {
     if (Depth > MaxDepth || !F.hasCompleteLiftCoverage() || F.Blocks.empty() ||
         F.Blocks.front().StartAddr != F.Entry)
       return false;
+    Visits.try_emplace(&F);
     const SymRef EntrySP = reg(mipsreg::SP), Link = reg(mipsreg::RA);
     llvm::SmallVector<Slot, 4> Slots;
     const LowBlock *B = &F.Blocks.front();
@@ -236,7 +281,7 @@ class CopyPath {
         switch (Op.Opcode) {
         case NdOp::LOAD:
         case NdOp::STORE:
-          if (!memory(Op, EntrySP, Slots))
+          if (!memory(F, Op, EntrySP, Slots))
             return false;
           break;
         case NdOp::INTRINSIC:
@@ -321,9 +366,10 @@ class CopyPath {
 public:
   CopyPath(const llvm::DenseMap<va_t, const LowFunc *> &Bodies, Arch Target,
            const SafetyBudgets &Budgets, unsigned &Remaining,
-           unsigned Alignment, int64_t Distance)
-      : Bodies(Bodies), Target(Target), Remaining(Remaining),
-        MaxDepth(limits::safety::kIndexedCallMaxDepth),
+           unsigned Alignment, int64_t Distance, CallLoads &Visits,
+           SymContext &Ctx, SymKnownBits &Known)
+      : Bodies(Bodies), Target(Target), Remaining(Remaining), Visits(Visits),
+        MaxDepth(limits::safety::kIndexedCallMaxDepth), Ctx(Ctx), Known(Known),
         State(Ctx, archLittleEndian(Target) ? llvm::endianness::little
                                             : llvm::endianness::big),
         Exec(Ctx, State) {
@@ -359,20 +405,55 @@ public:
 };
 } // namespace
 
-bool neverd::safety::detail::provesIndexedCallCopy(
+std::optional<IndexedCallContext> neverd::safety::detail::proveIndexedCallCopy(
     const llvm::DenseMap<va_t, const LowFunc *> &Bodies, const LowFunc &Callee,
-    Arch Target, IndexedReadBlock::Range Distance,
-    const SafetyBudgets &Budgets) {
+    Arch Target, IndexedReadBlock::Range Distance, const SafetyBudgets &Budgets,
+    IndexedCallLoadCounts &Counts) {
   if (!isMIPSN32(Target) || Distance.Min > Distance.Max || Distance.Max >= 0 ||
       Distance.Min < -int64_t(limits::safety::kIndexedCallMaxDistances))
-    return false;
+    return std::nullopt;
   unsigned Remaining = limits::safety::kIndexedCallMaxSteps;
   if (Budgets.MaxSteps)
     Remaining = std::min(Remaining, Budgets.MaxSteps);
-  for (int64_t Delta = Distance.Min; Delta <= Distance.Max; ++Delta)
-    for (unsigned Alignment = 0; Alignment < sizeof(uint32_t); ++Alignment)
-      if (!CopyPath(Bodies, Target, Budgets, Remaining, Alignment, Delta)
+  // Cases share immutable expressions and their unconditional bit facts. Each
+  // starts with fresh registers, frame slots and byte-transport observations.
+  SymContext Ctx;
+  SymKnownBits Known(Ctx);
+  CallLoads Visits;
+  IndexedCallContext Context;
+  for (int64_t Delta = Distance.Min; Delta <= Distance.Max; ++Delta) {
+    for (unsigned Alignment = 0; Alignment < sizeof(uint32_t); ++Alignment) {
+      if (!CopyPath(Bodies, Target, Budgets, Remaining, Alignment, Delta,
+                    Visits, Ctx, Known)
                .proves(Callee))
-        return false;
-  return true;
+        return std::nullopt;
+      ++Context.Cases;
+    }
+  }
+
+  for (const auto &[F, Reached] : Visits) {
+    auto [It, New] = Counts.try_emplace(F);
+    if (New)
+      It->second = nativeLoadCount(*F);
+    // Transport can be proved without publishing incomplete native identities.
+    if (!It->second)
+      return IndexedCallContext{};
+    IndexedCallBody &Body = Context.Bodies.emplace_back();
+    Body.Function = F->Entry;
+    Body.UnreachedLoads = *It->second - Reached.size();
+    for (const auto &[Origin, Visit] : Reached) {
+      if (Visit.SourceCases)
+        Body.SourceReads.push_back(
+            {Origin.first, Origin.second, Visit.SourceCases, Visit.Stack});
+      else
+        ++Body.StackOnlyLoads;
+    }
+    llvm::sort(Body.SourceReads, [](const auto &A, const auto &B) {
+      return std::tie(A.Address, A.Seq) < std::tie(B.Address, B.Seq);
+    });
+  }
+  llvm::sort(Context.Bodies, [](const auto &A, const auto &B) {
+    return A.Function < B.Function;
+  });
+  return Context;
 }

@@ -1130,6 +1130,7 @@ private:
   DirectReadInitialization *DirectReads;
   const bool N32UserAddresses;
   llvm::DenseMap<va_t, const LowFunc *> LowByEntry;
+  detail::IndexedCallLoadCounts CallLoadCounts;
   llvm::DenseMap<va_t, Summary> Summaries;
   bool SummaryFixpointComplete = true;
 
@@ -2948,7 +2949,7 @@ private:
 
   void auditIndexedCall(const MedFunc &F, const MemModel &Mem,
                         const IndexedReadBlock &Proof, const MedCallInfo &CI,
-                        int LastWrite) const {
+                        int LastWrite) {
     const int At = CI.OpIdx;
     const auto &Block = Proof.Block;
     const MedOp &Call = Block.Ops[At];
@@ -2964,7 +2965,7 @@ private:
     const auto &TRI = getTargetRegInfo(Proof.Target);
     const LowFunc &Caller = *LowByEntry.lookup(F.Entry);
     const LowFunc *Callee = LowByEntry.lookup(CI.TargetAddr);
-    bool Copied = false;
+    std::optional<IndexedCallContext> Context;
     if (!CI.IsIndirect && Call.Opcode == NdOp::CALL && Call.NumInputs &&
         Call.Inputs[0].isConst() && Call.Inputs[0].ConstVal == CI.TargetAddr &&
         Callee && internalCallee(CI) && Block.Id >= 0 &&
@@ -2986,18 +2987,20 @@ private:
             detail::checkedStackOffset(R->Offsets.Min, Output->Offset, true);
         const auto Last =
             detail::checkedStackOffset(R->Offsets.Max, Output->Offset, true);
-        if (First && Last &&
-            detail::provesIndexedCallCopy(LowByEntry, *Callee, Proof.Target,
-                                          {*First, *Last}, Budgets)) {
-          Copied = true;
-          break;
+        if (First && Last) {
+          Context = detail::proveIndexedCallCopy(LowByEntry, *Callee,
+                                                 Proof.Target, {*First, *Last},
+                                                 Budgets, CallLoadCounts);
+          if (Context)
+            break;
         }
       }
     }
-    if (!Copied) {
+    if (!Context) {
       ++Inventory.WriteUnknown;
       return;
     }
+    Site.Context = std::move(*Context);
     Site.WrittenBeforeRead = true;
     const ReturnContract Contract = returnContract(F);
     const auto Value = indexedReturnValue(F, Mem, Proof, Contract);
@@ -3020,7 +3023,7 @@ private:
   }
 
   void auditUninitializedStackReads(const MedFunc &F, const MemModel &Mem,
-                                    std::vector<Finding> &Out) const {
+                                    std::vector<Finding> &Out) {
     llvm::SmallDenseMap<std::pair<int, int>, const MedCallInfo *, 4> ByteCalls;
     if (N32UserAddresses && !F.SkippedSSA && LowByEntry.contains(F.Entry)) {
       for (const MedCallInfo &CI : F.CallInfos)
