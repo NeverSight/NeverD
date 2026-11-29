@@ -88,7 +88,9 @@ ASYNC_FRAME_TEXT(kLoopExitBody, R"asm(
  .endm
  .macro flow_primary
   mov x13, x12
-#ifdef FLOW_INDEXED
+#ifdef FLOW_FRAGMENT
+  flow_primary_bytes $0
+#elif defined(FLOW_INDEXED)
   flow_indexed_store
 #else
 #if defined(FLOW_UXTW)
@@ -183,7 +185,11 @@ ASYNC_FRAME_TEXT(kLoopExitBody, R"asm(
  .endm
  .macro flow_backup
   orr x14, xzr, x12
+#ifdef FLOW_FRAGMENT
+  flow_backup_bytes
+#else
   str x14, [sp, #16]
+#endif
  .endm
 #ifdef FLOW_INDEXED
  flow_index 0
@@ -195,6 +201,9 @@ ASYNC_FRAME_TEXT(kLoopExitBody, R"asm(
 LflowOuter:
  mov w6, #3
 LflowInner:
+#ifdef FLOW_FRAGMENT
+ flow_finish_latch
+#endif
  add w2, w2, #1
 #ifdef FLOW_INDEXED
  flow_indexed_load
@@ -204,6 +213,9 @@ LflowInner:
  orr x12, xzr, x11
  strb w6, [sp, #11]
  strh w6, [sp, #18]
+#ifdef FLOW_FRAGMENT
+ flow_overlap
+#endif
  tbnz w6, #0, LflowB
 #ifdef FLOW_FLAGS
  mov w11, #0x101
@@ -225,7 +237,7 @@ LflowInner:
  b.eq LflowEarly
 LflowA:
 #ifndef FLOW_A_STALE
- flow_primary
+ flow_primary 1
 #endif
  flow_backup
  flow_clear
@@ -237,7 +249,7 @@ LflowA:
 #endif
  b LflowInner
 LflowB:
- flow_primary
+ flow_primary 2
 #ifndef FLOW_B_LOST
  flow_backup
 #endif
@@ -252,7 +264,7 @@ LflowB:
  b LflowInner
 LflowSkip:
 #ifndef FLOW_SKIP_PRIMARY
- flow_primary
+ flow_primary 1
 #endif
 #ifndef FLOW_SKIP_LOST
  flow_backup
@@ -267,7 +279,7 @@ LflowSkip:
  b LflowInner
 LflowBreak:
 #ifndef FLOW_BREAK_PRIMARY
- flow_primary
+ flow_primary 0
 #endif
  flow_backup
  flow_clear
@@ -281,7 +293,7 @@ LflowOuterSkip:
  sub sp, sp, #32
  .cfi_def_cfa_offset 32
 #endif
- flow_primary
+ flow_primary 0
 #ifndef FLOW_REALLOCATE_LOST
  flow_backup
 #endif
@@ -290,6 +302,9 @@ LflowOuterSkip:
  orr w8, w8, #16
  b LflowOuterB
 LflowOuterChoice:
+#ifdef FLOW_FRAGMENT
+ flow_finish_latch
+#endif
  tbz w4, #0, LflowOuterB
  sub w4, w4, #1
  cbz w4, LflowDone
@@ -307,7 +322,7 @@ LflowOuterB:
 #endif
  b LflowOuter
 LflowEarly:
- flow_primary
+ flow_primary 0
  flow_backup
  flow_clear
  mov xzr, x2

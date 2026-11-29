@@ -1036,6 +1036,9 @@ void checkJoinedSigningModifiers(bool LoopExits) {
 #define INDEX_EXIT_CASE(Option, Repair, Exits, Terminal, ...)                  \
   LoopExitCase(Option, Repair, Exits, Terminal, {__VA_ARGS__}),
 #include "AArch64JoinedIndexFixtures.def"
+#define FRAGMENT_EXIT_CASE(Option, Exits, Terminal, ...)                       \
+  LoopExitCase(Option, kFragmentLoop, Exits, Terminal, {__VA_ARGS__}),
+#include "AArch64OverlappingSpillFixtures.def"
   };
   const auto SelectedCases =
       LoopExits ? llvm::ArrayRef(LoopCases) : llvm::ArrayRef(Cases);
@@ -1061,7 +1064,8 @@ void checkJoinedSigningModifiers(bool LoopExits) {
                                             : llvm::StringRef();
         std::ofstream Out(Source);
         if (Repair)
-          Out << kJoinedIndexPrelude;
+          Out << (Repair == kFragmentLoop ? kFragmentPrelude
+                                          : kJoinedIndexPrelude);
         Out << llvm::formatv(kCrossBlockBody, kCrossSnapshotWord,
                              ThirdOnly ? llvm::StringRef() : Body,
                              ThirdOnly ? Body : llvm::StringRef(),
@@ -1166,6 +1170,11 @@ void checkJoinedSigningModifiers(bool LoopExits) {
         constexpr auto MaxDistance =
             kAArch64PAuthLRImmMask * kAArch64PAuthLRScale;
         if (Original.empty()) {
+          // Mixed-entry fixtures store an identical numerical byte from the
+          // wrong signer. Only its provenance can distinguish the two paths.
+          if (Repair == kFragmentLoop)
+            EXPECT_EQ(Signs.front() >> kFragmentForeignByteShift,
+                      Signs.back() >> kFragmentForeignByteShift);
           if (Forward)
             EXPECT_LT(Auths.front(), Signs.front());
           if (Far)

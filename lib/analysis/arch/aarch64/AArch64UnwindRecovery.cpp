@@ -116,6 +116,24 @@ struct Value {
   bool operator==(const Value &) const = default;
 };
 
+// Low bytes of a GPR may still denote part of the signing PC after an
+// extraction. First identifies the position in the original signing PC.
+struct SigningBytes {
+  unsigned First = 0, Count = 0;
+  bool operator==(const SigningBytes &) const = default;
+
+  SigningBytes extract(unsigned Skip, unsigned Width) const {
+    return Skip < Count
+               ? SigningBytes{First + Skip, std::min(Width, Count - Skip)}
+               : SigningBytes{};
+  }
+  SigningBytes common(SigningBytes Other) const {
+    return Count && Other.Count && First == Other.First
+               ? SigningBytes{First, std::min(Count, Other.Count)}
+               : SigningBytes{};
+  }
+};
+
 // Different signing instructions can reach the same PC. Track the GPRs and
 // frame bytes that match the live LR's signing address on every incoming path.
 struct SigningModifiers {
@@ -132,7 +150,62 @@ struct SigningModifiers {
   llvm::SmallVector<va_t, 2> SigningPCs;
   llvm::SmallVector<Slot, 0> Slots;
 
-  bool hasEvidence() const { return Registers || !Slots.empty(); }
+  // Full GPRs use the bitset above. Only extracted registers need entries.
+  llvm::SmallVector<std::pair<unsigned, SigningBytes>, 0> Fragments;
+
+  bool hasEvidence() const {
+    return Registers || !Slots.empty() || !Fragments.empty();
+  }
+  SigningBytes registerBytes(unsigned R) const {
+    if (Registers & (uint32_t(1) << R))
+      return {0, kRegisterBytes};
+    for (const auto &[Reg, Bytes] : Fragments)
+      if (Reg == R)
+        return Bytes;
+    return {};
+  }
+  void setRegister(unsigned R, SigningBytes Bytes = {}) {
+    const uint32_t Mask = uint32_t(1) << R;
+    Registers &= ~Mask;
+    if (Bytes.Count == kRegisterBytes)
+      Registers |= Mask;
+    if (Fragments.empty() && (!Bytes.Count || Bytes.Count == kRegisterBytes))
+      return;
+    auto It =
+        llvm::lower_bound(Fragments, R, [](const auto &Item, unsigned Reg) {
+          return Item.first < Reg;
+        });
+    if (Bytes.Count && Bytes.Count < kRegisterBytes) {
+      if (It == Fragments.end() || It->first != R)
+        Fragments.insert(It, {R, Bytes});
+      else
+        It->second = Bytes;
+    } else if (It != Fragments.end() && It->first == R)
+      Fragments.erase(It);
+  }
+  void intersectRegisters(const SigningModifiers &Other) {
+    if (Fragments.empty() && Other.Fragments.empty()) {
+      Registers &= Other.Registers;
+      return;
+    }
+    for (unsigned R = 0; R < kLR; ++R)
+      setRegister(R, registerBytes(R).common(Other.registerBytes(R)));
+  }
+  SigningBytes stackBytes(int64_t At, unsigned Width) const {
+    SigningBytes Best;
+    for (const auto &Cell : Slots) {
+      const uint64_t Delta = uint64_t(At) - uint64_t(Cell.Offset);
+      if (At < Cell.Offset || Delta >= kRegisterBytes)
+        continue;
+      const unsigned Count = std::countr_one(unsigned(Cell.Mask) >> Delta);
+      if (Count > Best.Count) {
+        Best = {unsigned(Delta), std::min(Width, Count)};
+        if (Best.Count == Width)
+          break;
+      }
+    }
+    return Best;
+  }
   uint8_t slotMask(int64_t Offset) const {
     for (auto &Cell : Slots)
       if (Cell.Offset == Offset)
@@ -187,22 +260,34 @@ bool intersect(Value &A, const Value &B) {
   return Changed;
 }
 
-SigningModifiers signingModifiers(const State &S) {
-  auto Result = S.Modifiers;
+std::optional<va_t> liveSigningPC(const State &S) {
   const auto &LR = S.Registers[kLR].Return;
   if (LR && LR->Kind == AArch64RASigningKind::SPAndPC &&
-      LR->Recipe == AArch64RARecipe::NonHintPAuthLR && LR->SigningPC) {
-    Result.Key = LR->Key;
+      LR->Recipe == AArch64RARecipe::NonHintPAuthLR)
+    return LR->SigningPC;
+  return std::nullopt;
+}
+
+SigningBytes signingBytes(const State &S, unsigned R) {
+  if (const auto PC = S.Registers[R].CodeAddress; PC && PC == liveSigningPC(S))
+    return {0, kRegisterBytes};
+  return S.Modifiers.registerBytes(R);
+}
+
+SigningModifiers signingModifiers(const State &S) {
+  auto Result = S.Modifiers;
+  if (const auto PC = liveSigningPC(S)) {
+    Result.Key = S.Registers[kLR].Return->Key;
     for (unsigned R = 0; R < kLR; ++R)
-      if (S.Registers[R].CodeAddress == LR->SigningPC)
-        Result.Registers |= uint32_t(1) << R;
+      if (S.Registers[R].CodeAddress == PC)
+        Result.setRegister(R, {0, kRegisterBytes});
     if (auto SP = S.Registers[kSP].StackOffset)
       for (auto It = S.Stack.lower_bound(*SP);
            It != S.Stack.end() && It->first <= -int(kRegisterBytes); ++It)
-        if (It->second.CodeAddress == LR->SigningPC)
+        if (It->second.CodeAddress == PC)
           Result.recordBytes(It->first);
     if (Result.hasEvidence())
-      Result.SigningPCs.assign(1, *LR->SigningPC);
+      Result.SigningPCs.assign(1, *PC);
   }
   return Result;
 }
@@ -213,7 +298,10 @@ bool merge(State &A, const State &B) {
       A.Registers[kLR].Return != B.Registers[kLR].Return) {
     auto Common = signingModifiers(A);
     const auto Other = signingModifiers(B);
-    Common.Registers &= Common.Key == Other.Key ? Other.Registers : 0;
+    if (Common.Key != Other.Key)
+      Common = {};
+    else
+      Common.intersectRegisters(Other);
     Common.intersectSlots([&](int64_t Offset) {
       return Common.Key == Other.Key ? Other.slotMask(Offset) : 0;
     });
@@ -383,7 +471,7 @@ bool pointerOperation(State &S, const State &Before, uint32_t Word, va_t PC) {
     if (Dest == kLR)
       S.Modifiers = {};
     else
-      S.Modifiers.Registers &= ~(uint32_t(1) << Dest);
+      S.Modifiers.setRegister(Dest);
     if (Dest != kLR || Modifier != Operand::SP || !Before.PACM)
       return;
     const auto Op = *aarch64PAuthOperation(Id);
@@ -412,7 +500,7 @@ bool pointerOperation(State &S, const State &Before, uint32_t Word, va_t PC) {
   }
   const auto UpdateExplicit = [&](Intrinsic Id, Operand Pointer, Operand Mod2) {
     if (Pointer != Operand::X30) {
-      S.Modifiers.Registers &= ~(uint32_t(1) << kHintDestination);
+      S.Modifiers.setRegister(kHintDestination);
       S.Registers[kHintDestination] = {};
       return;
     }
@@ -507,7 +595,7 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
         Cell.Index = {};
       }
   };
-  if (Store && Bytes < kRegisterBytes && S.Registers[kLR].Return)
+  if (Bytes && Bytes < kRegisterBytes && liveSigningPC(S))
     S.Modifiers = signingModifiers(S);
   const auto DiscardOverlapping = [&](int64_t Address, unsigned Size) {
     // Compare distances before narrowing them. End addresses could overflow.
@@ -615,8 +703,6 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
       }
       if (Store)
         DiscardOverlapping(*Slot, Bytes);
-      const auto GPR =
-          wide(Reg) && Bytes == kRegisterBytes ? reg(Reg) : std::nullopt;
       const auto SP = Before.Registers[kSP].StackOffset;
       // A pre-indexed allocation makes its new slot live at this instruction.
       const auto Lower = Store && I.Raw->detail->writeback && *Base == kSP
@@ -624,29 +710,42 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
                              : SP;
       const bool Active =
           Lower && *Slot >= *Lower && *Slot <= -int(kRegisterBytes);
-      auto WholeRegister = Active ? GPR : std::nullopt;
-      if (GPR && *GPR < kLR && Active) {
-        if (Store && (Before.Modifiers.Registers & (uint32_t(1) << *GPR)))
-          S.Modifiers.recordBytes(*Slot);
-        if (Load &&
-            Before.Modifiers.slotMask(*Slot) == SigningModifiers::AllBytes)
-          S.Modifiers.Registers |= uint32_t(1) << *GPR;
-      } else if (Store && Active && Bytes < kRegisterBytes &&
-                 S.Modifiers.slotMask(*Slot)) {
-        // Narrow integer stores copy low bytes at the slot base. Following
-        // the full source GPR is sound only if the untouched bytes also match.
-        const auto Src = reg(Reg);
-        if (Src && *Src < kLR &&
-            ((Before.Modifiers.Registers | S.Modifiers.Registers) &
-             (uint32_t(1) << *Src))) {
-          S.Modifiers.recordBytes(*Slot,
-                                  llvm::maskTrailingOnes<uint8_t>(Bytes));
-          if (S.Modifiers.slotMask(*Slot) == SigningModifiers::AllBytes)
-            WholeRegister = Src;
+      const auto Physical = reg(Reg);
+      const bool ActiveTransfer =
+          Lower && *Slot >= *Lower && *Slot <= -int(Bytes);
+      const auto Operand =
+          ActiveTransfer && Bytes <= kRegisterBytes ? Physical : std::nullopt;
+      auto WholeRegister =
+          wide(Reg) && Bytes == kRegisterBytes ? Operand : std::nullopt;
+      std::optional<int64_t> Completed;
+      if (Operand && *Operand < kLR &&
+          (Before.Modifiers.hasEvidence() || liveSigningPC(Before))) {
+        if (Store) {
+          const auto Source = signingBytes(Before, *Operand);
+          const auto Part = Source.extract(0, Bytes);
+          const auto Cell = add(Slot, -int(Part.First));
+          if (Part.Count && Cell && *Cell >= *Lower &&
+              *Cell <= -int(kRegisterBytes)) {
+            S.Modifiers.recordBytes(*Cell,
+                                    llvm::maskTrailingOnes<uint8_t>(Part.Count)
+                                        << Part.First);
+            if (Part.Count < kRegisterBytes &&
+                S.Modifiers.slotMask(*Cell) == SigningModifiers::AllBytes) {
+              Completed = Cell;
+              if (Source.Count == kRegisterBytes)
+                WholeRegister = Operand;
+            }
+          }
+        } else {
+          // Read only consecutive, known lanes. A hole terminates the proof
+          // even when some later bytes happen to have the expected value.
+          S.Modifiers.setRegister(*Operand,
+                                  S.Modifiers.stackBytes(*Slot, Bytes));
         }
       }
-      if (Accesses && (Store || GPR))
-        Accesses->push_back({Store, Slot, Bytes, WholeRegister});
+      if (Accesses && (Store || Operand))
+        Accesses->push_back(
+            {Store, Slot, Bytes, WholeRegister, Operand, Completed});
       const auto Transfer = [&](unsigned R, int64_t Offset) {
         if (Store) {
           auto Cell = Before.Registers[R];
@@ -775,7 +874,7 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
       if (*Number == kLR)
         S.Modifiers = {};
       else
-        S.Modifiers.Registers &= ~(uint32_t(1) << *Number);
+        S.Modifiers.setRegister(*Number);
     } else if (const auto D = preservedDSlot(R)) {
       S.Registers[*D] = {};
       S.Registers[*D + NDArm64ePreservedDCount] = {};
@@ -843,9 +942,16 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
       intersect(S.Registers[Dest], Before.Registers[Second]);
     if (Dest == kLR && First == kLR && Second == kLR)
       S.Modifiers = Before.Modifiers;
-    const auto Sources = (uint32_t(1) << First) | (uint32_t(1) << Second);
-    if (Dest < kLR && (Before.Modifiers.Registers & Sources) == Sources)
-      S.Modifiers.Registers |= uint32_t(1) << Dest;
+    if (Dest < kLR)
+      S.Modifiers.setRegister(
+          Dest,
+          signingBytes(Before, First).common(signingBytes(Before, Second)));
+  } else if (auto Extract = neverd::aarch64::registerByteExtract(I)) {
+    const auto Dest = reg(Extract->Destination), Src = reg(Extract->Source);
+    if (Dest && *Dest < kLR && Src)
+      S.Modifiers.setRegister(
+          *Dest,
+          signingBytes(Before, *Src).extract(Extract->First, Extract->Count));
   }
   const bool Subtract = I.Id == AARCH64_INS_SUB || I.Id == AARCH64_INS_SUBS;
   if ((Subtract || I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS) &&
@@ -857,6 +963,11 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
                     Subtract);
   }
   memory(S, Before, I, Accesses);
+  if (S.Modifiers.SigningPCs.empty() && S.Modifiers.hasEvidence())
+    if (const auto PC = liveSigningPC(S)) {
+      S.Modifiers.Key = S.Registers[kLR].Return->Key;
+      S.Modifiers.SigningPCs.push_back(*PC);
+    }
   if (S.Registers[kSP].StackOffset != Before.Registers[kSP].StackOffset) {
     const auto SP = S.Registers[kSP].StackOffset;
     llvm::erase_if(S.Modifiers.Slots, [&](const SigningModifiers::Slot &Slot) {

@@ -113,6 +113,11 @@ signingAddressUse(Decoder &Decode, const MachOLiftedSource &Source, va_t Start,
           Copy && (Copy->First == Reg || Copy->Second == Reg)) {
         Observed |= D.update_flags;
         Work.emplace_back(PC + Word, Copy->Destination);
+      } else if (const auto Part = aarch64::registerByteExtract(I);
+                 Part && Part->Count < sizeof(va_t) && Matches(Part->Source)) {
+        // Extracted bytes observe the numeric address even if the destination
+        // is later overwritten. A separate reaching proof owns each AUT.
+        Observed = true;
       } else if (storesAddress(I, Reg)) {
         Observed = true;
       } else {

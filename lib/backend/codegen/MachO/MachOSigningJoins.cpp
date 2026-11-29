@@ -45,6 +45,7 @@ std::optional<unsigned> gpr(aarch64_reg R) {
 struct Instruction {
   uint32_t Writes = 0;
   std::optional<unsigned> Definition, Copy, Alternative;
+  std::optional<aarch64::RegisterByteExtract> Extract;
   std::optional<va_t> Address;
   va_t Producer = InvalidVA;
   std::optional<AArch64PAuthLROperation> Signing;
@@ -84,19 +85,21 @@ Proof reachingSigners(const LowFunc &CFG,
                       const AArch64FrameAccesses *Accesses,
                       llvm::ArrayRef<AArch64RecoveredUnwindRow> Rows,
                       va_t FrameStart, bool PreparedOnly) {
+  // Byte is a low GPR lane, or WholeRegister until a complete-cell proof.
+  constexpr unsigned WholeRegister = kRegisterBytes;
   using Cursor =
-      std::tuple<int, va_t, unsigned, va_t, va_t, va_t, int, int64_t>;
+      std::tuple<int, va_t, unsigned, va_t, va_t, va_t, int, int64_t, unsigned>;
   llvm::SmallVector<Cursor, 4> Work;
   llvm::SmallDenseSet<Cursor, 8> Seen;
   Work.emplace_back(Consumer.Id, Auth, Modifier, InvalidVA, InvalidVA,
-                    InvalidVA, -1, 0);
+                    InvalidVA, -1, 0, WholeRegister);
   Proof Result;
   size_t Steps = 0;
   while (!Work.empty()) {
     const auto State = Work.pop_back_val();
     if (!Seen.insert(State).second)
       continue;
-    auto [Id, End, R, Origin, Target, Signer, Edge, Slot] = State;
+    auto [Id, End, R, Origin, Target, Signer, Edge, Slot, Byte] = State;
     const auto &B = CFG.Blocks[Id];
     bool Done = false;
     for (va_t PC = End; PC > B.StartAddr;) {
@@ -122,8 +125,9 @@ Proof reachingSigners(const LowFunc &CFG,
             Target = P->second.Signer;
           }
         } else if (Slot) {
-          // Follow this CFA cell on this predecessor. The frame analysis
-          // supplies a GPR only when it accounts for the entire cell.
+          // Start with the full cell. At a store certified to complete it,
+          // follow one physical byte back to its original address producer.
+          // The forward proof accounted for every other lane on every edge.
           const auto A = Accesses->find(PC);
           if (A != Accesses->end())
             for (const auto &Write : A->second) {
@@ -131,12 +135,20 @@ Proof reachingSigners(const LowFunc &CFG,
                 continue;
               if (Write.CFAOffset && Write.Bytes) {
                 const auto At = *Write.CFAOffset;
-                if (At <= Slot
-                        ? uint64_t(Slot) - uint64_t(At) >= Write.Bytes
-                        : uint64_t(At) - uint64_t(Slot) >= kRegisterBytes)
+                const bool Whole = Byte == WholeRegister;
+                const auto Width = Whole ? kRegisterBytes : 1u;
+                if (At <= Slot ? uint64_t(Slot) - uint64_t(At) >= Write.Bytes
+                               : uint64_t(At) - uint64_t(Slot) >= Width)
                   continue;
-                if (At == Slot && Write.Register) {
+                if (Whole && At == Slot && Write.Register) {
                   R = *Write.Register;
+                  Slot = 0;
+                  break;
+                }
+                if (Write.ByteRegister &&
+                    (!Whole || Write.CompletedSigningSlot == Slot)) {
+                  Byte = Whole ? 0 : unsigned(uint64_t(Slot) - uint64_t(At));
+                  R = *Write.ByteRegister;
                   Slot = 0;
                   break;
                 }
@@ -161,15 +173,26 @@ Proof reachingSigners(const LowFunc &CFG,
           // Each one must meet the actual LR signer before the path is proved.
           if (I.Alternative)
             Work.emplace_back(Id, PC, *I.Alternative, Origin, Target, Signer,
-                              Edge, Slot);
+                              Edge, Slot, Byte);
           R = *I.Copy;
+        } else if (Byte != WholeRegister && I.Definition == R && I.Extract &&
+                   Byte < I.Extract->Count && gpr(I.Extract->Source)) {
+          Byte += I.Extract->First;
+          R = *gpr(I.Extract->Source);
         } else if (I.Writes & (uint32_t(1) << R)) {
           if (I.MayReload && Accesses) {
             const auto A = Accesses->find(PC);
             if (A != Accesses->end())
-              for (const auto &Read : A->second)
-                if (!Read.Store && Read.Register == R && Read.CFAOffset)
+              for (const auto &Read : A->second) {
+                if (Read.Store || !Read.CFAOffset)
+                  continue;
+                if (Byte == WholeRegister && Read.Register == R)
                   Slot = *Read.CFAOffset;
+                else if (Byte < Read.Bytes && Read.ByteRegister == R) {
+                  Slot = *Read.CFAOffset + Byte;
+                  Byte = 0;
+                }
+              }
           }
           if (!Slot) {
             Result.NeedsSpills |= I.MayReload && !Accesses;
@@ -224,7 +247,7 @@ Proof reachingSigners(const LowFunc &CFG,
       Result.Unknown = true;
     for (auto Pred : B.Preds)
       Work.emplace_back(Pred, CFG.Blocks[Pred].EndAddr, R, Origin, Target,
-                        Signer, Edge < 0 ? Pred : Edge, Slot);
+                        Signer, Edge < 0 ? Pred : Edge, Slot, Byte);
   }
   return Result;
 }
@@ -373,6 +396,10 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
         Fact.Copy = gpr(Copy->First);
         if (Copy->First != Copy->Second)
           Fact.Alternative = gpr(Copy->Second);
+      }
+      if (const auto Extract = aarch64::registerByteExtract(I)) {
+        Fact.Definition = gpr(Extract->Destination);
+        Fact.Extract = Extract;
       }
       const auto RD = !Ops.empty() && Ops.front().type == AARCH64_OP_REG
                           ? Ops.front().reg
