@@ -153,6 +153,43 @@ TEST_F(X86ModeInterruptTest, InactiveRsmDeliversOriginalUndefinedOpcode) {
   }
 }
 
+TEST_F(X86ModeInterruptTest, InactiveLongRsmFaultsBeforeBranchSingleStep) {
+  const std::optional<bool> Profiles[] = {std::nullopt, false, true};
+  for (auto Profile : Profiles) {
+    SCOPED_TRACE(Profile ? int(*Profile) : -1);
+    start(Mode::Long64);
+    Machine.SMM.emplace();
+    Machine.Debug.emplace();
+    Options.Legacy.Debug = Options.Long.DebugProfile =
+        X86InstructionDebugProfile::BranchWatchpoints;
+    Options.RsmCountsAsBranch = Profile;
+    auto &R = Machine.Core.Core.Core.Core.Core.Core;
+    R.PC = 0x4006;
+    R.RFlags = 0x102;
+    Machine.Debug->DebugCTL = kX86BranchTraceFlag;
+    add(R.PC, Mode::Long64, {0x0f, 0xaa});
+    const auto OriginalSP = R.GPR[4];
+    bindMemory();
+    X86ModeExecution Execution(*Memory, Options);
+    uint64_t Budget = 1;
+    auto Result = llvm::cantFail(Execution.run(Machine, Program, Budget));
+    ASSERT_EQ(Result.Status, X86LegacyExecutionStatus::EventDelivered)
+        << Result.OwnerError;
+    EXPECT_EQ(Result.Attempts, 1u);
+    EXPECT_EQ(Result.Completions, 0u);
+    EXPECT_EQ(Result.DeliveredVector, 6u);
+    EXPECT_EQ(R.PC, 0x4060u);
+    ASSERT_EQ(R.GPR[4], OriginalSP - 5 * sizeof(uint64_t));
+    const auto Image = bytes(*Memory);
+    const auto SavedPC = word(Image, R.GPR[4], 8);
+    ASSERT_EQ(SavedPC, 0x4006u);
+    EXPECT_EQ(word(Image, SavedPC, 2), 0xaa0fu);
+    EXPECT_TRUE(word(Image, R.GPR[4] + 16, 8) & 0x100);
+    EXPECT_EQ(Machine.Debug->DR6 & 0x4000, 0u);
+    EXPECT_FALSE(Machine.SMM->Active);
+  }
+}
+
 #if defined(__linux__) && defined(__x86_64__)
 TEST_F(X86ModeInterruptTest, SoftwareSmmSaveMapAndEditedRsmMatchKvm) {
   unsigned Maps = 0, DeviceEntries = 0;
