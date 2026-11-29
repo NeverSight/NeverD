@@ -496,6 +496,10 @@ when subsequent exception delivery stops. A completed external effect returns
 after retirement, so resumption uses the advanced PC. These exports perform
 no native MSR access, clock read, cache hint or debugger probe.
 
+The [19041.6456 corpus results](evidence/x64-paged-return-entry-inputs-2026-11-28.json)
+list the six root addresses, image digest, original instruction counts and the
+remaining evidence dependency when the XBEGIN observation is absent.
+
 ### Paged entry call views
 
 With `"paged_memory": true` and instruction debug disabled, function activation uses

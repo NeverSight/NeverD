@@ -1,0 +1,65 @@
+{
+  "baseline_commit": "b9c65f2d9885053b480f4d2555caf7d67ccb36df",
+  "image": {
+    "name": "ntoskrnl.exe",
+    "version": "10.0.19041.6456",
+    "sha256": "563f486f45853248e54b3ee800d6b19289101c6cca15e0e3fa11a70452b5ce91"
+  },
+  "selection": {
+    "entries": [
+      "0x140400a00",
+      "0x140401210",
+      "0x1404053c0",
+      "0x140410880",
+      "0x140411000",
+      "0x140a161c0"
+    ],
+    "profile": "kernel-events-v6",
+    "paging_address_bits": 48,
+    "mxcsr_mask": "0xffbf",
+    "paged_memory": true,
+    "follow_internal_calls": true,
+    "callee_depth": 1,
+    "follow_direct_jumps": true,
+    "return_stack_events": true
+  },
+  "routes": [
+    "high",
+    "llvm"
+  ],
+  "selected_instructions": 4227,
+  "original_native_requests": 435,
+  "original_sites_by_paged_entry_domain": {
+    "cpu-prefetch-hint": 3,
+    "debug-register-bank": 20,
+    "interrupt-window": 21,
+    "live-msr-selector": 46,
+    "load-fence": 20,
+    "mxcsr-and-paged-memory": 19,
+    "observed-xbegin-fault": 1,
+    "paged-descriptor-query": 8,
+    "paging-controls": 7,
+    "per-occurrence-clock": 4,
+    "rflags-and-paged-stack": 2,
+    "serialized-ordinary-ram": 19,
+    "smap-feature-and-cpl": 9,
+    "task-priority": 38,
+    "xmm-and-paged-memory": 218
+  },
+  "unbound_native_sites": [
+    "0x140413340"
+  ],
+  "bound_native_sites": [],
+  "xbegin_evidence": {
+    "image_pc": "0x140413340",
+    "original_bytes": "c7f807000000",
+    "vector": 6,
+    "binding": "archived single-instruction QEMU exception frame, same site and target CPU profile"
+  },
+  "verification": {
+    "site_checks_per_route": 435,
+    "separately_exported_roots_per_route": 6,
+    "guest_execution": "instruction-level model and compile-time checks only",
+    "external_values": "timestamp and external MSR observations are required per occurrence; absent evidence preserves the original PC and budget"
+  }
+}

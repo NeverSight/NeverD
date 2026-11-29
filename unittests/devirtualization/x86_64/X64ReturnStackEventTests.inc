@@ -98,7 +98,8 @@ uint64_t neverd_x64_paged_step_v1(
     transfer_probe *ram = (transfer_probe *)opaque;
     ++ram->steps;
     if (ram->injected) return ram->injected;
-    return body(state, opaque);
+    uint64_t admission = validate(state, 0);
+    return admission ? admission : body(state, opaque);
 }
 uint64_t neverd_x64_paged_pending_v1(uint8_t *opaque) {
     return ((transfer_probe *)opaque)->pending;
@@ -138,6 +139,15 @@ int proof_no_budget(void) {
     transfer_probe ram = {0}; uint64_t budget=0;
     return neverd_x64_enter_paged_1000_v6(&state,(uint8_t *)&ram,&budget)!=9 ||
         ram.steps || ram.accesses || budget;
+}
+int proof_checked_instruction_wrapper(void) {
+    neverd_x64_state_v6 state=initial_state(); transfer_probe ram={0};
+    state.CR8=16;
+    if (neverd_paged_neverd_step_v6_1000((uint8_t *)&state,(uint8_t *)&ram)!=5 ||
+        ram.accesses || state.GPR[4]!=0x3000 || state.PC!=0x1000) return 1;
+    state.CR8=0; state.PC=0x1001;
+    return neverd_paged_neverd_step_v6_1000((uint8_t *)&state,(uint8_t *)&ram)!=5 ||
+           ram.accesses || state.PC!=0x1001;
 }
 #define STOP(name, event, charged) \
 int proof_##name(void) { \
@@ -186,7 +196,7 @@ STOP(native,4,0)
       ASSERT_NE(Value, nullptr);
       EXPECT_TRUE(Value->isZero());
     }
-    EXPECT_EQ(Count, 9u);
+    EXPECT_EQ(Count, 10u);
   }
 }
 
