@@ -101,6 +101,15 @@ public:
     return Emitter.AddressProvenanceWork.IndexConstraintNodes;
   }
 
+  /// guardedScalarOffset as emitFunc asks it while it emits \p Func.
+  static bool guardedScalarOffsetWhileEmitting(MedLLVMEmitter &Emitter,
+                                               const MedFunc &Func,
+                                               const BinaryImage &Image,
+                                               const MedVar &Value) {
+    Emitter.IndexConstraintScope = &Func;
+    return guardedScalarOffset(Emitter, Func, Image, Value);
+  }
+
   using WorkCounts = std::tuple<uint64_t, uint64_t, uint64_t, uint64_t>;
   using FrameReloadWorkCounts =
       std::tuple<uint64_t, uint64_t, uint64_t, uint64_t>;
@@ -23917,6 +23926,77 @@ TEST(LLVMCodePointerInvariantBoundary,
       else
         EXPECT_GT(Visits, 0u);
     }
+}
+
+TEST(LLVMCodePointerInvariantBoundary, AnEmittedFunctionWalksItsIndexViewOnce) {
+  // The index proofs read a view of the whole function: its blocks, edges
+  // and every value's definitions. emitFunc keeps the view of the function
+  // it emits, so 64 queries walk it once; each query walked it again, which
+  // made the LLVM route quadratic in a function's table loads (MinGW's
+  // stripped probes spent 300 s there).
+  const size_t BlockCount = static_cast<size_t>(limits::kMaxSSANodes) / 2;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  auto value = [&](int Id, uint16_t Size) {
+    MedVar V;
+    V.Kind = MedVar::Temp;
+    V.TheArch = Arch::X64;
+    V.Id = Id;
+    V.SSAVer = 1;
+    V.Size = Size;
+    return V;
+  };
+  MedVar Address = value(9, 8);
+  Address.Kind = MedVar::Param;
+  Address.RegOff = kNoParamReg;
+  const MedVar Index = value(10, 8);
+  const MedVar Condition = value(11, 1);
+  const MedVar Scaled = value(12, 8);
+  MedFunc Func;
+  Func.Entry = 0x1000;
+  Func.Blocks.resize(BlockCount);
+  for (size_t I = 0; I != BlockCount; ++I) {
+    auto &Block = Func.Blocks[I];
+    Block.Id = static_cast<int>(I);
+    Block.StartAddr = Func.Entry + I * 16;
+    Block.EndAddr = Block.StartAddr + 16;
+  }
+  Func.Blocks[0].Succs = {1, 2};
+  Func.Blocks[1].Preds = {0};
+  Func.Blocks[2].Preds = {0};
+  auto op = [&](unsigned Block, NdOp Opcode, const MedVar &Output,
+                std::initializer_list<MedVar> Inputs) {
+    MedOp Op;
+    Op.Opcode = Opcode;
+    Op.Output = Output;
+    for (const auto &Input : Inputs)
+      Op.addInput(Input);
+    Func.Blocks[Block].Ops.push_back(Op);
+  };
+  const auto Scalar = ConstantAddressProvenance::Scalar;
+  op(0, NdOp::LOAD, Index, {Address});
+  op(0, NdOp::INT_LESS, Condition, {Index, MedVar::makeConst(8, 8, Scalar)});
+  op(0, NdOp::COND_BR, {},
+     {MedVar::makeConst(Func.Blocks[1].StartAddr, 8), Condition});
+  op(1, NdOp::INT_MULT, Scaled, {Index, MedVar::makeConst(4, 8, Scalar)});
+  MedLLVMEmitter Emitting;
+  EXPECT_TRUE(MedLLVMProvenanceTestPeer::guardedScalarOffsetWhileEmitting(
+      Emitting, Func, Image, Scaled));
+  const uint64_t First =
+      MedLLVMProvenanceTestPeer::indexConstraintNodes(Emitting);
+  ASSERT_GT(First, BlockCount);
+  for (unsigned Query = 1; Query != 64; ++Query)
+    EXPECT_TRUE(MedLLVMProvenanceTestPeer::guardedScalarOffsetWhileEmitting(
+        Emitting, Func, Image, Scaled));
+  EXPECT_LT(MedLLVMProvenanceTestPeer::indexConstraintNodes(Emitting),
+            2 * First);
+  // Outside an emission each query builds its own view, and proves the same.
+  MedLLVMEmitter Alone;
+  for (unsigned Query = 0; Query != 64; ++Query)
+    EXPECT_TRUE(MedLLVMProvenanceTestPeer::guardedScalarOffset(Alone, Func,
+                                                               Image, Scaled));
+  EXPECT_GE(MedLLVMProvenanceTestPeer::indexConstraintNodes(Alone), 64 * First);
 }
 
 TEST(LLVMCodePointerInvariantBoundary,

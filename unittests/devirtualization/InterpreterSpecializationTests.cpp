@@ -4309,6 +4309,51 @@ TEST(InterpreterSpecialization,
   EXPECT_TRUE(NoAlignment.Residual.Blocks.empty());
 }
 
+TEST(InterpreterSpecialization, NativeReturnCellUsesProvedFrameRangeAtJoin) {
+  Provider P;
+  P.add(0x100, {op(NdOp::CALL, reg(0), {constant(0x200)})});
+  P.Code.at(0x100).NativeStackControl = SpecializationNativeStackControl::Call;
+  P.add(0x101, {ret()});
+  P.Code.at(0x101).NativeStackControl =
+      SpecializationNativeStackControl::Return;
+  P.add(0x200, {op(NdOp::COND_BR, {}, {constant(0x210), reg(72, 1)})}, 0x220);
+  P.add(0x210,
+        {op(NdOp::INT_ADD, reg(48), {reg(32), constant(64)}), jump(0x230)});
+  P.add(0x220,
+        {op(NdOp::INT_ADD, reg(48), {reg(32), constant(128)}), jump(0x230)});
+  P.add(0x230, {op(NdOp::INT_ADD, reg(56), {reg(48), constant(8)}),
+                op(NdOp::STORE, {}, {reg(48), constant(0x5a, 1)}),
+                op(NdOp::STORE, {}, {reg(56), constant(0x5b, 1)})});
+  P.add(0x231, {ret()});
+  P.Code.at(0x231).NativeStackControl =
+      SpecializationNativeStackControl::Return;
+
+  auto O = separatedStoreOptions();
+  O.MaxChainedTransfers = 0;
+  O.MaxControlTuples = 1;
+  const auto R = specializeInterpreter(P, {0x100}, O);
+  ASSERT_TRUE(R.complete()) << R.Diagnostic;
+  EXPECT_EQ(count(R.Residual, NdOp::STORE), 3u);
+  for (uint64_t Stack : {uint64_t{0x1008}, uint64_t{0x2008}, UINT64_MAX - 7})
+    for (uint64_t Choice : {0u, 1u}) {
+      WideByteOracle Oracle(llvm::endianness::little);
+      Oracle.word(reg(32), Stack);
+      Oracle.word(reg(72, 1), Choice);
+      ASSERT_TRUE(Oracle.run(R.Residual)) << Oracle.Diagnostic;
+      const uint64_t Address = Stack + (Choice ? 56 : 120);
+      EXPECT_EQ(Oracle.Memory.at(Address), 0x5a);
+      EXPECT_EQ(Oracle.Memory.at(Address + 8), 0x5b);
+      EXPECT_EQ(Oracle.number(reg(32)), Stack);
+    }
+
+  // The range is discarded when a predecessor can write the live return
+  // cell. This case must still fail without an explicit nonalias premise.
+  P.Code.at(0x220).Ops.front().Inputs[1] = constant(0);
+  const auto Aliasing = specializeInterpreter(P, {0x100}, O);
+  EXPECT_FALSE(Aliasing.complete());
+  EXPECT_TRUE(Aliasing.Residual.Blocks.empty());
+}
+
 TEST(InterpreterSpecialization,
      NativeReturnCellProofKeepsNarrowLowIRAddressConservative) {
   for (uint16_t AddressBytes : {4, 8}) {
@@ -5643,6 +5688,52 @@ TEST(InterpreterSpecialization,
   const auto Unbounded = specializeInterpreter(P, {0x100}, O);
   EXPECT_FALSE(Unbounded.complete());
   EXPECT_TRUE(Unbounded.Residual.Blocks.empty());
+}
+
+TEST(InterpreterSpecialization,
+     NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration) {
+  Provider P;
+  P.add(0x100, {op(NdOp::CALL, reg(0), {constant(0x200)})});
+  P.Code.at(0x100).NativeStackControl = SpecializationNativeStackControl::Call;
+  P.add(0x200,
+        {op(NdOp::INT_AND, reg(40), {reg(16), constant(15)}),
+         op(NdOp::INT_MULT, reg(48), {reg(40), constant(2)}),
+         op(NdOp::INT_ADD, reg(56), {reg(48), constant(0x101)}),
+         op(NdOp::STORE, {}, {reg(32), reg(56)})},
+        0x220);
+  P.add(0x220, {ret()});
+  P.Code.at(0x220).NativeStackControl =
+      SpecializationNativeStackControl::Return;
+  std::vector<uint64_t> Candidates;
+  for (uint64_t Selector = 0; Selector != 16; ++Selector) {
+    const uint64_t Target = 0x101 + 2 * Selector;
+    Candidates.push_back(Target);
+    P.add(Target, {op(NdOp::COPY, reg(0), {constant(Selector)}), ret()});
+  }
+
+  auto Options = ordinaryReturnOptions();
+  Options.DiscoverControlState = false;
+  Options.MaxNativeReturnTargets = 16;
+  const auto Enumerated = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Enumerated.complete()) << Enumerated.Diagnostic;
+
+  Options.ControlTargetHints = {{{0x220}, Candidates}};
+  const auto Hinted = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Hinted.complete()) << Hinted.Diagnostic;
+  EXPECT_LT(Hinted.SolverQueries, Enumerated.SolverQueries);
+  for (uint64_t Selector : {0u, 7u, 15u}) {
+    WideByteOracle Actual(llvm::endianness::little);
+    Actual.word(reg(16), Selector);
+    Actual.word(reg(32), 0x1008);
+    ASSERT_TRUE(Actual.run(Hinted.Residual)) << Actual.Diagnostic;
+    EXPECT_EQ(Actual.number(reg(0)), Selector);
+    EXPECT_EQ(Actual.number(reg(32)), 0x1008u);
+  }
+
+  Options.ControlTargetHints.front().Targets.pop_back();
+  const auto Missing = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Missing.complete()) << Missing.Diagnostic;
+  EXPECT_EQ(Missing.ProvenControlTargetHints, 0u);
 }
 
 TEST(InterpreterSpecialization, ProducerHintRetainsProvedFrameBytes) {

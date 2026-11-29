@@ -334,7 +334,80 @@ instruction with the incoming RAX and flags intact.
 
 [Report authentication vectors, original CPU observations and runner receipts](evidence/x86-sgx-256bit-2026-11-28.json)
 
-The software profile starts with initialized EPC pages. Supervisor enclave
-construction and paging, CET and XSTATE beyond AVX remain open. The designated
-hosts reported zero usable EPC sections. Native enclave qualification and the
-processor-specific report bindings remain open.
+### Software construction, paging and entry state
+
+The x64 mode executor accepts an imported EPC or constructs an enclave with
+ECREATE, EADD, EEXTEND and EINIT. The SHA-256 launch path checks the build
+transcript, RSA-3072 signature and launch authorization. An unmasked event in
+EINIT's verification window returns status 128 and preserves the transcript
+for retry. EAUG, EMODPR and EMODT update the page state consumed by EACCEPT.
+Logical processors created with `createLogicalProcessor()` share EPC pages,
+measurements, the paging key and VA versions. Each owns a separate TCS binding,
+CET bank and extended registers. EBLOCK, EMODPR and EMODT attach the page to
+its enclave's current entry epoch. ETRACK starts a new epoch. The prior epoch
+completes when every processor that entered it has executed EEXIT or AEX.
+Another ETRACK returns 17 while that epoch is still active. A peer that exits
+and reenters joins the new epoch. EWB and EACCEPT check the affected page's
+epoch when they execute. With the OpenSSL provider, EWB authenticates page
+identity, metadata and version under an EPC-private AES-GCM key. A failed load
+preserves the version slot.
+
+SHA-384 builds use a 128-byte ECREATE and EADD record. The bound EEXTEND
+format hashes a 128-byte record and 256 page bytes. EINIT checks RSA-3072
+with SHA-384 against a SIGSTRUCT with a 48-byte ENCLAVEHASH. The SECS retains
+the full enclave and signer measurements across eviction. Its architectural
+32-byte fields hold SHA-256 of the enclave digest and of the signer modulus.
+The software tests compare each build step against Python hashlib and a
+PKCS#1 v1.5 signature verified by OpenSSL. Intel's EEXTEND pseudocode differs
+from its SHA-384 block description, and its SIGSTRUCT table labels the last
+16 bytes of ENCLAVEHASH reserved. Select those layouts explicitly for the
+processor being modeled. A nonzero CET legacy-bitmap offset similarly requires
+the CPU's choice of whether ECREATE includes it in the measurement.
+[Intel ISE 319433-063, SGX feature updates](https://cdrdv2-public.intel.com/932753/319433-063-architecture-instruction-set-extensions-programming-reference.pdf)
+
+CPUID.D standard offsets select the MPX, AVX-512, PKRU, AMX palette 1 and APX
+components in a software SSA. AEX writes the selected registers and installs
+their synthetic state. ERESUME checks the XSAVE header, honors XSTATE_BV and
+reads through the physical pages cached at entry. Component 9 stores PKRU in
+its low four bytes. AEX preserves the other four bytes, and the regression
+compares the saved image with native XSAVE64 when the host enables PKRU.
+An XFD-disabled component raises #NM at EENTER or ERESUME and publishes
+XFD_ERR for retry. Vector lanes share the
+continuation register bank. The software transfer tests also exercise the
+user CET save area, shadow-page permissions, RDSSP, ENDBR64, near relative and
+register and memory-indirect branches and near returns. Indirect targets use
+the bound legacy bitmap, the address-size override, FS/GS and NOTRACK. If the
+bitmap page-table backing is repaired, the original instruction continues at
+the same RIP using its original execution budget. With a fresh zero SSP,
+RSTORSSP consumes the first shadow page's restore token. INCSSPD/Q, WRSSD/Q
+and SAVEPREVSSP use the same checked shadow-page access path. An invalid
+restore token raises #CP with the faulting PC retained in the SSA.
+Outside an enclave, the x64 paged IDT and IRETQ use the live SSP, IA32_U_CET,
+IA32_S_CET, privilege SSPs and interrupt SSP table. The selected IDT gate and
+IST determine the shadow frame and supervisor token. A backing-memory stop
+retains completed accesses and checks the bound CET registers before resuming.
+A mismatched shadow CS or return address raises #CP(2) at the original IRETQ.
+The original KVM guest checks the busy token, shadow frame, SSP and tracker
+through same-privilege and CPL3-to-CPL0 interrupts, with and without IST.
+RETF checks the same shadow CS and return address. A same-privilege RETF
+preserves the busy token, and an outer return releases the supervisor token
+after checking the destination stack.
+
+SETSSBSY claims the supervisor token. CLRSSBSY clears it, resets the SSP
+and returns the invalid-token bit in CF. WRUSSD/Q accesses a user shadow
+page at CPL0 even with both shadow stacks disabled while CR4.CET is set.
+Guest RDMSR and WRMSR use the same seven CET register bindings, including
+when CR4.CET is clear. Original SYSENTER sets the supervisor SSP to zero
+and arms its IBT tracker. SYSEXITQ and SYSRETQ restore the user SSP from
+IA32_PL3_SSP. The hardware comparison checks the state before and after
+the handler's ENDBR64. A reserved control bit written by WRMSR raises
+#GP(0) at the original instruction.
+[Intel SDM volume 4, architectural CET registers](https://cdrdv2-public.intel.com/812401/335592-sdm-vol-4.pdf)
+
+The KVM comparison follows both results of CLRSSBSY and the exact bytes
+written by each operand width. HighC and LLVM-to-C preserve the CLRSSBSY
+address, segment override and flag result.
+[Intel SDM, CET and x86 instruction reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
+
+The designated hosts reported zero usable EPC sections. Native enclave
+qualification and processor-specific report bindings remain open.

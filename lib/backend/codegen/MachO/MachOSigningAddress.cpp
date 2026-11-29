@@ -47,7 +47,7 @@ std::optional<aarch64::RegisterTransfer> addressTransfer(const DecodedInsn &I) {
 
 bool storesAddress(const DecodedInsn &I, aarch64_reg Reg) {
   const auto &D = I.Raw->detail->aarch64;
-  const bool Pair = I.Id == AARCH64_INS_STP;
+  const bool Pair = I.Id == AARCH64_INS_STP || I.Id == AARCH64_INS_STNP;
   if ((!Pair && I.Id != AARCH64_INS_STR && I.Id != AARCH64_INS_STUR) ||
       D.op_count != (Pair ? 3 : 2))
     return false;

@@ -14,9 +14,45 @@
 
 #include "neverd/analysis/InterpreterSpecialization.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/support/X86/X86Addressing.h"
 
 namespace neverd::analysis::detail {
+inline std::optional<X64PagedLocked> x64PagedLockedOperation(const LowOp &Op) {
+  using K = X64PagedLocked;
+  if (Op.MemoryOrdering != NdMemoryOrdering::SequentiallyConsistent)
+    return {};
+  switch (Op.Opcode) {
+  case NdOp::ATOMIC_ADD:
+    return K::Add;
+  case NdOp::ATOMIC_XCHG:
+    return K::Exchange;
+  case NdOp::ATOMIC_CMPXCHG:
+    return K::CompareExchange;
+  case NdOp::INTRINSIC:
+    if (!Op.NumInputs || !Op.Inputs[0].isConst())
+      return {};
+    switch (static_cast<Intrinsic>(Op.Inputs[0].Offset)) {
+    case Intrinsic::X86LockedAnd:
+      return K::And;
+    case Intrinsic::X86LockedOr:
+      return K::Or;
+    case Intrinsic::X86LockedXor:
+      return K::Xor;
+    case Intrinsic::X86LockedBts:
+      return K::SetBit;
+    case Intrinsic::X86LockedBtr:
+      return K::ResetBit;
+    case Intrinsic::X86LockedBtc:
+      return K::ToggleBit;
+    default:
+      return {};
+    }
+  default:
+    return {};
+  }
+}
+
 struct X64PagedMemoryRoles {
   bool Supported = false;
   bool StackRead = false;
@@ -24,14 +60,18 @@ struct X64PagedMemoryRoles {
   bool ReadModifyWrite = false;
   bool Sse = false;
   bool SseMemory = false;
+  bool AlignedSseMemory = false;
+  bool MxcsrMemory = false;
+  bool PushFlags = false;
+  bool Locked = false;
+  bool VerifyWrite = false;
+  bool WritePrefetch = false;
 };
 
 inline X64PagedMemoryRoles
-x64PagedMemoryRoles(const SpecializationInstruction &Instruction) {
+x64PagedMemoryRoles(const SpecializationInstruction &Instruction,
+                    bool ReturnEntries, Decoder &Decode) {
   X64PagedMemoryRoles Roles;
-  Decoder Decode;
-  if (!Decode.init(Arch::X64))
-    return Roles;
   DecodedInsn Insn{};
   if (!Decode.decodeOneForLift(Instruction.NativeBytes.data(),
                                Instruction.NativeBytes.size(),
@@ -39,8 +79,30 @@ x64PagedMemoryRoles(const SpecializationInstruction &Instruction) {
       Insn.Size != Instruction.NativeBytes.size() || !Insn.Raw->detail)
     return Roles;
   const auto &X86 = Insn.Raw->detail->x86;
-  Roles.Sse = x64PagedSseInstruction(Insn.Id, X86);
-  if (X86.prefix[0]) // LOCK and repeat require their instruction commit model.
+  Roles.PushFlags = ReturnEntries && Insn.Id == X86_INS_PUSHFQ && !X86.op_count;
+  Roles.Sse = x64PagedSseInstruction(Insn.Id, X86, ReturnEntries);
+  Roles.MxcsrMemory =
+      ReturnEntries && X86.op_count == 1 &&
+      X86.operands[0].type == X86_OP_MEM && X86.operands[0].size == 4 &&
+      (Insn.Id == X86_INS_LDMXCSR || Insn.Id == X86_INS_STMXCSR);
+  Roles.VerifyWrite = ReturnEntries && Insn.Id == X86_INS_VERW &&
+                      X86.op_count == 1 && X86.operands[0].type == X86_OP_MEM &&
+                      X86.operands[0].size == 2;
+  Roles.WritePrefetch = ReturnEntries && Insn.Id == X86_INS_PREFETCHW &&
+                        X86.op_count == 1 && X86.operands[0].type == X86_OP_MEM;
+  if (ReturnEntries && X86.prefix[0] == X86_PREFIX_LOCK) {
+    // XACQUIRE/XRELEASE have a separate transaction and feature domain.
+    for (uint8_t Byte : Instruction.NativeBytes) {
+      if (Byte == 0xf2 || Byte == 0xf3)
+        return Roles;
+      if (Byte != 0xf0 && Byte != 0x66 && Byte != 0x67 && Byte != 0x64 &&
+          Byte != 0x65 && Byte != 0x36 && Byte != 0x3e && Byte != 0x26 &&
+          Byte != 0x2e && (Byte & 0xf0) != 0x40)
+        break;
+    }
+    Roles.Locked = true;
+  }
+  if (X86.prefix[0] && !Roles.Locked)
     return Roles;
   const bool StackRead = Insn.Id == X86_INS_POP || Insn.Id == X86_INS_RET ||
                          Insn.Id == X86_INS_POPFQ;
@@ -61,10 +123,13 @@ x64PagedMemoryRoles(const SpecializationInstruction &Instruction) {
   }
   if (ExplicitMemory > 1)
     return Roles;
-  unsigned Reads = 0, Writes = 0;
+  unsigned Reads = 0, Writes = 0, Atomics = 0;
   for (const auto &Op : Instruction.Ops) {
-    if (Op.MemoryOrdering != NdMemoryOrdering::None)
-      return Roles;
+    if (Op.MemoryOrdering != NdMemoryOrdering::None) {
+      if (!Roles.Locked || !x64PagedLockedOperation(Op))
+        return Roles;
+      ++Atomics;
+    }
     if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
       const bool Write = Op.Opcode == NdOp::STORE;
       const auto Bytes = Write ? Op.Inputs[1].Size : Op.Output.Size;
@@ -75,7 +140,9 @@ x64PagedMemoryRoles(const SpecializationInstruction &Instruction) {
       Write ? ++Writes : ++Reads;
     }
   }
-  if (Reads > 1 || Writes > 1)
+  if (Reads > 1 || Writes > 1 ||
+      (Roles.Locked &&
+       (Atomics != 1 || Reads || Writes || ExplicitMemory != 1)))
     return Roles;
   Roles.StackRead = StackRead || (!StackWrite && ExplicitStack);
   // PUSH/CALL read explicit memory before their implicit stack write. POP
@@ -84,6 +151,8 @@ x64PagedMemoryRoles(const SpecializationInstruction &Instruction) {
     Roles.StackRead = ExplicitStack;
   Roles.StackWrite = StackWrite || ExplicitStack;
   Roles.SseMemory = Roles.Sse && ExplicitMemory != 0;
+  Roles.AlignedSseMemory = Roles.SseMemory && (Insn.Id == X86_INS_MOVAPS ||
+                                               Insn.Id == X86_INS_MOVDQA);
   Roles.Supported = true;
   return Roles;
 }

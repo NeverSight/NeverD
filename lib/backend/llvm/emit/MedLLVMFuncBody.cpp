@@ -44,6 +44,7 @@
 #include "neverd/loader/X86/X86GetPcThunk.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -141,6 +142,16 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
     return nullptr;
 
   CurMedFunc = &Func;
+  // The index-constraint proofs keep one view of this function while it is
+  // emitted; an emission nested inside keeps its own.
+  const MedFunc *OuterIndexConstraintScope = IndexConstraintScope;
+  auto OuterIndexConstraintView = std::move(IndexConstraintView);
+  IndexConstraintScope = &Func;
+  IndexConstraintView.reset();
+  llvm::scope_exit RestoreIndexConstraintScope([&] {
+    IndexConstraintScope = OuterIndexConstraintScope;
+    IndexConstraintView = std::move(OuterIndexConstraintView);
+  });
   AArch64ReturnProtectionOps.clear();
   AArch64ReturnProtectionPhis.clear();
   AArch64AuthenticatedCalls.clear();

@@ -148,6 +148,7 @@ Lloop:
  str x15, [sp, #16]
  str x15, [sp, #8]
  mov x15, xzr
+{1}
  cbz x3, Lfirst
  tbz x3, #0, Lthird
 Lsecond:
@@ -179,6 +180,7 @@ Lfirst:
  b Lresult
 Lthird:
  .cfi_restore_state
+{2}
  ldr x13, [sp, #16]
 #if defined(CROSS_RELEASE) || defined(CROSS_RELEASE_STALE)
  add sp, sp, #32
@@ -227,6 +229,7 @@ LthirdDone:
  AUTH
  str x15, [x0, #16]
 Lresult:
+{3}
  str x15, [x0]
  mov x0, x15
  ret

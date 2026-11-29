@@ -52,12 +52,13 @@ bool acceptsModifiedPages(uint8_t Type, uint64_t Flags) {
 
 bool validNewTCS(const X86SgxPage &P, const X86SgxFeatures &Features) {
   const auto *B = P.Bytes.data();
-  // STATE, DBGOPTIN and AEP must be zero. OCETSSA and PREVSSP are
-  // reserved by this processor's non-CET enclave profile.
+  // STATE, DBGOPTIN, AEP and PREVSSP must be zero. CET permits OCETSSA.
   return !le::read64le(B) &&
          !(le::read64le(B + 8) & ~(Features.AEXNotify ? 2ULL : 0ULL)) &&
          le::read32le(B + 24) < le::read32le(B + 28) && !le::read64le(B + 40) &&
-         std::all_of(B + 72, B + PageSize, [](uint8_t V) { return V == 0; });
+         std::all_of(
+             B + (Features.cetMask() ? 80 : 72), B + PageSize,
+             [](uint8_t V) { return V == 0; });
 }
 } // namespace
 
@@ -98,7 +99,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     if (!*Walk)
       return false;
     const uint64_t Page = llvm::alignDown(Physical, PageSize);
-    if (!EPC.EPC.contains(Page)) {
+    if (!EPC.Package->Pages.contains(Page)) {
       PF(Address, Kind);
       return false;
     }
@@ -125,7 +126,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     }
   }
   if (Progress.Request.empty()) {
-    const auto &P = EPC.EPC.at(*Progress.SecInfo);
+    const auto &P = EPC.Package->Pages.at(*Progress.SecInfo);
     if (!regularPage(P, E, Info) ||
         !hasPermission(P.Permissions, MemoryPermission::Read)) {
       PF(Info, MemoryAccessKind::Read);
@@ -141,6 +142,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     return GP();
   const uint8_t Type = Flags >> 8;
   const auto Mask = static_cast<MemoryPermission>(Flags & RWX);
+  const bool Shadow = (Type == 5 || Type == 6) && EPC.Features.cetMask();
   if (Op == Leaf::Accept) {
     if (!allowsOperand(E, Dest, PageSize))
       return GP();
@@ -149,10 +151,12 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
       return Got.takeError();
     if (!*Got)
       return Out;
-    if (!acceptsRegularPages(Type, Flags) && !acceptsModifiedPages(Type, Flags))
+    if (!acceptsRegularPages(Type, Flags) &&
+        !acceptsModifiedPages(Type, Flags) &&
+        !(Shadow && (Flags & (Pending | Modified | Restricted)) == Pending))
       return GP();
   }
-  auto &P = EPC.EPC.at(*Progress.Destination);
+  auto &P = EPC.Package->Pages.at(*Progress.Destination);
   unsigned Error = 0;
   if (Op == Leaf::Extend) {
     if (!regularPage(P, E, Dest)) {
@@ -168,7 +172,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     if (Type != Regular || (hasPermission(Mask, MemoryPermission::Write) &&
                             !hasPermission(Mask, MemoryPermission::Read)))
       return GP();
-    const auto &Src = EPC.EPC.at(*Progress.Source);
+    const auto &Src = EPC.Package->Pages.at(*Progress.Source);
     if (!regularPage(Src, E, Source) ||
         !hasPermission(Src.Permissions, MemoryPermission::Read)) {
       PF(Source, MemoryAccessKind::Read);
@@ -186,25 +190,28 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
   } else {
     if (!ownsPage(P, E) ||
         (P.Type != X86SgxPageType::Regular && P.Type != X86SgxPageType::TCS &&
-         P.Type != X86SgxPageType::Trimmed)) {
+         P.Type != X86SgxPageType::Trimmed && !x86SgxShadowPage(P.Type))) {
       PF(Dest, DestAccess);
       return Out;
     }
-    const auto Expected = Type == Regular ? X86SgxPageType::Regular
-                          : Type == TCS   ? X86SgxPageType::TCS
-                                          : X86SgxPageType::Trimmed;
+    const auto Expected = Type == 5         ? X86SgxPageType::ShadowFirst
+                          : Type == 6       ? X86SgxPageType::ShadowRest
+                          : Type == Regular ? X86SgxPageType::Regular
+                          : Type == TCS     ? X86SgxPageType::TCS
+                                            : X86SgxPageType::Trimmed;
     // EAUG installs a fresh page. EMODPR and EMODT require a completed
     // tracking cycle before acceptance (SDM vol. 3D, 39.5.7-39.5.11).
     const bool NeedsTracking = P.PermissionRestricted || P.Modified;
+    const auto Tracked = EPC.trackingComplete(P);
     if (P.Linear != Dest || P.Pending != bool(Flags & Pending) ||
         P.Modified != bool(Flags & Modified) || P.Permissions != Mask ||
         P.Type != Expected) {
       Error = AttributeMismatch;
-    } else if (NeedsTracking && !P.TrackingComplete) {
+    } else if (NeedsTracking && !Tracked) {
       Out.Status = X86LegacyExecutionStatus::ModeUnavailable;
       Out.OwnerError = "EACCEPT requires the destination page's tracking state";
       return Out;
-    } else if (NeedsTracking && !*P.TrackingComplete) {
+    } else if (NeedsTracking && !*Tracked) {
       Error = NotTracked;
     } else if (Type == TCS && !validNewTCS(P, EPC.Features)) {
       return GP();
@@ -213,7 +220,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     }
   }
   if (!Error)
-    ++EPC.Generation;
+    ++EPC.Package->Generation;
   if (Op != Leaf::Extend) {
     R.GPR[0] = Error;
     R.RFlags = (R.RFlags & ~uint64_t{0x8d5}) | (Error ? 0x40 : 0);

@@ -57,6 +57,21 @@ struct SpecializationControlPartitionHint {
   }
 };
 
+/// Precision-only request to join an automatically promoted register context
+/// at one physical cursor. The register remains in symbolic state and control
+/// projection; an unproved value, edge or return target cannot be published.
+/// Explicit ControlRegisters retain their key identity.
+struct SpecializationContextRegisterOmissionHint {
+  SpecializationCursor Cursor;
+  symbolic::SymRegisterRange Register;
+
+  bool
+  operator==(const SpecializationContextRegisterOmissionHint &Other) const {
+    return Cursor == Other.Cursor && Register.Offset == Other.Register.Offset &&
+           Register.Bytes == Other.Register.Bytes;
+  }
+};
+
 /// Candidate values for one physical indirect transfer. The solver must
 /// prove that every reachable target is in this set before it can replace
 /// finite-value enumeration. An incomplete proposal uses the ordinary proof
@@ -144,6 +159,10 @@ enum class SpecializationX64CallProfile : uint8_t {
   /// materialized bytes and saved-pointer facts do not survive the write.
   /// This is a caller-supplied call-effect contract, not an import summary.
   ConditionalNormalReturnFrameOutputsV5,
+  /// V5 plus bounded outputs addressed by complete pointer words in outgoing
+  /// Win64 stack argument slots. Every live argument word and output address
+  /// must be proved in the declared entry frame at each physical call.
+  ConditionalNormalReturnStackFrameOutputsV6,
 };
 
 struct SpecializationCallPreservedFrameRange {
@@ -168,6 +187,14 @@ struct SpecializationCallFrameOutput {
   bool operator==(const SpecializationCallFrameOutput &) const = default;
 };
 
+struct SpecializationCallStackFrameOutput {
+  /// Byte offset of a complete pointer argument from caller RSP before CALL.
+  uint64_t CallerStackOffset = 0;
+  /// Positive number of bytes whose post-call values are unrestricted.
+  uint16_t Bytes = 0;
+  bool operator==(const SpecializationCallStackFrameOutput &) const = default;
+};
+
 /// Opt-in relation at an exact native CALL. Every dynamic invocation has fresh
 /// permitted outcomes. Version/profile/extent must be explicitly supplied;
 /// defaults never establish a contract, including at an unused site. The first
@@ -177,20 +204,24 @@ struct SpecializationX64ReturningCall {
   va_t Address = InvalidVA;
   SpecializationX64CallProfile Profile = SpecializationX64CallProfile::None;
   uint64_t OutgoingBytes = 0;
-  /// Versions 2 through 5. Sorted, disjoint, nonempty entry-frame-relative
-  /// spans. Version 4 may omit earlier spans while retaining the caller-frame
-  /// suffix above the outgoing arguments.
+  /// Versions 2 through 6. Sorted, disjoint, nonempty entry-frame-relative
+  /// spans when present. Versions 2 and 3 require at least one; versions 4
+  /// through 6 may omit them while retaining the caller-frame suffix above the
+  /// outgoing arguments.
   /// Only bytes materialized immediately before the call are retained.
   std::vector<SpecializationCallPreservedFrameRange> PreservedFrameRanges;
   /// Version 4 only. Sorted, disjoint absolute ranges missed by the complete
   /// nonnull result object at every dynamic invocation. No result address or
   /// memory contents are inferred. Empty for earlier versions.
   std::vector<SpecializationCallObjectExclusion> ResultObjectExclusions;
-  /// Version 5 only. Ordered unique pointer argument registers and bounded
+  /// Versions 5 and 6. Ordered unique pointer argument registers and bounded
   /// output extents. Every byte has a fresh unconstrained value after normal
   /// return, including its old value as a possible outcome, even if the
   /// declared outputs overlap each other or a saved control word.
   std::vector<SpecializationCallFrameOutput> FrameOutputs;
+  /// Version 6 only. Each complete outgoing stack argument must contain a
+  /// pointer proved to lie within the entry frame at every invocation.
+  std::vector<SpecializationCallStackFrameOutput> StackFrameOutputs;
   bool operator==(const SpecializationX64ReturningCall &) const = default;
 };
 
@@ -502,6 +533,11 @@ struct SpecializationOptions {
   /// becomes a context field, within MaxControlFields. An incomplete domain
   /// retains the ordinary conservative edge and cannot publish a partial graph.
   std::vector<SpecializationControlPartitionHint> ControlPartitionHints;
+  /// Omit only the nominated auto-promoted context key at this cursor. This
+  /// can reduce unrelated loop cloning; joins may lose precision and still
+  /// have to pass the ordinary complete fixed-point proof.
+  std::vector<SpecializationContextRegisterOmissionHint>
+      ContextRegisterOmissionHints;
   /// Optional entry-relative frame identity. This enables affine pointers,
   /// complete affine pointer spills, and constant frame-byte propagation.
   /// Bounded alignment refinements cover every entry-root residue; they do

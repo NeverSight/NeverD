@@ -1432,7 +1432,9 @@ static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
   }
   try {
     LLVMCEmitter Emitter;
-    Emitter.emit(*Native->Module, OS, Opts, Debug, &S->Img, LF);
+    // IR the verifier rejects has no C; the function's source is not empty.
+    if (!Emitter.emit(*Native->Module, OS, Opts, Debug, &S->Img, LF))
+      throw std::runtime_error("LLVM IR failed verification");
     if (SourceMap)
       validateSourceStackBindings(S->SourceOptions.StackFrame, *SourceMap,
                                   FuncEntry, "LLVM C");
@@ -3141,7 +3143,10 @@ static const char *decompileAllImpl(neverd_session_t Sess,
     try {
       llvm::raw_string_ostream UnitOS(Unit);
       LLVMCEmitter Emitter;
-      Emitter.emit(*R.Result.LlvmModule, UnitOS, COpts, Debug, &R.Img);
+      // The unit leaves out a definition whose IR fails verification; IR
+      // the verifier rejects otherwise has no C, and the unit is not empty.
+      if (!Emitter.emit(*R.Result.LlvmModule, UnitOS, COpts, Debug, &R.Img))
+        throw std::runtime_error("LLVM IR failed verification");
     } catch (const std::exception &Error) {
       if (S)
         S->setError(emissionFailure(Error));

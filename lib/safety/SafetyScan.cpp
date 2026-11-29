@@ -175,7 +175,7 @@ std::string neverd::safety::toJson(const ScanReport &Scan, bool Pretty) {
       const auto Property = Finished && Total && !OutputUnknown
                                 ? Verdict::Safe
                                 : Verdict::Unknown;
-      Summary["indexed_read_output"] = json::Object{
+      json::Object Indexed{
           {"reads", Total},
           {"verdict", toString(Property)},
           {"written_before_read",
@@ -186,6 +186,18 @@ std::string neverd::safety::toJson(const ScanReport &Scan, bool Pretty) {
           {"returned_value", I.ReturnedValue},
           {"returned_storage", I.ReturnedStorage},
           {"unmatched_native", I.UnmatchedNative}};
+      if (!I.CallSites.empty()) {
+        json::Array Sites;
+        for (const IndexedCallSite &S : I.CallSites)
+          Sites.push_back(json::Object{
+              {"function_va", address(S.Function)},
+              {"call_va", address(S.Call)},
+              {"callee_va", address(S.Target)},
+              {"written_before_read", S.WrittenBeforeRead ? "YES" : "UNKNOWN"},
+              {"reaches_output", S.ReturnedStorage ? "YES" : "UNKNOWN"}});
+        Indexed["call_sites"] = std::move(Sites);
+      }
+      Summary["indexed_read_output"] = std::move(Indexed);
       if (Total)
         V = combine(V, Property);
     }

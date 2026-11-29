@@ -273,11 +273,13 @@ llvm::Expected<Request> readRequest(llvm::json::Value &Binding, va_t ImageBase,
     // Automatic admission makes no CPU assertion. Only remaining native
     // pairs can reach it after the observed instruction is lowered.
     if (Options.Profile != X64ContinuationProfile::KernelEventsNoFaultV6 ||
-        Options.PagedMemory || Options.ScheduledEvents ||
-        Result.NativeRtmRegions || Result.NativeRtmAbortRegions ||
+        (Options.PagedMemory && !Options.PagedReturnStackEvents) ||
+        Options.ScheduledEvents || Result.NativeRtmRegions ||
+        Result.NativeRtmAbortRegions ||
         (Result.RtmSteps.Kind != X64RtmAbortSelection::Off &&
          Result.RtmSteps.Kind != X64RtmAbortSelection::Probe))
-      return invalid("observed XBEGIN fault requires successful-RAM V6 with a "
+      return invalid("observed XBEGIN fault requires successful-RAM or "
+                     "return-stack V6 with a "
                      "single CPU binding and no event scheduler");
     auto Capture =
         XbeginObservationJSON.empty()
@@ -762,7 +764,10 @@ exportContinuation(const BinaryImage &Image, llvm::StringRef RequestJSON,
     Regions = std::move(Selection->Regions);
     TransferJumps = std::move(Selection->UnprovedJumps);
   }
-  auto Units = buildX64ContinuationSource(Image, Addresses, Request->Options);
+  auto Units =
+      Request->Options.PagedReturnStackEvents
+          ? buildX64PagedReturnEntryBodies(Image, Addresses, Request->Options)
+          : buildX64ContinuationSource(Image, Addresses, Request->Options);
   if (!Units)
     return Units.takeError();
   auto CallSites =
@@ -838,10 +843,13 @@ exportContinuation(const BinaryImage &Image, llvm::StringRef RequestJSON,
     if (Unit.EntryValidation)
       if (auto Error = AddFunction(*Unit.EntryValidation, Unit.SourceABI))
         return std::move(Error);
-    if (auto Error =
-            AddFunction(Unit.Function, Unit.SourceABI,
-                        Request->Options.observedXbeginFaultAt(Unit.Address)))
+    if (auto Error = AddFunction(
+            Unit.Function, Unit.SourceABI,
+            !Request->Options.PagedReturnStackEvents &&
+                Request->Options.observedXbeginFaultAt(Unit.Address)))
       return std::move(Error);
+    if (Request->Options.PagedReturnStackEvents)
+      Functions.back().Name += "_after_fetch";
     bool NativeBoundary = Unit.RequiresNativeExecution;
     if (NativeBoundary && Request->RtmSteps.Kind != X64RtmAbortSelection::Off &&
         Request->RtmSteps.covers(Unit.Address) &&
@@ -862,7 +870,7 @@ exportContinuation(const BinaryImage &Image, llvm::StringRef RequestJSON,
       }
     }
     Native += NativeBoundary;
-    Manifest.push_back(llvm::json::Object{
+    llvm::json::Object Site{
         {"pc", hex(Unit.Address)},
         {"bytes", llvm::toHex(Unit.Bytes)},
         {"native_boundary", NativeBoundary},
@@ -871,7 +879,10 @@ exportContinuation(const BinaryImage &Image, llvm::StringRef RequestJSON,
                            ? std::string()
                            : Unit.Diagnostic},
         {"name", Unit.Function.Name},
-        {"arbitrary_effects", effects(Unit)}});
+        {"arbitrary_effects", effects(Unit)}};
+    if (Unit.PagedEntryDomain)
+      Site["paged_entry_domain"] = Unit.PagedEntryDomain;
+    Manifest.push_back(std::move(Site));
   }
   if (Request->RtmSteps.Qemu && RtmSteps.empty())
     return invalid(
@@ -1032,7 +1043,8 @@ typedef struct neverd_x64_event_v1 {
     emitX64PagedDriver(
         OS, *Units, Request->Options, Request->FollowInternalCalls,
         Request->FunctionContext, CallSitePauses,
-        Request->Options.PagedReturnStackEvents ? &TransferJumps : nullptr);
+        Request->Options.PagedReturnStackEvents ? &TransferJumps : nullptr,
+        UseLLVM);
     if (Request->Options.PagedReturnStackEvents)
       ReturnStackContract = emitX64ReturnStackEntries(
           OS, Request->Addresses, TransferJumps, Request->Options.PagedDebug);

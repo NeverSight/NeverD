@@ -1656,6 +1656,9 @@ std::set<va_t> MedToHighConverter::dispatcherEntries() const {
   // `__finally` clause makes of it.
   Entries.insert(CurMed->SEHHandlerUnwindTargets.begin(),
                  CurMed->SEHHandlerUnwindTargets.end());
+  // So does the runtime, at a continuation, once a catch returns.
+  for (const auto &Entry : CurMed->CxxContinuationEntries)
+    Entries.insert(Entry.Target);
   return Entries;
 }
 

@@ -2258,6 +2258,64 @@ std::string nativeSystemName(const SystemEncoding &E, Arch A) {
 }
 } // namespace
 
+TEST(X86SystemStateSource, X64ShadowStackOperandsAndFlagsSurviveBothCRoutes) {
+  for (const SystemEncoding &E : std::vector<SystemEncoding>{
+           {{0xf3, 0x49, 0x0f, 0xae, 0xe9}, Intrinsic::CetIncSsp, "incsspq"},
+           {{0xf3, 0x41, 0x0f, 0xae, 0xe9}, Intrinsic::CetIncSsp, "incsspd"},
+           {{0xf3, 0x0f, 0xae, 0x37}, Intrinsic::CetClrssbsy, "clrssbsy"},
+           {{0x65, 0xf3, 0x0f, 0xae, 0x37}, Intrinsic::CetClrssbsy, "clrssbsy"},
+           {{0xf3, 0x0f, 0x01, 0xe8}, Intrinsic::CetSetssbsy, "setssbsy"},
+           {{0xf3, 0x0f, 0x01, 0x2f}, Intrinsic::CetRstorssp, "rstorssp"},
+           {{0x65, 0xf3, 0x0f, 0x01, 0x2f}, Intrinsic::CetRstorssp, "rstorssp"},
+           {{0xf3, 0x0f, 0x01, 0xea},
+            Intrinsic::CetSaveprevssp,
+            "saveprevssp"}}) {
+    SCOPED_TRACE(testing::PrintToString(E.Bytes));
+    size_t Offset;
+    auto Image = image(Arch::X64, BinaryFormat::ELF,
+                       function(Arch::X64, E.Bytes, Offset));
+    ASSERT_NO_FATAL_FAILURE(
+        compileRoutes(Image, false, Entry + Offset, E.Mnemonic));
+  }
+}
+
+TEST(X86SystemStateSource,
+     GenericX64CUsesFunctionTargetForNativeShadowBuiltins) {
+  const char *Compiler = std::getenv("NEVERD_TEST_NEVERC");
+  if (!Compiler || !llvm::sys::fs::exists(Compiler))
+    GTEST_SKIP() << "set NEVERD_TEST_NEVERC to the qualified x64 compiler";
+  llvm::SmallString<128> Directory;
+  ASSERT_FALSE(
+      llvm::sys::fs::createUniqueDirectory("neverd-cet-native-c", Directory));
+  const auto Cleanup = llvm::scope_exit(
+      [&] { (void)llvm::sys::fs::remove_directories(Directory); });
+  struct Form {
+    std::vector<uint8_t> Bytes;
+    const char *Mnemonic, *Intrinsic;
+  };
+  unsigned Cases = 0;
+  for (const auto &F : std::vector<Form>{
+           {{0xf3, 0x48, 0x0f, 0xae, 0xe8}, "incsspq", "llvm.x86.incsspq"},
+           {{0xf3, 0x0f, 1, 0x2f}, "rstorssp", "llvm.x86.rstorssp.cf"},
+           {{0xf3, 0x0f, 1, 0xea}, "saveprevssp", "llvm.x86.saveprevssp.cf"},
+           {{0xf3, 0x0f, 1, 0xe8}, "setssbsy", "llvm.x86.setssbsy"},
+           {{0xf3, 0x0f, 0xae, 0x37}, "clrssbsy", "llvm.x86.clrssbsy.cf"}}) {
+    SCOPED_TRACE(F.Mnemonic);
+    size_t Offset;
+    auto Image = image(Arch::X64, BinaryFormat::ELF,
+                       function(Arch::X64, F.Bytes, Offset));
+    std::string High, LLVM;
+    ASSERT_NO_FATAL_FAILURE(
+        sourceRoutes(Image, false, Entry + Offset, F.Mnemonic, &High, &LLVM));
+    for (const auto &Source : {High, LLVM})
+      ASSERT_NO_FATAL_FAILURE(
+          compileNativeC(Compiler, Directory, BinaryFormat::ELF, Source,
+                         F.Intrinsic, Cases, std::nullopt, true));
+  }
+  EXPECT_EQ(Cases, 20u);
+  RecordProperty("native_c_modules", Cases);
+}
+
 TEST(X86SystemStateSource, QualifiedSdkUsesNativeSystemCalls) {
   if (!llvm::Intrinsic::lookupIntrinsicID("llvm.x86.invlpgb.addr32"))
     GTEST_SKIP() << "requires the qualified native system SDK";

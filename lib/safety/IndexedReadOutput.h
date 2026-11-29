@@ -22,6 +22,10 @@
 #include <tuple>
 #include <utility>
 
+namespace neverd {
+struct BinaryImage;
+}
+
 namespace neverd::safety::detail {
 
 using ValueKey = std::tuple<uint8_t, int, int>;
@@ -51,9 +55,12 @@ inline bool sameReadValue(const MedVar &A, const MedVar &B) {
          A.RenameTag == B.RenameTag;
 }
 
-// This whitelist is the transfer rule for a remembered write. Intrinsics,
-// atomics, branches, calls and unknown effects end its scope.
-inline bool preservesIndexedWrite(const MedOp &Op) {
+bool hasN32UserAddresses(const BinaryImage *Img);
+bool indexedFaultGuard(const MedOp &Op, Arch Target);
+bool indexedPartialStore(const MedOp &Op, Arch Target);
+
+// The normal continuation of a validated fault guard preserves memory.
+inline bool preservesIndexedWrite(const MedOp &Op, Arch Target) {
   if (Op.MemoryOrdering != NdMemoryOrdering::None ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
@@ -74,6 +81,8 @@ inline bool preservesIndexedWrite(const MedOp &Op) {
   case NdOp::LOAD:
   case NdOp::RETURN:
     return true;
+  case NdOp::INTRINSIC:
+    return indexedFaultGuard(Op, Target);
   default:
     return false;
   }
@@ -129,6 +138,8 @@ struct IndexedReadBlock {
   const MedBlock &Block;
   const llvm::DenseMap<ValueKey, std::pair<int, int>> &Definitions;
   const llvm::DenseSet<ValueKey> &Ambiguous;
+  Arch Target;
+  bool N32UserAddresses;
 
   const MedOp *definition(const MedVar &V, int &Before) const {
     if (V.isConst())
@@ -169,8 +180,22 @@ struct IndexedReadBlock {
         V = D->Inputs[0];
         continue;
       }
-      // A width-changing view may retain evidence of indexing without
-      // preserving the address. Never use that history to prove a write.
+      if (N32UserAddresses && D->Opcode == NdOp::INT_LEFT &&
+          D->NumInputs == 2 && D->Inputs[0].Size == V.Size &&
+          unsignedConstant(D->Inputs[1]) == 0) {
+        V = D->Inputs[0];
+        continue;
+      }
+      // In the n32 user address domain a completed memory access identifies
+      // its address by its low word. Keep width changes in other domains as
+      // inventory only.
+      if (N32UserAddresses &&
+          ((D->Opcode == NdOp::INT_SEXT && D->NumInputs == 1 && V.Size == 8 &&
+            D->Inputs[0].Size == 4) ||
+           (lowBytes(*D) && V.Size == 4 && D->Inputs[0].Size == 8))) {
+        V = D->Inputs[0];
+        continue;
+      }
       if (Inventory && (lowBytes(*D) || ((D->Opcode == NdOp::INT_ZEXT ||
                                           D->Opcode == NdOp::INT_SEXT) &&
                                          D->NumInputs == 1))) {
@@ -204,10 +229,16 @@ struct IndexedReadBlock {
     if (sameReadValue(A, B))
       return !Ambiguous.count(keyOf(A));
     const auto Left = address(A, AtA), Right = address(B, AtB);
-    return Left && Right && Left->Offset == Right->Offset &&
+    return Left && Right && Left->Exact && Right->Exact &&
+           Left->Offset == Right->Offset &&
            sameReadValue(Left->Base, Right->Base) &&
            !Ambiguous.count(keyOf(Left->Base));
   }
+
+  bool signExtendedWord(MedVar V, int Before) const;
+
+  bool sameReturnedAddress(const MedVar &Dest, int Store, MedVar Result,
+                           int Return) const;
 
   // The replacement store can rule out a data path through memory. Its
   // returned address must also be independent of the read being classified.
@@ -246,79 +277,15 @@ struct IndexedReadBlock {
     int64_t Min, Max;
   };
 
-  std::optional<Range> indexRange(MedVar V, int Before) const {
-    bool SameWidth = true;
-    for (unsigned I = 0; I < limits::safety::kIndexedReadMaxValueSteps; ++I) {
-      if (!V.Size || V.Size > sizeof(uint64_t))
-        break;
-      const MedOp *D = definition(V, Before);
-      if (!D)
-        break;
-      if ((D->Opcode == NdOp::INT_AND || D->Opcode == NdOp::INT_OR) &&
-          D->NumInputs == 2 && D->Inputs[0].Size == V.Size &&
-          D->Inputs[1].Size == V.Size) {
-        const MedVar &C = D->Inputs[D->Inputs[1].isConst() ? 1 : 0];
-        if (D->Opcode == NdOp::INT_AND) {
-          if (const auto M = unsignedConstant(C);
-              M && *M <= uint64_t(std::numeric_limits<int64_t>::max()))
-            return Range{0, static_cast<int64_t>(*M)};
-        } else if (SameWidth) {
-          // A set sign bit and fixed high bits bound a backwards index.
-          // Widening or truncating the OR result changes that interpretation.
-          if (const auto M = detail::signedStackConstant(C); M && *M < 0)
-            return Range{*M, -1};
-        }
-        break;
-      }
-      if (!copyOrExtend(*D) && !lowBytes(*D))
-        break;
-      SameWidth &= D->Inputs[0].Size == V.Size;
-      V = D->Inputs[0];
-    }
-    return std::nullopt;
-  }
-
-  bool written(const Address &Read, uint16_t Bytes, int StoreIdx) const {
-    if (!Read.Exact || !Read.Index || StoreIdx < 0)
-      return false;
-    const MedOp &Store = Block.Ops[StoreIdx];
-    const MedVar *Dest = detail::memoryAddress(Store);
-    const MedVar *Value = detail::storedValue(Store);
-    if (Store.MemoryOrdering != NdMemoryOrdering::None || !Dest || !Value ||
-        !Value->isConst() || !Bytes || Value->Size < Bytes ||
-        Value->Size > sizeof(Value->ConstVal) || Dest->Size != Read.Base.Size)
-      return false;
-    const auto Origin = address(*Dest, StoreIdx);
-    if (!Origin)
-      return false;
-    const MedOp &D = *Read.Index;
-    const bool Sub = D.Opcode == NdOp::INT_SUB;
-    for (unsigned J = 0; J < (Sub ? 1u : 2u); ++J) {
-      const MedVar &Index = D.Inputs[1 - J];
-      if (D.Inputs[J].Size != Dest->Size || Index.Size != Dest->Size)
-        continue;
-      const auto Base = address(D.Inputs[J], Read.Before);
-      if (!Base || !sameReadValue(Base->Base, Origin->Base) ||
-          Ambiguous.count(keyOf(Base->Base)))
-        continue;
-      auto Bias =
-          detail::checkedStackOffset(Base->Offset, Origin->Offset, true);
-      if (Bias)
-        Bias = detail::checkedStackOffset(*Bias, Read.Offset, false);
-      const uint64_t Limit = Value->Size - Bytes;
-      const auto R = indexRange(Index, Read.Before);
-      if (!Bias || !R)
-        continue;
-      const auto First =
-          detail::checkedStackOffset(*Bias, Sub ? R->Max : R->Min, Sub);
-      const auto Last =
-          detail::checkedStackOffset(*Bias, Sub ? R->Min : R->Max, Sub);
-      if (First && Last && *First >= 0 && *Last >= *First &&
-          uint64_t(*Last) <= Limit)
-        return true;
-    }
-    return false;
-  }
+  std::optional<uint64_t> literal(MedVar V, int Before) const;
+  std::optional<Range> indexRange(MedVar V, int Before) const;
+  struct IndexedRange {
+    MedVar Base;
+    Range Offsets;
+  };
+  std::optional<IndexedRange>
+  sourceRange(const Address &Read, unsigned BaseInput, uint16_t Bytes) const;
+  bool written(const Address &Read, uint16_t Bytes, int LastWrite) const;
 
   // Identify a whole loaded value transported in the low bytes of the final
   // return operand or final store. Truncation can turn this proof into unknown.

@@ -450,6 +450,21 @@ TEST(SinkCatalog, CanonicalOverridePreservesBuiltInFormatAliases) {
   EXPECT_EQ(ArmEabi->Severity, 91u);
 }
 
+TEST(SinkCatalog, RepeatedSpellingsOnNewSinkPreserveItsEffect) {
+  SinkCatalog C;
+  C.addSink(
+      {.Name = "memcpy", .Aliases = {"_memcpy", "copy_bytes", "_copy_bytes"}});
+  EXPECT_EQ(C.sinkCount(), 1u);
+  ASSERT_NE(C.matchSink("memcpy"), nullptr);
+  EXPECT_EQ(C.matchSink("copy_bytes"), C.matchSink("memcpy"));
+  EXPECT_EQ(C.matchConfiguredCallEffect("memcpy"), nullptr);
+  EXPECT_EQ(C.matchConfiguredCallEffect("_copy_bytes"), nullptr);
+
+  C.addSink({.Name = "other_copy", .Aliases = {"_copy_bytes"}});
+  EXPECT_NE(C.matchSink("_copy_bytes"), C.matchSink("memcpy"));
+  EXPECT_NE(C.matchConfiguredCallEffect("_copy_bytes"), nullptr);
+}
+
 TEST(SinkCatalog, CanonicalReplacementAfterAliasRebinding) {
   SinkCatalog C;
   C.addSink({.Name = "first", .Aliases = {"early"}});

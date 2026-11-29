@@ -162,6 +162,7 @@ BinaryImage forwardingImage(Arch Architecture, BinaryFormat Format, bool Edge) {
 }
 
 void checkForwardedInput(bool Edge) {
+  std::set<std::string> ExecutedSources;
   for (auto Architecture : {Arch::X64, Arch::AArch64})
     for (auto Format :
          {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
@@ -235,6 +236,10 @@ int main(void) {
   return 0;
 }
 )c";
+            // Each pipeline result is checked above. Identical C programs
+            // have the same compiler flags and runtime inputs at this point.
+            if (!ExecutedSources.insert(Source).second)
+              continue;
             for (const auto *Optimization : {"-O0", "-O2"})
               source_call_execution_test::compileAndRun(
                   Source, {Optimization, "-fsanitize=undefined",

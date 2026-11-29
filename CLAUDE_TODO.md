@@ -1,53 +1,56 @@
 # CLAUDE_TODO
 
-Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-28
-(dev at `8f1bb016a4`). Items are ordered by what to do next.
+Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
+(dev at `1ccc429f67`). Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
-- CI run `46127034325` was dispatched on `9132922fa5` and was running when
-  this was written; its repository checks passed. It is the first run to
-  cover:
-  - `4f54948cab`: `ELFDynamicRelocations.def` no longer forwards `__VA_ARGS__`
-    into the three-field `NEVERD_ELF_SYMBOL_VALUE`; MSVC's traditional
-    preprocessor passed it on as one argument (C4003 + C2059).
-  - `f63f4f96f2` and `aa4e382e91`: dispatch by value through own-label relative
-    tables (section 5).
-  - `b8180a4371`: Win64 keeps `%rsi` and `%rdi` across calls for own-label table
-    reads and the kept-register filter.
-  - `ccc4482612`: a table jump whose every label reads a kept register keeps its
-    whole table (gimli `FileEntry::clone`).
-  - `bdb0414213`: `OwnInteriorCall.IndirectTailMustRestoreTheParentsStack`
-    expects the x86-64 branch that `d59d652428` keeps when the frame is live.
-- The run before it, `46089267845` on `e0f1a7d18a`, was the first whose Linux
-  job finished the test profile within 6 h: 11 of 56149 failed. Besides the
-  known `XCPT4` x3 and `a64cgo0` x5 (#2705 has since fixed the latter) they were the
-  `OwnInteriorCall` case above and two contributor tests that dev had already
-  fixed (`NeverDSemanticCAPI.LegacySimplificationRemainsMBAOnly` by #2725,
-  `LoadDebugInfoTest.CheckedInNoUUIDDSYMDoesNotAuthenticateSemanticCapabilities`
-  by #2732). Its Windows job failed only in `ELFDynamicRelocations.def`, and
-  its macOS job ran out of runner disk.
-- The run between them, `46121670615` on `05aa3730b7`, stopped in the
-  repository checks: #2734, #2737 and #2738 had not claimed the data-pointer
-  scan surfaces in `docs/capabilities.json`, which #2740 then did, and every
-  build and test job was skipped.
-- Its macOS job ran out of runner disk again (`ld: write() failed,
-  errno=28`).
-- When `46127034325` ends, dispatch once more on the dev head, which adds
-  `184d0b09d9` and `1bad7c4d9e` (section 2) and two DWARF-path fixes:
-  - `a54c0b3c53`: a call argument typed by its callee's declaration prints
-    the frame address its variable names (`placeVarText`), as every other
-    use does.
-    It passed a local that nothing assigns: Go's
-    `internal_strconv_FormatInt` handed `formatBase10` an unassigned `t16_18`
-    for the buffer it had just zeroed.
-  - `8f1bb016a4`: a line-tables-only DWARF unit (Rust's `-Cdebuginfo=1`
-    standard library, `-gline-tables-only`, `-g1`) states no signature, so its
-    functions no longer read as `void f(void)`. The 16 Linux Rust probes fell
-    from 87972 to 30206 unknown markers, and every function the change
-    touches renders as it does without DWARF, apart from identifier
-    spellings.
-  Dispatch with:
+- CI run `46210617644` was dispatched on `6a5e5b3ee8` and was still running
+  when this was written. It covers the DWARF-path fixes `a54c0b3c53` and
+  `8f1bb016a4`, the outlined caller-frame fix `218e0c9072` (section 4), the
+  interpreter return-word fix `86623fc348` and `6a40c168a7`, the LLVM C
+  verification fixes `14a742416c` and `779218e5e2`, and the LLVM C assembly
+  and vector series `f5b2936777`..`3073bf0bc3`; each commit message has the
+  details. Its source provenance check failed on CI runner paths in the
+  code64 prefix fault evidence, fixed since by `150b5436a3` and `e50521754b`.
+- When it ends, read its results and dispatch once more on the dev head, which
+  adds:
+  - `31f46a1af8` and `ad421d7e4a`: the LLVM emitter keeps one index view per
+    emitted function and returns a verified pointer run's mirror at once.
+    LLVM C CPU over the 543 corpus images with identical output fell from
+    2244 s to 1804 s, and Go 1.16's darwin-arm64 probe prints the same C in
+    824 s where it took 2983 s.
+  - `09a7a9f265`: an x64 C++ try ends where its catch continuation begins, so
+    the MSVC and clang-cl FH3 /O2 probes return the slot the catch wrote
+    instead of a temporary nothing sets.
+  - `041f598a34`: FH4 catch continuations run in their parent's frame (the FH4 /O2
+    probes had invented parameters and a store past the end of the frame),
+    and every continuation prints: no return is synthesized after a try that
+    never completes, a continuation away from its try keeps a label and its
+    code, and if/else structuring keeps the code after a throw.
+  - `665485f61d`: a try in a function built for synchronous exceptions ends at its
+    continuation when nothing after it calls, so the C++ probes' catch
+    funclets that rethrow print a structured try again.
+- The three `NeverDLiftTests` cases that failed on dev since `2f84583e1b`
+  (Win64 open-call spellings) pass again since `5fddca2186` (#2779); the
+  next run should show only `XCPT4` x3 and the native paging pair failing on
+  Linux.
+- The run before it, `46127034325` on `9132922fa5`, was the first to cover
+  the own-label table work (`f63f4f96f2`, `aa4e382e91`, `b8180a4371`,
+  `ccc4482612`, `bdb0414213`; section 5): Linux failed 5 of 56166
+  (`XCPT4` x3 and the native-CPU
+  `PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/1`
+  and `/2`), macOS ran out of runner disk (`ld: write() failed, errno=28`)
+  again, and Windows hit the 6 h cap. `46089267845` on `e0f1a7d18a` was the
+  first whose Linux job finished within 6 h (11 of 56149 failed, since fixed
+  or known), and `46121670615` stopped in the repository checks.
+- `86623fc348`: #2662 proved the domain of a live native return word on every edge,
+  also after a write that may alias the word without a separation proof, and
+  carried the mixture to the RET as seven partially zeroed return addresses.
+  `InterpreterMachineRegionSourceTest.BoundedCopyDiscoversPointerAndCountContexts`
+  then dispatched to them instead of refining, and failed on the context
+  limit; it passes again, with #2662's own test.
+- Dispatch with:
   `git push -f origin <head>:refs/heads/ci/return-contracts`, then
   `gh workflow run ci.yml --repo NeverSight/NeverD --ref ci/return-contracts -f use_prebuilt_llvm=true`.
   Run one CI at a time and do not cancel a running one.
@@ -162,62 +165,98 @@ hands over, nor reads that a `v_known ?` flag guards) found these. The
 printer fix (`placeVarText`) cleared every temporary of that kind that a
 typed call argument printed.
 
-- AArch64 machine-outlined functions that read their caller's frame.
-  `OUTLINED_FUNCTION_52` in the aarch64 Rust probes is
-  `ldur w0, [x29, #-0xa8]; b close` and renders as
-  `int32_t var_mA8; return close(var_mA8);`: a slot of its own frame that
-  nothing assigns. An outlined function sets up no frame, so x29 is still
-  the caller's frame pointer. Cause, confirmed with a probe: the
-  frame-pointer rule in `HighCWriter::frameDisplacement` for functions with
-  exception metadata fires for it outside any EH clause body and takes the
-  incoming x29 as the function's own frame. Every Linux function with an FDE
-  has exception metadata; the rule should hold only where the frame pointer
-  is the parent's by contract (an EH clause body or funclet), and elsewhere
-  the read should fail closed. One function
-  in each of the eight aarch64 Linux Rust images, with and without DWARF.
-- MSVC C++ EH, analysis-only rendering: after `_CxxThrowException` the catch
-  continuation's return value prints as a temporary nothing assigns
-  (`uint32_t t39; ... return t39;` in `cxx_eh_probe` fh3/fh4 o2 at
-  `0x140001100`). The value comes from the catch funclet, which the
-  rendering does not model; it should fail closed.
+- AArch64 machine-outlined functions read their caller's frame through an
+  x29 they never set. `218e0c9072` keeps `frameDisplacement`'s frame-pointer rule
+  to EH clause bodies wherever the EH runtime calls no funclets (Itanium,
+  compact unwind, ARM EHABI, Go), so `OUTLINED_FUNCTION_52`'s
+  `ldur w0, [x29, #-0xa8]` fails closed instead of reading a `var_mA8` that
+  nothing assigns, and GCC's cold parts lose a store no instruction makes.
+  Left: functions whose prologue the outliner moved into a helper that sets
+  x29 (`Cache::with_global` calls `OUTLINED_FUNCTION_39`, which runs
+  `mov x29, sp`) now fail closed on 8 reads each where the old names were
+  0x60 bytes off. Modeling the helper's write to x29 as part of the call
+  would give them their real slots.
+- Compile the rendered C. clang `-fsyntax-only` with `-Wuninitialized
+  -Wsometimes-uninitialized` (Windows outputs against MinGW headers with
+  `-fasm-blocks`, `__try`/`__except` approximated as `if`/`else if` and
+  `__ud2()` as a trap) both finds C that does not compile and flags locals
+  read where some path leaves them unset; a read a `v_known ?` flag guards is
+  the fail-closed form and does not count. It found the `return v4;` after
+  the C++ probes' tries (fixed by `041f598a34`) and the three faults
+  `118bf2248a` fixed. Of the 608 images, 379 outputs compile. The uninitialized
+  findings left are the Go stack-result class above and one other (the `ud2`
+  item below). What still does not compile, by first error:
+  - An Itanium try whose body code lands after the region while a `goto` in
+    the region names a label nothing prints (`L_3148`, `L_392C`: the clang
+    Linux o0 C++ probes, 4 images; old, not from the work above).
+  - A read, after a label the runtime enters, of a variable whose definition
+    DCE removed and whose declaration went with it (`v27`, the 32-bit
+    clang-cl o0 C++ probes).
+  - A C++ class name used as an identifier (`CxxEhSharedError`, MinGW
+    `libcxx_eh_shared` o0).
+  - A call with no argument to a callee whose prototype takes four (the D
+    probes' `clone` wrapper, 4 images).
+  - armv7 Linux: the unit asserts `sizeof(struct _IO_FILE) == 152` (6
+    images), and two initializers are no constant.
+  - Go cgo: a declaration list missing a `;` (1 image); MinGW: `f(...)`
+    with no named parameter under C17 (2 images); gawk: `re_syntax_options`
+    declared with another type than regex.h's; bash: an `imaxdiv_t` local
+    that integers are assigned to (the call's RAX read is printed as a
+    placeholder); coreutils' expr: one more record read as an integer.
+  The rest are the check's environment: 176 missing headers (macOS, Windows
+  on ARM), 13 Darwin records compiled for Linux, 12 `_setjmp3` (MinGW
+  declares it with two parameters, MSVC variadic).
+- x86 `ud2` ends a path in the CFG (`X86Lifter::isFunctionTerminator`, not
+  resumable), but `intrinsicNeverReturns` leaves it out, so a function whose
+  every path ends in `ud2` is not proven not to return. Rust's panic stubs
+  under `panic=abort` are such functions (`sub_140015E20` in the x86-64
+  windows-msvc abort o2 probe), and their callers print dead code after the
+  call: `sub_140016A14` returns `var_m20`, which only the callee's result
+  write would set. Adding `Ud0`/`Ud1`/`Ud2` there would match the lifter, but
+  a Linux kernel `WARN` resumes after its `ud2` (listed in `__bug_table`);
+  read that table first so such a `ud2` falls through.
+- clang-cl i386 C++ probes (`cxx_eh_probe-clang-cl-x86-native-*-o2`): the
+  catch handlers printed inside their parent read an incoming register that
+  has no definition (`__builtin_trap(), 0 /* incoming register has no
+  definition ... */`); they run with the parent's EBP, which the runtime
+  restores.
 - Go: stack slots read before any write, `var_N` (the incoming stack
   argument area) and `var_mN` (results a callee writes into the caller's
   outgoing area), in about 40 functions of each Go image (41 in
   `eh_probe-go1.26.5-linux-amd64-exe-cgo0-symtab-opt`). Go's stack results
   are the open part of the Go call contract work.
-- The LLVM C whole-image route refuses the x86-64 Linux Rust probes
-  ("refusing stale-address fallback") and prints no function.
-- `InterpreterMachineRegionSourceTest.BoundedCopyDiscoversPointerAndCountContexts`
-  (`NeverDInterpreterMachineStateTests`) fails on dev since #2662
-  ("specialization context budget exhausted" at `0x140001031`; CI passed it
-  on `9132922fa5`). A relinked bisect over `InterpreterSpecialization.cpp`
-  puts it on #2662's four lines in `Specializer::projectEdge`, which prove
-  the live native return slot's domain on every edge. On most edges that
-  word is one constant, on a few it has seven candidates or no complete
-  domain, and the context key (`ReturnSlots`, read from the proved frame
-  bytes) then differs at the same address, so contexts split until the
-  per-address limit.
-- After the printer fix, 178 functions of the 608 corpus, census and
-  coverage images still read a temporary that nothing assigns (291 before):
-  Windows EH outputs (MSVC SEH and C++ EH probes, mingw, clang-cl, ARM
-  `xcpt4`), Go windows-amd64 (7 and 6 functions) and gawk (8). The gawk
-  case at `0x20FE6` is no wrong code: `writeStmts` drops the reload after a
+- LLVM C: a global whose initializer holds a code address inside a
+  function (`blockaddress`) fails the whole unit; the writer leaves out
+  only a function whose body holds one. Go 1.26's linux-amd64 PIE probe
+  (`runtime.itabInit`) prints nothing for it. A unit could declare such a
+  global and name it, as it does a left-out function.
+- LLVM C on Go 1.16's darwin-arm64 probe takes 824 s since `ad421d7e4a`
+  (2983 s before); what is left is spread over the emitter, with no single
+  hot spot.
+- x86 renderers on hand-written LLVM: an `rdssp` assembly no owner wrote
+  ends the process (`report_fatal_error("unowned shadow stack read C
+  projection")`), and a system instruction with a mismatched contract
+  throws before the writer's per-function isolation. The LLVM emitter's own
+  IR reaches neither.
+- LLVM C whole-image units of the Linux Rust x86-64 probes print again
+  (`14a742416c`: the cause was a PHI the integer-slice pass broke, not the
+  stale-address refusals). Each still leaves out about 30 functions the
+  LLVM emitter refuses: "ambiguous reachable read-only table-base
+  address", "read-only table address ... has an unproved runtime offset",
+  "relocatable code-address value ...".
+- 15 functions of the 608 corpus, census and coverage images still read a
+  temporary that nothing assigns (144 before the printer fix, 31 before
+  `09a7a9f265`): gawk (8), `xcpt4` on ARM32 (4: call arguments `t12_3` and
+  `t12_10`) and on clang-cl AArch64 (2: `v268 = t20_18`), and pcre2's
+  `0x860` (1). Count them with comments stripped as well as strings: the
+  exception comment's `encoding=x64-unwind-v1` read as a use of `v1` and
+  once inflated the count to 178. The gawk case at `0x20FE6` is no wrong
+  code: `writeStmts` drops the reload after a
   call the whole image proves never returns (`sub_84D00`, gawk's fatal
   error), and the `if` after it prints only because its body holds a label
   other paths jump to, so its condition, which reads the reload, is never
   evaluated. Printing such a condition-only path as dead would make it
-  read clean; the Windows EH ones still need a cause each.
-- Three `NeverDLiftTests` cases fail on dev since `2f84583e1b` ("Preserve
-  open Win64 integer call arguments in ordinary HighC", which declares such
-  callees through `__NEVERD_WIN64_OPEN`):
-  `CSymbolNames.MicrosoftImportsLinkByTheirDecoratedNames` and
-  `HighCPointerAddresses.ImageFunctionNamedLikeLibcIsNotLibc` still expect
-  the old `extern T name()` spelling, and
-  `HighCPointerAddresses.CorpusCalleeSavesAreNotStoresOfLaterArguments`
-  expects `sub_140002C00()` where the call now passes an `rcx` that nothing
-  set, as a trap. That reverses `936bbbb654` for Win64 (section 3,
-  "Undescribed callee arguments"), so it needs the maintainer's decision
-  before the tests or the rendering change.
+  read clean; the others still need a cause each.
 
 ## 5. Reference: dispatch by value through own-label tables
 

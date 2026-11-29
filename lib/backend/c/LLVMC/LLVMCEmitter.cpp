@@ -101,6 +101,7 @@
 #include "neverd/libc/MinGWHeaderFunctions.h"
 #include "neverd/loader/DataSymbolBinding.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -133,7 +134,13 @@
 
 #include <bit>
 #include <cctype>
+#include <cstdint>
+#include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace neverd {
 
@@ -808,6 +815,28 @@ void LLVMCWriter::writeRecordDefinitions(std::string &Text) {
     OS << "\n";
 }
 
+namespace {
+/// Whether a unit names the definitions it leaves out rather than failing:
+/// a whole unit given the list, whose text no recording, source map or
+/// source names follow, as each of those follows one pass's text.
+bool namesLeftOutDefinitions(const CEmitterOptions &Opts,
+                             const llvm::Function *Only, bool Recording) {
+  return Opts.RefusedDefinitions && !Only && !Recording && !Opts.SourceMap &&
+         !Opts.SourceNames;
+}
+
+/// The note for \p Fn, a definition a unit leaves out for \p Reason.
+CEmitterOptions::RefusedDefinition leftOutDefinition(const llvm::Function &Fn,
+                                                     std::string Reason) {
+  std::optional<uint64_t> Entry;
+  if (auto VA = rewrite_source::getOriginalVA(Fn))
+    Entry = *VA;
+  else
+    llvm::consumeError(VA.takeError());
+  return {Entry.value_or(0), Fn.getName().str(), std::move(Reason)};
+}
+} // namespace
+
 void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
   writeStructDefs(Mod);
   for (const auto &Global : Mod.globals()) {
@@ -845,8 +874,8 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
   // C throws an error it can name, as HighC's does: setupFunction starts the
   // next definition from its own state. A recorded rendering, a source map
   // and source names follow one pass's text, so those still fail.
-  const bool Refusing = Opts.RefusedDefinitions && !OnlyFunction &&
-                        !SourceRecorder && !Opts.SourceMap && !Opts.SourceNames;
+  const bool Refusing =
+      namesLeftOutDefinitions(Opts, OnlyFunction, SourceRecorder != nullptr);
   LeavesOutRefusedDefinitions = Refusing;
   if (Opts.RefusedDefinitions)
     Opts.RefusedDefinitions->clear();
@@ -864,13 +893,8 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
           OS.retarget(&TextOS);
           writeFunction(Fn);
         } catch (const std::exception &Error) {
-          std::optional<uint64_t> Entry;
-          if (auto VA = rewrite_source::getOriginalVA(Fn))
-            Entry = *VA;
-          else
-            llvm::consumeError(VA.takeError());
           Opts.RefusedDefinitions->push_back(
-              {Entry.value_or(0), Fn.getName().str(), Error.what()});
+              leftOutDefinition(Fn, Error.what()));
           continue;
         }
         OS << Text << "\n";
@@ -3779,6 +3803,72 @@ static void promoteCallResultHomes(llvm::Function &Function) {
   }
 }
 
+namespace {
+/// Definitions a unit leaves out, each with the reason it gives.
+using LeftOutDefinitions =
+    std::vector<std::pair<const llvm::Function *, std::string>>;
+
+/// What the verifier finds wrong with \p Function, in the first line of its
+/// report, or nothing when the function verifies.
+std::optional<std::string> verificationFinding(const llvm::Function &Function) {
+  std::string Report;
+  llvm::raw_string_ostream ReportOS(Report);
+  if (!llvm::verifyFunction(Function, &ReportOS))
+    return std::nullopt;
+  const llvm::StringRef First =
+      llvm::StringRef(Report).split('\n').first.trim();
+  return "IR verification failed: " +
+         (First.empty() ? std::string("invalid function") : First.str());
+}
+
+/// Emits \p Mod without the definitions \p LeftOut names. A private copy
+/// declares each instead, so its callers still call it, and the unit names
+/// it after the definitions its writer leaves out.
+/// Why \p F's body keeps a vector use this projection cannot write in C:
+/// local vector storage, or an instruction it neither lowers nor passes to a
+/// header intrinsic. Nothing when every vector use has its C.
+std::optional<std::string> unwritableVectorBody(const llvm::Function &F,
+                                                Arch TheArch) {
+  for (const auto &BB : F)
+    for (const auto &I : BB) {
+      if (const auto *Allocation = llvm::dyn_cast<llvm::AllocaInst>(&I))
+        if (containsVectorType(Allocation->getAllocatedType()))
+          return std::string(
+              "C projection retains unsupported vector local storage");
+      if ((containsVectorType(I.getType()) ||
+           llvm::any_of(I.operands(),
+                        [](const llvm::Use &Operand) {
+                          return containsVectorType(Operand->getType());
+                        })) &&
+          !isCVectorBoundaryInstruction(I, TheArch)) {
+        std::string Detail;
+        llvm::raw_string_ostream Stream(Detail);
+        Stream << "C projection retains an unsupported vector instruction in "
+               << F.getName() << ": " << I;
+        return Detail;
+      }
+    }
+  return std::nullopt;
+}
+
+bool emitWithoutDefinitions(LLVMCEmitter &Emitter, const llvm::Module &Mod,
+                            const LeftOutDefinitions &LeftOut,
+                            llvm::raw_ostream &Out, const CEmitterOptions &Opts,
+                            DebugContext *Dbg, const BinaryImage *Img) {
+  llvm::ValueToValueMapTy Map;
+  std::unique_ptr<llvm::Module> Copy = llvm::CloneModule(Mod, Map);
+  for (const auto &Definition : LeftOut) {
+    llvm::Value *Copied = Map.lookup(Definition.first);
+    llvm::cast<llvm::Function>(Copied)->deleteBody();
+  }
+  if (!Emitter.emit(*Copy, Out, Opts, Dbg, Img))
+    return false;
+  for (const auto &[Function, Reason] : LeftOut)
+    Opts.RefusedDefinitions->push_back(leftOutDefinition(*Function, Reason));
+  return true;
+}
+} // namespace
+
 bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
                         const CEmitterOptions &Opts, DebugContext *Dbg,
                         const BinaryImage *Img, const llvm::Function *Only) {
@@ -3845,8 +3935,21 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
           HasVectors |= Operand->getType()->isVectorTy();
       }
   }
-  if (llvm::verifyModule(Mod, &llvm::errs()))
-    return false;
+  // A unit that names the definitions it leaves out leaves out one whose IR
+  // fails verification, as it does one whose C cannot be written. Anything
+  // else the verifier rejects fails the unit.
+  const bool CanLeaveOut =
+      namesLeftOutDefinitions(Opts, Only, false) && !Opts.LLVMSources;
+  if (llvm::verifyModule(Mod, &llvm::errs())) {
+    LeftOutDefinitions LeftOut;
+    if (CanLeaveOut)
+      for (const auto &Function : Mod)
+        if (!Function.isDeclaration())
+          if (auto Finding = verificationFinding(Function))
+            LeftOut.emplace_back(&Function, std::move(*Finding));
+    return !LeftOut.empty() &&
+           emitWithoutDefinitions(*this, Mod, LeftOut, Out, Opts, Dbg, Img);
+  }
   validateArrayValueBoundaries(Mod, Selected);
   if (Only)
     for (const auto *Function : Selected.selected())
@@ -3983,14 +4086,31 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
               isDiscardableX86FlagRead(Opts.TheArch, *Call))
             Call->eraseFromParent();
         }
-  if (llvm::verifyModule(*Projection, &llvm::errs()))
-    return false;
+  if (llvm::verifyModule(*Projection, &llvm::errs())) {
+    // A source pass left a definition's IR invalid. Leave it out as above,
+    // from the caller's module, so that no pass runs on its body again.
+    LeftOutDefinitions LeftOut;
+    if (CanLeaveOut)
+      for (const auto &Function : Mod) {
+        const auto *Projected =
+            llvm::dyn_cast_or_null<llvm::Function>(ValueMap.lookup(&Function));
+        if (Projected && !Projected->isDeclaration())
+          if (auto Finding = verificationFinding(*Projected))
+            LeftOut.emplace_back(&Function, std::move(*Finding));
+      }
+    return !LeftOut.empty() &&
+           emitWithoutDefinitions(*this, Mod, LeftOut, Out, Opts, Dbg, Img);
+  }
   if (HasVectors) {
     if (!ProjectionOnly)
       for (const auto &Global : Projection->globals())
         if (containsVectorType(Global.getValueType()))
           throw std::runtime_error(
               "C projection retains an unsupported vector global");
+    // A body whose vector use C cannot write leaves its definition out of a
+    // unit that names what it leaves out; its callers call the declaration,
+    // whose signature C must still write.
+    llvm::DenseMap<const llvm::Value *, std::string> Unwritable;
     for (const auto &F : *Projection) {
       if (!ProjectionFunctions.contains(F))
         continue;
@@ -3999,26 +4119,21 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
       if (!isCVectorBoundarySignature(F.getFunctionType()))
         throw std::runtime_error(
             "C projection retains an unsupported vector signature");
-      for (const auto &BB : F)
-        for (const auto &I : BB) {
-          if (const auto *Allocation = llvm::dyn_cast<llvm::AllocaInst>(&I))
-            if (containsVectorType(Allocation->getAllocatedType()))
-              throw std::runtime_error(
-                  "C projection retains unsupported vector local storage");
-          if ((containsVectorType(I.getType()) ||
-               llvm::any_of(I.operands(),
-                            [](const llvm::Use &Operand) {
-                              return containsVectorType(Operand->getType());
-                            })) &&
-              !isCVectorBoundaryInstruction(I, Opts.TheArch)) {
-            std::string Detail;
-            llvm::raw_string_ostream Stream(Detail);
-            Stream
-                << "C projection retains an unsupported vector instruction in "
-                << F.getName() << ": " << I;
-            throw std::runtime_error(Stream.str());
-          }
-        }
+      if (auto Reason = unwritableVectorBody(F, Opts.TheArch)) {
+        if (!CanLeaveOut)
+          throw std::runtime_error(*Reason);
+        Unwritable.try_emplace(&F, std::move(*Reason));
+      }
+    }
+    if (!Unwritable.empty()) {
+      LeftOutDefinitions LeftOut;
+      for (const auto &Function : Mod) {
+        const llvm::Value *Projected = ValueMap.lookup(&Function);
+        const auto Found = Unwritable.find(Projected);
+        if (Found != Unwritable.end())
+          LeftOut.emplace_back(&Function, Found->second);
+      }
+      return emitWithoutDefinitions(*this, Mod, LeftOut, Out, Opts, Dbg, Img);
     }
   }
   CEmitterOptions EditedOpts = Opts;

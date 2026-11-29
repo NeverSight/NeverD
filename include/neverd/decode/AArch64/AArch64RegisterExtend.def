@@ -1,0 +1,17 @@
+//===- AArch64RegisterExtend.def - Integer register extensions -*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+// Extension, number of low bytes consumed, sign extension, assembler spelling.
+NEVERD_A64_EXTEND(UXTB, 1, false, "uxtb")
+NEVERD_A64_EXTEND(UXTH, 2, false, "uxth")
+NEVERD_A64_EXTEND(UXTW, 4, false, "uxtw")
+NEVERD_A64_EXTEND(UXTX, 8, false, "uxtx")
+NEVERD_A64_EXTEND(SXTB, 1, true, "sxtb")
+NEVERD_A64_EXTEND(SXTH, 2, true, "sxth")
+NEVERD_A64_EXTEND(SXTW, 4, true, "sxtw")
+NEVERD_A64_EXTEND(SXTX, 8, true, "sxtx")
+
+#undef NEVERD_A64_EXTEND

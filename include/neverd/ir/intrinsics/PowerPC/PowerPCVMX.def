@@ -16,4 +16,7 @@ NEVERD_PPC_VMX(PPCVsububm, 18027, 0x10000400, "vsububm", 1, Sub)
 NEVERD_PPC_VMX(PPCVsubuhm, 18028, 0x10000440, "vsubuhm", 2, Sub)
 NEVERD_PPC_VMX(PPCVsubuwm, 18029, 0x10000480, "vsubuwm", 4, Sub)
 
+NEVERD_PPC_VMX(PPCVaddcuw, 18030, 0x10000180, "vaddcuw", 4, AddCarry)
+NEVERD_PPC_VMX(PPCVsubcuw, 18031, 0x10000580, "vsubcuw", 4, SubCarry)
+
 #undef NEVERD_PPC_VMX

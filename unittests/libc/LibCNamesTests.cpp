@@ -1030,6 +1030,8 @@ TEST(IsNoReturnFunction, Terminators) {
   EXPECT_TRUE(isNoReturnFunction("_exit"));
   EXPECT_TRUE(isNoReturnFunction("longjmp"));
   EXPECT_TRUE(isNoReturnFunction("_longjmp"));
+  // A fortified longjmp or siglongjmp calls glibc's checked longjmp.
+  EXPECT_TRUE(isNoReturnFunction("__longjmp_chk"));
 }
 
 TEST(IsNoReturnFunction, WindowsNonlocalJumpFamily) {

@@ -141,6 +141,17 @@ struct ObjectRegisterRange {
   bool operator==(const ObjectRegisterRange &) const = default;
 };
 
+struct ObjectRangeSeed {
+  SymRef Value;
+  SymRef Root;
+};
+
+struct FrameRegisterRange {
+  uint64_t Minimum;
+  uint64_t Maximum;
+  bool operator==(const FrameRegisterRange &) const = default;
+};
+
 struct Projection {
   uint32_t FrameResidue = 0;
   Constants Scalars;
@@ -151,6 +162,9 @@ struct Projection {
   /// register domains retain no correlations or symbolic identities. Absence
   /// denotes Top; joins union offsets and widen when the tuple cap is exceeded.
   std::map<uint64_t, std::vector<uint64_t>> FrameRegisterOffsets;
+  /// Proved nonwrapping modular offsets from the physical entry frame. A
+  /// missing range is Top; joins widen only values proved on each edge.
+  std::map<uint64_t, FrameRegisterRange> FrameRegisterRanges;
   /// Every value equals the current returned-object root plus an offset in
   /// this proved inclusive range. Missing means unconstrained. This relation
   /// survives joins that discard differing exact pointer displacements.
@@ -254,6 +268,32 @@ std::optional<uint64_t> affineDisplacement(SymContext &Ctx, SymRef Value,
   return detail::frameRelativeOffset(Ctx, Value, Root);
 }
 
+std::optional<uint64_t> constantDifference(SymContext &Ctx, SymRef Value,
+                                           SymRef Base) {
+  if (!Value || !Base || Ctx.width(Value) != 64 || Ctx.width(Base) != 64)
+    return std::nullopt;
+  if (const auto Difference = Ctx.asConst(Ctx.mkSub(Value, Base)))
+    return Difference->getZExtValue();
+  return std::nullopt;
+}
+
+bool frameRangeMissesCell(const FrameRegisterRange &Range, uint64_t Delta,
+                          uint64_t AccessBytes, uint64_t Cell) {
+  if (!AccessBytes)
+    return false;
+  const uint64_t Minimum = Range.Minimum + Delta;
+  const uint64_t Maximum = Range.Maximum + Delta;
+  // A single unsigned interval cannot express a modular wrap. Fall back to
+  // the symbolic proof instead of dropping either half of the range.
+  if (Minimum > Maximum)
+    return false;
+  const uint64_t DangerousBegin = Cell - (AccessBytes - 1);
+  const uint64_t DangerousEnd = Cell + 7;
+  if (DangerousBegin <= DangerousEnd)
+    return Maximum < DangerousBegin || Minimum > DangerousEnd;
+  return Minimum > DangerousEnd && Maximum < DangerousBegin;
+}
+
 std::optional<uint64_t> nativeStackRelativeOffset(const SymContext &Ctx,
                                                   SymRef Value, SymRef Base) {
   if (!Value || !Base || Ctx.width(Value) != 64 || Ctx.width(Base) != 64)
@@ -314,6 +354,11 @@ void seed(SymContext &Ctx, SymState &State, SymRef Root,
       if (!Values.AffineRegisters.count(Register))
         State.write(SymSpace::Register, Register,
                     Ctx.mkAdd(Root, Ctx.mkFreshVar(64, "frame_offset")));
+    for (const auto &[Register, Range] : Values.FrameRegisterRanges)
+      if (!Values.AffineRegisters.count(Register) &&
+          !Values.FrameRegisterOffsets.count(Register))
+        State.write(SymSpace::Register, Register,
+                    Ctx.mkAdd(Root, Ctx.mkFreshVar(64, "frame_range_offset")));
     for (const auto &[Register, Range] : Values.ObjectRegisterRanges)
       if (!Values.AffineRegisters.count(Register) &&
           Range.RootIndex < ObjectRoots.size())
@@ -546,6 +591,31 @@ bool intersect(Projection &Into, const Projection &Incoming,
     if (Joined != It->second) {
       It->second = std::move(Joined);
       Changed = true;
+    }
+    ++It;
+  }
+  for (auto It = Into.FrameRegisterRanges.begin();
+       It != Into.FrameRegisterRanges.end();) {
+    const auto Found = Incoming.FrameRegisterRanges.find(It->first);
+    if (Found == Incoming.FrameRegisterRanges.end()) {
+      It = Into.FrameRegisterRanges.erase(It);
+      Changed = true;
+      continue;
+    }
+    if (Found->second.Minimum < It->second.Minimum) {
+      It->second.Minimum = std::bit_floor(Found->second.Minimum);
+      Changed = true;
+    }
+    if (Found->second.Maximum > It->second.Maximum) {
+      It->second.Maximum =
+          llvm::APInt::getLowBitsSet(64, std::bit_width(Found->second.Maximum))
+              .getZExtValue();
+      Changed = true;
+    }
+    if (!It->second.Minimum && It->second.Maximum == UINT64_MAX) {
+      It = Into.FrameRegisterRanges.erase(It);
+      Changed = true;
+      continue;
     }
     ++It;
   }
@@ -1027,6 +1097,9 @@ struct ControlRefinement {
   // cases. Physical ranges survive control-field renumbering across retries.
   std::map<std::pair<va_t, InstructionMode>, SymRegisterRange>
       RegisterPartitions;
+  std::map<std::pair<va_t, InstructionMode>,
+           std::set<std::pair<uint64_t, uint16_t>>>
+      ContextRegisterOmissions;
   std::map<std::pair<va_t, InstructionMode>, int64_t> FramePartitions;
   std::map<std::pair<va_t, InstructionMode>, std::vector<uint64_t>> TargetHints;
   bool BudgetExceeded = false;
@@ -1201,6 +1274,11 @@ private:
   FiniteValues enumerate(SymContext &Ctx, SymRef Predicate,
                          llvm::ArrayRef<SymRef> Values, uint32_t Limit,
                          detail::FiniteValueObserver Observe = {});
+  bool proveTargetHintCoverage(SymContext &Ctx,
+                               const SpecializationInstruction &Instruction,
+                               SymRef Predicate, SymRef TargetValue,
+                               uint32_t TargetLimit, uint16_t TargetBytes,
+                               std::set<uint64_t> *Targets = nullptr);
   bool projectEdge(SymState &State, SymRef Root,
                    llvm::ArrayRef<SymRef> ObjectRoots,
                    const FrameOrigins &Origins, const FrameFacts &Frame,
@@ -1265,6 +1343,8 @@ private:
   SpecializationResult Result;
   // Borrowed only while evaluate() owns the matching context and cache.
   MBARewriteCache *FrameRewrites = nullptr;
+  // Borrowed only while evaluate() owns the matching fresh symbolic state.
+  const std::map<uint64_t, SymRef> *FrameRangeSeeds = nullptr;
   // Borrowed only while emitTargets() projects this transfer's successors.
   detail::ControlDependencyCache *DependencyCache = nullptr;
   std::vector<Node> Nodes;
@@ -2255,6 +2335,50 @@ FiniteValues Specializer::enumerate(SymContext &Ctx, SymRef Predicate,
   return Domain;
 }
 
+bool Specializer::proveTargetHintCoverage(
+    SymContext &Ctx, const SpecializationInstruction &Instruction,
+    SymRef Predicate, SymRef TargetValue, uint32_t TargetLimit,
+    uint16_t TargetBytes, std::set<uint64_t> *Targets) {
+  const auto Hints = Refinement.TargetHints.find(
+      {Instruction.Origin.Address, Instruction.Origin.Mode});
+  if (Hints == Refinement.TargetHints.end() ||
+      Hints->second.size() > TargetLimit || !TargetValue ||
+      !Ctx.width(TargetValue) || Ctx.width(TargetValue) > 64)
+    return false;
+  llvm::SmallVector<SymRef, 16> Cases;
+  for (uint64_t Target : Hints->second) {
+    if (Ctx.width(TargetValue) < 64 && Target >> Ctx.width(TargetValue))
+      continue;
+    auto Canonical = canonicalizeLowControlTarget(
+        Target, Instruction.Origin.Mode, Instruction.Origin.TargetMode,
+        TargetBytes);
+    if (!Canonical) {
+      llvm::consumeError(Canonical.takeError());
+      return false;
+    }
+    if (Result.EvaluatedOperations >= Options.MaxOperations) {
+      fail(SpecializationStatus::BudgetExceeded,
+           "indirect target hint work budget exhausted");
+      return false;
+    }
+    ++Result.EvaluatedOperations;
+    Cases.push_back(
+        Ctx.mkEq(TargetValue, Ctx.mkConst(Ctx.width(TargetValue), Target)));
+  }
+  if (Cases.empty())
+    return false;
+  const auto Outside = Ctx.mkAnd(Predicate, Ctx.mkNot(Ctx.mkOr(Cases)));
+  const auto Coverage = enumerate(Ctx, Outside, {}, 1);
+  if (Coverage.Status != FiniteValueStatus::Complete ||
+      !Coverage.Tuples.empty())
+    return false;
+  if (Targets)
+    for (uint64_t Target : Hints->second)
+      if (Ctx.width(TargetValue) == 64 || !(Target >> Ctx.width(TargetValue)))
+        Targets->insert(Target);
+  return true;
+}
+
 bool Specializer::projectRange(SymContext &Ctx, SymRef Predicate, SymRef Value,
                                SymRef Root, uint32_t Field, uint64_t Mask,
                                Projection &Out, bool &Reachable) {
@@ -2454,17 +2578,30 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
     }
   }
   if (Root) {
-    std::set<uint64_t> Slots;
-    for (const auto &Domain : Incoming.FrameValueDomains)
-      Slots.insert(Domain.first);
     // A live physical return word is a bounded candidate, not an asserted
     // target. Prove its full current domain before carrying it to a successor.
-    Slots.insert(Frame.NativeReturnSlots.begin(),
-                 Frame.NativeReturnSlots.end());
+    // After a write that may alias it without a separation proof, its memory
+    // mixes the call's return address with stored bytes: that domain names no
+    // return target, and the refinement the write requested must prove the
+    // separation first, so no domain is proved for it, whether carried in,
+    // new or hinted.
+    const auto MixedReturnWord = [&](uint64_t Slot) {
+      return SawUnprovedNativeReturnStore &&
+             Frame.NativeReturnSlots.count(Slot);
+    };
+    std::set<uint64_t> Slots;
+    for (const auto &Domain : Incoming.FrameValueDomains)
+      if (!MixedReturnWord(Domain.first))
+        Slots.insert(Domain.first);
+    if (!SawUnprovedNativeReturnStore)
+      Slots.insert(Frame.NativeReturnSlots.begin(),
+                   Frame.NativeReturnSlots.end());
     const auto Hints =
         Refinement.FrameWordHints.find({Successor.Address, Successor.Mode});
     if (Hints != Refinement.FrameWordHints.end())
-      Slots.insert(Hints->second.begin(), Hints->second.end());
+      for (uint64_t Slot : Hints->second)
+        if (!MixedReturnWord(Slot))
+          Slots.insert(Slot);
     for (uint64_t Slot : Slots) {
       bool CompleteWord = false;
       if (State.hasMaterializedRegionRange(Root, Slot, 8)) {
@@ -2597,10 +2734,29 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
       ++Result.EvaluatedOperations;
       const auto Exact = Out.AffineRegisters.find(Register);
       if (Exact != Out.AffineRegisters.end()) {
-        if (Exact->second.isFrame())
+        if (Exact->second.isFrame()) {
           Out.FrameRegisterOffsets.emplace(
               Register, std::vector<uint64_t>{Exact->second.Offset});
+          Out.FrameRegisterRanges.emplace(
+              Register,
+              FrameRegisterRange{Exact->second.Offset, Exact->second.Offset});
+        }
         continue;
+      }
+      if (FrameRangeSeeds) {
+        const auto Range = Incoming.FrameRegisterRanges.find(Register);
+        const auto Seed = FrameRangeSeeds->find(Register);
+        if (Range != Incoming.FrameRegisterRanges.end() &&
+            Seed != FrameRangeSeeds->end())
+          if (const auto Delta = constantDifference(
+                  Ctx, State.read(SymSpace::Register, Register, 8),
+                  Seed->second)) {
+            const uint64_t Minimum = Range->second.Minimum + *Delta;
+            const uint64_t Maximum = Range->second.Maximum + *Delta;
+            if (Minimum <= Maximum && (Minimum || Maximum != UINT64_MAX))
+              Out.FrameRegisterRanges.emplace(
+                  Register, FrameRegisterRange{Minimum, Maximum});
+          }
       }
       if (!RootDependent)
         continue;
@@ -2620,6 +2776,10 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
       Offsets.reserve(Domain.Tuples.size());
       for (const auto &Tuple : Domain.Tuples)
         Offsets.push_back(Tuple.front());
+      const auto [Minimum, Maximum] =
+          std::minmax_element(Offsets.begin(), Offsets.end());
+      if (*Minimum || *Maximum != UINT64_MAX)
+        Out.FrameRegisterRanges[Register] = {*Minimum, *Maximum};
       Out.FrameRegisterOffsets.emplace(Register, std::move(Offsets));
     }
 
@@ -3072,8 +3232,12 @@ int Specializer::enqueue(SpecializationCursor Cursor,
     RegisterControl(Options.ControlRegisters[I]);
   for (size_t I = 0; I < ManualSlots; ++I)
     SlotControl(Options.ControlFrameSlots[I]);
+  const auto Omitted =
+      Refinement.ContextRegisterOmissions.find({Cursor.Address, Cursor.Mode});
   for (const auto &Range : Refinement.ContextRegisters)
-    RegisterControl(Range);
+    if (Omitted == Refinement.ContextRegisterOmissions.end() ||
+        !Omitted->second.count({Range.Offset, Range.Bytes}))
+      RegisterControl(Range);
   for (const auto &Slot : Refinement.ContextSlots)
     SlotControl(Slot);
   if (const auto Partition =
@@ -3490,46 +3654,13 @@ bool Specializer::emitTargets(
   const auto Structural = finiteTargets(Ctx, TargetValue, Targets, TargetLimit);
   if (Structural != TargetSetResult::Exact) {
     Targets.clear();
-    bool HintsComplete = false;
-    const auto Hints = Refinement.TargetHints.find(
-        {Instruction.Origin.Address, Instruction.Origin.Mode});
-    if (Hints != Refinement.TargetHints.end() &&
-        Hints->second.size() <= TargetLimit && Ctx.width(TargetValue) <= 64) {
-      llvm::SmallVector<SymRef, 16> Cases;
-      for (uint64_t Target : Hints->second) {
-        if (Ctx.width(TargetValue) < 64 && Target >> Ctx.width(TargetValue))
-          continue;
-        auto Canonical = canonicalizeLowControlTarget(
-            Target, Instruction.Origin.Mode, Instruction.Origin.TargetMode,
-            Original.Inputs[0].Size);
-        if (!Canonical) {
-          llvm::consumeError(Canonical.takeError());
-          Cases.clear();
-          break;
-        }
-        if (Result.EvaluatedOperations >= Options.MaxOperations)
-          return fail(SpecializationStatus::BudgetExceeded,
-                      "indirect target hint work budget exhausted");
-        ++Result.EvaluatedOperations;
-        Cases.push_back(
-            Ctx.mkEq(TargetValue, Ctx.mkConst(Ctx.width(TargetValue), Target)));
-      }
-      if (!Cases.empty()) {
-        const auto Outside = Ctx.mkAnd(Path, Ctx.mkNot(Ctx.mkOr(Cases)));
-        const auto Coverage = enumerate(Ctx, Outside, {}, 1);
-        if (Failed)
-          return false;
-        if (Coverage.Status == FiniteValueStatus::Complete &&
-            Coverage.Tuples.empty()) {
-          for (uint64_t Target : Hints->second)
-            if (Ctx.width(TargetValue) == 64 ||
-                !(Target >> Ctx.width(TargetValue)))
-              Targets.insert(Target);
-          HintsComplete = true;
-          ++Result.ProvenControlTargetHints;
-        }
-      }
-    }
+    const bool HintsComplete =
+        proveTargetHintCoverage(Ctx, Instruction, Path, TargetValue,
+                                TargetLimit, Original.Inputs[0].Size, &Targets);
+    if (Failed)
+      return false;
+    if (HintsComplete)
+      ++Result.ProvenControlTargetHints;
     if (!HintsComplete) {
       auto Domain = enumerate(Ctx, Path, {TargetValue}, TargetLimit);
       if (Failed)
@@ -3649,6 +3780,22 @@ bool Specializer::evaluate(int Id) {
   Result.EvaluatedOperations += Draft.Incoming.FrameValueDomains.size();
   seed(Ctx, State, FrameRoot, ObjectRoots, Draft.Incoming,
        Options.EntryReturnSlot);
+  std::map<uint64_t, SymRef> FrameSeeds;
+  for (const auto &[Register, Range] : Draft.Incoming.FrameRegisterRanges)
+    FrameSeeds.emplace(Register, State.read(SymSpace::Register, Register, 8));
+  llvm::SaveAndRestore<const std::map<uint64_t, SymRef> *> RestoreFrameSeeds(
+      FrameRangeSeeds, &FrameSeeds);
+  std::map<uint64_t, ObjectRangeSeed> ObjectSeeds;
+  if (Options.ProveStoreFrameSeparation) {
+    if (!chargeObjectWork(Draft.Incoming.ObjectRegisterRanges.size()))
+      return false;
+    for (const auto &[Register, Range] : Draft.Incoming.ObjectRegisterRanges)
+      if (Range.RootIndex < ObjectRoots.size())
+        ObjectSeeds.emplace(
+            Register,
+            ObjectRangeSeed{State.read(SymSpace::Register, Register, 8),
+                            ObjectRoots[Range.RootIndex]});
+  }
   LiveNativeCallReturnCells.clear();
   if (!Draft.Incoming.NativeCallReturnCells.empty()) {
     const auto &StackRegister = *Options.FrameBaseRegister;
@@ -3737,6 +3884,23 @@ bool Specializer::evaluate(int Id) {
     if (Ctx.numNodes() > Options.MaxSymbolicNodes)
       return fail(SpecializationStatus::BudgetExceeded,
                   "frame offset predicate symbolic-node budget exhausted");
+  }
+  for (const auto &[Register, Range] : Draft.Incoming.FrameRegisterRanges) {
+    if (Draft.Incoming.AffineRegisters.count(Register) ||
+        Draft.Incoming.FrameRegisterOffsets.count(Register))
+      continue;
+    if (2 > Options.MaxOperations - Result.EvaluatedOperations)
+      return fail(SpecializationStatus::BudgetExceeded,
+                  "frame range predicate budget exhausted");
+    Result.EvaluatedOperations += 2;
+    const auto Offset =
+        Ctx.mkSub(State.read(SymSpace::Register, Register, 8), FrameRoot);
+    IncomingPredicate = Ctx.mkAnd(
+        {IncomingPredicate, Ctx.mkUle(Ctx.mkConst(64, Range.Minimum), Offset),
+         Ctx.mkUle(Offset, Ctx.mkConst(64, Range.Maximum))});
+    if (Ctx.numNodes() > Options.MaxSymbolicNodes)
+      return fail(SpecializationStatus::BudgetExceeded,
+                  "frame range predicate symbolic-node budget exhausted");
   }
   for (const auto &[Register, Range] : Draft.Incoming.ObjectRegisterRanges) {
     if (Range.RootIndex >= ObjectRoots.size() ||
@@ -4179,15 +4343,27 @@ bool Specializer::evaluate(int Id) {
             KnownUnrootedReturnTarget
                 ? Ctx.mkConst(64, *KnownUnrootedReturnTarget)
                 : State.load(ReturnAddress, Stack.Size);
-        auto Targets = enumerate(Ctx, Exec.pathPredicate(), {ReturnValue},
-                                 Options.nativeReturnTargetLimit());
+        // A proposed target set is useful here too: the later indirect edge
+        // checker already proves its coverage, but this early native RET
+        // check used to enumerate the word before reaching that checker.
+        const bool HintedTargets =
+            !KnownUnrootedReturnTarget && !Ctx.asConst(ReturnValue) &&
+            proveTargetHintCoverage(
+                Ctx, Instruction, Exec.pathPredicate(), ReturnValue,
+                Options.nativeReturnTargetLimit(), Stack.Size);
         if (Failed)
           return false;
-        if (Targets.Status == FiniteValueStatus::Unknown)
+        FiniteValues Targets;
+        if (!HintedTargets)
+          Targets = enumerate(Ctx, Exec.pathPredicate(), {ReturnValue},
+                              Options.nativeReturnTargetLimit());
+        if (Failed)
+          return false;
+        if (!HintedTargets && Targets.Status == FiniteValueStatus::Unknown)
           return fail(SpecializationStatus::BudgetExceeded,
                       "native return-target proof exceeded its solver budget");
-        if (Targets.Status != FiniteValueStatus::Complete ||
-            Targets.Tuples.empty()) {
+        if (!HintedTargets && (Targets.Status != FiniteValueStatus::Complete ||
+                               Targets.Tuples.empty())) {
           NativeReturnStoreFailure =
               SawUnprovedNativeReturnStore && Displacement &&
               Frame.NativeReturnSlots.count(*Displacement);
@@ -4372,12 +4548,45 @@ bool Specializer::evaluate(int Id) {
         std::vector<ReturningCallFrameOutput> Outputs;
         Outputs.reserve(Policy.FrameOutputs.size());
         for (const auto &Output : Policy.FrameOutputs) {
-          if (!Output.Pointer.isReg() || Output.Pointer.Size != 8 ||
-              !Output.Bytes)
+          if (!Output.Bytes ||
+              (!Output.CallerStackOffset &&
+               (!Output.Pointer.isReg() || Output.Pointer.Size != 8)))
             return fail(SpecializationStatus::InvalidInput,
                         "invalid returning-call frame output location");
-          const SymRef Pointer =
-              State.read(SymSpace::Register, Output.Pointer.Offset, 8);
+          SymRef Pointer;
+          if (Output.CallerStackOffset) {
+            if (!chargeCallWork(8))
+              return false;
+            const SymRef ArgumentAddress = Ctx.mkAdd(
+                CallerStack, Ctx.mkConst(64, *Output.CallerStackOffset));
+            const auto ArgumentOffset =
+                frameOffset(Ctx, Exec.pathPredicate(), ArgumentAddress,
+                            FrameRoot, FrameOffsetProof::Required);
+            if (Failed)
+              return false;
+            if (!ArgumentOffset) {
+              discover(State, ArgumentAddress, FrameRoot,
+                       ControlDemand::Memory);
+              Refinement.PrecisionFailure = true;
+              return fail(SpecializationStatus::Unsupported,
+                          "returning-call stack argument requires an exact "
+                          "entry-relative address");
+            }
+            const auto &Bounds = *Options.EntryFrameBounds;
+            const int64_t Begin = static_cast<int64_t>(*ArgumentOffset);
+            if (Begin < Bounds.Begin || Begin >= Bounds.End ||
+                uint64_t{8} >
+                    static_cast<uint64_t>(Bounds.End) - *ArgumentOffset ||
+                !State.hasMaterializedRegionRange(FrameRoot, *ArgumentOffset,
+                                                  8))
+              return fail(SpecializationStatus::Unsupported,
+                          "returning-call stack argument requires a "
+                          "complete current frame pointer word");
+            Pointer = State.load(
+                Ctx.mkAdd(FrameRoot, Ctx.mkConst(64, *ArgumentOffset)), 8);
+          } else {
+            Pointer = State.read(SymSpace::Register, Output.Pointer.Offset, 8);
+          }
           const auto Offset =
               frameOffset(Ctx, Exec.pathPredicate(), Pointer, FrameRoot,
                           FrameOffsetProof::Required);
@@ -4816,7 +5025,64 @@ bool Specializer::evaluate(int Id) {
               const auto Bytes = static_cast<uint64_t>(Bounds.End) -
                                  static_cast<uint64_t>(Bounds.Begin);
               SymRef Distance;
-              const auto Object = objectPointer(Ctx, Address, ObjectRoots);
+              // A joined register can retain a proved object-relative range
+              // after its exact displacement is lost. Reuse that range only
+              // when the executed address differs from the entry value by an
+              // exact nonnegative constant and the same object root is live.
+              if (!ObjectSeeds.empty()) {
+                const size_t ReturnBegin =
+                    Options.EntryFrameExcludedObjects.size() +
+                    Options.EntryFrameLoadedObjects.size();
+                for (const auto &[Register, Range] :
+                     Draft.Incoming.ObjectRegisterRanges) {
+                  if (!chargeObjectWork(1))
+                    return false;
+                  if (Range.RootIndex < ReturnBegin ||
+                      Range.RootIndex >= ObjectRoots.size())
+                    continue;
+                  const size_t Index = Range.RootIndex - ReturnBegin;
+                  const auto Size = Frame.ReturnedObjectSizes.find(Index);
+                  const auto Seed = ObjectSeeds.find(Register);
+                  if (Size == Frame.ReturnedObjectSizes.end() ||
+                      Seed == ObjectSeeds.end() ||
+                      Seed->second.Root != ObjectRoots[Range.RootIndex] ||
+                      Memory.AccessSize > Size->second ||
+                      Range.Minimum > Range.Maximum ||
+                      Range.Maximum > Size->second - Memory.AccessSize)
+                    continue;
+                  const auto Delta =
+                      constantDifference(Ctx, Address, Seed->second.Value);
+                  if (!Delta ||
+                      *Delta > Size->second - Memory.AccessSize - Range.Maximum)
+                    continue;
+                  const auto Known = Frame.ReturnedObjectNonNull.find(Index);
+                  const bool Nonnull =
+                      Known != Frame.ReturnedObjectNonNull.end() &&
+                      Known->second;
+                  bool NullCaseDisjoint = Nonnull;
+                  if (!NullCaseDisjoint) {
+                    if (!chargeObjectWork(Bounds.ExcludedAddressRanges.size()))
+                      return false;
+                    NullCaseDisjoint =
+                        llvm::any_of(Bounds.ExcludedAddressRanges,
+                                     [&](const auto &Excluded) {
+                                       return Excluded.Begin == 0 &&
+                                              Excluded.End >= Size->second;
+                                     });
+                  }
+                  if (!NullCaseDisjoint)
+                    continue;
+                  StorePreservation =
+                      SymStorePreservation{FrameRoot, Bounds.Begin, Bounds.End};
+                  ProvedFrameSeparation = true;
+                  if (Nonnull)
+                    ProvedReturnedObjectWrite = Index;
+                  break;
+                }
+              }
+              std::optional<EntryPointer> Object;
+              if (!StorePreservation)
+                Object = objectPointer(Ctx, Address, ObjectRoots);
               if (Failed)
                 return false;
               if (Object) {
@@ -4990,6 +5256,36 @@ bool Specializer::evaluate(int Id) {
                 if ((!Slot && Options.X64MachineExits.empty()) ||
                     Begin > std::numeric_limits<int64_t>::max() - 8)
                   continue;
+                bool RangeMissesCell = false;
+                if (FrameRangeSeeds)
+                  for (const auto &[Register, Range] :
+                       Draft.Incoming.FrameRegisterRanges) {
+                    if (Result.EvaluatedOperations >= Options.MaxOperations)
+                      return fail(SpecializationStatus::BudgetExceeded,
+                                  "native return-cell range budget exhausted");
+                    ++Result.EvaluatedOperations;
+                    const auto Seed = FrameRangeSeeds->find(Register);
+                    if (Seed == FrameRangeSeeds->end())
+                      continue;
+                    const auto Delta =
+                        constantDifference(Ctx, Address, Seed->second);
+                    if (Delta && frameRangeMissesCell(
+                                     Range, *Delta, Memory.AccessSize, Slot)) {
+                      RangeMissesCell = true;
+                      break;
+                    }
+                  }
+                if (Ctx.numNodes() > Options.MaxSymbolicNodes)
+                  return fail(SpecializationStatus::BudgetExceeded,
+                              "native return-cell range node budget exhausted");
+                if (RangeMissesCell) {
+                  if (!StorePreservation)
+                    StorePreservation =
+                        SymStorePreservation{FrameRoot, Begin, Begin + 8};
+                  else
+                    ProvedStoreRanges.push_back({Begin, Begin + 8});
+                  continue;
+                }
                 const auto Cell = Ctx.mkAdd(FrameRoot, Ctx.mkConst(64, Slot));
                 const auto Overlap = memoryExtentsOverlap(
                     Ctx, Address, Memory.AccessSize, Cell, 8);
@@ -6559,11 +6855,23 @@ void Specializer::refineFailureGuards() {
       RefinableGuards.emplace(std::get<0>(Demand), std::get<1>(Demand));
   }
   std::vector<std::vector<int>> Predecessors(Nodes.size());
+  const bool FailedAtEntryAfterStore =
+      SawUnprovedNativeReturnStore &&
+      Result.Status == SpecializationStatus::Unsupported &&
+      FailureCursor == Nodes[FailureNode].Key.Cursor.Address;
   for (size_t I = 0; I < Nodes.size(); ++I)
     for (int Next : Nodes[I].Block.Succs) {
       if (!ChargeVisit())
         return;
       Predecessors[Next].push_back(static_cast<int>(I));
+      // A conditional store can leave a finite return word with an
+      // unsupported target. Recover the preceding loop guards in the same
+      // attempt as the store address. Every target is still re-proved.
+      if (Next == FailureNode && FailedAtEntryAfterStore &&
+          Nodes[I].Block.Succs.size() > 1 && !Nodes[I].Slices.empty() &&
+          Nodes[I].Slices.back().Origin.Control ==
+              LowInstructionControl::Return)
+        NativeReturnStoreFailure = true;
     }
   std::set<std::pair<va_t, InstructionMode>> Guards;
   bool SawReachableGuard = false;
@@ -6980,6 +7288,8 @@ specializeInterpreter(SpecializationProvider &Provider,
           limits::analysis::kMaxControlProducerHints ||
       Options.ControlPartitionHints.size() >
           limits::analysis::kMaxControlPartitionHints ||
+      Options.ContextRegisterOmissionHints.size() >
+          limits::analysis::kMaxContextRegisterOmissionHints ||
       Options.ControlTargetHints.size() >
           limits::analysis::kMaxControlTargetHintSites ||
       Options.ControlFramePartitionHints.size() >
@@ -7041,6 +7351,26 @@ specializeInterpreter(SpecializationProvider &Provider,
     if (!Hint.Register && Hint.Bytes == 8 && Hint.DemandedBits == UINT64_MAX)
       Refinement.FrameWordHints[{Hint.Cursor.Address, Hint.Cursor.Mode}].insert(
           Hint.Offset);
+  }
+  for (const auto &Hint : Options.ContextRegisterOmissionHints) {
+    const auto &Range = Hint.Register;
+    const auto Manual =
+        llvm::any_of(Options.ControlRegisters, [&](const auto &Other) {
+          return Range.Offset == Other.Offset && Range.Bytes == Other.Bytes;
+        });
+    if (Hint.Cursor.Address == InvalidVA ||
+        !isSingleInstructionMode(Hint.Cursor.Mode) || !Range.Bytes ||
+        Range.Bytes > sizeof(uint64_t) ||
+        Range.Offset > InvalidVA - (Range.Bytes - 1) || Manual ||
+        !Refinement
+             .ContextRegisterOmissions[{Hint.Cursor.Address, Hint.Cursor.Mode}]
+             .insert({Range.Offset, Range.Bytes})
+             .second) {
+      SpecializationResult Invalid;
+      Invalid.Status = SpecializationStatus::InvalidInput;
+      Invalid.Diagnostic = "invalid context register omission hint";
+      return Invalid;
+    }
   }
   for (const auto &Hint : Options.ControlPartitionHints) {
     const auto &Range = Hint.Register;

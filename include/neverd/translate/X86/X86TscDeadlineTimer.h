@@ -22,6 +22,15 @@ class X86TscDeadlineTimer {
   bool DeadlineMode = false, Masked = true;
 
 public:
+  enum class MaskedExpiration { Consume, HoldUntilUnmasked };
+
+private:
+  MaskedExpiration WhenMasked = MaskedExpiration::Consume;
+
+public:
+  constexpr X86TscDeadlineTimer() = default;
+  explicit constexpr X86TscDeadlineTimer(MaskedExpiration Policy)
+      : WhenMasked(Policy) {}
   static constexpr uint32_t MSR = 0x6e0;
   constexpr bool operator==(const X86TscDeadlineTimer &) const = default;
 
@@ -45,10 +54,12 @@ public:
       Deadline = Value;
   }
 
-  /// Called on serialized boundaries. A masked expiration consumes the
-  /// deadline. IF, TPR and ISR eligibility are evaluated after edge arrival.
+  /// Called on serialized boundaries. Some virtual APICs retain an expired
+  /// masked deadline until the timer LVT can deliver it. CPU IF and priority
+  /// admission are evaluated after the APIC edge.
   constexpr void poll(uint64_t GuestTSC, X86LocalApicFixed &APIC) {
-    if (!Deadline || GuestTSC < Deadline)
+    if (!Deadline || GuestTSC < Deadline ||
+        (Masked && WhenMasked == MaskedExpiration::HoldUntilUnmasked))
       return;
     Deadline = 0;
     if (!Masked)

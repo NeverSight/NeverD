@@ -38607,6 +38607,280 @@ TEST(HighCPointerAddresses, CorpusCalleeSavesAreNotStoresOfLaterArguments) {
   EXPECT_EQ(Source.find("= arg3;"), std::string::npos) << Source;
 }
 
+TEST(HighCPointerAddresses, ACatchContinuationFollowsItsTry) {
+  // MSVC leaves the code a catch handler returns to in the state of the try
+  // when that code cannot throw: `mov eax, [rsp+50h]; add rsp, 48h; ret`
+  // at 0x14000126E, after the `_CxxThrowException` the try ends with. The
+  // try region held it after the throw, where C reaches nothing, and the
+  // return synthesized after the try read a t25 nothing set. The region now
+  // ends there, and the reload of the slot the handler wrote follows it.
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    GTEST_SKIP() << "windows-eh corpus root is not configured";
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/x86_64/fh3/gs/o2/"
+                    "abi-probe/cxx_eh_probe-msvc-x86_64-fh3-gs-o2.exe";
+  if (!std::filesystem::exists(Path))
+    GTEST_SKIP() << Path.string() << " is missing";
+  constexpr va_t Entry = 0x140001240;
+  BinaryLoadOptions Opts;
+  Opts.OnlyFunctionEntries.insert(Entry);
+  auto Img = loadBinary(Path, Opts);
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  // C without a source dialect prints the handlers as functions of their
+  // own and the try as the region the runtime dispatches.
+  llvm::LLVMContext Ctx;
+  PipelineOptions Pipe;
+  Pipe.EmitDumpOutput = false;
+  Pipe.OnlyFunctionEntries.insert(Entry);
+  const auto Result = Pipeline().run(*Img, Ctx, Pipe);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Func =
+      std::find_if(Result.HighFuncs.begin(), Result.HighFuncs.end(),
+                   [&](const HighFunc &F) { return F.Entry == Entry; });
+  ASSERT_NE(Func, Result.HighFuncs.end());
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.StructuredExceptionSyntax = false;
+  Options.TheArch = Img->Arch;
+  Options.Format = Img->Format;
+  Options.Image = &*Img;
+  ASSERT_TRUE(HighCEmitter().emit({*Func}, OS, Options));
+  OS.flush();
+  EXPECT_NE(Source.find("region [0x140001268, 0x14000126E)"), std::string::npos)
+      << Source;
+  const size_t Throw = Source.find("_CxxThrowException((uintptr_t)");
+  const size_t Return = Source.find("return stack_storage.var_8;");
+  ASSERT_NE(Throw, std::string::npos) << Source;
+  ASSERT_NE(Return, std::string::npos) << Source;
+  EXPECT_LT(Throw, Return) << Source;
+  EXPECT_EQ(Source.find("return t25;"), std::string::npos) << Source;
+  // With its handlers' bodies attached, the try still leaves for the
+  // continuation, as it did.
+  const std::string Attached = highcOnlyFunction(*Img, Entry);
+  EXPECT_NE(Attached.find("goto L_14000126E;"), std::string::npos) << Attached;
+  EXPECT_NE(Attached.find("return stack_storage.var_8;"), std::string::npos)
+      << Attached;
+}
+
+/// \p Entry of the corpus image \p Probe, printed as C without a source
+/// dialect: handlers are functions of their own and each try is the region
+/// the runtime dispatches.  Empty when the corpus is not configured.
+static std::string cxxProbeFunction(const char *Probe, va_t Entry) {
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    return {};
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) / Probe;
+  if (!std::filesystem::exists(Path))
+    return {};
+  BinaryLoadOptions Opts;
+  Opts.OnlyFunctionEntries.insert(Entry);
+  auto Img = loadBinary(Path, Opts);
+  if (!Img)
+    return "load failed: " + llvm::toString(Img.takeError());
+  llvm::LLVMContext Ctx;
+  PipelineOptions Pipe;
+  Pipe.EmitDumpOutput = false;
+  Pipe.OnlyFunctionEntries.insert(Entry);
+  const auto Result = Pipeline().run(*Img, Ctx, Pipe);
+  if (!Result.Success)
+    return "pipeline failed: " + Result.Error;
+  const auto Func =
+      std::find_if(Result.HighFuncs.begin(), Result.HighFuncs.end(),
+                   [&](const HighFunc &F) { return F.Entry == Entry; });
+  if (Func == Result.HighFuncs.end())
+    return "function missing";
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.StructuredExceptionSyntax = false;
+  Options.TheArch = Img->Arch;
+  Options.Format = Img->Format;
+  Options.Image = &*Img;
+  if (!HighCEmitter().emit({*Func}, OS, Options))
+    return "emission failed";
+  OS.flush();
+  return Source;
+}
+
+constexpr const char *FH3Probe =
+    "corpus/windows-eh/msvc/vs2019/x86_64/fh3/no-gs/o2/abi-probe/"
+    "cxx_eh_probe-msvc-x86_64-fh3-no-gs-o2.exe";
+constexpr const char *FH4Probe =
+    "corpus/windows-eh/msvc/x86_64/fh4/no-gs/o2/abi-probe/"
+    "cxx_eh_probe-msvc-x86_64-fh4-no-gs-o2.exe";
+
+TEST(HighCPointerAddresses, EveryFH3ContinuationKeepsItsCode) {
+  // Two catches resume at three continuations, each returning its own value:
+  // 0x1400011B2 and 0x1400011C2 (the inner catch returns which) and
+  // 0x1400011EF.  Placed apart from the tries, their code followed a return
+  // synthesized after the throw, which read v4 where nothing set it, and
+  // printed nowhere.  Each now has its label, and nothing follows the throw
+  // the tries end with.
+  const std::string Source = cxxProbeFunction(FH3Probe, 0x140001170);
+  if (Source.empty())
+    GTEST_SKIP() << "windows-eh corpus is not configured";
+  for (const char *Label : {"L_1400011B2", "L_1400011C2", "L_1400011EF"})
+    EXPECT_NE(Source.find(std::string(Label) +
+                          ": /* catch continuation: the runtime resumes "
+                          "here */"),
+              std::string::npos)
+        << Label << "\n"
+        << Source;
+  for (const char *Value :
+       {"v4 = stack_storage.var_10;", "v4 = 0xFFFFFF38;", "v4 = 0xFFFFFED4;"})
+    EXPECT_NE(Source.find(Value), std::string::npos) << Value << "\n" << Source;
+  const size_t Throw = Source.rfind("_CxxThrowException((uintptr_t)");
+  ASSERT_NE(Throw, std::string::npos) << Source;
+  EXPECT_EQ(Source.find("return", Throw), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, AnFH4ContinuationRunsInItsParentsFrame) {
+  // The FH4 handler map names 0x140001245, `mov eax, [rsp+40h]; add rsp,
+  // 38h; ret`, where the runtime resumes after the catch, with RSP at the
+  // parent's frame.  Lifted at the entry RSP instead, its load read the
+  // caller's frame: two parameters the function does not take, a store one
+  // past the end of its frame, and no return after the throw.
+  const std::string Source = cxxProbeFunction(FH4Probe, 0x140001220);
+  if (Source.empty())
+    GTEST_SKIP() << "windows-eh corpus is not configured";
+  EXPECT_NE(Source.find("int32_t sub_140001220(void) {"), std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("frame_base"), std::string::npos) << Source;
+  const size_t Throw = Source.find("_CxxThrowException((uintptr_t)");
+  const size_t Return = Source.find("return stack_storage.var_8;");
+  ASSERT_NE(Throw, std::string::npos) << Source;
+  ASSERT_NE(Return, std::string::npos) << Source;
+  EXPECT_LT(Throw, Return) << Source;
+}
+
+TEST(HighCPointerAddresses, EveryFH4ContinuationKeepsItsCode) {
+  // Two catches resume at three continuations: 0x1400011A9 and 0x1400011B9
+  // (the inner catch returns which) and 0x1400011E6, each returning its own
+  // value.  Placed apart from the tries, their code followed a return that
+  // read v4 where nothing set it, and printed nowhere.  Each now has its
+  // label, and nothing follows the throw the tries end with.
+  const std::string Source = cxxProbeFunction(FH4Probe, 0x140001170);
+  if (Source.empty())
+    GTEST_SKIP() << "windows-eh corpus is not configured";
+  for (const char *Label : {"L_1400011A9", "L_1400011B9", "L_1400011E6"})
+    EXPECT_NE(Source.find(std::string(Label) +
+                          ": /* catch continuation: the runtime resumes "
+                          "here */"),
+              std::string::npos)
+        << Label << "\n"
+        << Source;
+  for (const char *Value :
+       {"v4 = stack_storage.var_10;", "v4 = 0xFFFFFF38;", "v4 = 0xFFFFFED4;"})
+    EXPECT_NE(Source.find(Value), std::string::npos) << Value << "\n" << Source;
+  const size_t Throw = Source.rfind("_CxxThrowException((uintptr_t)");
+  ASSERT_NE(Throw, std::string::npos) << Source;
+  EXPECT_EQ(Source.find("return", Throw), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, AContinuationAfterAThrowKeepsItsValue) {
+  // A catch funclet with a try of its own: it rethrows when the caught value
+  // is 31, and its catch resumes at 0x1400020B5, `mov rax, 0`, which shares
+  // the epilogue with the `mov rax, 1` path.  The try's IP range runs to the
+  // end and takes in that path too, so the try fell back to a region over
+  // the whole funclet.  Built for synchronous exceptions, nothing after the
+  // continuation calls, so the try ends there: the continuation's 0 follows
+  // the throw, and the other arm keeps its 1.
+  const std::string Source = cxxProbeFunction(FH4Probe, 0x140002080);
+  if (Source.empty())
+    GTEST_SKIP() << "windows-eh corpus is not configured";
+  EXPECT_NE(Source.find("structured_regions=1, fallback_regions=0"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("region [0x1400020AF, 0x1400020B5)"), std::string::npos)
+      << Source;
+  const size_t Throw = Source.find("_CxxThrowException((uintptr_t)");
+  ASSERT_NE(Throw, std::string::npos) << Source;
+  const size_t Zero = Source.find("v2 = 0;", Throw);
+  const size_t One = Source.find("v2 = 1;");
+  ASSERT_NE(Zero, std::string::npos) << Source;
+  ASSERT_NE(One, std::string::npos) << Source;
+  EXPECT_LT(Zero, One) << Source;
+}
+
+TEST(HighCPointerAddresses, ARustPanicContinuationKeepsItsCode) {
+  // Rust's runtime entry catches a panic and resumes at 0x140005D9D, which
+  // drops the payload and returns 101.  Control-flow cleanup saw no jump to
+  // that code and dropped it, leaving the continuation with none: the
+  // runtime enters it, as it does a landing pad.
+  const std::string Source =
+      cxxProbeFunction("corpus/rust-eh/x86_64-pc-windows-msvc/unwind/o2/bin/"
+                       "rust_eh_probe-x86_64-pc-windows-msvc-unwind-o2.exe",
+                       0x140005CD0);
+  if (Source.empty())
+    GTEST_SKIP() << "rust-eh corpus is not configured";
+  const size_t Label = Source.find(
+      "L_140005D9D: /* catch continuation: the runtime resumes here */");
+  ASSERT_NE(Label, std::string::npos) << Source;
+  EXPECT_NE(Source.find("= 0x65;", Label), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, AnI386CRTCallTakesItsCNamesPrototype) {
+  // i386 COFF links the Universal CRT's `_set_app_type` as `__set_app_type`,
+  // the C name of msvcrt's setter.  The prototype looked up by that spelling
+  // took an int, which conflicts with corecrt_startup.h's enum parameter, so
+  // no 32-bit MSVC or clang-cl probe compiled.
+  const std::string Source =
+      cxxProbeFunction("corpus/windows-eh/clang-cl/x86/native/gs/o0/abi-probe/"
+                       "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe",
+                       0x401B52);
+  if (Source.empty())
+    GTEST_SKIP() << "windows-eh corpus is not configured";
+  EXPECT_NE(Source.find("extern void _set_app_type(enum _crt_app_type);"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("_set_app_type(int32_t)"), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, ARegisterPairRecordReadsItsLowMember) {
+  // An indirect call returns a record of RAX and RDX, and the caller reads
+  // RAX: the low eight bytes of the record are its first member.  C converts
+  // no record to an integer, and `(uint64_t)t59` did not compile.
+  const std::string Source =
+      cxxProbeFunction("corpus/rust-eh/x86_64-unknown-linux-gnu/abort/o0/bin/"
+                       "rust_eh_probe-x86_64-unknown-linux-gnu-abort-o0",
+                       0x2B52C);
+  if (Source.empty())
+    GTEST_SKIP() << "rust-eh corpus is not configured";
+  EXPECT_TRUE(std::regex_search(
+      Source, std::regex(R"(struct nd_record_r2_u64_u32_e (t[0-9_]+);)")))
+      << Source;
+  EXPECT_TRUE(
+      std::regex_search(Source, std::regex(R"(= \((t[0-9_]+)\)\.field_0;)")))
+      << Source;
+  EXPECT_FALSE(
+      std::regex_search(Source, std::regex(R"(\(uint64_t\)t[0-9_]+;)")))
+      << Source;
+}
+
+TEST(HighCPointerAddresses, AnItaniumTryJumpsToNoMissingLabel) {
+  // The try of `cxx_eh_probe_return_from_try` ends in a jump to the code
+  // right after its region.  Goto-target collection left that jump's label
+  // out, as a try body's trailing jump to where it falls through prints as
+  // nothing, but the Itanium region printed every statement of its body:
+  // `goto L_392C;` and no `L_392C:`, which no compiler takes.
+  const std::string Source =
+      cxxProbeFunction("corpus/cxx-itanium-eh/clang/x86_64-linux-gnu/o0/"
+                       "symtab/exe/cxx_eh_probe-clang-x86_64-linux-gnu-o0-"
+                       "symtab",
+                       0x38E0);
+  if (Source.empty())
+    GTEST_SKIP() << "cxx-itanium-eh corpus is not configured";
+  ASSERT_NE(Source.find("/* Itanium try ["), std::string::npos) << Source;
+  const std::regex Goto(R"(goto (L_[0-9A-F]+);)");
+  for (auto It = std::sregex_iterator(Source.begin(), Source.end(), Goto);
+       It != std::sregex_iterator(); ++It)
+    EXPECT_NE(Source.find("\n" + (*It)[1].str() + ":"), std::string::npos)
+        << (*It)[1].str() << "\n"
+        << Source;
+}
+
 TEST(LLVMCPointerAddresses, CorpusCalleeSavesStayOutOfTheFrame) {
   // `mov [rsp+10h], rbx` and `push rdi` save the caller's registers.  The
   // LLVM-C view, like HighC, leaves those saves out of its frame.
@@ -46496,9 +46770,16 @@ TEST(HighCPointerAddresses, DisplacedInvpcidDescriptorPrintsSourceIntrinsic) {
   const std::string HighC =
       highcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
   EXPECT_NE(HighC.find("_invpcid("), std::string::npos) << HighC;
+  // Clang's header declares _invpcid with the invpcid feature, which the
+  // function names so that its C builds.
+  EXPECT_NE(HighC.find("target(\"invpcid\")"), std::string::npos) << HighC;
+  // LLVM C prints the source intrinsic as HighC does. It printed an MSVC
+  // block that passed C expressions as the instruction's operands.
   const std::string LLVMC =
       llvmcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
-  EXPECT_NE(LLVMC.find("invpcid"), std::string::npos) << LLVMC;
+  EXPECT_NE(LLVMC.find("_invpcid((unsigned int)("), std::string::npos) << LLVMC;
+  EXPECT_NE(LLVMC.find("target(\"invpcid\")"), std::string::npos) << LLVMC;
+  EXPECT_EQ(LLVMC.find("__asm {"), std::string::npos) << LLVMC;
 }
 
 TEST(HighCPointerAddresses, Win64StackArgumentsFollowTheHomeArea) {
@@ -49116,9 +49397,14 @@ TEST(HighCPointerAddresses, ImageFunctionNamedLikeLibcIsNotLibc) {
   Img.Symbols.push_back(GSym);
   const std::string HighC = highcOnlyFunction(std::move(Img), Entry);
   EXPECT_EQ(HighC.find("<setjmp.h>"), std::string::npos) << HighC;
-  EXPECT_NE(HighC.find("extern int64_t setjmp_140001020()"), std::string::npos)
+  EXPECT_NE(HighC.find("__NEVERD_WIN64_OPEN(int64_t, setjmp_140001020) "
+                       "__asm__(\"setjmp\")"),
+            std::string::npos)
       << HighC;
-  EXPECT_NE(HighC.find("__asm__(\"setjmp\")"), std::string::npos) << HighC;
+  EXPECT_NE(HighC.find("setjmp_140001020((void *)(uintptr_t)arg0,"),
+            std::string::npos)
+      << HighC;
+  expectCompilesForMsvc(HighC);
 }
 
 namespace {

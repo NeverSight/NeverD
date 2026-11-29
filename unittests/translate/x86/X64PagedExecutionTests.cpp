@@ -16,6 +16,7 @@
 #include "X86PortDevice.h"
 
 #include "neverd/analysis/arch/x86_64/X64PagedExecution.h"
+#include "neverd/analysis/arch/x86_64/X86InterruptRouter.h"
 #include "neverd/analysis/arch/x86_64/X86ModeExecution.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
@@ -25,6 +26,7 @@
 #include "neverd/translate/X86/X86SgxKeyPlatform.h"
 #include "neverd/translate/X86/X86WatchpointObservation.h"
 
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FormatVariadic.h"
@@ -34,6 +36,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -1037,16 +1040,29 @@ TEST_F(X64PagedExecutionTest, GeneratedInstructionsMatchOriginalCPU) {
 #include "X64PagedEventAccessedTests.inc"
 
 // Later files extend fixtures defined in earlier ones.
+#include "X64PagedEntryInputTests.inc"
+
 // clang-format off
 #include "X64PagedBranchDebugTests.inc"
 #include "X64PagedDebugFunctionTests.inc"
 #include "X86ModeExecutionTests.inc"
 #include "X86ModeInterruptTests.inc"
+#include "X86ModeInterruptRouterTests.inc"
+#include "X86ModeInterruptRouterKvmTests.inc"
 #include "X86ModeMachineCheckTests.inc"
 #include "X86ModeSegmentTests.inc"
 #include "X86ModeSgxNotificationTests.inc"
+#include "X86ModeSgxSupervisorTests.inc"
+#include "X86ModeSgxTrackingTests.inc"
+#include "X86ModeSgxCETTests.inc"
+#include "X86ModeCETEventTests.inc"
+#include "X86ModeCETSupervisorTests.inc"
+#include "X86ModeCETReturnTests.inc"
+#include "X86ModeCETSystemTests.inc"
+#include "X86ModeSgxXStateTests.inc"
 #include "X86ModeSgxOperandTests.inc"
 #include "X86ModeSgxKeyPlatformTests.inc"
+#include "X86ModeSgxMeasurementTests.inc"
 #include "X86ModeSgxWideKeyReportTests.inc"
 #include "X86ModeSgxVerifyReportTests.inc"
 #include "X86ModeSgxDynamicMemoryTests.inc"

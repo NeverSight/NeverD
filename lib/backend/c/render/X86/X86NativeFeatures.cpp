@@ -20,6 +20,7 @@
 #include "X86FourSource.h"
 #include "X86RepState.h"
 
+#include "neverd/backend/X86/X86InvpcidSource.h"
 #include "neverd/backend/c/render/NativeVectorCall.h"
 #include "neverd/backend/llvm/X86/LLVMX86SHA.h"
 #include "neverd/backend/llvm/X86/X86SgxNative.h"
@@ -191,6 +192,11 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
       Rep = true;
       Compare |= C->Compare && TargetArch == Arch::X64;
     }
+    if (E->IntrinsicId == Intrinsic::CetIncSsp ||
+        x86SystemStateContract(E->IntrinsicId).Kind ==
+            X86SystemStateKind::ShadowTokenCarry ||
+        E->IntrinsicId == Intrinsic::CetSaveprevssp)
+      Required.insert("shstk");
     if (const auto C = x86SystemStateContract(E->IntrinsicId); C.Mnemonic)
       if (const auto *Feature = x86SystemNativeTargetFeature(
               std::string("llvm.x86.") + C.Mnemonic))
@@ -237,6 +243,10 @@ std::string x86NativeFunctionPreamble(const llvm::Function &Function,
       }
       if (llvmX86SHA256CName(*Call))
         Required.insert("sha");
+      if (const auto *Asm =
+              llvm::dyn_cast<llvm::InlineAsm>(Call->getCalledOperand());
+          Asm && Asm->getAsmString() == X86InvpcidAssembly)
+        Required.insert("invpcid");
       if (const auto Native = nativeVectorCall(*Call, TargetArch);
           Native && Native->Feature)
         Required.insert(Native->Feature);
@@ -271,6 +281,8 @@ std::string x86NativeFunctionPreamble(const llvm::Function &Function,
         const auto Text = llvm::StringRef(Asm->getAsmString()).trim();
         const auto Mnemonic = Text.substr(0, Text.find_first_of(" \t\r\n"));
         Sgx |= Mnemonic == "encls" || Mnemonic == "enclv";
+        if (Text.starts_with("# saveprevssp\n"))
+          Required.insert("shstk");
         // An older SDK's owned assembly can select a native C builtin later.
         // Its feature requirement must survive that assembly representation.
         if (const auto *Feature =

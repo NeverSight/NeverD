@@ -16,6 +16,7 @@
 
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
@@ -1728,6 +1729,18 @@ TEST(GoInternalABI, AResultIsAsWideAsItsCallersReadIt) {
 
 /// The C the pipeline \p R gives the function \p Name of \p Img: its body, from
 /// its signature on.
+/// The definition of \p Name in the C unit \p Source, from its name to its
+/// closing brace; empty when the unit defines no such function.
+std::string definitionBody(const std::string &Source, const std::string &Name) {
+  size_t At = 0;
+  while ((At = Source.find(" " + Name + "(", At)) != std::string::npos &&
+         Source.compare(Source.find('\n', At) - 2, 2, " {") != 0)
+    ++At;
+  if (At == std::string::npos)
+    return {};
+  return Source.substr(At, Source.find("\n}", At) - At);
+}
+
 std::string highCBody(const PipelineResult &R, const BinaryImage &Img,
                       const std::string &Name) {
   std::string Source;
@@ -1739,13 +1752,29 @@ std::string highCBody(const PipelineResult &R, const BinaryImage &Img,
   if (!HighCEmitter().emit(R.HighFuncs, OS, C))
     return {};
   OS.flush();
-  size_t At = 0;
-  while ((At = Source.find(" " + Name + "(", At)) != std::string::npos &&
-         Source.compare(Source.find('\n', At) - 2, 2, " {") != 0)
-    ++At;
-  if (At == std::string::npos)
+  return definitionBody(Source, Name);
+}
+
+/// \p Name's definition in the LLVM C of \p Img, lifted for source.
+std::string llvmCBody(const BinaryImage &Img, const std::string &Name) {
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.LiftMode = true;
+  Options.SourceProjection = true;
+  llvm::LLVMContext Context;
+  const PipelineResult R = Pipeline().run(Img, Context, Options);
+  if (!R.Success || !R.LlvmModule)
     return {};
-  return Source.substr(At, Source.find("\n}", At) - At);
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions C;
+  C.TheArch = Img.Arch;
+  C.Format = Img.Format;
+  C.Image = &Img;
+  if (!LLVMCEmitter().emit(*R.LlvmModule, OS, C, nullptr, &Img))
+    return {};
+  OS.flush();
+  return definitionBody(Source, Name);
 }
 
 /// How many reads of the current goroutine the function at \p Entry in \p R
@@ -1824,6 +1853,14 @@ TEST(GoInternalABI, TheGoroutineRegisterHoldsTheCurrentGoroutine) {
   ASSERT_FALSE(Text.empty());
   EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
   EXPECT_NE(Text.find("%%r14"), std::string::npos) << Text;
+  // LLVM C reads the register as HighC does. It printed the assembly as an
+  // MSVC block, `__asm { movq }`, and left the goroutine it read unset.
+  const std::string Lifted = llvmCBody(T.Img, "main_f");
+  ASSERT_FALSE(Lifted.empty());
+  EXPECT_NE(Lifted.find("__asm__ volatile(\"movq %%r14, %0\" : \"=r\"(__g))"),
+            std::string::npos)
+      << Lifted;
+  EXPECT_EQ(Lifted.find("__asm {"), std::string::npos) << Lifted;
 }
 
 TEST(GoInternalABI, AnARM64GoroutineRegisterHoldsTheCurrentGoroutine) {
@@ -1863,6 +1900,10 @@ TEST(GoInternalABI, AnARM64GoroutineRegisterHoldsTheCurrentGoroutine) {
   ASSERT_FALSE(Text.empty());
   EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
   EXPECT_NE(Text.find("x28"), std::string::npos) << Text;
+  const std::string Lifted = llvmCBody(T.Img, "main_f");
+  ASSERT_FALSE(Lifted.empty());
+  EXPECT_NE(Lifted.find("mov %0, x28"), std::string::npos) << Lifted;
+  EXPECT_EQ(Lifted.find("__asm {"), std::string::npos) << Lifted;
 }
 
 TEST(GoFunctionTable, CodeInsideARecordedFunctionBeginsNone) {
@@ -2145,6 +2186,12 @@ TEST(GoInternalABI, AClosureReadsTheContextItsCallerPasses) {
               std::string::npos)
         << Text;
     EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+    const std::string Lifted = llvmCBody(T.Img, "main_f_func1");
+    ASSERT_FALSE(Lifted.empty());
+    EXPECT_NE(Lifted.find(A == Arch::X64 ? "movq %%rdx, %0" : "mov %0, x26"),
+              std::string::npos)
+        << Lifted;
+    EXPECT_EQ(Lifted.find("__asm {"), std::string::npos) << Lifted;
   }
 }
 

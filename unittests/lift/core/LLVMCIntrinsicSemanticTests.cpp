@@ -4989,6 +4989,12 @@ declare <8 x i16> @llvm.x86.sse41.mpsadbw(<16 x i8>, <16 x i8>, i8)
 declare <2 x i64> @llvm.x86.pclmulqdq(<2 x i64>, <2 x i64>, i8)
 declare <8 x i32> @llvm.x86.avx2.permd(<8 x i32>, <8 x i32>)
 declare <4 x i32> @llvm.x86.sha1rnds4(<4 x i32>, <4 x i32>, i8)
+declare <2 x i64> @llvm.x86.aesni.aesenc(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesenclast(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesdec(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesdeclast(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesimc(<2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aeskeygenassist(<2 x i64>, i8)
 define i32 @strings(<16 x i8> %a, <16 x i8> %b, i32 %la, i32 %lb) {
   %i = call i32 @llvm.x86.sse42.pcmpistri128(<16 x i8> %a, <16 x i8> %b, i8 12)
   %c = call i32 @llvm.x86.sse42.pcmpestric128(<16 x i8> %a, i32 %la, <16 x i8> %b, i32 %lb, i8 8)
@@ -5015,15 +5021,43 @@ define <4 x i32> @rounds(<4 x i32> %a, <4 x i32> %b) {
   %r = call <4 x i32> @llvm.x86.sha1rnds4(<4 x i32> %a, <4 x i32> %b, i8 6)
   ret <4 x i32> %r
 }
+define <2 x i64> @aes(<2 x i64> %state, <2 x i64> %key) {
+  %e = call <2 x i64> @llvm.x86.aesni.aesenc(<2 x i64> %state, <2 x i64> %key)
+  %el = call <2 x i64> @llvm.x86.aesni.aesenclast(<2 x i64> %e, <2 x i64> %key)
+  %d = call <2 x i64> @llvm.x86.aesni.aesdec(<2 x i64> %el, <2 x i64> %key)
+  %dl = call <2 x i64> @llvm.x86.aesni.aesdeclast(<2 x i64> %d, <2 x i64> %key)
+  %m = call <2 x i64> @llvm.x86.aesni.aesimc(<2 x i64> %dl)
+  %k = call <2 x i64> @llvm.x86.aesni.aeskeygenassist(<2 x i64> %m, i8 27)
+  ret <2 x i64> %k
+}
 )ir",
        // The instruction reads two bits of SHA1RNDS4's immediate, and the
        // header takes no more.
-       {"_mm_cmpistri((__m128i)(", ", 12)", "_mm_cmpestrc((__m128i)(", "(int)(",
-        "_mm_cmpistrm((__m128i)(", ", 72)", "_mm_mpsadbw_epu8((__m128i)(",
-        "_mm_clmulepi64_si128((__m128i)(", ", 17)",
+       {"_mm_cmpistri((__m128i)(",
+        ", 12)",
+        "_mm_cmpestrc((__m128i)(",
+        "(int)(",
+        "_mm_cmpistrm((__m128i)(",
+        ", 72)",
+        "_mm_mpsadbw_epu8((__m128i)(",
+        "_mm_clmulepi64_si128((__m128i)(",
+        ", 17)",
         "_mm256_permutevar8x32_epi32((__m256i)(",
-        "_mm_sha1rnds4_epu32((__m128i)(", ", 2)", "sse4.2", "sse4.1", "pclmul",
-        "avx2", "sha"}}};
+        "_mm_sha1rnds4_epu32((__m128i)(",
+        ", 2)",
+        "_mm_aesenc_si128((__m128i)(",
+        "_mm_aesenclast_si128((__m128i)(",
+        "_mm_aesdec_si128((__m128i)(",
+        "_mm_aesdeclast_si128((__m128i)(",
+        "_mm_aesimc_si128((__m128i)(",
+        "_mm_aeskeygenassist_si128((__m128i)(",
+        ", 27)",
+        "sse4.2",
+        "sse4.1",
+        "pclmul",
+        "avx2",
+        "sha",
+        "aes"}}};
   const auto Compiler = llvm::sys::findProgramByName("clang");
   for (const Case &Target : Cases) {
     SCOPED_TRACE(Target.Triple);
@@ -5050,6 +5084,82 @@ define <4 x i32> @rounds(<4 x i32> %a, <4 x i32> %b) {
         << Diagnostics << "\n"
         << Text;
   }
+}
+
+TEST(LLVMCIntrinsicSemantics, AnMSVCBlockTakesNoOperandAndSetsNoResult) {
+  // x86 assembly the writer has no C for prints as an MSVC block, which
+  // spells the instruction alone. An operand has no place there, nor a
+  // result something reads: `rdpru` printed `__asm { rdpru selector }` and
+  // left its result unset. A unit leaves such a definition out and names it.
+  const char *IR = R"ir(
+define i32 @reads_processor_register(i32 %selector) {
+  %pair = call { i32, i32 } asm sideeffect "rdpru", "={eax},={edx},{ecx}"(i32 %selector)
+  %low = extractvalue { i32, i32 } %pair, 0
+  ret i32 %low
+}
+define void @serializes() {
+  call void asm sideeffect "serialize", ""()
+  ret void
+}
+define void @interrupts() {
+  call void asm sideeffect "int $0", "i,~{memory}"(i32 44)
+  ret void
+}
+)ir";
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  const std::string Text = emitUnit(IR, Arch::X64, "x86_64-linux-gnu", Refused);
+  ASSERT_EQ(Refused.size(), 1u) << Text;
+  EXPECT_EQ(Refused[0].Name, "reads_processor_register");
+  EXPECT_EQ(Refused[0].Reason, "unsupported x86 inline assembly in C: rdpru");
+  EXPECT_EQ(Text.find("__asm { rdpru"), std::string::npos) << Text;
+  // An instruction without operands keeps its block, and so does one whose
+  // one operand is an immediate, which the block spells as its integer.
+  EXPECT_NE(Text.find(" serializes("), std::string::npos) << Text;
+  EXPECT_NE(Text.find("serialize }"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("__asm { int 0x2C }"), std::string::npos) << Text;
+}
+
+TEST(LLVMCIntrinsicSemantics, RandomDrawsSetBothFieldsOfTheirRecord) {
+  // RDRAND and RDSEED run as `rdrand $0; setc $1`: a value and its CF byte,
+  // the two fields of the call's record. LLVM C printed each as an MSVC
+  // block, `__asm { rdrand }`, and read both fields unset.
+  const char *IR = R"ir(
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define i64 @draw() {
+  %random = call { i64, i8 } asm sideeffect "rdrand $0\0A\09setc $1", "=r,=q,~{flags}"()
+  %value = extractvalue { i64, i8 } %random, 0
+  %ok = extractvalue { i64, i8 } %random, 1
+  %wide = zext i8 %ok to i64
+  %r = xor i64 %value, %wide
+  ret i64 %r
+}
+define void @discard() {
+  %random = call { i16, i8 } asm sideeffect "rdseed $0\0A\09setc $1", "=r,=q,~{flags}"()
+  ret void
+}
+)ir";
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  const std::string Text =
+      emitUnit(IR, Arch::X64, "x86_64-linux-gnu", Refused, true);
+  EXPECT_TRUE(Refused.empty()) << Refused.front().Reason;
+  EXPECT_NE(Text.find("__asm__ volatile(\"rdrand %0\\n\\tsetc %1\" : \"=r\"("),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find(".field_1) : : \"cc\");"), std::string::npos) << Text;
+  // A draw nothing reads still runs, at its own width.
+  EXPECT_NE(Text.find("{ uint16_t neverd_value; uint8_t neverd_ok; "
+                      "__asm__ volatile(\"rdseed %0\\n\\tsetc %1\""),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Text.find("__asm {"), std::string::npos) << Text;
+  // Only an x86 host builds the assembly, as for the header intrinsics.
+  const auto Compiler = llvm::sys::findProgramByName("clang");
+  std::string Diagnostics;
+  if (Compiler &&
+      buildsObject(*Compiler, {}, "#include <immintrin.h>\n", Diagnostics))
+    EXPECT_TRUE(buildsObject(*Compiler, {}, Text, Diagnostics))
+        << Diagnostics << "\n"
+        << Text;
 }
 
 TEST(LLVMCIntrinsicSemantics, AVectorOperationTheHeaderCannotTakeIsRefused) {
@@ -5110,6 +5220,46 @@ define <16 x i8> @foreign(<16 x i8> %data, <16 x i8> %key) {
           << Refusal.what();
     }
   }
+}
+
+TEST(LLVMCIntrinsicSemantics, AUnitLeavesOutOnlyTheBodyItsVectorsRefuse) {
+  // A body whose vector operation has no C refuses its definition, and a
+  // unit that names what it leaves out keeps the others, which call it as a
+  // declaration. It refused the whole unit: one runtime function's AES
+  // rounds cost each amd64 Go program all its C.
+  const char *IR = R"ir(
+declare <16 x i8> @llvm.aarch64.crypto.aese(<16 x i8>, <16 x i8>)
+define i64 @before_rounds(i64 %x) {
+  %r = add i64 %x, 1
+  ret i64 %r
+}
+define <16 x i8> @foreign(<16 x i8> %data, <16 x i8> %key) {
+  %r = call <16 x i8> @llvm.aarch64.crypto.aese(<16 x i8> %data, <16 x i8> %key)
+  ret <16 x i8> %r
+}
+define <16 x i8> @calls_foreign(<16 x i8> %data) {
+  %r = call <16 x i8> @foreign(<16 x i8> %data, <16 x i8> %data)
+  ret <16 x i8> %r
+}
+)ir";
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  const std::string Text = emitUnit(IR, Arch::X64, "x86_64-linux-gnu", Refused);
+  ASSERT_EQ(Refused.size(), 1u) << Text;
+  EXPECT_EQ(Refused.front().Name, "foreign");
+  EXPECT_NE(Refused.front().Reason.find(
+                "retains an unsupported vector instruction in foreign"),
+            std::string::npos)
+      << Refused.front().Reason;
+  const auto Defines = [&](llvm::StringRef Name) {
+    llvm::SmallVector<llvm::StringRef> Lines;
+    llvm::StringRef(Text).split(Lines, '\n');
+    return llvm::any_of(Lines, [&](llvm::StringRef Line) {
+      return Line.contains((" " + Name + "(").str()) && Line.ends_with(") {");
+    });
+  };
+  EXPECT_TRUE(Defines("before_rounds")) << Text;
+  EXPECT_TRUE(Defines("calls_foreign")) << Text;
+  EXPECT_FALSE(Defines("foreign")) << Text;
 }
 
 TEST(LLVMCIntrinsicSemantics, HalfPrecisionConversionsKeepEveryFractionBit) {

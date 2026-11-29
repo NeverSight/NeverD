@@ -70,17 +70,16 @@ verifyReport2Status(X86SgxVerifyReport2Profile Profile,
   return *Matches ? 0 : InvalidReportMAC;
 }
 
-bool reservedTargetInfo(llvm::ArrayRef<uint8_t> Target) {
-  // TARGETINFO.CET_ATTRIBUTES is reserved in this CPU profile.
-  return hasReservedBytes(Target.slice(48, 2)) ||
+bool reservedTargetInfo(llvm::ArrayRef<uint8_t> Target, uint8_t CETMask) {
+  return (Target[48] & ~CETMask) || Target[49] ||
          hasReservedBytes(Target.slice(56, 8)) ||
          hasReservedBytes(Target.drop_front(128));
 }
 
-bool reservedKeyRequest(llvm::ArrayRef<uint8_t> Request, uint64_t Attributes) {
+bool reservedKeyRequest(llvm::ArrayRef<uint8_t> Request, uint8_t CETMask,
+                        uint64_t Attributes) {
   const auto Policy = llvm::support::endian::read16le(Request.data() + 2);
-  // CET_ATTRIBUTES_MASK and the following byte are reserved without CET.
-  if ((Policy & ~0x3fu) || hasReservedBytes(Request.slice(6, 2)) ||
+  if ((Policy & ~0x3fu) || (Request[6] & ~CETMask) || Request[7] ||
       hasReservedBytes(Request.drop_front(78)))
     return true;
   return !(Attributes & X86SgxFeatures::KSS) &&
@@ -120,18 +119,23 @@ localReport(const X86SgxKeyPlatform &Platform, const X86SgxPage &SECS,
   auto Identity = Platform.reportIdentity(SECS);
   if (!Identity)
     return Identity.takeError();
-  // SDM, Layout of Report. The reserved fields are zero, including
-  // CET_ATTRIBUTES in this non-CET profile.
+  // SDM, Layout of Report. Leave reserved fields zero.
   std::array<uint8_t, ReportSize> Result{};
   auto *Body = Result.data();
+  Body[20] = (SECS.Bytes[48] & X86SgxFeatures::CET) ? SECS.Bytes[32] : 0;
   std::copy_n(Identity->CPUSVN.begin(), 16, Body);
   std::copy_n(SECS.Bytes.data() + 20, 4, Body + 16); // MISCSELECT.
-  std::copy_n(Identity->ISVExtProdID.begin(), 16, Body + 32);
+  std::copy_n(
+      (SECS.Launch ? SECS.Launch->ExtendedProductID : Identity->ISVExtProdID)
+          .begin(),
+      16, Body + 32);
   std::copy_n(SECS.Bytes.data() + 48, 48, Body + 48); // ATTRIBUTES, MRENCLAVE.
   std::copy_n(SECS.Bytes.data() + 128, 32, Body + 128); // MRSIGNER.
   // CONFIGID, ISVPRODID, ISVSVN and CONFIGSVN have the same offsets.
   std::copy_n(SECS.Bytes.data() + 192, 70, Body + 192);
-  std::copy_n(Identity->ISVFamilyID.begin(), 16, Body + 304);
+  std::copy_n(
+      (SECS.Launch ? SECS.Launch->FamilyID : Identity->ISVFamilyID).begin(), 16,
+      Body + 304);
   std::copy(Data.begin(), Data.end(), Body + 320);
   std::copy_n(Identity->ReportKeyID.begin(), 32, Body + 384);
   auto MAC = Platform.reportMAC(SECS, Target, Identity->ReportKeyID,
@@ -217,15 +221,16 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
   }
   const std::span<const uint8_t> Input(Progress.Request);
   if (VerifyReport) {
-    auto Status = verifyReport2Status(
-        *EPC.Features.VerifyReport2, EPC.Keys.get(),
-        EPC.EPC.at(EPC.Active->SECS), Input.first<ReportMACStructSize>());
+    auto Status = verifyReport2Status(*EPC.Features.VerifyReport2,
+                                      EPC.Package->Keys.get(),
+                                      EPC.Package->Pages.at(EPC.Active->SECS),
+                                      Input.first<ReportMACStructSize>());
     if (!Status)
       return Unavailable(llvm::toString(Status.takeError()));
     return Retire(*Status);
   }
   if (LegacyReport && !Progress.ReportData) {
-    if (reservedTargetInfo(Progress.Request)) {
+    if (reservedTargetInfo(Progress.Request, EPC.Features.cetMask())) {
       GP();
       return Out;
     }
@@ -263,18 +268,19 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
     return Unavailable("EREPORT2 requires a bound output write footprint");
   if (Report2 && !EPC.Features.Report2MACCoverage)
     return Unavailable("EREPORT2 requires a bound MAC prefix size");
-  const auto &SECS = EPC.EPC.at(EPC.Active->SECS);
+  const auto &SECS = EPC.Package->Pages.at(EPC.Active->SECS);
   if (Key) {
-    if (reservedKeyRequest(Progress.Request, llvm::support::endian::read64le(
-                                                 SECS.Bytes.data() + 48))) {
+    if (reservedKeyRequest(
+            Progress.Request, EPC.Features.cetMask(),
+            llvm::support::endian::read64le(SECS.Bytes.data() + 48))) {
       GP();
       return Out;
     }
-    if (auto Error =
-            keyError(Input.first<RequestSize>(), SECS, EPC.Keys.get(), WideKey))
+    if (auto Error = keyError(Input.first<RequestSize>(), SECS,
+                              EPC.Package->Keys.get(), WideKey))
       return Retire(Error);
   }
-  if (!EPC.Keys)
+  if (!EPC.Package->Keys)
     return Unavailable(
         "enclave report and key derivation require platform key state");
   const auto Publish = [&](auto Bytes) {
@@ -285,13 +291,15 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
     return Retire(0);
   };
   if (Report2)
-    return Publish(buildReport2(*EPC.Keys, SECS, Input.first<ReportDataSize>(),
+    return Publish(buildReport2(*EPC.Package->Keys, SECS,
+                                Input.first<ReportDataSize>(),
                                 *EPC.Features.Report2MACCoverage));
   const auto Request = Input.first<RequestSize>();
   if (WideKey)
-    return Publish(EPC.Keys->deriveKey256(SECS, Request));
+    return Publish(EPC.Package->Keys->deriveKey256(SECS, Request));
   if (Key)
-    return Publish(EPC.Keys->deriveKey(SECS, Request));
-  return Publish(localReport(*EPC.Keys, SECS, Request, *Progress.ReportData));
+    return Publish(EPC.Package->Keys->deriveKey(SECS, Request));
+  return Publish(
+      localReport(*EPC.Package->Keys, SECS, Request, *Progress.ReportData));
 }
 } // namespace neverd::analysis::detail

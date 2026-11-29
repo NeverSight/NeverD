@@ -72,6 +72,7 @@
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
+#include "neverd/libc/LibCResult.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
@@ -2363,11 +2364,24 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         throw std::runtime_error("invalid PowerPC vector arithmetic");
       static const std::string Bytes = typeToC(ppc::byteVectorType());
       auto Binary = [&](const std::string &Lanes) {
-        const char *Operator =
-            Form->Operation == ppc::VMXOperation::Sub ? " - " : " + ";
-        return "(__builtin_bit_cast(" + Lanes + ", " + exprStr(*E.Operands[0]) +
-               ")" + Operator + "__builtin_bit_cast(" + Lanes + ", " +
-               exprStr(*E.Operands[1]) + "))";
+        auto Render = [&](const char *Prefix, const char *Separator) {
+          return std::string(Prefix) + "__builtin_bit_cast(" + Lanes + ", " +
+                 exprStr(*E.Operands[0]) + ")" + Separator +
+                 "__builtin_bit_cast(" + Lanes + ", " +
+                 exprStr(*E.Operands[1]) + "))";
+        };
+        switch (Form->Operation) {
+        case ppc::VMXOperation::Add:
+          return Render("(", " + ");
+        case ppc::VMXOperation::Sub:
+          return Render("(", " - ");
+          // Native carries keep their vector result in every AltiVec C dialect.
+#define NEVERD_PPC_VMX_CARRY(Op, Name)                                         \
+  case ppc::VMXOperation::Op:                                                  \
+    return Render("__builtin_altivec_" #Name "(", ", ");
+#include "neverd/backend/PowerPC/PowerPCVMXCarry.def"
+        }
+        llvm_unreachable("unknown VMX binary operation");
       };
       if (Form->LaneBytes == 1)
         return Binary(Bytes);
@@ -3558,12 +3572,16 @@ llvm::StringRef HighCWriter::headerDeclaredCallee(const HighExpr &E) const {
 
 const libc::LibCPrototype *
 HighCWriter::prototypeForSymbol(llvm::StringRef Symbol) const {
-  if (const libc::LibCPrototype *Prototype =
-          libc::libcPrototype(Symbol, Opts.Format))
-    return Prototype;
+  // A symbol names the routine of its C name, which can differ from another
+  // routine's C name by the format's underscore alone: i386 COFF links the
+  // Universal CRT's `_set_app_type` as `__set_app_type`, the C name of the
+  // msvcrt setter, whose prototype takes an int, not the header's enum.
   const llvm::StringRef CName =
       cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch);
-  return CName != Symbol ? libc::libcPrototype(CName, Opts.Format) : nullptr;
+  if (const libc::LibCPrototype *Prototype =
+          libc::libcPrototype(CName, Opts.Format))
+    return Prototype;
+  return CName != Symbol ? libc::libcPrototype(Symbol, Opts.Format) : nullptr;
 }
 
 const libc::LibCPrototype *
@@ -4544,8 +4562,15 @@ bool HighCWriter::knownVoidCall(const HighExpr &E) const {
            isMsvcDestructorName(resolvedCallTarget(E));
   if (const auto Callee = debugCallee(E))
     return Callee->ReturnType && Callee->ReturnType->Kind == NdTypeKind::Void;
-  const libc::LibCPrototype *Prototype = calleePrototype(E);
-  return Prototype && Prototype->Return == "void";
+  if (const libc::LibCPrototype *Prototype = calleePrototype(E))
+    return Prototype->Return == "void";
+  // A routine a C library header declares returns what the header says:
+  // `free` returns nothing, and `v = free(p)` is no C.
+  if (const llvm::StringRef Symbol = headerDeclaredCallee(E);
+      !Symbol.empty() && callIdentifier(E) == Symbol)
+    return libc::libcResult(Symbol, Opts.libcVariant()) ==
+           libc::LibCResult::Void;
+  return false;
 }
 
 std::string HighCWriter::intrinsicOperandStr(const HighExpr &E) {
@@ -8022,6 +8047,19 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
       if (CurrentFunc->ExceptionMetadata && Cur->Var.Kind == MedVar::Reg &&
           Cur->Var.RenameTag < 0 &&
           Cur->Var.RegOff == getTargetRegInfo(Opts.TheArch).FramePointer) {
+        // An EH clause body printed inside its parent, or a funclet a
+        // Windows EH runtime enters with its parent's frame pointer, reads
+        // the parent's slots through it.  Where the runtime calls no
+        // funclets (the Itanium, compact unwind, ARM EHABI and Go models), a
+        // function that reads a frame pointer it never set holds its
+        // caller's (a machine-outlined sequence, a cold part split from its
+        // function): what it reads through it is the caller's memory, which
+        // no slot of its own holds.
+        const ExceptionModel Model =
+            getExceptionEncodingModel(CurrentFunc->ExceptionMetadata->Encoding);
+        if (!InEHClauseBody && Model != ExceptionModel::WindowsTable &&
+            Model != ExceptionModel::WindowsRegistration)
+          return std::nullopt;
         const int64_t Slot =
             static_cast<int64_t>(getTargetRegInfo(Opts.TheArch).PointerSize);
         // The x86 registration frame is restored explicitly by shared MedIR.

@@ -211,6 +211,8 @@ public:
       faultIf(both(Compatibility, less(segmentLimit(Code.Value), TargetPC)), 13,
               k(0));
       canonical(TargetPC);
+      W.returnCET(*OldCPL, CS, TargetPC, Base::segmentBase(Code.Value),
+                  Compatibility, true);
     }
     segment(offsetof(V5, CS), CS, Code.Value);
     segment(offsetof(V5, SS), SS, Stack.Value, NullSS);
@@ -307,6 +309,8 @@ public:
       faultIf(both(Compatibility, less(segmentLimit(Code.Value), TargetPC)), 13,
               k(0));
       canonical(TruncateCompatibilityIP ? TargetPC : PC);
+      W.returnCET(*OldCPL, CS, TargetPC, Base::segmentBase(Code.Value),
+                  Compatibility, false);
     }
     segment(offsetof(V5, CS), CS, Code.Value);
     segment(offsetof(V5, SS),
@@ -438,6 +442,8 @@ public:
       Stack = W.loadMemoryIf(Switch, Address, OldSP);
     else
       Stack = choose(Switch, readMemory(Address), OldSP);
+    if constexpr (Writer::FaultableMemory)
+      W.prepareEventCET(CPL, NewCPL, IST);
     canonical(Stack, 12);
     const auto Top = masked(Stack, ~uint64_t{15});
     const auto FrameBytes = choose(ne(HasError, k(0)), k(48), k(40));
@@ -459,6 +465,8 @@ public:
       W.emit(NdOp::STORE, {}, {Destination, Frame[I]});
     }
     W.storeIf(ne(HasError, k(0)), SP, ErrorCode);
+    if constexpr (Writer::FaultableMemory)
+      W.enterEventCET(OldCS, SavedPC, NewCPL, IST);
     segment(offsetof(V5, CS), op(NdOp::INT_OR, {masked(CS, 0xfffc), NewCPL}),
             CacheImage);
     // The inter-privilege path installs null SS:RPL. Same-privilege IST

@@ -722,4 +722,32 @@ TEST_F(X86PagingTest,
             GuestMemoryAccessStatus::Fault);
 }
 
+TEST_F(X86PagingTest, ShadowStackPageRightsAndFaultCodeUseEveryPagingLevel) {
+  F.CETShadowStack = true;
+  S.CR4 |= 1u << 23;
+  A.CPL = 3;
+  A.ShadowStack = true;
+  for (bool Write : {false, true})
+    for (unsigned Case = 0; Case != 6; ++Case) {
+      SCOPED_TRACE(Case);
+      SCOPED_TRACE(Write);
+      reset();
+      const unsigned PTEs[]{0x9045, 0x9005, 0x9047, 0x9045, 0x9041, 0};
+      fourLevels(PTEs[Case]);
+      if (Case == 3)
+        put(0x2000, 0x3005);
+      A.Kind = Write ? MemoryAccessKind::Write : MemoryAccessKind::Read;
+      const auto W = llvm::cantFail(walkX86PageTables(*Memory, F, S, A));
+      if (!Case) {
+        EXPECT_EQ(W.Status, X86PageWalkStatus::Completed);
+        EXPECT_EQ(W.PhysicalAddress, 0x9123u);
+      } else {
+        ASSERT_TRUE(W.Exception);
+        EXPECT_EQ(W.Exception->Vector, 14);
+        EXPECT_EQ(W.Exception->ErrorCode,
+                  (Case == 5 ? 0u : 1u) | 4u | 64u | (Write ? 2u : 0u));
+      }
+    }
+}
+
 } // namespace
