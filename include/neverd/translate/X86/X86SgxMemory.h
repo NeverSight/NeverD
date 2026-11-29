@@ -10,7 +10,9 @@
 #ifndef NEVERD_TRANSLATE_X86_X86SGXMEMORY_H
 #define NEVERD_TRANSLATE_X86_X86SGXMEMORY_H
 
+#include "neverd/support/SHA512.h"
 #include "neverd/translate/X86/X86Paging.h"
+#include "neverd/translate/X86/X86SgxKeyPlatform.h"
 
 #include "llvm/Support/SHA256.h"
 
@@ -18,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <variant>
 #include <vector>
 
 namespace neverd::analysis::detail {
@@ -26,8 +29,6 @@ class X86SgxPagingCipher;
 } // namespace neverd::analysis::detail
 
 namespace neverd::translate {
-
-class X86SgxKeyPlatform;
 
 enum class X86SgxPageType : uint8_t {
   Regular,
@@ -45,6 +46,7 @@ constexpr bool x86SgxShadowPage(X86SgxPageType T) {
 
 struct X86SgxLaunchIdentity {
   std::array<uint8_t, 16> FamilyID, ExtendedProductID;
+  std::optional<X86SgxMeasurements384> WideMeasurements{};
 };
 
 struct X86SgxPage {
@@ -109,6 +111,12 @@ struct X86SgxFeatures {
   /// CPUID.(12H,0):EAX[12] and CPUID.(12H,1):EAX[11], respectively.
   bool SGX256 = false;
   bool SHA384Measurements = false;
+  /// ISE 319433-063 both includes and clears the CET bitmap field in ECREATE.
+  /// Bind the observed choice when the SECS has a nonzero offset.
+  std::optional<bool> MeasureLegacyBitmap{};
+  /// Explicit CPU bindings for the conflicting EEXTEND operation and
+  /// SIGSTRUCT table in ISE 319433-063, sections 7.5.3 and 7.8.
+  bool SHA384Extend128 = false, SHA384SignatureHash48 = false;
   std::optional<X86SgxReport2Write> Report2Write{};
   std::optional<X86SgxReport2MACCoverage> Report2MACCoverage{};
   /// CPUID.(12H,0):EAX[7]. An empty value means this CPU lacks the leaf.
@@ -136,6 +144,9 @@ struct X86SgxFeatures {
   }
   /// Value of IA32_SGXLEPUBKEYHASH[0..3] at launch.
   std::optional<std::array<uint8_t, 32>> LaunchKeyHash{};
+  /// IA32_SGXLEPUBKEYHASH[4..5], and IA32_SGXLECONFIG[0] on a wide-key CPU.
+  std::optional<std::array<uint8_t, 16>> LaunchKeyHashHigh{};
+  std::optional<bool> LaunchToken256{};
   uint32_t miscMask() const { return 1u | (CPInfo ? 2u : 0u); }
 
   static constexpr uint64_t Provision = 1u << 4, InitToken = 1u << 5,
@@ -209,6 +220,8 @@ public:
   /// Finalize a copy of the currently measured build transcript.
   std::optional<std::array<uint8_t, 32>>
   buildingMeasurement(uint64_t SECS) const;
+  std::optional<std::vector<uint8_t>>
+  buildingMeasurementBytes(uint64_t SECS) const;
   /// Bind an x64 user CET bank on a processor whose supervisor CET is disabled.
   llvm::Error bindCET(X86SgxCETState State);
   const std::optional<X86SgxCETState> &cet() const { return CET; }
@@ -240,9 +253,17 @@ private:
   };
   Access resolve(const X86LinearAccess &Request, const X86PagingState &Controls,
                  uint64_t Physical);
+  struct BuildHash {
+    explicit BuildHash(bool Wide);
+    std::variant<llvm::SHA256, SHA512> Hash;
+    bool wide() const { return std::holds_alternative<SHA512>(Hash); }
+    void update(llvm::ArrayRef<uint8_t> Bytes);
+    void updateHeader(const std::array<uint8_t, 64> &Block);
+    std::vector<uint8_t> result() const;
+  };
   struct EvictedSECS {
     uint64_t EnclaveID;
-    std::optional<llvm::SHA256> Measurement;
+    std::optional<BuildHash> Measurement;
     std::optional<X86SgxLaunchIdentity> Launch;
   };
   // ETRACK releases the package reference to an entry epoch. The epoch then
@@ -254,7 +275,7 @@ private:
   };
   struct SharedEPC {
     std::map<uint64_t, X86SgxPage> Pages;
-    std::map<uint64_t, llvm::SHA256> Measurements;
+    std::map<uint64_t, BuildHash> Measurements;
     std::map<uint64_t, EvictedSECS> EvictedRoots;
     std::shared_ptr<const analysis::detail::X86SgxPagingCipher> PagingCipher;
     std::shared_ptr<const X86SgxKeyPlatform> Keys;

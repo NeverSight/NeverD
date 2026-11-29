@@ -93,6 +93,13 @@ X86SgxMemory::create(std::vector<X86SgxPage> Pages,
     return invalid(
         "SGX max enclave size must be a representable CPUID exponent");
   auto Memory = std::make_unique<X86SgxMemory>();
+  if ((!Features.SHA384Measurements &&
+       (Features.SHA384Extend128 || Features.SHA384SignatureHash48 ||
+        Features.LaunchKeyHashHigh)) ||
+      (Features.LaunchToken256 && !Features.SGX256) ||
+      (Features.MeasureLegacyBitmap && !Features.IndirectBranchTracking))
+    return invalid(
+        "SGX build profile exceeds the processor's enumerated features");
   auto Components = Features.xsaveComponents();
   if (Components.size() !=
       Features.XSaveOffsets.size() + unsigned(Features.PKRUOffset.has_value()))
@@ -193,11 +200,52 @@ llvm::Error X86SgxMemory::bindXStateComponent(unsigned Bit,
 
 std::optional<std::array<uint8_t, 32>>
 X86SgxMemory::buildingMeasurement(uint64_t SECS) const {
+  auto Bytes = buildingMeasurementBytes(SECS);
+  if (!Bytes || Bytes->size() != 32)
+    return {};
+  std::array<uint8_t, 32> Digest;
+  llvm::copy(*Bytes, Digest.begin());
+  return Digest;
+}
+
+std::optional<std::vector<uint8_t>>
+X86SgxMemory::buildingMeasurementBytes(uint64_t SECS) const {
   auto It = Package->Measurements.find(SECS);
   if (It == Package->Measurements.end())
     return {};
-  auto Copy = It->second;
-  return Copy.final();
+  return It->second.result();
+}
+
+X86SgxMemory::BuildHash::BuildHash(bool Wide) {
+  if (Wide)
+    Hash.emplace<SHA512>(/*Use384=*/true);
+}
+
+void X86SgxMemory::BuildHash::update(llvm::ArrayRef<uint8_t> Bytes) {
+  if (auto *Narrow = std::get_if<llvm::SHA256>(&Hash))
+    Narrow->update(Bytes);
+  else
+    std::get<SHA512>(Hash).update(
+        {reinterpret_cast<const char *>(Bytes.data()), Bytes.size()});
+}
+
+void X86SgxMemory::BuildHash::updateHeader(
+    const std::array<uint8_t, 64> &Block) {
+  update(Block);
+  if (wide()) {
+    static constexpr std::array<uint8_t, 64> Padding{};
+    update(Padding);
+  }
+}
+
+std::vector<uint8_t> X86SgxMemory::BuildHash::result() const {
+  if (const auto *Narrow = std::get_if<llvm::SHA256>(&Hash)) {
+    auto Copy = *Narrow;
+    auto Digest = Copy.final();
+    return {Digest.begin(), Digest.end()};
+  }
+  auto Digest = std::get<SHA512>(Hash).result();
+  return {Digest.begin(), Digest.end()};
 }
 
 llvm::Error X86SgxMemory::bindCET(X86SgxCETState State) {

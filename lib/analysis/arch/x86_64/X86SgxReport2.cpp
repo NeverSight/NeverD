@@ -46,7 +46,10 @@ X86SgxExecution::buildReport2(const X86SgxKeyPlatform &Platform,
       (SECS.Launch ? SECS.Launch->FamilyID : Identity->ISVFamilyID).begin(), 16,
       Info.begin() + 240);
   if (llvm::support::endian::read64le(S.data() + 48) & X86SgxFeatures::SHA384) {
-    auto Measurements = Platform.measurements384(SECS);
+    auto Measurements = SECS.Launch && SECS.Launch->WideMeasurements
+                            ? llvm::Expected<X86SgxMeasurements384>(
+                                  *SECS.Launch->WideMeasurements)
+                            : Platform.measurements384(SECS);
     if (!Measurements)
       return Measurements.takeError();
     std::copy_n(Measurements->MREnclave.begin(), 48, Info.begin() + 256);

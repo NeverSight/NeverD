@@ -1058,6 +1058,7 @@ TEST_F(X64PagedExecutionTest, GeneratedInstructionsMatchOriginalCPU) {
 #include "X86ModeSgxXStateTests.inc"
 #include "X86ModeSgxOperandTests.inc"
 #include "X86ModeSgxKeyPlatformTests.inc"
+#include "X86ModeSgxMeasurementTests.inc"
 #include "X86ModeSgxWideKeyReportTests.inc"
 #include "X86ModeSgxVerifyReportTests.inc"
 #include "X86ModeSgxDynamicMemoryTests.inc"

@@ -12,7 +12,8 @@ protected:
   static constexpr uint64_t Root = 0x40000, Page = 0x41000, VA = 0x42000,
                             Info = 0x2000, Src = 0x3000, SI = 0x6800,
                             Base = 0x80000, Size = 0x8000;
-  void setup(std::optional<std::array<uint8_t, 32>> LaunchKey = {}) {
+  void setup(std::optional<std::array<uint8_t, 32>> LaunchKey = {},
+             X86SgxFeatures Props = {}) {
     start(Mode::Long64);
     add(0x1000, Mode::Long64, {0x0f, 0x01, 0xcf});
     add(0x1010, Mode::Long64, {0x67, 0x0f, 0x01, 0xcf});
@@ -24,7 +25,6 @@ protected:
     put(Src + 16, 1);
     put(Src + 48, 4);
     put(Src + 56, 3);
-    X86SgxFeatures Props;
     Props.MaxEnclaveSize64 = 36;
     Props.LaunchKeyHash = LaunchKey;
     auto EPC =

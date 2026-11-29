@@ -245,6 +245,20 @@ TEST_F(X86ModeSgxThreadTest, Report2AuthenticatesAllFieldsBeforePublishing) {
         }
         if (AlterData)
           Next.Bytes[191] ^= 1;
+        const bool Launched =
+            SHA384 && Footprint == X86SgxReport2Write::ZeroReservedTail;
+        if (Launched) {
+          auto &Identity = Secs.Launch.emplace();
+          for (unsigned I = 0; I != 16; ++I) {
+            Identity.FamilyID[I] = 0x41 + I;
+            Identity.ExtendedProductID[I] = 0x31 + I;
+          }
+          auto &Measured = Identity.WideMeasurements.emplace();
+          for (unsigned I = 0; I != 48; ++I) {
+            Measured.MREnclave[I] = 0x80 + I;
+            Measured.MRSigner[I] = 0xb0 + I;
+          }
+        }
         bindThread(
             {.KeySeparationAndSharing = true,
              .SGX256 = true,
@@ -267,7 +281,7 @@ TEST_F(X86ModeSgxThreadTest, Report2AuthenticatesAllFieldsBeforePublishing) {
         const auto Flags = R.RFlags;
         Budget = 1;
         auto Step = llvm::cantFail(Execution.run(Machine, Program, Budget));
-        EXPECT_EQ(Platform->Measurements, unsigned(SHA384));
+        EXPECT_EQ(Platform->Measurements, unsigned(SHA384 && !Launched));
         EXPECT_EQ(Platform->Authentications, 1u);
         std::array<uint8_t, 1024> Output;
         ASSERT_EQ(

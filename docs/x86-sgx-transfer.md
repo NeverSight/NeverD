@@ -348,10 +348,22 @@ its enclave's current entry epoch. ETRACK starts a new epoch. The prior epoch
 completes when every processor that entered it has executed EEXIT or AEX.
 Another ETRACK returns 17 while that epoch is still active. A peer that exits
 and reenters joins the new epoch. EWB and EACCEPT check the affected page's
-epoch when they execute. With the OpenSSL provider, EWB authenticates page identity, metadata
-and version under an EPC-private AES-GCM key. A failed load preserves the
-version slot. SHA-384 construction and nonzero legacy-bitmap measurement
-require a processor-specific binding.
+epoch when they execute. With the OpenSSL provider, EWB authenticates page
+identity, metadata and version under an EPC-private AES-GCM key. A failed load
+preserves the version slot.
+
+SHA-384 builds use a 128-byte ECREATE and EADD record. The bound EEXTEND
+format hashes a 128-byte record and 256 page bytes. EINIT checks RSA-3072
+with SHA-384 against a SIGSTRUCT with a 48-byte ENCLAVEHASH. The SECS retains
+the full enclave and signer measurements across eviction. Its architectural
+32-byte fields hold SHA-256 of the enclave digest and of the signer modulus.
+The software tests compare each build step against Python hashlib and a
+PKCS#1 v1.5 signature verified by OpenSSL. Intel's EEXTEND pseudocode differs
+from its SHA-384 block description, and its SIGSTRUCT table labels the last
+16 bytes of ENCLAVEHASH reserved. Select those layouts explicitly for the
+processor being modeled. A nonzero CET legacy-bitmap offset similarly requires
+the CPU's choice of whether ECREATE includes it in the measurement.
+[Intel ISE 319433-063, SGX feature updates](https://cdrdv2-public.intel.com/932753/319433-063-architecture-instruction-set-extensions-programming-reference.pdf)
 
 CPUID.D standard offsets select the MPX, AVX-512, PKRU, AMX palette 1 and APX
 components in a software SSA. AEX writes the selected registers and installs
@@ -362,7 +374,7 @@ continuation register bank. The software transfer tests also exercise the
 user CET save area, shadow-page permissions, RDSSP, ENDBR64, near relative and
 register and memory-indirect branches and near returns. Indirect targets use
 the bound legacy bitmap, the address-size override, FS/GS and NOTRACK. If the
-bitmap pagetable backing is repaired, the original instruction continues at
+bitmap page-table backing is repaired, the original instruction continues at
 the same RIP using its original execution budget. With a fresh zero SSP,
 RSTORSSP consumes the first shadow page's restore token. INCSSPD/Q, WRSSD/Q
 and SAVEPREVSSP use the same checked shadow-page access path. An invalid

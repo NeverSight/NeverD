@@ -46,13 +46,13 @@ bool zero(llvm::ArrayRef<uint8_t> Bytes) {
   return llvm::all_of(Bytes, [](uint8_t B) { return B == 0; });
 }
 
-void measure(llvm::SHA256 &Hash, llvm::StringRef Tag, uint64_t Offset,
+void measure(auto &Hash, llvm::StringRef Tag, uint64_t Offset,
              llvm::ArrayRef<uint8_t> Fields = {}) {
   std::array<uint8_t, 64> Block{};
   llvm::copy(Tag, Block.begin());
   le::write64le(Block.data() + 8, Offset);
   llvm::copy(Fields, Block.begin() + 16);
-  Hash.update(Block);
+  Hash.updateHeader(Block);
 }
 
 bool validSecs(llvm::ArrayRef<uint8_t> Source, const X86SgxFeatures &Features,
@@ -292,10 +292,10 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
             "ECREATE requires the selected extended-state SSA geometry");
       if (!validSecs(New.Bytes, EPC.Features, M.controls()))
         return Fault(13);
-      if (le::read64le(New.Bytes.data() + 48) & X86SgxFeatures::SHA384)
-        return Unbound(
-            "ECREATE requires the processor's SHA-384 measurement format");
-      if (le::read64le(New.Bytes.data() + 24))
+      const bool Wide =
+          le::read64le(New.Bytes.data() + 48) & X86SgxFeatures::SHA384;
+      const uint64_t Bitmap = le::read64le(New.Bytes.data() + 24);
+      if (Bitmap && !EPC.Features.MeasureLegacyBitmap.has_value())
         return Unbound("ECREATE requires the processor's legacy-bitmap "
                        "measurement layout");
       if (!EPC.Package->NextEnclaveID)
@@ -309,7 +309,10 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
       std::copy_n("ECREATE", 7, Block.begin());
       std::copy_n(New.Bytes.begin() + 16, 4, Block.begin() + 8);
       std::copy_n(New.Bytes.begin(), 8, Block.begin() + 12);
-      EPC.Package->Measurements[P.Physical].update(Block);
+      if (EPC.Features.MeasureLegacyBitmap.value_or(false))
+        le::write64le(Block.data() + 20, Bitmap);
+      auto Hash = EPC.Package->Measurements.try_emplace(P.Physical, Wide).first;
+      Hash->second.updateHeader(Block);
     } else {
       auto &Owner = EPC.Package->Pages.at(*Progress.Source);
       if (le::read64le(Owner.Bytes.data() + 48) & 1)
@@ -371,6 +374,9 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
     if (It == EPC.Package->Measurements.end())
       return Unbound(
           "EEXTEND requires the uninitialized SECS measurement state");
+    if (It->second.wide() && !EPC.Features.SHA384Extend128)
+      return Unbound(
+          "EEXTEND requires the CPU's SHA-384 header and length binding");
     const unsigned Offset = CX & (PageSize - 1);
     measure(It->second, "EEXTEND",
             P.Linear - le::read64le(Owner.Bytes.data() + 8) + Offset);
