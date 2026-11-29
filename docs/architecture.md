@@ -19404,9 +19404,12 @@ Weighted literal-mask sums also have a direct full-word reading. Terms sharing
 one exact opaque carrier are grouped by their modular coefficient at each bit;
 equal coefficients merge their masks, including overlapping masks, negative
 weights and contributions that vanish through overflow. A separate checker
-parses the original and proposed expressions and compares every shifted
-single-bit contribution and the constant offset. Other opaque words must cancel
-exactly; incomplete work cannot authorize a rewrite. Scaled or negated additive
+compares the constant offset and each shifted coefficient of the original and
+proposed words. On wide words, bits with the same mask membership have the
+same coefficient difference. Checking its lowest selected position also covers
+every higher bit of that class, including disconnected ranges. Long runs of
+equal coefficients can be reconstructed without a table entry per bit. Other
+opaque words must cancel exactly for the checker to authorize a rewrite. Scaled or negated additive
 groups receive an additional proof against the actual, unexpanded input, so
 LLVM reassociation cannot hide the common masked word. Flattened
 AND carriers and constant-scaled products retain exact operand matching.
@@ -19414,7 +19417,11 @@ Only strictly smaller groups survive, within cumulative work and temporary
 storage bounds. The deep entry tries this reading before spending work on
 repeated masked uses, then continues simplifying the recovered carrier and
 other terms through the ordinary walk. CLI and GUI source toggles reach the
-same implementation without an additional enable flag.
+same implementation without an additional enable flag. Matching shifts commute
+with pointwise AND, OR and XOR, including arithmetic sign fill. The source
+simplifier can cancel equivalent shifted terms while retaining unrelated addends.
+The built-in candidate verifier can prove masked differences and modular
+distribution by comparing full-word coefficients before encoding an inequality.
 
 The LLVM translator admits `nuw`/`nsw` additions only when independent operand
 bounds prove every requested no-overflow condition. Literal masks and bounded
