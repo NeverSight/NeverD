@@ -156,12 +156,12 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::initialize(
         !zero(Token.slice(96, 32)) || !zero(Token.slice(160, 32)) ||
         (Token[212] & ~EPC.Features.cetMask()) || !zero(Token.slice(213, 23)))
       return Finish(16);
-    if (!EPC.Keys)
+    if (!EPC.Package->Keys)
       return Unbound("EINIT requires a CPU SVN and launch-key provider");
-    if (!EPC.Keys->acceptsCPUSVN(
+    if (!EPC.Package->Keys->acceptsCPUSVN(
             std::span<const uint8_t, 16>(Token.data() + 192, 16)))
       return Finish(32);
-    auto Verified = EPC.Keys->verifyLaunchMAC(
+    auto Verified = EPC.Package->Keys->verifyLaunchMAC(
         std::span<const uint8_t, TokenSize>(Token.data(), TokenSize));
     if (!Verified)
       return Verified.takeError();
@@ -180,8 +180,8 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::initialize(
   std::copy_n(Sig.data() + 912, 16, Page.Launch->FamilyID.begin());
   std::copy_n(Sig.data() + 1008, 16, Page.Launch->ExtendedProductID.begin());
   SECS[48] |= 1;
-  EPC.Measurements.erase(Page.Physical);
-  ++EPC.Generation;
+  EPC.Package->Measurements.erase(Page.Physical);
+  ++EPC.Package->Generation;
   return Finish(0);
 }
 } // namespace neverd::analysis::detail

@@ -99,7 +99,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     if (!*Walk)
       return false;
     const uint64_t Page = llvm::alignDown(Physical, PageSize);
-    if (!EPC.EPC.contains(Page)) {
+    if (!EPC.Package->Pages.contains(Page)) {
       PF(Address, Kind);
       return false;
     }
@@ -126,7 +126,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     }
   }
   if (Progress.Request.empty()) {
-    const auto &P = EPC.EPC.at(*Progress.SecInfo);
+    const auto &P = EPC.Package->Pages.at(*Progress.SecInfo);
     if (!regularPage(P, E, Info) ||
         !hasPermission(P.Permissions, MemoryPermission::Read)) {
       PF(Info, MemoryAccessKind::Read);
@@ -156,7 +156,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
         !(Shadow && (Flags & (Pending | Modified | Restricted)) == Pending))
       return GP();
   }
-  auto &P = EPC.EPC.at(*Progress.Destination);
+  auto &P = EPC.Package->Pages.at(*Progress.Destination);
   unsigned Error = 0;
   if (Op == Leaf::Extend) {
     if (!regularPage(P, E, Dest)) {
@@ -172,7 +172,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     if (Type != Regular || (hasPermission(Mask, MemoryPermission::Write) &&
                             !hasPermission(Mask, MemoryPermission::Read)))
       return GP();
-    const auto &Src = EPC.EPC.at(*Progress.Source);
+    const auto &Src = EPC.Package->Pages.at(*Progress.Source);
     if (!regularPage(Src, E, Source) ||
         !hasPermission(Src.Permissions, MemoryPermission::Read)) {
       PF(Source, MemoryAccessKind::Read);
@@ -202,15 +202,16 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     // EAUG installs a fresh page. EMODPR and EMODT require a completed
     // tracking cycle before acceptance (SDM vol. 3D, 39.5.7-39.5.11).
     const bool NeedsTracking = P.PermissionRestricted || P.Modified;
+    const auto Tracked = EPC.trackingComplete(P);
     if (P.Linear != Dest || P.Pending != bool(Flags & Pending) ||
         P.Modified != bool(Flags & Modified) || P.Permissions != Mask ||
         P.Type != Expected) {
       Error = AttributeMismatch;
-    } else if (NeedsTracking && !P.TrackingComplete) {
+    } else if (NeedsTracking && !Tracked) {
       Out.Status = X86LegacyExecutionStatus::ModeUnavailable;
       Out.OwnerError = "EACCEPT requires the destination page's tracking state";
       return Out;
-    } else if (NeedsTracking && !*P.TrackingComplete) {
+    } else if (NeedsTracking && !*Tracked) {
       Error = NotTracked;
     } else if (Type == TCS && !validNewTCS(P, EPC.Features)) {
       return GP();
@@ -219,7 +220,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     }
   }
   if (!Error)
-    ++EPC.Generation;
+    ++EPC.Package->Generation;
   if (Op != Leaf::Extend) {
     R.GPR[0] = Error;
     R.RFlags = (R.RFlags & ~uint64_t{0x8d5}) | (Error ? 0x40 : 0);

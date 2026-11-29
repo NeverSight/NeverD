@@ -221,9 +221,10 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
   }
   const std::span<const uint8_t> Input(Progress.Request);
   if (VerifyReport) {
-    auto Status = verifyReport2Status(
-        *EPC.Features.VerifyReport2, EPC.Keys.get(),
-        EPC.EPC.at(EPC.Active->SECS), Input.first<ReportMACStructSize>());
+    auto Status = verifyReport2Status(*EPC.Features.VerifyReport2,
+                                      EPC.Package->Keys.get(),
+                                      EPC.Package->Pages.at(EPC.Active->SECS),
+                                      Input.first<ReportMACStructSize>());
     if (!Status)
       return Unavailable(llvm::toString(Status.takeError()));
     return Retire(*Status);
@@ -267,7 +268,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
     return Unavailable("EREPORT2 requires a bound output write footprint");
   if (Report2 && !EPC.Features.Report2MACCoverage)
     return Unavailable("EREPORT2 requires a bound MAC prefix size");
-  const auto &SECS = EPC.EPC.at(EPC.Active->SECS);
+  const auto &SECS = EPC.Package->Pages.at(EPC.Active->SECS);
   if (Key) {
     if (reservedKeyRequest(
             Progress.Request, EPC.Features.cetMask(),
@@ -275,11 +276,11 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
       GP();
       return Out;
     }
-    if (auto Error =
-            keyError(Input.first<RequestSize>(), SECS, EPC.Keys.get(), WideKey))
+    if (auto Error = keyError(Input.first<RequestSize>(), SECS,
+                              EPC.Package->Keys.get(), WideKey))
       return Retire(Error);
   }
-  if (!EPC.Keys)
+  if (!EPC.Package->Keys)
     return Unavailable(
         "enclave report and key derivation require platform key state");
   const auto Publish = [&](auto Bytes) {
@@ -290,13 +291,15 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
     return Retire(0);
   };
   if (Report2)
-    return Publish(buildReport2(*EPC.Keys, SECS, Input.first<ReportDataSize>(),
+    return Publish(buildReport2(*EPC.Package->Keys, SECS,
+                                Input.first<ReportDataSize>(),
                                 *EPC.Features.Report2MACCoverage));
   const auto Request = Input.first<RequestSize>();
   if (WideKey)
-    return Publish(EPC.Keys->deriveKey256(SECS, Request));
+    return Publish(EPC.Package->Keys->deriveKey256(SECS, Request));
   if (Key)
-    return Publish(EPC.Keys->deriveKey(SECS, Request));
-  return Publish(localReport(*EPC.Keys, SECS, Request, *Progress.ReportData));
+    return Publish(EPC.Package->Keys->deriveKey(SECS, Request));
+  return Publish(
+      localReport(*EPC.Package->Keys, SECS, Request, *Progress.ReportData));
 }
 } // namespace neverd::analysis::detail

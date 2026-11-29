@@ -172,12 +172,18 @@ struct X86SgxEnclave {
 /// returns all ones and discards stores (Intel SDM vol. 3D, sections 38.1-5).
 class X86SgxMemory final {
 public:
+  X86SgxMemory() = default;
+  X86SgxMemory(const X86SgxMemory &) = delete;
+  X86SgxMemory &operator=(const X86SgxMemory &) = delete;
   static llvm::Expected<std::unique_ptr<X86SgxMemory>>
   create(std::vector<X86SgxPage> Pages,
          std::optional<X86SgxEnclave> Active = {});
   static llvm::Expected<std::unique_ptr<X86SgxMemory>>
   create(std::vector<X86SgxPage> Pages, std::optional<X86SgxEnclave> Active,
          X86SgxFeatures Features);
+  /// Attach an idle logical processor to the same EPC. Each processor has its
+  /// own thread, CET and extended registers. The caller serializes their steps.
+  std::unique_ptr<X86SgxMemory> createLogicalProcessor() const;
   llvm::Error validateBacking(const GuestState &RAM,
                               const X86PagingFeatures &Features) const;
   /// Bind the legacy x87 area of a standard 64-bit XSAVE image. The live CPU
@@ -212,7 +218,7 @@ public:
            !(Outside->UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT));
   }
   bool hasRunningThread() const { return Running.has_value(); }
-  uint64_t generation() const { return Generation; }
+  uint64_t generation() const { return Generation + Package->Generation; }
   bool enabled() const { return Enabled; }
   bool suppressesEnclaveDebug() const {
     return Running && !Running->DebugOptIn;
@@ -234,16 +240,38 @@ private:
   };
   Access resolve(const X86LinearAccess &Request, const X86PagingState &Controls,
                  uint64_t Physical);
-  std::map<uint64_t, X86SgxPage> EPC;
-  std::map<uint64_t, llvm::SHA256> Measurements;
   struct EvictedSECS {
     uint64_t EnclaveID;
     std::optional<llvm::SHA256> Measurement;
     std::optional<X86SgxLaunchIdentity> Launch;
   };
-  std::map<uint64_t, EvictedSECS> EvictedRoots;
-  std::shared_ptr<const analysis::detail::X86SgxPagingCipher> PagingCipher;
-  uint64_t NextVersion = 1, NextEnclaveID = 1;
+  // ETRACK releases the package reference to an entry epoch. The epoch then
+  // survives exactly as long as a processor that entered it is still inside.
+  struct EntryEpoch {};
+  struct TrackingEpochs {
+    std::shared_ptr<EntryEpoch> Current = std::make_shared<EntryEpoch>();
+    std::weak_ptr<EntryEpoch> Previous;
+  };
+  struct SharedEPC {
+    std::map<uint64_t, X86SgxPage> Pages;
+    std::map<uint64_t, llvm::SHA256> Measurements;
+    std::map<uint64_t, EvictedSECS> EvictedRoots;
+    std::shared_ptr<const analysis::detail::X86SgxPagingCipher> PagingCipher;
+    std::shared_ptr<const X86SgxKeyPlatform> Keys;
+    std::map<uint64_t, TrackingEpochs> Epochs;
+    std::map<uint64_t, std::weak_ptr<EntryEpoch>> PageEpochs;
+    std::map<uint64_t, std::shared_ptr<EntryEpoch>> ActiveTCS;
+    uint64_t NextVersion = 1, NextEnclaveID = 1, Generation = 0;
+  };
+  explicit X86SgxMemory(std::shared_ptr<SharedEPC> Shared)
+      : Package(std::move(Shared)) {}
+  std::shared_ptr<SharedEPC> Package = std::make_shared<SharedEPC>();
+  std::shared_ptr<EntryEpoch> JoinedEpoch;
+  void setActive(std::optional<X86SgxEnclave> Enclave);
+  bool hasActiveProcessor(uint64_t SECS) const;
+  bool startTracking(uint64_t SECS);
+  void requireTracking(X86SgxPage &Page);
+  std::optional<bool> trackingComplete(const X86SgxPage &Page) const;
   std::optional<X86SgxEnclave> Active;
   struct SavedSegment {
     uint64_t Base;
@@ -266,7 +294,6 @@ private:
   std::map<unsigned, std::vector<uint8_t>> ExtendedRegisters;
   static bool validXStateImage(unsigned Bit, llvm::ArrayRef<uint8_t> Image);
   X86SgxFeatures Features;
-  std::shared_ptr<const X86SgxKeyPlatform> Keys;
   bool Enabled = true;
   uint64_t OutsideXCR0 = 0;
   uint64_t Generation = 0;

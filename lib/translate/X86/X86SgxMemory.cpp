@@ -127,8 +127,8 @@ X86SgxMemory::create(std::vector<X86SgxPage> Pages,
     if (Page.EnclaveID)
       return invalid("a fresh EPC import starts a new private paging domain");
     if (Page.Valid && Page.Type == X86SgxPageType::SECS)
-      Page.EnclaveID = Memory->NextEnclaveID++;
-    if (!Memory->EPC.emplace(Page.Physical, std::move(Page)).second)
+      Page.EnclaveID = Memory->Package->NextEnclaveID++;
+    if (!Memory->Package->Pages.emplace(Page.Physical, std::move(Page)).second)
       return invalid("duplicate software EPC physical page");
   }
   if (auto E = Memory->bindActive(Active))
@@ -193,8 +193,8 @@ llvm::Error X86SgxMemory::bindXStateComponent(unsigned Bit,
 
 std::optional<std::array<uint8_t, 32>>
 X86SgxMemory::buildingMeasurement(uint64_t SECS) const {
-  auto It = Measurements.find(SECS);
-  if (It == Measurements.end())
+  auto It = Package->Measurements.find(SECS);
+  if (It == Package->Measurements.end())
     return {};
   auto Copy = It->second;
   return Copy.final();
@@ -216,23 +216,28 @@ llvm::Error X86SgxMemory::bindCET(X86SgxCETState State) {
 
 void X86SgxMemory::bindKeyPlatform(
     std::shared_ptr<const X86SgxKeyPlatform> Platform) {
-  if (Keys != Platform) {
-    Keys = std::move(Platform);
-    ++Generation;
+  if (Package->Keys != Platform) {
+    Package->Keys = std::move(Platform);
+    ++Package->Generation;
   }
 }
 
 llvm::Error X86SgxMemory::bindPageTracking(uint64_t Physical,
                                            uint64_t OwnerSECS, bool Complete) {
-  auto I = EPC.find(Physical);
-  if (!Features.SGX2 || I == EPC.end() || !I->second.Valid ||
+  auto I = Package->Pages.find(Physical);
+  if (!Features.SGX2 || I == Package->Pages.end() || !I->second.Valid ||
       I->second.OwnerSECS != OwnerSECS ||
       !(I->second.PermissionRestricted || I->second.Modified))
     return invalid("tracking requires the current modified or restricted EPC "
                    "page and its SECS");
+  if (Package->PageEpochs.contains(Physical)) {
+    if (trackingComplete(I->second) != Complete)
+      return invalid("tracking observation disagrees with the EPC entry epoch");
+    return llvm::Error::success();
+  }
   if (I->second.TrackingComplete != Complete) {
     I->second.TrackingComplete = Complete;
-    ++Generation;
+    ++Package->Generation;
   }
   return llvm::Error::success();
 }
@@ -250,15 +255,15 @@ llvm::Error X86SgxMemory::bindActive(std::optional<X86SgxEnclave> Enclave) {
   if (Enclave) {
     if (!Enabled)
       return invalid("machine check disabled the enclave processor");
-    const auto I = EPC.find(Enclave->SECS);
+    const auto I = Package->Pages.find(Enclave->SECS);
     if (!std::has_single_bit(Enclave->Size) || Enclave->Size <= PageMask ||
-        (Enclave->Base & (Enclave->Size - 1)) || I == EPC.end() ||
+        (Enclave->Base & (Enclave->Size - 1)) || I == Package->Pages.end() ||
         I->second.Type != X86SgxPageType::SECS || !I->second.Valid ||
         I->second.Blocked)
       return invalid(
           "active enclave requires a valid SECS and aligned ELRANGE");
   }
-  Active = Enclave;
+  setActive(Enclave);
   ++Generation;
   return llvm::Error::success();
 }
@@ -266,13 +271,14 @@ llvm::Error X86SgxMemory::bindActive(std::optional<X86SgxEnclave> Enclave) {
 llvm::Error
 X86SgxMemory::validateBacking(const GuestState &RAM,
                               const X86PagingFeatures &Features) const {
-  if (!EPC.empty() && EPC.rbegin()->first >> Features.PhysicalAddressBits)
+  if (!Package->Pages.empty() &&
+      Package->Pages.rbegin()->first >> Features.PhysicalAddressBits)
     return invalid("EPC page exceeds MAXPHYADDR");
   for (const auto &Region : RAM.Memory) {
     if (Region.Bytes.empty())
       continue;
-    const auto First = EPC.lower_bound(Region.Address & ~PageMask);
-    if (First != EPC.end() &&
+    const auto First = Package->Pages.lower_bound(Region.Address & ~PageMask);
+    if (First != Package->Pages.end() &&
         First->first <= Region.Address + (Region.Bytes.size() - 1))
       return invalid("ordinary physical RAM overlaps a private EPC page");
   }
@@ -282,17 +288,17 @@ X86SgxMemory::validateBacking(const GuestState &RAM,
 X86SgxMemory::Access X86SgxMemory::resolve(const X86LinearAccess &A,
                                            const X86PagingState &Controls,
                                            uint64_t Physical) {
-  const auto I = EPC.find(Physical & ~PageMask);
+  const auto I = Package->Pages.find(Physical & ~PageMask);
   const bool Direct = Active && !A.ImplicitSupervisor && A.CPL == 3 &&
                       Active->contains(A.Address);
   if (!Direct)
-    return {I == EPC.end() ? Target::RAM : Target::AbortPage};
+    return {I == Package->Pages.end() ? Target::RAM : Target::AbortPage};
   const bool Write = A.Kind == MemoryAccessKind::Write,
              Fetch = A.Kind == MemoryAccessKind::Execute;
   const auto Required = Write   ? MemoryPermission::Write
                         : Fetch ? MemoryPermission::Execute
                                 : MemoryPermission::Read;
-  if (I != EPC.end()) {
+  if (I != Package->Pages.end()) {
     auto &P = I->second;
     if (P.Valid && !P.Blocked && !P.Pending && !P.Modified &&
         ((P.Type == X86SgxPageType::Regular && !A.ShadowStack) ||

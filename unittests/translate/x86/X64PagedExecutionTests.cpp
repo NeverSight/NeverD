@@ -1053,6 +1053,7 @@ TEST_F(X64PagedExecutionTest, GeneratedInstructionsMatchOriginalCPU) {
 #include "X86ModeSegmentTests.inc"
 #include "X86ModeSgxNotificationTests.inc"
 #include "X86ModeSgxSupervisorTests.inc"
+#include "X86ModeSgxTrackingTests.inc"
 #include "X86ModeSgxCETTests.inc"
 #include "X86ModeSgxXStateTests.inc"
 #include "X86ModeSgxOperandTests.inc"

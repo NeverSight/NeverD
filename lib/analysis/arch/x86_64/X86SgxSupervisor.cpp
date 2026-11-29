@@ -116,7 +116,8 @@ llvm::Expected<bool> X86SgxExecution::resolveSupervisor(
   auto Ready = walkOperand(M, {Address, Kind, 0}, Out, PA);
   if (!Ready || !*Ready)
     return Ready;
-  if (!M.sgxMemory()->EPC.contains(llvm::alignDown(PA, uint64_t(PageSize)))) {
+  if (!M.sgxMemory()->Package->Pages.contains(
+          llvm::alignDown(PA, uint64_t(PageSize)))) {
     Out.Exception = x86PageFault(0x8001, M.controls(), {Address, Kind, 0});
     return false;
   }
@@ -212,8 +213,8 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
     return Ready.takeError();
   if (!*Ready)
     return Out;
-  auto &P =
-      EPC.EPC.at(llvm::alignDown(*Progress.Destination, uint64_t(PageSize)));
+  auto &P = EPC.Package->Pages.at(
+      llvm::alignDown(*Progress.Destination, uint64_t(PageSize)));
   const auto Status = [&](uint32_t Code, uint32_t Flag = 0) {
     R.GPR[0] = Code;
     R.RFlags = (R.RFlags & ~uint64_t(ArithmeticFlags)) | Flag;
@@ -266,7 +267,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
       return Out;
     }
     if (Op == Leaf::Add) {
-      const auto &Owner = EPC.EPC.at(*Progress.Source);
+      const auto &Owner = EPC.Package->Pages.at(*Progress.Source);
       if (!Owner.Valid || Owner.Type != X86SgxPageType::SECS) {
         PF(Root, MemoryAccessKind::Read);
         return Out;
@@ -297,9 +298,9 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
       if (le::read64le(New.Bytes.data() + 24))
         return Unbound("ECREATE requires the processor's legacy-bitmap "
                        "measurement layout");
-      if (!EPC.NextEnclaveID)
+      if (!EPC.Package->NextEnclaveID)
         return Unbound("software EPC exhausted its enclave identifier domain");
-      New.EnclaveID = EPC.NextEnclaveID++;
+      New.EnclaveID = EPC.Package->NextEnclaveID++;
       New.Type = X86SgxPageType::SECS;
       New.Bytes[48] &= ~uint8_t{1};
       std::fill_n(New.Bytes.begin() + 64, 32, 0);
@@ -308,13 +309,13 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
       std::copy_n("ECREATE", 7, Block.begin());
       std::copy_n(New.Bytes.begin() + 16, 4, Block.begin() + 8);
       std::copy_n(New.Bytes.begin(), 8, Block.begin() + 12);
-      EPC.Measurements[P.Physical].update(Block);
+      EPC.Package->Measurements[P.Physical].update(Block);
     } else {
-      auto &Owner = EPC.EPC.at(*Progress.Source);
+      auto &Owner = EPC.Package->Pages.at(*Progress.Source);
       if (le::read64le(Owner.Bytes.data() + 48) & 1)
         return Fault(13);
-      auto It = EPC.Measurements.find(Owner.Physical);
-      if (It == EPC.Measurements.end())
+      auto It = EPC.Package->Measurements.find(Owner.Physical);
+      if (It == EPC.Package->Measurements.end())
         return Unbound(
             "EADD requires the uninitialized SECS measurement state");
       const uint64_t Base = le::read64le(Owner.Bytes.data() + 8);
@@ -353,7 +354,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
               llvm::ArrayRef(Progress.SecurityInfo).take_front(48));
     }
     P = std::move(New);
-    ++EPC.Generation;
+    ++EPC.Package->Generation;
   } else if (Op == Leaf::Extend) {
     if (!P.Valid ||
         (P.Type != X86SgxPageType::Regular && P.Type != X86SgxPageType::TCS &&
@@ -363,25 +364,25 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
     }
     if (P.OwnerSECS != Progress.Source)
       return Fault(13);
-    auto &Owner = EPC.EPC.at(*Progress.Source);
+    auto &Owner = EPC.Package->Pages.at(*Progress.Source);
     if (le::read64le(Owner.Bytes.data() + 48) & 1)
       return Fault(13);
-    auto It = EPC.Measurements.find(Owner.Physical);
-    if (It == EPC.Measurements.end())
+    auto It = EPC.Package->Measurements.find(Owner.Physical);
+    if (It == EPC.Package->Measurements.end())
       return Unbound(
           "EEXTEND requires the uninitialized SECS measurement state");
     const unsigned Offset = CX & (PageSize - 1);
     measure(It->second, "EEXTEND",
             P.Linear - le::read64le(Owner.Bytes.data() + 8) + Offset);
     It->second.update(llvm::ArrayRef(P.Bytes).slice(Offset, 256));
-    ++EPC.Generation;
+    ++EPC.Package->Generation;
   } else if (Op == Leaf::AllocateVA) {
     if (P.Valid) {
       PF(CX, Kind);
       return Out;
     }
     P = {.Physical = P.Physical, .Type = X86SgxPageType::VersionArray};
-    ++EPC.Generation;
+    ++EPC.Package->Generation;
   } else if (Op == Leaf::Block) {
     if (!P.Valid)
       Status(6, Zero);
@@ -393,8 +394,8 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
       Status(3, Carry);
     else {
       P.Blocked = true;
-      P.TrackingComplete = false;
-      ++EPC.Generation;
+      EPC.requireTracking(P);
+      ++EPC.Package->Generation;
       Status(0);
     }
   } else if (Op == Leaf::Track) {
@@ -402,31 +403,32 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
       PF(CX, Kind);
       return Out;
     }
-    if (EPC.Active)
-      return Unbound("ETRACK requires all active enclave thread epochs");
-    for (auto &[PA, Page] : EPC.EPC)
-      if (Page.Valid && Page.OwnerSECS == P.Physical &&
-          (Page.Blocked || Page.Modified || Page.PermissionRestricted))
-        Page.TrackingComplete = true;
-    ++EPC.Generation;
-    Status(0);
+    if (EPC.startTracking(P.Physical))
+      Status(0);
+    else
+      Status(17, Zero);
   } else {
     uint32_t Error = 0;
     if (P.Valid) {
       if (P.Type == X86SgxPageType::SECS) {
-        if (llvm::any_of(EPC.EPC, [&](const auto &Entry) {
+        if (llvm::any_of(EPC.Package->Pages, [&](const auto &Entry) {
               const auto &Child = Entry.second;
               return Child.Valid && Child.Type != X86SgxPageType::SECS &&
                      Child.Type != X86SgxPageType::VersionArray &&
                      Child.OwnerSECS == P.Physical;
             }))
           Error = 13;
-      } else if (EPC.Active && EPC.Active->SECS == P.OwnerSECS)
+      } else if (P.Type != X86SgxPageType::VersionArray &&
+                 !(P.Type == X86SgxPageType::Trimmed && !P.Modified) &&
+                 EPC.hasActiveProcessor(P.OwnerSECS))
         Error = 14;
       if (!Error) {
-        EPC.Measurements.erase(P.Physical);
+        EPC.Package->PageEpochs.erase(P.Physical);
+        if (P.Type == X86SgxPageType::SECS)
+          EPC.Package->Epochs.erase(P.Physical);
+        EPC.Package->Measurements.erase(P.Physical);
         P.Valid = false;
-        ++EPC.Generation;
+        ++EPC.Package->Generation;
       }
     }
     Status(Error, Error ? Zero : 0);

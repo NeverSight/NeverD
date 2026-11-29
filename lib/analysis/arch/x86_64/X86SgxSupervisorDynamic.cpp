@@ -42,7 +42,7 @@ X86SgxExecution::modifySupervisor(X86ModeState &S, X86PagedMemory &M,
       R.RFlags = (R.RFlags & ~uint64_t{0x8d5}) | (Status ? 0x40 : 0);
     }
     if (!Status)
-      ++EPC.Generation;
+      ++EPC.Package->Generation;
     retireEnclaveLeaf(S, Size, Out);
     return Out;
   };
@@ -88,7 +88,7 @@ X86SgxExecution::modifySupervisor(X86ModeState &S, X86PagedMemory &M,
         (!(M.controls().CR4 & (1u << 23)) || !EPC.Features.cetMask() ||
          (Type != 5 && Type != 6) || (Flags & 7) != 3))
       return GP();
-    const auto &Owner = EPC.EPC.at(*Progress.Source);
+    const auto &Owner = EPC.Package->Pages.at(*Progress.Source);
     if (!Owner.Valid || Owner.Type != X86SgxPageType::SECS)
       return PF(Root, MemoryAccessKind::Read);
     const uint64_t Base = le::read64le(Owner.Bytes.data() + 8);
@@ -124,14 +124,14 @@ X86SgxExecution::modifySupervisor(X86ModeState &S, X86PagedMemory &M,
     return Finish(20);
   if (Restrict && !Regular)
     return PF(Dest, MemoryAccessKind::Write);
-  const auto It = EPC.EPC.find(P.OwnerSECS);
-  if (It == EPC.EPC.end() || !It->second.Valid ||
+  const auto It = EPC.Package->Pages.find(P.OwnerSECS);
+  if (It == EPC.Package->Pages.end() || !It->second.Valid ||
       It->second.Type != X86SgxPageType::SECS)
     return llvm::createStringError("SGX2 target has no resident SECS");
   if (!(It->second.Bytes[48] & 1))
     return GP();
   P.PermissionRestricted = Restrict;
-  P.TrackingComplete = false;
+  EPC.requireTracking(P);
   if (Restrict)
     P.Permissions = MemoryPermission(uint8_t(P.Permissions) & (Flags & 7));
   else {

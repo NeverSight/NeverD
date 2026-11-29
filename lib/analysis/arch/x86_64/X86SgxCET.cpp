@@ -277,7 +277,7 @@ llvm::Expected<bool> X86SgxExecution::prepareCET(
       (F.IndirectBranchTracking && !M.features().CETIndirectBranch))
     return llvm::createStringError(
         "enclave CET requires its matching processor and user CET bank");
-  const auto &Root = EPC.EPC.at(Enclave.SECS).Bytes;
+  const auto &Root = EPC.Package->Pages.at(Enclave.SECS).Bytes;
   const uint64_t Config = Root[32], Bitmap = le::read64le(Root.data() + 24);
   auto GP = [&] {
     Out.Exception = X86MemoryException{13, 0, {}};
@@ -308,9 +308,9 @@ llvm::Expected<bool> X86SgxExecution::prepareCET(
         walkOperand(M, {Page, MemoryAccessKind::Write, 3}, Out, Physical);
     if (!Ready || !*Ready)
       return Ready;
-    auto I = EPC.EPC.find(Physical);
-    if (I == EPC.EPC.end() || !I->second.Valid || I->second.Pending ||
-        I->second.Blocked || I->second.Modified ||
+    auto I = EPC.Package->Pages.find(Physical);
+    if (I == EPC.Package->Pages.end() || !I->second.Valid ||
+        I->second.Pending || I->second.Blocked || I->second.Modified ||
         I->second.OwnerSECS != Enclave.SECS || I->second.Linear != Page ||
         I->second.Type != X86SgxPageType::ShadowRest ||
         I->second.Permissions !=
@@ -323,7 +323,8 @@ llvm::Expected<bool> X86SgxExecution::prepareCET(
   }
   const uint64_t PA = *Progress.CETSaveAddress;
   const auto *Slot =
-      EPC.EPC.at(llvm::alignDown(PA, uint64_t(X86SgxPage::Size))).Bytes.data() +
+      EPC.Package->Pages.at(llvm::alignDown(PA, uint64_t(X86SgxPage::Size)))
+          .Bytes.data() +
       (PA % X86SgxPage::Size);
   if (Restore) {
     const uint64_t SSP = le::read64le(Slot), Tracking = le::read64le(Slot + 8);
@@ -347,11 +348,12 @@ void X86SgxExecution::leaveCET(X86SgxMemory &EPC, uint64_t CR4, bool AEX) {
   const bool Enabled = CR4 & (uint64_t{1} << 23);
   if (Enabled && T.CETSaveAddress) {
     const auto PA = *T.CETSaveAddress;
-    auto *Slot = EPC.EPC.at(llvm::alignDown(PA, uint64_t(X86SgxPage::Size)))
-                     .Bytes.data() +
-                 (PA % X86SgxPage::Size);
+    auto *Slot =
+        EPC.Package->Pages.at(llvm::alignDown(PA, uint64_t(X86SgxPage::Size)))
+            .Bytes.data() +
+        (PA % X86SgxPage::Size);
     if (Inside.UserCET & X86SgxCETState::Shadow) {
-      le::write64le(EPC.EPC.at(T.TCS).Bytes.data() + 80, Inside.SSP);
+      le::write64le(EPC.Package->Pages.at(T.TCS).Bytes.data() + 80, Inside.SSP);
       if (AEX)
         le::write64le(Slot, Inside.SSP);
     }

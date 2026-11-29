@@ -89,7 +89,8 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
     return Ready.takeError();
   if (!*Ready)
     return Out;
-  auto &Versions = EPC.EPC.at(*Progress.VersionSlot & ~uint64_t(PageMask));
+  auto &Versions =
+      EPC.Package->Pages.at(*Progress.VersionSlot & ~uint64_t(PageMask));
   if (Versions.Physical == P.Physical)
     return Fault(13);
   Ready = readSupervisor(M, Out, Info, 32, Progress.PageInfo);
@@ -114,14 +115,15 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
     if (PT != SECS && PT != VA) {
       if (!P.Blocked)
         return Finish(10);
-      if (!P.TrackingComplete.value_or(false))
+      if (!EPC.trackingComplete(P).value_or(false))
         return Finish(11);
-      auto It = EPC.EPC.find(P.OwnerSECS);
-      if (It == EPC.EPC.end() || !It->second.Valid ||
+      auto It = EPC.Package->Pages.find(P.OwnerSECS);
+      if (It == EPC.Package->Pages.end() || !It->second.Valid ||
           It->second.Type != X86SgxPageType::SECS)
         return llvm::createStringError("EWB has no resident owner SECS");
       EID = It->second.EnclaveID;
-    } else if (PT == SECS && llvm::any_of(EPC.EPC, [&](const auto &Entry) {
+    } else if (PT == SECS &&
+               llvm::any_of(EPC.Package->Pages, [&](const auto &Entry) {
                  const auto &Child = Entry.second;
                  return Child.Valid &&
                         Child.Type != X86SgxPageType::VersionArray &&
@@ -129,7 +131,7 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
                         Child.OwnerSECS == P.Physical;
                }))
       return Finish(13);
-    if (!EPC.NextVersion)
+    if (!EPC.Package->NextVersion)
       return llvm::createStringError("EPC paging version domain exhausted");
 
     // Check every destination before publishing ciphertext, metadata or a
@@ -164,11 +166,11 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
       return LinearDest.takeError();
     if (Out.Exception || Out.BackingFault)
       return Out;
-    if (!EPC.PagingCipher) {
+    if (!EPC.Package->PagingCipher) {
       auto C = Cipher::create();
       if (!C)
         return C.takeError();
-      EPC.PagingCipher = std::move(*C);
+      EPC.Package->PagingCipher = std::move(*C);
     }
     std::array<uint8_t, 128> PCMD{};
     le::write64le(PCMD.data(), uint64_t(PT) << 8 | unsigned(P.Permissions) |
@@ -177,8 +179,8 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
     le::write64le(PCMD.data() + 64, PT == SECS ? P.EnclaveID : EID);
     Cipher::Page Ciphertext;
     Cipher::Tag MAC;
-    const auto Version = EPC.NextVersion;
-    auto Sealed = EPC.PagingCipher->crypt(
+    const auto Version = EPC.Package->NextVersion;
+    auto Sealed = EPC.Package->PagingCipher->crypt(
         true, Version, header(PCMD, P.Linear, EID), P.Bytes, Ciphertext, MAC);
     if (!Sealed)
       return Sealed.takeError();
@@ -189,19 +191,21 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
     M.commitStore(*MetaDest, PCMD);
     M.commitStore(*LinearDest, Address);
     // SDM EWB publishes the new version even when CF reports an occupied slot.
-    EPC.EvictedRoots.erase(Prior);
+    EPC.Package->EvictedRoots.erase(Prior);
     if (PT == SECS) {
-      auto &Hidden = EPC.EvictedRoots[Version];
+      EPC.Package->Epochs.erase(P.Physical);
+      auto &Hidden = EPC.Package->EvictedRoots[Version];
       Hidden.EnclaveID = P.EnclaveID;
       Hidden.Launch = P.Launch;
-      auto Measurement = EPC.Measurements.extract(P.Physical);
+      auto Measurement = EPC.Package->Measurements.extract(P.Physical);
       if (Measurement)
         Hidden.Measurement = std::move(Measurement.mapped());
     }
     le::write64le(V, Version);
-    ++EPC.NextVersion;
+    ++EPC.Package->NextVersion;
+    EPC.Package->PageEpochs.erase(P.Physical);
     P.Valid = false;
-    ++EPC.Generation;
+    ++EPC.Package->Generation;
     return Finish(Prior ? 12 : 0, Prior != 0);
   }
 
@@ -224,7 +228,7 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
       return Ready.takeError();
     if (!*Ready)
       return Out;
-    const auto &Root = EPC.EPC.at(*Progress.Source);
+    const auto &Root = EPC.Package->Pages.at(*Progress.Source);
     if (!Root.Valid || Root.Type != X86SgxPageType::SECS)
       return Fault(14, Owner, MemoryAccessKind::Read);
     EID = Root.EnclaveID;
@@ -235,29 +239,29 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
     return Ready.takeError();
   if (!*Ready)
     return Out;
-  if (!Prior || !EPC.PagingCipher)
+  if (!Prior || !EPC.Package->PagingCipher)
     return Finish(9);
   Cipher::Page Encrypted;
   llvm::copy(Progress.Request, Encrypted.begin());
   Cipher::Tag MAC;
   std::copy_n(PCMD.begin() + 112, MAC.size(), MAC.begin());
   X86SgxPage New{.Physical = P.Physical};
-  auto Accepted = EPC.PagingCipher->crypt(
+  auto Accepted = EPC.Package->PagingCipher->crypt(
       false, Prior, header(PCMD, Linear, EID), Encrypted, New.Bytes, MAC);
   if (!Accepted)
     return Accepted.takeError();
   if (!*Accepted || PT >= std::size(Types))
     return Finish(9);
   if (PT == SECS) {
-    auto Hidden = EPC.EvictedRoots.find(Prior);
-    if (Hidden == EPC.EvictedRoots.end())
+    auto Hidden = EPC.Package->EvictedRoots.find(Prior);
+    if (Hidden == EPC.Package->EvictedRoots.end())
       return Finish(9);
     New.EnclaveID = Hidden->second.EnclaveID;
     New.Launch = Hidden->second.Launch;
     if (Hidden->second.Measurement)
-      EPC.Measurements.emplace(New.Physical,
-                               std::move(*Hidden->second.Measurement));
-    EPC.EvictedRoots.erase(Hidden);
+      EPC.Package->Measurements.emplace(New.Physical,
+                                        std::move(*Hidden->second.Measurement));
+    EPC.Package->EvictedRoots.erase(Hidden);
   }
   New.OwnerSECS = Child ? *Progress.Source : 0;
   New.Linear = Linear;
@@ -271,7 +275,7 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
     New.TrackingComplete = true;
   le::write64le(V, 0);
   P = std::move(New);
-  ++EPC.Generation;
+  ++EPC.Package->Generation;
   return Finish(0);
 }
 } // namespace neverd::analysis::detail

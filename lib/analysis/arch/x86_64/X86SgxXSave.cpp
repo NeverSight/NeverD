@@ -29,7 +29,7 @@ bool X86SgxExecution::transferExtendedState(
   const auto Transfer = [&](uint32_t Offset,
                             llvm::MutableArrayRef<uint8_t> Live, bool Present) {
     while (!Live.empty()) {
-      auto &Page = EPC.EPC.at(Pages.at(Offset / Size));
+      auto &Page = EPC.Package->Pages.at(Pages.at(Offset / Size));
       const auto Chunk = std::min<size_t>(Size - Offset % Size, Live.size());
       auto *SSA = Page.Bytes.data() + Offset % Size;
       if (!Restore)

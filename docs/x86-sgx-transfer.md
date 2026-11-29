@@ -341,8 +341,14 @@ ECREATE, EADD, EEXTEND and EINIT. The SHA-256 launch path checks the build
 transcript, RSA-3072 signature and launch authorization. An unmasked event in
 EINIT's verification window returns status 128 and preserves the transcript
 for retry. EAUG, EMODPR and EMODT update the page state consumed by EACCEPT.
-EBLOCK, ETRACK, EPA, EWB, ELDB, ELDU and EREMOVE implement a serialized paging
-domain. With the OpenSSL provider, EWB authenticates page identity, metadata
+Logical processors created with `createLogicalProcessor()` share EPC pages,
+measurements, the paging key and VA versions. Each owns a separate TCS binding,
+CET bank and extended registers. EBLOCK, EMODPR and EMODT attach the page to
+its enclave's current entry epoch. ETRACK starts a new epoch. The prior epoch
+completes when every processor that entered it has executed EEXIT or AEX.
+Another ETRACK returns 17 while that epoch is still active. A peer that exits
+and reenters joins the new epoch. EWB and EACCEPT check the affected page's
+epoch when they execute. With the OpenSSL provider, EWB authenticates page identity, metadata
 and version under an EPC-private AES-GCM key. A failed load preserves the
 version slot. SHA-384 construction and nonzero legacy-bitmap measurement
 require a processor-specific binding.
@@ -350,10 +356,14 @@ require a processor-specific binding.
 CPUID.D standard offsets select the MPX, AVX-512, PKRU, AMX palette 1 and APX
 components in a software SSA. AEX writes the selected registers and installs
 their synthetic state. ERESUME checks the XSAVE header, honors XSTATE_BV and
-reads through the physical pages cached at entry. Vector lanes share the
+reads through the physical pages cached at entry. An XFD-disabled component
+raises #NM at EENTER or ERESUME and publishes XFD_ERR for retry. Vector lanes share the
 continuation register bank. The software transfer tests also exercise the
 user CET save area, shadow-page permissions, RDSSP, ENDBR64, near relative and
-register calls, register jumps and near returns. With a fresh zero SSP,
+register and memory-indirect branches and near returns. Indirect targets use
+the bound legacy bitmap, the address-size override, FS/GS and NOTRACK. If the
+bitmap pagetable backing is repaired, the original instruction continues at
+the same RIP using its original execution budget. With a fresh zero SSP,
 RSTORSSP consumes the first shadow page's restore token. INCSSPD/Q, WRSSD/Q
 and SAVEPREVSSP use the same checked shadow-page access path. An invalid
 restore token raises #CP with the faulting PC retained in the SSA.
