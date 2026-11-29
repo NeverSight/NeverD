@@ -168,6 +168,13 @@ conditional moves, and stack saves and restores.
 [o32 floating-point change](https://github.com/NeverSight/llvm-project/pull/33) ·
 [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r22).
 
+The r23 ELF reader gets the floating-point register width from the MIPS
+ABI flags. Default disassembly recognizes 64-bit coprocessor transfers in
+microMIPS64R2 o32 and n32 objects and in the linked executables, in both
+byte orders. All three published SDKs include the Mips target.
+[ELF reader change](https://github.com/NeverSight/llvm-project/pull/35) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r23).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
@@ -416,6 +423,26 @@ the same `$t9` usage in the loaded `.reginfo` section. The r22 replacement
 performs the floating-point loads and conditional move in microMIPS code.
 Earlier upgrade manifests retain their original set of 12 configurations.
 
+The r22-to-r23 floating-point upgrade keeps the r22 startup, caller,
+comparison helper and original callee. The r23 compiler builds only the
+replacement. All 48 original ELF files matched the r22 qualification
+hashes, including the six native microMIPS64/o32 register-width cases.
+Both placements matched direct links and all 144 programs returned their
+expected status. To repeat this check, run the relink qualifier's
+`upgrade --c-calls fp-select` with the two fork tool directories, then
+run `execute` on its products.
+
+The C++ upgrade keeps the r22 caller, original callee and unwind data
+for 26 ABI, byte-order and encoding combinations. The class-catch and
+nested-rethrow fixture runs with both the GNU and fork unwinders. Its
+52 originals, 52 section updates, 52 inplace updates and 52 outer-catch
+controls all returned the expected status. The qualification checks 100
+original executables and 96 original objects against hashes taken from
+the earlier Linux and Windows r22 builds.
+[Linux build](https://github.com/NeverSight/NeverD/actions/runs/46256460197/job/141334679890) ·
+[Windows build](https://github.com/NeverSight/NeverD/actions/runs/46256460197/job/141334679850) ·
+[Retained inputs](../scripts/fixtures/mips_relink/r22-originals.sha256).
+
 The cross-object arithmetic programs exercise their own stack, function pointer, ELF
 global pointer, 64-bit data and arguments beyond the register argument area.
 The replacement and its classic helper each read the initialized 64-bit
@@ -569,8 +596,9 @@ status on this kernel and 18 terminated with `SIGSEGV`. For each ABI, a
 64 KiB-compatible original ran normally and a 4 KiB-only section update
 failed on both kernels. Selecting the guest page size rejected that
 update and preserved the destination. The inplace update retained the
-original layout and ran. Linux 8 and 32 KiB little-endian kernels were
-cross-built. Guest execution at these sizes covers big-endian Octeon.
+original layout and ran. The same board's U-Boot rejected both
+little-endian kernel ELF files before Linux started. At 8 and 32 KiB,
+little-endian coverage therefore ends at the kernel build.
 [Octeon process results](evidence/mips-elf-relink-octeon-2026-11-29.json).
 
 To reproduce the Octeon runs, use the EBB7304 board and U-Boot revisions

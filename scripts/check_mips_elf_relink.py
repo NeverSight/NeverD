@@ -24,7 +24,8 @@ ABIS = {
 MODES = ("section", "inplace")
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
-                   "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade"}
+                   "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade",
+                   "fp-select": "fp-select-upgrade"}
 PRODUCT_VERSION = 25
 O32_FP_FLAGS = {"fpxx": ("-mfpxx",), "fp64": ("-mfp64", "-modd-spreg"),
                 "fp64a": ("-mfp64", "-mno-odd-spreg")}
@@ -455,16 +456,18 @@ def c_target_flags(profile):
     return flags
 
 
-def build_fp_select_objects(args, build, profile):
+def build_fp_select_objects(args, build, profile, *, replacement_clang=None):
     sources = FIXTURES / "fp_select"
     entry = replace(profile, isa="classic")
     assemble_startup(args, build, entry)
     compare_flags = ["-DCHECK_FP_CONDITION_MOVES"] if profile.o32_fp_abi else []
-    for name, source, target, extra in (("caller.o", "start.c", entry, []),
-                                        ("compare.o", "compare.c", profile, []),
-                                        ("calc.o", "calc.c", profile, []),
-                                        ("updated.o", "calc.c", profile, ["-DINVERT"])):
-        run([args.clang, *c_target_flags(target), *compare_flags, *extra, "-c", sources / source, "-o", build / name])
+    for name, source, target, compiler, extra in (
+        ("caller.o", "start.c", entry, args.clang, []),
+        ("compare.o", "compare.c", profile, args.clang, []),
+        ("calc.o", "calc.c", profile, args.clang, []),
+        ("updated.o", "calc.c", profile, replacement_clang or args.clang, ["-DINVERT"]),
+    ):
+        run([compiler, *c_target_flags(target), *compare_flags, *extra, "-c", sources / source, "-o", build / name])
     return list(FP_INPUTS)
 
 
@@ -619,6 +622,8 @@ def check_partial_link_order(neverd, old_lld, new_lld, manifest, out):
 
 
 def c_call_upgrade_profiles(suite, version=PRODUCT_VERSION):
+    if suite == "fp-select-upgrade":
+        return [p for p in profiles(25) if p.fp_select]
     if suite == "o32-fp-compare-upgrade":
         return [p for p in profiles(23 if version >= 24 else 22) if p.o32_fp_abi]
     if suite == "c-call-upgrade-pic":
@@ -675,6 +680,8 @@ def qualify_upgrade(args):
             out.mkdir(exist_ok=True)
             if fp_upgrade:
                 objects = build_fp_compare_upgrade(old, new, build, profile)
+            elif args.c_calls == "fp-select":
+                objects = build_fp_select_objects(old, build, profile, replacement_clang=new.clang)
             elif args.c_calls:
                 objects = build_c_call_objects(old, build, profile, replacement_clang=new.clang,
                                                replacement_flags=SAVED_ASSEMBLY_FLAGS if saved_replacement else (),
@@ -682,7 +689,7 @@ def qualify_upgrade(args):
             else:
                 objects = build_upgrade_objects(old, new, build, out, profile, args.partial_link, args.archive_tool)
             for separate, name in ((False, "base.ld"), (True, "section.ld")):
-                write(build / name, layout(profile, separate, split_entry=separate and fp_upgrade,
+                write(build / name, layout(profile, separate, split_entry=separate and profile.fp_select,
                                            fp_upgrade=fp_upgrade))
             original = out / "original.elf"
             run([old.lld, "-static", "-T", build / "base.ld", "-o", original, *(build / p for p in objects)])
@@ -1441,7 +1448,7 @@ if __name__ == "__main__":
     upgrade.add_argument("--original-tools", required=True, type=Path)
     upgrade.add_argument("--tools", required=True, type=Path)
     upgrade.add_argument("--c-calls", nargs="?", const="direct", choices=C_CALL_UPGRADES,
-                         help="relink previous C inputs with a direct, saved-assembly, PIC, or o32 floating-point replacement")
+                         help="relink previous C inputs for calls, PIC, o32 comparisons, or floating-point selects")
     upgrade.add_argument("--archive-tool", type=Path,
                          help="use fork llvm-ar to check lazy member selection during a partial link")
     runtime = commands.add_parser("execute")
