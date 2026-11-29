@@ -1269,6 +1269,11 @@ private:
   FiniteValues enumerate(SymContext &Ctx, SymRef Predicate,
                          llvm::ArrayRef<SymRef> Values, uint32_t Limit,
                          detail::FiniteValueObserver Observe = {});
+  bool proveTargetHintCoverage(SymContext &Ctx,
+                               const SpecializationInstruction &Instruction,
+                               SymRef Predicate, SymRef TargetValue,
+                               uint32_t TargetLimit, uint16_t TargetBytes,
+                               std::set<uint64_t> *Targets = nullptr);
   bool projectEdge(SymState &State, SymRef Root,
                    llvm::ArrayRef<SymRef> ObjectRoots,
                    const FrameOrigins &Origins, const FrameFacts &Frame,
@@ -2323,6 +2328,50 @@ FiniteValues Specializer::enumerate(SymContext &Ctx, SymRef Predicate,
     fail(SpecializationStatus::BudgetExceeded,
          "specialization solver-query budget exhausted");
   return Domain;
+}
+
+bool Specializer::proveTargetHintCoverage(
+    SymContext &Ctx, const SpecializationInstruction &Instruction,
+    SymRef Predicate, SymRef TargetValue, uint32_t TargetLimit,
+    uint16_t TargetBytes, std::set<uint64_t> *Targets) {
+  const auto Hints = Refinement.TargetHints.find(
+      {Instruction.Origin.Address, Instruction.Origin.Mode});
+  if (Hints == Refinement.TargetHints.end() ||
+      Hints->second.size() > TargetLimit || !TargetValue ||
+      !Ctx.width(TargetValue) || Ctx.width(TargetValue) > 64)
+    return false;
+  llvm::SmallVector<SymRef, 16> Cases;
+  for (uint64_t Target : Hints->second) {
+    if (Ctx.width(TargetValue) < 64 && Target >> Ctx.width(TargetValue))
+      continue;
+    auto Canonical = canonicalizeLowControlTarget(
+        Target, Instruction.Origin.Mode, Instruction.Origin.TargetMode,
+        TargetBytes);
+    if (!Canonical) {
+      llvm::consumeError(Canonical.takeError());
+      return false;
+    }
+    if (Result.EvaluatedOperations >= Options.MaxOperations) {
+      fail(SpecializationStatus::BudgetExceeded,
+           "indirect target hint work budget exhausted");
+      return false;
+    }
+    ++Result.EvaluatedOperations;
+    Cases.push_back(
+        Ctx.mkEq(TargetValue, Ctx.mkConst(Ctx.width(TargetValue), Target)));
+  }
+  if (Cases.empty())
+    return false;
+  const auto Outside = Ctx.mkAnd(Predicate, Ctx.mkNot(Ctx.mkOr(Cases)));
+  const auto Coverage = enumerate(Ctx, Outside, {}, 1);
+  if (Coverage.Status != FiniteValueStatus::Complete ||
+      !Coverage.Tuples.empty())
+    return false;
+  if (Targets)
+    for (uint64_t Target : Hints->second)
+      if (Ctx.width(TargetValue) == 64 || !(Target >> Ctx.width(TargetValue)))
+        Targets->insert(Target);
+  return true;
 }
 
 bool Specializer::projectRange(SymContext &Ctx, SymRef Predicate, SymRef Value,
@@ -3600,46 +3649,13 @@ bool Specializer::emitTargets(
   const auto Structural = finiteTargets(Ctx, TargetValue, Targets, TargetLimit);
   if (Structural != TargetSetResult::Exact) {
     Targets.clear();
-    bool HintsComplete = false;
-    const auto Hints = Refinement.TargetHints.find(
-        {Instruction.Origin.Address, Instruction.Origin.Mode});
-    if (Hints != Refinement.TargetHints.end() &&
-        Hints->second.size() <= TargetLimit && Ctx.width(TargetValue) <= 64) {
-      llvm::SmallVector<SymRef, 16> Cases;
-      for (uint64_t Target : Hints->second) {
-        if (Ctx.width(TargetValue) < 64 && Target >> Ctx.width(TargetValue))
-          continue;
-        auto Canonical = canonicalizeLowControlTarget(
-            Target, Instruction.Origin.Mode, Instruction.Origin.TargetMode,
-            Original.Inputs[0].Size);
-        if (!Canonical) {
-          llvm::consumeError(Canonical.takeError());
-          Cases.clear();
-          break;
-        }
-        if (Result.EvaluatedOperations >= Options.MaxOperations)
-          return fail(SpecializationStatus::BudgetExceeded,
-                      "indirect target hint work budget exhausted");
-        ++Result.EvaluatedOperations;
-        Cases.push_back(
-            Ctx.mkEq(TargetValue, Ctx.mkConst(Ctx.width(TargetValue), Target)));
-      }
-      if (!Cases.empty()) {
-        const auto Outside = Ctx.mkAnd(Path, Ctx.mkNot(Ctx.mkOr(Cases)));
-        const auto Coverage = enumerate(Ctx, Outside, {}, 1);
-        if (Failed)
-          return false;
-        if (Coverage.Status == FiniteValueStatus::Complete &&
-            Coverage.Tuples.empty()) {
-          for (uint64_t Target : Hints->second)
-            if (Ctx.width(TargetValue) == 64 ||
-                !(Target >> Ctx.width(TargetValue)))
-              Targets.insert(Target);
-          HintsComplete = true;
-          ++Result.ProvenControlTargetHints;
-        }
-      }
-    }
+    const bool HintsComplete =
+        proveTargetHintCoverage(Ctx, Instruction, Path, TargetValue,
+                                TargetLimit, Original.Inputs[0].Size, &Targets);
+    if (Failed)
+      return false;
+    if (HintsComplete)
+      ++Result.ProvenControlTargetHints;
     if (!HintsComplete) {
       auto Domain = enumerate(Ctx, Path, {TargetValue}, TargetLimit);
       if (Failed)
@@ -4311,15 +4327,27 @@ bool Specializer::evaluate(int Id) {
             KnownUnrootedReturnTarget
                 ? Ctx.mkConst(64, *KnownUnrootedReturnTarget)
                 : State.load(ReturnAddress, Stack.Size);
-        auto Targets = enumerate(Ctx, Exec.pathPredicate(), {ReturnValue},
-                                 Options.nativeReturnTargetLimit());
+        // A proposed target set is useful here too: the later indirect edge
+        // checker already proves its coverage, but this early native RET
+        // check used to enumerate the word before reaching that checker.
+        const bool HintedTargets =
+            !KnownUnrootedReturnTarget && !Ctx.asConst(ReturnValue) &&
+            proveTargetHintCoverage(
+                Ctx, Instruction, Exec.pathPredicate(), ReturnValue,
+                Options.nativeReturnTargetLimit(), Stack.Size);
         if (Failed)
           return false;
-        if (Targets.Status == FiniteValueStatus::Unknown)
+        FiniteValues Targets;
+        if (!HintedTargets)
+          Targets = enumerate(Ctx, Exec.pathPredicate(), {ReturnValue},
+                              Options.nativeReturnTargetLimit());
+        if (Failed)
+          return false;
+        if (!HintedTargets && Targets.Status == FiniteValueStatus::Unknown)
           return fail(SpecializationStatus::BudgetExceeded,
                       "native return-target proof exceeded its solver budget");
-        if (Targets.Status != FiniteValueStatus::Complete ||
-            Targets.Tuples.empty()) {
+        if (!HintedTargets && (Targets.Status != FiniteValueStatus::Complete ||
+                               Targets.Tuples.empty())) {
           NativeReturnStoreFailure =
               SawUnprovedNativeReturnStore && Displacement &&
               Frame.NativeReturnSlots.count(*Displacement);

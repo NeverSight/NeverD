@@ -24025,6 +24025,11 @@ finite tuple domain is exhausted. It replays both original paths, including
 an absolute address wrap, and refuses a predecessor that can write the live
 native return cell. Run `NeverDInterpreterSpecializationTests` when changing
 frame-relative range projection or the return-cell separation shortcut.
+`InterpreterSpecialization.NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration`
+checks that a proved candidate set can pass the physical RET gate before
+iterative word enumeration. A missing candidate requires the ordinary finite
+proof instead. It replays several selectors and compares charged solver
+queries.
 
 ## Runtime module resources and persistent buffers
 

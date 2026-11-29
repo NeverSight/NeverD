@@ -578,7 +578,10 @@ TEST(InterpreterTransferChain, FiniteFrameOffsetsSurviveOrdinaryNodeCuts) {
 TEST(InterpreterTransferChain, FrameOffsetJoinsKeepEveryPossibleWriteExtent) {
   for (bool Unknown : {false, true})
     for (uint16_t Width : {1, 8})
-      for (uint64_t Other : {0u, 4u, 8u}) {
+      for (uint64_t Other : {0u, 4u, 7u, 8u}) {
+        SCOPED_TRACE(testing::Message() << "unknown=" << Unknown
+                                       << " width=" << Width
+                                       << " offset=" << Other);
         Program P;
         const auto Flag = NdVar::reg(48, 1);
         P.add(Entry,
@@ -598,20 +601,31 @@ TEST(InterpreterTransferChain, FrameOffsetJoinsKeepEveryPossibleWriteExtent) {
         O.EntryFrameBounds = SpecializationEntryFrameBounds{-64, 8};
         O.RequireRestoredFrameAtReturn = true;
         O.ProveStoreReturnSlotSeparation = true;
-        const auto R = specializeInterpreter(P, {Entry}, O);
         const bool Safe = !Unknown && Other >= Width;
-        EXPECT_EQ(R.complete(), Safe) << R.Diagnostic;
-        if (!Safe) {
-          EXPECT_TRUE(R.Residual.Blocks.empty());
-          continue;
+        for (bool Widen : {false, true}) {
+          SCOPED_TRACE(Widen);
+          if (Widen)
+            O.MaxControlTuples = 1;
+          const auto R = specializeInterpreter(P, {Entry}, O);
+          if (!Safe) {
+            EXPECT_FALSE(R.complete());
+            EXPECT_TRUE(R.Residual.Blocks.empty());
+            continue;
+          }
+          if (Widen)
+            EXPECT_GT(R.RelationalWidenings, 0u);
+          // The tuple cap drops the exact offsets, not the separately proved
+          // range. A byte store can still be separated from the return cell.
+          // A wider store may need a tighter bound than the widened range.
+          if (!Widen || Width == 1)
+            ASSERT_TRUE(R.complete()) << R.Diagnostic;
+          if (!R.complete()) {
+            EXPECT_TRUE(R.Residual.Blocks.empty());
+            continue;
+          }
+          for (uint64_t Input : {0u, 1u, 255u})
+            EXPECT_EQ(execute(R.Residual, Input), 37u);
         }
-        for (uint64_t Input : {0u, 1u, 255u})
-          EXPECT_EQ(execute(R.Residual, Input), 37u);
-        O.MaxControlTuples = 1;
-        const auto Widened = specializeInterpreter(P, {Entry}, O);
-        EXPECT_FALSE(Widened.complete());
-        EXPECT_TRUE(Widened.Residual.Blocks.empty());
-        EXPECT_GT(Widened.RelationalWidenings, 0u);
       }
 }
 

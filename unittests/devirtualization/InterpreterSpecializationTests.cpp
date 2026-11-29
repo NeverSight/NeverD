@@ -5690,6 +5690,52 @@ TEST(InterpreterSpecialization,
   EXPECT_TRUE(Unbounded.Residual.Blocks.empty());
 }
 
+TEST(InterpreterSpecialization,
+     NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration) {
+  Provider P;
+  P.add(0x100, {op(NdOp::CALL, reg(0), {constant(0x200)})});
+  P.Code.at(0x100).NativeStackControl = SpecializationNativeStackControl::Call;
+  P.add(0x200,
+        {op(NdOp::INT_AND, reg(40), {reg(16), constant(15)}),
+         op(NdOp::INT_MULT, reg(48), {reg(40), constant(2)}),
+         op(NdOp::INT_ADD, reg(56), {reg(48), constant(0x101)}),
+         op(NdOp::STORE, {}, {reg(32), reg(56)})},
+        0x220);
+  P.add(0x220, {ret()});
+  P.Code.at(0x220).NativeStackControl =
+      SpecializationNativeStackControl::Return;
+  std::vector<uint64_t> Candidates;
+  for (uint64_t Selector = 0; Selector != 16; ++Selector) {
+    const uint64_t Target = 0x101 + 2 * Selector;
+    Candidates.push_back(Target);
+    P.add(Target, {op(NdOp::COPY, reg(0), {constant(Selector)}), ret()});
+  }
+
+  auto Options = ordinaryReturnOptions();
+  Options.DiscoverControlState = false;
+  Options.MaxNativeReturnTargets = 16;
+  const auto Enumerated = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Enumerated.complete()) << Enumerated.Diagnostic;
+
+  Options.ControlTargetHints = {{{0x220}, Candidates}};
+  const auto Hinted = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Hinted.complete()) << Hinted.Diagnostic;
+  EXPECT_LT(Hinted.SolverQueries, Enumerated.SolverQueries);
+  for (uint64_t Selector : {0u, 7u, 15u}) {
+    WideByteOracle Actual(llvm::endianness::little);
+    Actual.word(reg(16), Selector);
+    Actual.word(reg(32), 0x1008);
+    ASSERT_TRUE(Actual.run(Hinted.Residual)) << Actual.Diagnostic;
+    EXPECT_EQ(Actual.number(reg(0)), Selector);
+    EXPECT_EQ(Actual.number(reg(32)), 0x1008u);
+  }
+
+  Options.ControlTargetHints.front().Targets.pop_back();
+  const auto Missing = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Missing.complete()) << Missing.Diagnostic;
+  EXPECT_EQ(Missing.ProvenControlTargetHints, 0u);
+}
+
 TEST(InterpreterSpecialization, ProducerHintRetainsProvedFrameBytes) {
   Provider P;
   P.add(0x100,
