@@ -475,6 +475,9 @@ private:
   bool validImageRanges(llvm::ArrayRef<ExceptionAddressRange> Ranges);
   /// Source object borrows and runtime construction cannot own registration,
   /// saved-stack, exception-pointer, realigned-anchor or cookie storage.
+  bool hasReadableCallerWord(const Domain &State, const BlockFacts &Facts,
+                             const LowInstructionBoundary &Boundary,
+                             const LowOp &Call, size_t OpIndex);
   bool frameObjectIsDisjointFromAdministration(int64_t Begin,
                                                int64_t End) const;
   std::optional<RegistrationObjectExtent>
@@ -567,12 +570,10 @@ private:
   std::map<std::pair<va_t, int>, FrameValue> FrameValues;
 
   std::map<va_t, uint32_t> CalleeIndices;
-  std::map<std::pair<va_t, bool>, uint32_t> StackPops;
+  std::map<std::pair<va_t, bool>, const RegistrationCalleeStackContract *>
+      StackContracts;
   std::map<std::pair<va_t, int>, va_t> StackImportLoads;
   std::set<va_t> StackImportSlots;
-  std::set<va_t> StackBindingCallees;
-  std::set<va_t> StackImportVeneers;
-  std::set<std::pair<va_t, bool>> StackBindingPreservers;
   std::map<std::pair<va_t, bool>, RegistrationLocalUnwindContract>
       LocalUnwindTargets;
   std::set<va_t> LocalUnwindImportSlots;
