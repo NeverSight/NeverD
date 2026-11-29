@@ -24,11 +24,12 @@ ABIS = {
 MODES = ("section", "inplace")
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
-                   "pic-saved-replacement": "c-call-upgrade-pic"}
+                   "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade"}
 PRODUCT_VERSION = 22
 O32_FP_FLAGS = {"fpxx": ("-mfpxx",), "fp64": ("-mfp64", "-modd-spreg"),
                 "fp64a": ("-mfp64", "-mno-odd-spreg")}
 FP_INPUTS = ("caller.o", "start.o", "compare.o", "calc.o")
+FP_UPGRADE_INPUTS = ("start.o", "caller.o", "calc.o")
 STARTUP = """
     .set noreorder
     SET_NOAT
@@ -336,7 +337,7 @@ def calculator(profile, updated):
     return ir.replace("shl i32 %x, 1", "mul i32 %x, 9").replace("ADJUST", "3")
 
 
-def layout(profile, section, *, split_entry=False):
+def layout(profile, section, *, split_entry=False, fp_upgrade=False):
     base = 0x120000000 if profile.high_address else 0x400000
     map_headers = profile.linkage == "entry-stack" or profile.fp_select
     headers = ""
@@ -368,13 +369,19 @@ def layout(profile, section, *, split_entry=False):
   .data :""")
     elif profile.tls_model:
         script = script.replace("  .data :", "  .tdata : { *(.tdata*) }\n  __tls_image = ADDR(.tdata);\n  .data :")
+    old_calc = "*(.text.calc)"
+    if fp_upgrade:
+        # A 16-bit callee end can change the phase of LLD's instruction fill.
+        # Reserve the original input slot with uniform padding in its source layout.
+        old_calc = ". = ALIGN(256); *(.text.calc) FILL(0); . = ALIGN(256);"
+        script += "\nSECTIONS { .comment 0 : { *(.comment) . = ALIGN(64); } } INSERT AFTER .mdebug.abi32;\n"
     return (script.replace("BASE_ADDRESS", hex(base + (0x100000 if section else 0)))
             .replace("PROGRAM_HEADERS", headers)
             .replace("ENTRY_SEGMENT", ":startup" if headers else "")
             .replace("DATA_SEGMENT", ":data" if headers else "")
             .replace("RESERVE", ". = ADDR(.text) + 0x100;" if profile.shrinking else "")
             .replace("FILL", "=0" if profile.shrinking else "")
-            .replace("OLD_CALC", "" if section else "*(.text.calc)")
+            .replace("OLD_CALC", "" if section else old_calc)
             .replace("NEW_CALC", calc if section else ""))
 
 
@@ -411,6 +418,12 @@ def compile_arithmetic_object(args, build, profile, filename, ir, *, pic=False):
 
 
 def assemble_startup(args, build, profile):
+    if profile.o32_fp_abi:
+        # Assemble with Clang so the startup object carries the same FPR ABI as C.
+        run([args.clang, "--target=" + profile.triple, "-march=" + profile.cpu, "-mabi=32",
+             "-mno-abicalls", *O32_FP_FLAGS[profile.o32_fp_abi], "-x", "assembler",
+             "-c", "-", "-o", build / "start.o"], source=startup(profile))
+        return
     target = [f"-mcpu={profile.cpu}", f"-target-abi={profile.abi}"]
     if not profile.c_pic:
         target.append("-mattr=+noabicalls")
@@ -434,13 +447,7 @@ def c_target_flags(profile):
 def build_fp_select_objects(args, build, profile):
     sources = FIXTURES / "fp_select"
     entry = replace(profile, isa="classic")
-    if profile.o32_fp_abi:
-        # Clang gives the assembly object the same CPR1 width and GNU FP ABI as C.
-        run([args.clang, "--target=" + entry.triple, "-march=" + entry.cpu, "-mabi=32",
-             "-mno-abicalls", *O32_FP_FLAGS[profile.o32_fp_abi], "-x", "assembler",
-             "-c", "-", "-o", build / "start.o"], source=startup(entry))
-    else:
-        assemble_startup(args, build, entry)
+    assemble_startup(args, build, entry)
     compare_flags = ["-DCHECK_FP_CONDITION_MOVES"] if profile.o32_fp_abi else []
     for name, source, target, extra in (("caller.o", "start.c", entry, []),
                                         ("compare.o", "compare.c", profile, []),
@@ -448,6 +455,25 @@ def build_fp_select_objects(args, build, profile):
                                         ("updated.o", "calc.c", profile, ["-DINVERT"])):
         run([args.clang, *c_target_flags(target), *compare_flags, *extra, "-c", sources / source, "-o", build / name])
     return list(FP_INPUTS)
+
+
+def build_fp_compare_upgrade(old, new, build, profile):
+    sources = FIXTURES / "fp_select"
+    caller = replace(profile, isa="classic")
+    assemble_startup(old, build, caller)
+    run([old.clang, *c_target_flags(caller), "-c", sources / "upgrade_start.c", "-o", build / "caller.o"])
+    flags = c_target_flags(profile)
+    run([old.clang, *flags, "-c", sources / "upgrade_calc.c", "-o", build / "calc.o"])
+    run([new.clang, *flags, "-DNEW_CALLEE", "-c", sources / "upgrade_calc.c", "-o", build / "updated.o"])
+    features = ["+micromips"] if profile.isa == "micromips" else []
+    if profile.o32_fp_abi != "fpxx":
+        features.append("+fp64")
+    attributes = ["--mattr=" + ",".join(features)] if features else []
+    assembly = subprocess.check_output([new.objdump, "-d", "--disassemble-symbols=calc", "--mcpu=" + profile.cpu,
+                                        *attributes, build / "updated.o"], text=True, timeout=60).split()
+    if "c.olt.s" not in assembly or "movt.d" not in assembly:
+        raise ValueError(f"{profile.name}: replacement lacks the expected floating-point compare and move")
+    return FP_UPGRADE_INPUTS
 
 
 def build_entry_stack_objects(args, build, profile):
@@ -579,6 +605,8 @@ def check_partial_link_order(neverd, old_lld, new_lld, manifest, out):
 
 
 def c_call_upgrade_profiles(suite):
+    if suite == "o32-fp-compare-upgrade":
+        return [p for p in profiles(22) if p.o32_fp_abi]
     if suite == "c-call-upgrade-pic":
         return [p for p in profiles(17) if p.c_pic and not p.saved_assembly]
     # r16 also supports direct MIPS16 objects for this cross-unit C caller.
@@ -615,13 +643,14 @@ def qualify_upgrade(args):
         suffix = ".exe" if (directory / "ld.lld.exe").is_file() else ""
         return argparse.Namespace(clang=directory / ("clang" + suffix), mc=directory / ("llvm-mc" + suffix),
                                   llc=directory / ("llc" + suffix), lld=directory / ("ld.lld" + suffix),
-                                  readobj=directory / ("llvm-readobj" + suffix))
+                                  readobj=directory / ("llvm-readobj" + suffix), objdump=directory / ("llvm-objdump" + suffix))
 
     old, new = tools_in(args.original_tools.resolve()), tools_in(args.tools.resolve())
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     results, object_hashes = {}, {}
     suite = C_CALL_UPGRADES.get(args.c_calls)
+    fp_upgrade = args.c_calls == "fp-compare"
     saved_replacement = args.c_calls in ("saved-replacement", "pic-saved-replacement")
     cases = c_call_upgrade_profiles(suite) if suite else profiles(1)
     with tempfile.TemporaryDirectory(prefix="mips upgrade ") as temp:
@@ -630,14 +659,17 @@ def qualify_upgrade(args):
             out = root / profile.name
             build.mkdir()
             out.mkdir(exist_ok=True)
-            if args.c_calls:
+            if fp_upgrade:
+                objects = build_fp_compare_upgrade(old, new, build, profile)
+            elif args.c_calls:
                 objects = build_c_call_objects(old, build, profile, replacement_clang=new.clang,
                                                replacement_flags=SAVED_ASSEMBLY_FLAGS if saved_replacement else (),
                                                size_loop=profile.c_pic)
             else:
                 objects = build_upgrade_objects(old, new, build, out, profile, args.partial_link, args.archive_tool)
             for separate, name in ((False, "base.ld"), (True, "section.ld")):
-                write(build / name, layout(profile, separate))
+                write(build / name, layout(profile, separate, split_entry=separate and fp_upgrade,
+                                           fp_upgrade=fp_upgrade))
             original = out / "original.elf"
             run([old.lld, "-static", "-T", build / "base.ld", "-o", original, *(build / p for p in objects)])
             manifest = build / "manifest.json"
@@ -690,8 +722,8 @@ def qualify_upgrade(args):
                     if digest(target) != previous:
                         raise ValueError(f"{profile.name}: rejected linker option changed the prior output")
             results[profile.name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
-            if profile.c_pic:
-                object_hashes[profile.name] = save_profile_objects(build, out, profile)
+            if profile.c_pic or profile.o32_fp_abi:
+                object_hashes[profile.name] = save_profile_objects(build, out, profile, fp_inputs=objects)
     # Existing upgrade archives use the original six-profile format.
     products = ({"version": PRODUCT_VERSION, "suite": suite, "profiles": results, "objects": object_hashes}
                 if suite else results)
@@ -792,10 +824,10 @@ def qualify_named_inputs(args, build, out, profile, expected):
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
 
 
-def save_profile_objects(build, out, profile):
+def save_profile_objects(build, out, profile, *, fp_inputs=FP_INPUTS):
     names = ["caller.o", "calc.o"]
     if profile.o32_fp_abi:
-        names = [*FP_INPUTS, "updated.o"]
+        names = [*fp_inputs, "updated.o"]
     elif profile.linkage == "entry-stack":
         names.append("start.o")
     if profile.c_pic or profile.linkage in ("relocation-bounds", "branch-slots", "entry-stack"):
@@ -1185,7 +1217,8 @@ def execute(args):
             original, updated = 41, 73
         if profile.o32_fp_abi:
             inputs = object_hashes[profile.name]
-            if set(inputs) != {*FP_INPUTS, "updated.o"}:
+            expected_inputs = FP_UPGRADE_INPUTS if suite == "o32-fp-compare-upgrade" else FP_INPUTS
+            if set(inputs) != {*expected_inputs, "updated.o"}:
                 raise ValueError(f"{profile.name}: unexpected floating-point object set")
             for obj, expected_hash in inputs.items():
                 path = root / profile.name / obj
@@ -1232,7 +1265,7 @@ def execute(args):
                     source.seek(inplace["offset"] + inplace["size"])
                     if source.read(unused) != nop * (unused // 2):
                         raise ValueError(f"{profile.name}: incorrect MIPS16 padding after the new function")
-        elif suite == "c-call-upgrade-pic" and profile.isa != "classic":
+        elif (suite == "c-call-upgrade-pic" and profile.isa != "classic") or suite == "o32-fp-compare-upgrade":
             sizes_match = sizes[0] == sizes[1] <= old["size"]
             if sizes_match and sizes[1] < old["size"]:
                 unused = old["size"] - sizes[1]
@@ -1281,7 +1314,7 @@ if __name__ == "__main__":
     upgrade.add_argument("--original-tools", required=True, type=Path)
     upgrade.add_argument("--tools", required=True, type=Path)
     upgrade.add_argument("--c-calls", nargs="?", const="direct", choices=C_CALL_UPGRADES,
-                         help="keep direct C objects and use a direct, saved-assembly or PIC saved-assembly replacement")
+                         help="relink previous C inputs with a direct, saved-assembly, PIC, or o32 floating-point replacement")
     upgrade.add_argument("--archive-tool", type=Path,
                          help="use fork llvm-ar to check lazy member selection during a partial link")
     runtime = commands.add_parser("execute")

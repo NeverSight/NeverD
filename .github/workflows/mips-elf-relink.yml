@@ -119,7 +119,7 @@ jobs:
             -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
             -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
             -DLLVM_PARALLEL_LINK_JOBS=1 "${args[@]}"
-          cmake --build build-tools --parallel 4 --target clang llc llvm-mc llvm-ar llvm-readobj lld
+          cmake --build build-tools --parallel 4 --target clang llc llvm-mc llvm-ar llvm-objdump llvm-readobj lld
       - name: Build the native CLI with the published fork SDK
         env:
           CC: ${{ matrix.cc }}
@@ -187,7 +187,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           mkdir current-tools current-llvm
           git -C toolchain-src archive HEAD clang/lib/Headers libunwind | tar -x -C current-llvm
-          for tool in clang llc ld.lld llvm-ar llvm-mc llvm-readobj; do
+          for tool in clang llc ld.lld llvm-ar llvm-mc llvm-objdump llvm-readobj; do
             cp -L "build-tools/bin/$tool$suffix" "current-tools/$tool$suffix"
           done
           for release in r21 r20 r19 r18 r17 r16 r15 r14 r13; do
@@ -223,6 +223,9 @@ jobs:
               build-tools/bin/clang$suffix --version | tee "$root/clang.txt"
               grep -F "$producer_url $revision" "$root/clang.txt"
               python scripts/check_mips_elf_relink.py upgrade --root "$root-c" --c-calls "$c_calls" "${args[@]}"
+            fi
+            if [[ "$release" == r21 ]]; then
+              python scripts/check_mips_elf_relink.py upgrade --root "$root-fp" --c-calls fp-compare "${args[@]}"
             fi
             if [[ "$release" == r19 || "$release" == r20 || "$release" == r21 ]]; then
               cxx_args=()
@@ -276,7 +279,7 @@ jobs:
               /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-$release-cxx" \
                 --original-clang-version "$dir/from-$release/clang.txt"
             done
-            for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c" "$dir/from-r20-c" "$dir/from-r21-c"; do
+            for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c" "$dir/from-r20-c" "$dir/from-r21-c" "$dir/from-r21-fp"; do
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
             done
             /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$dir/from-r14-partial" --partial-link

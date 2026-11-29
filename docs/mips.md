@@ -368,6 +368,16 @@ and each linked executable. The fork CPU models run every FPXX executable
 with both paired 32-bit and native 64-bit floating-point registers. QEMU
 independently runs all three classic MIPS variants.
 
+The r21 upgrade also retains the original startup object, classic caller and
+o32 ELF for those 12 configurations. The old callee selects a double by
+the sign bit of the input. The r22 replacement selects the first double
+if the comparison is unordered or the first input is greater than or equal
+to the second. The check disassembles the replaced function and requires its
+single-precision comparison and double-precision conditional move. Both
+placements run signed zeros, NaN payloads, infinities and subnormals and
+must match a direct r22 link. The original linker script reserves the
+callee slot with zero fill and aligns the nonloaded producer section.
+
 The cross-object arithmetic programs exercise their own stack, function pointer, ELF
 global pointer, 64-bit data and arguments beyond the register argument area.
 The replacement and its classic helper each read the initialized 64-bit
