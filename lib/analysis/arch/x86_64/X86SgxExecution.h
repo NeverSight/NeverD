@@ -54,7 +54,7 @@ public:
     ReadSSP64,
     ReadPKRU,
     WritePKRU,
-    MissingEndBranch,
+    EnclaveDebugBreak,
     RelativeCall,
     IndirectBranch,
     NearReturn,
@@ -63,8 +63,15 @@ public:
   static std::optional<RegisterOp>
   registerOperation(llvm::ArrayRef<uint8_t> Bytes,
                     const translate::X86PagedMemory &Memory, uint8_t CPL);
+  static bool missingEndBranch(const X86ModeState &State,
+                               const translate::X86PagedMemory &Memory,
+                               llvm::ArrayRef<uint8_t> Bytes);
+  static llvm::Expected<bool>
+  checkIndirectTarget(X86ModeState &State, translate::X86PagedMemory &Memory,
+                      llvm::ArrayRef<uint8_t> Bytes, bool Fetched,
+                      X86ModeExecutionResult &Result, X86EventKind &FaultKind);
   static bool permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes, uint64_t PC,
-                                 const translate::X86SgxCETState &CET);
+                                 const translate::X86SgxMemory &EPC);
   static llvm::Expected<X86ModeExecutionResult>
   executeRegister(X86ModeState &S, translate::X86PagedMemory &Memory,
                   llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,

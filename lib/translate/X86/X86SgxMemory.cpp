@@ -205,10 +205,6 @@ llvm::Error X86SgxMemory::bindCET(X86SgxCETState State) {
   const auto Allowed =
       Features.cetMask() |
       (Features.IndirectBranchTracking ? (Tracker | ~uint64_t{4095}) : 0);
-  if ((State.UserCET & (X86SgxCETState::IBT | X86SgxCETState::Legacy)) ==
-      (X86SgxCETState::IBT | X86SgxCETState::Legacy))
-    return invalid(
-        "user IBT legacy targets require a bitmap execution binding");
   if (Running || !Features.cetMask() || (State.UserCET & ~Allowed) ||
       (State.UserCET & Tracker) == Tracker ||
       (!Features.ShadowStack && State.SSP))

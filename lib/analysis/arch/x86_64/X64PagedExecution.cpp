@@ -600,7 +600,7 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
   if ((Memory.controls().CR4 & (uint64_t{1} << 23)) &&
       (!Memory.sgxMemory() || !Memory.sgxMemory()->cet() ||
        !detail::X86SgxExecution::permitsOrdinaryCET(
-           Bytes, Address, *Memory.sgxMemory()->cet())))
+           Bytes, Address, *Memory.sgxMemory())))
     return invalid(
         "paged instruction requires an explicit enabled-CET execution binding");
   auto Valid = validate(State, Address, Validate, PagingAddressBits,

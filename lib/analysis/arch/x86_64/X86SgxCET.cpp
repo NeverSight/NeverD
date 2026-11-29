@@ -8,6 +8,7 @@
 /// its verified physical address for AEX, even if subsequent paging changes.
 //===----------------------------------------------------------------------===//
 
+#include "X64EncluEncoding.h"
 #include "X86ModeState.h"
 #include "X86SgxExecution.h"
 
@@ -20,14 +21,78 @@ namespace neverd::analysis::detail {
 using namespace translate;
 namespace le = llvm::support::endian;
 
+namespace {
+constexpr uint8_t End64[]{0xf3, 0x0f, 0x1e, 0xfa};
+
+bool debugBreak(llvm::ArrayRef<uint8_t> Bytes) {
+  return Bytes.size() == 1 && (Bytes[0] == 0xcc || Bytes[0] == 0xf1);
+}
+} // namespace
+
+bool X86SgxExecution::missingEndBranch(const X86ModeState &S,
+                                       const X86PagedMemory &M,
+                                       llvm::ArrayRef<uint8_t> Bytes) {
+  const auto &EPC = *M.sgxMemory();
+  constexpr auto Waiting = X86SgxCETState::IBT | X86SgxCETState::Tracker;
+  if (modeCPL(S, M.controls()) != 3 || !(M.controls().CR4 & (1u << 23)) ||
+      !EPC.CET || (EPC.CET->UserCET & Waiting) != Waiting ||
+      Bytes == llvm::ArrayRef(End64))
+    return false;
+  // Intel SDM 1, 18.3.5; inside an opt-out enclave the violation comes first.
+  if (debugBreak(Bytes) && !EPC.suppressesEnclaveDebug())
+    return false;
+  // ENCLU's entry checks leave the outside tracker waiting if ERESUME faults.
+  return !(uint32_t(modeRegisters(S).GPR[0]) == 3 && EPC.enabled() &&
+           !(M.controls().CR0 & 8) && !(S.SMM && S.SMM->Active) &&
+           x64EncluEncoding(Bytes) == X64EncluForm::Transfer);
+}
+
+llvm::Expected<bool> X86SgxExecution::checkIndirectTarget(
+    X86ModeState &S, X86PagedMemory &M, llvm::ArrayRef<uint8_t> Bytes,
+    bool Fetched, X86ModeExecutionResult &Out, X86EventKind &FaultKind) {
+  if (!Fetched) {
+    auto Ready = fetchX86SystemInstruction(S, M, Bytes, {}, Out, FaultKind);
+    if (!Ready || !*Ready)
+      return Ready;
+  }
+  auto &EPC = *M.sgxMemory();
+  auto &Config = EPC.CET->UserCET;
+  if (Config & X86SgxCETState::Legacy) {
+    // Intel SDM 1, 18.3.6. The bitmap is indexed relative to the ELRANGE
+    // inside the enclave and by the low 48/57 linear-address bits outside.
+    const uint64_t Offset =
+        modeRegisters(S).PC - (EPC.active() ? EPC.active()->Base : 0);
+    const unsigned Bits = (M.controls().CR4 & 0x1000) ? 57 : 48;
+    const uint64_t Address =
+        (Config & ~uint64_t{4095}) +
+        ((Offset & llvm::maskTrailingOnes<uint64_t>(Bits)) >> 15);
+    uint8_t Bitmap = 0;
+    auto Read = M.load({Address, MemoryAccessKind::Read, 3},
+                       llvm::MutableArrayRef(&Bitmap, 1));
+    if (!Read)
+      return Read.takeError();
+    if (!recordAccess(Out, *Read))
+      return false;
+    if (Bitmap & (1u << ((Offset >> 12) & 7))) {
+      Config &= ~X86SgxCETState::Tracker;
+      if (!(Config & X86SgxCETState::SuppressDisable))
+        Config |= X86SgxCETState::Suppress;
+      return true;
+    }
+  }
+  Out.Exception =
+      X86MemoryException{21, uint32_t(3 | (EPC.active() ? 0x8000 : 0)), {}};
+  return false;
+}
+
 bool X86SgxExecution::permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes,
-                                         uint64_t PC,
-                                         const X86SgxCETState &CET) {
+                                         uint64_t PC, const X86SgxMemory &EPC) {
+  const auto &CET = *EPC.cet();
   if (!(CET.UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT)))
     return true;
   if ((CET.UserCET & X86SgxCETState::IBT) &&
       (CET.UserCET & X86SgxCETState::Tracker))
-    return false;
+    return !EPC.active() && debugBreak(Bytes);
   Decoder D;
   DecodedInsn Insn{};
   if (!D.init(Arch::X64) ||
@@ -75,15 +140,13 @@ bool X86SgxExecution::permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes,
 std::optional<X86SgxExecution::RegisterOp>
 X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
                                    const X86PagedMemory &M, uint8_t CPL) {
-  static constexpr uint8_t End64[]{0xf3, 0x0f, 0x1e, 0xfa};
   const auto &EPC = *M.sgxMemory();
   const bool User = CPL == 3 && EPC.cet().has_value();
   const bool CET = M.controls().CR4 & (uint64_t{1} << 23);
   if (User && Bytes == llvm::ArrayRef(End64))
     return RegisterOp::EndBranch;
-  if (User && CET && (EPC.cet()->UserCET & X86SgxCETState::IBT) &&
-      (EPC.cet()->UserCET & X86SgxCETState::Tracker))
-    return RegisterOp::MissingEndBranch;
+  if (User && CET && EPC.hasRunningThread() && debugBreak(Bytes))
+    return RegisterOp::EnclaveDebugBreak;
   if (User && llvm::is_contained(Bytes, uint8_t{0x0f}) &&
       (llvm::is_contained(Bytes, uint8_t{0xf3}) ||
        llvm::is_contained(Bytes, uint8_t{0xf6}))) {
@@ -154,9 +217,12 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::executeRegister(
   case RegisterOp::IndirectBranch:
   case RegisterOp::NearReturn:
     return cetBranch(S, M, Bytes, Op, Progress, std::move(Out));
-  case RegisterOp::MissingEndBranch:
-    Out.Exception =
-        X86MemoryException{21, uint32_t(3 | (EPC.active() ? 0x8000 : 0)), {}};
+  case RegisterOp::EnclaveDebugBreak:
+    Out.Exception = X86MemoryException{uint8_t(EPC.suppressesEnclaveDebug() ? 6
+                                               : Bytes[0] == 0xcc ? 3
+                                                                  : 1),
+                                       0,
+                                       {}};
     return Out;
   case RegisterOp::EndBranch:
     if ((M.controls().CR4 & (1u << 23)) &&
@@ -225,11 +291,10 @@ llvm::Expected<bool> X86SgxExecution::prepareCET(
     return GP();
   if (!(Config & (X86SgxCETState::Shadow | X86SgxCETState::IBT)))
     return true;
+  Incoming.UserCET = Config;
   if ((Config & (X86SgxCETState::IBT | X86SgxCETState::Legacy)) ==
       (X86SgxCETState::IBT | X86SgxCETState::Legacy))
-    return llvm::createStringError("legacy indirect-branch targets require a "
-                                   "legacy bitmap execution binding");
-  Incoming.UserCET = Config;
+    Incoming.UserCET += Enclave.Base + Bitmap;
   constexpr unsigned SlotSize = 16;
   const uint64_t Offset = le::read64le(TCS.Bytes.data() + 72);
   if ((Offset & (SlotSize - 1)) || Offset > Enclave.Size - SlotSize ||

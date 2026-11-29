@@ -45,6 +45,8 @@ struct X86ModeContinuation {
   uint64_t EnclaveGeneration = 0;
   bool AttemptConsumed = false;
   bool PendingSystemFetch = false;
+  // A bitmap check and the original instruction share one charged attempt.
+  std::optional<bool> IBTAttemptReported;
   X86InterruptRouter *PendingRouter = nullptr;
   uint32_t PendingAPICID = 0;
   bool SoftwareINT = false;
@@ -126,6 +128,11 @@ std::optional<bool> systemLockPrefix(llvm::ArrayRef<uint8_t> Bytes,
 }
 
 void reportReceipts(detail::X86ModeContinuation &P, X86ModeExecutionResult &R) {
+  if (P.IBTAttemptReported) {
+    R.InstructionAttempted = !*P.IBTAttemptReported;
+    P.IBTAttemptReported = true;
+    P.AttemptConsumed = true;
+  }
   if (R.InstructionCompleted) {
     R.InstructionCompleted = !P.CompletionReported;
     P.CompletionReported = true;
@@ -501,6 +508,21 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I,
   SystemOp Op = SystemOp::Halt;
   const bool Long64 = *Mode == X86ExecutionMode::Long64;
   if (Long64 && Memory.sgxMemory()) {
+    if (detail::X86SgxExecution::missingEndBranch(S, Memory, Binding.Bytes)) {
+      X86EventKind Kind = X86EventKind::Fault;
+      auto Allowed = detail::X86SgxExecution::checkIndirectTarget(
+          S, Memory, Binding.Bytes, P->AttemptConsumed, R, Kind);
+      if (!Allowed)
+        return Allowed.takeError();
+      if (R.InstructionAttempted && !P->IBTAttemptReported)
+        P->IBTAttemptReported.emplace(false);
+      P->PendingSystemFetch = R.Status == X86LegacyExecutionStatus::BackingFault;
+      if (!*Allowed)
+        return FinishSystem(std::move(R), Kind);
+      // Restart at this RIP without polling interrupt producers or consuming
+      // another unit of the caller's budget, even across a backing repair.
+      P->AttemptConsumed = false;
+    }
     if (auto Register = detail::X86SgxExecution::registerOperation(
             Binding.Bytes, Memory, detail::modeCPL(S, Memory.controls()))) {
       X86EventKind Kind = X86EventKind::Fault;

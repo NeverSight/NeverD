@@ -64,6 +64,10 @@ TEST_F(X86ModeSgxThreadTest,
       llvm::cantFail(Ex.interrupt(Machine, X86EventKind::Interrupt, 0x40));
   ASSERT_TRUE(IRQ.EventAccepted) << IRQ.OwnerError;
   ASSERT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{0, OutsideSSP}));
+  // User code resumes directly at ENCLU while its outside IBT tracker waits.
+  const X86SgxCETState AwaitResume{
+      X86SgxCETState::IBT | X86SgxCETState::Tracker, OutsideSSP};
+  llvm::cantFail(Memory->sgxMemory()->bindCET(AwaitResume));
   Machine = User;
   auto &R = Machine.Core.Core.Core.Core.Core.Core;
   R.GPR[0] = 3;
@@ -84,7 +88,7 @@ TEST_F(X86ModeSgxThreadTest,
   R.GPR[3] = 0x1800;
   Budget = 1;
   ASSERT_EQ(llvm::cantFail(Ex.run(Machine, Program, Budget)).Completions, 1u);
-  EXPECT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{0, OutsideSSP}));
+  EXPECT_EQ(Memory->sgxMemory()->cet(), AwaitResume);
 }
 
 TEST_F(X86ModeSgxThreadTest, FreshShadowStackLinksRestoresAndChecksItsTokens) {
@@ -345,5 +349,138 @@ TEST_F(X86ModeSgxThreadTest,
       EXPECT_EQ(R.GPR[4], SP);
       EXPECT_EQ(Memory->sgxMemory()->cet()->SSP, SSP);
     }
+  }
+}
+
+TEST_F(X86ModeSgxThreadTest,
+       LegacyBitmapRestartsTheOriginalTargetWithOneAttempt) {
+  namespace le = llvm::support::endian;
+  enum class Case {
+    Suppress,
+    TrackAgain,
+    Denied,
+    PageFault,
+    Repair,
+    OptInBreak,
+    OptOutBreak
+  };
+  for (auto C :
+       {Case::Suppress, Case::TrackAgain, Case::Denied, Case::PageFault,
+        Case::Repair, Case::OptInBreak, Case::OptOutBreak}) {
+    SCOPED_TRACE(unsigned(C));
+    startThread();
+    Features.CETIndirectBranch = true;
+    Controls.CR4 |= 1u << 23;
+    const bool Break = C == Case::OptInBreak || C == Case::OptOutBreak;
+    le::write64le(Secs.Bytes.data() + 48,
+                  (Break ? 7 : 5) | X86SgxFeatures::CET);
+    le::write64le(TCS.Bytes.data() + 8, C == Case::OptInBreak);
+    const uint64_t Config =
+        X86SgxCETState::IBT | X86SgxCETState::Legacy |
+        (C == Case::TrackAgain ? X86SgxCETState::SuppressDisable : 0);
+    Secs.Bytes[32] = Config;
+    le::write64le(Secs.Bytes.data() + 24, Next.Linear - Base);
+    le::write32le(Secs.Bytes.data() + 20, 2);
+    le::write64le(TCS.Bytes.data() + 72, 0x4040);
+    X86SgxPage Save{.Physical = Base + 0x4000,
+                    .Linear = Base + 0x4000,
+                    .OwnerSECS = Root,
+                    .Type = X86SgxPageType::ShadowRest,
+                    .Permissions =
+                        MemoryPermission::Read | MemoryPermission::Write};
+    Next.Bytes[0] =
+        C == Case::Denied || Break ? 0 : 2; // Page 1 within the enclave.
+    if (C == Case::PageFault)
+      Next.Permissions = MemoryPermission::None;
+    privateInstruction(0, {0x41, 0xff, 0xe2}); // JMP R10
+    if (Break)
+      privateInstruction(32, {0xcc}); // INT3 in WAIT_FOR_ENDBRANCH
+    else
+      privateInstruction(32, {0x41, 0xff, 0xe3}); // JMP R11
+    privateInstruction(64, {0xf3, 0x0f, 0x1e, 0xfa});
+    const uint64_t PTE = 0x13000 + 8 * (Next.Linear / 4096);
+    const auto Perm = RAM.Memory.front().Permissions;
+    if (C == Case::Repair) {
+      put(0x12000, 0x13007);
+      for (unsigned I = 0; I != 80; ++I)
+        put(0x13000 + I * 8, I * 4096 | 7);
+      const auto Original = RAM.Memory.front().Bytes;
+      RAM.Memory.front().Bytes.resize(PTE);
+      RAM.Memory.push_back(
+          {PTE + 8, Perm, 0, {Original.begin() + PTE + 8, Original.end()}});
+    }
+    X86SgxFeatures F;
+    F.CPInfo = F.IndirectBranchTracking = true;
+    auto EPC = llvm::cantFail(
+        X86SgxMemory::create({Secs, TCS, Code, Previous, Next, Save}, {}, F));
+    llvm::cantFail(EPC->bindX87({}, 3));
+    llvm::cantFail(EPC->bindCET({}));
+    Memory = llvm::cantFail(
+        X86PagedMemory::createWithSgx(RAM, Features, Controls, std::move(EPC)));
+    auto &R = Machine.Core.Core.Core.Core.Core.Core;
+    R.GPR[10] = Code.Linear + 32;
+    R.GPR[11] = Code.Linear + 64;
+    auto Step = [&](uint64_t &Budget) {
+      X86ModeExecution Ex(*Memory, Options);
+      return llvm::cantFail(Ex.run(Machine, Program, Budget));
+    };
+    uint64_t Budget = 2;
+    ASSERT_EQ(Step(Budget).Completions, 2u);
+    const uint64_t Waiting = Next.Linear | Config | X86SgxCETState::Tracker;
+    ASSERT_EQ(Memory->sgxMemory()->cet()->UserCET, Waiting);
+    Budget = 1;
+    auto Checked = Step(Budget);
+    EXPECT_EQ(Checked.Attempts, 1u);
+    EXPECT_EQ(Budget, 0u);
+    if (C == Case::Repair) {
+      ASSERT_EQ(Checked.Status, X86LegacyExecutionStatus::BackingFault);
+      ASSERT_EQ(Memory->sgxMemory()->cet()->UserCET, Waiting);
+      ASSERT_TRUE(Machine.Pending);
+      Checked = Step(Budget);
+      EXPECT_EQ(Checked.Attempts, 0u);
+      EXPECT_EQ(Checked.Status, X86LegacyExecutionStatus::BackingFault);
+      auto Fixed = RAM;
+      Fixed.Memory = Memory->physicalMemory().snapshotMemoryRegions();
+      std::vector<uint8_t> Entry(8);
+      le::write64le(Entry.data(), Next.Physical | 7);
+      Fixed.Memory.push_back({PTE, Perm, 0, std::move(Entry)});
+      Memory = llvm::cantFail(X86PagedMemory::createWithSgx(
+          Fixed, Features, Memory->controls(), Memory->sgxBank()));
+      Checked = Step(Budget);
+      EXPECT_EQ(Checked.Attempts, 0u);
+      EXPECT_FALSE(Machine.Pending);
+    }
+    if (C == Case::Denied || C == Case::PageFault || Break) {
+      ASSERT_EQ(Checked.DeliveredVector, C == Case::PageFault    ? 14u
+                                         : C == Case::OptInBreak ? 3u
+                                                                 : 21u)
+          << Checked.OwnerError;
+      if (C == Case::Denied || C == Case::OptOutBreak)
+        EXPECT_EQ(word(bytes(*Memory), R.GPR[4], 8), 0x8003u);
+      else if (C == Case::PageFault)
+        EXPECT_EQ(Machine.Core.Core.Core.Core.CR2, Next.Linear);
+      llvm::cantFail(
+          Memory->sgxMemory()->bindActive(X86SgxEnclave{Root, Base, 0x8000}));
+      std::array<uint8_t, 8> Value;
+      for (auto [Address, Expected] :
+           {std::pair{Previous.Linear + GPR + 136, Code.Linear + 32},
+            std::pair{Save.Linear + 72, uint64_t{2}}}) {
+        ASSERT_EQ(llvm::cantFail(
+                      Memory->load({Address, MemoryAccessKind::Read, 3}, Value))
+                      .Status,
+                  X86PageWalkStatus::Completed);
+        EXPECT_EQ(le::read64le(Value.data()), Expected);
+      }
+      continue;
+    }
+    ASSERT_EQ(Checked.Completions, 1u) << Checked.OwnerError;
+    EXPECT_EQ(R.PC, Code.Linear + 64);
+    EXPECT_EQ(Memory->sgxMemory()->cet()->UserCET,
+              Next.Linear | Config |
+                  (C == Case::TrackAgain ? X86SgxCETState::Tracker
+                                         : X86SgxCETState::Suppress));
+    Budget = 1;
+    ASSERT_EQ(Step(Budget).Completions, 1u);
+    EXPECT_EQ(Memory->sgxMemory()->cet()->UserCET, Next.Linear | Config);
   }
 }
