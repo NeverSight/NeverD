@@ -23,7 +23,9 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/Path.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -540,6 +542,27 @@ bool isNoReturnImport(const Import &Imp) {
   return isNoReturnFunction(Imp.Name) || isNoReturnModuleExport(Imp);
 }
 
+bool isProgramDefinableNoReturn(std::string_view Name) {
+  return llvm::StringSwitch<bool>(stripLeadingUnderscores(Name))
+#define LIBC_NO_RETURN_SYMBOL(Name)
+#define LIBC_DEFINABLE_NO_RETURN_SYMBOL(Name) .Case(Name, true)
+#include "neverd/libc/LibCNoReturn.inc"
+#undef LIBC_NO_RETURN_SYMBOL
+      .Default(false);
+}
+
+bool importsSharedCLibrary(const BinaryImage &Img) {
+  const auto CLibrary = [](llvm::StringRef Path) {
+    if (Path == "/usr/lib/libSystem.B.dylib")
+      return true;
+    const llvm::StringRef File = llvm::sys::path::filename(Path);
+    return File == "libc.so" || File.starts_with("libc.so.") ||
+           File.starts_with("libc.musl-");
+  };
+  return !CLibrary(Img.DynInfo.SOName) &&
+         llvm::any_of(Img.DynInfo.NeededLibs, CLibrary);
+}
+
 bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
   if (Target == InvalidVA)
     return false;
@@ -569,12 +592,19 @@ bool isNoReturnTarget(const BinaryImage &Img, va_t Target) {
         It->second.Addend == 0 && isNoReturnFunction(It->second.Name))
       return true;
   }
+  // A routine the image defines, as its symbol names it or as it exports
+  // it, which its own code calls; isProgramDefinableNoReturn's names only
+  // where the image holds its C library's copy.
+  const bool OwnNames = importsSharedCLibrary(Img);
+  const auto DefinedNoReturn = [&](std::string_view Name) {
+    return isNoReturnFunction(Name) &&
+           !(OwnNames && isProgramDefinableNoReturn(Name));
+  };
   if (const Symbol *Sym = Img.findSymbolAt(Target))
-    if (isNoReturnFunction(Sym->Name))
+    if (DefinedNoReturn(Sym->Name))
       return true;
-  // A routine the image exports, which its own code calls.
   if (const Export *Exp = Img.findExportAt(Target))
-    if (isNoReturnFunction(Exp->Name))
+    if (DefinedNoReturn(Exp->Name))
       return true;
   return false;
 }
@@ -590,6 +620,12 @@ NoReturnTargetIndex::NoReturnTargetIndex(const BinaryImage &Img,
   };
   const auto NoReturnImport = [&](const Import &Imp) {
     return NoReturn(Imp.Name) || isNoReturnModuleExport(Imp);
+  };
+  // A routine the image defines under a name a program may also give its
+  // own routine is that routine where the image imports its C library.
+  const bool OwnNames = importsSharedCLibrary(Img);
+  const auto DefinedNoReturn = [&](llvm::StringRef Name) {
+    return NoReturn(Name) && !(OwnNames && isProgramDefinableNoReturn(Name));
   };
   // Preserve first-IAT precedence even when its name is empty or returning.
   // Only an address absent from the IAT map can use an exact stub spelling.
@@ -627,11 +663,11 @@ NoReturnTargetIndex::NoReturnTargetIndex(const BinaryImage &Img,
     llvm::DenseMap<va_t, uint64_t> SymbolWords;
     for (const Symbol &Sym : Img.Symbols)
       if (!Sym.IsSection && FirstAt(SymbolWords, Sym.Addr) &&
-          NoReturn(Sym.Name))
+          DefinedNoReturn(Sym.Name))
         Targets.insert(Sym.Addr);
     llvm::DenseMap<va_t, uint64_t> ExportWords;
     for (const Export &Exp : Img.Exports)
-      if (FirstAt(ExportWords, Exp.Addr) && NoReturn(Exp.Name))
+      if (FirstAt(ExportWords, Exp.Addr) && DefinedNoReturn(Exp.Name))
         Targets.insert(Exp.Addr);
   }
   // The Go runtime routines Go's compiler gives no continuation.
@@ -680,14 +716,19 @@ bool NoReturnTargetIndex::contains(const BinaryImage &Img, va_t Target) const {
       It->second = NoReturn(Imp->Name) || isNoReturnModuleExport(*Imp);
   if (SymbolsIndexed || It->second)
     return It->second;
+  // A definition, as in the whole-image walk.
+  const bool OwnNames = importsSharedCLibrary(Img);
+  const auto DefinedNoReturn = [&](llvm::StringRef Name) {
+    return NoReturn(Name) && !(OwnNames && isProgramDefinableNoReturn(Name));
+  };
   if (const Symbol *Sym = Img.findSymbolAt(Target))
-    It->second = NoReturn(Sym->Name);
+    It->second = DefinedNoReturn(Sym->Name);
   else if (ResolveName)
     if (std::optional<std::string> Name = ResolveName(Target))
-      It->second = NoReturn(*Name);
+      It->second = DefinedNoReturn(*Name);
   if (!It->second)
     if (const Export *Exp = Img.findExportAt(Target))
-      It->second = NoReturn(Exp->Name);
+      It->second = DefinedNoReturn(Exp->Name);
   return It->second;
 }
 

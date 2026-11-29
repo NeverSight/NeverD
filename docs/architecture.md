@@ -5706,6 +5706,17 @@ the tables (`isNoReturnFunction`) or a `_Noreturn` prototype
 (`resolvePrototype`) do: an import, a symbol, or an export the image's own
 code calls (`NoReturnTargetIndex`). Its declaration query uses
 `DebugContext::prototypeDoesNotReturn`, which has exactly the resolver's answer.
+A name no standard reserves is one a program may give a routine of its own
+(`isProgramDefinableNoReturn`: BSD's `<err.h>` family and FreeBSD's
+`abort2`). It holds for an import, and for a definition only where the image
+takes no C library from another module (`importsSharedCLibrary`): a static
+image's `err` is its C library's copy, but gawk, linked to libc.so.6, defines
+an `err` that exits only when its first argument asks it to. Read by name,
+that `err` ended each of its 14 callers' blocks at the call, and with them
+`msg`, `warning`, `error` and 10 more of gawk's routines; every caller of
+those lost the code after the call. Only its body now says whether it
+returns. A reserved name, `exit`, `abort`, `longjmp`, `pthread_exit` or the
+implementation's own, holds wherever the routine is defined.
 The local-type provider can reject missing or returning declarations directly
 from its immutable library, without converting and caching every image symbol's
 parameter/return graph. Positive declarations still pass full prototype

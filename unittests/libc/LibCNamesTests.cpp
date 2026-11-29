@@ -1130,6 +1130,80 @@ TEST(IsNoReturnFunction, SometimesReturningExcluded) {
   EXPECT_FALSE(isNoReturnFunction("printf"));
 }
 
+TEST(IsNoReturnFunction, ProgramDefinableNames) {
+  // <err.h> is no standard's: a program may define err for itself.  The
+  // routines the C standard or POSIX reserve, and the implementation's own
+  // names, never return wherever they are defined.
+  for (const char *Name :
+       {"err", "errx", "verr", "verrx", "errc", "verrc", "abort2", "_err"}) {
+    EXPECT_TRUE(isNoReturnFunction(Name)) << Name;
+    EXPECT_TRUE(isProgramDefinableNoReturn(Name)) << Name;
+  }
+  for (const char *Name : {"exit", "_exit", "_Exit", "abort", "longjmp",
+                           "siglongjmp", "pthread_exit", "__assert_fail",
+                           "__stack_chk_fail", "__cxa_throw", "warn"})
+    EXPECT_FALSE(isProgramDefinableNoReturn(Name)) << Name;
+}
+
+TEST(IsNoReturnTarget, ASharedCLibraryIsAnotherModulesLibrary) {
+  BinaryImage Img;
+  EXPECT_FALSE(importsSharedCLibrary(Img));
+  for (const char *Library :
+       {"libc.so.6", "libc.so", "libc.so.7", "libc.musl-x86_64.so.1",
+        "/usr/lib/libSystem.B.dylib"}) {
+    Img.DynInfo.NeededLibs = {"libm.so.6", Library};
+    EXPECT_TRUE(importsSharedCLibrary(Img)) << Library;
+  }
+  // The C library itself defines its own routines.
+  Img.DynInfo.SOName = "libc.so.6";
+  EXPECT_FALSE(importsSharedCLibrary(Img));
+  Img.DynInfo.SOName.clear();
+  Img.DynInfo.NeededLibs = {"libm.so.6", "libcrypt.so.1", "libcap.so.2"};
+  EXPECT_FALSE(importsSharedCLibrary(Img));
+}
+
+TEST(IsNoReturnTarget, AProgramsOwnErrIsNoCLibraryRoutine) {
+  // gawk defines its own err, which exits only when asked to, and takes its
+  // C library from libc.so.6: <err.h>'s name says nothing about it.  A
+  // static image's err is its C library's copy, an import is the library's
+  // routine, and exit is reserved, so a program's own exit never returns.
+  constexpr va_t ErrVA = 0x1010;
+  constexpr va_t ExitVA = 0x1020;
+  constexpr va_t ImportStubVA = 0x1030;
+  for (const bool Shared : {false, true})
+    for (const bool Restricted : {false, true}) {
+      SCOPED_TRACE(Shared);
+      SCOPED_TRACE(Restricted);
+      BinaryImage Img;
+      Segment Text;
+      Text.VA = 0x1000;
+      Text.Size = 0x100;
+      Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+      Text.Data.resize(Text.Size);
+      Img.Segments.push_back(std::move(Text));
+      if (Shared)
+        Img.DynInfo.NeededLibs = {"libc.so.6"};
+      // A restricted (`--func`) load answers each target lazily.
+      if (Restricted)
+        Img.LoadOnlyFunctionEntries = {ErrVA};
+      Img.Imports.push_back({"", "errx", 0, 0});
+      ASSERT_TRUE(Img.recordImportStub(ImportStubVA, 0));
+      Symbol Err = Symbol::makeFunc(ErrVA);
+      Err.Name = "err";
+      Img.Symbols.push_back(std::move(Err));
+      Symbol Exit = Symbol::makeFunc(ExitVA);
+      Exit.Name = "exit";
+      Img.Symbols.push_back(std::move(Exit));
+      EXPECT_EQ(isNoReturnTarget(Img, ErrVA), !Shared);
+      EXPECT_TRUE(isNoReturnTarget(Img, ExitVA));
+      EXPECT_TRUE(isNoReturnTarget(Img, ImportStubVA));
+      const NoReturnTargetIndex Index(Img);
+      EXPECT_EQ(Index.contains(Img, ErrVA), !Shared);
+      EXPECT_TRUE(Index.contains(Img, ExitVA));
+      EXPECT_TRUE(Index.contains(Img, ImportStubVA));
+    }
+}
+
 TEST(IsNoReturnTarget, ResolvesImportVeneerAndStaticSymbol) {
   constexpr va_t ImportStubVA = 0x1010;
   constexpr va_t StaticExitVA = 0x1020;

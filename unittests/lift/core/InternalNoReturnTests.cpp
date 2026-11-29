@@ -294,6 +294,25 @@ TEST(InternalNoReturn, LocalFloatingStateKeepsTheFullProof) {
       }
 }
 
+TEST(InternalNoReturn, AProgramsOwnErrReturns) {
+  // caller: call err; ret.  The image defines err as a routine that
+  // returns.  Where it takes its C library from libc.so.6, err is its own,
+  // as gawk's is, and the call returns; in a static image err is the C
+  // library's copy, which never does.
+  for (const bool Shared : {false, true}) {
+    SCOPED_TRACE(Shared);
+    std::vector<uint8_t> Code(0x20, 0xcc);
+    putCall(Code, Base, Base + 0x10);
+    Code[5] = 0xc3;
+    Code[0x10] = 0xc3;
+    BinaryImage Image =
+        imageWith(std::move(Code), {{Base, "caller"}, {Base + 0x10, "err"}});
+    if (Shared)
+      Image.DynInfo.NeededLibs = {"libc.so.6"};
+    EXPECT_EQ(callAtBaseEndsItsBlock(Image), !Shared);
+  }
+}
+
 TEST(InternalNoReturn, ASelfLinkedRegistrationMayResume) {
   // `mov fs:[0], esp` links a registration node, as clang-cl's i386 C++
   // code does where no table names its handler: the handler can catch what

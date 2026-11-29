@@ -3051,6 +3051,13 @@ FH3 function whose catch continuation lies in the try's IP state: the region
 ends at the continuation, and the reload of the slot the handler wrote is
 returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
+`IsNoReturnFunction.ProgramDefinableNames`,
+`IsNoReturnTarget.ASharedCLibraryIsAnotherModulesLibrary` and
+`IsNoReturnTarget.AProgramsOwnErrIsNoCLibraryRoutine` check which names a
+program may define for itself and that an image linked to libc.so.6 owns its
+`err`, for the live lookup and the index, whole and restricted;
+`InternalNoReturn.AProgramsOwnErrReturns` checks that a call to such an `err`
+whose body returns keeps its block, and that a static image's still ends it.
 `HighCPointerAddresses.AnSEHFilterReturnsItsDisposition` runs the clang-cl
 ARM64 `xframe_eh_dll` probe whole and checks that its filter returns an
 integer, `return 0;`, with no placeholder;

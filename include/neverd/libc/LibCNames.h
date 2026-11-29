@@ -403,6 +403,19 @@ bool isNoReturnFunction(std::string_view Name);
 /// itself, as the Universal CRT exports `terminate`.
 bool isNoReturnImport(const Import &Imp);
 
+/// True if \p Name never returns as a C library's routine but no standard
+/// reserves it, so a program may define a routine of that name with another
+/// contract: BSD's <err.h> family, which gawk defines for itself as a routine
+/// that exits only when asked to.
+bool isProgramDefinableNoReturn(std::string_view Name);
+
+/// True if \p Img takes its C library from another module (glibc's
+/// libc.so.6, musl's and bionic's libc.so, FreeBSD's libc.so.7, Darwin's
+/// libSystem) and is not that library: a routine it defines under a name
+/// isProgramDefinableNoReturn accepts is then its own, and only its body
+/// says whether it returns.
+bool importsSharedCLibrary(const BinaryImage &Img);
+
 /// True if \p Target resolves through \p Img to a known no-return import
 /// veneer, or to a function the image exports or a symbol names so.  This is
 /// the image-aware counterpart of isNoReturnFunction() shared by discovery
