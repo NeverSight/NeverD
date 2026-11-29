@@ -2992,6 +2992,31 @@ inventories and all eight disabled-feature controls also passed.
 [Qualification record](evidence/arm64e-cross-block-signing-2026-11-29.json) ·
 [Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46168244442)
 
+#### Nested loops and three authentication exits
+
+Each IA and IB fixture places the nested loop before all three exits or inside
+the third exit. The outer loop runs zero, one or three times. Each iteration
+runs the inner loop twice. The guest checks both counters, the selected exit,
+the returned address, both values stored by a pair and NZCV. Authentication
+uses the relocated signing PC while these ordinary results retain the source
+address.
+
+The original frame is interrupted at the inner backedge and before the third
+exit. Each stale cell is filled with the other entry's valid signing PC. A
+partial overwrite, an unknown indexed store or a released cell requires a
+new full-width store before it can identify the return modifier. A late
+overwrite on just the third exit leaves the first two unwind rows usable and
+prevents whole-image publication.
+
+The M4 Max passed all 420 Release cases. Independent O0 and O2 runs on
+the same 136 originals produced 172 valid images and refused 100 invalid
+attempts without output. The previous revision refused 120 valid attempts.
+The regression checked 1,182 exit rows, 272 backedge snapshots and
+272 third-exit snapshots. On Arm FVP the 8 EL0/EL1 and EnPACM configurations
+executed 49,536 calls to the new bodies. Eight archived inventories also passed.
+[Qualification record](evidence/arm64e-nested-signing-loops-2026-11-29.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46248606827)
+
 ### Native x1 runner qualification
 
 - [ ] Run the r6 native checks for 128-bit LRCPC3, two-modifier PAuth_LR,
