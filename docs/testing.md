@@ -13843,6 +13843,9 @@ offsets. The emitted C keeps modular integer arithmetic instead of forming an
 out-of-bounds pointer; O0/O2 execution also checks the narrowed base bits.
 `LLVMConstantUse.IndexKeeps*` checks merge boundaries, scalar masks, full-width
 constant keys, per-root traversal budgets and per-function cache ownership.
+`HighCPointerAddresses.DisplacedInvpcidDescriptorPrintsSourceIntrinsic` lifts
+an INVPCID of a stack descriptor: both C routes print `_invpcid` and name the
+`invpcid` target feature, and LLVM C prints no MSVC block.
 `LLVMCIntrinsicSemantics.ThreeWayComparisonKeepsWidthsSignsAndProducers` executes
 signed/unsigned comparisons with 1–128-bit inputs and independent result widths
 at O0/O2, checking boundary values and producer counts. `FloatingMinMaxKeepNaNsAndSignedZeros`

@@ -16522,6 +16522,11 @@ V1's admission remains unchanged. LLVMC inline assembly uses its exact operand
 contract, including values saved before a branch or guest-memory overwrite.
 Ordinary-call argument inference must never truncate assembly operands.
 
+INVPCID, which the LLVM emitter runs as `invpcid ($1), $0` for the source's
+`_invpcid(type, descriptor)`, prints as that intrinsic in both C routes
+(`X86InvpcidSource.h`), and its function names the `invpcid` target feature
+Clang's header declares the intrinsic with.
+
 The lifter owns exact byte/detail audits for CR8 moves, LFENCE, segmented MXCSR
 accesses, non-LOCK memory bit tests and legacy register PXOR. Control-register
 moves consume six fresh arithmetic flag bits; memory bit tests consume four,

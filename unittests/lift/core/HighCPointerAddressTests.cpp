@@ -46496,9 +46496,16 @@ TEST(HighCPointerAddresses, DisplacedInvpcidDescriptorPrintsSourceIntrinsic) {
   const std::string HighC =
       highcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
   EXPECT_NE(HighC.find("_invpcid("), std::string::npos) << HighC;
+  // Clang's header declares _invpcid with the invpcid feature, which the
+  // function names so that its C builds.
+  EXPECT_NE(HighC.find("target(\"invpcid\")"), std::string::npos) << HighC;
+  // LLVM C prints the source intrinsic as HighC does. It printed an MSVC
+  // block that passed C expressions as the instruction's operands.
   const std::string LLVMC =
       llvmcOnlyFunction(makeCodeFixture(Entry, Code), Entry);
-  EXPECT_NE(LLVMC.find("invpcid"), std::string::npos) << LLVMC;
+  EXPECT_NE(LLVMC.find("_invpcid((unsigned int)("), std::string::npos) << LLVMC;
+  EXPECT_NE(LLVMC.find("target(\"invpcid\")"), std::string::npos) << LLVMC;
+  EXPECT_EQ(LLVMC.find("__asm {"), std::string::npos) << LLVMC;
 }
 
 TEST(HighCPointerAddresses, Win64StackArgumentsFollowTheHomeArea) {

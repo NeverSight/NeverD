@@ -18,6 +18,7 @@
 
 #include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/Limits.h"
+#include "neverd/backend/X86/X86InvpcidSource.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/LLVMC/LLVMCIntrinsicRender.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
@@ -760,6 +761,14 @@ InlineAsmRender renderX86InlineAsm(Arch TheArch, const std::string &AsmStr,
       llvm::StringRef(AsmStr).contains("%dr"))
     throw std::invalid_argument(
         "x86 system register assembly needs a checked call");
+
+  // INVPCID as the LLVM emitter runs the source's _invpcid(type,
+  // descriptor), printed as HighC prints it.
+  if (AsmStr == X86InvpcidAssembly) {
+    if (IsStructReturn || Args.size() != 2)
+      throw std::runtime_error("unsupported INVPCID inline assembly contract");
+    return {x86InvpcidSource(Args[0], Args[1]) + ";\n", true};
+  }
 
   const char *X86C = lookupX86AsmToC(AsmStr.c_str());
   if (!X86C)
