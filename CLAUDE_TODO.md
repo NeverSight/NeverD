@@ -1,7 +1,7 @@
 # CLAUDE_TODO
 
 Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
-(dev at `d076e202e8`). Items are ordered by what to do next.
+(dev at `a2d8a69bc1`). Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
@@ -182,31 +182,55 @@ typed call argument printed.
   `__ud2()` as a trap) both finds C that does not compile and flags locals
   read where some path leaves them unset; a read a `v_known ?` flag guards is
   the fail-closed form and does not count. It found the `return v4;` after
-  the C++ probes' tries (fixed by `041f598a34`) and the three faults
-  `118bf2248a`, `a4066f0a6f`, `019b495052` and `d076e202e8` fixed. Of the 608
-  images, 379 outputs compiled before the last three. The uninitialized
-  findings left are the Go stack-result class above and one other (the `ud2`
-  item below). What still does not compile, by first error:
+  the C++ probes' tries (fixed by `041f598a34`) and the faults `118bf2248a`,
+  `a4066f0a6f`, `019b495052`, `d076e202e8` (an undeclared `v27`: clang-cl's
+  i386 self-linked fs:[0] frames), `0de4cde0b6` (void SEH filters),
+  `fe4c4c0888` (D's `clone` stub), `7d6274026a` (MinGW's `(...)` FARPROC),
+  `3f80d4533e` (gawk's `re_syntax_options`) and `cac145665f`/`f893aa6595`
+  (gawk's sscanf stub) fixed. Windows ARM outputs compile against the x86-64
+  MinGW headers with `--target=aarch64-w64-windows-gnu` or
+  `thumbv7-w64-windows-gnu` (`-isystem` the x86-64 include directory; select
+  those targets only for ARM images): 138 of their 144 compile. What still
+  does not compile, by first error:
   - A call casts its argument to the pointer type the callee's DWARF
-    parameter has, `(CxxEhSharedError*)`, while the callee's own declaration
-    takes `int64_t` and nothing declares the record (MinGW
-    `libcxx_eh_shared` o0).
+    parameter has, a C++ class (`(CxxEhSharedError*)`, `(CleanupCounter*)`),
+    while nothing declares the record (MinGW C++ probes and
+    `libcxx_eh_shared`, o0 and o2).
   - An Itanium try's body code still lands after its region (the region now
     prints empty there, with no jump; `019b495052`): the clang -O0 C++
     probes' `cxx_eh_probe_return_from_try`.
-  - A call with no argument to a callee whose prototype takes four (the D
-    probes' `clone` wrapper, 4 images).
-  - Go cgo: a declaration list missing a `;` (1 image); MinGW:
-    `GetProcAddress` returns `(*)(...)`, the C23 spelling of DWARF's
-    unprototyped FARPROC, where C17 needs `()` (2 images); gawk:
-    `re_syntax_options`
-    declared with another type than regex.h's; bash: an `imaxdiv_t` local
-    that integers are assigned to (the call's RAX read is printed as a
-    placeholder); coreutils' expr: one more record read as an integer.
-  The rest are the check's environment: 176 missing headers (macOS, Windows
-  on ARM), 13 Darwin records compiled for Linux, 12 `_setjmp3` (MinGW
-  declares it with two parameters, MSVC variadic) and 8 armv7 Linux units
-  read against x86-64 glibc headers (no armhf ones are installed).
+  - A record member named like an object macro a header the unit includes
+    defines: Go's `runtime.sigactiont.sa_handler` against <signal.h>'s
+    `#define sa_handler __sigaction_handler.sa_handler` (Go cgo1, 1 image).
+    `errno`, `h_errno`, `st_atime`, `linux` and the `si_*` fields are the same
+    kind; members need renaming against a table of such macros per header.
+  - A register-pair result merged with integers: bash's `imaxdiv_t` local
+    that integers are assigned to; gawk's `__int128` local assigned a
+    `struct nd_record_r2_u64_d_e` call result; sqlite's `expr.o` casting a
+    two-register record to `int64_t` in a return (read its low member).
+  The rest are the check's environment: 32 missing headers (macOS), 13 Darwin
+  records compiled for Linux, 12 `_setjmp3` (MinGW declares it with two
+  parameters, MSVC variadic) and 8 armv7 Linux units read against x86-64
+  glibc headers (no armhf ones are installed).
+- MSVC's ARM32 `xframe_eh_dll` SEH filters (4 images) return a placeholder:
+  the filter sets r0 to EXCEPTION_EXECUTE_HANDLER and calls a counter that
+  leaves r0 alone, and only x64 summarizes which registers a callee writes
+  (`computeCallRegisterEffects`), so the value after the call is unknown.
+- A System V variadic call's arguments past the registers reach MedIR only
+  where a format describes them: a routine with no summary gets them from
+  HighC's setup collector, but MedIR's binding (`VariadicFrom`) covers the
+  argument registers alone.
+- gawk defines its own `error(const char *, ...)` and
+  `err(bool, const char *, const char *, va_list)`, which take glibc's
+  prototypes by name: `error_84C20(int32_t __status, ...)` passes a
+  truncated pointer as `err`'s message. The body's `va_start` (`gp_offset`
+  8, one named parameter) contradicts the three fixed parameters; a
+  declaration the body contradicts should not bind.
+- Cosmetic: a label on a statement the writer hides prints a lone `;` after
+  it even where another statement follows (two D probe images); a return
+  whose value is a placeholder declares an unused `v0`; integer objects a
+  header declares (`re_syntax_options`) are read through byte casts,
+  `*(int64_t *)(&((unsigned char *)&re_syntax_options)[0])`.
 - x86 `ud2` ends a path in the CFG (`X86Lifter::isFunctionTerminator`, not
   resumable), but `intrinsicNeverReturns` leaves it out, so a function whose
   every path ends in `ud2` is not proven not to return. Rust's panic stubs
