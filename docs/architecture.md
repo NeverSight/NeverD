@@ -14136,7 +14136,12 @@ they pass any register a summary lists, and it takes it as a parameter, though
 no entry copy names the register (`detectSummaryVectorParams`). HighIR's scan
 of a call to the routine enters that parameter where the register reaches the
 call untouched, and call recovery for LLVM takes no vector register past the
-count, which holds only what earlier code left there. Where a callee's summary
+count, which holds only what earlier code left there. A C library's variadic
+routine, as its tables or its prototype declare it, is such a routine though
+the image holds no body to summarize (`variadicLibraryImport`): gawk's `xor
+eax, eax` before `__isoc23_sscanf` passes no vector, and the XMM0 a double
+returned on another path left was a placeholder argument between its register
+and stack pointers. Where a callee's summary
 lists floating arguments, that recovery passes no integer register past those
 the summary counts, though the callee's own recovery took more as forwarded
 parameters: those positions pass zero, before the floating arguments. A call
