@@ -764,7 +764,10 @@ exportContinuation(const BinaryImage &Image, llvm::StringRef RequestJSON,
     Regions = std::move(Selection->Regions);
     TransferJumps = std::move(Selection->UnprovedJumps);
   }
-  auto Units = buildX64ContinuationSource(Image, Addresses, Request->Options);
+  auto Units =
+      Request->Options.PagedReturnStackEvents
+          ? buildX64PagedReturnEntryBodies(Image, Addresses, Request->Options)
+          : buildX64ContinuationSource(Image, Addresses, Request->Options);
   if (!Units)
     return Units.takeError();
   auto CallSites =
@@ -840,10 +843,13 @@ exportContinuation(const BinaryImage &Image, llvm::StringRef RequestJSON,
     if (Unit.EntryValidation)
       if (auto Error = AddFunction(*Unit.EntryValidation, Unit.SourceABI))
         return std::move(Error);
-    if (auto Error =
-            AddFunction(Unit.Function, Unit.SourceABI,
-                        Request->Options.observedXbeginFaultAt(Unit.Address)))
+    if (auto Error = AddFunction(
+            Unit.Function, Unit.SourceABI,
+            !Request->Options.PagedReturnStackEvents &&
+                Request->Options.observedXbeginFaultAt(Unit.Address)))
       return std::move(Error);
+    if (Request->Options.PagedReturnStackEvents)
+      Functions.back().Name += "_after_fetch";
     bool NativeBoundary = Unit.RequiresNativeExecution;
     if (NativeBoundary && Request->RtmSteps.Kind != X64RtmAbortSelection::Off &&
         Request->RtmSteps.covers(Unit.Address) &&
@@ -1037,7 +1043,8 @@ typedef struct neverd_x64_event_v1 {
     emitX64PagedDriver(
         OS, *Units, Request->Options, Request->FollowInternalCalls,
         Request->FunctionContext, CallSitePauses,
-        Request->Options.PagedReturnStackEvents ? &TransferJumps : nullptr);
+        Request->Options.PagedReturnStackEvents ? &TransferJumps : nullptr,
+        UseLLVM);
     if (Request->Options.PagedReturnStackEvents)
       ReturnStackContract = emitX64ReturnStackEntries(
           OS, Request->Addresses, TransferJumps, Request->Options.PagedDebug);

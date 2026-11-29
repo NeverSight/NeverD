@@ -1304,7 +1304,8 @@ SourceFunctionTypeHint sourceABI(bool Paged = false) {
 llvm::Expected<X64ContinuationInstructionSource>
 buildInstruction(SpecializationInstruction Instruction,
                  const X64ContinuationSourceOptions &Options,
-                 va_t ValidationAddress, Decoder *PagedDecoder) {
+                 va_t ValidationAddress, Decoder *PagedDecoder,
+                 bool SeparateGuard) {
   X64ContinuationInstructionSource Result;
   Result.Address = Instruction.Origin.Address;
   Result.Bytes = Instruction.NativeBytes;
@@ -1771,6 +1772,15 @@ buildInstruction(SpecializationInstruction Instruction,
     else if (PagedRoles.PushFlags)
       Result.PagedEntryDomain = "rflags-and-paged-stack";
   }
+  if (Options.PagedReturnStackEvents && Result.RequiresNativeExecution &&
+      !ObservedXbegin && !Instruction.NativeBytes.empty() &&
+      Instruction.NativeBytes.front() == 0xc7 &&
+      x86TransactionBeginEncoding(Instruction.NativeBytes, Result.Address,
+                                  true)) {
+    Result.PagedEntryDomain = "xbegin-outcome-required";
+    Result.Diagnostic =
+        "XBEGIN requires the original CPU outcome at this instruction";
+  }
   if (ObservedXbegin && Result.RequiresNativeExecution)
     return invalid(Result.Diagnostic);
   // Admission belongs to the original semantic operations, before state
@@ -1832,6 +1842,7 @@ buildInstruction(SpecializationInstruction Instruction,
   if (Options.PagedMemory)
     Guard.emit(NdOp::COPY, NdVar::tmp(PagedContextPointer, 8),
                {NdVar::reg(x86reg::RSI, 8)});
+  const size_t ArgumentOps = Entry.Ops.size();
   const NdVar PCBad = Guard.temporary(1), FlagBits = Guard.temporary();
   const NdVar FlagsBad = Guard.temporary(1), Fixed = Guard.temporary();
   const NdVar FixedBad = Guard.temporary(1), Bad0 = Guard.temporary(1);
@@ -2019,6 +2030,15 @@ buildInstruction(SpecializationInstruction Instruction,
     Accepted.leave(Exit::Continue);
     for (auto &Block : Entry.Blocks)
       finishBlock(Block);
+  }
+  if (SeparateGuard) {
+    // The executor has already called EntryValidation on this exact state.
+    // Keep the two ABI inputs live across memory callbacks. Instruction-local
+    // rejections can still branch to the original rejected block.
+    Entry.Ops.resize(ArgumentOps);
+    Entry.Succs = {Body.Id};
+    Rejected.Preds.clear();
+    Guard.emit(NdOp::BRANCH, {}, {NdVar::cst(Body.StartAddr, 8)});
   }
   Writer W{Function, &Body, Options};
   W.PagedRoles = PagedRoles;
@@ -2217,10 +2237,11 @@ buildInstruction(SpecializationInstruction Instruction,
 }
 } // namespace
 
-llvm::Expected<std::vector<X64ContinuationInstructionSource>>
-buildX64ContinuationSource(const BinaryImage &Image,
-                           llvm::ArrayRef<va_t> Addresses,
-                           const X64ContinuationSourceOptions &Options) {
+static llvm::Expected<std::vector<X64ContinuationInstructionSource>>
+buildContinuationSource(const BinaryImage &Image,
+                        llvm::ArrayRef<va_t> Addresses,
+                        const X64ContinuationSourceOptions &Options,
+                        bool SeparateGuard) {
   const bool Controls = hasControlState(Options);
   if (Options.PagedReturnStackEvents &&
       (!Options.PagedMemory || Options.ScheduledEvents))
@@ -2351,9 +2372,9 @@ buildX64ContinuationSource(const BinaryImage &Image,
     if (Options.ScheduledEvents || Options.PagedMemory)
       while (Unique.count(ValidationAddress))
         ValidationAddress -= 3;
-    auto Unit =
-        buildInstruction(std::move(Instruction), Options, ValidationAddress,
-                         PagedDecoder ? &*PagedDecoder : nullptr);
+    auto Unit = buildInstruction(
+        std::move(Instruction), Options, ValidationAddress,
+        PagedDecoder ? &*PagedDecoder : nullptr, SeparateGuard);
     ValidationAddress -= 3;
     if (!Unit)
       return Unit.takeError();
@@ -2371,6 +2392,22 @@ buildX64ContinuationSource(const BinaryImage &Image,
     Result.push_back(std::move(*Unit));
   }
   return Result;
+}
+
+llvm::Expected<std::vector<X64ContinuationInstructionSource>>
+buildX64ContinuationSource(const BinaryImage &Image,
+                           llvm::ArrayRef<va_t> Addresses,
+                           const X64ContinuationSourceOptions &Options) {
+  return buildContinuationSource(Image, Addresses, Options, false);
+}
+
+llvm::Expected<std::vector<X64ContinuationInstructionSource>>
+buildX64PagedReturnEntryBodies(const BinaryImage &Image,
+                               llvm::ArrayRef<va_t> Addresses,
+                               const X64ContinuationSourceOptions &Options) {
+  if (!Options.PagedReturnStackEvents)
+    return invalid("post-fetch bodies require the paged return entry driver");
+  return buildContinuationSource(Image, Addresses, Options, true);
 }
 
 llvm::Expected<X64ContinuationInstructionSource>

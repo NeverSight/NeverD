@@ -390,6 +390,23 @@ TEST_F(X64ContinuationExportTest,
   load({0xc7, 0xf8, 5, 0, 0, 0, 0xc6, 0xf8, 0x42, 0x90, 0x90, 0xc3},
        {{0x1000, 12}});
   for (bool LLVM : {false, true}) {
+    const auto Bare = request(
+        R"("entries":[4096],"paged_memory":true,"return_stack_events":true)");
+    const char *UnboundReport = nullptr;
+    ASSERT_FALSE(take(neverd_x64_continuation_source_v1(Session, Bare.data(),
+                                                        Bare.size(), LLVM,
+                                                        &UnboundReport))
+                     .empty());
+    auto Unbound = llvm::json::parse(take(UnboundReport));
+    ASSERT_TRUE(bool(Unbound));
+    auto *UnboundUnits = Unbound->getAsObject()->getArray("units");
+    ASSERT_TRUE(UnboundUnits && !UnboundUnits->empty());
+    EXPECT_EQ(
+        UnboundUnits->front().getAsObject()->getString("paged_entry_domain"),
+        "xbegin-outcome-required");
+    EXPECT_EQ(
+        UnboundUnits->front().getAsObject()->getBoolean("native_boundary"),
+        true);
     const auto Fields = xbeginFaultFields(xbeginFaultObservation());
     const auto Request = request("\"entries\":[4096],\"paged_memory\":true,"
                                  "\"return_stack_events\":true," +

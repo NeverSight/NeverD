@@ -471,6 +471,9 @@ The `return_stack_events` manifest names each additional instruction's
 `paged_entry_domain`. Both source routes use the same instruction body and
 paged execution contract. The driver authenticates code against the live
 instruction mapping before reading the operand or consuming an observation.
+The executor checks the original entry state once, before fetch. Its private
+post-fetch body retains every instruction-specific fault and operand check.
+Calling the named instruction function directly uses its checked wrapper.
 
 | Original operation | Inputs and completion |
 | --- | --- |
