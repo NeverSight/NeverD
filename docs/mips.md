@@ -262,6 +262,15 @@ field uses the target-independent MIPS checks. Read the deployment kernel's
 page size with `getconf PAGESIZE` or `getauxval(AT_PAGESZ)`. For a single
 binary that runs on several page sizes, select the largest required size.
 
+An unaligned pure BSS segment also needs congruent offsets for deployment
+across kernel versions. With 64 KiB pages, Linux 4.19.249 and 6.1.128
+faulted on the tested incongruent layout. Linux 6.12.40 ran the same six
+ABI and byte-order combinations successfully. Adding four file-backed bytes
+made the layout fail on all three kernels. The page-size check therefore
+covers that leading partial page even when `p_filesz` is zero.
+[Linux 6.1 loader](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c)
+and [Linux 6.12 loader](https://github.com/gregkh/linux/blob/v6.12.40/fs/binfmt_elf.c).
+
 A shorter LLD producer string can shrink `.comment` and move the section
 table. If the first load segment includes the ELF header, this changes
 `e_shoff` even when the function is the only code that changed. For an

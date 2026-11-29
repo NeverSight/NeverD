@@ -912,6 +912,40 @@ def check_linux_page_size(args, build, original, profile, manifest, patch, expec
     encode(path, manifest)
 
 
+def check_linux_bss_pages(args, build, profile, manifest, patch):
+    base = 0x120000000 if profile.high_address else 0x400000
+    zero = base + 0x35120
+    script = (FIXTURES / "callback_bss.ld.in").read_text()
+    script = script.replace("BASE_ADDRESS", hex(base)).replace("BSS_ADDRESS", hex(zero))
+    write(build / "bss.ld", script.replace("ORIGINAL_CALC", "*(.text.calc)").replace("REPLACEMENT_SECTION", ""))
+    replacement = ".calc.update ALIGN(0x1000) : { *(.text.calc) } :text"
+    write(build / "bss-section.ld", script.replace("ORIGINAL_CALC", "").replace("REPLACEMENT_SECTION", replacement))
+    path = build / "manifest.json"
+    encode(path, {**manifest, "layout": "bss.ld", "sectionLayout": "bss-section.ld", "linuxPageSize": 65536})
+    sources = [build / name for name in manifest["objects"]]
+    updated = [build / (manifest["replacement"] if name == manifest["original"] else name)
+               for name in manifest["objects"]]
+    original = build / "bss.elf"
+    compact = build / "bss-compact.elf"
+    run([args.lld, "-static", "-T", build / "bss.ld", "-o", original, *sources])
+    run([args.lld, "-static", "-z", "max-page-size=4096", "-T", build / "bss.ld", "-o", compact, *sources])
+    output = build / "bss-update.elf"
+    reference = build / "bss-reference.elf"
+    for mode in MODES:
+        layout = "bss-section.ld" if mode == "section" else "bss.ld"
+        run([args.lld, "-static", "-T", build / layout, "-o", reference, *updated])
+        expected = digest(reference)
+        patch(mode, output, input_elf=original)
+        if digest(output) != expected:
+            raise ValueError(f"{profile.name}: {mode} link with an unaligned BSS differs from LLD")
+        # Linux 4.19 and 6.1 map the leading file-page fragment even when p_filesz is zero.
+        permissions = stat.S_IMODE(output.stat().st_mode)
+        patch(mode, output, input_elf=compact, error=f"PT_LOAD at {zero:#x} has incongruent file offset")
+        if digest(output) != expected or stat.S_IMODE(output.stat().st_mode) != permissions:
+            raise ValueError(f"{profile.name}: BSS layout rejection changed the {mode} output")
+    encode(path, manifest)
+
+
 def save_profile_objects(build, out, profile, *, fp_inputs=FP_INPUTS):
     names = ["caller.o", "calc.o"]
     if profile.o32_fp_abi:
@@ -985,6 +1019,7 @@ def qualify(args):
             results[name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
             if version >= 25 and profile.linkage == "callback-table":
                 check_linux_page_size(args, build, original, profile, manifest, patch, results[name]["inplace"])
+                check_linux_bss_pages(args, build, profile, manifest, patch)
             if profile.linkage == "relocation-bounds":
                 for obj, offset in (("below.o", -32769), ("above.o", 32768)):
                     encode(manifest_path, {**manifest, "replacement": obj})

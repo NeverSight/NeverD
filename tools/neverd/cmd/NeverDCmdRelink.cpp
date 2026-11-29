@@ -225,8 +225,8 @@ Error verifyLinuxLoadPages(ArrayRef<LoadSegment> Loads, uint64_t PageSize,
   std::optional<uint64_t> PreviousLastByte;
   for (const LoadSegment &S : Loads) {
     const uint64_t PageOffset = S.Address & Mask;
-    // Linux includes this leading part of the file page in mmap even for an
-    // unaligned, zero-length load. An aligned empty load maps nothing.
+    // Linux 4.19 and 6.1 include the leading page fragment in mmap even for
+    // pure BSS. The manifest specifies a page size across kernel versions.
     if (!S.MemorySize && !PageOffset)
       continue;
     if ((S.FileSize || PageOffset) && (S.Offset & Mask) != PageOffset)
