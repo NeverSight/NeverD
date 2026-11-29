@@ -1392,6 +1392,30 @@ TEST(CSymbolNames, MicrosoftImportsLinkByTheirDecoratedNames) {
   }
 }
 
+TEST(CSymbolNames, ACloneStubPassesItsThreadArgumentsOn) {
+  // A stub that jumps to clone passes on its four fixed arguments and the
+  // thread-id pointers and TLS descriptor clone reads after them; its
+  // function parameter is declared as a function pointer names one.
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  c_stub::writeVariadicImportStub(
+      OS, "clone_stub", "clone", {}, libc::libcVariadicForward("clone"),
+      libc::LibCVariant::GNU, Arch::X64, BinaryFormat::ELF);
+  OS.flush();
+  EXPECT_NE(Text.find("extern int clone(int (*)(void *), void *, int, void "
+                      "*, ...);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("int clone_stub(int (*arg0)(void *), void *arg1, int "
+                      "arg2, void *arg3, ...) {"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return clone(arg0, arg1, arg2, arg3, argument4, "
+                      "argument5, argument6);"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(CSymbolNames, AStubPassesItsListAsTheWordATabledFormTakes) {
   // glibc's fortified __fprintf_chk stub hands its arguments to
   // __vfprintf_chk, which no header the unit includes declares: the unit

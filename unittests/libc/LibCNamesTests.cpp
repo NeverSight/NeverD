@@ -1204,6 +1204,22 @@ TEST(IsNoReturnTarget, AProgramsOwnErrIsNoCLibraryRoutine) {
     }
 }
 
+TEST(LibCNames, CloneTakesFourFixedArgumentsAndAtMostThreeMore) {
+  // Linux's clone takes its function, stack, flags and argument, then the
+  // thread-id pointers and TLS descriptor its flags ask for.  Unknown, a
+  // stub that jumps to it called it with no arguments.
+  EXPECT_TRUE(isKnownFunction("clone"));
+  EXPECT_EQ(varArgFixedCount("clone", LibCVariant::GNU), 4u);
+  const LibCVariadicForward *Forward = libcVariadicForward("clone");
+  ASSERT_NE(Forward, nullptr);
+  EXPECT_EQ(Forward->TheKind, LibCVariadicForward::Kind::Bounded);
+  EXPECT_EQ(Forward->FixedCount, 4u);
+  EXPECT_EQ(Forward->Count, 3u);
+  EXPECT_TRUE(variadicIn(*Forward, LibCVariant::GNU));
+  EXPECT_TRUE(variadicIn(*Forward, LibCVariant::Musl));
+  EXPECT_FALSE(variadicIn(*Forward, LibCVariant::Darwin));
+}
+
 TEST(IsNoReturnTarget, ResolvesImportVeneerAndStaticSymbol) {
   constexpr va_t ImportStubVA = 0x1010;
   constexpr va_t StaticExitVA = 0x1020;

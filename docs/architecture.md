@@ -23541,7 +23541,11 @@ prototypes and patched callees retain precedence.
 `boundedLibcArgumentCount` owns that scalar bound for MedIR recovery and
 HighC's independent System V setup collector. A bounded variadic import's
 register summary is not a fixed prototype: its stack tail remains open until
-the shared bound is applied. On an identified Linux image, a known `syscall`
+the shared bound is applied. Linux's `clone` is one: after its function,
+stack, flags and argument it reads at most the parent's and child's
+thread-id pointers and the TLS descriptor. Unknown to the tables, though the
+platform headers declare it, a stub that jumps to it called it with no
+arguments, and the D probes' output did not compile. On an identified Linux image, a known `syscall`
 selector refines the bound through the same architecture-specific argument
 table as direct supervisor-call lowering. Complete finite selector sets use
 their largest bound; unknown selectors and other operating systems retain

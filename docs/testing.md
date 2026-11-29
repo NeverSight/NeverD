@@ -3051,6 +3051,11 @@ FH3 function whose catch continuation lies in the try's IP state: the region
 ends at the continuation, and the reload of the slot the handler wrote is
 returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
+`LibCNames.CloneTakesFourFixedArgumentsAndAtMostThreeMore` and
+`CSymbolNames.ACloneStubPassesItsThreadArgumentsOn` check that Linux's clone
+takes four fixed arguments and that a stub jumping to it passes on the three
+it may read after them, its function parameter declared as a function
+pointer.
 `IsNoReturnFunction.ProgramDefinableNames`,
 `IsNoReturnTarget.ASharedCLibraryIsAnotherModulesLibrary` and
 `IsNoReturnTarget.AProgramsOwnErrIsNoCLibraryRoutine` check which names a
