@@ -12017,7 +12017,11 @@ when a data address inside it is resolved (`InCodeObjectAddr`), its slots
 becoming the mirror's relocatable fields and its bytes copied from the
 segment; the read GEPs into it at the slot's offset. A segment within the
 limit keeps its whole-segment mirror, and every code pointer in the run must
-still resolve to a lifted owner or the emission fails closed.
+still resolve to a lifted owner or the emission fails closed. A run whose
+relocated slots already passed the mirror's checks returns its mirror at once
+(`VerifiedCodePtrRuns`): the checks read only the image and module state fixed
+before any function is emitted, and walking every relocated slot of the image
+to find the run's own cost each later lookup of the run that much.
 An identity-matched RSDS PDB can also supply a read-only storage interval
 through `DebugContext::readOnlyDataRegion`. `PDBDataContributions.h` indexes
 the linker's [section contributions](https://llvm.org/docs/PDB/DbiStream.html#section-contribution-substream)

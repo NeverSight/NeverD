@@ -10,8 +10,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "../../AArch64OriginalMemory.h"
 #include "../../../safety/StackSlotFlow.h"
+#include "../../AArch64OriginalMemory.h"
 #include "../data/MedLLVMFailureSnapshot.h"
 
 #include "neverd/Common.h"
@@ -696,6 +696,15 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     return Global;
   }
 
+  // A run whose slots passed every check below already has its mirror. The
+  // checks read only the image and module state fixed before any function is
+  // emitted, so they would pass again; walking every relocated slot of the
+  // image to find this run's cost each lookup of the same run that much.
+  if (VerifiedCodePtrRuns.count({RunStart, RunEnd}))
+    if (const auto It = CodePtrTableGlobals.find(RunStart);
+        It != CodePtrTableGlobals.end())
+      return It->second;
+
   // Mirror a segment/run that holds code- OR data-pointer slots (a
   // `.data.rel.ro` dispatch table or a `const char*[]` string-pointer table);
   // pure data segments with no relocated pointers keep their existing handling.
@@ -806,8 +815,10 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
   }
 
   if (auto It = CodePtrTableGlobals.find(RunStart);
-      It != CodePtrTableGlobals.end())
+      It != CodePtrTableGlobals.end()) {
+    VerifiedCodePtrRuns.insert({RunStart, RunEnd});
     return It->second;
+  }
 
   // Mirror the segment/run as a packed struct: each pointer slot becomes a
   // `ptrtoint @target` field (a relocatable reference that survives relinking),
@@ -951,6 +962,7 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
     GV->setAlignment(llvm::Align(16));
     GV->setDSOLocal(true);
     CodePtrTableGlobals[RunStart] = GV;
+    VerifiedCodePtrRuns.insert({RunStart, RunEnd});
     rebindDirectDataBytes(GV, RunStart, RunEnd);
     return GV;
   }
@@ -970,6 +982,7 @@ llvm::Constant *MedLLVMEmitter::buildCodePtrSegmentGlobal(
   // cyclic pointer that resolves back into this run returns this global
   // (tryResolveGlobalData GEPs into it) instead of recursing without bound.
   CodePtrTableGlobals[RunStart] = GV;
+  VerifiedCodePtrRuns.insert({RunStart, RunEnd});
   rebindDirectDataBytes(GV, RunStart, RunEnd);
 
   // Value pass: fill byte runs verbatim and each slot with its resolved target.
@@ -1931,8 +1944,8 @@ void MedLLVMEmitter::collectSuppressedTableAddressOps(const MedFunc &Func) {
       // supplies its base from the recovered original-byte storage. A direct
       // constant COPY used by that read alone must not first materialize an
       // independent relocation mirror containing unreachable code labels.
-      if (!Load.Dead && OriginalImageStorageForSource && Img &&
-          Img->isELF() && TargetArch == Arch::AArch64 &&
+      if (!Load.Dead && OriginalImageStorageForSource && Img && Img->isELF() &&
+          TargetArch == Arch::AArch64 &&
           aarch64AddressLoadMedShapeIsValid(Load)) {
         const MedVar &Address = Load.Inputs[kAddressMemoryBaseOperand + 1];
         const ValueKey Key{Address.Id, Address.SSAVer};

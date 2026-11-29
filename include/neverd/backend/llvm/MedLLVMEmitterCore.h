@@ -2625,6 +2625,8 @@ private:
   // One synthesized code-pointer mirror global per data segment base VA (see
   // buildCodePtrSegmentGlobal); reused across every access into that segment.
   std::map<uint64_t, llvm::Constant *> CodePtrTableGlobals;
+  /// The runs [start, end) whose relocated slots passed the mirror's checks.
+  std::set<std::pair<uint64_t, uint64_t>> VerifiedCodePtrRuns;
   std::shared_ptr<RelocatedFunctionEntryVerifier> RelocatedEntryProofs;
   bool ImageFunctionSymbolsIndexed = false;
   std::unordered_map<va_t, const Symbol *> ImageFunctionEntrySymbols;
