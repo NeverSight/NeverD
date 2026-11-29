@@ -18,6 +18,12 @@
 
 namespace neverd::limits::cli {
 
+// tools/neverd/cmd/NeverDCmdRelink.cpp
+/// Use a single LLD worker for small native links. Bound both input fan-out
+/// and size so dense objects and large executable images retain parallelism.
+inline constexpr size_t kRelinkSerialObjects = 16;
+inline constexpr size_t kRelinkSerialBytes = 1024 * 1024;
+
 // tools/neverd/cmd/NeverDCmdStrings.cpp
 /// Functions one neverd_string_refs_json call decodes.
 inline constexpr int kNeverDCmdStringsReferencePageFunctions = 1024;
