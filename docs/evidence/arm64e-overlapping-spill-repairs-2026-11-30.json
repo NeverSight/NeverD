@@ -1,0 +1,245 @@
+{
+  "software_revision": "f02f8fec38965af7e3ff7911588a2af024ed1c20",
+  "comparison_revision": "3f80d4533eca83e50d543c07c9ff54b0e8cc2dc8",
+  "comparison_capstone_revision": "727dc6bbcc62f8c695b6700e2e434cabbe8537db",
+  "dev_capstone_revision": "037c6c53bd28aeb95da08d362e54f5e50e382c21",
+  "llvm_prebuilt": "neverd-llvm-v23.0.0-r6",
+  "llvm_sdk_sha256": "ffada4ba7a77b9394d02665dc1893f378a82f076af0ea057157d9cbfaab40fad",
+  "direct_publication": {
+    "keys": [
+      "IA",
+      "IB"
+    ],
+    "optimizations": [
+      "O0",
+      "O2"
+    ],
+    "exit_mask_order": [
+      "second",
+      "first",
+      "third"
+    ],
+    "comparison": {
+      "original_images": 40,
+      "attempts": 80,
+      "published": 0,
+      "refused_without_output": 80,
+      "false_refusals": 28,
+      "false_accepts": 0,
+      "originals_with_wrong_exit_rows": 30
+    },
+    "candidate": {
+      "original_images": 40,
+      "attempts": 80,
+      "published": 28,
+      "refused_without_output": 52,
+      "false_refusals": 0,
+      "false_accepts": 0,
+      "originals_with_wrong_exit_rows": 0
+    },
+    "sha256_by_key_and_exit_mask": {
+      "ROUTED": {
+        "exit_mask": 7,
+        "IA": "873f3d2564150669cb5e9e9b9f81db0fab4d530d4996ccc8d0f0815b2fe2b54f",
+        "IB": "9c6f192641738784acd6c91a3ac86b0b77dec6edea0943e5f3b1ffb5c6a64b9d"
+      },
+      "RELOAD": {
+        "exit_mask": 7,
+        "IA": "57f187a046a6c7817ada9838415a6418b63fea413e7745d765c973234c64c27a",
+        "IB": "af8e88f3c525675c7c49fda365a13bd201bfcc6ed71fe28b3fc720c65aedd279"
+      },
+      "COPY": {
+        "exit_mask": 7,
+        "IA": "848f121d0cad3db29f47d6f65137b2bb8200caea99afd9fc11e0cc97bfdb193c",
+        "IB": "5512c80babef572a0197d2ef47539707cb42cac8cc69295ee4528cb513ccc623"
+      },
+      "HIGH": {
+        "exit_mask": 7,
+        "IA": "c5ffb28719cdada6e9142070c54f4e86d8766c06dc8813002791ad1b6d3c1ce1",
+        "IB": "673a13a21aaac619b010e2525dbdc29d74fcbc64f349d2aef36c3be4fb7597fc"
+      },
+      "REBUILD": {
+        "exit_mask": 7,
+        "IA": "6a54d0bd865fd16f3d532b797b7d0736cc470335099e8602879043286fd9368f",
+        "IB": "8d84b03212f5e9bbf5ed5dc3d65eb9a881e231fbbebce15518696c6a9f3ad5fe"
+      },
+      "FIX_AGAIN": {
+        "exit_mask": 7,
+        "IA": "0fc13bb2cdc7a27bc4ac54c1cd24b579f0b9d57494edec180dfc856804f29c06",
+        "IB": "5f9480ff840de91e3751ca409b730c1a5277978b2eda44ea8d1a39b8aa7a1f9f"
+      },
+      "HEALED_LATCH": {
+        "exit_mask": 7,
+        "IA": "6a6d60f472caafb409c9ed3467d9a7c4b43dee5a25282251e034e50262ceb11e",
+        "IB": "15f1a004ea596381d81b4a48a45cd233f643364c67407d6d5e78923626d0010f"
+      },
+      "FOREIGN_LATCH": {
+        "exit_mask": 5,
+        "IA": "b9805f71477b406d2acbd95f4a25a4480c90b7872473743bdf3aee3df8445322",
+        "IB": "5769574474ad72207af8e4cd391de17a7fddc0f8a7938aa1c022e0ebee5b03ca"
+      },
+      "LOST_LATCH": {
+        "exit_mask": 5,
+        "IA": "6125dd71a7695823fea4a216a25a723baea8af3ab7934854109b7cf9645634d7",
+        "IB": "e3a41c733ad0d359e85a6fdb449aa9295717b9e298aa454923c511c7d18dd5a2"
+      },
+      "MISS_FIRST": {
+        "exit_mask": 5,
+        "IA": "eca850f437c4d94309a2e9f5fb10d3ad11c5c9ea34ea9ab0676a6e91c1133b21",
+        "IB": "8e1985e6e577a6c4f0318901cd41a303f94f275151c8fab88ef394bc5cec5744"
+      },
+      "MISS_SECOND": {
+        "exit_mask": 6,
+        "IA": "c2f9f24c255ee86990cc27c1ef5ae23c8b63fe31f6c6066aa0d28daefc2ad24c",
+        "IB": "465719e8a0dc7fa13a57bf5128afcbcd3f01b5df2bcf4fffe18d593a5abc7fb4"
+      },
+      "MISS_THIRD": {
+        "exit_mask": 3,
+        "IA": "92c55097b1f9b78416a8cf6a5753062363c16021efc115bdcefe23e5431abf8f",
+        "IB": "d66db621509093a64fb794b83f83d8dde253bf7f4dce0cc18f98a38b9b5eb55b"
+      },
+      "MISS_ALL": {
+        "exit_mask": 0,
+        "IA": "e76c86d67b5b120a1c714a1e1ea15b26b0297921bbef77a40e02a48acd889b3c",
+        "IB": "4dd58337952f42fa13ade6706d855b5d35848760a922db3b6b8fc0fbb2027c68"
+      },
+      "WRONG_FIRST": {
+        "exit_mask": 5,
+        "IA": "c29c1abbb9f80de3de12cec1a2be91e91ba369ad4da9ca2437dc4710bc1aa666",
+        "IB": "4406cc1c0325c4e661a87cc4d658540d17ab5449849faf7c146ac5022a86d3f2"
+      },
+      "WRONG_SECOND": {
+        "exit_mask": 6,
+        "IA": "9c80839b27ff8232236480048377e2de7bf3f6b08d020484831fac02801f424e",
+        "IB": "43b8246bd054af7829bcf8c56323821884bedac312e7e37845ca8809c0f74893"
+      },
+      "WRONG_THIRD": {
+        "exit_mask": 3,
+        "IA": "8a9db0e7baf37972f3f4d4a1c14f633379acd5453b3da9946cf37cf6a6326e44",
+        "IB": "9e780553f4d2558b48db290f1e8a15441c6764b5acd2a0225520fcb2d343a6b8"
+      },
+      "SPLIT": {
+        "exit_mask": 0,
+        "IA": "0454e8d13f0ee4278d0e8ce1e9b650a1eaef03016a8124e597880e641a569057",
+        "IB": "541bdf71e0c6208aabb45766ba284252c3e10d63d376e4bf579edcb7c6bd1439"
+      },
+      "MISALIGNED": {
+        "exit_mask": 0,
+        "IA": "10cbe6da2a59ffa43417d9594fb983c5136e895fe1a6fb1f9a4d76c4107b739a",
+        "IB": "c5dd28794216e5841ec18db0a43ac60ac5fa7b0637c28061ba2fa6d3ca189ad4"
+      },
+      "SHORT": {
+        "exit_mask": 0,
+        "IA": "1c5da815fc94d939b96914383ae604611915094b8a5ac78c059b71f9fce6d76f",
+        "IB": "765ecf49debdd266f153836490c2464c12cd06999f292cc89975fcdeeb3dc9e8"
+      },
+      "SWAPPED": {
+        "exit_mask": 0,
+        "IA": "4a7bf30cb8c0806abc899b75b62fc125cd222b94ade31dab99eee440c32dc190",
+        "IB": "88b2b9f1e14c694e27cd0a1632f425244f5f359398e0c0485439fc385a6b120c"
+      }
+    },
+    "comparison_report_sha256": "efd3f19c921694e7e71fa4ebda809d1424c13c49c74fb8a5d70dd423e1e8aa0d",
+    "candidate_report_sha256": "496e6001a4e9684499a7d6b8ca2843926f8c223a0a626cda72433459b307231d",
+    "refused_originals_by_exit": {
+      "first": {
+        "proven": 8,
+        "unknown": 18
+      },
+      "second": {
+        "proven": 12,
+        "unknown": 14
+      },
+      "third": {
+        "proven": 12,
+        "unknown": 14
+      }
+    },
+    "proven_exits_in_refused_originals": 32,
+    "unknown_exits_in_refused_originals": 46
+  },
+  "m4_release": {
+    "hardware": "Apple M4 Max",
+    "passed": {
+      "lifted_image_and_async_unwind": 225,
+      "other": 63,
+      "unwind": 46,
+      "discovery": 34,
+      "language": 53,
+      "operands": 8
+    },
+    "distinct_tests": 429,
+    "skipped": 0,
+    "images_test_binary_sha256": "3d42255590ea073c8f04ced1e6d97c683abcc76af65a85a4c5ab49a164ad50e0",
+    "build_receipt_sha256": "09cd7ee991201e11802dfae4d3aa725796cfa1afc03950a635c2846c3bcadfe4",
+    "loop_regression": {
+      "verified_loop_exit_authentication_rows": 1512,
+      "verified_loop_edge_snapshots": 6048,
+      "verified_loop_terminal_snapshots": 1008,
+      "published_signing_address_images": 306,
+      "refused_signing_address_cases": 288,
+      "rejected_image_exit_rows": 288,
+      "resolved_interrupted_signing_pcs": 2448,
+      "resolved_active_spill_snapshots": 13484
+    },
+    "revision": "8d36db5bf402620f505bf8d398cfd93a135a2ad7",
+    "base_revision": "f7368a66f6cc99d86d06c818efc34da2a28e582d",
+    "capstone_revision": "63c95dea4674398d2a7382ba5914f7c7528f9c3c"
+  },
+  "arm_fvp": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46287596730",
+    "workflow_revision": "c63cb5b3f98fb78c830fdda4af410eb78972eb50",
+    "version": "11.32+19",
+    "model_sha256": "22dc2c236b2857241882e796e510230b87db9714281de8e5d1a2f6c944796168",
+    "bodies": 408,
+    "new_bodies": 56,
+    "signing_entries": 2,
+    "exits": 3,
+    "trip_counts": [
+      0,
+      1,
+      3
+    ],
+    "branch_modes": 5,
+    "configurations": 8,
+    "calls_per_body_per_configuration": 90,
+    "calls_across_configurations": 293760,
+    "new_calls_across_configurations": 40320,
+    "inventories": {
+      "loop-exits": 408,
+      "convergent-indices": 352,
+      "early-exits": 160,
+      "joins": 804,
+      "cross-block": 460,
+      "combined": 324,
+      "carriers": 138,
+      "distant": 84,
+      "scratch-free": 54,
+      "previous": 36,
+      "guests": 96,
+      "legacy": 66
+    },
+    "disabled_feature_controls": 12,
+    "published_guest_sha256": "463cbccbe85d30cfaf941f7b44828938371e83f58cfda624974675a6790010ae",
+    "assembly_sha256": "e6cde54565c259ec8dbd6fe5ec71246202f4173d026fa6e35f2e620583dd5d1f",
+    "actions_manifest_sha256": "f76d2052bfca8168ea02df76d97ac5da8321a47a3b0b6c280076c698c92492cf",
+    "release_manifest_sha256": "5bff9c5af802b36cd29c3469d3000eab4e393393c4fe5383d1e645c18e5baa4f",
+    "execution_report_sha256": "62147f7a6a96ff5f9ceb66c2a7739d4518b166d6e6e7b8f8e8240a4e3270bd2b"
+  },
+  "hardware_todo": "Native arm64e.x1 execution of LRCPC3 128-bit, two-modifier PAuth_LR, PACM-PC, CPTA-on and checked writeback on a capable free runner.",
+  "landing_validation": {
+    "revision": "ccaf25a7dd1fde85a0695d7527bc061fae0a481a",
+    "base_revision": "f54a86e66c472c1632e884532fbc751c11eda971",
+    "capstone_revision": "037c6c53bd28aeb95da08d362e54f5e50e382c21",
+    "unwind_tests": 46,
+    "direct_originals": 40,
+    "checked_exits": 120,
+    "independent_publication_attempts": 80,
+    "matched_exit_rows_and_publication": true,
+    "release_model_guest_sha256": "463cbccbe85d30cfaf941f7b44828938371e83f58cfda624974675a6790010ae",
+    "loop_model_bodies": 408,
+    "release_test_binary_sha256": "a2855030d4a3c87969e52c3a61d5d7d1baf0c54a32776aa8afd779854d91eeb4",
+    "build_receipt_sha256": "4741a58245b25bef458959d7ac140a556f0996431ce9e2a6c382eaec82fa159b",
+    "direct_report_sha256": "496e6001a4e9684499a7d6b8ca2843926f8c223a0a626cda72433459b307231d"
+  }
+}

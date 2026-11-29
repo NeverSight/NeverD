@@ -3093,6 +3093,34 @@ image. Ten earlier inventories and their disabled-feature controls also passed.
 [Qualification record](evidence/arm64e-convergent-indices-2026-11-29.json) ·
 [Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46261236574)
 
+#### Overlapping byte and halfword repairs across loop backedges
+
+For an explicit IA or IB return signature, the frame analysis tracks which
+bytes of a live stack slot came from that path's signing PC. A store invalidates
+every lane it touches. A repair can load a fragment from another live slot,
+copy it through a W register or extract it from a GPR. At a control-flow join
+only the lanes proved on every incoming edge survive. When all eight lanes
+match, the publisher traces the completing store back to the address producer
+on each path. Authentication uses the relocated PC and ordinary reads still
+observe the original image address.
+
+The regression checks three authenticated exits, six loop markers, and zero,
+one and three outer iterations. The two backedges can leave different lanes
+pending. A later halfword can finish either repair. An omitted byte, bits from
+the wrong position, or a byte from the other signing entry keeps its exit
+unproved even when the numerical byte is identical. A subsequent write of
+the correct byte can restore the proof.
+
+On M4 Max, 20 fixture variants under IA and IB produced 40 original images.
+Independent O0 and O2 runs published all 14 complete originals at both
+levels and refused all 52 attempts with an unproved exit. The 26 refused
+originals retained 32 provable exit rows. All 429 M4 Release tests passed.
+Arm FVP executed 40,320 calls to the newly
+added bodies, including comparisons of the caller-visible address on each
+exit. Its 12 disabled-feature controls reported the expected mismatch.
+[Qualification record](evidence/arm64e-overlapping-spill-repairs-2026-11-30.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46287596730)
+
 ### Native x1 runner qualification
 
 - [ ] Run the r6 native checks for 128-bit LRCPC3, two-modifier PAuth_LR,
