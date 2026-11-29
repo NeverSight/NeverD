@@ -1,0 +1,342 @@
+//===- AArch64LoopExitSigningFixtures.def - Nested arm64e exits -----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#ifdef ASYNC_FRAME_VALUE
+// In assembly order: inner latches A and B, inner continue, inner break,
+// outer continue and direct exit. Each marker writes only the zero register.
+ASYNC_FRAME_VALUE(auto, kLoopExitMarkers,
+                  (std::array{0xaa0403ffu, 0xaa0603ffu, 0xaa0703ffu,
+                              0xaa0803ffu, 0xaa0903ffu, 0xaa0203ffu}))
+#endif
+
+#ifdef ASYNC_FRAME_TEXT
+ASYNC_FRAME_TEXT(kLoopExitRows, "verified_loop_exit_authentication_rows")
+ASYNC_FRAME_TEXT(kLoopEdgeSnapshots, "verified_loop_edge_snapshots")
+ASYNC_FRAME_TEXT(kLoopTerminalSnapshots, "verified_loop_terminal_snapshots")
+ASYNC_FRAME_TEXT(kLoopExitModelMacros, R"asm(
+ .macro run_loop_exit
+ ldr x10, =LflowExpect
+ str x10, [sp, #32]
+73:
+ ldr x10, [sp, #32]
+ ldrb w7, [x10]
+ ldrb w9, [x10, #1]
+ mov x3, #$3
+ stp xzr, xzr, [x20, #8]
+ stp xzr, xzr, [x20, #24]
+ ldr x19, =Lbody$0
+ ldr x10, =$2
+ add x19, x19, x10
+ run_body $0, $1, 1, 1, 0
+ ldp x10, x11, [x20, #8]
+ .if $3 == 1
+  cmp x10, x19
+  b.ne Lfailed
+ .else
+  cbnz x10, Lfailed
+ .endif
+ .if $3 == 2
+  cmp x11, x19
+  b.ne Lfailed
+ .else
+  cbnz x11, Lfailed
+ .endif
+ ldp x10, x11, [x20, #24]
+ cmp x10, x19
+ b.ne Lfailed
+ cmp x11, x19
+ b.ne Lfailed
+ ldr x10, [sp, #32]
+ ldrb w11, [x10, #2]
+ cmp w2, w11
+ b.ne Lfailed
+ ldrb w11, [x10, #3]
+ cmp w8, w11
+ b.ne Lfailed
+ add x10, x10, #4
+ str x10, [sp, #32]
+ ldr x11, =LflowExpectEnd
+ cmp x10, x11
+ b.ne 73b
+ .endm
+)asm")
+ASYNC_FRAME_TEXT(kLoopExitModelTable, R"asm(
+ // Outer trips, branch selector, inner iterations, traversed edge mask.
+LflowExpect:
+ .byte 0, 0, 0, 0,     0, 1, 0, 0,     0, 2, 0, 0,     0, 3, 0, 0,     0, 4, 0, 0
+ .byte 1, 0, 3, 3,     1, 1, 2, 5,     1, 2, 3, 9,     1, 3, 2, 17,    1, 4, 2, 33
+ .byte 3, 0, 9, 195,   3, 1, 6, 197,   3, 2, 9, 201,   3, 3, 6, 145,   3, 4, 2, 33
+LflowExpectEnd:
+)asm")
+ASYNC_FRAME_TEXT(kLoopExitModelCall, R"asm(
+ .irp exit, 0, 1, 2
+  run_loop_exit {0}, 0, {1}, \exit
+  run_loop_exit {0}, 1, {2}, \exit
+ .endr
+)asm")
+ASYNC_FRAME_TEXT(kLoopExitBody, R"asm(
+ .macro flow_clear
+  mov x10, xzr
+  mov x11, xzr
+  mov x12, xzr
+  mov x13, xzr
+  mov x14, xzr
+  mov x15, xzr
+ .endm
+ .macro flow_primary
+  mov x13, x12
+#if defined(FLOW_UXTW)
+  mov w11, #1
+  add x10, sp, w11, uxtw #3
+#elif defined(FLOW_SXTW)
+  add x14, sp, #16
+  mov w11, #-1
+  add x10, x14, w11, sxtw #3
+#elif defined(FLOW_UXTB)
+  mov w11, #0x101
+  add x10, sp, w11, uxtb #3
+#elif defined(FLOW_UXTH)
+  mov w11, #0x10001
+  add x10, sp, w11, uxth #3
+#elif defined(FLOW_SXTB)
+  mov w11, #0xff
+  add x14, sp, #16
+  add x10, x14, w11, sxtb #3
+#elif defined(FLOW_UXTX)
+  mov x11, #1
+  add x10, sp, x11, uxtx #3
+#elif defined(FLOW_SXTX)
+  mov x11, #-1
+  add x14, sp, #16
+  add x10, x14, x11, sxtx #3
+#elif defined(FLOW_FLAGS)
+  mov x11, #2
+  add x14, sp, #16
+  subs x10, x14, x11, lsl #2
+#elif defined(FLOW_PAGE)
+  add x14, sp, #1, lsl #12
+  sub x10, x14, #4088
+#elif defined(FLOW_NARROW)
+  mov w11, #1
+  add w10, wsp, w11, uxtw #3
+#elif defined(FLOW_SXTH)
+  mov w11, #0xffff
+  add x14, sp, #16
+  add x10, x14, w11, sxth #3
+#elif defined(FLOW_LSL) || defined(FLOW_LSR) || defined(FLOW_ASR) || defined(FLOW_SUB)
+  mov x14, sp
+#ifdef FLOW_LSL
+  mov x11, #1
+  add x10, x14, x11, lsl #3
+#elif defined(FLOW_LSR)
+  mov x11, #32
+  add x10, x14, x11, lsr #2
+#elif defined(FLOW_ASR)
+  add x14, x14, #16
+  mov x11, #-32
+  add x10, x14, x11, asr #2
+#else
+  add x14, x14, #16
+  mov x11, #2
+  sub x10, x14, x11, lsl #2
+#endif
+#elif defined(FLOW_JOIN_INDEX) || defined(FLOW_JOIN_BAD) || defined(FLOW_JOIN_CONFLICT)
+  tbnz w4, #0, 81f
+  mov w11, #1
+  b 82f
+81:
+#ifdef FLOW_JOIN_BAD
+  mov w11, w6
+#elif defined(FLOW_JOIN_CONFLICT)
+  mov w11, #2
+#else
+  mov w11, #1
+#endif
+82:
+  add x10, sp, w11, uxtw #3
+#elif defined(FLOW_PATH_SLOTS)
+  tbnz w4, #0, 81f
+  add x10, sp, #8
+  str x13, [x10]
+  ldr x13, [x10]
+  b 82f
+81:
+  add x10, sp, #16
+  str x13, [x10]
+  ldr x13, [x10]
+82:
+  add x10, sp, #8
+#elif defined(FLOW_OUTSIDE)
+  mov w11, #-1
+  add x10, sp, w11, sxtw #3
+#else
+  add x10, sp, #8
+#endif
+  str x13, [x10]
+ .endm
+ .macro flow_backup
+  orr x14, xzr, x12
+  str x14, [sp, #16]
+ .endm
+ mov w8, wzr
+ mov w2, wzr
+ mov w4, w7
+ cbz w4, LflowDone
+LflowOuter:
+ mov w6, #3
+LflowInner:
+ add w2, w2, #1
+ ldr x11, [sp, #16]
+ orr x12, xzr, x11
+ strb w6, [sp, #11]
+ strh w6, [sp, #18]
+ tbnz w6, #0, LflowB
+ cmp w9, #1
+ b.eq LflowBreak
+ cmp w9, #2
+ b.eq LflowSkip
+ cmp w9, #3
+ b.eq LflowOuterSkip
+ cmp w9, #4
+ b.eq LflowEarly
+LflowA:
+#ifndef FLOW_A_STALE
+ flow_primary
+#endif
+ flow_backup
+ flow_clear
+ mov xzr, x4
+ orr w8, w8, #2
+ sub w6, w6, #1
+ b LflowInner
+LflowB:
+ flow_primary
+#ifndef FLOW_B_LOST
+ flow_backup
+#endif
+ flow_clear
+ mov xzr, x6
+ sub w6, w6, #1
+ cbz w6, LflowOuterChoice
+ orr w8, w8, #1
+ b LflowInner
+LflowSkip:
+#ifndef FLOW_SKIP_PRIMARY
+ flow_primary
+#endif
+#ifndef FLOW_SKIP_LOST
+ flow_backup
+#endif
+ flow_clear
+ mov xzr, x7
+ orr w8, w8, #8
+ sub w6, w6, #1
+ b LflowInner
+LflowBreak:
+#ifndef FLOW_BREAK_PRIMARY
+ flow_primary
+#endif
+ flow_backup
+ flow_clear
+ mov xzr, x8
+ orr w8, w8, #4
+ b LflowOuterChoice
+LflowOuterSkip:
+#if defined(FLOW_REALLOCATE) || defined(FLOW_REALLOCATE_LOST)
+ add sp, sp, #32
+ .cfi_def_cfa_offset 0
+ sub sp, sp, #32
+ .cfi_def_cfa_offset 32
+#endif
+ flow_primary
+#ifndef FLOW_REALLOCATE_LOST
+ flow_backup
+#endif
+ flow_clear
+ mov xzr, x9
+ orr w8, w8, #16
+ b LflowOuterB
+LflowOuterChoice:
+ tbz w4, #0, LflowOuterB
+ sub w4, w4, #1
+ cbz w4, LflowDone
+ orr w8, w8, #64
+ b LflowOuter
+LflowOuterB:
+ sub w4, w4, #1
+ cbz w4, LflowDone
+ orr w8, w8, #128
+ b LflowOuter
+LflowEarly:
+ flow_primary
+ flow_backup
+ flow_clear
+ mov xzr, x2
+ orr w8, w8, #32
+ cbz x3, LflowFirst
+ tbz x3, #0, LflowThird
+#ifdef FLOW_EARLY_SECOND
+ strb w6, [sp, #18]
+#endif
+ b Lsecond
+LflowFirst:
+#ifdef FLOW_EARLY_FIRST
+ strh w6, [sp, #10]
+#endif
+ b Lfirst
+LflowThird:
+#if defined(FLOW_EARLY_THIRD)
+ str w6, [sp, #16]
+#elif defined(FLOW_EARLY_WRONG_PC)
+ adr x10, Lleft
+ str x10, [sp, #16]
+ mov x10, xzr
+#elif defined(FLOW_EARLY_ALIAS)
+ str w6, [x5]
+#endif
+ b Lthird
+LflowDone:
+)asm")
+#endif
+
+#ifdef LOOP_EXIT_CASE
+// Exit bits follow AUT order (second, first, third). The remaining columns
+// are valid stack-slot masks at the third exit and the six edge markers.
+LOOP_EXIT_CASE("-DFLOW_CONTROL", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_UXTW", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_SXTW", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_UXTB", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_UXTH", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_SXTB", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_SXTH", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_UXTX", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_SXTX", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_LSL", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_LSR", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_ASR", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_SUB", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_FLAGS", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_PAGE", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_JOIN_INDEX", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_PATH_SLOTS", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_REALLOCATE", 7, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_A_STALE", 7, 3, 2, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_SKIP_PRIMARY", 7, 3, 3, 3, 2, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_BREAK_PRIMARY", 5, 3, 3, 3, 3, 2, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_OUTSIDE", 5, 3, 2, 2, 2, 2, 2, 2)
+LOOP_EXIT_CASE("-DFLOW_NARROW", 5, 3, 2, 2, 2, 2, 2, 2)
+LOOP_EXIT_CASE("-DFLOW_JOIN_BAD", 5, 3, 2, 2, 2, 2, 2, 2)
+LOOP_EXIT_CASE("-DFLOW_JOIN_CONFLICT", 5, 3, 2, 2, 2, 2, 2, 2)
+LOOP_EXIT_CASE("-DFLOW_B_LOST", 0, 0, 0, 0, 0, 0, 0, 0)
+LOOP_EXIT_CASE("-DFLOW_SKIP_LOST", 0, 0, 0, 0, 0, 0, 0, 0)
+LOOP_EXIT_CASE("-DFLOW_REALLOCATE_LOST", 0, 0, 0, 0, 0, 0, 0, 0)
+LOOP_EXIT_CASE("-DFLOW_EARLY_SECOND", 6, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_EARLY_FIRST", 5, 3, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_EARLY_THIRD", 3, 0, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_EARLY_WRONG_PC", 3, 0, 3, 3, 3, 3, 3, 3)
+LOOP_EXIT_CASE("-DFLOW_EARLY_ALIAS", 3, 0, 3, 3, 3, 3, 3, 3)
+#undef LOOP_EXIT_CASE
+#endif

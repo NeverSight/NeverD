@@ -291,14 +291,51 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
     OS << cs_reg_name(Decode.getHandle(), R);
     return true;
   };
+  const bool AddSub = I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS ||
+                      I.Id == AARCH64_INS_SUB || I.Id == AARCH64_INS_SUBS;
+  const auto Modifier = [&](const cs_aarch64_op &Op, bool ArithmeticIndex) {
+    if (Op.type == AARCH64_OP_MEM && Op.ext == AARCH64_EXT_INVALID &&
+        Op.shift.type != AARCH64_SFT_INVALID &&
+        Op.shift.type != AARCH64_SFT_LSL)
+      return false;
+    if (Op.ext != AARCH64_EXT_INVALID) {
+      if (!ArithmeticIndex &&
+          (Op.type != AARCH64_OP_MEM ||
+           (Op.ext != AARCH64_EXT_UXTW && Op.ext != AARCH64_EXT_SXTW &&
+            Op.ext != AARCH64_EXT_SXTX)))
+        return false;
+      switch (Op.ext) {
+#define NEVERD_A64_EXTEND(Name, Bytes, Signed, Spelling)                       \
+  case AARCH64_EXT_##Name:                                                     \
+    OS << kSeparator << Spelling;                                              \
+    break;
+#include "neverd/decode/AArch64/AArch64RegisterExtend.def"
+      default:
+        return false;
+      }
+      if (Op.shift.value)
+        OS << kShiftAmount;
+    } else if (Op.shift.value) {
+      if (Op.shift.type == AARCH64_SFT_LSL)
+        OS << kShiftLeft;
+      else if (ArithmeticIndex && Op.shift.type == AARCH64_SFT_LSR)
+        OS << kShiftRight;
+      else if (ArithmeticIndex && Op.shift.type == AARCH64_SFT_ASR)
+        OS << kShiftSignedRight;
+      else
+        return false;
+    }
+    if (Op.shift.value)
+      Immediate(Op.shift.value);
+    return true;
+  };
   for (const auto &[N, Op] :
        llvm::enumerate(llvm::ArrayRef(D.operands, D.op_count))) {
     if (N)
       OS << kSeparator;
     else
       OS << ' ';
-    if (Op.type != AARCH64_OP_MEM && Op.ext != AARCH64_EXT_INVALID)
-      return false;
+    const bool ArithmeticIndex = AddSub && N == 2 && Op.type == AARCH64_OP_REG;
     switch (Op.type) {
     case AARCH64_OP_REG:
       if (Op.is_vreg || !Reg(Op.reg))
@@ -318,26 +355,8 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
         OS << kSeparator;
         if (!Reg(Op.mem.index))
           return false;
-        switch (Op.ext) {
-        case AARCH64_EXT_INVALID:
-          if (Op.shift.type != AARCH64_SFT_INVALID &&
-              Op.shift.type != AARCH64_SFT_LSL)
-            return false;
-          if (Op.shift.value)
-            OS << kShiftLeft;
-          break;
-#define MACHO_REGISTER_EXTEND(Name, Spelling)                                  \
-  case AARCH64_EXT_##Name:                                                     \
-    OS << Spelling;                                                            \
-    if (Op.shift.value)                                                        \
-      OS << kShiftAmount;                                                      \
-    break;
-#include "MachORegisterResults.def"
-        default:
+        if (!Modifier(Op, false))
           return false;
-        }
-        if (Op.shift.value)
-          Immediate(Op.shift.value);
         OS << ']';
         continue;
       }
@@ -358,12 +377,8 @@ bool emitOperands(RegisterBody &Body, llvm::raw_ostream &OS, Decoder &Decode,
     default:
       return false;
     }
-    if (Op.shift.value) {
-      if (Op.shift.type != AARCH64_SFT_LSL)
-        return false;
-      OS << kShiftLeft;
-      Immediate(Op.shift.value);
-    }
+    if (!Modifier(Op, ArithmeticIndex))
+      return false;
   }
   return true;
 }
