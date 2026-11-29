@@ -27,6 +27,11 @@ namespace neverd::coff_loader {
   }
 #include "neverd/loader/COFF/RuntimeProviders.def"
 
+inline bool isX86MemoryCleanupProvider(llvm::StringRef Module) {
+  return isX86LegacyCRTProvider(Module) ||
+         Module.equals_insensitive("vcruntime140.dll");
+}
+
 inline bool isX86MathCleanupProvider(llvm::StringRef Module) {
   return isUCRTMathProvider(Module) || Module.equals_insensitive("msvcrt.dll");
 }

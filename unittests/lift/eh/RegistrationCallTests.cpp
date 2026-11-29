@@ -958,15 +958,16 @@ TEST(RegistrationCallABI, CRTMemoryImportsProveOnlyReturningStackCleanup) {
   struct Case {
     const char *Name;
     unsigned Arguments;
+    bool VCRuntime = false;
   };
   const Case Cases[] = {
       {"malloc", 1},       {"calloc", 2},       {"realloc", 2},
-      {"free", 1},         {"memcpy", 3},       {"memmove", 3},
-      {"memset", 3},       {"??2@YAPAXI@Z", 1}, {"??_U@YAPAXI@Z", 1},
+      {"free", 1},         {"memcpy", 3, true}, {"memmove", 3, true},
+      {"memset", 3, true}, {"??2@YAPAXI@Z", 1}, {"??_U@YAPAXI@Z", 1},
       {"??3@YAXPAX@Z", 1}, {"??_V@YAXPAX@Z", 1}};
   for (const auto &C : Cases)
     for (bool ThroughStub : {false, true})
-      for (unsigned Mutation = 0; Mutation != 19; ++Mutation) {
+      for (unsigned Mutation = 0; Mutation != 22; ++Mutation) {
         SCOPED_TRACE(::testing::Message()
                      << C.Name << ' ' << ThroughStub << ' ' << Mutation);
         ThrowImage F;
@@ -1047,10 +1048,17 @@ TEST(RegistrationCallABI, CRTMemoryImportsProveOnlyReturningStackCleanup) {
           F.Image.ImportStorageSlots.at(ThrowImage::IATVA).Name =
               F.Image.Imports[0].Name;
         }
-        if (Mutation < 2)
+        if (Mutation >= 19)
+          F.Image.Imports[0].Module = "VCRUNTIME140.dll";
+        if (Mutation == 20)
+          F.Image.Imports[0].IsDelayImport = true;
+        if (Mutation == 21)
+          Text.Data[Call + 8] += 4;
+        const bool HasCleanup = Mutation < 2 || (Mutation == 19 && C.VCRuntime);
+        if (HasCleanup)
           ASSERT_TRUE(isFileBackedPEImportSlot(F.Image, ThrowImage::IATVA));
         EXPECT_EQ(getCheckedX86CalleeStackPop(F.Image, ThrowImage::TextVA),
-                  Mutation < 2 ? std::optional<uint32_t>{0} : std::nullopt);
+                  HasCleanup ? std::optional<uint32_t>{0} : std::nullopt);
         // A returning ESP fact cannot authenticate allocation, deallocation,
         // callbacks, global writes or a private caller/object memory borrow.
         EXPECT_FALSE(getCheckedX86RegistrationObjectCalleeABI(

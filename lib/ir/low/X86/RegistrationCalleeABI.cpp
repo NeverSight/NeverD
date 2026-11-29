@@ -32,6 +32,7 @@ bool isCallerCleanupCRTImport(const Import &Imported) {
   enum class Family {
     Unknown,
     Legacy,
+    Memory,
     Math,
     MathHandler,
     Locale,
@@ -47,6 +48,8 @@ bool isCallerCleanupCRTImport(const Import &Imported) {
                             .Default(Family::Unknown);
   if (Provider == Family::Legacy)
     return coff_loader::isX86LegacyCRTProvider(Imported.Module);
+  if (Provider == Family::Memory)
+    return coff_loader::isX86MemoryCleanupProvider(Imported.Module);
   if (Provider == Family::Math)
     return coff_loader::isX86MathCleanupProvider(Imported.Module);
   if (Provider == Family::MathHandler)
