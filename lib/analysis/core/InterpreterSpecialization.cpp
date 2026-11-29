@@ -201,6 +201,9 @@ struct ContextKey {
   // value. Keep distinct cases separate while their guards remain in the
   // residual graph.
   std::optional<uint64_t> RegisterPartition;
+  // A precision key for an already proved symbolic pointer root. Different
+  // roots remain allowed to have the same concrete address.
+  std::vector<std::optional<size_t>> PointerRoots;
   // A proved entry-frame byte separates only its nominated successor.
   std::optional<uint64_t> FramePartition;
   // A complete entry-relative pointer is a structural fact, not a numeric
@@ -218,17 +221,17 @@ struct ContextKey {
 
   bool operator<(const ContextKey &Other) const {
     return std::tie(Cursor.Address, Cursor.Mode, Controls, RegisterPartition,
-                    FramePartition, FrameControls, NativeStackActive,
-                    EntryReturnSlotIntact, StackDisplacement, ReturnSlots,
-                    NativeCallReturnCells, ReturnedObjectSizes,
+                    PointerRoots, FramePartition, FrameControls,
+                    NativeStackActive, EntryReturnSlotIntact, StackDisplacement,
+                    ReturnSlots, NativeCallReturnCells, ReturnedObjectSizes,
                     ReturnedObjectNonNull, FrameResidue) <
            std::tie(Other.Cursor.Address, Other.Cursor.Mode, Other.Controls,
-                    Other.RegisterPartition, Other.FramePartition,
-                    Other.FrameControls, Other.NativeStackActive,
-                    Other.EntryReturnSlotIntact, Other.StackDisplacement,
-                    Other.ReturnSlots, Other.NativeCallReturnCells,
-                    Other.ReturnedObjectSizes, Other.ReturnedObjectNonNull,
-                    Other.FrameResidue);
+                    Other.RegisterPartition, Other.PointerRoots,
+                    Other.FramePartition, Other.FrameControls,
+                    Other.NativeStackActive, Other.EntryReturnSlotIntact,
+                    Other.StackDisplacement, Other.ReturnSlots,
+                    Other.NativeCallReturnCells, Other.ReturnedObjectSizes,
+                    Other.ReturnedObjectNonNull, Other.FrameResidue);
   }
 };
 
@@ -1095,6 +1098,8 @@ struct ControlRefinement {
   std::map<std::pair<va_t, InstructionMode>,
            std::set<std::pair<uint64_t, uint16_t>>>
       ContextRegisterOmissions;
+  std::map<std::pair<va_t, InstructionMode>, std::set<uint64_t>>
+      ContextPointerRoots;
   std::map<std::pair<va_t, InstructionMode>, int64_t> FramePartitions;
   std::map<std::pair<va_t, InstructionMode>, std::vector<uint64_t>> TargetHints;
   bool BudgetExceeded = false;
@@ -3245,6 +3250,22 @@ int Specializer::enqueue(SpecializationCursor Cursor,
       Partition != Refinement.FramePartitions.end())
     Key.FramePartition = constantFrameWord(
         Incoming.FrameBytes, {Partition->second, 1}, Options.ByteOrder);
+  if (const auto Hints =
+          Refinement.ContextPointerRoots.find({Cursor.Address, Cursor.Mode});
+      Hints != Refinement.ContextPointerRoots.end())
+    for (uint64_t Register : Hints->second) {
+      std::optional<size_t> Root;
+      if (const auto Exact = Incoming.AffineRegisters.find(Register);
+          Exact != Incoming.AffineRegisters.end())
+        Root = Exact->second.Root;
+      else if (Incoming.FrameRegisterOffsets.count(Register) ||
+               Incoming.FrameRegisterRanges.count(Register))
+        Root = 0;
+      else if (const auto Object = Incoming.ObjectRegisterRanges.find(Register);
+               Object != Incoming.ObjectRegisterRanges.end())
+        Root = Object->second.RootIndex + 1;
+      Key.PointerRoots.push_back(Root);
+    }
   Key.NativeStackActive = Incoming.Frame.NativeStackActive;
   Key.EntryReturnSlotIntact = Incoming.Frame.EntryReturnSlotIntact;
   Key.NativeCallReturnCells = Incoming.NativeCallReturnCells;
@@ -7205,6 +7226,8 @@ specializeInterpreter(SpecializationProvider &Provider,
           limits::analysis::kMaxControlPartitionHints ||
       Options.ContextRegisterOmissionHints.size() >
           limits::analysis::kMaxContextRegisterOmissionHints ||
+      Options.ContextPointerRootHints.size() >
+          limits::analysis::kMaxContextPointerRootHints ||
       Options.ControlTargetHints.size() >
           limits::analysis::kMaxControlTargetHintSites ||
       Options.ControlFramePartitionHints.size() >
@@ -7284,6 +7307,20 @@ specializeInterpreter(SpecializationProvider &Provider,
       SpecializationResult Invalid;
       Invalid.Status = SpecializationStatus::InvalidInput;
       Invalid.Diagnostic = "invalid context register omission hint";
+      return Invalid;
+    }
+  }
+  for (const auto &Hint : Options.ContextPointerRootHints) {
+    const auto &Range = Hint.Register;
+    if (Hint.Cursor.Address == InvalidVA ||
+        !isSingleInstructionMode(Hint.Cursor.Mode) || Range.Bytes != 8 ||
+        Range.Offset > InvalidVA - 7 || !Options.FrameBaseRegister ||
+        !Refinement.ContextPointerRoots[{Hint.Cursor.Address, Hint.Cursor.Mode}]
+             .insert(Range.Offset)
+             .second) {
+      SpecializationResult Invalid;
+      Invalid.Status = SpecializationStatus::InvalidInput;
+      Invalid.Diagnostic = "invalid context pointer-root hint";
       return Invalid;
     }
   }

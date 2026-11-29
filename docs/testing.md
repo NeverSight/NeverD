@@ -898,6 +898,12 @@ both return targets.
 Run `NeverDInterpreterSpecializationTests` for this precision API; observed
 candidates alone grant no control edge or source ABI.
 
+`InterpreterSpecialization.ContextPointerRootHintSeparatesProvedRoots` checks
+that a site-specific context key separates a proved frame root from an unknown
+register without fixing either physical address. Both branches retain the same
+concrete result; duplicate and non-eight-byte hints fail before publication.
+Run `NeverDInterpreterSpecializationTests` for this projection change.
+
 `InterpreterSpecialization.UnsignedRanges*` checks bounded subtraction across
 recovery cuts, register/frame carriers and masked values with unrelated high
 payload bits. Unsigned bounds require exhaustive Boolean proofs; joins widen

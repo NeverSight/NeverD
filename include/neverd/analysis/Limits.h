@@ -29,6 +29,7 @@ namespace neverd::limits::analysis {
 inline constexpr size_t kMaxControlProducerHints = 4096;
 inline constexpr size_t kMaxControlPartitionHints = 256;
 inline constexpr size_t kMaxContextRegisterOmissionHints = 256;
+inline constexpr size_t kMaxContextPointerRootHints = 256;
 inline constexpr size_t kMaxControlTargetHintSites = 256;
 inline constexpr size_t kMaxControlTargetHintValues = 8192;
 

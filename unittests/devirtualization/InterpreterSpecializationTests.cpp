@@ -4354,6 +4354,47 @@ TEST(InterpreterSpecialization, NativeReturnCellUsesProvedFrameRangeAtJoin) {
   EXPECT_TRUE(Aliasing.Residual.Blocks.empty());
 }
 
+TEST(InterpreterSpecialization, ContextPointerRootHintSeparatesProvedRoots) {
+  Provider P;
+  P.add(0x100,
+        {op(NdOp::COPY, reg(0), {constant(7)}),
+         op(NdOp::COND_BR, {}, {constant(0x110), reg(72, 1)})},
+        0x120);
+  P.add(0x110,
+        {op(NdOp::INT_ADD, reg(x86reg::RCX), {reg(x86reg::RSP), constant(64)}),
+         jump(0x130)});
+  P.add(0x120,
+        {op(NdOp::COPY, reg(x86reg::RCX), {reg(x86reg::RDX)}), jump(0x130)});
+  P.add(0x130, {ret()});
+
+  auto Options = ordinaryReturnOptions();
+  const auto Joined = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Joined.complete()) << Joined.Diagnostic;
+
+  Options.ContextPointerRootHints = {{{0x130}, {x86reg::RCX, 8}}};
+  const auto Partitioned = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Partitioned.complete()) << Partitioned.Diagnostic;
+  EXPECT_GT(Partitioned.Contexts, Joined.Contexts);
+  for (uint64_t Choice : {uint64_t{0}, uint64_t{1}}) {
+    const std::map<uint64_t, uint64_t> Inputs{
+        {72, Choice}, {x86reg::RSP, 0x1008}, {x86reg::RDX, 0x4000}};
+    EXPECT_EQ(execute(Joined.Residual, Inputs), 7u);
+    EXPECT_EQ(execute(Partitioned.Residual, Inputs), 7u);
+  }
+
+  Options.ContextPointerRootHints.push_back(
+      Options.ContextPointerRootHints.front());
+  const auto Duplicate = specializeInterpreter(P, {0x100}, Options);
+  EXPECT_EQ(Duplicate.Status, SpecializationStatus::InvalidInput);
+  EXPECT_TRUE(Duplicate.Residual.Blocks.empty());
+
+  Options.ContextPointerRootHints.pop_back();
+  Options.ContextPointerRootHints.front().Register.Bytes = 4;
+  const auto Narrow = specializeInterpreter(P, {0x100}, Options);
+  EXPECT_EQ(Narrow.Status, SpecializationStatus::InvalidInput);
+  EXPECT_TRUE(Narrow.Residual.Blocks.empty());
+}
+
 TEST(InterpreterSpecialization,
      NativeReturnCellProofKeepsNarrowLowIRAddressConservative) {
   for (uint16_t AddressBytes : {4, 8}) {

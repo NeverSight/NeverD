@@ -72,6 +72,20 @@ struct SpecializationContextRegisterOmissionHint {
   }
 };
 
+/// Precision-only partition at one physical cursor by the proved symbolic
+/// root of an eight-byte register. Frame, declared object and unknown roots
+/// use separate contexts; concrete addresses may still alias. Exact pointer
+/// displacements remain eligible to join, and no pointer fact is assumed.
+struct SpecializationContextPointerRootHint {
+  SpecializationCursor Cursor;
+  symbolic::SymRegisterRange Register;
+
+  bool operator==(const SpecializationContextPointerRootHint &Other) const {
+    return Cursor == Other.Cursor && Register.Offset == Other.Register.Offset &&
+           Register.Bytes == Other.Register.Bytes;
+  }
+};
+
 /// Candidate values for one physical indirect transfer. The solver must
 /// prove that every reachable target is in this set before it can replace
 /// finite-value enumeration. An incomplete proposal uses the ordinary proof
@@ -711,6 +725,10 @@ struct SpecializationOptions {
   /// solver proof checks coverage under each current path; candidate values
   /// do not authorize edges on their own.
   std::vector<SpecializationControlTargetHint> ControlTargetHints;
+  /// Keep proved pointer-root identities separate at nominated cursors without
+  /// cloning one context per frame or object displacement. Unknown stays a
+  /// separate overapproximate context; roots are not assumed disjoint.
+  std::vector<SpecializationContextPointerRootHint> ContextPointerRootHints;
 
   uint32_t nativeReturnTargetLimit() const {
     return MaxNativeReturnTargets.value_or(MaxIndirectTargets);

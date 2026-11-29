@@ -19030,6 +19030,14 @@ control projection, and the ordinary fixed-point and edge proofs must still
 complete before the graph can be published. The hint supplies no value, loop
 bound, memory separation or return target.
 
+`SpecializationContextPointerRootHint` can separately key a nominated
+eight-byte register by its already proved frame or declared-object root at one
+physical cursor. A missing root forms an unknown context. Exact offsets under
+the same root still join; the existing finite and range projections decide
+what facts survive that join. Distinct symbolic roots may have the same physical
+address, so this key asserts no memory separation. Every path, alias and return
+target remains subject to the ordinary proofs and context budgets.
+
 At the explicit machine-state source boundary, guest code and data addresses
 remain their original numeric values, including scalar register outputs that
 observe them. Neither C backend may rebind these values to generated global
