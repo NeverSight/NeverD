@@ -238,8 +238,9 @@ alongside `--linker-path=/path/to/new/ld.lld` for either mode. The first
 driver must reproduce the entire original file, including the linker
 version recorded in `.comment`. Two builds of the same LLVM revision can
 record different repository URLs there. Use the original driver in that
-case as well. The second driver links the replacement. By
-default both links use `--linker-path`.
+case as well. The second driver must produce a fresh ELF. If it exits
+successfully without writing one, both modes report an error and preserve
+any previous output. By default both links use `--linker-path`.
 
 A shorter LLD producer string can shrink `.comment` and move the section
 table. If the first load segment includes the ELF header, this changes

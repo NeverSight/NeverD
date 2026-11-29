@@ -729,6 +729,17 @@ def qualify_upgrade(args):
                     run([args.neverd, "patch", source, "-o", target, *flags], error=error)
                     if digest(target) != previous:
                         raise ValueError(f"{profile.name}: rejected linker option changed the prior output")
+                if fp_upgrade:
+                    # The fork's Clang version query exits successfully without writing an ELF.
+                    version_only = dict(os.environ, CCC_OVERRIDE_OPTIONS="+--version")
+                    for mode in MODES:
+                        target = out / f"{mode}.elf"
+                        previous = digest(target)
+                        run([args.neverd, "patch", original, f"--relink={manifest}", f"--mode={mode}",
+                             f"--original-linker-path={old.lld}", f"--linker-path={new.clang}", "-o", target],
+                            error="image.elf", env=version_only)
+                        if digest(target) != previous:
+                            raise ValueError(f"{profile.name}: missing linker output replaced the {mode} product")
             results[profile.name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
             if profile.c_pic or profile.o32_fp_abi:
                 object_hashes[profile.name] = save_profile_objects(build, out, profile, fp_inputs=objects)

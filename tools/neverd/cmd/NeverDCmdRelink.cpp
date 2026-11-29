@@ -500,6 +500,9 @@ Error relink(StringRef Output) {
     return createStringError(
         "original objects and layout do not reproduce the input ELF");
   Baseline->reset();
+  // A successful replacement link must create its own output at this path.
+  if (auto EC = sys::fs::remove(Candidate))
+    return createFileError(Candidate, EC);
 
   if (Error E = copyInput(Source(M->Replacement), Selected))
     return E;
