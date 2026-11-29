@@ -188,21 +188,26 @@ struct LoadSegment {
   }
 };
 
+struct LoadLayout {
+  std::vector<LoadSegment> Segments;
+  bool MapsLinuxProgramHeaders = false;
+};
+
 template <typename ELFT>
-Expected<std::vector<LoadSegment>>
-loadSegments(const ELFObjectFile<ELFT> &Obj,
-             std::optional<uint64_t> LinuxPageSize) {
+Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
+                                std::optional<uint64_t> LinuxPageSize) {
   const auto &File = Obj.getELFFile();
+  const auto &Header = File.getHeader();
   // Linux uses the count in the ELF header, including non-PT_LOAD entries.
-  if (LinuxPageSize &&
-      File.getHeader().e_phnum > *LinuxPageSize / sizeof(typename ELFT::Phdr))
+  const uint64_t HeaderBytes = Header.e_phnum * sizeof(typename ELFT::Phdr);
+  if (LinuxPageSize && HeaderBytes > *LinuxPageSize)
     return createStringError(
         "ELF program header table exceeds linuxPageSize=%" PRIu64,
         *LinuxPageSize);
   auto Headers = File.program_headers();
   if (!Headers)
     return Headers.takeError();
-  std::vector<LoadSegment> Segments;
+  LoadLayout Layout;
   for (const auto &P : *Headers) {
     if (P.p_type == ELF::PT_INTERP || P.p_type == ELF::PT_DYNAMIC)
       return createStringError("relink requires a static ELF");
@@ -211,22 +216,29 @@ loadSegments(const ELFObjectFile<ELFT> &Obj,
     if (P.p_filesz > P.p_memsz ||
         !rangeInBounds(P.p_offset, P.p_filesz, Obj.getData().size()))
       return createStringError("invalid ELF load segment");
-    Segments.push_back({P.p_offset, P.p_vaddr, P.p_paddr, P.p_filesz, P.p_memsz,
-                        P.p_align, P.p_flags});
+    if (LinuxPageSize && Header.e_phoff >= P.p_offset) {
+      const uint64_t Offset = Header.e_phoff - P.p_offset;
+      // Linux 6.1 and later use the last load covering AT_PHDR's first byte.
+      if (Offset < P.p_filesz)
+        Layout.MapsLinuxProgramHeaders =
+            (P.p_flags & ELF::PF_R) &&
+            rangeInBounds(Offset, HeaderBytes, P.p_filesz);
+    }
+    Layout.Segments.push_back({P.p_offset, P.p_vaddr, P.p_paddr, P.p_filesz,
+                               P.p_memsz, P.p_align, P.p_flags});
   }
-  return Segments;
+  return Layout;
 }
 
-Expected<std::vector<LoadSegment>>
-loadSegments(const ELFObjectFileBase &Obj,
-             std::optional<uint64_t> LinuxPageSize) {
+Expected<LoadLayout> loadLayout(const ELFObjectFileBase &Obj,
+                                std::optional<uint64_t> LinuxPageSize) {
   if (const auto *O = dyn_cast<ELF32LEObjectFile>(&Obj))
-    return loadSegments(*O, LinuxPageSize);
+    return loadLayout(*O, LinuxPageSize);
   if (const auto *O = dyn_cast<ELF32BEObjectFile>(&Obj))
-    return loadSegments(*O, LinuxPageSize);
+    return loadLayout(*O, LinuxPageSize);
   if (const auto *O = dyn_cast<ELF64LEObjectFile>(&Obj))
-    return loadSegments(*O, LinuxPageSize);
-  return loadSegments(cast<ELF64BEObjectFile>(Obj), LinuxPageSize);
+    return loadLayout(*O, LinuxPageSize);
+  return loadLayout(cast<ELF64BEObjectFile>(Obj), LinuxPageSize);
 }
 
 Error verifyLinuxLoadPages(ArrayRef<LoadSegment> Loads, uint64_t PageSize,
@@ -270,7 +282,7 @@ Error verifyLinuxLoadPages(ArrayRef<LoadSegment> Loads, uint64_t PageSize,
 
 struct LinkedImage {
   FunctionRange Function;
-  std::vector<LoadSegment> Loads;
+  LoadLayout Layout;
   std::optional<StringRef> ABIFlags;
   uint64_t Entry;
   SmallVector<StringRef> EntrySymbols;
@@ -287,16 +299,17 @@ Expected<LinkedImage> inspect(MemoryBufferRef Buffer, const LinkManifest &M) {
   auto F = findFunction(O, M.Function);
   if (!F)
     return F.takeError();
-  auto Loads = loadSegments(O, M.LinuxPageSize);
-  if (!Loads)
-    return Loads.takeError();
+  auto Layout = loadLayout(O, M.LinuxPageSize);
+  if (!Layout)
+    return Layout.takeError();
+  const auto &Loads = Layout->Segments;
   if (M.LinuxPageSize) {
     const uint64_t MaxAddress =
         O.getBytesInAddress() == 4 ? UINT32_MAX : UINT64_MAX;
-    if (Error E = verifyLinuxLoadPages(*Loads, *M.LinuxPageSize, MaxAddress))
+    if (Error E = verifyLinuxLoadPages(Loads, *M.LinuxPageSize, MaxAddress))
       return std::move(E);
   }
-  if (llvm::none_of(*Loads, [&](const LoadSegment &Seg) {
+  if (llvm::none_of(Loads, [&](const LoadSegment &Seg) {
         return Seg.containsExecutableBytes(F->Address, F->Size) &&
                F->Address - Seg.Address + Seg.Offset == F->Offset;
       }))
@@ -315,7 +328,7 @@ Expected<LinkedImage> inspect(MemoryBufferRef Buffer, const LinkManifest &M) {
     return Entry.takeError();
   // Bit zero selects the MIPS instruction mode and is not part of the VA.
   const uint64_t EntryAddress = *Entry & ~uint64_t{1};
-  if (llvm::none_of(*Loads, [&](const LoadSegment &Seg) {
+  if (llvm::none_of(Loads, [&](const LoadSegment &Seg) {
         return Seg.containsExecutableBytes(EntryAddress, 1);
       }))
     return createStringError(
@@ -344,7 +357,7 @@ Expected<LinkedImage> inspect(MemoryBufferRef Buffer, const LinkManifest &M) {
       EntrySymbols.push_back(*Name);
   }
   return LinkedImage{std::move(*F),
-                     std::move(*Loads),
+                     std::move(*Layout),
                      ABIFlags,
                      *Entry,
                      std::move(EntrySymbols),
@@ -364,6 +377,9 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
       Old.ABIVersion != New.ABIVersion ||
       Old.Function.Other != New.Function.Other)
     return createStringError("relink changed the MIPS target or function ABI");
+  if (Old.Layout.MapsLinuxProgramHeaders && !New.Layout.MapsLinuxProgramHeaders)
+    return createStringError(
+        "relink removed the readable Linux AT_PHDR mapping");
   const auto &A = Old.Function;
   const auto &B = New.Function;
   if (!Inplace) {
@@ -389,9 +405,9 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
       B.Offset != A.Offset || B.Size > A.Size)
     return createStringError(
         "inplace function does not fit its original range");
-  if (Old.Entry != New.Entry || Old.Loads != New.Loads)
+  if (Old.Entry != New.Entry || Old.Layout.Segments != New.Layout.Segments)
     return createStringError("inplace relink changed the entry or load layout");
-  for (const auto &Seg : Old.Loads) {
+  for (const auto &Seg : Old.Layout.Segments) {
     // Compare both sides of the original function extent in every mapping.
     const uint64_t End = Seg.Offset + Seg.FileSize;
     const uint64_t Before = std::clamp(A.Offset, Seg.Offset, End);

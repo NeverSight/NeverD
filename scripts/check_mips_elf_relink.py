@@ -1031,6 +1031,28 @@ def check_linux_program_layouts(args, build, profile, manifest, patch):
     encode(path, manifest)
 
 
+def check_linux_entry_headers(build, profile, manifest, patch, expected):
+    path = build / "manifest.json"
+    linux = {**manifest, "linuxPageSize": 65536}
+    encode(path, linux)
+    output = build / "entry-headers.elf"
+    for mode in MODES:
+        patch(mode, output)
+        if digest(output) != expected[mode]:
+            raise ValueError(f"{profile.name}: {mode} changed the entry-stack executable")
+
+    # This startup reads the complete table from the AT_PHDR auxiliary entry.
+    script = layout(profile, True).replace(" FILEHDR PHDRS", "")
+    write(build / "omit-headers.ld", script)
+    encode(path, {**linux, "sectionLayout": "omit-headers.ld"})
+    previous = digest(output)
+    permissions = stat.S_IMODE(output.stat().st_mode)
+    patch("section", output, error="removed the readable Linux AT_PHDR mapping")
+    if digest(output) != previous or stat.S_IMODE(output.stat().st_mode) != permissions:
+        raise ValueError(f"{profile.name}: losing AT_PHDR changed the existing output")
+    encode(path, manifest)
+
+
 def save_profile_objects(build, out, profile, *, fp_inputs=FP_INPUTS):
     names = ["caller.o", "calc.o"]
     if profile.o32_fp_abi:
@@ -1102,6 +1124,8 @@ def qualify(args):
                     if digest(reference) != digest(out / f"{mode}.elf"):
                         raise ValueError(f"{name}: {mode} output differs from the direct link")
             results[name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
+            if version >= 25 and profile.linkage == "entry-stack":
+                check_linux_entry_headers(build, profile, manifest, patch, results[name])
             if version >= 25 and profile.linkage == "callback-table":
                 check_linux_page_size(args, build, original, profile, manifest, patch, results[name]["inplace"])
                 check_linux_program_layouts(args, build, profile, manifest, patch)

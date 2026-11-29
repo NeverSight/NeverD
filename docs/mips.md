@@ -265,7 +265,16 @@ on several page sizes, run both checks against the same original link inputs,
 once with the smallest size for the header table and once with the largest
 size for the load mappings. On 4 KiB Linux the table can contain up to 128
 headers for o32 or n32, or 73 for n64. Non-loadable headers also count.
-[Linux program header checks](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c#L432-L465).
+[Linux program header checks](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c#L466-L491).
+
+If the original maps its complete program header table in a readable
+`PT_LOAD`, a Linux relink preserves that mapping for startup code that
+reads `AT_PHDR`. The table may move with the program. For an explicit
+LLD `PHDRS` layout, keep `FILEHDR PHDRS` on the header-bearing load in
+the section script. The entry-stack fixture reads the relocated table on
+Linux 4.19, 6.1 and 6.12 in both byte orders across all three ABIs.
+[Linux 4.19 auxiliary vector](https://github.com/gregkh/linux/blob/v4.19.249/fs/binfmt_elf.c#L248-L253)
+and [Linux 6.1 program header mapping](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c#L1185-L1193).
 
 An unaligned pure BSS segment also needs congruent offsets for deployment
 across kernel versions. With 64 KiB pages, Linux 4.19.249 and 6.1.128
