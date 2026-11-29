@@ -855,6 +855,26 @@ def qualify_named_inputs(args, build, out, profile, expected):
                 if digest(same) != expected[mode] or stat.S_IMODE(same.stat().st_mode) != permissions:
                     raise ValueError(f"{profile.name}: {mode} same-path bytes or permissions changed")
             same.replace(out / f"{mode}.elf")
+        # A default-linker invocation starts in the caller's directory, then
+        # runs LLD in the private copy of the original link inputs.
+        if profile == Profile(profile.abi, profile.little) and lld.name in ("ld.lld", "ld.lld.exe"):
+            caller = Path(replay).resolve() / "调用 cwd"
+            caller.mkdir()
+            search_dirs = [str(lld.parent)]
+            if caller.drive == lld.drive:
+                search_dirs.append(os.path.relpath(lld.parent, caller))
+            command = [neverd, "patch", os.path.relpath(out / "original.elf", caller),
+                       "--relink=" + os.path.relpath(manifest, caller)]
+            result = caller / "更新 app.elf"
+            for mode in MODES:
+                for linker_dir in search_dirs:
+                    result.unlink(missing_ok=True)
+                    search = os.pathsep.join((linker_dir, os.environ.get("PATH", "")))
+                    run([*command, f"--mode={mode}", "-o", result.name],
+                        cwd=caller, env={**os.environ, "PATH": search})
+                    if digest(result) != expected[mode]:
+                        raise ValueError(f"{profile.name}: default {mode} link differs from the direct link")
+                result.replace(out / f"{mode}.elf")
         if input_state() != before:
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
 

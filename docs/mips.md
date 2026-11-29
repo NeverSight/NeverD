@@ -271,6 +271,13 @@ covers that leading partial page even when `p_filesz` is zero.
 [Linux 6.1 loader](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c)
 and [Linux 6.12 loader](https://github.com/gregkh/linux/blob/v6.12.40/fs/binfmt_elf.c).
 
+The disjoint-page rule also applies to two read-only segments that map the
+same file page. Linux 4.19.249 faulted on this layout with 16 and 64 KiB
+pages in both byte orders for all three ABIs. Linux 6.1.128 and 6.12.40
+ran the same executables with 64 KiB pages. Placing the two segments on
+separate pages worked on all three kernels.
+[Linux 4.19 loader](https://github.com/gregkh/linux/blob/v4.19.249/fs/binfmt_elf.c).
+
 A shorter LLD producer string can shrink `.comment` and move the section
 table. If the first load segment includes the ELF header, this changes
 `e_shoff` even when the function is the only code that changed. For an
