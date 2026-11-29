@@ -691,7 +691,7 @@ def qualify_upgrade(args):
                         raise ValueError(f"{profile.name}: rejected linker option changed the prior output")
             results[profile.name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
             if profile.c_pic:
-                object_hashes[profile.name] = save_linkage_objects(build, out, profile)
+                object_hashes[profile.name] = save_profile_objects(build, out, profile)
     # Existing upgrade archives use the original six-profile format.
     products = ({"version": PRODUCT_VERSION, "suite": suite, "profiles": results, "objects": object_hashes}
                 if suite else results)
