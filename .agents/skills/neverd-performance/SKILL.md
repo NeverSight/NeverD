@@ -192,6 +192,9 @@ executed on each path before updating assembly expectations.
      compare private SDK, executable and dependency pages against the mapped
      system cache. Identify shared-cache images by both install path and Mach-O
      UUID. Isolate one file at a time and verify its starting residency.
+     For naturally cold files, record device and inode before launch and defer
+     hashes and signature checks until the paired launches finish. Check
+     residency again on immediate repeats because pages can be reclaimed.
      Keep first library validation separate from a validated file with cold pages.
      When grouping initializer code, compare the ordered initializer targets,
      local code symbols and exports in the linked binaries. Measure the full

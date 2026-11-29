@@ -175,6 +175,13 @@ reads to a particular launch, correlate a file-backed kernel trace with its
 recorded PID and birth-to-entry Mach ticks from the same boot. Each row
 includes the number of milliseconds per tick.
 
+For naturally cold launches, use two previously loaded, byte-identical SDK
+files on distinct inodes. When both SDKs and the CLI have zero resident pages,
+launch the CLI with the first SDK, then immediately with the second. Check
+that the CLI now has resident pages and the second SDK still starts at zero.
+Swap which SDK runs first across rounds. Record residency and bytes read on
+each repeat, then verify the file hashes and signatures after the captures.
+
 To identify the images present at startup, capture `DYLD_PRINT_LIBRARIES`
 on a separate run while the child waits at the `main` entry marker. Match
 each shared-cache image by install path and Mach-O UUID in the active cache's
