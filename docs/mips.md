@@ -307,6 +307,15 @@ The runtime qualification uses the NeverSight LLVM fork's code generator,
 assembler and ELF linker. Each row below runs in both byte orders with the
 original program and both relink modes.
 
+Freestanding programs can give initialized data separate load and run
+addresses using `AT(...)` in the linker script. The board fixture copies
+three words from the physical load address into RAM before calling the
+updated function. Malta and MIPSsim boot the original and both updates for
+all six ABI and byte-order combinations. Omitting the copy produces a
+distinct exit status. With the same RAM address, `section` also supports a
+replacement that moves the physical load address. `inplace` requires the
+original `PT_LOAD` layout, including `p_paddr`.
+
 DWARF 4 and 5 fixtures exercise all three ABIs in both byte orders. The
 runner checks the function's debug address range against its linked symbol
 and reads the file and line at the linked instructions. Both modes carry

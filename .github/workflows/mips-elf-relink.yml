@@ -159,6 +159,9 @@ jobs:
             --neverd build-check/bin/neverd$suffix --mc build-tools/bin/llvm-mc$suffix \
             --llc build-tools/bin/llc$suffix --lld build-tools/bin/ld.lld$suffix \
             --clang build-tools/bin/clang$suffix
+          python scripts/check_mips_relink_board.py build --root products/board-copy \
+            --neverd build-check/bin/neverd$suffix --clang build-tools/bin/clang$suffix \
+            --lld build-tools/bin/ld.lld$suffix
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: mips-unwind-headers
@@ -266,7 +269,7 @@ jobs:
       - name: Execute the ELF files produced on all three native hosts
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --yes qemu-user python3-pyelftools ninja-build pkg-config
+          sudo apt-get install --yes qemu-user qemu-system-mips python3-pyelftools ninja-build pkg-config
           git submodule update --init --depth 1 third_party/unicorn
           cmake -S third_party/unicorn -B build-mips-runtime -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DUNICORN_ARCH=mips -DBUILD_SHARED_LIBS=ON -DUNICORN_BUILD_TESTS=OFF
@@ -276,6 +279,7 @@ jobs:
           for host in Linux macOS Windows; do
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
+            /usr/bin/python3 scripts/check_mips_relink_board.py execute --root "$dir/board-copy"
             (cd "$dir" && sha256sum --strict --quiet -c "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r22-originals.sha256")
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-encodings --root "$dir/unwind"
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-r19-cxx"
@@ -302,6 +306,7 @@ jobs:
             products/*/from-r21-cxx/typed-cxx/*/execution.json
             products/*/from-r22-cxx/typed-cxx/*/execution.json
             products/*/entry-stack-execution.json
+            products/*/board-copy/execution.json
             products/*/placements.json
             products/*/from-*/execution.json
             products/*/from-*/placements.json
