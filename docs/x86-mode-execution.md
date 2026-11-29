@@ -394,15 +394,45 @@ returns, six supervisor shadow-stack instructions and 21 fast-system and
 MSR steps.
 [Platform, compiler and SGX results](evidence/x86-platform-qualification-2026-11-29.json)
 
-A follow-up on nine hosted x64 images found zero usable EPC sections. On each
-of four Linux images, both upstream SGX tests stopped when opening
-`/dev/sgx_enclave` with `ENOENT`. Three Linux KVM guests read zero after
-writing BTF to IA32_DEBUGCTL. Both Intel Mac VMs disallowed SMM entry in their
-VMX controls. The three Windows images reported the APIC SMI exit capability.
-The public WHP interrupt-delivery API lists no SMI request. The production LLVM
-pin is r12 pending native enclave execution and a hardware observation of RSM
-with BTF enabled.
-[Hosted x64 run](https://github.com/gmh5225/test_mac_intel/actions/runs/46269872153) · [WHP interrupt delivery](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvrequestinterrupt)
+Nine hosted x64 images reported zero usable EPC sections. Both Linux SGX
+selftests stopped at `open("/dev/sgx_enclave")` with `ENOENT` on all four
+Linux images. On an Intel Xeon 6975P-C, the Intel SDK built and signed the
+x64 hardware enclave. Its hardware runtime returned `SGX_ERROR_NO_DEVICE`
+(`0x2006`) from `sgx_create_enclave` before the first ECALL. The SGX
+qualification job failed at that step. On three Windows images, all six
+`CreateEnclave` calls for SGX and SGX2 returned `ERROR_NOT_SUPPORTED` (50).
+[Intel hardware-mode run](https://github.com/gmh5225/test_mac_intel/actions/runs/46286094534) · [Nine-image results](https://github.com/gmh5225/test_mac_intel/actions/runs/46286913560)
+
+Three Linux KVM guests and three Windows WHP guests read zero after writing
+BTF. In ordinary x64 mode, each Windows guest faulted on the original
+`0f aa` at RIP `0x403a` with #UD (vector 6, no error code). WHP reported
+the APIC SMI exit capability on these hosts. Its public interrupt-delivery
+API lists no SMI injection type. The macOS 15 and 26 Intel vCPUs both
+accepted a BTF write, read back `2` and restored `0`. Both the global and
+per-vCPU VM-entry capabilities cleared the SMM-entry bit.
+[Windows and Mac observations](https://github.com/gmh5225/test_mac_intel/actions/runs/46286913560) · [WHP capabilities](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvgetcapability) · [WHP interrupt delivery](https://learn.microsoft.com/en-us/virtualization/api/hypervisor-platform/funcs/whvrequestinterrupt)
+
+Both Intel Mac guest-execution jobs timed out before publishing a result, so
+the effect of BTF during guest execution is unknown. A separate native
+user-mode test set TF in front of a NOP and an RSM. On both Mac images, the
+NOP produced vector 1 with RIP on the following instruction. The RSM
+produced vector 6 with RIP on `0f aa` and a zero error slot. This test ran
+outside SMM and requested ordinary single-stepping.
+[Guest-execution timeouts](https://github.com/gmh5225/test_mac_intel/actions/runs/46287820532) · [Native Mac signal frames](https://github.com/gmh5225/test_mac_intel/actions/runs/46289216479)
+
+The Linux user-mode test compared instruction stepping with branch stepping.
+On the local i9-13900H, instruction stepping stopped after the NOP
+(offset 1) and branch stepping stopped at the taken jump target (offset 5).
+On all four hosted Linux images, both stopped at offset 1. When asked to
+branch-step the original RSM at offset 6, all five systems delivered SIGILL
+with vector 6, a zero error slot and RIP still on `0f aa`. In NeverD, all
+three RSM retirement settings produced #UD before completion in inactive
+SMM, preserving the fault PC without an error code on the x64 stack.
+All ten SMI, SMM and RSM regressions passed with each of r12 and r17.
+[Hosted Linux branch-step results](https://github.com/gmh5225/test_mac_intel/actions/runs/46288633380) · [NeverD test and hardware records](evidence/x86-platform-qualification-2026-11-29.json)
+
+The production LLVM pin is r12 pending native enclave execution and a
+return from active SMM with BTF enabled.
 
 ## Qualification at `6f81b8559b`
 

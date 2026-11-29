@@ -556,6 +556,265 @@
       "hvf_vmx_capability_mask": "https://developer.apple.com/documentation/hypervisor/1469645-vmx-capabilities"
     }
   },
+  "native_execution_followup": {
+    "intel_sgx_sdk": {
+      "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46286094534",
+      "workflow_commit": "69933e8c418aad28b9d996c0024787e8bbaa1780",
+      "artifact_sha256": "e70ac61eed84c7b91e74118ec9e409190c2fc4583f8b8cdad1fdd8bc1734c388",
+      "cpu": "Intel(R) Xeon(R) 6975P-C",
+      "mode": "HW",
+      "signed_enclave_sha256": "8b4315c182c1d9239fab58c18050561a96342e365bc2d29ac7030ac41d9a284a",
+      "runtime_sha256": {
+        "libsgx_urts.so.2": "ee4171c7153fd31f2f02d944d340f3ce0855cc34189eb7a84433a3b0461d3285",
+        "libsgx_enclave_common.so.1": "0a767c9c77867a609df76e8bdb994874bc6414cbb0f45840ffd2ed6f362e0149"
+      },
+      "sgx_create_enclave_error": "0x2006",
+      "ecall_receipts": 0,
+      "job_conclusion": "failure"
+    },
+    "desktop_guest_probes": {
+      "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46286913560",
+      "workflow_commit": "e2f5be89df79bb2a6e75bd6414e520392b077d89",
+      "windows_images": {
+        "windows-2022": {
+          "job_id": 141421533261,
+          "artifact_sha256": "ca7a12d6780c5a090865328158a7e0c7492c7f15285e0df91737f12d9e3337e2",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "rsm_rip": "0x403a"
+        },
+        "windows-2025": {
+          "job_id": 141421533294,
+          "artifact_sha256": "4602524a920c39eaa4859dbc9a772845585e85788362f11f84c70c89998c68f2",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "rsm_rip": "0x403a"
+        },
+        "windows-2025-vs2026": {
+          "job_id": 141421533358,
+          "artifact_sha256": "52db01b1490e3ced27afa41d4545275f539d1a9404e601253355d880302152ca",
+          "cpu": "AMD EPYC 7763 64-Core Processor",
+          "rsm_rip": "0x403a"
+        }
+      },
+      "windows_create_enclave_winerror": {
+        "SGX": 50,
+        "SGX2": 50
+      },
+      "windows_guest_debugctl": {
+        "initial": 0,
+        "requested": 2,
+        "read_after_write": 0,
+        "read_after_restore": 0
+      },
+      "windows_outside_smm_rsm": {
+        "opcode": "0faa",
+        "vector": 6,
+        "hardware_error_code": null
+      },
+      "intel_mac_images": {
+        "macos-15-intel": {
+          "job_id": 141421533318,
+          "artifact_sha256": "5780ce7c388de044633e09b7e292a2f2f9240cb04ad02037cd9504cb5546e5cf",
+          "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+          "guest_smm_entry_allowed": false,
+          "debugctl_initial": "0x0",
+          "debugctl_requested": "0x2",
+          "debugctl_write_status": "0x0",
+          "debugctl_readback": "0x2",
+          "debugctl_final": "0x0"
+        },
+        "macos-26-intel": {
+          "job_id": 141421533350,
+          "artifact_sha256": "81228cbd42e1a533b2f3fcd83347b58b92b6cf0b854a44de368904d32b936afa",
+          "cpu": "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz",
+          "guest_smm_entry_allowed": false,
+          "debugctl_initial": "0x0",
+          "debugctl_requested": "0x2",
+          "debugctl_write_status": "0x0",
+          "debugctl_readback": "0x2",
+          "debugctl_final": "0x0"
+        }
+      },
+      "native_smm_returns_with_btf": 0
+    },
+    "local_rsm_regressions": {
+      "source": "faa9cd29a680e1b9369b70669c913c74e3ef2014",
+      "suite": "X86ModeInterruptTest",
+      "gtest_name_filters": [
+        "*Rsm*",
+        "*Smm*",
+        "*Smi*"
+      ],
+      "sdks": {
+        "r12": {
+          "passed": 10,
+          "binary_sha256": "28373022d52f33f1d14e3f4f9d2ab93a68615460cb596978d11a9ad9138f4540",
+          "results_xml_sha256": "db72e2948e64f21b5b5279ec9a0c190eda934939476f58579c8368cd8d542046"
+        },
+        "r17": {
+          "passed": 10,
+          "binary_sha256": "739f804ec565d40042366a84f31a83bf11670c932502263ff2d08201d8072427",
+          "results_xml_sha256": "6c8154ef5626e66c4b680726a11dff4a6679d94e08f5b4ec28e5fad74e6c269a"
+        }
+      },
+      "outside_smm_tf_btf": {
+        "rsm_branch_profiles": [
+          "unbound",
+          false,
+          true
+        ],
+        "rip": "0x4006",
+        "opcode": "0faa",
+        "vector": 6,
+        "error_code": null,
+        "completions": 0,
+        "dr6_bs": false
+      },
+      "ordinary_kvm_save_maps_per_sdk": 2,
+      "ordinary_kvm_device_smi_per_sdk": 1,
+      "software_save_and_branch_profile_cases_per_sdk": 9
+    },
+    "neverc_targets_recheck": {
+      "compiler_commit": "a140ec84ff76e2c7a65864d40a397120441c599c",
+      "binary_sha256": "51121756ce309bffc4aedd7b08a696f05b06c21247620383575726e93be59097",
+      "native_width_bits": 64,
+      "accepted_64bit_targets": 6,
+      "rejected_32bit_targets": 9,
+      "rejected_x64_abi_options": [
+        "ilp32",
+        "x32"
+      ],
+      "dev_log_checked_at": "bc3124b98993e6a3ae8fbaee606af47c4f071cde",
+      "subsequent_dev_commits": 2,
+      "comparison": "https://github.com/NeverSight/NeverC/compare/a140ec84ff76e2c7a65864d40a397120441c599c...bc3124b98993e6a3ae8fbaee606af47c4f071cde"
+    },
+    "linux_user_branch_step": {
+      "workflow_commit": "8c7b26a45d58bb87103fc7d1b1778bcb92b610a9",
+      "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46288633380",
+      "job_conclusion_per_image": "failure",
+      "local_branch_step_confirmed": true,
+      "local": {
+        "cpu": "13th Gen Intel(R) Core(TM) i9-13900H",
+        "kernel": "7.0.0-44-generic",
+        "binary_sha256": "03d38e746edcecc0aff8fbdea635ad653a6cd9bd7a1b18ae3fc7e7bdaa0bec95",
+        "single_step_stop_offset": 1,
+        "block_step_stop_offset": 5,
+        "rsm_fault_rip": "0x568c28ed47af"
+      },
+      "hosted_branch_step_confirmed_images": 0,
+      "hosted_images": {
+        "ubuntu-22.04": {
+          "job_id": 141426910032,
+          "artifact_sha256": "0c4baee33ab8db46bdd53a32bd22cd64b8354a4dffc69b63edce68088c9d8a73",
+          "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+          "kernel": "6.8.0-1073-azure",
+          "binary_sha256": "b6052ed2ae366b592de2c2ef919c7fd36aaad358f42eb7baae288cdab2abc042",
+          "single_step_stop_offset": 1,
+          "block_step_stop_offset": 1,
+          "rsm_fault_rip": "0x55cf4a8177c9"
+        },
+        "ubuntu-24.04": {
+          "job_id": 141426910426,
+          "artifact_sha256": "99d61865709d69aa470faeca84608a5697c89ebdee05743c6dca6c193c61a9f9",
+          "cpu": "Intel(R) Xeon(R) 6975P-C",
+          "kernel": "7.0.0-1018-aws",
+          "binary_sha256": "a44d0688a9798f8942700c6b5f7ef0cafc52ce8a5870e88418a12df2a5839165",
+          "single_step_stop_offset": 1,
+          "block_step_stop_offset": 1,
+          "rsm_fault_rip": "0x5596308ca791"
+        },
+        "ubuntu-26.04": {
+          "job_id": 141426910373,
+          "artifact_sha256": "e822f970e9307cf23bad49fd2361d1176a117180bd0d0852aab269d6793cc97f",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "kernel": "7.0.0-1020-azure",
+          "binary_sha256": "45c0ba2a5631a19fc3ac314defa25a45ed7993f5e6427b8a17b70e743b4e0722",
+          "single_step_stop_offset": 1,
+          "block_step_stop_offset": 1,
+          "rsm_fault_rip": "0x569d4b1f87bf"
+        },
+        "ubuntu-slim": {
+          "job_id": 141426910376,
+          "artifact_sha256": "45a417115f905297e73656318b9d655dc23e7fa8c029f5d6cb51819515e7284b",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "kernel": "6.1.158.2-microsoft-standard",
+          "binary_sha256": "a44d0688a9798f8942700c6b5f7ef0cafc52ce8a5870e88418a12df2a5839165",
+          "single_step_stop_offset": 1,
+          "block_step_stop_offset": 1,
+          "rsm_fault_rip": "0x5573e6326791"
+        }
+      },
+      "outside_smm_fault": {
+        "cpl": 3,
+        "vector": 6,
+        "signal": "SIGILL",
+        "si_code": 2,
+        "signal_frame_error_slot": 0,
+        "entry_offset": 6,
+        "stop_offset": 6,
+        "bytes_at_rip": "0faa"
+      },
+      "native_smm_returns_with_btf": 0
+    },
+    "hvf_guest_execution_attempt": {
+      "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46287820532",
+      "workflow_commit": "42e803d66868a762705e8922449452227585c02f",
+      "images": {
+        "macos-15-intel": {
+          "job_id": 141424382344,
+          "conclusion": "cancelled",
+          "maximum_execution_minutes": 5
+        },
+        "macos-26-intel": {
+          "job_id": 141424382635,
+          "conclusion": "cancelled",
+          "maximum_execution_minutes": 5
+        }
+      },
+      "execution_receipts": 0,
+      "artifact_count": 0,
+      "log_archive_members": 0,
+      "log_archive_sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "effective_branch_step_observed": null,
+      "outside_smm_exception_observed": null,
+      "native_smm_return_observed": null
+    },
+    "macos_user_rsm": {
+      "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46289216479",
+      "workflow_commit": "17cdd2f7ebda3f6634058267f2f3ae8f046c4849",
+      "images": {
+        "macos-15-intel": {
+          "job_id": 141428729310,
+          "artifact_sha256": "44f3a8253a5ac24649b4b5bac56c1bfe9a57e8d96d4a8fd7457c5f31b3539999",
+          "rsm_fault_rip": "0x107c23577",
+          "rsm_saved_rflags": "0x10346",
+          "single_step_si_code": 1,
+          "rsm_si_code": 1
+        },
+        "macos-26-intel": {
+          "job_id": 141428729503,
+          "artifact_sha256": "8813742224b7c845ffb087905b616b02cb2cc06ccee09ba1c991b3dc7d6b5dde",
+          "rsm_fault_rip": "0x107a6d577",
+          "rsm_saved_rflags": "0x10346",
+          "single_step_si_code": 1,
+          "rsm_si_code": 1
+        }
+      },
+      "tf": true,
+      "btf_requested": false,
+      "single_step": {
+        "signal": "SIGTRAP",
+        "vector": 1,
+        "saved_pc": "after NOP"
+      },
+      "outside_smm_rsm": {
+        "signal": "SIGILL",
+        "vector": 6,
+        "signal_frame_error_slot": 0,
+        "bytes_at_fault_rip": "0faa"
+      },
+      "native_smm_returns_with_btf": 0
+    }
+  },
   "release": {
     "production_sdk": "neverd-llvm-v23.0.0-r12",
     "production_llvm_gitlink": "6947b7db63e913244e0aa6de087d1ad2e791e86f",
