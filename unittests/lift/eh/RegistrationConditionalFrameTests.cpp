@@ -709,6 +709,14 @@ TEST(RegistrationCRTFrame, XCPT4StartupLockExchangesKeepDisjointImports) {
         EXPECT_EQ(Acquire->StackPopBytes, 0u);
       }
       EXPECT_EQ(Acquire && Acquire->PreservesImportBindings, Preserves);
+      const auto Release = Callees.stackContract(0x40711c);
+      if (Preserves) {
+        ASSERT_TRUE(Release);
+        EXPECT_EQ(Release->StackPopBytes, 0u);
+      }
+      EXPECT_FALSE(Release && Release->PreservesImportBindings);
+      EXPECT_EQ(Release && Release->PreservesImportBindingsWithCallerWord,
+                Preserves);
 
       // The release helper first tests its incoming argument. In the block
       // that performs the exchange, its own MOV supplies the lock address.

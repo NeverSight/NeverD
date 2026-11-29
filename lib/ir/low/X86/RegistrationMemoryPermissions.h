@@ -84,11 +84,13 @@ bool hasResidentRegistrationData(const BinaryImage &Image,
 
 /// Only the ordinary entry frame, known Win32 thread fields and complete
 /// mapped image ranges. Writes also require writable storage. No scalar,
-/// frame cell, IAT disjointness or native mapping is produced.
+/// frame cell, IAT disjointness or native mapping is produced. On a refused
+/// read, NeedsCallerWord reports whether four readable argument bytes suffice.
 bool hasClosedOrdinaryRegistrationMemoryAccess(
     const BinaryImage &Image, const LowOp &Op,
     const registration_state::FrameTransfer &Transfer,
-    uint32_t CallerArgumentBytes, size_t &Work);
+    uint32_t CallerArgumentBytes, size_t &Work,
+    bool *NeedsCallerWord = nullptr);
 
 /// An ordinary returning helper may retain every existing import binding
 /// only through closed integer effects. Calls compose their own receipts;
@@ -97,7 +99,8 @@ bool hasClosedOrdinaryRegistrationMemoryAccess(
 bool preservesOrdinaryRegistrationBindings(
     const BinaryImage &Image, const LowOp &Op,
     const registration_state::FrameTransfer &Transfer,
-    uint32_t CallerArgumentBytes, size_t &Work);
+    uint32_t CallerArgumentBytes, size_t &Work,
+    bool *NeedsCallerWord = nullptr);
 
 } // namespace registration_abi
 } // namespace neverd

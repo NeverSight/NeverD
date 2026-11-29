@@ -44,7 +44,7 @@ bool hasResidentRegistrationData(const BinaryImage &Image,
 bool hasClosedOrdinaryRegistrationMemoryAccess(
     const BinaryImage &Image, const LowOp &Op,
     const registration_state::FrameTransfer &Transfer,
-    uint32_t CallerArgumentBytes, size_t &Work) {
+    uint32_t CallerArgumentBytes, size_t &Work, bool *NeedsCallerWord) {
   using registration_state::FrameValue;
   using Thread = RegistrationSEHThreadAccess;
   if (Op.MemoryOrdering != NdMemoryOrdering::None) {
@@ -90,12 +90,17 @@ bool hasClosedOrdinaryRegistrationMemoryAccess(
     return false;
   const auto SP = Transfer.read(NdVar::reg(x86reg::RSP, sizeof(uint32_t)));
   if (Address.Offset && Address == FrameValue::frame(*Address.Offset) &&
-      SP.Offset && SP == FrameValue::frame(*SP.Offset))
-    // Uniform current near returns can additionally declare a callee-popped
-    // argument extent. A maximum pop over unrelated returns cannot supply it.
-    return *Address.Offset >= *SP.Offset &&
-           int64_t(*Address.Offset) + Width <=
-               int64_t(sizeof(uint32_t)) + CallerArgumentBytes;
+      SP.Offset && SP == FrameValue::frame(*SP.Offset)) {
+    if (*Address.Offset < *SP.Offset)
+      return false;
+    // Uniform near returns declare the callee-popped extent above the PC.
+    const int64_t End = int64_t(*Address.Offset) + Width;
+    if (End <= int64_t(sizeof(uint32_t)) + CallerArgumentBytes)
+      return true;
+    if (NeedsCallerWord && !Write && End <= 2 * int64_t(sizeof(uint32_t)))
+      *NeedsCallerWord = true;
+    return false;
+  }
   if (Address.ThreadAddress)
     return !Write &&
            Address == FrameValue::threadBlock(*Address.ThreadAddress) &&
@@ -109,13 +114,13 @@ bool hasClosedOrdinaryRegistrationMemoryAccess(
 bool preservesOrdinaryRegistrationBindings(
     const BinaryImage &Image, const LowOp &Op,
     const registration_state::FrameTransfer &Transfer,
-    uint32_t CallerArgumentBytes, size_t &Work) {
+    uint32_t CallerArgumentBytes, size_t &Work, bool *NeedsCallerWord) {
   using registration_state::FrameValue;
   if (!chargeCalleeWork(Work, 1))
     return false;
   if (Op.MemoryOrdering != NdMemoryOrdering::None)
-    return hasClosedOrdinaryRegistrationMemoryAccess(Image, Op, Transfer,
-                                                     CallerArgumentBytes, Work);
+    return hasClosedOrdinaryRegistrationMemoryAccess(
+        Image, Op, Transfer, CallerArgumentBytes, Work, NeedsCallerWord);
   if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
     const auto Memory = lowMemoryOperands(Op);
     if (!Memory.Complete || !Memory.Address ||
@@ -133,8 +138,8 @@ bool preservesOrdinaryRegistrationBindings(
         return false;
       }
     }
-    return hasClosedOrdinaryRegistrationMemoryAccess(Image, Op, Transfer,
-                                                     CallerArgumentBytes, Work);
+    return hasClosedOrdinaryRegistrationMemoryAccess(
+        Image, Op, Transfer, CallerArgumentBytes, Work, NeedsCallerWord);
   }
   return hasClosedRegistrationIntegerEffect(Op);
 }

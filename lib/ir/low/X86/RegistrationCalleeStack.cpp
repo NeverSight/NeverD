@@ -251,6 +251,7 @@ struct StackBody {
   CallerStack Arguments = CallerStack::Unbound;
   bool CheckedArgumentReadBytes = false;
   bool PreservesImportBindings = false;
+  bool PreservesImportBindingsWithCallerWord = false;
   bool Valid = false;
 
   StackBody(const BinaryImage &Image, const LowFunc &Function, size_t &Work,
@@ -541,9 +542,20 @@ struct StackBody {
           }
           const va_t Target = Op.Inputs[0].Offset;
           auto Callee = Nested(Target, CallerStack::Unbound);
-          const bool Bound = !Callee && Ordinary && hasPushedWord(*Block, Op);
-          if (Bound)
-            Callee = Nested(Target, CallerStack::PushedWord);
+          const bool Bound =
+              Ordinary &&
+              (!Callee || Callee->PreservesImportBindingsWithCallerWord) &&
+              hasPushedWord(*Block, Op);
+          if (Bound) {
+            if (!Callee)
+              Callee = Nested(Target, CallerStack::PushedWord);
+            else {
+              // The independent stack proof already visited every return.
+              // Only this particular call may discharge its read condition.
+              Callee->PreservesImportBindings = true;
+              Callee->PreservesImportBindingsWithCallerWord = false;
+            }
+          }
           if (Callee) {
             if (!chargeCalleeWork(Work, Callee->RequiredImports.size() + 1))
               return false;
@@ -576,8 +588,9 @@ struct StackBody {
     // The immediately preceding DWORD push must have completed in this block,
     // within the current caller's allocation. The callee may read those four
     // bytes. Their value and the caller's next stack word remain unknown.
-    if (!SP.Offset || *SP.Offset > -4 || SP != FrameValue::frame(*SP.Offset) ||
-        !chargeCalleeWork(Work, It->second.RequiredImports.size() + 1))
+    if (!SP.Offset || *SP.Offset > -4 || SP != FrameValue::frame(*SP.Offset))
+      return Nested(Op.Inputs[0].Offset, CallerStack::Unbound);
+    if (!chargeCalleeWork(Work, It->second.RequiredImports.size() + 1))
       return std::nullopt;
     return It->second;
   }
@@ -847,6 +860,7 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
   }
   std::optional<uint32_t> Pop;
   bool PreservesEntryImports = !Registration && !CxxPaths;
+  bool PreservesWithCallerWord = PreservesEntryImports;
   while (!Pending.empty()) {
     const int Id = Pending.front();
     Pending.pop_front();
@@ -868,7 +882,7 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
         return std::nullopt;
       Transfer.beginInstruction(Op.Addr);
       const auto Abstract = Body.stackOperation(Op);
-      const bool CheckEntryBindings = PreservesEntryImports &&
+      const bool CheckEntryBindings = PreservesWithCallerWord &&
                                       Op.Opcode != NdOp::CALL &&
                                       Op.Opcode != NdOp::INDIR_CALL;
       const bool TrackCRTData =
@@ -877,11 +891,12 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
       const bool CheckCRTMemory =
           TrackCRTData && (Op.Opcode == NdOp::LOAD ||
                            (CRTData.active() && Op.Opcode == NdOp::STORE));
+      bool NeedsCallerWord = false;
       const bool Closed =
           (CheckEntryBindings || CheckCRTMemory) &&
           registration_abi::preservesOrdinaryRegistrationBindings(
               Image, Abstract, Transfer, Body.callerArgumentBytes(Op.Opcode),
-              Work);
+              Work, &NeedsCallerWord);
       const auto BoundArgument =
           std::exchange(FollowingCRTArgument, std::nullopt);
       const bool StoreWithDataEAX = Op.Opcode == NdOp::STORE && TrackCRTData &&
@@ -897,8 +912,10 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
         // A checked store to CRT-owned storage preserves both its source EAX
         // and the private word at SP for the immediately following call.
         FollowingCRTArgument = Arguments.firstPrivateWord(Transfer, Work);
-      if (CheckEntryBindings && !Closed && !CRTAccess)
+      if (CheckEntryBindings && !Closed && !CRTAccess) {
         PreservesEntryImports = false;
+        PreservesWithCallerWord = NeedsCallerWord;
+      }
       if (!Registration && !CxxPaths && State.ImportBindingsIntact &&
           !Body.ImportSlots.empty() && !CRTAccess &&
           (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE ||
@@ -930,7 +947,7 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
           // A resumed feature fault can change process memory. The stack
           // summary grants neither a feature value nor a fresh import binding.
           State.ImportBindingsIntact = false;
-          PreservesEntryImports = false;
+          PreservesWithCallerWord = PreservesEntryImports = false;
           continue;
         }
         if (Op.NumInputs &&
@@ -1090,8 +1107,10 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
       const bool PrecisionSuccess =
           !Registration && !CxxPaths && ImportedCall && CalleePop == 0 &&
           Arguments.provesSuccessfulCall(Image, Op, State, Work);
-      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
         PreservesEntryImports &= PreserveImportBindings;
+        PreservesWithCallerWord &= PreserveImportBindings;
+      }
       const auto Load = Body.ImportLoads.find({Op.Addr, Op.Seq});
       Transfer.write(Abstract,
                      Transfer.evaluate(Abstract, false,
@@ -1169,6 +1188,8 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
   // A single reached effect withdraws this summary for the entire invocation.
   // Revisited joins can only weaken it; no partial traversal publishes it.
   Body.PreservesImportBindings = Pop && PreservesEntryImports;
+  Body.PreservesImportBindingsWithCallerWord =
+      Pop && PreservesWithCallerWord && !PreservesEntryImports;
   return Pop;
 }
 
@@ -1537,6 +1558,8 @@ public:
             {},
             {Body.ImportSlots.begin(), Body.ImportSlots.end()}};
         Result->PreservesImportBindings = Body.PreservesImportBindings;
+        Result->PreservesImportBindingsWithCallerWord =
+            Body.PreservesImportBindingsWithCallerWord;
       }
     };
     if (LocalEntry) {
