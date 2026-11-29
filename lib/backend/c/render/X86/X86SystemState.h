@@ -27,7 +27,13 @@ namespace neverd {
 struct HighExpr;
 
 inline constexpr const char X86SystemStateCompilerDispatch[] =
-    "#if defined(__has_builtin)\n"
+    "#if defined(__NEVERSIGHT_X86_CET_TOKEN_FLAGS__) && "
+    "__NEVERSIGHT_X86_CET_TOKEN_FLAGS__ >= 1\n"
+    "#define NEVERD_X86_CLRSSBSY_CF(native, ...) native\n"
+    "#define NEVERD_X86_SETSSBSY(native, ...) native\n"
+    "#define NEVERD_X86_CET_FLAGS(native, ...) native\n"
+    "#define NEVERD_X86_INCSSP(native, ...) native\n"
+    "#elif defined(__has_builtin)\n"
     "#if __has_builtin(__builtin_ia32_clrssbsy_cf)\n"
     "#define NEVERD_X86_CLRSSBSY_CF(native, ...) native\n"
     "#endif\n"

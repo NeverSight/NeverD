@@ -35,6 +35,7 @@ inline constexpr X86NativeFeature X86SystemNativeFeatures[] = {
     {"llvm.x86.xabort", "rtm"},        {"llvm.x86.xtest", "rtm"},
     {"llvm.x86.clzero", "clzero"},     {"llvm.x86.hreset", "hreset"},
     {"llvm.x86.incsspd", "shstk"},     {"llvm.x86.incsspq", "shstk"},
+    {"llvm.x86.clrssbsy", "shstk"},    {"llvm.x86.rstorssp", "shstk"},
     {"llvm.x86.clrssbsy.cf", "shstk"}, {"llvm.x86.setssbsy", "shstk"},
     {"llvm.x86.rstorssp.cf", "shstk"}, {"llvm.x86.saveprevssp.cf", "shstk"}};
 

@@ -619,8 +619,8 @@ enum class X86SystemStateKind : uint8_t {
   TlbSync,
   ShadowAdvance,
   ShadowTokenCarry,
-  ShadowSave,
-  ShadowRestore = ShadowTokenCarry
+  ShadowRestore = ShadowTokenCarry,
+  ShadowSave
 };
 
 struct X86SystemStateContract {
