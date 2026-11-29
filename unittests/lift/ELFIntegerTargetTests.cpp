@@ -1138,6 +1138,7 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
     bool Zbb = false;
     bool Zicond = false;
     bool Zicntr = false;
+    bool Zbkb = false;
   };
   const AttributeCase Cases[] = {
       {.Attribute = "", .Features = "+i"},
@@ -1145,10 +1146,11 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
       {.Attribute = "_zicntr2p0_zicsr2p0",
        .Features = "+i,+zicntr",
        .Zicntr = true},
-      {.Attribute = "_zbkb1p0", .Features = "+i,+zbkb"},
+      {.Attribute = "_zbkb1p0", .Features = "+i,+zbkb", .Zbkb = true},
       {.Attribute = "_zbb1p0_zbkb1p0",
        .Features = "+i,+zbb,+zbkb",
-       .Zbb = true},
+       .Zbb = true,
+       .Zbkb = true},
       {.Attribute = "_zicond1p0", .Features = "+i,+zicond", .Zicond = true},
       {.Attribute = "_c2p0_zicond1p0",
        .Features = "+i,+c,+zicond",
@@ -1205,7 +1207,7 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
       Check(zicond_fixture::Eqz, C.Zicond);
       Check(zicond_fixture::Nez, C.Zicond);
       Check(0x20b52533, C.Zba);         // sh1add a0,a0,a1
-      Check(0x60b51533, C.Zbb);         // rol a0,a0,a1
+      Check(0x60b51533, C.Zbb || C.Zbkb); // rol a0,a0,a1
       Check(0x28b51533, C.Zbs);         // bset a0,a0,a1
       Check(0x02b50533, C.Multiply);    // mul a0,a0,a1
       Check(0x02b54533, C.Divide);      // div a0,a0,a1

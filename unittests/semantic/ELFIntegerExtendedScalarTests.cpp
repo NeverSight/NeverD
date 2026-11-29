@@ -262,6 +262,34 @@ TEST(RISCVPacking, OperandOrderAliasesAndExtensionSelection) {
         Check(Zip, Zbkb && !Wide, 0x43491b31);
         Check(ZipToA1, Zbkb && !Wide, 0x43491b31, 11);
         Check(Unzip, Zbkb && !Wide, 0x14a0465f);
+        using namespace rv_fixture;
+        const bool Shared = Zbb || Zbkb;
+        Check(AndN, Shared, X & ~Y);
+        Check(OrN, Shared, X | ~Y);
+        Check(Xnor, Shared, ~(X ^ Y));
+        Check(RolIntoRs2, Shared,
+              Wide ? std::rotl(X, int(Y & 63))
+                   : std::rotl(uint32_t(X), int(Y & 31)),
+              11);
+        Check(Ror, Shared,
+              Wide ? std::rotr(X, int(Y & 63))
+                   : std::rotr(uint32_t(X), int(Y & 31)));
+        Check(Wide ? Rori63 : Rori31, Shared,
+              Wide ? std::rotl(X, 1) : std::rotl(uint32_t(X), 1));
+        Check(Wide ? Rev8_64 : Rev8_32, Shared,
+              Wide ? UINT64_C(0x55993412ddccbbaa) : 0x55993412);
+        Check(RolW, Wide && Shared,
+              llvm::SignExtend64<32>(std::rotl(uint32_t(X), int(Y & 31))));
+        Check(RorW, Wide && Shared,
+              llvm::SignExtend64<32>(std::rotr(uint32_t(X), int(Y & 31))));
+        Check(RoriW31, Wide && Shared,
+              llvm::SignExtend64<32>(std::rotl(uint32_t(X), 1)));
+        Check(Wide ? Rev8_32 : Rev8_64, false, 0);
+        Check(ReservedRoriW, false, 0);
+        if (!Zbb)
+          for (uint32_t Word : {Clz, Ctz, Cpop, SextB, SextH, OrcB, Min, MinU,
+                                Max, MaxU, ClzW, CtzW, CpopW})
+            Check(Word, false, 0);
         Check(ReservedBrev, false, 0);
         Check(ReservedZip, false, 0);
         Check(ReservedUnzip, false, 0);
@@ -399,6 +427,45 @@ TEST(RISCVCounter, FloatingStatusAndCountersHaveIndependentState) {
       EXPECT_EQ(Emu.getRegister(integerreg::gpr(10)), 1u);
       EXPECT_EQ(Emu.getRegister(integerreg::gpr(12)), 0x43u);
       EXPECT_EQ(Emu.getRISCVFCSR(), 0x43u);
+    }
+  }
+}
+
+TEST(PowerPCVMX, LogicalFormsUseAllVectorBitsAndReadBeforeWriting) {
+  for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE,
+                 Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = isPowerPC64(A) ? Bitness::Bits64 : Bitness::Bits32;
+    const auto Order =
+        archLittleEndian(A) ? llvm::endianness::little : llvm::endianness::big;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    for (const auto &Form : vmx_fixture::Logical) {
+      SCOPED_TRACE(::testing::Message()
+                   << unsigned(A) << " " << std::hex << Form.Word);
+      uint8_t Code[4];
+      llvm::support::endian::write32(Code, Form.Word, Order);
+      DecodedInsn I;
+      ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, I), 4);
+      std::vector<LowOp> Ops;
+      ASSERT_NO_THROW(D.liftToLow(I, Ops));
+      NdOpEmulator Emu(Img);
+      Emu.setStrictMode(true);
+      std::vector<uint8_t> Left, Right, Expected;
+      for (unsigned N = 0; N < ppc::VectorBytes; ++N) {
+        // Cycle through the four input bit pairs at different positions.
+        int Shift = (N + N / 8) % 8;
+        Left.push_back(std::rotl(uint8_t(0xcc), Shift));
+        Right.push_back(std::rotl(uint8_t(0xaa), Shift));
+        Expected.push_back(std::rotl(Form.Expected, Shift));
+      }
+      Emu.setRegisterBytes(ppc::vr(3), Left);
+      Emu.setRegisterBytes(ppc::vr(2), Right);
+      for (const auto &Op : Ops)
+        ASSERT_TRUE(Emu.step(Op));
+      EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(2)), Expected);
+      EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(3)), Left);
     }
   }
 }

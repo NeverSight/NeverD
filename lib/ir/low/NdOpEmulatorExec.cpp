@@ -39,6 +39,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <utility>
 
@@ -69,25 +70,36 @@ template <typename T>
 void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
                    llvm::ArrayRef<uint8_t> Right, ppc::VMXOperation Operation) {
   using namespace llvm::support::endian;
-  for (unsigned I = 0; I != ppc::VectorBytes; I += sizeof(T)) {
-    T A = read<T, llvm::endianness::little>(Left.data() + I);
-    T B = read<T, llvm::endianness::little>(Right.data() + I);
-    T Result;
-    switch (Operation) {
-    case ppc::VMXOperation::Add:
-      Result = A + B;
-      break;
-    case ppc::VMXOperation::Sub:
-      Result = A - B;
-      break;
-    case ppc::VMXOperation::AddCarry:
-      Result = static_cast<T>(A + B) < A;
-      break;
-    case ppc::VMXOperation::SubCarry:
-      Result = A >= B;
-      break;
+  auto Apply = [&](auto Combine) {
+    // Read both inputs before storing the result. This lets the compiler
+    // vectorize the fixed-width loop even when the input spans may alias.
+    std::array<uint8_t, ppc::VectorBytes> Result;
+    for (unsigned I = 0; I != ppc::VectorBytes; I += sizeof(T)) {
+      const T A = read<T, llvm::endianness::little>(Left.data() + I);
+      const T B = read<T, llvm::endianness::little>(Right.data() + I);
+      write<T, llvm::endianness::little>(Result.data() + I, Combine(A, B));
     }
-    write<T, llvm::endianness::little>(Left.data() + I, Result);
+    std::memcpy(Left.data(), Result.data(), Result.size());
+  };
+  switch (Operation) {
+  case ppc::VMXOperation::Add:
+    return Apply(std::plus<>{});
+  case ppc::VMXOperation::Sub:
+    return Apply(std::minus<>{});
+  case ppc::VMXOperation::AddCarry:
+    return Apply([](T A, T B) { return static_cast<T>(A + B) < A; });
+  case ppc::VMXOperation::SubCarry:
+    return Apply(std::greater_equal<>{});
+  case ppc::VMXOperation::And:
+    return Apply(std::bit_and<>{});
+  case ppc::VMXOperation::AndComplement:
+    return Apply([](T A, T B) { return A & ~B; });
+  case ppc::VMXOperation::Or:
+    return Apply(std::bit_or<>{});
+  case ppc::VMXOperation::Xor:
+    return Apply(std::bit_xor<>{});
+  case ppc::VMXOperation::Nor:
+    return Apply([](T A, T B) { return ~(A | B); });
   }
 }
 

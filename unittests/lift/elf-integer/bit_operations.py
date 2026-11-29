@@ -31,20 +31,25 @@ def trailing(x, bits):
     return (x & -x).bit_length() - 1 if x else bits
 
 
+def shared_bit_results(x, y, bits):
+    result = [x & ~y, x | ~y, ~(x ^ y), rotate(x, y, bits), rotate(x, -y, bits),
+              rotate(x, 1, bits), int.from_bytes(x.to_bytes(bits // 8, "little"), "big")]
+    if bits == 64:
+        result.extend(signed(rotate(x, n, 32), 32) for n in (y, -y, 1))
+    return result
+
+
 def zbb_results(x, y, bits):
     xb = x.to_bytes(bits // 8, "little")
     sx, sy = signed(x, bits), signed(y, bits)
-    result = [x & ~y, x | ~y, ~(x ^ y), min(sx, sy), min(x, y), max(sx, sy),
-              max(x, y), rotate(x, y, bits), rotate(x, -y, bits), rotate(x, 1, bits),
+    result = [min(sx, sy), min(x, y), max(sx, sy), max(x, y),
               bits - x.bit_length(), trailing(x, bits), x.bit_count(),
               signed(x, 8), signed(x, 16), x & 0xffff,
-              int.from_bytes(bytes(255 if b else 0 for b in xb), "little"),
-              int.from_bytes(xb, "big")]
+              int.from_bytes(bytes(255 if b else 0 for b in xb), "little")]
     if bits == 64:
         word = x & 0xffffffff
-        result.extend([signed(rotate(word, n, 32), 32) for n in (y, -y, 1)])
         result.extend([32 - word.bit_length(), trailing(word, 32), word.bit_count()])
-    return result
+    return result + shared_bit_results(x, y, bits)
 
 
 def zbkb_results(x, y, bits):
@@ -60,7 +65,7 @@ def zbkb_results(x, y, bits):
     if bits == 32:
         result.append(sum(((x >> i) & 1) << (2 * (i % half) + i // half) for i in range(bits)))
         result.append(sum(((x >> i) & 1) << (i // 2 + (i % 2) * half) for i in range(bits)))
-    return result
+    return result + shared_bit_results(x, y, bits)
 
 
 def riscv_oracle(bits, operation):
@@ -150,6 +155,8 @@ def execute(args, profile, path, riscv_extension):
     else:
         qemu = profile.replace("powerpc", "ppc")
         cpu = "power10" if "ppc64" in qemu else "rv" + profile[-2:] + f",{riscv_extension}=true"
+        if profile.startswith("riscv"):
+            cpu += ",zbb=false" if riscv_extension == "zbkb" else ",zbkb=false"
         subprocess.run([args.qemu_dir / ("qemu-" + qemu), "-cpu", cpu, path], check=True)
 
 
