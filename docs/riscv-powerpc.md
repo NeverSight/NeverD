@@ -4,11 +4,11 @@
 
 | ELF machine | Class and byte order | ABI used for integer arguments and returns | Encoding |
 | --- | --- | --- | --- |
-| RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zba, Zbb, Zbs, Zbkb register packing, Zicond, Zicntr cycle, time and instret reads |
-| RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zba, Zbb, Zbs, Zbkb register packing, Zicond, Zicntr cycle, time and instret reads |
+| RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zba, Zbb, Zbs, Zbkb packing and bit permutations, Zicond, Zicntr cycle, time and instret reads |
+| RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zba, Zbb, Zbs, Zbkb packing and bit permutations, Zicond, Zicntr cycle, time and instret reads |
 | RISC-V | ELF32 or ELF64, little-endian | ILP32D or LP64D, eight floating argument registers and two floating result registers | Integer profile plus scalar F/D arithmetic, conversions, comparisons, sign injection, register and memory transfers, compressed floating memory forms and floating-point control/status registers |
-| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX byte, halfword and word addition and subtraction |
-| PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX byte, halfword and word addition and subtraction |
+| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX modulo addition and subtraction and word carry-out |
+| PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX modulo addition and subtraction and word carry-out |
 
 For RISC-V, the ELF class selects XLEN. The float ABI flag selects the integer or double-float calling convention. A double-float image with an explicit ISA attribute must advertise D. The loader
 reads normalized `Tag_RISCV_arch` attributes for M, A and their integer
@@ -45,6 +45,9 @@ source below the low half of the second. `packh` packs their low bytes in
 the same order and zero-extends the result. RV64 `packw` packs the low
 halfwords and sign-extends bit 31. With a zero second source, RV32 `pack`
 and RV64 `packw` also encode the Zbb instruction `zext.h`.
+`brev8` reverses the bits within each byte on either XLEN. RV32 `zip`
+interleaves the low and high halfwords into the even and odd bit positions
+respectively. `unzip` applies the inverse permutation.
 [RISC-V scalar cryptography specification](https://docs.riscv.org/reference/isa/v20240411/unpriv/scalar-crypto.html).
 
 Zicond 1.0 adds `czero.eqz` and `czero.nez`. They compare the whole second
@@ -179,7 +182,11 @@ The scalar encodings and flag definitions follow Books I and II of versions
 PowerPC VMX `vaddubm`, `vadduhm` and `vadduwm` add unsigned elements
 of 8, 16 and 32 bits respectively. `vsububm`, `vsubuhm` and `vsubuwm`
 subtract the second source from the first at those widths. Each lane wraps independently in
-both byte orders. The AltiVec ABI passes vectors in v2 through
+both byte orders. `vaddcuw` writes the unsigned addition carry into each
+32-bit result lane. `vsubcuw` writes 1 when the first unsigned word is at
+least the second (no borrow) and 0 otherwise. Both C projections use the
+AltiVec carry builtins. LLVM IR uses the corresponding PowerPC intrinsics,
+so recompiling either carry requires only VMX. The AltiVec ABI passes vectors in v2 through
 v13 and returns a vector in v2. [AltiVec Programming Environments Manual](https://www.nxp.com/docs/en/reference-manual/ALTIVECPOWERISAPEM.pdf).
 
 ## Analysis coverage
@@ -187,7 +194,7 @@ v13 and returns a vector in v2. [AltiVec Programming Environments Manual](https:
 | Stage | RISC-V | PowerPC |
 | --- | --- | --- |
 | Identify and load | ELF class, machine, flags and attributes | ELF class, machine, ABI flag and byte order |
-| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, integer compressed forms, fences, atomics, register packing, base counter reads, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX modulo byte, halfword and word addition and subtraction, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
+| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, integer compressed forms, fences, atomics, register packing and bit permutations, base counter reads, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX modulo byte, halfword and word addition and subtraction, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
 | CFG and calling convention | Direct and indirect jumps/calls, return through ra, integer and double-float ABI argument registers | Direct and conditional branches, CTR loops, conditional direct and indirect calls, CTR jumps and guarded LR returns, integer register arguments |
 | Source and LLVM | HighC, LLVM IR and LLVM-derived C for the qualified integer subset and scalar F/D operations, including RISC-V rounding and FCSR | Same stages in target byte order for the qualified PowerPC subset |
 | Native rewrite | Unsupported | Unsupported |
@@ -360,7 +367,7 @@ python3 unittests/lift/elf-integer/wide_shifts.py \
   --neverd build-release/bin/neverd --clang /path/to/clang --ld /path/to/ld.lld
 ```
 
-The bit-operation fixture executes all Zbb instructions, the Zbkb packing forms and the indexed
+The bit-operation fixture executes all Zbb instructions, the Zbkb packing and bit-permutation forms and the indexed
 byte-reversed transfers and trailing-zero counts. A separate caller compares each register result and
 each affected or surrounding byte with a Python oracle. It checks the
 original and all three rebuilt projections at two optimization levels on
@@ -396,7 +403,8 @@ with independent guest reads under QEMU. Deterministic samples force an RV32
 rollover and check which counter each instruction observes. PPC32 and PPC64
 callers test all 65,536 byte pairs, carries, borrows and wraparound at halfword and
 word boundaries, and a chain that changes element width. They run in both
-byte orders. Pass `--elfv1-ld /path/to/powerpc64-linux-gnu-ld`
+byte orders. The word-carry C outputs also run under Clang’s XL and GCC
+AltiVec source compatibility modes. Pass `--elfv1-ld /path/to/powerpc64-linux-gnu-ld`
 to exercise ELFv1 function descriptors as well.
 
 ```sh

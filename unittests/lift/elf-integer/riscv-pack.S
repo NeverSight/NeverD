@@ -4,8 +4,8 @@
 .type eval,@function
 eval:
 .set offset,0
-.macro save op, left, right
- \op t0,\left,\right
+.macro save op, operands:vararg
+ \op t0,\operands
 #if __riscv_xlen == 64
  sd t0,offset(a0)
 #else
@@ -22,6 +22,11 @@ eval:
 #if __riscv_xlen == 64
  save packw,a1,a2
  save packw,a1,zero
+#endif
+ save brev8,a1
+#if __riscv_xlen == 32
+ save zip,a1
+ save unzip,a1
 #endif
  mv a0,a1
  ret

@@ -72,8 +72,22 @@ void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
   for (unsigned I = 0; I != ppc::VectorBytes; I += sizeof(T)) {
     T A = read<T, llvm::endianness::little>(Left.data() + I);
     T B = read<T, llvm::endianness::little>(Right.data() + I);
-    write<T, llvm::endianness::little>(
-        Left.data() + I, Operation == ppc::VMXOperation::Sub ? A - B : A + B);
+    T Result;
+    switch (Operation) {
+    case ppc::VMXOperation::Add:
+      Result = A + B;
+      break;
+    case ppc::VMXOperation::Sub:
+      Result = A - B;
+      break;
+    case ppc::VMXOperation::AddCarry:
+      Result = static_cast<T>(A + B) < A;
+      break;
+    case ppc::VMXOperation::SubCarry:
+      Result = A >= B;
+      break;
+    }
+    write<T, llvm::endianness::little>(Left.data() + I, Result);
   }
 }
 

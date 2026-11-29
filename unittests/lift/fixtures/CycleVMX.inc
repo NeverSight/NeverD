@@ -28,31 +28,38 @@ constexpr uint32_t ReplaceHigh = 0x00100593; // li a1,1
 } // namespace cycle_fixture
 
 namespace vmx_fixture {
+enum class Operation { Add, Sub, AddCarry, SubCarry };
 struct VectorBinary {
   uint32_t Word;
   unsigned Dst, A, B, LaneBytes;
-  bool Subtract = false;
+  Operation Op = Operation::Add;
 };
 constexpr VectorBinary Operations[] = {
-    {0x10431000, 2, 3, 2, 1},          // vaddubm v2,v3,v2 (clang)
-    {0x1000f800, 0, 0, 31, 1},         // vaddubm v0,v0,v31
-    {0x13fff800, 31, 31, 31, 1},       // vaddubm v31,v31,v31
-    {0x1040f800, 2, 0, 31, 1},         // vaddubm v2,v0,v31
-    {0x10431040, 2, 3, 2, 2},          // vadduhm v2,v3,v2
-    {0x1000f840, 0, 0, 31, 2},         // vadduhm v0,v0,v31
-    {0x13fff840, 31, 31, 31, 2},       // vadduhm v31,v31,v31
-    {0x10431080, 2, 3, 2, 4},          // vadduwm v2,v3,v2
-    {0x1000f880, 0, 0, 31, 4},         // vadduwm v0,v0,v31
-    {0x13fff880, 31, 31, 31, 4},       // vadduwm v31,v31,v31
-    {0x10431400, 2, 3, 2, 1, true},    // vsububm v2,v3,v2
-    {0x1000fc00, 0, 0, 31, 1, true},   // vsububm v0,v0,v31
-    {0x13fffc00, 31, 31, 31, 1, true}, // vsububm v31,v31,v31
-    {0x10431440, 2, 3, 2, 2, true},    // vsubuhm v2,v3,v2
-    {0x1000fc40, 0, 0, 31, 2, true},   // vsubuhm v0,v0,v31
-    {0x13fffc40, 31, 31, 31, 2, true}, // vsubuhm v31,v31,v31
-    {0x10431480, 2, 3, 2, 4, true},    // vsubuwm v2,v3,v2
-    {0x1000fc80, 0, 0, 31, 4, true},   // vsubuwm v0,v0,v31
-    {0x13fffc80, 31, 31, 31, 4, true}, // vsubuwm v31,v31,v31
+    {0x10431000, 2, 3, 2, 1},                       // vaddubm v2,v3,v2 (clang)
+    {0x1000f800, 0, 0, 31, 1},                      // vaddubm v0,v0,v31
+    {0x13fff800, 31, 31, 31, 1},                    // vaddubm v31,v31,v31
+    {0x1040f800, 2, 0, 31, 1},                      // vaddubm v2,v0,v31
+    {0x10431040, 2, 3, 2, 2},                       // vadduhm v2,v3,v2
+    {0x1000f840, 0, 0, 31, 2},                      // vadduhm v0,v0,v31
+    {0x13fff840, 31, 31, 31, 2},                    // vadduhm v31,v31,v31
+    {0x10431080, 2, 3, 2, 4},                       // vadduwm v2,v3,v2
+    {0x1000f880, 0, 0, 31, 4},                      // vadduwm v0,v0,v31
+    {0x13fff880, 31, 31, 31, 4},                    // vadduwm v31,v31,v31
+    {0x10431400, 2, 3, 2, 1, Operation::Sub},       // vsububm v2,v3,v2
+    {0x1000fc00, 0, 0, 31, 1, Operation::Sub},      // vsububm v0,v0,v31
+    {0x13fffc00, 31, 31, 31, 1, Operation::Sub},    // vsububm v31,v31,v31
+    {0x10431440, 2, 3, 2, 2, Operation::Sub},       // vsubuhm v2,v3,v2
+    {0x1000fc40, 0, 0, 31, 2, Operation::Sub},      // vsubuhm v0,v0,v31
+    {0x13fffc40, 31, 31, 31, 2, Operation::Sub},    // vsubuhm v31,v31,v31
+    {0x10431480, 2, 3, 2, 4, Operation::Sub},       // vsubuwm v2,v3,v2
+    {0x1000fc80, 0, 0, 31, 4, Operation::Sub},      // vsubuwm v0,v0,v31
+    {0x13fffc80, 31, 31, 31, 4, Operation::Sub},    // vsubuwm v31,v31,v31
+    {0x10431180, 2, 3, 2, 4, Operation::AddCarry},  // vaddcuw v2,v3,v2
+    {0x1000f980, 0, 0, 31, 4, Operation::AddCarry}, // vaddcuw v0,v0,v31
+    {0x13fff980, 31, 31, 31, 4, Operation::AddCarry}, // vaddcuw v31,v31,v31
+    {0x10431580, 2, 3, 2, 4, Operation::SubCarry},    // vsubcuw v2,v3,v2
+    {0x1000fd80, 0, 0, 31, 4, Operation::SubCarry},   // vsubcuw v0,v0,v31
+    {0x13fffd80, 31, 31, 31, 4, Operation::SubCarry}, // vsubcuw v31,v31,v31
 };
 constexpr uint32_t Other[] = {
     0x10431001, // same register fields, different low bit
@@ -64,7 +71,8 @@ constexpr uint32_t Other[] = {
     0x10431640, // vsubuhs
     0x10431680, // vsubuws
     0x104314c0, // vsubudm (doubleword lanes)
-    0x10431580, // vsubcuw (carry-out)
+    0x10431140, // vaddcuq (quadword carry)
+    0x10431540, // vsubcuq (quadword carry)
 };
 constexpr uint32_t AddGPR = 0x7c632214;       // add r3,r3,r4
 constexpr uint32_t Return = 0x4e800020;       // blr

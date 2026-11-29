@@ -2363,11 +2363,24 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         throw std::runtime_error("invalid PowerPC vector arithmetic");
       static const std::string Bytes = typeToC(ppc::byteVectorType());
       auto Binary = [&](const std::string &Lanes) {
-        const char *Operator =
-            Form->Operation == ppc::VMXOperation::Sub ? " - " : " + ";
-        return "(__builtin_bit_cast(" + Lanes + ", " + exprStr(*E.Operands[0]) +
-               ")" + Operator + "__builtin_bit_cast(" + Lanes + ", " +
-               exprStr(*E.Operands[1]) + "))";
+        auto Render = [&](const char *Prefix, const char *Separator) {
+          return std::string(Prefix) + "__builtin_bit_cast(" + Lanes + ", " +
+                 exprStr(*E.Operands[0]) + ")" + Separator +
+                 "__builtin_bit_cast(" + Lanes + ", " +
+                 exprStr(*E.Operands[1]) + "))";
+        };
+        switch (Form->Operation) {
+        case ppc::VMXOperation::Add:
+          return Render("(", " + ");
+        case ppc::VMXOperation::Sub:
+          return Render("(", " - ");
+          // Native carries keep their vector result in every AltiVec C dialect.
+#define NEVERD_PPC_VMX_CARRY(Op, Name)                                         \
+  case ppc::VMXOperation::Op:                                                  \
+    return Render("__builtin_altivec_" #Name "(", ", ");
+#include "neverd/backend/PowerPC/PowerPCVMXCarry.def"
+        }
+        llvm_unreachable("unknown VMX binary operation");
       };
       if (Form->LaneBytes == 1)
         return Binary(Bytes);

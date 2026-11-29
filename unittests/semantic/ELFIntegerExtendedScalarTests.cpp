@@ -257,8 +257,38 @@ TEST(RISCVPacking, OperandOrderAliasesAndExtensionSelection) {
         Check(PackZeroHigh, Zbkb || (!Wide && Zbb),
               Wide ? uint32_t(X) : uint16_t(X));
         Check(PackWZeroHigh, Wide && (Zbkb || Zbb), uint16_t(X));
-        Check(Brev8, false, 0);
+        Check(Brev8, Zbkb, Wide ? UINT64_C(0x55dd33bb482c99aa) : 0x482c99aa);
+        Check(Brev8Discard, Zbkb, X);
+        Check(Zip, Zbkb && !Wide, 0x43491b31);
+        Check(ZipToA1, Zbkb && !Wide, 0x43491b31, 11);
+        Check(Unzip, Zbkb && !Wide, 0x14a0465f);
+        Check(ReservedBrev, false, 0);
+        Check(ReservedZip, false, 0);
+        Check(ReservedUnzip, false, 0);
       }
+  }
+}
+
+TEST(RISCVBitPermutation, EachInputBitReachesItsArchitecturalDestination) {
+  using namespace pack_fixture;
+  for (Arch A : {Arch::RISCV32, Arch::RISCV64}) {
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = isRISCV64(A) ? Bitness::Bits64 : Bitness::Bits32;
+    Img.RISCV.Zbkb = true;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    const unsigned Bits = 8 * Img.getPointerSize();
+    for (unsigned I = 0; I < Bits; ++I) {
+      const uint64_t Bit = UINT64_C(1) << I;
+      expectRISCVResult(Img, D, Brev8, Bit, 0, UINT64_C(1) << (I ^ 7));
+      if (Bits == 32) {
+        expectRISCVResult(Img, D, Zip, Bit, 0,
+                          UINT32_C(1) << (2 * (I % 16) + I / 16));
+        expectRISCVResult(Img, D, Unzip, Bit, 0,
+                          UINT32_C(1) << (I / 2 + 16 * (I % 2)));
+      }
+    }
   }
 }
 
@@ -409,13 +439,18 @@ TEST(PowerPCVMX, LanesWrapAndOverlappingOperandsReadTheirOldValues) {
         Left[N] = 255 - 7 * N;
         Right[N] = Form.A == Form.B ? Left[N] : 1 + 19 * N;
       }
-      int Carry = 0;
-      for (unsigned N = 0; N < Left.size(); ++N) {
-        if (N % Form.LaneBytes == 0)
-          Carry = 0;
-        int Result = Left[N] + Carry + (Form.Subtract ? -Right[N] : Right[N]);
-        Expected[N] = static_cast<uint8_t>(Result);
-        Carry = Result < 0 ? -1 : Result >> 8;
+      using Op = vmx_fixture::Operation;
+      const bool Subtract = Form.Op == Op::Sub || Form.Op == Op::SubCarry;
+      const bool CarryOnly = Form.Op == Op::AddCarry || Form.Op == Op::SubCarry;
+      for (unsigned Lane = 0; Lane < Left.size(); Lane += Form.LaneBytes) {
+        int Carry = 0;
+        for (unsigned J = Lane; J < Lane + Form.LaneBytes; ++J) {
+          int Result = Left[J] + Carry + (Subtract ? -Right[J] : Right[J]);
+          Expected[J] = CarryOnly ? 0 : static_cast<uint8_t>(Result);
+          Carry = Result < 0 ? -1 : Result >> 8;
+        }
+        if (CarryOnly)
+          Expected[Lane] = Subtract ? Carry == 0 : Carry != 0;
       }
       Emu.setRegisterBytes(ppc::vr(Form.B), Right);
       Emu.setRegisterBytes(ppc::vr(Form.A), llvm::ArrayRef(Left).drop_back());
