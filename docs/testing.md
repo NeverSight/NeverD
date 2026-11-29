@@ -14530,6 +14530,11 @@ Entry-alignment regressions cover finer partitions, every allowed residue, diffe
 producer-bit candidates across independent runs, checks concrete loop outputs,
 and requires budget and malformed-hint refusal without a partial residual.
 The candidate list does not bind a code image or certify a path by itself.
+`ControlStateRecovery.ContextOmissionJoinsOnlyNominatedSuccessor` checks a
+shared return join after automatic memory refinement. Omitting its promoted
+selector byte reduces context cloning while preserving residual outputs;
+duplicate hints and attempts to omit an explicit control register fail before
+publishing a graph.
 `InterpreterSpecialization.ProducerHintProvesFiniteFrameWordAtJoin` checks a
 saved frame pointer across two possible external writes, each independently
 proved disjoint from the declared frame. It compares residual results with an

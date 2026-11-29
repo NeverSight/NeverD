@@ -1027,6 +1027,9 @@ struct ControlRefinement {
   // cases. Physical ranges survive control-field renumbering across retries.
   std::map<std::pair<va_t, InstructionMode>, SymRegisterRange>
       RegisterPartitions;
+  std::map<std::pair<va_t, InstructionMode>,
+           std::set<std::pair<uint64_t, uint16_t>>>
+      ContextRegisterOmissions;
   std::map<std::pair<va_t, InstructionMode>, int64_t> FramePartitions;
   std::map<std::pair<va_t, InstructionMode>, std::vector<uint64_t>> TargetHints;
   bool BudgetExceeded = false;
@@ -3085,8 +3088,12 @@ int Specializer::enqueue(SpecializationCursor Cursor,
     RegisterControl(Options.ControlRegisters[I]);
   for (size_t I = 0; I < ManualSlots; ++I)
     SlotControl(Options.ControlFrameSlots[I]);
+  const auto Omitted =
+      Refinement.ContextRegisterOmissions.find({Cursor.Address, Cursor.Mode});
   for (const auto &Range : Refinement.ContextRegisters)
-    RegisterControl(Range);
+    if (Omitted == Refinement.ContextRegisterOmissions.end() ||
+        !Omitted->second.count({Range.Offset, Range.Bytes}))
+      RegisterControl(Range);
   for (const auto &Slot : Refinement.ContextSlots)
     SlotControl(Slot);
   if (const auto Partition =
@@ -7026,6 +7033,8 @@ specializeInterpreter(SpecializationProvider &Provider,
           limits::analysis::kMaxControlProducerHints ||
       Options.ControlPartitionHints.size() >
           limits::analysis::kMaxControlPartitionHints ||
+      Options.ContextRegisterOmissionHints.size() >
+          limits::analysis::kMaxContextRegisterOmissionHints ||
       Options.ControlTargetHints.size() >
           limits::analysis::kMaxControlTargetHintSites ||
       Options.ControlFramePartitionHints.size() >
@@ -7087,6 +7096,26 @@ specializeInterpreter(SpecializationProvider &Provider,
     if (!Hint.Register && Hint.Bytes == 8 && Hint.DemandedBits == UINT64_MAX)
       Refinement.FrameWordHints[{Hint.Cursor.Address, Hint.Cursor.Mode}].insert(
           Hint.Offset);
+  }
+  for (const auto &Hint : Options.ContextRegisterOmissionHints) {
+    const auto &Range = Hint.Register;
+    const auto Manual =
+        llvm::any_of(Options.ControlRegisters, [&](const auto &Other) {
+          return Range.Offset == Other.Offset && Range.Bytes == Other.Bytes;
+        });
+    if (Hint.Cursor.Address == InvalidVA ||
+        !isSingleInstructionMode(Hint.Cursor.Mode) || !Range.Bytes ||
+        Range.Bytes > sizeof(uint64_t) ||
+        Range.Offset > InvalidVA - (Range.Bytes - 1) || Manual ||
+        !Refinement
+             .ContextRegisterOmissions[{Hint.Cursor.Address, Hint.Cursor.Mode}]
+             .insert({Range.Offset, Range.Bytes})
+             .second) {
+      SpecializationResult Invalid;
+      Invalid.Status = SpecializationStatus::InvalidInput;
+      Invalid.Diagnostic = "invalid context register omission hint";
+      return Invalid;
+    }
   }
   for (const auto &Hint : Options.ControlPartitionHints) {
     const auto &Range = Hint.Register;
