@@ -72,6 +72,7 @@
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
+#include "neverd/libc/LibCResult.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
@@ -4548,8 +4549,15 @@ bool HighCWriter::knownVoidCall(const HighExpr &E) const {
            isMsvcDestructorName(resolvedCallTarget(E));
   if (const auto Callee = debugCallee(E))
     return Callee->ReturnType && Callee->ReturnType->Kind == NdTypeKind::Void;
-  const libc::LibCPrototype *Prototype = calleePrototype(E);
-  return Prototype && Prototype->Return == "void";
+  if (const libc::LibCPrototype *Prototype = calleePrototype(E))
+    return Prototype->Return == "void";
+  // A routine a C library header declares returns what the header says:
+  // `free` returns nothing, and `v = free(p)` is no C.
+  if (const llvm::StringRef Symbol = headerDeclaredCallee(E);
+      !Symbol.empty() && callIdentifier(E) == Symbol)
+    return libc::libcResult(Symbol, Opts.libcVariant()) ==
+           libc::LibCResult::Void;
+  return false;
 }
 
 std::string HighCWriter::intrinsicOperandStr(const HighExpr &E) {

@@ -285,6 +285,47 @@ TEST(HighCSourceCalls, AViewOfAVoidCallThatNeverReturnsIsTheCall) {
                                           {"--target=x86_64-linux-gnu"});
 }
 
+TEST(HighCSourceCalls, AHeaderVoidRoutineGivesNoValue) {
+  // MinGW's `realloc` failure path frees the old block, and the lift still
+  // assigns RAX after the call: stdlib.h declares free void, and
+  // `v = free(p)` is no C.  The call is the statement; the copy the code
+  // reads afterwards is unknown.
+  const auto Word = NdType::makeInt(8, false);
+  MedVar Result;
+  Result.Kind = MedVar::Temp;
+  Result.Id = 7;
+  Result.Size = 8;
+  auto Call =
+      HighExpr::makeCall("free", 0x3000, {parameter(0, NdType::makePtr())});
+  Call->Type = Word;
+  HighStmt Assign;
+  Assign.Kind = StmtKind::Assign;
+  Assign.Dst = HighExpr::makeVar(Result, Word);
+  Assign.Val = Call;
+  HighFunc Caller;
+  Caller.Name = "release";
+  Caller.Entry = 0x1000;
+  Caller.ReturnType = Word;
+  Caller.Params.push_back({"arg0", NdType::makePtr()});
+  Caller.Body.push_back(std::move(Assign));
+  HighStmt Return;
+  Return.Kind = StmtKind::Return;
+  Return.RetVal = HighExpr::makeVar(Result, Word);
+  Caller.Body.push_back(std::move(Return));
+
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::ELF;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit({Caller}, OS, Options));
+  OS.flush();
+  EXPECT_NE(Source.find("    free("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("= free("), std::string::npos) << Source;
+  source_call_execution_test::checkSyntax(Source,
+                                          {"--target=x86_64-linux-gnu"});
+}
+
 TEST(HighCSourceCalls, NarrowUnknownCopiesTrapOnlyWhenObserved) {
   const auto Byte = NdType::makeInt(1, false);
   const auto Word = NdType::makeInt(8, false);

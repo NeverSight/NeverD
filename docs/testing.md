@@ -3057,7 +3057,8 @@ not msvcrt's int, and `ARegisterPairRecordReadsItsLowMember` that a Rust
 Linux probe reads the RAX of a call returning RAX and RDX as the record's
 `field_0`. `HighCSourceCalls.AViewOfAVoidCallThatNeverReturnsIsTheCall`
 emits `v = (uint32_t)(fail())` for a void callee that never returns and
-compiles the unit: the call is the statement.
+compiles the unit: the call is the statement. `AHeaderVoidRoutineGivesNoValue`
+does the same for `v = free(p)`, which stdlib.h declares void.
 `HighCPointerAddresses.AnFH4ContinuationRunsInItsParentsFrame`,
 `EveryFH4ContinuationKeepsItsCode` and `AContinuationAfterAThrowKeepsItsValue`
 print three functions of the MSVC x64 FH4 /O2 C++ probe: a continuation the

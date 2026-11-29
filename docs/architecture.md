@@ -5696,7 +5696,9 @@ writers read it, so that a caller returning what a `void` routine left in
 RAX returns nothing too. Its result read through an integer view,
 `(uint32_t)f()` where `f` is void or never returns, is the call alone: C
 converts no void expression, and nothing reads past a call that never
-returns. The prototype tables answer for a routine's C name: i386 COFF links
+returns. A routine a C library header declares returns what the header says
+(`libcResult`): `v = free(p)` prints as the call, and the copy read later is
+unknown, as for a routine the prototype tables declare void. The prototype tables answer for a routine's C name: i386 COFF links
 the Universal CRT's `_set_app_type` as `__set_app_type`, the C name of
 msvcrt's setter, so a symbol's C name is looked up before its own spelling.
 A routine never returns where its name says so, as
