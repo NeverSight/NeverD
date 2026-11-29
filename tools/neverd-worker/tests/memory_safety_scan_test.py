@@ -154,6 +154,8 @@ def verify_native_indexed_output(cli, host):
             assert proof["written_before_read"][answer] == proof["reaches_output"][answer] == 1, (path, proof)
             assert proof["returned_storage"] == int(case == "append"), (path, proof)
             assert proof["returned_value"] == 0, (path, proof)
+            combined, _ = cli_report(cli, path)
+            assert combined["verdict"] == verdict and combined["analyzers"]["audit"] == audit, combined
             assert sdk_reports(host, path, analyzers=("audit",))["audit"] == report
 
 
