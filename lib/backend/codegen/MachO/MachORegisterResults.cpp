@@ -920,10 +920,10 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
     while (!Unreached.empty() && Unreached.front().second <= PC)
       Unreached = Unreached.drop_front();
     const bool OutsideCFG = !Unreached.empty() && Unreached.front().first <= PC;
-    // Some register-copy aliases carry an implicit shift or condition outside
-    // the operand list. Preserve that word while leaving ordinary register
-    // moves and immediate operands visible to the native ABI verifier.
-    const bool EncodedCopy =
+    // Register copies and bitfield aliases can carry a shift, extension or
+    // condition outside the printed operands. Preserve such words exactly.
+    // Ordinary moves and explicit bitfield immediates remain LLVM operands.
+    const bool EncodedOperands =
         (D.cc != AArch64CC_Invalid ||
          llvm::any_of(Ops,
                       [](const auto &Op) {
@@ -931,9 +931,10 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
                                (Op.shift.type != AARCH64_SFT_INVALID ||
                                 Op.ext != AARCH64_EXT_INVALID);
                       })) &&
-        aarch64::fullWidthRegisterTransfer(I);
-    const bool KeepEncoding =
-        EncodedCopy || (OutsideCFG && !PCSigning && !PACM && independent(I));
+        (I.Id == AARCH64_INS_UBFM || I.Id == AARCH64_INS_SBFM ||
+         aarch64::fullWidthRegisterTransfer(I));
+    const bool KeepEncoding = EncodedOperands || (OutsideCFG && !PCSigning &&
+                                                  !PACM && independent(I));
     const bool RecoveredCode = OutsideCFG && !Body.RecoveredData.empty();
     const auto *BranchTable = Dispatch.BranchTables.lookup(PC);
     const auto Targets = BranchTable

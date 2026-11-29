@@ -1,11 +1,11 @@
-//===- AArch64RegisterCopy.h - Full-width register copies ------*- C++ -*-===//
+//===- AArch64RegisterCopy.h - Register copies and extracts ----*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Recognize decoded AArch64 instructions that preserve a full GPR value.
+/// Recognize complete GPR copies and consecutive low-byte extracts.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -13,7 +13,9 @@
 #define NEVERD_DECODE_AARCH64_AARCH64REGISTERCOPY_H
 
 #include "neverd/decode/Decoder.h"
+#include "neverd/support/BinaryEncoding.h"
 
+#include <climits>
 #include <optional>
 #include <utility>
 
@@ -128,6 +130,40 @@ fullWidthRegisterTransfer(const DecodedInsn &I) {
        I.Id == AARCH64_INS_ORR))
     return From(Left.reg);
   return std::nullopt;
+}
+
+/// Low destination bytes copied consecutively from a GPR. Higher result bits,
+/// including zero and sign extension, carry no signing-address provenance.
+struct RegisterByteExtract {
+  aarch64_reg Destination, Source;
+  unsigned First, Count;
+};
+
+inline std::optional<RegisterByteExtract>
+registerByteExtract(const DecodedInsn &I) {
+  const auto &D = I.Raw->detail->aarch64;
+  if (D.op_count < 2 || D.operands[0].type != AARCH64_OP_REG ||
+      D.operands[1].type != AARCH64_OP_REG)
+    return std::nullopt;
+  const auto Dest = D.operands[0].reg, Src = D.operands[1].reg;
+  if ((I.Raw->alias_id == AARCH64_INS_ALIAS_MOV || I.Id == AARCH64_INS_MOV) &&
+      D.op_count == 2 && Dest >= AARCH64_REG_W0 && Dest <= AARCH64_REG_W30 &&
+      Src >= AARCH64_REG_W0 && Src <= AARCH64_REG_W30 &&
+      !D.operands[1].shift.value && D.operands[1].ext == AARCH64_EXT_INVALID)
+    return RegisterByteExtract{Dest, Src, 0, sizeof(uint32_t)};
+  if (I.Id != AARCH64_INS_UBFM && I.Id != AARCH64_INS_SBFM)
+    return std::nullopt;
+  // Use the encoded interval for LSR/ASR, UBFX/SBFX and extension aliases.
+  // A wrapping bitfield inserts zeros below the selected bits.
+#define NEVERD_A64_BITFIELD_VALUE(Name, Value) constexpr unsigned Name = Value;
+#include "neverd/decode/AArch64/AArch64RegisterCopy.def"
+  const auto Word = readLE<uint32_t>(I.Raw->bytes);
+  const unsigned Lo = (Word >> kBitfieldRotateShift) & kBitfieldImmediateMask;
+  const unsigned Hi = (Word >> kBitfieldEndShift) & kBitfieldImmediateMask;
+  if (Hi < Lo || Lo % CHAR_BIT || Hi - Lo + 1 < CHAR_BIT)
+    return std::nullopt;
+  return RegisterByteExtract{Dest, Src, Lo / CHAR_BIT,
+                             (Hi - Lo + 1) / CHAR_BIT};
 }
 
 /// Return the unique source for callers that cannot prove a two-input select.
