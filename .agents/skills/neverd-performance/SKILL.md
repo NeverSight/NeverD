@@ -196,6 +196,9 @@ executed on each path before updating assembly expectations.
      hashes and signature checks until the paired launches finish. Check
      residency again on immediate repeats because pages can be reclaimed.
      Keep first library validation separate from a validated file with cold pages.
+     For a section-level attribution, intersect newly resident pages with Mach-O
+     file offsets. Account for machine code, exports, symbols and the embedded
+     signature separately when comparing layouts.
      When grouping initializer code, compare the ordered initializer targets,
      local code symbols and exports in the linked binaries. Measure the full
      command with both warm and cold SDK pages.

@@ -175,6 +175,13 @@ reads to a particular launch, correlate a file-backed kernel trace with its
 recorded PID and birth-to-entry Mach ticks from the same boot. Each row
 includes the number of milliseconds per tick.
 
+To locate changes within an SDK, retain the page bitmaps returned by
+`macos_file_pages.sample` before spawn and at entry. Intersect newly resident
+pages with the file offsets and sizes from `otool -l`. Split pages that span
+boundaries and clip the last page to the file size. Compare `__TEXT,__text`,
+the export trie, symbol and string tables, and the embedded signature. Report
+resident bytes by range alongside the process's read and page-in counters.
+
 For naturally cold launches, use two previously loaded, byte-identical SDK
 files on distinct inodes. When both SDKs and the CLI have zero resident pages,
 launch the CLI with the first SDK, then immediately with the second. Check
