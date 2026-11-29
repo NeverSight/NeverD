@@ -5,6 +5,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../NeverDCLI.h"
+#include "../ResourceLimits.h"
 
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/support/AtomicOutput.h"
@@ -16,7 +17,9 @@
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
@@ -316,7 +319,7 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
   return Error::success();
 }
 
-Error checkObject(StringRef Path, StringRef Function) {
+Expected<size_t> checkedObjectSize(StringRef Path, StringRef Function) {
   auto Buffer = readFile(Path);
   if (!Buffer)
     return Buffer.takeError();
@@ -328,7 +331,7 @@ Error checkObject(StringRef Path, StringRef Function) {
     if (!F)
       return createFileError(Path, F.takeError());
   }
-  return Error::success();
+  return (*Buffer)->getBufferSize();
 }
 
 Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
@@ -345,8 +348,16 @@ Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
 }
 
 Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
-                const std::vector<std::string> &Objects, StringRef Directory) {
+                const std::vector<std::string> &Objects, StringRef Directory,
+                size_t WorkBytes) {
   SmallVector<StringRef> Args{Driver, "-static", "-T", Layout, "-o", Output};
+  // On small native links, starting LLD's worker pool costs more than it saves.
+  // Keep the original argument contract for other driver names.
+  const StringRef Name = sys::path::filename(Driver);
+  if (Objects.size() <= limits::cli::kRelinkSerialObjects &&
+      WorkBytes <= limits::cli::kRelinkSerialBytes &&
+      (Name == "ld.lld" || Name.equals_insensitive("ld.lld.exe")))
+    Args.push_back("--threads=1");
   llvm::append_range(Args, Objects);
   // This CLI command runs one linker synchronously. LLD matches script
   // selectors against the spelling of each object argument.
@@ -464,6 +475,7 @@ Error relink(StringRef Output) {
     return createFileError(pathToUTF8(Directory), EC);
   std::vector<std::string> Objects;
   fs::path Selected;
+  size_t OtherBytes = 0, OriginalBytes = 0;
   for (const std::string &Name : M->Objects) {
     const fs::path Path = fs::u8path(Name);
     fs::path Staged = Directory / Path;
@@ -484,14 +496,24 @@ Error relink(StringRef Output) {
       return E;
     Objects.push_back(std::move(Argument));
     const bool IsSelected = Name == M->Original;
-    if (Error E =
-            checkObject(pathToUTF8(Staged), IsSelected ? M->Function : ""))
-      return E;
-    if (IsSelected)
+    auto Size =
+        checkedObjectSize(pathToUTF8(Staged), IsSelected ? M->Function : "");
+    if (!Size)
+      return Size.takeError();
+    if (IsSelected) {
       Selected = Staged;
+      OriginalBytes = *Size;
+    } else {
+      OtherBytes = SaturatingAdd(OtherBytes, *Size);
+    }
   }
-  if (Error E = linkImage(OriginalDriver ? *OriginalDriver : *Driver, Layout,
-                          Candidate, Objects, pathToUTF8(Directory)))
+  const auto Link = [&](StringRef Linker, size_t SelectedBytes) {
+    const size_t WorkBytes = std::max((*Input)->getBufferSize(),
+                                      SaturatingAdd(OtherBytes, SelectedBytes));
+    return linkImage(Linker, Layout, Candidate, Objects, pathToUTF8(Directory),
+                     WorkBytes);
+  };
+  if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;
   auto Baseline = readFile(Candidate);
   if (!Baseline)
@@ -506,13 +528,13 @@ Error relink(StringRef Output) {
 
   if (Error E = copyInput(Source(M->Replacement), Selected))
     return E;
-  if (Error E = checkObject(pathToUTF8(Selected), M->Function))
-    return E;
+  auto ReplacementBytes = checkedObjectSize(pathToUTF8(Selected), M->Function);
+  if (!ReplacementBytes)
+    return ReplacementBytes.takeError();
   if (!Inplace)
     if (Error E = copyInput(Source(M->SectionLayout), Work / "layout.ld"))
       return E;
-  if (Error E =
-          linkImage(*Driver, Layout, Candidate, Objects, pathToUTF8(Directory)))
+  if (Error E = Link(*Driver, *ReplacementBytes))
     return E;
   auto Product = readFile(Candidate);
   if (!Product)

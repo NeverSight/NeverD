@@ -241,6 +241,8 @@ record different repository URLs there. Use the original driver in that
 case as well. The second driver must produce a fresh ELF. If it exits
 successfully without writing one, both modes report an error and preserve
 any previous output. By default both links use `--linker-path`.
+For small links, NeverD uses one worker with drivers named `ld.lld` or
+`ld.lld.exe`. It uses the driver's default parallelism for larger links.
 
 A shorter LLD producer string can shrink `.comment` and move the section
 table. If the first load segment includes the ELF header, this changes
