@@ -23,6 +23,7 @@
 #include <optional>
 #include <set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace neverd {
@@ -106,13 +107,16 @@ private:
       Reads;
 };
 
+/// A PE32 callee can establish all of EAX or only its low byte AL.
+using OriginalImageReturn = std::variant<uint32_t, uint8_t>;
+
 /// Conditional source evidence only. In particular, Call.ConstantReturn is
 /// absent: an image-dependent scalar is not a layout-independent native fact.
 /// Original argument binding and final-image replay remain required before
 /// any native consumer can admit this invocation.
 struct OriginalImageSEHInvocation {
   RegistrationSEHBoundCall Call;
-  uint32_t ReturnValue = 0;
+  OriginalImageReturn ReturnValue;
   std::map<int32_t, FrameValue> Arguments;
   std::set<uint32_t> Addresses;
   std::map<va_t, std::vector<uint8_t>> Code;
