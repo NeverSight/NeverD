@@ -465,6 +465,46 @@ A noncanonical supervisor target exposes a native request because the fault
 context depends on the original CPU. Debug-profile exports retain their
 existing native boundaries at these two encodings.
 
+#### Instruction-time inputs and effects
+
+The `return_stack_events` manifest names each additional instruction's
+`paged_entry_domain`. Both source routes use the same instruction body and
+paged execution contract. The driver authenticates code against the live
+instruction mapping before reading the operand or consuming an observation.
+The executor checks the original entry state once, before fetch. Its private
+post-fetch body retains every instruction-specific fault and operand check.
+Calling the named instruction function directly uses its checked wrapper.
+
+| Original operation | Inputs and completion |
+| --- | --- |
+| MOVAPS, MOVDQA, register PXOR, LDMXCSR, STMXCSR | The XMM bank, original CR0/CR4, effective MXCSR mask and paged operand determine values and faults. Aligned vector moves check the full linear address before the page walk. A reserved MXCSR value faults after the operand read. |
+| PUSHFQ, MOV CR8, MOV CR3/CR4, STAC/CLAC | The current flags, stack, CPL, paging controls and target features own the transition. New CR4 feature bits can require the target's supported-bit mask. The paged model uses fresh translations. A CR8 write returns 33 for the local APIC owner, including a same-value write. |
+| MOV DR | Supply the original debug bank and register profile in `X64PagedExecutionOptions`. A transfer enabling active debug controls returns 34 before the next instruction. Active breakpoints and single-step execution use the instruction-debug bridge. |
+| Locked scalar arithmetic, compare/exchange, logic and bit updates | Bind `SerializedLockedRAM` for confined ordinary RAM and a target without split/bus-lock traps. One writable translation supplies the old bytes and the final store, including unsuccessful CMPXCHG. Guest faults precede register, flags and data publication. |
+| VERW | Read the original selector, then the visible descriptor through the current GDTR/LDTR and paging controls. The completed query returns 32, allowing the embedding to observe a target-specific buffer-clearing effect. |
+| LFENCE, PREFETCHW, STI | Completed fence, supported write-prefetch hint and interrupt-window transitions return 27, 31 and 29 respectively. The prefetch receipt includes the effective address. The original CPU profile can also identify an ignored hint or an invalid opcode. STI changing IF from zero to one returns 30. The event owner retains the one-instruction shadow and arbitrates interrupts across the stop. |
+| RDMSR, WRMSR, RDTSC | ECX selects the MSR at the instruction. Modeled register cells use their captured values. External reads use a chronological observation from the same occurrence. Speculation-control and supported DEBUGCTL writes require a matching recorded outcome and return 28 on completion. Timestamp bits come from the original occurrence. |
+| XBEGIN | A validated `qemu_xbegin_fault_v1` record binds the observed original bytes and site to vector 6 for that CPU profile. Exception delivery reads the *current* IDT and stack through paged memory. Other CPU profiles require their own evidence. |
+
+Pass `X64PagedEntryInputs` through the paged execution options when the selected
+instructions need additional inputs. Retain the same observation cursor across
+stops. Each external read or write compares the next record's PC, operation and
+selector. Writes also compare the complete EDX:EAX input. A missing binding or
+mismatch returns 26 at the original PC with zero instruction charge. A matched
+architectural fault consumes its observation at the instruction attempt, even
+when subsequent exception delivery stops. A completed external effect returns
+after retirement, so resumption uses the advanced PC. These exports perform
+no native MSR access, clock read, cache hint or debugger probe.
+
+The [19041.6456 corpus results](evidence/x64-paged-return-entry-inputs-2026-11-28.json)
+list the six root addresses, image digest, original instruction counts and the
+remaining evidence dependency when the XBEGIN observation is absent.
+
+A CR4 write with an unbound optional CPU capability still delivers any fault
+that holds for every possible setting of that capability. This includes a
+reserved bit, a feature excluded by the bound paging profile, and clearing PAE
+in long mode. A successful CR3 change takes effect on the next page walk.
+
 ### Paged entry call views
 
 With `"paged_memory": true` and instruction debug disabled, function activation uses

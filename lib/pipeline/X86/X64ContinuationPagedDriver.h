@@ -26,7 +26,7 @@ inline void emitX64PagedDriver(
     llvm::ArrayRef<analysis::X64ContinuationInstructionSource> Units,
     const analysis::X64ContinuationSourceOptions &Options, bool FollowCalls,
     bool FunctionContext, const X64FunctionCallSitePauses &CallSitePauses,
-    const std::set<va_t> *TransferJumps) {
+    const std::set<va_t> *TransferJumps, bool UseLLVM) {
   const auto Names = x64FunctionContextNames(Options.PagedDebug);
   OS << R"C(
 /* Link the NeverD paged execution bridge. Context points to X64PagedExecution.
@@ -63,11 +63,33 @@ extern uint64_t neverd_x64_paged_debug_step_v2(
 extern uint64_t neverd_x64_paged_debug_validate_v2(
     uint8_t *, uint8_t *, uint64_t, neverd_x64_paged_body_v1, uint64_t);
 )C";
-  for (const auto &Unit : Units)
-    for (const auto *Name : {&Unit.Function.Name, &Unit.EntryValidation->Name})
+  if (Options.PagedReturnStackEvents)
+    OS << "extern uint64_t "
+       << (Options.PagedDebug ? "neverd_x64_paged_entry_debug_step_v1"
+                              : "neverd_x64_paged_entry_step_v1")
+       << "(uint8_t *, uint8_t *, uint64_t, const uint8_t *, uint64_t, "
+          "neverd_x64_paged_body_v1, neverd_x64_paged_body_v1, uint64_t, "
+          "uint64_t"
+       << (Options.PagedDebug ? ", uint64_t" : "") << ");\n";
+  for (const auto &Unit : Units) {
+    const auto &Body = Unit.Function.Name;
+    const auto &Validator = Unit.EntryValidation->Name;
+    if (Options.PagedReturnStackEvents) {
+      const char *Pointer = UseLLVM ? "void *" : "uint8_t *";
+      OS << "uint64_t " << Body << "(" << Pointer << "state, " << Pointer
+         << "exchange) {\n"
+         << "    uint64_t status = " << Validator << "(state, exchange);\n"
+         << "    return status ? status : " << Body
+         << "_after_fetch(state, exchange);\n}\n";
+    }
+    for (const auto *Name : {&Body, &Validator})
       OS << "static uint64_t " << *Name
          << "_paged_adapter(void *state, void *exchange) {\n"
-         << "    return " << *Name << "(state, exchange);\n}\n";
+         << "    return " << *Name
+         << (Options.PagedReturnStackEvents && Name == &Body ? "_after_fetch"
+                                                             : "")
+         << "(state, exchange);\n}\n";
+  }
   for (const auto &Unit : Units) {
     OS << "static uint64_t " << Unit.Function.Name
        << (Options.PagedDebug ? "_paged_debug_step" : "_paged_step")
@@ -76,9 +98,12 @@ extern uint64_t neverd_x64_paged_debug_validate_v2(
        << "    static const uint8_t bytes[] = {";
     for (auto Byte : Unit.Bytes)
       OS << unsigned(Byte) << ',';
-    OS << "};\n    return "
-       << (Options.PagedDebug ? "neverd_x64_paged_debug_step_v2"
-                              : "neverd_x64_paged_step_v1")
+    const char *Step = Options.PagedDebug ? "neverd_x64_paged_debug_step_v2"
+                                          : "neverd_x64_paged_step_v1";
+    if (Unit.PagedEntryDomain)
+      Step = Options.PagedDebug ? "neverd_x64_paged_entry_debug_step_v1"
+                                : "neverd_x64_paged_entry_step_v1";
+    OS << "};\n    return " << Step
        << "(context, (uint8_t *)state, "
           "0x"
        << llvm::utohexstr(Unit.Address) << "ULL, bytes, sizeof(bytes), "

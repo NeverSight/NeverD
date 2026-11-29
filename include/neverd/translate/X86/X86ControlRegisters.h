@@ -19,6 +19,10 @@ namespace neverd::translate {
 
 inline constexpr uint32_t kX86CR0StoredMask = 0xe005003f;
 
+/// CR4 capability bits outside X86PagingFeatures. Other bits are reserved
+/// or are already decided by the target's bound paging features.
+inline constexpr uint32_t kX86OtherCR4FeatureMask = 0x1a8f6fcf;
+
 uint32_t x86SupportedCR4(const X86PagingFeatures &Features,
                          uint32_t OtherFeatures);
 

@@ -596,6 +596,9 @@ struct X64ContinuationInstructionSource {
   /// have no choice. No original instruction-local operation index is implied.
   std::vector<X64ContinuationCompatibilityChoice> CompatibilityChoices;
   bool RequiresNativeExecution = false;
+  /// Static storage; the manifest distinguishes supplied dynamic information
+  /// from effects computed entirely from the original register and RAM state.
+  const char *PagedEntryDomain = nullptr;
   /// This step changes only ordinary RAM, GPR/vector values and status flags
   /// through the shared instruction semantics. A native RTM region may call
   /// it while retaining its outer checkpoint. System-state projections and
@@ -619,6 +622,14 @@ llvm::Expected<std::vector<X64ContinuationInstructionSource>>
 buildX64ContinuationSource(const BinaryImage &Image,
                            llvm::ArrayRef<va_t> Addresses,
                            const X64ContinuationSourceOptions &Options);
+
+/// Build the checked entry validators and their post-fetch bodies. The paged
+/// entry driver calls the validator before fetch and exposes a checked wrapper
+/// for each original symbol. Only the executor may invoke the body directly.
+llvm::Expected<std::vector<X64ContinuationInstructionSource>>
+buildX64PagedReturnEntryBodies(const BinaryImage &Image,
+                               llvm::ArrayRef<va_t> Addresses,
+                               const X64ContinuationSourceOptions &Options);
 
 /// Build the two-pointer (state, immutable event) delivery entry. This is not
 /// a decoded instruction and must not be counted as instruction coverage.

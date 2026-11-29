@@ -1,5 +1,11 @@
 # Remaining x64 C-quality work
 
+Paged return-stack entries report each original instruction’s input domain.
+Aligned SSE, MXCSR, task priority, controls, descriptors and serialized locked
+RAM share the paged executor. Clock/MSR results and a hidden-RTM XBEGIN need
+the matching original observation when register and RAM state is insufficient.
+See [instruction-time inputs and effects](../../../../docs/x64-continuation-source.md#instruction-time-inputs-and-effects).
+
 The APIC owner now distinguishes CR8 reads, real writes and paired-state
 import. Same-value writes clear TPR subpriority; reads/imports retain it.
 Reserved-bit writes and mismatched CPU/APIC imports reject without effects.
