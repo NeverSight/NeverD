@@ -548,8 +548,9 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     return Ready.takeError();
   if (!*Ready)
     return Out;
-  if (Restore && !transferExtendedState(EPC, R, XFRM, le::read64le(FX + 512),
-                                        Frame->ExtendedPages, true))
+  if (Restore &&
+      !transferExtendedState(EPC, R, XFRM, le::read64le(FX + 512),
+                             Frame->ExtendedPages, M.features().LA57 ? 57 : 48))
     return Fault(13);
   EPC.Running = X86SgxMemory::Thread{
       TCSPhysical,
@@ -664,7 +665,7 @@ llvm::Error X86SgxExecution::asynchronousExit(X64ContinuationStateV6 &V,
     le::write64le(PKRU, Controls.PKRU);
     Controls.PKRU = 0;
   }
-  transferExtendedState(EPC, R, T.XFRM, T.XFRM, T.ExtendedPages, false);
+  transferExtendedState(EPC, R, T.XFRM, T.XFRM, T.ExtendedPages, std::nullopt);
   le::write64le(FX + 512, T.XFRM);
   std::fill_n(FX + 520, 16, 0);
   const bool Exception =

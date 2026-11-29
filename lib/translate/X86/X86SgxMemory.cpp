@@ -183,6 +183,8 @@ llvm::Error X86SgxMemory::bindXStateComponent(unsigned Bit,
       !(xcr0() & (uint64_t{1} << Bit)) || !validXStateImage(Bit, Image))
     return invalid("invalid or disabled extended register component");
   llvm::copy(Image, I->second.begin());
+  if (Bit == 4)
+    std::fill(I->second.begin() + 16, I->second.end(), 0);
   if (Bit == 17 && !Image[0])
     llvm::fill(I->second, 0);
   ++Generation;
@@ -203,6 +205,10 @@ llvm::Error X86SgxMemory::bindCET(X86SgxCETState State) {
   const auto Allowed =
       Features.cetMask() |
       (Features.IndirectBranchTracking ? (Tracker | ~uint64_t{4095}) : 0);
+  if ((State.UserCET & (X86SgxCETState::IBT | X86SgxCETState::Legacy)) ==
+      (X86SgxCETState::IBT | X86SgxCETState::Legacy))
+    return invalid(
+        "user IBT legacy targets require a bitmap execution binding");
   if (Running || !Features.cetMask() || (State.UserCET & ~Allowed) ||
       (State.UserCET & Tracker) == Tracker ||
       (!Features.ShadowStack && State.SSP))

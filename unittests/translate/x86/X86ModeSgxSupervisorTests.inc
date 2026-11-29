@@ -542,14 +542,18 @@ TEST_F(X86ModeSgxThreadTest, ExtendedComponentsCrossPagesAndHonorXstateBV) {
                                  [](uint8_t Byte) { return Byte == 0; }));
       for (const auto &Reg : R.ZMM)
         EXPECT_TRUE(llvm::all_of(Reg, [](uint8_t Byte) { return Byte == 0; }));
-      if (Initial && Cycle == 1) {
+      if (!Initial || Cycle == 1) {
         auto *Private = Memory->sgxMemory();
         llvm::cantFail(Private->bindActive(X86SgxEnclave{Root, Base, 0x8000}));
         std::array<uint8_t, 8> BV{};
-        le::write64le(BV.data(), 7);
-        ASSERT_EQ(llvm::cantFail(Memory->store({Previous.Linear + 512,
-                                                MemoryAccessKind::Write, 3},
-                                               BV))
+        le::write64le(BV.data(), Initial ? 7 : UINT64_C(0x00ff800012340ffd));
+        if (!Initial)
+          le::write64le(Banks.at(4).data(), UINT64_C(0xffff800012340001));
+        ASSERT_EQ(llvm::cantFail(
+                      Memory->store({Previous.Linear +
+                                         (Initial ? 512 : F.XSaveOffsets.at(4)),
+                                     MemoryAccessKind::Write, 3},
+                                    BV))
                       .Status,
                   X86PageWalkStatus::Completed);
         llvm::cantFail(Private->bindActive({}));

@@ -10,6 +10,11 @@
 
 #include "X86SgxExecution.h"
 
+#include "neverd/ir/X86/X86MpxContext.h"
+
+#include "llvm/Support/Endian.h"
+#include "llvm/Support/MathExtras.h"
+
 #include <algorithm>
 
 namespace neverd::analysis::detail {
@@ -18,7 +23,8 @@ using namespace translate;
 bool X86SgxExecution::transferExtendedState(
     X86SgxMemory &EPC, X64ContinuationStateV1 &R, uint64_t XFRM,
     uint64_t XStateBV, const std::map<uint32_t, uint64_t> &Pages,
-    bool Restore) {
+    std::optional<unsigned> RestoreLinearBits) {
+  const bool Restore = RestoreLinearBits.has_value();
   constexpr uint32_t Size = X86SgxPage::Size;
   const auto Transfer = [&](uint32_t Offset,
                             llvm::MutableArrayRef<uint8_t> Live, bool Present) {
@@ -56,7 +62,17 @@ bool X86SgxExecution::transferExtendedState(
       }
     } else {
       auto &Reg = EPC.ExtendedRegisters.at(C.Bit);
-      Transfer(C.Offset, Reg, Present);
+      if (C.Bit == 4) {
+        // BNDCSR has two registers in its 64-byte standard-format slot.
+        Transfer(C.Offset, llvm::MutableArrayRef(Reg).take_front(16), Present);
+        if (Restore) {
+          auto Value = llvm::support::endian::read64le(Reg.data()) &
+                       ~X86MpxConfigReserved;
+          llvm::support::endian::write64le(
+              Reg.data(), llvm::SignExtend64(Value, *RestoreLinearBits));
+        }
+      } else
+        Transfer(C.Offset, Reg, Present);
       if (C.Bit == 17 && !Reg[0])
         std::fill(Reg.begin(), Reg.end(), 0);
     }

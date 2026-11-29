@@ -115,7 +115,7 @@ private:
                                     X64ContinuationStateV1 &Registers,
                                     uint64_t XFRM, uint64_t XStateBV,
                                     const std::map<uint32_t, uint64_t> &Pages,
-                                    bool Restore);
+                                    std::optional<unsigned> RestoreLinearBits);
   static constexpr unsigned Report2Size = 1024, Report2PayloadSize = 768;
   static llvm::Expected<std::array<uint8_t, Report2Size>>
   buildReport2(const translate::X86SgxKeyPlatform &Platform,
