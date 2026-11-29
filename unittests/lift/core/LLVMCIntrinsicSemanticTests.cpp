@@ -5145,6 +5145,46 @@ define <16 x i8> @foreign(<16 x i8> %data, <16 x i8> %key) {
   }
 }
 
+TEST(LLVMCIntrinsicSemantics, AUnitLeavesOutOnlyTheBodyItsVectorsRefuse) {
+  // A body whose vector operation has no C refuses its definition, and a
+  // unit that names what it leaves out keeps the others, which call it as a
+  // declaration. It refused the whole unit: one runtime function's AES
+  // rounds cost each amd64 Go program all its C.
+  const char *IR = R"ir(
+declare <16 x i8> @llvm.aarch64.crypto.aese(<16 x i8>, <16 x i8>)
+define i64 @before_rounds(i64 %x) {
+  %r = add i64 %x, 1
+  ret i64 %r
+}
+define <16 x i8> @foreign(<16 x i8> %data, <16 x i8> %key) {
+  %r = call <16 x i8> @llvm.aarch64.crypto.aese(<16 x i8> %data, <16 x i8> %key)
+  ret <16 x i8> %r
+}
+define <16 x i8> @calls_foreign(<16 x i8> %data) {
+  %r = call <16 x i8> @foreign(<16 x i8> %data, <16 x i8> %data)
+  ret <16 x i8> %r
+}
+)ir";
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  const std::string Text = emitUnit(IR, Arch::X64, "x86_64-linux-gnu", Refused);
+  ASSERT_EQ(Refused.size(), 1u) << Text;
+  EXPECT_EQ(Refused.front().Name, "foreign");
+  EXPECT_NE(Refused.front().Reason.find(
+                "retains an unsupported vector instruction in foreign"),
+            std::string::npos)
+      << Refused.front().Reason;
+  const auto Defines = [&](llvm::StringRef Name) {
+    llvm::SmallVector<llvm::StringRef> Lines;
+    llvm::StringRef(Text).split(Lines, '\n');
+    return llvm::any_of(Lines, [&](llvm::StringRef Line) {
+      return Line.contains((" " + Name + "(").str()) && Line.ends_with(") {");
+    });
+  };
+  EXPECT_TRUE(Defines("before_rounds")) << Text;
+  EXPECT_TRUE(Defines("calls_foreign")) << Text;
+  EXPECT_FALSE(Defines("foreign")) << Text;
+}
+
 TEST(LLVMCIntrinsicSemantics, HalfPrecisionConversionsKeepEveryFractionBit) {
   // A half converts to float exactly, so a saturating conversion of one is
   // the float's. The fixed-point conversions take up to 64 fraction bits,

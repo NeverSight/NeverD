@@ -13851,6 +13851,9 @@ signed/unsigned comparisons with 1–128-bit inputs and independent result width
 at O0/O2, checking boundary values and producer counts. `FloatingMinMaxKeepNaNsAndSignedZeros`
 checks f32/f64 number-selecting and NaN-propagating variants, both signed zeros,
 infinities and subnormal values at O0/O2.
+`LLVMCIntrinsicSemantics.AUnitLeavesOutOnlyTheBodyItsVectorsRefuse` gives an
+x64 unit a body that calls an arm64 AES intrinsic between two others: the
+unit leaves out that body alone, names it, and its caller calls a declaration.
 `LLVMCIntrinsicSemantics.AnMSVCBlockTakesNoOperandAndSetsNoResult` gives a unit
 x86 assembly with an operand and a result, assembly with neither, and an
 interrupt with an immediate: it leaves out the first, naming it, and keeps

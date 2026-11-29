@@ -101,6 +101,7 @@
 #include "neverd/libc/MinGWHeaderFunctions.h"
 #include "neverd/loader/DataSymbolBinding.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -3823,6 +3824,33 @@ std::optional<std::string> verificationFinding(const llvm::Function &Function) {
 /// Emits \p Mod without the definitions \p LeftOut names. A private copy
 /// declares each instead, so its callers still call it, and the unit names
 /// it after the definitions its writer leaves out.
+/// Why \p F's body keeps a vector use this projection cannot write in C:
+/// local vector storage, or an instruction it neither lowers nor passes to a
+/// header intrinsic. Nothing when every vector use has its C.
+std::optional<std::string> unwritableVectorBody(const llvm::Function &F,
+                                                Arch TheArch) {
+  for (const auto &BB : F)
+    for (const auto &I : BB) {
+      if (const auto *Allocation = llvm::dyn_cast<llvm::AllocaInst>(&I))
+        if (containsVectorType(Allocation->getAllocatedType()))
+          return std::string(
+              "C projection retains unsupported vector local storage");
+      if ((containsVectorType(I.getType()) ||
+           llvm::any_of(I.operands(),
+                        [](const llvm::Use &Operand) {
+                          return containsVectorType(Operand->getType());
+                        })) &&
+          !isCVectorBoundaryInstruction(I, TheArch)) {
+        std::string Detail;
+        llvm::raw_string_ostream Stream(Detail);
+        Stream << "C projection retains an unsupported vector instruction in "
+               << F.getName() << ": " << I;
+        return Detail;
+      }
+    }
+  return std::nullopt;
+}
+
 bool emitWithoutDefinitions(LLVMCEmitter &Emitter, const llvm::Module &Mod,
                             const LeftOutDefinitions &LeftOut,
                             llvm::raw_ostream &Out, const CEmitterOptions &Opts,
@@ -3910,11 +3938,11 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   // A unit that names the definitions it leaves out leaves out one whose IR
   // fails verification, as it does one whose C cannot be written. Anything
   // else the verifier rejects fails the unit.
-  const bool LeavesOutUnverified =
+  const bool CanLeaveOut =
       namesLeftOutDefinitions(Opts, Only, false) && !Opts.LLVMSources;
   if (llvm::verifyModule(Mod, &llvm::errs())) {
     LeftOutDefinitions LeftOut;
-    if (LeavesOutUnverified)
+    if (CanLeaveOut)
       for (const auto &Function : Mod)
         if (!Function.isDeclaration())
           if (auto Finding = verificationFinding(Function))
@@ -4062,7 +4090,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
     // A source pass left a definition's IR invalid. Leave it out as above,
     // from the caller's module, so that no pass runs on its body again.
     LeftOutDefinitions LeftOut;
-    if (LeavesOutUnverified)
+    if (CanLeaveOut)
       for (const auto &Function : Mod) {
         const auto *Projected =
             llvm::dyn_cast_or_null<llvm::Function>(ValueMap.lookup(&Function));
@@ -4079,6 +4107,10 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
         if (containsVectorType(Global.getValueType()))
           throw std::runtime_error(
               "C projection retains an unsupported vector global");
+    // A body whose vector use C cannot write leaves its definition out of a
+    // unit that names what it leaves out; its callers call the declaration,
+    // whose signature C must still write.
+    llvm::DenseMap<const llvm::Value *, std::string> Unwritable;
     for (const auto &F : *Projection) {
       if (!ProjectionFunctions.contains(F))
         continue;
@@ -4087,26 +4119,21 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
       if (!isCVectorBoundarySignature(F.getFunctionType()))
         throw std::runtime_error(
             "C projection retains an unsupported vector signature");
-      for (const auto &BB : F)
-        for (const auto &I : BB) {
-          if (const auto *Allocation = llvm::dyn_cast<llvm::AllocaInst>(&I))
-            if (containsVectorType(Allocation->getAllocatedType()))
-              throw std::runtime_error(
-                  "C projection retains unsupported vector local storage");
-          if ((containsVectorType(I.getType()) ||
-               llvm::any_of(I.operands(),
-                            [](const llvm::Use &Operand) {
-                              return containsVectorType(Operand->getType());
-                            })) &&
-              !isCVectorBoundaryInstruction(I, Opts.TheArch)) {
-            std::string Detail;
-            llvm::raw_string_ostream Stream(Detail);
-            Stream
-                << "C projection retains an unsupported vector instruction in "
-                << F.getName() << ": " << I;
-            throw std::runtime_error(Stream.str());
-          }
-        }
+      if (auto Reason = unwritableVectorBody(F, Opts.TheArch)) {
+        if (!CanLeaveOut)
+          throw std::runtime_error(*Reason);
+        Unwritable.try_emplace(&F, std::move(*Reason));
+      }
+    }
+    if (!Unwritable.empty()) {
+      LeftOutDefinitions LeftOut;
+      for (const auto &Function : Mod) {
+        const llvm::Value *Projected = ValueMap.lookup(&Function);
+        const auto Found = Unwritable.find(Projected);
+        if (Found != Unwritable.end())
+          LeftOut.emplace_back(&Function, Found->second);
+      }
+      return emitWithoutDefinitions(*this, Mod, LeftOut, Out, Opts, Dbg, Img);
     }
   }
   CEmitterOptions EditedOpts = Opts;

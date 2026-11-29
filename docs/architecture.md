@@ -15863,7 +15863,10 @@ the result back to the C vector the value has. A count or lane selector the
 header takes as a constant has to be one, in the header's range, the AArch32
 forms' vector of negated counts included; the carry-less product of two 64-bit
 polynomials goes through `vreinterpretq_u8_p128`. A call with no entry is
-refused as an unsupported vector instruction. An x86 function names the target
+refused as an unsupported vector instruction, as is vector local storage: a
+unit that names what it leaves out leaves out the function that holds it, and
+its callers call the declaration, whose vector signature C must still write.
+An x86 function names the target
 feature the header declares each of these with too; an ARM unit builds for a
 processor that has the instruction, as its HighC does.
 
