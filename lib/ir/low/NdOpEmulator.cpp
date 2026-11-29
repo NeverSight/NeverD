@@ -665,22 +665,21 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   // Never approximate an invalid address-space tag as ordinary memory.
   if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
     return false;
-  // A pure scalar step with ordinary operands needs no architecture-specific
-  // state. Leave the larger memory and intrinsic stack frame off this path.
-  if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-      !MIPSReservationGranule && UnknownBits.empty()) {
+  if (Op.Opcode == NdOp::INTRINSIC) {
+    // Counter reads depend only on their reader and destination.
+    if (Op.NumInputs && Op.Inputs[0].isConst()) {
+      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      if (const auto *Read = riscv::counterRead(Id))
+        return executeRISCVCounter(Op, *Read);
+    }
+  } else if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+             !MIPSReservationGranule && UnknownBits.empty()) {
+    // Ordinary scalar steps can also bypass the architectural-state frame.
     switch (Op.Opcode) {
 #include "NdOpEmulatorScalarCases.inc"
     default:
       break;
     }
-  }
-  // A counter read needs only its reader and destination. Keep the full
-  // architectural-state frame off this path, as for scalar arithmetic above.
-  if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs && Op.Inputs[0].isConst()) {
-    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-    if (const auto *Read = riscv::counterRead(Id))
-      return executeRISCVCounter(Op, *Read);
   }
   return stepWithState(Op, Following, Alignment, CPAChecks);
 }
