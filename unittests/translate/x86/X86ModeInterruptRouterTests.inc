@@ -123,3 +123,43 @@ TEST(X86InterruptRouterTest, DeviceEdgesLevelsMaskAndDirectedEOI) {
     EXPECT_EQ(APIC.nextFixedInterrupt(), 0x60);
   }
 }
+
+TEST(X86InterruptRouterTest,
+     RemappedDevicesAndIpisSharePrioritiesAndInterruptBanks) {
+  X86InterruptRouter Router;
+  constexpr uint32_t First = 0x201, Second = 0x202, Other = 0x211;
+  for (auto ID : {First, Second, Other})
+    llvm::cantFail(
+        Router.addProcessor(ID, {*X86LocalApicFixed::fromState({}, 0)}));
+  constexpr uint32_t Group = (0x20u << 16) | 6;
+  auto &One = llvm::cantFail(Router.inputs(First)).APIC;
+  auto &Two = llvm::cantFail(Router.inputs(Second)).APIC;
+  ASSERT_EQ(llvm::cantFail(Router.readMSR(First, Router.LDRMsr)),
+            (0x20u << 16) | 2);
+  auto Unbound = Router.deliverRemappedMSI(Group, true, true, 0x60);
+  EXPECT_TRUE(bool(Unbound));
+  llvm::consumeError(std::move(Unbound));
+  EXPECT_FALSE(One.nextFixedInterrupt());
+  Router.bindTaskPriorityArbitration();
+  ASSERT_TRUE(llvm::cantFail(Router.writeMSR(First, Router.TPRMsr, 0x27)));
+  EXPECT_EQ(llvm::cantFail(Router.readMSR(First, Router.PPRMsr)), 0x27u);
+  llvm::cantFail(Router.deliverRemappedMSI(Group, true, true, 0x61));
+  EXPECT_EQ(llvm::cantFail(Router.readMSR(Second, 0x823)), 2u);
+  ASSERT_TRUE(Two.acceptFixedInterrupt(0x61));
+  EXPECT_EQ(llvm::cantFail(Router.readMSR(Second, 0x813)), 2u);
+  (void)llvm::cantFail(Router.endOfInterrupt(Second));
+  ASSERT_TRUE(llvm::cantFail(Router.writeMSR(First, Router.TPRMsr, 0)));
+  llvm::cantFail(Router.writeICR(Other, (uint64_t(Group) << 32) | 0x962));
+  ASSERT_TRUE(One.acceptFixedInterrupt(0x62));
+  llvm::cantFail(Router.deliverRemappedMSI(Group, true, true, 0x63));
+  ASSERT_TRUE(Two.acceptFixedInterrupt(0x63));
+  EXPECT_FALSE(llvm::cantFail(Router.inputs(Other)).APIC.nextFixedInterrupt());
+  X86InterruptRouter Legacy;
+  llvm::cantFail(
+      Legacy.addProcessor(7, {*X86LocalApicFixed::fromState({}, 0)}));
+  llvm::cantFail(Legacy.writeMSI(0xfee07000, 0x400));
+  llvm::cantFail(Legacy.writeMSI(0xfee07000, 0x200));
+  auto &Bank = llvm::cantFail(Legacy.inputs(7));
+  EXPECT_TRUE(Bank.NMIPending);
+  EXPECT_TRUE(Bank.SMIPending);
+}

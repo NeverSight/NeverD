@@ -9,6 +9,8 @@
 
 #include "X86SgxPagingCipher.h"
 
+#include "neverd/analysis/arch/x86_64/X86ModeExecution.h"
+
 #include "llvm/Support/Endian.h"
 
 #ifdef NEVERD_SGX_OPENSSL
@@ -16,6 +18,16 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #endif
+
+namespace neverd::analysis {
+bool X86ModeExecution::supportsAuthenticatedSgxPaging() {
+#ifdef NEVERD_SGX_OPENSSL
+  return true;
+#else
+  return false;
+#endif
+}
+} // namespace neverd::analysis
 
 namespace neverd::analysis::detail {
 llvm::Expected<std::shared_ptr<const X86SgxPagingCipher>>

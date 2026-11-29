@@ -35,7 +35,10 @@ enum class Leaf : uint32_t {
   Block,
   AllocateVA,
   WriteBack,
-  Track
+  Track,
+  Augment,
+  Restrict,
+  ModifyType
 };
 constexpr uint32_t Carry = 1, Zero = 0x40, ArithmeticFlags = 0x8d5;
 
@@ -69,14 +72,11 @@ bool validSecs(llvm::ArrayRef<uint8_t> Source, const X86SgxFeatures &Features,
          llvm::isIntN(Controls.CR4 & 0x1000 ? 57 : 48, int64_t(Base)) &&
          Size < (uint64_t{1} << *Features.MaxEnclaveSize64) &&
          le::read32le(B + 16) &&
-         (!(XFRM & X86SgxMemory::PKRUComponent) ||
-          (Features.PKRUOffset &&
-           uint64_t(*Features.PKRUOffset) + 8 + 184 +
-                   (le::read32le(B + 20) ? 16 : 0) <=
-               uint64_t(le::read32le(B + 16)) * PageSize)) &&
+         Features.xsaveExtent(XFRM) + 184 + (le::read32le(B + 20) ? 16 : 0) <=
+             uint64_t(le::read32le(B + 16)) * PageSize &&
          !(le::read32le(B + 20) & ~Features.miscMask()) &&
          !(Attr & ~Features.allowedAttributes()) && (Attr & 4) &&
-         (XFRM & 3) == 3 && !(XFRM & ~Features.SupportedXFRM) &&
+         X86SgxFeatures::validXFRM(XFRM) && !(XFRM & ~Features.SupportedXFRM) &&
          zero(Source.slice(33, 15)) && zero(Source.slice(96, 32)) &&
          zero(Source.slice(160, 32)) && zero(Source.drop_front(262)) &&
          ((Attr & X86SgxFeatures::KSS) ||
@@ -124,11 +124,10 @@ llvm::Expected<bool> X86SgxExecution::resolveSupervisor(
   return true;
 }
 
-llvm::Expected<X86ModeExecutionResult>
-X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
-                            llvm::ArrayRef<uint8_t> Bytes, bool Fetched,
-                            bool Undefined, X86SgxInstructionProgress &Progress,
-                            X86EventKind &FaultKind) {
+llvm::Expected<X86ModeExecutionResult> X86SgxExecution::supervisor(
+    X86ModeState &S, X86PagedMemory &M, llvm::ArrayRef<uint8_t> Bytes,
+    bool Fetched, bool Undefined, X86SgxInstructionProgress &Progress,
+    X86EventKind &FaultKind, const std::function<bool()> &LaunchEvent) {
   X86ModeExecutionResult Out;
   auto &EPC = *M.sgxMemory();
   auto &R = modeRegisters(S);
@@ -158,6 +157,12 @@ X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
     return Fault(13);
   const auto Op = Leaf(uint32_t(R.GPR[0]));
   switch (Op) {
+  case Leaf::Augment:
+  case Leaf::Restrict:
+  case Leaf::ModifyType:
+    if (!EPC.Features.SGX2)
+      return Fault(13);
+    break;
   case Leaf::WriteBack:
   case Leaf::Load:
   case Leaf::LoadBlocked:
@@ -182,7 +187,9 @@ X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
       Op == Leaf::WriteBack || Op == Leaf::Load || Op == Leaf::LoadBlocked;
   const bool Build = Op == Leaf::Create || Op == Leaf::Add;
   if ((Op == Leaf::Init && ((BX & (PageSize - 1)) || (R.GPR[2] & 511))) ||
-      ((Build || PageIO) && (BX & 31)) || (Op == Leaf::AllocateVA && BX != 3) ||
+      ((Build || PageIO || Op == Leaf::Augment) && (BX & 31)) ||
+      ((Op == Leaf::Restrict || Op == Leaf::ModifyType) && (BX & 63)) ||
+      (Op == Leaf::AllocateVA && BX != 3) ||
       (Op == Leaf::Extend && (BX & (PageSize - 1))))
     return Fault(13);
   const auto PF = [&](uint64_t Address, MemoryAccessKind Kind) {
@@ -214,7 +221,10 @@ X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
   if (PageIO)
     return pageIO(S, M, P, Progress, Bytes.size(), std::move(Out));
   if (Op == Leaf::Init)
-    return initialize(S, M, P, Progress, Bytes.size(), std::move(Out));
+    return initialize(S, M, P, Progress, Bytes.size(), std::move(Out),
+                      LaunchEvent);
+  if (Op == Leaf::Augment || Op == Leaf::Restrict || Op == Leaf::ModifyType)
+    return modifySupervisor(S, M, P, Progress, Bytes.size(), std::move(Out));
   if (Build) {
     auto Got = readSupervisor(M, Out, BX, 32, Progress.PageInfo);
     if (!Got)
@@ -276,12 +286,17 @@ X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
         return Unbound("ECREATE requires the maximum size and SECS rules for a "
                        "non-64-bit enclave");
       if (le::read64le(New.Bytes.data() + 56) & EPC.Features.SupportedXFRM &
-          ~(uint64_t{7} |
-            (EPC.Features.PKRUOffset ? X86SgxMemory::PKRUComponent : 0)))
+          ~EPC.Features.boundXFRM())
         return Unbound(
             "ECREATE requires the selected extended-state SSA geometry");
       if (!validSecs(New.Bytes, EPC.Features, M.controls()))
         return Fault(13);
+      if (le::read64le(New.Bytes.data() + 48) & X86SgxFeatures::SHA384)
+        return Unbound(
+            "ECREATE requires the processor's SHA-384 measurement format");
+      if (le::read64le(New.Bytes.data() + 24))
+        return Unbound("ECREATE requires the processor's legacy-bitmap "
+                       "measurement layout");
       if (!EPC.NextEnclaveID)
         return Unbound("software EPC exhausted its enclave identifier domain");
       New.EnclaveID = EPC.NextEnclaveID++;

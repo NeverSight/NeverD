@@ -83,7 +83,7 @@ bool validSignature(llvm::ArrayRef<uint8_t> Sig) {
 llvm::Expected<X86ModeExecutionResult> X86SgxExecution::initialize(
     X86ModeState &S, X86PagedMemory &M, X86SgxPage &Page,
     X86SgxInstructionProgress &Progress, unsigned InstructionSize,
-    X86ModeExecutionResult Out) {
+    X86ModeExecutionResult Out, const std::function<bool()> &LaunchEvent) {
   auto &R = modeRegisters(S);
   auto &EPC = *M.sgxMemory();
   auto Finish = [&](uint32_t Code) {
@@ -111,6 +111,8 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::initialize(
       Token(Progress.SecurityInfo);
   if (!validHeader(Sig, EPC.Features.cetMask()))
     return Finish(1);
+  if (LaunchEvent && LaunchEvent())
+    return Finish(128);
   if (!validSignature(Sig))
     return Finish(8);
   if (!Page.Valid || Page.Type != X86SgxPageType::SECS) {

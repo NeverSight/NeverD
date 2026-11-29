@@ -11,12 +11,66 @@
 #include "X86ModeState.h"
 #include "X86SgxExecution.h"
 
+#include "neverd/decode/Decoder.h"
+
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
 namespace neverd::analysis::detail {
 using namespace translate;
 namespace le = llvm::support::endian;
+
+bool X86SgxExecution::permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes,
+                                         uint64_t PC,
+                                         const X86SgxCETState &CET) {
+  if (!(CET.UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT)))
+    return true;
+  if ((CET.UserCET & X86SgxCETState::IBT) &&
+      (CET.UserCET & X86SgxCETState::Tracker))
+    return false;
+  Decoder D;
+  DecodedInsn Insn{};
+  if (!D.init(Arch::X64) ||
+      D.decodeOne(Bytes.data(), Bytes.size(), PC, Insn) <= 0 ||
+      Insn.Size != Bytes.size())
+    return false;
+  switch (Insn.Id) {
+  case X86_INS_NOP:
+  case X86_INS_MOV:
+  case X86_INS_MOVABS:
+  case X86_INS_MOVSX:
+  case X86_INS_MOVSXD:
+  case X86_INS_MOVZX:
+  case X86_INS_LEA:
+  case X86_INS_ADD:
+  case X86_INS_SUB:
+  case X86_INS_ADC:
+  case X86_INS_SBB:
+  case X86_INS_CMP:
+  case X86_INS_TEST:
+  case X86_INS_AND:
+  case X86_INS_OR:
+  case X86_INS_XOR:
+  case X86_INS_INC:
+  case X86_INS_DEC:
+  case X86_INS_NEG:
+  case X86_INS_NOT:
+  case X86_INS_SHL:
+  case X86_INS_SHR:
+  case X86_INS_SAR:
+  case X86_INS_PUSH:
+  case X86_INS_POP:
+    return true;
+  default:
+    // Direct jumps and conditional branches do not arm IBT or push an SSP.
+    const auto &Detail = *Insn.Raw->detail;
+    return llvm::is_contained(
+               llvm::ArrayRef(Detail.groups, Detail.groups_count),
+               X86_GRP_JUMP) &&
+           Detail.x86.op_count == 1 &&
+           Detail.x86.operands[0].type == X86_OP_IMM;
+  }
+}
 
 std::optional<X86SgxExecution::RegisterOp>
 X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
@@ -30,6 +84,22 @@ X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
   if (User && CET && (EPC.cet()->UserCET & X86SgxCETState::IBT) &&
       (EPC.cet()->UserCET & X86SgxCETState::Tracker))
     return RegisterOp::MissingEndBranch;
+  if (User && CET &&
+      (EPC.cet()->UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT))) {
+    if (Bytes.size() == 5 && Bytes.front() == 0xe8)
+      return RegisterOp::RelativeCall;
+    if ((Bytes.size() == 1 && Bytes.front() == 0xc3) ||
+        (Bytes.size() == 3 && Bytes.front() == 0xc2))
+      return RegisterOp::NearReturn;
+    if ((Bytes.size() == 2 ||
+         (Bytes.size() == 3 && (Bytes.front() & 0xf0) == 0x40)) &&
+        Bytes[Bytes.size() - 2] == 0xff) {
+      if ((Bytes.back() & 0xf8) == 0xd0)
+        return RegisterOp::RegisterCall;
+      if ((Bytes.back() & 0xf8) == 0xe0)
+        return RegisterOp::RegisterJump;
+    }
+  }
   if (User && EPC.Features.ShadowStack &&
       (Bytes.size() == 4 || Bytes.size() == 5) && Bytes[0] == 0xf3) {
     const bool Rex = Bytes.size() == 5;
@@ -48,22 +118,29 @@ X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
   return std::nullopt;
 }
 
-llvm::Expected<X86ModeExecutionResult>
-X86SgxExecution::executeRegister(X86ModeState &S, X86PagedMemory &M,
-                                 llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,
-                                 X86EventKind &Kind) {
+llvm::Expected<X86ModeExecutionResult> X86SgxExecution::executeRegister(
+    X86ModeState &S, X86PagedMemory &M, llvm::ArrayRef<uint8_t> Bytes,
+    RegisterOp Op, X86EventKind &Kind, X86SgxInstructionProgress &Progress,
+    bool Fetched) {
   X86ModeExecutionResult Out;
   auto &EPC = *M.sgxMemory();
   auto &R = modeRegisters(S);
   if ((R.RFlags & 0x100) && !S.Debug)
     return llvm::createStringError(
         "single-stepping a CET or PKRU operation requires the debug bank");
-  auto Ready = fetchX86SystemInstruction(S, M, Bytes, {}, Out, Kind);
-  if (!Ready)
-    return Ready.takeError();
-  if (!*Ready)
-    return Out;
+  if (!Fetched) {
+    auto Ready = fetchX86SystemInstruction(S, M, Bytes, {}, Out, Kind);
+    if (!Ready)
+      return Ready.takeError();
+    if (!*Ready)
+      return Out;
+  }
   switch (Op) {
+  case RegisterOp::RelativeCall:
+  case RegisterOp::RegisterCall:
+  case RegisterOp::RegisterJump:
+  case RegisterOp::NearReturn:
+    return cetBranch(S, M, Bytes, Op, Progress, std::move(Out));
   case RegisterOp::MissingEndBranch:
     Out.Exception =
         X86MemoryException{21, uint32_t(3 | (EPC.active() ? 0x8000 : 0)), {}};
@@ -135,10 +212,11 @@ llvm::Expected<bool> X86SgxExecution::prepareCET(
     return GP();
   if (!(Config & (X86SgxCETState::Shadow | X86SgxCETState::IBT)))
     return true;
-  Incoming.UserCET = Config;
   if ((Config & (X86SgxCETState::IBT | X86SgxCETState::Legacy)) ==
       (X86SgxCETState::IBT | X86SgxCETState::Legacy))
-    Incoming.UserCET |= Enclave.Base + Bitmap;
+    return llvm::createStringError("legacy indirect-branch targets require a "
+                                   "legacy bitmap execution binding");
+  Incoming.UserCET = Config;
   constexpr unsigned SlotSize = 16;
   const uint64_t Offset = le::read64le(TCS.Bytes.data() + 72);
   if ((Offset & (SlotSize - 1)) || Offset > Enclave.Size - SlotSize ||

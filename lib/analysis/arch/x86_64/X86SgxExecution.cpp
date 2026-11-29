@@ -151,21 +151,44 @@ X86SgxExecution::bindFrame(X86PagedMemory &M, const X86SgxEnclave &Enclave,
     return false;
   const auto &EPC = *M.sgxMemory();
   const auto &SECS = EPC.EPC.at(Enclave.SECS).Bytes;
+  const auto XFRM = le::read64le(SECS.data() + 56);
+  const auto Misc = le::read32le(SECS.data() + 20) ? 16 : 0;
+  if (EPC.Features.xsaveExtent(XFRM) + (PageSize - GprOffset) + Misc >
+      FrameSize) {
+    Out.Exception = X86MemoryException{13, 0, {}};
+    return false;
+  }
+  for (const auto &C : EPC.Features.xsaveComponents()) {
+    if (!(XFRM & C.mask()) || C.Bit == 9)
+      continue;
+    const uint32_t Last = (uint64_t(C.Offset) + C.Size - 1) / PageSize;
+    for (uint32_t Page = C.Offset / PageSize; Page <= Last; ++Page) {
+      if (Progress.ExtendedPages.contains(Page))
+        continue;
+      std::optional<uint64_t> PA =
+          Page == 0 ? Progress.XSavePage : std::nullopt;
+      auto Bound = BindPage(SSA + uint64_t(Page) * PageSize, PA);
+      if (!Bound || !*Bound)
+        return Bound;
+      Progress.ExtendedPages.emplace(Page, *PA);
+    }
+  }
   if (le::read64le(SECS.data() + 56) & X86SgxMemory::PKRUComponent) {
     if (!EPC.Features.PKRUOffset)
       return invalid("enclave PKRU requires its standard XSAVE offset");
     const auto Offset = *EPC.Features.PKRUOffset;
-    const auto Misc = le::read32le(SECS.data() + 20) ? 16 : 0;
-    if (uint64_t(Offset) + 8 + (PageSize - GprOffset) + Misc > FrameSize) {
-      Out.Exception = X86MemoryException{13, 0, {}};
-      return false;
-    }
+    if (auto I = Progress.ExtendedPages.find(Offset / PageSize);
+        I != Progress.ExtendedPages.end())
+      Progress.PKRUPage = I->second;
     auto Bound = BindPage(SSA + Offset, Progress.PKRUPage);
     if (!Bound || !*Bound)
       return Bound;
   }
   if (FramePages == 1)
     Progress.GprPage = Progress.XSavePage;
+  else if (auto I = Progress.ExtendedPages.find(FramePages - 1);
+           I != Progress.ExtendedPages.end())
+    Progress.GprPage = I->second;
   return BindPage(SSA + FrameSize - PageSize + GprOffset, Progress.GprPage);
 }
 
@@ -192,7 +215,7 @@ llvm::Expected<std::optional<uint8_t>> X86SgxExecution::instructionException(
   const auto &X = Detail.x86;
   const auto Groups = llvm::ArrayRef(Detail.groups, Detail.groups_count);
   for (const auto Group : Groups) {
-    if (Group == X86_GRP_AVX512)
+    if (Group == X86_GRP_AVX512 && !(XFRM & X86SgxFeatures::AVX512))
       return uint8_t{6};
     if (!(XFRM & 4) && (Group == X86_GRP_AVX || Group == X86_GRP_AVX2 ||
                         Group == X86_GRP_F16C || Group == X86_GRP_FMA))
@@ -205,10 +228,12 @@ llvm::Expected<std::optional<uint8_t>> X86SgxExecution::instructionException(
       const auto Reg = Operand.type == X86_OP_REG   ? Operand.reg
                        : Operand.type == X86_OP_MEM ? Operand.mem.index
                                                     : X86_REG_INVALID;
-      if (Reg >= X86_REG_K0 && Reg <= X86_REG_K7)
+      if (Reg >= X86_REG_K0 && Reg <= X86_REG_K7 &&
+          !(XFRM & X86SgxFeatures::AVX512))
         return uint8_t{6};
       if (Reg >= X86_REG_XMM0 && Reg <= X86_REG_ZMM31 &&
-          (X.opcode[0] == 0x62 || !(XFRM & 4)))
+          ((X.opcode[0] == 0x62 && !(XFRM & X86SgxFeatures::AVX512)) ||
+           !(XFRM & 4)))
         return uint8_t{6};
     }
   switch (I.Id) {
@@ -382,6 +407,7 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     T.XSavePage = *Progress.Frame.XSavePage;
     T.GprPage = *Progress.Frame.GprPage;
     T.PKRUPhysical = Progress.Frame.PKRUPage;
+    T.ExtendedPages = std::move(Progress.Frame.ExtendedPages);
     le::write32le(TCS.Bytes.data() + 24, CSSA - 1);
     ++EPC.Generation;
     retireEnclaveLeaf(S, ExpectedBytes.size(), Out);
@@ -449,7 +475,7 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     return Fault(13);
   const uint32_t FramePages = le::read32le(SECS + 16);
   const auto XFRM = le::read64le(SECS + 56);
-  if ((XFRM & 3) != 3 || (XFRM & ~EPC.xcr0()) ||
+  if (!X86SgxFeatures::validXFRM(XFRM) || (XFRM & ~EPC.xcr0()) ||
       (XFRM != 3 && !(C.CR4 & (1u << 18))))
     return Fault(13);
   const auto MiscSelect = le::read32le(SECS + 20);
@@ -522,6 +548,9 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     return Ready.takeError();
   if (!*Ready)
     return Out;
+  if (Restore && !transferExtendedState(EPC, R, XFRM, le::read64le(FX + 512),
+                                        Frame->ExtendedPages, true))
+    return Fault(13);
   EPC.Running = X86SgxMemory::Thread{
       TCSPhysical,
       TCSLinear,
@@ -537,7 +566,8 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
       DebugOptIn,
       Frame->PKRUPage,
       Frame->CETSaveAddress,
-      EPC.CET};
+      EPC.CET,
+      std::move(Frame->ExtendedPages)};
   if (EPC.CET)
     EPC.CET = Incoming;
   if (Restore) {
@@ -634,6 +664,7 @@ llvm::Error X86SgxExecution::asynchronousExit(X64ContinuationStateV6 &V,
     le::write64le(PKRU, Controls.PKRU);
     Controls.PKRU = 0;
   }
+  transferExtendedState(EPC, R, T.XFRM, T.XFRM, T.ExtendedPages, false);
   le::write64le(FX + 512, T.XFRM);
   std::fill_n(FX + 520, 16, 0);
   const bool Exception =

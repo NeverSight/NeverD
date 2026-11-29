@@ -334,7 +334,27 @@ instruction with the incoming RAX and flags intact.
 
 [Report authentication vectors, original CPU observations and runner receipts](evidence/x86-sgx-256bit-2026-11-28.json)
 
-The software profile starts with initialized EPC pages. Supervisor enclave
-construction and paging, CET and XSTATE beyond AVX remain open. The designated
-hosts reported zero usable EPC sections. Native enclave qualification and the
-processor-specific report bindings remain open.
+### Software construction, paging and entry state
+
+The x64 mode executor accepts an imported EPC or constructs an enclave with
+ECREATE, EADD, EEXTEND and EINIT. The SHA-256 launch path checks the build
+transcript, RSA-3072 signature and launch authorization. An unmasked event in
+EINIT's verification window returns status 128 and preserves the transcript
+for retry. EAUG, EMODPR and EMODT update the page state consumed by EACCEPT.
+EBLOCK, ETRACK, EPA, EWB, ELDB, ELDU and EREMOVE implement a serialized paging
+domain. With the OpenSSL provider, EWB authenticates page identity, metadata
+and version under an EPC-private AES-GCM key. A failed load preserves the
+version slot. SHA-384 construction and nonzero legacy-bitmap measurement
+require a processor-specific binding.
+
+CPUID.D standard offsets select the MPX, AVX-512, PKRU, AMX palette 1 and APX
+components in a software SSA. AEX writes the selected registers and installs
+their synthetic state. ERESUME checks the XSAVE header, honors XSTATE_BV and
+reads through the physical pages cached at entry. Vector lanes share the
+continuation register bank. The software transfer tests also exercise the
+user CET save area, shadow-page permissions, RDSSP, ENDBR64, near relative and
+register calls, register jumps and near returns. The underlying CPU model must
+supply any additional instruction or supervisor CET state it executes.
+
+The designated hosts reported zero usable EPC sections. Native enclave
+qualification and processor-specific report bindings remain open.

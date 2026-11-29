@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -107,6 +108,9 @@ struct X86ModeExecutionOptions {
   /// Whether this CPU counts a retired RSM as a taken branch under TF+BTF.
   /// Ordinary single stepping and an RSM that shuts down do not use this.
   std::optional<bool> RsmCountsAsBranch{};
+  /// Sample the platform's unmasked event input during EINIT signature
+  /// verification. An absent producer leaves this serialized window quiet.
+  std::function<bool()> EinitUnmaskedEvent{};
 };
 
 /// The full address and mode jointly identify an original instruction.
@@ -162,6 +166,8 @@ class X86ModeExecution final {
   X86ModeExecutionOptions Options;
 
 public:
+  /// True when the linked runtime supplies authenticated software EPC paging.
+  static bool supportsAuthenticatedSgxPaging();
   X86ModeExecution(translate::X86PagedMemory &Memory,
                    const X86ModeExecutionOptions &Options)
       : NormalMemory(Memory), Options(Options) {}

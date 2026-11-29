@@ -614,3 +614,17 @@ acceptance. Eight additional debug-receipt cases preserve the accessed-write
 match through repeated stops. The complete affected matrix passes 551 tests
 with 1 LA57 skip per SDK. Cross-line updates, remaining machine owners and
 physical SGX still gate the final LLVM release; NeverC remains host/source x64.
+
+### Interprocessor and device interrupts
+
+`X86InterruptRouter` connects x2APIC guest MSRs to a separate interrupt bank
+for each logical processor. Physical IDs, cluster destinations and ICR
+shorthands route fixed interrupts, NMI, SMI, INIT and SIPI. The scheduler
+admits events at the receiving CPU's instruction boundary. TPR, PPR, ISR,
+TMR and IRR reads expose the same bank used for dispatch. An optional chipset
+profile selects the lowest TPR class and rotates between equally ranked CPUs.
+
+Device inputs include physical compatibility-format MSI, fixed or
+lowest-priority messages delivered by an external interrupt remapper, and
+edge- or level-triggered fixed I/O APIC pins. A level pin retains remote IRR
+until broadcast or directed EOI, then redelivers if still asserted and unmasked.

@@ -52,8 +52,7 @@ bool acceptsModifiedPages(uint8_t Type, uint64_t Flags) {
 
 bool validNewTCS(const X86SgxPage &P, const X86SgxFeatures &Features) {
   const auto *B = P.Bytes.data();
-  // STATE, DBGOPTIN and AEP must be zero. OCETSSA and PREVSSP are
-  // reserved by this processor's non-CET enclave profile.
+  // STATE, DBGOPTIN, AEP and PREVSSP must be zero. CET permits OCETSSA.
   return !le::read64le(B) &&
          !(le::read64le(B + 8) & ~(Features.AEXNotify ? 2ULL : 0ULL)) &&
          le::read32le(B + 24) < le::read32le(B + 28) && !le::read64le(B + 40) &&
@@ -143,6 +142,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
     return GP();
   const uint8_t Type = Flags >> 8;
   const auto Mask = static_cast<MemoryPermission>(Flags & RWX);
+  const bool Shadow = (Type == 5 || Type == 6) && EPC.Features.cetMask();
   if (Op == Leaf::Accept) {
     if (!allowsOperand(E, Dest, PageSize))
       return GP();
@@ -151,7 +151,9 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
       return Got.takeError();
     if (!*Got)
       return Out;
-    if (!acceptsRegularPages(Type, Flags) && !acceptsModifiedPages(Type, Flags))
+    if (!acceptsRegularPages(Type, Flags) &&
+        !acceptsModifiedPages(Type, Flags) &&
+        !(Shadow && (Flags & (Pending | Modified | Restricted)) == Pending))
       return GP();
   }
   auto &P = EPC.EPC.at(*Progress.Destination);
@@ -188,13 +190,15 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::dynamicMemory(
   } else {
     if (!ownsPage(P, E) ||
         (P.Type != X86SgxPageType::Regular && P.Type != X86SgxPageType::TCS &&
-         P.Type != X86SgxPageType::Trimmed)) {
+         P.Type != X86SgxPageType::Trimmed && !x86SgxShadowPage(P.Type))) {
       PF(Dest, DestAccess);
       return Out;
     }
-    const auto Expected = Type == Regular ? X86SgxPageType::Regular
-                          : Type == TCS   ? X86SgxPageType::TCS
-                                          : X86SgxPageType::Trimmed;
+    const auto Expected = Type == 5         ? X86SgxPageType::ShadowFirst
+                          : Type == 6       ? X86SgxPageType::ShadowRest
+                          : Type == Regular ? X86SgxPageType::Regular
+                          : Type == TCS     ? X86SgxPageType::TCS
+                                            : X86SgxPageType::Trimmed;
     // EAUG installs a fresh page. EMODPR and EMODT require a completed
     // tracking cycle before acceptance (SDM vol. 3D, 39.5.7-39.5.11).
     const bool NeedsTracking = P.PermissionRestricted || P.Modified;

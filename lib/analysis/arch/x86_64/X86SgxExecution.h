@@ -18,6 +18,7 @@
 namespace neverd::analysis::detail {
 struct X86SgxFrameProgress {
   std::optional<uint64_t> XSavePage, GprPage, PKRUPage, CETSaveAddress;
+  std::map<uint32_t, uint64_t> ExtendedPages;
 };
 
 struct X86SgxInstructionProgress {
@@ -45,22 +46,30 @@ public:
   static llvm::Expected<X86ModeExecutionResult>
   supervisor(X86ModeState &State, translate::X86PagedMemory &Memory,
              llvm::ArrayRef<uint8_t> Bytes, bool Fetched, bool Undefined,
-             X86SgxInstructionProgress &Progress, X86EventKind &FaultKind);
+             X86SgxInstructionProgress &Progress, X86EventKind &FaultKind,
+             const std::function<bool()> &LaunchEvent);
   enum class RegisterOp {
     EndBranch,
     ReadSSP32,
     ReadSSP64,
     ReadPKRU,
     WritePKRU,
-    MissingEndBranch
+    MissingEndBranch,
+    RelativeCall,
+    RegisterCall,
+    RegisterJump,
+    NearReturn
   };
   static std::optional<RegisterOp>
   registerOperation(llvm::ArrayRef<uint8_t> Bytes,
                     const translate::X86PagedMemory &Memory, uint8_t CPL);
+  static bool permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes, uint64_t PC,
+                                 const translate::X86SgxCETState &CET);
   static llvm::Expected<X86ModeExecutionResult>
   executeRegister(X86ModeState &S, translate::X86PagedMemory &Memory,
                   llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,
-                  X86EventKind &FaultKind);
+                  X86EventKind &FaultKind, X86SgxInstructionProgress &Progress,
+                  bool Fetched);
   /// Called after CPU event admission and before handler frame accesses.
   static llvm::Error asynchronousExit(X64ContinuationStateV6 &State,
                                       translate::X86SgxMemory &Memory,
@@ -80,11 +89,17 @@ private:
   static llvm::Expected<X86ModeExecutionResult>
   initialize(X86ModeState &S, translate::X86PagedMemory &M,
              translate::X86SgxPage &Page, X86SgxInstructionProgress &Progress,
-             unsigned InstructionSize, X86ModeExecutionResult Out);
+             unsigned InstructionSize, X86ModeExecutionResult Out,
+             const std::function<bool()> &LaunchEvent);
   static llvm::Expected<X86ModeExecutionResult>
   pageIO(X86ModeState &S, translate::X86PagedMemory &M,
          translate::X86SgxPage &Page, X86SgxInstructionProgress &Progress,
          unsigned InstructionSize, X86ModeExecutionResult Out);
+  static llvm::Expected<X86ModeExecutionResult>
+  modifySupervisor(X86ModeState &S, translate::X86PagedMemory &M,
+                   translate::X86SgxPage &Page,
+                   X86SgxInstructionProgress &Progress,
+                   unsigned InstructionSize, X86ModeExecutionResult Out);
   static llvm::Expected<bool>
   prepareCET(translate::X86PagedMemory &Memory,
              const translate::X86SgxEnclave &Enclave,
@@ -92,6 +107,15 @@ private:
              X86SgxFrameProgress &Progress, translate::X86SgxCETState &Incoming,
              X86ModeExecutionResult &Result);
   static void leaveCET(translate::X86SgxMemory &EPC, uint64_t CR4, bool AEX);
+  static llvm::Expected<X86ModeExecutionResult>
+  cetBranch(X86ModeState &S, translate::X86PagedMemory &Memory,
+            llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,
+            X86SgxInstructionProgress &Progress, X86ModeExecutionResult Out);
+  static bool transferExtendedState(translate::X86SgxMemory &EPC,
+                                    X64ContinuationStateV1 &Registers,
+                                    uint64_t XFRM, uint64_t XStateBV,
+                                    const std::map<uint32_t, uint64_t> &Pages,
+                                    bool Restore);
   static constexpr unsigned Report2Size = 1024, Report2PayloadSize = 768;
   static llvm::Expected<std::array<uint8_t, Report2Size>>
   buildReport2(const translate::X86SgxKeyPlatform &Platform,

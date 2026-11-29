@@ -502,12 +502,17 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I,
     if (auto Register = detail::X86SgxExecution::registerOperation(
             Binding.Bytes, Memory, detail::modeCPL(S, Memory.controls()))) {
       X86EventKind Kind = X86EventKind::Fault;
+      if (!P->PendingSGX)
+        P->PendingSGX.emplace();
       auto Got = detail::X86SgxExecution::executeRegister(
-          S, Memory, Binding.Bytes, *Register, Kind);
+          S, Memory, Binding.Bytes, *Register, Kind, *P->PendingSGX,
+          P->AttemptConsumed);
       if (!Got)
         return Got.takeError();
       P->PendingSystemFetch =
           Got->Status == X86LegacyExecutionStatus::BackingFault;
+      if (!P->PendingSystemFetch)
+        P->PendingSGX.reset();
       if (Got->InstructionCompleted) {
         S.STIBlocked = S.SSBlocked = false;
         auto Controls = Memory.controls();
@@ -604,7 +609,7 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I,
         Encls ? detail::X86SgxExecution::supervisor(
                     S, Memory, Binding.Bytes, P->AttemptConsumed,
                     *Encls == detail::X64EncluForm::Undefined, *P->PendingSGX,
-                    FaultKind)
+                    FaultKind, O.EinitUnmaskedEvent)
               : detail::X86SgxExecution::instruction(
                     S, Memory, P->AttemptConsumed, Binding.Bytes,
                     EnclaveException, *P->PendingSGX, O.MXCSRMask, FaultKind);

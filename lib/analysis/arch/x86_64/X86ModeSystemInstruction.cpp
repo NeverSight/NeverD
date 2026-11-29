@@ -117,12 +117,10 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
     if (Operation == X86ModeSystemOp::ReadMSR) {
       std::optional<uint64_t> Value;
       if (APIC) {
-        if (Index == X86InterruptRouter::ICRMsr) {
-          auto Read = Endpoint->Router.readICR(Endpoint->APICID);
-          if (!Read)
-            return Read.takeError();
-          Value = *Read;
-        }
+        auto Read = Endpoint->Router.readMSR(Endpoint->APICID, Index);
+        if (!Read)
+          return Read.takeError();
+        Value = *Read;
       } else if (Deadline)
         Value = S.DeadlineTimer->read();
       else if (sysenterMSR(Index))
@@ -149,6 +147,8 @@ llvm::Expected<X86ModeExecutionResult> executeModeSystemInstruction(
           R.Exception = X86MemoryException{13, 0, {}};
           return R;
         }
+        if (Index == X86InterruptRouter::TPRMsr)
+          S.Core.Core.Core.Core.Core.CR8 = Value >> 4;
       } else if (Deadline) {
         S.DeadlineTimer->write(Value);
       } else if (sysenterMSR(Index)) {

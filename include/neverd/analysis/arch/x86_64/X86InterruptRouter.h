@@ -22,15 +22,22 @@ public:
   llvm::Error addProcessor(uint32_t ID, X86ModeInterrupts Initial);
   llvm::Expected<X86ModeInterrupts &> inputs(uint32_t ID);
   llvm::Expected<uint64_t> readICR(uint32_t Sender) const;
+  llvm::Expected<std::optional<uint64_t>> readMSR(uint32_t CPU,
+                                                  uint32_t Index) const;
   llvm::Error writeICR(uint32_t Sender, uint64_t Command);
+  /// Model a chipset which arbitrates by TPR class and rotates among tied CPUs.
+  void bindTaskPriorityArbitration() { TaskPriorityArbitration = true; }
 
   /// Write an owned guest MSR. False requests #GP(0). An error identifies
   /// an operation for which the platform has no delivery model.
   llvm::Expected<bool> writeMSR(uint32_t Sender, uint32_t Index,
                                 uint64_t Value);
 
-  /// A PCI compatibility-format, physical-destination, fixed edge MSI.
+  /// A compatibility-format physical MSI or an already translated device
+  /// message from the platform's interrupt remapper.
   llvm::Error writeMSI(uint64_t Address, uint32_t Data);
+  llvm::Error deliverRemappedMSI(uint32_t Destination, bool Logical,
+                                 bool LowestPriority, uint8_t Vector);
 
   /// One fixed physical I/O APIC redirection entry. The caller supplies
   /// the logical level after applying the pin's configured polarity.
@@ -42,9 +49,14 @@ public:
   endOfInterrupt(uint32_t CPU);
   void ioApicEOI(uint8_t Vector);
 
-  static constexpr uint32_t EOIMsr = 0x80b, ICRMsr = 0x830, SelfIPIMsr = 0x83f;
+  static constexpr uint32_t IDMsr = 0x802, TPRMsr = 0x808, PPRMsr = 0x80a,
+                            EOIMsr = 0x80b, LDRMsr = 0x80d, ICRMsr = 0x830,
+                            SelfIPIMsr = 0x83f;
   static constexpr bool ownsMSR(uint32_t Index) {
-    return Index == EOIMsr || Index == ICRMsr || Index == SelfIPIMsr;
+    return Index == IDMsr || Index == TPRMsr || Index == PPRMsr ||
+           Index == EOIMsr || Index == LDRMsr ||
+           (Index >= 0x810 && Index <= 0x827) || Index == ICRMsr ||
+           Index == SelfIPIMsr;
   }
 
 private:
@@ -58,6 +70,10 @@ private:
   };
   std::map<uint32_t, Processor> CPUs;
   std::map<unsigned, Pin> Pins;
+  bool TaskPriorityArbitration = false;
+  std::optional<uint32_t> LastLowest;
+  llvm::Error deliverLowest(llvm::ArrayRef<uint32_t> Candidates, uint8_t Vector,
+                            bool Level, bool Asserted);
   void servicePin(Pin &P);
 };
 

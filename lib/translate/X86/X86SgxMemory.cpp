@@ -9,6 +9,7 @@
 
 #include "neverd/translate/X86/X86SgxMemory.h"
 
+#include "llvm/Support/Endian.h"
 #include "llvm/Support/Errc.h"
 
 #include <bit>
@@ -20,6 +21,41 @@ llvm::Error invalid(const char *Message) {
   return llvm::createStringError(llvm::errc::invalid_argument, Message);
 }
 } // namespace
+
+std::vector<X86SgxXSaveComponent> X86SgxFeatures::xsaveComponents() const {
+  std::vector<X86SgxXSaveComponent> Result;
+  const std::pair<unsigned, uint32_t> Sizes[] = {
+      {3, 64},   {4, 64},  {5, 64},    {6, 512},
+      {7, 1024}, {17, 64}, {18, 8192}, {19, 128}};
+  for (auto [Bit, Size] : Sizes)
+    if (auto I = XSaveOffsets.find(Bit); I != XSaveOffsets.end())
+      Result.push_back({Bit, I->second, Size});
+  if (PKRUOffset)
+    Result.push_back({9, *PKRUOffset, 8});
+  return Result;
+}
+
+bool X86SgxFeatures::validXFRM(uint64_t Mask) {
+  for (uint64_t Group : {MPX, AVX512, AMX})
+    if ((Mask & Group) && (Mask & Group) != Group)
+      return false;
+  return (Mask & 3) == 3 && (!(Mask & AVX512) || (Mask & 4));
+}
+
+uint64_t X86SgxFeatures::boundXFRM() const {
+  uint64_t Mask = 7;
+  for (const auto &C : xsaveComponents())
+    Mask |= C.mask();
+  return Mask;
+}
+
+uint64_t X86SgxFeatures::xsaveExtent(uint64_t Mask) const {
+  uint64_t End = Mask & 4 ? 832 : 576;
+  for (const auto &C : xsaveComponents())
+    if (Mask & C.mask())
+      End = std::max(End, uint64_t(C.Offset) + C.Size);
+  return End;
+}
 
 llvm::Expected<std::unique_ptr<X86SgxMemory>>
 X86SgxMemory::create(std::vector<X86SgxPage> Pages,
@@ -56,12 +92,24 @@ X86SgxMemory::create(std::vector<X86SgxPage> Pages,
       (*Features.MaxEnclaveSize64 < 13 || *Features.MaxEnclaveSize64 >= 64))
     return invalid(
         "SGX max enclave size must be a representable CPUID exponent");
-  if (Features.PKRUOffset &&
-      (*Features.PKRUOffset < (Features.SupportedXFRM & 4 ? 832u : 576u) ||
-       (*Features.PKRUOffset & 7) || *Features.PKRUOffset > UINT32_MAX - 8 ||
-       !(Features.SupportedXFRM & PKRUComponent)))
-    return invalid("invalid standard PKRU component or SGX enumeration");
   auto Memory = std::make_unique<X86SgxMemory>();
+  auto Components = Features.xsaveComponents();
+  if (Components.size() !=
+      Features.XSaveOffsets.size() + unsigned(Features.PKRUOffset.has_value()))
+    return invalid("unsupported standard-format XSAVE component");
+  llvm::sort(Components,
+             [](const auto &A, const auto &B) { return A.Offset < B.Offset; });
+  uint64_t End = Features.SupportedXFRM & 4 ? 832 : 576;
+  for (const auto &C : Components) {
+    if (C.Offset < End || !(Features.SupportedXFRM & C.mask()) ||
+        (C.Bit == 9 && (C.Offset & 7)))
+      return invalid("overlapping or unenumerated standard XSAVE component");
+    End = uint64_t(C.Offset) + C.Size;
+    if (End > UINT32_MAX)
+      return invalid("standard XSAVE extent exceeds the CPUID size field");
+    if (C.Bit != 6 && C.Bit != 7 && C.Bit != 9)
+      Memory->ExtendedRegisters[C.Bit].resize(C.Size);
+  }
   Memory->Features = Features;
   for (auto &Page : Pages) {
     if ((Page.Physical | Page.Linear | Page.OwnerSECS) & PageMask ||
@@ -90,12 +138,53 @@ X86SgxMemory::create(std::vector<X86SgxPage> Pages,
 
 llvm::Error X86SgxMemory::bindX87(std::array<uint8_t, 160> Image,
                                   uint64_t Value) {
-  if (Running || (Value & 3) != 3 ||
-      (Value & ~(uint64_t{7} | (Features.PKRUOffset ? PKRUComponent : 0))))
+  if (Running || !X86SgxFeatures::validXFRM(Value) ||
+      (Value & ~Features.boundXFRM()))
     return invalid(
         "software SGX requires an idle CPU and a bound layout for XCR0");
   X87 = Image;
   OutsideXCR0 = Value;
+  ++Generation;
+  return llvm::Error::success();
+}
+
+llvm::ArrayRef<uint8_t> X86SgxMemory::xstateComponent(unsigned Bit) const {
+  auto I = ExtendedRegisters.find(Bit);
+  return I == ExtendedRegisters.end() ? llvm::ArrayRef<uint8_t>()
+                                      : llvm::ArrayRef(I->second);
+}
+
+bool X86SgxMemory::validXStateImage(unsigned Bit,
+                                    llvm::ArrayRef<uint8_t> Image) {
+  if (Bit != 17 || Image[0] == 0)
+    return true;
+  if (Image[0] != 1)
+    return false;
+  auto Zero = [](llvm::ArrayRef<uint8_t> Bytes) {
+    return llvm::all_of(Bytes, [](uint8_t B) { return B == 0; });
+  };
+  if (!Zero(Image.slice(2, 14)) || !Zero(Image.slice(32, 16)) ||
+      !Zero(Image.slice(56)))
+    return false;
+  for (unsigned T = 0; T != 8; ++T) {
+    const auto Cols =
+        llvm::support::endian::read16le(Image.data() + 16 + T * 2);
+    const auto Rows = Image[48 + T];
+    if (Cols > 64 || Rows > 16 || bool(Cols) != bool(Rows))
+      return false;
+  }
+  return true;
+}
+
+llvm::Error X86SgxMemory::bindXStateComponent(unsigned Bit,
+                                              llvm::ArrayRef<uint8_t> Image) {
+  auto I = ExtendedRegisters.find(Bit);
+  if (I == ExtendedRegisters.end() || I->second.size() != Image.size() ||
+      !(xcr0() & (uint64_t{1} << Bit)) || !validXStateImage(Bit, Image))
+    return invalid("invalid or disabled extended register component");
+  llvm::copy(Image, I->second.begin());
+  if (Bit == 17 && !Image[0])
+    llvm::fill(I->second, 0);
   ++Generation;
   return llvm::Error::success();
 }

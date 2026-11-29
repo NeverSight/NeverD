@@ -146,12 +146,14 @@ TEST_F(X86ModeSgxSupervisorTest,
   const std::vector<uint8_t> Original{std::istreambuf_iterator<char>(File), {}};
   ASSERT_EQ(Original.size(), 1808u);
   const auto Key = llvm::SHA256::hash(llvm::ArrayRef(Original).slice(128, 384));
-  for (unsigned Case = 0; Case != 7; ++Case) {
+  for (unsigned Case = 0; Case != 8; ++Case) {
     SCOPED_TRACE(Case);
     auto Launch = Key;
     if (Case == 1)
       Launch[0] ^= 1;
     setup(Launch);
+    bool Pending = Case == 7;
+    Options.EinitUnmaskedEvent = [&] { return std::exchange(Pending, false); };
     auto Signature = Original;
     if (Case == 2)
       Signature[0] ^= 1;
@@ -168,13 +170,18 @@ TEST_F(X86ModeSgxSupervisorTest,
     auto &Regs = Machine.Core.Core.Core.Core.Core.Core;
     Regs.GPR[2] = 0x21000;
     ASSERT_EQ(leaf(2, 0x20000, Root).Completions, 1u);
-    const unsigned Codes[] = {0, 16, 1, 8, 8, 8, 4};
+    const unsigned Codes[] = {0, 16, 1, 8, 8, 8, 4, 128};
     EXPECT_EQ(Regs.GPR[0], Codes[Case]);
     EXPECT_EQ(Regs.RFlags & 0x8d5, Case ? 0x40u : 0u);
     EXPECT_EQ(Memory->sgxMemory()->buildingMeasurement(Root).has_value(),
               bool(Case));
     if (!Case)
       EXPECT_EQ(leaf(2, 0x20000, Root).DeliveredVector, 13);
+    if (Case == 7) {
+      ASSERT_EQ(leaf(2, 0x20000, Root).Completions, 1u);
+      EXPECT_EQ(Regs.GPR[0], 0u);
+      EXPECT_FALSE(Memory->sgxMemory()->buildingMeasurement(Root));
+    }
   }
 }
 
@@ -251,6 +258,8 @@ TEST_F(X86ModeSgxThreadTest, ProtectionKeysUseSelectedStandardStateAndCPInfo) {
 
 TEST_F(X86ModeSgxSupervisorTest,
        AuthenticatedPagingRelocationTrackingAndReplay) {
+  if (!X86ModeExecution::supportsAuthenticatedSgxPaging())
+    GTEST_SKIP() << "No software EPC AES-GCM provider in this build";
   setup();
   namespace le = llvm::support::endian;
   auto &R = Machine.Core.Core.Core.Core.Core.Core;
@@ -324,6 +333,8 @@ TEST_F(X86ModeSgxSupervisorTest,
 
 TEST_F(X86ModeSgxSupervisorTest,
        PagedSECSRetainsMeasurementOnADifferentEPCPage) {
+  if (!X86ModeExecution::supportsAuthenticatedSgxPaging())
+    GTEST_SKIP() << "No software EPC AES-GCM provider in this build";
   setup();
   auto &R = Machine.Core.Core.Core.Core.Core.Core;
   ASSERT_EQ(leaf(0, Info, Root).Completions, 1u);
@@ -340,6 +351,51 @@ TEST_F(X86ModeSgxSupervisorTest,
   EXPECT_EQ(Memory->sgxMemory()->buildingMeasurement(Page), Digest);
   ASSERT_EQ(leaf(8, Info, Root).Completions, 1u);
   EXPECT_EQ(R.GPR[0], 9u);
+}
+
+TEST_F(X86ModeSgxSupervisorTest,
+       AugmentRestrictAndTrimRequireTheCorrectPageState) {
+  setup();
+  namespace le = llvm::support::endian;
+  X86SgxPage SECS{.Physical = Root, .Type = X86SgxPageType::SECS};
+  le::write64le(SECS.Bytes.data(), Size);
+  le::write64le(SECS.Bytes.data() + 8, Base);
+  le::write64le(SECS.Bytes.data() + 48, 5);
+  X86SgxPage Resident{.Physical = VA,
+                      .Linear = Base + 4096,
+                      .OwnerSECS = Root,
+                      .Permissions =
+                          MemoryPermission::Read | MemoryPermission::Write};
+  X86SgxFeatures F;
+  F.SGX2 = true;
+  auto EPC = llvm::cantFail(X86SgxMemory::create(
+      {SECS, Resident, {.Physical = Page, .Valid = false}}, {}, F));
+  Memory = llvm::cantFail(
+      X86PagedMemory::createWithSgx(RAM, Features, Controls, std::move(EPC)));
+  value(Info, Base);
+  value(Info + 8, 0);
+  value(Info + 16, 0);
+  value(Info + 24, Root);
+  auto &R = Machine.Core.Core.Core.Core.Core.Core;
+  R.RFlags |= 0x41;
+  ASSERT_EQ(leaf(13, Info, Page).Completions, 1u);
+  EXPECT_EQ(R.RFlags & 0x41, 0x41u);
+  EXPECT_EQ(R.GPR[0], 13u);
+  value(SI, 0x201);
+  ASSERT_EQ(leaf(14, SI, Page).Completions, 1u);
+  EXPECT_EQ(R.GPR[0], 20u);
+  EXPECT_EQ(R.RFlags & 0x8d5, 0x40u);
+  ASSERT_EQ(leaf(14, SI, VA).Completions, 1u);
+  EXPECT_EQ(R.GPR[0], 0u);
+  ASSERT_EQ(leaf(12, 0, Root).Completions, 1u);
+  value(SI, 0x400);
+  ASSERT_EQ(leaf(15, SI, VA).Completions, 1u);
+  EXPECT_EQ(R.GPR[0], 0u);
+  ASSERT_EQ(leaf(12, 0, Root).Completions, 1u);
+  ASSERT_EQ(leaf(3, 0, VA).Completions, 1u);
+  ASSERT_EQ(leaf(3, 0, Page).Completions, 1u);
+  ASSERT_EQ(leaf(3, 0, Root).Completions, 1u);
+  EXPECT_EQ(R.GPR[0], 0u);
 }
 
 TEST_F(X86ModeSgxThreadTest,
@@ -420,4 +476,198 @@ TEST_F(X86ModeSgxThreadTest,
   Budget = 1;
   ASSERT_EQ(llvm::cantFail(Ex.run(Machine, Program, Budget)).Completions, 1u);
   EXPECT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{0, OutsideSSP}));
+}
+
+TEST_F(X86ModeSgxThreadTest, ExtendedComponentsCrossPagesAndHonorXstateBV) {
+  namespace le = llvm::support::endian;
+  for (bool Initial : {false, true}) {
+    SCOPED_TRACE(Initial);
+    startThread();
+    Controls.CR4 |= 1u << 18;
+    Options.Legacy.ControlRegisters->OtherCR4Features |= 1u << 18;
+    X86SgxFeatures F;
+    F.SupportedXFRM = 7 | F.MPX | F.AVX512 | F.AMX | (1u << 19);
+    F.XSaveOffsets = {{3, 832},  {4, 896},   {5, 960},   {6, 3584},
+                      {7, 4096}, {17, 6016}, {18, 8128}, {19, 16512}};
+    le::write32le(Secs.Bytes.data() + 16, 5);
+    le::write64le(Secs.Bytes.data() + 56, F.SupportedXFRM);
+    std::vector<X86SgxPage> Pages{Secs, TCS, Code, Previous, Next};
+    for (unsigned I = 2; I < 5; ++I) {
+      auto P = Previous;
+      P.Linear += I * X86SgxPage::Size;
+      P.Physical = P.Linear;
+      Pages.push_back(std::move(P));
+    }
+    auto EPC = llvm::cantFail(X86SgxMemory::create(std::move(Pages), {}, F));
+    auto BadMask = EPC->bindX87({}, F.SupportedXFRM & ~(1u << 5));
+    EXPECT_TRUE(bool(BadMask));
+    llvm::consumeError(std::move(BadMask));
+    llvm::cantFail(EPC->bindX87({}, F.SupportedXFRM));
+    std::map<unsigned, std::vector<uint8_t>> Banks;
+    for (unsigned Bit : {3, 4, 5, 17, 18, 19}) {
+      auto &Data = Banks[Bit];
+      Data.resize(EPC->xstateComponent(Bit).size());
+      ASSERT_FALSE(Data.empty());
+      if (Bit == 17) {
+        Data[0] = 1;
+        Data[16] = 64;
+        Data[48] = 16;
+      } else if (Bit == 4) {
+        le::write64le(Data.data(), 0x12340001);
+      } else {
+        for (unsigned I = 0; I < Data.size(); ++I)
+          Data[I] = uint8_t((I * 29 + Bit) % 253 + 1);
+      }
+      llvm::cantFail(EPC->bindXStateComponent(Bit, Data));
+    }
+    Memory = llvm::cantFail(
+        X86PagedMemory::createWithSgx(RAM, Features, Controls, std::move(EPC)));
+    X86ModeExecution Ex(*Memory, Options);
+    auto &R = Machine.Core.Core.Core.Core.Core.Core;
+    for (unsigned I = 0; I < 32; ++I)
+      for (unsigned J = 0; J < 64; ++J)
+        R.ZMM[I][J] = uint8_t(I * 5 + J + 2);
+    const auto Outside = Machine;
+    uint64_t Budget = 1;
+    auto Enter = llvm::cantFail(Ex.run(Machine, Program, Budget));
+    ASSERT_EQ(Enter.Completions, 1u) << Enter.OwnerError;
+    // A sibling thread in the same enclave can select the initial image in
+    // this thread's SSA. Exercise that path with a second AEX/ERESUME below.
+    for (unsigned Cycle = 0; Cycle != (Initial ? 2u : 1u); ++Cycle) {
+      auto IRQ =
+          llvm::cantFail(Ex.interrupt(Machine, X86EventKind::Interrupt, 0x40));
+      ASSERT_TRUE(IRQ.EventAccepted) << IRQ.OwnerError;
+      for (const auto &[Bit, Expected] : Banks)
+        EXPECT_TRUE(llvm::all_of(Memory->sgxMemory()->xstateComponent(Bit),
+                                 [](uint8_t Byte) { return Byte == 0; }));
+      for (const auto &Reg : R.ZMM)
+        EXPECT_TRUE(llvm::all_of(Reg, [](uint8_t Byte) { return Byte == 0; }));
+      if (Initial && Cycle == 1) {
+        auto *Private = Memory->sgxMemory();
+        llvm::cantFail(Private->bindActive(X86SgxEnclave{Root, Base, 0x8000}));
+        std::array<uint8_t, 8> BV{};
+        le::write64le(BV.data(), 7);
+        ASSERT_EQ(llvm::cantFail(Memory->store({Previous.Linear + 512,
+                                                MemoryAccessKind::Write, 3},
+                                               BV))
+                      .Status,
+                  X86PageWalkStatus::Completed);
+        llvm::cantFail(Private->bindActive({}));
+      }
+      Machine = Outside;
+      for (auto &Reg : R.ZMM)
+        std::fill(std::begin(Reg), std::end(Reg), 0xcc);
+      R.GPR[0] = 3;
+      Budget = 1;
+      auto Resumed = llvm::cantFail(Ex.run(Machine, Program, Budget));
+      ASSERT_EQ(Resumed.Completions, 1u) << Resumed.OwnerError;
+      for (const auto &[Bit, Expected] : Banks) {
+        auto Actual = Memory->sgxMemory()->xstateComponent(Bit);
+        if (Initial && Cycle == 1)
+          EXPECT_TRUE(
+              llvm::all_of(Actual, [](uint8_t Byte) { return Byte == 0; }));
+        else
+          EXPECT_EQ(Actual, llvm::ArrayRef(Expected));
+      }
+      for (unsigned I = 0; I < 32; ++I)
+        for (unsigned J = 0; J < 64; ++J)
+          ASSERT_EQ(R.ZMM[I][J], Initial && Cycle == 1 && (I >= 16 || J >= 32)
+                                     ? 0
+                                     : uint8_t(I * 5 + J + 2));
+      std::vector<uint8_t> Tile(8192);
+      ASSERT_EQ(llvm::cantFail(Memory->load({Previous.Linear + 8128,
+                                             MemoryAccessKind::Read, 3},
+                                            Tile))
+                    .Status,
+                X86PageWalkStatus::Completed);
+      EXPECT_EQ(Tile, Banks.at(18));
+    }
+  }
+}
+
+TEST_F(X86ModeSgxThreadTest,
+       NearTransfersCheckReturnAddressesAndIndirectTargets) {
+  namespace le = llvm::support::endian;
+  for (unsigned Scenario = 0; Scenario != 3; ++Scenario) {
+    SCOPED_TRACE(Scenario);
+    startThread();
+    Features.CETShadowStack = Features.CETIndirectBranch = true;
+    Controls.CR4 |= 1u << 23;
+    le::write64le(Secs.Bytes.data() + 48, 5 | X86SgxFeatures::CET);
+    Secs.Bytes[32] = 5;
+    le::write32le(Secs.Bytes.data() + 20, 2);
+    le::write64le(TCS.Bytes.data() + 72, 0x4040);
+    const uint64_t SSP = Base + 0x4f80, SP = Base + 0x2280;
+    le::write64le(TCS.Bytes.data() + 80, SSP);
+    X86SgxPage Save{.Physical = Base + 0x4000,
+                    .Linear = Base + 0x4000,
+                    .OwnerSECS = Root,
+                    .Type = X86SgxPageType::ShadowRest,
+                    .Permissions =
+                        MemoryPermission::Read | MemoryPermission::Write};
+    privateInstruction(0, {0xe8, 11, 0, 0, 0}); // CALL +11
+    privateInstruction(5, {0x41, 0xff, 0xe2});  // JMP R10
+    privateInstruction(16, {0xc3});
+    if (Scenario == 2)
+      privateInstruction(32, {0x90});
+    else
+      privateInstruction(32, {0xf3, 0x0f, 0x1e, 0xfa});
+    X86SgxFeatures F;
+    F.CPInfo = F.ShadowStack = F.IndirectBranchTracking = true;
+    auto EPC = llvm::cantFail(
+        X86SgxMemory::create({Secs, TCS, Code, Previous, Next, Save}, {}, F));
+    llvm::cantFail(EPC->bindX87({}, 3));
+    llvm::cantFail(EPC->bindCET({}));
+    Memory = llvm::cantFail(
+        X86PagedMemory::createWithSgx(RAM, Features, Controls, std::move(EPC)));
+    X86ModeExecution Ex(*Memory, Options);
+    auto &R = Machine.Core.Core.Core.Core.Core.Core;
+    R.GPR[4] = SP;
+    R.GPR[10] = Code.Linear + 32;
+    uint64_t Budget = 2;
+    auto Call = llvm::cantFail(Ex.run(Machine, Program, Budget));
+    ASSERT_EQ(Call.Completions, 2u) << Call.OwnerError;
+    EXPECT_EQ(R.PC, Code.Linear + 16);
+    EXPECT_EQ(R.GPR[4], SP - 8);
+    EXPECT_EQ(Memory->sgxMemory()->cet()->SSP, SSP - 8);
+    for (uint64_t Address : {SP - 8, SSP - 8}) {
+      std::array<uint8_t, 8> V;
+      ASSERT_EQ(
+          llvm::cantFail(Memory->load({Address, MemoryAccessKind::Read, 3}, V))
+              .Status,
+          X86PageWalkStatus::Completed);
+      EXPECT_EQ(le::read64le(V.data()), Code.Linear + 5);
+    }
+    if (Scenario == 1) {
+      std::array<uint8_t, 8> Wrong{};
+      ASSERT_EQ(llvm::cantFail(
+                    Memory->store({SP - 8, MemoryAccessKind::Write, 3}, Wrong))
+                    .Status,
+                X86PageWalkStatus::Completed);
+    }
+    Budget = Scenario == 1 ? 1 : 3;
+    auto End = llvm::cantFail(Ex.run(Machine, Program, Budget));
+    if (!Scenario) {
+      ASSERT_EQ(End.Completions, 3u) << End.OwnerError;
+      EXPECT_EQ(R.PC, Code.Linear + 36);
+      EXPECT_EQ(R.GPR[4], SP);
+      EXPECT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{5, SSP}));
+      continue;
+    }
+    ASSERT_EQ(End.DeliveredVector, 21u) << End.OwnerError;
+    EXPECT_EQ(word(bytes(*Memory), R.GPR[4], 8),
+              Scenario == 1 ? 0x8001u : 0x8003u);
+    auto *Private = Memory->sgxMemory();
+    ASSERT_FALSE(Private->active());
+    llvm::cantFail(Private->bindActive(X86SgxEnclave{Root, Base, 0x8000}));
+    std::array<uint8_t, 184> Saved;
+    ASSERT_EQ(llvm::cantFail(Memory->load({Previous.Linear + GPR,
+                                           MemoryAccessKind::Read, 3},
+                                          Saved))
+                  .Status,
+              X86PageWalkStatus::Completed);
+    EXPECT_EQ(le::read64le(Saved.data() + 136),
+              Code.Linear + (Scenario == 1 ? 16 : 32));
+    EXPECT_EQ(le::read32le(Saved.data() + 160), 0x80000315u);
+  }
 }

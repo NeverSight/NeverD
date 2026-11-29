@@ -30,6 +30,7 @@ add_neverd_component_library(NeverDX64PagedEventDelivery
   arch/x86_64/X86SmmExecution.cpp
   arch/x86_64/X86SmmSaveMap.cpp
   arch/x86_64/X86SgxCET.cpp
+  arch/x86_64/X86SgxCETBranch.cpp
   arch/x86_64/X86SgxDynamicMemory.cpp
   arch/x86_64/X86SgxExecution.cpp
   arch/x86_64/X86SgxKeyReport.cpp
@@ -38,6 +39,8 @@ add_neverd_component_library(NeverDX64PagedEventDelivery
   arch/x86_64/X86SgxPagingCipher.cpp
   arch/x86_64/X86SgxReport2.cpp
   arch/x86_64/X86SgxSupervisor.cpp
+  arch/x86_64/X86SgxSupervisorDynamic.cpp
+  arch/x86_64/X86SgxXSave.cpp
   arch/x86_64/X64PagedPortIO.cpp
   LINK_COMPONENTS BinaryInterpreterSpecialization Digest Translate
 )

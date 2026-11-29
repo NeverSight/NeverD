@@ -68,6 +68,14 @@ struct X86SgxPage {
   uint64_t EnclaveID = 0;
 };
 
+/// Architectural standard-format components whose size is fixed for this CPU
+/// profile. The offset comes from CPUID.(0DH,i).EBX on the selected processor.
+struct X86SgxXSaveComponent {
+  unsigned Bit;
+  uint32_t Offset, Size;
+  constexpr uint64_t mask() const { return uint64_t{1} << Bit; }
+};
+
 /// Intel ISE 319433-063 gives a 768-byte EREPORT2 store in its operation
 /// and a zero reserved tail in its 1024-byte layout. Bind the processor's
 /// observed write footprint before publishing a successful report.
@@ -112,6 +120,13 @@ struct X86SgxFeatures {
   uint64_t SupportedXFRM = 3;
   /// CPUID.(0DH,9):EBX for the 8-byte standard PKRU component.
   std::optional<uint32_t> PKRUOffset{};
+  /// CPUID.D standard offsets for MPX, AVX-512, AMX palette 1 and APX EGPRs.
+  std::map<unsigned, uint32_t> XSaveOffsets{};
+  std::vector<X86SgxXSaveComponent> xsaveComponents() const;
+  uint64_t boundXFRM() const;
+  uint64_t xsaveExtent(uint64_t Mask) const;
+  static constexpr uint64_t MPX = 0x18, AVX512 = 0xe0, AMX = 0x60000;
+  static bool validXFRM(uint64_t Mask);
   /// CPUID.(12H,0):EBX[1], control protection EXINFO reporting.
   bool CPInfo = false;
   /// Enclave CET (CPUID.12H.1:EAX[6]) with the respective CPUID.7 features.
@@ -165,9 +180,13 @@ public:
   llvm::Error validateBacking(const GuestState &RAM,
                               const X86PagingFeatures &Features) const;
   /// Bind the legacy x87 area of a standard 64-bit XSAVE image. The live CPU
-  /// bank owns MXCSR and the vector registers. The outside XCR0 selects
-  /// x87/SSE (3) or x87/SSE/AVX (7). Entry can enable a subset for the enclave.
+  /// bank owns MXCSR and the vector registers. CPUID.D describes additional
+  /// components selected by the outside XCR0 and the enclave XFRM.
   llvm::Error bindX87(std::array<uint8_t, 160> Image, uint64_t XCR0);
+  /// Import a live MPX, opmask, AMX or APX component in XSAVE byte order.
+  /// ZMM lanes and PKRU use the continuation and paging banks respectively.
+  llvm::Error bindXStateComponent(unsigned Bit, llvm::ArrayRef<uint8_t> Image);
+  llvm::ArrayRef<uint8_t> xstateComponent(unsigned Bit) const;
   const std::optional<std::array<uint8_t, 160>> &x87() const { return X87; }
   const std::optional<X86SgxEnclave> &active() const { return Active; }
   static constexpr uint64_t PKRUComponent = uint64_t{1} << 9;
@@ -238,10 +257,13 @@ private:
     std::optional<uint64_t> PKRUPhysical{};
     std::optional<uint64_t> CETSaveAddress{};
     std::optional<X86SgxCETState> OutsideCET{};
+    std::map<uint32_t, uint64_t> ExtendedPages{};
   };
   std::optional<Thread> Running;
   std::optional<X86SgxCETState> CET;
   std::optional<std::array<uint8_t, 160>> X87;
+  std::map<unsigned, std::vector<uint8_t>> ExtendedRegisters;
+  static bool validXStateImage(unsigned Bit, llvm::ArrayRef<uint8_t> Image);
   X86SgxFeatures Features;
   std::shared_ptr<const X86SgxKeyPlatform> Keys;
   bool Enabled = true;
