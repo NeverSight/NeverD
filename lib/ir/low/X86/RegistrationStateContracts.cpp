@@ -95,6 +95,11 @@ bool RegistrationStateSolver::initializeContracts() {
           (Stack.Indirect || Stack.ImportVeneer ||
            Stack.PreservesImportBindings))
         return false;
+      if (Stack.StackPopRequiresCallerWord &&
+          (Stack.Indirect || Stack.ImportVeneer ||
+           Stack.PreservesImportBindings ||
+           Stack.PreservesImportBindingsWithCallerWord))
+        return false;
       if (Stack.Indirect) {
         if (!Stack.RequiredImports.empty())
           return false;

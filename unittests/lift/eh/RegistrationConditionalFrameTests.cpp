@@ -1635,6 +1635,34 @@ TEST(RegistrationCRTFrame, XCPT4ExitRegistrarsUseTheirEagerRuntimeSlots) {
   }
 }
 
+TEST(RegistrationCRTFrame,
+     StartupStackPopRequiresItsPrivateWordAndFeatureSlot) {
+  for (bool Selected : {false, true}) {
+    auto Image = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(*Image));
+    const auto Parent = CFGBuilder().buildIntegerFrameProof(
+        *Image, Dec, 0x406c57, "CRT startup");
+    size_t Work = 0;
+    RegistrationCallCalleeIndex Index(*Image, &Work);
+    EXPECT_FALSE(Index.stackContract(0x406fc8));
+    const auto Stacks = Index.stackContracts(Parent);
+    ASSERT_TRUE(Stacks);
+    const auto It = llvm::find_if(*Stacks, [](const auto &Callee) {
+      return Callee.Target == 0x406fc8 && !Callee.Indirect;
+    });
+    ASSERT_NE(It, Stacks->end());
+    EXPECT_TRUE(It->StackPopRequiresCallerWord);
+    EXPECT_EQ(It->StackPopBytes, 0u);
+    EXPECT_EQ(It->RequiredImports, (std::vector<va_t>{0x40800c}));
+    EXPECT_FALSE(It->PreservesImportBindings);
+    EXPECT_FALSE(It->PreservesImportBindingsWithCallerWord);
+    EXPECT_FALSE(Index.stackContract(0x406fc8));
+    EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+  }
+}
+
 TEST(RegistrationCRTFrame, XCPT4ExitRegistrarReadsThePushedCallerWord) {
   for (bool Selected : {false, true}) {
     auto Original = loadXCPT4(Selected);

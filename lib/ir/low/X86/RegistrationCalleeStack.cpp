@@ -1335,21 +1335,41 @@ stackPopForOrdinaryCxxRegistration(StackBody &Body, const LowFunc &Function,
                          &Paths);
 }
 
+enum class SEHStackPaths { NativeStates, FinallyOnly, DirectEH3 };
+
+SEHStackPaths selectSEHStackPaths(const BinaryImage &Image,
+                                  const LowFunc &Function, size_t &Work) {
+  const auto &EH = Function.ExceptionMetadata;
+  if (!EH || !EH->Registration || EH->Cxx || EH->Registration->RealignedFrame ||
+      EH->ParseStatus != ExceptionParseStatus::Complete ||
+      !chargeCalleeWork(Work, EH->Registration->Scopes.size() + 1))
+    return SEHStackPaths::NativeStates;
+  if (!EH->Registration->Scopes.empty() &&
+      llvm::all_of(EH->Registration->Scopes,
+                   [](const auto &Scope) { return Scope.IsFinally; }))
+    return SEHStackPaths::FinallyOnly;
+  if (chargeCalleeWork(Work, 29) && hasCanonicalEH3StackEntry(Image, Function))
+    return SEHStackPaths::DirectEH3;
+  return SEHStackPaths::NativeStates;
+}
+
 std::optional<uint32_t>
 stackPopForRegistration(StackBody &Body, const LowFunc &Function,
-                        const NestedStackProof &NestedPop) {
+                        const NestedStackProof &NestedPop,
+                        std::optional<SEHStackPaths> PhysicalPaths) {
   const auto &EH = Function.ExceptionMetadata;
   const auto &States = Function.RegistrationStates;
+  if (!Body.Valid)
+    return std::nullopt;
+  const auto Paths = PhysicalPaths
+                         ? *PhysicalPaths
+                         : selectSEHStackPaths(Body.Image, Function, Body.Work);
   // A termination-only frame has no dispatcher-entered parent body. Its
   // ordinary entry and near returns can therefore use the register-only
   // proof directly, even when an incoming object prevents a memory proof.
   // Each separately called finally still needs its own checked returning
   // stack proof. A nonlocal finally cannot obtain one by this route.
-  if (Body.Valid && EH && EH->Registration && !EH->Cxx &&
-      EH->ParseStatus == ExceptionParseStatus::Complete &&
-      !EH->Registration->RealignedFrame && !EH->Registration->Scopes.empty() &&
-      llvm::all_of(EH->Registration->Scopes,
-                   [](const auto &Scope) { return Scope.IsFinally; })) {
+  if (Paths == SEHStackPaths::FinallyOnly) {
     for (const auto &Scope : EH->Registration->Scopes) {
       if (!chargeCalleeWork(Body.Work, 1) || Scope.FilterVA ||
           !EH->CodeRange.contains(Scope.HandlerVA) ||
@@ -1361,10 +1381,7 @@ stackPopForRegistration(StackBody &Body, const LowFunc &Function,
     }
     return stackPopForBody(Body, Function.Entry, NestedPop);
   }
-  if (Body.Valid && EH && EH->Registration && !EH->Cxx &&
-      !EH->Registration->RealignedFrame &&
-      chargeCalleeWork(Body.Work, 29 + EH->Registration->Scopes.size()) &&
-      hasCanonicalEH3StackEntry(Body.Image, Function)) {
+  if (Paths == SEHStackPaths::DirectEH3) {
     // A language-state or incoming-memory proof is not needed to establish
     // a register-only returning ESP fact. The checked direct prologue owns
     // EBP, and EH3 establishes it independently at each except entry. Follow
@@ -1376,9 +1393,8 @@ stackPopForRegistration(StackBody &Body, const LowFunc &Function,
     return stackPopForBody(Body, Function.Entry, NestedPop, &Function,
                            &*Parents);
   }
-  if (!Body.Valid || !EH || !EH->Registration ||
-      EH->Registration->RealignedFrame || !States || !States->Complete ||
-      !States->CallbackStatesComplete ||
+  if (!EH || !EH->Registration || EH->Registration->RealignedFrame || !States ||
+      !States->Complete || !States->CallbackStatesComplete ||
       !States->RegistrationLifetimeComplete || !States->ChainOperationsComplete)
     return std::nullopt;
   std::optional<CxxStackPaths> CxxPaths;
@@ -1575,8 +1591,8 @@ public:
       if (Dec.init(Image)) {
         CFGBuilder Builder;
         Builder.setRegistrationCalleeIndex(&Owner);
-        if (const auto *EH = Image.ExceptionMetadata.findFunction(Target);
-            EH && EH->Registration && EH->Cxx &&
+        const auto *EH = Image.ExceptionMetadata.findFunction(Target);
+        if (EH && EH->Registration && EH->Cxx &&
             EH->CodeRange.Begin == Target &&
             EH->ParseStatus == ExceptionParseStatus::Complete &&
             EH->Cxx->TryBlocks.empty() && EH->Registration->Scopes.empty() &&
@@ -1588,12 +1604,25 @@ public:
                  stackPopForOrdinaryCxxRegistration(Body, Ordinary, Nested));
         }
         if (!Result && Work < limits::kMaxRegistrationEHStateWork) {
-          const LowFunc Callee = readStackGraph(Builder, Image, Dec, Target);
+          std::optional<SEHStackPaths> PhysicalPaths;
+          const auto UsePhysicalPaths = [&](const LowFunc &Graph) {
+            PhysicalPaths = selectSEHStackPaths(Image, Graph, Work);
+            return *PhysicalPaths != SEHStackPaths::NativeStates;
+          };
+          // The builder has already decoded the physical handler entries.
+          // Only native-state rules need the recursive language-state proof.
+          const LowFunc Callee =
+              EH && EH->Registration && !EH->Cxx &&
+                      EH->CodeRange.Begin == Target
+                  ? registration_abi::buildPhysicalRegistrationGraph(
+                        Image, Dec, Target, Owner, UsePhysicalPaths)
+                  : readStackGraph(Builder, Image, Dec, Target);
           StackBody Body(Image, Callee, Work,
                          Callee.ExceptionMetadata ? InvalidVA : Target);
           Body.Arguments = Arguments;
           Record(Body, Callee.ExceptionMetadata
-                           ? stackPopForRegistration(Body, Callee, Nested)
+                           ? stackPopForRegistration(Body, Callee, Nested,
+                                                     PhysicalPaths)
                            : stackPopForBody(Body, Target, Nested));
         }
       }
@@ -1921,14 +1950,24 @@ RegistrationCallCalleeIndex::stackContracts(const LowFunc &Function) {
   if (!FrameCalls)
     return std::nullopt;
   std::set<std::pair<va_t, bool>> Targets;
+  using CallSite = std::pair<const LowBlock *, const LowOp *>;
+  std::map<va_t, llvm::SmallVector<CallSite, 1>> AfterStore;
+  const bool RegisteredSEH = Function.ExceptionMetadata &&
+                             Function.ExceptionMetadata->Registration &&
+                             !Function.ExceptionMetadata->Cxx;
   for (const auto &Block : Function.Blocks)
     for (const auto &Op : Block.Ops) {
       if (!chargeCalleeWork(Work, 1))
         return std::nullopt;
       if (!FrameCalls->count(&Op) &&
           (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
-          Op.NumInputs == 1 && Op.Inputs[0].isConst() && Op.Inputs[0].Size == 4)
+          Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+          Op.Inputs[0].Size == 4) {
         Targets.emplace(Op.Inputs[0].Offset, Op.Opcode == NdOp::INDIR_CALL);
+        if (RegisteredSEH && Op.Opcode == NdOp::CALL &&
+            &Op != Block.Ops.data() && (&Op)[-1].Opcode == NdOp::STORE)
+          AfterStore[Op.Inputs[0].Offset].emplace_back(&Block, &Op);
+      }
       if (Targets.size() >
           ::neverd::limits::ir::
               kRegistrationCalleeStackRegistrationCallCalleeIndexStackContractsTargetsSizeLimit)
@@ -1973,8 +2012,27 @@ RegistrationCallCalleeIndex::stackContracts(const LowFunc &Function) {
     }
     if (Target == Function.Entry)
       continue;
-    if (auto Callee = Proof.prove(Target))
+    if (auto Callee = Proof.prove(Target)) {
       Result.push_back(std::move(*Callee));
+      continue;
+    }
+    const auto Sites = AfterStore.find(Target);
+    if (Sites == AfterStore.end() || !Parent.Valid ||
+        Parent.Entries.count(Target) ||
+        !registration_abi::isPlainRegistrationCalleeEntry(Image, Target) ||
+        !llvm::any_of(Sites->second, [&](const CallSite &Site) {
+          return Parent.hasPushedWord(*Site.first, *Site.second);
+        }))
+      continue;
+    // One genuine PUSH/CALL warrants the extra query. A different occurrence
+    // of the same target must still establish a readable word at transfer.
+    ReturningStackProof WithWord(Image, Work, StackCache, *this, StackDepth);
+    if (auto Callee = WithWord.prove(Target, CallerStack::PushedWord)) {
+      Callee->StackPopRequiresCallerWord = true;
+      Callee->PreservesImportBindings = false;
+      Callee->PreservesImportBindingsWithCallerWord = false;
+      Result.push_back(std::move(*Callee));
+    }
   }
   return Result;
 }

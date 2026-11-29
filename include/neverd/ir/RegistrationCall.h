@@ -68,6 +68,9 @@ struct RegistrationCalleeStackContract {
   /// The same normal-return effect needs the first four caller argument
   /// bytes to be readable. It supplies neither their value nor write access.
   bool PreservesImportBindingsWithCallerWord = false;
+  /// The returning stack adjustment itself needs four readable private bytes
+  /// at the caller's ESP and the live bindings recorded in RequiredImports.
+  bool StackPopRequiresCallerWord = false;
 };
 
 /// Runtime identity alone grants no frame effect. The state solver must bind

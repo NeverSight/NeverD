@@ -758,23 +758,29 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
           Boundary != Boundaries.end() && Boundary->second.first == Block.Id &&
           Boundary->second.second.Control == LowInstructionControl::Call) {
         const auto &Stack = *It->second;
-        const bool Bound =
+        const bool ImportsBound =
             !Op.Inputs[0].isConst() || After.Frame.ImportBindingsIntact ||
             (Op.Opcode == NdOp::CALL && Stack.RequiredImports.empty());
+        const bool WordBound =
+            ImportsBound &&
+            (Stack.StackPopRequiresCallerWord ||
+             Stack.PreservesImportBindingsWithCallerWord) &&
+            hasReadableCallerWord(After, Facts, Boundary->second.second, Op,
+                                  size_t(&Op - Block.Ops.data()));
+        const bool Bound =
+            ImportsBound && (!Stack.StackPopRequiresCallerWord || WordBound);
         if (Bound) {
           ImportedCall = Op.Opcode == NdOp::INDIR_CALL || Stack.ImportVeneer;
           PreserveImportBindings =
               Stack.PreservesImportBindings ||
-              (Stack.PreservesImportBindingsWithCallerWord &&
-               hasReadableCallerWord(After, Facts, Boundary->second.second, Op,
-                                     size_t(&Op - Block.Ops.data())));
+              (Stack.PreservesImportBindingsWithCallerWord && WordBound);
         }
         // A real call may explicitly restore its caller's ESP even after a
         // previous operation invalidated its nested import bindings.
         if (!CallSP &&
             (Bound ||
-             (Op.Opcode == NdOp::CALL && !Stack.ImportVeneer && JumpRuntime &&
-              JumpRuntime->OpaqueStack &&
+             (!Stack.StackPopRequiresCallerWord && Op.Opcode == NdOp::CALL &&
+              !Stack.ImportVeneer && JumpRuntime && JumpRuntime->OpaqueStack &&
               JumpRuntime->OpaqueStack(Op, WorkUsed) == Stack.StackPopBytes))) {
           LowOp Adjust;
           Adjust.Opcode = NdOp::INT_ADD;
