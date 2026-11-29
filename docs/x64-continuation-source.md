@@ -505,6 +505,45 @@ that holds for every possible setting of that capability. This includes a
 reserved bit, a feature excluded by the bound paging profile, and clearing PAE
 in long mode. A successful CR3 change takes effect on the next page walk.
 
+#### Offline Windows service dispatch
+
+The named paged return entry (`--func` or SDK) recognizes a linked Win64
+service wrapper automatically. For a selection of wrappers, pass
+`"dispatch_frames": true` to the multi-entry request. A true value requires
+every selected root to match. An explicit false value selects only the regions
+requested by the existing CFG options. The exporter verifies each wrapper
+against its original instruction bytes and includes each distinct dispatcher
+in the same selection wave. The named C entries still correspond to the
+requested wrappers. Other direct jumps follow the request's ordinary policy.
+
+For example, pass the following file to `--x64-continuation` together with
+`--func` for an original CPU with this paging width and MXCSR mask.
+
+```json
+{"profile":"kernel-events-v6","paging_address_bits":48,"mxcsr_mask":"0xffbf"}
+```
+
+Call the named entry with the original guest registers, paged memory context
+and instruction budget. The dispatcher reads thread state, descriptor limits,
+service-table words and stack arguments through the ordinary paged instruction
+bodies. The manifest lists the wrapper's selector, linkage and dispatcher.
+At a completed CALL, `neverd_x64_paged_transfer_v1` supplies the source PC and
+the target guest address. The source PC distinguishes a service call from an
+intermediate helper call. Interrupt-window events, faults and missing backing
+keep their usual resumption contracts. Service implementation and later return
+are separate from dispatch selection.
+
+For an audited jump, `jump_unwind_frames` identifies any complete enclosing
+PE x64 unwind record whose prologue describes a machine frame. It reports
+the owner of the saved PC and whether the frame contains an error-code word.
+When a V2 frame register locates the interrupted RIP, `saved_pc_slot` gives
+its V6 GPR index, signed displacement in bytes and operand width.
+A near jump creates no new return address. The ordinary stack-top value still
+comes from the current guest context. The jump remains an observable transfer.
+
+The [19041.6456 dispatch and machine-frame results](evidence/x64-offline-zw-dispatch-2026-11-29.json)
+cover both C routes, 46 service wrappers and six physical entries.
+
 ### Paged entry call views
 
 With `"paged_memory": true` and instruction debug disabled, function activation uses

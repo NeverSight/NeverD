@@ -2023,6 +2023,13 @@ segmented floating/aggregate or x86 assembly qword support.
 
 ## Physical dispatch wrappers
 
+Named paged entries recognize a verified dispatch frame automatically. The
+bulk `dispatch_frames` option selects every verified
+wrapper's encoded dispatcher once. Both C routes use the same guest-state
+instructions and completed-transfer receipt. At a paged jump stop, a complete
+enclosing PE machine-frame unwind record identifies the saved PC's owner.
+See [offline Windows service dispatch](../../../../docs/x64-continuation-source.md#offline-windows-service-dispatch).
+
 Canonical PE x64 dispatch wrappers now have an explicit native source bridge
 in both C routes. The wrapper's original register/stack transfer and selector
 stay in a naked Win64 body; a known service keeps its complete documented
