@@ -73,7 +73,7 @@ public static class Xcpt4Volumes {
         return $name
     }
 
-    $wanted = @([IO.Path]::GetFileName($exe), 'ucrtbase.dll', 'vcruntime140.dll')
+    $wanted = @([IO.Path]::GetFileName($exe), 'ucrtbase.dll', 'vcruntime140.dll', 'kernel32.dll', 'kernelbase.dll')
     $images = @{}
     foreach ($event in Get-WinEvent -Path $etl -Oldest) {
         if ($event.ProviderName -ne $provider -or $event.Id -ne 5) { continue }
