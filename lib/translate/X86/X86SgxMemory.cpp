@@ -262,7 +262,7 @@ llvm::Error X86SgxMemory::bindCET(X86SgxCETState State,
     return (Control & ~Allowed) || (Control & Tracker) == Tracker;
   };
   if (Running || !Features.cetMask() || Invalid(State.UserCET) ||
-      Invalid(System.SupervisorCET) || (System.InterruptSSPTable & 7) ||
+      Invalid(System.SupervisorCET) ||
       llvm::any_of(System.PrivilegeSSP, [](uint64_t P) { return P & 3; }) ||
       (!Features.ShadowStack &&
        (State.SSP || System.InterruptSSPTable ||

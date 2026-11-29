@@ -396,6 +396,14 @@ after checking the destination stack.
 SETSSBSY claims the supervisor token. CLRSSBSY clears it, resets the SSP
 and returns the invalid-token bit in CF. WRUSSD/Q accesses a user shadow
 page at CPL0 even with both shadow stacks disabled while CR4.CET is set.
+Guest RDMSR and WRMSR use the same seven CET register bindings, including
+when CR4.CET is clear. Original SYSENTER sets the supervisor SSP to zero
+and arms its IBT tracker. SYSEXITQ and SYSRETQ restore the user SSP from
+IA32_PL3_SSP. The hardware comparison checks the state before and after
+the handler's ENDBR64. A reserved control bit written by WRMSR raises
+#GP(0) at the original instruction.
+[Intel SDM volume 4, architectural CET registers](https://cdrdv2-public.intel.com/812401/335592-sdm-vol-4.pdf)
+
 The KVM comparison follows both results of CLRSSBSY and the exact bytes
 written by each operand width. HighC and LLVM-to-C preserve the CLRSSBSY
 address, segment override and flag result.

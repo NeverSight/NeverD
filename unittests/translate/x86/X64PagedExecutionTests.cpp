@@ -1058,6 +1058,7 @@ TEST_F(X64PagedExecutionTest, GeneratedInstructionsMatchOriginalCPU) {
 #include "X86ModeCETEventTests.inc"
 #include "X86ModeCETSupervisorTests.inc"
 #include "X86ModeCETReturnTests.inc"
+#include "X86ModeCETSystemTests.inc"
 #include "X86ModeSgxXStateTests.inc"
 #include "X86ModeSgxOperandTests.inc"
 #include "X86ModeSgxKeyPlatformTests.inc"

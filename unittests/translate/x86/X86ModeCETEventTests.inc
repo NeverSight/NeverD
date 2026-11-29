@@ -97,6 +97,8 @@ protected:
     ASSERT_EQ(Regs.rip, PC);
   }
   void supervisorTokenSequence(bool Original);
+  void systemTransfers(bool Original, bool Sysret);
+  void cetMSRs(bool Original);
   void farReturn(bool Outer, bool Original, bool BadShadow = false);
 
   enum class Path { Model, KVM, HighC, LLVM, Repair, BadReturn };

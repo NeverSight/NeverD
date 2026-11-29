@@ -933,6 +933,7 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
   };
   if (T.Event || T.Access.Status == X86PageWalkStatus::Exception)
     return DeliverInstructionEvent();
+  bool Sysret = false;
   const bool Partial =
       T.Repeated && Exit == uint64_t(X64PagedExit::RepeatContinue);
   if (Exit > uint64_t(X64ContinuationExitV1::Return) && !Partial) {
@@ -983,7 +984,14 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
       }
       using Result = detail::X64PagedRegisterResult;
       const auto Kind = detail::x64PagedRegisterTransfer(Bytes);
-      if (Kind == detail::X64PagedRegisterTransfer::Other || DebugSSBlocked)
+      // The mixed-mode driver supplies an empty debug bank even on a CPU
+      // without active debugging. A transfer only needs the debug profile
+      // when the instruction can observe or publish a debug effect.
+      const bool ActiveDebug =
+          DebugSSBlocked &&
+          (*DebugSSBlocked || SingleStep || DebugCTL ||
+           Options.Debug->PendingData || (Options.Debug->DR7 & 0x20ff));
+      if (Kind == detail::X64PagedRegisterTransfer::Other || ActiveDebug)
         return invalid("paged register transfer disagrees with instruction or "
                        "debug binding");
       const auto Outcome = detail::x64PagedRegisterResult(
@@ -997,9 +1005,9 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
             uint8_t(Outcome == Result::UndefinedOpcode ? 6 : 13), 0, {}};
         return DeliverInstructionEvent();
       }
-      Exit = uint64_t(Kind == detail::X64PagedRegisterTransfer::SysretQ
-                          ? X64ContinuationExitV1::PrivilegeReturn
-                          : X64ContinuationExitV1::Continue);
+      Sysret = Kind == detail::X64PagedRegisterTransfer::SysretQ;
+      Exit = uint64_t(Sysret ? X64ContinuationExitV1::PrivilegeReturn
+                             : X64ContinuationExitV1::Continue);
     }
   }
   if (T.EndBranch &&
@@ -1029,6 +1037,8 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
          T.RepeatAddressBytes, Bytes, Source, Destination,
          bool(T.RepeatRegisters & kX64PagedRepeatCompare), DebugCTL});
   }
+  if (Sysret)
+    detail::X86SgxExecution::fastSystemCET(Memory, CPL, false);
   if (T.EndBranch)
     detail::X86SgxExecution::completeEndBranch(Memory, T.CPL);
   State = Next;

@@ -111,6 +111,7 @@ bool X86SgxExecution::permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes,
   case X86_INS_IRETQ:
   case X86_INS_RETF:
   case X86_INS_RETFQ:
+  case X86_INS_SYSRETQ:
     return !EPC.active();
   case X86_INS_NOP:
   case X86_INS_MOV:
@@ -279,6 +280,70 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::executeRegister(
   }
   retireEnclaveLeaf(S, Bytes.size(), Out);
   return Out;
+}
+
+std::optional<uint64_t> X86SgxExecution::readCETMSR(const X86PagedMemory &M,
+                                                    uint32_t Index) {
+  const auto &E = *M.sgxMemory();
+  if (Index == UserCETMSR)
+    return E.CET->UserCET;
+  if (Index == SupervisorCETMSR)
+    return E.SystemCET.SupervisorCET;
+  if (!E.Features.ShadowStack)
+    return std::nullopt;
+  if (Index >= FirstSSPMSR && Index < InterruptTableMSR)
+    return E.SystemCET.PrivilegeSSP[Index - FirstSSPMSR];
+  if (Index == InterruptTableMSR && M.features().LongMode)
+    return E.SystemCET.InterruptSSPTable;
+  return std::nullopt;
+}
+
+bool X86SgxExecution::writeCETMSR(X86PagedMemory &M, uint32_t Index,
+                                  uint64_t Value) {
+  if (!readCETMSR(M, Index) ||
+      (M.features().LongMode
+           ? !llvm::isIntN(M.features().LA57 ? 57 : 48, int64_t(Value))
+           : Value > UINT32_MAX))
+    return false;
+  auto &E = *M.sgxMemory();
+  auto User = *E.CET;
+  auto System = E.SystemCET;
+  if (Index == UserCETMSR)
+    User.UserCET = Value;
+  else if (Index == SupervisorCETMSR)
+    System.SupervisorCET = Value;
+  else if (Index == InterruptTableMSR)
+    System.InterruptSSPTable = Value;
+  else
+    System.PrivilegeSSP[Index - FirstSSPMSR] = Value;
+  if (auto Error = E.bindCET(User, System)) {
+    llvm::consumeError(std::move(Error));
+    return false;
+  }
+  return true;
+}
+
+void X86SgxExecution::fastSystemCET(X86PagedMemory &M, uint8_t OldCPL,
+                                    bool Enter) {
+  if (!(M.controls().CR4 & (1u << 23)))
+    return;
+  auto &E = *M.sgxMemory();
+  auto &User = *E.CET;
+  auto &System = E.SystemCET;
+  if (Enter) {
+    if (E.cetControl(OldCPL) & X86SgxCETState::Shadow)
+      System.PrivilegeSSP[3] = M.controls().EFER & 0x400
+                                   ? uint64_t(llvm::SignExtend64(
+                                         User.SSP, M.features().LA57 ? 57 : 48))
+                                   : uint32_t(User.SSP);
+    if (System.SupervisorCET & X86SgxCETState::Shadow)
+      User.SSP = 0;
+    if (System.SupervisorCET & X86SgxCETState::IBT)
+      System.SupervisorCET =
+          (System.SupervisorCET & ~X86SgxCETState::Suppress) |
+          X86SgxCETState::Tracker;
+  } else if (User.UserCET & X86SgxCETState::Shadow)
+    User.SSP = System.PrivilegeSSP[3];
 }
 
 void X86SgxExecution::completeEndBranch(X86PagedMemory &M, uint8_t CPL) {
