@@ -192,31 +192,46 @@ std::optional<Range> IndexedReadBlock::indexRange(MedVar V, int Before) const {
   return std::nullopt;
 }
 
+std::optional<IndexedReadBlock::IndexedRange>
+IndexedReadBlock::sourceRange(const Address &Read, unsigned J,
+                              uint16_t Bytes) const {
+  if (!Read.Exact || !Read.Index || !Bytes)
+    return std::nullopt;
+  const MedOp &D = *Read.Index;
+  const bool Sub = D.Opcode == NdOp::INT_SUB;
+  if (J > (Sub ? 0u : 1u))
+    return std::nullopt;
+  const MedVar &Index = D.Inputs[1 - J];
+  if (Index.Size != D.Output.Size || D.Inputs[J].Size != Index.Size)
+    return std::nullopt;
+  const auto R = indexRange(Index, Read.Before);
+  if (!R)
+    return std::nullopt;
+  const auto Base = address(D.Inputs[J], Read.Before);
+  if (!Base || !Base->Exact || Ambiguous.count(keyOf(Base->Base)))
+    return std::nullopt;
+  const auto Bias = checkedStackOffset(Base->Offset, Read.Offset, false);
+  if (!Bias)
+    return std::nullopt;
+  const auto First = checkedStackOffset(*Bias, Sub ? R->Max : R->Min, Sub);
+  auto Last = checkedStackOffset(*Bias, Sub ? R->Min : R->Max, Sub);
+  if (Last)
+    Last = checkedStackOffset(*Last, Bytes - 1, false);
+  if (!First || !Last)
+    return std::nullopt;
+  return IndexedRange{Base->Base, {*First, *Last}};
+}
+
 bool IndexedReadBlock::written(const Address &Read, uint16_t Bytes,
                                int LastWrite) const {
   if (LastWrite < 0 || !Read.Exact || !Read.Index || !Bytes)
     return false;
-  const MedOp &D = *Read.Index;
-  const bool Sub = D.Opcode == NdOp::INT_SUB;
-  for (unsigned J = 0; J < (Sub ? 1u : 2u); ++J) {
-    const MedVar &Index = D.Inputs[1 - J];
-    if (Index.Size != D.Output.Size || D.Inputs[J].Size != Index.Size)
+  for (unsigned J = 0; J < (Read.Index->Opcode == NdOp::INT_SUB ? 1u : 2u);
+       ++J) {
+    const auto Range = sourceRange(Read, J, Bytes);
+    if (!Range)
       continue;
-    const auto R = indexRange(Index, Read.Before);
-    if (!R)
-      continue;
-    const auto Base = address(D.Inputs[J], Read.Before);
-    if (!Base || !Base->Exact || Ambiguous.count(keyOf(Base->Base)))
-      continue;
-    const auto Bias = checkedStackOffset(Base->Offset, Read.Offset, false);
-    if (!Bias)
-      continue;
-    const auto First = checkedStackOffset(*Bias, Sub ? R->Max : R->Min, Sub);
-    auto Last = checkedStackOffset(*Bias, Sub ? R->Min : R->Max, Sub);
-    if (Last)
-      Last = checkedStackOffset(*Last, Bytes - 1, false);
-    if (!First || !Last)
-      continue;
+    const auto [First, Last] = Range->Offsets;
     llvm::SmallVector<Write, 4> Writes;
     unsigned Alignments = 1;
     const int Stop = std::max(
@@ -235,19 +250,20 @@ bool IndexedReadBlock::written(const Address &Read, uint16_t Bytes,
           !literal(*Value, At))
         break;
       const auto Origin = address(*Dest, At);
-      if (!Origin || !Origin->Exact || !sameReadValue(Base->Base, Origin->Base))
+      if (!Origin || !Origin->Exact ||
+          !sameReadValue(Range->Base, Origin->Base))
         break;
       if (Part)
         Alignments = std::max<unsigned>(Alignments, Part->Bytes);
       Writes.push_back({Origin->Offset, Value->Size, Part});
       // Most native word initializers need just the most recent store.
-      if (!Part && Writes.size() == 1 && Origin->Offset <= *First &&
-          *Last >= *First &&
-          uint64_t(*Last) - uint64_t(Origin->Offset) < Value->Size)
+      if (!Part && Writes.size() == 1 && Origin->Offset <= First &&
+          Last >= First &&
+          uint64_t(Last) - uint64_t(Origin->Offset) < Value->Size)
         return true;
     }
     if (!Writes.empty() &&
-        covers(Writes, {*First, *Last}, Alignments, archLittleEndian(Target)))
+        covers(Writes, Range->Offsets, Alignments, archLittleEndian(Target)))
       return true;
   }
   return false;
@@ -260,15 +276,20 @@ bool IndexedReadBlock::sameReturnedAddress(const MedVar &Dest, int Store,
   // A successful user store is in Linux n32's signed-word address range.
   // Equal low words identify that address only if the full returned GPR is
   // also a sign-extended word. A user-controlled high half cannot qualify.
-  const MedVar Carrier = Result;
-  int Before = Return;
+  return signExtendedWord(Result, Return) &&
+         sameAddress(Dest, Store, Result, Return);
+}
+
+bool IndexedReadBlock::signExtendedWord(MedVar Result, int Before) const {
+  if (Result.Size != 8)
+    return false;
   for (unsigned I = 0; I < limits::safety::kIndexedReadMaxValueSteps; ++I) {
     const MedOp *D = definition(Result, Before);
     if (!D)
       break;
     if (D->Opcode == NdOp::INT_SEXT && D->NumInputs == 1 &&
         D->Inputs[0].Size == 4)
-      return sameAddress(Dest, Store, Carrier, Return);
+      return true;
     if (D->Opcode != NdOp::COPY || D->NumInputs != 1 || D->Inputs[0].Size != 8)
       break;
     Result = D->Inputs[0];

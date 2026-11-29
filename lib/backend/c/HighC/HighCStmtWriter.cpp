@@ -824,13 +824,26 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       OS << callStatementText(*Stmt.Val) << "\n";
       break;
     }
+    // A call read through an integer view, `(uint32_t)f()`, is the call
+    // where it returns nothing or never returns: C converts no void
+    // expression, and nothing after a call that never returns reads it.
+    const HighExpr *VoidCall = Stmt.Val.get();
+    if (const HighExpr *Viewed = peelIntegerViewOps(VoidCall);
+        Viewed && Viewed != VoidCall && Viewed->Kind == ExprKind::Call &&
+        (knownVoidCall(*Viewed) || isNoreturnCallExpr(*Viewed)))
+      VoidCall = Viewed;
+    if (VoidCall != Stmt.Val.get() && isNoreturnCallExpr(*VoidCall)) {
+      emitIndent(Indent);
+      OS << callStatementText(*VoidCall) << "\n";
+      break;
+    }
     // A callee declared to return nothing leaves no value in the result
     // register. Keep the call; unknown-only carriers are diagnosed by their
     // observers and mixed carriers transport the availability flag above.
-    if (knownVoidCall(*Stmt.Val) &&
+    if (knownVoidCall(*VoidCall) &&
         (Stmt.Dst->Kind == ExprKind::Var || Stmt.Dst->Kind == ExprKind::Phi)) {
       emitIndent(Indent);
-      OS << callStatementText(*Stmt.Val) << "\n";
+      OS << callStatementText(*VoidCall) << "\n";
       const std::string Dest = varName(Stmt.Dst->Var);
       const std::string Printed = printedForwardedVar(Dest, 0);
       if (!UnknownOnlyNames.count(Dest) &&
@@ -1945,7 +1958,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
        << ") recovered from the call-site table */\n";
     emitIndent(Indent);
     OS << "{\n";
-    writeStmtsIsolated(Stmt.Body, Indent + 1);
+    // A try body like any other: a trailing goto to what follows the region
+    // is left out, as goto-target collection leaves its label out.
+    writeTryBody(Stmt.Body, Indent + 1);
     emitIndent(Indent);
     OS << "}\n";
     // Every clause of an Itanium region enters the same landing pad, which is

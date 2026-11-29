@@ -38664,9 +38664,9 @@ TEST(HighCPointerAddresses, ACatchContinuationFollowsItsTry) {
       << Attached;
 }
 
-/// \p Entry of the Windows x64 corpus image \p Probe, printed as C without a
-/// source dialect: handlers are functions of their own and each try is the
-/// region the runtime dispatches.  Empty when the corpus is not configured.
+/// \p Entry of the corpus image \p Probe, printed as C without a source
+/// dialect: handlers are functions of their own and each try is the region
+/// the runtime dispatches.  Empty when the corpus is not configured.
 static std::string cxxProbeFunction(const char *Probe, va_t Entry) {
   if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
     return {};
@@ -38819,6 +38819,66 @@ TEST(HighCPointerAddresses, ARustPanicContinuationKeepsItsCode) {
       "L_140005D9D: /* catch continuation: the runtime resumes here */");
   ASSERT_NE(Label, std::string::npos) << Source;
   EXPECT_NE(Source.find("= 0x65;", Label), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, AnI386CRTCallTakesItsCNamesPrototype) {
+  // i386 COFF links the Universal CRT's `_set_app_type` as `__set_app_type`,
+  // the C name of msvcrt's setter.  The prototype looked up by that spelling
+  // took an int, which conflicts with corecrt_startup.h's enum parameter, so
+  // no 32-bit MSVC or clang-cl probe compiled.
+  const std::string Source =
+      cxxProbeFunction("corpus/windows-eh/clang-cl/x86/native/gs/o0/abi-probe/"
+                       "cxx_eh_probe-clang-cl-x86-native-gs-o0.exe",
+                       0x401B52);
+  if (Source.empty())
+    GTEST_SKIP() << "windows-eh corpus is not configured";
+  EXPECT_NE(Source.find("extern void _set_app_type(enum _crt_app_type);"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("_set_app_type(int32_t)"), std::string::npos) << Source;
+}
+
+TEST(HighCPointerAddresses, ARegisterPairRecordReadsItsLowMember) {
+  // An indirect call returns a record of RAX and RDX, and the caller reads
+  // RAX: the low eight bytes of the record are its first member.  C converts
+  // no record to an integer, and `(uint64_t)t59` did not compile.
+  const std::string Source =
+      cxxProbeFunction("corpus/rust-eh/x86_64-unknown-linux-gnu/abort/o0/bin/"
+                       "rust_eh_probe-x86_64-unknown-linux-gnu-abort-o0",
+                       0x2B52C);
+  if (Source.empty())
+    GTEST_SKIP() << "rust-eh corpus is not configured";
+  EXPECT_TRUE(std::regex_search(
+      Source, std::regex(R"(struct nd_record_r2_u64_u32_e (t[0-9_]+);)")))
+      << Source;
+  EXPECT_TRUE(
+      std::regex_search(Source, std::regex(R"(= \((t[0-9_]+)\)\.field_0;)")))
+      << Source;
+  EXPECT_FALSE(
+      std::regex_search(Source, std::regex(R"(\(uint64_t\)t[0-9_]+;)")))
+      << Source;
+}
+
+TEST(HighCPointerAddresses, AnItaniumTryJumpsToNoMissingLabel) {
+  // The try of `cxx_eh_probe_return_from_try` ends in a jump to the code
+  // right after its region.  Goto-target collection left that jump's label
+  // out, as a try body's trailing jump to where it falls through prints as
+  // nothing, but the Itanium region printed every statement of its body:
+  // `goto L_392C;` and no `L_392C:`, which no compiler takes.
+  const std::string Source =
+      cxxProbeFunction("corpus/cxx-itanium-eh/clang/x86_64-linux-gnu/o0/"
+                       "symtab/exe/cxx_eh_probe-clang-x86_64-linux-gnu-o0-"
+                       "symtab",
+                       0x38E0);
+  if (Source.empty())
+    GTEST_SKIP() << "cxx-itanium-eh corpus is not configured";
+  ASSERT_NE(Source.find("/* Itanium try ["), std::string::npos) << Source;
+  const std::regex Goto(R"(goto (L_[0-9A-F]+);)");
+  for (auto It = std::sregex_iterator(Source.begin(), Source.end(), Goto);
+       It != std::sregex_iterator(); ++It)
+    EXPECT_NE(Source.find("\n" + (*It)[1].str() + ":"), std::string::npos)
+        << (*It)[1].str() << "\n"
+        << Source;
 }
 
 TEST(LLVMCPointerAddresses, CorpusCalleeSavesStayOutOfTheFrame) {

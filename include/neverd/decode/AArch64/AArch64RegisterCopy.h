@@ -77,6 +77,21 @@ fullWidthRegisterTransfer(const DecodedInsn &I) {
       Right.type == AARCH64_OP_REG && D.operands[3].type == AARCH64_OP_IMM &&
       D.operands[3].imm == 0)
     return From(Right.reg);
+  // A zero product leaves the full accumulator unchanged, including in
+  // widening operations whose multiplicands use the W view.
+  if (D.op_count == 4 && Right.type == AARCH64_OP_REG &&
+      D.operands[3].type == AARCH64_OP_REG) {
+    switch (I.Id) {
+#define NEVERD_A64_ZERO_PRODUCT(Name, Zero)                                    \
+  case AARCH64_INS_##Name:                                                     \
+    if (Left.reg == AARCH64_REG_##Zero || Right.reg == AARCH64_REG_##Zero)     \
+      return From(D.operands[3].reg);                                          \
+    return std::nullopt;
+#include "neverd/decode/AArch64/AArch64RegisterCopy.def"
+    default:
+      return std::nullopt;
+    }
+  }
   if (D.op_count != 3)
     return std::nullopt;
   const bool Add = I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS;
@@ -87,16 +102,22 @@ fullWidthRegisterTransfer(const DecodedInsn &I) {
     return From(Left.reg);
   if (Right.type != AARCH64_OP_REG)
     return std::nullopt;
-  if (I.Id == AARCH64_INS_CSEL) {
+  switch (I.Id) {
+  case AARCH64_INS_CSEL:
+  case AARCH64_INS_CSINC:
+  case AARCH64_INS_CSINV:
+  case AARCH64_INS_CSNEG:
     if (D.cc == AArch64CC_AL || D.cc == AArch64CC_NV)
       return From(Left.reg);
-    if (Wide(Left.reg) && Wide(Right.reg))
+    if (I.Id == AARCH64_INS_CSEL && Wide(Left.reg) && Wide(Right.reg))
       return RegisterTransfer{Dest, Left.reg, Right.reg};
     return std::nullopt;
+  default:
+    break;
   }
   // Shifting or extending the zero operand leaves it zero.
   if ((Right.reg == AARCH64_REG_XZR || Right.reg == AARCH64_REG_WZR) &&
-      (AddSub || OrXor))
+      (AddSub || OrXor || I.Id == AARCH64_INS_BIC || I.Id == AARCH64_INS_BICS))
     return From(Left.reg);
   if (!Plain(Right))
     return std::nullopt;
