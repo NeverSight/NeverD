@@ -190,7 +190,8 @@ executed on each path before updating assembly expectations.
    - For a pre-main read burst, record the PID and Mach time interval so file
      I/O events can be matched to the same launch. Use `--entry-files` to
      compare private SDK, executable and dependency pages against the mapped
-     system cache. Isolate one file at a time and verify its starting residency.
+     system cache. Identify shared-cache images by both install path and Mach-O
+     UUID. Isolate one file at a time and verify its starting residency.
      Keep first library validation separate from a validated file with cold pages.
      When grouping initializer code, compare the ordered initializer targets,
      local code symbols and exports in the linked binaries. Measure the full

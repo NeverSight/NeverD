@@ -175,6 +175,13 @@ reads to a particular launch, correlate a file-backed kernel trace with its
 recorded PID and birth-to-entry Mach ticks from the same boot. Each row
 includes the number of milliseconds per tick.
 
+To identify the images present at startup, capture `DYLD_PRINT_LIBRARIES`
+on a separate run while the child waits at the `main` entry marker. Match
+each shared-cache image by install path and Mach-O UUID in the active cache's
+image-text table. Different install paths can share a UUID. The mapping that
+contains the recorded `__TEXT` range identifies the cache file for that code.
+[dyld cache format](https://github.com/apple-oss-distributions/dyld/blob/dyld-1286.10/include/mach-o/dyld_cache_format.h)
+
 A separate `DYLD_PRINT_SEGMENTS` trace can time the SDK's segment mappings.
 In Apple's dyld, the SDK's `Mapping` line follows library validation and each
 segment line follows its mapping. Verbose logging changes launch time, so
