@@ -3046,6 +3046,11 @@ they do not qualify native execution or standalone cache reconstruction.
 `NeverDDebugInfoTests` rejects automatic container companion discovery while
 retaining explicit per-image debug-file diagnostics.
 
+`HighCPointerAddresses.ACatchContinuationFollowsItsTry` prints an MSVC x64
+FH3 function whose catch continuation lies in the try's IP state: the region
+ends at the continuation, and the reload of the slot the handler wrote is
+returned after the throw; with the handlers attached the try still leaves for
+the continuation's label.
 `HighCPointerAddresses.AnArrayAccessedWholeGoesThroughAScalar` loads and
 stores eight bytes over a `[2]uint32` member and runs the C: both go through
 `(*(uint64_t*)&m->sigmask)`; it fails where the member is assigned or read as

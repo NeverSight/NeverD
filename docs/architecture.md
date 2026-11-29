@@ -9886,6 +9886,15 @@ funclet's continuation tail back to a state of that try. The funclet gets no
 region of it, and the fallback view of a function under an IP-to-state map
 lists only the try blocks holding its own states and the cleanups those states
 run.
+The code a catch handler returns to is outside the try too, though MSVC leaves
+it in the try's state when it cannot throw (a reload and a RET). An x64 try,
+and every scope nested in it, ends where a continuation the lifter entered
+with the handler's frame begins, when only that continuation enters the code
+after it (`endCxxScopesAtCatchContinuations`). The region had held that code
+after the throw, where C reaches nothing, and the return synthesized after the
+try read a value nothing set. A continuation only an FH4 table names is lifted
+at the entry's stack pointer, so its frame reads would name the wrong slots;
+it keeps its old place.
 The fixed LLVM C++ prologue has its own COFF decoder. It authenticates the
 saved-register prefix, allocation, all node fields and six-byte FS publication.
 `RegistrationChainInfo` owns translation from runtime EBP to the source frame;

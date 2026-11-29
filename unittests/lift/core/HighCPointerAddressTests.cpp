@@ -38607,6 +38607,63 @@ TEST(HighCPointerAddresses, CorpusCalleeSavesAreNotStoresOfLaterArguments) {
   EXPECT_EQ(Source.find("= arg3;"), std::string::npos) << Source;
 }
 
+TEST(HighCPointerAddresses, ACatchContinuationFollowsItsTry) {
+  // MSVC leaves the code a catch handler returns to in the state of the try
+  // when that code cannot throw: `mov eax, [rsp+50h]; add rsp, 48h; ret`
+  // at 0x14000126E, after the `_CxxThrowException` the try ends with. The
+  // try region held it after the throw, where C reaches nothing, and the
+  // return synthesized after the try read a t25 nothing set. The region now
+  // ends there, and the reload of the slot the handler wrote follows it.
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    GTEST_SKIP() << "windows-eh corpus root is not configured";
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh/msvc/vs2019/x86_64/fh3/gs/o2/"
+                    "abi-probe/cxx_eh_probe-msvc-x86_64-fh3-gs-o2.exe";
+  if (!std::filesystem::exists(Path))
+    GTEST_SKIP() << Path.string() << " is missing";
+  constexpr va_t Entry = 0x140001240;
+  BinaryLoadOptions Opts;
+  Opts.OnlyFunctionEntries.insert(Entry);
+  auto Img = loadBinary(Path, Opts);
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  // C without a source dialect prints the handlers as functions of their
+  // own and the try as the region the runtime dispatches.
+  llvm::LLVMContext Ctx;
+  PipelineOptions Pipe;
+  Pipe.EmitDumpOutput = false;
+  Pipe.OnlyFunctionEntries.insert(Entry);
+  const auto Result = Pipeline().run(*Img, Ctx, Pipe);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Func =
+      std::find_if(Result.HighFuncs.begin(), Result.HighFuncs.end(),
+                   [&](const HighFunc &F) { return F.Entry == Entry; });
+  ASSERT_NE(Func, Result.HighFuncs.end());
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.StructuredExceptionSyntax = false;
+  Options.TheArch = Img->Arch;
+  Options.Format = Img->Format;
+  Options.Image = &*Img;
+  ASSERT_TRUE(HighCEmitter().emit({*Func}, OS, Options));
+  OS.flush();
+  EXPECT_NE(Source.find("region [0x140001268, 0x14000126E)"), std::string::npos)
+      << Source;
+  const size_t Throw = Source.find("_CxxThrowException((uintptr_t)");
+  const size_t Return = Source.find("return stack_storage.var_8;");
+  ASSERT_NE(Throw, std::string::npos) << Source;
+  ASSERT_NE(Return, std::string::npos) << Source;
+  EXPECT_LT(Throw, Return) << Source;
+  EXPECT_EQ(Source.find("return t25;"), std::string::npos) << Source;
+  // With its handlers' bodies attached, the try still leaves for the
+  // continuation, as it did.
+  const std::string Attached = highcOnlyFunction(*Img, Entry);
+  EXPECT_NE(Attached.find("goto L_14000126E;"), std::string::npos) << Attached;
+  EXPECT_NE(Attached.find("return stack_storage.var_8;"), std::string::npos)
+      << Attached;
+}
+
 TEST(LLVMCPointerAddresses, CorpusCalleeSavesStayOutOfTheFrame) {
   // `mov [rsp+10h], rbx` and `push rdi` save the caller's registers.  The
   // LLVM-C view, like HighC, leaves those saves out of its frame.
