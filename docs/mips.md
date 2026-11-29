@@ -230,6 +230,22 @@ record different repository URLs there. Use the original driver in that
 case as well. The second driver links the replacement. By
 default both links use `--linker-path`.
 
+A shorter LLD producer string can shrink `.comment` and move the section
+table. If the first load segment includes the ELF header, this changes
+`e_shoff` even when the function is the only code that changed. For an
+inplace update, the original link map gives the position and size to reserve
+for `.comment`. This o32 layout reserves the original 267-byte section
+following `.mdebug.abi32`.
+
+```ld
+SECTIONS { .comment 0 : { *(.comment) . = MAX(., 267); } }
+INSERT AFTER .mdebug.abi32;
+```
+
+The original linker must still reproduce the entire input ELF with this
+layout. The new linker keeps its own producer string. A longer string
+can still move the section table and fail the inplace check.
+
 In `section` mode, `sectionLayout` must place the function in the named
 executable output section at a range disjoint from its original range. The
 function can grow, and LLD resolves the callers. The layout can move the

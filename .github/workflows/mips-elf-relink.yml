@@ -60,6 +60,8 @@ jobs:
           - {os: windows-latest, cc: clang-cl, cxx: clang-cl}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 220
+    env:
+      LLVM_FORK_URL: https://github.com/NeverSight/llvm-project
     defaults:
       run:
         shell: bash
@@ -108,6 +110,7 @@ jobs:
           CXX: ${{ matrix.cxx }}
         run: |
           test "$(git -C toolchain-src rev-parse HEAD)" = "$(git rev-parse HEAD:third_party/llvm-project)"
+          git -C toolchain-src remote set-url origin "$LLVM_FORK_URL"
           args=()
           if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DLLVM_USE_LINKER=lld); fi
           cmake -S toolchain-src/llvm -B build-tools -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -140,6 +143,7 @@ jobs:
           git rev-parse HEAD:third_party/llvm-project > products/llvm.txt
           build-tools/bin/clang$suffix --version | tee products/clang.txt
           build-tools/bin/ld.lld$suffix --version | tee products/linker.txt
+          grep -F "$LLVM_FORK_URL $(cat products/llvm.txt)" products/linker.txt
           python - <<'PY'
           from pathlib import Path
           revision = Path("products/llvm.txt").read_text().strip()
@@ -199,6 +203,11 @@ jobs:
               r14) revision="$LLVM_R14" ;;
               r13) revision="$LLVM_R13" ;;
             esac
+            # r21 originals produced by a .git checkout have a longer linker
+            # string in .comment. Exercise that upgrade with the actual fork.
+            producer_url="$LLVM_FORK_URL"
+            if [[ "$release" == r21 ]]; then producer_url+=".git"; fi
+            git -C toolchain-src remote set-url origin "$producer_url"
             git -C toolchain-src fetch --no-tags --depth 1 origin "$revision"
             git -C toolchain-src checkout --detach "$revision"
             cmake -S toolchain-src/llvm -B build-tools
@@ -208,11 +217,11 @@ jobs:
             root="products/from-$release"
             mkdir -p "$root"
             build-tools/bin/ld.lld$suffix --version | tee "$root/linker.txt"
-            grep -F "$revision" "$root/linker.txt"
+            grep -F "$producer_url $revision" "$root/linker.txt"
             args=(--neverd "build-check/bin/neverd$suffix" --original-tools build-tools/bin --tools current-tools)
             if [[ -n "$c_calls" ]]; then
               build-tools/bin/clang$suffix --version | tee "$root/clang.txt"
-              grep -F "$revision" "$root/clang.txt"
+              grep -F "$producer_url $revision" "$root/clang.txt"
               python scripts/check_mips_elf_relink.py upgrade --root "$root-c" --c-calls "$c_calls" "${args[@]}"
             fi
             if [[ "$release" == r19 || "$release" == r20 || "$release" == r21 ]]; then

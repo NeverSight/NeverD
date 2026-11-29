@@ -116,6 +116,27 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
             encode(output / "products.json", summary)
 
 
+def preserve_comment_extent(layout, link_map):
+    # The section-table offset is part of the loaded ELF header. Keep the
+    # original .comment position and extent when a newer producer string is shorter.
+    with link_map.open(encoding="utf-8") as lines:
+        output_column = next(lines).index("Out")
+        previous = None
+        for line in lines:
+            name = line[output_column:].rstrip()
+            if not name.startswith("."):
+                continue
+            if name == ".comment" and previous:
+                size = int(line[:output_column].split()[2], 16)
+                reserved = layout.with_name("inplace-reserved.ld")
+                reserved.write_text(
+                    layout.read_text() +
+                    f"SECTIONS {{ .comment 0 : {{ *(.comment) . = MAX(., {size}); }} }} INSERT AFTER {previous};\n")
+                return reserved
+            previous = name
+    raise ValueError("missing .comment or preceding output section in the C++ fixture link map")
+
+
 def link_typed_cxx(args, build, out, original_lld=None):
     original_lld = original_lld or args.lld
     objects = ["support.o", "calc.o", "crt-last.o"]
@@ -123,9 +144,16 @@ def link_typed_cxx(args, build, out, original_lld=None):
                     layout="inplace.ld", sectionLayout="section.ld", section=".calc.update")
     manifest_path = build / "relink.json"
     original = out / "original.elf"
-    run([original_lld, "-static", "-T", build / "inplace.ld", "-o", original, *(build / obj for obj in objects)])
+    inplace = build / "inplace.ld"
+    original_map = build / "original.map"
+    upgrading = original_lld != args.lld
+    run([original_lld, "-static", "-T", inplace, *([f"-Map={original_map}"] if upgrading else []),
+         "-o", original, *(build / obj for obj in objects)])
+    if upgrading:
+        inplace = preserve_comment_extent(inplace, original_map)
+        manifest["layout"] = inplace.name
     command = [args.neverd, "patch", original, f"--relink={manifest_path}", f"--linker-path={args.lld}"]
-    if original_lld != args.lld:
+    if upgrading:
         command.append(f"--original-linker-path={original_lld}")
     for case, mode, replacement in (("section", "section", "updated.o"), ("inplace", "inplace", "updated.o"),
                                     ("outer-catch", "section", "outer.o")):
@@ -133,7 +161,7 @@ def link_typed_cxx(args, build, out, original_lld=None):
         output = out / (case + ".elf")
         run([*command, f"--mode={mode}", "-o", output])
         reference = build / "direct.elf"
-        run([args.lld, "-static", "-T", build / (mode + ".ld"), "-o", reference,
+        run([args.lld, "-static", "-T", inplace if mode == "inplace" else build / "section.ld", "-o", reference,
              build / "support.o", build / replacement, build / "crt-last.o"])
         if digest(output) != digest(reference):
             raise ValueError(f"{out.name}/{case}: output differs from the independent full link")
