@@ -15,6 +15,7 @@
 #include "X64FunctionCallSites.h"
 #include "X64FunctionCalls.h"
 #include "X64FunctionContext.h"
+#include "X64PagedDispatchFrames.h"
 #include "X64RtmAbortRegions.h"
 #include "X64RtmCapture.h"
 #include "X64RtmRegions.h"
@@ -83,6 +84,7 @@ struct Request {
   bool Entries = false;
   bool FollowInternalCalls = false;
   bool FollowDirectJumps = false;
+  bool DispatchFrames = false;
   bool NativeRtmAbortRegions = false;
   X64RtmAbortSelection RtmSteps;
   std::optional<llvm::json::Object> XbeginFaultReceipt;
@@ -132,6 +134,7 @@ llvm::Expected<Request> readRequest(llvm::json::Value &Binding, va_t ImageBase,
                                               "follow_internal_calls",
                                               "function_context",
                                               kX64ReturnStackEvents,
+                                              kX64PagedDispatchFrames,
                                               "function_calls",
                                               "pause_call_sites",
                                               "follow_direct_jumps",
@@ -240,6 +243,7 @@ llvm::Expected<Request> readRequest(llvm::json::Value &Binding, va_t ImageBase,
       {"follow_internal_calls", &Result.FollowInternalCalls},
       {"function_context", &Result.FunctionContext},
       {kX64ReturnStackEvents, &Options.PagedReturnStackEvents},
+      {kX64PagedDispatchFrames, &Result.DispatchFrames},
       {"pause_call_sites", &Result.PauseCallSites},
       {"follow_direct_jumps", &Result.FollowDirectJumps}};
   if (const auto *Value = Object->get("uiret_restores_uif")) {
@@ -346,6 +350,8 @@ llvm::Expected<Request> readRequest(llvm::json::Value &Binding, va_t ImageBase,
   Result.Entries = Object->get("entries") != nullptr;
   if (Object->get("follow_direct_jumps") && !Result.Entries)
     return invalid("follow_direct_jumps requires entries");
+  if (Result.DispatchFrames && !Options.PagedReturnStackEvents)
+    return invalid("dispatch_frames requires return_stack_events");
   if (Options.PagedReturnStackEvents &&
       (!Result.Entries || !Options.PagedMemory || Options.ScheduledEvents ||
        Result.FunctionContext))
@@ -752,6 +758,16 @@ exportContinuation(const BinaryImage &Image, llvm::StringRef RequestJSON,
   llvm::json::Array Regions;
   std::set<va_t> TransferJumps;
   std::vector<va_t> Addresses = Request->Addresses;
+  llvm::json::Array DispatchFrames;
+  if (Request->DispatchFrames ||
+      (ReturnStackEntry &&
+       !Binding->getAsObject()->get(kX64PagedDispatchFrames))) {
+    auto Frames = selectX64PagedDispatchFrames(
+        Image, Request->Addresses, Addresses, Request->DispatchFrames);
+    if (!Frames)
+      return Frames.takeError();
+    DispatchFrames = std::move(*Frames);
+  }
   if (Request->Entries) {
     auto Selection = selectX64SpecialRegions(
         Image, Addresses, Request->Options, Request->CalleeDepth,
@@ -1045,9 +1061,20 @@ typedef struct neverd_x64_event_v1 {
         Request->FunctionContext, CallSitePauses,
         Request->Options.PagedReturnStackEvents ? &TransferJumps : nullptr,
         UseLLVM);
-    if (Request->Options.PagedReturnStackEvents)
-      ReturnStackContract = emitX64ReturnStackEntries(
-          OS, Request->Addresses, TransferJumps, Request->Options.PagedDebug);
+    if (Request->Options.PagedReturnStackEvents) {
+      ReturnStackContract =
+          emitX64ReturnStackEntries(OS, Image, Request->Addresses,
+                                    TransferJumps, Request->Options.PagedDebug);
+      if (!DispatchFrames.empty()) {
+        OS << "\nextern uint64_t neverd_x64_paged_transfer_v1("
+              "uint8_t *context, uint64_t *instruction, uint64_t *target, "
+              "uint64_t *sp, uint64_t *rax);\n";
+        (*ReturnStackContract)[kX64PagedDispatchFrames] =
+            std::move(DispatchFrames);
+        (*ReturnStackContract)["transfer_receipt"] =
+            "neverd_x64_paged_transfer_v1";
+      }
+    }
   } else {
     if (Request->FunctionContext)
       emitX64FunctionContext(OS, Version, Request->Addresses);

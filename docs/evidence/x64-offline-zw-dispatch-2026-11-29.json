@@ -1,0 +1,132 @@
+{
+  "image": {
+    "name": "ntoskrnl.exe",
+    "version": "10.0.19041.6456",
+    "sha256": "563f486f45853248e54b3ee800d6b19289101c6cca15e0e3fa11a70452b5ce91",
+    "pdb": {
+      "sha256": "b06e15ab4cbcb75bc5f85880b0554a0978b58cae521f6f8f2847ead8fc2e87f8",
+      "image_rsds_guid": "F57E740B-088E-5056-E8AF-0772F1CC5BEB",
+      "image_rsds_age": 1,
+      "matches_microsoft_symbol_server_image_key": true,
+      "independently_resolved_public_symbols": 48
+    }
+  },
+  "baseline_commit": "b2506b3f002b4b163a60a807a7175ce356ac872c",
+  "routes": [
+    "HighC",
+    "LLVM-to-C"
+  ],
+  "services": {
+    "roots": 46,
+    "baseline_without_jump_following": 460,
+    "dispatcher": "KiServiceInternal",
+    "dispatcher_va": "0x140410f80",
+    "additional_original_instructions": 410,
+    "selected_instructions": 870,
+    "separate_named_exports_per_route": 46,
+    "named_entry_instructions": 420,
+    "all_input_selectors_and_relative_targets_match_image": true,
+    "shared_dispatcher_regions": 1,
+    "original_instruction_checks_per_route": {
+      "conditional_branch_outcome": 62,
+      "linkage": 46,
+      "selector": 46,
+      "dispatcher": 46,
+      "unsigned_limit": 5,
+      "signed_entry": 4,
+      "missing_memory": 1,
+      "signed_displacement": 2,
+      "argument_copy_landing": 16,
+      "stack_argument_load": 14,
+      "stack_argument_store": 14,
+      "service_address": 2,
+      "service_target_register": 1,
+      "guest_call_event": 3
+    }
+  },
+  "physical": {
+    "roots": [
+      {
+        "entry": "0x140400a00",
+        "instructions": 1871,
+        "regions": 88,
+        "jump_reached": true
+      },
+      {
+        "entry": "0x1404053c0",
+        "instructions": 1443,
+        "regions": 80,
+        "jump_reached": false
+      },
+      {
+        "entry": "0x140411000",
+        "instructions": 2330,
+        "regions": 117,
+        "jump_reached": false
+      },
+      {
+        "entry": "0x140401210",
+        "instructions": 1869,
+        "regions": 88,
+        "jump_reached": true
+      },
+      {
+        "entry": "0x140410880",
+        "instructions": 2493,
+        "regions": 149,
+        "jump_reached": false
+      },
+      {
+        "entry": "0x140a161c0",
+        "instructions": 2335,
+        "regions": 117,
+        "jump_reached": false
+      }
+    ],
+    "unique_selected_instructions": 4227,
+    "direct_conditional_branches": 409,
+    "both_outcomes_checked": true,
+    "jump": {
+      "instruction": "0x140401516",
+      "machine_frame_error_code": true,
+      "runtime_function": "0x140401210",
+      "saved_pc_owner": "enclosing-machine-frame",
+      "saved_pc_slot": {
+        "bytes": 8,
+        "displacement": 232,
+        "gpr": 5
+      },
+      "unwind_rva": "0xB03C4"
+    },
+    "enclosing_range_end_exclusive": "0x140401987",
+    "unwind_version": 2,
+    "unwind_source": "PE exception directory and xdata, cross-checked against the original frame-register prologue",
+    "bound_xbegin": "previously captured single-instruction vector 6 at 0x140413340"
+  },
+  "verification": {
+    "native_requests_per_route": 0,
+    "truncated_selected_paths": 0,
+    "individually_exported_roots_both_routes": 104,
+    "compile_time_instruction_assertions_per_route": 1083,
+    "image_execution": false,
+    "generated_source": "Windows GNU11 and GNU23 syntax-checked, Linux objects linked with undefined-symbol checking. Generated outputs were never loaded or called.",
+    "performance": {
+      "generated_instruction_bodies_and_drivers_identical_to_equivalent_coverage_baseline": true,
+      "export_pairs_per_combination": 5,
+      "threads": 1,
+      "paired_cpu_median_percent": {
+        "zw-high": -1.785,
+        "zw-llvm": -1.657,
+        "six-high": -0.951,
+        "six-llvm": 0.839
+      },
+      "paired_wall_median_percent": {
+        "zw-high": -1.846,
+        "zw-llvm": -1.86,
+        "six-high": -0.901,
+        "six-llvm": 0.964
+      }
+    }
+  },
+  "input_domain": "Each invocation supplies the original registers and mapped guest RAM. The guest CALL receipt identifies its source instruction and destination, including earlier helper calls. A saved RIP is available only when its slot has backing."
+}
