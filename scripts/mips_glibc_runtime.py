@@ -18,7 +18,6 @@ SYSCALLS = {
 }
 PAGE = 4096
 STACK_SIZE = 8 * 1024 * 1024
-STACK_TOP = 0x70000000
 EXEC_NAME = b"/neverd/typed-program"
 
 
@@ -26,7 +25,7 @@ def page_end(address):
     return (address + PAGE - 1) & -PAGE
 
 
-def initialize_process(uc, image):
+def initialize_process(uc, image, stack_top):
     from unicorn import UC_PROT_READ, UC_PROT_WRITE
     from unicorn import mips_const as mips
 
@@ -38,8 +37,8 @@ def initialize_process(uc, image):
     phdr = header_segment["p_vaddr"] + begin - header_segment["p_offset"]
     width = image.elfclass // 8
     order = "little" if image.little_endian else "big"
-    uc.mem_map(STACK_TOP - STACK_SIZE, STACK_SIZE, UC_PROT_READ | UC_PROT_WRITE)
-    name, entropy = STACK_TOP - 128, STACK_TOP - 64
+    uc.mem_map(stack_top - STACK_SIZE, STACK_SIZE, UC_PROT_READ | UC_PROT_WRITE)
+    name, entropy = stack_top - 128, stack_top - 64
     uc.mem_write(name, EXEC_NAME + b"\0")
     uc.mem_write(entropy, os.urandom(16))
     # argc, argv, an empty environment and the Linux ELF auxiliary vector.
@@ -57,7 +56,9 @@ def execute_glibc_fixture(image, profile, expected):
     from unicorn import mips_const as mips
 
     uc = micromips_engine(image, profile.release, wide=profile.abi != "o32")
-    heap = current_break = initialize_process(uc, image)
+    # Leave room for brk above an n64 executable linked above 4 GiB.
+    stack_top = 0x200000000 if image.elfclass == 64 else 0x70000000
+    heap = current_break = initialize_process(uc, image, stack_top)
     width = image.elfclass // 8
     order = "little" if image.little_endian else "big"
     mask = (1 << image.elfclass) - 1
@@ -85,7 +86,7 @@ def execute_glibc_fixture(image, profile, expected):
             raise ValueError(f"{profile.name}: unexpected interrupt {number}, syscall {nr} at "
                              f"{engine.reg_read(mips.UC_MIPS_REG_PC):#x}")
         if op == "brk":
-            if heap <= a < STACK_TOP - STACK_SIZE:
+            if heap <= a < stack_top - STACK_SIZE:
                 old, new = page_end(current_break), page_end(a)
                 if new > old:
                     engine.mem_map(old, new - old, UC_PROT_READ | UC_PROT_WRITE)

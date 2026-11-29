@@ -10,14 +10,21 @@
 #define NEVERD_SCRIPTS_FIXTURES_MIPS_RELINK_UNWIND_TYPED_CALC_H
 
 #if defined(TEST_MIPS16_CALC)
-extern "C" __attribute__((mips16)) int calc();
+#define TEST_CALC_ISA __attribute__((mips16))
 constexpr unsigned expected_calc_isa_bit = 1;
 #elif defined(TEST_MICROMIPS_CALC)
-extern "C" __attribute__((micromips)) int calc();
+#define TEST_CALC_ISA __attribute__((micromips))
 constexpr unsigned expected_calc_isa_bit = 1;
 #else
-extern "C" int calc();
+#define TEST_CALC_ISA
 constexpr unsigned expected_calc_isa_bit = 0;
+#endif
+
+extern "C" TEST_CALC_ISA int calc();
+#ifdef TEST_NESTED_RETHROW
+extern "C" TEST_CALC_ISA void raise_int();
+#else
+extern "C" void raise_int();
 #endif
 
 #endif // NEVERD_SCRIPTS_FIXTURES_MIPS_RELINK_UNWIND_TYPED_CALC_H

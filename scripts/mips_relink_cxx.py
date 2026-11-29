@@ -34,6 +34,7 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
     profile = profiles[0][0]
     original_clang, original_lld, original_llvm = original_tools or (args.clang, args.lld, args.llvm)
     caller_clang, caller_llvm = caller_tools or (original_clang, original_llvm)
+    current_fixture = original_tools is None and caller_tools is None
     runtime = original_llvm / "libunwind"
     target = profile.linux_sysroot
     abi = {"o32": "32", "n32": "n32", "n64": "64"}[profile.abi]
@@ -57,6 +58,7 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
                  "-D_LIBUNWIND_IS_NATIVE_ONLY", "-DNDEBUG", *options, "-c", runtime / "src" / name, "-o", obj])
             fork_objects.append(obj)
 
+        high_layout = (SOURCES / "n64_high.ld").read_text() if current_fixture and profile.abi == "n64" else ""
         for mode, section, address in (("inplace", ".calc.original", "ALIGN(16)"),
                                        ("section", ".calc.update", "(ALIGN(4096) + 4096)")):
             # The linked glibc __start is local. Both slots follow .text so its address stays fixed.
@@ -65,7 +67,7 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
                       "PROVIDE(__eh_frame_start = ADDR(.eh_frame));\n"
                       "PROVIDE(__eh_frame_end = ADDR(.eh_frame) + SIZEOF(.eh_frame));\n"
                       "PROVIDE(__eh_frame_hdr_start = 0);\nPROVIDE(__eh_frame_hdr_end = 0);\n")
-            (build / (mode + ".ld")).write_text(layout)
+            (build / (mode + ".ld")).write_text(high_layout + layout)
 
         # Link the distribution's static CRT, libc and C++ ABI into ordinary
         # relocatable inputs. The fixture needs a read/write, non-executable stack.
@@ -74,6 +76,8 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
         for profile, directory in profiles:
             output = args.root / directory
             cxx = ["-std=c++17", "-fexceptions"]
+            if current_fixture:
+                cxx.append("-DTEST_NESTED_RETHROW")
             if profile.isa != "classic":
                 cxx.append("-DTEST_" + profile.isa.upper() + "_CALC")
             run([caller_clang, *flags, *includes(caller_llvm), *cxx, "-c", SOURCES / "typed_driver.cpp", "-o", build / "main.o"])
@@ -140,7 +144,7 @@ def link_typed_cxx(args, build, out, original_lld=None):
     return {case: digest(out / (case + ".elf")) for case in EXITS}
 
 
-def execute_typed_cxx(root, profile, *, all_encodings=False):
+def execute_typed_cxx(root, profile, *, all_encodings=False, original_producer=None):
     from elftools.elf.elffile import ELFFile
 
     products = json.loads((root / "products.json").read_text())
@@ -159,6 +163,12 @@ def execute_typed_cxx(root, profile, *, all_encodings=False):
                 raise ValueError(f"{provider}/{case}: file digest changed")
             with path.open("rb") as stream:
                 image = ELFFile(stream)
+                if case == "original" and original_producer is not None:
+                    comment = image.get_section_by_name(".comment")
+                    entries = comment.data().split(b"\0") if comment else ()
+                    producers = {item for item in entries if item.startswith(b"clang version ")}
+                    if producers != {original_producer}:
+                        raise ValueError(f"{path}: expected only the original Clang producer, found {sorted(producers)}")
                 stacks = [segment["p_flags"] for segment in image.iter_segments()
                           if segment["p_type"] == "PT_GNU_STACK"]
                 if stacks != [6]:

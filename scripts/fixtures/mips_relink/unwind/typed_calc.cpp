@@ -1,7 +1,6 @@
 #include "typed_calc.h"
 
 extern "C" void record_cleanup();
-extern "C" void raise_int();
 
 struct Guard {
   ~Guard() { record_cleanup(); }

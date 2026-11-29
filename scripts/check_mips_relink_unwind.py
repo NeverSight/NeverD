@@ -262,8 +262,10 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     build = commands.add_parser("build")
     execute = commands.add_parser("execute")
-    upgrade = commands.add_parser("upgrade-cxx", help="relink C++ programs with an r19 caller in each instruction mode")
+    upgrade = commands.add_parser("upgrade-cxx", help="relink earlier C++ programs in each instruction mode")
     check_upgrade = commands.add_parser("execute-cxx-upgrade", help="run the cross-release C++ programs")
+    check_upgrade.add_argument("--original-clang-version", type=Path,
+                               help="require the original ELFs to contain only this Clang producer (--version output)")
     for command in (build, execute, upgrade, check_upgrade):
         command.add_argument("--root", required=True, type=Path)
     for command in (build, upgrade):
@@ -273,7 +275,9 @@ def main():
             command.add_argument("--" + tool, required=True, type=Path)
     upgrade.add_argument("--original-clang", required=True, type=Path)
     upgrade.add_argument("--original-lld", required=True, type=Path)
-    upgrade.add_argument("--original-llvm", required=True, type=Path, help="r19 LLVM headers and libunwind source tree")
+    upgrade.add_argument("--original-llvm", required=True, type=Path, help="original LLVM headers and libunwind source tree")
+    upgrade.add_argument("--keep-compressed-inputs", action="store_true",
+                         help="keep the original compressed ELF, runtime and exception tables when the releases are compatible")
     for command in (build, execute):
         command.add_argument("--with-cxx", nargs="?", const="mips16", choices=("mips16", "all-abis", "all-encodings"),
                              help="exercise typed exceptions with the static GNU C++ runtime (MIPS16 o32 LE, all R2/R6 ABIs, or every instruction mode)")
@@ -289,15 +293,24 @@ def main():
         for target, profiles in groupby(typed_profiles("all-encodings"), key=lambda case: case[0].linux_sysroot):
             cases = list(profiles)
             sdk = args.headers / target / "cxx"
+            if args.keep_compressed_inputs:
+                build_typed_group(args, cases, sdk, original_tools=previous)
+                continue
             build_typed_group(args, [case for case in cases if case[0].isa == "classic"], sdk, original_tools=previous)
-            # Compressed code needs the current exception tables and unwinder.
+            # r19 compressed code needs the current exception tables and unwinder.
             # Preserve the original caller across the baseline rebuild and both updates.
             build_typed_group(args, [case for case in cases if case[0].isa != "classic"], sdk,
                               caller_tools=(args.original_clang, args.original_llvm))
         return
     if args.action == "execute-cxx-upgrade":
+        producer = None
+        if args.original_clang_version:
+            lines = args.original_clang_version.read_bytes().splitlines()
+            if not lines or not lines[0].startswith(b"clang version "):
+                raise ValueError("Expected the original Clang --version output")
+            producer = lines[0]
         for profile, output in typed_profiles("all-encodings"):
-            execute_typed_cxx(args.root / output, profile, all_encodings=True)
+            execute_typed_cxx(args.root / output, profile, all_encodings=True, original_producer=producer)
         return
     if args.action == "build":
         build_all(args)
