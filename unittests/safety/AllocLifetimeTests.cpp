@@ -6,11 +6,14 @@
 
 #include "gtest/gtest.h"
 
+#include "IndexedCallCopy.h"
+
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/BinaryImageModel.h"
 #include "neverd/safety/AllocLifetime.h"
 
@@ -52,6 +55,56 @@ LowOp lowOp(NdOp Opcode, NdVar Output, std::vector<NdVar> Inputs,
   for (NdVar &Input : Inputs)
     Op.addInput(Input);
   return Op;
+}
+
+TEST(IndexedCallCopy, RecoveredArgumentsMustMatchThePhysicalIntegerRegisters) {
+  MedBlock B;
+  MedCallInfo Call;
+  Call.Args = {temp(1), temp(2), MedVar::makeConst(1, 8)};
+  for (unsigned I = 0; I < Call.Args.size(); ++I) {
+    MedOp O;
+    O.Opcode = NdOp::COPY;
+    O.Output = mkReg(mipsreg::r(4 + I), 1);
+    O.addInput(Call.Args[I]);
+    B.Ops.push_back(O);
+  }
+  Call.OpIdx = 3;
+  const Arch Target = Arch::MIPS64N32;
+  EXPECT_TRUE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+  std::swap(Call.Args[0], Call.Args[1]);
+  EXPECT_FALSE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+  std::swap(Call.Args[0], Call.Args[1]);
+  MedOp Partial = B.Ops.front();
+  Partial.Output = mkReg(mipsreg::A0 + 4, 2, 4);
+  Partial.Inputs[0] = MedVar::makeConst(0, 4);
+  B.Ops.push_back(Partial);
+  ++Call.OpIdx;
+  EXPECT_FALSE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+}
+
+TEST(IndexedCallCopy, DelaySlotMustPreserveTheNormalContinuation) {
+  constexpr va_t Site = 0x1000, Target = 0x2000;
+  LowBlock B;
+  LowInstructionBoundary Unit;
+  Unit.Address = Site;
+  Unit.Size = 8;
+  Unit.OpCount = 3;
+  Unit.Control = LowInstructionControl::Call;
+  Unit.DelaySlot = LowDelaySlot{4, 4, 1, 1};
+  B.InstructionBoundaries.push_back(Unit);
+  B.Ops = {lowOp(NdOp::COPY, NdVar::reg(mipsreg::RA, 8),
+                 {NdVar::cst(Site + Unit.Size, 8)}, Site),
+           lowOp(NdOp::COPY, NdVar::reg(mipsreg::A2, 8), {NdVar::cst(1, 8)},
+                 Site + 4),
+           lowOp(NdOp::CALL, {}, {NdVar::cst(Target, 8)}, Site)};
+  EXPECT_TRUE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+  EXPECT_FALSE(
+      safety::detail::indexedCallHasLocalContinuation(B, Site, Target + 4));
+  B.Ops[1].Output = NdVar::reg(mipsreg::RA, 8);
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+  B.Ops[1].Output = NdVar::reg(mipsreg::RA + 4, 4);
+  B.Ops[1].Inputs[0] = NdVar::cst(0, 4);
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
 }
 
 LowFunc solverHeavyReturnedPath(va_t EntryVA) {

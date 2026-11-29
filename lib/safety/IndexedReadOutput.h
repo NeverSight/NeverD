@@ -180,6 +180,12 @@ struct IndexedReadBlock {
         V = D->Inputs[0];
         continue;
       }
+      if (N32UserAddresses && D->Opcode == NdOp::INT_LEFT &&
+          D->NumInputs == 2 && D->Inputs[0].Size == V.Size &&
+          unsignedConstant(D->Inputs[1]) == 0) {
+        V = D->Inputs[0];
+        continue;
+      }
       // In the n32 user address domain a completed memory access identifies
       // its address by its low word. Keep width changes in other domains as
       // inventory only.
@@ -229,6 +235,8 @@ struct IndexedReadBlock {
            !Ambiguous.count(keyOf(Left->Base));
   }
 
+  bool signExtendedWord(MedVar V, int Before) const;
+
   bool sameReturnedAddress(const MedVar &Dest, int Store, MedVar Result,
                            int Return) const;
 
@@ -271,6 +279,12 @@ struct IndexedReadBlock {
 
   std::optional<uint64_t> literal(MedVar V, int Before) const;
   std::optional<Range> indexRange(MedVar V, int Before) const;
+  struct IndexedRange {
+    MedVar Base;
+    Range Offsets;
+  };
+  std::optional<IndexedRange>
+  sourceRange(const Address &Read, unsigned BaseInput, uint16_t Bytes) const;
   bool written(const Address &Read, uint16_t Bytes, int LastWrite) const;
 
   // Identify a whole loaded value transported in the low bytes of the final
