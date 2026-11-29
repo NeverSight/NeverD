@@ -1081,13 +1081,14 @@ struct Writer {
       const bool Intrin = Op.Opcode == NdOp::INTRINSIC;
       const auto Context = NdVar::tmp(PagedContextPointer, 8);
       const auto Arg = Op.Inputs[Intrin ? 2 : 1];
-      emit(NdOp::STORE, {}, {Context, Arg});
+      NdVar Payload = Arg;
       if (Kind == X64PagedLocked::CompareExchange) {
-        const auto Upper = temporary();
-        emit(NdOp::INT_ADD, Upper,
-             {Context, constant(offsetof(X64PagedExchange, ValueHigh))});
-        emit(NdOp::STORE, {}, {Upper, Op.Inputs[2]});
+        // One packed store preserves the exchange pointer's provenance and
+        // never touches the transaction pointer, including for 64-bit inputs.
+        Payload = temporary(2 * Arg.Size);
+        emit(NdOp::CONCAT, Payload, {Op.Inputs[2], Arg});
       }
+      emit(NdOp::STORE, {}, {Context, Payload});
       pagedAccess(Op.Inputs[Intrin ? 1 : 0], x64PagedLockedSize(Arg.Size, Kind),
                   X64PagedAccess::Locked, PagedRoles.StackWrite);
       emit(NdOp::LOAD, Op.Output, {Context});

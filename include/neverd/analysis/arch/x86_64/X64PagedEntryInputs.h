@@ -30,6 +30,9 @@ struct X64PagedObservation {
   uint64_t Value;
 };
 
+/// Advertised or instruction-observed behavior of the original target.
+enum class X64PagedPrefetchW { Hint, Ignored, UndefinedOpcode };
+
 struct X64PagedEntryInputs {
   /// The producer starts this cursor at the corresponding dynamic occurrence
   /// and retains it across stops. A PC or operand mismatch consumes nothing.
@@ -41,8 +44,8 @@ struct X64PagedEntryInputs {
   /// split/bus-lock traps. The caller owns this memory through commit.
   bool SerializedLockedRAM = false;
   std::optional<unsigned> BaseMSRAddressBits;
-  /// Original CPU admits PREFETCHW. Cache/device state is external to RAM.
-  std::optional<bool> PrefetchW;
+  /// Unknown model or hidden CPUID alone does not select among these outcomes.
+  std::optional<X64PagedPrefetchW> PrefetchW;
 };
 } // namespace neverd::analysis
 #endif // NEVERD_ANALYSIS_ARCH_X86_64_X64PAGEDENTRYINPUTS_H

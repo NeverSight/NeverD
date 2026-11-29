@@ -84,7 +84,15 @@ applyX64PagedSystemForm(X64PagedSystemForm Form, uint64_t PC,
       return fault(Plan.Exception->Vector);
     // This engine requires long mode and excludes CET. Leave a legal
     // transition out of the admitted execution domain to its environment.
-    if (Plan.ReloadPDPTE || (Plan.Controls.CR4 & (1u << 23)))
+    // Transitions affecting virtualization or extended register state require
+    // additional architectural inputs. This owner can change paging, flags,
+    // instruction debug and legacy SSE controls.
+    constexpr uint64_t OwnedChanges =
+        (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 7) |
+        (1u << 9) | (1u << 10) | (1u << 12) | (1u << 17) | (1u << 20) |
+        (1u << 21) | (1u << 22) | (1u << 24);
+    if (Plan.ReloadPDPTE ||
+        ((Plan.Controls.CR4 ^ Controls.CR4) & ~OwnedChanges))
       return needInput();
     if (auto Err = translate::validateX86PagingState(Features, Plan.Controls)) {
       llvm::consumeError(std::move(Err));
@@ -109,15 +117,15 @@ applyX64PagedSystemForm(X64PagedSystemForm Form, uint64_t PC,
       if (!Write)
         publishRead(*Cell);
       else {
-        if (Index != 0xc0000081) {
-          if (Value >> 47 != 0 && (Value >> 47) != 0x1ffff) {
-            if (!Inputs || !Inputs->BaseMSRAddressBits ||
-                (*Inputs->BaseMSRAddressBits != 48 &&
-                 *Inputs->BaseMSRAddressBits != 57))
-              return needInput();
-            if (!llvm::isIntN(*Inputs->BaseMSRAddressBits, int64_t(Value)))
-              return fault(13);
-          }
+        if (Index != 0xc0000081 && !llvm::isIntN(48, int64_t(Value))) {
+          if (!llvm::isIntN(57, int64_t(Value)))
+            return fault(13);
+          if (!Inputs || !Inputs->BaseMSRAddressBits ||
+              (*Inputs->BaseMSRAddressBits != 48 &&
+               *Inputs->BaseMSRAddressBits != 57))
+            return needInput();
+          if (*Inputs->BaseMSRAddressBits == 48)
+            return fault(13);
         }
         *Cell = Value;
       }

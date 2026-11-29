@@ -48,6 +48,8 @@ enum class X64PagedExit : uint64_t {
   /// Notify the local APIC owner before the next instruction, even if
   /// unchanged.
   TaskPriorityWrite = 33,
+  /// A nondebug entry enabled execution breakpoints or general detect.
+  DebugControlsChanged = 34,
 };
 
 /// Progress of the last runtime operation, independent of its final status.
@@ -116,6 +118,8 @@ enum class X64PagedAccess : uint64_t {
   BranchDecision = 64,
   /// Locked scalar operand. Size carries the byte width and the audited
   /// operation.
+  /// CMPXCHG packs the expected and replacement words consecutively in the
+  /// payload.
   Locked = 65,
   /// Address transports the previously loaded 16-bit selector.
   VerifyWrite = 66,

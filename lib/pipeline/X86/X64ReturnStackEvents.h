@@ -57,7 +57,7 @@ emitX64ReturnStackEntries(llvm::raw_ostream &OS, llvm::ArrayRef<va_t> Roots,
       {"completed_effects",
        "27 load fence, 28 observed MSR write, 29 interrupt window, 30 STI "
        "shadow, 31 prefetch hint, 32 descriptor query, 33 local APIC "
-       "task-priority write"},
+       "task-priority write, 34 active debug controls"},
       {"register_epilogue",
        PagedDebug
            ? "SWAPGS and SYSRETQ retain their debug-profile boundary"

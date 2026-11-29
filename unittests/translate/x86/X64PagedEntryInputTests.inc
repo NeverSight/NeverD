@@ -59,8 +59,7 @@ TEST_F(X64PagedExecutionTest, EntryCompareExchangeRequiresWritableOriginalRAM) {
           auto &Core =
               static_cast<X64ContinuationStateV6 *>(S)->Core.Core.Core.Core;
           auto &X = *static_cast<X64PagedExchange *>(E);
-          X.Value = Core.GPR[0];
-          X.ValueHigh = 0xbbee;
+          X.Value = (Core.GPR[0] & 0xffff) | 0xbbee0000;
           if (neverd_x64_paged_access_v1(
                   E, Core.GPR[7],
                   x64PagedLockedSize(2, X64PagedLocked::CompareExchange),
@@ -199,4 +198,43 @@ TEST_F(X64PagedExecutionTest,
   EXPECT_TRUE(Fault.InstructionAttempted);
   EXPECT_FALSE(Fault.InstructionCompleted);
   EXPECT_EQ(Inputs.Consumed, 1u);
+}
+
+TEST_F(X64PagedExecutionTest, EntryPrefetchUsesOnlyTheOriginalTargetProfile) {
+  const std::vector<uint8_t> Bytes{0x0f, 0x0d, 0x0f};
+  for (auto Policy : {std::optional<X64PagedPrefetchW>{},
+                      std::optional{X64PagedPrefetchW::Hint},
+                      std::optional{X64PagedPrefetchW::Ignored},
+                      std::optional{X64PagedPrefetchW::UndefinedOpcode}}) {
+    reset(Bytes);
+    put(0x13100, 0);
+    Memory = llvm::cantFail(X86PagedMemory::create(RAM, Features, Controls));
+    X64PagedEntryInputs Inputs;
+    Inputs.PrefetchW = Policy;
+    X64PagedExecution Context(*Memory, {.EntryInputs = &Inputs});
+    auto Result = llvm::cantFail(Context.execute(
+        State, 0x1000, Bytes,
+        [](void *S, void *E) {
+          auto &Core =
+              static_cast<X64ContinuationStateV6 *>(S)->Core.Core.Core.Core;
+          if (neverd_x64_paged_access_v1(
+                  E, Core.GPR[7], 0, uint64_t(X64PagedAccess::WritePrefetch)))
+            return uint64_t(X64PagedExit::AccessFault);
+          Core.PC += 3;
+          return uint64_t(X64PagedExit::PrefetchHint);
+        },
+        [](void *, void *) { return uint64_t{0}; }, 0xffbf, 48));
+    if (!Policy) {
+      EXPECT_EQ(Result.Exit, uint64_t(X64PagedExit::InputRequired));
+      EXPECT_FALSE(Result.InstructionAttempted);
+    } else if (*Policy == X64PagedPrefetchW::UndefinedOpcode) {
+      ASSERT_TRUE(Result.Exception);
+      EXPECT_EQ(Result.Exception->Vector, 6);
+    } else {
+      EXPECT_TRUE(Result.InstructionCompleted);
+      EXPECT_EQ(Result.Exit, *Policy == X64PagedPrefetchW::Hint ? 31u : 0u);
+      EXPECT_EQ(Result.PrefetchAddress.has_value(),
+                *Policy == X64PagedPrefetchW::Hint);
+    }
+  }
 }

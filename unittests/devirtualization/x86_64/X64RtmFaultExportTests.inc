@@ -391,13 +391,14 @@ TEST_F(X64ContinuationExportTest,
        {{0x1000, 12}});
   for (bool LLVM : {false, true}) {
     const auto Fields = xbeginFaultFields(xbeginFaultObservation());
-    const auto [C, Report] =
-        source(request("\"entries\":[4096],\"paged_memory\":true,\"return_"
-                       "stack_events\":true," +
-                       Fields),
-               LLVM);
+    const auto Request = request("\"entries\":[4096],\"paged_memory\":true,"
+                                 "\"return_stack_events\":true," +
+                                 Fields);
+    const char *Report = nullptr;
+    const auto C = take(neverd_x64_continuation_source_v1(
+        Session, Request.data(), Request.size(), LLVM, &Report));
     ASSERT_FALSE(C.empty()) << take(neverd_last_error(Session));
-    auto Result = llvm::json::parse(Report);
+    auto Result = llvm::json::parse(take(Report));
     ASSERT_TRUE(bool(Result));
     auto *Units = Result->getAsObject()->getArray("units");
     ASSERT_NE(Units, nullptr);

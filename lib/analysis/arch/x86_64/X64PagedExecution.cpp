@@ -92,6 +92,7 @@ struct Transaction {
   X64PagedExecutionResult *Receipt = nullptr;
   bool NeedsInput = false;
   bool QueriedDescriptor = false;
+  bool IgnoredPrefetch = false;
   unsigned SseAlignmentBytes = 0;
   bool Repeated = false, PortIO = false, DebugRegister = false;
   bool TakenBranch = false;
@@ -168,9 +169,20 @@ extern "C" uint64_t neverd_x64_paged_access_v1(void *Opaque, uint64_t Address,
       return 0;
     }
     if (Kind == X64PagedAccess::WritePrefetch) {
-      if (!T.EntryInputs || !T.EntryInputs->PrefetchW.value_or(false)) {
+      if (!T.EntryInputs || !T.EntryInputs->PrefetchW) {
         T.NeedsInput = true;
         return 1;
+      }
+      switch (*T.EntryInputs->PrefetchW) {
+      case X64PagedPrefetchW::Ignored:
+        T.IgnoredPrefetch = true;
+        return 0;
+      case X64PagedPrefetchW::UndefinedOpcode:
+        T.Access.Status = X86PageWalkStatus::Exception;
+        T.Access.Exception = X86MemoryException{6, 0, {}};
+        return 1;
+      case X64PagedPrefetchW::Hint:
+        break;
       }
       T.Receipt->PrefetchAddress = Address;
       return 0;
@@ -365,8 +377,10 @@ extern "C" uint64_t neverd_x64_paged_access_v1(void *Opaque, uint64_t Address,
       uint64_t Old = 0;
       for (unsigned I = 0; I != Size; ++I)
         Old |= uint64_t(T.Bytes[I]) << (8 * I);
+      const uint64_t Replacement =
+          Size == 8 ? Exchange.ValueHigh : Exchange.Value >> (Size * 8);
       const auto Result = detail::x64PagedLockedValue(
-          LockedKind, Size, Old, Exchange.Value, Exchange.ValueHigh);
+          LockedKind, Size, Old, Exchange.Value, Replacement);
       Exchange.Value = Result.Output;
       for (unsigned I = 0; I != Size; ++I)
         T.Bytes[I] = Result.Memory >> (8 * I);
@@ -805,7 +819,9 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
     } else {
       *Options.Debug = Bank;
       Core.PC = Address + Bytes.size();
-      Exit = uint64_t(X64ContinuationExitV1::Continue);
+      Exit = !DebugSSBlocked && (Bank.DR7 & 0x20ff)
+                 ? uint64_t(X64PagedExit::DebugControlsChanged)
+                 : uint64_t(X64ContinuationExitV1::Continue);
     }
   }
   if (T.PortIO) {
@@ -908,11 +924,16 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
       Last.Exit = uint64_t(X64PagedExit::InputRequired);
       return Last;
     }
-    if ((Exit == uint64_t(X64PagedExit::DescriptorQuery) &&
-         T.QueriedDescriptor) ||
-        (Exit == uint64_t(X64PagedExit::PrefetchHint) &&
-         Last.PrefetchAddress) ||
-        (Exit == uint64_t(X64PagedExit::TaskPriorityWrite) && WritesCR8)) {
+    if (Exit == uint64_t(X64PagedExit::PrefetchHint) && T.IgnoredPrefetch) {
+      Exit = uint64_t(X64ContinuationExitV1::Continue);
+    } else if ((Exit == uint64_t(X64PagedExit::DebugControlsChanged) &&
+                T.DebugRegister) ||
+               (Exit == uint64_t(X64PagedExit::DescriptorQuery) &&
+                T.QueriedDescriptor) ||
+               (Exit == uint64_t(X64PagedExit::PrefetchHint) &&
+                Last.PrefetchAddress) ||
+               (Exit == uint64_t(X64PagedExit::TaskPriorityWrite) &&
+                WritesCR8)) {
       // The completed original effect is externally observable at retirement.
     } else if (Exit == uint64_t(X64PagedExit::EntrySystem)) {
       const auto Form = detail::x64PagedSystemForm(Bytes);
