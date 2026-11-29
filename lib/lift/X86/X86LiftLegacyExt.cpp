@@ -492,7 +492,9 @@ bool liftLegacyExt(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     break;
   }
   case X86_INS_SETSSBSY:
-    S.emitIntrinsic(Intrinsic::CetSetssbsy);
+    if (X86.op_count != 0)
+      throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
+    S.emitVoidIntrinsic(Intrinsic::CetSetssbsy);
     break;
 
   // MOVDIRI — scalar direct store.
