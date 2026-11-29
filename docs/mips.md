@@ -254,13 +254,18 @@ For small links, NeverD uses one worker with drivers named `ld.lld` or
 For a Linux program, set `"linuxPageSize": 65536` in the manifest to
 require a 64 KiB page layout. The optional field accepts integer byte
 counts of 4096, 8192, 16384, 32768 and 65536. Both modes check the
-original and rebuilt ELF before publishing. File-backed mappings must
+original and rebuilt ELF before publishing. The entire program header table
+must fit in one target page. File-backed mappings must
 have congruent file and virtual offsets. Occupied load pages must be in
 ascending order and disjoint, including zero-filled tails. A conflicting
 layout reports the target page size and segment address. Omitting the
 field uses the target-independent MIPS checks. Read the deployment kernel's
-page size with `getconf PAGESIZE` or `getauxval(AT_PAGESZ)`. For a single
-binary that runs on several page sizes, select the largest required size.
+page size with `getconf PAGESIZE` or `getauxval(AT_PAGESZ)`. For deployment
+on several page sizes, run both checks against the same original link inputs,
+once with the smallest size for the header table and once with the largest
+size for the load mappings. On 4 KiB Linux the table can contain up to 128
+headers for o32 or n32, or 73 for n64. Non-loadable headers also count.
+[Linux program header checks](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c#L432-L465).
 
 An unaligned pure BSS segment also needs congruent offsets for deployment
 across kernel versions. With 64 KiB pages, Linux 4.19.249 and 6.1.128
@@ -268,6 +273,13 @@ faulted on the tested incongruent layout. Linux 6.12.40 ran the same six
 ABI and byte-order combinations successfully. Adding four file-backed bytes
 made the layout fail on all three kernels. The page-size check therefore
 covers that leading partial page even when `p_filesz` is zero.
+Linux 4.19 and 6.1 also clear the final partial file page when BSS extends
+beyond it. A read-only final load must end its file-backed data at a page
+boundary if the kernel needs to zero that tail. A writable final load
+permits a partial-page tail. On Linux 6.12.40 a test program started with
+the read-only layout but found nonzero words in its BSS. An aligned final
+BSS and an interior read-only BSS followed by a separate load passed the
+same zero-initialization test on all three kernels.
 [Linux 6.1 loader](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c)
 and [Linux 6.12 loader](https://github.com/gregkh/linux/blob/v6.12.40/fs/binfmt_elf.c).
 

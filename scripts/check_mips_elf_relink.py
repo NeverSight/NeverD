@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import struct
 import subprocess
 import tempfile
 
@@ -932,16 +933,19 @@ def check_linux_page_size(args, build, original, profile, manifest, patch, expec
     encode(path, manifest)
 
 
-def check_linux_bss_pages(args, build, profile, manifest, patch):
+def check_linux_program_layouts(args, build, profile, manifest, patch):
     base = 0x120000000 if profile.high_address else 0x400000
     zero = base + 0x35120
     script = (FIXTURES / "callback_bss.ld.in").read_text()
     script = script.replace("BASE_ADDRESS", hex(base)).replace("BSS_ADDRESS", hex(zero))
-    write(build / "bss.ld", script.replace("ORIGINAL_CALC", "*(.text.calc)").replace("REPLACEMENT_SECTION", ""))
+    base_script = script.replace("ORIGINAL_CALC", "*(.text.calc)").replace("REPLACEMENT_SECTION", "")
     replacement = ".calc.update ALIGN(0x1000) : { *(.text.calc) } :text"
-    write(build / "bss-section.ld", script.replace("ORIGINAL_CALC", "").replace("REPLACEMENT_SECTION", replacement))
+    section_script = script.replace("ORIGINAL_CALC", "").replace("REPLACEMENT_SECTION", replacement)
+    write(build / "bss.ld", base_script)
+    write(build / "bss-section.ld", section_script)
     path = build / "manifest.json"
-    encode(path, {**manifest, "layout": "bss.ld", "sectionLayout": "bss-section.ld", "linuxPageSize": 65536})
+    bss = {**manifest, "layout": "bss.ld", "sectionLayout": "bss-section.ld", "linuxPageSize": 65536}
+    encode(path, bss)
     sources = [build / name for name in manifest["objects"]]
     updated = [build / (manifest["replacement"] if name == manifest["original"] else name)
                for name in manifest["objects"]]
@@ -963,6 +967,67 @@ def check_linux_bss_pages(args, build, profile, manifest, patch):
         patch(mode, output, input_elf=compact, error=f"PT_LOAD at {zero:#x} has incongruent file offset")
         if digest(output) != expected or stat.S_IMODE(output.stat().st_mode) != permissions:
             raise ValueError(f"{profile.name}: BSS layout rejection changed the {mode} output")
+
+    def require_refusal(mode, source, error):
+        before = digest(output), stat.S_IMODE(output.stat().st_mode)
+        patch(mode, output, input_elf=source, error=error)
+        if (digest(output), stat.S_IMODE(output.stat().st_mode)) != before:
+            raise ValueError(f"{profile.name}: rejected {mode} layout changed its destination")
+
+    readonly = "zero PT_LOAD FLAGS(4)"
+    write(build / "ro.ld", base_script.replace("zero PT_LOAD FLAGS(6)", readonly))
+    write(build / "ro-section.ld", section_script.replace("zero PT_LOAD FLAGS(6)", readonly))
+    encode(path, {**bss, "sectionLayout": "ro-section.ld"})
+    require_refusal("section", original, "read-only final PT_LOAD")
+    run([args.lld, "-static", "-T", build / "ro.ld", "-o", compact, *sources])
+    encode(path, {**bss, "layout": "ro.ld"})
+    for mode in MODES:
+        require_refusal(mode, compact, "read-only final PT_LOAD")
+
+    # An aligned BSS has no partial file page. An interior read-only BSS
+    # can share its zero-filled file padding with the end of its own load.
+    for interior in (False, True):
+        for name, text in (("valid-ro.ld", base_script), ("valid-ro-section.ld", section_script)):
+            text = text.replace("zero PT_LOAD FLAGS(6)", readonly)
+            if interior:
+                text = text.replace(readonly + ";", readonly + "; final PT_LOAD FLAGS(4);")
+                text = text[:text.rindex("}")] + f"  .final {base + 0x50000:#x} : {{ LONG(1) }} :final\n}}\n"
+            else:
+                text = text.replace(hex(zero), hex(base + 0x40000))
+            write(build / name, text)
+        valid = {**bss, "layout": "valid-ro.ld", "sectionLayout": "valid-ro-section.ld"}
+        encode(path, valid)
+        run([args.lld, "-static", "-T", build / valid["layout"], "-o", compact, *sources])
+        for mode in MODES:
+            patch(mode, output, input_elf=compact)
+            layout = valid["sectionLayout" if mode == "section" else "layout"]
+            run([args.lld, "-static", "-T", build / layout, "-o", reference, *updated])
+            if digest(output) != digest(reference):
+                raise ValueError(f"{profile.name}: valid read-only {mode} layout differs from LLD")
+
+    # Linux bounds the entire table, including PT_NULL, by the guest page size.
+    # LLD adds MIPS-specific headers to the ones named in the script.
+    with original.open("rb") as stream:
+        stream.seek(54 if profile.abi == "n64" else 42)  # e_phentsize, e_phnum
+        entry_size, headers = struct.unpack("<HH" if profile.little else ">HH", stream.read(4))
+    padding = "".join(f"pad{i} PT_NULL;\n" for i in range(4096 // entry_size - headers))
+    for name, text in (("limit.ld", base_script), ("limit-section.ld", section_script)):
+        write(build / name, text.replace("PHDRS {", "PHDRS {\n" + padding))
+        write(build / ("extra-" + name), text.replace("PHDRS {", "PHDRS {\nextra PT_NULL;\n" + padding))
+    limit = {**bss, "layout": "limit.ld", "sectionLayout": "limit-section.ld", "linuxPageSize": 4096}
+    run([args.lld, "-static", "-T", build / "limit.ld", "-o", original, *sources])
+    run([args.lld, "-static", "-T", build / "extra-limit.ld", "-o", compact, *sources])
+    for mode in MODES:
+        encode(path, limit)
+        patch(mode, output, input_elf=original)
+        layout = limit["sectionLayout" if mode == "section" else "layout"]
+        run([args.lld, "-static", "-T", build / layout, "-o", reference, *updated])
+        if digest(output) != digest(reference):
+            raise ValueError(f"{profile.name}: {mode} link at the program header limit differs from LLD")
+        encode(path, {**limit, "layout": "extra-limit.ld"})
+        require_refusal(mode, compact, "program header table exceeds linuxPageSize=4096")
+    encode(path, {**limit, "sectionLayout": "extra-limit-section.ld"})
+    require_refusal("section", original, "program header table exceeds linuxPageSize=4096")
     encode(path, manifest)
 
 
@@ -1039,7 +1104,7 @@ def qualify(args):
             results[name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
             if version >= 25 and profile.linkage == "callback-table":
                 check_linux_page_size(args, build, original, profile, manifest, patch, results[name]["inplace"])
-                check_linux_bss_pages(args, build, profile, manifest, patch)
+                check_linux_program_layouts(args, build, profile, manifest, patch)
             if profile.linkage == "relocation-bounds":
                 for obj, offset in (("below.o", -32769), ("above.o", 32768)):
                     encode(manifest_path, {**manifest, "replacement": obj})

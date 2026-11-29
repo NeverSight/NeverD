@@ -190,8 +190,16 @@ struct LoadSegment {
 
 template <typename ELFT>
 Expected<std::vector<LoadSegment>>
-loadSegments(const ELFObjectFile<ELFT> &Obj) {
-  auto Headers = Obj.getELFFile().program_headers();
+loadSegments(const ELFObjectFile<ELFT> &Obj,
+             std::optional<uint64_t> LinuxPageSize) {
+  const auto &File = Obj.getELFFile();
+  // Linux uses the count in the ELF header, including non-PT_LOAD entries.
+  if (LinuxPageSize &&
+      File.getHeader().e_phnum > *LinuxPageSize / sizeof(typename ELFT::Phdr))
+    return createStringError(
+        "ELF program header table exceeds linuxPageSize=%" PRIu64,
+        *LinuxPageSize);
+  auto Headers = File.program_headers();
   if (!Headers)
     return Headers.takeError();
   std::vector<LoadSegment> Segments;
@@ -209,20 +217,23 @@ loadSegments(const ELFObjectFile<ELFT> &Obj) {
   return Segments;
 }
 
-Expected<std::vector<LoadSegment>> loadSegments(const ELFObjectFileBase &Obj) {
+Expected<std::vector<LoadSegment>>
+loadSegments(const ELFObjectFileBase &Obj,
+             std::optional<uint64_t> LinuxPageSize) {
   if (const auto *O = dyn_cast<ELF32LEObjectFile>(&Obj))
-    return loadSegments(*O);
+    return loadSegments(*O, LinuxPageSize);
   if (const auto *O = dyn_cast<ELF32BEObjectFile>(&Obj))
-    return loadSegments(*O);
+    return loadSegments(*O, LinuxPageSize);
   if (const auto *O = dyn_cast<ELF64LEObjectFile>(&Obj))
-    return loadSegments(*O);
-  return loadSegments(cast<ELF64BEObjectFile>(Obj));
+    return loadSegments(*O, LinuxPageSize);
+  return loadSegments(cast<ELF64BEObjectFile>(Obj), LinuxPageSize);
 }
 
 Error verifyLinuxLoadPages(ArrayRef<LoadSegment> Loads, uint64_t PageSize,
                            uint64_t MaxAddress) {
   const uint64_t Mask = PageSize - 1;
-  std::optional<uint64_t> PreviousLastByte;
+  const LoadSegment *Last = nullptr;
+  uint64_t PreviousLastByte = 0;
   for (const LoadSegment &S : Loads) {
     const uint64_t PageOffset = S.Address & Mask;
     // Linux 4.19 and 6.1 include the leading page fragment in mmap even for
@@ -237,12 +248,22 @@ Error verifyLinuxLoadPages(ArrayRef<LoadSegment> Loads, uint64_t PageSize,
     if (!rangeInBounds(S.Address, LastOffset, MaxAddress))
       return createStringError("PT_LOAD exceeds the ELF address width");
     // Program headers for loadable segments are in virtual address order.
-    if (PreviousLastByte && (S.Address & ~Mask) <= *PreviousLastByte)
+    if (Last && (S.Address & ~Mask) <= PreviousLastByte)
       return createStringError("PT_LOAD pages overlap or are out of address "
                                "order at %#" PRIx64
                                " for linuxPageSize=%" PRIu64,
                                S.Address, PageSize);
     PreviousLastByte = S.Address + LastOffset;
+    Last = &S;
+  }
+  // Linux 4.19 and 6.1 must clear the last partial file page when BSS
+  // follows it. LLD omits empty PT_LOADs from the reproduced image.
+  if (Last && Last->FileSize < Last->MemorySize && !(Last->Flags & ELF::PF_W)) {
+    const uint64_t FileEnd = Last->Address + Last->FileSize;
+    if (FileEnd & Mask)
+      return createStringError("read-only final PT_LOAD has a partial BSS page "
+                               "at %#" PRIx64 " for linuxPageSize=%" PRIu64,
+                               FileEnd, PageSize);
   }
   return Error::success();
 }
@@ -266,7 +287,7 @@ Expected<LinkedImage> inspect(MemoryBufferRef Buffer, const LinkManifest &M) {
   auto F = findFunction(O, M.Function);
   if (!F)
     return F.takeError();
-  auto Loads = loadSegments(O);
+  auto Loads = loadSegments(O, M.LinuxPageSize);
   if (!Loads)
     return Loads.takeError();
   if (M.LinuxPageSize) {
