@@ -32,7 +32,20 @@
                 },
                 "returned_value": {"$ref": "#/$defs/count"},
                 "returned_storage": {"$ref": "#/$defs/count"},
-                "unmatched_native": {"$ref": "#/$defs/count"}
+                "unmatched_native": {"$ref": "#/$defs/count"},
+                "call_sites": {
+                  "type": "array", "items": {
+                    "type": "object",
+                    "required": ["function_va", "call_va", "callee_va", "written_before_read", "reaches_output"],
+                    "properties": {
+                      "function_va": {"$ref": "#/$defs/address"},
+                      "call_va": {"$ref": "#/$defs/address"},
+                      "callee_va": {"$ref": "#/$defs/address"},
+                      "written_before_read": {"enum": ["YES", "UNKNOWN"]},
+                      "reaches_output": {"enum": ["YES", "UNKNOWN"]}
+                    }
+                  }
+                }
               }
             },
             "direct_read_initialization": {

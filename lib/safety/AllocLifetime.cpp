@@ -8,6 +8,7 @@
 
 #include "CallEffects.h"
 #include "CopySemantics.h"
+#include "IndexedCallCopy.h"
 #include "IndexedReadOutput.h"
 #include "SourceSemantics.h"
 #include "StackSlotFlow.h"
@@ -2838,27 +2839,21 @@ private:
            detail::sameReadValue(Addr, *Dest);
   }
 
-  void finishIndexedReads(const MedFunc &F, const MemModel &Mem,
-                          const IndexedReadBlock &Proof,
-                          llvm::ArrayRef<int> Written,
-                          const IndexedEffects &Effects) const {
-    if (Written.empty())
-      return;
-    IndexedReadOutput &Result = DirectReads->Indexed;
+  std::optional<MedVar>
+  indexedReturnValue(const MedFunc &F, const MemModel &Mem,
+                     const IndexedReadBlock &Proof,
+                     const ReturnContract &Contract) const {
     const MedBlock &B = Proof.Block;
     const MedOp &Ret = B.Ops.back();
     if (!In.Img || !B.Succs.empty() || !B.ExceptionalSuccs.empty() ||
         F.ReturnsNoValue || !F.MultiReturn.empty() ||
         Ret.Opcode != NdOp::RETURN || Ret.NumInputs != 1) {
-      Result.OutputUnknown += Written.size();
-      return;
+      return std::nullopt;
     }
-    const ReturnContract Contract = returnContract(F);
     if (Contract.Conflicting || Contract.hasNoValue() ||
         Contract.Kind == AuthenticatedReturnKind::FloatingPoint ||
         Contract.Kind == AuthenticatedReturnKind::Aggregate) {
-      Result.OutputUnknown += Written.size();
-      return;
+      return std::nullopt;
     }
     const int ReturnIdx = static_cast<int>(B.Ops.size()) - 1;
     MedVar Value;
@@ -2873,18 +2868,35 @@ private:
       if (TRI.ReturnOperandIsValue || Carriers.HasPotentialCarrier ||
           Carriers.HasPathWithoutCarrier || Carriers.Values.size() != 1 ||
           !pointerReturnCarrier(Carriers.Values.front())) {
-        Result.OutputUnknown += Written.size();
-        return;
+        return std::nullopt;
       }
       Value = Carriers.Values.front();
       int Before = ReturnIdx;
       const MedOp *Def = Proof.definition(Value, Before);
       if (!Def || (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
                    detail::sameReadValue(Def->Inputs[0], Value))) {
-        Result.OutputUnknown += Written.size();
-        return;
+        return std::nullopt;
       }
     }
+    return Value;
+  }
+
+  void finishIndexedReads(const MedFunc &F, const MemModel &Mem,
+                          const IndexedReadBlock &Proof,
+                          llvm::ArrayRef<int> Written,
+                          const IndexedEffects &Effects) const {
+    if (Written.empty())
+      return;
+    IndexedReadOutput &Result = DirectReads->Indexed;
+    const MedBlock &B = Proof.Block;
+    const ReturnContract Contract = returnContract(F);
+    const auto Carrier = indexedReturnValue(F, Mem, Proof, Contract);
+    if (!Carrier) {
+      Result.OutputUnknown += Written.size();
+      return;
+    }
+    const int ReturnIdx = static_cast<int>(B.Ops.size()) - 1;
+    const MedVar Value = *Carrier;
     const uint16_t Width =
         Contract.Size ? std::min(Contract.Size, Value.Size) : Value.Size;
     const MedOp *Returned = Proof.loadOrigin(Value, ReturnIdx, Width);
@@ -2933,8 +2945,84 @@ private:
     }
   }
 
+  void auditIndexedCall(const MedFunc &F, const MemModel &Mem,
+                        const IndexedReadBlock &Proof, const MedCallInfo &CI,
+                        int LastWrite) const {
+    const int At = CI.OpIdx;
+    const auto &Block = Proof.Block;
+    const MedOp &Call = Block.Ops[At];
+    const MedVar &Dest = CI.Args[0], &Src = CI.Args[1];
+    const auto Read = Proof.address(Src, At, /*Inventory=*/true);
+    if (!Read || !Read->Index)
+      return;
+
+    auto &Inventory = DirectReads->Indexed;
+    auto &Site = Inventory.CallSites.emplace_back(
+        IndexedCallSite{F.Entry, callVA(F, CI), CI.TargetAddr});
+    const auto Output = Proof.address(Dest, At);
+    const auto &TRI = getTargetRegInfo(Proof.Target);
+    const LowFunc *Callee = LowByEntry.lookup(CI.TargetAddr);
+    bool Copied = false;
+    if (!CI.IsIndirect && Call.Opcode == NdOp::CALL && Call.NumInputs &&
+        Call.Inputs[0].isConst() && Call.Inputs[0].ConstVal == CI.TargetAddr &&
+        Callee && internalCallee(CI) && Output && Output->Exact &&
+        !Output->Index &&
+        detail::isAuthenticatedEntryRegisterLiveIn(F, Output->Base) &&
+        llvm::is_contained(TRI.integerParamRegs(In.Img->abiFormat()),
+                           Output->Base.RegOff) &&
+        Proof.signExtendedWord(Src, At) && Proof.signExtendedWord(Dest, At) &&
+        Proof.written(*Read, 1, LastWrite)) {
+      for (unsigned J = 0; J != 2; ++J) {
+        const auto R = Proof.sourceRange(*Read, J, 1);
+        if (!R || !detail::sameReadValue(R->Base, Output->Base))
+          continue;
+        const auto First =
+            detail::checkedStackOffset(R->Offsets.Min, Output->Offset, true);
+        const auto Last =
+            detail::checkedStackOffset(R->Offsets.Max, Output->Offset, true);
+        if (First && Last &&
+            detail::provesIndexedCallCopy(LowByEntry, *Callee, Proof.Target,
+                                          {*First, *Last}, Budgets)) {
+          Copied = true;
+          break;
+        }
+      }
+    }
+    if (!Copied) {
+      ++Inventory.WriteUnknown;
+      return;
+    }
+    Site.WrittenBeforeRead = true;
+    const ReturnContract Contract = returnContract(F);
+    const auto Value = indexedReturnValue(F, Mem, Proof, Contract);
+    const int End = static_cast<int>(Block.Ops.size()) - 1;
+    if (Value &&
+        (Contract.Kind == AuthenticatedReturnKind::Unknown ||
+         Contract.isPointerKind()) &&
+        (!Contract.Size || Contract.Size == 4 ||
+         Contract.Size == Value->Size) &&
+        llvm::all_of(llvm::ArrayRef(Block.Ops).drop_front(At + 1),
+                     [&](const MedOp &O) {
+                       return preservesIndexedWrite(O, Proof.Target);
+                     }) &&
+        Proof.sameReturnedAddress(Dest, At, *Value, End)) {
+      Site.ReturnedStorage = true;
+      ++Inventory.ReturnedStorage;
+    } else {
+      ++Inventory.OutputUnknown;
+    }
+  }
+
   void auditUninitializedStackReads(const MedFunc &F, const MemModel &Mem,
                                     std::vector<Finding> &Out) const {
+    llvm::SmallDenseMap<std::pair<int, int>, const MedCallInfo *, 4> ByteCalls;
+    if (N32UserAddresses && !F.SkippedSSA && LowByEntry.contains(F.Entry)) {
+      for (const MedCallInfo &CI : F.CallInfos)
+        if (CI.Args.size() == 3 && CI.Args[0].Size == 8 &&
+            CI.Args[1].Size == 8 && CI.Args[2].Size == 8 &&
+            detail::unsignedConstant(CI.Args[2]) == 1)
+          ByteCalls.try_emplace({CI.BlockId, CI.OpIdx}, &CI);
+    }
     // A dead source load may disappear from machine MedIR. Preserve the
     // native indexed occurrence as a coverage gap, using its exact origin.
     llvm::SmallDenseSet<std::pair<va_t, int>, 4> NativeIndexed;
@@ -2956,6 +3044,10 @@ private:
       for (int Oi = 0; Oi < static_cast<int>(B.Ops.size()); ++Oi) {
         const MedOp &Op = B.Ops[Oi];
         const int PriorStore = Effects.lastStore();
+        if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+            !ByteCalls.empty())
+          if (const auto *CI = ByteCalls.lookup({B.Id, Oi}))
+            auditIndexedCall(F, Mem, Proof, *CI, PriorStore);
         if (Op.Opcode == NdOp::STORE) {
           Effects.record(Oi, Op.MemoryOrdering == NdMemoryOrdering::None &&
                                  Op.MemoryAddressSpace ==
