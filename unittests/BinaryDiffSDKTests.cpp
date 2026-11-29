@@ -3931,28 +3931,12 @@ TEST_F(BinaryDiffSDK, ChangeObservationStopRefreshAndDeadlineShareOneJob) {
   ASSERT_FALSE(take(neverd_comparison_function_page_json(
                         C, R"({"address":"0x1000","limit":1})"))
                    .empty());
-  auto Future = std::async(std::launch::async, [&] {
-    return take(
-        neverd_comparison_observations_json(C, R"({"address":"0x1000"})"));
+  const char *Query = R"({"address":"0x1000"})";
+  const auto Text = cancelRunningInspection(C, "changes:observations", [&] {
+    const char *Current = Query;
+    Query = R"({"address":"0x1000","refresh":true})";
+    return neverd_comparison_observations_json(C, Current);
   });
-  bool Requested = false;
-  const auto Deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (Future.wait_for(std::chrono::milliseconds(0)) !=
-             std::future_status::ready &&
-         std::chrono::steady_clock::now() < Deadline) {
-    const auto Status = parsed(neverd_comparison_status_json(C));
-    if (Status.getAsObject()->getString("phase") == "changes:observations" &&
-        Status.getAsObject()->getBoolean("running").value_or(false)) {
-      neverd_comparison_cancel(C);
-      Requested = true;
-    }
-    std::this_thread::yield();
-  }
-  ASSERT_EQ(Future.wait_for(std::chrono::seconds(10)),
-            std::future_status::ready);
-  ASSERT_TRUE(Requested);
-  const auto Text = Future.get();
   auto Stopped = llvm::json::parse(Text);
   ASSERT_TRUE(bool(Stopped));
   EXPECT_EQ(Stopped->getAsObject()->getString("state"), "cancelled");
