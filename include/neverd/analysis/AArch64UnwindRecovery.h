@@ -95,8 +95,9 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
                            const AArch64UnwindRecoveryLimits &Limits = {});
 
 /// A machine memory transfer in the recovered frame. An unknown address or
-/// extent on a write can overlap any tracked slot. Only a full GPR transfer
-/// from a live frame cell supplies a register identity.
+/// extent on a write can overlap any tracked slot. Register identifies a full
+/// GPR equal to the entire live cell. A narrow store can establish this when
+/// its untouched bytes already match the source. Bytes is the physical extent.
 struct AArch64FrameAccess {
   bool Store;
   std::optional<int64_t> CFAOffset;

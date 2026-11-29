@@ -88,6 +88,9 @@ ASYNC_FRAME_TEXT(kLoopExitBody, R"asm(
  .endm
  .macro flow_primary
   mov x13, x12
+#ifdef FLOW_INDEXED
+  flow_indexed_store
+#else
 #if defined(FLOW_UXTW)
   mov w11, #1
   add x10, sp, w11, uxtw #3
@@ -176,11 +179,15 @@ ASYNC_FRAME_TEXT(kLoopExitBody, R"asm(
   add x10, sp, #8
 #endif
   str x13, [x10]
+#endif
  .endm
  .macro flow_backup
   orr x14, xzr, x12
   str x14, [sp, #16]
  .endm
+#ifdef FLOW_INDEXED
+ flow_index 0
+#endif
  mov w8, wzr
  mov w2, wzr
  mov w4, w7
@@ -189,7 +196,11 @@ LflowOuter:
  mov w6, #3
 LflowInner:
  add w2, w2, #1
+#ifdef FLOW_INDEXED
+ flow_indexed_load
+#else
  ldr x11, [sp, #16]
+#endif
  orr x12, xzr, x11
  strb w6, [sp, #11]
  strh w6, [sp, #18]
@@ -221,6 +232,9 @@ LflowA:
  mov xzr, x4
  orr w8, w8, #2
  sub w6, w6, #1
+#ifdef FLOW_INDEXED
+ flow_index 1
+#endif
  b LflowInner
 LflowB:
  flow_primary
@@ -232,6 +246,9 @@ LflowB:
  sub w6, w6, #1
  cbz w6, LflowOuterChoice
  orr w8, w8, #1
+#ifdef FLOW_INDEXED
+ flow_index 2
+#endif
  b LflowInner
 LflowSkip:
 #ifndef FLOW_SKIP_PRIMARY
@@ -244,6 +261,9 @@ LflowSkip:
  mov xzr, x7
  orr w8, w8, #8
  sub w6, w6, #1
+#ifdef FLOW_INDEXED
+ flow_index 1
+#endif
  b LflowInner
 LflowBreak:
 #ifndef FLOW_BREAK_PRIMARY
@@ -274,11 +294,17 @@ LflowOuterChoice:
  sub w4, w4, #1
  cbz w4, LflowDone
  orr w8, w8, #64
+#ifdef FLOW_INDEXED
+ flow_index 1
+#endif
  b LflowOuter
 LflowOuterB:
  sub w4, w4, #1
  cbz w4, LflowDone
  orr w8, w8, #128
+#ifdef FLOW_INDEXED
+ flow_index 2
+#endif
  b LflowOuter
 LflowEarly:
  flow_primary
@@ -286,15 +312,24 @@ LflowEarly:
  flow_clear
  mov xzr, x2
  orr w8, w8, #32
+#ifdef FLOW_INDEXED
+ flow_damage
+#endif
  cbz x3, LflowFirst
  tbz x3, #0, LflowThird
 #ifdef FLOW_EARLY_SECOND
  strb w6, [sp, #18]
 #endif
+#ifdef FLOW_INDEXED
+ flow_repair 1
+#endif
  b Lsecond
 LflowFirst:
 #ifdef FLOW_EARLY_FIRST
  strh w6, [sp, #10]
+#endif
+#ifdef FLOW_INDEXED
+ flow_repair 0
 #endif
  b Lfirst
 LflowThird:
@@ -306,6 +341,9 @@ LflowThird:
  mov x10, xzr
 #elif defined(FLOW_EARLY_ALIAS)
  str w6, [x5]
+#endif
+#ifdef FLOW_INDEXED
+ flow_repair 2
 #endif
  b Lthird
 LflowDone:

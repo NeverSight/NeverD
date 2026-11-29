@@ -3051,6 +3051,28 @@ and published bodies across EL0, EL1 and four EnPACM settings.
 [Qualification record](evidence/arm64e-loop-exits-2026-11-29.json) ·
 [Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46256128450)
 
+#### Convergent frame indices and repairs on selected exits
+
+Two loop backedges can carry different raw indices to the same frame cell.
+Darwin unwind recovery retains the bits that agree at a join. It applies the
+instruction's extension and shift to those bits before resolving the CFA offset.
+This covers both ADD/SUB address calculations and register-indexed loads and
+stores. A W-register copy zero-extends its numeric value. An overlapping store
+to a spilled index discards the bits in the bytes it touches.
+
+For a signing-address cell, each tracked byte must belong to the live LR's
+signing PC on every incoming path. A byte or halfword overwrite makes the
+affected cell unavailable to the unwinder. A word store from the matching
+register can restore it when all untouched bytes still match. The publisher
+then follows that register at the repair site. A repair at another exit, a
+different signer's register or a write leaving a damaged byte outstanding
+cannot establish the missing cell.
+
+The IA and IB fixtures exercise all three exits after zero, one and three
+outer iterations, including early exits from the inner loop. They cover all
+eight combinations of provable exit rows. A single unproved exit prevents
+whole-image publication. The other exits retain their own unwind results.
+
 ### Native x1 runner qualification
 
 - [ ] Run the r6 native checks for 128-bit LRCPC3, two-modifier PAuth_LR,
