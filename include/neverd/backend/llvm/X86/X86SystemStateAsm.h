@@ -98,7 +98,7 @@ x86SystemStateAsm(Intrinsic Id, Arch TargetArch, uint16_t Width,
     P.Text += Width == 8 ? "q " : "d ";
     P.Text += Input(0);
     break;
-  case K::ShadowRestore:
+  case K::ShadowTokenCarry:
     P.Text += " " + Memory(0) + "\n\tsetc $0";
     break;
   case K::ShadowSave:

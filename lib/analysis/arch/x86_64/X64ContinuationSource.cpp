@@ -12,6 +12,7 @@
 #include "NativeStackControl.h"
 #include "StringTransfer.h"
 #include "X64ArchitecturalValues.h"
+#include "X64CETEncoding.h"
 #include "X64ContinuationDelivery.h"
 #include "X64ContinuationDivision.h"
 #include "X64ContinuationEvents.h"
@@ -1487,6 +1488,14 @@ buildInstruction(SpecializationInstruction Instruction,
   const bool FarReturn = Return && !Return->Interrupt;
   const auto Interrupt =
       Events ? softwareInterruptVector(Instruction) : std::nullopt;
+  const bool EndBranch =
+      Options.PagedMemory && detail::x64EndBranch(Instruction.NativeBytes) &&
+      Instruction.ProfileProjection == InterpreterProfileProjection::None &&
+      Instruction.Origin.Control != LowInstructionControl::Terminator &&
+      Instruction.UndefinedEffects.Effects.empty() &&
+      llvm::all_of(Instruction.Ops, [](const LowOp &Op) {
+        return Op.Opcode == NdOp::NOP && !Op.NumInputs && !Op.Output.Size;
+      });
   const bool DebugRegister =
       (Options.PagedDebug || Options.PagedReturnStackEvents) &&
       Instruction.ProfileProjection ==
@@ -1579,7 +1588,7 @@ buildInstruction(SpecializationInstruction Instruction,
   if ((!FarPointer && !SegmentMove && !Repeated && !PortIO && !UserInterrupt &&
        !FredReturn && !Vmrun && !Mpx && !Hypercall && !Snp && !Hle &&
        !SmmReturn && !SgxTransfer && !FaultingInstruction && !DebugTrap &&
-       !DebugRegister &&
+       !DebugRegister && !EndBranch &&
        (Instruction.ProfileProjection != InterpreterProfileProjection::None ||
         (!OwnedFrameReturn && Instruction.UndefinedEffects.Coverage !=
                                   LowUndefinedCoverage::Complete))) ||
@@ -2123,6 +2132,9 @@ buildInstruction(SpecializationInstruction Instruction,
                   false);
     Result.CompatibilityChoices = detail::x64CompatibilityChoices(false);
     W.leave(static_cast<Exit>(X64PagedExit::AccessFault));
+  } else if (EndBranch) {
+    W.pagedAccess(constant(0), 0, X64PagedAccess::EndBranch, false);
+    W.leave(Exit::Continue, constant(Instruction.Fallthrough.Address, 8));
   } else if (Options.PagedMemory && Interrupt) {
     W.pagedAccess(constant(*Interrupt), Instruction.Fallthrough.Address,
                   X64PagedAccess::SoftwareInterrupt, false);

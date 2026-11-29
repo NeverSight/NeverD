@@ -249,15 +249,27 @@ std::vector<uint8_t> X86SgxMemory::BuildHash::result() const {
 }
 
 llvm::Error X86SgxMemory::bindCET(X86SgxCETState State) {
+  return bindCET(State, SystemCET);
+}
+
+llvm::Error X86SgxMemory::bindCET(X86SgxCETState State,
+                                  X86SystemCETState System) {
   const uint64_t Tracker = X86SgxCETState::Tracker | X86SgxCETState::Suppress;
   const auto Allowed =
       Features.cetMask() |
       (Features.IndirectBranchTracking ? (Tracker | ~uint64_t{4095}) : 0);
-  if (Running || !Features.cetMask() || (State.UserCET & ~Allowed) ||
-      (State.UserCET & Tracker) == Tracker ||
-      (!Features.ShadowStack && State.SSP))
+  const auto Invalid = [&](uint64_t Control) {
+    return (Control & ~Allowed) || (Control & Tracker) == Tracker;
+  };
+  if (Running || !Features.cetMask() || Invalid(State.UserCET) ||
+      Invalid(System.SupervisorCET) || (System.InterruptSSPTable & 7) ||
+      llvm::any_of(System.PrivilegeSSP, [](uint64_t P) { return P & 3; }) ||
+      (!Features.ShadowStack &&
+       (State.SSP || System.InterruptSSPTable ||
+        llvm::any_of(System.PrivilegeSSP, [](uint64_t P) { return P != 0; }))))
     return invalid("invalid or active software CET bank");
   CET = State;
+  SystemCET = System;
   ++Generation;
   return llvm::Error::success();
 }

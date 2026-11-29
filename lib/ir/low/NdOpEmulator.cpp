@@ -1015,9 +1015,11 @@ bool NdOpEmulator::stepWithState(
       return true;
     }
     if (isX86SystemStateIntrinsic(Id)) {
+      if (Id == Intrinsic::CetSetssbsy)
+        return executeIntrinsic(Op);
       switch (x86SystemStateContract(Id).Kind) {
       case X86SystemStateKind::ShadowAdvance:
-      case X86SystemStateKind::ShadowRestore:
+      case X86SystemStateKind::ShadowTokenCarry:
       case X86SystemStateKind::ShadowSave:
         return executeIntrinsic(Op);
       case X86SystemStateKind::Enqueue:

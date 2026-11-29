@@ -2262,6 +2262,9 @@ TEST(X86SystemStateSource, X64ShadowStackOperandsAndFlagsSurviveBothCRoutes) {
   for (const SystemEncoding &E : std::vector<SystemEncoding>{
            {{0xf3, 0x49, 0x0f, 0xae, 0xe9}, Intrinsic::CetIncSsp, "incsspq"},
            {{0xf3, 0x41, 0x0f, 0xae, 0xe9}, Intrinsic::CetIncSsp, "incsspd"},
+           {{0xf3, 0x0f, 0xae, 0x37}, Intrinsic::CetClrssbsy, "clrssbsy"},
+           {{0x65, 0xf3, 0x0f, 0xae, 0x37}, Intrinsic::CetClrssbsy, "clrssbsy"},
+           {{0xf3, 0x0f, 0x01, 0xe8}, Intrinsic::CetSetssbsy, "setssbsy"},
            {{0xf3, 0x0f, 0x01, 0x2f}, Intrinsic::CetRstorssp, "rstorssp"},
            {{0x65, 0xf3, 0x0f, 0x01, 0x2f}, Intrinsic::CetRstorssp, "rstorssp"},
            {{0xf3, 0x0f, 0x01, 0xea},

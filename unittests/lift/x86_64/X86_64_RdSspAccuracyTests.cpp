@@ -92,6 +92,7 @@ TEST(X86RdSspContract,
   for (const auto &F : std::vector<Form>{
            {{0xf3, 0x49, 0x0f, 0xae, 0xe9}, Intrinsic::CetIncSsp, 8},
            {{0xf3, 0x41, 0x0f, 0xae, 0xe9}, Intrinsic::CetIncSsp, 4},
+           {{0x65, 0xf3, 0x0f, 0xae, 0x37}, Intrinsic::CetClrssbsy, 8},
            {{0x65, 0xf3, 0x0f, 0x01, 0x2f}, Intrinsic::CetRstorssp, 8},
            {{0xf3, 0x0f, 0x01, 0xea}, Intrinsic::CetSaveprevssp, 4}}) {
     SCOPED_TRACE(testing::PrintToString(F.Bytes));
@@ -114,7 +115,8 @@ TEST(X86RdSspContract,
         F.Id, x86SystemStateLowShape(*Effect, Arch::X64)));
     if (F.Id == Intrinsic::CetIncSsp) {
       EXPECT_EQ(Effect->Inputs[1].Offset, x86reg::R9);
-    } else if (F.Id == Intrinsic::CetRstorssp) {
+    } else if (F.Id == Intrinsic::CetRstorssp ||
+               F.Id == Intrinsic::CetClrssbsy) {
       EXPECT_EQ(Effect->Output.Offset, x86reg::CF);
       EXPECT_EQ(Effect->MemoryAddressSpace, NdMemoryAddressSpace::X86GS);
       for (auto Flag :

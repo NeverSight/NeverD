@@ -10,6 +10,7 @@
 
 #include "neverd/analysis/arch/x86_64/X64PagedExecution.h"
 
+#include "X64CETEncoding.h"
 #include "X64MachineFlags.h"
 #include "X64PagedEntrySystem.h"
 #include "X64PagedLocked.h"
@@ -94,7 +95,8 @@ struct Transaction {
   bool QueriedDescriptor = false;
   bool IgnoredPrefetch = false;
   unsigned SseAlignmentBytes = 0;
-  bool Repeated = false, PortIO = false, DebugRegister = false;
+  bool Repeated = false, PortIO = false, DebugRegister = false,
+       EndBranch = false;
   bool TakenBranch = false;
   uint8_t RepeatRegisters = 0, RepeatAddressBytes = 0;
   X86MemoryAccessResult Access;
@@ -164,6 +166,14 @@ extern "C" uint64_t neverd_x64_paged_access_v1(void *Opaque, uint64_t Address,
       X64PagedAccess(Flags & ~(kX64PagedStackAccess | kX64PagedSseAccess |
                                kX64PagedAlignedSseAccess));
   if (Flags & uint64_t(X64PagedAccess::BranchDecision)) {
+    if (Kind == X64PagedAccess::EndBranch) {
+      if (Flags != uint64_t(Kind) || Address || Size || T.EndBranch) {
+        T.Error = invalid("invalid ENDBR64 retirement");
+        return 1;
+      }
+      T.EndBranch = true;
+      return 0;
+    }
     if (Kind == X64PagedAccess::BranchDecision) {
       T.TakenBranch = Address != 0;
       return 0;
@@ -600,7 +610,7 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
   if ((Memory.controls().CR4 & (uint64_t{1} << 23)) &&
       (!Memory.sgxMemory() || !Memory.sgxMemory()->cet() ||
        !detail::X86SgxExecution::permitsOrdinaryCET(
-           Bytes, Address, *Memory.sgxMemory())))
+           Bytes, Address, *Memory.sgxMemory(), State.Core.CS.Selector & 3)))
     return invalid(
         "paged instruction requires an explicit enabled-CET execution binding");
   auto Valid = validate(State, Address, Validate, PagingAddressBits,
@@ -992,6 +1002,13 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
                           : X64ContinuationExitV1::Continue);
     }
   }
+  if (T.EndBranch &&
+      (Partial || Exit != uint64_t(X64ContinuationExitV1::Continue) ||
+       !detail::x64EndBranch(Bytes)))
+    return invalid("CET tracker update requires a completed original ENDBR64");
+  if (!T.EndBranch && (Controls.CR4 & (1u << 23)) &&
+      detail::x64EndBranch(Bytes))
+    return invalid("ENDBR64 body did not report the CET tracker update");
   if (T.Store)
     Memory.commitStore(*T.Store, T.Bytes);
   const auto EntryFlags = State.Core.Core.Core.Core.RFlags;
@@ -1012,6 +1029,8 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
          T.RepeatAddressBytes, Bytes, Source, Destination,
          bool(T.RepeatRegisters & kX64PagedRepeatCompare), DebugCTL});
   }
+  if (T.EndBranch)
+    detail::X86SgxExecution::completeEndBranch(Memory, T.CPL);
   State = Next;
   // The bound processor retains the pre-instruction flags during unfinished
   // CMPS/SCAS, including interrupt entry. Only a terminal comparison publishes

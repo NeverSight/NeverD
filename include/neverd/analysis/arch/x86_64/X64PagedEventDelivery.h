@@ -114,6 +114,7 @@ enum class X64PagedEventStatus : uint8_t {
 /// descriptor/TSS inputs. A work-budget stop retains the next unaccepted event.
 struct X64PagedEventContinuation {
   struct Access {
+    enum class Token { None, Claim, Release };
     uint64_t Address = 0;
     uint64_t Value = 0;
     uint8_t Bytes = 0;
@@ -122,6 +123,8 @@ struct X64PagedEventContinuation {
     /// bytes and Value.A=1. Value is its committed image, also used by the
     /// hidden cache; replay must neither reload nor rewrite guest memory.
     bool DescriptorAccessed = false;
+    bool ShadowStack = false;
+    Token ShadowToken = Token::None;
   };
   X64ContinuationEventV1 Event;
   uint64_t FaultPC = 0;
@@ -138,6 +141,12 @@ struct X64PagedEventContinuation {
   /// The primary event entered with synthetic SGX state. Its outside frame
   /// must retain RF=0 across backing suspension.
   bool EnclaveExitFrame = false;
+  struct CETBanks {
+    translate::X86SgxCETState Live;
+    translate::X86SystemCETState System;
+    bool operator==(const CETBanks &) const = default;
+  };
+  std::optional<CETBanks> CET{};
 };
 
 struct X64PagedEventResult {

@@ -8,6 +8,7 @@
 /// its verified physical address for AEX, even if subsequent paging changes.
 //===----------------------------------------------------------------------===//
 
+#include "X64CETEncoding.h"
 #include "X64EncluEncoding.h"
 #include "X86ModeState.h"
 #include "X86SgxExecution.h"
@@ -22,8 +23,6 @@ using namespace translate;
 namespace le = llvm::support::endian;
 
 namespace {
-constexpr uint8_t End64[]{0xf3, 0x0f, 0x1e, 0xfa};
-
 bool debugBreak(llvm::ArrayRef<uint8_t> Bytes) {
   return Bytes.size() == 1 && (Bytes[0] == 0xcc || Bytes[0] == 0xf1);
 }
@@ -34,16 +33,17 @@ bool X86SgxExecution::missingEndBranch(const X86ModeState &S,
                                        llvm::ArrayRef<uint8_t> Bytes) {
   const auto &EPC = *M.sgxMemory();
   constexpr auto Waiting = X86SgxCETState::IBT | X86SgxCETState::Tracker;
-  if (modeCPL(S, M.controls()) != 3 || !(M.controls().CR4 & (1u << 23)) ||
-      !EPC.CET || (EPC.CET->UserCET & Waiting) != Waiting ||
-      Bytes == llvm::ArrayRef(End64))
+  const auto CPL = modeCPL(S, M.controls());
+  if (!(M.controls().CR4 & (1u << 23)) || !EPC.CET ||
+      (EPC.cetControl(CPL) & Waiting) != Waiting || x64EndBranch(Bytes))
     return false;
   // Intel SDM 1, 18.3.5; inside an opt-out enclave the violation comes first.
   if (debugBreak(Bytes) && !EPC.suppressesEnclaveDebug())
     return false;
   // ENCLU's entry checks leave the outside tracker waiting if ERESUME faults.
-  return !(uint32_t(modeRegisters(S).GPR[0]) == 3 && EPC.enabled() &&
-           !(M.controls().CR0 & 8) && !(S.SMM && S.SMM->Active) &&
+  return !(CPL == 3 && uint32_t(modeRegisters(S).GPR[0]) == 3 &&
+           EPC.enabled() && !(M.controls().CR0 & 8) &&
+           !(S.SMM && S.SMM->Active) &&
            x64EncluEncoding(Bytes) == X64EncluForm::Transfer);
 }
 
@@ -56,7 +56,8 @@ llvm::Expected<bool> X86SgxExecution::checkIndirectTarget(
       return Ready;
   }
   auto &EPC = *M.sgxMemory();
-  auto &Config = EPC.CET->UserCET;
+  const auto CPL = modeCPL(S, M.controls());
+  auto &Config = CPL == 3 ? EPC.CET->UserCET : EPC.SystemCET.SupervisorCET;
   if (Config & X86SgxCETState::Legacy) {
     // Intel SDM 1, 18.3.6. The bitmap is indexed relative to the ELRANGE
     // inside the enclave and by the low 48/57 linear-address bits outside.
@@ -67,7 +68,7 @@ llvm::Expected<bool> X86SgxExecution::checkIndirectTarget(
         (Config & ~uint64_t{4095}) +
         ((Offset & llvm::maskTrailingOnes<uint64_t>(Bits)) >> 15);
     uint8_t Bitmap = 0;
-    auto Read = M.load({Address, MemoryAccessKind::Read, 3},
+    auto Read = M.load({Address, MemoryAccessKind::Read, CPL},
                        llvm::MutableArrayRef(&Bitmap, 1));
     if (!Read)
       return Read.takeError();
@@ -86,12 +87,14 @@ llvm::Expected<bool> X86SgxExecution::checkIndirectTarget(
 }
 
 bool X86SgxExecution::permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes,
-                                         uint64_t PC, const X86SgxMemory &EPC) {
-  const auto &CET = *EPC.cet();
-  if (!(CET.UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT)))
+                                         uint64_t PC, const X86SgxMemory &EPC,
+                                         uint8_t CPL) {
+  const auto Config = EPC.cetControl(CPL);
+  if (x64EndBranch(Bytes))
     return true;
-  if ((CET.UserCET & X86SgxCETState::IBT) &&
-      (CET.UserCET & X86SgxCETState::Tracker))
+  if (!(Config & (X86SgxCETState::Shadow | X86SgxCETState::IBT)))
+    return true;
+  if ((Config & X86SgxCETState::IBT) && (Config & X86SgxCETState::Tracker))
     return !EPC.active() && debugBreak(Bytes);
   Decoder D;
   DecodedInsn Insn{};
@@ -100,6 +103,15 @@ bool X86SgxExecution::permitsOrdinaryCET(llvm::ArrayRef<uint8_t> Bytes,
       Insn.Size != Bytes.size())
     return false;
   switch (Insn.Id) {
+  case X86_INS_INT:
+  case X86_INS_INT3:
+  case X86_INS_INT1:
+  case X86_INS_IRET:
+  case X86_INS_IRETD:
+  case X86_INS_IRETQ:
+  case X86_INS_RETF:
+  case X86_INS_RETFQ:
+    return !EPC.active();
   case X86_INS_NOP:
   case X86_INS_MOV:
   case X86_INS_MOVABS:
@@ -141,15 +153,16 @@ std::optional<X86SgxExecution::RegisterOp>
 X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
                                    const X86PagedMemory &M, uint8_t CPL) {
   const auto &EPC = *M.sgxMemory();
-  const bool User = CPL == 3 && EPC.cet().has_value();
+  const bool Bound = EPC.cet().has_value();
   const bool CET = M.controls().CR4 & (uint64_t{1} << 23);
-  if (User && Bytes == llvm::ArrayRef(End64))
+  if (Bound && x64EndBranch(Bytes))
     return RegisterOp::EndBranch;
-  if (User && CET && EPC.hasRunningThread() && debugBreak(Bytes))
+  if (CPL == 3 && Bound && CET && EPC.hasRunningThread() && debugBreak(Bytes))
     return RegisterOp::EnclaveDebugBreak;
-  if (User && llvm::is_contained(Bytes, uint8_t{0x0f}) &&
+  if (Bound && llvm::is_contained(Bytes, uint8_t{0x0f}) &&
       (llvm::is_contained(Bytes, uint8_t{0xf3}) ||
-       llvm::is_contained(Bytes, uint8_t{0xf6}))) {
+       llvm::is_contained(Bytes, uint8_t{0xf6}) ||
+       llvm::is_contained(Bytes, uint8_t{0xf5}))) {
     Decoder D;
     DecodedInsn I{};
     if (D.init(Arch::X64) &&
@@ -162,11 +175,15 @@ X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
       case X86_INS_SAVEPREVSSP:
       case X86_INS_WRSSD:
       case X86_INS_WRSSQ:
+      case X86_INS_WRUSSD:
+      case X86_INS_WRUSSQ:
+      case X86_INS_CLRSSBSY:
+      case X86_INS_SETSSBSY:
         return RegisterOp::ShadowData;
       }
   }
-  if (User && CET &&
-      (EPC.cet()->UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT))) {
+  if (Bound && CET &&
+      (EPC.cetControl(CPL) & (X86SgxCETState::Shadow | X86SgxCETState::IBT))) {
     if (Bytes.size() == 5 && Bytes.front() == 0xe8)
       return RegisterOp::RelativeCall;
     if ((Bytes.size() == 1 && Bytes.front() == 0xc3) ||
@@ -175,7 +192,7 @@ X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
     if (isCETIndirectBranch(Bytes))
       return RegisterOp::IndirectBranch;
   }
-  if (User && EPC.Features.ShadowStack &&
+  if (Bound && EPC.Features.ShadowStack &&
       (Bytes.size() == 4 || Bytes.size() == 5) && Bytes[0] == 0xf3) {
     const bool Rex = Bytes.size() == 5;
     const auto Tail = Bytes.take_back(3);
@@ -200,6 +217,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::executeRegister(
   X86ModeExecutionResult Out;
   auto &EPC = *M.sgxMemory();
   auto &R = modeRegisters(S);
+  const auto CPL = modeCPL(S, M.controls());
   if ((R.RFlags & 0x100) && !S.Debug)
     return llvm::createStringError(
         "single-stepping a CET or PKRU operation requires the debug bank");
@@ -225,14 +243,12 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::executeRegister(
                                        {}};
     return Out;
   case RegisterOp::EndBranch:
-    if ((M.controls().CR4 & (1u << 23)) &&
-        (EPC.CET->UserCET & X86SgxCETState::IBT))
-      EPC.CET->UserCET &= ~(X86SgxCETState::Tracker | X86SgxCETState::Suppress);
+    completeEndBranch(M, CPL);
     break;
   case RegisterOp::ReadSSP32:
   case RegisterOp::ReadSSP64:
     if ((M.controls().CR4 & (1u << 23)) &&
-        (EPC.CET->UserCET & X86SgxCETState::Shadow)) {
+        (EPC.cetControl(CPL) & X86SgxCETState::Shadow)) {
       const unsigned Reg =
           (Bytes.back() & 7) + (Bytes.size() == 5 && (Bytes[1] & 1) ? 8 : 0);
       R.GPR[Reg] =
@@ -263,6 +279,16 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::executeRegister(
   }
   retireEnclaveLeaf(S, Bytes.size(), Out);
   return Out;
+}
+
+void X86SgxExecution::completeEndBranch(X86PagedMemory &M, uint8_t CPL) {
+  if (!(M.controls().CR4 & (1u << 23)) || !M.sgxMemory() ||
+      !M.sgxMemory()->cet())
+    return;
+  auto &EPC = *M.sgxMemory();
+  auto &Config = CPL == 3 ? EPC.CET->UserCET : EPC.SystemCET.SupervisorCET;
+  if (Config & X86SgxCETState::IBT)
+    Config &= ~(X86SgxCETState::Tracker | X86SgxCETState::Suppress);
 }
 
 llvm::Expected<bool> X86SgxExecution::prepareCET(

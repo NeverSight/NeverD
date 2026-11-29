@@ -193,7 +193,8 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
       Compare |= C->Compare && TargetArch == Arch::X64;
     }
     if (E->IntrinsicId == Intrinsic::CetIncSsp ||
-        E->IntrinsicId == Intrinsic::CetRstorssp ||
+        x86SystemStateContract(E->IntrinsicId).Kind ==
+            X86SystemStateKind::ShadowTokenCarry ||
         E->IntrinsicId == Intrinsic::CetSaveprevssp)
       Required.insert("shstk");
     if (const auto C = x86SystemStateContract(E->IntrinsicId); C.Mnemonic)

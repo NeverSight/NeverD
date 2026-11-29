@@ -28,6 +28,10 @@ const char *compilerDispatch(const X86SystemStateNative &Plan,
                              Arch TargetArch) {
   if (Plan.Assembly.Id == Intrinsic::CetIncSsp)
     return "NEVERD_X86_INCSSP";
+  if (Plan.Assembly.Id == Intrinsic::CetClrssbsy)
+    return "NEVERD_X86_CLRSSBSY_CF";
+  if (Plan.Assembly.Id == Intrinsic::CetSetssbsy)
+    return "NEVERD_X86_SETSSBSY";
   if (Plan.Assembly.Id == Intrinsic::CetRstorssp ||
       Plan.Assembly.Id == Intrinsic::CetSaveprevssp)
     return "NEVERD_X86_CET_FLAGS";
@@ -169,7 +173,9 @@ std::string nativeBody(const X86SystemStateNative &Plan,
     std::string Type = unsignedType(Plan.InputBytes[I]);
     if (isX86SystemStateAddressArgument(Id, I) && !Plan.AddressBits)
       Type = (Id == Intrinsic::X86ReadMsrList && I == 1) ||
-                     Id == Intrinsic::Clzero || Id == Intrinsic::CetRstorssp ||
+                     Id == Intrinsic::Clzero ||
+                     x86SystemStateContract(Id).Kind ==
+                         X86SystemStateKind::ShadowTokenCarry ||
                      Id == Intrinsic::X86AdjustRplMemory
                  ? "void *"
                  : "const void *";
@@ -536,12 +542,14 @@ bool isX86SystemStateNativeName(llvm::StringRef Name) {
   if (!Name.consume_front("llvm.x86."))
     return false;
   if (Name == "incsspd" || Name == "incsspq" || Name == "rstorssp.cf" ||
-      Name == "saveprevssp.cf")
+      Name == "saveprevssp.cf" || Name == "clrssbsy.cf")
     return true;
   Name = Name.split('.').first;
   Name.consume_back("32");
   for (const auto Id : X86SystemStateNativeInventory)
-    if (Id != Intrinsic::CetIncSsp && Id != Intrinsic::CetRstorssp &&
+    if (Id != Intrinsic::CetIncSsp &&
+        x86SystemStateContract(Id).Kind !=
+            X86SystemStateKind::ShadowTokenCarry &&
         Id != Intrinsic::CetSaveprevssp &&
         Name == x86SystemStateContract(Id).Mnemonic)
       return true;
@@ -602,7 +610,9 @@ renderX86SystemStateNativeCall(Arch TargetArch, const llvm::CallBase &Call,
       if (!Callee->isIntrinsic() || Call.getNumOperandBundles() ||
           Call.onlyReadsMemory() || Call.onlyWritesMemory() ||
           ((P->AdjustRpl || Id == Intrinsic::X86HistoryReset ||
-            Id == Intrinsic::CetIncSsp || Id == Intrinsic::CetRstorssp ||
+            Id == Intrinsic::CetIncSsp || Id == Intrinsic::CetSetssbsy ||
+            x86SystemStateContract(Id).Kind ==
+                X86SystemStateKind::ShadowTokenCarry ||
             Id == Intrinsic::CetSaveprevssp || Id == Intrinsic::X86TlbSync ||
             Id == Intrinsic::X86InvalidateBroadcast) &&
            (!hasOrderedSystemEffects(Call) ||
