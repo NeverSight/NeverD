@@ -159,6 +159,36 @@ def verify_native_indexed_output(cli, host):
             assert sdk_reports(host, path, analyzers=("audit",))["audit"] == report
 
 
+    # Both upstream functions remain in these ELFs. The qualified wrapper
+    # contributes one read in addition to the context-free library inventory.
+    for profile in ("mips-n32", "mipsel-n32"):
+        for case, written, output in (("lookup", "YES", "YES"),
+                                      ("lookup-caller", "UNKNOWN", "UNKNOWN"),
+                                      ("lookup-return-base", "YES", "UNKNOWN"),
+                                      ("lookup-constant", "UNKNOWN", "UNKNOWN")):
+            path = fixtures / f"{profile}-{case}.elf"
+            report, _ = cli_report(cli, path, "--analyzer=audit")
+            audit = report["analyzers"]["audit"]
+            q = audit["indexed_read_output"]
+            assert report["coverage_complete"] and audit["state"] == "completed", (path, report)
+            assert report["verdict"] == q["verdict"] == "UNKNOWN", (path, report)
+            site, = q["call_sites"]
+            assert (site["written_before_read"], site["reaches_output"]) == (written, output), (path, site)
+            assert q["written_before_read"]["YES"] == int(written == "YES"), (path, q)
+            assert q["returned_storage"] == q["reaches_output"]["YES"] == int(output == "YES"), (path, q)
+            assert sum(q["written_before_read"].values()) == sum(q["reaches_output"].values()) == q["reads"]
+            if case == "lookup":
+                assert (site["function_va"], site["call_va"], site["callee_va"]) == ("0x207E8", "0x20820", "0x20600")
+                assert q["reads"] == 61 and q["written_before_read"]["UNKNOWN"] == 60, (path, q)
+                for limit in ("--max-call-depth=1", "--max-steps=3"):
+                    limited, _ = cli_report(cli, path, "--analyzer=audit", limit)
+                    limited_site, = limited["analyzers"]["audit"]["indexed_read_output"]["call_sites"]
+                    assert limited_site["written_before_read"] == limited_site["reaches_output"] == "UNKNOWN"
+            combined, _ = cli_report(cli, path)
+            assert combined["verdict"] == "UNKNOWN" and combined["analyzers"]["audit"] == audit, combined
+            assert sdk_reports(host, path, analyzers=("audit",))["audit"] == report
+
+
 def verify_indexed_output(cli, worker, host, root):
     # Compiled Win64 routines on an initialized byte array. In the append
     # case the destination is the returned cursor, four bytes past the base.

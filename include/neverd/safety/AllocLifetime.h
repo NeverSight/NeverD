@@ -28,6 +28,13 @@
 
 namespace neverd::safety {
 
+/// One bounded call-site query, distinct from an unrestricted callee entry.
+struct IndexedCallSite {
+  va_t Function, Call, Target;
+  bool WrittenBeforeRead = false;
+  bool ReturnedStorage = false;
+};
+
 /// Evidence for reads with a recovered runtime index, on normal return.
 struct IndexedReadOutput {
   uint64_t ReturnedValue = 0;
@@ -36,6 +43,7 @@ struct IndexedReadOutput {
   uint64_t OutputUnknown = 0; ///< The source bytes were proved initialized.
   uint64_t WriteUnknown = 0;
   uint64_t UnmatchedNative = 0; ///< A native indexed load has no MedIR origin.
+  std::vector<IndexedCallSite> CallSites;
 };
 
 /// Counts direct MedIR loads and read-modify-write operations visited by Audit.

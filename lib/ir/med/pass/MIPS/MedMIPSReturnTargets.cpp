@@ -242,7 +242,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   std::vector<MedVar> MemoryAddresses;
   std::map<const MedBlock *, int> BlockIndices;
   bool QualifiedMemory = true;
-  bool HasMergeStores = false;
+  llvm::SmallVector<const MedOp *, 2> MergeStores;
   size_t CallCount = 0;
   mips::NativeCallSites NativeCalls;
   struct CallFrame {
@@ -325,7 +325,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
         if (Op.NumInputs && Op.Inputs[0].isConst() &&
             mips::mergeStore(static_cast<Intrinsic>(Op.Inputs[0].ConstVal)) &&
             mipsScalarMedShapeIsValid(Op, Target))
-          HasMergeStores = true;
+          MergeStores.push_back(&Op);
         else
           QualifiedMemory = false;
       }
@@ -346,7 +346,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   // One static call can produce and consume different words on a loop edge.
   const bool MayForward =
       (isMIPSN32(Target) || isMIPSN64(Target)) && !NativeCalls.empty();
-  if ((MayForward || PrivateStores) && QualifiedMemory && !HasMergeStores) {
+  if ((MayForward || PrivateStores) && QualifiedMemory) {
     for (const auto &Entry : BlockSP)
       MemoryAddresses.push_back(Entry.second);
     for (const auto &B : Function.Blocks)
@@ -368,7 +368,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   };
   if (PrivateStores) {
     *PrivateStores =
-        QualifiedMemory && !HasMergeStores &&
+        QualifiedMemory && MergeStores.empty() &&
         llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
           const auto Entry = BlockSP.find(B.Id);
           std::optional<int64_t> SP =
@@ -399,10 +399,10 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   }
   MedDefSiteIndex Definitions(Function);
   safety::detail::ExactPhiGraph Graph(Function);
-  // Only the byte-by-byte record walk tracks the addresses and register
-  // lanes of a merge store. The whole-slot reaching-store proof cannot.
+  // Establish merge-store provenance before any whole-slot load can supply
+  // evidence. A merge that touches private bytes needs the byte-level walk.
   const bool RecordFrameMemory = QualifiedMemory;
-  QualifiedMemory &= !HasMergeStores;
+  QualifiedMemory &= MergeStores.empty();
   const auto BeforeFrameEscape = [&](const MedBlock &LoadBlock,
                                      size_t LoadIndex) {
     // An external read cannot recover this function's frame address before
@@ -584,6 +584,8 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
         break;
       case NdOp::CALL:
       case NdOp::INDIR_CALL:
+        if (!QualifiedMemory && !MergeStores.empty())
+          break;
         // Follow a bound numerical result only when the target and every
         // argument have no provenance in this frame. Spilling that result
         // beside the saved link does not escape the link slot. Unknown and
@@ -614,6 +616,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
       case NdOp::INT_ADD:
       case NdOp::INT_SUB:
       case NdOp::INT_AND:
+      case NdOp::INT_NOT:
       case NdOp::INT_OR:
       case NdOp::INT_XOR:
       case NdOp::INT_MULT:
@@ -644,6 +647,14 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
       ProvenNonFrame.insert(K);
     return Safe;
   };
+  if (RecordFrameMemory && !MergeStores.empty()) {
+    // Neither the destination nor the bytes published by a partial store
+    // may derive from this frame. Evaluate all operands with load-based
+    // provenance disabled so no merge can justify ignoring its own write.
+    QualifiedMemory = llvm::all_of(MergeStores, [&](const MedOp *Op) {
+      return IsNonFrame(Op->Inputs[1]) && IsNonFrame(Op->Inputs[2]);
+    });
+  }
   const auto IntegerLayout = TRI.integerArgumentLayout(Format);
   const auto CallPrivateStart =
       [&](const MedOp &Call) -> std::optional<int64_t> {
