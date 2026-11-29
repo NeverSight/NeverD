@@ -1948,6 +1948,63 @@ TEST(RegistrationConditionalFrame, XCPT4DisplayKeepsWaitInItsTryLevel) {
   }
 }
 
+TEST(RegistrationConditionalFrame, XCPT4SourceLocatesNativeRaiseAndFilterBlocks) {
+  for (bool Selected : {false, true}) {
+    SCOPED_TRACE(Selected);
+    auto Image = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries.insert(0x401580);
+    const auto Result = Pipeline().run(*Image, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.LowFuncs.size(), 1u);
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Low = Result.LowFuncs.front();
+    ASSERT_TRUE(Low.ExceptionMetadata && Low.ExceptionMetadata->Registration);
+    const auto &Scopes = Low.ExceptionMetadata->Registration->Scopes;
+    ASSERT_GT(Scopes.size(), 3u);
+    // The first native filter resumes at the CALL return PC. The next
+    // selects its handler. Both source views retain the physical scopes.
+    struct Case {
+      unsigned Level;
+      va_t Call, Return, Filter, Handler;
+    };
+    for (const Case &Row : {Case{2, 0x4016f0, 0x4016f6, 0x401700, 0x401704},
+                            Case{3, 0x40176d, 0x401773, 0x40177d, 0x401781}}) {
+      SCOPED_TRACE(Row.Level);
+      EXPECT_EQ(Scopes[Row.Level].FilterVA, Row.Filter);
+      EXPECT_EQ(Scopes[Row.Level].HandlerVA, Row.Handler);
+      EXPECT_EQ(Scopes[Row.Level].EnclosingLevel, -1);
+      for (const auto *States : {&Low.RegistrationStates,
+                                 &Result.MedFuncs.front().RegistrationStates}) {
+        ASSERT_TRUE(*States && (*States)->Display);
+        const auto &View = *(*States)->Display;
+        for (va_t PC : {Row.Call, Row.Return, Row.Filter, Row.Handler}) {
+          SCOPED_TRACE(PC);
+          const auto Match = [&](const RegistrationDisplayFacts::Stretch &Stretch) {
+            return Stretch.Range.contains(PC);
+          };
+          const auto It = llvm::find_if(View.Stretches, Match);
+          ASSERT_NE(It, View.Stretches.end());
+          EXPECT_EQ(llvm::count_if(View.Stretches, Match), 1u);
+          if (PC == Row.Call || PC == Row.Return) {
+            EXPECT_EQ(It->Levels, (std::vector<int32_t>{int32_t(Row.Level)}));
+            EXPECT_EQ(It->Owner, 0u);
+            EXPECT_FALSE(It->Quiet);
+          } else {
+            EXPECT_EQ(It->Owner, PC);
+          }
+        }
+        const auto Reads = View.FrameReads.find(-0x1c);
+        ASSERT_NE(Reads, View.FrameReads.end());
+        EXPECT_TRUE(llvm::is_contained(Reads->second, Row.Filter));
+      }
+    }
+  }
+}
+
 TEST(RegistrationConditionalFrame, XCPT4HelperChecksItsBoundIncomingCounter) {
   auto Image = loadXCPT4();
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
