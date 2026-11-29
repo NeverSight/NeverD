@@ -163,3 +163,52 @@ TEST(X86InterruptRouterTest,
   EXPECT_TRUE(Bank.NMIPending);
   EXPECT_TRUE(Bank.SMIPending);
 }
+
+TEST(X86InterruptRouterTest, DevicePinsRouteSystemEdgesAndLevelArbitration) {
+  using Mode = X86InterruptRouter::Delivery;
+  X86InterruptRouter Router;
+  for (unsigned ID : {0u, 1u, 16u})
+    llvm::cantFail(
+        Router.addProcessor(ID, {*X86LocalApicFixed::fromState({}, 0)}));
+  auto &First = llvm::cantFail(Router.inputs(0));
+  auto &Peer = llvm::cantFail(Router.inputs(1));
+  auto &Other = llvm::cantFail(Router.inputs(16));
+  X86InterruptRouter::Redirection R{
+      .Destination = 3, .Mode = Mode::NMI, .Logical = true, .Masked = true};
+  llvm::cantFail(Router.bindPin(1, R));
+  llvm::cantFail(Router.setPinAsserted(1, true));
+  llvm::cantFail(Router.setPinMasked(1, false));
+  EXPECT_FALSE(First.NMIPending || Peer.NMIPending);
+  llvm::cantFail(Router.setPinAsserted(1, false));
+  llvm::cantFail(Router.setPinAsserted(1, true));
+  EXPECT_TRUE(First.NMIPending && Peer.NMIPending);
+  EXPECT_FALSE(Other.NMIPending);
+  First.NMIPending = Peer.NMIPending = false;
+  llvm::cantFail(Router.setPinAsserted(1, true));
+  EXPECT_FALSE(First.NMIPending || Peer.NMIPending);
+  R = {.Destination = UINT32_MAX, .Mode = Mode::INIT};
+  llvm::cantFail(Router.bindPin(2, R));
+  Peer.StartupVector = 9;
+  llvm::cantFail(Router.setPinAsserted(2, true));
+  EXPECT_TRUE(First.INITPending && Peer.INITPending && Other.INITPending);
+  EXPECT_FALSE(Peer.StartupVector);
+  R = {.Destination = 3,
+       .Vector = 0x75,
+       .Mode = Mode::Lowest,
+       .Logical = true,
+       .Level = true};
+  auto Unbound = Router.bindPin(3, R);
+  EXPECT_TRUE(bool(Unbound));
+  llvm::consumeError(std::move(Unbound));
+  Router.bindTaskPriorityArbitration();
+  llvm::cantFail(Router.bindPin(3, R));
+  llvm::cantFail(Router.setPinAsserted(3, true));
+  ASSERT_TRUE(First.APIC.acceptFixedInterrupt(R.Vector));
+  EXPECT_FALSE(Peer.APIC.nextFixedInterrupt());
+  ASSERT_TRUE(llvm::cantFail(Router.endOfInterrupt(0)));
+  ASSERT_TRUE(Peer.APIC.acceptFixedInterrupt(R.Vector));
+  llvm::cantFail(Router.setPinAsserted(3, false));
+  ASSERT_TRUE(llvm::cantFail(Router.endOfInterrupt(1)));
+  EXPECT_FALSE(First.APIC.nextFixedInterrupt());
+  EXPECT_FALSE(Other.APIC.nextFixedInterrupt());
+}

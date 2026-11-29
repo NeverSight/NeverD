@@ -626,5 +626,10 @@ profile selects the lowest TPR class and rotates between equally ranked CPUs.
 
 Device inputs include physical compatibility-format MSI, fixed or
 lowest-priority messages delivered by an external interrupt remapper, and
-edge- or level-triggered fixed I/O APIC pins. A level pin retains remote IRR
-until broadcast or directed EOI, then redelivers if still asserted and unmasked.
+I/O APIC pins. A pin can target a physical CPU, a translated logical group or
+a broadcast destination. Fixed and lowest-priority level pins retain remote
+IRR until broadcast or directed EOI, then redeliver if still asserted and
+unmasked. SMI, NMI and INIT pins latch an edge in each selected processor.
+The KVM comparison routes an I/O APIC pin to the x64 guest's SMM handler,
+checks the 512-byte save map, edits the saved accumulator and executes RSM.
+[Intel PCH redirection table](https://edc.intel.com/content/www/us/en/design/products-and-solutions/processors-and-chipsets/comet-lake-u/intel-400-series-chipset-on-package-platform-controller-hub-register-database/1.2/redirection-table-entry-0-rte0-offset-10/)

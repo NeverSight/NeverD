@@ -39,10 +39,18 @@ public:
   llvm::Error deliverRemappedMSI(uint32_t Destination, bool Logical,
                                  bool LowestPriority, uint8_t Vector);
 
-  /// One fixed physical I/O APIC redirection entry. The caller supplies
-  /// the logical level after applying the pin's configured polarity.
+  enum class Delivery : uint8_t { Fixed, Lowest, SMI, NMI = 4, INIT, SIPI };
+  struct Redirection {
+    uint32_t Destination;
+    uint8_t Vector = 0;
+    Delivery Mode = Delivery::Fixed;
+    bool Logical = false, Level = false, Masked = false;
+  };
+  /// A fixed physical pin or a route with its x2APIC destination resolved by
+  /// the interrupt remapper. Asserted is the level after polarity conversion.
   llvm::Error bindPin(unsigned Pin, uint8_t Destination, uint8_t Vector,
                       bool LevelTriggered, bool Masked);
+  llvm::Error bindPin(unsigned Pin, Redirection Route);
   llvm::Error setPinAsserted(unsigned Pin, bool Asserted);
   llvm::Error setPinMasked(unsigned Pin, bool Masked);
   llvm::Expected<std::optional<translate::X86LocalApicEOI>>
@@ -65,8 +73,8 @@ private:
     uint64_t ICR = 0;
   };
   struct Pin {
-    uint8_t Destination, Vector;
-    bool Level, Masked, Asserted = false, RemoteIRR = false;
+    Redirection Route;
+    bool Asserted = false, RemoteIRR = false;
   };
   std::map<uint32_t, Processor> CPUs;
   std::map<unsigned, Pin> Pins;

@@ -19,14 +19,7 @@
 namespace neverd::analysis {
 namespace {
 
-enum class Delivery : unsigned {
-  Fixed = 0,
-  Lowest = 1,
-  SMI = 2,
-  NMI = 4,
-  INIT = 5,
-  SIPI = 6
-};
+using Delivery = X86InterruptRouter::Delivery;
 enum class Shorthand : unsigned { Destination, Self, All, Other };
 
 llvm::Error unsupported(const char *Reason) {
@@ -52,6 +45,29 @@ bool matches(uint32_t ID, uint32_t Sender, uint32_t Destination, bool Logical,
            (Destination & (1u << (ID & 15)));
   }
   llvm_unreachable("invalid IPI shorthand");
+}
+
+void latchSystemInput(X86ModeInterrupts &Bank, Delivery Mode, uint8_t Vector,
+                      bool Asserted) {
+  switch (Mode) {
+  case Delivery::NMI:
+    Bank.NMIPending = true;
+    break;
+  case Delivery::SMI:
+    Bank.SMIPending = true;
+    break;
+  case Delivery::INIT:
+    if (Asserted) {
+      Bank.INITPending = true;
+      Bank.StartupVector.reset();
+    }
+    break;
+  case Delivery::SIPI:
+    Bank.StartupVector = Vector;
+    break;
+  default:
+    llvm_unreachable("fixed interrupts use the local APIC");
+  }
 }
 
 } // namespace
@@ -169,19 +185,10 @@ llvm::Error X86InterruptRouter::writeICR(uint32_t Sender, uint64_t Command) {
       (void)Bank.APIC.receiveFixedInterrupt(Vector, Level, Asserted);
       break;
     case Delivery::NMI:
-      Bank.NMIPending = true;
-      break;
     case Delivery::SMI:
-      Bank.SMIPending = true;
-      break;
     case Delivery::INIT:
-      if (!Level || Asserted) {
-        Bank.INITPending = true;
-        Bank.StartupVector.reset();
-      }
-      break;
     case Delivery::SIPI:
-      Bank.StartupVector = Vector;
+      latchSystemInput(Bank, Mode, Vector, !Level || Asserted);
       break;
     }
   }
@@ -254,10 +261,8 @@ llvm::Error X86InterruptRouter::writeMSI(uint64_t Address, uint32_t Data) {
         "platform has not bound a level-triggered nonmaskable MSI");
   if (auto I = CPUs.find(Destination); I != CPUs.end()) {
     auto &Bank = I->second.Inputs;
-    if (Mode == Delivery::NMI)
-      Bank.NMIPending = true;
-    else if (Mode == Delivery::SMI)
-      Bank.SMIPending = true;
+    if (Mode == Delivery::NMI || Mode == Delivery::SMI)
+      latchSystemInput(Bank, Mode, 0, true);
     else
       (void)Bank.APIC.receiveFixedInterrupt(uint8_t(Data), Level, Asserted);
   }
@@ -286,21 +291,64 @@ llvm::Error X86InterruptRouter::deliverRemappedMSI(uint32_t Destination,
 llvm::Error X86InterruptRouter::bindPin(unsigned Number, uint8_t Destination,
                                         uint8_t Vector, bool Level,
                                         bool Masked) {
-  if (Vector < 16 || Destination == 0xff || !CPUs.contains(Destination))
+  if (Destination == 0xff)
     return unsupported(
         "fixed I/O APIC pin requires a bound physical target and vector");
-  if (!Pins.emplace(Number, Pin{Destination, Vector, Level, Masked}).second)
+  return bindPin(Number,
+                 {Destination, Vector, Delivery::Fixed, false, Level, Masked});
+}
+
+llvm::Error X86InterruptRouter::bindPin(unsigned Number, Redirection Route) {
+  const bool Group = Route.Logical || Route.Destination == UINT32_MAX;
+  if (!Group && !CPUs.contains(Route.Destination))
+    return unsupported("I/O APIC pin requires a bound physical destination");
+  switch (Route.Mode) {
+  case Delivery::Lowest:
+    if (Group && !TaskPriorityArbitration)
+      return unsupported(
+          "lowest-priority group pin requires chipset arbitration");
+    [[fallthrough]];
+  case Delivery::Fixed:
+    if (Route.Vector < 16)
+      return unsupported("illegal I/O APIC vector requires an APIC error bank");
+    break;
+  case Delivery::SMI:
+  case Delivery::NMI:
+  case Delivery::INIT:
+    if (Route.Level)
+      return unsupported(
+          "system I/O APIC pins require edge-triggered delivery");
+    break;
+  default:
+    return unsupported("unbound I/O APIC delivery mode");
+  }
+  if (!Pins.emplace(Number, Pin{Route}).second)
     return llvm::createStringError(llvm::errc::invalid_argument,
                                    "I/O APIC pin already bound");
   return llvm::Error::success();
 }
 
 void X86InterruptRouter::servicePin(Pin &P) {
-  if (!P.Asserted || P.Masked || P.RemoteIRR)
+  const auto &R = P.Route;
+  if (!P.Asserted || R.Masked || P.RemoteIRR)
     return;
-  (void)CPUs.at(P.Destination)
-      .Inputs.APIC.receiveFixedInterrupt(P.Vector, P.Level, true);
-  P.RemoteIRR = P.Level;
+  std::vector<uint32_t> Candidates;
+  for (auto &[ID, CPU] : CPUs) {
+    if (!matches(ID, 0, R.Destination, R.Logical, Shorthand::Destination))
+      continue;
+    if (R.Mode == Delivery::Lowest)
+      Candidates.push_back(ID);
+    else if (R.Mode == Delivery::Fixed) {
+      (void)CPU.Inputs.APIC.receiveFixedInterrupt(R.Vector, R.Level, true);
+      P.RemoteIRR = R.Level;
+    } else
+      latchSystemInput(CPU.Inputs, R.Mode, R.Vector, true);
+  }
+  if (!Candidates.empty()) {
+    // bindPin resolves the arbitration policy before any line can be asserted.
+    llvm::cantFail(deliverLowest(Candidates, R.Vector, R.Level, true));
+    P.RemoteIRR = R.Level;
+  }
 }
 
 llvm::Error X86InterruptRouter::setPinAsserted(unsigned Number, bool Asserted) {
@@ -322,15 +370,15 @@ llvm::Error X86InterruptRouter::setPinMasked(unsigned Number, bool Masked) {
     return llvm::createStringError(llvm::errc::invalid_argument,
                                    "unknown I/O APIC pin");
   auto &P = I->second;
-  P.Masked = Masked;
-  if (P.Level)
+  P.Route.Masked = Masked;
+  if (P.Route.Level)
     servicePin(P);
   return llvm::Error::success();
 }
 
 void X86InterruptRouter::ioApicEOI(uint8_t Vector) {
   for (auto &[Number, P] : Pins)
-    if (P.Vector == Vector && P.RemoteIRR) {
+    if (P.Route.Vector == Vector && P.RemoteIRR) {
       P.RemoteIRR = false;
       servicePin(P);
     }
