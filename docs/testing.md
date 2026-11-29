@@ -3051,6 +3051,9 @@ FH3 function whose catch continuation lies in the try's IP state: the region
 ends at the continuation, and the reload of the slot the handler wrote is
 returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
+`TypeRender.AFunctionOfNoNamedParameterIsUnprototypedInC` checks that C
+writes a function DWARF gives no named parameter, only unspecified ones, as
+`()`, and C++ as `(...)`.
 `LibCNames.CloneTakesFourFixedArgumentsAndAtMostThreeMore` and
 `CSymbolNames.ACloneStubPassesItsThreadArgumentsOn` check that Linux's clone
 takes four fixed arguments and that a stub jumping to it passes on the three

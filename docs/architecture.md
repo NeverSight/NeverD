@@ -9200,6 +9200,11 @@ by `CTypeRender`: `__typeof__(__builtin_choose_expr(sizeof(T) == N, (T)0,
 `sizeof`, preserves the original C spelling, and applies no conditional-operator
 arithmetic conversion. An unknown condition, size or operand remains an explicit
 C fallback; it is not guessed from a function name or the host compiler's ABI.
+`CTypeRender` writes a function of no named parameter that takes arguments,
+which DWARF says with `DW_TAG_unspecified_parameters` alone (MinGW's
+`INT_PTR (*FARPROC)()`), unprototyped in C: before C23, `(...)` needs a named
+parameter, and MinGW units declaring `GetProcAddress` did not compile. C++
+keeps `(...)`.
 
 Dialect readers obtain referenced header declarations from the target type
 library, including program types the C emitter proved come from matching
