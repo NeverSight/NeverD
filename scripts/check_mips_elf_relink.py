@@ -25,7 +25,7 @@ MODES = ("section", "inplace")
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
                    "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade"}
-PRODUCT_VERSION = 23
+PRODUCT_VERSION = 24
 O32_FP_FLAGS = {"fpxx": ("-mfpxx",), "fp64": ("-mfp64", "-modd-spreg"),
                 "fp64a": ("-mfp64", "-mno-odd-spreg")}
 FP_INPUTS = ("caller.o", "start.o", "compare.o", "calc.o")
@@ -464,9 +464,12 @@ def build_fp_compare_upgrade(old, new, build, profile):
     sources = FIXTURES / "fp_select"
     caller = replace(profile, isa="classic")
     assemble_startup(old, build, caller)
-    run([old.clang, *c_target_flags(caller), "-c", sources / "upgrade_start.c", "-o", build / "caller.o"])
+    # r21 cannot emit a double load in microMIPS64/o32. Its compressed
+    # original calls a classic C reader. r22 emits the load in the replacement.
+    old_flags = ["-DUSE_CLASSIC_FP_LOAD"] if profile.gp64_o32 and profile.isa == "micromips" else []
+    run([old.clang, *c_target_flags(caller), *old_flags, "-c", sources / "upgrade_start.c", "-o", build / "caller.o"])
     flags = c_target_flags(profile)
-    run([old.clang, *flags, "-c", sources / "upgrade_calc.c", "-o", build / "calc.o"])
+    run([old.clang, *flags, *old_flags, "-c", sources / "upgrade_calc.c", "-o", build / "calc.o"])
     run([new.clang, *flags, "-DNEW_CALLEE", "-c", sources / "upgrade_calc.c", "-o", build / "updated.o"])
     features = ["+micromips"] if profile.isa == "micromips" else []
     if profile.o32_fp_abi != "fpxx":
@@ -607,9 +610,9 @@ def check_partial_link_order(neverd, old_lld, new_lld, manifest, out):
             raise ValueError(f"{build.name}: mismatched input order changed the {mode} output")
 
 
-def c_call_upgrade_profiles(suite):
+def c_call_upgrade_profiles(suite, version=PRODUCT_VERSION):
     if suite == "o32-fp-compare-upgrade":
-        return [p for p in profiles(22) if p.o32_fp_abi]
+        return [p for p in profiles(23 if version >= 24 else 22) if p.o32_fp_abi]
     if suite == "c-call-upgrade-pic":
         return [p for p in profiles(17) if p.c_pic and not p.saved_assembly]
     # r16 also supports direct MIPS16 objects for this cross-unit C caller.
@@ -713,15 +716,17 @@ def qualify_upgrade(args):
             if not results:
                 target = out / "inplace.elf"
                 previous = digest(target)
-                base = [args.neverd, "patch", original, "-o", target]
                 relink = [f"--relink={manifest}", f"--linker-path={new.lld}", "--mode=inplace"]
                 missing = "neverd-test-missing-original-linker"
-                for flags, error in (
-                    ([f"--original-linker-path={old.lld}"], "--original-linker-path requires --relink"),
-                    ([*relink, "--original-linker-path="], "--original-linker-path requires an ELF linker"),
-                    ([*relink, f"--original-linker-path={missing}"], missing),
+                # A missing --relink is an argument error even for an input
+                # that cannot start an analysis session.
+                for source, flags, error in (
+                    (manifest, [f"--linker-path={new.lld}"], "--linker-path requires --relink"),
+                    (manifest, [f"--original-linker-path={old.lld}"], "--original-linker-path requires --relink"),
+                    (original, [*relink, "--original-linker-path="], "--original-linker-path requires an ELF linker"),
+                    (original, [*relink, f"--original-linker-path={missing}"], missing),
                 ):
-                    run([*base, *flags], error=error)
+                    run([args.neverd, "patch", source, "-o", target, *flags], error=error)
                     if digest(target) != previous:
                         raise ValueError(f"{profile.name}: rejected linker option changed the prior output")
             results[profile.name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
@@ -1200,7 +1205,7 @@ def execute(args):
         hashes = manifest
     suite = manifest.get("suite")
     if suite in C_CALL_UPGRADES.values():
-        cases = c_call_upgrade_profiles(suite)
+        cases = c_call_upgrade_profiles(suite, version)
     else:
         cases = list(profiles(version))
     if set(hashes) != {p.name for p in cases}:

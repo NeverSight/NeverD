@@ -385,15 +385,22 @@ little-endian QEMU Malta systems with a 64-bit Linux kernel, o32 compatibility
 and `CONFIG_MIPS_O32_FP64_SUPPORT=y`.
 [Linux MIPS ELF loader](https://github.com/gregkh/linux/blob/v4.19.249/arch/mips/kernel/elf.c#L85-L121).
 
-The r21 upgrade also retains the original startup object, classic caller and
-o32 ELF for the 12 MIPS32R2 configurations. The old callee selects a double by
-the sign bit of the input. The r22 replacement selects the first double
+The r21 upgrade retains the original startup object, classic caller and o32
+ELF for 12 MIPS32R2 and 12 MIPS64R2 configurations. The old callee selects
+a double by the sign bit of the input. The r22 replacement selects the first double
 if the comparison is unordered or the first input is greater than or equal
 to the second. The check disassembles the replaced function and requires its
 single-precision comparison and double-precision conditional move. Both
 placements run signed zeros, NaN payloads, infinities and subnormals and
 must match a direct r22 link. The original linker script reserves the
 callee slot with zero fill and aligns the nonloaded producer section.
+
+For the six microMIPS64/o32 originals, r21 compiles the double load in a
+classic C helper. The compressed callee calls it through a function pointer.
+The retained caller also invokes the callee indirectly, so both links record
+the same `$t9` usage in the loaded `.reginfo` section. The r22 replacement
+performs the floating-point loads and conditional move in microMIPS code.
+Earlier upgrade manifests retain their original set of 12 configurations.
 
 The cross-object arithmetic programs exercise their own stack, function pointer, ELF
 global pointer, 64-bit data and arguments beyond the register argument area.

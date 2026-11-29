@@ -13,6 +13,12 @@ calc(float a, float b, const volatile FPWord *values) {
   } control = {.number = a};
   // This r21 implementation selects a memory address with integer operations.
   volatile unsigned index = 1u - (control.bits >> 31);
+#ifdef USE_CLASSIC_FP_LOAD
+  // The indirect call interworks with the classic reader on the r21 linker.
+  double (*volatile load)(const volatile FPWord *) = read_fp;
+  return load(&values[index]);
+#else
   return values[index].number;
+#endif
 #endif
 }

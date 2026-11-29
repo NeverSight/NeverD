@@ -7,5 +7,8 @@ typedef union {
 } FPWord;
 
 double calc(float a, float b, const volatile FPWord *values);
+#ifdef USE_CLASSIC_FP_LOAD
+double read_fp(const volatile FPWord *value);
+#endif
 
 #endif

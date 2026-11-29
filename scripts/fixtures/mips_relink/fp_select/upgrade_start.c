@@ -18,11 +18,24 @@ static const struct {
                 {__builtin_nanf(""), 1, 0},
                 {-__builtin_nanf(""), 0, 0}};
 
+#ifdef USE_CLASSIC_FP_LOAD
+__attribute__((noinline)) double read_fp(const volatile FPWord *value) {
+  return value->number;
+}
+#endif
+
 __attribute__((noreturn, section(".text.start"))) void _start(void) {
+#ifdef USE_CLASSIC_FP_LOAD
+  // Keep $t9 in the loaded .reginfo register mask in both links, including
+  // when the replacement can perform the double load itself.
+  double (*volatile invoke)(float, float, const volatile FPWord *) = calc;
+#else
+  double (*const invoke)(float, float, const volatile FPWord *) = calc;
+#endif
   int original = 1, replacement = 1;
   for (unsigned i = 0; i != sizeof(cases) / sizeof(cases[0]); ++i) {
     for (unsigned j = 0; j != sizeof(controls) / sizeof(controls[0]); ++j) {
-      FPWord observed = {.number = calc(controls[j].input, 1.0f, cases[i])};
+      FPWord observed = {.number = invoke(controls[j].input, 1.0f, cases[i])};
       original &= observed.raw == cases[i][controls[j].original_index].raw;
       replacement &=
           observed.raw == cases[i][controls[j].replacement_index].raw;
