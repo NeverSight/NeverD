@@ -1357,7 +1357,10 @@ private:
   bool Failed = false;
   int FailureNode = -1;
   bool SawUndecidedGuard = false;
+  // Preserve the attempt-wide signal for failure-driven guard nomination.
   bool SawUnprovedNativeReturnStore = false;
+  // Only writes in the current rebuilt node can taint its outgoing words.
+  bool SawUnprovedNativeReturnStoreInNode = false;
   bool NativeReturnStoreFailure = false;
   bool RuntimeValidityFailure = false;
   bool SawFiniteDispatch = false;
@@ -2586,14 +2589,14 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
     // separation first, so no domain is proved for it, whether carried in,
     // new or hinted.
     const auto MixedReturnWord = [&](uint64_t Slot) {
-      return SawUnprovedNativeReturnStore &&
+      return SawUnprovedNativeReturnStoreInNode &&
              Frame.NativeReturnSlots.count(Slot);
     };
     std::set<uint64_t> Slots;
     for (const auto &Domain : Incoming.FrameValueDomains)
       if (!MixedReturnWord(Domain.first))
         Slots.insert(Domain.first);
-    if (!SawUnprovedNativeReturnStore)
+    if (!SawUnprovedNativeReturnStoreInNode)
       Slots.insert(Frame.NativeReturnSlots.begin(),
                    Frame.NativeReturnSlots.end());
     const auto Hints =
@@ -3738,6 +3741,9 @@ bool Specializer::emitTargets(
 
 bool Specializer::evaluate(int Id) {
   FailureNode = Id;
+  // Earlier nodes already projected only their proved current memory facts.
+  // A write from another evaluation cannot taint this node's outgoing word.
+  SawUnprovedNativeReturnStoreInNode = false;
   if (Result.NodeEvaluations == UINT32_MAX ||
       ++Result.NodeEvaluations > Options.MaxNodeEvaluations)
     return fail(SpecializationStatus::BudgetExceeded,
@@ -5467,6 +5473,7 @@ bool Specializer::evaluate(int Id) {
                             "native return-cell dependency budget exhausted");
               if (!InPreservedFrame(Slot, 8)) {
                 SawUnprovedNativeReturnStore = true;
+                SawUnprovedNativeReturnStoreInNode = true;
                 discover(State, Exec.memoryAddressValue(Original), FrameRoot,
                          ControlDemand::Memory, /*SeparateContexts=*/true);
                 break;
