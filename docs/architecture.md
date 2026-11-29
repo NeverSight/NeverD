@@ -21582,6 +21582,11 @@ For the UCRT startup setters `_set_app_type`, `_set_fmode` and `_set_new_mode`,
 PE32 retains live import bindings when the checked call receives a documented
 mode on the private stack. MSVC can push that value directly or call a linked
 option getter that returns an immediate in EAX and then push EAX.
+The MSVC startup lock uses a 32-bit atomic compare-exchange on acquisition
+and an exchange on release. Either operation preserves existing import
+bindings when its relocated address names an aligned word wholly inside
+resident, private, writable data and disjoint from every import slot. The
+old lock value stays unknown.
 A PE32 call to `_initialize_onexit_table` can write three pointers at the
 relocated address pushed by its caller. The normal return keeps import
 bindings live when all twelve bytes occupy resident, private, writable

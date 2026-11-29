@@ -901,12 +901,13 @@ stackPopForBody(StackBody &Body, va_t Entry, const NestedStackProof &NestedPop,
         PreservesEntryImports = false;
       if (!Registration && !CxxPaths && State.ImportBindingsIntact &&
           !Body.ImportSlots.empty() && !CRTAccess &&
-          (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE)) {
+          (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE ||
+           Op.MemoryOrdering != NdMemoryOrdering::None)) {
         const bool CurrentImportRead =
             Op.Opcode == NdOp::LOAD &&
             (Body.ImportLoads.count({Op.Addr, Op.Seq}) ||
              Body.ImportDataLoads.count({Op.Addr, Op.Seq}));
-        if (!CurrentImportRead &&
+        if (!CurrentImportRead && !Closed &&
             !registration_abi::hasClosedOrdinaryRegistrationMemoryAccess(
                 Image, Abstract, Transfer, Body.callerArgumentBytes(Op.Opcode),
                 Work))

@@ -47,10 +47,30 @@ bool hasClosedOrdinaryRegistrationMemoryAccess(
     uint32_t CallerArgumentBytes, size_t &Work) {
   using registration_state::FrameValue;
   using Thread = RegistrationSEHThreadAccess;
+  if (Op.MemoryOrdering != NdMemoryOrdering::None) {
+    if (!chargeCalleeWork(Work, 1))
+      return false;
+    if (Op.MemoryOrdering != NdMemoryOrdering::SequentiallyConsistent ||
+        Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        !((Op.Opcode == NdOp::ATOMIC_XCHG && Op.NumInputs == 2) ||
+          (Op.Opcode == NdOp::ATOMIC_CMPXCHG && Op.NumInputs == 3)))
+      return false;
+    const auto Memory = lowMemoryOperands(Op);
+    if (!Memory.Complete || Memory.AccessSize != sizeof(uint32_t))
+      return false;
+    const auto Address = Transfer.read(*Memory.Address);
+    // The CRT startup lock is an aligned word in private writable storage.
+    // Its exchange still takes effect and the previous word remains unknown.
+    return Address.ImageAddress &&
+           *Address.ImageAddress % sizeof(uint32_t) == 0 &&
+           hasResidentRegistrationData(Image, Address, true, Work) &&
+           hasSEHCallbackImageMemory(Image, *Address.ImageAddress,
+                                     Memory.AccessSize, true, Work);
+  }
   const bool Write = Op.Opcode == NdOp::STORE;
   if ((Write ? Op.NumInputs != 2 || Op.Output.Size
              : Op.Opcode != NdOp::LOAD || Op.NumInputs != 1) ||
-      Op.MemoryOrdering != NdMemoryOrdering::None || !chargeCalleeWork(Work, 1))
+      !chargeCalleeWork(Work, 1))
     return false;
   const auto Memory = lowMemoryOperands(Op);
   if (!Memory.Complete || !Memory.Address || bool(Memory.StoredValue) != Write)
@@ -91,8 +111,11 @@ bool preservesOrdinaryRegistrationBindings(
     const registration_state::FrameTransfer &Transfer,
     uint32_t CallerArgumentBytes, size_t &Work) {
   using registration_state::FrameValue;
-  if (!chargeCalleeWork(Work, 1) || Op.MemoryOrdering != NdMemoryOrdering::None)
+  if (!chargeCalleeWork(Work, 1))
     return false;
+  if (Op.MemoryOrdering != NdMemoryOrdering::None)
+    return hasClosedOrdinaryRegistrationMemoryAccess(Image, Op, Transfer,
+                                                     CallerArgumentBytes, Work);
   if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
     const auto Memory = lowMemoryOperands(Op);
     if (!Memory.Complete || !Memory.Address ||

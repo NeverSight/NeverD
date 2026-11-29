@@ -9,6 +9,7 @@
 #include "../../../lib/ir/low/X86/RegistrationABIPrivate.h"
 #include "../../../lib/ir/low/X86/RegistrationCRTFrame.h"
 #include "../../../lib/ir/low/X86/RegistrationFrameEffects.h"
+#include "../../../lib/ir/low/X86/RegistrationMemoryPermissions.h"
 #include "../../../lib/ir/low/X86/RegistrationOriginalImage.h"
 #include "../../../lib/ir/low/X86/RegistrationSEHPrivateCall.h"
 #include "../../../lib/ir/low/X86/RegistrationSourceCall.h"
@@ -29,6 +30,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
+#include "llvm/Support/MemoryBuffer.h"
 
 #include <cstdint>
 #include <initializer_list>
@@ -625,14 +627,16 @@ TEST(RegistrationConditionalFrame, BoundImmutableScansKeepTheirMemoryExtent) {
 
 #ifdef NEVERD_BINARY_CORPUS_ROOT
 namespace {
-auto loadXCPT4(bool Selected = false) {
+constexpr char XCPT4Path[] = NEVERD_BINARY_CORPUS_ROOT
+    "/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/"
+    "xcpt4-msvc-x86-native-no-gs-o0.exe";
+
+auto loadXCPT4(bool Selected = false, llvm::StringRef Bytes = {}) {
   COFFLoader Loader;
   if (Selected)
     Loader.restrictFunctions({0x401580});
-  return Loader.load(
-      std::string(NEVERD_BINARY_CORPUS_ROOT) +
-      "/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/"
-      "xcpt4-msvc-x86-native-no-gs-o0.exe");
+  return Bytes.empty() ? Loader.load(XCPT4Path)
+                       : Loader.loadBuffer({Bytes, XCPT4Path});
 }
 } // namespace
 
@@ -648,6 +652,92 @@ TEST(RegistrationCRTFrame, XCPT4StartupClockHelperKeepsItsPrivateOutputs) {
   EXPECT_EQ(Clock->RequiredImports,
             (std::vector<va_t>{0x408024, 0x408028, 0x40802c, 0x408030}));
   EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+}
+
+TEST(RegistrationCRTFrame, XCPT4StartupLockExchangesKeepDisjointImports) {
+  constexpr va_t Lock = 0x40b1f8;
+  struct Location {
+    va_t ImportSlot = 0;
+    bool ReadOnly = false;
+    bool Unaligned = false;
+  };
+  const Location Cases[] = {{},         {Lock - 3}, {Lock + 3},
+                            {Lock + 4}, {0, true},  {0, false, true}};
+  for (bool Selected : {false, true}) {
+    auto Loaded = loadXCPT4(Selected);
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    for (const auto &Case : Cases) {
+      SCOPED_TRACE(::testing::Message()
+                   << Selected << ' ' << Case.ImportSlot << ' ' << Case.ReadOnly
+                   << ' ' << Case.Unaligned);
+      auto Image = *Loaded;
+      if (Case.ImportSlot) {
+        ASSERT_FALSE(Image.Imports.empty());
+        auto Binding = Image.Imports.front();
+        Binding.IATAddr = Case.ImportSlot;
+        Image.Imports.push_back(std::move(Binding));
+      }
+      if (Case.ReadOnly) {
+        const auto *Segment = Image.getSegmentFor(Lock);
+        ASSERT_TRUE(Segment);
+        Image.Segments[Segment - Image.Segments.data()]
+            .ReadOnlyAfterRelocations = true;
+      }
+      const va_t Address = Case.Unaligned ? Lock + 1 : Lock;
+      if (Case.Unaligned) {
+        auto File = llvm::MemoryBuffer::getFile(XCPT4Path);
+        ASSERT_TRUE(bool(File));
+        auto Bytes = (*File)->getBuffer().str();
+        for (const va_t Operand : {0x406edeu, 0x407131u}) {
+          const auto Offset = Image.vaToFileOffset(Operand);
+          ASSERT_TRUE(rangeInBounds(Offset, 4, Bytes.size()));
+          auto *Field = reinterpret_cast<uint8_t *>(Bytes.data()) + Offset;
+          ASSERT_EQ(readLE<uint32_t>(Field), Lock);
+          writeLE<uint32_t>(Field, uint32_t(Address));
+        }
+        auto Reloaded = loadXCPT4(Selected, Bytes);
+        ASSERT_TRUE(bool(Reloaded)) << llvm::toString(Reloaded.takeError());
+        Image = std::move(*Reloaded);
+      }
+      const bool Preserves = !Case.ReadOnly && !Case.Unaligned &&
+                             (!Case.ImportSlot || Case.ImportSlot == Lock + 4);
+      size_t Work = 0;
+      RegistrationCallCalleeIndex Callees(Image, &Work);
+      const auto Acquire = Callees.stackContract(0x406ecd);
+      if (Preserves) {
+        ASSERT_TRUE(Acquire);
+        EXPECT_EQ(Acquire->StackPopBytes, 0u);
+      }
+      EXPECT_EQ(Acquire && Acquire->PreservesImportBindings, Preserves);
+
+      // The release helper first tests its incoming argument. In the block
+      // that performs the exchange, its own MOV supplies the lock address.
+      Decoder Dec;
+      ASSERT_TRUE(Dec.init(Image));
+      CFGBuilder Builder;
+      const auto Function =
+          Builder.buildIntegerFrameProof(Image, Dec, 0x40711c, "release");
+      unsigned Exchanges = 0;
+      for (const auto &Block : Function.Blocks) {
+        registration_state::FrameState State;
+        registration_state::FrameTransfer Transfer(State, 0);
+        for (const auto &Op : Block.Ops) {
+          Transfer.beginInstruction(Op.Addr);
+          if (Op.Opcode == NdOp::ATOMIC_XCHG) {
+            ++Exchanges;
+            EXPECT_EQ(Op.Addr, 0x407135u);
+            ASSERT_EQ(Transfer.read(Op.Inputs[0]).ImageAddress, Address);
+            EXPECT_EQ(registration_abi::preservesOrdinaryRegistrationBindings(
+                          Image, Op, Transfer, 0, Work),
+                      Preserves);
+          }
+          Transfer.write(Op, Transfer.evaluate(Op, false), 0);
+        }
+      }
+      EXPECT_EQ(Exchanges, 1u);
+      EXPECT_LT(Work, limits::kMaxRegistrationEHStateWork);
+    }
+  }
 }
 
 TEST(RegistrationCRTFrame, XCPT4StartupCookieWritesLeaveTheImportTableIntact) {
