@@ -9892,7 +9892,11 @@ and every scope nested in it, ends where a continuation the lifter entered
 with the handler's frame begins, when only that continuation enters the code
 after it (`endCxxScopesAtCatchContinuations`). The region had held that code
 after the throw, where C reaches nothing, and the return synthesized after the
-try read a value nothing set.
+try read a value nothing set. In a function built for synchronous exceptions
+(the FuncInfo's EHs flag) the try also ends there when no code after the
+continuation calls: only a call raises a C++ exception, so the other arm of a
+branch that shares the continuation's epilogue, which the IP range takes in as
+well, stays out of the try instead of turning it into a fallback region.
 An x64 FH4 handler map names its catch's continuations itself; its funclet
 returns which one. The CFG builder makes each continuation in the parent's
 range an ordinary root, which MedSSA would enter with the entry stack pointer,

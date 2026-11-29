@@ -38782,15 +38782,22 @@ TEST(HighCPointerAddresses, EveryFH4ContinuationKeepsItsCode) {
 TEST(HighCPointerAddresses, AContinuationAfterAThrowKeepsItsValue) {
   // A catch funclet with a try of its own: it rethrows when the caught value
   // is 31, and its catch resumes at 0x1400020B5, `mov rax, 0`, which shares
-  // the epilogue with the `mov rax, 1` path.  If/else structuring took what
-  // followed the throw for dead and kept only the other arm's assignment, so
-  // the continuation printed as returning 1.
+  // the epilogue with the `mov rax, 1` path.  The try's IP range runs to the
+  // end and takes in that path too, so the try fell back to a region over
+  // the whole funclet.  Built for synchronous exceptions, nothing after the
+  // continuation calls, so the try ends there: the continuation's 0 follows
+  // the throw, and the other arm keeps its 1.
   const std::string Source = cxxProbeFunction(FH4Probe, 0x140002080);
   if (Source.empty())
     GTEST_SKIP() << "windows-eh corpus is not configured";
-  const size_t Label = Source.find("L_1400020B5:");
-  ASSERT_NE(Label, std::string::npos) << Source;
-  const size_t Zero = Source.find("v2 = 0;", Label);
+  EXPECT_NE(Source.find("structured_regions=1, fallback_regions=0"),
+            std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("region [0x1400020AF, 0x1400020B5)"), std::string::npos)
+      << Source;
+  const size_t Throw = Source.find("_CxxThrowException((uintptr_t)");
+  ASSERT_NE(Throw, std::string::npos) << Source;
+  const size_t Zero = Source.find("v2 = 0;", Throw);
   const size_t One = Source.find("v2 = 1;");
   ASSERT_NE(Zero, std::string::npos) << Source;
   ASSERT_NE(One, std::string::npos) << Source;
