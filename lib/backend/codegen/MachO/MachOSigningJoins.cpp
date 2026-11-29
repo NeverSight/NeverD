@@ -122,8 +122,8 @@ Proof reachingSigners(const LowFunc &CFG,
             Target = P->second.Signer;
           }
         } else if (Slot) {
-          // Follow this exact CFA cell on this predecessor. A partial or
-          // possibly aliasing write cannot identify the reaching GPR.
+          // Follow this CFA cell on this predecessor. The frame analysis
+          // supplies a GPR only when it accounts for the entire cell.
           const auto A = Accesses->find(PC);
           if (A != Accesses->end())
             for (const auto &Write : A->second) {

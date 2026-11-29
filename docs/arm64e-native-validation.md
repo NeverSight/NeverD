@@ -2816,10 +2816,11 @@ returns and stores of the address retain its original value.
 A full-width signed-PC modifier can also reach an authenticator through an
 active stack slot. The proof follows the slot relative to the caller's CFA
 through each predecessor, including a store on each arm before a join. A
-partial overwrite, a write that may alias the slot or a release and reuse of
-the slot invalidates that proof. An interruption while the only surviving
-copy is on the stack requires a bounded snapshot beginning at the interrupted
-SP. The five-argument `prepareDarwinArm64eSystemCaller` checks that the entire
+partial overwrite from an unrelated value invalidates the complete slot until
+the damaged bytes are restored. A write that may alias the slot or a release
+and reuse of its storage discards the slot's provenance. An interruption while
+the only surviving copy is on the stack requires a bounded snapshot beginning
+at the interrupted SP. The five-argument `prepareDarwinArm64eSystemCaller` checks that the entire
 slot is available and that its loaded value matches a proved signing PC at the
 image's load address.
 
@@ -3003,8 +3004,9 @@ address.
 
 The original frame is interrupted at the inner backedge and before the third
 exit. Each stale cell is filled with the other entry's valid signing PC. A
-partial overwrite, an unknown indexed store or a released cell requires a
-new full-width store before it can identify the return modifier. A late
+partial overwrite requires proof that each damaged byte was restored before
+the cell can identify the return modifier. An unknown indexed store or a
+released cell requires a new complete copy. A late
 overwrite on just the third exit leaves the first two unwind rows usable and
 prevents whole-image publication.
 
@@ -3025,9 +3027,9 @@ loop can finish, break, skip its current iteration, continue the outer loop or
 leave directly through any of the three authentication exits. The model checks
 both the actual iteration count and a bit mask of the edges taken.
 
-Darwin unwind recovery follows full-width ADD and SUB frame addresses when the
-index is constant on every incoming edge. It applies the operand's extension
-and shift before resolving a stack cell. The Mach-O publisher emits the same
+These fixtures exercise full-width ADD and SUB frame addresses with a constant
+raw index on every incoming edge. Unwind recovery applies the operand's
+extension and shift before resolving a stack cell. The Mach-O publisher emits the same
 operand for the original register computation, including CMP and CMN aliases
 that select a loop edge. At six points in the loops and
 at the third exit, the regression supplies independent register and stack
@@ -3050,6 +3052,46 @@ kept 40 provable rows in the rejected images. It checked
 and published bodies across EL0, EL1 and four EnPACM settings.
 [Qualification record](evidence/arm64e-loop-exits-2026-11-29.json) ·
 [Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46256128450)
+
+#### Convergent frame indices and repairs on selected exits
+
+Two loop backedges can carry different raw indices to the same frame cell.
+Darwin unwind recovery retains the bits that agree at a join. It applies the
+instruction's extension and shift to those bits before resolving the CFA offset.
+This covers both ADD/SUB address calculations and register-indexed loads and
+stores. A W-register copy zero-extends its numeric value. An overlapping store
+to a spilled index discards the bits in the bytes it touches.
+
+For a signing-address cell, each tracked byte must belong to the live LR's
+signing PC on every incoming path. A byte or halfword overwrite makes the
+affected cell unavailable to the unwinder. A word store from the matching
+register can restore it when all untouched bytes still match. The publisher
+then follows that register at the repair site. A repair at another exit, a
+different signer's register or a write leaving a damaged byte outstanding
+cannot establish the missing cell.
+
+The IA and IB fixtures exercise all three exits after zero, one and three
+outer iterations, including early exits from the inner loop. They cover all
+eight combinations of provable exit rows. A single unproved exit prevents
+whole-image publication. The other exits retain their own unwind results.
+
+The M4 Max matrix compared 158 byte-identical originals before and after the
+change. Independent O0 and O2 runs produced 176 images and refused 140 attempts
+without output. The previous dev build falsely refused 96 of those publications.
+The rejected originals kept 108 provable exit rows. At each of their 210
+exits the test supplied both candidate PCs in the authentication register.
+The pre-AUT unwinder accepted 216 snapshots and rejected 204. Across original
+and published images, the regression checked 1,266 authentication rows, 5,064
+loop snapshots and 844 third-exit snapshots. The decoder pinned by dev
+reproduced the same results on every original.
+
+Arm FVP executed 253,440 calls to the 352 linked bodies across EL0, EL1 and
+four EnPACM settings. Of those calls, 138,240 exercised the added index and
+repair cases. The guest checked the original signing address returned or
+stored for the caller and authenticated using the signing site in the running
+image. Ten earlier inventories and their disabled-feature controls also passed.
+[Qualification record](evidence/arm64e-convergent-indices-2026-11-29.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46261236574)
 
 ### Native x1 runner qualification
 

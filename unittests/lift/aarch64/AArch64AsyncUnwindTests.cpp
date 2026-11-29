@@ -951,6 +951,7 @@ void checkJoinedSigningModifiers(bool LoopExits) {
     int Carry = kCrossIgnoreCarry;
     std::optional<NestedLoop> Loop = std::nullopt;
     std::optional<EdgeSlots> SlotsAtEdges = std::nullopt;
+    const char *Repair = nullptr;
   };
   constexpr auto ThreeExitCase =
       [](const char *Flag, unsigned Exits, unsigned Slots, int Carry,
@@ -1018,14 +1019,23 @@ void checkJoinedSigningModifiers(bool LoopExits) {
                     NestedLoop{AtLoop, true, Flags}),
 #include "AArch64NestedSigningFixtures.def"
   };
+  constexpr auto LoopExitCase = [](const char *Flag, const char *Repair,
+                                   unsigned Exits, unsigned Terminal,
+                                   EdgeSlots Slots) {
+    return Case{.Flag = Flag,
+                .Behavior = Exits == kCrossAllExits ? Distinct : Refuse,
+                .ValidExits = Exits,
+                .ValidSlots = Terminal,
+                .SlotsAtEdges = Slots,
+                .Repair = Repair};
+  };
   constexpr Case LoopCases[] = {
 #define LOOP_EXIT_CASE(Option, Exits, Terminal, ...)                           \
-  {.Flag = Option,                                                             \
-   .Behavior = Exits == kCrossAllExits ? Distinct : Refuse,                    \
-   .ValidExits = Exits,                                                        \
-   .ValidSlots = Terminal,                                                     \
-   .SlotsAtEdges = EdgeSlots{__VA_ARGS__}},
+  LoopExitCase(Option, nullptr, Exits, Terminal, {__VA_ARGS__}),
 #include "AArch64LoopExitSigningFixtures.def"
+#define INDEX_EXIT_CASE(Option, Repair, Exits, Terminal, ...)                  \
+  LoopExitCase(Option, Repair, Exits, Terminal, {__VA_ARGS__}),
+#include "AArch64JoinedIndexFixtures.def"
   };
   const auto SelectedCases =
       LoopExits ? llvm::ArrayRef(LoopCases) : llvm::ArrayRef(Cases);
@@ -1033,7 +1043,7 @@ void checkJoinedSigningModifiers(bool LoopExits) {
       llvm::formatv(kNestedLoopBody, kNestedSnapshotWord).str();
   for (bool KeyB : {false, true})
     for (auto [Flag, Behavior, Copy, Save, Reload, ValidExits, ValidSlots,
-               Carry, Loop, SlotsAtEdges] : SelectedCases) {
+               Carry, Loop, SlotsAtEdges, Repair] : SelectedCases) {
       const bool ThirdOnly = Loop && Loop->ThirdOnly;
       const bool DualExit =
           Copy || Flag == kJoinTwoCommon || Flag == kJoinTwoDistinct;
@@ -1049,8 +1059,10 @@ void checkJoinedSigningModifiers(bool LoopExits) {
                                          ? llvm::StringRef(kLoopExitBody)
                                      : Loop ? llvm::StringRef(NestedBody)
                                             : llvm::StringRef();
-        std::ofstream(Source)
-            << llvm::formatv(kCrossBlockBody, kCrossSnapshotWord,
+        std::ofstream Out(Source);
+        if (Repair)
+          Out << kJoinedIndexPrelude;
+        Out << llvm::formatv(kCrossBlockBody, kCrossSnapshotWord,
                              ThirdOnly ? llvm::StringRef() : Body,
                              ThirdOnly ? Body : llvm::StringRef(),
                              (Loop || SlotsAtEdges)
@@ -1065,11 +1077,14 @@ void checkJoinedSigningModifiers(bool LoopExits) {
       SCOPED_TRACE(Copy ? Copy : Flag);
       SCOPED_TRACE(Save ? Save : Flag);
       SCOPED_TRACE(Flag);
+      SCOPED_TRACE(Repair ? Repair : Flag);
       SCOPED_TRACE(ThirdOnly);
       SCOPED_TRACE(KeyB);
       std::string Input = (Root / kOriginal).string();
       llvm::SmallVector<llvm::StringRef> Args{kCompiler, kTargetFlag, kTarget,
                                               kDylib, Flag};
+      if (Repair)
+        Args.push_back(Repair);
       if (KeyB)
         Args.push_back(kSigningAddressKeyB);
       Args.append({Source, kOutput, Input});
@@ -1251,6 +1266,37 @@ void checkJoinedSigningModifiers(bool LoopExits) {
                            : Flag == kCombinedBrokenCFI ||
                                  (Index == 0 && FirstValid) ||
                                  (Index == 1 && Flag == kCombinedBadFirst);
+            if (SlotsAtEdges) {
+              // At AUT the source frame has already been released. Supply
+              // each admissible PC in the actual operand, even for a stale
+              // exit, and query the row before it can change the LR.
+              const auto Range = Frame->CodeRange;
+              const auto &Before =
+                  aarch64UnwindRowAt(*Rows, Auth - Range.Begin);
+              const auto Bits =
+                  readLE<uint32_t>(Body->Bytes.data() + (Auth - Owner));
+              const unsigned R =
+                  (Bits >> kAArch64PAuthLRImmShift) & kAArch64PAuthLRRegMask;
+              ASSERT_LT(R, aarch64_unwind::kRegisters);
+              ASSERT_EQ(bool(Before.LiveSigningModifier), Unsigned);
+              if (Unsigned) {
+                EXPECT_EQ(Before.LiveSigningModifier->Register, R);
+                EXPECT_EQ(Before.LiveSigningModifier->SigningPCs, Signs);
+              }
+              std::array<va_t, aarch64_unwind::kRegisters> GPRs{};
+              for (va_t Sign : Signs) {
+                GPRs[R] = Range.End + (Sign - Range.Begin);
+                const auto Plan = prepareDarwinArm64eSystemCaller(
+                    Before, Range, Range.End, GPRs);
+                ASSERT_EQ(bool(Plan), Unsigned);
+                if (Plan) {
+                  EXPECT_EQ(Plan->Frame.SigningPC, GPRs[R]);
+                  EXPECT_EQ(Plan->Frame.Signing,
+                            KeyB ? NDArm64eSignedIBWithCFAPC
+                                 : NDArm64eSignedIAWithCFAPC);
+                }
+              }
+            }
             const auto &After =
                 aarch64UnwindRowAt(*Rows, Auth + Word - Frame->CodeRange.Begin)
                     .Signing;

@@ -1,0 +1,300 @@
+//===- AArch64JoinedIndexFixtures.def - Loop-carried frame indices --------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#ifdef ASYNC_FRAME_TEXT
+ASYNC_FRAME_TEXT(kJoinedIndexPrelude, R"asm(
+#define FLOW_INDEXED
+#if defined(INDEX_DIRECT_W) || defined(INDEX_DIRECT_SIGNED) || defined(INDEX_DIRECT_X) || defined(INDEX_DIRECT_BAD)
+#define DIRECT_INDEX
+#endif
+#if defined(INDEX_SXTB)
+#define ENTRY_INDEX 0xff
+#define LATCH_A_INDEX 0x1ff
+#define LATCH_B_INDEX -1
+#define INDEX_OPERAND w11, sxtb #3
+#define BASE_BIAS 16
+#elif defined(INDEX_SXTH)
+#define ENTRY_INDEX 0xffff
+#define LATCH_A_INDEX 0x1ffff
+#define LATCH_B_INDEX -1
+#define INDEX_OPERAND w11, sxth #3
+#define BASE_BIAS 16
+#elif defined(INDEX_SXTW) || defined(INDEX_DIRECT_SIGNED)
+#define ENTRY_INDEX 0xffffffff
+#define LATCH_A_INDEX 0x1ffffffff
+#define LATCH_B_INDEX -1
+#define INDEX_OPERAND w11, sxtw #3
+#define BASE_BIAS 16
+#elif defined(INDEX_UXTH)
+#define ENTRY_INDEX 1
+#define LATCH_A_INDEX 0x1000100010001
+#define LATCH_B_INDEX 0x100000001
+#define INDEX_OPERAND w11, uxth #3
+#elif defined(INDEX_UXTW) || defined(INDEX_DIRECT_W) || defined(INDEX_DIRECT_BAD) || defined(INDEX_WCOPY)
+#define ENTRY_INDEX 1
+#define LATCH_A_INDEX 0x100000001
+#ifdef INDEX_DIRECT_BAD
+#define LATCH_B_INDEX 2
+#else
+#define LATCH_B_INDEX 0xffff000000000001
+#endif
+#define INDEX_OPERAND w11, uxtw #3
+#elif defined(INDEX_LSL) || defined(INDEX_DIRECT_X) || defined(INDEX_UXTX) || defined(INDEX_SXTX)
+#define ENTRY_INDEX 1
+#define LATCH_A_INDEX 0x8000000000000001
+#define LATCH_B_INDEX 0xc000000000000001
+#if defined(INDEX_UXTX)
+#define INDEX_OPERAND x11, uxtx #3
+#elif defined(INDEX_SXTX)
+#define INDEX_OPERAND x11, sxtx #3
+#else
+#define INDEX_OPERAND x11, lsl #3
+#endif
+#elif defined(INDEX_LSR) || defined(INDEX_LSR_BAD)
+#define ENTRY_INDEX 32
+#define LATCH_A_INDEX 33
+#ifdef INDEX_LSR_BAD
+#define LATCH_B_INDEX 36
+#else
+#define LATCH_B_INDEX 35
+#endif
+#define INDEX_OPERAND x11, lsr #2
+#elif defined(INDEX_ASR) || defined(INDEX_ASR_BAD)
+#define ENTRY_INDEX -32
+#define LATCH_A_INDEX -31
+#ifdef INDEX_ASR_BAD
+#define LATCH_B_INDEX 32
+#else
+#define LATCH_B_INDEX -29
+#endif
+#define INDEX_OPERAND x11, asr #2
+#define BASE_BIAS 16
+#elif defined(INDEX_ASR63) || defined(INDEX_LSR63)
+#define ENTRY_INDEX -1
+#define LATCH_A_INDEX 0x8000000000000000
+#define LATCH_B_INDEX 0xc000000000000000
+#ifdef INDEX_ASR63
+#define INDEX_OPERAND x11, asr #63
+#define BASE_BIAS 9
+#else
+#define INDEX_OPERAND x11, lsr #63
+#define BASE_BIAS 7
+#endif
+#elif defined(INDEX_LSL63)
+#define ENTRY_INDEX 4
+#define LATCH_A_INDEX 2
+#define LATCH_B_INDEX -2
+#define INDEX_OPERAND x11, lsl #63
+#define BASE_BIAS 8
+#else
+#define ENTRY_INDEX 1
+#define LATCH_A_INDEX 0x101
+#ifdef INDEX_BYTE_BAD
+#define LATCH_B_INDEX 2
+#else
+#define LATCH_B_INDEX 0x201
+#endif
+#define INDEX_OPERAND w11, uxtb #3
+#endif
+#ifndef BASE_BIAS
+#define BASE_BIAS 0
+#endif
+#if defined(REPAIR_DEFER) || defined(REPAIR_BREAK_STALE)
+#define FLOW_A_STALE
+#define FLOW_SKIP_PRIMARY
+#endif
+#ifdef REPAIR_BREAK_STALE
+#define FLOW_BREAK_PRIMARY
+#endif
+
+ .macro flow_index
+ .if $0 == 0
+  mov x5, #ENTRY_INDEX
+ .elseif $0 == 1
+  mov x5, #LATCH_A_INDEX
+ .else
+#ifdef INDEX_UNKNOWN
+  mov x5, x7
+#else
+  mov x5, #LATCH_B_INDEX
+#endif
+ .endif
+ .endm
+
+ .macro flow_read_index
+#if defined(INDEX_SPILL) || defined(INDEX_SPILL_HIGH) || defined(INDEX_SPILL_LOW) || defined(INDEX_SPILL_GONE)
+  str x5, [sp, #24]
+#if defined(INDEX_SPILL_HIGH)
+  strb w6, [sp, #31]
+#elif defined(INDEX_SPILL_LOW)
+  strb w6, [sp, #24]
+#elif defined(INDEX_SPILL_GONE)
+  str x7, [sp, #24]
+#endif
+  ldr x11, [sp, #24]
+#elif defined(INDEX_WCOPY)
+  mov w11, w5
+#elif defined(INDEX_SELECT)
+  mov x14, #0x301
+  csel x11, x5, x14, ne
+#else
+  mov x11, x5
+#endif
+ .endm
+
+ .macro flow_indexed_store
+  flow_read_index
+#ifdef DIRECT_INDEX
+#if BASE_BIAS
+  add x10, sp, #BASE_BIAS
+  str x13, [x10, INDEX_OPERAND]
+#else
+  str x13, [sp, INDEX_OPERAND]
+#endif
+#else
+  add x14, sp, #BASE_BIAS
+  add x10, x14, INDEX_OPERAND
+  str x13, [x10]
+#endif
+ .endm
+
+ .macro flow_indexed_load
+#ifdef DIRECT_INDEX
+  flow_read_index
+  add x10, sp, #(BASE_BIAS + 8)
+  ldr x11, [x10, INDEX_OPERAND]
+#else
+  ldr x11, [sp, #16]
+#endif
+ .endm
+
+ // Only the early path damages both cells. Keep a full copy just until the
+ // selected exit has had its opportunity to repair the cell it will read.
+ .macro flow_damage
+#ifndef REPAIR_UNTOUCHED
+  ldr x13, [sp, #16]
+  strb w6, [sp, #11]
+#ifdef REPAIR_NARROW_HIGH
+  strb w6, [sp, #14]
+#endif
+  strh w6, [sp, #18]
+#endif
+ .endm
+ // Bits select the source labels first, second and third, in that order.
+#if defined(REPAIR_NONE)
+#define REPAIRED_PATHS 0
+#elif defined(REPAIR_FIRST) || defined(REPAIR_NARROW_ONLY_FIRST)
+#define REPAIRED_PATHS 1
+#elif defined(REPAIR_SECOND) || defined(REPAIR_NARROW_SECOND)
+#define REPAIRED_PATHS 2
+#elif defined(REPAIR_FIRST_SECOND)
+#define REPAIRED_PATHS 3
+#elif defined(REPAIR_THIRD) || defined(REPAIR_NARROW_THIRD)
+#define REPAIRED_PATHS 4
+#elif defined(REPAIR_FIRST_THIRD)
+#define REPAIRED_PATHS 5
+#elif defined(REPAIR_SECOND_THIRD)
+#define REPAIRED_PATHS 6
+#else
+#define REPAIRED_PATHS 7
+#endif
+
+ .macro flow_repair
+#ifndef REPAIR_UNTOUCHED
+ .if REPAIRED_PATHS & (1 << $0)
+ .if $0 == 0
+#if defined(REPAIR_NARROW_STALE)
+  strh w13, [sp, #8]
+#elif defined(REPAIR_NARROW_WRONG)
+  adr x13, Lleft
+  str w13, [sp, #8]
+#elif defined(REPAIR_NARROW_FIRST) || defined(REPAIR_NARROW_HIGH) || defined(REPAIR_NARROW_ONLY_FIRST) || defined(REPAIR_NARROW_ALL)
+  str w13, [sp, #8]
+#else
+  flow_indexed_store
+#endif
+ .elseif $0 == 1
+#if defined(REPAIR_NARROW_SECOND) || defined(REPAIR_NARROW_ALL)
+  str w13, [sp, #16]
+#else
+  str x13, [sp, #16]
+#endif
+ .else
+#if defined(REPAIR_WRONG_THIRD)
+  adr x13, Lleft
+  str x13, [sp, #16]
+#elif defined(REPAIR_NARROW_THIRD) || defined(REPAIR_NARROW_ALL)
+  str w13, [sp, #16]
+#else
+  str x13, [sp, #16]
+#endif
+ .endif
+ .endif
+  flow_clear
+#endif
+ .endm
+)asm")
+#endif
+
+#ifdef INDEX_EXIT_CASE
+// Exit bits follow physical AUT order (second, first, third). Following them
+// are the proven slots at the third exit and at the six loop markers.
+INDEX_EXIT_CASE("-DINDEX_UXTB", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_UXTH", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_UXTW", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SXTB", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SXTH", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SXTW", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSL", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSR", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_ASR", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_UXTX", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SXTX", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSL63", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSR63", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_ASR63", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_DIRECT_W", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_DIRECT_SIGNED", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3,
+                3)
+INDEX_EXIT_CASE("-DINDEX_DIRECT_X", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_WCOPY", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SPILL", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SPILL_HIGH", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SELECT", "-DREPAIR_ROUTED", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_BYTE_BAD", "-DREPAIR_UNTOUCHED", 5, 3, 2, 2, 2, 2, 2,
+                2)
+INDEX_EXIT_CASE("-DINDEX_LSR_BAD", "-DREPAIR_UNTOUCHED", 5, 3, 2, 2, 2, 2, 2, 2)
+INDEX_EXIT_CASE("-DINDEX_ASR_BAD", "-DREPAIR_UNTOUCHED", 5, 3, 2, 2, 2, 2, 2, 2)
+INDEX_EXIT_CASE("-DINDEX_UNKNOWN", "-DREPAIR_UNTOUCHED", 5, 3, 2, 2, 2, 2, 2, 2)
+INDEX_EXIT_CASE("-DINDEX_SPILL_LOW", "-DREPAIR_UNTOUCHED", 5, 3, 2, 2, 2, 2, 2,
+                2)
+INDEX_EXIT_CASE("-DINDEX_SPILL_GONE", "-DREPAIR_UNTOUCHED", 5, 3, 2, 2, 2, 2, 2,
+                2)
+INDEX_EXIT_CASE("-DINDEX_DIRECT_BAD", "-DREPAIR_UNTOUCHED", 0, 0, 0, 0, 0, 0, 0,
+                0)
+INDEX_EXIT_CASE("-DINDEX_UXTB", "-DREPAIR_NONE", 0, 0, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_UXTH", "-DREPAIR_FIRST", 2, 0, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SXTW", "-DREPAIR_SECOND", 1, 0, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSR", "-DREPAIR_THIRD", 4, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_ASR", "-DREPAIR_FIRST_SECOND", 3, 0, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSL", "-DREPAIR_FIRST_THIRD", 6, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_DIRECT_W", "-DREPAIR_SECOND_THIRD", 5, 3, 3, 3, 3, 3,
+                3, 3)
+INDEX_EXIT_CASE("-DINDEX_UXTW", "-DREPAIR_NARROW_FIRST", 7, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_UXTB", "-DREPAIR_NARROW_STALE", 5, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_ASR", "-DREPAIR_NARROW_HIGH", 5, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSL", "-DREPAIR_NARROW_WRONG", 5, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_UXTH", "-DREPAIR_NARROW_ONLY_FIRST", 2, 0, 3, 3, 3, 3,
+                3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSR", "-DREPAIR_NARROW_SECOND", 1, 0, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_SXTW", "-DREPAIR_NARROW_THIRD", 4, 3, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_DIRECT_X", "-DREPAIR_NARROW_ALL", 7, 3, 3, 3, 3, 3, 3,
+                3)
+INDEX_EXIT_CASE("-DINDEX_SXTH", "-DREPAIR_WRONG_THIRD", 3, 0, 3, 3, 3, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_UXTB", "-DREPAIR_DEFER", 7, 3, 2, 3, 2, 3, 3, 3)
+INDEX_EXIT_CASE("-DINDEX_LSR", "-DREPAIR_BREAK_STALE", 5, 3, 2, 3, 2, 2, 3, 3)
+#undef INDEX_EXIT_CASE
+#endif
