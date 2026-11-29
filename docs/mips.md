@@ -150,6 +150,13 @@ caller's frame even when another function starts there.
 [LLVM change](https://github.com/NeverSight/llvm-project/pull/29) ·
 [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r20).
 
+The r21 fork reads the MIPS return-address register directly for DWARF
+lookups. The stored return address keeps the ISA bit required to resume
+MIPS16 or microMIPS code. The n32 lookup uses an ABI-width word and n64
+retains instruction addresses above 4 GiB.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/30) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r21).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
@@ -516,8 +523,16 @@ relocation pages used by static glibc. An unexpected syscall or processor
 exception fails the test. The overlapping cases check both execution paths
 against the same linked file and exit status.
 
-Each guest checks the frame address and one destructor invocation. Catching
-the helper's `int` returns 41 in the original ELF and 73 after either update.
+Each guest checks the frame address and one destructor invocation. The current
+toolchain also repeats the call through a handler in the same instruction mode
+as the updated function. The handler catches the integer by reference and
+rethrows it. The guest checks that each of the two destructors runs exactly
+once and both calls return the same result. On n64 the current fixture places
+the entry point, updated function and exception tables above 4 GiB in both
+byte orders. The Unicorn process also uses a 64-bit stack address.
+
+Catching the helper's `int` returns 41 in the original ELF and 73 after
+either update.
 Changing the inner catch type to `long` sends the exception to the outer
 handler, which returns 181 after the section update. The same change affects
 loaded exception data outside the function. The inplace update rejects it
@@ -539,9 +554,17 @@ its exception tables with r20. When using fork libunwind, rebuild it with r20
 as well. The resulting baseline and both updates pass the same catch and
 destructor checks in all 14 compressed configurations.
 
+The r20-to-r21 upgrade retains the full r20 C++ executable, caller, runtime
+and exception tables in all 26 configurations. For this release pair, pass
+`--keep-compressed-inputs` to `upgrade-cxx`. Pass the r20 compiler's
+`clang --version` output to `execute-cxx-upgrade --original-clang-version`
+to verify its producer record in each original ELF before running the guest.
+The C upgrade also exercises position-independent replacements with saved
+registers in both layouts.
+
 Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
 sysroot paths and its `execute` command to replay the generated files.
-Use `upgrade-cxx` and `execute-cxx-upgrade` for the r19 caller checks.
+Use `upgrade-cxx` and `execute-cxx-upgrade` for the cross-release checks.
 
 ## Implementation boundaries
 

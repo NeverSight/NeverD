@@ -167,7 +167,7 @@ jobs:
           python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx all-encodings --root products/unwind \
             --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
             --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
-      - name: Relink original r13 through r19 executables with the current fork
+      - name: Relink original r13 through r20 executables with the current fork
         env:
           LLVM_R13: 24ced447e1718432292dc9d54b6eb229323409d1
           LLVM_R14: 6c769154fbe9db2fe9e2e2dc1b04bebfe64e1312
@@ -176,6 +176,7 @@ jobs:
           LLVM_R17: 93a7e578d2b105139e938d1da8b502d0689a25a0
           LLVM_R18: 7941990111b5e6c3510c222b6f695377d4a5f0de
           LLVM_R19: b9d7617089b729e08af77a8d30e233775df64be1
+          LLVM_R20: fdc434ee78ce15f30b884cdb2a5957c386be3e29
         run: |
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
@@ -184,9 +185,10 @@ jobs:
           for tool in clang llc ld.lld llvm-ar llvm-mc llvm-readobj; do
             cp -L "build-tools/bin/$tool$suffix" "current-tools/$tool$suffix"
           done
-          for release in r19 r18 r17 r16 r15 r14 r13; do
+          for release in r20 r19 r18 r17 r16 r15 r14 r13; do
             c_calls=
             case "$release" in
+              r20) revision="$LLVM_R20"; c_calls=pic-saved-replacement ;;
               r19) revision="$LLVM_R19"; c_calls=pic-saved-replacement ;;
               r18) revision="$LLVM_R18"; c_calls=pic-saved-replacement ;;
               r17) revision="$LLVM_R17"; c_calls=pic-saved-replacement ;;
@@ -210,13 +212,15 @@ jobs:
               grep -F "$revision" "$root/clang.txt"
               python scripts/check_mips_elf_relink.py upgrade --root "$root-c" --c-calls "$c_calls" "${args[@]}"
             fi
-            if [[ "$release" == r19 ]]; then
-              python scripts/check_mips_relink_unwind.py upgrade-cxx --root "$root-cxx" \
+            if [[ "$release" == r19 || "$release" == r20 ]]; then
+              cxx_args=()
+              if [[ "$release" == r20 ]]; then cxx_args+=(--keep-compressed-inputs); fi
+              python scripts/check_mips_relink_unwind.py upgrade-cxx "${cxx_args[@]}" --root "$root-cxx" \
                 --original-llvm toolchain-src --llvm current-llvm --headers unwind-inputs --neverd "build-check/bin/neverd$suffix" \
                 --original-clang "build-tools/bin/clang$suffix" --original-lld "build-tools/bin/ld.lld$suffix" \
                 --clang "current-tools/clang$suffix" --lld "current-tools/ld.lld$suffix"
             fi
-            case "$release" in r16|r17|r18|r19) continue ;; esac
+            case "$release" in r16|r17|r18|r19|r20) continue ;; esac
             python scripts/check_mips_elf_relink.py upgrade --root "$root" "${args[@]}"
             if [[ "$release" == r14 ]]; then
               python scripts/check_mips_elf_relink.py upgrade --root "$root-partial" --partial-link --archive-tool "current-tools/llvm-ar$suffix" "${args[@]}"
@@ -255,7 +259,9 @@ jobs:
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-encodings --root "$dir/unwind"
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-r19-cxx"
-            for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c"; do
+            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-r20-cxx" \
+              --original-clang-version "$dir/from-r20/clang.txt"
+            for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c" "$dir/from-r20-c"; do
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
             done
             /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$dir/from-r14-partial" --partial-link
@@ -270,6 +276,7 @@ jobs:
             products/*/unwind/cleanup/unwind-execution.json
             products/*/unwind/typed-cxx/*/execution.json
             products/*/from-r19-cxx/typed-cxx/*/execution.json
+            products/*/from-r20-cxx/typed-cxx/*/execution.json
             products/*/entry-stack-execution.json
             products/*/placements.json
             products/*/from-*/execution.json
