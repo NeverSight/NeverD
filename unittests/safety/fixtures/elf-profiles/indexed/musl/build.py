@@ -16,6 +16,8 @@ parser.add_argument("archive", type=Path)
 parser.add_argument("--clang", default="clang")
 parser.add_argument("--llvm-link", default="llvm-link")
 parser.add_argument("--lld", default="ld.lld")
+parser.add_argument("--verify", action="store_true",
+                    help="check the same objects with qemu-mipsn32 and qemu-mipsn32el on PATH")
 here = Path(__file__).resolve().parent
 parser.add_argument("--output", type=Path, default=here.parents[1] / "binaries/indexed")
 args = parser.parse_args()
@@ -40,6 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
         cc = [args.clang, "-target", target + "-unknown-linux-gnu", "-march=mips64r2",
               "-mabi=n32", "-mno-abicalls", "-fno-pic", "-O2", "-fno-builtin",
               "-ffreestanding", "-fno-stack-protector", "-Wno-shift-op-parentheses"]
+
         def module(source, name, *flags):
             out = root / (name + ".bc")
             subprocess.run([*cc, "-flto", "-fvisibility=hidden", "-nostdinc",
@@ -50,12 +53,18 @@ with tempfile.TemporaryDirectory() as tmp:
         move = module(musl / "src/string/memmove.c", "move")
         lookup = module(here / "musl_lookup.c", "lookup")
         variants = [
-            ("lookup", copy, lookup),
-            ("lookup-caller", copy, module(here / "controls.c", "caller", "-DCALLER_INITIALIZES")),
-            ("lookup-return-base", copy, module(here / "controls.c", "base", "-DRETURN_BASE")),
-            ("lookup-constant", module(here / "constant_writer.c", "constant"), lookup),
+            ("lookup", copy, lookup, []),
+            ("lookup-caller", copy, module(here / "controls.c", "caller", "-DCALLER_INITIALIZES"),
+             ["-DCALLER_INITIALIZES"]),
+            ("lookup-return-base", copy, module(here / "controls.c", "base", "-DRETURN_BASE"),
+             ["-DRETURN_BASE"]),
+            ("lookup-constant", module(here / "constant_writer.c", "constant"), lookup,
+             ["-DCONSTANT_WRITER"]),
         ]
-        for case, implementation, wrapper in variants:
+        if args.verify:
+            subprocess.run([*cc, "-I" + str(arch), "-c", here / "start.S",
+                            "-o", root / "start.o"], check=True)
+        for case, implementation, wrapper, reference_flags in variants:
             # Select n32 at native code generation. Its triple alone also names n64.
             whole = root / "whole.bc"
             native = root / "whole.o"
@@ -63,3 +72,13 @@ with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([*cc, "-x", "ir", "-c", whole, "-o", native], check=True)
             subprocess.run([args.lld, "--gc-sections", "--build-id=none", "-e", "sample",
                             native, "-o", args.output / f"{arch_name}-{case}.elf"], check=True)
+            if args.verify:
+                subprocess.run([*cc, "-G0", *reference_flags, "-c", here / "reference.c",
+                                "-o", root / "reference.o"], check=True)
+                executable = root / "reference.elf"
+                subprocess.run([args.lld, "--gc-sections", "--build-id=none", "-e", "_start",
+                                root / "start.o", native, root / "reference.o", "-o", executable],
+                               check=True)
+                emulator = "qemu-mipsn32" if arch_name == "mips-n32" else "qemu-mipsn32el"
+                subprocess.run([emulator, executable], check=True)
+                print(f"{arch_name}-{case}: 2,048 reference cases passed")

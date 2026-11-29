@@ -59,7 +59,7 @@ Run `neverd scan` on the big- and little-endian `*-lookup.elf` fixtures. In `ind
 | `lookup-return-base`, which returns a different address | YES | UNKNOWN |
 | `lookup-constant`, whose local `memcpy` writes a constant | UNKNOWN | UNKNOWN |
 
-The original musl 1.2.5 ELF has one proven call-site read and 60 unresolved reads in the general library inventory. Expect whole-image `UNKNOWN` and exit 1. Rebuild all eight fixtures with the pinned source archive and compare their hashes. Run the same object with initialized inputs across offsets and check both the returned pointer and the complete buffer. [Fixture builder](../../../unittests/safety/fixtures/elf-profiles/indexed/musl/build.py)
+The original musl 1.2.5 ELF has one proven call-site read and 60 unresolved reads in the general library inventory. Expect whole-image `UNKNOWN` and exit 1. With LLVM 22.1.6, LLD and both n32 QEMU user emulators on PATH, run `python3 build.py musl-1.2.5.tar.gz --verify --output /tmp/n32-lookup` from the fixture builder directory. Compare the eight rebuilt ELF hashes to the checked-in fixtures. Each reference executable links the same object as its scan ELF and checks the returned pointer and all buffer bytes for 256 indices at eight alignments. [Fixture builder](../../../unittests/safety/fixtures/elf-profiles/indexed/musl/build.py)
 
 ## Interpret the result
 
