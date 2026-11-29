@@ -96,13 +96,17 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
 
 /// A machine memory transfer in the recovered frame. An unknown address or
 /// extent on a write can overlap any tracked slot. Register identifies a full
-/// GPR equal to the entire live cell. A narrow store can establish this when
-/// its untouched bytes already match the source. Bytes is the physical extent.
+/// GPR equal to the entire live cell at CFAOffset. ByteRegister identifies the
+/// physical GPR supplying or receiving the low Bytes, including narrow views.
+/// CompletedSigningSlot identifies an entire CFA cell proved equal to the
+/// live LR's signing PC after this store, which may start inside the cell.
 struct AArch64FrameAccess {
   bool Store;
   std::optional<int64_t> CFAOffset;
   unsigned Bytes;
   std::optional<unsigned> Register;
+  std::optional<unsigned> ByteRegister = std::nullopt;
+  std::optional<int64_t> CompletedSigningSlot = std::nullopt;
 };
 
 using AArch64FrameAccesses =

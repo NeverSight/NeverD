@@ -1,4 +1,4 @@
-//===- AArch64RegisterCopy.def - AArch64 accumulator copies ---------------===//
+//===- AArch64RegisterCopy.def - AArch64 register copy encodings -----------===//
 //
 // NeverD Decompiler
 //
@@ -12,4 +12,11 @@ NEVERD_A64_ZERO_PRODUCT(UMADDL, WZR)
 NEVERD_A64_ZERO_PRODUCT(SMSUBL, WZR)
 NEVERD_A64_ZERO_PRODUCT(UMSUBL, WZR)
 #undef NEVERD_A64_ZERO_PRODUCT
+#endif
+
+#ifdef NEVERD_A64_BITFIELD_VALUE
+NEVERD_A64_BITFIELD_VALUE(kBitfieldRotateShift, 16)
+NEVERD_A64_BITFIELD_VALUE(kBitfieldEndShift, 10)
+NEVERD_A64_BITFIELD_VALUE(kBitfieldImmediateMask, 0x3f)
+#undef NEVERD_A64_BITFIELD_VALUE
 #endif

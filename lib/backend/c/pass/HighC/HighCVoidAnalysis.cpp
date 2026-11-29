@@ -99,7 +99,7 @@ bool isNoreturnCallExpr(const HighExpr &E) {
   return E.Kind == ExprKind::Call &&
          (E.DoesNotReturn ||
           (E.IntrinsicId == Intrinsic::None &&
-           libc::isNoReturnFunction(E.CallTarget)) ||
+           libc::isNoReturnWhereverDefined(E.CallTarget)) ||
           isX86FastFailCall(E));
 }
 

@@ -39,6 +39,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../mba/SymMBADetail.h"
 #include "SymSynthDetail.h"
 
 #include "neverd/symbolic/Limits.h"
@@ -397,6 +398,18 @@ SearchOutcome enumerateColumns(SymContext &Ctx, const SynthProblem &P,
     if (Quadratic.Candidate.isValid() || Quadratic.StopForProof)
       return Quadratic;
     Result.SawRefuted = Quadratic.SawRefuted;
+  }
+
+  if (Opts.UseAffineFitting && Ctx.op(P.Body) == SymOp::Add) {
+    detail::WorkBudget Budget(Effort.remaining());
+    const auto Candidate = detail::contractMaskedUnionDifference(
+        Ctx, P.Body, Budget, MBAOptions{}.MaxTableBytes);
+    Effort.spend(Budget.used());
+    if (Candidate != P.Body) {
+      const auto Cost = Ctx.readabilityCost(Candidate);
+      if (Cost <= Opts.MaxCost && !offer(Candidate, Cost))
+        return Result;
+    }
   }
 
   Bank.prepareEnumeration(Effort.remaining());

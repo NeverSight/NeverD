@@ -2506,9 +2506,20 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   for (auto &Name : CallTargets) {
     if (HiddenCxxCtorIdentifiers.count(Name))
       continue;
+    // A stub that steps aside from a routine the C library's headers declare
+    // at it, though no table lists it, is called by the routine's name
+    // (headerRoutineOfStub), which no header the unit includes declares:
+    // glibc's `__isoc23_sscanf`.  The unit declares it itself.  A routine
+    // the tables list (`calloc`) stays the header's.
+    const auto Defined = DefinedFuncs.find(Name);
+    const bool CopiedRoutine = Defined != DefinedFuncs.end() &&
+                               Defined->second &&
+                               HeaderRoutineCopies.count(Defined->second) &&
+                               !copiesHeaderRoutine(Name, Opts.Format) &&
+                               headerRoutineOfStub(*Defined->second) == Name;
     if ((DefinedFuncs.count(Name) ||
          DefinedFunctionsByIdentifier.count(Name)) &&
-        !SourceRuntimeLinkNames.count(Name))
+        !SourceRuntimeLinkNames.count(Name) && !CopiedRoutine)
       continue;
     // A routine the user declares is declared as the user declares it, under
     // another identifier where a header the unit includes declares the C

@@ -242,6 +242,8 @@ inline constexpr int kSymWideArithmeticRecoverSplitWordArithmeticSampleLimit =
 
 // lib/symbolic/mba/SymMBAMaskedSum.cpp
 inline constexpr int kMaxMaskedSumViewDepth = 64;
+// Small coefficient tables are cheaper to scan than to partition.
+inline constexpr size_t kDenseMaskCoefficientBytes = 16 * 1024;
 
 // lib/symbolic/mba/SymMBARegion.cpp
 inline constexpr int kMaxProductParityEdges = 128;

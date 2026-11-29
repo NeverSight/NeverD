@@ -177,13 +177,30 @@ def verify_native_indexed_output(cli, host):
             assert q["written_before_read"]["YES"] == int(written == "YES"), (path, q)
             assert q["returned_storage"] == q["reaches_output"]["YES"] == int(output == "YES"), (path, q)
             assert sum(q["written_before_read"].values()) == sum(q["reaches_output"].values()) == q["reads"]
+            if written == "YES":
+                context = site["read_context"]
+                assert context["cases"] == 16, context
+                copy, move = context["bodies"]
+                assert (copy["function_va"], copy["unreached_loads"], copy["stack_only_loads"]) == ("0x20150", 52, 0)
+                assert (move["function_va"], move["unreached_loads"], move["stack_only_loads"]) == ("0x20600", 6, 2)
+                assert move["source_reads"] == []
+                loads = copy["source_reads"]
+                assert [(r["read_va"], r["op_seq"], r["source_cases"]) for r in loads] == [
+                    ("0x20178", 1, 12), ("0x205EC", 1, 4)]
+                assert all("also_stack" not in r for r in loads)
+                assert all((r["written_before_read"], r["reaches_output"]) == (written, output) for r in loads)
+            else:
+                assert "read_context" not in site, site
             if case == "lookup":
                 assert (site["function_va"], site["call_va"], site["callee_va"]) == ("0x207E8", "0x20820", "0x20600")
                 assert q["reads"] == 61 and q["written_before_read"]["UNKNOWN"] == 60, (path, q)
-                for limit in ("--max-call-depth=1", "--max-steps=3"):
+                for limit in ("--max-call-depth=1", "--max-steps=3", "--max-steps=2665"):
                     limited, _ = cli_report(cli, path, "--analyzer=audit", limit)
                     limited_site, = limited["analyzers"]["audit"]["indexed_read_output"]["call_sites"]
                     assert limited_site["written_before_read"] == limited_site["reaches_output"] == "UNKNOWN"
+                    assert "read_context" not in limited_site
+                exact, _ = cli_report(cli, path, "--analyzer=audit", "--max-steps=2666")
+                assert exact["analyzers"]["audit"]["indexed_read_output"]["call_sites"] == [site]
             combined, _ = cli_report(cli, path)
             assert combined["verdict"] == "UNKNOWN" and combined["analyzers"]["audit"] == audit, combined
             assert sdk_reports(host, path, analyzers=("audit",))["audit"] == report

@@ -422,3 +422,31 @@ TEST(SymSynthAffine, RespectsCostAndWorkLimits) {
 }
 
 } // namespace
+
+TEST(SymSynthAffine, MaskedUnionProposalStillNeedsTheSelectedVerifier) {
+  SymContext C;
+  constexpr unsigned Width = 513;
+  auto U = C.mkLShr(C.mkVar("x", Width), C.mkConst(Width, 1));
+  auto M = C.mkConst(llvm::APInt::getOneBitSet(Width, Width - 5) | 65);
+  auto K = C.mkConst(llvm::APInt::getOneBitSet(Width, Width - 1) | 11);
+  auto Input = C.mkSub(C.mkAdd(U, C.mkAnd(U, K)), C.mkOr(U, M));
+  auto Opts = affineOptions();
+  unsigned Calls = 0;
+  auto Refused =
+      synthesize(C, Input, Opts, [&](SymContext &, SymRef A, SymRef B) {
+        EXPECT_EQ(A, Input);
+        EXPECT_LT(C.readabilityCost(B), C.readabilityCost(A));
+        ++Calls;
+        return SynthVerification::Unknown;
+      });
+  EXPECT_EQ(Calls, 1u);
+  EXPECT_FALSE(Refused.Changed);
+  EXPECT_EQ(Refused.Outcome, SynthOutcome::ProofIncomplete);
+  SymSynthVerifier Verify;
+  auto Accepted =
+      synthesize(C, Input, Opts, [&](SymContext &Ctx, SymRef A, SymRef B) {
+        return Verify(Ctx, A, B);
+      });
+  EXPECT_TRUE(Accepted.Changed);
+  EXPECT_EQ(Verify.report().Proof, ProofStatus::Equivalent);
+}

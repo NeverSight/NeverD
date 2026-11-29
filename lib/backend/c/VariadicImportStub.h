@@ -83,9 +83,12 @@ inline void addVariadicStubHeaders(std::set<std::string> &Headers,
     Headers.insert("stddef.h");
 }
 
-/// `Type Name` in C.
+/// `Type Name` in C: a function pointer `R (*)(P)` takes the name inside,
+/// as `R (*Name)(P)`.
 inline std::string stubDeclarator(std::string_view Type, llvm::StringRef Name) {
   std::string Text(Type);
+  if (const size_t Pointer = Text.find("(*)"); Pointer != std::string::npos)
+    return Text.insert(Pointer + 2, Name.str());
   if (!Text.empty() && Text.back() != '*')
     Text += ' ';
   return Text + Name.str();

@@ -1392,6 +1392,112 @@ TEST(CSymbolNames, MicrosoftImportsLinkByTheirDecoratedNames) {
   }
 }
 
+TEST(CSymbolNames, AStubOfALibraryDeclaredRoutineCallsTheRoutine) {
+  // glibc's headers declare __isoc23_sscanf, which no C library table lists:
+  // the image's PLT stub to it steps aside from the routine's name by that
+  // declaration, so a call to the stub is a call to the routine, with every
+  // argument it passes, and the unit declares the routine itself.  Called
+  // as the stub, the call kept the stub's own two parameters.
+  class LibraryDebug : public NullDebugContext {
+  public:
+    explicit LibraryDebug(std::string Name) : Name(std::move(Name)) {}
+    std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+      return Address == 0x1000 ? std::optional(declaration(Address))
+                               : std::nullopt;
+    }
+    std::optional<FunctionSym>
+    resolvePrototype(llvm::StringRef Routine) const override {
+      return Routine == Name ? std::optional(declaration(0)) : std::nullopt;
+    }
+    bool hasInfo() const override { return true; }
+
+  private:
+    std::string Name;
+    FunctionSym declaration(va_t Address) const {
+      FunctionSym F;
+      F.Name = Name;
+      F.Addr = Address;
+      F.ReturnType = NdType::makeInt(4);
+      const auto Text = NdType::makePtr(NdType::makeInt(1));
+      F.Params = {{"__s", Text}, {"__format", Text}};
+      F.IsVariadic = true;
+      F.PrototypeFromCLibrary = true;
+      return F;
+    }
+  };
+  const auto Emit = [](const std::string &Routine, BinaryFormat Format,
+                       const std::string &Symbol) {
+    LibraryDebug Debug(Routine);
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Format = Format;
+    Segment Text;
+    Text.Name = ".text";
+    Text.VA = 0x1000;
+    Text.Size = 0x300;
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Data.assign(0x300, 0xC3);
+    Img.Segments.push_back(std::move(Text));
+    Import Imp;
+    Imp.Name = Symbol;
+    Imp.IATAddr = 0x4000;
+    Img.Imports.push_back(std::move(Imp));
+    EXPECT_TRUE(Img.recordImportStub(0x1000, 0));
+    std::vector<ExprPtr> Arguments;
+    for (uint64_t I = 1; I <= 5; ++I)
+      Arguments.push_back(HighExpr::makeConst(I, 8));
+    const std::vector<HighFunc> Funcs = {
+        function(Routine.c_str(), 0x1000, {}),
+        function("caller", 0x1200,
+                 {callStatement(Routine.c_str(), 0x1000, Arguments)})};
+    CEmitterOptions Options;
+    Options.TheArch = Arch::X64;
+    Options.Format = Format;
+    Options.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    EXPECT_TRUE(HighCEmitter().emit(Funcs, OS, Options, &Debug));
+    OS.flush();
+    return Source;
+  };
+  const std::string Source =
+      Emit("__isoc23_sscanf", BinaryFormat::ELF, "__isoc23_sscanf");
+  const size_t Caller = Source.find(" caller(");
+  ASSERT_NE(Caller, NotFound) << Source;
+  const size_t Call = Source.find("    __isoc23_sscanf(", Caller);
+  ASSERT_NE(Call, NotFound) << Source;
+  const std::string Line = Source.substr(Call, Source.find('\n', Call) - Call);
+  EXPECT_EQ(std::count(Line.begin(), Line.end(), ','), 4) << Source;
+  EXPECT_NE(Line.find("5)"), NotFound) << Source;
+  const size_t Declared = Source.find("__isoc23_sscanf(");
+  ASSERT_NE(Declared, NotFound) << Source;
+  EXPECT_LT(Declared, Caller) << Source;
+}
+
+TEST(CSymbolNames, ACloneStubPassesItsThreadArgumentsOn) {
+  // A stub that jumps to clone passes on its four fixed arguments and the
+  // thread-id pointers and TLS descriptor clone reads after them; its
+  // function parameter is declared as a function pointer names one.
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  c_stub::writeVariadicImportStub(
+      OS, "clone_stub", "clone", {}, libc::libcVariadicForward("clone"),
+      libc::LibCVariant::GNU, Arch::X64, BinaryFormat::ELF);
+  OS.flush();
+  EXPECT_NE(Text.find("extern int clone(int (*)(void *), void *, int, void "
+                      "*, ...);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("int clone_stub(int (*arg0)(void *), void *arg1, int "
+                      "arg2, void *arg3, ...) {"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return clone(arg0, arg1, arg2, arg3, argument4, "
+                      "argument5, argument6);"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(CSymbolNames, AStubPassesItsListAsTheWordATabledFormTakes) {
   // glibc's fortified __fprintf_chk stub hands its arguments to
   // __vfprintf_chk, which no header the unit includes declares: the unit

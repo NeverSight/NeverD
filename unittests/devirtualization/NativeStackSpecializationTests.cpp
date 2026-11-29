@@ -1982,6 +1982,80 @@ TEST(NativeStackSpecialization, UnknownStoreDoesNotPreserveInternalReturnSlot) {
   EXPECT_TRUE(Result.Residual.Blocks.empty());
 }
 
+StackProvider boundedAbsoluteStoreLoop() {
+  StackProvider P;
+  P.add(0x100, {operation(NdOp::INT_AND, r(16), {r(8), c(0x1ff)}),
+                operation(NdOp::INT_ADD, r(48), {c(0x8000), r(16)})});
+  P.nativeCall(0x101, 0x200);
+  P.add(0x102, {operation(NdOp::COPY, r(0), {c(73)})});
+  P.nativeReturn(0x103);
+  P.add(0x200, {branch(0x210)});
+  P.add(0x210, {operation(NdOp::STORE, {}, {r(48), c(7)}),
+                operation(NdOp::INT_SUB, r(48), {r(48), c(8)}),
+                operation(NdOp::INT_LESSEQUAL, r(24, 1), {c(0x8000), r(48)}),
+                operation(NdOp::COND_BR, {}, {c(0x210), r(24, 1)})});
+  P.nativeReturn(0x211);
+  return P;
+}
+
+TEST(NativeStackSpecialization,
+     BoundedAbsoluteStoreContextPreservesNativeReturn) {
+  auto P = boundedAbsoluteStoreLoop();
+  auto Options = stackOptions();
+  Options.DiscoverControlState = true;
+  Options.MaxChainedTransfers = 0;
+  Options.EntryFrameBounds = SpecializationEntryFrameBounds{-32, 8};
+  Options.EntryFrameBounds->ExcludedAddressRanges = {{0x8000, 0x8300}};
+  Options.ProveStoreFrameSeparation = true;
+  Options.ProveStoreReturnSlotSeparation = true;
+  Options.MaxControlTuples = 1;
+  const auto Result = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Result.complete()) << Result.Diagnostic;
+  EXPECT_GT(Result.DiscoveredContextFields, 0u);
+  for (uint64_t Input : {uint64_t{0}, uint64_t{1}, uint64_t{7}, UINT64_MAX}) {
+    const auto Run = execute(Result.Residual, Input);
+    ASSERT_TRUE(Run);
+    EXPECT_EQ(Run->Value, 73u);
+    EXPECT_EQ(Run->Stack, 0x10000u);
+  }
+}
+
+TEST(NativeStackSpecialization,
+     ManualBoundedAbsoluteRegisterPreservesNativeReturn) {
+  auto P = boundedAbsoluteStoreLoop();
+  auto Options = stackOptions();
+  Options.ControlRegisters.push_back({48, 8});
+  Options.MaxChainedTransfers = 0;
+  Options.MaxControlTuples = 1;
+  Options.EntryFrameBounds = SpecializationEntryFrameBounds{-32, 8};
+  Options.EntryFrameBounds->ExcludedAddressRanges = {{0x8000, 0x8300}};
+  Options.ProveStoreFrameSeparation = true;
+  Options.ProveStoreReturnSlotSeparation = true;
+  const auto Result = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Result.complete()) << Result.Diagnostic;
+  for (uint64_t Input : {uint64_t{0}, uint64_t{1}, uint64_t{7}, UINT64_MAX}) {
+    const auto Run = execute(Result.Residual, Input);
+    ASSERT_TRUE(Run);
+    EXPECT_EQ(Run->Value, 73u);
+    EXPECT_EQ(Run->Stack, 0x10000u);
+  }
+  Options.EntryFrameBounds->ExcludedAddressRanges = {{0x8000, 0x8100}};
+  const auto Incomplete = specializeInterpreter(P, {0x100}, Options);
+  EXPECT_FALSE(Incomplete.complete());
+  EXPECT_TRUE(Incomplete.Residual.Blocks.empty());
+
+  Options.DiscoverControlState = true;
+  Options.EntryFrameBounds->ExcludedAddressRanges = {{0x8000, 0x8300}};
+  const auto Discovered = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Discovered.complete()) << Discovered.Diagnostic;
+  for (uint64_t Input : {uint64_t{0}, uint64_t{1}, uint64_t{7}, UINT64_MAX}) {
+    const auto Run = execute(Discovered.Residual, Input);
+    ASSERT_TRUE(Run);
+    EXPECT_EQ(Run->Value, 73u);
+    EXPECT_EQ(Run->Stack, 0x10000u);
+  }
+}
+
 TEST(NativeStackSpecialization, UncertifiedCallsStillFailClosed) {
   StackProvider P;
   P.add(0x100, {call(0x200)});

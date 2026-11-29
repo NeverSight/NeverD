@@ -2639,6 +2639,22 @@ TEST(HighControlFlowSemantics, NestedDiamondKeepsOuterSinglePredecessorEntry) {
     EXPECT_EQ(execute(F, Input), Input == 0 ? 1u : Input == 1 ? 0u : 2u);
 }
 
+TEST(HighControlFlowSemantics, AProgramsOwnErrCallEndsNoBlock) {
+  // A program may define err for itself (gawk does): a call to it ends its
+  // block only where its own proof says the call never returns, as a call
+  // to exit ends one by its name alone.
+  const auto Statement = [](const char *Callee, bool Proven) {
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.CallExpr = HighExpr::makeCall(Callee, 0x2000, {});
+    S.CallExpr->DoesNotReturn = Proven;
+    return S;
+  };
+  EXPECT_FALSE(highStmtEndsItsBlock(Statement("err", false)));
+  EXPECT_TRUE(highStmtEndsItsBlock(Statement("err", true)));
+  EXPECT_TRUE(highStmtEndsItsBlock(Statement("exit", false)));
+}
+
 TEST(HighControlFlowSemantics, ABlockAfterAThrowKeepsItsJoinValue) {
   // `if (x) { throw; L: v = 0; } else { v = 1; } return v;`: a catch resumes
   // at L, a block of its own after the throw.  The rule that takes what

@@ -450,6 +450,7 @@ ASYNC_FRAME_TEXT(kJoinTwoWrong, "-DNEVERD_JOIN_TWO_WRONG")
 #include "AArch64CombinedSigningFixtures.def"
 #include "AArch64CrossBlockSigningFixtures.def"
 #include "AArch64JoinedIndexFixtures.def"
+#include "AArch64OverlappingSpillFixtures.def"
 #include "AArch64LoopExitSigningFixtures.def"
 #include "AArch64NestedSigningFixtures.def"
 ASYNC_FRAME_VALUE(unsigned, kJoinStackBytes, 32)

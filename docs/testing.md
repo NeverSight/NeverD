@@ -3051,6 +3051,35 @@ FH3 function whose catch continuation lies in the try's IP state: the region
 ends at the continuation, and the reload of the slot the handler wrote is
 returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
+`HeaderFor.DataObjectsTheirHeadersDeclare` also checks that
+`re_syntax_options` is <regex.h>'s `reg_syntax_t`.
+`CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
+call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
+every argument, the unit declaring it first.
+`SysVCallContract.AProgramsOwnErrReturnsToTheCodeAfterItsCall`,
+`FloatingCallLeftovers.AProgramsOwnErrCallStaysAReturningCall`,
+`MachineInstructionText.ACallToAProgramsOwnErrKeepsTheCodeAfterIt` and
+`HighControlFlowSemantics.AProgramsOwnErrCallEndsNoBlock` check that a call
+to a program's own `err` keeps the code after it in HighC, in the LLVM
+emitter's call, in LLVM C and in HighIR's block structuring.
+`FloatingCallLeftovers.AVariadicLibraryRoutineReadsTheVectorsALCounts` checks
+that a call to a C library's variadic routine with AL zero passes no vector
+register a join left, and passes it while the count is unknown.
+`TypeRender.AFunctionOfNoNamedParameterIsUnprototypedInC` checks that C
+writes a function DWARF gives no named parameter, only unspecified ones, as
+`()`, and C++ as `(...)`.
+`LibCNames.CloneTakesFourFixedArgumentsAndAtMostThreeMore` and
+`CSymbolNames.ACloneStubPassesItsThreadArgumentsOn` check that Linux's clone
+takes four fixed arguments and that a stub jumping to it passes on the three
+it may read after them, its function parameter declared as a function
+pointer.
+`IsNoReturnFunction.ProgramDefinableNames`,
+`IsNoReturnTarget.ASharedCLibraryIsAnotherModulesLibrary` and
+`IsNoReturnTarget.AProgramsOwnErrIsNoCLibraryRoutine` check which names a
+program may define for itself and that an image linked to libc.so.6 owns its
+`err`, for the live lookup and the index, whole and restricted;
+`InternalNoReturn.AProgramsOwnErrReturns` checks that a call to such an `err`
+whose body returns keeps its block, and that a static image's still ends it.
 `HighCPointerAddresses.AnSEHFilterReturnsItsDisposition` runs the clang-cl
 ARM64 `xframe_eh_dll` probe whole and checks that its filter returns an
 integer, `return 0;`, with no placeholder;

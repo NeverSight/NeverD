@@ -179,6 +179,28 @@ TEST(TypeRender, CallbackReferencesUsePointersOnlyInC) {
     }
 }
 
+TEST(TypeRender, AFunctionOfNoNamedParameterIsUnprototypedInC) {
+  // MinGW's FARPROC is `INT_PTR (*)()`, which DWARF says with
+  // DW_TAG_unspecified_parameters alone.  Before C23, `(...)` needs a named
+  // parameter before it, so C writes the function unprototyped; C++ keeps
+  // `(...)`, and a named parameter keeps `, ...` in both.
+  TypeLibrary Library(DataModel::LLP64);
+  auto Function = std::make_shared<FunctionDef>();
+  Function->Return = makeBuiltin(Builtin::LongLong);
+  Function->Variadic = true;
+  const auto Proc = makePointer(makeFunction(Function), 8);
+  const auto Spell = [&](Language Lang) {
+    return TypeSpeller(Library, in(Lang)).spell(*Proc, "proc");
+  };
+  EXPECT_TRUE(llvm::StringRef(Spell(Language::C)).ends_with(" (*proc)()"))
+      << Spell(Language::C);
+  EXPECT_TRUE(llvm::StringRef(Spell(Language::Cpp)).ends_with(" (*proc)(...)"))
+      << Spell(Language::Cpp);
+  Function->Params.push_back({"format", makeBuiltin(Builtin::Int)});
+  EXPECT_TRUE(llvm::StringRef(Spell(Language::C)).ends_with(" format, ...)"))
+      << Spell(Language::C);
+}
+
 TEST(TypeRender, ComplexStorageDoesNotInventAForeignCallbackABI) {
   TypeLibrary Library(DataModel::LP64);
   ASSERT_TRUE(parseCTypes(R"(

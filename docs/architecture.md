@@ -5706,6 +5706,23 @@ the tables (`isNoReturnFunction`) or a `_Noreturn` prototype
 (`resolvePrototype`) do: an import, a symbol, or an export the image's own
 code calls (`NoReturnTargetIndex`). Its declaration query uses
 `DebugContext::prototypeDoesNotReturn`, which has exactly the resolver's answer.
+A name no standard reserves is one a program may give a routine of its own
+(`isProgramDefinableNoReturn`: BSD's `<err.h>` family and FreeBSD's
+`abort2`). It holds for an import, and for a definition only where the image
+takes no C library from another module (`importsSharedCLibrary`): a static
+image's `err` is its C library's copy, but gawk, linked to libc.so.6, defines
+an `err` that exits only when its first argument asks it to. Read by name,
+that `err` ended each of its 14 callers' blocks at the call, and with them
+`msg`, `warning`, `error` and 10 more of gawk's routines; every caller of
+those lost the code after the call. Only its body now says whether it
+returns. A reserved name, `exit`, `abort`, `longjmp`, `pthread_exit` or the
+implementation's own, holds wherever the routine is defined. The consumers
+that read a call's name alone, HighIR's block structuring and flow oracles,
+HighC's dead-code pruning, the LLVM emitter's call attribute and LLVM C's
+writer, take only such names (`isNoReturnWhereverDefined`); for the others
+the call's own proof (`MedOp::DoesNotReturn`) decides. By err's name, HighC
+still dropped the store each of gawk's `warning` callers makes after the
+call, and LLVM C printed `__builtin_unreachable()` there.
 The local-type provider can reject missing or returning declarations directly
 from its immutable library, without converting and caching every image symbol's
 parameter/return graph. Positive declarations still pass full prototype
@@ -9189,6 +9206,11 @@ by `CTypeRender`: `__typeof__(__builtin_choose_expr(sizeof(T) == N, (T)0,
 `sizeof`, preserves the original C spelling, and applies no conditional-operator
 arithmetic conversion. An unknown condition, size or operand remains an explicit
 C fallback; it is not guessed from a function name or the host compiler's ABI.
+`CTypeRender` writes a function of no named parameter that takes arguments,
+which DWARF says with `DW_TAG_unspecified_parameters` alone (MinGW's
+`INT_PTR (*FARPROC)()`), unprototyped in C: before C23, `(...)` needs a named
+parameter, and MinGW units declaring `GetProcAddress` did not compile. C++
+keeps `(...)`.
 
 Dialect readers obtain referenced header declarations from the target type
 library, including program types the C emitter proved come from matching
@@ -14120,7 +14142,12 @@ they pass any register a summary lists, and it takes it as a parameter, though
 no entry copy names the register (`detectSummaryVectorParams`). HighIR's scan
 of a call to the routine enters that parameter where the register reaches the
 call untouched, and call recovery for LLVM takes no vector register past the
-count, which holds only what earlier code left there. Where a callee's summary
+count, which holds only what earlier code left there. A C library's variadic
+routine, as its tables or its prototype declare it, is such a routine though
+the image holds no body to summarize (`variadicLibraryImport`): gawk's `xor
+eax, eax` before `__isoc23_sscanf` passes no vector, and the XMM0 a double
+returned on another path left was a placeholder argument between its register
+and stack pointers. Where a callee's summary
 lists floating arguments, that recovery passes no integer register past those
 the summary counts, though the callee's own recovery took more as forwarded
 parameters: those positions pass zero, before the floating arguments. A call
@@ -19383,9 +19410,12 @@ Weighted literal-mask sums also have a direct full-word reading. Terms sharing
 one exact opaque carrier are grouped by their modular coefficient at each bit;
 equal coefficients merge their masks, including overlapping masks, negative
 weights and contributions that vanish through overflow. A separate checker
-parses the original and proposed expressions and compares every shifted
-single-bit contribution and the constant offset. Other opaque words must cancel
-exactly; incomplete work cannot authorize a rewrite. Scaled or negated additive
+compares the constant offset and each shifted coefficient of the original and
+proposed words. On wide words, bits with the same mask membership have the
+same coefficient difference. Checking its lowest selected position also covers
+every higher bit of that class, including disconnected ranges. Long runs of
+equal coefficients can be reconstructed without a table entry per bit. Other
+opaque words must cancel exactly for the checker to authorize a rewrite. Scaled or negated additive
 groups receive an additional proof against the actual, unexpanded input, so
 LLVM reassociation cannot hide the common masked word. Flattened
 AND carriers and constant-scaled products retain exact operand matching.
@@ -19393,7 +19423,11 @@ Only strictly smaller groups survive, within cumulative work and temporary
 storage bounds. The deep entry tries this reading before spending work on
 repeated masked uses, then continues simplifying the recovered carrier and
 other terms through the ordinary walk. CLI and GUI source toggles reach the
-same implementation without an additional enable flag.
+same implementation without an additional enable flag. Matching shifts commute
+with pointwise AND, OR and XOR, including arithmetic sign fill. The source
+simplifier can cancel equivalent shifted terms while retaining unrelated addends.
+The built-in candidate verifier can prove masked differences and modular
+distribution by comparing full-word coefficients before encoding an inequality.
 
 The LLVM translator admits `nuw`/`nsw` additions only when independent operand
 bounds prove every requested no-overflow condition. Literal masks and bounded
@@ -19737,7 +19771,9 @@ routes declare the symbol as bytes the linker binds by name
 address in its storage through that declaration. Neither defines storage
 there. An object a C library header declares stays the header's at its own
 address (`LibCDataObjects.def`), and a common symbol stays the object's
-tentative definition.
+tentative definition. That includes GNU regex's `re_syntax_options`, which
+gawk defines in its own copy of the library: typed `int64_t` beside
+<regex.h>'s `reg_syntax_t`, it stopped gawk's unit from compiling.
 
 `ObjectExterns` also records each undefined callable identity in
 `BinaryImage::ObjectExternFunctionEntries`. CFG recovery uses that provenance
@@ -23530,7 +23566,19 @@ prototypes and patched callees retain precedence.
 `boundedLibcArgumentCount` owns that scalar bound for MedIR recovery and
 HighC's independent System V setup collector. A bounded variadic import's
 register summary is not a fixed prototype: its stack tail remains open until
-the shared bound is applied. On an identified Linux image, a known `syscall`
+the shared bound is applied. Linux's `clone` is one: after its function,
+stack, flags and argument it reads at most the parent's and child's
+thread-id pointers and the TLS descriptor. Unknown to the tables, though the
+platform headers declare it, a stub that jumps to it called it with no
+arguments, and the D probes' output did not compile.
+A PLT stub that steps aside from the name of a routine the platform headers
+declare at it, though no table lists it, is called by the routine's name where
+C can call that name as it is, as a stub of a listed routine is
+(`headerRoutineOfStub`), and the unit declares the routine, which no header
+it includes declares; a routine the tables list stays the header's. glibc's
+`__isoc23_sscanf`, which `_GNU_SOURCE` makes of `sscanf` from glibc 2.38 on,
+is one: called as gawk's stub, the calls kept the stub's own two parameters
+and dropped every pointer they pass. On an identified Linux image, a known `syscall`
 selector refines the bound through the same architecture-specific argument
 table as direct supervisor-call lowering. Complete finite selector sets use
 their largest bound; unknown selectors and other operating systems retain

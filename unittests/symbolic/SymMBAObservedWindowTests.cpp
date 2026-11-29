@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <random>
 #include <set>
+#include <string>
 
 using namespace neverd::symbolic;
 
@@ -549,4 +550,75 @@ TEST(SymMBAObservedWindow, RecoveredDivisionKeepsTheFactsOfItsProduct) {
   const auto ShiftReduced = simplifyWindow(C, Shift);
   EXPECT_FALSE(Contains(ShiftReduced, SymOp::UDiv)) << C.toString(ShiftReduced);
   EXPECT_TRUE(Equivalent(Shift, ShiftReduced));
+}
+
+TEST(SymMBAObservedWindow, ContractsOnlyMatchingBitwiseShifts) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8), Count = C.mkVar("count", 8);
+  auto combine = [&](SymOp Op, SymRef A, SymRef B) {
+    if (Op == SymOp::And)
+      return C.mkAnd(A, B);
+    return Op == SymOp::Or ? C.mkOr(A, B) : C.mkXor(A, B);
+  };
+  auto shift = [&](SymOp Op, SymRef V, SymRef N) {
+    if (Op == SymOp::Shl)
+      return C.mkShl(V, N);
+    return Op == SymOp::LShr ? C.mkLShr(V, N) : C.mkAShr(V, N);
+  };
+  for (auto Op : {SymOp::And, SymOp::Or, SymOp::Xor}) {
+    for (auto Sh : {SymOp::Shl, SymOp::AShr, SymOp::LShr}) {
+      for (auto N : {Count, C.mkConst(8, 3)}) {
+        auto Pair = combine(Op, shift(Sh, X, N), shift(Sh, Y, N));
+        auto Reference = shift(Sh, combine(Op, X, Y), N);
+        auto Difference = C.mkXor(Pair, Reference);
+        EXPECT_EQ(simplifyWindow(C, Difference), C.mkZero(8))
+            << C.toString(Difference);
+        neverd::solver::BitVectorSolver Solver(C);
+        EXPECT_EQ(Solver.check(C.mkNe(Pair, Reference)),
+                  neverd::solver::SatResult::Unsat);
+      }
+    }
+  }
+  auto DifferentCounts =
+      C.mkXor(C.mkLShr(X, Count), C.mkLShr(Y, C.mkConst(8, 1)));
+  auto DifferentKinds = C.mkXor(C.mkLShr(X, Count), C.mkAShr(Y, Count));
+  auto Three = C.mkConst(8, 3);
+  auto WithCarries = C.mkXor(C.mkMul(Three, X), C.mkMul(Three, Y));
+  for (auto Root : {DifferentCounts, DifferentKinds, WithCarries}) {
+    auto Reduced = simplifyWindow(C, Root);
+    neverd::solver::BitVectorSolver Solver(C);
+    EXPECT_EQ(Solver.check(C.mkNe(Root, Reduced)),
+              neverd::solver::SatResult::Unsat);
+  }
+}
+
+TEST(SymMBAObservedWindow, PreservesResidualWhenShiftedSubtreesReassociate) {
+  SymContext C;
+  auto X = C.mkVar("x", 65), Y = C.mkVar("y", 65), Z = C.mkVar("z", 65);
+  auto N = C.mkAnd(C.mkVar("count", 65), C.mkConst(65, 7));
+  auto A = C.mkAnd(X, C.mkOr(Y, Z)),
+       B = C.mkXor(Y, C.mkAdd(Z, C.mkConst(65, 3)));
+  auto Both = C.mkOr(C.mkAShr(A, N), C.mkAShr(B, N));
+  auto Reference = C.mkAShr(C.mkOr(A, B), N);
+  auto Residual = C.mkAnd(Z, C.mkConst(llvm::APInt::getOneBitSet(65, 64) | 1));
+  EXPECT_EQ(simplifyWindow(C, C.mkSub(C.mkAdd(Residual, Both), Reference)),
+            Residual);
+}
+
+TEST(SymMBAObservedWindow, ExpandedBitwiseSourcesRespectTheRemainingBudget) {
+  SymContext C;
+  llvm::SmallVector<SymRef, 64> Lanes;
+  for (unsigned I = 0; I < 64; ++I)
+    Lanes.push_back(C.mkVar("lane" + std::to_string(I), 8));
+  auto N = C.mkConst(8, 2);
+  auto A = C.mkXor(llvm::ArrayRef(Lanes).take_front(32));
+  auto B = C.mkXor(llvm::ArrayRef(Lanes).drop_front(32));
+  auto Input = C.mkXor(C.mkLShr(A, N), C.mkLShr(B, N));
+  MBAOptions Options;
+  Options.MaxWork = 32;
+  auto R = simplifyMBADeep(C, Input, Options);
+  EXPECT_LE(R.Work, Options.MaxWork);
+  neverd::solver::BitVectorSolver Solver(C);
+  EXPECT_EQ(Solver.check(C.mkNe(Input, R.Expr)),
+            neverd::solver::SatResult::Unsat);
 }
