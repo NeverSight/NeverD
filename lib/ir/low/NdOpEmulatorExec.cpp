@@ -742,22 +742,30 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
         !knownOperandBytes(Op.Inputs[1], 0, ppc::VectorBytes) ||
         !knownOperandBytes(Op.Inputs[2], 0, ppc::VectorBytes))
       return false;
-    auto Bytes = readOperandBytes(Op.Inputs[1]);
-    const auto Right = readOperandBytes(Op.Inputs[2]);
-    switch (Form->LaneBytes) {
-    case sizeof(uint8_t):
-      applyVMXLanes<uint8_t>(Bytes, Right, Form->Operation);
-      break;
-    case sizeof(uint16_t):
-      applyVMXLanes<uint16_t>(Bytes, Right, Form->Operation);
-      break;
-    case sizeof(uint32_t):
-      applyVMXLanes<uint32_t>(Bytes, Right, Form->Operation);
-      break;
-    default:
-      llvm_unreachable("invalid VMX lane width");
-    }
-    writeOutputBytes(Op.Output, Bytes);
+    std::array<uint8_t, ppc::VectorBytes> Result;
+    auto Apply = [&](llvm::ArrayRef<uint8_t> Left,
+                     llvm::ArrayRef<uint8_t> Right) {
+      std::memcpy(Result.data(), Left.data(), Result.size());
+      switch (Form->LaneBytes) {
+      case sizeof(uint8_t):
+        return applyVMXLanes<uint8_t>(Result, Right, Form->Operation);
+      case sizeof(uint16_t):
+        return applyVMXLanes<uint16_t>(Result, Right, Form->Operation);
+      case sizeof(uint32_t):
+        return applyVMXLanes<uint32_t>(Result, Right, Form->Operation);
+      default:
+        llvm_unreachable("invalid VMX lane width");
+      }
+    };
+    const NdVar &Left = Op.Inputs[1], &Right = Op.Inputs[2];
+    // A known 16-byte register or temporary has a wide byte view. Compute the
+    // whole result before writing a destination that may name either input.
+    if (Left.isConst() || Right.isConst())
+      Apply(readOperandBytes(Left), readOperandBytes(Right));
+    else
+      Apply(WideRegisters.find(Left.Offset)->second,
+            WideRegisters.find(Right.Offset)->second);
+    writeOutputBytes(Op.Output, Result);
     return true;
   }
   if (Id == Intrinsic::X86AMXState) {

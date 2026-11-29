@@ -15,6 +15,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
@@ -466,6 +467,37 @@ TEST(PowerPCVMX, LogicalFormsUseAllVectorBitsAndReadBeforeWriting) {
         ASSERT_TRUE(Emu.step(Op));
       EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(2)), Expected);
       EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(3)), Left);
+    }
+  }
+}
+
+TEST(PowerPCVMX, ConstantsAndWideViewsRespectTheOperandWidth) {
+  BinaryImage Img;
+  Img.Arch = Arch::PPC64LE;
+  Img.Bits = Bitness::Bits64;
+  NdOpEmulator Emu(Img);
+  Emu.setStrictMode(true);
+  const NdVar Reg = NdVar::reg(ppc::vr(2), ppc::VectorBytes);
+  const NdVar Temp = NdVar::tmp(0x8000, ppc::VectorBytes);
+  const auto Literal = NdVar::cst(UINT64_MAX, ppc::VectorBytes);
+  Emu.setRegisterBytes(Temp.Offset,
+                       std::vector<uint8_t>(2 * ppc::VectorBytes, 0xff));
+  const std::vector<uint8_t> Original(ppc::VectorBytes + 1, 0x35);
+  for (NdVar Other : {Literal, Temp}) {
+    auto Expected = Original;
+    const unsigned Inverted = Other.isConst() ? sizeof(uint64_t) : Other.Size;
+    for (unsigned I = 0; I != Inverted; ++I)
+      Expected[I] ^= 0xff;
+    for (bool Swap : {false, true}) {
+      Emu.setRegisterBytes(Reg.Offset, Original);
+      LowOp Op;
+      Op.Opcode = NdOp::INTRINSIC;
+      Op.Output = Reg;
+      Op.addInput(NdVar::cst(uint64_t(Intrinsic::PPCVxor), sizeof(Intrinsic)));
+      Op.addInput(Swap ? Other : Reg);
+      Op.addInput(Swap ? Reg : Other);
+      ASSERT_TRUE(Emu.step(Op));
+      EXPECT_EQ(Emu.getRegisterBytes(Reg.Offset), Expected);
     }
   }
 }
