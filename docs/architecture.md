@@ -19753,7 +19753,9 @@ routes declare the symbol as bytes the linker binds by name
 address in its storage through that declaration. Neither defines storage
 there. An object a C library header declares stays the header's at its own
 address (`LibCDataObjects.def`), and a common symbol stays the object's
-tentative definition.
+tentative definition. That includes GNU regex's `re_syntax_options`, which
+gawk defines in its own copy of the library: typed `int64_t` beside
+<regex.h>'s `reg_syntax_t`, it stopped gawk's unit from compiling.
 
 `ObjectExterns` also records each undefined callable identity in
 `BinaryImage::ObjectExternFunctionEntries`. CFG recovery uses that provenance

@@ -574,6 +574,10 @@ TEST(HeaderFor, DataObjectsTheirHeadersDeclare) {
   EXPECT_STREQ(typeOfDataObject("optind"), "int");
   EXPECT_STREQ(typeOfDataObject("timezone"), "long");
   EXPECT_EQ(typeOfDataObject("my_stream"), nullptr);
+  // gawk defines its own regex's re_syntax_options, which <regex.h>
+  // declares as a reg_syntax_t: an int64_t of its own did not compile.
+  EXPECT_STREQ(headerOfDataObject("re_syntax_options"), "regex.h");
+  EXPECT_STREQ(typeOfDataObject("re_syntax_options"), "reg_syntax_t");
   // The GNU objects 398 Debian programs copy (program_invocation_short_name)
   // and 187 reach (__environ), which <errno.h> and <unistd.h> declare under
   // _GNU_SOURCE, as the units define it.

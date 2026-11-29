@@ -3051,6 +3051,8 @@ FH3 function whose catch continuation lies in the try's IP state: the region
 ends at the continuation, and the reload of the slot the handler wrote is
 returned after the throw; with the handlers attached the try still leaves for
 the continuation's label.
+`HeaderFor.DataObjectsTheirHeadersDeclare` also checks that
+`re_syntax_options` is <regex.h>'s `reg_syntax_t`.
 `TypeRender.AFunctionOfNoNamedParameterIsUnprototypedInC` checks that C
 writes a function DWARF gives no named parameter, only unspecified ones, as
 `()`, and C++ as `(...)`.
