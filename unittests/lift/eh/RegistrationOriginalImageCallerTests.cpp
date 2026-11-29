@@ -97,7 +97,7 @@ TEST(RegistrationOriginalImageCaller, ActualCellsOwnEveryDependentFact) {
                 Invocation.Call.StackOffset);
       EXPECT_EQ(Invocation.Arguments.begin()->second,
                 FrameValue::imageAddress(Base + 0x86));
-      EXPECT_EQ(Invocation.ReturnValue, Count);
+      EXPECT_EQ(Invocation.ReturnValue, OriginalImageReturn{uint32_t(Count)});
       EXPECT_FALSE(Invocation.Call.ConstantReturn);
       EXPECT_FALSE(Low.RegistrationStates->Complete);
       const auto Ordinary = registration_test::liftSharedSEH4(Image);
@@ -111,6 +111,31 @@ TEST(RegistrationOriginalImageCaller, ActualCellsOwnEveryDependentFact) {
             LowToMedConverter().convert(Low, Arch::X86, BinaryFormat::COFF);
         EXPECT_FALSE(getX86RegistrationSEHBoundCalls(Med));
       }
+    }
+}
+
+TEST(RegistrationOriginalImageCaller, ByteResultOnlyResolvesAByteComparison) {
+  for (uint16_t Count : {uint16_t(5), uint16_t(6)})
+    for (bool ReadAL : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << Count << ' ' << ReadAL);
+      auto Image = callerImage(0x400000, Count);
+      auto &Text = Image.Segments.front().Data;
+      // MOV ECX,[EBP+8]; MOV AL,[ECX]; NOP. EAX has an opaque upper part.
+      const uint8_t Callee[] = {0x8b, 0x4d, 8, 0x8a, 1, 0x90};
+      std::copy(std::begin(Callee), std::end(Callee), Text.begin() + 0x30c);
+      if (ReadAL) {
+        const uint8_t Compare[] = {0x3c, 5, 0x90}; // CMP AL,5; NOP
+        std::copy(std::begin(Compare), std::end(Compare), Text.begin() + 25);
+      }
+      const auto Low = registration_test::liftSharedSEH4(Image);
+      size_t Work = 0;
+      const auto Proof = analyzeOriginalImageSEHCaller(Image, Low, Work);
+      ASSERT_EQ(Proof.Invocations.size(), 1u);
+      const auto &Invocation = Proof.Invocations.begin()->second;
+      EXPECT_EQ(Invocation.ReturnValue, OriginalImageReturn{uint8_t(Count)});
+      EXPECT_FALSE(Invocation.Call.ConstantReturn);
+      EXPECT_EQ(Proof.States.Complete, ReadAL && Count == 5);
+      EXPECT_EQ(Proof.InvocationsComplete, ReadAL && Count == 5);
     }
 }
 
@@ -155,7 +180,7 @@ TEST(RegistrationOriginalImageCaller, FreshSourceInputsKeepTheirOwnIdentity) {
       ASSERT_EQ(Invocation.Arguments.size(), 1u);
       EXPECT_EQ(Invocation.Arguments.begin()->second,
                 FrameValue::imageAddress(Base + 0x88));
-      EXPECT_EQ(Invocation.ReturnValue, 5u);
+      EXPECT_EQ(Invocation.ReturnValue, OriginalImageReturn{5u});
       EXPECT_FALSE(Invocation.Call.ConstantReturn);
       EXPECT_TRUE(Invocation.ReadAddressIdentities.at({Base + 0x88, 2}));
     }
@@ -248,7 +273,8 @@ TEST(RegistrationOriginalImageCaller, EarlierOrdinaryVisitCannotDisappear) {
     const auto Proof = analyzeOriginalImageSEHCaller(Image, Low, Work);
     ASSERT_TRUE(Proof.States.Complete);
     ASSERT_EQ(Proof.Invocations.size(), 1u);
-    EXPECT_EQ(Proof.Invocations.begin()->second.ReturnValue, 37u);
+    EXPECT_EQ(Proof.Invocations.begin()->second.ReturnValue,
+              OriginalImageReturn{37u});
     EXPECT_FALSE(Proof.InvocationsComplete);
   }
 }

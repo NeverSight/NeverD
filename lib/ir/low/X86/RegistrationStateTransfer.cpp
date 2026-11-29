@@ -685,9 +685,6 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
         !JumpCapture && !JumpResume && !CallSP && !Facts.InvocationAtExit &&
         (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
          (Op.Opcode == NdOp::INTRINSIC && !isFramePreservingIntrinsic(Op)));
-    if (TrackRuntimeArguments &&
-        (UnprovedCallEffects || JumpCapture || JumpResume))
-      After.InitializedFrameBytes.clear();
     if (UnprovedCallEffects) {
       if (After.Callback)
         for (const auto &[Offset, Capture] : After.JumpCaptures)
@@ -754,32 +751,47 @@ bool RegistrationStateSolver::transferBlock(size_t I, const Domain &Before,
               ? std::optional<va_t>{Transfer.read(Op.Inputs[0]).ImportTarget}
               : std::nullopt;
       const auto It =
-          Target ? StackPops.find({*Target, Op.Opcode == NdOp::INDIR_CALL})
-                 : StackPops.end();
+          Target ? StackContracts.find({*Target, Op.Opcode == NdOp::INDIR_CALL})
+                 : StackContracts.end();
       const auto Boundary = Boundaries.find(Op.Addr);
-      if (It != StackPops.end() && Op.Seq >= 0 &&
-          (!Op.Inputs[0].isConst() || After.Frame.ImportBindingsIntact ||
-           (Op.Opcode == NdOp::CALL && !StackBindingCallees.count(*Target))) &&
+      if (It != StackContracts.end() && Op.Seq >= 0 &&
           Boundary != Boundaries.end() && Boundary->second.first == Block.Id &&
           Boundary->second.second.Control == LowInstructionControl::Call) {
-        ImportedCall =
-            Op.Opcode == NdOp::INDIR_CALL || StackImportVeneers.count(*Target);
-        PreserveImportBindings = StackBindingPreservers.count(It->first);
-        if (!CallSP) {
+        const auto &Stack = *It->second;
+        const bool Bound =
+            !Op.Inputs[0].isConst() || After.Frame.ImportBindingsIntact ||
+            (Op.Opcode == NdOp::CALL && Stack.RequiredImports.empty());
+        if (Bound) {
+          ImportedCall = Op.Opcode == NdOp::INDIR_CALL || Stack.ImportVeneer;
+          PreserveImportBindings =
+              Stack.PreservesImportBindings ||
+              (Stack.PreservesImportBindingsWithCallerWord &&
+               hasReadableCallerWord(After, Facts, Boundary->second.second, Op,
+                                     size_t(&Op - Block.Ops.data())));
+        }
+        // A real call may explicitly restore its caller's ESP even after a
+        // previous operation invalidated its nested import bindings.
+        if (!CallSP &&
+            (Bound ||
+             (Op.Opcode == NdOp::CALL && !Stack.ImportVeneer && JumpRuntime &&
+              JumpRuntime->OpaqueStack &&
+              JumpRuntime->OpaqueStack(Op, WorkUsed) == Stack.StackPopBytes))) {
           LowOp Adjust;
           Adjust.Opcode = NdOp::INT_ADD;
           Adjust.Output = NdVar::reg(x86reg::RSP, 4);
           Adjust.NumInputs = 2;
           Adjust.Inputs[0] = Adjust.Output;
-          Adjust.Inputs[1] = NdVar::cst(It->second, 4);
+          Adjust.Inputs[1] = NdVar::cst(Stack.StackPopBytes, 4);
           CallSP = Transfer.evaluate(Adjust, After.Installed);
         }
       }
     }
-    // Stack cleanup does not preserve a future runtime target. A separate
-    // imported normal-return effect may retain a still-live binding, but it
-    // cannot repair earlier loss or authorize the exceptional path above.
-    if (UnprovedCallEffects && !(ImportedCall && PreserveImportBindings))
+    if (TrackRuntimeArguments &&
+        (UnprovedCallEffects || JumpCapture || JumpResume))
+      After.InitializedFrameBytes.clear();
+    // The checked normal-return effect also applies to an ordinary helper.
+    // Its exceptional continuation keeps the binding loss recorded above.
+    if (UnprovedCallEffects && !PreserveImportBindings)
       After.JumpBindingsIntact = false;
     recordSEHStackRestore(Op, After, Transfer, Value);
     if (ProveCxxDispatch &&

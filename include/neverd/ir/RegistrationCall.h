@@ -65,6 +65,9 @@ struct RegistrationCalleeStackContract {
   /// Imports, veneers and closed ordinary helpers never restore lost bindings
   /// or grant frame access, result provenance, native EH or no-throw facts.
   bool PreservesImportBindings = false;
+  /// The same normal-return effect needs the first four caller argument
+  /// bytes to be readable. It supplies neither their value nor write access.
+  bool PreservesImportBindingsWithCallerWord = false;
 };
 
 /// Runtime identity alone grants no frame effect. The state solver must bind
