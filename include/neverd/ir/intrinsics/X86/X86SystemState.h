@@ -78,6 +78,17 @@ x86SystemStateLayout(Intrinsic Id, Arch TargetArch, uint16_t Width,
     return X86SystemStateLayout{0, 1, {Width}};
   case K::Void:
     return X86SystemStateLayout{};
+  case K::ShadowAdvance:
+    if ((Width != 4 && Width != 8) || (TargetArch == Arch::X86 && Width == 8))
+      return std::nullopt;
+    return X86SystemStateLayout{0, 1, {Width}};
+  case K::ShadowRestore:
+    // RSTORSSP publishes the original token's alignment-hole bit in CF.
+    return X86SystemStateLayout{1, 1, {8}, 0, true};
+  case K::ShadowSave:
+    // Bit zero carries the architectural CF. The full register lets BT set
+    // the native flag without allocating a high-byte subregister.
+    return X86SystemStateLayout{0, 1, {4}};
   case K::TransactionAbort:
     return X86SystemStateLayout{0, 1, {1}};
   case K::Void64:
@@ -188,6 +199,7 @@ inline uint16_t x86SystemStateWidth(Intrinsic Id,
   case X86SystemStateKind::StreamStore128:
     return Shape.InputSizes[1];
   case X86SystemStateKind::WriteBase:
+  case X86SystemStateKind::ShadowAdvance:
   case X86SystemStateKind::InvalidateBroadcast:
   case X86SystemStateKind::TlbSync:
     return Shape.InputSizes[0];
@@ -218,6 +230,8 @@ inline uint16_t x86SystemStateMemoryBytes(Intrinsic Id, uint16_t Width) {
   case X86SystemStateKind::MsrList:
     // A table entry, not an unconditional access to the whole table. Sparse
     // and empty masks must not cause eager loads or page/alignment checks.
+    return 8;
+  case X86SystemStateKind::ShadowRestore:
     return 8;
   default:
     return 2;

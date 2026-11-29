@@ -389,9 +389,15 @@ bool liftLegacyExt(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     break;
 
   case X86_INS_INCSSPD:
-  case X86_INS_INCSSPQ:
-    S.emitIntrinsic(Intrinsic::CetIncSsp);
+  case X86_INS_INCSSPQ: {
+    const unsigned Width = InsnId == X86_INS_INCSSPQ ? 8 : 4;
+    if ((Width == 8 && L.targetArch() != Arch::X64) || X86.op_count != 1 ||
+        X86.operands[0].type != X86_OP_REG || X86.operands[0].size != Width)
+      throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
+    S.emitIntrinsic(Intrinsic::CetIncSsp, {},
+                    {L.operandRead(S, X86.operands[0])});
     break;
+  }
   case X86_INS_RDSSPD:
   case X86_INS_RDSSPQ: {
     const auto Refuse = [&]() -> bool {
@@ -436,12 +442,26 @@ bool liftLegacyExt(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     S.emitIntrinsic(Intrinsic::CetRdSsp, Full, {Full, NdVar::cst(Width, 1)});
     break;
   }
-  case X86_INS_SAVEPREVSSP:
-    S.emitIntrinsic(Intrinsic::CetSaveprevssp);
+  case X86_INS_SAVEPREVSSP: {
+    if (X86.op_count != 0)
+      throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
+    const auto Carry = S.makeTemp(4);
+    S.emit(NdOp::INT_ZEXT, Carry, {NdVar::reg(x86reg::CF, 1)});
+    S.emitIntrinsic(Intrinsic::CetSaveprevssp, {}, {Carry});
     break;
-  case X86_INS_RSTORSSP:
-    S.emitIntrinsic(Intrinsic::CetRstorssp);
+  }
+  case X86_INS_RSTORSSP: {
+    if (X86.op_count != 1 || X86.operands[0].type != X86_OP_MEM)
+      throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
+    const auto &Operand = X86.operands[0];
+    S.emitIntrinsic(Intrinsic::CetRstorssp, NdVar::reg(x86reg::CF, 1),
+                    {S.computeEA(Operand)}, NdMemoryOrdering::None,
+                    S.memoryAddressSpace(Operand));
+    for (auto Flag :
+         {x86reg::ZF, x86reg::PF, x86reg::AF, x86reg::OF, x86reg::SF})
+      S.emit(NdOp::COPY, NdVar::reg(Flag, 1), {NdVar::scalar(0, 1)});
     break;
+  }
   case X86_INS_WRSSD:
   case X86_INS_WRSSQ:
   case X86_INS_WRUSSD:

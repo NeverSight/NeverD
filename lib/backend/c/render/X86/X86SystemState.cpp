@@ -26,6 +26,11 @@ namespace {
 
 const char *compilerDispatch(const X86SystemStateNative &Plan,
                              Arch TargetArch) {
+  if (Plan.Assembly.Id == Intrinsic::CetIncSsp)
+    return "NEVERD_X86_INCSSP";
+  if (Plan.Assembly.Id == Intrinsic::CetRstorssp ||
+      Plan.Assembly.Id == Intrinsic::CetSaveprevssp)
+    return "NEVERD_X86_CET_FLAGS";
   if (Plan.Assembly.Id == Intrinsic::X86Skinit)
     return "NEVERD_X86_SKINIT";
   if (Plan.Assembly.Id == Intrinsic::X86WriteMsrNonSerializing)
@@ -164,7 +169,7 @@ std::string nativeBody(const X86SystemStateNative &Plan,
     std::string Type = unsignedType(Plan.InputBytes[I]);
     if (isX86SystemStateAddressArgument(Id, I) && !Plan.AddressBits)
       Type = (Id == Intrinsic::X86ReadMsrList && I == 1) ||
-                     Id == Intrinsic::Clzero ||
+                     Id == Intrinsic::Clzero || Id == Intrinsic::CetRstorssp ||
                      Id == Intrinsic::X86AdjustRplMemory
                  ? "void *"
                  : "const void *";
@@ -437,12 +442,17 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
     const bool Segmented = C.Kind == X86SystemStateKind::SegmentedBlock;
     const bool Locked = C.Kind == X86SystemStateKind::LockedLogic ||
                         C.Kind == X86SystemStateKind::LockedBit;
-    if (!(Segmented &&
+    const bool Save =
+        C.Kind == X86SystemStateKind::ShadowSave &&
+        llvm::StringRef(Asm->getAsmString()).starts_with("# saveprevssp\n");
+    if (!Save &&
+        !(Segmented &&
           llvm::StringRef(Asm->getAsmString()).starts_with(C.Mnemonic)) &&
         !(Locked &&
           llvm::StringRef(Asm->getAsmString()).starts_with(C.Mnemonic)) &&
         Mnemonic != C.Mnemonic &&
-        !(C.Kind == X86SystemStateKind::ShadowWrite &&
+        !((C.Kind == X86SystemStateKind::ShadowWrite ||
+           C.Kind == X86SystemStateKind::ShadowAdvance) &&
           (Mnemonic == std::string(C.Mnemonic) + "d" ||
            Mnemonic == std::string(C.Mnemonic) + "q")))
       continue;
@@ -525,10 +535,15 @@ renderX86SystemStateCall(Arch TargetArch, const llvm::CallInst &Call,
 bool isX86SystemStateNativeName(llvm::StringRef Name) {
   if (!Name.consume_front("llvm.x86."))
     return false;
+  if (Name == "incsspd" || Name == "incsspq" || Name == "rstorssp.cf" ||
+      Name == "saveprevssp.cf")
+    return true;
   Name = Name.split('.').first;
   Name.consume_back("32");
   for (const auto Id : X86SystemStateNativeInventory)
-    if (Name == x86SystemStateContract(Id).Mnemonic)
+    if (Id != Intrinsic::CetIncSsp && Id != Intrinsic::CetRstorssp &&
+        Id != Intrinsic::CetSaveprevssp &&
+        Name == x86SystemStateContract(Id).Mnemonic)
       return true;
   return false;
 }
@@ -587,7 +602,8 @@ renderX86SystemStateNativeCall(Arch TargetArch, const llvm::CallBase &Call,
       if (!Callee->isIntrinsic() || Call.getNumOperandBundles() ||
           Call.onlyReadsMemory() || Call.onlyWritesMemory() ||
           ((P->AdjustRpl || Id == Intrinsic::X86HistoryReset ||
-            Id == Intrinsic::X86TlbSync ||
+            Id == Intrinsic::CetIncSsp || Id == Intrinsic::CetRstorssp ||
+            Id == Intrinsic::CetSaveprevssp || Id == Intrinsic::X86TlbSync ||
             Id == Intrinsic::X86InvalidateBroadcast) &&
            (!hasOrderedSystemEffects(Call) ||
             Call.getCallingConv() != llvm::CallingConv::C)) ||

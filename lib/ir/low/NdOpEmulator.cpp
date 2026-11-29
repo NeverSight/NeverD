@@ -1016,6 +1016,10 @@ bool NdOpEmulator::stepWithState(
     }
     if (isX86SystemStateIntrinsic(Id)) {
       switch (x86SystemStateContract(Id).Kind) {
+      case X86SystemStateKind::ShadowAdvance:
+      case X86SystemStateKind::ShadowRestore:
+      case X86SystemStateKind::ShadowSave:
+        return executeIntrinsic(Op);
       case X86SystemStateKind::Enqueue:
       case X86SystemStateKind::DirectStore:
       case X86SystemStateKind::DirectStore64B:

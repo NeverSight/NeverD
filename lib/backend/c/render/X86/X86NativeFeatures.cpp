@@ -192,6 +192,10 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
       Rep = true;
       Compare |= C->Compare && TargetArch == Arch::X64;
     }
+    if (E->IntrinsicId == Intrinsic::CetIncSsp ||
+        E->IntrinsicId == Intrinsic::CetRstorssp ||
+        E->IntrinsicId == Intrinsic::CetSaveprevssp)
+      Required.insert("shstk");
     if (const auto C = x86SystemStateContract(E->IntrinsicId); C.Mnemonic)
       if (const auto *Feature = x86SystemNativeTargetFeature(
               std::string("llvm.x86.") + C.Mnemonic))

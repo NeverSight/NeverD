@@ -31,9 +31,11 @@ struct X86NativeFeature {
 };
 
 inline constexpr X86NativeFeature X86SystemNativeFeatures[] = {
-    {"llvm.x86.xbegin", "rtm"},    {"llvm.x86.xend", "rtm"},
-    {"llvm.x86.xabort", "rtm"},    {"llvm.x86.xtest", "rtm"},
-    {"llvm.x86.clzero", "clzero"}, {"llvm.x86.hreset", "hreset"}};
+    {"llvm.x86.xbegin", "rtm"},        {"llvm.x86.xend", "rtm"},
+    {"llvm.x86.xabort", "rtm"},        {"llvm.x86.xtest", "rtm"},
+    {"llvm.x86.clzero", "clzero"},     {"llvm.x86.hreset", "hreset"},
+    {"llvm.x86.incsspd", "shstk"},     {"llvm.x86.incsspq", "shstk"},
+    {"llvm.x86.rstorssp.cf", "shstk"}, {"llvm.x86.saveprevssp.cf", "shstk"}};
 
 inline const char *x86SystemNativeTargetFeature(std::string_view Name) {
   for (const auto &Entry : X86SystemNativeFeatures)
@@ -58,6 +60,9 @@ inline constexpr Intrinsic X86SystemStateNativeInventory[] = {
     Intrinsic::X86HistoryReset,
     Intrinsic::Xend,
     Intrinsic::Xabort,
+    Intrinsic::CetIncSsp,
+    Intrinsic::CetRstorssp,
+    Intrinsic::CetSaveprevssp,
     Intrinsic::Clac,
     Intrinsic::Stac,
     Intrinsic::Clzero,
@@ -131,6 +136,11 @@ inline std::optional<X86SystemStateNative> x86SystemStateNative(
     Name += C.MemoryArgument == 0 ? ".mem" : ".reg";
     if (Plan.AddressBits)
       Name += ".address32";
+  } else if (C.Kind == X86SystemStateKind::ShadowAdvance) {
+    Name += Width == 8 ? "q" : "d";
+  } else if (C.Kind == X86SystemStateKind::ShadowRestore ||
+             C.Kind == X86SystemStateKind::ShadowSave) {
+    Name += ".cf";
   } else if (Plan.DescriptorQuery) {
     Name += C.MemoryArgument == 0 ? ".mem" : ".reg";
     Name += std::to_string(8 * Width);

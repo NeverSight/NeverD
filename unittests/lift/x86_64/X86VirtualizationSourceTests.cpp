@@ -2258,6 +2258,24 @@ std::string nativeSystemName(const SystemEncoding &E, Arch A) {
 }
 } // namespace
 
+TEST(X86SystemStateSource, X64ShadowStackOperandsAndFlagsSurviveBothCRoutes) {
+  for (const SystemEncoding &E : std::vector<SystemEncoding>{
+           {{0xf3, 0x49, 0x0f, 0xae, 0xe9}, Intrinsic::CetIncSsp, "incsspq"},
+           {{0xf3, 0x41, 0x0f, 0xae, 0xe9}, Intrinsic::CetIncSsp, "incsspd"},
+           {{0xf3, 0x0f, 0x01, 0x2f}, Intrinsic::CetRstorssp, "rstorssp"},
+           {{0x65, 0xf3, 0x0f, 0x01, 0x2f}, Intrinsic::CetRstorssp, "rstorssp"},
+           {{0xf3, 0x0f, 0x01, 0xea},
+            Intrinsic::CetSaveprevssp,
+            "saveprevssp"}}) {
+    SCOPED_TRACE(testing::PrintToString(E.Bytes));
+    size_t Offset;
+    auto Image = image(Arch::X64, BinaryFormat::ELF,
+                       function(Arch::X64, E.Bytes, Offset));
+    ASSERT_NO_FATAL_FAILURE(
+        compileRoutes(Image, false, Entry + Offset, E.Mnemonic));
+  }
+}
+
 TEST(X86SystemStateSource, QualifiedSdkUsesNativeSystemCalls) {
   if (!llvm::Intrinsic::lookupIntrinsicID("llvm.x86.invlpgb.addr32"))
     GTEST_SKIP() << "requires the qualified native system SDK";
