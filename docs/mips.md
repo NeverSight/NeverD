@@ -88,6 +88,86 @@ microMIPS64, the compiler fills a register return's delay slot with a full-width
 instruction when available. Otherwise it can emit a compact return.
 [LLVM and LLD changes](https://github.com/NeverSight/llvm-project/pull/21).
 
+The r13 fork links MIPS16 PIC calls and hard-float adapters, and emits
+small-data and static TLS accesses in compressed code.
+[r13 code generation and linking](https://github.com/NeverSight/llvm-project/pull/22).
+
+The r14 assembler extends MIPS16 branches that exceed their short range.
+It emits `R_MIPS16_PC16_S1` for a target in another object. LLD resolves the
+signed halfword displacement in direct and relocatable links. The microMIPS
+backend uses the ABI pointer width for compact word loads and stores,
+including 64-bit base addresses on n64.
+[r14 code generation and linking](https://github.com/NeverSight/llvm-project/pull/23).
+
+The r15 assembler stops its initial mnemonic search on an exact match.
+The instruction matcher then checks operands and ISA features. In a Linux
+Release comparison against r13, assembly CPU time fell 2.21% on branches,
+1.86% on arithmetic and 1.46% on a mix of 32 mnemonics. Each workload
+produced identical object bytes across 48 paired runs. Building
+`LLVMMipsAsmParser` as the first target in a fresh CMake directory now
+generates the MC library's revision header.
+[Fork change](https://github.com/NeverSight/llvm-project/pull/24) ·
+[Assembly workloads and paired samples](https://github.com/gmh5225/test_mac_intel/actions/runs/45904234991).
+
+The r16 fork resolves both widths of MIPS16 constant-pool word loads from
+the word-aligned instruction address. It also emits the SP-relative form
+when Clang takes the address of a local stack object. The C aggregate and
+variadic caller below exercises both encodings in big- and little-endian o32.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/25) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r16).
+
+The r17 fork also assembles the MIPS16 text that Clang writes with
+`-save-temps=obj`. This includes direct calls with delay slots, references
+to local literal pools and compact or extended stack operands. For both
+direct object output and reassembled output, it encodes stack adjustments
+in units of eight bytes and fills executable alignment with a MIPS16 NOP.
+The C calling-convention tests below exercise both paths in both byte orders.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/26) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r17).
+
+The r18 assembler accepts Clang's saved position-independent C assembly for
+MIPS16 and microMIPS R6. The MIPS16 call uses the word-scaled PC-relative
+GOT adjustment and the compact register call. For microMIPS R6 the
+assembler selects the 16-bit register move and orders the two registers of
+a compact equality branch so that it retains its condition. The MIPS
+operand parser looks up the custom parser range once per instruction.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/27) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r18).
+
+The r19 assembler rejects delayed zero-compare aliases and delayed branch
+macros on microMIPS R6. That ISA reuses the opcode space for compact
+branches. The pre-R6 aliases retain their delay slots, and standard MIPS R6
+retains its own encodings. The guest tests below execute both the taken and
+fall-through paths on R2 and R6.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/28) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r19).
+
+The r20 fork emits physical exception call-site ranges and callable landing
+pads for MIPS16 and microMIPS. The unwinder looks up returning frames by
+instruction address and preserves the ISA mode when resuming them. A
+compressed return address immediately past the last instruction finds the
+caller's frame even when another function starts there.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/29) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r20).
+
+The r21 fork reads the MIPS return-address register directly for DWARF
+lookups. The stored return address keeps the ISA bit required to resume
+MIPS16 or microMIPS code. The n32 lookup uses an ABI-width word and n64
+retains instruction addresses above 4 GiB.
+[LLVM change](https://github.com/NeverSight/llvm-project/pull/30) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r21).
+
+The r22 fork selects narrow loads for microMIPS code using 64-bit general
+registers, including the n32 GOT entry for a C++ type descriptor. It also
+encodes scalar word transfers to and from native 64-bit floating-point
+registers in microMIPS and selects double-precision conditional moves. On
+o32 R2 it uses the active floating-point register width for comparisons,
+conditional moves, and stack saves and restores.
+[Integer load change](https://github.com/NeverSight/llvm-project/pull/31) ·
+[Word transfer change](https://github.com/NeverSight/llvm-project/pull/32) ·
+[o32 floating-point change](https://github.com/NeverSight/llvm-project/pull/33) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r22).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
@@ -141,8 +221,10 @@ a nonzero ELF symbol size. Keep the symbol table in the executable.
 ```
 
 Paths are relative to the manifest. Supply self-contained linker scripts and
-static ELF objects. The linker receives the objects under their original
-basenames. Use input section selectors such as `*(.text.calc)`. Link the
+static ELF objects. Write file-specific selectors with the same relative
+path as the object argument, for example `"../objects/unit.o"(.text.calc)`.
+Objects from different directories can share a basename. A selector such
+as `*(.text.calc)` matches that section in any object. Link the
 original with the same LLD driver, object order and layout, for example
 `ld.lld -static -T base.ld -o app start.o calc.o`.
 
@@ -150,6 +232,30 @@ original with the same LLD driver, object order and layout, for example
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=inplace -o app.inplace
 ```
+
+When upgrading LLD, pass `--original-linker-path=/path/to/old/ld.lld`
+alongside `--linker-path=/path/to/new/ld.lld` for either mode. The first
+driver must reproduce the entire original file, including the linker
+version recorded in `.comment`. Two builds of the same LLVM revision can
+record different repository URLs there. Use the original driver in that
+case as well. The second driver links the replacement. By
+default both links use `--linker-path`.
+
+A shorter LLD producer string can shrink `.comment` and move the section
+table. If the first load segment includes the ELF header, this changes
+`e_shoff` even when the function is the only code that changed. For an
+inplace update, the original link map gives the position and size to reserve
+for `.comment`. This o32 layout reserves the original 267-byte section
+following `.mdebug.abi32`.
+
+```ld
+SECTIONS { .comment 0 : { *(.comment) . = MAX(., 267); } }
+INSERT AFTER .mdebug.abi32;
+```
+
+The original linker must still reproduce the entire input ELF with this
+layout. The new linker keeps its own producer string. A longer string
+can still move the section table and fail the inplace check.
 
 In `section` mode, `sectionLayout` must place the function in the named
 executable output section at a range disjoint from its original range. The
@@ -160,48 +266,369 @@ the last two manifest fields are optional. The function must fit its original
 range at the same virtual address and file offset. The program entry, load
 segments and all loaded bytes outside that range must match the original.
 Both modes check the target ABI before publishing the executable atomically.
+The loader validates the MIPS ELF tables and mappings. The relinker locates
+the named function directly in the symbol table.
 The entry address in each ELF must point to file-backed bytes in a
 `PT_LOAD` segment with `PF_X`. Bit zero selects the entry ISA mode.
 A read-only startup segment without execute permission or a `NOLOAD`
 startup section fails this check even when the rebuilt function is executable.
 
 The runtime qualification uses the NeverSight LLVM fork's code generator,
-assembler and ELF linker. It builds classic MIPS and microMIPS for Release 2
-and Release 6 on o32, n32 and n64 in both byte orders, plus MIPS16 Release 2
-on o32 in both orders. Each program calls the rebuilt function three times.
-The matrix includes classic and tagged compressed entry points. The
-MIPS16 programs call the rebuilt function through an O32 `R_MIPS16_26`
-relocation. The compressed-entry variant also calls the classic startup
-routine from MIPS16 code.
-The six original classic cases return 25 before relinking and 37 afterward.
-The 40 shrinking-function cases return 81 and 29. They check the smaller
-symbol size, file offset, placement and ISA marker. The shrinking n64 images
-place executable code above 4 GiB. All 46 profiles also link a larger
-function in `section` mode. Its three calls return 61, 56 and 44, giving
-exit status 161. The same object must fail in `inplace` mode and preserve
-the previous output.
+assembler and ELF linker. Each row below runs in both byte orders with the
+original program and both relink modes.
+
+DWARF 4 and 5 fixtures exercise all three ABIs in both byte orders. The
+runner checks the function's debug address range against its linked symbol
+and reads the file and line at the linked instructions. Both modes carry
+the rebuilt function's new source line. The n64 fixtures place the
+function above 4 GiB.
+
+Fourteen entry-point fixtures use `_start` as a global alias of the
+function selected for relinking. The loader starts at that function in
+classic and microMIPS mode for all three ABIs, and in MIPS16 mode for
+o32. Both layouts preserve the alias, its encoding and the ELF entry
+address for the linked function. Each updated executable must match an
+independent link and exit with the replacement's status.
+
+| Instruction set | ABIs | Entry points |
+| --- | --- | --- |
+| MIPS I, II | o32 | Classic |
+| MIPS III, IV, V | o32, n32, n64 | Classic |
+| MIPS32/64 R1, R2, R3, R5, R6 | o32, n32, n64 | Classic |
+| microMIPS R2, R3, R5, R6 | o32, n32, n64 | Classic and tagged microMIPS |
+| MIPS16 R2 | o32 | Classic and tagged MIPS16 |
+
+The release-based o32 rows run on both MIPS32 and MIPS64 ISA profiles. The
+fork marks a MIPS64/o32 executable with `EF_MIPS_32BITMODE`, ELF32 and the
+o32 ABI. The manifest command loads the ELF structure and validates the
+original link inputs directly. `neverd identify` reports the ELF profile.
+These rows qualify static relinking. Instruction lifting for
+MIPS64/o32 currently supports classic historical MIPS III.
+
+These 140 configurations call the rebuilt function three times. Six cover
+same-size replacements, and 134 cover shrinking replacements. All also link
+a larger replacement in `section` mode and observe exit status 161. The
+same object must fail in `inplace` mode and preserve the previous output.
+The runner checks the function size, file offset, ISA marker and exact ISA
+revision in `.MIPS.abiflags`. Shrinking n64 images place code above 4 GiB.
+
+The six classic R2 base programs undergo a second source update in all four
+orders of `section` and `inplace`. Their exit statuses progress from 25 to
+37 to 49. Each second output must match its independent complete LLD link.
+Reusing the first generation's input objects must preserve the last
+successful output and report that they do not reproduce the executable.
+For each of the six, both modes also replace the input at a pathname with
+spaces and Unicode characters. These links use read-only manifests, layouts
+and objects. The layout selects two different `unit.o` files by their
+manifest-relative paths, including one in a sibling directory. The guest
+runner receives those executables after comparison with independent LLD
+links and a stale retry that checks their bytes and host file permissions.
+
+Six classic R2 configurations also carry 16 MiB of initialized read-only
+data and 64 MiB of BSS. The guest reads both ends of each object, writes the
+last BSS byte, and checks that the first byte stays zero before calling the
+replacement. The runner checks the file and memory extents in the ELF load
+segments and compares both updated executables with independent LLD links.
+
+Six more classic R2 programs each carry 4,096 function pointers. The object
+reader checks every relocation's offset, width, symbol and addend. The guest
+compares every linked pointer with the current function address before running
+the calls. The runner also compares both outputs with independent LLD links.
+
+The fork Clang also compiles a C caller and callee in separate translation
+units. The caller passes a structure by value and receives a 24-byte result
+in caller-owned storage. Signed integers and 64-bit variadic arguments cross
+the register and stack boundary. The caller checks all three result fields
+and exits with 43 for the original or 89 for either replacement. This covers
+classic MIPS and microMIPS R2 for o32, n32 and n64 in both byte orders, plus
+MIPS16 o32 in both byte orders. At each of `-O0`, `-O2`, `-Os` and
+`-O3`, the tests compile both translation units directly to objects and
+through saved assembly with Clang’s `-save-temps=obj`. Both paths run the
+original executable and both replacement placements.
+The regular `-O2` and `-Os` cases also read an eight-element array defined
+in the caller. The callee computes its weighted sum inside the rebuilt
+function. The caller checks the result after the update. The execution
+records include the linked function size for each optimization level.
+Four more MIPS16 builds pass a 2,064-byte array to a separately compiled
+helper. The callee checks both ends of that array along with the incoming
+stack arguments after the frame grows beyond one SAVE instruction. The n64
+programs run above 4 GiB.
+
+The `-O2 -fPIC -mabicalls` version uses a classic process entry that calls
+the C driver through `$t9`. It covers classic MIPS and microMIPS R2 and R6
+on all three ABIs in both byte orders, plus MIPS16 R2 on o32. Direct object
+output and saved assembly each go through both relink modes. The guest
+checks the aggregate result and the weighted sum. The ELF reader checks
+the call and data relocations in the caller and both callees, and the addresses
+of `calc`, `finish` and `weights` in the GOT of each linked executable,
+including the ISA bit on compressed function pointers.
+
+A separate hard-float C caller selects between two double arguments. It checks
+the exact result bits for signed zeros, NaN payloads, infinities and subnormals,
+then checks single-precision comparisons and volatile double loads and stores.
+The original exits with 41 and either replacement exits with 73. Each updated
+file must match a complete independent LLD link. All 24 classic and microMIPS
+R2/R6 configurations run on the fork CPU models. QEMU also runs the classic
+cases and the o32 microMIPS R6 cases.
+
+For o32 R2, the same caller runs with FPXX, FP64 and FP64A on classic MIPS
+and microMIPS in both byte orders. It also selects double results using
+ordered and unordered single-precision comparisons. The test checks the
+CPR1 register size, GNU FP ABI and odd-register flag on each input object
+and each linked executable. The fork CPU models run every FPXX executable
+with both paired 32-bit and native 64-bit floating-point registers. QEMU
+independently runs all three classic MIPS variants.
+
+The r21 upgrade also retains the original startup object, classic caller and
+o32 ELF for those 12 configurations. The old callee selects a double by
+the sign bit of the input. The r22 replacement selects the first double
+if the comparison is unordered or the first input is greater than or equal
+to the second. The check disassembles the replaced function and requires its
+single-precision comparison and double-precision conditional move. Both
+placements run signed zeros, NaN payloads, infinities and subnormals and
+must match a direct r22 link. The original linker script reserves the
+callee slot with zero fill and aligns the nonloaded producer section.
+
+The cross-object arithmetic programs exercise their own stack, function pointer, ELF
+global pointer, 64-bit data and arguments beyond the register argument area.
+The replacement and its classic helper each read the initialized 64-bit
+value through their own ISA's data or TLS relocations. The guest checks
+both full 64-bit results and the helper's two visible side effects. It
+exits with 41 before the replacement and 73 afterward. The Linux runner
+checks both objects' relocations, the FP ABI, the linked callback, and
+initialized `PT_TLS` storage for both TLS models. In the n64 hard- and
+soft-float PIC cases it also checks all three operations of the packed GP
+relocations in the caller and callee. Classic and microMIPS each use their
+own `GPREL16`, `SUB` and `HI16` or `LO16` relocations.
+
+| Workload | ISA and ABI |
+| --- | --- |
+| PIC hard and soft float, static GP-relative small data, local-exec and initial-exec TLS | Classic and microMIPS R2/R6 on all three ABIs, MIPS16 R2 on o32 |
+| Scalar FP addition, comparison and double selection with hard-float arguments | Classic and microMIPS R2/R6 on all three ABIs |
+| Independent TLS blocks with initialized and zero-filled storage, local-exec and initial-exec | Classic and microMIPS R2/R6 on all three ABIs, MIPS16 R2 on o32 |
+| Extended branches to functions in another object | MIPS16 R2 on o32 |
+| Packed-byte DSP arithmetic | Classic R2 on all three ABIs |
+| MSA vector arithmetic | Classic R5 on all three ABIs |
+| ELF preinitialization, constructor and destructor arrays | Classic R2 on all three ABIs in both byte orders |
+
+The array fixture records the order of six calls. It runs preinitializers
+and constructors forwards and destructors backwards. The replacement is
+the middle constructor. Both placements must match direct links, retain
+the ABI-width function pointers in all three arrays and exit with the
+updated value. The n64 layout puts the functions above 4 GiB.
+
+The 52 two-block TLS configurations use a four-byte initialized word and a
+259-byte zero-filled array aligned to 256 bytes. Each program switches
+thread pointers in the order A, B, A, B. The second call on each block
+checks its own prior writes to the word and both ends of the array. The
+runner verifies the TLS symbol offsets and the 4-byte file size, 515-byte
+memory size and 256-byte alignment of `PT_TLS`.
+
+The MIPS16 branch programs take both arms of a conditional and swap the
+two destinations in the replacement. The targets are more than 2 KiB ahead
+in the original layout and behind the new `section` placement. Each native
+build produces 1,958 executable images across 598 configurations, including
+1,360 updated images. The upgrade check uses r13, r14 and r15 to build one original
+per ABI and byte order. Twelve more r14 originals use `ld.lld -r` to combine
+the startup, the function and two helpers. Both helpers define the same
+COMDAT function and different weak implementations of `group_choice`.
+The first helper in link order must supply the result. Six programs call
+a PIC function from the static startup. The runner checks that the linked
+function retains `STO_MIPS_PIC` and uses the classic instruction set.
+The current linker combines the updated function with the original startup
+and helpers. The runner checks the ABI, the surviving COMDAT group, both
+weak symbols and the three `R_MIPS_26` relocations on startup calls in both
+intermediate objects. Reversing the original helpers selects a different
+weak definition. Both modes reject that executable when given the original
+input order and preserve the previous output. Across the five input sets
+the runner compares all 60 replacements byte for byte with independent
+links, runs the 30 originals and all 60 replacements, and checks the
+function placement in every ELF. Twelve more programs keep the original
+r15 C caller and its aggregate and variadic call sites. The current Clang
+compiles the replacement callee. Both placements must match direct links
+and run with the original caller on classic and microMIPS for each ABI and
+byte order. Another 14 programs keep the r16 caller and startup objects
+and use the current Clang to assemble a replacement callee from saved
+assembly. These cover both byte orders on classic and microMIPS o32, n32
+and n64, plus MIPS16 o32. The runner executes the 14 originals and 28
+updates and compares each update with an independent link.
+
+For the MIPS16 r16 input, saved assembly shortens the final callee by 70
+bytes. Its unmodified object works in `section` mode. The original layout
+ends the executable segment after that callee, so an in-place link must
+retain its input section extent. The test reads the original `.text.calc`
+size with fork `llvm-readobj` and uses fork `ld.lld -r` to fill the
+replacement section to that size with MIPS16 NOPs. The function symbol
+keeps its shorter size. The original object and final link layout are
+reused, including the original linker's alignment bytes after the function.
+
+The r17, r18 and r19 PIC upgrades keep each release's original direct C caller
+and startup objects and assemble the replacement from compiler-generated
+text. Each covers 26 ABI, ISA and byte-order combinations across R2 and R6.
+For compressed
+in-place replacements, the assembler reserves the original input section
+extent after the new function's size directive. This preserves the PIC
+symbol flags and the linker's alignment bytes outside the original function.
+The section placement uses the replacement at its natural size.
+
+The relocation-boundary fixtures read bytes at both signed GP-relative
+endpoints and return a full-width address on either side of a low-half carry.
+The n64 case carries through the higher and highest fields. Both update modes
+must match a separate direct link. A replacement that addresses one byte
+beyond either GP endpoint must fail and preserve the previous output.
+These checks cover classic and microMIPS R2/R6 on all three ABIs and MIPS16
+R2 on o32, in both byte orders.
+
+The zero-compare branch fixtures call the same function with zero and one.
+They check both directions of two branches with observable additions
+following each branch. The R2 additions in the delay slots execute on the
+taken paths. The R6 compact branches skip those additions on the taken
+paths. All 24 classic and microMIPS configurations run both updates.
+
+Six classic R2 programs use the Linux process entry stack supplied by QEMU.
+They read `argc`, `argv` and `envp` and verify `AT_ENTRY`, the page size
+and the program headers in the auxiliary vector. The guest checks the
+executable mappings for both `_start` and the rebuilt function. Each
+original, section and inplace ELF runs with four argument/environment
+combinations and three invalid-input controls. The n32 program reads
+32-bit pointers and ELF32 headers, and the n64 program runs above 4 GiB.
+
+Together, the current and nine upgrade groups produce 2,300 distinct
+whole-file artifacts per host, including 1,588 updates, and retain 938
+relocatable objects for comparison. The entry-stack input variations
+bring the guest invocation count to 2,408 per host.
+
+When the original build uses a static library in a partial link, keep the
+result of that `ld.lld -r` step as the manifest object. Rebuild it from the
+same inputs and archive order for the replacement. The CI partial links use
+fork `llvm-ar` to archive two definitions of `calc` and an unused member
+with an unresolved reference. Each partial object must match a direct link
+of the selected members byte for byte before the final executable runs.
+
+For MIPS16 o32 hard float, the ordinary function pointer selects the
+compiler's classic entry adapter and the symbol table retains the MIPS16
+body. A MIPS16 function reading TLS calls the fork's classic o32
+thread-pointer helper and accesses its variable in MIPS16 mode. Pre-R6
+microMIPS small-data programs use `+long-calls` to call
+the external classic function across ISA modes.
 
 To build the tools from NeverD's pinned fork checkout, run
 
 ```sh
 git submodule update --init third_party/llvm-project
 cmake -S third_party/llvm-project/llvm -B build-mips-tools -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_PROJECTS=lld \
+  -DCMAKE_BUILD_TYPE=Release '-DLLVM_ENABLE_PROJECTS=clang;lld' \
   -DLLVM_TARGETS_TO_BUILD=Mips -DLLVM_ENABLE_RTTI=ON
-cmake --build build-mips-tools --target llc llvm-mc lld
+cmake --build build-mips-tools --target clang llc llvm-mc llvm-ar lld
 ```
 
-Use `build-mips-tools/bin/ld.lld` as the linker. Run
-`python3 scripts/check_mips_elf_relink.py qualify --help` for the tool
+Use `build-mips-tools/bin/ld.lld` as the linker and pass
+`--clang build-mips-tools/bin/clang` to include the C calling-convention cases.
+Run `python3 scripts/check_mips_elf_relink.py qualify --help` for all tool
 paths, then `python3 scripts/check_mips_elf_relink.py execute --root products`
 on Linux with QEMU user-mode and pyelftools. The n32 and n64 microMIPS
-cases use the pinned NeverSight Unicorn fork. Set `LIBUNICORN_PATH` to its
+cases and the pre-R6 o32 microMIPS cases using the FPU run on the pinned
+NeverSight Unicorn fork. Its runner configures the floating-point register
+width from the ELF ABI record and implements the single-thread
+`set_thread_area` call for the TLS fixture. Set `LIBUNICORN_PATH` to its
 MIPS-enabled shared-library build and `PYTHONPATH` to
 `third_party/unicorn/bindings/python`. The runner applies the ELF load
 segments' memory permissions, starts at the entry point, and checks the ABI
 exit syscall and its result. The manual **MIPS ELF relink**
 workflow builds the programs on Linux, macOS and Windows and runs all three
 sets on Linux.
+
+The workflow also builds the fork's freestanding libunwind with the target
+libc headers for each ABI. A guest probe walks through the updated function
+and its caller and checks their instruction ranges and stack pointers.
+The cases cover classic MIPS and microMIPS for all six ABI and byte-order
+combinations, and MIPS16 for both o32 byte orders. A same-frame replacement
+runs in both modes. A larger frame with the same code extent runs in
+`section` mode. Its loaded unwind record changes outside the function, so
+`inplace` rejects the update and preserves the prior output. Removing just
+the function's unwind record causes the guest to report the missing frame.
+With `--with-cleanups`, the workflow adds 12 Release 6 frame walks across
+classic MIPS and microMIPS, using the target's NaN2008 libc headers. All
+26 profiles also run the fork's unwinder and C exception personality. An
+uncaught search leaves both cleanup values untouched. A forced unwind then records them in order from the callee and then
+from the replacement. The original returns 41 and both replacements return 73.
+Compiling the replacement without a cleanup table leaves its unwind frame
+present and returns 184. The test checks the loaded exception table and the
+frame's reference to it before running each file.
+
+With `--with-cxx all-abis`, the suite runs a statically linked glibc C++
+program on o32, n32 and n64, in both byte orders, on MIPS Release 2 and
+Release 6. The Release 2 o32 caller enters a MIPS16 function. The other ten
+configurations use classic instructions. The shorter `--with-cxx` invocation
+selects the original MIPS16 o32 little-endian case.
+
+The workflow uses `--with-cxx all-encodings` to run 26 configurations. It adds
+classic o32 R2 in both byte orders and microMIPS on all twelve ABI, byte-order
+and release combinations. The compiler builds the classic runtime once per
+sysroot. Each driver calls a function declared in the selected instruction
+mode and checks its callable address and physical unwind PC.
+
+The distribution's Linux QEMU runs the classic guests, MIPS16 and microMIPS
+o32 R6. The pinned NeverSight Unicorn CPU models also execute all classic and
+microMIPS guests from the ELF entry. Their single-threaded test process supplies
+the Linux initial stack, TLS, heap, resource limit, random bytes and read-only
+relocation pages used by static glibc. An unexpected syscall or processor
+exception fails the test. The overlapping cases check both execution paths
+against the same linked file and exit status.
+
+Each guest checks the frame address and one destructor invocation. The current
+toolchain also repeats the call through a handler in the same instruction mode
+as the updated function. The handler catches the integer by reference and
+rethrows it. The guest checks that each of the two destructors runs exactly
+once and both calls return the same result. On n64 the current fixture places
+the entry point, updated function and exception tables above 4 GiB in both
+byte orders. The Unicorn process also uses a 64-bit stack address.
+
+The current C++ fixture also throws a derived object and rethrows it across
+the updated function. Its handler catches the second nonempty base by
+reference. The guest checks the exact subobject address, a four-byte offset
+on o32 and n32 or an eight-byte offset on n64, and one destruction of the
+exception object. A position-independent microMIPS n32 call passes its
+RTTI address from a 32-bit GOT entry in a 64-bit argument register.
+
+Catching the helper's `int` returns 41 in the original ELF and 73 after
+either update.
+Changing the inner catch type to `long` sends the exception to the outer
+handler, which returns 181 after the section update. The same change affects
+loaded exception data outside the function. The inplace update rejects it
+and preserves the previous output. Each configuration runs with the GNU
+libsupc++ personality and both the fork's libunwind and GNU libgcc. Both
+layouts keep glibc's local entry symbol at its original address.
+
+The r19-to-r20 C++ upgrade also runs all 26 configurations. In the 12 classic
+configurations, the r19 caller, runtime and original ELF can be retained for
+both modes. The r20 replacement is compiled with `-fno-ident`. In the test
+layout an additional compiler string in `.comment` otherwise moves the section
+table and changes its offset in the loaded ELF header.
+
+In MIPS16 and microMIPS, r20 also changes the loaded exception tables. An
+r19 image with the GNU unwinder can take the r20 replacement in `section`
+mode. With the r19 fork unwinder the exception terminates the program.
+For both update modes, keep the r19 caller object and rebuild the callee and
+its exception tables with r20. When using fork libunwind, rebuild it with r20
+as well. The resulting baseline and both updates pass the same catch and
+destructor checks in all 14 compressed configurations.
+
+The r20-to-r21 upgrade retains the full r20 C++ executable, caller, runtime
+and exception tables in all 26 configurations. For this release pair, pass
+`--keep-compressed-inputs` to `upgrade-cxx`. Pass the r20 compiler's
+`clang --version` output to `execute-cxx-upgrade --original-clang-version`
+to verify its producer record in each original ELF before running the guest.
+The C upgrade also exercises position-independent replacements with saved
+registers in both layouts.
+
+Use `scripts/check_mips_relink_unwind.py build --help` for the fork and
+sysroot paths and its `execute` command to replay the generated files.
+Use `upgrade-cxx` and `execute-cxx-upgrade` for the cross-release checks.
+For original r21 fixtures pass `--original-fixture rethrow` to reproduce
+the nested handler and the high n64 link address. The workflow checks the
+original producer and runs each updated program with both unwinders. The earlier scalar fixture
+remains the default for r19 and r20 inputs.
 
 ## Implementation boundaries
 
@@ -2173,8 +2600,11 @@ The shared availability catalog gates physical words before decoder fallbacks
 and at direct lift entry, including after decoder reuse. It does not imply that
 every architecturally available instruction has a semantic implementation.
 Trapping arithmetic, privileged operations and reservations retain the limits
-listed above. MIPS IV–V o32 remains unqualified; I–III scheduling has
-the explicit execution and reconstruction boundaries described above.
+listed above. For MIPS IV/V o32, ELF loading and static relinking preserve
+32-bit pointers and the 64-bit register architecture in both byte orders.
+Instruction decoding and lifting for these two o32 profiles require separate
+qualification. I–III scheduling has the execution and reconstruction
+boundaries described above.
 
 IV admits the implemented integer and scalar COP1/COP1X slice; V additionally
 admits paired-single and LUXC1/SUXC1. ROTR, EXT, MFHC1 and other release-only
