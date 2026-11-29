@@ -70,17 +70,16 @@ verifyReport2Status(X86SgxVerifyReport2Profile Profile,
   return *Matches ? 0 : InvalidReportMAC;
 }
 
-bool reservedTargetInfo(llvm::ArrayRef<uint8_t> Target) {
-  // TARGETINFO.CET_ATTRIBUTES is reserved in this CPU profile.
-  return hasReservedBytes(Target.slice(48, 2)) ||
+bool reservedTargetInfo(llvm::ArrayRef<uint8_t> Target, uint8_t CETMask) {
+  return (Target[48] & ~CETMask) || Target[49] ||
          hasReservedBytes(Target.slice(56, 8)) ||
          hasReservedBytes(Target.drop_front(128));
 }
 
-bool reservedKeyRequest(llvm::ArrayRef<uint8_t> Request, uint64_t Attributes) {
+bool reservedKeyRequest(llvm::ArrayRef<uint8_t> Request, uint8_t CETMask,
+                        uint64_t Attributes) {
   const auto Policy = llvm::support::endian::read16le(Request.data() + 2);
-  // CET_ATTRIBUTES_MASK and the following byte are reserved without CET.
-  if ((Policy & ~0x3fu) || hasReservedBytes(Request.slice(6, 2)) ||
+  if ((Policy & ~0x3fu) || (Request[6] & ~CETMask) || Request[7] ||
       hasReservedBytes(Request.drop_front(78)))
     return true;
   return !(Attributes & X86SgxFeatures::KSS) &&
@@ -120,10 +119,10 @@ localReport(const X86SgxKeyPlatform &Platform, const X86SgxPage &SECS,
   auto Identity = Platform.reportIdentity(SECS);
   if (!Identity)
     return Identity.takeError();
-  // SDM, Layout of Report. The reserved fields are zero, including
-  // CET_ATTRIBUTES in this non-CET profile.
+  // SDM, Layout of Report. Leave reserved fields zero.
   std::array<uint8_t, ReportSize> Result{};
   auto *Body = Result.data();
+  Body[20] = (SECS.Bytes[48] & X86SgxFeatures::CET) ? SECS.Bytes[32] : 0;
   std::copy_n(Identity->CPUSVN.begin(), 16, Body);
   std::copy_n(SECS.Bytes.data() + 20, 4, Body + 16); // MISCSELECT.
   std::copy_n(
@@ -230,7 +229,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
     return Retire(*Status);
   }
   if (LegacyReport && !Progress.ReportData) {
-    if (reservedTargetInfo(Progress.Request)) {
+    if (reservedTargetInfo(Progress.Request, EPC.Features.cetMask())) {
       GP();
       return Out;
     }
@@ -270,8 +269,9 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::keyOrReport(
     return Unavailable("EREPORT2 requires a bound MAC prefix size");
   const auto &SECS = EPC.EPC.at(EPC.Active->SECS);
   if (Key) {
-    if (reservedKeyRequest(Progress.Request, llvm::support::endian::read64le(
-                                                 SECS.Bytes.data() + 48))) {
+    if (reservedKeyRequest(
+            Progress.Request, EPC.Features.cetMask(),
+            llvm::support::endian::read64le(SECS.Bytes.data() + 48))) {
       GP();
       return Out;
     }

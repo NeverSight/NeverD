@@ -17,7 +17,7 @@
 
 namespace neverd::analysis::detail {
 struct X86SgxFrameProgress {
-  std::optional<uint64_t> XSavePage, GprPage, PKRUPage;
+  std::optional<uint64_t> XSavePage, GprPage, PKRUPage, CETSaveAddress;
 };
 
 struct X86SgxInstructionProgress {
@@ -46,6 +46,21 @@ public:
   supervisor(X86ModeState &State, translate::X86PagedMemory &Memory,
              llvm::ArrayRef<uint8_t> Bytes, bool Fetched, bool Undefined,
              X86SgxInstructionProgress &Progress, X86EventKind &FaultKind);
+  enum class RegisterOp {
+    EndBranch,
+    ReadSSP32,
+    ReadSSP64,
+    ReadPKRU,
+    WritePKRU,
+    MissingEndBranch
+  };
+  static std::optional<RegisterOp>
+  registerOperation(llvm::ArrayRef<uint8_t> Bytes,
+                    const translate::X86PagedMemory &Memory, uint8_t CPL);
+  static llvm::Expected<X86ModeExecutionResult>
+  executeRegister(X86ModeState &S, translate::X86PagedMemory &Memory,
+                  llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,
+                  X86EventKind &FaultKind);
   /// Called after CPU event admission and before handler frame accesses.
   static llvm::Error asynchronousExit(X64ContinuationStateV6 &State,
                                       translate::X86SgxMemory &Memory,
@@ -70,6 +85,13 @@ private:
   pageIO(X86ModeState &S, translate::X86PagedMemory &M,
          translate::X86SgxPage &Page, X86SgxInstructionProgress &Progress,
          unsigned InstructionSize, X86ModeExecutionResult Out);
+  static llvm::Expected<bool>
+  prepareCET(translate::X86PagedMemory &Memory,
+             const translate::X86SgxEnclave &Enclave,
+             const translate::X86SgxPage &TCS, uint32_t Frame, bool Restore,
+             X86SgxFrameProgress &Progress, translate::X86SgxCETState &Incoming,
+             X86ModeExecutionResult &Result);
+  static void leaveCET(translate::X86SgxMemory &EPC, uint64_t CR4, bool AEX);
   static constexpr unsigned Report2Size = 1024, Report2PayloadSize = 768;
   static llvm::Expected<std::array<uint8_t, Report2Size>>
   buildReport2(const translate::X86SgxKeyPlatform &Platform,

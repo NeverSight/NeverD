@@ -57,7 +57,14 @@ bool validSecs(llvm::ArrayRef<uint8_t> Source, const X86SgxFeatures &Features,
   const uint8_t *B = Source.data();
   const uint64_t Size = le::read64le(B), Base = le::read64le(B + 8);
   const uint64_t Attr = le::read64le(B + 48), XFRM = le::read64le(B + 56);
-  return Size >= 2 * PageSize && std::has_single_bit(Size) &&
+  const auto Bitmap = le::read64le(B + 24);
+  const bool ValidCET =
+      !(B[32] & ~Features.cetMask()) &&
+      (!(Bitmap || B[32]) || (Attr & X86SgxFeatures::CET)) &&
+      (!Bitmap ||
+       (Features.IndirectBranchTracking && !(Bitmap & (PageSize - 1)) &&
+        llvm::isIntN(Controls.CR4 & 0x1000 ? 57 : 48, int64_t(Base + Bitmap))));
+  return ValidCET && Size >= 2 * PageSize && std::has_single_bit(Size) &&
          !(Base & (Size - 1)) &&
          llvm::isIntN(Controls.CR4 & 0x1000 ? 57 : 48, int64_t(Base)) &&
          Size < (uint64_t{1} << *Features.MaxEnclaveSize64) &&
@@ -70,7 +77,7 @@ bool validSecs(llvm::ArrayRef<uint8_t> Source, const X86SgxFeatures &Features,
          !(le::read32le(B + 20) & ~Features.miscMask()) &&
          !(Attr & ~Features.allowedAttributes()) && (Attr & 4) &&
          (XFRM & 3) == 3 && !(XFRM & ~Features.SupportedXFRM) &&
-         zero(Source.slice(24, 24)) && zero(Source.slice(96, 32)) &&
+         zero(Source.slice(33, 15)) && zero(Source.slice(96, 32)) &&
          zero(Source.slice(160, 32)) && zero(Source.drop_front(262)) &&
          ((Attr & X86SgxFeatures::KSS) ||
           (zero(Source.slice(192, 64)) && !le::read16le(B + 260)));
@@ -237,7 +244,12 @@ X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
     const auto Type = Flags >> 8;
     if (!zero(llvm::ArrayRef(Progress.SecurityInfo).drop_front(8)) ||
         (Flags & ~uint64_t{0xff07}) ||
-        (Op == Leaf::Create ? Type != 0 : Type != 1 && Type != 2))
+        (Op == Leaf::Create
+             ? Type != 0
+             : Type != 1 && Type != 2 &&
+                   !(EPC.Features.cetMask() && (Type == 5 || Type == 6))))
+      return Fault(13);
+    if ((Type == 5 || Type == 6) && !(M.controls().CR4 & (1u << 23)))
       return Fault(13);
     if (P.Valid) {
       PF(CX, Kind);
@@ -296,7 +308,8 @@ X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
       New.OwnerSECS = Owner.Physical;
       New.Linear = Linear;
       if (Type == 1) {
-        if (!zero(llvm::ArrayRef(New.Bytes).drop_front(72)) ||
+        if (!zero(llvm::ArrayRef(New.Bytes).drop_front(
+                EPC.Features.cetMask() ? 80 : 72)) ||
             (le::read64le(New.Bytes.data() + 8) &
              ~(EPC.Features.AEXNotify ? uint64_t{3} : uint64_t{1})))
           return Fault(13);
@@ -306,6 +319,16 @@ X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
         le::write32le(New.Bytes.data() + 24, 0);
         le::write64le(New.Bytes.data() + 40, 0);
         Progress.SecurityInfo[0] = 0;
+      } else if (Type == 5 || Type == 6) {
+        const auto Token = le::read64le(New.Bytes.data() + PageSize - 8);
+        if (Linear == Base ||
+            Linear - Base == le::read64le(Owner.Bytes.data()) - PageSize ||
+            (Flags & 7) != 3 || !zero(llvm::ArrayRef(New.Bytes).drop_back(8)) ||
+            Token != (Type == 5 ? ((Linear + PageSize) | 1) : 0))
+          return Fault(13);
+        New.Type = Type == 5 ? X86SgxPageType::ShadowFirst
+                             : X86SgxPageType::ShadowRest;
+        New.Permissions = MemoryPermission::Read | MemoryPermission::Write;
       } else {
         if ((Flags & 3) == 2)
           return Fault(13);
@@ -318,7 +341,8 @@ X86SgxExecution::supervisor(X86ModeState &S, X86PagedMemory &M,
     ++EPC.Generation;
   } else if (Op == Leaf::Extend) {
     if (!P.Valid ||
-        (P.Type != X86SgxPageType::Regular && P.Type != X86SgxPageType::TCS)) {
+        (P.Type != X86SgxPageType::Regular && P.Type != X86SgxPageType::TCS &&
+         !x86SgxShadowPage(P.Type))) {
       PF(CX, Kind);
       return Out;
     }

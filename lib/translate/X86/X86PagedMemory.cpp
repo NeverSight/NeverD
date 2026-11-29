@@ -134,7 +134,8 @@ X86PagedMemory::plan(const X86LinearAccess &Access, uint64_t Bytes) {
     P.Result.Exception = *Check;
     return P;
   }
-  if (SGX && SGX->active() && Access.Kind == MemoryAccessKind::Execute) {
+  if (SGX && SGX->active() &&
+      (Access.Kind == MemoryAccessKind::Execute || Access.ShadowStack)) {
     const auto &Enclave = *SGX->active();
     if (Access.CPL != 3 || !(Controls.EFER & 0x400))
       return invalid("active software enclave requires user-mode IA-32e fetch");
@@ -148,8 +149,8 @@ X86PagedMemory::plan(const X86LinearAccess &Access, uint64_t Bytes) {
   auto Current = Access;
   uint64_t Remaining = Bytes;
   while (Remaining) {
-    auto Translation =
-        walkX86PageTables(*Physical, Features, Controls, Current);
+    auto Translation = walkX86PageTables(*Physical, Features, Controls, Current,
+                                         SGX && SGX->active());
     if (!Translation)
       return Translation.takeError();
     if (Translation->Status != X86PageWalkStatus::Completed) {

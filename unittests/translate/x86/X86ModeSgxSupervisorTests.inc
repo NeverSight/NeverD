@@ -341,3 +341,83 @@ TEST_F(X86ModeSgxSupervisorTest,
   ASSERT_EQ(leaf(8, Info, Root).Completions, 1u);
   EXPECT_EQ(R.GPR[0], 9u);
 }
+
+TEST_F(X86ModeSgxThreadTest,
+       CETSaveAreaShadowAccessAndResumeUseTheSelectedThread) {
+  namespace le = llvm::support::endian;
+  startThread();
+  Features.CETShadowStack = Features.CETIndirectBranch = true;
+  Controls.CR4 |= 1u << 23;
+  le::write64le(Secs.Bytes.data() + 48, 5 | X86SgxFeatures::CET);
+  Secs.Bytes[32] = 5;
+  le::write32le(Secs.Bytes.data() + 20, 2);
+  le::write64le(TCS.Bytes.data() + 72, 0x4040);
+  constexpr uint64_t SSP = 0x45ff8;
+  le::write64le(TCS.Bytes.data() + 80, SSP);
+  X86SgxPage Save{.Physical = Base + 0x4000,
+                  .Linear = Base + 0x4000,
+                  .OwnerSECS = Root,
+                  .Type = X86SgxPageType::ShadowRest,
+                  .Permissions =
+                      MemoryPermission::Read | MemoryPermission::Write};
+  constexpr uint64_t OutsideSSP = 0xabcd0000;
+  privateInstruction(0, {0xf3, 0x49, 0x0f, 0x1e, 0xcb}); // RDSSPQ R11
+  privateInstruction(5, Enclu);
+  X86SgxFeatures F;
+  F.CPInfo = F.ShadowStack = F.IndirectBranchTracking = true;
+  auto EPC = llvm::cantFail(
+      X86SgxMemory::create({Secs, TCS, Code, Previous, Next, Save}, {}, F));
+  llvm::cantFail(EPC->bindX87({}, 3));
+  llvm::cantFail(EPC->bindCET({0, OutsideSSP}));
+  Memory = llvm::cantFail(
+      X86PagedMemory::createWithSgx(RAM, Features, Controls, std::move(EPC)));
+  auto User = Machine;
+  X86ModeExecution Ex(*Memory, Options);
+  uint64_t Budget = 2;
+  auto Step = llvm::cantFail(Ex.run(Machine, Program, Budget));
+  ASSERT_EQ(Step.Completions, 2u) << Step.OwnerError;
+  EXPECT_EQ(Machine.Core.Core.Core.Core.Core.Core.GPR[11], SSP);
+  ASSERT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{5, SSP}));
+  const std::array<uint8_t, 8> Marker{0x77};
+  auto Faulting = llvm::cantFail(
+      Memory->store({Save.Linear + 8, MemoryAccessKind::Write, 3}, Marker));
+  ASSERT_TRUE(Faulting.Exception);
+  EXPECT_EQ(Faulting.Exception->ErrorCode, 0x8007u);
+  X86LinearAccess SS{Save.Linear + 8, MemoryAccessKind::Write, 3};
+  SS.ShadowStack = true;
+  EXPECT_EQ(llvm::cantFail(Memory->store(SS, Marker)).Status,
+            X86PageWalkStatus::Completed);
+  SS.Address = Previous.Linear;
+  Faulting = llvm::cantFail(Memory->store(SS, Marker));
+  ASSERT_TRUE(Faulting.Exception);
+  EXPECT_EQ(Faulting.Exception->ErrorCode, 0x8047u);
+  SS.Address = 0x1230;
+  Faulting = llvm::cantFail(Memory->store(SS, Marker));
+  ASSERT_TRUE(Faulting.Exception);
+  EXPECT_EQ(Faulting.Exception->Vector, 13u);
+  auto IRQ =
+      llvm::cantFail(Ex.interrupt(Machine, X86EventKind::Interrupt, 0x40));
+  ASSERT_TRUE(IRQ.EventAccepted) << IRQ.OwnerError;
+  ASSERT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{0, OutsideSSP}));
+  Machine = User;
+  auto &R = Machine.Core.Core.Core.Core.Core.Core;
+  R.GPR[0] = 3;
+  Budget = 1;
+  auto Resume = llvm::cantFail(Ex.run(Machine, Program, Budget));
+  ASSERT_EQ(Resume.Completions, 1u) << Resume.OwnerError;
+  EXPECT_EQ(R.PC, Code.Linear + 5);
+  EXPECT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{5, SSP}));
+  std::array<uint8_t, 16> Saved;
+  ASSERT_EQ(
+      llvm::cantFail(
+          Memory->load({Save.Linear + 64, MemoryAccessKind::Read, 3}, Saved))
+          .Status,
+      X86PageWalkStatus::Completed);
+  EXPECT_EQ(le::read64le(Saved.data()), SSP);
+  EXPECT_EQ(le::read64le(Saved.data() + 8), 0u);
+  R.GPR[0] = 4;
+  R.GPR[3] = 0x1800;
+  Budget = 1;
+  ASSERT_EQ(llvm::cantFail(Ex.run(Machine, Program, Budget)).Completions, 1u);
+  EXPECT_EQ(Memory->sgxMemory()->cet(), (X86SgxCETState{0, OutsideSSP}));
+}

@@ -57,7 +57,9 @@ bool validNewTCS(const X86SgxPage &P, const X86SgxFeatures &Features) {
   return !le::read64le(B) &&
          !(le::read64le(B + 8) & ~(Features.AEXNotify ? 2ULL : 0ULL)) &&
          le::read32le(B + 24) < le::read32le(B + 28) && !le::read64le(B + 40) &&
-         std::all_of(B + 72, B + PageSize, [](uint8_t V) { return V == 0; });
+         std::all_of(
+             B + (Features.cetMask() ? 80 : 72), B + PageSize,
+             [](uint8_t V) { return V == 0; });
 }
 } // namespace
 

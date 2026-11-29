@@ -32,7 +32,7 @@ llvm::APInt integer(llvm::ArrayRef<uint8_t> Bytes) {
   return llvm::APInt(ModulusBytes * 8, Words);
 }
 
-bool validHeader(llvm::ArrayRef<uint8_t> Sig) {
+bool validHeader(llvm::ArrayRef<uint8_t> Sig, uint8_t CETMask) {
   constexpr uint8_t Header[]{6, 0, 0, 0, 0xe1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0};
   constexpr uint8_t Header2[]{1,    1, 0, 0, 0x60, 0, 0, 0,
                               0x60, 0, 0, 0, 1,    0, 0, 0};
@@ -41,7 +41,8 @@ bool validHeader(llvm::ArrayRef<uint8_t> Sig) {
          (!Vendor || Vendor == 0x8086) &&
          Sig.slice(24, 16) == llvm::ArrayRef(Header2) &&
          le::read32le(Sig.data() + 512) == 3 && zero(Sig.slice(44, 84)) &&
-         zero(Sig.slice(908, 4)) && zero(Sig.slice(992, 16)) &&
+         !(Sig[908] & ~CETMask) && !(Sig[909] & ~CETMask) &&
+         zero(Sig.slice(910, 2)) && zero(Sig.slice(992, 16)) &&
          zero(Sig.slice(1028, 12));
 }
 
@@ -108,7 +109,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::initialize(
     return Out;
   const llvm::ArrayRef<uint8_t> Sig(Progress.Request),
       Token(Progress.SecurityInfo);
-  if (!validHeader(Sig))
+  if (!validHeader(Sig, EPC.Features.cetMask()))
     return Finish(1);
   if (!validSignature(Sig))
     return Finish(8);
@@ -137,6 +138,8 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::initialize(
   if ((le::read32le(SECS + 20) ^ le::read32le(Sig.data() + 900)) &
       le::read32le(Sig.data() + 904))
     return Finish(2);
+  if ((SECS[32] ^ Sig[908]) & Sig[909])
+    return Finish(2);
   const bool TokenValid = Token[0] & 1;
   if ((Attr & X86SgxFeatures::InitToken) || !TokenValid) {
     if (!EPC.Features.LaunchKeyHash)
@@ -149,7 +152,7 @@ llvm::Expected<X86ModeExecutionResult> X86SgxExecution::initialize(
       return Finish(16);
     if (le::read32le(Token.data()) != 1 || !zero(Token.slice(4, 44)) ||
         !zero(Token.slice(96, 32)) || !zero(Token.slice(160, 32)) ||
-        !zero(Token.slice(212, 24)))
+        (Token[212] & ~EPC.Features.cetMask()) || !zero(Token.slice(213, 23)))
       return Finish(16);
     if (!EPC.Keys)
       return Unbound("EINIT requires a CPU SVN and launch-key provider");

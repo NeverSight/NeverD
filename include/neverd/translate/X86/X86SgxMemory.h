@@ -34,8 +34,14 @@ enum class X86SgxPageType : uint8_t {
   TCS,
   SECS,
   VersionArray,
-  Trimmed
+  Trimmed,
+  ShadowFirst,
+  ShadowRest
 };
+
+constexpr bool x86SgxShadowPage(X86SgxPageType T) {
+  return T == X86SgxPageType::ShadowFirst || T == X86SgxPageType::ShadowRest;
+}
 
 struct X86SgxLaunchIdentity {
   std::array<uint8_t, 16> FamilyID, ExtendedProductID;
@@ -108,17 +114,31 @@ struct X86SgxFeatures {
   std::optional<uint32_t> PKRUOffset{};
   /// CPUID.(12H,0):EBX[1], control protection EXINFO reporting.
   bool CPInfo = false;
+  /// Enclave CET (CPUID.12H.1:EAX[6]) with the respective CPUID.7 features.
+  bool ShadowStack = false, IndirectBranchTracking = false;
+  uint8_t cetMask() const {
+    return (ShadowStack ? 3 : 0) | (IndirectBranchTracking ? 0x3c : 0);
+  }
   /// Value of IA32_SGXLEPUBKEYHASH[0..3] at launch.
   std::optional<std::array<uint8_t, 32>> LaunchKeyHash{};
   uint32_t miscMask() const { return 1u | (CPInfo ? 2u : 0u); }
 
   static constexpr uint64_t Provision = 1u << 4, InitToken = 1u << 5,
-                            KSS = 1u << 7, Notify = 1u << 10, SHA384 = 1u << 11;
+                            CET = 1u << 6, KSS = 1u << 7, Notify = 1u << 10,
+                            SHA384 = 1u << 11;
   uint64_t allowedAttributes() const {
-    return 7 | (ProvisionKey ? Provision : 0) | (InitTokenKey ? InitToken : 0) |
+    return 7 | (cetMask() ? CET : 0) | (ProvisionKey ? Provision : 0) |
+           (InitTokenKey ? InitToken : 0) |
            (KeySeparationAndSharing ? KSS : 0) | (AEXNotify ? Notify : 0) |
            (SHA384Measurements ? SHA384 : 0);
   }
+};
+
+struct X86SgxCETState {
+  uint64_t UserCET = 0, SSP = 0;
+  static constexpr uint64_t Shadow = 1, IBT = 4, Legacy = 8,
+                            Suppress = 1u << 10, Tracker = 1u << 11;
+  bool operator==(const X86SgxCETState &) const = default;
 };
 
 struct X86SgxEnclave {
@@ -163,6 +183,14 @@ public:
   /// Finalize a copy of the currently measured build transcript.
   std::optional<std::array<uint8_t, 32>>
   buildingMeasurement(uint64_t SECS) const;
+  /// Bind an x64 user CET bank on a processor whose supervisor CET is disabled.
+  llvm::Error bindCET(X86SgxCETState State);
+  const std::optional<X86SgxCETState> &cet() const { return CET; }
+  bool ordinaryIDTAvailable() const {
+    const auto &Outside = Running ? Running->OutsideCET : CET;
+    return Outside &&
+           !(Outside->UserCET & (X86SgxCETState::Shadow | X86SgxCETState::IBT));
+  }
   bool hasRunningThread() const { return Running.has_value(); }
   uint64_t generation() const { return Generation; }
   bool enabled() const { return Enabled; }
@@ -208,8 +236,11 @@ private:
     uint8_t Unusable;
     bool OutsideTF, SwitchXCR0, DebugOptIn;
     std::optional<uint64_t> PKRUPhysical{};
+    std::optional<uint64_t> CETSaveAddress{};
+    std::optional<X86SgxCETState> OutsideCET{};
   };
   std::optional<Thread> Running;
+  std::optional<X86SgxCETState> CET;
   std::optional<std::array<uint8_t, 160>> X87;
   X86SgxFeatures Features;
   std::shared_ptr<const X86SgxKeyPlatform> Keys;

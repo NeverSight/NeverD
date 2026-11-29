@@ -339,6 +339,7 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
     const bool TF = T.DebugOptIn ? bool(R.RFlags & 0x100) : T.OutsideTF;
     if (TF && !S.Debug)
       return invalid("single-stepping EEXIT requires the CPU debug bank");
+    leaveCET(EPC, C.CR4, false);
     restoreBases(V, T);
     R.PC = R.GPR[3];
     R.GPR[1] = T.AEP;
@@ -370,6 +371,14 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
       return Ready.takeError();
     if (!*Ready)
       return Out;
+    X86SgxCETState Unused;
+    Ready = prepareCET(M, *EPC.Active, TCS, CSSA - 1, false, Progress.Frame,
+                       Unused, Out);
+    if (!Ready)
+      return Ready.takeError();
+    if (!*Ready)
+      return Out;
+    T.CETSaveAddress = Progress.Frame.CETSaveAddress;
     T.XSavePage = *Progress.Frame.XSavePage;
     T.GprPage = *Progress.Frame.GprPage;
     T.PKRUPhysical = Progress.Frame.PKRUPage;
@@ -506,6 +515,13 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
        std::any_of(FX + 520, FX + 576, [](uint8_t B) { return B != 0; }) ||
        (le::read32le(FX + 24) & ~MXCSRMask)))
     return Fault(13);
+  X86SgxCETState Incoming;
+  Ready = prepareCET(M, Enclave, *TCS, Restore ? CSSA - 1 : CSSA, Restore,
+                     *Frame, Incoming, Out);
+  if (!Ready)
+    return Ready.takeError();
+  if (!*Ready)
+    return Out;
   EPC.Running = X86SgxMemory::Thread{
       TCSPhysical,
       TCSLinear,
@@ -519,7 +535,11 @@ X86SgxExecution::instruction(X86ModeState &S, X86PagedMemory &M, bool Fetched,
       bool(R.RFlags & 0x100),
       bool(C.CR4 & (1u << 18)),
       DebugOptIn,
-      Frame->PKRUPage};
+      Frame->PKRUPage,
+      Frame->CETSaveAddress,
+      EPC.CET};
+  if (EPC.CET)
+    EPC.CET = Incoming;
   if (Restore) {
     for (unsigned I = 0; I != 16; ++I)
       R.GPR[I] = le::read64le(GPR + I * 8);
@@ -637,6 +657,7 @@ llvm::Error X86SgxExecution::asynchronousExit(X64ContinuationStateV6 &V,
   Event.SavedPC = R.PC = T.AEP;
   if (Exception && Event.Vector == 14)
     Event.FaultAddress &= ~uint64_t(PageSize - 1);
+  leaveCET(EPC, Controls.CR4, true);
   restoreBases(V, T);
   le::write32le(TCS + 24, le::read32le(TCS + 24) + 1);
   le::write64le(TCS, 0);

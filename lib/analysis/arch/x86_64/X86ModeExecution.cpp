@@ -498,6 +498,25 @@ X86ModeExecution::step(X86ModeState &S, const X86ModeInstruction *I,
   using SystemOp = detail::X86ModeSystemOp;
   SystemOp Op = SystemOp::Halt;
   const bool Long64 = *Mode == X86ExecutionMode::Long64;
+  if (Long64 && Memory.sgxMemory()) {
+    if (auto Register = detail::X86SgxExecution::registerOperation(
+            Binding.Bytes, Memory, detail::modeCPL(S, Memory.controls()))) {
+      X86EventKind Kind = X86EventKind::Fault;
+      auto Got = detail::X86SgxExecution::executeRegister(
+          S, Memory, Binding.Bytes, *Register, Kind);
+      if (!Got)
+        return Got.takeError();
+      P->PendingSystemFetch =
+          Got->Status == X86LegacyExecutionStatus::BackingFault;
+      if (Got->InstructionCompleted) {
+        S.STIBlocked = S.SSBlocked = false;
+        auto Controls = Memory.controls();
+        Controls.RFlags = modeRegisters(S).RFlags;
+        llvm::cantFail(Memory.bindControls(Controls));
+      }
+      return FinishSystem(std::move(*Got), Kind);
+    }
+  }
   std::optional<bool> Locked;
   if (Long64)
     Locked = systemLockPrefix(Binding.Bytes, HaltOpcode, true);

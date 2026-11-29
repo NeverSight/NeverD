@@ -41,6 +41,7 @@ struct X86PagingFeatures {
   bool SMAP = false;
   bool PKU = false;
   bool PKS = false;
+  bool CETShadowStack = false, CETIndirectBranch = false;
   bool operator==(const X86PagingFeatures &) const = default;
 };
 
@@ -75,6 +76,8 @@ struct X86LinearAccess {
   /// implicit system-table references retain full-width addresses. This flag
   /// does not waive segment-offset limits or truncate a wide starting address.
   bool Wrap32 = false;
+  /// A hardware shadow-stack read or write (including WRUSS with CPL=3).
+  bool ShadowStack = false;
 };
 
 struct X86MemoryException {
@@ -130,7 +133,8 @@ checkX86LinearAccess(const X86PagingState &State, const X86LinearAccess &Access,
 llvm::Expected<X86PageWalkResult>
 walkX86PageTables(GuestMemoryRuntime &PhysicalMemory,
                   const X86PagingFeatures &Features,
-                  const X86PagingState &State, const X86LinearAccess &Access);
+                  const X86PagingState &State, const X86LinearAccess &Access,
+                  bool EnclaveMode = false);
 
 /// Host-owned progress for a physical PDPTE read. Preserve unchanged across
 /// backing repair, including the already read prefix. No guest register bank

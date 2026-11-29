@@ -31,14 +31,20 @@ uint8_t wireType(X86SgxPageType T) {
     return SECS;
   case X86SgxPageType::VersionArray:
     return VA;
+  case X86SgxPageType::ShadowFirst:
+    return 5;
+  case X86SgxPageType::ShadowRest:
+    return 6;
   case X86SgxPageType::Trimmed:
     return Trim;
   }
   llvm_unreachable("unknown EPCM page type");
 }
 constexpr X86SgxPageType Types[]{
-    X86SgxPageType::SECS, X86SgxPageType::TCS, X86SgxPageType::Regular,
-    X86SgxPageType::VersionArray, X86SgxPageType::Trimmed};
+    X86SgxPageType::SECS,      X86SgxPageType::TCS,
+    X86SgxPageType::Regular,   X86SgxPageType::VersionArray,
+    X86SgxPageType::Trimmed,   X86SgxPageType::ShadowFirst,
+    X86SgxPageType::ShadowRest};
 
 Cipher::Header header(llvm::ArrayRef<uint8_t> PCMD, uint64_t Linear,
                       uint64_t EID) {
@@ -206,7 +212,8 @@ X86SgxExecution::pageIO(X86ModeState &S, X86PagedMemory &M, X86SgxPage &P,
     return Out;
   const auto &PCMD = Progress.SecurityInfo;
   const uint64_t Flags = le::read64le(PCMD.data()), PT = (Flags >> 8) & 0xff;
-  const bool Child = PT == Reg || PT == TCS || PT == Trim;
+  const bool Child = PT == Reg || PT == TCS || PT == Trim ||
+                     (EPC.Features.cetMask() && (PT == 5 || PT == 6));
   uint64_t EID = 0;
   if (Child) {
     if (Owner & PageMask)

@@ -504,6 +504,11 @@ llvm::Expected<X64PagedEventResult> deliverEventSequence(
                                 DebugProfile, Controls.CR4, Debug->PendingData))
     return llvm::createStringError(llvm::errc::invalid_argument,
                                    "invalid event debug bank or profile");
+  if ((Controls.CR4 & (uint64_t{1} << 23)) &&
+      (!Memory.sgxMemory() || !Memory.sgxMemory()->ordinaryIDTAvailable()))
+    return llvm::createStringError(
+        llvm::errc::not_supported,
+        "IDT delivery requires the active CET banks");
   if (Controls.CR4 & (uint64_t(1) << 32))
     return llvm::createStringError(llvm::errc::not_supported,
                                    "paged V6 IDT delivery requires CR4.FRED=0");

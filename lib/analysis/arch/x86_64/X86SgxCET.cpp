@@ -1,0 +1,213 @@
+//===- X86SgxCET.cpp - CET on enclave transitions -------------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Select the CET SSA slot independently of the GPR/XSAVE frame. Entry caches
+/// its verified physical address for AEX, even if subsequent paging changes.
+//===----------------------------------------------------------------------===//
+
+#include "X86ModeState.h"
+#include "X86SgxExecution.h"
+
+#include "llvm/Support/Endian.h"
+#include "llvm/Support/MathExtras.h"
+
+namespace neverd::analysis::detail {
+using namespace translate;
+namespace le = llvm::support::endian;
+
+std::optional<X86SgxExecution::RegisterOp>
+X86SgxExecution::registerOperation(llvm::ArrayRef<uint8_t> Bytes,
+                                   const X86PagedMemory &M, uint8_t CPL) {
+  static constexpr uint8_t End64[]{0xf3, 0x0f, 0x1e, 0xfa};
+  const auto &EPC = *M.sgxMemory();
+  const bool User = CPL == 3 && EPC.cet().has_value();
+  const bool CET = M.controls().CR4 & (uint64_t{1} << 23);
+  if (User && Bytes == llvm::ArrayRef(End64))
+    return RegisterOp::EndBranch;
+  if (User && CET && (EPC.cet()->UserCET & X86SgxCETState::IBT) &&
+      (EPC.cet()->UserCET & X86SgxCETState::Tracker))
+    return RegisterOp::MissingEndBranch;
+  if (User && EPC.Features.ShadowStack &&
+      (Bytes.size() == 4 || Bytes.size() == 5) && Bytes[0] == 0xf3) {
+    const bool Rex = Bytes.size() == 5;
+    const auto Tail = Bytes.take_back(3);
+    if ((!Rex || (Bytes[1] & 0xf0) == 0x40) && Tail[0] == 0x0f &&
+        Tail[1] == 0x1e && (Tail[2] & 0xf8) == 0xc8)
+      return Rex && (Bytes[1] & 8) ? RegisterOp::ReadSSP64
+                                   : RegisterOp::ReadSSP32;
+  }
+  if (Bytes.size() == 3 && Bytes[0] == 0x0f && Bytes[1] == 1) {
+    if (Bytes[2] == 0xee)
+      return RegisterOp::ReadPKRU;
+    if (Bytes[2] == 0xef)
+      return RegisterOp::WritePKRU;
+  }
+  return std::nullopt;
+}
+
+llvm::Expected<X86ModeExecutionResult>
+X86SgxExecution::executeRegister(X86ModeState &S, X86PagedMemory &M,
+                                 llvm::ArrayRef<uint8_t> Bytes, RegisterOp Op,
+                                 X86EventKind &Kind) {
+  X86ModeExecutionResult Out;
+  auto &EPC = *M.sgxMemory();
+  auto &R = modeRegisters(S);
+  if ((R.RFlags & 0x100) && !S.Debug)
+    return llvm::createStringError(
+        "single-stepping a CET or PKRU operation requires the debug bank");
+  auto Ready = fetchX86SystemInstruction(S, M, Bytes, {}, Out, Kind);
+  if (!Ready)
+    return Ready.takeError();
+  if (!*Ready)
+    return Out;
+  switch (Op) {
+  case RegisterOp::MissingEndBranch:
+    Out.Exception =
+        X86MemoryException{21, uint32_t(3 | (EPC.active() ? 0x8000 : 0)), {}};
+    return Out;
+  case RegisterOp::EndBranch:
+    if ((M.controls().CR4 & (1u << 23)) &&
+        (EPC.CET->UserCET & X86SgxCETState::IBT))
+      EPC.CET->UserCET &= ~(X86SgxCETState::Tracker | X86SgxCETState::Suppress);
+    break;
+  case RegisterOp::ReadSSP32:
+  case RegisterOp::ReadSSP64:
+    if ((M.controls().CR4 & (1u << 23)) &&
+        (EPC.CET->UserCET & X86SgxCETState::Shadow)) {
+      const unsigned Reg =
+          (Bytes.back() & 7) + (Bytes.size() == 5 && (Bytes[1] & 1) ? 8 : 0);
+      R.GPR[Reg] =
+          Op == RegisterOp::ReadSSP64 ? EPC.CET->SSP : uint32_t(EPC.CET->SSP);
+    }
+    break;
+  case RegisterOp::ReadPKRU:
+  case RegisterOp::WritePKRU: {
+    if (!(M.controls().CR4 & (1u << 22))) {
+      Out.Exception = X86MemoryException{6, 0, {}};
+      return Out;
+    }
+    if (uint32_t(R.GPR[1]) ||
+        (Op == RegisterOp::WritePKRU && uint32_t(R.GPR[2]))) {
+      Out.Exception = X86MemoryException{13, 0, {}};
+      return Out;
+    }
+    if (Op == RegisterOp::ReadPKRU) {
+      R.GPR[0] = M.controls().PKRU;
+      R.GPR[2] = 0;
+    } else {
+      auto C = M.controls();
+      C.PKRU = uint32_t(R.GPR[0]);
+      llvm::cantFail(M.bindControls(C));
+    }
+    break;
+  }
+  }
+  retireEnclaveLeaf(S, Bytes.size(), Out);
+  return Out;
+}
+
+llvm::Expected<bool> X86SgxExecution::prepareCET(
+    X86PagedMemory &M, const X86SgxEnclave &Enclave, const X86SgxPage &TCS,
+    uint32_t Frame, bool Restore, X86SgxFrameProgress &Progress,
+    X86SgxCETState &Incoming, X86ModeExecutionResult &Out) {
+  auto &EPC = *M.sgxMemory();
+  const auto &F = EPC.Features;
+  if (!F.cetMask())
+    return true;
+  if (!EPC.CET || (F.ShadowStack && !M.features().CETShadowStack) ||
+      (F.IndirectBranchTracking && !M.features().CETIndirectBranch))
+    return llvm::createStringError(
+        "enclave CET requires its matching processor and user CET bank");
+  const auto &Root = EPC.EPC.at(Enclave.SECS).Bytes;
+  const uint64_t Config = Root[32], Bitmap = le::read64le(Root.data() + 24);
+  auto GP = [&] {
+    Out.Exception = X86MemoryException{13, 0, {}};
+    return false;
+  };
+  if ((Config & ~F.cetMask()) ||
+      (Bitmap && (!F.IndirectBranchTracking || (Bitmap & 4095))) ||
+      ((Config || Bitmap) &&
+       (!(le::read64le(Root.data() + 48) & X86SgxFeatures::CET) ||
+        !(M.controls().CR4 & (1u << 23)))))
+    return GP();
+  if (!(Config & (X86SgxCETState::Shadow | X86SgxCETState::IBT)))
+    return true;
+  Incoming.UserCET = Config;
+  if ((Config & (X86SgxCETState::IBT | X86SgxCETState::Legacy)) ==
+      (X86SgxCETState::IBT | X86SgxCETState::Legacy))
+    Incoming.UserCET |= Enclave.Base + Bitmap;
+  constexpr unsigned SlotSize = 16;
+  const uint64_t Offset = le::read64le(TCS.Bytes.data() + 72);
+  if ((Offset & (SlotSize - 1)) || Offset > Enclave.Size - SlotSize ||
+      Frame > (Enclave.Size - SlotSize - Offset) / SlotSize)
+    return GP();
+  const uint64_t Address = Enclave.Base + Offset + uint64_t(Frame) * SlotSize;
+  const uint64_t Page = llvm::alignDown(Address, uint64_t(X86SgxPage::Size));
+  if (!Progress.CETSaveAddress) {
+    uint64_t Physical;
+    auto Ready =
+        walkOperand(M, {Page, MemoryAccessKind::Write, 3}, Out, Physical);
+    if (!Ready || !*Ready)
+      return Ready;
+    auto I = EPC.EPC.find(Physical);
+    if (I == EPC.EPC.end() || !I->second.Valid || I->second.Pending ||
+        I->second.Blocked || I->second.Modified ||
+        I->second.OwnerSECS != Enclave.SECS || I->second.Linear != Page ||
+        I->second.Type != X86SgxPageType::ShadowRest ||
+        I->second.Permissions !=
+            (MemoryPermission::Read | MemoryPermission::Write)) {
+      Out.Exception = x86PageFault(0x8001, M.controls(),
+                                   {Page, MemoryAccessKind::Write, 3});
+      return false;
+    }
+    Progress.CETSaveAddress = Physical + (Address - Page);
+  }
+  const uint64_t PA = *Progress.CETSaveAddress;
+  const auto *Slot =
+      EPC.EPC.at(llvm::alignDown(PA, uint64_t(X86SgxPage::Size))).Bytes.data() +
+      (PA % X86SgxPage::Size);
+  if (Restore) {
+    const uint64_t SSP = le::read64le(Slot), Tracking = le::read64le(Slot + 8);
+    if (!llvm::isIntN(M.controls().CR4 & 0x1000 ? 57 : 48, int64_t(SSP)) ||
+        (SSP & 3) || Tracking > 2 || (!F.ShadowStack && SSP) ||
+        (!F.IndirectBranchTracking && Tracking))
+      return GP();
+    Incoming.SSP = SSP;
+    Incoming.UserCET |= (Tracking & 1 ? X86SgxCETState::Suppress : 0) |
+                        (Tracking & 2 ? X86SgxCETState::Tracker : 0);
+  } else if (Config & X86SgxCETState::Shadow)
+    Incoming.SSP = le::read64le(TCS.Bytes.data() + 80);
+  return true;
+}
+
+void X86SgxExecution::leaveCET(X86SgxMemory &EPC, uint64_t CR4, bool AEX) {
+  const auto &T = *EPC.Running;
+  if (!T.OutsideCET)
+    return;
+  const auto Inside = *EPC.CET;
+  const bool Enabled = CR4 & (uint64_t{1} << 23);
+  if (Enabled && T.CETSaveAddress) {
+    const auto PA = *T.CETSaveAddress;
+    auto *Slot = EPC.EPC.at(llvm::alignDown(PA, uint64_t(X86SgxPage::Size)))
+                     .Bytes.data() +
+                 (PA % X86SgxPage::Size);
+    if (Inside.UserCET & X86SgxCETState::Shadow) {
+      le::write64le(EPC.EPC.at(T.TCS).Bytes.data() + 80, Inside.SSP);
+      if (AEX)
+        le::write64le(Slot, Inside.SSP);
+    }
+    if (AEX && (Inside.UserCET & X86SgxCETState::IBT))
+      le::write64le(Slot + 8,
+                    ((Inside.UserCET & X86SgxCETState::Suppress) ? 1 : 0) |
+                        ((Inside.UserCET & X86SgxCETState::Tracker) ? 2 : 0));
+  }
+  EPC.CET = T.OutsideCET;
+  if (Enabled && (EPC.CET->UserCET & X86SgxCETState::IBT)) {
+    EPC.CET->UserCET &= ~X86SgxCETState::Suppress;
+    EPC.CET->UserCET |= X86SgxCETState::Tracker;
+  }
+}
+} // namespace neverd::analysis::detail

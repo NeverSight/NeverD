@@ -506,6 +506,12 @@ llvm::Expected<X64PagedExecutionResult> X64PagedExecution::execute(
     llvm::ArrayRef<uint8_t> Bytes, X64PagedBody Body, X64PagedBody Validate,
     uint32_t MXCSRMask, unsigned PagingAddressBits,
     std::optional<bool> DebugSSBlocked, bool BranchDebug) {
+  if ((Memory.controls().CR4 & (uint64_t{1} << 23)) &&
+      (!Memory.sgxMemory() || !Memory.sgxMemory()->cet() ||
+       (Memory.sgxMemory()->cet()->UserCET &
+        (translate::X86SgxCETState::Shadow | translate::X86SgxCETState::IBT))))
+    return invalid(
+        "paged instruction requires an explicit enabled-CET execution binding");
   auto Valid = validate(State, Address, Validate, PagingAddressBits,
                         DebugSSBlocked.has_value(), BranchDebug);
   if (!Valid)

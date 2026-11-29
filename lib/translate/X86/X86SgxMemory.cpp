@@ -65,8 +65,13 @@ X86SgxMemory::create(std::vector<X86SgxPage> Pages,
   Memory->Features = Features;
   for (auto &Page : Pages) {
     if ((Page.Physical | Page.Linear | Page.OwnerSECS) & PageMask ||
-        Page.Type > X86SgxPageType::Trimmed || uint8_t(Page.Permissions) > 7 ||
-        (Page.Type != X86SgxPageType::Regular &&
+        Page.Type > X86SgxPageType::ShadowRest ||
+        uint8_t(Page.Permissions) > 7 ||
+        (x86SgxShadowPage(Page.Type) &&
+         (!Features.cetMask() ||
+          Page.Permissions !=
+              (MemoryPermission::Read | MemoryPermission::Write))) ||
+        (Page.Type != X86SgxPageType::Regular && !x86SgxShadowPage(Page.Type) &&
          Page.Permissions != MemoryPermission::None) ||
         (hasPermission(Page.Permissions, MemoryPermission::Write) &&
          !hasPermission(Page.Permissions, MemoryPermission::Read)))
@@ -102,6 +107,20 @@ X86SgxMemory::buildingMeasurement(uint64_t SECS) const {
     return {};
   auto Copy = It->second;
   return Copy.final();
+}
+
+llvm::Error X86SgxMemory::bindCET(X86SgxCETState State) {
+  const uint64_t Tracker = X86SgxCETState::Tracker | X86SgxCETState::Suppress;
+  const auto Allowed =
+      Features.cetMask() |
+      (Features.IndirectBranchTracking ? (Tracker | ~uint64_t{4095}) : 0);
+  if (Running || !Features.cetMask() || (State.UserCET & ~Allowed) ||
+      (State.UserCET & Tracker) == Tracker ||
+      (!Features.ShadowStack && State.SSP))
+    return invalid("invalid or active software CET bank");
+  CET = State;
+  ++Generation;
+  return llvm::Error::success();
 }
 
 void X86SgxMemory::bindKeyPlatform(
@@ -185,8 +204,9 @@ X86SgxMemory::Access X86SgxMemory::resolve(const X86LinearAccess &A,
   if (I != EPC.end()) {
     auto &P = I->second;
     if (P.Valid && !P.Blocked && !P.Pending && !P.Modified &&
-        P.Type == X86SgxPageType::Regular && P.OwnerSECS == Active->SECS &&
-        P.Linear == (A.Address & ~PageMask) &&
+        ((P.Type == X86SgxPageType::Regular && !A.ShadowStack) ||
+         (x86SgxShadowPage(P.Type) && !Fetch && (!Write || A.ShadowStack))) &&
+        P.OwnerSECS == Active->SECS && P.Linear == (A.Address & ~PageMask) &&
         hasPermission(P.Permissions, Required))
       return {Target::Private, P.Bytes.data() + (Physical & PageMask)};
   }

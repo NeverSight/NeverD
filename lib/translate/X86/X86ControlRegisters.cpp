@@ -21,7 +21,8 @@ uint32_t x86SupportedCR4(const X86PagingFeatures &F, uint32_t Other) {
   return Other | (uint32_t(F.PSE) << 4) | (uint32_t(F.PAE) << 5) |
          (uint32_t(F.LA57) << 12) | (uint32_t(F.SMEP) << 20) |
          (uint32_t(F.SMAP) << 21) | (uint32_t(F.PKU) << 22) |
-         (uint32_t(F.PKS) << 24);
+         (uint32_t(F.PKS) << 24) |
+         (uint32_t(F.CETShadowStack || F.CETIndirectBranch) << 23);
 }
 
 uint64_t x86SupportedEFER(const X86PagingFeatures &F, bool SystemCall) {
