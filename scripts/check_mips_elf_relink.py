@@ -190,6 +190,11 @@ class Profile:
         return ABIS[self.abi][2]
 
     @property
+    def qemu(self):
+        arch = {"o32": "mips", "n32": "mipsn32", "n64": "mips64"}[self.abi]
+        return f"qemu-{arch}{'el' if self.little else ''}"
+
+    @property
     def release_isa_bits(self):
         return 64 if self.gp64_o32 or self.abi != "o32" else 32
 
@@ -1078,7 +1083,7 @@ def qualify(args):
     root.mkdir(parents=True, exist_ok=True)
     # Existing IR-only tool installations can still produce and replay v12 products.
     version = PRODUCT_VERSION if args.clang else 12
-    results, object_hashes = {}, {}
+    results, object_hashes, live_programs = {}, {}, {}
     with tempfile.TemporaryDirectory(prefix="mips relink ") as temp:
         for profile in profiles(version):
             name = profile.name
@@ -1154,6 +1159,9 @@ def qualify(args):
             results[name]["section-grown"] = digest(out / "section-grown.elf")
             if profile == Profile(profile.abi, profile.little):
                 results[name].update(qualify_second_updates(args, build, out, profile, manifest, patch))
+                if args.live_programs:
+                    from mips_relink_live import qualify_live_programs
+                    live_programs[name] = qualify_live_programs(args, build, profile, manifest)
 
             sentinel = build / "prior output"
             sentinel.write_bytes(b"existing product\n")
@@ -1219,6 +1227,8 @@ def qualify(args):
                 error="cannot be combined")
         check_mixed_float_abis(args, Path(temp), root)
     encode(root / "products.json", {"version": version, "profiles": results, "objects": object_hashes})
+    if live_programs:
+        encode(root / "live-programs.json", live_programs)
     print(f"Relinked {len(results)} profiles in both modes")
 
 
@@ -1381,8 +1391,6 @@ def execute_image(path, image, profile, expected):
                                set_thread_area=SET_THREAD_AREA[profile.abi] if profile.tls_model else None,
                                thread_pointers=pointers)
         return
-    arch = {"o32": "mips", "n32": "mipsn32", "n64": "mips64"}[profile.abi]
-    qemu = f"qemu-{arch}{'el' if profile.little else ''}"
     cpu = None
     if profile.linkage == "dsp":
         cpu = "74Kf" if profile.abi == "o32" else "mips64dspr2"
@@ -1397,8 +1405,8 @@ def execute_image(path, image, profile, expected):
     path.chmod(0o755)
     if profile.linkage == "entry-stack":
         from mips_elf_runtime import run_entry_stack
-        return run_entry_stack(qemu, path, expected, run)
-    run([qemu, *(["-cpu", cpu] if cpu else []), path], expected=expected)
+        return run_entry_stack(profile.qemu, path, expected, run)
+    run([profile.qemu, *(["-cpu", cpu] if cpu else []), path], expected=expected)
 
 
 def verify_partial_object(path, profile):
@@ -1591,6 +1599,8 @@ if __name__ == "__main__":
     for tool in ("neverd", "mc", "llc", "lld"):
         patch.add_argument("--" + tool, required=True)
     patch.add_argument("--clang", help="also compile the C aggregate and variadic calls with this fork Clang")
+    patch.add_argument("--live-programs", action="store_true",
+                       help="run both generations during same-path publication using Linux qemu-user")
     upgrade = commands.add_parser("upgrade")
     upgrade.add_argument("--root", required=True, type=Path)
     upgrade.add_argument("--neverd", required=True)
