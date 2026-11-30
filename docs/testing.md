@@ -9740,6 +9740,9 @@ double into XMM0: the function must not be typed as returning the double.
 `AFloatReadThroughAWrapperKeepsItsFunctionFloat` keeps a function's double
 where the only read of it follows a call to a wrapper that jumps to the
 function, beside another caller that tests its integer.
+`ADoubleOnlyAMathImportReadsIsTheResult` runs both routes with the Linux
+header library as the debug context: a wrapper's double whose only reader
+is `sin` must be its result, with no trap and no zero for the call.
 `AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
 where a wrapper returns its integer through a join with a zero and a caller
 tests the wrapper's integer.

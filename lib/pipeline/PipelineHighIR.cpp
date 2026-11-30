@@ -278,8 +278,12 @@ void promoteFloatReturnsByCallers(const BinaryImage &Img,
     return Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst();
   };
   // Whether \p Call reads its operands as arguments: a function of this
-  // image with fixed parameters reads those its summary binds, and a
-  // routine the C library declares with fixed parameters those it declares.
+  // image with fixed parameters reads those its summary binds, and an
+  // import with a fixed signature those it declares: one whose scalar
+  // floating parameters are its whole signature (`sin`, which the C library
+  // tables leave to the math library), or one the C library declares with
+  // fixed parameters.
+  const auto &FixedFloatingImports = Result.CallEntryFloatingArguments.get();
   const auto ReadsArguments = [&](const MedOp &Call) {
     if (!DirectCall(Call) ||
         Call.RegisterContract != CallRegisterContract::Platform)
@@ -287,6 +291,10 @@ void promoteFloatReturnsByCallers(const BinaryImage &Img,
     const va_t Target = Call.Inputs[0].ConstVal;
     if (const auto Own = Functions.find(Target); Own != Functions.end())
       return !Own->second->IsVariadic;
+    if (const auto Fixed = FixedFloatingImports.find(Target);
+        Fixed != FixedFloatingImports.end() &&
+        !Fixed->second.ParameterBytes.empty())
+      return true;
     const std::string Import = importCalleeCName(Img, Target);
     if (Import.empty())
       return false;
