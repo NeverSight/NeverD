@@ -15825,6 +15825,11 @@ Legacy cancellation tests retain the API continuation across cancellation, neste
 
 ## Test layout
 
+Set `NEVERD_IR_TEST_CLANG_EXECUTABLE` to select the Clang driver for the x86
+lifted variadic-call, virtualization IR and continuation export fixtures. It
+defaults to the detected test Clang. Windows CI uses Clang 23.1.6 to read
+the LLVM 23 `target_mem` memory effects emitted by the SDK.
+
 `NeverDX86LegacySourceTests` compiles the protected original-byte C dispatcher
 with Clang and the compiler selected by `NEVERD_TEST_NEVERC`, at O0/O2. The x64
 host matrix checks 16/32-bit selection, nonflat and wrapping linear aliases, exact
