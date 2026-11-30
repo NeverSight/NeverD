@@ -1,55 +1,17 @@
 # CLAUDE_TODO
 
-Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
-(dev at `9a3c03a644`). Items are ordered by what to do next.
+Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-30.
+Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
-- CI run `46210617644` was dispatched on `6a5e5b3ee8` and was still running
-  when this was written. It covers the DWARF-path fixes `a54c0b3c53` and
-  `8f1bb016a4`, the outlined caller-frame fix `218e0c9072` (section 4), the
-  interpreter return-word fix `86623fc348` and `6a40c168a7`, the LLVM C
-  verification fixes `14a742416c` and `779218e5e2`, and the LLVM C assembly
-  and vector series `f5b2936777`..`3073bf0bc3`; each commit message has the
-  details. Its source provenance check failed on CI runner paths in the
-  code64 prefix fault evidence, fixed since by `150b5436a3` and `e50521754b`.
-- When it ends, read its results and dispatch once more on the dev head, which
-  adds:
-  - `31f46a1af8` and `ad421d7e4a`: the LLVM emitter keeps one index view per
-    emitted function and returns a verified pointer run's mirror at once.
-    LLVM C CPU over the 543 corpus images with identical output fell from
-    2244 s to 1804 s, and Go 1.16's darwin-arm64 probe prints the same C in
-    824 s where it took 2983 s.
-  - `09a7a9f265`: an x64 C++ try ends where its catch continuation begins, so
-    the MSVC and clang-cl FH3 /O2 probes return the slot the catch wrote
-    instead of a temporary nothing sets.
-  - `041f598a34`: FH4 catch continuations run in their parent's frame (the FH4 /O2
-    probes had invented parameters and a store past the end of the frame),
-    and every continuation prints: no return is synthesized after a try that
-    never completes, a continuation away from its try keeps a label and its
-    code, and if/else structuring keeps the code after a throw.
-  - `665485f61d`: a try in a function built for synchronous exceptions ends at its
-    continuation when nothing after it calls, so the C++ probes' catch
-    funclets that rethrow print a structured try again.
-- The three `NeverDLiftTests` cases that failed on dev since `2f84583e1b`
-  (Win64 open-call spellings) pass again since `5fddca2186` (#2779); the
-  next run should show only `XCPT4` x3 and the native paging pair failing on
-  Linux.
-- The run before it, `46127034325` on `9132922fa5`, was the first to cover
-  the own-label table work (`f63f4f96f2`, `aa4e382e91`, `b8180a4371`,
-  `ccc4482612`, `bdb0414213`; section 5): Linux failed 5 of 56166
-  (`XCPT4` x3 and the native-CPU
-  `PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/1`
-  and `/2`), macOS ran out of runner disk (`ld: write() failed, errno=28`)
-  again, and Windows hit the 6 h cap. `46089267845` on `e0f1a7d18a` was the
-  first whose Linux job finished within 6 h (11 of 56149 failed, since fixed
-  or known), and `46121670615` stopped in the repository checks.
-- `86623fc348`: #2662 proved the domain of a live native return word on every edge,
-  also after a write that may alias the word without a separation proof, and
-  carried the mixture to the RET as seven partially zeroed return addresses.
-  `InterpreterMachineRegionSourceTest.BoundedCopyDiscoversPointerAndCountContexts`
-  then dispatched to them instead of refining, and failed on the context
-  limit; it passes again, with #2662's own test.
+- CI run `46256630824` (on `9b4bfb53f0`) failed 8 Linux tests: the five
+  disabled-CET undefined-independence tests that `f8c81d4ce3` broke by
+  lifting INCSSP with no result (fixed by `b52c70a3d9`, which relifts the
+  bytes) and the documented `XCPT4` three. macOS failed linking with
+  `ld: write() failed, errno=28` (the runner's disk), and Windows was
+  cancelled. Run `46391527097` was dispatched on `8a6d392525`; when it ends,
+  read its results and dispatch once more on the dev head.
 - Dispatch with:
   `git push -f origin <head>:refs/heads/ci/return-contracts`, then
   `gh workflow run ci.yml --repo NeverSight/NeverD --ref ci/return-contracts -f use_prebuilt_llvm=true`.
@@ -217,6 +179,21 @@ typed call argument printed.
   records compiled for Linux, 12 `_setjmp3` (MinGW declares it with two
   parameters, MSVC variadic) and 6 armv7 Linux units read against x86-64
   glibc headers (no armhf ones are installed).
+- A function a load on one path types `double` (the existing body
+  inference) returns the value loaded before an import call on a path that
+  returns after that call (`mixed` in
+  `SysVCallContract.AFloatLoadStaysNoResultWhereCallersShowOtherwise`
+  without its EAX write prints `return t4;` after `ext();`):
+  `returnHoldsACalleesLeftover` takes no import's leftover as evidence, and
+  the return lowering reads the stale write.
+- A caller that reads both fields of a `{RAX, XMM0}` record result (`cvttsd2si
+  edx, xmm0; add eax, edx` after the call) is not decompiled: "HighC cannot
+  read a slice across register return members", while the callee is declared
+  `int64_t`.
+- LLVM C passes an address to a defined function's integer parameter with no
+  conversion (`CleanupCounter_ctor(&var_m1C, 1)` in the MinGW C++ probes):
+  the compile check passes `-Wno-error=int-conversion`, so it is counted as
+  compiling.
 - MSVC's ARM32 `xframe_eh_dll` SEH filters (4 images) return a placeholder:
   the filter sets r0 to EXCEPTION_EXECUTE_HANDLER and calls a counter that
   leaves r0 alone, and only x64 summarizes which registers a callee writes
@@ -242,6 +219,11 @@ typed call argument printed.
   MinGW and Darwin C probes). A writer test needs the CLI's header-library
   debug context (`loadDebugInfo`'s `Context`) passed to `Pipeline().run` and
   `emit`; such a helper would serve the other writer tests too.
+- Cosmetic: a defined callee's `void *` parameter takes `(void*)(uintptr_t)(arg0)`
+  where `arg0` is declared `void *` already; a float result reaches its
+  reader through an `__int128` carrier (`v = (__int128)__builtin_bit_cast(
+  uint64_t, (double)(f())); g(__builtin_bit_cast(double, (uint64_t)v))`);
+  `lua_typename(0, 3)` prints the unread first parameter as 0.
 - Cosmetic: a label on a statement the writer hides prints a lone `;` after
   it even where another statement follows (two D probe images); a return
   whose value is a placeholder declares an unused `v0`; integer objects a

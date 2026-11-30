@@ -6023,6 +6023,29 @@ returns counts for the function it came from, so the double a wrapper
 passes on to a reader stays a result. This is settled only on x86-64, where
 a call's register arguments are its operands by then and a result handed
 straight to the next call is a read like any other.
+The callers settle the other way too (`promoteFloatReturnsByCallers`). A
+body that puts its result in the vector return register by a load or a
+move, with no floating operation, shows the type pass no float, and an
+integer it also leaves, or none, was taken: jq's `jv_number_value` moves a
+jv's number bits there, and lua's `lua_tonumberx` loads its double before
+EAX takes the flag it stores, so every math builtin of both libraries read
+a trap. Where some direct caller certainly reads what a call leaves in the
+vector register, and none reads the integer result, the function is typed
+again (`MedFunc::CallersReadFloatResult`) and returns the scalar its body
+leaves there at every return: a floating value, a scalar load, a floating
+call's result, a scalar moved into the low lane, or one negated or made
+absolute by a mask (`scalarLeftAtEveryReturn`). A certain read is an
+operation other than a copy, a join or a bitwise mask, a store included, or
+an argument that a function of this image with fixed parameters, or a
+routine the C library declares with fixed parameters, reads; a caller that
+hands the register back reads it where its own callers do. A caller that
+hands the integer result back reads it where its callers may, unless it is
+promoted too. A return that holds what the function was entered with, or
+what a callee or an intrinsic left, shows no float, and only calls of the
+platform convention are evidence. The exhaustive demand counts a register
+nothing names as read whole wherever the caller may leave a float itself,
+so it shows no read here. Wrappers such as `luaL_checknumber` follow in the
+rounds that bind calls to the promoted functions.
 What a stack protector check leaves in the return register is no result
 (`MedStackGuard`). A protected function keeps the thread's guard in its
 frame and compares the two before it returns; GCC loads the copy into RAX

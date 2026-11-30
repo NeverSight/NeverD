@@ -9740,6 +9740,13 @@ double into XMM0: the function must not be typed as returning the double.
 `AFloatReadThroughAWrapperKeepsItsFunctionFloat` keeps a function's double
 where the only read of it follows a call to a wrapper that jumps to the
 function, beside another caller that tests its integer.
+`AFloatALoadOrAMoveLeavesIsTheResultItsCallersRead` runs callers that read
+the doubles a load and a `movq` leave in XMM0, one of them through a
+wrapper that hands it back and one negated by a mask, while each body
+sets EAX after its double; `AFloatLoadStaysNoResultWhereCallersShowOtherwise`
+keeps such loads no result where another caller tests the integer, where
+the integer reaches a tester through a wrapper that jumps to the function,
+and where a return holds what an import left.
 `WhatAStackProtectorCheckLeavesIsNoResult` types a protected function by
 the double it returns and another as returning nothing, where each loads
 its guard copy into RAX and subtracts `%fs:0x28` before `ret`.
