@@ -3047,7 +3047,7 @@ add_neverd_unittest(NeverDStateSourceRecoveryTests
 target_compile_definitions(NeverDStateSourceRecoveryTests PRIVATE
   TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
-  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_TEST_CLANG="${NEVERD_IR_TEST_CLANG_EXECUTABLE}"
 )
 
 add_neverd_unittest(NeverDByteCellScalarizationTests
