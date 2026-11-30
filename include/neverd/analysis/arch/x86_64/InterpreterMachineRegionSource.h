@@ -273,6 +273,10 @@ wrapInterpreterMachineRegionChoiceSourceX64V3(
 /// LDMXCSR and scalar reads/writes use only the supplied state, never the host
 /// control register. STMXCSR and other floating-point effects remain refused.
 /// V4 does not carry CR4/PGE state; it retains V2's segmented-memory contract.
+/// An authenticated EntryReturnSlot also permits an outer physical RET: the
+/// source reads its current guest stack word, advances RSP by eight, and
+/// reports that target as a Return exit. Unused declared machine exits need
+/// not create a separate source exit in this case.
 llvm::Expected<InterpreterMachineRegionSource>
 wrapInterpreterMachineRegionChoiceSourceX64V4(
     const SpecializationResult &Result, const SpecializationOptions &Expected,

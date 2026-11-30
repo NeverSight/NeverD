@@ -60,6 +60,7 @@ struct MachineRegionSourcePlan {
   std::map<va_t, InterpreterMachineRegionExitX64V1> Exits;
   std::map<va_t, va_t> NativeAddresses;
   std::map<va_t, va_t> PendingTraps;
+  std::set<va_t> OuterReturns;
   bool ArchitecturalChoices = false;
   const SpecializationOptions *SegmentedMemory = nullptr;
   const SpecializationOptions *PageGlobal = nullptr;
@@ -1591,11 +1592,29 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
           break;
         }
         case NdOp::RETURN:
-          if (Region)
-            return invalid("machine region has an ordinary return boundary");
           if (Op.Output.Size || Op.NumInputs > 1 ||
               Index + 1 != Boundary.FirstOp + Boundary.OpCount)
             return invalid("machine source has a malformed return boundary");
+          if (Region) {
+            if (!Region->OuterReturns.contains(Boundary.Address) ||
+                Boundary.Control != LowInstructionControl::Return ||
+                Boundary.ControlFlags != LowInstructionControlFlag::Return ||
+                Boundary.Immediate.value_or(0) != 0 || !Block.Succs.empty())
+              return invalid(
+                  "machine region has an unauthenticated outer return");
+            const auto Target = Writer.temporary();
+            const auto Stack = NdVar::reg(GuestBase + x86reg::RSP, 8);
+            Writer.emit(NdOp::LOAD, Target, {Stack});
+            Writer.emit(NdOp::INT_ADD, Stack, {Stack, scalar(8)});
+            Writer.store(offsetof(InterpreterMachineRegionStateX64V1, PC),
+                         Target);
+            Writer.store(
+                offsetof(InterpreterMachineRegionStateX64V1, ExitKind),
+                scalar(uint64_t(InterpreterMachineRegionExitX64V1::Return)));
+            Writer.leave();
+            HasReturn = true;
+            break;
+          }
           if (SharedReturn) {
             // Preserve flag packing at each original return. Only the GPR
             // writeback is shared, so source cleanup need not expand a packed
@@ -1868,7 +1887,8 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
        (Expected.X64SegmentedReads || Expected.X64SegmentedWrites)) ||
       Expected.X64LegacyGSState || Expected.X64CR8State ||
       Expected.X64CR4PGEState != PageGlobal ||
-      Expected.X64MXCSRMask.has_value() != MXCSR || Expected.EntryReturnSlot ||
+      Expected.X64MXCSRMask.has_value() != MXCSR ||
+      (Expected.EntryReturnSlot && !MXCSR) ||
       !Expected.X64CodeRegions.empty() || !Expected.X64ImportBindings.empty() ||
       !Expected.X64TerminalImports.empty() ||
       !Expected.X64ReturningCalls.empty() || !Result.ReturningCalls.empty())
@@ -1879,7 +1899,8 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
       return invalid("machine-region source cannot supply trap continuation");
   if (auto Error = validateSpecializationRawEnvironment(Result, Expected))
     return std::move(Error);
-  if (!Result.RawEnvironment || Result.ExternalExits.empty())
+  if (!Result.RawEnvironment ||
+      (Result.ExternalExits.empty() && !Expected.EntryReturnSlot))
     return invalid("machine-region source requires authenticated exits");
   MachineRegionSourcePlan Plan;
   Plan.ArchitecturalChoices = ArchitecturalChoices;
@@ -1898,6 +1919,12 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
         Origin.ResidualAddress, Origin.NativeInstruction.Address);
     if (!Inserted && At->second != Origin.NativeInstruction.Address)
       return invalid("machine region has conflicting original addresses");
+    if (Expected.EntryReturnSlot &&
+        Origin.NativeInstruction.Control == LowInstructionControl::Return &&
+        Origin.NativeInstruction.ControlFlags ==
+            LowInstructionControlFlag::Return &&
+        Origin.NativeInstruction.Immediate.value_or(0) == 0)
+      Plan.OuterReturns.insert(Origin.ResidualAddress);
   }
   for (const auto &Exit : Result.ExternalExits) {
     if (!Exit.MachineExit)

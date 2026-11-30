@@ -1598,6 +1598,7 @@ int main(void) {
 #include "InterpreterMachineRegionSegmentedSourceTests.inc"
 #include "InterpreterMachineRegionKernelSourceTests.inc"
 #include "InterpreterMachineRegionMXCSRSourceTests.inc"
+#include "InterpreterMachineRegionEntryReturnSourceTests.inc"
 #include "InterpreterMachineRegionEntryObjectTests.inc"
 #include "InterpreterMachineRegionTrapTests.inc"
 // clang-format on
