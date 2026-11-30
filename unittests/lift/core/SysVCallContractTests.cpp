@@ -4357,6 +4357,120 @@ TEST(SysVCallContract, AForwarderReadsItsCalleesPairBeforeReturningIt) {
   EXPECT_NE(Source.find("__int128 viewtail("), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, APairReadOnlyPastItsCallsBlockIsItsCallees) {
+  // joined keeps pairof's pair in R14:R15 and reads nullpair's RAX:RDX only
+  // after a join, where they reach it through PHIs; reader shows both
+  // callees return their pairs.  cmp4's operands are nullpair's pair and
+  // then pairof's, as the join passes them.
+  constexpr va_t PairOf = Text, NullPair = Text + 0x10, Cmp4 = Text + 0x20,
+                 Joined = Text + 0x40, Reader = Text + 0x90;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x8B, 0x07,                               // pairof: mov rax,[rdi]
+      0x48, 0x8B, 0x57, 0x08,                         // mov rdx,[rdi+0x8]
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x8B, 0x47, 0x10,                   // nullpair: mov rax,[rdi+0x10]
+      0x48, 0x8B, 0x57, 0x18,                   // mov rdx,[rdi+0x18]
+      0xC3,                                     // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x89, 0xF8,                         // cmp4: mov rax,rdi
+      0x48, 0x29, 0xD0,                         // sub rax,rdx
+      0x48, 0xC1, 0xE0, 0x04,                   // shl rax,0x4
+      0x48, 0x29, 0xCE,                         // sub rsi,rcx
+      0x48, 0x01, 0xF0,                         // add rax,rsi
+      0xC3,                                     // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x41, 0x56,                               // joined: push r14
+      0x41, 0x57,                               // push r15
+      0x53,                                     // push rbx
+      0x48, 0x89, 0xFB,                         // mov rbx,rdi
+      0x85, 0xF6,                               // test esi,esi
+      0x74, 0x15,                               // je joined+0x21
+      0xE8, 0xAF, 0xFF, 0xFF, 0xFF,             // call pairof
+      0x49, 0x89, 0xC6,                         // mov r14,rax
+      0x49, 0x89, 0xD7,                         // mov r15,rdx
+      0x48, 0x89, 0xDF,                         // mov rdi,rbx
+      0xE8, 0xB1, 0xFF, 0xFF, 0xFF,             // call nullpair
+      0xEB, 0x16,                               // jmp joined+0x37
+      0x41, 0xBE, 0x05, 0x00, 0x00, 0x00,       // mov r14d,0x5
+      0x41, 0xBF, 0x06, 0x00, 0x00, 0x00,       // mov r15d,0x6
+      0xB8, 0x07, 0x00, 0x00, 0x00,             // mov eax,0x7
+      0xBA, 0x08, 0x00, 0x00, 0x00,             // mov edx,0x8
+      0x48, 0x89, 0xD6,                         // mov rsi,rdx
+      0x4C, 0x89, 0xF9,                         // mov rcx,r15
+      0x4C, 0x89, 0xF2,                         // mov rdx,r14
+      0x48, 0x89, 0xC7,                         // mov rdi,rax
+      0xE8, 0x98, 0xFF, 0xFF, 0xFF,             // call cmp4
+      0x5B,                                     // pop rbx
+      0x41, 0x5F,                               // pop r15
+      0x41, 0x5E,                               // pop r14
+      0xC3,                                     // ret
+      0xCC, 0xCC,                               // padding
+      0x53,                                     // reader: push rbx
+      0x48, 0x89, 0xFB,                         // mov rbx,rdi
+      0xE8, 0x67, 0xFF, 0xFF, 0xFF,             // call pairof
+      0x48, 0x01, 0xD0,                         // add rax,rdx
+      0x48, 0x89, 0xDF,                         // mov rdi,rbx
+      0x48, 0x89, 0xC3,                         // mov rbx,rax
+      0xE8, 0x69, 0xFF, 0xFF, 0xFF,             // call nullpair
+      0x48, 0x01, 0xD0,                         // add rax,rdx
+      0x48, 0x01, 0xD8,                         // add rax,rbx
+      0x5B,                                     // pop rbx
+      0xC3                                      // ret
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{PairOf, "pairof"},
+                                           {NullPair, "nullpair"},
+                                           {Cmp4, "cmp4"},
+                                           {Joined, "joined"},
+                                           {Reader, "reader"}},
+                                          {});
+  const std::string Source =
+      liftEntries(Img, {PairOf, NullPair, Cmp4, Joined, Reader});
+  const std::string Body = body(Source, "joined");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("= nullpair("), std::string::npos) << Source;
+  EXPECT_NE(Body.find("= pairof("), std::string::npos) << Source;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, ACallReadWiderThanItsRecordsFieldKeepsItsResult) {
+  // reader shows small returns its record in EAX and RDX; storer stores all
+  // of RAX after its call and reads RDX past the call's block.  That call
+  // stays as it is: no field covers the eight bytes storer reads, which
+  // still read the call's result rather than nothing at all.
+  constexpr va_t Small = Text, Reader = Text + 0x10, Storer = Text + 0x20;
+  const std::vector<uint8_t> Code = {
+      0x8B, 0x07,             // small: mov eax,DWORD PTR [rdi]
+      0x48, 0x8B, 0x57, 0x08, // mov rdx,[rdi+0x8]
+      0xC3,                   // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xE8, 0xEB, 0xFF, 0xFF, 0xFF, // reader: call small
+      0x89, 0xC1,                   // mov ecx,eax
+      0x48, 0x01, 0xD1,             // add rcx,rdx
+      0x48, 0x89, 0xC8,             // mov rax,rcx
+      0xC3,                         // ret
+      0xCC, 0xCC,                   // padding
+      0x53,                         // storer: push rbx
+      0x48, 0x89, 0xF3,             // mov rbx,rsi
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call small
+      0x48, 0x89, 0x03,             // mov [rbx],rax
+      0x48, 0x85, 0xDB,             // test rbx,rbx
+      0x74, 0x04,                   // je storer+0x15
+      0x48, 0x89, 0x53, 0x08,       // mov [rbx+0x8],rdx
+      0x5B,                         // pop rbx
+      0xC3                          // ret
+  };
+  const BinaryImage Img = makeImportImage(
+      Code, {{Small, "small"}, {Reader, "reader"}, {Storer, "storer"}}, {});
+  const std::string Source = liftEntries(Img, {Small, Reader, Storer});
+  const std::string Body = body(Source, "storer");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("small("), std::string::npos) << Source;
+  EXPECT_EQ(Body.find("has no definition"), std::string::npos) << Source;
+}
+
 TEST(SysVCallContract, AByteWrittenAfterACallIsAllAFunctionReturns) {
   // Each function calls g (or scratch), then writes AL before it returns:
   // a byte load, a `sete`, and a load after the calls of two paths join.

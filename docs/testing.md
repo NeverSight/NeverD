@@ -9790,6 +9790,9 @@ below a canary check, while a function that zeroes RDX after the check gives
 its callee no pair. `AForwarderReadsItsCalleesPairBeforeReturningIt` stores
 through the result before returning it, and tail-calls after reading RDX and
 then EDX, so the call clobbers a narrower view of RDX: neither reads a trap.
+`APairReadOnlyPastItsCallsBlockIsItsCallees` reads a callee's pair only after
+a join; `ACallReadWiderThanItsRecordsFieldKeepsItsResult` stores all of RAX
+where the record's first field is EAX, which keeps the call's result defined.
 `body` finds a function's definition, not its declaration, and
 `AProgramsOwnErrReturnsToTheCodeAfterItsCall` gives its `err` a store, so no
 consumer may drop the call as one that does nothing.

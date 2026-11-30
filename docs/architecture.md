@@ -6107,6 +6107,13 @@ and its clobbers', so code between the call and the return reads the result
 (`p = g(x); p->n = 0; return p;`); a narrower view of a field register takes
 the field's low bytes ahead of the field, which stays the register's last
 write for the return.
+On x86-64 every other direct call of a function with a register record returns
+it as well (`materializeRecordCallSites`), so a caller that reads the results
+past the call's block or through a PHI reads them: the LowToMed remodel sees
+reads in the call's own block only, and `jv_cmp`'s `jv_null()` before a join
+left its RDX as what the call clobbered. A call whose result register is no
+field of the record, such as an eight-byte read of RAX where the record's
+first field is EAX, keeps its form, since no field defines that read.
 A function that returns a float holds one at every return. Where some path
 to a return leaves in the vector return register what a call to a function
 of this image that returns no float left there, the function returns none

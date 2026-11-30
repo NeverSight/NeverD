@@ -210,6 +210,39 @@ typed call argument printed.
     now pass 0 for it instead of a trap, but the declaration still lists
     the flag; decide whether a name-matched declaration may add parameters
     a complete body never reads.
+- Register records (x86-64 struct returns in RAX:RDX), after the
+  forwarder, rewire and call-site work of 2026-11-30:
+  - a call whose 8-byte RAX output is read where the callee's record has a
+    4-byte EAX or 1-byte AL first field (D `(int, T*)` pairs, Rust
+    `(bool, T)`) is left unremodeled by `materializeRecordCallSites`, since
+    no field defines the wide read: its RDX read past the call's block stays
+    what the call clobbered. Give such a call the field's low bytes for
+    narrower views and leave only the wider read unknown;
+  - AArch64's `materializeKnownStructReturnCallSites` defines a field's
+    narrower clobber views after the field (the RETURN's high-register
+    search then finds the narrow view) and `isTailForwarder` still needs
+    the call and the RETURN adjacent; move it onto `registerRecordExtracts`
+    and `forwardingCallBefore`;
+  - a return that joins two calls' records before a stack protector's check
+    is only right where each call is remodeled at its site; a forwarder
+    whose callee has no record yet gets none from it.
+  - an indirect call's pair whose RDX a later block reads is never
+    remodeled (LowToMed collects fields in the call's block only, and
+    `materializeRecordCallSites` needs a callee with a record): LDC's
+    `TypeInfo.opEquals` compares two virtual `toString()` slices, and the
+    second slice's pointer is a trap (it was the first slice's, wrong code,
+    before the rewire fix). Collect fields from the blocks only the call
+    enters too.
+- Darwin thread-local reads call `_tlv_bootstrap` through the variable's
+  descriptor and use the address it returns in RAX; NeverD declares the call
+  void, so the load through it is a trap (Rust darwin `default_hook` at
+  0x100013A1D). Before the rewire fix the load read an earlier call's pair.
+- jq's calls of its own variadic `jv_string_fmt` pass eight `0.0` vector
+  arguments after `xor eax, eax`: the AL bound covers C library imports and
+  `VectorArgumentCallees`; find why this callee or call misses it.
+- D's `_d_arraybounds_indexp` (the range error raiser) is not inferred to
+  never return, so in DMD's `sliceNumber` every variable past the bounds
+  check carries a `_known` flag and a trap.
 - An unread frame store of an argument register counts as a read unless it
   is at the stack pointer (the alignment-push rule): an unoptimized spill of
   an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps

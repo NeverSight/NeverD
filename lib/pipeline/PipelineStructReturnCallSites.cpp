@@ -144,6 +144,49 @@ std::vector<MedOp> registerRecordExtracts(
   return Extracts;
 }
 
+/// Every direct call of a function of this module whose register record is
+/// proven (MedFunc::MultiReturn) returns that record, wherever its caller
+/// reads the results.  modelCallStructReturn remodels only a call whose own
+/// block reads them, not one whose results reach a PHI or a later block
+/// (`x = c ? g(a) : h(b);`), which then read what the call clobbered.  A
+/// call already remodeled writes a temp; one whose result register is no
+/// field of the record is left alone, since no field defines its reads.
+void materializeRecordCallSites(PipelineResult &Result,
+                                const TargetRegInfo &TRI) {
+  std::map<va_t, const std::vector<MedReturnReg> *> Records;
+  for (const MedFunc &MF : Result.MedFuncs)
+    if (MF.MultiReturn.size() >= 2)
+      Records.emplace(MF.Entry, &MF.MultiReturn);
+  if (Records.empty())
+    return;
+  for (MedFunc &MF : Result.MedFuncs) {
+    std::optional<std::pair<int, int>> Fresh;
+    for (MedBlock &Blk : MF.Blocks)
+      for (size_t I = 0; I < Blk.Ops.size(); ++I) {
+        MedOp &Op = Blk.Ops[I];
+        if (Op.Opcode != NdOp::CALL || Op.NumInputs < 1 ||
+            !Op.Inputs[0].isConst() || Op.Output.Kind != MedVar::Reg ||
+            !Op.Output.Size)
+          continue;
+        const auto It = Records.find(Op.Inputs[0].ConstVal);
+        if (It == Records.end() ||
+            llvm::none_of(*It->second, [&](const MedReturnReg &F) {
+              return F.RegOff == Op.Output.RegOff &&
+                     (F.Size ? F.Size : 8) == Op.Output.Size;
+            }))
+          continue;
+        if (!Fresh)
+          Fresh = freshIdentities(MF);
+        MedVar First;
+        const std::vector<MedOp> Extracts = registerRecordExtracts(
+            MF, Op, *It->second, TRI, Fresh->first, Fresh->second, First);
+        Blk.Ops.insert(Blk.Ops.begin() + I + 1, Extracts.begin(),
+                       Extracts.end());
+        I += Extracts.size();
+      }
+  }
+}
+
 } // namespace
 
 // Materialize the multi-register return at EVERY call site to a known
@@ -171,6 +214,10 @@ std::vector<MedOp> registerRecordExtracts(
 void materializeKnownStructReturnCallSites(const BinaryImage &Img,
                                            PipelineResult &Result) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
+  if (Img.Arch == Arch::X64) {
+    materializeRecordCallSites(Result, TRI);
+    return;
+  }
   if (Img.Arch == Arch::AArch64 && TRI.PointerSize == 8) {
     // All candidate queries precede the insertions below. Index the original
     // occurrences once; no pointer is used after call-site materialization.
