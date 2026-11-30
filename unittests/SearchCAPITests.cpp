@@ -3,10 +3,11 @@
 
 #include "neverd/sdk/NeverDCAPI.h"
 
+#include "llvm/ADT/SmallString.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 
-#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -23,12 +24,9 @@ protected:
   neverd_session_t Session = nullptr;
   std::filesystem::path Directory;
   void SetUp() override {
-    Directory =
-        std::filesystem::temp_directory_path() /
-        ("neverd-search-" +
-         std::to_string(
-             std::chrono::steady_clock::now().time_since_epoch().count()));
-    ASSERT_TRUE(std::filesystem::create_directory(Directory));
+    llvm::SmallString<128> Temp;
+    ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("neverd-search", Temp));
+    Directory = std::u8string(Temp.begin(), Temp.end());
     Session = neverd_session_create();
     ASSERT_NE(Session, nullptr);
   }

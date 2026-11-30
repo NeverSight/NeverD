@@ -281,8 +281,7 @@ TEST(HighCSourceCalls, AViewOfAVoidCallThatNeverReturnsIsTheCall) {
   OS.flush();
   EXPECT_NE(Source.find("    fail();\n"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("(fail())"), std::string::npos) << Source;
-  source_call_execution_test::checkSyntax(Source,
-                                          {"--target=x86_64-linux-gnu"});
+  source_call_execution_test::checkSyntax(Source);
 }
 
 TEST(HighCSourceCalls, AHeaderVoidRoutineGivesNoValue) {
@@ -322,8 +321,7 @@ TEST(HighCSourceCalls, AHeaderVoidRoutineGivesNoValue) {
   OS.flush();
   EXPECT_NE(Source.find("    free("), std::string::npos) << Source;
   EXPECT_EQ(Source.find("= free("), std::string::npos) << Source;
-  source_call_execution_test::checkSyntax(Source,
-                                          {"--target=x86_64-linux-gnu"});
+  source_call_execution_test::checkSyntax(Source);
 }
 
 TEST(HighCSourceCalls, NarrowUnknownCopiesTrapOnlyWhenObserved) {

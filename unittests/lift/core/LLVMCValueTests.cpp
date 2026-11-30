@@ -8589,18 +8589,27 @@ join:
   raw_string_ostream ReferenceOS(Reference);
   Module->print(ReferenceOS, nullptr);
   auto *F = Module->getFunction("cases_reference");
+  // The IR function promises only the low 16 bits. Widen them at the C
+  // boundary so the caller also gets a defined result on Darwin arm64.
+  Reference += R"ir(
+define i32 @cases_reference_word(i32 %selector, i32 %value) {
+  %low = call i16 @cases_reference(i32 %selector, i32 %value)
+  %word = zext i16 %low to i32
+  ret i32 %word
+}
+)ir";
   F->setName("cases_projected");
   std::string Source;
   raw_string_ostream OS(Source);
   ASSERT_TRUE(neverd::LLVMCEmitter().emit(*Module, OS));
   Source += R"c(
-extern uint16_t cases_reference(uint32_t, uint32_t);
+extern uint32_t cases_reference_word(uint32_t, uint32_t);
 int main(void) {
   uint32_t seed = 1;
   for (uint32_t selector = 0; selector < 4; ++selector)
     for (unsigned i = 0; i < 256; ++i) {
       seed = seed * 1103515245u + 12345u;
-      if (cases_projected(selector, seed) != cases_reference(selector, seed))
+      if (cases_projected(selector, seed) != cases_reference_word(selector, seed))
         return 1;
     }
   return 0;

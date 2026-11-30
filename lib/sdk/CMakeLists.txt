@@ -196,6 +196,13 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
             set(_neverd_python_host "$<LINK_LIBRARY:neverd_delay_init,Python3::Python>")
         endif()
     endif()
+    if(WIN32 AND _neverd_python_type STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET neverd_shared POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:Python3::Python>" "$<TARGET_FILE_DIR:neverd_shared>"
+            COMMENT "Staging the embedded CPython runtime DLL next to NeverD"
+            VERBATIM)
+    endif()
     target_link_libraries(neverd_shared PRIVATE ${_neverd_python_host})
     target_compile_definitions(neverd_shared PRIVATE
         NEVERD_ENABLE_PYTHON_PLUGINS=1

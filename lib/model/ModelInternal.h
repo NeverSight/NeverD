@@ -57,6 +57,7 @@ std::string encodeReport(const Json &Report);
 Json parseObject(std::string_view Data, Budget &B);
 void validName(std::string_view S);
 fs::path utf8Path(std::string_view Name);
+std::string packagePathUTF8(const fs::path &Relative);
 fs::path memberPath(const fs::path &Root, const fs::path &Relative);
 struct File {
   fs::path Root, Relative;

@@ -158,12 +158,13 @@ void compileSourceAndRun(const std::string &Source, size_t MaxSourceBytes,
   for (const char *Opt : {"-O0", "-O2"}) {
     SCOPED_TRACE(Opt);
     std::string Error;
-    const llvm::SmallVector<llvm::StringRef, 12> Args{
+    llvm::SmallVector<llvm::StringRef, 12> Args{
         Compiler, "-std=c11", Opt, "-fsanitize=undefined",
         // Decompiled C is built as its prelude says: for a target with
         // unaligned access, without strict aliasing.
         "-fno-sanitize=alignment", "-fno-strict-aliasing",
         "-fno-sanitize-recover=all", SourcePath, "-o", BinaryPath};
+    neverd::test::appendHostCLinkFlags(Args);
     // A large graph with its checks takes macOS's slower hosted runner over
     // 30 s to build. The bound only has to catch a hang.
     int Status = llvm::sys::ExecuteAndWait(Compiler, Args, std::nullopt,

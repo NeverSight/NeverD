@@ -63,6 +63,10 @@ void validName(std::string_view S) {
 fs::path utf8Path(std::string_view Name) {
   return fs::path(std::u8string(Name.begin(), Name.end()));
 }
+std::string packagePathUTF8(const fs::path &Relative) {
+  const auto Name = Relative.generic_u8string();
+  return std::string(Name.begin(), Name.end());
+}
 fs::path memberPath(const fs::path &Root, const fs::path &Relative) {
   if (Relative.empty() || Relative.has_root_path())
     throw Error("absolute or empty member path");
@@ -384,7 +388,7 @@ std::string scan(const fs::path &Input, const Options &O) {
       Partial |= P->GapCount != 0;
       Review |= P->ReviewCount != 0;
       auto Data = publish(*P, O);
-      auto Relative = pathToUTF8(P->Root.lexically_relative(Root));
+      auto Relative = packagePathUTF8(P->Root.lexically_relative(Root));
       Data["relative_root"] = Relative == "." ? "" : Relative + "/";
       Report["packages"].push_back(std::move(Data));
     }
