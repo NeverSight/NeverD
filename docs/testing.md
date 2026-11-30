@@ -487,6 +487,11 @@ forms against original KVM instructions under legacy paging and PAE. It covers
 code/address/operand widths, all CPLs, direction, upper-word preservation,
 index wrap, segment overrides, zero counts, conditional termination, exact
 segment/page/alignment faults, retained progress and original PTE repair/IRET.
+The overlapping MOVS test checks all 256 operand bytes against an independent
+element-by-element copy. It also checks the complete KVM memory image across
+the grid. An EPYC 9V45 produced eight-byte groups for forward 16-bit addresses
+in this fixture. The test records cases with this result separately from
+elementwise CPU comparisons.
 Bind `NEVERD_TEST_LEGACY_ALIGNMENT=before` for its competing-alignment matrix
 on the qualified P/E cores; other processors need their own measured profile.
 IRQ/NMI tests use real injection windows and replay only the observed count
