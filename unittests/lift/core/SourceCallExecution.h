@@ -90,5 +90,14 @@ inline void checkSyntax(const std::string &Source,
   compileSource(Source, ExtraArguments, false);
 }
 
+static inline void checkPosixSyntax(const std::string &Source) {
+#ifdef NEVERD_TEST_LINUX_X64_SYSROOT
+  checkSyntax(Source, {"--target=x86_64-linux-gnu",
+                       "--sysroot=" NEVERD_TEST_LINUX_X64_SYSROOT});
+#else
+  checkSyntax(Source);
+#endif
+}
+
 } // namespace source_call_execution_test
 #endif

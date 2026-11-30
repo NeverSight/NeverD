@@ -572,7 +572,7 @@ TEST(SysVCallContract, LinuxSyscallImportsKeepTheirStackArgumentWhenRead) {
         EXPECT_EQ(Depth, 0u) << Caller;
         EXPECT_EQ(Count, C.Count) << Caller;
         if (C.Number == 9) {
-          source_call_execution_test::checkSyntax(Source);
+          source_call_execution_test::checkPosixSyntax(Source);
           // This is host scalar-C execution with an independent provider,
           // not native x64 execution or an actual kernel call.
           // The module may place an import-cell global between a forward

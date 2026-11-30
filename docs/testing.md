@@ -6203,10 +6203,12 @@ the functions it saw. Train on inputs other than those a benchmark measures.
 
 ## Configure a test build
 
-The HighC pointer projection tests compile C that uses POSIX library
-declarations. On Windows, building `NeverDCPointerProjectionTests` or
-`NeverDLiftTests` prepares the x86_64 glibc headers and the Linux UAPI headers
-these declarations use. The two pinned Debian packages total about 4 MiB.
+The HighC pointer projection, AAPCS64 and System V call tests compile C that
+uses POSIX library declarations. On Windows, building `NeverDCPointerProjectionTests`,
+`NeverDLiftTests`, `NeverDAAPCS64CallContractTests` or `NeverDSysVCallContractTests`
+prepares the x86_64 glibc headers and the Linux UAPI headers these declarations
+use. The two pinned Debian packages total about 4 MiB. The AAPCS64 floating-record
+test also runs its generated program on Windows with a local `getuid` provider.
 Set `NEVERD_TEST_LINUX_X64_SYSROOT` to an existing x86_64 glibc sysroot for
 an offline build or to run the same target checks on another host.
 
