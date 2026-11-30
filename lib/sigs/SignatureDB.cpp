@@ -58,6 +58,11 @@ namespace {
 #define NEVERD_SIGS_FILE_VALUE(Name, Value) constexpr unsigned Name = Value;
 #include "SignatureFiles.def"
 
+std::string patternFileKey(const std::filesystem::path &Path) {
+  const auto Name = Path.generic_u8string();
+  return {Name.begin(), Name.end()};
+}
+
 /// One source's pattern lines, parsed, and the bytes their modules keep.
 struct ParsedSource {
   std::vector<PatternChunk> Chunks;
@@ -143,7 +148,7 @@ llvm::Error SignatureDB::loadFile(const std::filesystem::path &Path) {
 
   if (Ext == PatternExtension || Ext == NativePatternExtension) {
     SigSource Src;
-    Src.Path = pathToUTF8(Path);
+    Src.Path = patternFileKey(Path);
     Src.LibraryName = libraryName(Path);
     const std::optional<SignatureCache::SourceIdentity> Identity =
         Cache ? SignatureCache::identify(Path) : std::nullopt;
@@ -466,7 +471,7 @@ SignatureDB::loadFiles(const std::vector<std::filesystem::path> &PatFiles) {
   NewSources.reserve(PatFiles.size());
   for (size_t I = 0; I < PatFiles.size(); ++I) {
     SigSource Source;
-    Source.Path = pathToUTF8(PatFiles[I]);
+    Source.Path = patternFileKey(PatFiles[I]);
     Source.LibraryName = libraryName(PatFiles[I]);
     Source.ModuleStart = NewModules.size();
     if (Cached[I]) {
