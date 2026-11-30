@@ -28,7 +28,7 @@ constexpr uint32_t ReplaceHigh = 0x00100593; // li a1,1
 } // namespace cycle_fixture
 
 namespace vmx_fixture {
-enum class Operation { Add, Sub, AddCarry, SubCarry };
+enum class Operation { Add, Sub, AddCarry, SubCarry, UMin, UMax };
 struct VectorBinary {
   uint32_t Word;
   unsigned Dst, A, B, LaneBytes;
@@ -60,6 +60,13 @@ constexpr VectorBinary Operations[] = {
     {0x10431580, 2, 3, 2, 4, Operation::SubCarry},    // vsubcuw v2,v3,v2
     {0x1000fd80, 0, 0, 31, 4, Operation::SubCarry},   // vsubcuw v0,v0,v31
     {0x13fffd80, 31, 31, 31, 4, Operation::SubCarry}, // vsubcuw v31,v31,v31
+    {0x10431202, 2, 3, 2, 1, Operation::UMin},        // vminub v2,v3,v2
+    {0x10431242, 2, 3, 2, 2, Operation::UMin},        // vminuh v2,v3,v2
+    {0x10431282, 2, 3, 2, 4, Operation::UMin},        // vminuw v2,v3,v2
+    {0x10431002, 2, 3, 2, 1, Operation::UMax},        // vmaxub v2,v3,v2
+    {0x10431042, 2, 3, 2, 2, Operation::UMax},        // vmaxuh v2,v3,v2
+    {0x10431082, 2, 3, 2, 4, Operation::UMax},        // vmaxuw v2,v3,v2
+    {0x13fffa82, 31, 31, 31, 4, Operation::UMin},     // vminuw v31,v31,v31
 };
 // Expected byte for v3=0xcc and v2=0xaa. All forms write v2.
 struct LogicalForm {
@@ -88,6 +95,8 @@ constexpr uint32_t Other[] = {
     0x10431640, // vsubuhs
     0x10431680, // vsubuws
     0x104314c0, // vsubudm (doubleword lanes)
+    0x10431302, // vminsb (signed lanes)
+    0x104310c2, // vmaxud (doubleword lanes)
     0x10431584, // vnand
     0x10431544, // vorc
     0x10431684, // veqv

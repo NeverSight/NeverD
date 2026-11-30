@@ -38,6 +38,10 @@ NEVERD_RISCV_OPCODE(Brev8, 0x68705013)
 NEVERD_RISCV_OPCODE(Zip, 0x08f01013)
 NEVERD_RISCV_OPCODE(Unzip, 0x08f05013)
 
+// Register forms also used by Zcb expansion.
+NEVERD_RISCV_OPCODE(Mul, 0x02000033)
+NEVERD_RISCV_OPCODE(AddUW, 0x0800003b)
+
 // Zicond 1.0 register forms, excluding rd, rs1 and rs2.
 NEVERD_RISCV_OPCODE(CzeroEqz, 0x0e005033)
 NEVERD_RISCV_OPCODE(CzeroNez, 0x0e007033)
