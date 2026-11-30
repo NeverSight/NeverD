@@ -6087,6 +6087,13 @@ by the double it left in XMM0, and the return contracts read such a return
 as showing the function means no value. The guard is found at `%fs:0x28` on
 x86-64 and `%gs:0x14` on i386, where the C libraries of Linux and Android
 keep it.
+A call remodeled to return a record in registers (`modelCallStructReturn`)
+hands each field to the reads after it until the next call that returns in or
+clobbers the field's register (`callClobbersRegister`), in the call's block
+and in the blocks only it enters. The rewire went past that call into the
+block's successors and their PHIs: jq returned `jv_number(...)` where it
+returns `jv_array_set(t, 5, jv_number(...))` from below its stack protector's
+check, and `jv_cmp(jv_null(), jv_copy(a))` compared the copy with itself.
 A function that returns a float holds one at every return. Where some path
 to a return leaves in the vector return register what a call to a function
 of this image that returns no float left there, the function returns none

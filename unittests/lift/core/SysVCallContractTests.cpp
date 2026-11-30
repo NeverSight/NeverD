@@ -4289,6 +4289,81 @@ TEST(SysVCallContract, AByteWrittenAfterACallIsAllAFunctionReturns) {
   EXPECT_NE(Source.find("void scratch("), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, ACallAfterAPairEndsTheReadsOfWhatItClobbers) {
+  // handsback passes pairof's RAX:RDX pair to takes2 and returns takes2's
+  // RAX from another block; afterlen calls malloc in a later block and then
+  // reads RDX, which malloc clobbers.  Neither reads pairof's pair there.
+  constexpr va_t PairOf = Text, Takes2 = Text + 0x10, HandsBack = Text + 0x20,
+                 AfterLen = Text + 0x50, MallocStub = Text + 0x80;
+  const std::vector<uint8_t> Code =
+      {
+          0x48, 0x89, 0xF8, // pairof: mov rax,rdi
+          0x48, 0x89, 0xF2, // mov rdx,rsi
+          0xC3,             // ret
+          0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+          0x48, 0x8D, 0x04, 0x37, // takes2: lea rax,[rdi+rsi*1]
+          0xC3,                   // ret
+          0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+          0xCC, 0xCC,                   // padding
+          0x53,                         // handsback: push rbx
+          0x48, 0x89, 0xD3,             // mov rbx,rdx
+          0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call pairof
+          0x48, 0x89, 0xC7,             // mov rdi,rax
+          0x48, 0x89, 0xD6,             // mov rsi,rdx
+          0xE8, 0xDC, 0xFF, 0xFF, 0xFF, // call takes2
+          0x48, 0x85, 0xDB,             // test rbx,rbx
+          0x74, 0x02,                   // je handsback+0x1b
+          0x5B,                         // pop rbx
+          0xC3,                         // ret
+          0xB8, 0x07, 0x00, 0x00, 0x00, // mov eax,0x7
+          0x5B,                         // pop rbx
+          0xC3,                         // ret
+          0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+          0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+          0x53,                         // afterlen: push rbx
+          0xE8, 0xAA, 0xFF, 0xFF, 0xFF, // call pairof
+          0x48, 0x89, 0xC3,             // mov rbx,rax
+          0x48, 0x89, 0xD7,             // mov rdi,rdx
+          0x48, 0x85, 0xDB,             // test rbx,rbx
+          0x74, 0x0A,                   // je afterlen+0x1b
+          0xE8, 0x1A, 0x00, 0x00, 0x00, // call lenstub
+          0x48, 0x01, 0xD0,             // add rax,rdx
+          0x5B,                         // pop rbx
+          0xC3,                         // ret
+          0x31, 0xC0,                   // xor eax,eax
+          0x5B,                         // pop rbx
+          0xC3,                         // ret
+          0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+          0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+          0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC // malloc's stub (makeImportImage)
+      };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{PairOf, "pairof"},
+                                           {Takes2, "takes2"},
+                                           {HandsBack, "handsback"},
+                                           {AfterLen, "afterlen"}},
+                                          {{MallocStub, "malloc"}});
+  const std::string Source =
+      liftEntries(Img, {PairOf, Takes2, HandsBack, AfterLen});
+  const std::string Hands = body(Source, "handsback");
+  const size_t Assign = Hands.find(" = takes2(");
+  ASSERT_NE(Assign, std::string::npos) << Source;
+  const size_t Name = Hands.find_last_of(" \n", Assign - 1) + 1;
+  EXPECT_NE(Hands.find("return " + Hands.substr(Name, Assign - Name) + ";"),
+            std::string::npos)
+      << Source;
+  const std::string After = body(Source, "afterlen");
+  const size_t Call = After.find("malloc(");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  const size_t Return = After.find("return", Call);
+  ASSERT_NE(Return, std::string::npos) << Source;
+  // What malloc left in RDX is no value this code computed.
+  EXPECT_NE(After.substr(Return, After.find(';', Return) - Return)
+                .find("__builtin_trap()"),
+            std::string::npos)
+      << Source;
+}
+
 TEST(SysVCallContract, ADoubleOnlyAMathImportReadsIsTheResult) {
   // value loads *p into XMM0, then EAX takes the flag it stores; check
   // hands value's double back after reloading the flag into EAX, as lua's

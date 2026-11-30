@@ -9782,6 +9782,9 @@ the entry X30 as a parameter the callee never reads: it stays
 load, a `sete` and a load after two paths' calls join: each function returns
 a byte, and a callee that tail-calls a void function on one path returns
 nothing, as nothing reads its result.
+`ACallAfterAPairEndsTheReadsOfWhatItClobbers` passes a pair to a second call
+whose RAX a later block returns, which returns that call's result, and reads
+RDX in a later block after a call of `malloc`, which reads what `malloc` left.
 `body` finds a function's definition, not its declaration, and
 `AProgramsOwnErrReturnsToTheCodeAfterItsCall` gives its `err` a store, so no
 consumer may drop the call as one that does nothing.
