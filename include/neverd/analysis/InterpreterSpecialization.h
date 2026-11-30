@@ -476,7 +476,8 @@ struct SpecializationOptions {
   /// 0xffbf without DAZ, or 0xffff with DAZ. Entry state is arbitrary within
   /// that mask, never a default control word. Every load/write must prove its
   /// reserved bits clear. Memory stores and other floating-point operations
-  /// remain unsupported; source and native proofs lack this state contract.
+  /// remain unsupported. The separate machine-region V4 source interface
+  /// supplies explicit scalar state; native proof still lacks this contract.
   std::optional<uint32_t> X64MXCSRMask;
   /// Raw-only environment domain: these exact ordinary named PE imports have
   /// stable loader bindings, and their callees neither return nor reenter this
