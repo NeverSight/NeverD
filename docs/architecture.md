@@ -23593,7 +23593,15 @@ C can call that name as it is, as a stub of a listed routine is
 it includes declares; a routine the tables list stays the header's. glibc's
 `__isoc23_sscanf`, which `_GNU_SOURCE` makes of `sscanf` from glibc 2.38 on,
 is one: called as gawk's stub, the calls kept the stub's own two parameters
-and dropped every pointer they pass. On an identified Linux image, a known `syscall`
+and dropped every pointer they pass.
+On a PE image, a function named like an MSVC special member (`Counter_dtor`,
+`Counter_ctor`, `_assign`) that the unit only calls is declared by its
+synthetic prototype, whose `this` points to the class record, declared
+incomplete. One the unit defines takes the parameters its definition
+declares: HighC neither casts an argument to the synthetic `this` nor types
+the local passed to it as one. GCC's MinGW C++ probes define such members
+with the integer parameter their lift recovers, and the casts named a record
+nothing declared, so the output did not compile. On an identified Linux image, a known `syscall`
 selector refines the bound through the same architecture-specific argument
 table as direct supervisor-call lowering. Complete finite selector sets use
 their largest bound; unknown selectors and other operating systems retain

@@ -191,17 +191,16 @@ typed call argument printed.
   returned value of 35 images' functions whose newest return-register write
   sat two blocks above the return (Ada's `return 3`, Rust's `write_fmt`
   error, Go's `internal/abi.Name.Name` pointer), and `9a3c03a644` keeps the
-  code after gawk's own `err` calls in HighC and LLVM C. Of the 608 images,
-  538 outputs compile; 63 of the 70 others are the check's environment.
+  code after gawk's own `err` calls in HighC and LLVM C. The next commit
+  stopped casting arguments of the special members GCC's MinGW C++ probes
+  define (`CleanupCounter_ctor`) to the MSVC synthetic `this` record nothing
+  declared. Of the 608 images, 541 outputs compile; 63 of the 67 others are
+  the check's environment.
   Windows ARM outputs compile against the x86-64
   MinGW headers with `--target=aarch64-w64-windows-gnu` or
   `thumbv7-w64-windows-gnu` (`-isystem` the x86-64 include directory; select
   those targets only for ARM images). What still
   does not compile, by first error:
-  - A call casts its argument to the pointer type the callee's DWARF
-    parameter has, a C++ class (`(CxxEhSharedError*)`, `(CleanupCounter*)`),
-    while nothing declares the record (MinGW C++ probes and
-    `libcxx_eh_shared`, o0 and o2).
   - An Itanium try's body code still lands after its region (the region now
     prints empty there, with no jump; `019b495052`): the clang -O0 C++
     probes' `cxx_eh_probe_return_from_try`.
