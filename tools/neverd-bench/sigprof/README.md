@@ -157,6 +157,11 @@ launches. Specific SDK operations require a separate loader measurement.
 The stock CLI provides the full-command P95 in both modes. The accounting
 probe requires a single thread throughout initialization.
 
+To investigate a large entry read, find the marked launches with the same
+round and pair number. Check both A/B arms and any A/A controls, then count
+the other marked launches with nonzero reads. For those same processes,
+`main_ms` times the call to `main` after the observer releases the entry probe.
+
 Use `--entry-files` to sample the SDK and the private executable before spawn
 and again while the child is blocked at entry. Add `LABEL=PATH` arguments for
 other mapped files, including each verified shared-cache subfile. The setup

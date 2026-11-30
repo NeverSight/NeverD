@@ -182,6 +182,8 @@ executed on each path before updating assembly expectations.
      interleave A/B pairs with an identical-binary A/A control on its own two
      inodes. This keeps both primary SDKs equally exposed. Attribute time before,
      inside and after `main` on the same slow launches.
+     For an entry read spike, check its matched launches and any A/A copies
+     sampled in the same round and pair. Count nonzero reads in the other probes.
      If the tail precedes `main`, use `--entry-counters` to bound CPU time,
      runnable wait and the remaining interval on those launches. Check page-ins
      and bytes read alongside an independent SDK load probe. Segment mapping,
