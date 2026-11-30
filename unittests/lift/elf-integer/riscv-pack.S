@@ -28,6 +28,7 @@ eval:
  save zip,a1
  save unzip,a1
 #endif
+#include "riscv-shared-bits.inc"
  mv a0,a1
  ret
 .size eval,.-eval

@@ -19164,6 +19164,10 @@ singletons under the same reachable predicate. A complete masked domain is
 omitted as an unconstrained factor only after the shared bit-origin proof
 establishes independence from the predicate and all other columns. Marginal
 domains alone never authorize a Cartesian-product assumption.
+Overlapping producer bit demands retain their individual masks as bounded
+projection candidates even when their union requests a full address. Only an
+exhaustively proved finite masked domain enters a context; the union still
+drives dependency discovery, and an unproved address remains unknown.
 
 `SpecializationControlTargetHint` supplies sorted candidate values at one
 physical indirect transfer, including a native return. It is a precision

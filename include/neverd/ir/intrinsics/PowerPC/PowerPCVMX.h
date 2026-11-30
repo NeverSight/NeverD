@@ -15,7 +15,17 @@
 #include <optional>
 
 namespace neverd::ppc {
-enum class VMXOperation : uint8_t { Add, Sub, AddCarry, SubCarry };
+enum class VMXOperation : uint8_t {
+  Add,
+  Sub,
+  AddCarry,
+  SubCarry,
+  And,
+  AndComplement,
+  Or,
+  Xor,
+  Nor
+};
 
 struct VMXBinaryForm {
   uint8_t LaneBytes;

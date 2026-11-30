@@ -26578,6 +26578,11 @@ source but do not qualify privileged execution.
 
 `InterpreterSpecialization.AlignmentProducersPrecedeWideGuardContexts` / `RuntimeValidityStillRefinesAnEnclosingGuard`: The alignment regressions compare an independent arithmetic oracle across both alignment paths, every low-bit residue, wide counts, threshold outcomes and unsigned wraparound. They also require refusal of a misaligned loop, continued enclosing-guard refinement when producers stall, and exact/one-short operation and query budgets. These checks establish neither ordinary source ABI recovery nor native fault behavior.
 
+`InterpreterSpecialization.AlignmentNarrowDemandSurvivesFullAddressDemand`
+checks that a full address request does not erase a proved low-bit alignment
+demand. It runs the residual against concrete inputs and requires complete
+specialization with both producer hints present.
+
 ReadPrefetch regressions check exact bytes and operand metadata, separate
 undefined-output and opaque-bank receipts, malformed scalar contracts and
 modified raw receipts. Both C routes retain all four hints and repeated
