@@ -1273,14 +1273,14 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
         Check(Word, false);
       Check(zicond_fixture::Eqz, C.Zicond);
       Check(zicond_fixture::Nez, C.Zicond);
-      Check(0x20b52533, C.Zba);         // sh1add a0,a0,a1
+      Check(0x20b52533, C.Zba);           // sh1add a0,a0,a1
       Check(0x60b51533, C.Zbb || C.Zbkb); // rol a0,a0,a1
-      Check(0x28b51533, C.Zbs);         // bset a0,a0,a1
-      Check(0x02b50533, C.Multiply);    // mul a0,a0,a1
-      Check(0x02b54533, C.Divide);      // div a0,a0,a1
-      Check(0x00b5252f, C.Amo);         // amoadd.w a0,a1,(a0)
-      Check(0x1005252f, C.Reservation); // lr.w a0,(a0)
-      Check(0x18b5252f, C.Reservation); // sc.w a0,a1,(a0)
+      Check(0x28b51533, C.Zbs);           // bset a0,a0,a1
+      Check(0x02b50533, C.Multiply);      // mul a0,a0,a1
+      Check(0x02b54533, C.Divide);        // div a0,a0,a1
+      Check(0x00b5252f, C.Amo);           // amoadd.w a0,a1,(a0)
+      Check(0x1005252f, C.Reservation);   // lr.w a0,(a0)
+      Check(0x18b5252f, C.Reservation);   // sc.w a0,a1,(a0)
       EXPECT_EQ(Img->isFunctionEntryCandidateAt(File.Entry + 2), C.Compressed);
 
       PipelineOptions Options;
