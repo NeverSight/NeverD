@@ -13,9 +13,58 @@
 #include "llvm/Support/raw_ostream.h"
 
 namespace source_call_execution_test {
+
+inline int
+compileProgram(llvm::SmallVectorImpl<llvm::StringRef> &Arguments,
+               llvm::StringRef Source, llvm::StringRef Binary,
+               llvm::ArrayRef<std::optional<llvm::StringRef>> Redirects,
+               unsigned Timeout, std::string &Error, bool NeedsCallerFrame) {
+  auto Invoke = [&](llvm::ArrayRef<llvm::StringRef> Args) {
+    return llvm::sys::ExecuteAndWait(Args.front(), Args, std::nullopt,
+                                     Redirects, Timeout, 0, &Error);
+  };
+  if (NeedsCallerFrame)
+    Arguments.push_back("-fno-omit-frame-pointer");
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+  if (NeedsCallerFrame) {
+    // Clang's Win64 SEH lowering ignores the depth of __builtin_frame_address.
+    // Compile the C being compared with Win64's DWARF frame-chain lowering.
+    llvm::SmallString<128> Object(Binary), Driver(Binary);
+    Object += ".obj";
+    Driver += ".entry.c";
+    llvm::FileRemover RemoveObject(Object), RemoveDriver(Driver);
+    llvm::SmallVector<llvm::StringRef, 16> Compile(Arguments.begin(),
+                                                   Arguments.end());
+    Compile.append({"--target=x86_64-w64-windows-gnu", "-fdwarf-exceptions",
+                    "-ffreestanding", "-Dmain=neverd_frame_test", "-c", Source,
+                    "-o", Object});
+    if (int Status = Invoke(Compile))
+      return Status;
+    // Link with the host's CRT and requested sanitizers. Both x64 stack
+    // probe names use the same calling convention and leave RSP unchanged.
+    std::error_code EC;
+    {
+      llvm::raw_fd_ostream Out(Driver, EC);
+      if (EC) {
+        Error = EC.message();
+        return -1;
+      }
+      Out << "int neverd_frame_test(void);\n"
+             "int main(void) { return neverd_frame_test(); }\n";
+    }
+    Compile.assign(Arguments.begin(), Arguments.end());
+    Compile.append({Driver, Object, "-rtlib=compiler-rt", "-Xlinker",
+                    "/alternatename:___chkstk_ms=__chkstk", "-o", Binary});
+    return Invoke(Compile);
+  }
+#endif
+  Arguments.append({Source, "-o", Binary});
+  return Invoke(Arguments);
+}
+
 inline void compileSource(const std::string &Source,
                           llvm::ArrayRef<llvm::StringRef> ExtraArguments,
-                          bool Execute) {
+                          bool Execute, bool NeedsCallerFrame = false) {
 #ifdef NEVERD_TEST_CLANG
   const std::string Compiler = NEVERD_TEST_CLANG;
 #else
@@ -58,12 +107,11 @@ inline void compileSource(const std::string &Source,
   if (llvm::is_contained(ExtraArguments,
                          llvm::StringRef("-fsanitize=undefined")))
     Arguments.push_back("-fno-sanitize=function");
-  Arguments.append({SourcePath, "-o", BinaryPath});
   if (!Execute)
     Arguments.push_back("-fsyntax-only");
   std::string Error;
-  const int Compiled = llvm::sys::ExecuteAndWait(
-      Compiler, Arguments, std::nullopt, Redirects, 30, 0, &Error);
+  const int Compiled = compileProgram(Arguments, SourcePath, BinaryPath,
+                                      Redirects, 30, Error, NeedsCallerFrame);
   auto Errors = llvm::MemoryBuffer::getFile(ErrorPath);
   ASSERT_EQ(Compiled, 0) << Error
                          << (Errors ? (*Errors)->getBuffer().str() : "") << "\n"
@@ -81,8 +129,9 @@ inline void compileSource(const std::string &Source,
 }
 
 inline void compileAndRun(const std::string &Source,
-                          llvm::ArrayRef<llvm::StringRef> ExtraArguments = {}) {
-  compileSource(Source, ExtraArguments, true);
+                          llvm::ArrayRef<llvm::StringRef> ExtraArguments = {},
+                          bool NeedsCallerFrame = false) {
+  compileSource(Source, ExtraArguments, true, NeedsCallerFrame);
 }
 
 inline void checkSyntax(const std::string &Source,
