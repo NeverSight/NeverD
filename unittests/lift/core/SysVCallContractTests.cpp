@@ -4100,6 +4100,103 @@ TEST(SysVCallContract, AnAndOfAComparisonReadsNoUnsetByteOfItsOtherOperand) {
       << Source;
 }
 
+TEST(SysVCallContract, AnUnknownArgumentItsCalleeNeverReadsPassesZero) {
+  // glob_pattern_p is declared as glibc's, `(const char *, int)`, and reads
+  // only its pattern, as bash's own does; callglob calls it after getpid,
+  // which leaves nothing known in ESI.  The unknown quote flag reaches
+  // nothing and passes as zero.  fnmatch reads its flags, which callfn
+  // leaves unknown as well: that operand stays the unknown value.
+  // callframe passes the RBP it was entered with, which nothing defines, as
+  // the flag: that passes as zero too.
+  constexpr va_t GlobPatternP = Text, Fnmatch = Text + 0x10,
+                 CallGlob = Text + 0x20, CallFn = Text + 0x40,
+                 CallFrame = Text + 0x70, Getpid = Text + 0x90;
+  const std::vector<uint8_t> Code = {
+      0x0F, 0xB6, 0x07, // glob_pattern_p: movzx eax,BYTE PTR [rdi]
+      0xC3,             // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, // padding
+      0x89, 0xD0, // fnmatch: mov eax,edx
+      0x03, 0x07, // add eax,DWORD PTR [rdi]
+      0x03, 0x06, // add eax,DWORD PTR [rsi]
+      0xC3,       // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                         // callglob: push rbx
+      0x48, 0x89, 0xFB,             // mov rbx,rdi
+      0xE8, 0x67, 0x00, 0x00, 0x00, // call getpid
+      0x48, 0x89, 0xDF,             // mov rdi,rbx
+      0xE8, 0xCF, 0xFF, 0xFF, 0xFF, // call glob_pattern_p
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC,             // padding
+      0x53,                         // callfn: push rbx
+      0x41, 0x54,                   // push r12
+      0x48, 0x83, 0xEC, 0x08,       // sub rsp,0x8
+      0x48, 0x89, 0xFB,             // mov rbx,rdi
+      0x49, 0x89, 0xF4,             // mov r12,rsi
+      0xE8, 0x3E, 0x00, 0x00, 0x00, // call getpid
+      0x48, 0x89, 0xDF,             // mov rdi,rbx
+      0x4C, 0x89, 0xE6,             // mov rsi,r12
+      0xE8, 0xB3, 0xFF, 0xFF, 0xFF, // call fnmatch
+      0x48, 0x83, 0xC4, 0x08,       // add rsp,0x8
+      0x41, 0x5C,                   // pop r12
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x53,                         // callframe: push rbx
+      0x48, 0x89, 0xFB,             // mov rbx,rdi
+      0xE8, 0x17, 0x00, 0x00, 0x00, // call getpid
+      0x48, 0x89, 0xDF,             // mov rdi,rbx
+      0x48, 0x89, 0xEE,             // mov rsi,rbp
+      0xE8, 0x7C, 0xFF, 0xFF, 0xFF, // call glob_pattern_p
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC // getpid's stub (makeImportImage)
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{GlobPatternP, "glob_pattern_p"},
+                                           {Fnmatch, "fnmatch"},
+                                           {CallGlob, "callglob"},
+                                           {CallFn, "callfn"},
+                                           {CallFrame, "callframe"}},
+                                          {{Getpid, "getpid"}});
+  const auto *Header = types::headerLibrary(types::HeaderLibrary::LinuxX64);
+  ASSERT_NE(Header, nullptr);
+  auto Types = std::make_shared<types::TypeLibrary>(Header->dataModel());
+  types::mergeHeaderTypes(*Types, *Header);
+  EmptyDebug Empty;
+  sdk::LocalTypesDebugContext Debug(
+      Empty, Types,
+      {{GlobPatternP, "int glob_pattern_p(const char *pattern, int quote)"}},
+      nullptr, {types::HeaderLibrary::LinuxX64});
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.OnlyFunctionEntries = {GlobPatternP, Fnmatch, CallGlob, CallFn,
+                                 CallFrame};
+  auto Result = Pipeline().run(Img, Context, Options, &Debug);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  CEmitterOptions EmitOptions;
+  EmitOptions.TheArch = Img.Arch;
+  EmitOptions.Format = Img.Format;
+  EmitOptions.Image = &Img;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, EmitOptions));
+  const std::string Glob = body(Source, "callglob");
+  const std::string Fn = body(Source, "callfn");
+  ASSERT_FALSE(Glob.empty()) << Source;
+  ASSERT_FALSE(Fn.empty()) << Source;
+  EXPECT_EQ(Glob.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(Glob.find(", 0)"), std::string::npos) << Source;
+  EXPECT_NE(Fn.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_EQ(body(Source, "callframe").find("__builtin_trap"), std::string::npos)
+      << Source;
+}
+
 TEST(SysVCallContract, ADoubleOnlyAMathImportReadsIsTheResult) {
   // value loads *p into XMM0, then EAX takes the flag it stores; check
   // hands value's double back after reloading the flag into EAX, as lua's

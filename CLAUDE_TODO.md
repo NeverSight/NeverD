@@ -205,9 +205,11 @@ typed call argument printed.
     path-sensitive constants and makes R8 and R9 parameters; callers then
     pass a trap (0x873E6, 0x8854B, 0x88167);
   - a C library prototype taken by name: bash's own `glob_pattern_p`
-    (1 parameter) gets glibc's `(const char *, int)`, its declared reads
-    make ESI an argument it never reads, and a caller that has nothing in
-    ESI passes `__builtin_trap()` (0xB77E8), which a recompiled bash runs.
+    (1 parameter) gets glibc's `(const char *, int)`, and its declared
+    reads make ESI an argument it never reads. Callers with nothing in ESI
+    now pass 0 for it instead of a trap, but the declaration still lists
+    the flag; decide whether a name-matched declaration may add parameters
+    a complete body never reads.
 - An unread frame store of an argument register counts as a read unless it
   is at the stack pointer (the alignment-push rule): an unoptimized spill of
   an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps

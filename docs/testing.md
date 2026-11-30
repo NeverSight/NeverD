@@ -9766,6 +9766,14 @@ which `sete dl` did not write, its whole 0x12345678.
 while an OR, and an AND with the 0 or 1 ORed with a parameter, keep one.
 `HighCDemandedBytes.AnAndWithAComparisonReadsNoUnsetByte` runs such an AND,
 multiplied so every bit of it is read, against its source on the host.
+`AnUnknownArgumentItsCalleeNeverReadsPassesZero` declares a function as
+glibc's `glob_pattern_p` while its code reads only the pattern: a caller with
+nothing known in ESI passes zero for the flag, as does one that passes the RBP
+nothing defined, and one that leaves `fnmatch`'s flags unknown, which
+`fnmatch` reads, keeps the unknown value.
+`AAPCS64CallContract.AReturnAddressStaysAnArgumentItsCalleeNeverReads` passes
+the entry X30 as a parameter the callee never reads: it stays
+`__builtin_return_address(0)`.
 `AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
 where a wrapper returns its integer through a join with a zero and a caller
 tests the wrapper's integer.

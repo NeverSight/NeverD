@@ -9239,7 +9239,18 @@ the flag bits demanded of the REP's flags result. A call operand known on
 some paths only passes zero on the others where the callee is defined in the
 unit, converted, and its body neither names that parameter nor calls through
 a pointer, which passes on whatever the argument registers hold; a callee
-that reads it keeps the failing form. An AArch32 `$d` interval among code is data, bounded
+that reads it keeps the failing form. An operand unknown on every path passes
+zero on the same terms, also for a parameter that only the callee's
+declaration gives it: bash's own `glob_pattern_p` takes glibc's quote flag,
+never reads it, and five of its callers passed a trap for it, and the
+outlined AArch64 sequences of the Rust probes take dozens of parameters their
+code never names (about 10,400 traps over the corpus). A register's entry
+value that C prints as what it holds keeps its text
+(`isMeaningfulEntryRegister`: the return address Go's `chansend` callers pass
+as `callerpc`, the platform register, the caller's frame), and so does an
+argument in a register that also returns an integer, which a callee that
+leaves it alone hands back to its caller (an ARM32 callee returning R1 as
+passed). An AArch32 `$d` interval among code is data, bounded
 by the interval, so a literal pool's address prints as an object. An integer
 comparison, division or remainder of a floating value's bits casts the bit
 cast, never the floating text, and a guarded x87 value samples its status

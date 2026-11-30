@@ -743,6 +743,11 @@ public:
   /// The failure an unknown value prints at its use, or empty when \p E
   /// names a value the function defines.
   bool isPlatformRegisterEntry(const HighExpr &E) const;
+  /// Whether \p Op, an operand no statement assigns, is a register's value
+  /// at entry that C prints as something it holds, not as the unknown value:
+  /// the link register's return address, the platform register's state, or
+  /// the caller's frame (isCallerFrameEntry).
+  bool isMeaningfulEntryRegister(const HighExpr *Op) const;
   /// Whether \p E is the frame pointer the function was entered with, kept
   /// as its caller's frame (collectCapturedEntryRegisters): it prints as
   /// `__builtin_frame_address(1)`.
