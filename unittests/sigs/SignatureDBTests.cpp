@@ -258,6 +258,19 @@ TEST_F(SignatureDirectoryTest, AutomaticSelectionSkipsFilesBeforeOpeningThem) {
   EXPECT_FALSE(Database.automaticSelection());
 }
 
+TEST_F(SignatureDirectoryTest, ReloadingAFileReplacesItsDirectoryEntry) {
+  std::filesystem::create_directory(Directory / "nested");
+  write("nested/custom.npat", "AABB 00 0000 0002 :0000 original\n");
+  SignatureDB Database;
+  ASSERT_FALSE(Database.loadDirectory(Directory / "nested"));
+
+  write("nested/custom.npat", "CCDD 00 0000 0002 :0000 replacement\n"
+                              "EEFF 00 0000 0002 :0000 second\n");
+  ASSERT_FALSE(Database.loadFile(Directory / "nested/custom.npat"));
+  EXPECT_EQ(Database.fileCount(), 1u);
+  EXPECT_EQ(Database.moduleCount(), 2u);
+}
+
 TEST(SignatureDBTransactions, ReloadingOneSourceReplacesItsOldModules) {
   SignatureDB Database;
   ASSERT_FALSE(Database.loadPatternText("AABB 00 0000 0002 :0000 first_name\n",
