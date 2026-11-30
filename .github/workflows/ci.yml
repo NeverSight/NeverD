@@ -458,6 +458,7 @@ jobs:
               "-DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=$source_patch_clang")
           elif [ "$RUNNER_OS" = "Windows" ]; then
             source_patch_compiler_args+=(
+              "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"
               "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")")
           fi
           cmake -E make_directory build-ci/.cmake/api/v1/query
