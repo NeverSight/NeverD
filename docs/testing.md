@@ -11465,6 +11465,11 @@ The same target compares static scalar, pointer, array and packed-record alignme
 
 ## Offline web analysis
 
+The Web CLI tests run child processes with an empty tool search path. On
+Windows, a Python-enabled shared build stages the selected CPython DLL beside
+the engine so these native commands can start. Python plugin tests also load
+the embedded interpreter and exercise its standard library.
+
 `WebBunProjectSource.*` checks parser-confirmed module literal relocation and
 unchanged syntax, unsupported requests and unresolved runtime paths.
 `WebBunProjectRequire.*` checks exact imported require aliases against the
