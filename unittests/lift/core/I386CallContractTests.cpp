@@ -508,6 +508,10 @@ TEST(I386CallContract, HeaderFloatingImportsDefineTheNormalizedX87Result) {
         // Compile and execute that representation as x86-64 through Rosetta.
         if (StoreResult)
           TargetFlags = {"-arch", "x86_64"};
+#elif defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+        // Win64 Clang defaults to 64-bit long double under the MSVC ABI.
+        if (StoreResult)
+          TargetFlags = {"-mlong-double-80"};
 #endif
         source_call_execution_test::compileAndRun(
             Source + "\n" + Type + " fixture_scalar_fp(" + Type + " left, " +

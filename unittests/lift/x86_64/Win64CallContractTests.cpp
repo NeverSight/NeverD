@@ -3448,10 +3448,15 @@ TEST(Win64CallContract, DebugNamedOmittedRuntimeKeepsItsFixedArity) {
 }
 int main(void) { return checked_caller() != 19 || cookie_calls != 1; }
 )";
+      // The synthetic callee returns a value. Give its test implementation a
+      // private symbol so it can coexist with the host CRT's void cookie check.
+      const std::string HostSource =
+          "#include <stdint.h>\n#include <stdlib.h>\n"
+          "#define __security_check_cookie neverd_fixture_check_cookie\n" +
+          Source + Oracle;
       for (llvm::StringRef Level : {"-O0", "-O2"})
         source_call_execution_test::compileAndRun(
-            Source + Oracle,
-            {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
+            HostSource, {Level, "-fsanitize=undefined", "-fsanitize-trap=all"});
     }
 }
 
