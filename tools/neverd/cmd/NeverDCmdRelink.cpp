@@ -454,9 +454,11 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
 }
 
 Expected<size_t> checkedObjectSize(StringRef Path, StringRef Function) {
-  auto Buffer = readFile(Path);
+  // The private staged copy stays unchanged while we inspect its ELF tables.
+  auto Buffer = MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                      /*RequiresNullTerminator=*/false);
   if (!Buffer)
-    return Buffer.takeError();
+    return createFileError(Path, Buffer.getError());
   auto Obj = mipsObject(**Buffer, ELF::ET_REL);
   if (!Obj)
     return createFileError(Path, Obj.takeError());
