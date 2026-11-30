@@ -340,7 +340,7 @@ public:
       const auto Kind = Insn.Id == X86_INS_RDSSPD || Insn.Id == X86_INS_RDSSPQ
                             ? x86cet::Operation::Read
                             : x86cet::Operation::Increment;
-      if (!x86cet::decodeCanonicalOperand(Result.NativeBytes, Kind))
+      if (!x86cet::canonicalEncoding(Result.NativeBytes, Kind))
         return llvm::createStringError(
             llvm::errc::not_supported,
             "unsupported disabled-CET instruction encoding");

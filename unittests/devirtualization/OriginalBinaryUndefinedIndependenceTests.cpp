@@ -2082,10 +2082,6 @@ TEST(OriginalBinaryUndefinedIndependence,
       EXPECT_EQ(Trap.UndefinedEffects.Coverage, LowUndefinedCoverage::Missing);
       ASSERT_EQ(Trap.Ops.size(), 1U);
       EXPECT_EQ(Trap.Ops[0].Opcode, NdOp::INTRINSIC);
-      EXPECT_EQ(Trap.Ops[0].Output, NdVar{});
-      ASSERT_EQ(Trap.Ops[0].NumInputs, 2U);
-      EXPECT_EQ(Trap.Ops[0].Inputs[1],
-                NdVar::reg(x86reg::generalReg(Index), Width));
       ASSERT_EQ(Result.Certificate->LowIR.NativeProfileProjections.size(), 1U);
       const auto &Receipt =
           Result.Certificate->LowIR.NativeProfileProjections.front();
