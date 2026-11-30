@@ -1,3 +1,4 @@
+#include "../../HostCompiler.h"
 #include "../core/SourceCallExecution.h"
 #include "HighCHostExecution.h"
 #include "NeverDLiftFixture.h"
@@ -73,10 +74,11 @@ int main(void) {
   return 0;
 }
 )C";
-  const auto Built =
-      exec(NEVERD_TEST_CLANG,
-           {"-std=gnu11", "-O2", tmpFile("softfp-powf-host.c").string(), "-lm",
-            "-o", Program.string()});
+  std::vector<std::string> LinkArgs{"-std=gnu11", "-O2",
+                                    tmpFile("softfp-powf-host.c").string(),
+                                    "-o", Program.string()};
+  neverd::test::appendHostCLinkFlags(LinkArgs, /*LinkMath=*/true);
+  const auto Built = exec(NEVERD_TEST_CLANG, LinkArgs);
   ASSERT_EQ(Built.exitCode, 0) << Built.err << "\n" << C;
   const auto Run = exec(Program.string(), {});
   EXPECT_EQ(Run.exitCode, 0) << C;
