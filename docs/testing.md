@@ -26526,6 +26526,12 @@ source but do not qualify privileged execution.
 checks that a full address request does not erase a proved low-bit alignment
 demand. It runs the residual against concrete inputs and requires complete
 specialization with both producer hints present.
+`AlignmentRetainsInvariantBitsWhenMarginalDomainWidens` joins two eight-value
+address domains beyond an eight-tuple cap, requires their common low alignment
+bits to survive, replays both branches, and rejects a changed unaligned branch.
+`OverflowingMarginalCannotSupplyTargetWitnesses` confirms the retained bits
+cannot publish a partial indirect-target set.
+Run `NeverDInterpreterSpecializationTests` when changing this marginal join.
 
 ReadPrefetch regressions check exact bytes and operand metadata, separate
 undefined-output and opaque-bank receipts, malformed scalar contracts and
