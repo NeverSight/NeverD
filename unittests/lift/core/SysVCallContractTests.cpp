@@ -199,7 +199,7 @@ std::string body(const std::string &Source, const std::string &Name) {
                        Close + 2 - (Source.rfind('\n', At) + 1));
 }
 
-void compileAndRun(const std::string &Source) {
+void compileAndRun(const std::string &Source, bool NeedsCallerFrame = false) {
 #ifdef NEVERD_TEST_CLANG
   const std::string Compiler = NEVERD_TEST_CLANG;
 #else
@@ -256,10 +256,7 @@ void compileAndRun(const std::string &Source) {
         "-fsanitize=undefined,address",
         "-fno-sanitize-recover=undefined",
         "-Werror=uninitialized",
-        "-Werror=return-type",
-        SourcePath,
-        "-o",
-        BinaryPath};
+        "-Werror=return-type"};
 #if defined(__APPLE__) && defined(__aarch64__)
     // These x86-64 fixtures retain MXCSR and x86 floating-point helpers.
     // Compile for their ISA and execute with Rosetta on Apple Silicon.
@@ -270,8 +267,9 @@ void compileAndRun(const std::string &Source) {
     Arguments.push_back("-shared-libasan");
 #endif
     std::string Error;
-    int Result = llvm::sys::ExecuteAndWait(Compiler, Arguments, std::nullopt,
-                                           Redirects, 60, 0, &Error);
+    int Result = source_call_execution_test::compileProgram(
+        Arguments, SourcePath, BinaryPath, Redirects, 60, Error,
+        NeedsCallerFrame);
     auto Errors = llvm::MemoryBuffer::getFile(ErrorPath);
     ASSERT_EQ(Result, 0) << Error
                          << (Errors ? (*Errors)->getBuffer().str() : "") << '\n'
@@ -4194,7 +4192,8 @@ int main(void) {
   call((void *)kept);
   return kept[0] == (uintptr_t)__builtin_frame_address(0) ? 0 : 1;
 }
-)");
+)",
+                /*NeedsCallerFrame=*/true);
 }
 
 TEST(SysVCallContract, AFunctionThatOnlyStoresItsRegistersSavesAContext) {
@@ -4238,7 +4237,8 @@ int main(void) {
              ? 0
              : 1;
 }
-)");
+)",
+                /*NeedsCallerFrame=*/true);
 }
 
 TEST(SysVCallContract, FourStoredArgumentsAreNoContextSave) {

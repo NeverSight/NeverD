@@ -3743,7 +3743,8 @@ int main(void) {
   call((void *)&kept);
   return kept != (uintptr_t)__builtin_frame_address(0);
 }
-)C");
+)C",
+                                            {}, /*NeedsCallerFrame=*/true);
 }
 
 TEST(AAPCS64CallContract, AContextSaveReadsTheVectorRegistersItStores) {
