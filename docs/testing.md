@@ -24027,6 +24027,11 @@ finite tuple domain is exhausted. It replays both original paths, including
 an absolute address wrap, and refuses a predecessor that can write the live
 native return cell. Run `NeverDInterpreterSpecializationTests` when changing
 frame-relative range projection or the return-cell separation shortcut.
+`NativeStackSpecialization.BoundedFrameRelativeStorePreservesInternalReturn`
+checks an eight-byte write through a frame-derived address with 512 possible
+offsets. A producer demand must retain a solver-proved modular range across a
+node boundary before the physical internal RET is accepted. It replays
+several inputs through the residual and verifies the caller stack is restored.
 `InterpreterSpecialization.NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration`
 checks that a proved candidate set can pass the physical RET gate before
 iterative word enumeration. A missing candidate requires the ordinary finite
@@ -26492,6 +26497,11 @@ source but do not qualify privileged execution.
 `NativeStateAudit.LockedCompareExchange*` and `LockedAdd*` authenticate scalar widths, high-byte/extended registers, addressing, prefixes and exact decoder details. They require one ordered memory transaction, all six defined arithmetic flags and no opaque-bank certificate. `X64ContinuationSourceTest.LockedScalars*` compares original x64 CMPXCHG/ADD against both C routes at O0/O2 with ASan/UBSan, including success/failure, width boundaries, unaligned addresses, live GS bases and complete state/RAM. V1 and unaudited CMPXCHG8B/16B remain closed. This does not certify concurrency, MMIO or faulting execution.
 
 `InterpreterSpecialization.AlignmentProducersPrecedeWideGuardContexts` / `RuntimeValidityStillRefinesAnEnclosingGuard`: The alignment regressions compare an independent arithmetic oracle across both alignment paths, every low-bit residue, wide counts, threshold outcomes and unsigned wraparound. They also require refusal of a misaligned loop, continued enclosing-guard refinement when producers stall, and exact/one-short operation and query budgets. These checks establish neither ordinary source ABI recovery nor native fault behavior.
+
+`InterpreterSpecialization.AlignmentNarrowDemandSurvivesFullAddressDemand`
+checks that a full address request does not erase a proved low-bit alignment
+demand. It runs the residual against concrete inputs and requires complete
+specialization with both producer hints present.
 
 ReadPrefetch regressions check exact bytes and operand metadata, separate
 undefined-output and opaque-bank receipts, malformed scalar contracts and

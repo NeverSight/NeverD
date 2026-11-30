@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Archive report directories from completed Capstone benchmarks and verify every file before removal.
+"""Archive report directories from reviewed Capstone benchmarks and verify every file before removal.
 
 Run from any directory with a benchmark round path and one or more report names.
 The recovery index next to each .tar.zst records how to restore it from the round.
@@ -91,11 +91,36 @@ def install_once(temporary, published):
         pass
 
 
+def reviewed_run(directory, review_name, run_name, conclusions):
+    review_path = directory / review_name
+    run_path = directory / run_name
+    if not review_path.is_file() or not run_path.is_file():
+        return False
+    review = json.loads(review_path.read_text())
+    run = json.loads(run_path.read_text())
+    return (
+        review.get("complete") is True
+        and review.get("run") == run
+        and run.get("status") == "completed"
+        and run.get("conclusion") in conclusions
+    )
+
+
 def archive_reports(directory, category):
     directory = directory.resolve()
-    if category not in {"native", "profiles", "evidence", "grid", "product", "compiler", "public"}:
+    if category not in {"native", "profile", "profiles", "evidence", "grid", "product", "compiler", "public"}:
         raise ValueError(f"unknown report directory {category}")
-    if json.loads((directory / "decision.json").read_text())["complete"] is not True:
+    decision = directory / "decision.json"
+    if category == "profile":
+        # Historical profiles ran separately from the round's main benchmark.
+        finished = reviewed_run(directory, "profile-review.json", "profile-run.json", {"success"})
+    elif decision.is_file():
+        finished = json.loads(decision.read_text())["complete"] is True
+    else:
+        finished = reviewed_run(
+            directory, "failure-assessment.json", "native-run.json", {"failure", "cancelled", "timed_out"}
+        )
+    if not finished:
         raise ValueError(f"benchmark has not finished in {directory}")
     source = directory / category
     storage = directory / "archive"
@@ -150,7 +175,7 @@ def archive_reports(directory, category):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="benchmark round containing decision.json")
+    parser.add_argument("directory", type=Path, help="benchmark round with a decision or a completed failure assessment")
     parser.add_argument("categories", nargs="+", help="report directories, for example native or profiles")
     args = parser.parse_args()
     try:

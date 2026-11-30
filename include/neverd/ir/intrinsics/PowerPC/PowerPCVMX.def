@@ -19,4 +19,10 @@ NEVERD_PPC_VMX(PPCVsubuwm, 18029, 0x10000480, "vsubuwm", 4, Sub)
 NEVERD_PPC_VMX(PPCVaddcuw, 18030, 0x10000180, "vaddcuw", 4, AddCarry)
 NEVERD_PPC_VMX(PPCVsubcuw, 18031, 0x10000580, "vsubcuw", 4, SubCarry)
 
+NEVERD_PPC_VMX(PPCVand, 18032, 0x10000404, "vand", 1, And)
+NEVERD_PPC_VMX(PPCVandc, 18033, 0x10000444, "vandc", 1, AndComplement)
+NEVERD_PPC_VMX(PPCVor, 18034, 0x10000484, "vor", 1, Or)
+NEVERD_PPC_VMX(PPCVxor, 18035, 0x100004c4, "vxor", 1, Xor)
+NEVERD_PPC_VMX(PPCVnor, 18036, 0x10000504, "vnor", 1, Nor)
+
 #undef NEVERD_PPC_VMX

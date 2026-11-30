@@ -2367,7 +2367,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (E.IntrinsicId != Intrinsic::None) {
     if (auto Form = ppc::vmxBinaryForm(E.IntrinsicId)) {
       if (!isPowerPC(Opts.TheArch) || E.Operands.size() != 2)
-        throw std::runtime_error("invalid PowerPC vector arithmetic");
+        throw std::runtime_error("invalid PowerPC VMX binary operation");
       static const std::string Bytes = typeToC(ppc::byteVectorType());
       auto Binary = [&](const std::string &Lanes) {
         auto Render = [&](const char *Prefix, const char *Separator) {
@@ -2381,6 +2381,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           return Render("(", " + ");
         case ppc::VMXOperation::Sub:
           return Render("(", " - ");
+        case ppc::VMXOperation::And:
+          return Render("(", " & ");
+        case ppc::VMXOperation::AndComplement:
+          return Render("(", " & ~");
+        case ppc::VMXOperation::Or:
+          return Render("(", " | ");
+        case ppc::VMXOperation::Xor:
+          return Render("(", " ^ ");
+        case ppc::VMXOperation::Nor:
+          return Render("~(", " | ");
           // Native carries keep their vector result in every AltiVec C dialect.
 #define NEVERD_PPC_VMX_CARRY(Op, Name)                                         \
   case ppc::VMXOperation::Op:                                                  \

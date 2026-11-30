@@ -665,9 +665,11 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
   // Never approximate an invalid address-space tag as ordinary memory.
   if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
     return false;
-  // A pure scalar step with ordinary operands needs no architecture-specific
-  // state. Leave the larger memory and intrinsic stack frame off this path.
-  if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+  // Ordinary scalar operations can bypass the architectural-state frame.
+  // Exclude intrinsics before checking scalar state so a counter read goes
+  // directly to its reader as the scalar opcode switch grows.
+  if (Op.Opcode != NdOp::INTRINSIC &&
+      Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
       !MIPSReservationGranule && UnknownBits.empty()) {
     switch (Op.Opcode) {
 #include "NdOpEmulatorScalarCases.inc"

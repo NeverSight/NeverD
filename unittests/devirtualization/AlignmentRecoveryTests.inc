@@ -320,6 +320,30 @@ TEST(InterpreterSpecialization, AlignmentBranchProofAndExactBudgets) {
   EXPECT_TRUE(Unrelated.Residual.Blocks.empty());
 }
 
+TEST(InterpreterSpecialization,
+     AlignmentNarrowDemandSurvivesFullAddressDemand) {
+  Provider P;
+  P.add(0x100, {op(NdOp::INT_AND, reg(16), {reg(8), constant(15)}),
+                op(NdOp::INT_SUB, reg(16), {constant(0), reg(16)}),
+                op(NdOp::INT_ADD, reg(16), {reg(8), reg(16)}), jump(0x200)});
+  P.add(0x200, {requireAlignment(reg(16)),
+                op(NdOp::COPY, reg(0), {constant(73)}), ret()});
+  auto Options = alignmentOptions();
+  Options.DiscoverControlState = true;
+  Options.MaxChainedTransfers = 0;
+  Options.MaxControlTuples = 8;
+  Options.ControlProducerHints.push_back({{0x200}, true, 16, 1, 15});
+  const auto Narrow = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Narrow.complete()) << Narrow.Diagnostic;
+  Options.ControlProducerHints.push_back({{0x200}, true, 16, 8, UINT64_MAX});
+  const auto Combined = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Combined.complete()) << Combined.Diagnostic;
+  EXPECT_EQ(count(Combined.Residual, NdOp::INTRINSIC), 1U);
+  for (uint64_t Input : {uint64_t{0}, uint64_t{1}, uint64_t{15},
+                         UINT64_C(0x123456789abcdef0), UINT64_MAX})
+    EXPECT_EQ(execute(Combined.Residual, {{8, Input}}), 73U);
+}
+
 TEST(InterpreterSpecialization, AlignmentSurvivesOrdinaryNodeCuts) {
   for (uint64_t Alignment : {16u, 64u, 256u}) {
     Provider P;

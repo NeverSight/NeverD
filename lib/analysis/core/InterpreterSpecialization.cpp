@@ -1250,6 +1250,8 @@ private:
   void discover(SymState &State, SymRef Value, SymRef Root,
                 ControlDemand Demand = ControlDemand::Target,
                 bool SeparateContexts = false);
+  llvm::SmallVector<uint64_t, 4> producerMasks(SpecializationCursor Successor,
+                                               uint32_t Field) const;
   llvm::SmallVector<ProducerBitView, 4>
   producerViews(SpecializationCursor Successor, uint32_t Field) const;
   bool admitDestination(SpecializationCursor Cursor);
@@ -1288,6 +1290,9 @@ private:
   bool projectRange(SymContext &Ctx, SymRef Predicate, SymRef Value,
                     SymRef Root, uint32_t Field, uint64_t Mask, Projection &Out,
                     bool &Reachable);
+  bool projectUnsignedBounds(
+      SymContext &Ctx, SymRef Predicate, SymRef Value, SymRef Root,
+      std::optional<std::pair<uint64_t, uint64_t>> &Bounds, bool &Reachable);
   int addDispatchNode(const LowInstructionBoundary &Origin, const NdVar &Target,
                       uint64_t Value, int Taken, int Other,
                       bool Synthetic = false);
@@ -2121,8 +2126,8 @@ void Specializer::discover(SymState &State, SymRef Value, SymRef Root,
     Refinement.BudgetExceeded = true;
 }
 
-llvm::SmallVector<ProducerBitView, 4>
-Specializer::producerViews(SpecializationCursor Successor,
+llvm::SmallVector<uint64_t, 4>
+Specializer::producerMasks(SpecializationCursor Successor,
                            uint32_t Field) const {
   const bool Register = Field < Options.ControlRegisters.size();
   const uint64_t Offset =
@@ -2137,8 +2142,7 @@ Specializer::producerViews(SpecializationCursor Successor,
           ? Options.ControlRegisters[Field].Bytes
           : Options.ControlFrameSlots[Field - Options.ControlRegisters.size()]
                 .Bytes;
-  llvm::SmallVector<ProducerBitView, 4> Views;
-  uint64_t DemandedBits = 0;
+  llvm::SmallVector<uint64_t, 4> Masks;
   const bool Little = Options.ByteOrder == llvm::endianness::little;
   const auto &Demands = ReplayingDemands ? Refinement.PendingProducerDemands
                                          : Refinement.ProducerDemands;
@@ -2150,6 +2154,7 @@ Specializer::producerViews(SpecializationCursor Successor,
     if (Address != Successor.Address || Mode != Successor.Mode ||
         IsRegister != Register)
       break;
+    uint64_t Mask = 0;
     for (uint32_t Bit = 0; Bit < 8 * DemandBytes; ++Bit) {
       if (!(It->second & (uint64_t{1} << Bit)))
         continue;
@@ -2159,10 +2164,27 @@ Specializer::producerViews(SpecializationCursor Successor,
       if (Relative < Bytes) {
         const uint32_t FieldBit =
             8 * (Little ? Relative : Bytes - 1 - Relative) + Bit % 8;
-        DemandedBits |= uint64_t{1} << FieldBit;
+        Mask |= uint64_t{1} << FieldBit;
       }
     }
+    if (Mask)
+      Masks.push_back(Mask);
   }
+  return Masks;
+}
+
+llvm::SmallVector<ProducerBitView, 4>
+Specializer::producerViews(SpecializationCursor Successor,
+                           uint32_t Field) const {
+  const uint16_t Bytes =
+      Field < Options.ControlRegisters.size()
+          ? Options.ControlRegisters[Field].Bytes
+          : Options.ControlFrameSlots[Field - Options.ControlRegisters.size()]
+                .Bytes;
+  llvm::SmallVector<ProducerBitView, 4> Views;
+  uint64_t DemandedBits = 0;
+  for (uint64_t Mask : producerMasks(Successor, Field))
+    DemandedBits |= Mask;
   // Preserve exact bit demands between phases. Rounding a flag bit to a byte
   // would pull unrelated producers back into the next discovery round. Union
   // overlapping views and walk each contiguous run once, retaining gaps.
@@ -2385,6 +2407,17 @@ bool Specializer::proveTargetHintCoverage(
 bool Specializer::projectRange(SymContext &Ctx, SymRef Predicate, SymRef Value,
                                SymRef Root, uint32_t Field, uint64_t Mask,
                                Projection &Out, bool &Reachable) {
+  std::optional<std::pair<uint64_t, uint64_t>> Bounds;
+  if (!projectUnsignedBounds(Ctx, Predicate, Value, Root, Bounds, Reachable))
+    return false;
+  if (Bounds)
+    Out.Ranges.push_back({Field, Mask, Bounds->first, Bounds->second});
+  return true;
+}
+
+bool Specializer::projectUnsignedBounds(
+    SymContext &Ctx, SymRef Predicate, SymRef Value, SymRef Root,
+    std::optional<std::pair<uint64_t, uint64_t>> &Bounds, bool &Reachable) {
   const unsigned Width = Ctx.width(Value);
   const uint64_t Full = llvm::APInt::getLowBitsSet(64, Width).getZExtValue();
   if (Root) {
@@ -2459,7 +2492,7 @@ bool Specializer::projectRange(SymContext &Ctx, SymRef Predicate, SymRef Value,
     }
   }
   if (Minimum || Maximum != Full)
-    Out.Ranges.push_back({Field, Mask, Minimum, Maximum});
+    Bounds = std::make_pair(Minimum, Maximum);
   return true;
 }
 
@@ -2773,7 +2806,26 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
           enumerate(Ctx, Predicate, {Offset}, Options.MaxControlTuples);
       if (Failed)
         return false;
-      if (Domain.Status != FiniteValueStatus::Complete || Domain.Tuples.empty())
+      if (Domain.Status != FiniteValueStatus::Complete) {
+        // A demanded address can have too many frame-relative offsets for a
+        // finite set while still occupying a bounded interval. Project only
+        // the modular displacement; an absolute pointer range would depend
+        // on the unconstrained entry-frame base.
+        if (RootDependent && DemandedAffineRegisters.count(Register) &&
+            !Out.FrameRegisterRanges.count(Register)) {
+          std::optional<std::pair<uint64_t, uint64_t>> Bounds;
+          if (!projectUnsignedBounds(Ctx, Predicate, Offset, {}, Bounds,
+                                     Reachable))
+            return false;
+          if (!Reachable)
+            return true;
+          if (Bounds)
+            Out.FrameRegisterRanges.emplace(
+                Register, FrameRegisterRange{Bounds->first, Bounds->second});
+        }
+        continue;
+      }
+      if (Domain.Tuples.empty())
         continue;
       std::vector<uint64_t> Offsets;
       Offsets.reserve(Domain.Tuples.size());
@@ -2992,56 +3044,67 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
           }
           return true;
         };
-        std::set<uint64_t> Tried;
-        bool Found = false;
+        // A full-address demand may overlap an earlier narrow producer
+        // demand. Keep the exact requested masks as proof candidates before
+        // trying generic subwords; their union remains the discovery demand.
+        auto DemandedMasks = producerMasks(Successor, Field);
+        std::sort(DemandedMasks.begin(), DemandedMasks.end(),
+                  [](uint64_t Left, uint64_t Right) {
+                    return std::make_pair(std::popcount(Left), Left) <
+                           std::make_pair(std::popcount(Right), Right);
+                  });
+        llvm::SmallVector<uint64_t, 16> Candidates;
+        Candidates.append(DemandedMasks.begin(), DemandedMasks.end());
         for (unsigned Bits : {32U, 16U, 8U}) {
           if (Bits >= Ctx.width(Value))
             continue;
           for (unsigned End = Ctx.width(Value); End >= Bits; End -= Bits) {
-            const uint64_t Part =
-                RequestedMask &
-                llvm::APInt::getBitsSet(64, End - Bits, End).getZExtValue();
-            if (!Part || Part == RequestedMask || !Tried.insert(Part).second)
-              continue;
-            // Structurally constant whole bytes are already projected by
-            // project(). Do not let them hide a useful varying subword or
-            // spuriously classify a producer as newly finite.
-            if (AlreadyProjected(Part))
-              continue;
-            // Numeric fragments of a frame address add redundant absolute
-            // domains and can obscure the stronger root-relative refinement.
-            // Omit this optional candidate when it may depend on the root;
-            // independent selector bits in the same word remain eligible.
-            if (Root) {
-              const auto Dependencies = detail::gatherControlDependencies(
-                  State, Ctx.mkAnd(Value, Ctx.mkConst(Ctx.width(Value), Part)),
-                  Root, Options.MaxSymbolicNodes);
-              if (!Dependencies.FrameRootBits || *Dependencies.FrameRootBits)
-                continue;
-            }
-            Mask = Part;
-            Single = Prove();
-            if (Failed)
-              return false;
-            if (Single.Status == FiniteValueStatus::Complete) {
-              if (Single.Tuples.size() == 1) {
-                // A solver-proved constant window may not have folded into
-                // structural byte facts. Retain those bytes, then keep looking
-                // for a varying selector elsewhere in the mixed carrier.
-                RecordConstant(Field, Single.Tuples.front().front(), ~Mask);
-                ProvedReachable = true;
-                if (AlreadyProjected(Mask)) {
-                  Single = {FiniteValueStatus::Unknown, {}};
-                  continue;
-                }
-              }
-              PartialProof = true;
-              Found = true;
-              break;
-            }
+            Candidates.push_back(
+                llvm::APInt::getBitsSet(64, End - Bits, End).getZExtValue());
           }
-          if (Found)
+        }
+        std::set<uint64_t> Tried;
+        bool Found = false;
+        for (uint64_t Candidate : Candidates) {
+          const uint64_t Part = RequestedMask & Candidate;
+          if (!Part || Part == RequestedMask || !Tried.insert(Part).second)
+            continue;
+          // Structurally constant whole bytes are already projected by
+          // project(). Do not let them hide a useful varying subword or
+          // spuriously classify a producer as newly finite.
+          if (AlreadyProjected(Part))
+            continue;
+          // Numeric fragments of a frame address add redundant absolute
+          // domains and can obscure the stronger root-relative refinement.
+          // Omit this optional candidate when it may depend on the root;
+          // independent selector bits in the same word remain eligible.
+          if (Root) {
+            const auto Dependencies = detail::gatherControlDependencies(
+                State, Ctx.mkAnd(Value, Ctx.mkConst(Ctx.width(Value), Part)),
+                Root, Options.MaxSymbolicNodes);
+            if (!Dependencies.FrameRootBits || *Dependencies.FrameRootBits)
+              continue;
+          }
+          Mask = Part;
+          Single = Prove();
+          if (Failed)
+            return false;
+          if (Single.Status == FiniteValueStatus::Complete) {
+            if (Single.Tuples.size() == 1) {
+              // A solver-proved constant window may not have folded into
+              // structural byte facts. Retain those bytes, then keep looking
+              // for a varying selector elsewhere in the mixed carrier.
+              RecordConstant(Field, Single.Tuples.front().front(), ~Mask);
+              ProvedReachable = true;
+              if (AlreadyProjected(Mask)) {
+                Single = {FiniteValueStatus::Unknown, {}};
+                continue;
+              }
+            }
+            PartialProof = true;
+            Found = true;
             break;
+          }
         }
         if (!Found)
           Mask = RequestedMask;
