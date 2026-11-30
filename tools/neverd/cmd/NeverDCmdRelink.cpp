@@ -21,7 +21,6 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
-#include "llvm/Support/SmallVectorMemoryBuffer.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -31,6 +30,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 using namespace llvm;
@@ -54,9 +54,14 @@ Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
   return std::move(*Buffer);
 }
 
+struct InputELF {
+  std::unique_ptr<MemoryBuffer> Bytes;
+  fs::perms Permissions;
+};
+
 // A build can publish its next executable while LLD is running. Take the
 // bytes and permissions from the same open file before starting either link.
-Expected<fs::perms> readInput(StringRef Path, SmallVectorImpl<char> &Bytes) {
+Expected<InputELF> readInput(StringRef Path) {
   auto File = sys::fs::openNativeFileForRead(Path);
   if (!File)
     return createFileError(Path, File.takeError());
@@ -64,9 +69,16 @@ Expected<fs::perms> readInput(StringRef Path, SmallVectorImpl<char> &Bytes) {
   sys::fs::file_status Status;
   if (auto EC = sys::fs::status(*File, Status))
     return createFileError(Path, EC);
+  SmallString<sys::fs::DefaultReadChunkSize> Bytes;
   if (Error E = sys::fs::readNativeFileToEOF(*File, Bytes))
     return createFileError(Path, std::move(E));
-  return static_cast<fs::perms>(Status.permissions());
+  // Release stream capacity before staging the objects and reading the product.
+  auto Buffer = MemoryBuffer::getMemBufferCopy(Bytes, Path);
+  if (!Buffer)
+    return createFileError(Path,
+                           std::make_error_code(std::errc::not_enough_memory));
+  return InputELF{std::move(Buffer),
+                  static_cast<fs::perms>(Status.permissions())};
 }
 
 Error verifyBaseline(StringRef Path, StringRef Remaining) {
@@ -564,11 +576,10 @@ Error relink(StringRef Output) {
       return Path.takeError();
     OriginalDriver.emplace(std::move(*Path));
   }
-  SmallVector<char, 0> InputBytes;
-  auto Permissions = readInput(InputFile, InputBytes);
-  if (!Permissions)
-    return Permissions.takeError();
-  SmallVectorMemoryBuffer Input(std::move(InputBytes), InputFile.getValue());
+  auto SourceELF = readInput(InputFile);
+  if (!SourceELF)
+    return SourceELF.takeError();
+  const MemoryBuffer &Input = *SourceELF->Bytes;
   // Apply the same structural and ISA/ABI checks as an ordinary ELF load.
   if (Error E = ELFLoader().validateBuffer(Input.getMemBufferRef()))
     return createFileError(InputFile, std::move(E));
@@ -664,7 +675,7 @@ Error relink(StringRef Output) {
   if (Error E = verifyProduct(*Old, *New, Input.getBuffer(),
                               (*Product)->getBuffer(), *M, Inplace))
     return E;
-  return publish((*Product)->getBuffer(), Output, *Permissions);
+  return publish((*Product)->getBuffer(), Output, SourceELF->Permissions);
 }
 
 } // namespace
