@@ -18,6 +18,11 @@ from roundtrip import DATA, PROFILES, RETURN, STACK, compile_elf, compiler_flags
 
 COUNTERS = ("rdcycle", "rdtime", "rdinstret")
 VMX_TYPES = {
+    "vand": ("unsigned char", 1, "a & b", operator.and_),
+    "vandc": ("unsigned char", 1, "a & ~b", lambda a, b: a & ~b),
+    "vor": ("unsigned char", 1, "a | b", operator.or_),
+    "vxor": ("unsigned char", 1, "a ^ b", operator.xor),
+    "vnor": ("unsigned char", 1, "~(a | b)", lambda a, b: ~(a | b)),
     "vaddubm": ("unsigned char", 1, "a + b", operator.add),
     "vadduhm": ("unsigned short", 2, "a + b", operator.add),
     "vadduwm": ("unsigned int", 4, "a + b", operator.add),
@@ -90,7 +95,8 @@ def check_vector(binary, profile, lane_bytes, mixed, op):
     cpu, symbols = machine(binary, profile, power8=True)
     # The 64-bit POWER8 also implements the 32-bit AltiVec ABI with MSR.SF clear.
     msr = cpu.reg_read(ppc_const.UC_PPC_REG_MSR)
-    cpu.reg_write(ppc_const.UC_PPC_REG_MSR, msr | (1 << 25))
+    # A POWER8 can select VSX versions of vector logical operations. Require VMX alone.
+    cpu.reg_write(ppc_const.UC_PPC_REG_MSR, (msr | (1 << 25)) & ~(1 << 23))
     start = symbols["check"]
     with binary.open("rb") as stream:
         elf = ELFFile(stream)
