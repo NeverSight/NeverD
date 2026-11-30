@@ -188,6 +188,7 @@ protected:
     HostArgs.insert(HostArgs.end(),
                     {HostSource.string(), ReferenceObject.string(), "-o",
                      Program.string()});
+    neverd::test::appendHostCLinkFlags(HostArgs);
     const auto Built = exec(NEVERD_TEST_CLANG, HostArgs);
     ASSERT_EQ(Built.exitCode, 0) << Built.err << "\n" << C;
     EXPECT_EQ(exec(Program.string(), {}).exitCode, 0) << C;
