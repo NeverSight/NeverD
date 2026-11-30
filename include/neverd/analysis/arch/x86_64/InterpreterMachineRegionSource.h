@@ -18,8 +18,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace neverd::analysis {
 
@@ -37,11 +39,35 @@ struct InterpreterMachineRegionSourceOptions {
   /// the original trap address, not a handler or a post-trap resume address.
   /// The caller owns exception delivery; the source supplies no continuation.
   bool StopBeforeTraps = false;
+  /// Permit an authenticated raw returning-call span through the external
+  /// source effect described below. The default continues to refuse calls.
+  bool ReturningCallEffectV1 = false;
   /// Choice-source wrapper only: bound both input and generated LowOps,
   /// including guards and rejected exits. No partial source is returned.
   uint64_t MaxChoiceSourceOperations =
       limits::analysis::kInterpreterMachineRegionChoiceSourceMaxOperations;
 };
+
+/// A source-only direct callee identity. It is never a guest address or an
+/// inferred import binding. Source consumers must bind the declared callee
+/// signature and name when converting the returned LowIR to C.
+inline constexpr uint64_t kX64ReturningCallEffectSourceAddress = UINT64_MAX - 2;
+inline constexpr char kX64ReturningCallEffectSourceName[] =
+    "neverd_x64_returning_call_effect_v1";
+
+/// Source callback: void effect(void *state, uint64_t target,
+///                              uint64_t original_call_pc).
+/// The complete V4 machine state has already been committed after the exact
+/// native CALL push. On return, the callback must implement the matching
+/// versioned X64ReturningCalls relation, including caller RSP restoration,
+/// declared frame/memory effects and preserved registers, and leave a valid
+/// machine state for continuation. Its guest accesses obey the same nonfaulting
+/// and state/guest separation premises. The callback may choose fresh allowed
+/// outputs independently at each dynamic invocation. A missing or incorrect
+/// callback supplies no valid source execution; this API does not infer its
+/// implementation from an observed kernel call.
+llvm::Expected<SourceFunctionTypeHint>
+x64ReturningCallEffectSourceABI(BinaryFormat SourceFormat);
 
 /// Separate storage; earlier machine-source layouts are never extended.
 /// The generated function fixes its entry. PC and ExitKind are outputs, not
@@ -167,6 +193,10 @@ struct InterpreterMachineRegionSource {
   /// Retain its caller-supplied premises with the generated source. It binds
   /// the original recovery result, not subsequent edits to Source.Function.
   SpecializationRawEnvironmentReceipt Environment;
+  /// Present only for the explicit callback source contract. Each receipt
+  /// binds one original call and its declared relation after raw validation.
+  std::vector<SpecializationReturningCall> ReturningCalls;
+  std::optional<SourceFunctionTypeHint> ReturningCallEffectABI;
   std::string StateABI = "x64-machine-region-state-v1";
   uint64_t StateBytes = sizeof(InterpreterMachineRegionStateX64V1);
 };
@@ -178,8 +208,10 @@ struct InterpreterMachineRegionSource {
 /// immutable code and stable import bindings remain explicit caller-owned
 /// premises in the returned raw-environment receipt. The source executes only
 /// the authenticated residual; it does not verify those premises in a live
-/// process. Terminal imports, returning calls and unrepresented architectural
-/// banks are refused even when unused. Traps require the explicit
+/// process. Terminal imports and unrepresented architectural banks are refused
+/// even when unused. Returning calls require ReturningCallEffectV1 and a
+/// caller-owned implementation of the declared effect; the returned ABI and
+/// receipts must accompany C conversion. Traps require the explicit
 /// pre-instruction stop option.
 /// EntryFrameExcludedObjects adds an entry guard for nonwrapping frame/object
 /// ranges and each object's separation from the frame. Objects may overlap
