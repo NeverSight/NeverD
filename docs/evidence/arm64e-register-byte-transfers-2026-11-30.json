@@ -1,0 +1,180 @@
+{
+  "comparison_revision": "7976914d91f747df2f7439dcc949929cac60e3fd",
+  "llvm_prebuilt": "neverd-llvm-v23.0.0-r6",
+  "execution_host": "Apple M4 Max",
+  "direct_publication": {
+    "keys": [
+      "IA",
+      "IB"
+    ],
+    "independent_publication_levels": [
+      "O0",
+      "O2"
+    ],
+    "unchanged_input_images": 84,
+    "original_exit_rows": 252,
+    "proved_exit_rows": 244,
+    "unproved_exit_rows": 8,
+    "direct_publication_attempts": 168,
+    "committed": 152,
+    "refused": 16,
+    "newly_committed": 140,
+    "by_operation": {
+      "LSL": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 4,
+          "candidate_committed": 4
+        }
+      },
+      "ROR": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 0,
+          "candidate_committed": 4
+        }
+      },
+      "EXTR": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 0,
+          "candidate_committed": 4
+        }
+      },
+      "BFI": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 0,
+          "candidate_committed": 4
+        }
+      },
+      "BFXIL": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 0,
+          "candidate_committed": 4
+        }
+      },
+      "REV16": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 0,
+          "candidate_committed": 4
+        }
+      },
+      "REV32": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 0,
+          "candidate_committed": 4
+        }
+      },
+      "REV": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 0,
+          "candidate_committed": 4
+        }
+      },
+      "CSEL_W": {
+        "used": {
+          "baseline_committed": 0,
+          "candidate_committed": 12
+        },
+        "unused": {
+          "baseline_committed": 0,
+          "candidate_committed": 4
+        }
+      }
+    },
+    "by_exit": {
+      "second": {
+        "proved": 80,
+        "unknown": 4
+      },
+      "first": {
+        "proved": 82,
+        "unknown": 2
+      },
+      "third": {
+        "proved": 82,
+        "unknown": 2
+      }
+    },
+    "by_key_and_level": {
+      "IA-O0": {
+        "committed": 38,
+        "refused": 4
+      },
+      "IA-O2": {
+        "committed": 38,
+        "refused": 4
+      },
+      "IB-O0": {
+        "committed": 38,
+        "refused": 4
+      },
+      "IB-O2": {
+        "committed": 38,
+        "refused": 4
+      }
+    }
+  },
+  "ordered_input_hashes_sha256": "2a1ae1f488259ba89eefea15d4863a0de618651e99b721ccebe0115ee51d374d",
+  "m4_ordinary_register_executions": 6144,
+  "repository_regression": {
+    "test": "AArch64LiftedImage.SigningByteTransfersReachEachExit",
+    "published_images": 240,
+    "refused_attempts": 48,
+    "verified_exit_rows": 1008,
+    "includes": [
+      "direct O0",
+      "republished O2",
+      "direct O2",
+      "byte-for-byte repair instruction comparisons"
+    ]
+  },
+  "m4_release": {
+    "suites": {
+      "lifted_images_and_async_unwind": 226,
+      "other": 63,
+      "unwind": 46,
+      "discovery": 34,
+      "language": 53,
+      "operands": 48
+    },
+    "distinct_passed": 470,
+    "skipped": 0
+  },
+  "decoder_parity_corpus": {
+    "images": 84,
+    "text_bytes": 91392,
+    "instructions": 22848,
+    "sha256": "293cc64d128742256376a4b397bfaac9394b5ba6bf577ae7cb3d833207cef165"
+  },
+  "native_x1": "deferred"
+}

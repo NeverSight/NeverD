@@ -37,7 +37,7 @@
     "page_matrix": "Classic R2 glibc across three Linux versions. The intermediate page-size runs used the integrated project revision shown for each boot.",
     "isa": "All encodings in both byte orders, both unwinders and both original toolchains. Classic R2/R6, MIPS16 and o32 microMIPS ran on distribution QEMU models.",
     "wide_isa": "n32 and n64 microMIPS ran on supplemental QEMU models with decoder inputs from the pinned NeverSight Unicorn fork.",
-    "little_endian_8k_32k": "The available EBB7304 firmware rejected the little-endian kernel before userspace. These ELF layouts were checked at link time."
+    "little_endian_8k_32k": "The available EBB7304 firmware rejected both little-endian kernels before userspace. The linux_user section records execution of the classic R2 ELF files at both page sizes."
   },
   "link_checks": {
     "all_encodings": {
@@ -1370,5 +1370,78 @@
       "console_sha256": "f98f4bfc737b36575dcfd22ae1f888c7e704580a2461fea56c3ad785b14eff4c",
       "init_sha256": "e095153fc4b7bee8e61507f0c509d9a4a415a8ff9546229e914141a53ab97e7d"
     }
-  ]
+  ],
+  "linux_user": {
+    "project": "674c338e486b3c38929dae86743a6a5eb8359135",
+    "llvm": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+    "producer_cli_sha256": "f0a98c26107d8a97bf374fddf8a8ad2951f46c7088e1211f847394173d87b0da",
+    "programs": [
+      "r23/classic-o32-le-r2/fork",
+      "r23/classic-o32-le-r2/gnu",
+      "r23/n32-le-r2/fork",
+      "r23/n32-le-r2/gnu",
+      "r23/n64-le-r2/fork",
+      "r23/n64-le-r2/gnu"
+    ],
+    "stages": [
+      "original",
+      "inplace",
+      "section",
+      "outer-catch"
+    ],
+    "AT_PAGESZ_bytes": [
+      8192,
+      32768
+    ],
+    "processes": 48,
+    "exit_by_stage": {
+      "original": 41,
+      "inplace": 73,
+      "section": 73,
+      "outer-catch": 181
+    },
+    "stdout_bytes": 0,
+    "stderr_bytes": 0,
+    "execution": "Each ELF in the listed groups ran under the corresponding QEMU user emulator with -p 8192 and -p 32768. Exit status and ELF digest matched the little-endian Linux 4.19.249 Malta runs at 4 and 16 KiB.",
+    "probes": "Separate fork-compiled entry programs read AT_PAGESZ from the initial stack at each setting.",
+    "emulators": {
+      "o32": {
+        "auxiliary_vector": {
+          "4096": 4096,
+          "8192": 8192,
+          "16384": 16384,
+          "32768": 32768,
+          "65536": 65536
+        },
+        "elf": "8b738ae646f52d6159f5de3882cb9b0405bb218177b09dd66ce595d884660a26",
+        "emulator": "49465d8d5688b2c00899ef077ab75cc93d3d927eee3e5ee6e5eddc68f5849420",
+        "version": "qemu-mipsel version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)"
+      },
+      "n32": {
+        "auxiliary_vector": {
+          "4096": 4096,
+          "8192": 8192,
+          "16384": 16384,
+          "32768": 32768,
+          "65536": 65536
+        },
+        "elf": "fb4e07cd23a2f8bdda6a6ce68aa05793452c77de8a3cc24507a39bffa52cd3bd",
+        "emulator": "e12c68a182d6a280b04d64fedd7ac2528c2a270c29388bc0525a36dce4f519b6",
+        "version": "qemu-mipsn32el version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)"
+      },
+      "n64": {
+        "auxiliary_vector": {
+          "4096": 4096,
+          "8192": 8192,
+          "16384": 16384,
+          "32768": 32768,
+          "65536": 65536
+        },
+        "elf": "89ace33141fc2066fcf789a07ecfea0c0b08c2ffd374e079d453a4a91d04c460",
+        "emulator": "ce7384cde5dc1d5e1bbd64698b45537811d9d048ddb681e1e9f5d9e23b9f0e6c",
+        "version": "qemu-mips64el version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)"
+      }
+    },
+    "per_file_result_sha256": "41b0aa2bad2c224e6b783f164d5b57c3e6fedcebc65d6caaea1f1cbeadd55a45"
+  }
 }

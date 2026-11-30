@@ -190,6 +190,11 @@ class Profile:
         return ABIS[self.abi][2]
 
     @property
+    def qemu(self):
+        arch = {"o32": "mips", "n32": "mipsn32", "n64": "mips64"}[self.abi]
+        return f"qemu-{arch}{'el' if self.little else ''}"
+
+    @property
     def release_isa_bits(self):
         return 64 if self.gp64_o32 or self.abi != "o32" else 32
 
@@ -809,6 +814,29 @@ def qualify_second_updates(args, build, out, profile, manifest, patch):
     return results
 
 
+def qualify_republished_input(neverd, lld, directory, out, expected):
+    # Publish the next build at the original name after the CLI has opened it.
+    wrapper = directory / "publish-next-build"
+    write(wrapper, '#!/bin/sh\nset -e\nmv "$NEXT_BUILD" "$ACTIVE_BUILD"\nexec "$FORK_LLD" "$@"\n')
+    wrapper.chmod(0o755)
+    active = directory / "current build.elf"
+    pending = directory / "next build.elf"
+    result = directory / "relinked.elf"
+    env = dict(os.environ, ACTIVE_BUILD=str(active.resolve()), NEXT_BUILD=str(pending.resolve()), FORK_LLD=str(lld))
+    for mode in MODES:
+        shutil.copyfile(out / "original.elf", active)
+        active.chmod(0o751)
+        shutil.copyfile(out / f"{mode}.elf", pending)
+        pending.chmod(0o644)
+        run([neverd, "patch", active.name, "--relink=manifest.json", f"--original-linker-path={wrapper.resolve()}",
+             f"--linker-path={lld}", f"--mode={mode}", "-o", result.name], cwd=directory, env=env)
+        if digest(active) != expected[mode] or stat.S_IMODE(active.stat().st_mode) != 0o644:
+            raise ValueError(f"{mode} fixture did not publish its next build")
+        if digest(result) != expected[mode] or stat.S_IMODE(result.stat().st_mode) != 0o751:
+            raise ValueError(f"{mode} output differs from the link or permissions of the opened input")
+        result.replace(out / f"{mode}.elf")
+
+
 def qualify_named_inputs(args, build, out, profile, expected):
     start, selected, replacement = "startup/unit.o", "../objects/unit.o", "rebuilt/unit.o"
     lld = Path(shutil.which(str(args.lld)) or args.lld).absolute()
@@ -881,6 +909,8 @@ def qualify_named_inputs(args, build, out, profile, expected):
                     if digest(result) != expected[mode]:
                         raise ValueError(f"{profile.name}: default {mode} link differs from the direct link")
                 result.replace(out / f"{mode}.elf")
+        if os.name == "posix":
+            qualify_republished_input(neverd, lld, directory, out, expected)
         if input_state() != before:
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
 
@@ -1078,7 +1108,7 @@ def qualify(args):
     root.mkdir(parents=True, exist_ok=True)
     # Existing IR-only tool installations can still produce and replay v12 products.
     version = PRODUCT_VERSION if args.clang else 12
-    results, object_hashes = {}, {}
+    results, object_hashes, live_programs = {}, {}, {}
     with tempfile.TemporaryDirectory(prefix="mips relink ") as temp:
         for profile in profiles(version):
             name = profile.name
@@ -1154,6 +1184,9 @@ def qualify(args):
             results[name]["section-grown"] = digest(out / "section-grown.elf")
             if profile == Profile(profile.abi, profile.little):
                 results[name].update(qualify_second_updates(args, build, out, profile, manifest, patch))
+                if args.live_programs:
+                    from mips_relink_live import qualify_live_programs
+                    live_programs[name] = qualify_live_programs(args, build, profile, manifest)
 
             sentinel = build / "prior output"
             sentinel.write_bytes(b"existing product\n")
@@ -1219,6 +1252,8 @@ def qualify(args):
                 error="cannot be combined")
         check_mixed_float_abis(args, Path(temp), root)
     encode(root / "products.json", {"version": version, "profiles": results, "objects": object_hashes})
+    if live_programs:
+        encode(root / "live-programs.json", live_programs)
     print(f"Relinked {len(results)} profiles in both modes")
 
 
@@ -1381,8 +1416,6 @@ def execute_image(path, image, profile, expected):
                                set_thread_area=SET_THREAD_AREA[profile.abi] if profile.tls_model else None,
                                thread_pointers=pointers)
         return
-    arch = {"o32": "mips", "n32": "mipsn32", "n64": "mips64"}[profile.abi]
-    qemu = f"qemu-{arch}{'el' if profile.little else ''}"
     cpu = None
     if profile.linkage == "dsp":
         cpu = "74Kf" if profile.abi == "o32" else "mips64dspr2"
@@ -1397,8 +1430,8 @@ def execute_image(path, image, profile, expected):
     path.chmod(0o755)
     if profile.linkage == "entry-stack":
         from mips_elf_runtime import run_entry_stack
-        return run_entry_stack(qemu, path, expected, run)
-    run([qemu, *(["-cpu", cpu] if cpu else []), path], expected=expected)
+        return run_entry_stack(profile.qemu, path, expected, run)
+    run([profile.qemu, *(["-cpu", cpu] if cpu else []), path], expected=expected)
 
 
 def verify_partial_object(path, profile):
@@ -1591,6 +1624,8 @@ if __name__ == "__main__":
     for tool in ("neverd", "mc", "llc", "lld"):
         patch.add_argument("--" + tool, required=True)
     patch.add_argument("--clang", help="also compile the C aggregate and variadic calls with this fork Clang")
+    patch.add_argument("--live-programs", action="store_true",
+                       help="run both generations during same-path publication using Linux qemu-user")
     upgrade = commands.add_parser("upgrade")
     upgrade.add_argument("--root", required=True, type=Path)
     upgrade.add_argument("--neverd", required=True)

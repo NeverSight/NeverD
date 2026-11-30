@@ -9740,6 +9740,19 @@ double into XMM0: the function must not be typed as returning the double.
 `AFloatReadThroughAWrapperKeepsItsFunctionFloat` keeps a function's double
 where the only read of it follows a call to a wrapper that jumps to the
 function, beside another caller that tests its integer.
+`AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
+where a wrapper returns its integer through a join with a zero and a caller
+tests the wrapper's integer.
+`AReturnAfterAnImportCallHoldsNoEarlierFloat` checks that a `double`
+function's return after an import call is no copy of the double it loaded
+before the call.
+`AFloatALoadOrAMoveLeavesIsTheResultItsCallersRead` runs callers that read
+the doubles a load and a `movq` leave in XMM0, one of them through a
+wrapper that hands it back and one negated by a mask, while each body
+sets EAX after its double; `AFloatLoadStaysNoResultWhereCallersShowOtherwise`
+keeps such loads no result where another caller tests the integer, where
+the integer reaches a tester through a wrapper that jumps to the function,
+and where a return holds what an import left.
 `WhatAStackProtectorCheckLeavesIsNoResult` types a protected function by
 the double it returns and another as returning nothing, where each loads
 its guard copy into RAX and subtracts `%fs:0x28` before `ret`.
@@ -26611,6 +26624,12 @@ source but do not qualify privileged execution.
 checks that a full address request does not erase a proved low-bit alignment
 demand. It runs the residual against concrete inputs and requires complete
 specialization with both producer hints present.
+`AlignmentRetainsInvariantBitsWhenMarginalDomainWidens` joins two eight-value
+address domains beyond an eight-tuple cap, requires their common low alignment
+bits to survive, replays both branches, and rejects a changed unaligned branch.
+`OverflowingMarginalCannotSupplyTargetWitnesses` confirms the retained bits
+cannot publish a partial indirect-target set.
+Run `NeverDInterpreterSpecializationTests` when changing this marginal join.
 
 ReadPrefetch regressions check exact bytes and operand metadata, separate
 undefined-output and opaque-bank receipts, malformed scalar contracts and

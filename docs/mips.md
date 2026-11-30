@@ -214,6 +214,8 @@ script. It first reproduces the input ELF byte for byte. It then substitutes
 the rebuilt object at the same position and links the complete program. The
 original and rebuilt objects must each define the named global function with
 a nonzero ELF symbol size. Keep the symbol table in the executable.
+The output inherits the permissions of the opened input ELF, including when
+a build replaces the input pathname while the linker runs.
 
 ```json
 {
@@ -392,6 +394,20 @@ runner receives those executables after comparison with independent LLD
 links and a stale retry that checks their bytes and host file permissions.
 Both steps also check that a second hard link still names the original
 executable with its original permissions.
+
+On Linux, `qualify --live-programs` starts the original ELF under QEMU
+user mode and waits for its ready byte. While that process waits on stdin,
+the CLI replaces the executable at the same pathname. The updated program
+starts before either process resumes. The original returns 25, the update
+returns 37, and sending the wrong byte returns 93. The test covers both
+placements for all six classic R2 ABI and byte-order combinations.
+
+Four full Linux 6.12.40 Malta boots also exercised this sequence with
+the prebuilt CLI outputs. The guest renamed each output onto the active
+pathname and observed all 72 expected process exits at 4 and 64 KiB in
+both byte orders. A separate macOS check retained an open descriptor and
+memory mapping of the original through publication and a stale retry.
+[Executable publication results](evidence/mips-elf-relink-process-publication-2026-11-30.json).
 
 Six classic R2 configurations also carry 16 MiB of initialized read-only
 data and 64 MiB of BSS. The guest reads both ends of each object, writes the
@@ -645,8 +661,9 @@ status on this kernel and 18 terminated with `SIGSEGV`. For each ABI, a
 failed on both kernels. Selecting the guest page size rejected that
 update and preserved the destination. The inplace update retained the
 original layout and ran. The same board's U-Boot rejected both
-little-endian kernel ELF files before Linux started. At 8 and 32 KiB,
-little-endian coverage therefore ends at the kernel build.
+little-endian kernel ELF files before Linux started. Full-system results
+at 8 and 32 KiB cover the big-endian guest. The static C++ suite below
+also exercises those page sizes under little-endian QEMU user mode.
 [Octeon process results](evidence/mips-elf-relink-octeon-2026-11-29.json).
 
 To reproduce the Octeon runs, use the EBB7304 board and U-Boot revisions
@@ -792,10 +809,13 @@ configurations on Linux 6.1.128.
 
 The classic R2 page-size runs added 336 process exits on Linux 4.19.249,
 6.1.128 and 6.12.40. Malta guests covered 4, 16 and 64 KiB in both byte
-orders. The big-endian EBB7304 guests covered 8 and 32 KiB. At those two
-sizes the little-endian binaries matched direct links, and the available
-firmware stopped before Linux startup. The two matrices together recorded
-752 successful process exits in 28 boots.
+orders. The big-endian EBB7304 guests covered 8 and 32 KiB. The two
+kernel matrices together recorded 752 successful process exits in 28 boots.
+For little-endian o32, n32 and n64, QEMU user mode ran the original,
+inplace, section and changed-catch ELFs with both unwinders at 8 and
+32 KiB. Entry probes read the requested `AT_PAGESZ` values. All 48
+process exits matched the results for the same files on the 4 and
+16 KiB Malta kernels.
 [Kernel, ELF and process results](evidence/mips-elf-relink-glibc-2026-11-30.json).
 
 The r19-to-r20 C++ upgrade also runs all 26 configurations. In the 12 classic

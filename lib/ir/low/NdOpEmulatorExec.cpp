@@ -90,6 +90,10 @@ void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
     return Apply([](T A, T B) { return static_cast<T>(A + B) < A; });
   case ppc::VMXOperation::SubCarry:
     return Apply(std::greater_equal<>{});
+  case ppc::VMXOperation::UMin:
+    return Apply([](T A, T B) { return std::min(A, B); });
+  case ppc::VMXOperation::UMax:
+    return Apply([](T A, T B) { return std::max(A, B); });
   case ppc::VMXOperation::And:
     return Apply(std::bit_and<>{});
   case ppc::VMXOperation::AndComplement:

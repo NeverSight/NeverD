@@ -136,11 +136,6 @@ struct SigningBytes {
       Result.Lanes[I] = 1u << I;
     return Result;
   }
-  SigningBytes extract(unsigned Skip, unsigned Width) const {
-    SigningBytes Result;
-    std::copy_n(Lanes.begin() + Skip, Width, Result.Lanes.begin());
-    return Result;
-  }
   SigningBytes common(const SigningBytes &Other) const {
     auto Result = *this;
     for (unsigned I = 0; I < kRegisterBytes; ++I)
@@ -342,6 +337,34 @@ SigningBytes signingBytes(const State &S, unsigned R) {
   if (const auto PC = S.Registers[R].CodeAddress; PC && PC == liveSigningPC(S))
     return SigningBytes::identity();
   return S.Modifiers.registerBytes(R);
+}
+
+SigningBytes
+transferSigningBytes(const State &S,
+                     const neverd::aarch64::RegisterByteTransfer &T) {
+  const auto Input = [&](aarch64_reg Source) {
+    const auto R = reg(Source);
+    return R ? signingBytes(S, *R) : SigningBytes{};
+  };
+  const auto First = Input(T.First), Second = Input(T.Second);
+  SigningBytes Result;
+  using Lane = neverd::aarch64::RegisterByteTransfer::Lane;
+  for (auto [Byte, L] : llvm::enumerate(T.Lanes)) {
+    switch (L.From) {
+    case Lane::First:
+      Result.Lanes[Byte] = First.Lanes[L.Index];
+      break;
+    case Lane::Second:
+      Result.Lanes[Byte] = Second.Lanes[L.Index];
+      break;
+    case Lane::Both:
+      Result.Lanes[Byte] = First.Lanes[L.Index] & Second.Lanes[L.Index];
+      break;
+    case Lane::None:
+      break;
+    }
+  }
+  return Result;
 }
 
 SigningModifiers signingModifiers(const State &S) {
@@ -983,12 +1006,10 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
       S.Modifiers.setRegister(
           Dest,
           signingBytes(Before, First).common(signingBytes(Before, Second)));
-  } else if (auto Extract = neverd::aarch64::registerByteExtract(I)) {
-    const auto Dest = reg(Extract->Destination), Src = reg(Extract->Source);
-    if (Dest && *Dest < kLR && Src)
-      S.Modifiers.setRegister(
-          *Dest,
-          signingBytes(Before, *Src).extract(Extract->First, Extract->Count));
+  } else if (const auto T = neverd::aarch64::registerByteTransfer(I)) {
+    const auto Dest = *reg(T->Destination);
+    if (Dest < kLR)
+      S.Modifiers.setRegister(Dest, transferSigningBytes(Before, *T));
   }
   const bool Subtract = I.Id == AARCH64_INS_SUB || I.Id == AARCH64_INS_SUBS;
   if ((Subtract || I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS) &&

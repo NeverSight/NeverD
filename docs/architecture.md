@@ -913,6 +913,17 @@ A proven two-register integer return must recover both reaching registers.
 If a later call clobbers the high register and its result cannot be recovered,
 HighIR records a conversion failure rather than entering the unbound scalar
 return fallback; source emission reports that failure.
+A floating return reads the vector register the same way: a call after
+the register's last write, in the return's block or on the chain of single
+predecessors before it, leaves what its callee put there, so no earlier
+write, PHI or entry parameter is the result. A function typed `double` by
+the double one path loads returned that load on a path that returned after
+an import call (`return t4;` after `ext();`); that return now prints as
+unknown, since the import may return that float. The integer register is a
+call's output wherever its callee returns a value; a call that leaves it
+otherwise returns nothing there, any value is as good as what it left, and
+the integer search walks on (Rust's AArch64 Darwin `Arc::drop_slow` returns
+what `dispatch_release`, declared void, left in X0).
 
 HighC prepares both declared and inferred void returns before analyzing local
 uses, retaining any effectful return evaluation. The shared source-flow graph
@@ -6023,6 +6034,30 @@ returns counts for the function it came from, so the double a wrapper
 passes on to a reader stays a result. This is settled only on x86-64, where
 a call's register arguments are its operands by then and a result handed
 straight to the next call is a read like any other.
+The callers settle the other way too (`promoteFloatReturnsByCallers`). A
+body that puts its result in the vector return register by a load or a
+move, with no floating operation, shows the type pass no float, and an
+integer it also leaves, or none, was taken: jq's `jv_number_value` moves a
+jv's number bits there, and lua's `lua_tonumberx` loads its double before
+EAX takes the flag it stores, so every math builtin of both libraries read
+a trap. Where some direct caller certainly reads what a call leaves in the
+vector register, and none reads the integer result, the function is typed
+again (`MedFunc::CallersReadFloatResult`) and returns the scalar its body
+leaves there at every return: a floating value, a scalar load, a floating
+call's result, a scalar moved into the low lane, or one negated or made
+absolute by a mask (`scalarLeftAtEveryReturn`). A certain read is an
+operation other than a copy, a join or a bitwise mask, a store included, or
+an argument that a function of this image with fixed parameters, or a
+routine the C library declares with fixed parameters, reads; a caller that
+hands the register back reads it where its own callers do. A caller that
+hands the integer result back, as it came or through copies, views and
+joins (`return c ? inner(p) : 0;` with one shared `ret`), reads it where its
+callers may, unless it is promoted too. A return that holds what the function was entered with, or
+what a callee or an intrinsic left, shows no float, and only calls of the
+platform convention are evidence. The exhaustive demand counts a register
+nothing names as read whole wherever the caller may leave a float itself,
+so it shows no read here. Wrappers such as `luaL_checknumber` follow in the
+rounds that bind calls to the promoted functions.
 What a stack protector check leaves in the return register is no result
 (`MedStackGuard`). A protected function keeps the thread's guard in its
 frame and compares the two before it returns; GCC loads the copy into RAX
@@ -16434,7 +16469,7 @@ The same root-dependency analysis guards full-width affine control projection. I
 
 The finite-query cache accounts for serialized keys, numeric results and recency metadata under one storage bound. It validates the entire candidate and its standalone fit before evicting any record. Keys remain owned by stable map nodes; successful lookups refresh recency and return owning result copies that remain valid after eviction. Cache objects are neither copyable nor movable. Replacement changes proof reuse, not query semantics or result eligibility.
 
-`InterpreterSpecialization` owns both joint control relations and independent finite field domains. Edge projection records only complete column proofs; joins intersect field masks and union the remasked values. Rebuilding a node conjoins these domains with the joint predicate after seeding the same symbolic state, preserving frame identity and unconstrained bits. Joint-implied memberships may be omitted by exact tuple containment. This precision policy does not change context keys or native-return authentication.
+`InterpreterSpecialization` owns both joint control relations and independent finite field domains. Edge projection records only complete column proofs; joins intersect field masks and union the remasked values. When that union exceeds the tuple limit, the marginal retains only bit positions constant across every value in both proved input domains; if none remain, the field is dropped. Rebuilding a node conjoins these domains with the joint predicate after seeding the same symbolic state, preserving frame identity and unconstrained bits. Joint-implied memberships may be omitted by exact tuple containment. This precision policy does not change context keys or native-return authentication.
 
 `FrameEntryConstraints.h` owns the nonwrapping predicate shared by recovery and relational proof. `InterpreterSpecialization` owns bounded singleton chaining and committed replay. These C++ options are disabled by default; proof contract matching and digest binding remain at the binary adapter.
 

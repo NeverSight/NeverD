@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Expand C, Zca, Zcf and Zcd memory forms using the image's XLEN and ISA.
+/// Expand compressed instructions using the image's XLEN and ISA.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -30,10 +30,53 @@ uint32_t regOp(unsigned Op, unsigned D, unsigned Fun, unsigned A, unsigned B,
                bool Sub = false) {
   return Op | D << 7 | Fun << 12 | A << 15 | B << 20 | uint32_t(Sub) << 30;
 }
+
+std::optional<uint32_t> expandZcbMemory(uint16_t H, unsigned Base,
+                                        unsigned Data) {
+  const unsigned Bit6 = H >> 6 & 1;
+  const unsigned HalfOffset = H >> 4 & 2;
+  const unsigned ByteOffset = HalfOffset | Bit6;
+  switch (H >> 10 & 7) {
+  case zcb::LoadByte:
+    return iType(opcode::Load, Data, zcb::UnsignedByte, Base, ByteOffset);
+  case zcb::LoadHalf:
+    return iType(opcode::Load, Data, Bit6 ? zcb::Half : zcb::UnsignedHalf, Base,
+                 HalfOffset);
+  case zcb::StoreByte:
+    return store(opcode::Store, zcb::Byte, Base, Data, ByteOffset);
+  case zcb::StoreHalf:
+    if (!Bit6)
+      return store(opcode::Store, zcb::Half, Base, Data, HalfOffset);
+  }
+  return std::nullopt;
+}
+
 } // namespace
 
-std::optional<uint32_t> expandCompressed(uint16_t H, bool RV64,
-                                         const RISCVProfile &Profile) {
+std::optional<uint32_t> expandZcb(uint16_t H, bool RV64,
+                                  const RISCVProfile &Profile) {
+  const unsigned R1 = 8 + (H >> 7 & 7), R2 = 8 + (H >> 2 & 7);
+  // The two qualified groups use quadrants 0 (memory) and 1 (arithmetic).
+  if ((H & 3) == 0)
+    return expandZcbMemory(H, R1, R2);
+  if (!(H & zcb::UnaryBit)) {
+    if (Profile.Multiply || Profile.Zmmul)
+      return regOp(opcode::Mul, R1, 0, R1, R2);
+    return std::nullopt;
+  }
+  switch (H >> 2 & 7) {
+#define NEVERD_RISCV_ZCB_UNARY(Key, Enabled, Encoding)                         \
+  case Key:                                                                    \
+    if (Enabled)                                                               \
+      return (Encoding) | R1 << 7 | R1 << 15;                                  \
+    break;
+#include "RISCVZcb.def"
+  }
+  return std::nullopt;
+}
+
+std::optional<uint32_t> expandBaseCompressed(uint16_t H, bool RV64,
+                                             const RISCVProfile &Profile) {
   const unsigned Q = H & 3, F = H >> 13;
   const unsigned Rd = H >> 7 & 31, Rs = H >> 2 & 31;
   const unsigned R1 = 8 + (Rd & 7), R2 = 8 + (Rs & 7);

@@ -1124,6 +1124,67 @@ TEST(RISCVProfile, ReusedDecoderTracksExtensionEvidenceAndHalfwordBoundaries) {
   }
 }
 
+TEST(RISCVProfile, ZcbAliasesRequireTheirOwnExtensionEvidence) {
+  // LLVM MC assembled these halfwords using a0/a1. The reserved fields are
+  // adjacent to the accepted forms and must never fall through to base I.
+  for (Arch A : {Arch::RISCV32, Arch::RISCV64}) {
+    for (const RISCVProfile P :
+         {RISCVProfile{.Zca = true, .Zcb = true},
+          RISCVProfile{.Zmmul = true,
+                       .Zba = true,
+                       .Zca = true,
+                       .Zbb = true,
+                       .Zcb = true},
+          RISCVProfile{
+              .Multiply = true, .Compressed = true, .Zbkb = true, .Zcb = true},
+          RISCVProfile{.Multiply = true,
+                       .Compressed = true,
+                       .Zba = true,
+                       .Zbb = true}}) {
+      BinaryImage Img;
+      Img.Arch = A;
+      Img.Bits = isRISCV64(A) ? Bitness::Bits64 : Bitness::Bits32;
+      Img.RISCV = P;
+      Decoder D;
+      ASSERT_TRUE(D.init(Img));
+      auto Check = [&](uint16_t Half, bool Allowed) {
+        SCOPED_TRACE(::testing::Message()
+                     << unsigned(A) << " " << std::hex << Half);
+        uint8_t Code[2];
+        llvm::support::endian::write16le(Code, Half);
+        for (bool Text : {false, true}) {
+          DecodedInsn I;
+          int Size = Text ? D.decodeOne(Code, sizeof(Code), 0x1002, I)
+                          : D.decodeOneForLift(Code, sizeof(Code), 0x1002, I);
+          if (!Size) {
+            EXPECT_FALSE(Allowed);
+            continue;
+          }
+          ASSERT_EQ(Size, 2);
+          std::vector<LowOp> Ops;
+          if (Allowed) {
+            EXPECT_NO_THROW(D.liftToLow(I, Ops));
+            EXPECT_FALSE(Ops.empty());
+          } else {
+            EXPECT_THROW(D.liftToLow(I, Ops), UnliftedInstruction);
+            EXPECT_TRUE(Ops.empty());
+          }
+        }
+      };
+      for (uint16_t Half : {0x81e8, 0x85a8, 0x85c8, 0x89c8, 0x8da8, // memory
+                            0x9d61, 0x9d75}) // c.zext.b, c.not
+        Check(Half, P.Zcb);
+      for (uint16_t Half :
+           {0x9d65, 0x9d69, 0x9d6d}) // c.sext.b, c.zext.h, c.sext.h
+        Check(Half, P.Zcb && P.Zbb);
+      Check(0x9d71, P.Zcb && P.Zba && isRISCV64(A));   // c.zext.w
+      Check(0x9d4d, P.Zcb && (P.Multiply || P.Zmmul)); // c.mul
+      for (uint16_t Reserved : {0x8de8, 0x91a8, 0x9d79, 0x9d7d})
+        Check(Reserved, false);
+    }
+  }
+}
+
 TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
   struct AttributeCase {
     const char *Attribute;
@@ -1170,6 +1231,12 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
       {"_zaamo1p0", "+i,+zaamo", false, false, true, false, false},
       {"_zalrsc1p0", "+i,+zalrsc", false, false, false, true, false},
       {"_zca1p0", "+i,+zca", false, false, false, false, true},
+      {.Attribute = "_zca1p0_zcb1p0",
+       .Features = "+i,+zca,+zcb",
+       .Compressed = true},
+      {.Attribute = "_c2p0_zcb1p0",
+       .Features = "+i,+c,+zcb",
+       .Compressed = true},
       {"_m2p0_a2p1_c2p0_zaamo1p0_zalrsc1p0_zca1p0_zmmul1p0", "+i,+m,+a,+c",
        true, true, true, true, true}};
   for (Arch A : {Arch::RISCV32, Arch::RISCV64}) {
@@ -1206,14 +1273,14 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
         Check(Word, false);
       Check(zicond_fixture::Eqz, C.Zicond);
       Check(zicond_fixture::Nez, C.Zicond);
-      Check(0x20b52533, C.Zba);         // sh1add a0,a0,a1
+      Check(0x20b52533, C.Zba);           // sh1add a0,a0,a1
       Check(0x60b51533, C.Zbb || C.Zbkb); // rol a0,a0,a1
-      Check(0x28b51533, C.Zbs);         // bset a0,a0,a1
-      Check(0x02b50533, C.Multiply);    // mul a0,a0,a1
-      Check(0x02b54533, C.Divide);      // div a0,a0,a1
-      Check(0x00b5252f, C.Amo);         // amoadd.w a0,a1,(a0)
-      Check(0x1005252f, C.Reservation); // lr.w a0,(a0)
-      Check(0x18b5252f, C.Reservation); // sc.w a0,a1,(a0)
+      Check(0x28b51533, C.Zbs);           // bset a0,a0,a1
+      Check(0x02b50533, C.Multiply);      // mul a0,a0,a1
+      Check(0x02b54533, C.Divide);        // div a0,a0,a1
+      Check(0x00b5252f, C.Amo);           // amoadd.w a0,a1,(a0)
+      Check(0x1005252f, C.Reservation);   // lr.w a0,(a0)
+      Check(0x18b5252f, C.Reservation);   // sc.w a0,a1,(a0)
       EXPECT_EQ(Img->isFunctionEntryCandidateAt(File.Entry + 2), C.Compressed);
 
       PipelineOptions Options;
@@ -1232,7 +1299,8 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
     }
     for (const char *Version :
          {"_zmmul1p1", "_zba1p1", "_zbb1p1", "_zbs2p0", "_zicond1p1",
-          "_zicond2p0", "_zicntr2p1", "_zicntr3p0", "_zbkb1p1"}) {
+          "_zicond2p0", "_zicntr2p1", "_zicntr3p0", "_zbkb1p1",
+          "_zca1p0_zcb1p1", "_zcb1p0"}) {
       LinkedImage Unsupported(A);
       Unsupported.riscvAttributes(Base + Version);
       auto Bad = ELFLoader().loadBuffer(Unsupported.buffer());

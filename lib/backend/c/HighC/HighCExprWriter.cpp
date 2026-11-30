@@ -2381,6 +2381,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           return Render("(", " + ");
         case ppc::VMXOperation::Sub:
           return Render("(", " - ");
+        case ppc::VMXOperation::UMin:
+          return Render("__builtin_elementwise_min(", ", ");
+        case ppc::VMXOperation::UMax:
+          return Render("__builtin_elementwise_max(", ", ");
         case ppc::VMXOperation::And:
           return Render("(", " & ");
         case ppc::VMXOperation::AndComplement:
