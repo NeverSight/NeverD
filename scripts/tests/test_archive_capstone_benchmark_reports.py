@@ -45,6 +45,7 @@ class ArchiveReportsTest(unittest.TestCase):
         receipt = archive_reports(self.root, "native")
         packed = self.root / "archive" / receipt["archive"]
         self.assertFalse(self.source.exists())
+
         self.assertEqual(receipt["archive_sha256"], hashlib.sha256(packed.read_bytes()).hexdigest())
         with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(["zstd", "-qdc", packed]))) as archive:
             for name, data in self.expected.items():
@@ -55,6 +56,24 @@ class ArchiveReportsTest(unittest.TestCase):
         (self.source / "output").write_bytes(self.expected["native/output"])
         self.assertEqual(archive_reports(self.root, "native"), receipt)
         self.assertFalse(self.source.exists())
+
+    def test_historical_profile_uses_its_own_run_and_review(self):
+        source = self.root / "profile"
+        self.source.rename(source)
+        run = {"id": 12, "head_sha": "def", "run_attempt": 2, "status": "completed", "conclusion": "success"}
+        (self.root / "profile-run.json").write_text(json.dumps(run))
+        review_path = self.root / "profile-review.json"
+        for previous in (None, dict(run, run_attempt=1)):
+            if previous is not None:
+                review_path.write_text(json.dumps({"complete": True, "run": previous}))
+            with self.assertRaisesRegex(ValueError, "has not finished"):
+                archive_reports(self.root, "profile")
+            self.assertTrue((source / "output").is_file())
+        review_path.write_text(json.dumps({"complete": True, "run": run}))
+        receipt = archive_reports(self.root, "profile")
+        self.assertTrue(receipt["sha256_verified_after_decompression"])
+        self.assertFalse(source.exists())
+        self.assertEqual(archive_reports(self.root, "profile"), receipt)
 
     def test_changed_report_keeps_all_remaining_originals(self):
         archive_reports(self.root, "native")

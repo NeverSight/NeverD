@@ -91,25 +91,35 @@ def install_once(temporary, published):
         pass
 
 
+def reviewed_run(directory, review_name, run_name, conclusions):
+    review_path = directory / review_name
+    run_path = directory / run_name
+    if not review_path.is_file() or not run_path.is_file():
+        return False
+    review = json.loads(review_path.read_text())
+    run = json.loads(run_path.read_text())
+    return (
+        review.get("complete") is True
+        and review.get("run") == run
+        and run.get("status") == "completed"
+        and run.get("conclusion") in conclusions
+    )
+
+
 def archive_reports(directory, category):
     directory = directory.resolve()
-    if category not in {"native", "profiles", "evidence", "grid", "product", "compiler", "public"}:
+    if category not in {"native", "profile", "profiles", "evidence", "grid", "product", "compiler", "public"}:
         raise ValueError(f"unknown report directory {category}")
     decision = directory / "decision.json"
-    if decision.is_file():
+    if category == "profile":
+        # Historical profiles ran separately from the round's main benchmark.
+        finished = reviewed_run(directory, "profile-review.json", "profile-run.json", {"success"})
+    elif decision.is_file():
         finished = json.loads(decision.read_text())["complete"] is True
     else:
-        assessment = directory / "failure-assessment.json"
-        finished = False
-        if assessment.is_file():
-            review = json.loads(assessment.read_text())
-            run = json.loads((directory / "native-run.json").read_text())
-            finished = (
-                review.get("complete") is True
-                and review.get("run") == run
-                and run.get("status") == "completed"
-                and run.get("conclusion") in {"failure", "cancelled", "timed_out"}
-            )
+        finished = reviewed_run(
+            directory, "failure-assessment.json", "native-run.json", {"failure", "cancelled", "timed_out"}
+        )
     if not finished:
         raise ValueError(f"benchmark has not finished in {directory}")
     source = directory / category
