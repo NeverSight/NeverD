@@ -41,6 +41,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <type_traits>
 #include <utility>
 
 namespace neverd {
@@ -70,6 +71,7 @@ template <typename T>
 void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
                    llvm::ArrayRef<uint8_t> Right, ppc::VMXOperation Operation) {
   using namespace llvm::support::endian;
+  using SignedT = std::make_signed_t<T>;
   auto Apply = [&](auto Combine) {
     // Read both inputs before storing the result. This lets the compiler
     // vectorize the fixed-width loop even when the input spans may alias.
@@ -90,6 +92,10 @@ void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
     return Apply([](T A, T B) { return static_cast<T>(A + B) < A; });
   case ppc::VMXOperation::SubCarry:
     return Apply(std::greater_equal<>{});
+  case ppc::VMXOperation::SMin:
+    return Apply([](SignedT A, SignedT B) { return std::min(A, B); });
+  case ppc::VMXOperation::SMax:
+    return Apply([](SignedT A, SignedT B) { return std::max(A, B); });
   case ppc::VMXOperation::UMin:
     return Apply([](T A, T B) { return std::min(A, B); });
   case ppc::VMXOperation::UMax:

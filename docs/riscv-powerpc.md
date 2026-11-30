@@ -7,8 +7,8 @@
 | RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr cycle, time and instret reads |
 | RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr cycle, time and instret reads |
 | RISC-V | ELF32 or ELF64, little-endian | ILP32D or LP64D, eight floating argument registers and two floating result registers | Integer profile plus scalar F/D arithmetic, conversions, comparisons, sign injection, register and memory transfers, compressed floating memory forms and floating-point control/status registers |
-| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX modulo arithmetic, word carry-out, bitwise logic and unsigned lane min/max |
-| PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX modulo arithmetic, word carry-out, bitwise logic and unsigned lane min/max |
+| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max |
+| PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max |
 
 For RISC-V, the ELF class selects XLEN. The float ABI flag selects the integer or double-float calling convention. A double-float image with an explicit ISA attribute must advertise D. The loader
 reads normalized `Tag_RISCV_arch` attributes for M, A and their integer
@@ -71,6 +71,10 @@ With the Zicntr 2.0 ELF attribute, `rdcycle`, `rdtime` and `rdinstret`
 read XLEN bits from the cycle, real-time and retired-instruction counters.
 RV32 reads the low 32 bits and uses `rdcycleh`, `rdtimeh` and `rdinstreth`
 for the upper 32. Each read samples separately, including reads into x0.
+The four read-only forms are `csrrs` and `csrrc` with rs1=x0, and
+`csrrsi` and `csrrci` with an immediate of zero. A nonzero source field
+requests a write to these read-only CSRs, as do `csrrw` and `csrrwi`.
+[RISC-V Zicsr specification](https://docs.riscv.org/reference/isa/v20260120/unpriv/zicsr.html).
 RV32 recovers a 64-bit result when a high/low/high loop retries until two
 high reads from the same counter agree. Native C and LLVM read the guest CSR.
 LowIR emulation calls the source installed for that counter with
@@ -192,7 +196,9 @@ The scalar encodings and flag definitions follow Books I and II of versions
 
 The VMX instructions `vminub`, `vminuh`, `vminuw` and `vmaxub`,
 `vmaxuh`, `vmaxuw` compare unsigned byte, halfword and word lanes in
-corresponding positions. Each result lane comes from one source lane.
+corresponding positions. The signed forms `vminsb`, `vminsh`, `vminsw`,
+`vmaxsb`, `vmaxsh` and `vmaxsw` compare two’s-complement elements of
+the same widths. Each result lane comes from one source lane.
 
 PowerPC VMX `vaddubm`, `vadduhm` and `vadduwm` add unsigned elements
 of 8, 16 and 32 bits respectively. `vsububm`, `vsubuhm` and `vsubuwm`
@@ -213,7 +219,7 @@ v13 and returns a vector in v2. [AltiVec Programming Environments Manual](https:
 | Stage | RISC-V | PowerPC |
 | --- | --- | --- |
 | Identify and load | ELF class, machine, flags and attributes | ELF class, machine, ABI flag and byte order |
-| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, Zca and Zcb integer compressed forms, fences, atomics, register packing and bit permutations, base counter reads, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX modulo byte, halfword and word addition and subtraction, unsigned lane min/max, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
+| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, Zca and Zcb integer compressed forms, fences, atomics, register packing and bit permutations, base counter reads, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX modulo byte, halfword and word addition and subtraction, signed and unsigned lane min/max, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
 | CFG and calling convention | Direct and indirect jumps/calls, return through ra, integer and double-float ABI argument registers | Direct and conditional branches, CTR loops, conditional direct and indirect calls, CTR jumps and guarded LR returns, integer register arguments |
 | Source and LLVM | HighC, LLVM IR and LLVM-derived C for the qualified integer subset and scalar F/D operations, including RISC-V rounding and FCSR | Same stages in target byte order for the qualified PowerPC subset |
 | Native rewrite | Unsupported | Unsupported |

@@ -1265,9 +1265,11 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
           EXPECT_THROW(D.liftToLow(I, Ops), UnliftedInstruction);
       };
       for (const auto &Counter : cycle_fixture::Counters) {
-        Check(Counter.Low, C.Zicntr);
-        Check(Counter.Discard, C.Zicntr);
-        Check(Counter.High, C.Zicntr && isRISCV32(A));
+        for (uint32_t Form : cycle_fixture::ReadFormBits) {
+          Check(Counter.Low | Form, C.Zicntr);
+          Check(Counter.Discard | Form, C.Zicntr);
+          Check(Counter.High | Form, C.Zicntr && isRISCV32(A));
+        }
       }
       for (uint32_t Word : cycle_fixture::Other)
         Check(Word, false);
