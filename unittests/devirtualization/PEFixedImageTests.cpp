@@ -12,6 +12,7 @@
 #include "neverd/analysis/InterpreterLLVMRefinement.h"
 #include "neverd/analysis/InterpreterMachineState.h"
 #include "neverd/analysis/Limits.h"
+#include "neverd/analysis/arch/x86_64/InterpreterMachineRegionSource.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/lift/X86/X86Regs.h"
