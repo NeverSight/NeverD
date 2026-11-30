@@ -175,6 +175,14 @@ reads to a particular launch, correlate a file-backed kernel trace with its
 recorded PID and birth-to-entry Mach ticks from the same boot. Each row
 includes the number of milliseconds per tick.
 
+In retained macOS logs, the kernel can report an AMFI signature check for
+the exact SDK path under PID 0. A `syspolicyd` provenance message can name
+the child PID in its text. Match the boot UUID and compare each event's
+`machTimestamp` with `birth_ticks` and `entry_ticks`. Check priming launches
+separately. These messages identify a file or a point in the launch timeline.
+Use file I/O events to attribute read bytes and thread counters to bound
+time spent runnable or blocked.
+
 To locate changes within an SDK, retain the page bitmaps returned by
 `macos_file_pages.sample` before spawn and at entry. Intersect newly resident
 pages with the file offsets and sizes from `otool -l`. Split pages that span
