@@ -3137,11 +3137,11 @@ TEST(LLVMCPointerAddresses, ReadonlyImageStringsRespectCalleeCharacterWidth) {
 #include <stdint.h>
 #include <stddef.h>
 static unsigned calls;
-int puts(const char *s) {
+static int puts(const char *s) {
   ++calls;
   return s[0] == 0x25 && s[1] == 0 ? 1 : -1;
 }
-size_t wcslen(const wchar_t *s) {
+static size_t wcslen(const wchar_t *s) {
   ++calls;
   return sizeof(wchar_t) == 2 && s[0] == 0x25 && s[1] == 0x73 && s[2] == 0
              ? 2 : 0;
@@ -43879,8 +43879,8 @@ static char parent_frame;
 #define GetExceptionCode() 0xe0421001u
 void *test_parent_frame(void) __asm__("llvm.localaddress");
 void *test_parent_frame(void) { return &parent_frame; }
-void RaiseException(uint32_t code, uint32_t flags, uint32_t count,
-                    const uintptr_t *args) {
+static void RaiseException(uint32_t code, uint32_t flags, uint32_t count,
+                           const uintptr_t *args) {
   if (code != 0xe0421001u || flags || count || args) __builtin_trap();
   ++calls;
   if (raising) longjmp(destination, 1);
