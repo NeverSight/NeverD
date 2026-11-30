@@ -3137,11 +3137,11 @@ TEST(LLVMCPointerAddresses, ReadonlyImageStringsRespectCalleeCharacterWidth) {
 #include <stdint.h>
 #include <stddef.h>
 static unsigned calls;
-int puts(const char *s) {
+static int puts(const char *s) {
   ++calls;
   return s[0] == 0x25 && s[1] == 0 ? 1 : -1;
 }
-size_t wcslen(const wchar_t *s) {
+static size_t wcslen(const wchar_t *s) {
   ++calls;
   return sizeof(wchar_t) == 2 && s[0] == 0x25 && s[1] == 0x73 && s[2] == 0
              ? 2 : 0;
@@ -3311,11 +3311,9 @@ TEST(LLVMCPointerAddresses, DataOnlyAddressedIsDeclared) {
       << Source;
 }
 
-/// Expect \p Source to be C a compiler accepts, for \p Target when one is
-/// given.  \p WithoutLibraryHeaders searches the compiler's own headers only,
-/// as a host without the target's C library builds it.
-void expectCSyntax(const std::string &Source, llvm::StringRef Target = {},
-                   bool WithoutLibraryHeaders = false) {
+/// Require the emitted C to compile with the given target and header options.
+void expectCSyntaxWithOptions(const std::string &Source,
+                              llvm::ArrayRef<llvm::StringRef> Options) {
 #ifdef NEVERD_TEST_CLANG
   const std::string Compiler = NEVERD_TEST_CLANG;
 #else
@@ -3338,10 +3336,7 @@ void expectCSyntax(const std::string &Source, llvm::StringRef Target = {},
   }
   llvm::SmallVector<llvm::StringRef, 4> Arguments{Compiler, "-std=c11",
                                                   "-fsyntax-only", SourcePath};
-  if (!Target.empty())
-    Arguments.append({"-target", Target, "-ffreestanding"});
-  if (WithoutLibraryHeaders)
-    Arguments.push_back("-nostdlibinc");
+  Arguments.append(Options.begin(), Options.end());
   const std::optional<llvm::StringRef> Redirects[] = {
       std::nullopt, std::nullopt, ErrorPath.str()};
   std::string Error;
@@ -3351,6 +3346,29 @@ void expectCSyntax(const std::string &Source, llvm::StringRef Target = {},
   EXPECT_EQ(CompileStatus, 0)
       << Error << (ErrorBuffer ? (*ErrorBuffer)->getBuffer().str() : "") << "\n"
       << Source;
+}
+
+/// Expect \p Source to be C a compiler accepts, for \p Target when one is
+/// given.  \p WithoutLibraryHeaders searches the compiler's own headers only,
+/// as a host without the target's C library builds it.
+void expectCSyntax(const std::string &Source, llvm::StringRef Target = {},
+                   bool WithoutLibraryHeaders = false) {
+  llvm::SmallVector<llvm::StringRef, 4> Options;
+  if (!Target.empty())
+    Options.append({"-target", Target, "-ffreestanding"});
+  if (WithoutLibraryHeaders)
+    Options.push_back("-nostdlibinc");
+  expectCSyntaxWithOptions(Source, Options);
+}
+
+void expectPosixCSyntax(const std::string &Source) {
+#ifdef NEVERD_TEST_LINUX_X64_SYSROOT
+  expectCSyntaxWithOptions(Source,
+                           {"--target=x86_64-linux-gnu",
+                            "--sysroot=" NEVERD_TEST_LINUX_X64_SYSROOT});
+#else
+  expectCSyntax(Source);
+#endif
 }
 
 TEST(HighCPointerAddresses, SupervisorCallsPassTypedPointersAsRegisterBits) {
@@ -43879,8 +43897,8 @@ static char parent_frame;
 #define GetExceptionCode() 0xe0421001u
 void *test_parent_frame(void) __asm__("llvm.localaddress");
 void *test_parent_frame(void) { return &parent_frame; }
-void RaiseException(uint32_t code, uint32_t flags, uint32_t count,
-                    const uintptr_t *args) {
+static void RaiseException(uint32_t code, uint32_t flags, uint32_t count,
+                           const uintptr_t *args) {
   if (code != 0xe0421001u || flags || count || args) __builtin_trap();
   ++calls;
   if (raising) longjmp(destination, 1);
@@ -50605,7 +50623,7 @@ TEST(HighCPointerAddresses, RecordsHeadersNameByTypedefsTakeTheirTypedefs) {
       << Source;
   EXPECT_EQ(Source.find("typedef struct pthread_mutex_t"), std::string::npos)
       << Source;
-  expectCSyntax("#include <pthread.h>\n" + Source);
+  expectPosixCSyntax("#include <pthread.h>\n" + Source);
 }
 
 TEST(HighCPointerAddresses,
@@ -50640,7 +50658,7 @@ TEST(HighCPointerAddresses,
   EXPECT_EQ(Source.find("typedef enum VISIT"), std::string::npos) << Source;
   EXPECT_NE(Source.find("typedef enum order order;"), std::string::npos)
       << Source;
-  expectCSyntax(Source);
+  expectPosixCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, HeaderRoutinesReturnTheirDeclaredPointers) {
@@ -50666,7 +50684,7 @@ TEST(HighCPointerAddresses, HeaderRoutinesReturnTheirDeclaredPointers) {
   const std::string Source = emitFunctions({Func});
   EXPECT_NE(Source.find("#include <semaphore.h>"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("sem_open();"), std::string::npos) << Source;
-  expectCSyntax(Source);
+  expectPosixCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, CLibraryObjectsTheImageCopiesAreTheHeaders) {
@@ -51070,7 +51088,7 @@ TEST(HighCPointerAddresses, ImageObjectsTakeAssignedValuesAsTheyAreDeclared) {
       << Source;
   EXPECT_NE(Source.find("cursor = 0;"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("flags = "), std::string::npos) << Source;
-  expectCSyntax(Source);
+  expectPosixCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, UnderscoredHeaderRoutinesTakeTheirStreams) {
@@ -51191,7 +51209,7 @@ TEST(HighCPointerAddresses, HeaderObjectsReadAsBytesStayTheHeaders) {
   EXPECT_EQ(Source.find("unsigned char stderr["), std::string::npos) << Source;
   EXPECT_NE(Source.find("((unsigned char *)&stderr)"), std::string::npos)
       << Source;
-  expectCSyntax(Source);
+  expectPosixCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, HeaderRecordObjectsAreReachedThroughTheirBytes) {
@@ -51234,7 +51252,7 @@ TEST(HighCPointerAddresses, HeaderRecordObjectsAreReachedThroughTheirBytes) {
   EXPECT_NE(Source.find("((unsigned char *)&in6addr_loopback)"),
             std::string::npos)
       << Source;
-  expectCSyntax(Source);
+  expectPosixCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, NarrowStringParametersTakeNarrowLiterals) {
@@ -51414,7 +51432,7 @@ TEST(HighCPointerAddresses, PasswordRoutinesTakeTheirHeadersDeclarations) {
   OS.flush();
   EXPECT_EQ(Source.find("getpwnam(char*"), std::string::npos) << Source;
   EXPECT_NE(Source.find("#include <pwd.h>"), std::string::npos) << Source;
-  expectCSyntax(Source);
+  expectPosixCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, PointerObjectsComputeAsTheirIntegers) {
@@ -51543,7 +51561,7 @@ TEST(HighCPointerAddresses, SmallHeaderRecordsPassAsTheirRegisterBits) {
   OS.flush();
   EXPECT_NE(Source.find("inet_ntoa(({ struct in_addr "), std::string::npos)
       << Source;
-  expectCSyntax(Source);
+  expectPosixCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, ForwardedVaListsPassToPointerParameters) {
@@ -51910,7 +51928,7 @@ TEST(HighCPointerAddresses, SocketAddressesPassAsVoidPointers) {
   EXPECT_NE(Source.find("#include <sys/socket.h>"), std::string::npos)
       << Source;
   EXPECT_NE(Source.find("(void*)(uintptr_t)"), std::string::npos) << Source;
-  expectCSyntax(Source);
+  expectPosixCSyntax(Source);
 }
 
 TEST(HighCPointerAddresses, LargeFileComparatorsTakeTheirOwnRecords) {

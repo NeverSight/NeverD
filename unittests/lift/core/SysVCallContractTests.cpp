@@ -3462,6 +3462,181 @@ int main(void) { return twice(3, 2.75) == 5 ? 0 : 1; }
 )");
 }
 
+TEST(SysVCallContract, AFloatALoadOrAMoveLeavesIsTheResultItsCallersRead) {
+  // value(p, flag) loads *p into XMM0, then EAX takes the 1 it stores
+  // through flag, as lua_tonumberx does; check(p) hands value's double back
+  // after reloading the flag into EAX, as luaL_checknumber does; twice(p)
+  // reads check's double.  bits(kind, payload) masks the kind into EAX,
+  // then moves the payload's bits into XMM0, as jq's jv_number_value does,
+  // and flips their sign by a mask where the kind is negative; half reads
+  // them.  No floating operation makes a value: the callers'
+  // reads show the doubles, and neither caller reads the integer.
+  constexpr va_t Value = Text, Check = Text + 0x20, Twice = Text + 0x40,
+                 Bits = Text + 0x60, Half = Text + 0x80;
+  const std::vector<uint8_t> Code = {
+      0xF2, 0x0F, 0x10, 0x07,       // value: movsd xmm0, [rdi]
+      0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+      0x89, 0x06,                   // mov [rsi], eax
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x18,       // check: sub rsp, 24
+      0x48, 0x8D, 0x74, 0x24, 0x0C, // lea rsi, [rsp+12]
+      0xE8, 0xD2, 0xFF, 0xFF, 0xFF, // call value
+      0x8B, 0x44, 0x24, 0x0C,       // mov eax, [rsp+12]
+      0x48, 0x83, 0xC4, 0x18,       // add rsp, 24
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x08,                               // twice: sub rsp, 8
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF,                         // call check
+      0xF2, 0x0F, 0x58, 0xC0,                               // addsd xmm0, xmm0
+      0xF2, 0x0F, 0x2C, 0xC0, // cvttsd2si eax, xmm0
+      0x48, 0x83, 0xC4, 0x08, // add rsp, 8
+      0xC3,                   // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x89, 0xF8,                   // bits: mov eax, edi
+      0x83, 0xE0, 0x0F,             // and eax, 15
+      0x66, 0x48, 0x0F, 0x6E, 0xC6, // movq xmm0, rsi
+      0x85, 0xFF,                   // test edi, edi
+      0x79, 0x0D,                   // jns done
+      0x66, 0x0F, 0x76, 0xC9,       // pcmpeqd xmm1, xmm1
+      0x66, 0x0F, 0x73, 0xF1, 0x3F, // psllq xmm1, 63
+      0x66, 0x0F, 0x57, 0xC1,       // xorpd xmm0, xmm1
+      0xC3,                         // done: ret
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x48, 0x83, 0xEC, 0x08,       // half: sub rsp, 8
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call bits
+      0xF2, 0x0F, 0x2C, 0xC0,       // cvttsd2si eax, xmm0
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3};                        // ret
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Value, "value"},
+                                           {Check, "check"},
+                                           {Twice, "twice"},
+                                           {Bits, "bits"},
+                                           {Half, "half"}},
+                                          {});
+  const std::string Source =
+      liftEntries(Img, {Value, Check, Twice, Bits, Half});
+  EXPECT_NE(Source.find("\ndouble value("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("\ndouble check("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("\ndouble bits("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__builtin_trap"), std::string::npos) << Source;
+  SCOPED_TRACE(Source);
+  compileAndRun(Source + R"(
+int main(void) {
+  double d = 2.75, h = 7.5;
+  long long payload;
+  __builtin_memcpy(&payload, &h, sizeof payload);
+  return twice((int64_t)(intptr_t)&d) == 5 && half(4, payload) == 7 &&
+                 half(-4, payload) == -7
+             ? 0
+             : 1;
+}
+)");
+}
+
+TEST(SysVCallContract, AFloatLoadStaysNoResultWhereCallersShowOtherwise) {
+  // pair loads *p into XMM0 and sets EAX to 1: ireader tests the integer,
+  // freader reads the double.  mixed loads *p and sets EAX, but where q is
+  // 0 it returns after calling ext, an import that leaves XMM0 as it likes;
+  // helper, which calls ext and returns 3, holds what ext left too.  inner
+  // loads *p and sets EAX; outer only jumps to it, so reader, which tests
+  // outer's EAX, reads inner's integer, though xreader reads its double.  None
+  // of them returns a double.
+  constexpr va_t Pair = Text, IReader = Text + 0x10, FReader = Text + 0x30,
+                 Helper = Text + 0x50, Mixed = Text + 0x70,
+                 UseMixed = Text + 0x90, Inner = Text + 0xB0,
+                 Outer = Text + 0xC0, Reader = Text + 0xD0,
+                 XReader = Text + 0xF0, Ext = Text + 0x110;
+  const std::vector<uint8_t> Code = {
+      0xF2, 0x0F, 0x10, 0x07,             // pair: movsd xmm0, [rdi]
+      0xB8, 0x01, 0x00, 0x00, 0x00,       // mov eax, 1
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x08,             // ireader: sub rsp, 8
+      0xE8, 0xE7, 0xFF, 0xFF, 0xFF,       // call pair
+      0x85, 0xC0,                         // test eax, eax
+      0x0F, 0x95, 0xC0,                   // setne al
+      0x0F, 0xB6, 0xC0,                   // movzx eax, al
+      0x48, 0x83, 0xC4, 0x08,             // add rsp, 8
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x08,       // freader: sub rsp, 8
+      0xE8, 0xC7, 0xFF, 0xFF, 0xFF, // call pair
+      0xF2, 0x0F, 0x2C, 0xC0,       // cvttsd2si eax, xmm0
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x48, 0x83, 0xEC, 0x08,       // helper: sub rsp, 8
+      0xE8, 0xB7, 0x00, 0x00, 0x00, // call ext
+      0xB8, 0x03, 0x00, 0x00, 0x00, // mov eax, 3
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC,             // padding
+      0xF2, 0x0F, 0x10, 0x07,       // mixed: movsd xmm0, [rdi]
+      0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+      0x48, 0x85, 0xF6,             // test rsi, rsi
+      0x74, 0x01,                   // je call_ext
+      0xC3,                         // ret
+      0x48, 0x83, 0xEC, 0x08,       // call_ext: sub rsp, 8
+      0xE8, 0x88, 0x00, 0x00, 0x00, // call ext
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC,             // padding
+      0x48, 0x83, 0xEC, 0x08,       // use_mixed: sub rsp, 8
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call mixed
+      0xF2, 0x0F, 0x2C, 0xC0,       // cvttsd2si eax, xmm0
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC,             // padding
+      0xF2, 0x0F, 0x10, 0x07,             // inner: movsd xmm0, [rdi]
+      0xB8, 0x01, 0x00, 0x00, 0x00,       // mov eax, 1
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xEB, 0xEE,                         // outer: jmp inner
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x48, 0x83, 0xEC, 0x08,       // reader: sub rsp, 8
+      0xE8, 0xE7, 0xFF, 0xFF, 0xFF, // call outer
+      0x85, 0xC0,                   // test eax, eax
+      0x0F, 0x95, 0xC0,             // setne al
+      0x0F, 0xB6, 0xC0,             // movzx eax, al
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x08,       // xreader: sub rsp, 8
+      0xE8, 0xB7, 0xFF, 0xFF, 0xFF, // call inner
+      0xF2, 0x0F, 0x2C, 0xC0,       // cvttsd2si eax, xmm0
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC,              // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}; // ext's stub
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Pair, "pair"},
+                                           {IReader, "ireader"},
+                                           {FReader, "freader"},
+                                           {Helper, "helper"},
+                                           {Mixed, "mixed"},
+                                           {UseMixed, "use_mixed"},
+                                           {Inner, "inner"},
+                                           {Outer, "outer"},
+                                           {Reader, "reader"},
+                                           {XReader, "xreader"}},
+                                          {{Ext, "ext"}});
+  const std::string Source =
+      liftEntries(Img, {Pair, IReader, FReader, Helper, Mixed, UseMixed, Inner,
+                        Outer, Reader, XReader});
+  EXPECT_EQ(Source.find("\ndouble pair("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("\ndouble helper("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("\ndouble mixed("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("\ndouble inner("), std::string::npos) << Source;
+}
+
 TEST(SysVCallContract, WhatAStackProtectorCheckLeavesIsNoResult) {
   // half(v) and bump(p) are protected as GCC protects them: each keeps the
   // thread's guard in its frame and, before it returns, loads that copy

@@ -935,6 +935,7 @@ inline constexpr int kMedTypePassX87ReturnElemSizeDepthLimit = 16;
 inline constexpr int kMedTypePassIsReturnRegRestoreDepthLimit = 8;
 inline constexpr int kMedTypePassIntRetEffWidthRecDepthLimit = 8;
 inline constexpr int kMedTypePassInferReturnTypeStepsLimit = 16;
+inline constexpr int kMedTypePassScalarLeftDepthLimit = 16;
 
 // include/neverd/ir/med/MedSwitchNorm.h
 inline constexpr int kMedSwitchNormPeelAffineSwitchVarHopLimit = 64;

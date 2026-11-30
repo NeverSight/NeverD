@@ -3056,6 +3056,11 @@ the continuation's label.
 `CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
 call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
 every argument, the unit declaring it first.
+`CSymbolNames.ASpecialMemberTheUnitDefinesTakesItsOwnParameters` checks that
+a PE unit calling a `Counter_dtor` it defines with an integer parameter
+passes the integer, with no cast to the synthetic `Counter *this` and no
+local of that type, while a unit that only calls it declares the record and
+keeps the synthetic prototype.
 `SysVCallContract.AProgramsOwnErrReturnsToTheCodeAfterItsCall`,
 `FloatingCallLeftovers.AProgramsOwnErrCallStaysAReturningCall`,
 `MachineInstructionText.ACallToAProgramsOwnErrKeepsTheCodeAfterIt` and
@@ -6197,6 +6202,13 @@ prints the same C. A profile recorded before a source change still optimizes
 the functions it saw. Train on inputs other than those a benchmark measures.
 
 ## Configure a test build
+
+The HighC pointer projection tests compile C that uses POSIX library
+declarations. On Windows, building `NeverDCPointerProjectionTests` or
+`NeverDLiftTests` prepares the x86_64 glibc headers and the Linux UAPI headers
+these declarations use. The two pinned Debian packages total about 4 MiB.
+Set `NEVERD_TEST_LINUX_X64_SYSROOT` to an existing x86_64 glibc sysroot for
+an offline build or to run the same target checks on another host.
 
 `NeverDInstructionFetchTests` checks warm code reuse, operand-byte changes,
 page tails, execute-only code, guest/host alias writes and bounded working-set
@@ -9728,6 +9740,13 @@ double into XMM0: the function must not be typed as returning the double.
 `AFloatReadThroughAWrapperKeepsItsFunctionFloat` keeps a function's double
 where the only read of it follows a call to a wrapper that jumps to the
 function, beside another caller that tests its integer.
+`AFloatALoadOrAMoveLeavesIsTheResultItsCallersRead` runs callers that read
+the doubles a load and a `movq` leave in XMM0, one of them through a
+wrapper that hands it back and one negated by a mask, while each body
+sets EAX after its double; `AFloatLoadStaysNoResultWhereCallersShowOtherwise`
+keeps such loads no result where another caller tests the integer, where
+the integer reaches a tester through a wrapper that jumps to the function,
+and where a return holds what an import left.
 `WhatAStackProtectorCheckLeavesIsNoResult` types a protected function by
 the double it returns and another as returning nothing, where each loads
 its guard copy into RAX and subtracts `%fs:0x28` before `ret`.
@@ -14539,7 +14558,7 @@ Explicit native-overlap tests check actual x64 branches into immediate operands,
 
 Opt-in audit-boundary tests cover dead RCL, LOCK memory XADD and REP MOVS, symbolic path contradictions, arbitrary-controlled branches and exact refusals on entry, indirect, CALL and RET arrivals. They check independent access to a reachable suffix, candidate/native address collisions, malformed or partial evidence, resource exhaustion, static/loop API rejection and all three refinement digest layers. Changing an unreachable instruction or enabling the option with no retained boundaries changes the certificate digests. These tests establish the declared finite proof scope, not semantics for the unaudited instructions.
 
-Packed-flags tests cover all scalar entry-flag combinations, privilege masks, both-execution TF/AC guards, distinct undefined producers, correlated copies, native calls, sibling state, mandatory final system-state observation, malformed evidence and charged resource limits. Finite loops must exhaust every feasible input path; a safe sibling cannot hide an infinite or truncated path. RDSSPD/RDSSPQ checks cover all 16 general-purpose registers and both widths, unchanged high bits, retained `Missing` evidence and rejection of forged projections. Machine-state tests compare both C routes at O0/O2 with undefined-behavior traps against an independent user-mode flags oracle and check sticky profile failure. INCSSPD/INCSSPQ tests cover both widths and every general-purpose register, unreachable-boundary retention, feasible traps after a completed sibling, zero operands and forged trap evidence.
+Packed-flags tests cover all scalar entry-flag combinations, privilege masks, both-execution TF/AC guards, distinct undefined producers, correlated copies, native calls, sibling state, mandatory final system-state observation, malformed evidence and charged resource limits. Finite loops must exhaust every feasible input path; a safe sibling cannot hide an infinite or truncated path. RDSSPD/RDSSPQ checks cover all 16 general-purpose registers and both widths, unchanged high bits, retained `Missing` evidence and rejection of forged projections. Machine-state tests compare both C routes at O0/O2 with undefined-behavior traps against an independent user-mode flags oracle and check sticky profile failure. INCSSPD/INCSSPQ tests cover both widths and every general-purpose register, unreachable-boundary retention, feasible traps after a completed sibling, zero operands and forged trap evidence, including a count register or width the bytes do not encode.
 
 `NeverDX86DecodeDetailTests` covers all three decode routes, both x64 address widths, signed displacement boundaries, mandatory prefixes, genuine i386 disp16, moffs, truncation and detail-free reuse. Exact relocation occurrences bind; wrong widths, offsets and values do not. Native independence and refinement tests additionally retain full frame writes, reject observed arbitrary flags and reject an altered shift candidate.
 The decode detail suite also checks prefixed fence boundaries at the 15-byte limit, retains the mandatory 66 prefix that selects TPAUSE instead of MFENCE, rejects longer prefix runs, and verifies decoder reuse after rejection in both x86 modes with text and detail enabled or disabled.
@@ -15824,6 +15843,11 @@ The genuine WDK `driver_kmdf_pnp.c` file modes cover filter-default, explicit en
 Legacy cancellation tests retain the API continuation across cancellation, nested cleanup and final destruction; Ex still returns cancellation without callback delivery for an already canceled request. `KernelFrameworkRequestAccessorTests.cpp` and `KernelRequestMDLTests.cpp` check shared 64-bit Information, completion-time length validation, originating queue/IRP identity, NULL WDF file handles, retained-handle getter results, buffered MDL caching and first-direction ByteCount, direct descriptor identity and deferred mapping, completion retirement and rejected WDM-completion bypass. Genuine control-fixture modes L, M, D and C exercise legacy cancellation, buffered MDL/information, direct READ/WRITE MDLs and accessors after completion in normal/active-CFG images.
 
 ## Test layout
+
+Set `NEVERD_IR_TEST_CLANG_EXECUTABLE` to select the Clang driver for the x86
+lifted variadic-call, virtualization IR and continuation export fixtures. It
+defaults to the detected test Clang. Windows CI uses Clang 23.1.6 to read
+the LLVM 23 `target_mem` memory effects emitted by the SDK.
 
 `NeverDX86LegacySourceTests` compiles the protected original-byte C dispatcher
 with Clang and the compiler selected by `NEVERD_TEST_NEVERC`, at O0/O2. The x64
@@ -24032,6 +24056,13 @@ checks an eight-byte write through a frame-derived address with 512 possible
 offsets. A producer demand must retain a solver-proved modular range across a
 node boundary before the physical internal RET is accepted. It replays
 several inputs through the residual and verifies the caller stack is restored.
+`NativeStackSpecialization.BackwardAbsoluteStoreRangePreservesNativeReturn`
+checks a high-address pointer moving downward across a loop join. The original
+widening loses the enclosing address region and cannot preserve the physical
+return word; common-prefix widening recovers the complete residual and replays
+several inputs. `ForwardAbsoluteStoreRangePreservesNativeReturn` exercises an
+increasing endpoint, while `HighAbsoluteStoreRangePreservesNativeReturn`
+refuses a declared exclusion that is too narrow for the write.
 `InterpreterSpecialization.NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration`
 checks that a proved candidate set can pass the physical RET gate before
 iterative word enumeration. A missing candidate requires the ordinary finite
@@ -26502,6 +26533,12 @@ source but do not qualify privileged execution.
 checks that a full address request does not erase a proved low-bit alignment
 demand. It runs the residual against concrete inputs and requires complete
 specialization with both producer hints present.
+`AlignmentRetainsInvariantBitsWhenMarginalDomainWidens` joins two eight-value
+address domains beyond an eight-tuple cap, requires their common low alignment
+bits to survive, replays both branches, and rejects a changed unaligned branch.
+`OverflowingMarginalCannotSupplyTargetWitnesses` confirms the retained bits
+cannot publish a partial indirect-target set.
+Run `NeverDInterpreterSpecializationTests` when changing this marginal join.
 
 ReadPrefetch regressions check exact bytes and operand metadata, separate
 undefined-output and opaque-bank receipts, malformed scalar contracts and
