@@ -357,6 +357,129 @@ findRegisterSaveAreaSpills(const BinaryImage &Img, CallRegisterBodyView F,
   return Spills;
 }
 
+/// The register inputs of the ANDs in \p Block whose high bytes the other
+/// operand masks: where that operand holds zero in every byte from some byte
+/// up, the AND reads only the input's bytes below it (`xor eax, eax; sete
+/// al; and eax, edx` reads DL of EDX, which `sete dl` wrote, and nothing it
+/// was entered with).  Maps an op index and input to the bytes it reads.
+/// Zero bytes are known only within the block, from constants no relocation
+/// moves, zero extensions, copies, ANDs, ORs and XORs; a call or an opaque
+/// operation forgets every register's, as blockScalarFacts does.  Only an
+/// input whose remaining bytes the block wrote itself is narrowed: an
+/// argument masked as it came (`and edi, 0xf`) keeps the width its own
+/// definition types it at, so callers pass what they set.  A masked merge
+/// (findMaskedMerges, \p MergeWrites) writes only its low bytes.
+std::map<std::pair<size_t, unsigned>, uint8_t>
+maskedAndInputBytes(const BinaryImage &Img, const LowBlock &Block,
+                    const std::map<size_t, uint8_t> &MergeWrites) {
+  std::map<std::pair<size_t, unsigned>, uint8_t> Bytes;
+  if ((Img.Arch != Arch::X64 && Img.Arch != Arch::X86) ||
+      llvm::none_of(Block.Ops, [](const LowOp &Op) {
+        return Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+               (Op.Inputs[0].isReg() || Op.Inputs[1].isReg());
+      }))
+    return Bytes;
+  constexpr size_t Families = kX64GPRBytes / 8;
+  // A bit for each byte known to hold zero, by register family and by temp,
+  // and how many low bytes of each family the block has written.
+  std::array<uint8_t, Families> Registers{};
+  std::array<uint8_t, Families> Written{};
+  std::map<uint64_t, std::pair<uint16_t, uint8_t>> Temps;
+  const auto Low = [](unsigned Count) {
+    return static_cast<uint8_t>(Count >= 8 ? 0xFF : (1u << Count) - 1);
+  };
+  const auto Zero = [&](const NdVar &V) -> uint8_t {
+    if (!V.Size || V.Size > 8)
+      return 0;
+    if (V.isConst()) {
+      if (isAddressProvenance(V.Provenance) ||
+          (V.Provenance == ConstantAddressProvenance::Unknown &&
+           Img.isPotentiallyRelocatableAddress(V.Offset)))
+        return 0;
+      uint8_t Known = 0;
+      for (unsigned Byte = 0; Byte < V.Size; ++Byte)
+        if (!((V.Offset >> (Byte * 8)) & 0xFF))
+          Known |= static_cast<uint8_t>(1u << Byte);
+      return Known;
+    }
+    if (V.isTemp()) {
+      const auto It = Temps.find(V.Offset);
+      return It != Temps.end() && It->second.first == V.Size ? It->second.second
+                                                             : 0;
+    }
+    if (V.isReg() && V.Offset < kX64GPRBytes && V.Offset % 8 + V.Size <= 8)
+      return (Registers[V.Offset / 8] >> (V.Offset % 8)) & Low(V.Size);
+    return 0;
+  };
+  va_t Address = InvalidVA;
+  for (size_t I = 0; I < Block.Ops.size(); ++I) {
+    const LowOp &Op = Block.Ops[I];
+    if (Op.Addr != Address) {
+      Temps.clear();
+      Address = Op.Addr;
+    }
+    if (Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2)
+      for (unsigned K = 0; K < 2; ++K) {
+        const NdVar &In = Op.Inputs[K];
+        if (!In.isReg() || In.Offset >= kX64GPRBytes || In.Offset % 8 ||
+            !In.Size || In.Size > 8)
+          continue;
+        const uint8_t Masked = Zero(Op.Inputs[1 - K]);
+        unsigned Read = In.Size;
+        while (Read && ((Masked >> (Read - 1)) & 1))
+          --Read;
+        if (Read < In.Size && Read <= Written[In.Offset / 8])
+          Bytes[{I, K}] = static_cast<uint8_t>(Read);
+      }
+    uint8_t Result = 0;
+    if (Op.Output.Size && Op.Output.Size <= 8) {
+      if (isLowSelfXor(Op))
+        Result = Low(Op.Output.Size);
+      else if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
+        Result = Zero(Op.Inputs[0]);
+      else if (Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 &&
+               Op.Inputs[0].Size < Op.Output.Size)
+        Result = Zero(Op.Inputs[0]) |
+                 (Low(Op.Output.Size) & ~Low(Op.Inputs[0].Size));
+      else if (Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2)
+        Result = Zero(Op.Inputs[0]) | Zero(Op.Inputs[1]);
+      else if ((Op.Opcode == NdOp::INT_OR || Op.Opcode == NdOp::INT_XOR) &&
+               Op.NumInputs == 2)
+        Result = Zero(Op.Inputs[0]) & Zero(Op.Inputs[1]);
+      Result &= Low(Op.Output.Size);
+    }
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        Op.Opcode == NdOp::INTRINSIC)
+      Registers.fill(0);
+    if (Op.Output.isReg() && Op.Output.Offset < kX64GPRBytes) {
+      const unsigned Shift = Op.Output.Offset % 8;
+      if (Shift + Op.Output.Size <= 8) {
+        if (!Shift) {
+          const auto Merge = MergeWrites.find(I);
+          Written[Op.Output.Offset / 8] =
+              std::max<uint8_t>(Written[Op.Output.Offset / 8],
+                                Merge != MergeWrites.end()
+                                    ? Merge->second
+                                    : static_cast<uint8_t>(Op.Output.Size));
+        }
+        uint8_t &Known = Registers[Op.Output.Offset / 8];
+        Known = static_cast<uint8_t>((Known & ~(Low(Op.Output.Size) << Shift)) |
+                                     (Result << Shift));
+      } else
+        for (uint64_t Family = Op.Output.Offset / 8;
+             Family < Families &&
+             Family * 8 < Op.Output.Offset + Op.Output.Size;
+             ++Family)
+          Registers[Family] = 0;
+    } else if (Op.Output.isTemp()) {
+      Temps.erase(Op.Output.Offset);
+      if (Op.Output.Size && Op.Output.Size <= 8)
+        Temps[Op.Output.Offset] = {Op.Output.Size, Result};
+    }
+  }
+  return Bytes;
+}
+
 /// The byte and word writes in \p Block that the lifter spells as a masked
 /// merge inside one instruction, `t = R & ~low; u = t | x; R = u` (`setbe
 /// r8b` keeps R8[63:8]).  The old R reaches only the bytes the merge keeps,
@@ -2100,6 +2223,7 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
     findLaneMerges(Img.Arch, Block, MergeWrites, MergeReads);
     const std::set<size_t> OverwrittenCopies =
         overwrittenRegisterCopies(Img.Arch, Block, MergeWrites);
+    const auto MaskedInputs = maskedAndInputBytes(Img, Block, MergeWrites);
     const std::map<size_t, llvm::ArrayRef<uint64_t>> UnreadArguments =
         unreadSyscallArguments(Img, Block);
     const auto ScalarFacts = blockScalarFacts(Img, Block, false);
@@ -2212,12 +2336,18 @@ localRegisterEffectOfBody(const BinaryImage &Img, CallRegisterBodyView F,
         // nothing of the register, as LowToMed folds it.
         if (isLowSelfXor(Op) || lowAbsorbingConstant(Op))
           continue;
-        if (In == 0 && SlicedVector)
+        if (In == 0 && SlicedVector) {
           addRead(Img.Arch, Step.Reads,
                   Op.Inputs[0].Offset + Op.Inputs[1].Offset, Op.Output.Size);
-        else
-          addRead(Img.Arch, Step.Reads, Op.Inputs[In].Offset,
-                  Op.Inputs[In].Size);
+          continue;
+        }
+        // An AND reads no byte the other operand masks with zero.
+        uint16_t Bytes = Op.Inputs[In].Size;
+        if (const auto Masked = MaskedInputs.find({I, In});
+            Masked != MaskedInputs.end())
+          Bytes = Masked->second;
+        if (Bytes)
+          addRead(Img.Arch, Step.Reads, Op.Inputs[In].Offset, Bytes);
       }
       // The result of a call that never returns reaches no one.
       if (Op.Output.isReg() && !NoReturnCall) {

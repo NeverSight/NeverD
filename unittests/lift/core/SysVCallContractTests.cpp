@@ -3858,6 +3858,132 @@ TEST(SysVCallContract, APushedArgumentReachesOnlyAnImportThatMayReadIt) {
   EXPECT_EQ(declaredParameters(Source, "pushprintf"), 1u) << Source;
 }
 
+TEST(SysVCallContract, AnAndReadsNoByteItsOtherOperandMasks) {
+  // masked writes DL with `sete`, then ANDs EDX into EAX, which `xor` and
+  // `sete al` leave 0 or 1: EDX's upper bytes as entered reach no result,
+  // so RDX is no parameter, and caller, which jumps to masked, passes
+  // nothing in it.  constmask masks EDX with the constant 1.  RDX stays a
+  // parameter where EAX holds EDI over the zero `xor` gave it (unmasked),
+  // where the operation is an OR (ored), and where the mask keeps DH
+  // (gapped: 0xff00).  entrymask masks EDI as it came, which its definition
+  // types whole: callmask still passes the 0x1234 it sets.  wordmask keeps
+  // DH as it came, which `sete dl` did not write: callword still passes the
+  // whole 0x12345678.
+  constexpr va_t Masked = Text, ConstMask = Text + 0x20, Unmasked = Text + 0x30,
+                 Ored = Text + 0x40, Gapped = Text + 0x60, Caller = Text + 0x70,
+                 EntryMask = Text + 0x80, CallMask = Text + 0x90,
+                 WordMask = Text + 0xA0, CallWord = Text + 0xB0;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x39, 0xFE, // masked: cmp rsi,rdi
+      0x0F, 0x94, 0xC2, // sete dl
+      0x31, 0xC0,       // xor eax,eax
+      0x83, 0xFF, 0x0F, // cmp edi,0xf
+      0x0F, 0x94, 0xC0, // sete al
+      0x21, 0xD0,       // and eax,edx
+      0xC3,             // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x39, 0xFE,             // constmask: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,             // sete dl
+      0x83, 0xE2, 0x01,             // and edx,0x1
+      0x89, 0xD0,                   // mov eax,edx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x48, 0x39, 0xFE,             // unmasked: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,             // sete dl
+      0x31, 0xC0,                   // xor eax,eax
+      0x89, 0xF8,                   // mov eax,edi
+      0x21, 0xD0,                   // and eax,edx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC,             // padding
+      0x48, 0x39, 0xFE,             // ored: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,             // sete dl
+      0x31, 0xC0,                   // xor eax,eax
+      0x83, 0xFF, 0x0F,             // cmp edi,0xf
+      0x0F, 0x94, 0xC0,             // sete al
+      0x09, 0xD0,                   // or eax,edx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x39, 0xFE,             // gapped: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,             // sete dl
+      0xB8, 0x00, 0xFF, 0x00, 0x00, // mov eax,0xff00
+      0x21, 0xD0,                   // and eax,edx
+      0xC3,                         // ret
+      0xCC, 0xCC,                   // padding
+      0xBE, 0x02, 0x00, 0x00, 0x00, // caller: mov esi,0x2
+      0xBF, 0x0F, 0x00, 0x00, 0x00, // mov edi,0xf
+      0xEB, 0x84,                   // jmp masked
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x83, 0xE7, 0x0F,             // entrymask: and edi,0xf
+      0x89, 0xF8,                   // mov eax,edi
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xBF, 0x34, 0x12, 0x00, 0x00, // callmask: mov edi,0x1234
+      0xEB, 0xE9,                   // jmp entrymask
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x39, 0xFE,                   // wordmask: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,                   // sete dl
+      0x81, 0xE2, 0xFF, 0xFF, 0x00, 0x00, // and edx,0xffff
+      0x89, 0xD0,                         // mov eax,edx
+      0xC3,                               // ret
+      0xCC,                               // padding
+      0xBA, 0x78, 0x56, 0x34, 0x12,       // callword: mov edx,0x12345678
+      0xEB, 0xE9                          // jmp wordmask
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Masked, "masked"},
+                                           {ConstMask, "constmask"},
+                                           {Unmasked, "unmasked"},
+                                           {Ored, "ored"},
+                                           {Gapped, "gapped"},
+                                           {Caller, "caller"},
+                                           {EntryMask, "entrymask"},
+                                           {CallMask, "callmask"},
+                                           {WordMask, "wordmask"},
+                                           {CallWord, "callword"}},
+                                          {});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Masked,   ConstMask, Unmasked,  Ored,
+                                   Gapped,   Caller,    EntryMask, CallMask,
+                                   WordMask, CallWord};
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = LLVM;
+    auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions EmitOptions;
+    EmitOptions.TheArch = Img.Arch;
+    EmitOptions.Format = Img.Format;
+    EmitOptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Out, EmitOptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, Out, EmitOptions));
+    EXPECT_EQ(declaredParameters(Source, "masked"), 2u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "constmask"), 2u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "caller"), 0u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "unmasked"), 3u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "ored"), 3u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "gapped"), 3u) << Source;
+    // LLVM folds the call to the 4 it returns.
+    if (!LLVM) {
+      EXPECT_NE(body(Source, "callmask").find("0x1234"), std::string::npos)
+          << Source;
+      EXPECT_NE(body(Source, "callword").find("0x12345678"), std::string::npos)
+          << Source;
+    }
+    // The bytes masked away leave no trace in the body.
+    const std::string Body = body(Source, "masked");
+    EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
+    EXPECT_EQ(Body.find("unknown"), std::string::npos) << Source;
+  }
+}
+
 TEST(SysVCallContract, ADoubleOnlyAMathImportReadsIsTheResult) {
   // value loads *p into XMM0, then EAX takes the flag it stores; check
   // hands value's double back after reloading the flag into EAX, as lua's

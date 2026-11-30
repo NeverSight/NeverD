@@ -193,14 +193,10 @@ typed call argument printed.
   conversion (`CleanupCounter_ctor(&var_m1C, 1)` in the MinGW C++ probes):
   the compile check passes `-Wno-error=int-conversion`, so it is counted as
   compiling.
-- Spurious parameters make most call-argument placeholders: about 401 of
-  bash's 455 placeholders are call arguments. Alignment pushes no longer
-  read the register they push (`RegisterStep::SlotRead`); the other root
-  cause seen so far is a byte write then a wider read under a mask:
-  `set_signal_handler`'s `sete %dl` ... `and %edx,%eax` at 0x9c0e2, where
-  EAX is 0 or 1, reads EDX's upper bytes as entered and makes RDX a third
-  parameter. The function's own definition must lose the read with its
-  callers' bindings (check `masked`-style fixtures end to end).
+- Spurious parameters made most of bash's call-argument placeholders:
+  alignment pushes (`RegisterStep::SlotRead`) and masked AND inputs
+  (`maskedAndInputBytes`) took bash from 400 placeholders to 85. Survey what
+  makes the rest before the next rule.
 - An unread frame store of an argument register counts as a read unless it
   is at the stack pointer (the alignment-push rule): an unoptimized spill of
   an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps
