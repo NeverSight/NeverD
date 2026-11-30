@@ -779,6 +779,23 @@ layouts keep glibc's local entry symbol at its original address. The C++
 fixture requests a 64 KiB Linux page layout for both modes, including when
 the original executable was produced by an earlier fork release.
 
+All 26 C++ configurations also ran under full Linux kernels with both
+unwinders. We tested an r23 build and a build that retains the r22 original
+ELF and link inputs for the r23 replacement. Across the two builds, the
+original, inplace, section and changed-catch section variants produced
+416 distinct ELF files. Each returned the expected value after Linux
+loaded it. Distribution QEMU CPUs covered 18 configurations. The
+supplemental microMIPS64 CPUs covered the eight n32 and n64 microMIPS
+configurations on Linux 6.1.128.
+
+The classic R2 page-size runs added 336 process exits on Linux 4.19.249,
+6.1.128 and 6.12.40. Malta guests covered 4, 16 and 64 KiB in both byte
+orders. The big-endian EBB7304 guests covered 8 and 32 KiB. At those two
+sizes the little-endian binaries matched direct links, and the available
+firmware stopped before Linux startup. The two matrices together recorded
+752 successful process exits in 28 boots.
+[Kernel, ELF and process results](evidence/mips-elf-relink-glibc-2026-11-30.json).
+
 The r19-to-r20 C++ upgrade also runs all 26 configurations. In the 12 classic
 configurations, the r19 caller, runtime and original ELF can be retained for
 both modes. The r20 replacement is compiled with `-fno-ident`. In the test
