@@ -523,9 +523,11 @@ TEST(DyldSharedCache, FileLoadingFollowsValidatedSuffixAndUUID) {
   ASSERT_FALSE(bool(Missing));
   llvm::consumeError(Missing.takeError());
   Write(Subpath, Sub);
-  auto Cache = DyldSharedCache::open(Path);
-  ASSERT_TRUE(bool(Cache)) << llvm::toString(Cache.takeError());
-  EXPECT_EQ(Cache->mappings().size(), 4u);
+  {
+    auto Cache = DyldSharedCache::open(Path);
+    ASSERT_TRUE(bool(Cache)) << llvm::toString(Cache.takeError());
+    EXPECT_EQ(Cache->mappings().size(), 4u);
+  }
   Sub.Data[88] ^= 1;
   Write(Subpath, Sub);
   auto Stale = DyldSharedCache::open(Path);
@@ -1487,37 +1489,40 @@ TEST(DyldSharedCache, SelectedImageLoadingRetainsSlideAndInputIdentity) {
   BinaryLoadOptions Options;
   Options.Choice.MachOSharedCacheImage = "/usr/lib/libfixture.dylib";
   Options.OnlyFunctionEntries = {Base + 0x900};
-  auto Image = loadBinary(Path, Options);
-  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
-  ASSERT_TRUE(Image->MachOSharedCache);
-  EXPECT_EQ(Image->MachOSharedCacheImagePath,
-            Options.Choice.MachOSharedCacheImage);
-  EXPECT_EQ(Image->InputFileSHA256, sha256(Fixture.Data));
-  ASSERT_EQ(Image->MachOSharedCacheFileSHA256.size(), 1u);
-  EXPECT_EQ(Image->MachOSharedCacheFileSHA256[0], Image->InputFileSHA256);
-  EXPECT_NE(sha256(Image->Raw), Image->InputFileSHA256);
-  EXPECT_EQ(readLE<uint64_t>(Image->readVA(Base + 0x2008, 8)),
-            0xab00000000000000ull | (Base + 0x80));
-  EXPECT_TRUE(Image->MachOResolvedChainedPointerSlots.count(Base + 0x2008));
-  EXPECT_EQ(readLE<uint64_t>(Image->readVA(Base + 0x2018, 8)),
-            readLE<uint64_t>(Fixture.Data.data() + 0x1018));
-  EXPECT_EQ(Image->MachOAuthenticatedPointers.at(Base + 0x2018).Target,
-            Base + 0x700);
-  EXPECT_EQ(Image->MachOSharedCacheSymbolPointers.at(Base + 0x2018), "_import");
-  EXPECT_FALSE(Image->ImportPtrSlots.count(Base + 0x2018));
-  EXPECT_FALSE(Image->ImportStorageSlots.count(Base + 0x2018));
-  EXPECT_FALSE(Image->CodePtrRelocSlots.count(Base + 0x2018));
-  EXPECT_FALSE(Image->DataPtrRelocSlots.count(Base + 0x2018));
   const va_t AbsoluteSlot = Base + kAbsoluteBindVMOffset;
-  const auto *AbsoluteBytes = Image->readVA(AbsoluteSlot, sizeof(uint64_t));
-  ASSERT_TRUE(AbsoluteBytes);
-  EXPECT_EQ(readLE<uint64_t>(AbsoluteBytes), kAbsoluteBindValue);
-  EXPECT_FALSE(Image->MachOSharedCacheSymbolPointers.count(AbsoluteSlot));
-  EXPECT_FALSE(Image->MachOResolvedChainedPointerSlots.count(AbsoluteSlot));
-  EXPECT_FALSE(readMetadataPointerTarget(*Image, AbsoluteSlot));
-  EXPECT_EQ(readMetadataPointerTarget(*Image, Base + 0x2018), Base + 0x700);
-  EXPECT_FALSE(Image->getSegmentFor(Base + 0x4000));
-  EXPECT_TRUE(readMetadataBytes(*Image, Base + 0x4000, 8));
+  {
+    auto Image = loadBinary(Path, Options);
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    ASSERT_TRUE(Image->MachOSharedCache);
+    EXPECT_EQ(Image->MachOSharedCacheImagePath,
+              Options.Choice.MachOSharedCacheImage);
+    EXPECT_EQ(Image->InputFileSHA256, sha256(Fixture.Data));
+    ASSERT_EQ(Image->MachOSharedCacheFileSHA256.size(), 1u);
+    EXPECT_EQ(Image->MachOSharedCacheFileSHA256[0], Image->InputFileSHA256);
+    EXPECT_NE(sha256(Image->Raw), Image->InputFileSHA256);
+    EXPECT_EQ(readLE<uint64_t>(Image->readVA(Base + 0x2008, 8)),
+              0xab00000000000000ull | (Base + 0x80));
+    EXPECT_TRUE(Image->MachOResolvedChainedPointerSlots.count(Base + 0x2008));
+    EXPECT_EQ(readLE<uint64_t>(Image->readVA(Base + 0x2018, 8)),
+              readLE<uint64_t>(Fixture.Data.data() + 0x1018));
+    EXPECT_EQ(Image->MachOAuthenticatedPointers.at(Base + 0x2018).Target,
+              Base + 0x700);
+    EXPECT_EQ(Image->MachOSharedCacheSymbolPointers.at(Base + 0x2018),
+              "_import");
+    EXPECT_FALSE(Image->ImportPtrSlots.count(Base + 0x2018));
+    EXPECT_FALSE(Image->ImportStorageSlots.count(Base + 0x2018));
+    EXPECT_FALSE(Image->CodePtrRelocSlots.count(Base + 0x2018));
+    EXPECT_FALSE(Image->DataPtrRelocSlots.count(Base + 0x2018));
+    const auto *AbsoluteBytes = Image->readVA(AbsoluteSlot, sizeof(uint64_t));
+    ASSERT_TRUE(AbsoluteBytes);
+    EXPECT_EQ(readLE<uint64_t>(AbsoluteBytes), kAbsoluteBindValue);
+    EXPECT_FALSE(Image->MachOSharedCacheSymbolPointers.count(AbsoluteSlot));
+    EXPECT_FALSE(Image->MachOResolvedChainedPointerSlots.count(AbsoluteSlot));
+    EXPECT_FALSE(readMetadataPointerTarget(*Image, AbsoluteSlot));
+    EXPECT_EQ(readMetadataPointerTarget(*Image, Base + 0x2018), Base + 0x700);
+    EXPECT_FALSE(Image->getSegmentFor(Base + 0x4000));
+    EXPECT_TRUE(readMetadataBytes(*Image, Base + 0x4000, 8));
+  }
   // Optimized cache GOTs retain surviving entries at their original indices.
   for (const char *Name : {"__got", "__auth_got"}) {
     SCOPED_TRACE(Name);
