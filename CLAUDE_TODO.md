@@ -179,13 +179,12 @@ typed call argument printed.
   records compiled for Linux, 12 `_setjmp3` (MinGW declares it with two
   parameters, MSVC variadic) and 6 armv7 Linux units read against x86-64
   glibc headers (no armhf ones are installed).
-- A function a load on one path types `double` (the existing body
-  inference) returns the value loaded before an import call on a path that
-  returns after that call (`mixed` in
-  `SysVCallContract.AFloatLoadStaysNoResultWhereCallersShowOtherwise`
-  without its EAX write prints `return t4;` after `ext();`):
-  `returnHoldsACalleesLeftover` takes no import's leftover as evidence, and
-  the return lowering reads the stale write.
+- A `double` function that returns, on one path, what an import call left
+  in XMM0 prints that return as unknown since the next commit after
+  `31c8052928` (it printed the double loaded before the call). The import
+  hands its XMM0 back as the function's result, so binding the call's result
+  as a double (as `promoteFloatCallResult` does for typed callees) would
+  print `return ext();`.
 - A caller that reads both fields of a `{RAX, XMM0}` record result (`cvttsd2si
   edx, xmm0; add eax, edx` after the call) is not decompiled: "HighC cannot
   read a slice across register return members", while the callee is declared

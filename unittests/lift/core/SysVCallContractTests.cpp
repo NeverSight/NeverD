@@ -3637,6 +3637,46 @@ TEST(SysVCallContract, AFloatLoadStaysNoResultWhereCallersShowOtherwise) {
   EXPECT_EQ(Source.find("\ndouble inner("), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, AReturnAfterAnImportCallHoldsNoEarlierFloat) {
+  // mixed loads *p into XMM0 and returns it, but where q is 0 it returns
+  // after calling ext, an import that leaves XMM0 as it likes; use reads
+  // the double.  The load types mixed `double`; the return after the call
+  // is no copy of the load, which ext may have overwritten.
+  constexpr va_t Mixed = Text, Use = Text + 0x20, Ext = Text + 0x40;
+  const std::vector<uint8_t> Code = {
+      0xF2, 0x0F, 0x10, 0x07,       // mixed: movsd xmm0, [rdi]
+      0x48, 0x85, 0xF6,             // test rsi, rsi
+      0x74, 0x01,                   // je call_ext
+      0xC3,                         // ret
+      0x48, 0x83, 0xEC, 0x08,       // call_ext: sub rsp, 8
+      0xE8, 0x2D, 0x00, 0x00, 0x00, // call ext
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x08,                         // use: sub rsp, 8
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF,                   // call mixed
+      0xF2, 0x0F, 0x2C, 0xC0,                         // cvttsd2si eax, xmm0
+      0x48, 0x83, 0xC4, 0x08,                         // add rsp, 8
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,  // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}; // ext's stub
+  const BinaryImage Img =
+      makeImportImage(Code, {{Mixed, "mixed"}, {Use, "use"}}, {{Ext, "ext"}});
+  const std::string Source = liftEntries(Img, {Mixed, Use});
+  const std::string Body = body(Source, "mixed");
+  ASSERT_FALSE(Body.empty()) << Source;
+  const size_t Call = Body.rfind("ext(");
+  ASSERT_NE(Call, std::string::npos) << Body;
+  const size_t Return = Body.find("return", Call);
+  ASSERT_NE(Return, std::string::npos) << Body;
+  const size_t End = Body.find(';', Return);
+  const std::string AfterCall = Body.substr(Return, End - Return);
+  const size_t First = Body.find("return");
+  const std::string Loaded = Body.substr(First, Body.find(';', First) - First);
+  EXPECT_NE(AfterCall, Loaded) << Body;
+}
+
 TEST(SysVCallContract, WhatAStackProtectorCheckLeavesIsNoResult) {
   // half(v) and bump(p) are protected as GCC protects them: each keeps the
   // thread's guard in its frame and, before it returns, loads that copy
