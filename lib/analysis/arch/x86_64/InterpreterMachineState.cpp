@@ -65,7 +65,7 @@ struct MachineRegionSourcePlan {
   const SpecializationOptions *SegmentedMemory = nullptr;
   const SpecializationOptions *PageGlobal = nullptr;
   const SpecializationOptions *MXCSR = nullptr;
-  const SpecializationOptions *EntryObjects = nullptr;
+  const SpecializationOptions *EntryDomain = nullptr;
   uint64_t MaxChoiceSourceOperations = 0;
 };
 
@@ -430,7 +430,7 @@ std::optional<LowBlock> sharedReturnBlock(const LowFunc &Function,
 llvm::Error
 addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
                     std::optional<InterpreterEntryAlignment> Alignment,
-                    const SpecializationOptions *EntryObjects,
+                    const SpecializationOptions *EntryDomain,
                     const SpecializationOptions *MXCSR) {
   // Move the predecessor-free original anchor out of the entry address. Its
   // operations still execute only on the accepted edge. Do not insert a
@@ -514,7 +514,7 @@ addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
     Check.emit(NdOp::INT_AND, Low, {Root, scalar(Alignment->Alignment - 1)});
     RejectIf(NdOp::INT_NOTEQUAL, Low, scalar(Alignment->Residue));
   }
-  if (EntryObjects) {
+  if (EntryDomain) {
     const auto Range = [&](NdVar Base, int64_t Begin, int64_t End) {
       const auto [Minimum, Maximum] =
           detail::nonwrappingFrameRootBounds(Begin, End);
@@ -525,9 +525,17 @@ addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
       Check.emit(NdOp::INT_ADD, Last, {Base, scalar(uint64_t(End) - 1)});
       return std::pair{First, Last};
     };
-    const auto &Frame = *EntryObjects->EntryFrameBounds;
+    const auto &Frame = *EntryDomain->EntryFrameBounds;
     const auto [First, Last] = Range(Root, Frame.Begin, Frame.End);
-    for (const auto &Object : EntryObjects->EntryFrameExcludedObjects) {
+    for (const auto &Excluded : Frame.ExcludedAddressRanges) {
+      const auto BeforeEnd = Check.temporary(1);
+      const auto AfterBegin = Check.temporary(1);
+      Check.emit(NdOp::INT_LESS, BeforeEnd, {First, scalar(Excluded.End)});
+      Check.emit(NdOp::INT_LESSEQUAL, AfterBegin,
+                 {scalar(Excluded.Begin), Last});
+      RejectIf(NdOp::BOOL_AND, BeforeEnd, AfterBegin);
+    }
+    for (const auto &Object : EntryDomain->EntryFrameExcludedObjects) {
       const auto ObjectRoot = Check.temporary();
       Check.load(ObjectRoot, Object.Register.Offset);
       const auto [ObjectFirst, ObjectLast] =
@@ -538,7 +546,7 @@ addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
       Check.emit(NdOp::INT_LESSEQUAL, ReachesObject, {ObjectFirst, Last});
       RejectIf(NdOp::BOOL_AND, ReachesFrame, ReachesObject);
     }
-    for (const auto &Object : EntryObjects->EntryFrameLoadedObjects) {
+    for (const auto &Object : EntryDomain->EntryFrameLoadedObjects) {
       const auto ObjectRoot = Check.temporary();
       Check.emit(NdOp::LOAD, ObjectRoot, {scalar(Object.PointerAddress)});
       const auto [ObjectFirst, ObjectLast] =
@@ -1818,11 +1826,11 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
   if (Region && Region->ArchitecturalChoices)
     if (auto Error = compactChoiceSource(Result.Function))
       return std::move(Error);
-  if (EntryAlignment || (Region && (Region->EntryObjects || Region->MXCSR)))
-    if (auto Error = addEntryDomainGuard(
-            Result.Function, ParameterRegister, StateRegisters, EntryAlignment,
-            Region ? Region->EntryObjects : nullptr,
-            Region ? Region->MXCSR : nullptr))
+  if (EntryAlignment || (Region && (Region->EntryDomain || Region->MXCSR)))
+    if (auto Error = addEntryDomainGuard(Result.Function, ParameterRegister,
+                                         StateRegisters, EntryAlignment,
+                                         Region ? Region->EntryDomain : nullptr,
+                                         Region ? Region->MXCSR : nullptr))
       return std::move(Error);
   // Include the entry domain wrapper and shared return epilogue.
   RemainingOperations = OperationLimit;
@@ -1904,8 +1912,10 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
   MachineRegionSourcePlan Plan;
   Plan.ArchitecturalChoices = ArchitecturalChoices;
   if (!Expected.EntryFrameExcludedObjects.empty() ||
-      !Expected.EntryFrameLoadedObjects.empty())
-    Plan.EntryObjects = &Expected;
+      !Expected.EntryFrameLoadedObjects.empty() ||
+      (Expected.EntryFrameBounds &&
+       !Expected.EntryFrameBounds->ExcludedAddressRanges.empty()))
+    Plan.EntryDomain = &Expected;
   if (SegmentedMemory)
     Plan.SegmentedMemory = &Expected;
   if (PageGlobal)

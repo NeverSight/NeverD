@@ -1600,6 +1600,7 @@ int main(void) {
 #include "InterpreterMachineRegionMXCSRSourceTests.inc"
 #include "InterpreterMachineRegionEntryReturnSourceTests.inc"
 #include "InterpreterMachineRegionCodeEnvironmentSourceTests.inc"
+#include "InterpreterMachineRegionFrameExclusionSourceTests.inc"
 #include "InterpreterMachineRegionEntryObjectTests.inc"
 #include "InterpreterMachineRegionTrapTests.inc"
 // clang-format on
