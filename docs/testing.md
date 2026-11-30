@@ -24044,6 +24044,13 @@ checks an eight-byte write through a frame-derived address with 512 possible
 offsets. A producer demand must retain a solver-proved modular range across a
 node boundary before the physical internal RET is accepted. It replays
 several inputs through the residual and verifies the caller stack is restored.
+`NativeStackSpecialization.BackwardAbsoluteStoreRangePreservesNativeReturn`
+checks a high-address pointer moving downward across a loop join. The original
+widening loses the enclosing address region and cannot preserve the physical
+return word; common-prefix widening recovers the complete residual and replays
+several inputs. `ForwardAbsoluteStoreRangePreservesNativeReturn` exercises an
+increasing endpoint, while `HighAbsoluteStoreRangePreservesNativeReturn`
+refuses a declared exclusion that is too narrow for the write.
 `InterpreterSpecialization.NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration`
 checks that a proved candidate set can pass the physical RET gate before
 iterative word enumeration. A missing candidate requires the ordinary finite
