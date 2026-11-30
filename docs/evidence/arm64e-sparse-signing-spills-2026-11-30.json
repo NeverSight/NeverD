@@ -1,0 +1,254 @@
+{
+  "software_revision": "9ac11b6b21c085f3ea9ddaba9347bca1f6428935",
+  "comparison_revision": "e11793555a93ebf553df157b130278ad194c4c2e",
+  "capstone_revision": "a56416c489e5443c7fa8858869eaaa1f89e160e2",
+  "llvm_prebuilt": "neverd-llvm-v23.0.0-r6",
+  "llvm_sdk_sha256": "ffada4ba7a77b9394d02665dc1893f378a82f076af0ea057157d9cbfaab40fad",
+  "direct_publication": {
+    "keys": [
+      "IA",
+      "IB"
+    ],
+    "levels": [
+      "O0",
+      "O2"
+    ],
+    "exit_mask_order": [
+      "second",
+      "first",
+      "third"
+    ],
+    "variants": 16,
+    "original_images": 32,
+    "original_exit_rows": 96,
+    "publication_attempts": 64,
+    "published": 40,
+    "refused": 24,
+    "proved_exit_rows_in_refused_originals": 18,
+    "comparison_unexpected_rows": 66,
+    "comparison_unexpected_publication_results": 40,
+    "before_report_sha256": "5bb7db01084b20509d33b39133bacdaecbc8f39f841c83bbdf2d312d0982f49a",
+    "after_report_sha256": "9bd573ce2b3e286d8b4386a82daab3b3a7f0854e4ce38a547c634d5b2ab8ef20",
+    "cases": {
+      "BYTE_SX": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "c2057435e647211b419f98db34e052cf12c108d59c45241fffceb88a2cc408f4",
+          "IB": "dac06a2ee35fe4c1d3b3b494f852da73869884ef2a8232ccef457c7dcc6684df"
+        }
+      },
+      "WORD_SX": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "bdc12902d0615ee8ac56e47ce3eaf40d5ba3e59397ffc128df916e6bd26196d4",
+          "IB": "e0999725afa4cf6a63d1cc313806a7b02825338aa16cc70ca29d963f4da3efe4"
+        }
+      },
+      "SIGN_FILL": {
+        "exit_mask": 0,
+        "original_sha256": {
+          "IA": "e325f73f3976f152e4c0872e3453f6c4fe661ab69cfd178e9b2b59baca3ae568",
+          "IB": "90d0a0c11e9b11a06aedcb1581d8c6fa823bfbedd209a2c79573b56d23169b8e"
+        }
+      },
+      "HALF": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "d8c8cb06bf413fed1de238a02bbcbadcc09fc5998aa7d042837af74dfb04eef1",
+          "IB": "13f15201473f254d6d3bdef262f895badcd0c37a19c4fb22619ea301c45b8a13"
+        }
+      },
+      "WORD": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "3cc14265cdc8954fed16e1563a53af0811dc582cb112ed7d70ab14bcd7e3bb72",
+          "IB": "583978e1aa0184df858ddf02b8bf5ea2a06a34c4e72241613c8c4079e0849287"
+        }
+      },
+      "WIDE": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "3bdf5b1641892c9717ecc94fdaa11aa06b6845323ecf067216dda5e3c54ad1f1",
+          "IB": "110a878fea991cbc4cde980d824e631cc5c633b53766a0a290478c7aaef75666"
+        }
+      },
+      "RELAY": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "1572e13cc6e103d40e7283900d51ff54ce71d244d28593a9c8ef216bc182f11b",
+          "IB": "18e1ae32b7e82e74066861805b3bf759a8314ed9bd505dc48319d1a56042e674"
+        }
+      },
+      "JOIN": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "0e05caad586fd24bab3aa185ab76f04388f8bdb14bd26ae34803d8e5111f3234",
+          "IB": "620e2d3504992f9891e1ae4836a1a84ef0f7a26b0be4b540ab516e248c8d04b2"
+        }
+      },
+      "SELECT": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "c8a0397fed1c76d8f58a66951000a5bef2525d2121026e9f67eabe324533139c",
+          "IB": "1eab366344b8766780224b5e015aba086d526f3033d2a6c8190aa12cb026e6d5"
+        }
+      },
+      "MISS_FIRST": {
+        "exit_mask": 5,
+        "original_sha256": {
+          "IA": "bd40263070c5850d06329f9aed16324b5ff5a55ac7da29db777a0375fceda81e",
+          "IB": "f999e4de048b78bc37e7f9c96bb1c1334452ad591e934319f1c9ebb3a1cf960e"
+        }
+      },
+      "FOREIGN_SECOND": {
+        "exit_mask": 6,
+        "original_sha256": {
+          "IA": "f917a6a8e073dd6d7f72a020f70a1bce5b5065351b031acbfb03c01114e64dd1",
+          "IB": "7cdb371f8b990c183e80dcb545a85777abf38b0df39485f85aa776b64f33a626"
+        }
+      },
+      "SPLIT_THIRD": {
+        "exit_mask": 3,
+        "original_sha256": {
+          "IA": "18459b9ddd8fa78d91ddac7e7296c5cc7b3b103921e28763a798bccb8ba646b1",
+          "IB": "5763e451dd675252c13863ae23eaa71feeb681c6fdcbb5c55a9be03035881114"
+        }
+      },
+      "CROSS": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "7a1f1d4b9085095f36edb0b437cf0cbee52714acbbf5d04b747f78d8521b77c0",
+          "IB": "2b7f6a991ad7fd728d39926908f325d4cb2baf7d06065113590cd8785d084a7c"
+        }
+      },
+      "CROSS_PRIMARY": {
+        "exit_mask": 5,
+        "original_sha256": {
+          "IA": "1f2d614724fffc9e7e105840cc1058aca6040518e9470bfdc4fb0df8e6698827",
+          "IB": "be4bf7c6edbc1db7f0013687ccb1dc6d95593809a928c14839fbd4c198f6a0a5"
+        }
+      },
+      "CROSS_BACKUP": {
+        "exit_mask": 2,
+        "original_sha256": {
+          "IA": "bfe43c6793418f972a15194feda7aacb273eabc0151a90afccad12124a9884c6",
+          "IB": "39bbcf22f9de5cc7528bba3a9e6f04b9ddf7c8f595867d18740db52f431352ec"
+        }
+      },
+      "CROSS_GAP": {
+        "exit_mask": 7,
+        "original_sha256": {
+          "IA": "eeb14f93761f6648846718cb66d3fabb1461bbc6d8b1e1eba51f33a635412512",
+          "IB": "e0875659fce890a59df804729daa5a1f0ac3b94cd04d3affda5b0cea13a8c6c7"
+        }
+      }
+    }
+  },
+  "m4_release": {
+    "host": "Apple M4 Max",
+    "passed": {
+      "lifted_image_and_async_unwind": 225,
+      "other": 63,
+      "unwind": 46,
+      "discovery": 34,
+      "language": 53,
+      "operands": 48
+    },
+    "distinct_tests": 469,
+    "skipped": 0,
+    "build_receipt_sha256": "a702fc8fe81513e79535ff36e3b9f12bfd5713a6c1bd5c5c4b5871a3ca80bdb2",
+    "extra_build_receipt_sha256": "278f94f49dacdd1373346621b92e7616c5510fb1f400ae3e6efedc82d653b7f0",
+    "images_test_binary_sha256": "8c73f42ebf96f6b5f826349afc59e341e420617a4473fb86a207559f2c4b8e70",
+    "decode_corpus": {
+      "guest_sha256": "ad54acee13213f7687eeacedbb62cf22fff63a734bfd8db6365e30debbc47591",
+      "raw_sha256": "dfde014f4fbb723f7d40efeaab428d98a36679db2e761a97c8d8654f1261e88f",
+      "instructions": 107508,
+      "bodies": 488,
+      "selection": "Instruction words from each verified linked function entry through its first RET"
+    },
+    "loop_regression": {
+      "verified_loop_exit_authentication_rows": 1788,
+      "verified_loop_edge_snapshots": 7152,
+      "verified_loop_terminal_snapshots": 1192,
+      "published_signing_address_images": 366,
+      "refused_signing_address_cases": 324,
+      "resolved_interrupted_signing_pcs": 2928
+    }
+  },
+  "native_memory_transfers": {
+    "host": "Apple M4 Max",
+    "architecture": "arm64",
+    "fixture_sha256": "323116e6c610126c81a0823325ad2cbc33eea4775e1a8f70530fb3bf31e207a0",
+    "variants": 16,
+    "input_lane_values": 256,
+    "guard_words": 2,
+    "branch_selectors": 2,
+    "exits": 3,
+    "invocations": 49152,
+    "checked_values": "Both stack cells after the ordinary memory repair"
+  },
+  "byte_provenance_reference": {
+    "transfers": 651264,
+    "candidate_cells": 7001088,
+    "completed_cell_witnesses": 44224,
+    "stores_finishing_two_cells": 671,
+    "transfer_widths_bytes": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "inter_cell_gaps_bytes": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  },
+  "arm_fvp": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46390176598",
+    "workflow_revision": "243e1d8411234f4626052d371a1936b0ac037df5",
+    "model_version": "11.32+19",
+    "model_sha256": "22dc2c236b2857241882e796e510230b87db9714281de8e5d1a2f6c944796168",
+    "guest_sha256": "ad54acee13213f7687eeacedbb62cf22fff63a734bfd8db6365e30debbc47591",
+    "assembly_sha256": "fa7ddd44b59d886dea20732e05d2d77114504ed391aecaa8b1bd939f70fcef1d",
+    "release_manifest_sha256": "eda0cdb25db5dcf52efd40d36ba741072e1ef4a964fb2f51d62b406d3456856d",
+    "actions_manifest_sha256": "a6de4874375bda82d2ce649da137e32a2375b3230a5b635ed55ecc46cf74bea9",
+    "execution_report_sha256": "9586aa2cc94bc34376a11d20ed1f1d46dd2bd6fd6c8d155f53790b49d70fba4f",
+    "bodies": 488,
+    "added_bodies": 80,
+    "signing_entries": 2,
+    "authenticated_exits": 3,
+    "loop_trips": [
+      0,
+      1,
+      3
+    ],
+    "branch_modes": 5,
+    "configurations": 8,
+    "calls_per_body_per_configuration": 90,
+    "calls_all_configurations": 351360,
+    "calls_added_bodies": 57600,
+    "disabled_feature_controls": 13,
+    "inventories": {
+      "loop-exits": 488,
+      "overlapping-spills": 408,
+      "convergent-indices": 352,
+      "early-exits": 160,
+      "joins": 804,
+      "cross-block": 460,
+      "combined": 324,
+      "carriers": 138,
+      "distant": 84,
+      "scratch-free": 54,
+      "previous": 36,
+      "guests": 96,
+      "legacy": 66
+    }
+  },
+  "hardware_todo": "Native arm64e.x1 execution of 128-bit LRCPC3, two-modifier PAuth_LR, PACM-PC, CPTA-on and checked writeback on a capable free runner."
+}
