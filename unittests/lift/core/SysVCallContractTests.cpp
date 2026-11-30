@@ -188,7 +188,17 @@ std::string lift(BinaryFormat Format = BinaryFormat::ELF) {
 
 /// The text of function \p Name's definition.
 std::string body(const std::string &Source, const std::string &Name) {
-  const size_t At = Source.find(" " + Name + "(");
+  // The definition's line starts unindented and opens the body; a
+  // declaration's ends in ';', a call's is indented.
+  size_t At = Source.find(" " + Name + "(");
+  while (At != std::string::npos) {
+    const size_t Begin = Source.rfind('\n', At) + 1;
+    const size_t End = Source.find('\n', At);
+    if (Source[Begin] != ' ' && End != std::string::npos &&
+        Source[End - 1] == '{')
+      break;
+    At = Source.find(" " + Name + "(", At + 1);
+  }
   if (At == std::string::npos)
     return {};
   const size_t Open = Source.find('{', At);
@@ -1525,7 +1535,13 @@ TEST(SysVCallContract, AProgramsOwnErrReturnsToTheCodeAfterItsCall) {
   Rip(Global);
   WarnCode.insert(WarnCode.end(), {0x5B, 0xC3}); // pop rbx; ret
   put(Code, Warn, WarnCode);
-  put(Code, Err, {0xC3});
+  // err counts its calls in the global's second word, so no consumer may
+  // drop the call as one that does nothing.
+  std::vector<uint8_t> ErrCode = {0xC7, 0x05}; // mov dword [rip + Global+4],
+  for (uint8_t B : rel32(Err + 10, Global + 4))
+    ErrCode.push_back(B);
+  ErrCode.insert(ErrCode.end(), {0x01, 0x00, 0x00, 0x00, 0xC3}); // 1; ret
+  put(Code, Err, ErrCode);
   BinaryImage Img =
       makeImportImage(Code, {{Warn, "warn_saved"}, {Err, "err"}}, {});
   Img.DynInfo.NeededLibs = {"libc.so.6"};

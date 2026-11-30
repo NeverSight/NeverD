@@ -9778,6 +9778,9 @@ nothing defined, and one that leaves `fnmatch`'s flags unknown, which
 `AAPCS64CallContract.AReturnAddressStaysAnArgumentItsCalleeNeverReads` passes
 the entry X30 as a parameter the callee never reads: it stays
 `__builtin_return_address(0)`.
+`body` finds a function's definition, not its declaration, and
+`AProgramsOwnErrReturnsToTheCodeAfterItsCall` gives its `err` a store, so no
+consumer may drop the call as one that does nothing.
 `AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
 where a wrapper returns its integer through a join with a zero and a caller
 tests the wrapper's integer.
