@@ -45,7 +45,7 @@ std::optional<unsigned> gpr(aarch64_reg R) {
 struct Instruction {
   uint32_t Writes = 0;
   std::optional<unsigned> Definition, Copy, Alternative;
-  std::optional<aarch64::RegisterByteExtract> Extract;
+  std::optional<aarch64::RegisterByteTransfer> Transfer;
   std::optional<va_t> Address;
   va_t Producer = InvalidVA;
   std::optional<AArch64PAuthLROperation> Signing;
@@ -178,10 +178,23 @@ Proof reachingSigners(const LowFunc &CFG,
             Work.emplace_back(Id, PC, *I.Alternative, Origin, Target, Signer,
                               Edge, Slot, Byte);
           R = *I.Copy;
-        } else if (Byte != WholeRegister && I.Definition == R && I.Extract &&
-                   Byte < I.Extract->Count && gpr(I.Extract->Source)) {
-          Byte += I.Extract->First;
-          R = *gpr(I.Extract->Source);
+        } else if (Byte != WholeRegister && I.Definition == R && I.Transfer) {
+          const auto &T = *I.Transfer;
+          using Lane = aarch64::RegisterByteTransfer::Lane;
+          const auto L = T.Lanes[Byte];
+          const auto Source = gpr(L.From == Lane::Second ? T.Second : T.First);
+          const auto Alternative =
+              L.From == Lane::Both ? gpr(T.Second) : Source;
+          if (L.From == Lane::None || !Source || !Alternative) {
+            Result.Unknown = true;
+            Done = true;
+            break;
+          }
+          Byte = L.Index;
+          if (Source != Alternative)
+            Work.emplace_back(Id, PC, *Alternative, Origin, Target, Signer,
+                              Edge, Slot, Byte);
+          R = *Source;
         } else if (I.Writes & (uint32_t(1) << R)) {
           if (I.MayReload && Accesses) {
             const auto A = Accesses->find(PC);
@@ -399,10 +412,9 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
         Fact.Copy = gpr(Copy->First);
         if (Copy->First != Copy->Second)
           Fact.Alternative = gpr(Copy->Second);
-      }
-      if (const auto Extract = aarch64::registerByteExtract(I)) {
-        Fact.Definition = gpr(Extract->Destination);
-        Fact.Extract = Extract;
+      } else if (const auto T = aarch64::registerByteTransfer(I)) {
+        Fact.Definition = gpr(T->Destination);
+        Fact.Transfer = T;
       }
       const auto RD = !Ops.empty() && Ops.front().type == AARCH64_OP_REG
                           ? Ops.front().reg

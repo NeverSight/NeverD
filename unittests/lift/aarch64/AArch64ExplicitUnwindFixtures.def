@@ -450,9 +450,10 @@ ASYNC_FRAME_TEXT(kJoinTwoWrong, "-DNEVERD_JOIN_TWO_WRONG")
 #include "AArch64CombinedSigningFixtures.def"
 #include "AArch64CrossBlockSigningFixtures.def"
 #include "AArch64JoinedIndexFixtures.def"
-#include "AArch64OverlappingSpillFixtures.def"
 #include "AArch64LoopExitSigningFixtures.def"
 #include "AArch64NestedSigningFixtures.def"
+#include "AArch64OverlappingSpillFixtures.def"
+#include "AArch64SigningByteTransfers.def"
 ASYNC_FRAME_VALUE(unsigned, kJoinStackBytes, 32)
 ASYNC_FRAME_TEXT(kJoinedStackCases, "resolved_stack_signing_pcs")
 ASYNC_FRAME_TEXT(kJoinedDualExits, "verified_shared_authentication_exits")
