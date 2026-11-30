@@ -419,6 +419,12 @@ inline constexpr size_t kMedMutableSourceMaxPropagationWords = 16 * 1024 * 1024;
 
 // lib/ir/med/pass/MedStackAlignment.cpp
 inline constexpr size_t kMedStackAlignmentMaxProofSteps = 1 << 16;
+// The failed proofs of joins that one proof object keeps for its later
+// queries: for a join, one for each set of a query's own definitions that the
+// failed proof looked at; and in all, the definitions those proofs looked at,
+// which each of them keeps (four bytes apiece).
+inline constexpr size_t kMedStackAlignmentMaxFailedRootProofs = 8;
+inline constexpr size_t kMedStackAlignmentMaxFailedRootDefinitions = 1 << 22;
 // Bound leaf admission before building a scalar definition index.
 inline constexpr size_t kMedIntegerReturnRangeMaxOps = 4096;
 
