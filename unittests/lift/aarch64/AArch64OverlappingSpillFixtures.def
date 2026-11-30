@@ -168,7 +168,11 @@ ASYNC_FRAME_TEXT(kFragmentPrelude, R"asm(
   mov x10, xzr
   ldr w10, [sp, #24]
 #endif
+#ifdef FRAGMENT_BYTE_TRANSFER
+  flow_transfer_exit $0
+#else
   ubfx x10, x10, #16, #8
+#endif
 #endif
   str xzr, [sp, #24]
  .endm
