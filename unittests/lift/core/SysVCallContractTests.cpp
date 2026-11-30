@@ -4213,6 +4213,150 @@ TEST(SysVCallContract, AnUnknownArgumentItsCalleeNeverReadsPassesZero) {
       << Source;
 }
 
+TEST(SysVCallContract, AStackProtectedForwarderReturnsItsCalleesPair) {
+  // guarded returns pairof(a, b), whose RAX:RDX pair reader reads whole, but
+  // checks its stack protector's canary between the call and the return,
+  // which then lies in another block.  It forwards the pair all the same.
+  // zeroed returns lowonly(a) with RDX zeroed after the check: it forwards
+  // no pair, so lowonly, which sets RAX alone, takes no pair from it.
+  constexpr va_t PairOf = Text, Guarded = Text + 0x10, Reader = Text + 0x50,
+                 LowOnly = Text + 0x60, Zeroed = Text + 0x70,
+                 Reader2 = Text + 0xB0, ChkFail = Text + 0xC0;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x89, 0xF8, // pairof: mov rax,rdi
+      0x48, 0x89, 0xF2, // mov rdx,rsi
+      0xC3,             // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x55,                                                 // guarded: push rbp
+      0x48, 0x89, 0xE5,                                     // mov rbp,rsp
+      0x48, 0x83, 0xEC, 0x10,                               // sub rsp,0x10
+      0x64, 0x48, 0x8B, 0x04, 0x25, 0x28, 0x00,             // mov rax,fs:0x28
+      0x00, 0x00,                                           //
+      0x48, 0x89, 0x45, 0xF8,                               // mov [rbp-0x8],rax
+      0x31, 0xC0,                                           // xor eax,eax
+      0xE8, 0xD4, 0xFF, 0xFF, 0xFF,                         // call pairof
+      0x48, 0x8B, 0x4D, 0xF8,                               // mov rcx,[rbp-0x8]
+      0x64, 0x48, 0x2B, 0x0C, 0x25, 0x28, 0x00,             // sub rcx,fs:0x28
+      0x00, 0x00,                                           //
+      0x75, 0x02,                   // jne 3d <guarded+0x2d>
+      0xC9,                         // leave
+      0xC3,                         // ret
+      0xE8, 0x7E, 0x00, 0x00, 0x00, // call chkfail
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                         // reader: push rbx
+      0xE8, 0xBA, 0xFF, 0xFF, 0xFF, // call guarded
+      0x48, 0x01, 0xD0,             // add rax,rdx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x89, 0xF8,             // lowonly: mov rax,rdi
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC,                         // padding
+      0x55,                                     // zeroed: push rbp
+      0x48, 0x89, 0xE5,                         // mov rbp,rsp
+      0x48, 0x83, 0xEC, 0x10,                   // sub rsp,0x10
+      0x64, 0x48, 0x8B, 0x04, 0x25, 0x28, 0x00, // mov rax,fs:0x28
+      0x00, 0x00,                               //
+      0x48, 0x89, 0x45, 0xF8,                   // mov [rbp-0x8],rax
+      0x31, 0xC0,                               // xor eax,eax
+      0xE8, 0xD4, 0xFF, 0xFF, 0xFF,             // call lowonly
+      0x48, 0x8B, 0x4D, 0xF8,                   // mov rcx,[rbp-0x8]
+      0x64, 0x48, 0x2B, 0x0C, 0x25, 0x28, 0x00, // sub rcx,fs:0x28
+      0x00, 0x00,                               //
+      0x75, 0x04,                               // jne 9f <zeroed+0x2f>
+      0x31, 0xD2,                               // xor edx,edx
+      0xC9,                                     // leave
+      0xC3,                                     // ret
+      0xE8, 0x1C, 0x00, 0x00, 0x00,             // call chkfail
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC,                  // padding
+      0x53,                              // reader2: push rbx
+      0xE8, 0xBA, 0xFF, 0xFF, 0xFF,      // call zeroed
+      0x48, 0x01, 0xD0,                  // add rax,rdx
+      0x5B,                              // pop rbx
+      0xC3,                              // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC,      // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC // __stack_chk_fail's stub
+                                         // (makeImportImage)
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{PairOf, "pairof"},
+                                           {Guarded, "guarded"},
+                                           {Reader, "reader"},
+                                           {LowOnly, "lowonly"},
+                                           {Zeroed, "zeroed"},
+                                           {Reader2, "reader2"}},
+                                          {{ChkFail, "__stack_chk_fail"}});
+  const std::string Source =
+      liftEntries(Img, {PairOf, Guarded, Reader, LowOnly, Zeroed, Reader2});
+  EXPECT_EQ(Source.find("not-decompiled: guarded"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("__int128 guarded("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("= pairof("), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("__int128 lowonly("), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, AForwarderReadsItsCalleesPairBeforeReturningIt) {
+  // marked stores through pairof's RAX between the call and the return of
+  // the pair; viewtail reads RDX and then EDX before it tail-calls pairof,
+  // so the call clobbers a narrower view of RDX too.  Both forward the pair
+  // whole.
+  constexpr va_t PairOf = Text, Marked = Text + 0x10, ViewTail = Text + 0x30,
+                 Reader = Text + 0x50;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x8B, 0x07,                               // pairof: mov rax,[rdi]
+      0x48, 0x8B, 0x57, 0x08,                         // mov rdx,[rdi+0x8]
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                           // marked: push rbx
+      0x48, 0x89, 0xD3,                               // mov rbx,rdx
+      0xE8, 0xE7, 0xFF, 0xFF, 0xFF,                   // call pairof
+      0x48, 0x89, 0x58, 0x08,                         // mov [rax+0x8],rbx
+      0x5B,                                           // pop rbx
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x85, 0xD2,                               // viewtail: test rdx,rdx
+      0x74, 0x06,                                     // je viewtail+0xb
+      0x85, 0xD2,                                     // test edx,edx
+      0x74, 0x02,                                     // je viewtail+0xb
+      0xEB, 0xC5,                                     // jmp pairof
+      0x31, 0xC0,                                     // xor eax,eax
+      0x31, 0xD2,                                     // xor edx,edx
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                     // reader: push rbx
+      0xE8, 0xBA, 0xFF, 0xFF, 0xFF,             // call marked
+      0x48, 0x8D, 0x1C, 0x10,                   // lea rbx,[rax+rdx*1]
+      0xE8, 0xD1, 0xFF, 0xFF, 0xFF,             // call viewtail
+      0x48, 0x01, 0xD0,                         // add rax,rdx
+      0x48, 0x01, 0xD8,                         // add rax,rbx
+      0x5B,                                     // pop rbx
+      0xC3                                      // ret
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{PairOf, "pairof"},
+                                           {Marked, "marked"},
+                                           {ViewTail, "viewtail"},
+                                           {Reader, "reader"}},
+                                          {});
+  const std::string Source =
+      liftEntries(Img, {PairOf, Marked, ViewTail, Reader});
+  for (const char *Name : {"marked", "viewtail"}) {
+    const std::string Body = body(Source, Name);
+    ASSERT_FALSE(Body.empty()) << Name << "\n" << Source;
+    EXPECT_NE(Body.find("= pairof("), std::string::npos) << Name << "\n"
+                                                         << Source;
+    EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Name << "\n"
+                                                              << Source;
+  }
+  EXPECT_NE(Source.find("__int128 marked("), std::string::npos) << Source;
+  EXPECT_NE(Source.find("__int128 viewtail("), std::string::npos) << Source;
+}
+
 TEST(SysVCallContract, AByteWrittenAfterACallIsAllAFunctionReturns) {
   // Each function calls g (or scratch), then writes AL before it returns:
   // a byte load, a `sete`, and a load after the calls of two paths join.

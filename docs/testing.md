@@ -9785,6 +9785,11 @@ nothing, as nothing reads its result.
 `ACallAfterAPairEndsTheReadsOfWhatItClobbers` passes a pair to a second call
 whose RAX a later block returns, which returns that call's result, and reads
 RDX in a later block after a call of `malloc`, which reads what `malloc` left.
+`AStackProtectedForwarderReturnsItsCalleesPair` returns a callee's pair from
+below a canary check, while a function that zeroes RDX after the check gives
+its callee no pair. `AForwarderReadsItsCalleesPairBeforeReturningIt` stores
+through the result before returning it, and tail-calls after reading RDX and
+then EDX, so the call clobbers a narrower view of RDX: neither reads a trap.
 `body` finds a function's definition, not its declaration, and
 `AProgramsOwnErrReturnsToTheCodeAfterItsCall` gives its `err` a store, so no
 consumer may drop the call as one that does nothing.

@@ -6094,6 +6094,19 @@ and in the blocks only it enters. The rewire went past that call into the
 block's successors and their PHIs: jq returned `jv_number(...)` where it
 returns `jv_array_set(t, 5, jv_number(...))` from below its stack protector's
 check, and `jv_cmp(jv_null(), jv_copy(a))` compared the copy with itself.
+A call whose result its function returns past a stack protector's check
+(`call g; sub rcx, fs:0x28; jne fail; leave; ret`) forwards that result as an
+adjacent `CALL g; RETURN` does (`forwardingCallBefore`): the search back from
+the RETURN through only-predecessor blocks, within
+`kStructReturnForwarderScanOps` operations, meets no other call and no write
+of a register of the record, and the call leaves the very value the RETURN
+reads. jq's `jv_string_fmt` returns `jv_string_vfmt(fmt, &ap)` so, and it and
+its callers were refused for a high half the return could not find. The
+remodel keeps the SSA names the call gave the record's registers, its write's
+and its clobbers', so code between the call and the return reads the result
+(`p = g(x); p->n = 0; return p;`); a narrower view of a field register takes
+the field's low bytes ahead of the field, which stays the register's last
+write for the return.
 A function that returns a float holds one at every return. Where some path
 to a return leaves in the vector return register what a call to a function
 of this image that returns no float left there, the function returns none
