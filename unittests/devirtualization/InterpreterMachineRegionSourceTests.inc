@@ -426,7 +426,7 @@ TEST_F(InterpreterMachineRegionSourceTest,
 TEST_F(InterpreterMachineRegionSourceTest, RefusesUnusedExtraEnvironment) {
   auto Image = loadRegion({0xff, 0xd0});
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
-  for (unsigned Kind = 0; Kind != 6; ++Kind) {
+  for (unsigned Kind = 0; Kind != 5; ++Kind) {
     SCOPED_TRACE(Kind);
     auto Options = regionOptions(Entry, ExitKind::Call);
     if (Kind == 0)
@@ -434,11 +434,8 @@ TEST_F(InterpreterMachineRegionSourceTest, RefusesUnusedExtraEnvironment) {
     else if (Kind == 1)
       Options.X64SegmentedWrites = true;
     else if (Kind == 2)
-      Options.X64CodeRegions.push_back(
-          {1, 0x400000, {0xc3}, "unused source control"});
-    else if (Kind == 3)
       Options.X64MachineExits.push_back({1, Entry + 2, ExitKind::Trap});
-    else if (Kind == 4)
+    else if (Kind == 3)
       Options.X64FlagsProfile =
           InterpreterMachineStateProfile::KernelX64NoFaultV1;
     else

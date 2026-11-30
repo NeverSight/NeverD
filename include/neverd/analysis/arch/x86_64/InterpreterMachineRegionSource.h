@@ -175,8 +175,12 @@ struct InterpreterMachineRegionSource {
 /// before consuming its environment marker or physical exit spans. Admit
 /// Call/Jump/Return regions and the scalar/query/XMM source operations under
 /// each version's explicit flag and control-state profile. Supplemental
-/// code/imports and unrepresented architectural banks are refused even when
-/// unused. Traps require the explicit pre-instruction stop option.
+/// immutable code and stable import bindings remain explicit caller-owned
+/// premises in the returned raw-environment receipt. The source executes only
+/// the authenticated residual; it does not verify those premises in a live
+/// process. Terminal imports, returning calls and unrepresented architectural
+/// banks are refused even when unused. Traps require the explicit
+/// pre-instruction stop option.
 /// EntryFrameExcludedObjects adds an entry guard for nonwrapping frame/object
 /// ranges and each object's separation from the frame. Objects may overlap
 /// each other or share the frame root when their complete ranges are disjoint.
