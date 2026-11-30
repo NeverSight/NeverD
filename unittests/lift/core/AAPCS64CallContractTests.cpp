@@ -27,6 +27,7 @@
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/Function.h"
@@ -2202,8 +2203,15 @@ int main(void) {
   return 2;
 }
 )c";
-        for (const char *Level : {"-O0", "-O2"})
-          source_call_execution_test::compileAndRun(Source, {Level});
+        llvm::SmallVector<llvm::StringRef, 2> Arguments{"-O0"};
+#ifdef NEVERD_TEST_GETUID_INCLUDE
+        source_call_execution_test::checkPosixSyntax(Source);
+        Arguments.push_back("-I" NEVERD_TEST_GETUID_INCLUDE);
+#endif
+        for (const char *Level : {"-O0", "-O2"}) {
+          Arguments.front() = Level;
+          source_call_execution_test::compileAndRun(Source, Arguments);
+        }
       }
     }
   }
@@ -2900,7 +2908,7 @@ TEST(AAPCS64CallContract, LinuxSyscallUnusedClobbersDoNotTrap) {
       } else {
         ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Options));
       }
-      source_call_execution_test::checkSyntax(Source);
+      source_call_execution_test::checkPosixSyntax(Source);
       const std::string Caller = body(Source, "conditional_syscall");
       ASSERT_FALSE(Caller.empty()) << Source;
       EXPECT_EQ(Caller.find("__builtin_trap()") != std::string::npos,
