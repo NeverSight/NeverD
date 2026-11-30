@@ -21,6 +21,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Program.h"
 
 #include <algorithm>
 #include <fstream>
@@ -41,6 +42,8 @@ protected:
   std::string KernelOptimization = "-O2";
   /// Run the C the LLVM route writes (`decompile --llvm`) instead of HighC.
   bool LLVMC = false;
+  /// ELF entry for comparisons that require the x86-64 System V va_list.
+  fs::path LinuxX64Entry;
 
   /// Whether the test's Clang builds a program with \p Flags that runs on this
   /// host, asked once per process for each set of flags.
@@ -120,7 +123,7 @@ protected:
       return Flag.contains("x86_64") || Flag.contains("i386") ||
              Flag.contains("i686") || Flag == "-m32";
     });
-    if (X86Kernel)
+    if (X86Kernel && LinuxX64Entry.empty())
       if (const auto Reason = neverd::test::cannotRunX86C(C))
         GTEST_SKIP() << *Reason;
     ASSERT_EQ(C.find("unknown"), std::string::npos) << C;
@@ -160,6 +163,19 @@ protected:
     std::ofstream(ReferenceSource) << Reference;
     std::ofstream(HostSource) << C << "\nextern int ref_" << Entry << "(int);\n"
                               << Main;
+    auto RunFlags = HostFlags;
+    if (!LinuxX64Entry.empty()) {
+      // The forwarder uses C's va_start. Its callee reads the System V
+      // register-save and overflow areas from that same va_list.
+      RunFlags.insert(RunFlags.end(),
+                      {"--target=x86_64-linux-gnu", "-ffreestanding",
+                       "-fno-stack-protector"});
+      std::ofstream(HostSource, std::ios::app)
+          << "extern unsigned long linux_service(unsigned long, unsigned long,"
+             " unsigned long, unsigned long);\n"
+             "void process_main(void *stack) { linux_service(60, main(), 0, "
+             "0); }\n";
+    }
     // Keep the source oracle independent of optimized generated C. Besides
     // preventing cross-copy optimization, this avoids making both sides
     // depend on host optimizer defects (e.g. a mis-reassociated, unrolled
@@ -167,14 +183,13 @@ protected:
     // requested optimization level above.
     std::vector<std::string> ReferenceArgs = {"-std=gnu11", "-O0",
                                               "-fno-strict-aliasing"};
-    ReferenceArgs.insert(ReferenceArgs.end(), HostFlags.begin(),
-                         HostFlags.end());
+    ReferenceArgs.insert(ReferenceArgs.end(), RunFlags.begin(), RunFlags.end());
     ReferenceArgs.insert(ReferenceArgs.end(), {"-c", ReferenceSource.string(),
                                                "-o", ReferenceObject.string()});
     const auto ReferenceBuilt = exec(NEVERD_TEST_CLANG, ReferenceArgs);
     // The reference is the test's own source. An x86 kernel may need an x86
     // host, whatever became of the C NeverD wrote from it.
-    if (ReferenceBuilt.exitCode != 0 && X86Kernel &&
+    if (ReferenceBuilt.exitCode != 0 && X86Kernel && LinuxX64Entry.empty() &&
         !neverd::test::hostRunsX86())
       GTEST_SKIP() << "the x86 kernel needs an x86 host: "
                    << ReferenceBuilt.err;
@@ -184,14 +199,30 @@ protected:
     // does.
     std::vector<std::string> HostArgs = {"-std=gnu11", "-O2",
                                          "-fno-strict-aliasing"};
-    HostArgs.insert(HostArgs.end(), HostFlags.begin(), HostFlags.end());
+    HostArgs.insert(HostArgs.end(), RunFlags.begin(), RunFlags.end());
+    if (!LinuxX64Entry.empty())
+      HostArgs.insert(HostArgs.end(), {"-nostdlib", "-static", "-fuse-ld=lld",
+                                       LinuxX64Entry.string()});
     HostArgs.insert(HostArgs.end(),
                     {HostSource.string(), ReferenceObject.string(), "-o",
                      Program.string()});
     neverd::test::appendHostCLinkFlags(HostArgs);
     const auto Built = exec(NEVERD_TEST_CLANG, HostArgs);
     ASSERT_EQ(Built.exitCode, 0) << Built.err << "\n" << C;
-    EXPECT_EQ(exec(Program.string(), {}).exitCode, 0) << C;
+    RunResult Ran;
+    if (LinuxX64Entry.empty()) {
+      Ran = exec(Program.string(), {});
+    } else if (auto Qemu = llvm::sys::findProgramByName("qemu-x86_64")) {
+      Ran = exec(*Qemu, {Program.string()});
+    } else {
+      Ran = exec(ndBin(),
+                 {"emulate", Program.string(), "--profile=linux-elf64-v1",
+                  "--options={\"backend\":\"unicorn\"}"});
+      if (Ran.errContains("process emulation is disabled;"))
+        GTEST_SKIP() << "the System V va_list requires an x86-64 Linux "
+                        "process runner on this host";
+    }
+    EXPECT_EQ(Ran.exitCode, 0) << Ran.err << Ran.out << C;
   }
 };
 

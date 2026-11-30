@@ -369,10 +369,13 @@ int proof_original_bridge(uint64_t result) {
     const auto File = tmpFile("original-call-transfer.c");
     std::ofstream(File) << Source << Probes;
     const auto IR = tmpFile("original-call-transfer.ll");
+    // The bridge must expose the step's stores even when the host inliner
+    // classifies its resume call as cold.
     const auto Built =
         exec(NEVERD_TEST_CLANG,
-             {"-std=c11", "-O2", "-mllvm", "-inline-threshold=10000", "-S",
-              "-emit-llvm", File.string(), "-o", IR.string()});
+             {"-std=c11", "-O2", "-mllvm", "-inline-threshold=10000", "-mllvm",
+              "-inline-cold-callsite-threshold=10000", "-S", "-emit-llvm",
+              File.string(), "-o", IR.string()});
     ASSERT_TRUE(Built.ok()) << Built.err;
     llvm::LLVMContext Context;
     llvm::SMDiagnostic Diagnostic;
