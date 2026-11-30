@@ -913,13 +913,17 @@ A proven two-register integer return must recover both reaching registers.
 If a later call clobbers the high register and its result cannot be recovered,
 HighIR records a conversion failure rather than entering the unbound scalar
 return fallback; source emission reports that failure.
-A scalar return reads its register the same way: a call after the
-register's last write, in the return's block or on the chain of single
+A floating return reads the vector register the same way: a call after
+the register's last write, in the return's block or on the chain of single
 predecessors before it, leaves what its callee put there, so no earlier
 write, PHI or entry parameter is the result. A function typed `double` by
 the double one path loads returned that load on a path that returned after
 an import call (`return t4;` after `ext();`); that return now prints as
-unknown.
+unknown, since the import may return that float. The integer register is a
+call's output wherever its callee returns a value; a call that leaves it
+otherwise returns nothing there, any value is as good as what it left, and
+the integer search walks on (Rust's AArch64 Darwin `Arc::drop_slow` returns
+what `dispatch_release`, declared void, left in X0).
 
 HighC prepares both declared and inferred void returns before analyzing local
 uses, retaining any effectful return evaluation. The shared source-flow graph

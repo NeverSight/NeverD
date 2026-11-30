@@ -222,10 +222,15 @@ typed call argument printed.
   checks in `agreedByPredecessors` and on the chain of single predecessors
   (only the return block's own check is proved, by
   `AReturnAfterAnImportCallHoldsNoEarlierFloat`).
-- `6113026ba9` turned Rust's AArch64 Darwin `Arc::drop_slow` return of the
-  pointer it passed to `dispatch_release` into an unknown result; the
-  function returns nothing (`dispatch_release` is declared void, the other
-  path tail-calls `free`), so the return contracts should make it void.
+- Rust's AArch64 Darwin `Arc::drop_slow` returns `int64_t` and prints the
+  pointer it passed to `dispatch_release` (declared void) as its result: its
+  caller 0x10000515C returns its X0 on one path and `dispatch_semaphore_signal`'s
+  long on another, so the return contracts keep a value. `6113026ba9` made
+  that return a trap on a path every run takes, until "Keep the integer
+  return search walking past a void call" limited that check to floating
+  returns. The return contracts read no call's source
+  declaration (`MedOp::SourceCallHint`), so a Darwin SDK routine's declared
+  void return shows nothing there either.
 - MSVC's ARM32 `xframe_eh_dll` SEH filters (4 images) return a placeholder:
   the filter sets r0 to EXCEPTION_EXECUTE_HANDLER and calls a counter that
   leaves r0 alone, and only x64 summarizes which registers a callee writes
