@@ -9,13 +9,17 @@
 //===----------------------------------------------------------------------===//
 
 case NdOp::COPY:
-case NdOp::INT_ZEXT:
+case NdOp::INT_ZEXT: {
+  return executeCopy(Op);
+}
+case NdOp::SUBBYTES: {
+  return executeSubBytes(Op);
+}
 case NdOp::INT_SEXT:
-case NdOp::SUBBYTES:
 case NdOp::INT_NEGATE:
 case NdOp::INT_NEG2:
 case NdOp::CONCAT: {
-  return executeCopy(Op);
+  return executeReshape(Op);
 }
 
 case NdOp::INT_ADD:

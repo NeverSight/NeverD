@@ -61,6 +61,23 @@ constexpr VectorBinary Operations[] = {
     {0x1000fd80, 0, 0, 31, 4, Operation::SubCarry},   // vsubcuw v0,v0,v31
     {0x13fffd80, 31, 31, 31, 4, Operation::SubCarry}, // vsubcuw v31,v31,v31
 };
+// Expected byte for v3=0xcc and v2=0xaa. All forms write v2.
+struct LogicalForm {
+  uint32_t Word;
+  uint8_t Expected;
+};
+constexpr LogicalForm Logical[] = {
+    {0x10431404, 0x88}, // vand
+    {0x10431444, 0x44}, // vandc
+    {0x10431484, 0xee}, // vor
+    {0x104314c4, 0x66}, // vxor
+    {0x10431504, 0x11}, // vnor
+    {0x10431c04, 0xcc}, // vand v2,v3,v3
+    {0x10431c44, 0x00}, // vandc v2,v3,v3
+    {0x10431c84, 0xcc}, // vmr v2,v3 (vor v2,v3,v3)
+    {0x10431cc4, 0x00}, // vxor v2,v3,v3
+    {0x10431d04, 0x33}, // vnot v2,v3 (vnor v2,v3,v3)
+};
 constexpr uint32_t Other[] = {
     0x10431001, // same register fields, different low bit
     0x10431200, // vaddubs (saturating)
@@ -71,6 +88,9 @@ constexpr uint32_t Other[] = {
     0x10431640, // vsubuhs
     0x10431680, // vsubuws
     0x104314c0, // vsubudm (doubleword lanes)
+    0x10431584, // vnand
+    0x10431544, // vorc
+    0x10431684, // veqv
     0x10431140, // vaddcuq (quadword carry)
     0x10431540, // vsubcuq (quadword carry)
 };

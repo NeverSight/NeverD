@@ -154,6 +154,21 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     case ppc::VMXOperation::Sub:
       Result = Builder.CreateSub(Left, Right);
       break;
+    case ppc::VMXOperation::And:
+      Result = Builder.CreateAnd(Left, Right);
+      break;
+    case ppc::VMXOperation::AndComplement:
+      Result = Builder.CreateAnd(Left, Builder.CreateNot(Right));
+      break;
+    case ppc::VMXOperation::Or:
+      Result = Builder.CreateOr(Left, Right);
+      break;
+    case ppc::VMXOperation::Xor:
+      Result = Builder.CreateXor(Left, Right);
+      break;
+    case ppc::VMXOperation::Nor:
+      Result = Builder.CreateNot(Builder.CreateOr(Left, Right));
+      break;
       // A generic vector compare can select VSX on a POWER8 compilation target.
       // These VMX operations also run when only AltiVec is enabled.
 #define NEVERD_PPC_VMX_CARRY(Op, Name)                                         \
