@@ -21,6 +21,7 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
+#include "llvm/Support/SmallVectorMemoryBuffer.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -51,6 +52,21 @@ Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
   if (!Buffer)
     return createFileError(Path, Buffer.getError());
   return std::move(*Buffer);
+}
+
+// A build can publish its next executable while LLD is running. Take the
+// bytes and permissions from the same open file before starting either link.
+Expected<fs::perms> readInput(StringRef Path, SmallVectorImpl<char> &Bytes) {
+  auto File = sys::fs::openNativeFileForRead(Path);
+  if (!File)
+    return createFileError(Path, File.takeError());
+  scope_exit Close([&] { sys::fs::closeFile(*File); });
+  sys::fs::file_status Status;
+  if (auto EC = sys::fs::status(*File, Status))
+    return createFileError(Path, EC);
+  if (Error E = sys::fs::readNativeFileToEOF(*File, Bytes))
+    return createFileError(Path, std::move(E));
+  return static_cast<fs::perms>(Status.permissions());
 }
 
 Error verifyBaseline(StringRef Path, StringRef Remaining) {
@@ -548,13 +564,15 @@ Error relink(StringRef Output) {
       return Path.takeError();
     OriginalDriver.emplace(std::move(*Path));
   }
-  auto Input = readFile(InputFile);
-  if (!Input)
-    return Input.takeError();
+  SmallVector<char, 0> InputBytes;
+  auto Permissions = readInput(InputFile, InputBytes);
+  if (!Permissions)
+    return Permissions.takeError();
+  SmallVectorMemoryBuffer Input(std::move(InputBytes), InputFile.getValue());
   // Apply the same structural and ISA/ABI checks as an ordinary ELF load.
-  if (Error E = ELFLoader().validateBuffer((*Input)->getMemBufferRef()))
+  if (Error E = ELFLoader().validateBuffer(Input.getMemBufferRef()))
     return createFileError(InputFile, std::move(E));
-  auto Old = inspect(**Input, *M);
+  auto Old = inspect(Input, *M);
   if (!Old)
     return createFileError(InputFile, Old.takeError());
 
@@ -614,14 +632,14 @@ Error relink(StringRef Output) {
     }
   }
   const auto Link = [&](StringRef Linker, size_t SelectedBytes) {
-    const size_t WorkBytes = std::max((*Input)->getBufferSize(),
+    const size_t WorkBytes = std::max(Input.getBufferSize(),
                                       SaturatingAdd(OtherBytes, SelectedBytes));
     return linkImage(Linker, Layout, Candidate, Objects, pathToUTF8(Directory),
                      WorkBytes);
   };
   if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;
-  if (Error E = verifyBaseline(Candidate, (*Input)->getBuffer()))
+  if (Error E = verifyBaseline(Candidate, Input.getBuffer()))
     return E;
   // A successful replacement link must create its own output at this path.
   if (auto EC = sys::fs::remove(Candidate))
@@ -643,14 +661,10 @@ Error relink(StringRef Output) {
   auto New = inspect(**Product, *M);
   if (!New)
     return New.takeError();
-  if (Error E = verifyProduct(*Old, *New, (*Input)->getBuffer(),
+  if (Error E = verifyProduct(*Old, *New, Input.getBuffer(),
                               (*Product)->getBuffer(), *M, Inplace))
     return E;
-  const auto Perms =
-      fs::status(fs::u8path(InputFile.getValue()), EC).permissions();
-  if (EC)
-    return createFileError(InputFile, EC);
-  return publish((*Product)->getBuffer(), Output, Perms);
+  return publish((*Product)->getBuffer(), Output, *Permissions);
 }
 
 } // namespace

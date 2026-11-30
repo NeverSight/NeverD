@@ -214,6 +214,8 @@ script. It first reproduces the input ELF byte for byte. It then substitutes
 the rebuilt object at the same position and links the complete program. The
 original and rebuilt objects must each define the named global function with
 a nonzero ELF symbol size. Keep the symbol table in the executable.
+The output inherits the permissions of the opened input ELF, including when
+a build replaces the input pathname while the linker runs.
 
 ```json
 {

@@ -814,6 +814,29 @@ def qualify_second_updates(args, build, out, profile, manifest, patch):
     return results
 
 
+def qualify_republished_input(neverd, lld, directory, out, expected):
+    # Publish the next build at the original name after the CLI has opened it.
+    wrapper = directory / "publish-next-build"
+    write(wrapper, '#!/bin/sh\nset -e\nmv "$NEXT_BUILD" "$ACTIVE_BUILD"\nexec "$FORK_LLD" "$@"\n')
+    wrapper.chmod(0o755)
+    active = directory / "current build.elf"
+    pending = directory / "next build.elf"
+    result = directory / "relinked.elf"
+    env = dict(os.environ, ACTIVE_BUILD=str(active.resolve()), NEXT_BUILD=str(pending.resolve()), FORK_LLD=str(lld))
+    for mode in MODES:
+        shutil.copyfile(out / "original.elf", active)
+        active.chmod(0o751)
+        shutil.copyfile(out / f"{mode}.elf", pending)
+        pending.chmod(0o644)
+        run([neverd, "patch", active.name, "--relink=manifest.json", f"--original-linker-path={wrapper.resolve()}",
+             f"--linker-path={lld}", f"--mode={mode}", "-o", result.name], cwd=directory, env=env)
+        if digest(active) != expected[mode] or stat.S_IMODE(active.stat().st_mode) != 0o644:
+            raise ValueError(f"{mode} fixture did not publish its next build")
+        if digest(result) != expected[mode] or stat.S_IMODE(result.stat().st_mode) != 0o751:
+            raise ValueError(f"{mode} output differs from the link or permissions of the opened input")
+        result.replace(out / f"{mode}.elf")
+
+
 def qualify_named_inputs(args, build, out, profile, expected):
     start, selected, replacement = "startup/unit.o", "../objects/unit.o", "rebuilt/unit.o"
     lld = Path(shutil.which(str(args.lld)) or args.lld).absolute()
@@ -886,6 +909,8 @@ def qualify_named_inputs(args, build, out, profile, expected):
                     if digest(result) != expected[mode]:
                         raise ValueError(f"{profile.name}: default {mode} link differs from the direct link")
                 result.replace(out / f"{mode}.elf")
+        if os.name == "posix":
+            qualify_republished_input(neverd, lld, directory, out, expected)
         if input_state() != before:
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
 
