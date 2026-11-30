@@ -166,6 +166,12 @@ inline constexpr unsigned kHighDemandedBytesMaxConstantMaskDepth = 16;
 /// may visit; past it every bit may be.
 inline constexpr unsigned kHighDemandedBytesMaybeNonzeroWork = 256;
 
+// lib/ir/med/pass/MedTypePass.cpp
+/// Values a return-width query visits from a merged register's kept bytes
+/// back to the calls that left them (DefinedLowBytes::callResult): copies,
+/// views and PHI arguments.  Past it the bytes count as the function's own.
+inline constexpr unsigned kMedTypeCallResultValues = 64;
+
 // lib/ir/high/pass/HighExprSimplify.cpp
 inline constexpr size_t kHighExprSimplifyIsEffectFreeBudget = 128;
 inline constexpr size_t kHighExprSimplifyDropBudget = 128;

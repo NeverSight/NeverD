@@ -9778,6 +9778,10 @@ nothing defined, and one that leaves `fnmatch`'s flags unknown, which
 `AAPCS64CallContract.AReturnAddressStaysAnArgumentItsCalleeNeverReads` passes
 the entry X30 as a parameter the callee never reads: it stays
 `__builtin_return_address(0)`.
+`AByteWrittenAfterACallIsAllAFunctionReturns` writes AL after a call, by a
+load, a `sete` and a load after two paths' calls join: each function returns
+a byte, and a callee that tail-calls a void function on one path returns
+nothing, as nothing reads its result.
 `body` finds a function's definition, not its declaration, and
 `AProgramsOwnErrReturnsToTheCodeAfterItsCall` gives its `err` a store, so no
 consumer may drop the call as one that does nothing.

@@ -5933,6 +5933,18 @@ unknown. The values an operation defines beside its output
 (`MedOp::IntrinsicOutputs`) are defined whole: taken for values nothing
 defines, the pointers a `rep movsq` leaves made a later byte write the whole
 of Go's `memmove` result.
+The bytes a write keeps above a call's integer result are no bytes the
+function defines either (`DefinedLowBytes::callResult`): after `call g; mov
+al, [rbx]; ret` the function returns a byte, whatever g returns, also where
+the calls of several paths join before the write. Such a function's return
+needs only the bytes it defines (`MedFunc::DefinedReturnBytes`, recorded
+wherever every return defines fewer than the register holds), so no call's
+result is read by the return contracts for the bytes above
+(`MedByteDemand::handBack`). Rust's `main` returns its exit code in AL after
+calls to `print` and to a drop glue whose tail calls end in
+`RawVecInner::deallocate`; the bytes above made each of those return a
+value, and `deallocate`'s tail call of `__rust_dealloc`, which returns
+nothing, a trap on the path that frees.
 
 A reachable branch whose arms only return distinct integer constants selects
 a result even when another path leaves the register untouched. The arms may

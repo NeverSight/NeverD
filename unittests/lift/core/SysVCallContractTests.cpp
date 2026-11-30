@@ -4213,6 +4213,82 @@ TEST(SysVCallContract, AnUnknownArgumentItsCalleeNeverReadsPassesZero) {
       << Source;
 }
 
+TEST(SysVCallContract, AByteWrittenAfterACallIsAllAFunctionReturns) {
+  // Each function calls g (or scratch), then writes AL before it returns:
+  // a byte load, a `sete`, and a load after the calls of two paths join.
+  // The bytes above AL are what the call left, which no function returns:
+  // each returns a byte, and nothing reads a call's result, so scratch,
+  // which uses RAX for an address on one path and tail-calls voidee on the
+  // other, returns nothing either.
+  constexpr va_t G = Text, Voidee = Text + 0x10, Scratch = Text + 0x20,
+                 LoadByte = Text + 0x40, SetByte = Text + 0x50,
+                 Joined = Text + 0x70;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x8D, 0x47, 0x01, // g: lea rax,[rdi+0x1]
+      0xC3,                   // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                               // padding
+      0xC7, 0x07, 0x01, 0x00, 0x00, 0x00, // voidee: mov [rdi], 1
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x85, 0xF6,             // scratch: test esi,esi
+      0x74, 0x07,             // je scratch+0xb
+      0x48, 0x8D, 0x47, 0x08, // lea rax,[rdi+0x8]
+      0x89, 0x30,             // mov DWORD PTR [rax],esi
+      0xC3,                   // ret
+      0xEB, 0xE3,             // jmp voidee
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                         // loadbyte: push rbx
+      0x48, 0x89, 0xF3,             // mov rbx,rsi
+      0xE8, 0xB7, 0xFF, 0xFF, 0xFF, // call g
+      0x8A, 0x03,                   // mov al,BYTE PTR [rbx]
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC,             // padding
+      0x53,                         // setbyte: push rbx
+      0x48, 0x89, 0xF3,             // mov rbx,rsi
+      0xE8, 0xA7, 0xFF, 0xFF, 0xFF, // call g
+      0x48, 0x83, 0xFB, 0x07,       // cmp rbx,0x7
+      0x0F, 0x94, 0xC0,             // sete al
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x53,                         // joined: push rbx
+      0x48, 0x89, 0xF3,             // mov rbx,rsi
+      0x85, 0xD2,                   // test edx,edx
+      0x74, 0x07,                   // je joined+0xf
+      0xE8, 0x83, 0xFF, 0xFF, 0xFF, // call g
+      0xEB, 0x07,                   // jmp joined+0x16
+      0x89, 0xD6,                   // mov esi,edx
+      0xE8, 0x9A, 0xFF, 0xFF, 0xFF, // call scratch
+      0x8A, 0x03,                   // mov al,BYTE PTR [rbx]
+      0x5B,                         // pop rbx
+      0xC3                          // ret
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{G, "g"},
+                                           {Voidee, "voidee"},
+                                           {Scratch, "scratch"},
+                                           {LoadByte, "loadbyte"},
+                                           {SetByte, "setbyte"},
+                                           {Joined, "joined"}},
+                                          {});
+  const std::string Source =
+      liftEntries(Img, {G, Voidee, Scratch, LoadByte, SetByte, Joined});
+  for (const char *Name : {"loadbyte", "setbyte", "joined"}) {
+    EXPECT_NE(Source.find(std::string("int8_t ") + Name + "("),
+              std::string::npos)
+        << Name << "\n"
+        << Source;
+    const std::string Body = body(Source, Name);
+    ASSERT_FALSE(Body.empty()) << Name << "\n" << Source;
+    EXPECT_EQ(Body.find(" = g("), std::string::npos) << Name << "\n" << Source;
+  }
+  EXPECT_NE(Source.find("void scratch("), std::string::npos) << Source;
+}
+
 TEST(SysVCallContract, ADoubleOnlyAMathImportReadsIsTheResult) {
   // value loads *p into XMM0, then EAX takes the flag it stores; check
   // hands value's double back after reloading the flag into EAX, as lua's
