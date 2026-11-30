@@ -874,6 +874,38 @@ int main(void) {
     }
 }
 
+void runCleanupFrameSource(const std::string &Source) {
+  const std::string Providers = R"C(
+#include <stdio.h>
+static bool should_throw;
+static int cleaned;
+static int fixture_getchar(void) {
+  if (should_throw) throw 42;
+  return 0;
+}
+static int fixture_putchar(int value) { cleaned = value; return value; }
+#undef getchar
+#undef putchar
+#define getchar fixture_getchar
+#define putchar fixture_putchar
+)C";
+  source_call_execution_test::compileAndRun(
+      Providers + Source + R"C(
+int main(void) {
+  for (int branch = 0; branch != 2; ++branch) {
+    should_throw = false;
+    cleaned = 0;
+    if (protected_value(7, branch) != 7 || cleaned) return 1;
+    should_throw = true;
+    try { protected_value(7, branch); return 2; }
+    catch (int value) { if (value != 42 || cleaned != 7) return 3; }
+  }
+  return 0;
+}
+)C",
+      {"--driver-mode=g++", "-x", "c++", "-std=c++20"});
+}
+
 TEST(AAPCS64CallContract, CxxCleanupUsesTheFrameAtTheThrowingCall) {
   const auto Call = [](va_t At, va_t Target) {
     return 0x94000000u |
@@ -908,28 +940,7 @@ TEST(AAPCS64CallContract, CxxCleanupUsesTheFrameAtTheThrowingCall) {
   const std::string Source = highC(Image, {Text});
   ASSERT_NE(Source.find("catch (...)"), std::string::npos) << Source;
   ASSERT_EQ(Source.find("unknown value"), std::string::npos) << Source;
-  source_call_execution_test::compileAndRun(
-      Source + R"C(
-static bool should_throw;
-static int cleaned;
-extern "C" int getchar(void) {
-  if (should_throw) throw 42;
-  return 0;
-}
-extern "C" int putchar(int value) { cleaned = value; return value; }
-int main(void) {
-  for (int branch = 0; branch != 2; ++branch) {
-    should_throw = false;
-    cleaned = 0;
-    if (protected_value(7, branch) != 7 || cleaned) return 1;
-    should_throw = true;
-    try { protected_value(7, branch); return 2; }
-    catch (int value) { if (value != 42 || cleaned != 7) return 3; }
-  }
-  return 0;
-}
-)C",
-      {"--driver-mode=g++", "-x", "c++", "-std=c++20"});
+  runCleanupFrameSource(Source);
 }
 
 TEST(AAPCS64CallContract, CleanupFrameAddressesAlsoSurviveInSavedRegisters) {
@@ -975,28 +986,7 @@ TEST(AAPCS64CallContract, CleanupFrameAddressesAlsoSurviveInSavedRegisters) {
       continue;
     }
     ASSERT_EQ(Source.find("unknown value"), std::string::npos) << Source;
-    source_call_execution_test::compileAndRun(
-        Source + R"C(
-static bool should_throw;
-static int cleaned;
-extern "C" int getchar(void) {
-  if (should_throw) throw 42;
-  return 0;
-}
-extern "C" int putchar(int value) { cleaned = value; return value; }
-int main(void) {
-  for (int branch = 0; branch != 2; ++branch) {
-    should_throw = false;
-    cleaned = 0;
-    if (protected_value(7, branch) != 7 || cleaned) return 1;
-    should_throw = true;
-    try { protected_value(7, branch); return 2; }
-    catch (int value) { if (value != 42 || cleaned != 7) return 3; }
-  }
-  return 0;
-}
-)C",
-        {"--driver-mode=g++", "-x", "c++", "-std=c++20"});
+    runCleanupFrameSource(Source);
   }
 }
 
@@ -2617,7 +2607,7 @@ TEST(AAPCS64CallContract, OpaqueVariadicVectorKeepsItsWholeRegister) {
       const std::string Oracle = R"oracle(
   #include <stdarg.h>
   typedef uint8_t payload __attribute__((vector_size(16)));
-  int fixture_printf(const char *format, ...) {
+  static int fixture_printf(const char *format, ...) {
     va_list args;
     va_start(args, format);
     const void *expected = (const void *)(uintptr_t)va_arg(args, expected_carrier);
@@ -2634,7 +2624,10 @@ TEST(AAPCS64CallContract, OpaqueVariadicVectorKeepsItsWholeRegister) {
   )oracle";
       for (const char *Optimization : {"-O0", "-O2"})
         source_call_execution_test::compileAndRun(
-            "#define printf fixture_printf\n#include <string.h>\n" + Source +
+            "#include <stdio.h>\n#include <string.h>\n"
+            "static int fixture_printf(const char *, ...);\n"
+            "#undef printf\n#define printf fixture_printf\n" +
+                Source +
                 (LLVM ? "typedef uint64_t expected_carrier;\n"
                       : "typedef uintptr_t expected_carrier;\n") +
                 Oracle,

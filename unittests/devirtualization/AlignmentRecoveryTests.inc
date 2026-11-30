@@ -408,6 +408,43 @@ TEST(InterpreterSpecialization, AlignmentSurvivesLoopWidening) {
               (Input & ~uint64_t{15}) + 16 * ((Input & 3) + 1));
 }
 
+TEST(InterpreterSpecialization,
+     AlignmentRetainsInvariantBitsWhenMarginalDomainWidens) {
+  Provider P;
+  P.add(0x100,
+        {op(NdOp::INT_AND, reg(16), {reg(8), constant(7)}),
+         op(NdOp::INT_AND, reg(24), {reg(8), constant(8)}),
+         op(NdOp::INT_NOTEQUAL, reg(32, 1), {reg(24), constant(0)}),
+         op(NdOp::COND_BR, {}, {constant(0x110), reg(32, 1)})},
+        0x120);
+  P.add(0x110,
+        {op(NdOp::INT_MULT, reg(16), {reg(16), constant(16)}),
+         op(NdOp::INT_ADD, reg(16), {reg(16), constant(0x1000)}), jump(0x130)});
+  P.add(0x120,
+        {op(NdOp::INT_MULT, reg(16), {reg(16), constant(16)}),
+         op(NdOp::INT_ADD, reg(16), {reg(16), constant(0x2000)}), jump(0x130)});
+  P.add(0x130,
+        {requireAlignment(reg(16)), op(NdOp::COPY, reg(0), {reg(16)}), ret()});
+  auto Options = alignmentOptions();
+  Options.ControlRegisters = {{16, 8}};
+  Options.MaxChainedTransfers = 0;
+  Options.MaxControlTuples = 8;
+  const auto Result = specializeInterpreter(P, {0x100}, Options);
+  ASSERT_TRUE(Result.complete()) << Result.Diagnostic;
+  EXPECT_EQ(count(Result.Residual, NdOp::INTRINSIC), 1U);
+  for (uint64_t Input : {uint64_t{0}, uint64_t{1}, uint64_t{7}, uint64_t{8},
+                         uint64_t{15}, UINT64_MAX}) {
+    const uint64_t Expected =
+        (Input & 7) * 16 + ((Input & 8) ? uint64_t{0x1000} : 0x2000);
+    EXPECT_EQ(execute(Result.Residual, {{8, Input}}), Expected);
+  }
+  P.Code.at(0x120).Ops[1].Inputs[1] = constant(0x2001);
+  const auto Misaligned = specializeInterpreter(P, {0x100}, Options);
+  EXPECT_EQ(Misaligned.Status, SpecializationStatus::Unsupported);
+  EXPECT_NE(Misaligned.Diagnostic.find("alignment"), std::string::npos);
+  EXPECT_TRUE(Misaligned.Residual.Blocks.empty());
+}
+
 Provider alignmentWithFinitePayload(bool Loop, bool Related, bool Invalid) {
   Provider P;
   P.add(0x100,

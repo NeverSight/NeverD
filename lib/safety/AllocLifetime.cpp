@@ -194,6 +194,11 @@ struct MemModel {
   llvm::DenseMap<int, llvm::DenseSet<int>> NormalPredecessors;
   llvm::DenseSet<int> BlocksWithDuplicateIncomingEdges;
   std::optional<PointerAliasFlow> AliasFlow;
+  // The reaching-read transfer visits operands in F's immutable ops and call
+  // arguments. Repeated visits can reuse a whole address query at that exact
+  // occurrence. The reaching writes still depend on the slot and read site.
+  mutable llvm::DenseMap<const MedVar *, std::optional<int64_t>> ReadOffsets;
+  mutable llvm::DenseMap<const MedVar *, bool> ReadFrameAliases;
   static constexpr unsigned MaxProofSteps =
       ::neverd::limits::safety::kAllocLifetimeMaxProofSteps;
 
@@ -786,18 +791,19 @@ struct MemModel {
   }
 
   detail::ReachingStackValues reachingRead(const MedBlock &B, int OpIdx,
-                                           const MedVar &Addr,
+                                           int64_t Offset,
                                            uint16_t Size) const {
-    if (Size == 0)
-      return {};
-    std::optional<int64_t> Off = stackOffsetThroughReloads(Addr);
-    if (!Off)
-      return {};
     auto Resolve = [&](const MedVar &V) {
-      return stackOffsetThroughReloads(V);
+      auto [It, New] = ReadOffsets.try_emplace(&V);
+      if (New)
+        It->second = stackOffsetThroughReloads(V);
+      return It->second;
     };
     auto MayBeFrame = [&](const MedVar &V) {
-      return mayBeStackAddressThroughReloads(V);
+      auto [It, New] = ReadFrameAliases.try_emplace(&V);
+      if (New)
+        It->second = mayBeStackAddressThroughReloads(V);
+      return It->second;
     };
     auto AliasesWholeFrame = [&](const MedVar &V) {
       if (!Have)
@@ -815,7 +821,7 @@ struct MemModel {
       };
       return detail::aliasesWholeFrame(V, SP, FP, FindOp, FindPhi);
     };
-    return detail::reachingStackValues(F, B.Id, OpIdx, *Off, Size, Resolve,
+    return detail::reachingStackValues(F, B.Id, OpIdx, Offset, Size, Resolve,
                                        MayBeFrame, AliasesWholeFrame,
                                        /*RequireMemoryRead=*/false,
                                        /*InvalidateEscapedAddresses=*/false);
@@ -3155,7 +3161,7 @@ private:
         }
         ++DirectReads->LocalStack;
         const detail::ReachingStackValues Reaching =
-            Mem.reachingRead(B, Oi, *Addr, Op.Output.Size);
+            Mem.reachingRead(B, Oi, *Offset, Op.Output.Size);
         if (!Reaching.Reachable ||
             (!Reaching.MayBeUninitialized && !Reaching.HasUnknownWrites))
           continue;
@@ -3244,7 +3250,7 @@ private:
       }
       const uint16_t ReadSize = static_cast<uint16_t>(*Bytes);
       const detail::ReachingStackValues Reaching =
-          Mem.reachingRead(*Block, CI.OpIdx, Source, ReadSize);
+          Mem.reachingRead(*Block, CI.OpIdx, *Offset, ReadSize);
       if (!Reaching.Reachable ||
           (!Reaching.MayBeUninitialized && !Reaching.HasUnknownWrites))
         return;

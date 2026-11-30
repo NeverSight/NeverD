@@ -786,6 +786,44 @@ TEST(CSymbolNames, WindowsRuntimeRoutinesTakeTheirPrototypesOnlyInPE) {
   EXPECT_NE(ELF.find("_lock(1, 2);"), NotFound) << ELF;
 }
 
+TEST(CSymbolNames, ASpecialMemberTheUnitDefinesTakesItsOwnParameters) {
+  // A PE program's Counter::~Counter() is named like an MSVC special member,
+  // whose synthetic prototype takes `Counter *this`.  Defined here with the
+  // integer parameter its lift recovered, it takes that integer: a call
+  // passes no pointer to a record nothing declares, and the local it is
+  // passed keeps the integer type.
+  const TypeRef U64 = NdType::makeInt(8, false);
+  MedVar Object;
+  Object.Kind = MedVar::Temp;
+  Object.TheArch = Arch::X64;
+  Object.Id = 3;
+  Object.SSAVer = 1;
+  Object.Size = 8;
+  HighStmt Take;
+  Take.Kind = StmtKind::Assign;
+  Take.Dst = HighExpr::makeVar(Object, U64);
+  Take.Val = HighExpr::makeCall("produce", 0x3000, {});
+  const HighFunc Run = function(
+      "run", 0x1000,
+      {Take,
+       callStatement("Counter_dtor", 0x2000, {HighExpr::makeVar(Object, U64)}),
+       callStatement("Counter_dtor", 0x2000,
+                     {HighExpr::makeConst(0x4010, 8)})});
+  HighFunc Dtor = function("Counter_dtor", 0x2000, {});
+  Dtor.Params = {{"arg0", NdType::makeInt(8)}};
+  const std::string Defined =
+      emitHighC({Run, Dtor}, BinaryFormat::COFF, Arch::X64);
+  EXPECT_EQ(Defined.find("Counter*"), NotFound) << Defined;
+  EXPECT_EQ(Defined.find("Counter *"), NotFound) << Defined;
+  EXPECT_NE(Defined.find("Counter_dtor(0x4010);"), NotFound) << Defined;
+  // A special member the unit only calls keeps the synthetic prototype, and
+  // the unit declares its record.
+  const std::string Called = emitHighC({Run}, BinaryFormat::COFF, Arch::X64);
+  EXPECT_NE(Called.find("typedef struct Counter Counter;"), NotFound) << Called;
+  EXPECT_NE(Called.find("Counter_dtor((Counter*)(uintptr_t)0x4010);"), NotFound)
+      << Called;
+}
+
 TEST(CSymbolNames, WindowsAPIRoutinesAreStdcallOn32BitX86) {
   const std::vector<HighFunc> Funcs{
       function("install", 0x1000,

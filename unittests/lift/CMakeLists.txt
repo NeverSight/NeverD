@@ -982,7 +982,8 @@ add_neverd_unittest(NeverDX86VirtualizationSourceTests
   x86_64/X86VirtualizationSourceTests.cpp
   LINK_COMPONENTS Pipeline BackendC CodeGen)
 target_compile_definitions(NeverDX86VirtualizationSourceTests PRIVATE
-  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_TEST_IR_CLANG="${NEVERD_IR_TEST_CLANG_EXECUTABLE}")
 
 add_neverd_unittest(NeverDX86BoundedLeafTests
   x86/X86BoundedLeafTests.cpp
@@ -1695,6 +1696,7 @@ target_compile_definitions(NeverDLiftTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
   NEVERD_RUNTIME_FIXTURE_COMPILER="${NEVERD_HOST_RUNTIME_FIXTURE_COMPILER_EXECUTABLE}"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_TEST_IR_CLANG="${NEVERD_IR_TEST_CLANG_EXECUTABLE}"
   TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   TEST_OBJ_DIR="${CMAKE_CURRENT_BINARY_DIR}"
   NEVERD_BINARY_CORPUS_ROOT="${NEVERD_BINARY_CORPUS_ROOT}"
@@ -2363,6 +2365,28 @@ target_compile_definitions(NeverDCPointerProjectionTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
 )
 add_dependencies(NeverDCPointerProjectionTests neverd)
+
+set(NEVERD_TEST_LINUX_X64_SYSROOT "" CACHE PATH
+  "x86_64 glibc sysroot for POSIX source fixture checks")
+if(WIN32 AND NOT NEVERD_TEST_LINUX_X64_SYSROOT)
+  set(NEVERD_TEST_LINUX_X64_SYSROOT "${CMAKE_CURRENT_BINARY_DIR}/linux-x64-headers")
+  set(prepare_headers "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/PrepareLinuxX64Headers.cmake")
+  add_custom_command(
+    OUTPUT "${NEVERD_TEST_LINUX_X64_SYSROOT}/headers.stamp"
+    COMMAND "${CMAKE_COMMAND}" "-DSYSROOT=${NEVERD_TEST_LINUX_X64_SYSROOT}"
+            -P "${prepare_headers}"
+    DEPENDS "${prepare_headers}"
+    COMMENT "Preparing x86_64 glibc headers for POSIX source fixtures"
+    VERBATIM)
+  add_custom_target(NeverDLinuxX64TestHeaders
+    DEPENDS "${NEVERD_TEST_LINUX_X64_SYSROOT}/headers.stamp")
+  add_dependencies(NeverDCPointerProjectionTests NeverDLinuxX64TestHeaders)
+  add_dependencies(NeverDLiftTests NeverDLinuxX64TestHeaders)
+endif()
+if(NEVERD_TEST_LINUX_X64_SYSROOT)
+  set_property(SOURCE core/HighCPointerAddressTests.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS NEVERD_TEST_LINUX_X64_SYSROOT="${NEVERD_TEST_LINUX_X64_SYSROOT}")
+endif()
 
 # Keep SEH continuation and handler projection regressions independently runnable.
 add_neverd_unittest(NeverDCOFFExceptionIRTests

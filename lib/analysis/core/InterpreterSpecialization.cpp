@@ -492,6 +492,17 @@ bool joinMarginals(std::vector<ControlMarginal> &Into,
     };
     if (!Add(Old.Values) || !Add(It->Values)) {
       ++Widenings;
+      if (Old.Values.empty() || It->Values.empty())
+        continue;
+      const uint64_t First = Old.Values.front() & Mask;
+      uint64_t VaryingBits = 0;
+      for (uint64_t Value : Old.Values)
+        VaryingBits |= First ^ (Value & Mask);
+      for (uint64_t Value : It->Values)
+        VaryingBits |= First ^ (Value & Mask);
+      const uint64_t StableMask = Mask & ~VaryingBits;
+      if (StableMask)
+        Joined.push_back({Old.Field, StableMask, {First & StableMask}});
       continue;
     }
     Joined.push_back({Old.Field, Mask, {Values.begin(), Values.end()}});
@@ -539,16 +550,20 @@ bool joinControlRanges(std::vector<ControlRange> &Into,
       Changed = true;
       continue;
     }
-    // Widen moving endpoints to binary boundaries. Each endpoint can move
-    // at most the carrier width times; a runtime loop cannot require one
-    // analysis visit per possible counter value.
+    // Widen moving endpoints at the first bit where old and new differ.
+    // Retaining their common high prefix matters for absolute addresses:
+    // rounding every positive address toward zero loses the containing
+    // region. Each endpoint can still move at most the carrier width times.
     if (At->Minimum < It->Minimum) {
-      It->Minimum = std::bit_floor(At->Minimum);
+      const unsigned Bits = std::bit_width(It->Minimum ^ At->Minimum);
+      const uint64_t Mask = llvm::APInt::getLowBitsSet(64, Bits).getZExtValue();
+      It->Minimum &= ~Mask;
       Changed = true;
     }
     if (At->Maximum > It->Maximum) {
-      It->Maximum = llvm::APInt::getLowBitsSet(64, std::bit_width(At->Maximum))
-                        .getZExtValue();
+      const unsigned Bits = std::bit_width(It->Maximum ^ At->Maximum);
+      const uint64_t Mask = llvm::APInt::getLowBitsSet(64, Bits).getZExtValue();
+      It->Maximum |= Mask;
       Changed = true;
     }
     ++It;
