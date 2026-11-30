@@ -740,9 +740,21 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   // Source-bound entries already have authoritative parameters and return
   // types. Re-inferring them can reinterpret preserved register seeds as
   // additional source parameters and discard the binding.
-  for (MedFunc &MF : Result.MedFuncs)
-    if (!MF.SourceParametersBound)
-      inferMedTypes(MF, Img.Arch);
+  // Each function's types come from its own body alone, as where the
+  // conversion workers first infer them.
+  std::vector<uint64_t> TypeWeights;
+  TypeWeights.reserve(Result.MedFuncs.size());
+  for (const MedFunc &MF : Result.MedFuncs) {
+    uint64_t Weight = 1;
+    for (const MedBlock &Block : MF.Blocks)
+      Weight += Block.Ops.size();
+    TypeWeights.push_back(Weight);
+  }
+  parallelForEachWeighted(TypeWeights, [&](auto Claim, size_t Count) {
+    for (size_t I; (I = Claim()) < Count;)
+      if (!Result.MedFuncs[I].SourceParametersBound)
+        inferMedTypes(Result.MedFuncs[I], Img.Arch);
+  });
   modelWideIntReturns(Img, Result, MedStackProjection::Source);
   // Calls remodeled to return a packed register pair must agree with the
   // corresponding definition on the HighIR route as well as the LLVM route.
