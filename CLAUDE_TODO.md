@@ -186,7 +186,7 @@ typed call argument printed.
   `a4066f0a6f`, `019b495052`, `d076e202e8` (an undeclared `v27`: clang-cl's
   i386 self-linked fs:[0] frames), `0de4cde0b6` (void SEH filters),
   `fe4c4c0888` (D's `clone` stub), `7d6274026a` (MinGW's `(...)` FARPROC),
-  `3f80d4533e` (gawk's `re_syntax_options`) and `cac145665f`/`f893aa6595`
+  `3f80d4533e` (gawk's `re_syntax_options`) and `67f5dce04c`/`a2d8a69bc1`
   (gawk's sscanf stub) fixed; the DCE half of `0de4cde0b6` also corrected the
   returned value of 35 images' functions whose newest return-register write
   sat two blocks above the return (Ada's `return 3`, Rust's `write_fmt`
@@ -236,7 +236,7 @@ typed call argument printed.
   libc's return type and a function-pointer first parameter the same way;
   treat it as the second case. A restricted (`--func`) run that omits the
   program's `err` also declares the call's target as libc's `_Noreturn err`.
-- `f893aa6595`'s two restrictions, that a stub's routine name must be one C
+- `a2d8a69bc1`'s two restrictions, that a stub's routine name must be one C
   can call as it is (Darwin's `fdopendir$INODE64` is not) and that a listed
   routine (`calloc`) stays the header's to declare, have no failing test:
   the default-route A/B caught both regressions (Go 1.26.5 darwin-amd64,
