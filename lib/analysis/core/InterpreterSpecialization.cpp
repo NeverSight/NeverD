@@ -492,6 +492,17 @@ bool joinMarginals(std::vector<ControlMarginal> &Into,
     };
     if (!Add(Old.Values) || !Add(It->Values)) {
       ++Widenings;
+      if (Old.Values.empty() || It->Values.empty())
+        continue;
+      const uint64_t First = Old.Values.front() & Mask;
+      uint64_t VaryingBits = 0;
+      for (uint64_t Value : Old.Values)
+        VaryingBits |= First ^ (Value & Mask);
+      for (uint64_t Value : It->Values)
+        VaryingBits |= First ^ (Value & Mask);
+      const uint64_t StableMask = Mask & ~VaryingBits;
+      if (StableMask)
+        Joined.push_back({Old.Field, StableMask, {First & StableMask}});
       continue;
     }
     Joined.push_back({Old.Field, Mask, {Values.begin(), Values.end()}});
