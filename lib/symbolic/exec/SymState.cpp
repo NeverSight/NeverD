@@ -292,11 +292,24 @@ SymRef SymState::readBank(Bank &B, uint64_t Offset, uint16_t Bytes) {
     return Input;
   }
 
+  // A retained register or memory word already has all of its byte views.
+  // Consume the contiguous prefix with the iterator from the first lookup.
+  llvm::SmallVector<ByteView, 8> Views;
+  Views.reserve(Bytes);
+  while (Views.size() < Bytes && Next != B.Bytes.end() &&
+         Next->first == Offset + Views.size()) {
+    Views.push_back(Next->second);
+    ++Next;
+  }
+  if (Views.size() == Bytes)
+    return joinByteViews(Views);
+
   // An unread run of bytes is one input, as a word nothing has touched is. Its
   // value can then carry a relation across the run: below known upper bytes,
   // the low half of a word is one number, not two unrelated bytes.
   const uint64_t End = Offset + Bytes;
-  for (uint64_t At = Offset; At < End;) {
+  const uint64_t FirstGap = Offset + Views.size();
+  for (uint64_t At = FirstGap; At < End;) {
     uint64_t RunEnd = End;
     const auto Held = B.Bytes.lower_bound(At);
     if (Held != B.Bytes.end())
@@ -310,7 +323,7 @@ SymRef SymState::readBank(Bank &B, uint64_t Offset, uint16_t Bytes) {
       return {};
     At = std::max(RunEnd, At + 1);
   }
-  Next = B.Bytes.lower_bound(Offset);
+  Next = B.Bytes.lower_bound(FirstGap);
 
   // Byte keys are ordered and this range does not wrap. Visit retained bytes
   // once; materializing a gap does not invalidate the next map iterator.
@@ -323,10 +336,8 @@ SymRef SymState::readBank(Bank &B, uint64_t Offset, uint16_t Bytes) {
     return byteAt(B, At);
   };
 
-  llvm::SmallVector<ByteView, 8> Views;
-  Views.reserve(Bytes);
-  for (uint16_t I = 0; I < Bytes; ++I)
-    Views.push_back(ReadByte(Offset + I));
+  while (Views.size() < Bytes)
+    Views.push_back(ReadByte(Offset + Views.size()));
   return joinByteViews(Views);
 }
 
