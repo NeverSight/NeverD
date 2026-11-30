@@ -447,7 +447,7 @@ TEST_F(ELFARM32ModeTest, UnmarkedObjectRequiresAnExactFunctionMode) {
         std::ofstream(Harness) << Source << UnmarkedModeExecutionHarness;
         for (const char *Optimization : {"-O0", "-O2"}) {
           SCOPED_TRACE(Optimization);
-          const auto Executable = tmpFile("unmarked-mode-execute");
+          const auto Executable = tmpExecutable("unmarked-mode-execute");
           const auto Recompiled =
               exec(NEVERD_TEST_CLANG,
                    {"-std=c11", Optimization, "-Werror=return-type",
@@ -1815,7 +1815,7 @@ thumb_call_arm:
                "thumb_call_arm(0xffffffffu, 2) == 1 ? 0 : 1;\n"
                "}\n";
     }
-    const auto Executable = tmpFile(LLVM ? "mixed-llvm" : "mixed-high");
+    const auto Executable = tmpExecutable(LLVM ? "mixed-llvm" : "mixed-high");
     const auto Compiled = exec(
         NEVERD_TEST_CLANG, {"-std=c11", "-Werror=implicit-function-declaration",
                             "-O0", Output.string(), "-o", Executable.string()});
