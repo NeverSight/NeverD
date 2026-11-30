@@ -146,6 +146,21 @@ static_assert(offsetof(InterpreterMachineRegionChoiceStateX64V3, Core) == 0);
 static_assert(offsetof(InterpreterMachineRegionChoiceStateX64V3, CR4) == 472);
 static_assert(sizeof(InterpreterMachineRegionChoiceStateX64V3) == 480);
 
+/// Separate kernel MXCSR allocation with the complete V2 prefix. The low
+/// 32 bits of MXCSR are arbitrary within the caller-declared writable mask;
+/// all other bits must be zero. This layout has no CR4 field and does not
+/// imply a host floating-point environment or exception continuation.
+struct alignas(8) InterpreterMachineRegionChoiceStateX64V4 {
+  InterpreterMachineRegionChoiceStateX64V2 Core;
+  uint64_t MXCSR = 0;
+};
+
+static_assert(
+    std::is_standard_layout_v<InterpreterMachineRegionChoiceStateX64V4>);
+static_assert(offsetof(InterpreterMachineRegionChoiceStateX64V4, Core) == 0);
+static_assert(offsetof(InterpreterMachineRegionChoiceStateX64V4, MXCSR) == 472);
+static_assert(sizeof(InterpreterMachineRegionChoiceStateX64V4) == 480);
+
 struct InterpreterMachineRegionSource {
   InterpreterMachineSource Source;
   /// Validated original environment and graph receipt, before source lowering.
@@ -157,11 +172,11 @@ struct InterpreterMachineRegionSource {
 };
 
 /// Validate the complete raw result against independently expected options
-/// before consuming its environment marker or physical exit spans. Admit only
-/// Call/Jump/Return regions, the user nonfaulting flag profile and the existing
-/// scalar/query/XMM source operations. Supplemental code/imports and extra
-/// architectural banks are refused even when unused. Traps require the
-/// explicit pre-instruction stop option.
+/// before consuming its environment marker or physical exit spans. Admit
+/// Call/Jump/Return regions and the scalar/query/XMM source operations under
+/// each version's explicit flag and control-state profile. Supplemental
+/// code/imports and unrepresented architectural banks are refused even when
+/// unused. Traps require the explicit pre-instruction stop option.
 /// EntryFrameExcludedObjects adds an entry guard for nonwrapping frame/object
 /// ranges and each object's separation from the frame. Objects may overlap
 /// each other or share the frame root when their complete ranges are disjoint.
@@ -247,6 +262,19 @@ wrapInterpreterMachineRegionChoiceSourceX64V2(
 /// domain, without host control transfers, TLB effects or native proof.
 llvm::Expected<InterpreterMachineRegionSource>
 wrapInterpreterMachineRegionChoiceSourceX64V3(
+    const SpecializationResult &Result, const SpecializationOptions &Expected,
+    const InterpreterMachineRegionSourceOptions &SourceOptions = {},
+    BinaryFormat SourceFormat = BinaryFormat::ELF);
+
+/// Explicit kernel MXCSR state, using the separate 480-byte V4 allocation.
+/// The entry guard rejects any bit outside X64MXCSRMask before guest accesses
+/// or tape reservations. A reserved-bit write sets the sticky invalid-profile
+/// status 1; its subsequent effects do not certify guest semantics. Valid
+/// LDMXCSR and scalar reads/writes use only the supplied state, never the host
+/// control register. STMXCSR and other floating-point effects remain refused.
+/// V4 does not carry CR4/PGE state; it retains V2's segmented-memory contract.
+llvm::Expected<InterpreterMachineRegionSource>
+wrapInterpreterMachineRegionChoiceSourceX64V4(
     const SpecializationResult &Result, const SpecializationOptions &Expected,
     const InterpreterMachineRegionSourceOptions &SourceOptions = {},
     BinaryFormat SourceFormat = BinaryFormat::ELF);

@@ -63,11 +63,18 @@ struct MachineRegionSourcePlan {
   bool ArchitecturalChoices = false;
   const SpecializationOptions *SegmentedMemory = nullptr;
   const SpecializationOptions *PageGlobal = nullptr;
+  const SpecializationOptions *MXCSR = nullptr;
   const SpecializationOptions *EntryObjects = nullptr;
   uint64_t MaxChoiceSourceOperations = 0;
 };
 
-enum class MachineRegionSourceVersion { Base, ChoiceV1, ChoiceV2, ChoiceV3 };
+enum class MachineRegionSourceVersion {
+  Base,
+  ChoiceV1,
+  ChoiceV2,
+  ChoiceV3,
+  ChoiceV4
+};
 
 llvm::Error invalid(const llvm::Twine &Message) {
   return llvm::createStringError(llvm::errc::invalid_argument, "%s",
@@ -422,7 +429,8 @@ std::optional<LowBlock> sharedReturnBlock(const LowFunc &Function,
 llvm::Error
 addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
                     std::optional<InterpreterEntryAlignment> Alignment,
-                    const SpecializationOptions *EntryObjects) {
+                    const SpecializationOptions *EntryObjects,
+                    const SpecializationOptions *MXCSR) {
   // Move the predecessor-free original anchor out of the entry address. Its
   // operations still execute only on the accepted edge. Do not insert a
   // sticky check in the body: an invalid root must never reach guest memory.
@@ -491,6 +499,15 @@ addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
     Check.emit(NdOp::BOOL_OR, Combined, {Rejected, Bad});
     Rejected = Combined;
   };
+  if (MXCSR) {
+    const auto Value = Check.temporary();
+    Check.load(Value,
+               offsetof(InterpreterMachineRegionChoiceStateX64V4, MXCSR));
+    const auto Reserved = Check.temporary();
+    Check.emit(NdOp::INT_AND, Reserved,
+               {Value, scalar(~uint64_t(*MXCSR->X64MXCSRMask))});
+    RejectIf(NdOp::INT_NOTEQUAL, Reserved, scalar(0));
+  }
   if (Alignment) {
     const auto Low = Check.temporary();
     Check.emit(NdOp::INT_AND, Low, {Root, scalar(Alignment->Alignment - 1)});
@@ -1260,7 +1277,7 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
     return invalid("invalid machine source entry alignment");
   if (Profile != InterpreterMachineStateProfile::UserX64NoFaultV1 &&
       !(Profile == InterpreterMachineStateProfile::KernelX64NoFaultV1 &&
-        Region && Region->PageGlobal))
+        Region && (Region->PageGlobal || Region->MXCSR)))
     return invalid("unsupported interpreter machine-state profile");
   if (SourceFormat != BinaryFormat::ELF && SourceFormat != BinaryFormat::COFF &&
       SourceFormat != BinaryFormat::MachO)
@@ -1642,6 +1659,33 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
               break;
             }
           }
+          if (Region && Region->MXCSR &&
+              x64::mxcsr::supportsOperation(Op, *Region->MXCSR)) {
+            const auto Slot = Writer.temporary(4);
+            Writer.load(Slot, offsetof(InterpreterMachineRegionChoiceStateX64V4,
+                                       MXCSR));
+            auto Control = x64::mxcsr::lowerScalarOperation(
+                Op, Slot, *Region->MXCSR->X64MXCSRMask,
+                [&](uint16_t Size) { return Writer.temporary(Size); });
+            if (!Control)
+              return invalid("invalid MXCSR source transition");
+            Block.Ops.insert(Block.Ops.end(), Control->Ops.begin(),
+                             Control->Ops.end());
+            if (Control->Rejected) {
+              // The authenticated raw graph proves this predicate false in
+              // its declared domain. Outside that domain, retain the old
+              // state and mark the source result invalid before writeback.
+              const auto Extended = Writer.temporary();
+              Writer.emit(NdOp::INT_ZEXT, Extended, {*Control->Rejected});
+              Writer.emit(NdOp::INT_OR, NdVar::reg(ProfileStatus, 8),
+                          {NdVar::reg(ProfileStatus, 8), Extended});
+            }
+            if (Control->OutputState)
+              Writer.store(
+                  offsetof(InterpreterMachineRegionChoiceStateX64V4, MXCSR),
+                  Control->OutputState->second);
+            break;
+          }
           if (Region && Region->PageGlobal &&
               x64::pageglobal::supportsOperation(Op, *Region->PageGlobal)) {
             const auto Slot = Writer.temporary();
@@ -1755,10 +1799,11 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
   if (Region && Region->ArchitecturalChoices)
     if (auto Error = compactChoiceSource(Result.Function))
       return std::move(Error);
-  if (EntryAlignment || (Region && Region->EntryObjects))
+  if (EntryAlignment || (Region && (Region->EntryObjects || Region->MXCSR)))
     if (auto Error = addEntryDomainGuard(
             Result.Function, ParameterRegister, StateRegisters, EntryAlignment,
-            Region ? Region->EntryObjects : nullptr))
+            Region ? Region->EntryObjects : nullptr,
+            Region ? Region->MXCSR : nullptr))
       return std::move(Error);
   // Include the entry domain wrapper and shared return epilogue.
   RemainingOperations = OperationLimit;
@@ -1808,21 +1853,23 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     BinaryFormat SourceFormat, MachineRegionSourceVersion Version) {
   const bool ArchitecturalChoices = Version != MachineRegionSourceVersion::Base;
   const bool PageGlobal = Version == MachineRegionSourceVersion::ChoiceV3;
+  const bool MXCSR = Version == MachineRegionSourceVersion::ChoiceV4;
   const bool SegmentedMemory =
-      Version == MachineRegionSourceVersion::ChoiceV2 || PageGlobal;
+      Version == MachineRegionSourceVersion::ChoiceV2 || PageGlobal || MXCSR;
   const auto Model = ArchitecturalChoices
                          ? SpecializationUndefinedModel::FreshScalarV1
                          : SpecializationUndefinedModel::SelectedLowIR;
   if (Expected.X64MachineExits.empty() || Expected.UndefinedModel != Model ||
       Expected.X64FlagsProfile !=
-          (PageGlobal ? InterpreterMachineStateProfile::KernelX64NoFaultV1
-                      : InterpreterMachineStateProfile::UserX64NoFaultV1) ||
+          ((PageGlobal || MXCSR)
+               ? InterpreterMachineStateProfile::KernelX64NoFaultV1
+               : InterpreterMachineStateProfile::UserX64NoFaultV1) ||
       (!SegmentedMemory &&
        (Expected.X64SegmentedReads || Expected.X64SegmentedWrites)) ||
       Expected.X64LegacyGSState || Expected.X64CR8State ||
-      Expected.X64CR4PGEState != PageGlobal || Expected.X64MXCSRMask ||
-      Expected.EntryReturnSlot || !Expected.X64CodeRegions.empty() ||
-      !Expected.X64ImportBindings.empty() ||
+      Expected.X64CR4PGEState != PageGlobal ||
+      Expected.X64MXCSRMask.has_value() != MXCSR || Expected.EntryReturnSlot ||
+      !Expected.X64CodeRegions.empty() || !Expected.X64ImportBindings.empty() ||
       !Expected.X64TerminalImports.empty() ||
       !Expected.X64ReturningCalls.empty() || !Result.ReturningCalls.empty())
     return invalid("unsupported machine-region source environment");
@@ -1843,6 +1890,8 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     Plan.SegmentedMemory = &Expected;
   if (PageGlobal)
     Plan.PageGlobal = &Expected;
+  if (MXCSR)
+    Plan.MXCSR = &Expected;
   Plan.MaxChoiceSourceOperations = SourceOptions.MaxChoiceSourceOperations;
   for (const auto &Origin : Result.Origins) {
     const auto [At, Inserted] = Plan.NativeAddresses.emplace(
@@ -1883,7 +1932,10 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     return Source.takeError();
   InterpreterMachineRegionSource Wrapped{std::move(*Source),
                                          *Result.RawEnvironment};
-  if (PageGlobal) {
+  if (MXCSR) {
+    Wrapped.StateABI = "x64-machine-region-choice-state-v4";
+    Wrapped.StateBytes = sizeof(InterpreterMachineRegionChoiceStateX64V4);
+  } else if (PageGlobal) {
     Wrapped.StateABI = "x64-machine-region-choice-state-v3";
     Wrapped.StateBytes = sizeof(InterpreterMachineRegionChoiceStateX64V3);
   } else if (SegmentedMemory) {
@@ -1930,6 +1982,15 @@ wrapInterpreterMachineRegionChoiceSourceX64V3(
     BinaryFormat SourceFormat) {
   return wrapMachineRegionSource(Result, Expected, SourceOptions, SourceFormat,
                                  MachineRegionSourceVersion::ChoiceV3);
+}
+
+llvm::Expected<InterpreterMachineRegionSource>
+wrapInterpreterMachineRegionChoiceSourceX64V4(
+    const SpecializationResult &Result, const SpecializationOptions &Expected,
+    const InterpreterMachineRegionSourceOptions &SourceOptions,
+    BinaryFormat SourceFormat) {
+  return wrapMachineRegionSource(Result, Expected, SourceOptions, SourceFormat,
+                                 MachineRegionSourceVersion::ChoiceV4);
 }
 
 llvm::Expected<InterpreterMachineSource>
