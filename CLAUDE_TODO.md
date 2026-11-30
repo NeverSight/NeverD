@@ -194,19 +194,17 @@ typed call argument printed.
   the compile check passes `-Wno-error=int-conversion`, so it is counted as
   compiling.
 - Spurious parameters make most call-argument placeholders: about 401 of
-  bash's 455 placeholders are call arguments. Two root causes seen so far,
-  both in the System V entry-read summary (`CallRegisterEffects`):
-  - an alignment push reads the register it pushes: `termsig_handler`'s
-    `push %r8` at 0xa029b (the slot is dropped by `leave`) makes R8 a fifth
-    parameter, so RSI..RCX become parameters too, and callers that hand
-    their registers on (`sh_chkwrite`) inherit them;
-  - a byte write then a wider read under a mask: `set_signal_handler`'s
-    `sete %dl` ... `and %edx,%eax` at 0x9c0e2, where EAX is 0 or 1, reads
-    EDX's upper bytes as entered and makes RDX a third parameter.
-  Survey the roots over the corpus before fixing (one cause per commit);
-  an alignment push is a real read where the slot is loaded or popped,
-  escapes, is a stack argument of a call made while it is on top, or the
-  function is variadic.
+  bash's 455 placeholders are call arguments. Alignment pushes no longer
+  read the register they push (`RegisterStep::SlotRead`); the other root
+  cause seen so far is a byte write then a wider read under a mask:
+  `set_signal_handler`'s `sete %dl` ... `and %edx,%eax` at 0x9c0e2, where
+  EAX is 0 or 1, reads EDX's upper bytes as entered and makes RDX a third
+  parameter. The function's own definition must lose the read with its
+  callers' bindings (check `masked`-style fixtures end to end).
+- An unread frame store of an argument register counts as a read unless it
+  is at the stack pointer (the alignment-push rule): an unoptimized spill of
+  an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps
+  that parameter, as do spills narrower than the register.
 - Guards of `31c8052928`/`6113026ba9` without a failing test:
   `promoteFloatReturnsByCallers`' argument reads exclude variadic image
   functions, unknown imports and indirect calls; `lowerReturn`'s clobber

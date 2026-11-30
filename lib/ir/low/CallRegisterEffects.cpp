@@ -34,6 +34,7 @@
 #include <deque>
 #include <limits>
 #include <optional>
+#include <set>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -601,6 +602,31 @@ callBoundary(llvm::ArrayRef<LowInstructionBoundary> &Remaining, size_t Index,
 /// K * SlotBytes, directly or through a tail call made at the entry stack
 /// pointer.  Anything that could read those slots out of sight makes the
 /// bound unknown.
+/// The routine whose stack-argument count bounds what the call at op \p I of
+/// \p Block reads of the stack, keyed as solveCallRegisterEffects keys counts
+/// and as the call's step names it: the callee (an import stub's own routine
+/// for a stub the loader starts there), an import's stub or bound slot, or
+/// the routine a function-pointer variable starts at.  InvalidVA for a call
+/// no count bounds.
+va_t stackArgumentReader(const BinaryImage &Img,
+                         const std::map<va_t, va_t> *ArgumentSources,
+                         CallRegisterBodyView F, const LowBlock &Block,
+                         size_t I) {
+  const LowOp &Op = Block.Ops[I];
+  const bool DirectTarget = Op.NumInputs > 0 && Op.Inputs[0].isConst();
+  if (Op.Opcode == NdOp::CALL) {
+    if (!DirectTarget)
+      return InvalidVA;
+    const va_t Target = Op.Inputs[0].Offset;
+    return importOwnRoutine(Img, ArgumentSources, Target).value_or(Target);
+  }
+  if (DirectTarget && !importCalleeName(Img, Op.Inputs[0].Offset).empty() &&
+      !importOwnRoutine(Img, ArgumentSources, Op.Inputs[0].Offset))
+    return Op.Inputs[0].Offset;
+  return pointerVariableArgumentsFrom(ArgumentSources, F.Blocks, Block, I, Op)
+      .value_or(InvalidVA);
+}
+
 void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
                                  const std::map<int, size_t> &IndexOfId,
                                  const std::set<va_t> &BlockStarts,
@@ -669,6 +695,36 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
             Written |= uint8_t(1u << K);
     }
   }
+  // Pushes of argument registers into the frame, which may be alignment
+  // pushes (StackSlotArgumentRead): each one's block and op, slot offset and
+  // register position, whether something may read its slot, and the calls
+  // that may read it as a stack argument.  A shrink-wrapped prologue pushes
+  // after its block's early exit (bash's termsig_handler); what the register
+  // holds there is the liveness solve's to trace.  A Win64 call finds the
+  // callee's home slots at its stack pointer, not stack arguments.
+  struct PushedArgument {
+    size_t Block;
+    size_t Op;
+    int64_t Slot;
+    size_t Register;
+    bool Read = false;
+    std::set<std::pair<va_t, int>> Observers;
+  };
+  std::vector<PushedArgument> Pushed;
+  const int64_t SlotLast = static_cast<int64_t>(TRI.PointerSize) - 1;
+  // What may read the pushed slots is gathered by one more pass over every
+  // block once the stack offsets are final: the first pass may run a block
+  // that reads a slot before the block that pushes it.
+  bool Collecting = false;
+  // A frame address that leaves this function's own code may reach any of
+  // its slots, as C code steps back from a member to the object holding it.
+  bool FrameEscaped = false;
+  auto FrameEscapes = [&](const StackValue &V) {
+    if (Collecting && (V.K == StackValue::Unknown ||
+                       (V.K == StackValue::Range &&
+                        V.Lo < static_cast<int64_t>(TRI.PointerSize))))
+      FrameEscaped = true;
+  };
   bool Unknown = false;
   bool ReturnsIncomingAddress = false;
   int StackArgs = 0;
@@ -687,6 +743,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       Unknown = true;
       return;
     }
+    if (Collecting)
+      for (PushedArgument &P : Pushed)
+        if (A.Lo <= P.Slot + SlotLast && P.Slot <= Last)
+          P.Read = true;
     for (size_t K = 0; K < NumArgRegs; ++K)
       if (A.Lo < HomeSlot(K) + static_cast<int64_t>(Layout.SlotBytes) &&
           HomeSlot(K) <= Last) {
@@ -802,15 +862,45 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
           ReadRange(In(0), Op.Output.Size);
         // An atomic also stores its value operands.
-        for (unsigned K = 1; K < Op.NumInputs; ++K)
+        for (unsigned K = 1; K < Op.NumInputs; ++K) {
           Unknown |= Escapes(In(K));
+          FrameEscapes(In(K));
+        }
         Set(Op.Output, {});
         continue;
       case NdOp::STORE: {
         // Writing the slots reads none; storing a pointer to them lets
         // other code read them.
         Unknown |= Escapes(In(1));
+        FrameEscapes(In(1));
         const StackValue A = In(0);
+        // A push of an argument register: a whole-register store at the new
+        // stack pointer, below the entry one, at the same slot whenever its
+        // block runs.
+        if (!HomeSlots && Op.NumInputs == 2 &&
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            Op.MemoryOrdering == NdMemoryOrdering::None &&
+            Op.Inputs[1].isReg() && Op.Inputs[1].Size == TRI.PointerSize)
+          if (const auto Register =
+                  llvm::find(Layout.Registers, Op.Inputs[1].Offset);
+              Register != Layout.Registers.end()) {
+            const size_t BlockIndex =
+                static_cast<size_t>(&Block - F.Blocks.data());
+            const bool Exact =
+                A.K == StackValue::Range && A.Lo == A.Hi && A.Lo < 0 &&
+                stackValueOf(S, NdVar::reg(TRI.StackPointer, 8)) == A;
+            const auto Known =
+                llvm::find_if(Pushed, [&](const PushedArgument &P) {
+                  return P.Block == BlockIndex && P.Op == I;
+                });
+            if (Known == Pushed.end()) {
+              if (Exact && !Collecting)
+                Pushed.push_back(
+                    {BlockIndex, I, A.Lo,
+                     static_cast<size_t>(Register - Layout.Registers.begin())});
+            } else if (!Exact || Known->Slot != A.Lo)
+              Known->Read = true;
+          }
         // An exact plain store kills the bytes of a pending spill it covers.
         if (EntryRun && A.K == StackValue::Range && A.Lo == A.Hi &&
             Op.NumInputs == 2 &&
@@ -845,8 +935,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       case NdOp::RETURN:
         // The caller can dereference a returned incoming-area address.
         // This is an observer, not evidence for a variadic forwarding call.
-        for (unsigned K = 0; K < Op.NumInputs; ++K)
+        for (unsigned K = 0; K < Op.NumInputs; ++K) {
           ReturnsIncomingAddress |= Escapes(In(K));
+          FrameEscapes(In(K));
+        }
         Unknown |= ReturnsIncomingAddress;
         continue;
       case NdOp::CALL:
@@ -881,8 +973,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         // preserve its dependence even when its offset is no longer affine.
         if (Op.Opcode == NdOp::INTRINSIC)
           for (unsigned K = 0; K < Op.NumInputs; ++K)
-            if (!(FPRead && K == 1))
+            if (!(FPRead && K == 1)) {
               Unknown |= Escapes(In(K));
+              FrameEscapes(In(K));
+            }
         StackValue Result;
         if (wholeWord(Op.Output))
           for (unsigned K = 0; K < Op.NumInputs; ++K)
@@ -909,6 +1003,12 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       // A handler its exception enters can read this frame's home slots.
       ObserveSpills();
       Unknown |= ArgumentsEscape();
+      // Code outside this function may read any register but the stack and
+      // frame pointers, which the convention keeps for it.
+      if (Collecting)
+        for (uint64_t Family = 0; Family < kX64GPRBytes; Family += 8)
+          if (Family != TRI.StackPointer && Family != TRI.FramePointer)
+            FrameEscapes(stackValueOf(S, NdVar::reg(Family, 8)));
       if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
           !TailCall) {
         // A returning callee reads its own slots, below this function's, and
@@ -918,6 +1018,30 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         const va_t Callee = Op.Opcode == NdOp::CALL && DirectTarget
                                 ? Op.Inputs[0].Offset
                                 : InvalidVA;
+        // A pushed slot at or above the call's stack pointer is a stack
+        // argument the callee may read, at the position its distance makes.
+        if (Collecting && !Pushed.empty()) {
+          const StackValue At =
+              stackValueOf(S, NdVar::reg(TRI.StackPointer, 8));
+          const va_t Reader =
+              stackArgumentReader(Img, ArgumentSources, F, Block, I);
+          for (PushedArgument &P : Pushed) {
+            if (P.Read)
+              continue;
+            if (At.K != StackValue::Range || At.Lo != At.Hi) {
+              P.Read = true;
+              continue;
+            }
+            if (P.Slot < At.Lo)
+              continue;
+            const int64_t Position =
+                static_cast<int64_t>(NumArgRegs) +
+                (P.Slot - At.Lo) / static_cast<int64_t>(Layout.SlotBytes);
+            P.Observers.insert(
+                {Reader, static_cast<int>(std::min<int64_t>(
+                             Position, std::numeric_limits<int>::max()))});
+          }
+        }
         const CallRegisterContract Contract =
             callRegisterContractOf(Img, Entry, Callee);
         const std::optional<uint64_t> Result =
@@ -1051,6 +1175,33 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         Family && !Reads)
       Effect.Blocks.front().Steps[*HomeSpill[K]].Reads[*Family] = 0;
   }
+  // A push no code of this function loads back and no frame address it lets
+  // out reaches is read only where a call may read its slot as a stack
+  // argument.
+  if (!Pushed.empty() && !Unknown && !ReturnsIncomingAddress) {
+    Collecting = true;
+    for (size_t BI = 0; BI < F.Blocks.size() && !Unknown; ++BI)
+      if (BlockEntry[BI]) {
+        StackState S = *BlockEntry[BI];
+        Run(F.Blocks[BI], S);
+      }
+  }
+  if (!Unknown && !ReturnsIncomingAddress && !FrameEscaped)
+    for (PushedArgument &P : Pushed) {
+      const auto Family = gprFamilyOf(Img.Arch, Layout.Registers[P.Register]);
+      if (P.Read || !Family)
+        continue;
+      RegisterStep &Step = Effect.Blocks[P.Block].Steps[P.Op];
+      if (!Step.Reads[*Family] || Step.SlotRead >= 0)
+        continue;
+      StackSlotArgumentRead Read;
+      Read.Family = static_cast<uint8_t>(*Family);
+      Read.Width = Step.Reads[*Family];
+      Read.Observers.assign(P.Observers.begin(), P.Observers.end());
+      Step.Reads[*Family] = 0;
+      Step.SlotRead = static_cast<int32_t>(Effect.SlotReads.size());
+      Effect.SlotReads.push_back(std::move(Read));
+    }
   Effect.VariadicFrom = VariadicFrom;
   Effect.UnknownStackReads |= Unknown;
   Effect.StackArgs = StackArgs;
@@ -1623,7 +1774,7 @@ bool isPlainStep(const RegisterStep &Step) {
          !Step.UnknownTailCall && !Step.VectorCopy && !Step.UnknownCall &&
          Step.ImportCallee == InvalidVA && Step.ArgumentsFrom == InvalidVA &&
          !Step.Exits && !Step.FixedArguments && !Step.FixedTailCall &&
-         !Step.CpuidIgnoresSubleaf;
+         !Step.CpuidIgnoresSubleaf && Step.SlotRead < 0;
 }
 } // namespace
 
@@ -2254,11 +2405,26 @@ static GPRReadWidths returnedVectorCopies(const RegisterBlock &Block) {
   return Live;
 }
 
+/// Whether a call may read \p Read's slot as a stack argument: one no count
+/// bounds, a variadic import's, or one whose callee reads that position.
+bool slotReadObserved(const StackSlotArgumentRead &Read,
+                      const std::map<va_t, int> &StackArgs,
+                      const std::set<va_t> &VariadicImports) {
+  return llvm::any_of(Read.Observers, [&](const std::pair<va_t, int> &Call) {
+    if (Call.first == InvalidVA || VariadicImports.count(Call.first))
+      return true;
+    const auto Count = StackArgs.find(Call.first);
+    return Count == StackArgs.end() || Count->second > Call.second;
+  });
+}
+
 /// The registers \p F reads as it was entered with, at the widths it reads.
 /// \p CertainReads holds, for the callees whose entry reads are unknown
 /// (control leaves them for code no summary describes), what they read for
 /// certain before it does; with \p Certain the answer is that of \p F,
 /// itself such a function: what the code it leaves for reads is left out.
+/// \p StackArgs and \p VariadicImports say which pushed arguments a call
+/// reads (RegisterStep::SlotRead).
 GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                               const std::map<va_t, GPRFamilyMask> &MayWrite,
                               const std::map<va_t, GPRReadWidths> &EntryReads,
@@ -2267,7 +2433,9 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
                               const std::set<va_t> &DispatchThunks,
                               const std::set<va_t> &VectorArgumentCallees,
                               const std::map<va_t, GPRReadWidths> &CertainReads,
-                              bool Certain) {
+                              bool Certain,
+                              const std::map<va_t, int> &StackArgs,
+                              const std::set<va_t> &VariadicImports) {
   const GPRFamilyMask VolatileFamilies =
       F.CallClobbers.value_or(ConventionVolatile);
   auto Clear = [](GPRReadWidths &Live, GPRFamilyMask Mask) {
@@ -2353,6 +2521,11 @@ GPRReadWidths entryLiveWidths(const LocalRegisterEffect &F,
       }
       const uint8_t Subleaf = Live[x86reg::RCX / 8];
       joinReads(Live, Step.Reads);
+      if (Step.SlotRead >= 0) {
+        const StackSlotArgumentRead &Read = F.SlotReads[Step.SlotRead];
+        if (slotReadObserved(Read, StackArgs, VariadicImports))
+          Live[Read.Family] = std::max(Live[Read.Family], Read.Width);
+      }
       if (Step.CpuidIgnoresSubleaf)
         Live[x86reg::RCX / 8] = Subleaf;
       if (Step.VectorCopy)
@@ -2401,20 +2574,22 @@ solveCallRegisterEffects(const std::map<va_t, LocalRegisterEffect> &Funcs,
                          GPRFamilyMask ArgumentFamilies,
                          const std::set<va_t> &DispatchThunks,
                          const std::map<va_t, GPRReadWidths> &FixedEntryReads,
-                         const std::map<va_t, int> &FixedEntryStackArgs) {
+                         const std::map<va_t, int> &FixedEntryStackArgs,
+                         const std::set<va_t> &VariadicImports) {
   LocalRegisterEffectRefs Refs;
   for (const auto &[Entry, Effect] : Funcs)
     Refs.emplace_hint(Refs.end(), Entry, &Effect);
   return solveCallRegisterEffects(Refs, VolatileFamilies, ArgumentFamilies,
                                   DispatchThunks, FixedEntryReads,
-                                  FixedEntryStackArgs);
+                                  FixedEntryStackArgs, VariadicImports);
 }
 
 CallRegisterSummaries solveCallRegisterEffects(
     const LocalRegisterEffectRefs &Funcs, GPRFamilyMask VolatileFamilies,
     GPRFamilyMask ArgumentFamilies, const std::set<va_t> &DispatchThunks,
     const std::map<va_t, GPRReadWidths> &PrototypeEntryReads,
-    const std::map<va_t, int> &FixedEntryStackArgs) {
+    const std::map<va_t, int> &FixedEntryStackArgs,
+    const std::set<va_t> &VariadicImports) {
   // A Go function reads at entry exactly the register arguments its
   // stack-growth path spills, as a prototype fixes an import's reads.
   std::map<va_t, GPRReadWidths> WithGoArguments;
@@ -2512,6 +2687,56 @@ CallRegisterSummaries solveCallRegisterEffects(
     }
   }
 
+  // Incoming stack arguments, also a least fixed point: a tail call at the
+  // entry stack pointer passes them on, so the callee's reads are this
+  // function's too. A tail callee without a bounded summary leaves none.
+  // They depend on no register read, and a pushed argument's read
+  // (RegisterStep::SlotRead) depends on them: solve them first.
+  std::set<va_t> UnknownStack;
+  for (const auto &[Entry, Effect] : Funcs)
+    if (Effect->UnknownStackReads && !FixedEntryStackArgs.count(Entry))
+      UnknownStack.insert(Entry);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (const auto &[Entry, Effect] : Funcs) {
+      if (UnknownStack.count(Entry) || FixedEntryStackArgs.count(Entry))
+        continue;
+      if (llvm::any_of(Effect->StackTailCallees, [&](va_t Callee) {
+            return Funcs.count(Callee) ? UnknownStack.count(Callee) != 0
+                                       : !FixedEntryStackArgs.count(Callee);
+          })) {
+        UnknownStack.insert(Entry);
+        Changed = true;
+      }
+    }
+  }
+  for (const auto &[Entry, Effect] : Funcs)
+    if (Effect->VariadicFrom >= 0 && Effect->VariadicSaveArea)
+      Result.VariadicFrom[Entry] = Effect->VariadicFrom;
+  std::map<va_t, int> &StackArgs = Result.EntryStackArgs;
+  for (const auto &[Entry, Effect] : Funcs)
+    if (!UnknownStack.count(Entry))
+      StackArgs[Entry] = Effect->StackArgs;
+  for (const auto &[Entry, Count] : FixedEntryStackArgs)
+    StackArgs[Entry] = Count;
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (auto &[Entry, Count] : StackArgs) {
+      // A fixed entry contract owns stack arguments as well as register
+      // reads. Its machine stub may switch stacks or forward into a
+      // dispatcher whose private frame is not this source call's ABI.
+      if (FixedEntryStackArgs.count(Entry))
+        continue;
+      auto Func = Funcs.find(Entry);
+      if (Func == Funcs.end())
+        continue;
+      for (va_t Callee : Func->second->StackTailCallees)
+        if (StackArgs.at(Callee) > Count) {
+          Count = StackArgs.at(Callee);
+          Changed = true;
+        }
+    }
+  }
   // Entry reads, also a least fixed point: a callee's reads only grow a
   // caller's.  A body we do not fully know has none, and neither does one
   // that tail-calls code whose reads are unknown: that code receives this
@@ -2642,10 +2867,11 @@ CallRegisterSummaries solveCallRegisterEffects(
     GPRReadWidths &Widths =
         Unknown != CertainReads.end() ? Unknown->second : Reads[Solved[I]];
     GPRReadWidths Next = Widths;
-    joinReads(Next, entryLiveWidths(
-                        *Funcs.at(Solved[I]), Writes, Reads, VolatileFamilies,
-                        ArgumentFamilies, DispatchThunks, VectorArgumentCallees,
-                        CertainReads, Unknown != CertainReads.end()));
+    joinReads(Next, entryLiveWidths(*Funcs.at(Solved[I]), Writes, Reads,
+                                    VolatileFamilies, ArgumentFamilies,
+                                    DispatchThunks, VectorArgumentCallees,
+                                    CertainReads, Unknown != CertainReads.end(),
+                                    Result.EntryStackArgs, VariadicImports));
     if (Next == Widths)
       continue;
     Widths = Next;
@@ -2656,54 +2882,6 @@ CallRegisterSummaries solveCallRegisterEffects(
       }
   }
 
-  // Incoming stack arguments, also a least fixed point: a tail call at the
-  // entry stack pointer passes them on, so the callee's reads are this
-  // function's too. A tail callee without a bounded summary leaves none.
-  std::set<va_t> UnknownStack;
-  for (const auto &[Entry, Effect] : Funcs)
-    if (Effect->UnknownStackReads && !FixedEntryStackArgs.count(Entry))
-      UnknownStack.insert(Entry);
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (const auto &[Entry, Effect] : Funcs) {
-      if (UnknownStack.count(Entry) || FixedEntryStackArgs.count(Entry))
-        continue;
-      if (llvm::any_of(Effect->StackTailCallees, [&](va_t Callee) {
-            return Funcs.count(Callee) ? UnknownStack.count(Callee) != 0
-                                       : !FixedEntryStackArgs.count(Callee);
-          })) {
-        UnknownStack.insert(Entry);
-        Changed = true;
-      }
-    }
-  }
-  for (const auto &[Entry, Effect] : Funcs)
-    if (Effect->VariadicFrom >= 0 && Effect->VariadicSaveArea)
-      Result.VariadicFrom[Entry] = Effect->VariadicFrom;
-  std::map<va_t, int> &StackArgs = Result.EntryStackArgs;
-  for (const auto &[Entry, Effect] : Funcs)
-    if (!UnknownStack.count(Entry))
-      StackArgs[Entry] = Effect->StackArgs;
-  for (const auto &[Entry, Count] : FixedEntryStackArgs)
-    StackArgs[Entry] = Count;
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (auto &[Entry, Count] : StackArgs) {
-      // A fixed entry contract owns stack arguments as well as register
-      // reads. Its machine stub may switch stacks or forward into a
-      // dispatcher whose private frame is not this source call's ABI.
-      if (FixedEntryStackArgs.count(Entry))
-        continue;
-      auto Func = Funcs.find(Entry);
-      if (Func == Funcs.end())
-        continue;
-      for (va_t Callee : Func->second->StackTailCallees)
-        if (StackArgs.at(Callee) > Count) {
-          Count = StackArgs.at(Callee);
-          Changed = true;
-        }
-    }
-  }
   return Result;
 }
 
