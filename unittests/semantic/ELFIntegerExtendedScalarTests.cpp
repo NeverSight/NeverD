@@ -23,6 +23,7 @@
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <iomanip>
@@ -502,7 +503,7 @@ TEST(PowerPCVMX, ConstantsAndWideViewsRespectTheOperandWidth) {
   }
 }
 
-TEST(PowerPCVMX, LanesWrapAndOverlappingOperandsReadTheirOldValues) {
+TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
   for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE,
                  Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
     BinaryImage Img;
@@ -542,6 +543,16 @@ TEST(PowerPCVMX, LanesWrapAndOverlappingOperandsReadTheirOldValues) {
       const bool Subtract = Form.Op == Op::Sub || Form.Op == Op::SubCarry;
       const bool CarryOnly = Form.Op == Op::AddCarry || Form.Op == Op::SubCarry;
       for (unsigned Lane = 0; Lane < Left.size(); Lane += Form.LaneBytes) {
+        if (Form.Op == Op::UMin || Form.Op == Op::UMax) {
+          // The emulator stores wide registers least-significant byte first.
+          auto L = llvm::ArrayRef(Left).slice(Lane, Form.LaneBytes);
+          auto R = llvm::ArrayRef(Right).slice(Lane, Form.LaneBytes);
+          bool Less = std::lexicographical_compare(L.rbegin(), L.rend(),
+                                                   R.rbegin(), R.rend());
+          const auto Chosen = (Less == (Form.Op == Op::UMin)) ? L : R;
+          llvm::copy(Chosen, Expected.begin() + Lane);
+          continue;
+        }
         int Carry = 0;
         for (unsigned J = Lane; J < Lane + Form.LaneBytes; ++J) {
           int Result = Left[J] + Carry + (Subtract ? -Right[J] : Right[J]);

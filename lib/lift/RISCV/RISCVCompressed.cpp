@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Expand C, Zca, Zcf and Zcd memory forms using the image's XLEN and ISA.
+/// Expand compressed instructions using the image's XLEN and ISA.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -29,6 +29,46 @@ uint32_t store(unsigned Op, unsigned Fun, unsigned Base, unsigned Rs,
 uint32_t regOp(unsigned Op, unsigned D, unsigned Fun, unsigned A, unsigned B,
                bool Sub = false) {
   return Op | D << 7 | Fun << 12 | A << 15 | B << 20 | uint32_t(Sub) << 30;
+}
+
+namespace zcb {
+enum : unsigned {
+#define NEVERD_RISCV_ZCB_FIELD(Name, Value) Name = Value,
+#include "RISCVZcb.def"
+};
+} // namespace zcb
+
+std::optional<uint32_t> expandZcbMemory(uint16_t H, unsigned Base,
+                                        unsigned Data) {
+  const unsigned Bit6 = H >> 6 & 1;
+  const unsigned HalfOffset = H >> 4 & 2;
+  const unsigned ByteOffset = HalfOffset | Bit6;
+  switch (H >> 10 & 7) {
+  case zcb::LoadByte:
+    return iType(opcode::Load, Data, zcb::UnsignedByte, Base, ByteOffset);
+  case zcb::LoadHalf:
+    return iType(opcode::Load, Data, Bit6 ? zcb::Half : zcb::UnsignedHalf, Base,
+                 HalfOffset);
+  case zcb::StoreByte:
+    return store(opcode::Store, zcb::Byte, Base, Data, ByteOffset);
+  case zcb::StoreHalf:
+    if (!Bit6)
+      return store(opcode::Store, zcb::Half, Base, Data, HalfOffset);
+  }
+  return std::nullopt;
+}
+
+std::optional<uint32_t> expandZcbUnary(unsigned Fn, unsigned Rd, bool RV64,
+                                       const RISCVProfile &Profile) {
+  switch (Fn) {
+#define NEVERD_RISCV_ZCB_UNARY(Key, Enabled, Encoding)                         \
+  case Key:                                                                    \
+    if (Enabled)                                                               \
+      return (Encoding) | Rd << 7 | Rd << 15;                                  \
+    break;
+#include "RISCVZcb.def"
+  }
+  return std::nullopt;
 }
 } // namespace
 
@@ -63,6 +103,8 @@ std::optional<uint32_t> expandCompressed(uint16_t H, bool RV64,
                    : store(Float ? opcode::StoreFP : opcode::Store, WidthField,
                            R1, R2, Off);
     }
+    if (F == zcb::MemoryGroup && Profile.Zcb)
+      return expandZcbMemory(H, R1, R2);
   } else if (Q == 1) {
     if (F == 0 || F == 2)
       return iType(opcode::OpImm, Rd, 0, F == 0 ? Rd : 0,
@@ -92,9 +134,19 @@ std::optional<uint32_t> expandCompressed(uint16_t H, bool RV64,
         return iType(opcode::OpImm, R1, 7, R1, SI);
       unsigned Fn = H >> 5 & 3;
       if (High) {
-        if (!RV64 || Fn > 1)
+        if (Fn < zcb::Multiply) {
+          if (RV64)
+            return regOp(opcode::Op32, R1, 0, R1, R2, Fn == 0); // SUBW/ADDW
           return std::nullopt;
-        return regOp(opcode::Op32, R1, 0, R1, R2, Fn == 0); // SUBW/ADDW
+        }
+        if (!Profile.Zcb)
+          return std::nullopt;
+        if (Fn == zcb::Multiply) {
+          if (Profile.Multiply || Profile.Zmmul)
+            return regOp(opcode::Mul, R1, 0, R1, R2);
+          return std::nullopt;
+        }
+        return expandZcbUnary(Rs & 7, R1, RV64, Profile);
       }
       constexpr unsigned ALU[] = {0, 4, 6, 7};
       return regOp(opcode::Op, R1, ALU[Fn], R1, R2, Fn == 0);
