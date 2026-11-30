@@ -3056,6 +3056,11 @@ the continuation's label.
 `CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
 call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
 every argument, the unit declaring it first.
+`CSymbolNames.ASpecialMemberTheUnitDefinesTakesItsOwnParameters` checks that
+a PE unit calling a `Counter_dtor` it defines with an integer parameter
+passes the integer, with no cast to the synthetic `Counter *this` and no
+local of that type, while a unit that only calls it declares the record and
+keeps the synthetic prototype.
 `SysVCallContract.AProgramsOwnErrReturnsToTheCodeAfterItsCall`,
 `FloatingCallLeftovers.AProgramsOwnErrCallStaysAReturningCall`,
 `MachineInstructionText.ACallToAProgramsOwnErrKeepsTheCodeAfterIt` and
