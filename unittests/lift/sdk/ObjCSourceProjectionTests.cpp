@@ -109,10 +109,13 @@ void executeSynchronizedSource(const std::string &Source,
   const std::optional<llvm::StringRef> Redirects[] = {
       std::nullopt, std::nullopt, ErrorPath.str()};
   for (llvm::StringRef Optimization : {"-O0", "-O2"}) {
+    // MSVC compatibility mode hides __EXCEPTIONS in C even when Clang
+    // emits native unwind cleanups. The generated GNU C checks this macro.
     const llvm::SmallVector<llvm::StringRef> CompileArgs{Compiler,
                                                          "-x",
                                                          "c",
                                                          "-std=gnu11",
+                                                         "-fno-ms-compatibility",
                                                          "-fexceptions",
                                                          "-Werror",
                                                          "-Wno-unused-value",
