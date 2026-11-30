@@ -184,12 +184,13 @@ struct InterpreterMachineRegionSource {
 /// EntryFrameExcludedObjects adds an entry guard for nonwrapping frame/object
 /// ranges and each object's separation from the frame. Objects may overlap
 /// each other or share the frame root when their complete ranges are disjoint.
-/// This grants no accessibility or initialization and does not check other
-/// caller-owned memory premises, including absolute frame exclusions.
+/// This grants no accessibility or initialization. Declared absolute frame
+/// exclusions also reject complete frame/range overlaps at entry; other
+/// caller-owned memory premises remain unchecked.
 /// EntryFrameLoadedObjects additionally reads each declared, nonfaulting entry
 /// pointer field before guest writes or query reservations, then guards its
-/// complete object extent. Field accessibility and its declared absolute
-/// frame exclusion remain caller-owned premises.
+/// complete object extent. Field accessibility remains caller-owned; the
+/// exclusion guard does not make the field readable.
 ///
 /// Return statuses retain machine-source meanings: 0 is a completed region,
 /// 1 an invalid flag-profile execution, 2 an unchanged entry-domain rejection,
