@@ -36,6 +36,14 @@ else()
   endif()
 endif()
 
+set(NEVERD_IR_TEST_CLANG_EXECUTABLE "" CACHE FILEPATH
+  "Clang driver for tests that compile the linked LLVM's textual IR")
+if(NOT NEVERD_IR_TEST_CLANG_EXECUTABLE)
+  set(NEVERD_IR_TEST_CLANG_EXECUTABLE "${NEVERD_TEST_CLANG_EXECUTABLE}")
+elseif(NOT EXISTS "${NEVERD_IR_TEST_CLANG_EXECUTABLE}")
+  message(FATAL_ERROR "IR fixture Clang does not exist: ${NEVERD_IR_TEST_CLANG_EXECUTABLE}")
+endif()
+
 # Host runtime and syntax fixtures target the configured host and are compatible
 # with GNU-style GCC/Clang C drivers.  Prefer the detected `clang` executable
 # even when CMake itself uses cl.exe (the supported Windows CI setup), then
