@@ -195,8 +195,19 @@ typed call argument printed.
   compiling.
 - Spurious parameters made most of bash's call-argument placeholders:
   alignment pushes (`RegisterStep::SlotRead`) and masked AND inputs
-  (`maskedAndInputBytes`) took bash from 400 placeholders to 85. Survey what
-  makes the rest before the next rule.
+  (`maskedAndInputBytes`) took bash from 400 placeholders to 85; ANDs that
+  HighIR's demanded bits now see through (`maybeNonzeroBits`) remove more.
+  Survey what makes the rest (indirect-call arguments known on some paths
+  only, SELECT arms) before the next rule. Two causes seen in bash:
+  - an infeasible path: `sub_86360` (0x86360) enters its loop at 0x864fb
+    from 0x863e8 with RBX zeroed, so `sub $1,%rbx; jle` always leaves
+    before the `movsbl (%r9)` at 0x86504, but the entry-read summary has no
+    path-sensitive constants and makes R8 and R9 parameters; callers then
+    pass a trap (0x873E6, 0x8854B, 0x88167);
+  - a C library prototype taken by name: bash's own `glob_pattern_p`
+    (1 parameter) gets glibc's `(const char *, int)`, its declared reads
+    make ESI an argument it never reads, and a caller that has nothing in
+    ESI passes `__builtin_trap()` (0xB77E8), which a recompiled bash runs.
 - An unread frame store of an argument register counts as a read unless it
   is at the stack pointer (the alignment-push rule): an unoptimized spill of
   an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps

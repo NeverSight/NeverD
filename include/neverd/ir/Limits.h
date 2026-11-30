@@ -162,6 +162,9 @@ inline constexpr size_t kHighDeadStoreElimFrameStoreObserversBudget = 200000;
 inline constexpr size_t kHighDemandedBytesVisitBudget = 2000000;
 /// How deep a constant mask's concatenations and copies may nest.
 inline constexpr unsigned kHighDemandedBytesMaxConstantMaskDepth = 16;
+/// Expression nodes one look at which bits of an AND operand may be nonzero
+/// may visit; past it every bit may be.
+inline constexpr unsigned kHighDemandedBytesMaybeNonzeroWork = 256;
 
 // lib/ir/high/pass/HighExprSimplify.cpp
 inline constexpr size_t kHighExprSimplifyIsEffectFreeBudget = 128;

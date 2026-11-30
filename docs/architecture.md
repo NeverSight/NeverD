@@ -9228,7 +9228,12 @@ pass zero, as an unset register reads on the native route. A temporary no statem
 the bytes a partial write keeps of a register nothing set, is an unknown leaf
 as such a register is. Demand reaches an unknown leaf only through bits a
 reader takes: a comparison whose lowest bit is not demanded demands nothing
-of its operands, and a compare REP's status operand, which carries the
+of its operands, an AND demands of each operand only the bits the other may
+hold nonzero (`maybeNonzeroBits`: a constant's, and what zero extensions,
+concatenations and byte slices keep of their operands', through a variable
+assigned once), so `sete cl` after a call ANDed with a `setcc` byte widened to
+a register reads nothing of the RCX the call left (bash, jq's `jv_bool`
+arguments, zstd), and a compare REP's status operand, which carries the
 incoming flags a zero count returns, is demanded at its direction bit and at
 the flag bits demanded of the REP's flags result. A call operand known on
 some paths only passes zero on the others where the callee is defined in the

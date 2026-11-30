@@ -3984,6 +3984,122 @@ TEST(SysVCallContract, AnAndReadsNoByteItsOtherOperandMasks) {
   }
 }
 
+TEST(SysVCallContract, AnAndOfAComparisonReadsNoUnsetByteOfItsOtherOperand) {
+  // bodymask and bodyor write CL with `sete` after a call to getpid, which
+  // may leave anything in the rest of RCX, then combine ECX with EDX, which
+  // `xor` and `sete dl` leave 0 or 1, and store all four bytes.  The AND
+  // reads only ECX's lowest bit, so bodymask stores no unknown value; the
+  // OR stores RCX's upper bytes, which stay unknown, as does bodyandor's AND
+  // with the 0 or 1 ORed with a parameter, any of whose bits may be set.
+  // tailmask passes such an AND on to abs, an int, with no unknown byte.
+  constexpr va_t BodyMask = Text, BodyOr = Text + 0x40, Getpid = Text + 0x80,
+                 BodyAndOr = Text + 0xC0, TailMask = Text + 0x100,
+                 Abs = Text + 0x140;
+  const std::vector<uint8_t> Code = {
+      0x53,                         // bodymask: push rbx
+      0x41, 0x54,                   // push r12
+      0x48, 0x83, 0xEC, 0x08,       // sub rsp,0x8
+      0x89, 0xFB,                   // mov ebx,edi
+      0x49, 0x89, 0xF4,             // mov r12,rsi
+      0xE8, 0x6F, 0x00, 0x00, 0x00, // call getpid
+      0x85, 0xC0,                   // test eax,eax
+      0x0F, 0x94, 0xC1,             // sete cl
+      0x31, 0xD2,                   // xor edx,edx
+      0x80, 0xFB, 0x0A,             // cmp bl,0xa
+      0x0F, 0x94, 0xC2,             // sete dl
+      0x21, 0xCA,                   // and edx,ecx
+      0x41, 0x89, 0x14, 0x24,       // mov DWORD PTR [r12],edx
+      0x48, 0x83, 0xC4, 0x08,       // add rsp,0x8
+      0x41, 0x5C,                   // pop r12
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                           // bodyor: push rbx
+      0x41, 0x54,                                     // push r12
+      0x48, 0x83, 0xEC, 0x08,                         // sub rsp,0x8
+      0x89, 0xFB,                                     // mov ebx,edi
+      0x49, 0x89, 0xF4,                               // mov r12,rsi
+      0xE8, 0x2F, 0x00, 0x00, 0x00,                   // call getpid
+      0x85, 0xC0,                                     // test eax,eax
+      0x0F, 0x94, 0xC1,                               // sete cl
+      0x31, 0xD2,                                     // xor edx,edx
+      0x80, 0xFB, 0x0A,                               // cmp bl,0xa
+      0x0F, 0x94, 0xC2,                               // sete dl
+      0x09, 0xCA,                                     // or edx,ecx
+      0x41, 0x89, 0x14, 0x24,                         // mov DWORD PTR [r12],edx
+      0x48, 0x83, 0xC4, 0x08,                         // add rsp,0x8
+      0x41, 0x5C,                                     // pop r12
+      0x5B,                                           // pop rbx
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC,       // getpid's stub
+                                    // (makeImportImage),
+                                    // padding
+      0x53,                         // bodyandor: push rbx
+      0x41, 0x54,                   // push r12
+      0x41, 0x55,                   // push r13
+      0x89, 0xFB,                   // mov ebx,edi
+      0x49, 0x89, 0xF4,             // mov r12,rsi
+      0x41, 0x89, 0xD5,             // mov r13d,edx
+      0xE8, 0xAE, 0xFF, 0xFF, 0xFF, // call getpid
+      0x85, 0xC0,                   // test eax,eax
+      0x0F, 0x94, 0xC1,             // sete cl
+      0x31, 0xD2,                   // xor edx,edx
+      0x80, 0xFB, 0x0A,             // cmp bl,0xa
+      0x0F, 0x94, 0xC2,             // sete dl
+      0x44, 0x09, 0xEA,             // or edx,r13d
+      0x21, 0xCA,                   // and edx,ecx
+      0x41, 0x89, 0x14, 0x24,       // mov DWORD PTR [r12],edx
+      0x41, 0x5D,                   // pop r13
+      0x41, 0x5C,                   // pop r12
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                               // tailmask: push rbx
+      0x89, 0xFB,                         // mov ebx,edi
+      0xE8, 0x78, 0xFF, 0xFF, 0xFF,       // call getpid
+      0x83, 0xFB, 0x01,                   // cmp ebx,0x1
+      0x0F, 0x94, 0xC2,                   // sete dl
+      0x31, 0xFF,                         // xor edi,edi
+      0x85, 0xC0,                         // test eax,eax
+      0x40, 0x0F, 0x9F, 0xC7,             // setg dil
+      0x21, 0xD7,                         // and edi,edx
+      0x5B,                               // pop rbx
+      0xEB, 0x25,                         // jmp abs
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                              // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC // abs's stub (makeImportImage)
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{BodyMask, "bodymask"},
+                                           {BodyOr, "bodyor"},
+                                           {BodyAndOr, "bodyandor"},
+                                           {TailMask, "tailmask"}},
+                                          {{Getpid, "getpid"}, {Abs, "abs"}});
+  const std::string Source =
+      liftEntries(Img, {BodyMask, BodyOr, BodyAndOr, TailMask});
+  const std::string Masked = body(Source, "bodymask");
+  const std::string Ored = body(Source, "bodyor");
+  ASSERT_FALSE(Masked.empty()) << Source;
+  ASSERT_FALSE(Ored.empty()) << Source;
+  EXPECT_EQ(Masked.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(Ored.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(body(Source, "bodyandor").find("__builtin_trap"), std::string::npos)
+      << Source;
+  EXPECT_EQ(body(Source, "tailmask").find("__builtin_trap"), std::string::npos)
+      << Source;
+}
+
 TEST(SysVCallContract, ADoubleOnlyAMathImportReadsIsTheResult) {
   // value loads *p into XMM0, then EAX takes the flag it stores; check
   // hands value's double back after reloading the flag into EAX, as lua's

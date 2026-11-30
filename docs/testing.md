@@ -9761,6 +9761,11 @@ stays one where EAX holds EDI over an earlier zero, for an OR, and for a mask
 that keeps DH. On the HighC route a caller of a function that masks EDI as it
 came still passes its whole 0x1234, and one of a function that keeps DH,
 which `sete dl` did not write, its whole 0x12345678.
+`AnAndOfAComparisonReadsNoUnsetByteOfItsOtherOperand` stores the AND of a
+0-or-1 EDX with an ECX whose upper bytes a call left: the body has no trap,
+while an OR, and an AND with the 0 or 1 ORed with a parameter, keep one.
+`HighCDemandedBytes.AnAndWithAComparisonReadsNoUnsetByte` runs such an AND,
+multiplied so every bit of it is read, against its source on the host.
 `AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
 where a wrapper returns its integer through a join with a zero and a caller
 tests the wrapper's integer.
