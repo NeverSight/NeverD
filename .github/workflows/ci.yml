@@ -336,6 +336,11 @@ jobs:
         shell: pwsh
         run: ./scripts/ci/Install-WindowsFixtureClang.ps1
 
+      - name: Install Clang for current LLVM IR fixtures
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash scripts/ci/install-windows-ir-clang.sh
+
       - name: Enable the MSVC x64 toolchain
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
@@ -447,18 +452,19 @@ jobs:
         shell: bash
         run: |
           PYTHON_EXECUTABLE="$("$PYTHON" -c 'import sys; print(sys.executable)')"
-          source_patch_compiler_args=()
+          fixture_compiler_args=()
           if [ "$RUNNER_OS" = "macOS" ]; then
             # Apple Clang's Darwin probe-stack method is not admitted by the
             # LLVM IR replacement backend. Select its supported frontend profile
             # explicitly without changing the compiler used to build NeverD.
             source_patch_clang="$(brew --prefix llvm@22)/bin/clang"
             "$source_patch_clang" --version
-            source_patch_compiler_args+=(
+            fixture_compiler_args+=(
               "-DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=$source_patch_clang")
           elif [ "$RUNNER_OS" = "Windows" ]; then
-            source_patch_compiler_args+=(
-              "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")")
+            fixture_compiler_args+=(
+              "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"
+              "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$NEVERD_IR_CLANG")
           fi
           cmake -E make_directory build-ci/.cmake/api/v1/query
           cmake -E touch build-ci/.cmake/api/v1/query/codemodel-v2
@@ -477,7 +483,7 @@ jobs:
             -DNEVERD_ENABLE_DRIVER_EMULATION=ON \
             -DPython3_EXECUTABLE="$PYTHON_EXECUTABLE" \
             -DNEVERD_LLVM_PREBUILT="$NEVERD_LLVM_PREBUILT_MODE" \
-            "${source_patch_compiler_args[@]}"
+            "${fixture_compiler_args[@]}"
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}

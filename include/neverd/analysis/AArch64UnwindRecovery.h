@@ -99,7 +99,8 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
 /// GPR equal to the entire live cell at CFAOffset. ByteRegister identifies the
 /// physical GPR supplying or receiving the low Bytes, including narrow views.
 /// CompletedSigningSlot identifies an entire CFA cell proved equal to the
-/// live LR's signing PC after this store, which may start inside the cell.
+/// live LR's signing PC after this store. A transfer of at most one GPR can
+/// finish two disjoint cells when it straddles their boundary.
 struct AArch64FrameAccess {
   bool Store;
   std::optional<int64_t> CFAOffset;
@@ -107,6 +108,18 @@ struct AArch64FrameAccess {
   std::optional<unsigned> Register;
   std::optional<unsigned> ByteRegister = std::nullopt;
   std::optional<int64_t> CompletedSigningSlot = std::nullopt;
+  unsigned SecondSigningSlotDistance = 0;
+
+  /// Select a physical source byte written into the proved cell at Offset.
+  std::optional<unsigned> signingWitness(int64_t Offset) const {
+    if (!CompletedSigningSlot)
+      return std::nullopt;
+    const uint64_t Distance =
+        uint64_t(Offset) - uint64_t(*CompletedSigningSlot);
+    if (Distance && Distance != SecondSigningSlotDistance)
+      return std::nullopt;
+    return Offset > *CFAOffset ? unsigned(Offset - *CFAOffset) : 0u;
+  }
 };
 
 using AArch64FrameAccesses =

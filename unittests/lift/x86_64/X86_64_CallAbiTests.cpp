@@ -62,7 +62,7 @@ protected:
                                   const std::string &Callee) {
     if (!hasCrossTargetClang())
       GTEST_SKIP() << "cross-target compilation requires Clang";
-    if (!neverd::test::compilerReadsCurrentIR(NEVERD_TEST_CLANG))
+    if (!neverd::test::compilerReadsCurrentIR(NEVERD_TEST_IR_CLANG))
       GTEST_SKIP() << "this Clang cannot read the linked LLVM's IR";
     const auto SourceFile = tmpFile(Entry + ".c");
     const auto Object = tmpFile(Entry + ".o");
@@ -95,7 +95,7 @@ protected:
     HostArgs.insert(HostArgs.end(),
                     {"-O1", "-w", IR.string(), Reference.string(),
                      Driver.string(), "-o", Program.string()});
-    const auto Built = exec(NEVERD_TEST_CLANG, HostArgs);
+    const auto Built = exec(NEVERD_TEST_IR_CLANG, HostArgs);
     ASSERT_EQ(Built.exitCode, 0) << Built.err;
     EXPECT_EQ(exec(Program.string(), {}).exitCode, 0);
   }

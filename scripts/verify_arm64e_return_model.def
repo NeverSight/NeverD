@@ -185,8 +185,8 @@
       "bodies": 804,
       "loop_exits": {
         "test": "AArch64LiftedImage.LoopExitSigningModifiersFollowEachPath",
-        "inventory": "overlapping-signing-byte-repairs",
-        "bodies": 408
+        "inventory": "sparse-signing-spill-bytes",
+        "bodies": 488
       },
       "archived_inventories": {
         "path-proven-modifiers": 36,
@@ -196,7 +196,8 @@
         "combined-signing-carriers": 324,
         "cross-block-signing-carriers": 460,
         "loop-exit-signing-carriers": 160,
-        "convergent-index-signing-carriers": 352
+        "convergent-index-signing-carriers": 352,
+        "overlapping-signing-byte-repairs": 408
       }
     }
   },

@@ -864,6 +864,8 @@ void compileRoutes(BinaryImage &Image, bool NoOpt, va_t Address,
                           ExpectedInstruction.begin(),
                           ExpectedInstruction.end()),
               NativeObject.end());
+  const llvm::StringRef CCompiler =
+      NativeCCompiler.empty() ? llvm::StringRef(Compiler) : NativeCCompiler;
   unsigned Route = 0;
   for (auto Source : {High, LLVM, Native}) {
     SCOPED_TRACE(Route);
@@ -872,8 +874,10 @@ void compileRoutes(BinaryImage &Image, bool NoOpt, va_t Address,
     // sourceRoutes already compiles these with the linked SDK, and the native
     // object execution below uses that result. Both C routes still compile at
     // O0/O2 with stock Clang to check their assembly fallback.
-    if (IR &&
-        (UsesForkNative || !neverd::test::compilerReadsCurrentIR(Compiler)))
+    const llvm::StringRef SourceCompiler =
+        IR ? NEVERD_TEST_IR_CLANG : CCompiler;
+    if (IR && (UsesForkNative ||
+               !neverd::test::compilerReadsCurrentIR(SourceCompiler)))
       continue;
     if (!IR)
       Source = freestandingC(std::move(Source));
@@ -936,8 +940,6 @@ void _start(void) {
           Target = Image.Arch == Arch::X86 ? "--target=i386-apple-darwin"
                                            : "--target=x86_64-apple-darwin";
       }
-      const llvm::StringRef SourceCompiler =
-          !IR && !NativeCCompiler.empty() ? NativeCCompiler : Compiler;
       SCOPED_TRACE(SourceCompiler.str());
       std::vector<llvm::StringRef> Arguments = {
           SourceCompiler, Target, Optimization, "-c", Input, "-o", Output};
