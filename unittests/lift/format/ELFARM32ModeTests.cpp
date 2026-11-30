@@ -661,7 +661,7 @@ arm_leaf:
              << llvm::utohexstr((*Wrapper)->Addr)
              << "(0xffffffffu, 2) == 1 ? 0 : 1; }\n";
     }
-    const auto Executable = tmpFile(LLVM ? "stripped-llvm" : "stripped-high");
+    const auto Executable = tmpExecutable(LLVM ? "stripped-llvm" : "stripped-high");
     const auto Compiled = exec(
         NEVERD_TEST_CLANG, {"-std=c11", "-Werror=implicit-function-declaration",
                             "-O0", CFile.string(), "-o", Executable.string()});
@@ -717,7 +717,7 @@ arm_leaf:
              << "(0xffffffffu, 2) == 1 ? 0 : 1; }\n";
     }
     const auto Executable =
-        tmpFile(LLVM ? "patched-stripped-llvm" : "patched-stripped-high");
+        tmpExecutable(LLVM ? "patched-stripped-llvm" : "patched-stripped-high");
     const auto Compiled = exec(
         NEVERD_TEST_CLANG, {"-std=c11", "-Werror=implicit-function-declaration",
                             "-O0", CFile.string(), "-o", Executable.string()});
@@ -759,7 +759,7 @@ arm_leaf:
     }
     for (const char *Optimization : {"-O0", "-O2"}) {
       SCOPED_TRACE(Optimization);
-      const auto Executable = tmpFile(
+      const auto Executable = tmpExecutable(
           std::string(LLVM ? "mapped-llvm" : "mapped-high") + Optimization);
       const auto Compiled =
           exec(NEVERD_TEST_CLANG,
@@ -842,7 +842,7 @@ align_wrapper:
       }
       for (const char *Optimization : {"-O0", "-O2"}) {
         SCOPED_TRACE(Optimization);
-        const auto Executable = tmpFile(
+        const auto Executable = tmpExecutable(
             std::string(LLVM ? "aligned-llvm" : "aligned-high") + Optimization);
         const auto Compiled =
             exec(NEVERD_TEST_CLANG,
@@ -1879,7 +1879,7 @@ arm_leaf:
     CFile << "\nint main(void) { return arm_outer(7, 5) == 12 && "
              "arm_outer(0xffffffffu, 2) == 1 ? 0 : 1; }\n";
   }
-  const auto Executable = tmpFile("chain");
+  const auto Executable = tmpExecutable("chain");
   const auto Compiled = exec(
       NEVERD_TEST_CLANG, {"-std=c11", "-Werror=implicit-function-declaration",
                           "-O0", Output.string(), "-o", Executable.string()});
