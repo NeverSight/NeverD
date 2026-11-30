@@ -141,7 +141,7 @@ def link_typed_cxx(args, build, out, original_lld=None):
     original_lld = original_lld or args.lld
     objects = ["support.o", "calc.o", "crt-last.o"]
     manifest = dict(objects=objects, original="calc.o", replacement="updated.o", function="calc",
-                    layout="inplace.ld", sectionLayout="section.ld", section=".calc.update")
+                    layout="inplace.ld", sectionLayout="section.ld", section=".calc.update", linuxPageSize=65536)
     manifest_path = build / "relink.json"
     original = out / "original.elf"
     inplace = build / "inplace.ld"
