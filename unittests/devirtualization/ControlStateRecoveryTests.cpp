@@ -1807,7 +1807,11 @@ TEST(ControlStateRecovery, AutomaticRefinementBudgetsPublishNoPartialGraph) {
       Options.MaxControlFields = 1;
       break;
     }
-    expectBudgetRefusal(specializeInterpreter(Provider, {Entry}, Options));
+    const auto Result = specializeInterpreter(Provider, {Entry}, Options);
+    expectBudgetRefusal(Result);
+    if (Budget == 3)
+      EXPECT_NE(Result.Diagnostic.find("control-state field budget exhausted"),
+                std::string::npos);
   }
 }
 
@@ -1824,7 +1828,7 @@ TEST(ControlStateRecovery, BudgetDiagnosticRetainsLastRecoveryFrontier) {
   const auto Limited = specializeInterpreter(Provider, {Entry}, Options);
   expectBudgetRefusal(Limited);
   EXPECT_EQ(Limited.Diagnostic,
-            "control-state discovery/refinement budget exhausted; last "
+            "control-state refinement count budget exhausted; last "
             "recovery frontier: " +
                 Unresolved.Diagnostic);
 
