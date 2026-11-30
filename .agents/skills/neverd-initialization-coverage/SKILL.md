@@ -71,6 +71,8 @@ Check that `lookup-return-base` retains the same source sites with `YES/UNKNOWN`
 
 For timing comparisons, require both builds to finish the same proof. Check the complete JSON and exit status for every launch. When adding context evidence, validate each new origin and compare all pre-existing fields across builds on all four cases in each byte order. A build that stopped during lifting did less work. Measure the default CLI in a new process with `NEVERD_THREADS=1`, using the same file hashes and alternating build order. Report wall and child CPU P95 with paired intervals. Record automatic thread selection separately. Use a loaded session to time lifting, heap summaries and the indexed call proof when attributing a change.
 
+To reproduce a CLI profile with an SDK harness, enter through `runWithLargeStack`. A small host stack can move a serial pipeline phase to a new worker and charge its startup to the scan. For stack-slot costs, count address queries and distinct operand occurrences during the reaching-write analysis. A repeated operand can have the same frame offset while different writes reach two reads. Check a pair of reads separated by a store through a narrower view of the same register.
+
 The original call covers four distances at four alignments. Check the step budget just below and at the number of executed LowIR operations. Only the low two pointer bits are fixed for each alignment. A branch on a higher unknown bit must stay unresolved unless the symbolic proof determines its outcome. [Local call proof](../../../lib/safety/IndexedCallCopy.cpp)
 
 ## Interpret the result

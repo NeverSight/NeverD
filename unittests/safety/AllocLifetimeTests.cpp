@@ -3566,6 +3566,31 @@ TEST(AllocLifetime, InitializedLocalStackLoadIsClean) {
   EXPECT_FALSE(has(Fs, VulnClass::UninitializedRead));
 }
 
+TEST(AllocLifetime, RepeatedSlotReadsKeepDistinctStackRegisterViews) {
+  FB B("f", 0x100);
+  const int Block = B.block();
+  const MedVar Slot = temp(10);
+  const MedVar Value = MedVar::makeConst(0x1234, 8);
+  B.op(Block, NdOp::INT_SUB, mkReg(kSP, 1),
+       {mkReg(kSP, 0), MedVar::makeConst(0x20, 8)});
+  B.op(Block, NdOp::INT_ADD, Slot, {mkReg(kSP, 1), MedVar::makeConst(8, 8)});
+  B.op(Block, NdOp::STORE, {}, {Slot, Value});
+  B.op(Block, NdOp::STORE, {}, {mkReg(kSP, 1, 8), Value});
+  B.op(Block, NdOp::LOAD, temp(11), {Slot}, 0x410);
+  // This narrower occurrence has the same SSA identity. Its write cannot
+  // be proved disjoint from the slot, unlike the full-width write above.
+  B.op(Block, NdOp::STORE, {}, {mkReg(kSP, 1, 4), Value});
+  B.op(Block, NdOp::LOAD, temp(12), {Slot}, 0x418);
+  B.ret(Block, {temp(12)});
+
+  const auto Findings =
+      audit({B.F}, nullptr, /*StackRegs=*/true, /*IncludeStackReads=*/true);
+  ASSERT_EQ(Findings.size(), 1u);
+  EXPECT_EQ(Findings.front().Class, VulnClass::UninitializedRead);
+  EXPECT_EQ(Findings.front().CallVA, 0x418u);
+  EXPECT_EQ(Findings.front().TheVerdict, Verdict::Unknown);
+}
+
 TEST(AllocLifetime, CanonicalIncomingRegisterDoesNotEscapeInitializedStack) {
   constexpr uint64_t Incoming = 0x3000;
   for (bool Marked : {false, true}) {
