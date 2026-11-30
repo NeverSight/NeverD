@@ -199,6 +199,18 @@ std::string body(const std::string &Source, const std::string &Name) {
                        Close + 2 - (Source.rfind('\n', At) + 1));
 }
 
+/// How many parameters the first declaration of function \p Name lists.
+size_t declaredParameters(const std::string &Source, const std::string &Name) {
+  const size_t At = Source.find(" " + Name + "(");
+  if (At == std::string::npos)
+    return 0;
+  const size_t Open = At + Name.size() + 2;
+  const std::string List = Source.substr(Open, Source.find(')', Open) - Open);
+  if (List.empty() || List == "void")
+    return 0;
+  return static_cast<size_t>(std::count(List.begin(), List.end(), ',')) + 1;
+}
+
 void compileAndRun(const std::string &Source, bool NeedsCallerFrame = false) {
 #ifdef NEVERD_TEST_CLANG
   const std::string Compiler = NEVERD_TEST_CLANG;
@@ -3648,6 +3660,328 @@ TEST(SysVCallContract, AFloatLoadStaysNoResultWhereCallersShowOtherwise) {
   EXPECT_EQ(Source.find("\ndouble helper("), std::string::npos) << Source;
   EXPECT_EQ(Source.find("\ndouble mixed("), std::string::npos) << Source;
   EXPECT_EQ(Source.find("\ndouble inner("), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, AnAlignmentPushReadsNoArgumentItsSlotHides) {
+  // aligned pushes R8 to keep its stack aligned for the call and drops the
+  // slot after it, as GCC does: nothing reads the slot, so R8 is no
+  // parameter, and neither are RSI..RCX, which only R8's position made ones.
+  // Each other function's slot may be read, so R8 stays its parameter:
+  // popped pops it back; escaped hands its address to sink, stored writes
+  // it through RDI, xchged swaps it into memory, chained passes it to viar10
+  // in R10 and returned returns it; stacked and ordered call seven, which
+  // reads the slot as its first stack argument.  ordered pushes on its
+  // longer path, so a single pass over its blocks runs the call before it
+  // meets the push.  merged pushes at one of two depths, the second met
+  // later, and reads the slot the deeper push fills; joined calls seven at
+  // either of two depths, from one of which the slot is seven's argument.
+  constexpr va_t Helper = Text, Seven = Text + 0x10, Sink = Text + 0x20,
+                 Aligned = Text + 0x30, Popped = Text + 0x40,
+                 Escaped = Text + 0x50, Stacked = Text + 0x70,
+                 Stored = Text + 0x80, ViaR10 = Text + 0x90,
+                 Chained = Text + 0xA0, Ordered = Text + 0xC0,
+                 Merged = Text + 0xE0, Joined = Text + 0x110,
+                 Returned = Text + 0x130, Xchged = Text + 0x140;
+  const std::vector<uint8_t> Code = {
+      0x89, 0xF8, // helper: mov eax,edi
+      0xC3,       // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x48, 0x8B, 0x44, 0x24, 0x08, // seven: mov rax,[rsp+0x8]
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x8B, 0x07, // sink: mov rax,[rdi]
+      0xC3,             // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                               // padding
+      0x41, 0x50,                         // aligned: push r8
+      0xE8, 0xC9, 0xFF, 0xFF, 0xFF,       // call helper
+      0x48, 0x83, 0xC4, 0x08,             // add rsp,0x8
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC,             // padding
+      0x41, 0x50,                         // popped: push r8
+      0xE8, 0xB9, 0xFF, 0xFF, 0xFF,       // call helper
+      0x41, 0x58,                         // pop r8
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x41, 0x50,                         // escaped: push r8
+      0x48, 0x89, 0xE7,                   // mov rdi,rsp
+      0xE8, 0xC6, 0xFF, 0xFF, 0xFF,       // call sink
+      0x48, 0x83, 0xC4, 0x08,             // add rsp,0x8
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x41, 0x50,                   // stacked: push r8
+      0xE8, 0x99, 0xFF, 0xFF, 0xFF, // call seven
+      0x48, 0x83, 0xC4, 0x08,       // add rsp,0x8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x41, 0x50,                   // stored: push r8
+      0x48, 0x89, 0x27,             // mov [rdi],rsp
+      0xE8, 0x76, 0xFF, 0xFF, 0xFF, // call helper
+      0x48, 0x83, 0xC4, 0x08,       // add rsp,0x8
+      0xC3,                         // ret
+      0xCC,                         // padding
+      0x49, 0x8B, 0x02,             // viar10: mov rax,[r10]
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x41, 0x50,                   // chained: push r8
+      0x49, 0x89, 0xE2,             // mov r10,rsp
+      0xE8, 0xE6, 0xFF, 0xFF, 0xFF, // call viar10
+      0x48, 0x83, 0xC4, 0x08,       // add rsp,0x8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x85, 0xFF,                   // ordered: test edi,edi
+      0x74, 0x0C,                   // je ordered+0x10
+      0xEB, 0x14,                   // jmp ordered+0x1a
+      0xE8, 0x45, 0xFF, 0xFF, 0xFF, // call seven
+      0x48, 0x83, 0xC4, 0x08,       // add rsp,0x8
+      0xC3,                         // ret
+      0x48, 0x83, 0xEC, 0x08,       // sub rsp,0x8
+      0xEB, 0xF0,                   // jmp ordered+0x6
+      0x41, 0x50,                   // push r8
+      0xEB, 0xEC,                   // jmp ordered+0x6
+      0xEB, 0xFA,                   // jmp ordered+0x16
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x55,                         // merged: push rbp
+      0x48, 0x89, 0xE5,             // mov rbp,rsp
+      0x85, 0xFF,                   // test edi,edi
+      0x74, 0x03,                   // je merged+0xb
+      0x53,                         // push rbx
+      0xEB, 0x0B,                   // jmp merged+0x16
+      0x41, 0x50,                   // push r8
+      0x48, 0x8B, 0x45, 0xF0,       // mov rax,[rbp-0x10]
+      0x48, 0x89, 0xEC,             // mov rsp,rbp
+      0x5D,                         // pop rbp
+      0xC3,                         // ret
+      0xEB, 0x00,                   // jmp merged+0x18
+      0xEB, 0xF1,                   // jmp merged+0xb
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x55,                                     // joined: push rbp
+      0x48, 0x89, 0xE5,                         // mov rbp,rsp
+      0x41, 0x50,                               // push r8
+      0x85, 0xFF,                               // test edi,edi
+      0x74, 0x03,                               // je joined+0xd
+      0x53,                                     // push rbx
+      0xEB, 0x0A,                               // jmp joined+0x17
+      0xE8, 0xEE, 0xFE, 0xFF, 0xFF,             // call seven
+      0x48, 0x89, 0xEC,                         // mov rsp,rbp
+      0x5D,                                     // pop rbp
+      0xC3,                                     // ret
+      0xEB, 0xF4,                               // jmp joined+0xd
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x41, 0x50,                               // returned: push r8
+      0x48, 0x89, 0xE0,                         // mov rax,rsp
+      0x48, 0x83, 0xC4, 0x08,                   // add rsp,0x8
+      0xC3,                                     // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x41, 0x50,                               // xchged: push r8
+      0x48, 0x89, 0xE0,                         // mov rax,rsp
+      0x48, 0x87, 0x07,                         // xchg [rdi],rax
+      0xE8, 0xB3, 0xFE, 0xFF, 0xFF,             // call helper
+      0x48, 0x83, 0xC4, 0x08,                   // add rsp,0x8
+      0xC3                                      // ret
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Helper, "helper"},
+                                           {Seven, "seven"},
+                                           {Sink, "sink"},
+                                           {Aligned, "aligned"},
+                                           {Popped, "popped"},
+                                           {Escaped, "escaped"},
+                                           {Stacked, "stacked"},
+                                           {Stored, "stored"},
+                                           {ViaR10, "viar10"},
+                                           {Chained, "chained"},
+                                           {Ordered, "ordered"},
+                                           {Merged, "merged"},
+                                           {Joined, "joined"},
+                                           {Returned, "returned"},
+                                           {Xchged, "xchged"}},
+                                          {});
+  const std::string Source = liftEntries(
+      Img, {Helper, Seven, Sink, Aligned, Popped, Escaped, Stacked, Stored,
+            ViaR10, Chained, Ordered, Merged, Joined, Returned, Xchged});
+  // A function that reads only R8 declares just it.
+  EXPECT_EQ(declaredParameters(Source, "aligned"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "popped"), 5u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "escaped"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "stacked"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "stored"), 5u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "chained"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "ordered"), 5u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "merged"), 5u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "joined"), 5u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "returned"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "xchged"), 5u) << Source;
+}
+
+TEST(SysVCallContract, APushedArgumentReachesOnlyAnImportThatMayReadIt) {
+  // pushkill pushes R8 to align its call to kill, whose prototype fixes
+  // two register arguments and no stack ones: R8 is no parameter.
+  // pushprintf pushes R8, sets every argument register, and calls printf
+  // with the slot as its eighth argument; a variadic import reads as many as
+  // its caller passes, which no count bounds, so R8 stays a parameter.
+  constexpr va_t PushKill = Text, PushPrintf = Text + 0x10, Kill = Text + 0x40,
+                 Printf = Text + 0x50;
+  const std::vector<uint8_t> Code = {
+      0x41, 0x50,                   // pushkill: push r8
+      0xE8, 0x39, 0x00, 0x00, 0x00, // call kill
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x41, 0x50,                   // pushprintf: push r8
+      0x31, 0xFF,                   // xor edi, edi
+      0x31, 0xF6,                   // xor esi, esi
+      0x31, 0xD2,                   // xor edx, edx
+      0x31, 0xC9,                   // xor ecx, ecx
+      0x45, 0x31, 0xC0,             // xor r8d, r8d
+      0x45, 0x31, 0xC9,             // xor r9d, r9d
+      0x48, 0x83, 0xEC, 0x08,       // sub rsp, 8
+      0xE8, 0x27, 0x00, 0x00, 0x00, // call printf
+      0x48, 0x83, 0xC4, 0x10,       // add rsp, 16
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // kill's stub (makeImportImage)
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC // printf's stub (makeImportImage)
+  };
+  const BinaryImage Img = makeImportImage(
+      Code, {{PushKill, "pushkill"}, {PushPrintf, "pushprintf"}},
+      {{Kill, "kill"}, {Printf, "printf"}});
+  const std::string Source = liftEntries(Img, {PushKill, PushPrintf});
+  EXPECT_EQ(declaredParameters(Source, "pushkill"), 2u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "pushprintf"), 1u) << Source;
+}
+
+TEST(SysVCallContract, AnAndReadsNoByteItsOtherOperandMasks) {
+  // masked writes DL with `sete`, then ANDs EDX into EAX, which `xor` and
+  // `sete al` leave 0 or 1: EDX's upper bytes as entered reach no result,
+  // so RDX is no parameter, and caller, which jumps to masked, passes
+  // nothing in it.  constmask masks EDX with the constant 1.  RDX stays a
+  // parameter where EAX holds EDI over the zero `xor` gave it (unmasked),
+  // where the operation is an OR (ored), and where the mask keeps DH
+  // (gapped: 0xff00).  entrymask masks EDI as it came, which its definition
+  // types whole: callmask still passes the 0x1234 it sets.  wordmask keeps
+  // DH as it came, which `sete dl` did not write: callword still passes the
+  // whole 0x12345678.
+  constexpr va_t Masked = Text, ConstMask = Text + 0x20, Unmasked = Text + 0x30,
+                 Ored = Text + 0x40, Gapped = Text + 0x60, Caller = Text + 0x70,
+                 EntryMask = Text + 0x80, CallMask = Text + 0x90,
+                 WordMask = Text + 0xA0, CallWord = Text + 0xB0;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x39, 0xFE, // masked: cmp rsi,rdi
+      0x0F, 0x94, 0xC2, // sete dl
+      0x31, 0xC0,       // xor eax,eax
+      0x83, 0xFF, 0x0F, // cmp edi,0xf
+      0x0F, 0x94, 0xC0, // sete al
+      0x21, 0xD0,       // and eax,edx
+      0xC3,             // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x39, 0xFE,             // constmask: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,             // sete dl
+      0x83, 0xE2, 0x01,             // and edx,0x1
+      0x89, 0xD0,                   // mov eax,edx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x48, 0x39, 0xFE,             // unmasked: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,             // sete dl
+      0x31, 0xC0,                   // xor eax,eax
+      0x89, 0xF8,                   // mov eax,edi
+      0x21, 0xD0,                   // and eax,edx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC,             // padding
+      0x48, 0x39, 0xFE,             // ored: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,             // sete dl
+      0x31, 0xC0,                   // xor eax,eax
+      0x83, 0xFF, 0x0F,             // cmp edi,0xf
+      0x0F, 0x94, 0xC0,             // sete al
+      0x09, 0xD0,                   // or eax,edx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x39, 0xFE,             // gapped: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,             // sete dl
+      0xB8, 0x00, 0xFF, 0x00, 0x00, // mov eax,0xff00
+      0x21, 0xD0,                   // and eax,edx
+      0xC3,                         // ret
+      0xCC, 0xCC,                   // padding
+      0xBE, 0x02, 0x00, 0x00, 0x00, // caller: mov esi,0x2
+      0xBF, 0x0F, 0x00, 0x00, 0x00, // mov edi,0xf
+      0xEB, 0x84,                   // jmp masked
+      0xCC, 0xCC, 0xCC, 0xCC,       // padding
+      0x83, 0xE7, 0x0F,             // entrymask: and edi,0xf
+      0x89, 0xF8,                   // mov eax,edi
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xBF, 0x34, 0x12, 0x00, 0x00, // callmask: mov edi,0x1234
+      0xEB, 0xE9,                   // jmp entrymask
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x39, 0xFE,                   // wordmask: cmp rsi,rdi
+      0x0F, 0x94, 0xC2,                   // sete dl
+      0x81, 0xE2, 0xFF, 0xFF, 0x00, 0x00, // and edx,0xffff
+      0x89, 0xD0,                         // mov eax,edx
+      0xC3,                               // ret
+      0xCC,                               // padding
+      0xBA, 0x78, 0x56, 0x34, 0x12,       // callword: mov edx,0x12345678
+      0xEB, 0xE9                          // jmp wordmask
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Masked, "masked"},
+                                           {ConstMask, "constmask"},
+                                           {Unmasked, "unmasked"},
+                                           {Ored, "ored"},
+                                           {Gapped, "gapped"},
+                                           {Caller, "caller"},
+                                           {EntryMask, "entrymask"},
+                                           {CallMask, "callmask"},
+                                           {WordMask, "wordmask"},
+                                           {CallWord, "callword"}},
+                                          {});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Masked,   ConstMask, Unmasked,  Ored,
+                                   Gapped,   Caller,    EntryMask, CallMask,
+                                   WordMask, CallWord};
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = LLVM;
+    auto Result = Pipeline().run(Img, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions EmitOptions;
+    EmitOptions.TheArch = Img.Arch;
+    EmitOptions.Format = Img.Format;
+    EmitOptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Out, EmitOptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, Out, EmitOptions));
+    EXPECT_EQ(declaredParameters(Source, "masked"), 2u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "constmask"), 2u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "caller"), 0u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "unmasked"), 3u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "ored"), 3u) << Source;
+    EXPECT_EQ(declaredParameters(Source, "gapped"), 3u) << Source;
+    // LLVM folds the call to the 4 it returns.
+    if (!LLVM) {
+      EXPECT_NE(body(Source, "callmask").find("0x1234"), std::string::npos)
+          << Source;
+      EXPECT_NE(body(Source, "callword").find("0x12345678"), std::string::npos)
+          << Source;
+    }
+    // The bytes masked away leave no trace in the body.
+    const std::string Body = body(Source, "masked");
+    EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
+    EXPECT_EQ(Body.find("unknown"), std::string::npos) << Source;
+  }
 }
 
 TEST(SysVCallContract, ADoubleOnlyAMathImportReadsIsTheResult) {

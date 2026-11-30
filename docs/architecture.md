@@ -13858,6 +13858,44 @@ so. In each x64
 copy of the EH corpus 20 more filters fold, `pass_through_2_dll`'s into
 `sub_180001040(arg1)`, where their calls had passed an unknown establisher
 frame.
+A store of a whole argument register to the slot the System V stack pointer
+addresses (GCC's alignment `push %r8`, or an unoptimized spill to the frame's
+lowest slot) that nothing reads is no read of the register
+(`RegisterStep::SlotRead`). Counted as reads, bash's alignment pushes made R8,
+and every argument register below it, parameters of `termsig_handler`,
+`sh_chkwrite` and their callers, which then passed unknown registers.
+`summarizeIncomingStackReads` records each such store whose slot is the same
+whenever its block runs, then, once the stack offsets are final, runs every
+block again to gather what may read the slot: a load that overlaps it, a call
+made while the stack pointer is inexact, and each call made while the slot lies
+at or above the stack pointer, with the routine whose stack-argument count
+bounds that call's reads (`stackArgumentReader`: the callee, an import's stub
+or slot, or the routine a function-pointer variable starts at) and the
+position the slot would hold. A frame address that leaves the function (in any
+register but the stack and frame pointers at a call, as a stored or exchanged
+value, or returned) may reach every slot, as C code steps back from a member
+to its object, and keeps every such store a read. The solve computes the
+stack-argument counts before the entry reads and restores a store's read where
+a call's routine has no count, reads that far, or is variadic:
+`importPrototypeArguments` lists each import whose count holds only its fixed
+parameters (`printf`'s). A Win64 call finds its callee's home slots at the
+stack pointer, so the rule is System V's.
+An AND reads no byte of a register input that its other operand masks with
+zero (`maskedAndInputBytes`). bash's `set_signal_handler` writes DL with
+`sete`, then ANDs EDX into EAX, which `xor eax, eax; sete al` leave 0 or 1;
+EDX's upper bytes as the function was entered reached no result, yet made RDX
+its third parameter, which `set_sigint_handler` and its other callers then
+passed as an unknown register. The AND reads the input only below the lowest
+byte from which the other operand holds zero to its top, so a mask of 0xff00
+still reads DH. Zero bytes are known only within the block, from constants no
+relocation moves, zero extensions, copies, ANDs, ORs and XORs; a call or an
+opaque operation forgets every register's, as `blockScalarFacts` does. Only
+an input whose remaining bytes the block wrote itself is narrowed, a masked
+merge (`findMaskedMerges`) writing only its low bytes: an argument masked as it
+came (`and edi, 0xf`) keeps the width its own definition types, so a caller
+still passes the 0x1234 it set rather than the 0x34 the function looks at. The
+function's own definition loses the parameter with its callers' bindings, and
+its body keeps no trace of the masked bytes on either route.
 FS/GS and ordered stores keep their register observations. Returning an
 incoming-area address also retains its possible readers; it cannot establish
 a variadic forwarding contract. The variadic save-area rule still requires

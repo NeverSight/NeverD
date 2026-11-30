@@ -9743,6 +9743,24 @@ function, beside another caller that tests its integer.
 `ADoubleOnlyAMathImportReadsIsTheResult` runs both routes with the Linux
 header library as the debug context: a wrapper's double whose only reader
 is `sin` must be its result, with no trap and no zero for the call.
+`AnAlignmentPushReadsNoArgumentItsSlotHides` requires a GCC alignment push
+of R8 to leave R8 no parameter, beside pushes that must keep it: popped back;
+addressed through a call operand, a store, an exchange, R10 or a return; read
+by a callee as its first stack argument, also on a longer path that a single
+pass over the blocks meets after the call; made at either of two depths; and
+seen by a call made at either of two depths.
+`APushedArgumentReachesOnlyAnImportThatMayReadIt` drops a push before `kill`,
+whose prototype takes no stack argument, and keeps one that `printf` may read
+as its eighth argument. `CallRegisterUnread.APushedArgumentIsReadWhereACallMayReadItsSlot`
+checks the solve's rule for a routine that reads short of the slot and past
+it, one without a count, a variadic import and an unknown call.
+`AnAndReadsNoByteItsOtherOperandMasks` runs both routes: an AND of EDX
+into a 0-or-1 EAX after `sete dl`, or of EDX with 1, leaves RDX no parameter,
+with no trace in the body, and a caller that jumps there passes none; RDX
+stays one where EAX holds EDI over an earlier zero, for an OR, and for a mask
+that keeps DH. On the HighC route a caller of a function that masks EDI as it
+came still passes its whole 0x1234, and one of a function that keeps DH,
+which `sete dl` did not write, its whole 0x12345678.
 `AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
 where a wrapper returns its integer through a join with a zero and a caller
 tests the wrapper's integer.
