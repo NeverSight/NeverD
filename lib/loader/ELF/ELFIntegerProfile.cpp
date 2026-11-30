@@ -251,6 +251,8 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
           if (Spec.Member)
             RV.*Spec.Member = true;
         }
+        if (RV.Zcb && !RV.hasCompressed())
+          return llvm::createStringError("elf: Zcb requires Zca or C");
         if (!SupportedRegisterFile)
           RV.SingleFloat = RV.DoubleFloat = RV.Zcf = RV.Zcd = false;
       }

@@ -2381,6 +2381,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           return Render("(", " + ");
         case ppc::VMXOperation::Sub:
           return Render("(", " - ");
+        case ppc::VMXOperation::UMin:
+          return Render("__builtin_elementwise_min(", ", ");
+        case ppc::VMXOperation::UMax:
+          return Render("__builtin_elementwise_max(", ", ");
         case ppc::VMXOperation::And:
           return Render("(", " & ");
         case ppc::VMXOperation::AndComplement:
@@ -3181,7 +3185,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       S += exprStrAsTypedArg(*Op, SlotFunction->ParamTypes[I]);
       continue;
     }
-    if (Msvc) {
+    // A special member the unit defines takes the parameters its
+    // definition declares, not the synthetic prototype's `this` record,
+    // which nothing then declares.
+    if (Msvc && !Defined) {
       if (const TypeRef Expected = I == 0 ? msvcSyntheticThis(Name, *Msvc)
                                           : msvcExpectedCallArgType(*Msvc, I)) {
         S += exprStrAsTypedArg(*Op, Expected);
@@ -5163,7 +5170,8 @@ TypeRef HighCWriter::displayCallArgType(const HighExpr &Call,
   if (auto It = DebugExternSigs.find(Name); It != DebugExternSigs.end())
     if (TypeRef Ty = FromFS(It->second))
       return Ty;
-  if (const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format)) {
+  if (const MsvcCallee *Msvc = msvcCallee(Name, Opts.Format);
+      Msvc && !calledDefinition(Call)) {
     if (Index == 0 || msvcTypesCallArgAsPointer(*Msvc, Index) ||
         (Msvc->Kind == MsvcCalleeKind::Ctor && Index == 1)) {
       TypeRef Ty = (msvcSyntheticThis(Name, *Msvc));

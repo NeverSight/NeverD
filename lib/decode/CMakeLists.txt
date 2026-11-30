@@ -7,6 +7,7 @@ add_neverd_component_library(NeverDDecode
   AArch64/AArch64Decoder.cpp
   AArch64/AArch64InstructionRelocations.cpp
   AArch64/AArch64NativeOperands.cpp
+  AArch64/AArch64RegisterCopy.cpp
   ARM/ARMDecoder.cpp
   ARM/ARMInstructionRelocations.cpp
   ARM/ARMNativeOperands.cpp

@@ -3142,6 +3142,29 @@ guest matched the M4 Release export byte for byte.
 [Qualification record](evidence/arm64e-sparse-signing-spills-2026-11-30.json) ·
 [Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46390176598)
 
+#### Signing bytes in scalar register operations
+
+The unwind analysis and the Mach-O publisher use the same mapping from each
+destination byte to its source register and byte. This covers byte-aligned
+left shifts, rotates and extracts across a register pair, bitfield inserts,
+and reversal within 16-, 32- or 64-bit groups. A conditional W select carries
+a byte when both possible inputs have the same origin. A W write discards
+the high four bytes. A partial bitfield overwrite invalidates the affected
+byte and preserves untouched bytes of the old BFM destination.
+
+`AArch64LiftedImage.SigningByteTransfersReachEachExit` checks the three
+authentication exits independently under IA and IB. It compares the ordinary
+repair instructions before and after publication, including transfers to a
+scratch register. At each installed exit it checks the relocated signing
+PCs, key and unwind state. The rejected cases include a missing byte and an
+equal-valued byte from the other signing entry.
+
+On M4 Max with LLVM r6, independent O0 and O2 publication of 84 original
+images committed all 152 valid attempts and refused all 16 attempts with a
+damaged or foreign signing byte. Across the 252 original exit rows, the
+eight unproved rows belonged to the affected exits of the eight refused
+originals. [Qualification record](evidence/arm64e-register-byte-transfers-2026-11-30.json)
+
 ### Native x1 runner qualification
 
 - [ ] Run the r6 native checks for 128-bit LRCPC3, two-modifier PAuth_LR,

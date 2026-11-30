@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from archive_capstone_benchmark_reports import archive_reports
+from archive_capstone_benchmark_reports import archive_reports, share_identical_reviews
 
 
 @unittest.skipUnless(shutil.which("zstd"), "zstd is required for benchmark report archives")
@@ -25,6 +25,21 @@ class ArchiveReportsTest(unittest.TestCase):
         for name, data in self.expected.items():
             (self.root / name).write_bytes(data)
         (self.root / "decision.json").write_text('{"complete":true}\n')
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires filesystem cloning on macOS")
+    def test_equal_reviews_remain_independently_writable(self):
+        original = self.root / "decision.json"
+        peer = self.root / "native-review.json"
+        peer.write_bytes(original.read_bytes())
+        different = self.root / "different.json"
+        different.write_text('{"complete":null}\n')
+        self.assertEqual(different.stat().st_size, original.stat().st_size)
+        self.assertEqual(share_identical_reviews(self.root), {peer.name: original.stat().st_size})
+        self.assertEqual(share_identical_reviews(self.root), {})
+        self.assertNotEqual(peer.stat().st_ino, original.stat().st_ino)
+        peer.write_text("independent")
+        self.assertEqual(original.read_bytes(), b'{"complete":true}\n')
+        self.assertEqual(different.read_bytes(), b'{"complete":null}\n')
 
     def test_archive_only_the_reviewed_failed_attempt(self):
         (self.root / "decision.json").unlink()

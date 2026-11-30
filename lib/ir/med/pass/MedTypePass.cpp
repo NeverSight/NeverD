@@ -23,6 +23,7 @@
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MedSourceParameterUses.h"
@@ -1084,6 +1085,139 @@ public:
   }
 };
 
+/// The width of the scalar \p Func leaves in the vector return register at
+/// every return, as its body puts it there: a floating value, a scalar
+/// load, a floating call's result, a scalar moved into the register's low
+/// lane, or one negated or made absolute by a mask; a constant's bits fit
+/// either width.  0 where a return holds what the function was entered
+/// with, what a callee or an intrinsic left, or anything else, and where
+/// the returns disagree.  A register no PHI merges where paths join holds
+/// one value on every one of them, so the walk back from a return follows
+/// any predecessor.
+template <typename FloatWidthFn, typename DefinedBytesFn>
+static uint16_t scalarLeftAtEveryReturn(
+    const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
+    const std::map<std::pair<int, int>, const MedOp *> &Defs,
+    const std::map<std::pair<int, int>, const PhiNode *> &PhiDefs,
+    const std::map<va_t, uint16_t> *CalleeFloatReturns,
+    FloatWidthFn &&FloatWidth, DefinedBytesFn &&DefinedBytes) {
+  constexpr uint16_t AnyWidth = 0xFFFF;
+  const uint64_t Register = TRI.FPReturnReg;
+  const auto Writes = [&](const MedVar &Value) {
+    return Value.Kind == MedVar::Reg && Value.Size && Value.RegOff == Register;
+  };
+  std::map<int, const MedBlock *> ById;
+  for (const MedBlock &Block : Func.Blocks)
+    ById.emplace(Block.Id, &Block);
+  // The value the register holds before op \p Index of \p Start.
+  const auto Reaching = [&](const MedBlock &Start,
+                            size_t Index) -> std::optional<MedVar> {
+    std::set<int> Visited;
+    const MedBlock *Current = &Start;
+    size_t End = Index;
+    while (Current && Visited.insert(Current->Id).second) {
+      for (size_t I = End; I-- > 0;) {
+        const MedOp &Op = Current->Ops[I];
+        if (Writes(Op.Output))
+          return Op.Output;
+        if (llvm::any_of(Op.IntrinsicOutputs, Writes) ||
+            ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
+             !callPreservesRegisterBytes(TheArch, Op.CallPreservedGPRs,
+                                         Register, sizeof(double))))
+          return std::nullopt;
+      }
+      for (const PhiNode &Phi : Current->Phis)
+        if (Writes(Phi.Output))
+          return Phi.ExceptionalEntry ? std::nullopt
+                                      : std::optional<MedVar>(Phi.Output);
+      if (Current->Preds.empty() || !Current->ExceptionalPreds.empty())
+        return std::nullopt;
+      const auto Pred = ById.find(Current->Preds.front());
+      Current = Pred == ById.end() ? nullptr : Pred->second;
+      End = Current ? Current->Ops.size() : 0;
+    }
+    return std::nullopt;
+  };
+  std::function<uint16_t(const MedVar &, int)> Width =
+      [&](const MedVar &Value, int Depth) -> uint16_t {
+    if (Value.isConst())
+      return AnyWidth;
+    if (Depth > ::neverd::limits::ir::kMedTypePassScalarLeftDepthLimit)
+      return 0;
+    const std::pair<int, int> Key{Value.Id, Value.SSAVer};
+    if (const auto Phi = PhiDefs.find(Key); Phi != PhiDefs.end()) {
+      if (Phi->second->ExceptionalEntry || Phi->second->Args.empty())
+        return 0;
+      uint16_t Joined = AnyWidth;
+      for (const auto &[Pred, Arm] : Phi->second->Args) {
+        (void)Pred;
+        const uint16_t Bytes = Width(Arm, Depth + 1);
+        if (!Bytes ||
+            (Bytes != AnyWidth && Joined != AnyWidth && Bytes != Joined))
+          return 0;
+        if (Bytes != AnyWidth)
+          Joined = Bytes;
+      }
+      return Joined;
+    }
+    if (const uint16_t Bytes = FloatWidth(Value))
+      return Bytes;
+    if (const uint16_t Bytes = scalarFPLoadElemSize(Defs, Value, 0))
+      return Bytes;
+    const auto Def = Defs.find(Key);
+    if (Def == Defs.end())
+      return 0;
+    const MedOp &Op = *Def->second;
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      return declaredFloatCallBytes(Op, TRI, CalleeFloatReturns);
+    // `xorpd` with a sign mask negates the scalar and `andpd` with one takes
+    // its magnitude; `xorps %xmm0, %xmm0` makes a zero.
+    if ((Op.Opcode == NdOp::INT_XOR || Op.Opcode == NdOp::INT_AND ||
+         Op.Opcode == NdOp::INT_OR) &&
+        Op.NumInputs == 2) {
+      if (Op.Inputs[0] == Op.Inputs[1])
+        return Op.Opcode == NdOp::INT_XOR ? AnyWidth
+                                          : Width(Op.Inputs[0], Depth + 1);
+      for (const MedVar &Input : {Op.Inputs[0], Op.Inputs[1]})
+        if (const uint16_t Bytes = Width(Input, Depth + 1);
+            Bytes == sizeof(float) || Bytes == sizeof(double))
+          return Bytes;
+      return 0;
+    }
+    if (Op.NumInputs != 1)
+      return 0;
+    if (Op.Opcode == NdOp::COPY && Op.Inputs[0].Size == Op.Output.Size)
+      return Width(Op.Inputs[0], Depth + 1);
+    // `movq %rsi, %xmm0`: the scalar's bits in the low lane, the rest zero.
+    if (Op.Opcode == NdOp::INT_ZEXT && (Op.Inputs[0].Size == sizeof(float) ||
+                                        Op.Inputs[0].Size == sizeof(double)))
+      return Op.Inputs[0].isConst() ? AnyWidth : Op.Inputs[0].Size;
+    return 0;
+  };
+  uint16_t Result = AnyWidth;
+  bool Returns = false;
+  for (const MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I < Block.Ops.size(); ++I) {
+      if (Block.Ops[I].Opcode != NdOp::RETURN)
+        continue;
+      Returns = true;
+      const std::optional<MedVar> Value = Reaching(Block, I);
+      if (!Value)
+        return 0;
+      const uint16_t Bytes = Width(*Value, 0);
+      if (Bytes == AnyWidth)
+        continue;
+      if ((Bytes != sizeof(float) && Bytes != sizeof(double)) ||
+          (Result != AnyWidth && Bytes != Result) ||
+          DefinedBytes(*Value) < Bytes)
+        return 0;
+      Result = Bytes;
+    }
+  if (!Returns)
+    return 0;
+  return Result == AnyWidth ? uint16_t{sizeof(double)} : Result;
+}
+
 static TypeRef
 inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
                 bool &ReturnViaX87, uint16_t &DefinedReturnBytes,
@@ -1785,6 +1919,21 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   }
   if (AnyFloat)
     return NdType::makeFloat(BestFloatElem ? BestFloatElem : 8);
+  // Callers read what a call to this function leaves in the vector return
+  // register, and none the integer result (settleFloatReturnsByCallers).
+  // A scalar the body leaves there at every return is then the result,
+  // though no floating operation computes it: jq's jv_number_value moves a
+  // jv's number bits there (`movq %rsi, %xmm0`), and lua_tonumberx loads
+  // its double on two paths that join before the stack check and the
+  // return.  A return that holds what the function was entered with, or
+  // what a callee left, shows none.
+  if (Func.CallersReadFloatResult && !Func.ReturnHoldsNoFloat &&
+      TRI.hasFPReturnReg())
+    if (const uint16_t Bytes = scalarLeftAtEveryReturn(
+            Func, TRI, TheArch, Defs, PhiDefs, CalleeFloatReturns,
+            [&](const MedVar &Value) { return FloatWidth(Value); },
+            DefinedBytes))
+      return NdType::makeFloat(Bytes);
   uint16_t IntSize = 0;
   // A byte or halfword zero-extended into the register is unsigned: a signed
   // return type would sign-extend it.  A 32-bit value zero-extended into a

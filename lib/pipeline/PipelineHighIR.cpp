@@ -226,6 +226,285 @@ void settleFloatReturnsByCallers(const BinaryImage &Img, PipelineResult &Result,
     }
 }
 
+/// The operations of a function that read each value, and the PHIs that
+/// merge it.
+struct ValueUses {
+  MedValueMap<llvm::SmallVector<const MedOp *, 2>> Ops;
+  MedValueMap<llvm::SmallVector<const PhiNode *, 1>> Phis;
+
+  explicit ValueUses(const MedFunc &Func) {
+    for (const MedBlock &Block : Func.Blocks) {
+      for (const PhiNode &Phi : Block.Phis)
+        for (const auto &[Pred, Arm] : Phi.Args) {
+          (void)Pred;
+          if (!Arm.isConst())
+            Phis[medValueKey(Arm)].push_back(&Phi);
+        }
+      for (const MedOp &Op : Block.Ops)
+        for (uint8_t I = 0; I < Op.NumInputs; ++I)
+          if (!Op.Inputs[I].isConst())
+            Ops[medValueKey(Op.Inputs[I])].push_back(&Op);
+    }
+  }
+};
+
+/// A body that leaves its result in the vector return register by a load
+/// or a move shows the type pass no float, which then takes an integer the
+/// body also leaves, or none: jq's jv_number_value (`movq %rsi, %xmm0`),
+/// and lua_tonumberx, which loads its double before EAX takes the flag it
+/// stores.  Their callers show more.  A direct caller certainly reads what
+/// a call leaves in that register where an operation other than a copy, a
+/// join or a bitwise mask (`andpd` for fabs) reads it, a store included, or
+/// where it is an argument that a function of this image with fixed
+/// parameters, or a routine the C library declares with fixed parameters,
+/// reads; and a caller that hands the register back as the call left it
+/// reads it where its own callers do.  Where some caller certainly reads
+/// it and none reads the integer result, the function is typed again
+/// (MedFunc::CallersReadFloatResult): it returns the scalar its body
+/// leaves at every return, where it leaves one.  The exhaustive demand
+/// (MedByteDemand) shows no such read: it counts a register nothing names
+/// as read whole wherever the caller may leave a float itself.  Only calls
+/// of the platform convention are evidence; Go's register ABI returns
+/// floats in registers of its own.
+void promoteFloatReturnsByCallers(const BinaryImage &Img,
+                                  PipelineResult &Result,
+                                  const TargetRegInfo &TRI) {
+  if (Img.Arch != Arch::X64)
+    return;
+  std::map<va_t, MedFunc *> Functions;
+  for (MedFunc &MF : Result.MedFuncs)
+    Functions.emplace(MF.Entry, &MF);
+  const auto DirectCall = [](const MedOp &Op) {
+    return Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst();
+  };
+  // Whether \p Call reads its operands as arguments: a function of this
+  // image with fixed parameters reads those its summary binds, and a
+  // routine the C library declares with fixed parameters those it declares.
+  const auto ReadsArguments = [&](const MedOp &Call) {
+    if (!DirectCall(Call) ||
+        Call.RegisterContract != CallRegisterContract::Platform)
+      return false;
+    const va_t Target = Call.Inputs[0].ConstVal;
+    if (const auto Own = Functions.find(Target); Own != Functions.end())
+      return !Own->second->IsVariadic;
+    const std::string Import = importCalleeCName(Img, Target);
+    if (Import.empty())
+      return false;
+    const libc::LibCPrototype *Prototype =
+        libc::libcPrototype(Import, Img.abiFormat());
+    return Prototype && !Prototype->Variadic;
+  };
+  const auto CertainlyRead = [&](const ValueUses &Uses, const MedVar &Left) {
+    std::set<MedValueKey> Seen;
+    std::vector<MedVar> Work{Left};
+    while (!Work.empty()) {
+      const MedVar Value = Work.back();
+      Work.pop_back();
+      if (!Seen.insert(medValueKey(Value)).second)
+        continue;
+      if (const auto Joins = Uses.Phis.find(medValueKey(Value));
+          Joins != Uses.Phis.end())
+        for (const PhiNode *Phi : Joins->second)
+          if (!Phi->ExceptionalEntry)
+            Work.push_back(Phi->Output);
+      const auto Readers = Uses.Ops.find(medValueKey(Value));
+      if (Readers == Uses.Ops.end())
+        continue;
+      for (const MedOp *Op : Readers->second)
+        switch (Op->Opcode) {
+        case NdOp::RETURN:
+          // Handed back: read where the caller's callers read it.
+          break;
+        case NdOp::COPY:
+        case NdOp::SUBBYTES:
+        case NdOp::CONCAT:
+        case NdOp::INT_ZEXT:
+        case NdOp::INT_AND:
+        case NdOp::INT_OR:
+          if (Op->Output.Size)
+            Work.push_back(Op->Output);
+          break;
+        case NdOp::INT_XOR:
+          // `xorps %xmm0, %xmm0` reads nothing of the register.
+          if (Op->Output.Size &&
+              !(Op->NumInputs == 2 && Op->Inputs[0] == Op->Inputs[1]))
+            Work.push_back(Op->Output);
+          break;
+        case NdOp::CALL:
+        case NdOp::INDIR_CALL:
+          if (Op->Inputs[0] == Value || ReadsArguments(*Op))
+            return true;
+          break;
+        default:
+          return true;
+        }
+    }
+    return false;
+  };
+
+  // The calls each function makes to the functions of this image, and the
+  // functions some caller certainly reads the vector register of.
+  std::map<va_t, std::vector<std::pair<const MedBlock *, size_t>>> CallsBy;
+  std::set<va_t> Read;
+  for (const MedFunc &Caller : Result.MedFuncs) {
+    std::optional<ValueUses> Uses;
+    std::multimap<uint32_t, MedVar> Left;
+    bool LeftIndexed = false;
+    for (const MedBlock &Block : Caller.Blocks)
+      for (size_t I = 0; I < Block.Ops.size(); ++I) {
+        const MedOp &Call = Block.Ops[I];
+        if (!DirectCall(Call) || Call.SourceCallHint ||
+            Call.RegisterContract != CallRegisterContract::Platform)
+          continue;
+        const va_t Callee = Call.Inputs[0].ConstVal;
+        if (Callee == Caller.Entry || !Functions.count(Callee))
+          continue;
+        CallsBy[Caller.Entry].push_back({&Block, I});
+        if (Read.count(Callee))
+          continue;
+        if (!LeftIndexed) {
+          LeftIndexed = true;
+          for (const MedCallClobber &Clobber : Caller.CallClobbers)
+            if (Clobber.Value.Kind == MedVar::Reg &&
+                Clobber.Value.RegOff == TRI.FPReturnReg)
+              Left.emplace(Clobber.CallSiteId, Clobber.Value);
+        }
+        std::vector<MedVar> Values;
+        if (Call.Output.Kind == MedVar::Reg &&
+            Call.Output.RegOff == TRI.FPReturnReg)
+          Values.push_back(Call.Output);
+        const auto [From, To] = Left.equal_range(Call.CallSiteId);
+        for (auto It = From; It != To; ++It)
+          Values.push_back(It->second);
+        if (Values.empty())
+          continue;
+        if (!Uses)
+          Uses.emplace(Caller);
+        if (llvm::any_of(Values, [&](const MedVar &Value) {
+              return CertainlyRead(*Uses, Value);
+            }))
+          Read.insert(Callee);
+      }
+  }
+  // What a function whose callers read its vector register hands back as
+  // a call left it, they read too.
+  std::vector<va_t> Readers(Read.begin(), Read.end());
+  while (!Readers.empty()) {
+    const va_t Reader = Readers.back();
+    Readers.pop_back();
+    const auto Calls = CallsBy.find(Reader);
+    if (Calls == CallsBy.end())
+      continue;
+    const MedFunc &Caller = *Functions.at(Reader);
+    for (const auto &[Block, I] : Calls->second) {
+      const va_t Callee = Block->Ops[I].Inputs[0].ConstVal;
+      if (!Read.count(Callee) &&
+          handsFloatRegisterBack(Caller, *Block, I, TRI, Img.Arch)) {
+        Read.insert(Callee);
+        Readers.push_back(Callee);
+      }
+    }
+  }
+  std::set<va_t> Promoted;
+  for (const va_t Entry : Read) {
+    const MedFunc &MF = *Functions.at(Entry);
+    if (!floatReturnBytes(MF) && !MF.SourceTypeHint &&
+        !MF.SourceParametersBound && !MF.CallersReadIntegerResult &&
+        !MF.CallersReadFloatResult && MF.MultiReturn.empty() &&
+        !MF.FPReturnViaX87 && !MF.ReturnsVectorRegister &&
+        !MF.ExplicitX87ReturnValue &&
+        !Result.CallFloatReturns.get().count(Entry))
+      Promoted.insert(Entry);
+  }
+  if (Promoted.empty())
+    return;
+  // No caller may read the integer result.  One that hands it back as the
+  // call left it reads it where its own callers may: unless it is promoted
+  // too, and none of those reads its integer result either.
+  std::set<va_t> IntegerRead;
+  std::map<va_t, std::set<va_t>> IntegerHandedBackBy;
+  for (const MedFunc &Caller : Result.MedFuncs) {
+    std::optional<MedByteDemand> Demand;
+    std::set<MedValueKey> HandedBack;
+    for (const MedBlock &Block : Caller.Blocks)
+      for (size_t I = 0; I < Block.Ops.size(); ++I) {
+        const MedOp &Call = Block.Ops[I];
+        if (!DirectCall(Call) || !Promoted.count(Call.Inputs[0].ConstVal) ||
+            Call.Output.Kind != MedVar::Reg ||
+            Call.Output.RegOff != TRI.IntReturnReg)
+          continue;
+        if (!Demand) {
+          Demand.emplace(TRI, medLeavesOtherRegisters(Caller));
+          // What each value is a copy, a view or a join of.
+          MedValueMap<const MedOp *> Copies;
+          MedValueMap<const PhiNode *> Joins;
+          std::vector<MedVar> Returned;
+          for (const MedBlock &Each : Caller.Blocks) {
+            for (const PhiNode &Phi : Each.Phis) {
+              Demand->define(Phi);
+              if (!Phi.ExceptionalEntry)
+                Joins[medValueKey(Phi.Output)] = &Phi;
+            }
+            for (const MedOp &Op : Each.Ops)
+              if (Op.Opcode != NdOp::RETURN) {
+                Demand->define(Op);
+                if (Op.NumInputs >= 1 && Op.Output.Size &&
+                    (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
+                     Op.Opcode == NdOp::INT_SEXT ||
+                     (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+                      Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 0)))
+                  Copies[medValueKey(Op.Output)] = &Op;
+              } else if (Op.NumInputs >= 1) {
+                Demand->handBack(Op.Inputs[0]);
+                Returned.push_back(Op.Inputs[0]);
+              }
+          }
+          Demand->settle();
+          // A value a return hands back, as it is or through copies, views
+          // and joins (`return c ? inner(p) : 0;` with one shared `ret`).
+          while (!Returned.empty()) {
+            const MedVar Value = Returned.back();
+            Returned.pop_back();
+            if (Value.isConst() ||
+                !HandedBack.insert(medValueKey(Value)).second)
+              continue;
+            if (const auto Join = Joins.find(medValueKey(Value));
+                Join != Joins.end())
+              for (const auto &[Pred, Arm] : Join->second->Args) {
+                (void)Pred;
+                Returned.push_back(Arm);
+              }
+            if (const auto Copy = Copies.find(medValueKey(Value));
+                Copy != Copies.end())
+              Returned.push_back(Copy->second->Inputs[0]);
+          }
+        }
+        const va_t Callee = Call.Inputs[0].ConstVal;
+        if (Demand->reads(Call.Output))
+          IntegerRead.insert(Callee);
+        else if (HandedBack.count(medValueKey(Call.Output)))
+          IntegerHandedBackBy[Callee].insert(Caller.Entry);
+      }
+  }
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (const auto &[Callee, By] : IntegerHandedBackBy)
+      if (!IntegerRead.count(Callee) && llvm::any_of(By, [&](va_t Hander) {
+            return !Promoted.count(Hander) || IntegerRead.count(Hander);
+          })) {
+        IntegerRead.insert(Callee);
+        Changed = true;
+      }
+  }
+  for (const va_t Entry : IntegerRead)
+    Promoted.erase(Entry);
+  for (const va_t Entry : Promoted) {
+    MedFunc &MF = *Functions.at(Entry);
+    MF.CallersReadFloatResult = true;
+    inferMedTypes(MF, Img.Arch, &Result.CallFloatReturns.get());
+  }
+}
+
 /// Whether some path to a RETURN of \p Func leaves in the vector return
 /// register what a call to a function of this image that returns no float
 /// left there (\p Lifted holds the image's functions, \p FloatReturns those
@@ -312,6 +591,7 @@ void bindFloatCallResults(const BinaryImage &Img, PipelineResult &Result) {
       !TRI.isVectorReg(TRI.fpReturnModelReg()))
     return;
   settleFloatReturnsByCallers(Img, Result, TRI);
+  promoteFloatReturnsByCallers(Img, Result, TRI);
   const auto FloatReturn = floatReturnBytes;
   std::map<va_t, uint16_t> FloatReturns = Result.CallFloatReturns;
   std::map<va_t, const MedFunc *> Lifted;
