@@ -20,11 +20,11 @@ class HighCDemandedBytes : public HighCHostExecutionTest {};
 TEST_F(HighCDemandedBytes, AConversionKeepsNoUnreadUpperHalf) {
   expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu", "-msse2"}, R"C(
 int chain(int a) {
-  long b = (long)a * 7 + 3;
-  double da = (double)(long)a, db = (double)b;
+  long long b = (long long)a * 7 + 3;
+  double da = (double)a, db = (double)b;
   double r = da * db - da;
-  long ri;
-  __builtin_memcpy(&ri, &r, 8);
+  long long ri;
+  __builtin_memcpy(&ri, &r, sizeof ri);
   return (int)(ri ^ (ri >> 32));
 }
 )C",

@@ -984,16 +984,16 @@ __attribute__((target("avx2"))) int permd(int a) {
 // so a dividend with its top bit set extended by its sign and trapped.
 TEST_F(X86_64_HighCIntrinsics, AnUnsignedDivisionGuardZeroExtends) {
   expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu"}, R"C(
-long udivide(long a, long b) __attribute__((noinline));
+long long udivide(long long a, long long b) __attribute__((noinline));
 int quotient(int a) {
-  return (int)udivide((long)(0xFFFFFFFF00000000ul ^ (unsigned)a),
-                      (long)((a & 0xFF) + 1));
+  return (int)udivide((long long)(0xFFFFFFFF00000000ull ^ (unsigned)a),
+                      (a & 0xFF) + 1);
 }
-long udivide(long a, long b) {
-  unsigned long ua = (unsigned long)a, ub = (unsigned long)b;
+long long udivide(long long a, long long b) {
+  unsigned long long ua = (unsigned long long)a, ub = (unsigned long long)b;
   if (ub == 0)
     return 0;
-  return (long)(ua / ub);
+  return (long long)(ua / ub);
 }
 )C",
                             "quotient", {"quotient", "udivide"},
