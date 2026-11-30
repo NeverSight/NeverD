@@ -6198,6 +6198,13 @@ the functions it saw. Train on inputs other than those a benchmark measures.
 
 ## Configure a test build
 
+The HighC pointer projection tests compile C that uses POSIX library
+declarations. On Windows, building `NeverDCPointerProjectionTests` or
+`NeverDLiftTests` prepares the x86_64 glibc headers and the Linux UAPI headers
+these declarations use. The two pinned Debian packages total about 4 MiB.
+Set `NEVERD_TEST_LINUX_X64_SYSROOT` to an existing x86_64 glibc sysroot for
+an offline build or to run the same target checks on another host.
+
 `NeverDInstructionFetchTests` checks warm code reuse, operand-byte changes,
 page tails, execute-only code, guest/host alias writes and bounded working-set
 eviction on checked x64 and ARM64. `NeverDMemoryLifecycleTests` adds shared-CPU
