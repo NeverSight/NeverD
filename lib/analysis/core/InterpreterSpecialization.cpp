@@ -2985,15 +2985,16 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
       bool PartialProof = false;
       if (Failed)
         return false;
-      // A manual address carrier can carry proved numeric bounds even when
-      // its complete value set is too large for finite control tuples. With
-      // discovery enabled, avoid optional range queries for manual fields
-      // that have not been nominated by a memory address.
-      bool AddressManual = Manual && !Options.DiscoverControlState;
-      if (Manual && Options.DiscoverControlState) {
+      // An address carrier can carry proved numeric bounds even when its
+      // complete value set is too large for finite control tuples. With
+      // discovery enabled, query only fields nominated by a memory address.
+      // This includes context fields: a join can otherwise discard the range
+      // before a later producer consumes the same pointer.
+      bool AddressSelected = Manual && !Options.DiscoverControlState;
+      if ((Manual || Context) && Options.DiscoverControlState) {
         if (Register) {
           const auto &Range = Options.ControlRegisters[Field];
-          AddressManual =
+          AddressSelected =
               llvm::any_of(Refinement.AddressRegisters, [&](const auto &Other) {
                 return Other.Offset == Range.Offset &&
                        Other.Bytes == Range.Bytes;
@@ -3002,13 +3003,13 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
           const auto &Slot =
               Options
                   .ControlFrameSlots[Field - Options.ControlRegisters.size()];
-          AddressManual =
+          AddressSelected =
               llvm::any_of(Refinement.AddressSlots, [&](const auto &Other) {
                 return Other.Offset == Slot.Offset && Other.Bytes == Slot.Bytes;
               });
         }
       }
-      if ((Producer || AddressManual) &&
+      if ((Producer || AddressSelected) &&
           !affineDisplacement(Ctx, Value, Root) &&
           (Single.Status == FiniteValueStatus::Unknown ||
            Single.Status == FiniteValueStatus::TooManyValues)) {
