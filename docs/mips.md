@@ -175,6 +175,13 @@ byte orders. All three published SDKs include the Mips target.
 [ELF reader change](https://github.com/NeverSight/llvm-project/pull/35) ·
 [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r23).
 
+The r24 SDK pins the x86 partial-load code generation fix and the Windows child
+process timeout fix. All three SDKs include the Mips backend. The MIPS target
+sources are identical to r23.
+[x86 code generation](https://github.com/NeverSight/llvm-project/pull/36) ·
+[Windows process handling](https://github.com/NeverSight/llvm-project/pull/37) ·
+[Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r24).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
@@ -506,6 +513,24 @@ the earlier Linux and Windows r22 builds.
 [Linux build](https://github.com/NeverSight/NeverD/actions/runs/46256460197/job/141334679890) ·
 [Windows build](https://github.com/NeverSight/NeverD/actions/runs/46256460197/job/141334679850) ·
 [Retained inputs](../scripts/fixtures/mips_relink/r22-originals.sha256).
+
+The r23-to-r24 upgrade runs the same 48 floating-point configurations and 26
+typed C++ configurations with both unwinders. The original 100 executables
+and 96 objects match the retained r23 hashes from Linux, macOS and Windows.
+The 352 program executions include 252 updates or outer-catch controls that
+match the corresponding direct r24 links byte for byte. An additional 52
+inplace requests would also change loaded exception data outside the updated
+function. Each rejection preserves the preceding output and its permissions.
+Four Linux 6.12.40 Malta boots executed 102 of the same ELF files in
+204 processes, with 4 and 64 KiB pages in both byte orders. The cases
+cover all three ABIs, o32 floating-point register modes, and both C++ unwinders.
+Another eight Release 2 boots cover Linux 4.19.249 at 4, 16 and 64 KiB and
+Linux 6.1.128 at 64 KiB. Two I6400 boots run the Release 6 programs on
+Linux 6.1.128 with 64 KiB pages. Four 32-bit Linux boots cover o32
+microMIPS Release 2 and Release 6 at 4 KiB in both byte orders. The 18
+full-system boots ran 740 processes from 230 distinct programs. Each boot
+read the page size from the guest auxiliary vector.
+[Retained r23 inputs](../scripts/fixtures/mips_relink/r23-originals.sha256).
 
 The cross-object arithmetic programs exercise their own stack, function pointer, ELF
 global pointer, 64-bit data and arguments beyond the register argument area.

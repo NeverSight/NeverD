@@ -22,7 +22,7 @@
 
 set(NEVERD_LLVM_PREBUILT_REPO "NeverSight/llvm-project"
     CACHE STRING "GitHub owner/repo that hosts the prebuilt LLVM releases")
-set(NEVERD_LLVM_PREBUILT_TAG "neverd-llvm-v23.0.0-r23"
+set(NEVERD_LLVM_PREBUILT_TAG "neverd-llvm-v23.0.0-r24"
     CACHE STRING "Release tag of the prebuilt LLVM package to download")
 set(NEVERD_LLVM_PREBUILT_BASE_URL ""
     CACHE STRING "Override the release base URL (advanced/mirror). Empty = GitHub releases")
@@ -36,15 +36,15 @@ set(NEVERD_LLVM_PREBUILT_SHA256 ""
 # Publish a new -rN tag and refresh the commit plus all three digests together.
 # A stale entry stops configure at the source boundary instead of resurfacing
 # later as a header or behavior the older package happened not to contain.
-set(NEVERD_LLVM_PREBUILT_PINNED_TAG "neverd-llvm-v23.0.0-r23")
+set(NEVERD_LLVM_PREBUILT_PINNED_TAG "neverd-llvm-v23.0.0-r24")
 set(NEVERD_LLVM_PREBUILT_PINNED_COMMIT
-    "0ccdf2738499c52055a83cc962cd71bc2356b499")
+    "57cbd6a13f0d5a926416ad79ba38318bc2498637")
 set(_NEVERD_LLVM_PIN_LINUX_X86_64
-    "69fb60d7e07cd27e06be87f0684e0b356c2bf1145078d593de60097294a9b400")
+    "611e2487b5f639e7156e8d1f68cd5581f4e1a4b554b4dc9db940f158332d54a7")
 set(_NEVERD_LLVM_PIN_MACOS_ARM64
-    "7f1358bb3cb641f8259193de46566815f78c09d96f82eab2646d3db980039e6a")
+    "f474eba9eea34034cc5c840d409af30de84fb69f36a68eab74aea7615526d58b")
 set(_NEVERD_LLVM_PIN_WINDOWS_X64
-    "2bfa3cad3f42833b44bc1b9c76f76c366ede41c536bdde925748d6264f0e89ed")
+    "7d1c0b21b6968967d0a83777f117079043a7ff391b927ac98ba87a59439c9d02")
 
 # CMake preserves cache values across source upgrades. Move old default build
 # trees to the current qualified package unless
@@ -71,7 +71,8 @@ if((NEVERD_LLVM_PREBUILT_TAG STREQUAL "neverd-llvm-v23.0.0" OR
     NEVERD_LLVM_PREBUILT_TAG STREQUAL "neverd-llvm-v23.0.0-r19" OR
     NEVERD_LLVM_PREBUILT_TAG STREQUAL "neverd-llvm-v23.0.0-r20" OR
     NEVERD_LLVM_PREBUILT_TAG STREQUAL "neverd-llvm-v23.0.0-r21" OR
-    NEVERD_LLVM_PREBUILT_TAG STREQUAL "neverd-llvm-v23.0.0-r22") AND
+    NEVERD_LLVM_PREBUILT_TAG STREQUAL "neverd-llvm-v23.0.0-r22" OR
+    NEVERD_LLVM_PREBUILT_TAG STREQUAL "neverd-llvm-v23.0.0-r23") AND
    NOT NEVERD_LLVM_PREBUILT_SHA256)
   message(STATUS
     "NeverD prebuilt LLVM: migrating previous default package to "
