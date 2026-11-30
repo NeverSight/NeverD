@@ -846,16 +846,21 @@ def qualify_named_inputs(args, build, out, profile, expected):
         (directory / "temporary").mkdir()
         env = dict(os.environ, TMPDIR="temporary", TMP="temporary", TEMP="temporary")
         same = directory / "更新 app.elf"
+        retained = directory / "retained.elf"
         for mode in MODES:
             shutil.copyfile(out / "original.elf", same)
             same.chmod(0o751)
+            retained.hardlink_to(same)
             permissions = stat.S_IMODE(same.stat().st_mode)
             for error in (None, "do not reproduce"):
                 run([neverd, "patch", same.name, "--relink=manifest.json", f"--linker-path={lld}",
                      f"--mode={mode}", "-o", same.name], error=error, cwd=directory, env=env)
                 if digest(same) != expected[mode] or stat.S_IMODE(same.stat().st_mode) != permissions:
                     raise ValueError(f"{profile.name}: {mode} same-path bytes or permissions changed")
+                if digest(retained) != expected["original"] or stat.S_IMODE(retained.stat().st_mode) != permissions:
+                    raise ValueError(f"{profile.name}: {mode} changed the retained hard link")
             same.replace(out / f"{mode}.elf")
+            retained.unlink()
         # A default-linker invocation starts in the caller's directory, then
         # runs LLD in the private copy of the original link inputs.
         if profile == Profile(profile.abi, profile.little) and lld.name in ("ld.lld", "ld.lld.exe"):

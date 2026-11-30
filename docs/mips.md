@@ -390,6 +390,8 @@ and objects. The layout selects two different `unit.o` files by their
 manifest-relative paths, including one in a sibling directory. The guest
 runner receives those executables after comparison with independent LLD
 links and a stale retry that checks their bytes and host file permissions.
+Both steps also check that a second hard link still names the original
+executable with its original permissions.
 
 Six classic R2 configurations also carry 16 MiB of initialized read-only
 data and 64 MiB of BSS. The guest reads both ends of each object, writes the
