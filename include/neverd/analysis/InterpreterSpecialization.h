@@ -497,6 +497,8 @@ struct SpecializationOptions {
   /// EntryFrameBounds; excludes restored-return, unchecked return-slot and
   /// terminal-import contracts. The invocation remains a physical raw event.
   /// Ordinary proof, execution and source APIs reject even unused declarations.
+  /// The checked x64 machine-region V4 source has a separate opt-in callback
+  /// contract for this event; it does not supply a callee implementation.
   std::vector<SpecializationX64ReturningCall> X64ReturningCalls;
   /// Raw-only supplemental code domain. Requires explicit nonfaulting,
   /// CET-disabled x64 state and an eight-byte entry RSP root. Ordinary domains

@@ -65,6 +65,129 @@ protected:
   }
 };
 
+TEST_F(InterpreterMachineRegionSourceTest,
+       ReturningCallEffectCommitsAndReloadsPhysicalState) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "returning-call source execution requires clang";
+  // LEA RSP,[RSP-40]; CALL RAX; LEA RSP,[RSP+40]; RET; unreachable JMP RAX.
+  // The outgoing call area cannot overlap the entry return slot.
+  auto Image = loadRegion({0x48, 0x8d, 0x64, 0x24, 0xd8, 0xff, 0xd0, 0x48, 0x8d,
+                           0x64, 0x24, 0x28, 0xc3, 0xff, 0xe0});
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  auto Options = regionOptions(Entry + 13, ExitKind::Jump);
+  Options.EntryFrameBounds = SpecializationEntryFrameBounds{-64, 64};
+  Options.EntryReturnSlot = SpecializationFrameSlot{0, 8};
+  Options.X64ReturningCalls = {
+      {1, Entry + 5, SpecializationX64CallProfile::ConditionalNormalReturnV1,
+       32}};
+  Options.UndefinedModel = SpecializationUndefinedModel::FreshScalarV1;
+  Options.X64FlagsProfile = InterpreterMachineStateProfile::KernelX64NoFaultV1;
+  Options.X64MXCSRMask = 0xffff;
+  const auto Result = specializeBinaryInterpreter(*Image, Entry, Options);
+  ASSERT_TRUE(Result.complete()) << Result.Diagnostic;
+  ASSERT_EQ(Result.ReturningCalls.size(), 1u);
+  auto Refused = wrapInterpreterMachineRegionChoiceSourceX64V4(Result, Options);
+  EXPECT_FALSE(bool(Refused));
+  if (!Refused)
+    llvm::consumeError(Refused.takeError());
+  InterpreterMachineRegionSourceOptions SourceOptions;
+  SourceOptions.ReturningCallEffectV1 = true;
+  auto ChangedOptions = Options;
+  ChangedOptions.X64ReturningCalls.front().OutgoingBytes += 8;
+  auto Stale = wrapInterpreterMachineRegionChoiceSourceX64V4(
+      Result, ChangedOptions, SourceOptions);
+  EXPECT_FALSE(bool(Stale));
+  if (!Stale)
+    llvm::consumeError(Stale.takeError());
+  auto Wrapped = wrapInterpreterMachineRegionChoiceSourceX64V4(Result, Options,
+                                                               SourceOptions);
+  ASSERT_TRUE(bool(Wrapped)) << llvm::toString(Wrapped.takeError());
+  ASSERT_TRUE(Wrapped->ReturningCallEffectABI.has_value());
+  ASSERT_EQ(Wrapped->ReturningCalls.size(), 1u);
+  EXPECT_EQ(Wrapped->ReturningCalls[0].Original.Origin.Address, Entry + 5);
+  auto COFF = wrapInterpreterMachineRegionChoiceSourceX64V4(
+      Result, Options, SourceOptions, BinaryFormat::COFF);
+  ASSERT_TRUE(bool(COFF)) << llvm::toString(COFF.takeError());
+  ASSERT_TRUE(COFF->ReturningCallEffectABI.has_value());
+  const auto &Parameters = COFF->ReturningCallEffectABI->Parameters;
+  ASSERT_EQ(Parameters.size(), 3u);
+  EXPECT_EQ(Parameters[0].Location.RegisterOffset, x86reg::RCX);
+  EXPECT_EQ(Parameters[1].Location.RegisterOffset, x86reg::RDX);
+  EXPECT_EQ(Parameters[2].Location.RegisterOffset, x86reg::R8);
+  Wrapped->Source.Function.Name = "generic_machine_region";
+  const std::map<va_t, SourceFunctionTypeHint> Callees{
+      {kX64ReturningCallEffectSourceAddress, *Wrapped->ReturningCallEffectABI}};
+  const std::map<va_t, std::string> Names{{kX64ReturningCallEffectSourceAddress,
+                                           kX64ReturningCallEffectSourceName}};
+  emitAndRun(Wrapped->Source, R"C(
+static uint64_t expected_target;
+static unsigned calls;
+void neverd_x64_returning_call_effect_v1(void *bytes, uint64_t target,
+                                          uint64_t original_call_pc) {
+  state_t *s=(state_t *)bytes;
+  uint64_t pushed=0;
+  memcpy(&pushed,(void *)(uintptr_t)s->gpr[4],8);
+  if(target!=expected_target || original_call_pc!=UINT64_C(0x140001005) ||
+     pushed!=UINT64_C(0x140001007))abort();
+  ++calls;
+  s->gpr[4]+=8;
+  s->gpr[0]=UINT64_C(0x8765432100abcdef);
+  s->gpr[10]=UINT64_C(0xfedcba9876543210);
+  s->flags=UINT64_C(0x42);
+  s->xmm[0][0]=UINT64_C(0x123456789abcdef0);
+  s->xmm[0][1]=UINT64_C(0x0fedcba987654321);
+}
+int main(void) {
+  for(unsigned trial=0;trial<4;++trial) {
+    _Alignas(16) unsigned char stack[256],want_stack[256];
+    state_t state,want;
+    memset(&state,0,sizeof(state));
+    for(unsigned i=0;i<256;++i)stack[i]=(unsigned char)(trial*17+i);
+    for(unsigned i=0;i<16;++i) {
+      state.gpr[i]=UINT64_C(0x9000000000000000)+trial*100+i;
+      state.xmm[i][0]=UINT64_C(0x1020304050607080)+i;
+      state.xmm[i][1]=UINT64_C(0x8070605040302010)-i;
+    }
+    state.flags=2;
+    state.mxcsr=0x1f80;
+    state.gpr[4]=(uintptr_t)(stack+128);
+    expected_target=UINT64_C(0x14000f000)+trial;
+    state.gpr[0]=expected_target;
+    uint64_t outer=UINT64_C(0x14000e000)+trial;
+    memcpy(stack+128,&outer,8);
+    want=state;memcpy(want_stack,stack,sizeof(stack));
+    uint64_t fallthrough=UINT64_C(0x140001007);
+    memcpy(want_stack+80,&fallthrough,8);
+    want.gpr[4]+=8;
+    want.gpr[0]=UINT64_C(0x8765432100abcdef);
+    want.gpr[10]=UINT64_C(0xfedcba9876543210);
+    want.flags=UINT64_C(0x42);
+    want.xmm[0][0]=UINT64_C(0x123456789abcdef0);
+    want.xmm[0][1]=UINT64_C(0x0fedcba987654321);
+    want.pc=outer;want.kind=3;
+    unsigned before=calls;
+    if(generic_machine_region(MACHINE_ARG(&state)))return 1;
+    if(calls!=before+1)return 2;
+    if(memcmp(&state,&want,sizeof(state)))return 3;
+    if(memcmp(stack,want_stack,sizeof(stack)))return 4;
+  }
+  return 0;
+}
+)C",
+             R"C(
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+typedef struct {
+  uint64_t gpr[16],flags,queries,count,cursor,xmm[16][2],pc,kind;
+  uint64_t choices,choice_count,choice_cursor,fsbase,gsbase,mxcsr;
+} state_t;
+_Static_assert(sizeof(state_t)==480,"returning-call state layout");
+void neverd_x64_returning_call_effect_v1(void *,uint64_t,uint64_t);
+)C",
+             nullptr, true, true, BinaryFormat::ELF, {}, {}, &Callees, &Names);
+}
+
 TEST_F(InterpreterMachineRegionSourceTest, TransfersPreservePhysicalState) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "region source execution requires clang";
