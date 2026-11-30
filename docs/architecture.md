@@ -22431,6 +22431,13 @@ entire translated access interval misses that cell, including modular
 wraparound. Other stores keep the ordinary symbolic alias proof. These bounds
 come from predecessor proofs, never from observed runtime addresses.
 
+Numeric control-field ranges also require a proof on every incoming edge with
+the same field and mask. A moving join endpoint widens through the highest bit
+where the old and incoming endpoints differ, retaining their common high
+prefix. This converges within the carrier width without expanding a narrow
+high-address interval toward zero. The range constrains the rebuilt node; it
+does not itself authorize a memory effect or establish frame separation.
+
 Current saved frame-address cells reuse this per-write separation proof. Successful proofs retain their materialized bytes and affine relations across ordinary or conditional writes. Later overlapping writes still invalidate those relations. Each cell is checked independently; no interval between accepted cells becomes protected, and no observation supplies a new alias premise.
 
 `MaxFrameOffsetNormalizationWorkPerProof` defaults to zero. When enabled, an incomplete cold frame-offset query may use the existing exact MBA derivation to prove a 64-bit offset against the identical root, retaining the original operations. Alone, this supplies no reachability or memory-ownership fact and cannot populate the finite-domain cache. Each attempt charges one unit per uncached readability-prefix node, operand edge and 64-bit constant limb, plus reported MBA measurement work, to both this limit and `MaxOperations`. Failed attempts remain charged. Internal traversals, rebuilding and sample defect checks are not separately metered; the final `MaxSymbolicNodes` check gates publication, not peak allocation. If exact normalization changes the expression without exposing a structural offset, the ordinary frame prover retries once with a fresh encoding, the same predicate, root and solver settings, and the existing cumulative query and node limits. The retry disables normalization. Completed enumeration or proved excess cardinality can populate the original query cache through the exact expression equality, retaining its constant-bias translation. Algebraic offsets alone and incomplete retries cannot populate finite domains.
