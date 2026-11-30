@@ -16,6 +16,8 @@ A file may have an arbitrary name when its bytes contain a GGUF header. A packag
 
 ## Reading the report
 
+Package-relative paths use UTF-8 and `/` separators on every host. A tensor backed by an external ONNX file uses the same path as its entry in `members`.
+
 | Field or view | Evidence |
 | --- | --- |
 | `artifacts` | Source identity, format, file size, and format-specific directory details. GGUF includes byte order, version, alignment and a SHA-256 of the serialized directory through `directory_end`. Safetensors includes a hash of its JSON header. |
