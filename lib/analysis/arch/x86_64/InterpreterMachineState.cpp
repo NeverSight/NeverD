@@ -64,6 +64,7 @@ struct MachineRegionSourcePlan {
   std::map<va_t, va_t> PendingTraps;
   std::set<va_t> OuterReturns;
   bool ArchitecturalChoices = false;
+  bool BoundOperations = false;
   bool ReturningCallEffect = false;
   const SpecializationOptions *SegmentedMemory = nullptr;
   const SpecializationOptions *PageGlobal = nullptr;
@@ -1304,7 +1305,7 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
                    InterpreterMachineStateLayout Layout,
                    bool CPUQueryTape = false, bool VectorState = false,
                    const MachineRegionSourcePlan *Region = nullptr) {
-  const uint64_t OperationLimit = Region && Region->ArchitecturalChoices
+  const uint64_t OperationLimit = Region && Region->BoundOperations
                                       ? Region->MaxChoiceSourceOperations
                                       : UINT64_MAX;
   uint64_t RemainingOperations = OperationLimit;
@@ -1974,7 +1975,11 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     const SpecializationResult &Result, const SpecializationOptions &Expected,
     const InterpreterMachineRegionSourceOptions &SourceOptions,
     BinaryFormat SourceFormat, MachineRegionSourceVersion Version) {
-  const bool ArchitecturalChoices = Version != MachineRegionSourceVersion::Base;
+  const bool SelectedV4 =
+      Version == MachineRegionSourceVersion::ChoiceV4 &&
+      Expected.UndefinedModel == SpecializationUndefinedModel::SelectedLowIR;
+  const bool ArchitecturalChoices =
+      Version != MachineRegionSourceVersion::Base && !SelectedV4;
   const bool PageGlobal = Version == MachineRegionSourceVersion::ChoiceV3;
   const bool MXCSR = Version == MachineRegionSourceVersion::ChoiceV4;
   const bool SegmentedMemory =
@@ -2009,6 +2014,7 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     return invalid("machine-region source requires authenticated exits");
   MachineRegionSourcePlan Plan;
   Plan.ArchitecturalChoices = ArchitecturalChoices;
+  Plan.BoundOperations = Version != MachineRegionSourceVersion::Base;
   Plan.ReturningCallEffect = SourceOptions.ReturningCallEffectV1;
   if (!Expected.EntryFrameExcludedObjects.empty() ||
       !Expected.EntryFrameLoadedObjects.empty() ||
@@ -2098,6 +2104,8 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     Wrapped.StateABI = "x64-machine-region-choice-state-v1";
     Wrapped.StateBytes = sizeof(InterpreterMachineRegionChoiceStateX64V1);
   }
+  if (SelectedV4)
+    Wrapped.StateABI += "-selected-lowir";
   if (Wrapped.ReturningCallEffectABI)
     Wrapped.StateABI += "-returning-call-effect-v1";
   return Wrapped;

@@ -314,6 +314,12 @@ wrapInterpreterMachineRegionChoiceSourceX64V3(
 /// source reads its current guest stack word, advances RSP by eight, and
 /// reports that target as a Return exit. Unused declared machine exits need
 /// not create a separate source exit in this case.
+/// The expected raw receipt may select FreshScalarV1 with runtime choice
+/// records or SelectedLowIR with only its fixed LowIR values. The latter
+/// refuses architectural-value productions, leaves the V4 choice fields
+/// unused, and appends "-selected-lowir" to StateABI. Both models retain the
+/// complete choice-source operation budget. Neither proves native undefined
+/// choices or an ordinary function ABI.
 llvm::Expected<InterpreterMachineRegionSource>
 wrapInterpreterMachineRegionChoiceSourceX64V4(
     const SpecializationResult &Result, const SpecializationOptions &Expected,

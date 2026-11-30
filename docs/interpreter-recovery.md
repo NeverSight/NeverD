@@ -754,3 +754,9 @@ Choice-source guards share exhaustion and mismatch writeback blocks, retaining e
 The overload taking `InterpreterMachineRegionSourceOptions` permits `StopBeforeTraps = true`. It retains the same 432-byte layout and emits `TrapPending` (4), with `PC` naming the original trap and all supported state immediately before that instruction. Earlier guest effects remain; the trap itself, exception-frame creation, handler execution and resumption are not performed. The default overload still refuses trap declarations, including unused ones. Exact trap identity and audit metadata remain authenticated by the raw-region owner; this option supplies no new architectural evidence. Query and alignment stops keep their existing statuses and state contracts.
 
 Validated regions also retain canonical dynamic `RequireAligned` operations. Both C backends keep their fail-fast guards; a violated instruction-alignment requirement supplies neither committed state nor exception continuation. Ordinary machine wrappers keep their existing restrictions.
+
+<!-- i18n-section: machine-region-selected-lowir-v4 -->
+
+## Selected undefined values in V4 region source
+
+V4 also accepts a raw receipt using `SelectedLowIR`. It lowers only the fixed implementation values already selected in that residual, refuses architectural-value productions, and leaves the V4 choice tape unused. `StateABI` gains `-selected-lowir` before any returning-call suffix, and the same complete operation limit applies. The optional returning-call callback still belongs to the caller and must implement the declared normal-return relation. This source model does not represent every possible processor choice; a native-equivalence claim needs independent evidence that the selected values are admissible or unobservable. Both C backends test state and choice-cursor behavior at O0/O2.
