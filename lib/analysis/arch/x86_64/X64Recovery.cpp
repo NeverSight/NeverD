@@ -656,20 +656,35 @@ bool isCetDisabledProjection(const SpecializationInstruction &Insn) {
     return false;
   const auto &Op = Insn.Ops.front();
   if (Op.MemoryOrdering != NdMemoryOrdering::None ||
-      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      (Read && (Op.Opcode != NdOp::NOP || Op.Output.Size || Op.NumInputs)) ||
+      !x86cet::canonicalEncoding(Insn.NativeBytes,
+                                 Read ? x86cet::Operation::Read
+                                      : x86cet::Operation::Increment))
     return false;
-  // Preserve the strict lifter's opaque intrinsic result. It is never
-  // executed: this profile faults before any architectural state update.
-  if (Read ? (Op.Opcode != NdOp::NOP || Op.Output.Size || Op.NumInputs)
-           : (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 1 ||
-              Op.Output != NdVar::reg(x86reg::RAX, 8) ||
-              !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 2 ||
-              Op.Inputs[0].Offset !=
-                  static_cast<uint64_t>(Intrinsic::CetIncSsp)))
+  if (Read)
+    return true;
+  // The trap keeps the strict lifter's operations, which this profile never
+  // executes: it faults before any architectural state update. Lift the bytes
+  // again so the operations are the ones the encoded instruction has, its
+  // register operand included, whatever shape the lifter gives them.
+  Decoder Decode;
+  Decode.init(Arch::X64);
+  Decode.setStrict(true);
+  DecodedInsn Native{};
+  if (!Decode.decodeOneForLift(Insn.NativeBytes.data(), Insn.NativeBytes.size(),
+                               Insn.Origin.Address, Native) ||
+      Native.Size != Insn.NativeBytes.size() ||
+      (Native.Id != X86_INS_INCSSPD && Native.Id != X86_INS_INCSSPQ))
     return false;
-  return x86cet::canonicalEncoding(Insn.NativeBytes,
-                                   Read ? x86cet::Operation::Read
-                                        : x86cet::Operation::Increment);
+  std::vector<LowOp> Expected;
+  try {
+    Decode.liftToLow(Native, Expected);
+  } catch (const UnliftedInstruction &) {
+    return false;
+  }
+  return lowUndefinedOperationDigest(Expected) ==
+         Insn.UndefinedEffects.OperationDigest;
 }
 
 bool bindCetDisabledPreservedState(SpecializationInstruction &Insn) {
