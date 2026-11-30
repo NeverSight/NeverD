@@ -9740,6 +9740,9 @@ double into XMM0: the function must not be typed as returning the double.
 `AFloatReadThroughAWrapperKeepsItsFunctionFloat` keeps a function's double
 where the only read of it follows a call to a wrapper that jumps to the
 function, beside another caller that tests its integer.
+`AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
+where a wrapper returns its integer through a join with a zero and a caller
+tests the wrapper's integer.
 `AReturnAfterAnImportCallHoldsNoEarlierFloat` checks that a `double`
 function's return after an import call is no copy of the double it loaded
 before the call.

@@ -3637,6 +3637,50 @@ TEST(SysVCallContract, AFloatLoadStaysNoResultWhereCallersShowOtherwise) {
   EXPECT_EQ(Source.find("\ndouble inner("), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat) {
+  // inner loads *p into XMM0 and sets EAX to 1.  outer returns inner(p)
+  // where c is set and 0 otherwise, through one shared return, so its
+  // result is a join of inner's integer and the zero; reader tests outer's
+  // EAX, which reads inner's integer, though xreader reads its double.
+  constexpr va_t Inner = Text, Outer = Text + 0x10, Reader = Text + 0x30,
+                 XReader = Text + 0x50;
+  const std::vector<uint8_t> Code = {
+      0xF2, 0x0F, 0x10, 0x07,             // inner: movsd xmm0, [rdi]
+      0xB8, 0x01, 0x00, 0x00, 0x00,       // mov eax, 1
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x08,             // outer: sub rsp, 8
+      0x31, 0xC0,                         // xor eax, eax
+      0x85, 0xF6,                         // test esi, esi
+      0x74, 0x05,                         // je done
+      0xE8, 0xE1, 0xFF, 0xFF, 0xFF,       // call inner
+      0x48, 0x83, 0xC4, 0x08,             // done: add rsp, 8
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x48, 0x83, 0xEC, 0x08,       // reader: sub rsp, 8
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call outer
+      0x85, 0xC0,                   // test eax, eax
+      0x0F, 0x95, 0xC0,             // setne al
+      0x0F, 0xB6, 0xC0,             // movzx eax, al
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x08,       // xreader: sub rsp, 8
+      0xE8, 0xA7, 0xFF, 0xFF, 0xFF, // call inner
+      0xF2, 0x0F, 0x2C, 0xC0,       // cvttsd2si eax, xmm0
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3};                        // ret
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Inner, "inner"},
+                                           {Outer, "outer"},
+                                           {Reader, "reader"},
+                                           {XReader, "xreader"}},
+                                          {});
+  const std::string Source = liftEntries(Img, {Inner, Outer, Reader, XReader});
+  EXPECT_EQ(Source.find("\ndouble inner("), std::string::npos) << Source;
+}
+
 TEST(SysVCallContract, AReturnAfterAnImportCallHoldsNoEarlierFloat) {
   // mixed loads *p into XMM0 and returns it, but where q is 0 it returns
   // after calling ext, an import that leaves XMM0 as it likes; use reads

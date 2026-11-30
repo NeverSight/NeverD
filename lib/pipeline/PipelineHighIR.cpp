@@ -435,18 +435,49 @@ void promoteFloatReturnsByCallers(const BinaryImage &Img,
           continue;
         if (!Demand) {
           Demand.emplace(TRI, medLeavesOtherRegisters(Caller));
+          // What each value is a copy, a view or a join of.
+          MedValueMap<const MedOp *> Copies;
+          MedValueMap<const PhiNode *> Joins;
+          std::vector<MedVar> Returned;
           for (const MedBlock &Each : Caller.Blocks) {
-            for (const PhiNode &Phi : Each.Phis)
+            for (const PhiNode &Phi : Each.Phis) {
               Demand->define(Phi);
+              if (!Phi.ExceptionalEntry)
+                Joins[medValueKey(Phi.Output)] = &Phi;
+            }
             for (const MedOp &Op : Each.Ops)
-              if (Op.Opcode != NdOp::RETURN)
+              if (Op.Opcode != NdOp::RETURN) {
                 Demand->define(Op);
-              else if (Op.NumInputs >= 1) {
+                if (Op.NumInputs >= 1 && Op.Output.Size &&
+                    (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
+                     Op.Opcode == NdOp::INT_SEXT ||
+                     (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+                      Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 0)))
+                  Copies[medValueKey(Op.Output)] = &Op;
+              } else if (Op.NumInputs >= 1) {
                 Demand->handBack(Op.Inputs[0]);
-                HandedBack.insert(medValueKey(Op.Inputs[0]));
+                Returned.push_back(Op.Inputs[0]);
               }
           }
           Demand->settle();
+          // A value a return hands back, as it is or through copies, views
+          // and joins (`return c ? inner(p) : 0;` with one shared `ret`).
+          while (!Returned.empty()) {
+            const MedVar Value = Returned.back();
+            Returned.pop_back();
+            if (Value.isConst() ||
+                !HandedBack.insert(medValueKey(Value)).second)
+              continue;
+            if (const auto Join = Joins.find(medValueKey(Value));
+                Join != Joins.end())
+              for (const auto &[Pred, Arm] : Join->second->Args) {
+                (void)Pred;
+                Returned.push_back(Arm);
+              }
+            if (const auto Copy = Copies.find(medValueKey(Value));
+                Copy != Copies.end())
+              Returned.push_back(Copy->second->Inputs[0]);
+          }
         }
         const va_t Callee = Call.Inputs[0].ConstVal;
         if (Demand->reads(Call.Output))

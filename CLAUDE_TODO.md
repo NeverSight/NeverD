@@ -153,7 +153,7 @@ typed call argument printed.
   returned value of 35 images' functions whose newest return-register write
   sat two blocks above the return (Ada's `return 3`, Rust's `write_fmt`
   error, Go's `internal/abi.Name.Name` pointer), and `9a3c03a644` keeps the
-  code after gawk's own `err` calls in HighC and LLVM C. The next commit
+  code after gawk's own `err` calls in HighC and LLVM C. `cb57f42c32`
   stopped casting arguments of the special members GCC's MinGW C++ probes
   define (`CleanupCounter_ctor`) to the MSVC synthetic `this` record nothing
   declared. Of the 608 images, 541 outputs compile; 63 of the 67 others are
@@ -180,8 +180,8 @@ typed call argument printed.
   parameters, MSVC variadic) and 6 armv7 Linux units read against x86-64
   glibc headers (no armhf ones are installed).
 - A `double` function that returns, on one path, what an import call left
-  in XMM0 prints that return as unknown since the next commit after
-  `31c8052928` (it printed the double loaded before the call). The import
+  in XMM0 prints that return as unknown since `6113026ba9` (it printed the
+  double loaded before the call). The import
   hands its XMM0 back as the function's result, so binding the call's result
   as a double (as `promoteFloatCallResult` does for typed callees) would
   print `return ext();`.
@@ -193,6 +193,39 @@ typed call argument printed.
   conversion (`CleanupCounter_ctor(&var_m1C, 1)` in the MinGW C++ probes):
   the compile check passes `-Wno-error=int-conversion`, so it is counted as
   compiling.
+- Spurious parameters make most call-argument placeholders: about 401 of
+  bash's 455 placeholders are call arguments. Two root causes seen so far,
+  both in the System V entry-read summary (`CallRegisterEffects`):
+  - an alignment push reads the register it pushes: `termsig_handler`'s
+    `push %r8` at 0xa029b (the slot is dropped by `leave`) makes R8 a fifth
+    parameter, so RSI..RCX become parameters too, and callers that hand
+    their registers on (`sh_chkwrite`) inherit them;
+  - a byte write then a wider read under a mask: `set_signal_handler`'s
+    `sete %dl` ... `and %edx,%eax` at 0x9c0e2, where EAX is 0 or 1, reads
+    EDX's upper bytes as entered and makes RDX a third parameter.
+  Survey the roots over the corpus before fixing (one cause per commit);
+  an alignment push is a real read where the slot is loaded or popped,
+  escapes, is a stack argument of a call made while it is on top, or the
+  function is variadic.
+- LLVM C still computes lua's math with zero: `call0 = (luaL_checknumber(
+  arg0, 1), (uint64_t)0); call172 = sin(v1);`. On the LLVM route
+  `recoverVectorReturnFromCallers` types `lua_tonumberx` as returning the
+  whole XMM0 (`uint64_t __attribute__((vector_size(16)))`), the float
+  promotion skips vector returns, so `luaL_checknumber` stays void, and LLVM
+  C spells a void callee's used result as 0 (`LLVMCWriter::callResult`).
+  The HighC route runs `recoverPackedScalarReturnFromCallers` and the
+  promotion; the LLVM route (`PipelinePatchLift.cpp`) runs neither the
+  packed-scalar pass nor sees the scalar the body loads.
+- Guards of `31c8052928`/`6113026ba9` without a failing test:
+  `promoteFloatReturnsByCallers`' argument reads exclude variadic image
+  functions, unknown imports and indirect calls; `lowerReturn`'s clobber
+  checks in `agreedByPredecessors` and on the chain of single predecessors
+  (only the return block's own check is proved, by
+  `AReturnAfterAnImportCallHoldsNoEarlierFloat`).
+- `6113026ba9` turned Rust's AArch64 Darwin `Arc::drop_slow` return of the
+  pointer it passed to `dispatch_release` into an unknown result; the
+  function returns nothing (`dispatch_release` is declared void, the other
+  path tail-calls `free`), so the return contracts should make it void.
 - MSVC's ARM32 `xframe_eh_dll` SEH filters (4 images) return a placeholder:
   the filter sets r0 to EXCEPTION_EXECUTE_HANDLER and calls a counter that
   leaves r0 alone, and only x64 summarizes which registers a callee writes

@@ -6046,8 +6046,9 @@ operation other than a copy, a join or a bitwise mask, a store included, or
 an argument that a function of this image with fixed parameters, or a
 routine the C library declares with fixed parameters, reads; a caller that
 hands the register back reads it where its own callers do. A caller that
-hands the integer result back reads it where its callers may, unless it is
-promoted too. A return that holds what the function was entered with, or
+hands the integer result back, as it came or through copies, views and
+joins (`return c ? inner(p) : 0;` with one shared `ret`), reads it where its
+callers may, unless it is promoted too. A return that holds what the function was entered with, or
 what a callee or an intrinsic left, shows no float, and only calls of the
 platform convention are evidence. The exhaustive demand counts a register
 nothing names as read whole wherever the caller may leave a float itself,
