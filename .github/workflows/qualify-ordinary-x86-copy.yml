@@ -1,0 +1,27 @@
+name: Verify native x86 overlapping data copies with 16-bit addresses
+on:
+  push:
+    branches: [codex/qualify-rep-address-size-cb57f42c3241]
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/qualify-ordinary-x86-copy
+      - name: Install the native 32-bit C development libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gcc-multilib
+      - name: Compare every byte after native copies on this runner
+        run: python3 -B .github/scripts/qualify-ordinary-x86-copy/check.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: ordinary-copy-address-sizes
+          path: observations/
+          if-no-files-found: ignore
