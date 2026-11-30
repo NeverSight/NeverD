@@ -145,12 +145,15 @@ Proof reachingSigners(const LowFunc &CFG,
                   Slot = 0;
                   break;
                 }
-                if (Write.ByteRegister &&
-                    (!Whole || Write.CompletedSigningSlot == Slot)) {
-                  Byte = Whole ? 0 : unsigned(uint64_t(Slot) - uint64_t(At));
-                  R = *Write.ByteRegister;
-                  Slot = 0;
-                  break;
+                if (Write.ByteRegister) {
+                  const auto Lane = Whole ? Write.signingWitness(Slot)
+                                          : std::optional(unsigned(Slot - At));
+                  if (Lane) {
+                    Byte = *Lane;
+                    R = *Write.ByteRegister;
+                    Slot = 0;
+                    break;
+                  }
                 }
               }
               Result.Unknown = true;
