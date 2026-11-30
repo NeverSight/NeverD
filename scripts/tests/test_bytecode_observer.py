@@ -306,16 +306,21 @@ int main(void) {
         report = json.loads((self.root / 'result').read_text())
         report['functions'][0]['calls'][0]['string'] = 'name*/injected'
         (self.root / 'result').write_text(json.dumps(report))
-        source = 'uint64_t decode_loop(void *state) {\n    return 17;\n}\n'
-        (self.root / 'source.c').write_text(source)
-        proc = subprocess.run([ENGINE, '--annotate-c', str(self.root / 'source.c'),
-                               str(self.root / 'result'), str(self.root / 'annotated.c')],
-                              capture_output=True, text=True, timeout=15)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        output = (self.root / 'annotated.c').read_text()
-        self.assertTrue(output.endswith(source))
-        self.assertNotIn('name*/injected', output)
-        self.assertIn('name* /injected', output)
+        for endings in [(b'\n', b'\n', b'\n'), (b'\r\n', b'\r\n', b'\r\n'),
+                        (b'\r\n', b'\n', b''), (b'\n', b'\r\n', b'')]:
+            with self.subTest(endings=endings):
+                source = (b'uint64_t decode_loop(void *state) {' + endings[0] +
+                          b'    return 17;' + endings[1] + b'}' + endings[2])
+                (self.root / 'source.c').write_bytes(source)
+                proc = subprocess.run(
+                    [ENGINE, '--annotate-c', str(self.root / 'source.c'),
+                     str(self.root / 'result'), str(self.root / 'annotated.c')],
+                    capture_output=True, text=True, timeout=15)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                output = (self.root / 'annotated.c').read_bytes()
+                self.assertTrue(output.endswith(source))
+                self.assertNotIn(b'name*/injected', output)
+                self.assertIn(b'name* /injected', output)
 
     def test_big_endian_register_projection(self):
         self.language['byte_order'] = 'big'
