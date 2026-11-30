@@ -10,12 +10,15 @@
 //===----------------------------------------------------------------------===//
 
 #ifdef NEVERD_RISCV_ZCB_FIELD
-NEVERD_RISCV_ZCB_FIELD(MemoryGroup, 4)
+NEVERD_RISCV_ZCB_FIELD(MemoryMask, 0xe003)
+NEVERD_RISCV_ZCB_FIELD(MemoryForm, 0x8000)
 NEVERD_RISCV_ZCB_FIELD(LoadByte, 0)
 NEVERD_RISCV_ZCB_FIELD(LoadHalf, 1)
 NEVERD_RISCV_ZCB_FIELD(StoreByte, 2)
 NEVERD_RISCV_ZCB_FIELD(StoreHalf, 3)
-NEVERD_RISCV_ZCB_FIELD(Multiply, 2)
+NEVERD_RISCV_ZCB_FIELD(ArithmeticMask, 0xfc43)
+NEVERD_RISCV_ZCB_FIELD(ArithmeticForm, 0x9c41)
+NEVERD_RISCV_ZCB_FIELD(UnaryBit, 0x0020)
 // Canonical LOAD/STORE funct3 fields.
 NEVERD_RISCV_ZCB_FIELD(Byte, 0)
 NEVERD_RISCV_ZCB_FIELD(Half, 1)
@@ -31,7 +34,7 @@ NEVERD_RISCV_ZCB_UNARY(1, Profile.Zbb, opcode::SextB)
 NEVERD_RISCV_ZCB_UNARY(2, Profile.Zbb,
                        RV64 ? opcode::ZextHRV64 : opcode::ZextHRV32)
 NEVERD_RISCV_ZCB_UNARY(3, Profile.Zbb, opcode::SextH)
-NEVERD_RISCV_ZCB_UNARY(4, RV64 &&Profile.Zba, opcode::AddUW)
+NEVERD_RISCV_ZCB_UNARY(4, (RV64 && Profile.Zba), opcode::AddUW)
 NEVERD_RISCV_ZCB_UNARY(5, true, 0xfff04013) // xori rd,rd,-1
 #undef NEVERD_RISCV_ZCB_UNARY
 #endif
