@@ -1767,6 +1767,13 @@ if(MSVC)
   set_source_files_properties(core/ObjCCallHintTests.cpp PROPERTIES
     COMPILE_OPTIONS /bigobj)
 endif()
+set(NEVERD_OBJC_TEST_CLANG_EXECUTABLE "${NEVERD_TEST_CLANG_EXECUTABLE}" CACHE FILEPATH
+  "Clang driver for native Objective-C projection fixtures and their C++ callers")
+if(NEVERD_OBJC_TEST_CLANG_EXECUTABLE)
+  set_property(SOURCE sdk/ObjCSourceProjectionTests.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS NEVERD_OBJC_TEST_CLANG="${NEVERD_OBJC_TEST_CLANG_EXECUTABLE}")
+endif()
+
 add_neverd_unittest(NeverDObjCSourceCallTests
   ../loader/SwiftOpaqueValueEffectTests.cpp
   ../loader/SwiftValueWitnessCallTests.cpp
