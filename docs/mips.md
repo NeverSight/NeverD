@@ -775,7 +775,9 @@ handler, which returns 181 after the section update. The same change affects
 loaded exception data outside the function. The inplace update rejects it
 and preserves the previous output. Each configuration runs with the GNU
 libsupc++ personality and both the fork's libunwind and GNU libgcc. Both
-layouts keep glibc's local entry symbol at its original address.
+layouts keep glibc's local entry symbol at its original address. The C++
+fixture requests a 64 KiB Linux page layout for both modes, including when
+the original executable was produced by an earlier fork release.
 
 The r19-to-r20 C++ upgrade also runs all 26 configurations. In the 12 classic
 configurations, the r19 caller, runtime and original ELF can be retained for
