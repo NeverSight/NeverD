@@ -26,6 +26,21 @@ class ArchiveReportsTest(unittest.TestCase):
             (self.root / name).write_bytes(data)
         (self.root / "decision.json").write_text('{"complete":true}\n')
 
+    def test_archive_only_the_reviewed_failed_attempt(self):
+        (self.root / "decision.json").unlink()
+        record = self.root / "native-run.json"
+        run = {"id": 9, "head_sha": "abc", "run_attempt": 2, "status": "completed", "conclusion": "failure"}
+        (self.root / "failure-assessment.json").write_text(json.dumps({"complete": True, "run": run}))
+        for other in [dict(run, run_attempt=1), dict(run, status="in_progress", conclusion=None)]:
+            record.write_text(json.dumps(other))
+            with self.assertRaisesRegex(ValueError, "has not finished"):
+                archive_reports(self.root, "native")
+            self.assertTrue((self.source / "output").is_file())
+        record.write_text(json.dumps(run))
+        receipt = archive_reports(self.root, "native")
+        self.assertTrue(receipt["sha256_verified_after_decompression"])
+        self.assertFalse(self.source.exists())
+
     def test_verified_roundtrip_and_partial_cleanup_retry(self):
         receipt = archive_reports(self.root, "native")
         packed = self.root / "archive" / receipt["archive"]
