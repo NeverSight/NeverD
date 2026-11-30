@@ -22496,13 +22496,17 @@ When a register has a complete entry-frame-relative offset domain on each
 incoming edge, specialization retains a conservative unsigned interval after
 the finite tuple set widens. An edge may carry that interval only across a
 syntactically exact modular displacement from its seeded register; a proven
-finite domain can replace it. The merged interval widens toward binary
-boundaries, and a full-width interval becomes unknown. A store can preserve a
-live native return cell from this relation only when its actual address is an
-exact displacement from the seeded register and the entire translated access
-interval misses that cell, including modular wraparound. Other stores keep the
-ordinary symbolic alias proof. These bounds come from predecessor proofs,
-never from observed runtime addresses.
+finite domain can replace it. At a demanded address entry, a root-dependent
+offset with too many values for finite projection can also acquire bounds
+proved directly for `register - entry_frame` under the current path predicate.
+An incomplete query retains only independently proved bounds; no observed
+address or absolute frame-root value enters this relation. The merged interval
+widens toward binary boundaries, and a full-width interval becomes unknown.
+A store can preserve a live native return cell from this relation only when
+its actual address is an exact displacement from the seeded register and the
+entire translated access interval misses that cell, including modular
+wraparound. Other stores keep the ordinary symbolic alias proof. These bounds
+come from predecessor proofs, never from observed runtime addresses.
 
 Current saved frame-address cells reuse this per-write separation proof. Successful proofs retain their materialized bytes and affine relations across ordinary or conditional writes. Later overlapping writes still invalidate those relations. Each cell is checked independently; no interval between accepted cells becomes protected, and no observation supplies a new alias premise.
 

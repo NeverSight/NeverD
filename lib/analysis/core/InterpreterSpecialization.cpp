@@ -1288,6 +1288,9 @@ private:
   bool projectRange(SymContext &Ctx, SymRef Predicate, SymRef Value,
                     SymRef Root, uint32_t Field, uint64_t Mask, Projection &Out,
                     bool &Reachable);
+  bool projectUnsignedBounds(
+      SymContext &Ctx, SymRef Predicate, SymRef Value, SymRef Root,
+      std::optional<std::pair<uint64_t, uint64_t>> &Bounds, bool &Reachable);
   int addDispatchNode(const LowInstructionBoundary &Origin, const NdVar &Target,
                       uint64_t Value, int Taken, int Other,
                       bool Synthetic = false);
@@ -2385,6 +2388,17 @@ bool Specializer::proveTargetHintCoverage(
 bool Specializer::projectRange(SymContext &Ctx, SymRef Predicate, SymRef Value,
                                SymRef Root, uint32_t Field, uint64_t Mask,
                                Projection &Out, bool &Reachable) {
+  std::optional<std::pair<uint64_t, uint64_t>> Bounds;
+  if (!projectUnsignedBounds(Ctx, Predicate, Value, Root, Bounds, Reachable))
+    return false;
+  if (Bounds)
+    Out.Ranges.push_back({Field, Mask, Bounds->first, Bounds->second});
+  return true;
+}
+
+bool Specializer::projectUnsignedBounds(
+    SymContext &Ctx, SymRef Predicate, SymRef Value, SymRef Root,
+    std::optional<std::pair<uint64_t, uint64_t>> &Bounds, bool &Reachable) {
   const unsigned Width = Ctx.width(Value);
   const uint64_t Full = llvm::APInt::getLowBitsSet(64, Width).getZExtValue();
   if (Root) {
@@ -2459,7 +2473,7 @@ bool Specializer::projectRange(SymContext &Ctx, SymRef Predicate, SymRef Value,
     }
   }
   if (Minimum || Maximum != Full)
-    Out.Ranges.push_back({Field, Mask, Minimum, Maximum});
+    Bounds = std::make_pair(Minimum, Maximum);
   return true;
 }
 
@@ -2773,7 +2787,26 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
           enumerate(Ctx, Predicate, {Offset}, Options.MaxControlTuples);
       if (Failed)
         return false;
-      if (Domain.Status != FiniteValueStatus::Complete || Domain.Tuples.empty())
+      if (Domain.Status != FiniteValueStatus::Complete) {
+        // A demanded address can have too many frame-relative offsets for a
+        // finite set while still occupying a bounded interval. Project only
+        // the modular displacement; an absolute pointer range would depend
+        // on the unconstrained entry-frame base.
+        if (RootDependent && DemandedAffineRegisters.count(Register) &&
+            !Out.FrameRegisterRanges.count(Register)) {
+          std::optional<std::pair<uint64_t, uint64_t>> Bounds;
+          if (!projectUnsignedBounds(Ctx, Predicate, Offset, {}, Bounds,
+                                     Reachable))
+            return false;
+          if (!Reachable)
+            return true;
+          if (Bounds)
+            Out.FrameRegisterRanges.emplace(
+                Register, FrameRegisterRange{Bounds->first, Bounds->second});
+        }
+        continue;
+      }
+      if (Domain.Tuples.empty())
         continue;
       std::vector<uint64_t> Offsets;
       Offsets.reserve(Domain.Tuples.size());
