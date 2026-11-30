@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/pipeline/PipelineLowIRDetail.h"
+#include "LocalTypesDebugContext.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
@@ -24,6 +25,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/types/HeaderLibrary.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
@@ -50,6 +52,19 @@ namespace {
 using namespace neverd;
 
 constexpr va_t Text = 0x401000;
+
+/// No debug information: the header library alone declares routines.
+class EmptyDebug final : public DebugContext {
+public:
+  std::optional<FunctionSym> resolveFunction(va_t) const override { return {}; }
+  std::optional<VariableSym> resolveVariable(va_t, int64_t) const override {
+    return {};
+  }
+  std::optional<TypeSym> resolveType(uint64_t) const override { return {}; }
+  std::optional<SourceLoc> sourceLocation(va_t) const override { return {}; }
+  std::vector<FunctionSym> allFunctions() const override { return {}; }
+  bool hasInfo() const override { return false; }
+};
 constexpr va_t IsDoc = Text;
 constexpr va_t Save = Text + 0x40;
 constexpr va_t Helper = Text + 0x80;
@@ -184,7 +199,7 @@ std::string body(const std::string &Source, const std::string &Name) {
                        Close + 2 - (Source.rfind('\n', At) + 1));
 }
 
-void compileAndRun(const std::string &Source) {
+void compileAndRun(const std::string &Source, bool NeedsCallerFrame = false) {
 #ifdef NEVERD_TEST_CLANG
   const std::string Compiler = NEVERD_TEST_CLANG;
 #else
@@ -241,10 +256,7 @@ void compileAndRun(const std::string &Source) {
         "-fsanitize=undefined,address",
         "-fno-sanitize-recover=undefined",
         "-Werror=uninitialized",
-        "-Werror=return-type",
-        SourcePath,
-        "-o",
-        BinaryPath};
+        "-Werror=return-type"};
 #if defined(__APPLE__) && defined(__aarch64__)
     // These x86-64 fixtures retain MXCSR and x86 floating-point helpers.
     // Compile for their ISA and execute with Rosetta on Apple Silicon.
@@ -255,8 +267,9 @@ void compileAndRun(const std::string &Source) {
     Arguments.push_back("-shared-libasan");
 #endif
     std::string Error;
-    int Result = llvm::sys::ExecuteAndWait(Compiler, Arguments, std::nullopt,
-                                           Redirects, 60, 0, &Error);
+    int Result = source_call_execution_test::compileProgram(
+        Arguments, SourcePath, BinaryPath, Redirects, 60, Error,
+        NeedsCallerFrame);
     auto Errors = llvm::MemoryBuffer::getFile(ErrorPath);
     ASSERT_EQ(Result, 0) << Error
                          << (Errors ? (*Errors)->getBuffer().str() : "") << '\n'
@@ -3637,6 +3650,76 @@ TEST(SysVCallContract, AFloatLoadStaysNoResultWhereCallersShowOtherwise) {
   EXPECT_EQ(Source.find("\ndouble inner("), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, ADoubleOnlyAMathImportReadsIsTheResult) {
+  // value loads *p into XMM0, then EAX takes the flag it stores; check
+  // hands value's double back after reloading the flag into EAX, as lua's
+  // luaL_checknumber does; sinner passes check's double to sin, whose
+  // header declares one double parameter and nothing else, while the C
+  // library tables leave it to the math library.  That argument is the
+  // only read of check's result, on either route.
+  constexpr va_t Value = Text, Check = Text + 0x20, Sinner = Text + 0x40,
+                 Sin = Text + 0x60;
+  const std::vector<uint8_t> Code = {
+      0xF2, 0x0F, 0x10, 0x07,       // value: movsd xmm0, [rdi]
+      0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+      0x89, 0x06,                   // mov [rsi], eax
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x18,       // check: sub rsp, 24
+      0x48, 0x8D, 0x74, 0x24, 0x0C, // lea rsi, [rsp+12]
+      0xE8, 0xD2, 0xFF, 0xFF, 0xFF, // call value
+      0x8B, 0x44, 0x24, 0x0C,       // mov eax, [rsp+12]
+      0x48, 0x83, 0xC4, 0x18,       // add rsp, 24
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x83, 0xEC, 0x08,       // sinner: sub rsp, 8
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF, // call check
+      0xE8, 0x12, 0x00, 0x00, 0x00, // call sin
+      0xF2, 0x0F, 0x2C, 0xC0,       // cvttsd2si eax, xmm0
+      0x48, 0x83, 0xC4, 0x08,       // add rsp, 8
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC};                  // sin's stub
+  const BinaryImage Img = makeImportImage(
+      Code, {{Value, "value"}, {Check, "check"}, {Sinner, "sinner"}},
+      {{Sin, "sin"}});
+  const auto *Header = types::headerLibrary(types::HeaderLibrary::LinuxX64);
+  ASSERT_NE(Header, nullptr);
+  auto Types = std::make_shared<types::TypeLibrary>(Header->dataModel());
+  types::mergeHeaderTypes(*Types, *Header);
+  EmptyDebug Empty;
+  sdk::LocalTypesDebugContext Debug(Empty, Types, {}, nullptr,
+                                    {types::HeaderLibrary::LinuxX64});
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Value, Check, Sinner};
+    Options.LiftMode = LLVM;
+    Options.SourceProjection = LLVM;
+    auto Result = Pipeline().run(Img, Context, Options, &Debug);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    CEmitterOptions EmitOptions;
+    EmitOptions.TheArch = Img.Arch;
+    EmitOptions.Format = Img.Format;
+    EmitOptions.Image = &Img;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Result.LlvmModule, Out, EmitOptions,
+                                           nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, Out, EmitOptions));
+    const std::string Caller = body(Source, "sinner");
+    ASSERT_FALSE(Caller.empty()) << Source;
+    // The argument sin takes is what check returned: no trap, and no zero
+    // standing for the result of a call that returns nothing.
+    EXPECT_EQ(Caller.find("__builtin_trap"), std::string::npos) << Source;
+    EXPECT_EQ(Caller.find(")0)"), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("\nvoid check("), std::string::npos) << Source;
+  }
+}
+
 TEST(SysVCallContract, AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat) {
   // inner loads *p into XMM0 and sets EAX to 1.  outer returns inner(p)
   // where c is set and 0 otherwise, through one shared return, so its
@@ -4109,7 +4192,8 @@ int main(void) {
   call((void *)kept);
   return kept[0] == (uintptr_t)__builtin_frame_address(0) ? 0 : 1;
 }
-)");
+)",
+                /*NeedsCallerFrame=*/true);
 }
 
 TEST(SysVCallContract, AFunctionThatOnlyStoresItsRegistersSavesAContext) {
@@ -4153,7 +4237,8 @@ int main(void) {
              ? 0
              : 1;
 }
-)");
+)",
+                /*NeedsCallerFrame=*/true);
 }
 
 TEST(SysVCallContract, FourStoredArgumentsAreNoContextSave) {

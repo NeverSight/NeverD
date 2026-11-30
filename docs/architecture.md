@@ -6047,8 +6047,13 @@ leaves there at every return: a floating value, a scalar load, a floating
 call's result, a scalar moved into the low lane, or one negated or made
 absolute by a mask (`scalarLeftAtEveryReturn`). A certain read is an
 operation other than a copy, a join or a bitwise mask, a store included, or
-an argument that a function of this image with fixed parameters, or a
-routine the C library declares with fixed parameters, reads; a caller that
+an argument that a function of this image with fixed parameters reads, or
+an import with a fixed signature: one whose scalar floating parameters are
+its whole signature (`CallEntryFloatingArguments`: `sin`, which the C
+library tables leave to the math library), or a routine the C library
+declares with fixed parameters. Without the first kind, lua's
+`luaL_checknumber` stayed void on the LLVM route, whose C then passed `sin`
+the zero it spells a void call's result as; a caller that
 hands the register back reads it where its own callers do. A caller that
 hands the integer result back, as it came or through copies, views and
 joins (`return c ? inner(p) : 0;` with one shared `ret`), reads it where its

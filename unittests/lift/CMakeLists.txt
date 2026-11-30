@@ -1857,10 +1857,12 @@ target_compile_definitions(NeverDOwnInteriorCallTests PRIVATE
 
 add_neverd_unittest(NeverDSysVCallContractTests
   core/SysVCallContractTests.cpp
-  LINK_COMPONENTS BackendC BackendLLVM Pipeline
+  "${CMAKE_SOURCE_DIR}/lib/sdk/capi/LocalTypesDebugContext.cpp"
+  LINK_COMPONENTS BackendC BackendLLVM Pipeline Types
 )
 target_include_directories(NeverDSysVCallContractTests PRIVATE
-  ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS})
+  ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS}
+  "${CMAKE_SOURCE_DIR}/lib/sdk/capi")
 target_compile_definitions(NeverDSysVCallContractTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 

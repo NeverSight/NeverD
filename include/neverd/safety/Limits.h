@@ -25,6 +25,8 @@ inline constexpr unsigned kAllocLifetimeMaxProofSteps = 4096;
 inline constexpr unsigned kIndexedReadMaxValueSteps = 32;
 // Enumerate short runtime distances and word alignments only. This is a
 // per-call budget across all cases, including nested local callees.
+// Track independent byte lanes for bounded narrow copies.
+inline constexpr unsigned kIndexedCallMaxBytes = 2;
 inline constexpr unsigned kIndexedCallMaxDistances = 8;
 inline constexpr unsigned kIndexedCallMaxSteps = 8192;
 inline constexpr unsigned kIndexedCallMaxDepth = 4;

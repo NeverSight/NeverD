@@ -207,15 +207,6 @@ typed call argument printed.
   an alignment push is a real read where the slot is loaded or popped,
   escapes, is a stack argument of a call made while it is on top, or the
   function is variadic.
-- LLVM C still computes lua's math with zero: `call0 = (luaL_checknumber(
-  arg0, 1), (uint64_t)0); call172 = sin(v1);`. On the LLVM route
-  `recoverVectorReturnFromCallers` types `lua_tonumberx` as returning the
-  whole XMM0 (`uint64_t __attribute__((vector_size(16)))`), the float
-  promotion skips vector returns, so `luaL_checknumber` stays void, and LLVM
-  C spells a void callee's used result as 0 (`LLVMCWriter::callResult`).
-  The HighC route runs `recoverPackedScalarReturnFromCallers` and the
-  promotion; the LLVM route (`PipelinePatchLift.cpp`) runs neither the
-  packed-scalar pass nor sees the scalar the body loads.
 - Guards of `31c8052928`/`6113026ba9` without a failing test:
   `promoteFloatReturnsByCallers`' argument reads exclude variadic image
   functions, unknown imports and indirect calls; `lowerReturn`'s clobber
