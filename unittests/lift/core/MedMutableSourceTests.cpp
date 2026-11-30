@@ -124,8 +124,7 @@ MedFunc loop(bool ReverseBlocks = false) {
   return F;
 }
 
-void compileSourceAndRun(const std::string &Source, size_t MaxSourceBytes,
-                         bool ExpectTrap = false) {
+void compileSourceAndRun(const std::string &Source, size_t MaxSourceBytes) {
   if (MaxSourceBytes)
     ASSERT_LE(Source.size(), MaxSourceBytes);
 #ifdef NEVERD_TEST_CLANG
@@ -168,23 +167,19 @@ void compileSourceAndRun(const std::string &Source, size_t MaxSourceBytes,
     // 30 s to build. The bound only has to catch a hang.
     int Status = llvm::sys::ExecuteAndWait(Compiler, Args, std::nullopt,
                                            Redirects, 180, 0, &Error);
-    auto Errors = llvm::MemoryBuffer::getFile(ErrorPath);
-    ASSERT_EQ(Status, 0) << Error
-                         << (Errors ? (*Errors)->getBuffer().str() : "");
+    if (Status != 0) {
+      auto Errors = llvm::MemoryBuffer::getFile(ErrorPath);
+      FAIL() << "Compiler exited with status " << Status << ": " << Error
+             << (Errors ? (*Errors)->getBuffer().str() : "");
+    }
     Status = llvm::sys::ExecuteAndWait(BinaryPath, {BinaryPath}, std::nullopt,
                                        Redirects, 10, 0, &Error);
-    if (ExpectTrap) {
-      ASSERT_EQ(Status, -2) << Error << '\n' << Source;
-      ASSERT_EQ(Error.find("timed out"), std::string::npos) << Error;
-    } else {
-      ASSERT_EQ(Status, 0) << Error << '\n' << Source;
-    }
+    ASSERT_EQ(Status, 0) << Error << '\n' << Source;
   }
 }
 
-void compileAndRun(const MedFunc &F, const char *Main,
-                   size_t MaxSourceBytes = 0, bool OptimizeLLVM = false,
-                   bool ExpectTrap = false) {
+void compileAndRun(const MedFunc &F, const std::string &Main,
+                   size_t MaxSourceBytes = 0, bool OptimizeLLVM = false) {
   llvm::LLVMContext Context;
   auto Module = MedLLVMEmitter().emit({F}, Context, F.Name, Arch::X64);
   ASSERT_NE(Module, nullptr);
@@ -202,7 +197,7 @@ void compileAndRun(const MedFunc &F, const char *Main,
   Stream.flush();
   {
     SCOPED_TRACE("LLVMC");
-    compileSourceAndRun(Source + Main, MaxSourceBytes, ExpectTrap);
+    compileSourceAndRun(Source + Main, MaxSourceBytes);
   }
   if (!F.SkippedSSA || OptimizeLLVM)
     return;
@@ -213,7 +208,7 @@ void compileAndRun(const MedFunc &F, const char *Main,
   Options.TheArch = Arch::X64;
   ASSERT_TRUE(HighCEmitter().emit({High}, Stream, Options));
   Stream.flush();
-  compileSourceAndRun(Source + Main, MaxSourceBytes, ExpectTrap);
+  compileSourceAndRun(Source + Main, MaxSourceBytes);
 }
 
 MedFunc alignmentCheck(bool Guarded, uint64_t Alignment = 16) {
@@ -261,10 +256,21 @@ int main(void) {
   return 0;
 }
 )");
-    compileAndRun(F,
-                  Guarded ? "int main(void) { mutable_probe(3,1); return 0; }"
-                          : "int main(void) { mutable_probe(3); return 0; }",
-                  0, false, true);
+    const std::string TrapCall =
+        Guarded ? "mutable_probe(3, 1);" : "mutable_probe(3);";
+    compileAndRun(F, R"c(
+#include <signal.h>
+#include <stdlib.h>
+static void expected_trap(int sig) { _Exit(0); }
+int main(void) {
+  signal(SIGILL, expected_trap);
+#ifdef SIGTRAP
+  signal(SIGTRAP, expected_trap);
+#endif
+  )c" + TrapCall + R"c(
+  return 1;
+}
+)c");
   }
 }
 
