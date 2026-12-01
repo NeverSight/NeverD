@@ -1,0 +1,20 @@
+add_neverd_component_library(NeverDFast
+  FastDecompile.cpp
+  FastEvaluate.cpp
+  FastExplore.cpp
+  FastFlow.cpp
+  FastGraph.cpp
+  FastJumps.cpp
+  FastPrint.cpp
+  FastRegisters.cpp
+  FastStructure.cpp
+  FastValue.cpp
+  X86/FastX86JumpTables.cpp
+  X86/FastX86Registers.cpp
+
+  LINK_COMPONENTS
+  Decode
+  IR
+  LibC
+  Loader
+)

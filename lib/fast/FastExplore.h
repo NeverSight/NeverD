@@ -1,0 +1,188 @@
+//===- FastExplore.h - Function exploration for the fast route -*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Decodes and lifts the instructions one function reaches from its entry.
+/// The decoder and the lifter are the default pipeline's; the walk is this
+/// route's own and proves nothing: it follows direct transfers, stops at
+/// other functions' entries, and refuses the function when an instruction
+/// cannot be decoded or lifted.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTEXPLORE_H
+#define NEVERD_LIB_FAST_FASTEXPLORE_H
+
+#include "neverd/Common.h"
+#include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/LowIR.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace neverd {
+
+struct BinaryImage;
+class ExecutableCodeOwnerIndex;
+
+namespace libc {
+class NoReturnTargetIndex;
+} // namespace libc
+
+namespace fast {
+
+/// How control leaves an instruction.
+enum class Transfer : uint8_t {
+  /// Falls through to the next instruction.
+  None,
+  /// Jumps to Target.
+  Jump,
+  /// Jumps to Target or falls through.
+  ConditionalJump,
+  /// Jumps to a computed address.
+  IndirectJump,
+  /// Returns to the caller.
+  Return,
+  /// Ends the path without a transfer the lifter models, such as a trap.
+  Stop,
+};
+
+/// One decoded instruction and the operations the lifter gave for it.
+struct ExploredInstruction {
+  va_t Address = 0;
+  /// A direct jump's or call's destination; InvalidVA otherwise.
+  va_t Target = InvalidVA;
+  /// Its operations: Count of them from First in ExploredFunction::Ops.
+  uint32_t First = 0;
+  uint32_t Count = 0;
+  uint16_t Size = 0;
+  Transfer Leaves = Transfer::None;
+  /// Calls a function, directly at Target or through a computed address.
+  bool Calls = false;
+  /// The call does not come back: nothing after it belongs to this path.
+  bool CallNeverReturns = false;
+  /// The jump's Target is another function's entry.
+  bool LeavesFunction = false;
+  /// The next instruction is another function's entry, which this one falls
+  /// into.
+  bool FallsIntoEntry = false;
+};
+
+/// What a walk from one entry found.
+struct ExploredFunction {
+  va_t Entry = 0;
+  /// The instructions, by address.
+  std::vector<ExploredInstruction> Instructions;
+  /// Their operations, in the order the walk lifted them.
+  std::vector<LowOp> Ops;
+  /// Where unwinding enters the function, as its exception tables name them:
+  /// handlers and the places a handler resumes at. Ascending.
+  std::vector<va_t> ExceptionEntries;
+  /// An operation reads or writes a register the route does not follow.
+  bool UsesUnfollowed = false;
+  /// Why the function is left out; empty when every instruction lifted.
+  std::string Refusal;
+
+  void clear() {
+    Entry = 0;
+    Instructions.clear();
+    Ops.clear();
+    ExceptionEntries.clear();
+    UsesUnfollowed = false;
+    Refusal.clear();
+  }
+};
+
+/// Walks functions of one image. Not shared between threads: each worker
+/// owns one, with its decoder.
+class FunctionExplorer {
+public:
+  /// \p SortedEntries holds every function entry of \p Image in ascending
+  /// order; \p Owners and \p NoReturn are the image's code-owner and
+  /// no-return indexes. All three outlive the explorer.
+  FunctionExplorer(const BinaryImage &Image, llvm::ArrayRef<va_t> SortedEntries,
+                   const ExecutableCodeOwnerIndex &Owners,
+                   const libc::NoReturnTargetIndex &NoReturn);
+
+  /// Whether a decoder for the image could be set up.
+  bool ready() const { return Ready; }
+
+  /// The run of the register file the route does not follow: a function
+  /// with an operation on it is marked.
+  void setUnfollowedRegisters(uint64_t Begin, uint64_t End) {
+    UnfollowedBegin = Begin;
+    UnfollowedEnd = End;
+  }
+
+  /// Functions of the image, by entry, that never return, beyond those the
+  /// image's names say. The set outlives the explorer and does not change
+  /// while it walks.
+  void setAlsoNeverReturn(const llvm::DenseSet<va_t> *Entries) {
+    AlsoNeverReturn = Entries;
+    NoReturnTargets.clear();
+  }
+
+  /// Walks the function at \p Entry into \p Function, replacing what it held.
+  void explore(va_t Entry, ExploredFunction &Function);
+
+  /// Continues the walk of the function last given to explore() from
+  /// \p Targets, addresses inside it that no instruction names, such as the
+  /// cases of a jump table.
+  void extend(ExploredFunction &Function, llvm::ArrayRef<va_t> Targets);
+
+private:
+  void walk(ExploredFunction &Function);
+  /// Whether \p Address starts another function: an entry of the image that
+  /// is neither this function's own nor a part the image gives to it.
+  bool startsAnotherFunction(va_t Address);
+  /// The lowest such start above \p Address, or InvalidVA.
+  va_t boundaryAfter(va_t Address);
+  /// Makes [CodeBegin, CodeEnd) a run of code that holds \p Address, as the
+  /// loader owns it; false when the address is not code with bytes.
+  bool enterCode(va_t Address);
+  /// Whether a call to \p Target, or through the constant slot \p Slot,
+  /// never returns, by the image's names.
+  bool neverReturnsFrom(va_t Target);
+  bool neverReturnsThrough(va_t Slot);
+
+  const BinaryImage &Image;
+  llvm::ArrayRef<va_t> Entries;
+  const ExecutableCodeOwnerIndex &Owners;
+  const libc::NoReturnTargetIndex &NoReturn;
+  const llvm::DenseSet<va_t> *AlsoNeverReturn = nullptr;
+  uint64_t UnfollowedBegin = 0;
+  uint64_t UnfollowedEnd = 0;
+  Decoder Dec;
+  bool Ready = false;
+  /// The run of code the last instruction lay in: most lie in the same one.
+  /// CodeBytes holds the bytes from CodeBase up to CodeLimit.
+  va_t CodeBegin = 0;
+  va_t CodeEnd = 0;
+  va_t CodeBase = 0;
+  va_t CodeLimit = 0;
+  const uint8_t *CodeBytes = nullptr;
+  /// The function being walked, and for each entry of the image a jump of
+  /// it has named, whether the image gives that part to the function.
+  va_t Current = 0;
+  const std::vector<va_t> *CurrentExceptionEntries = nullptr;
+  llvm::DenseMap<va_t, bool> OwnedParts;
+  llvm::DenseSet<va_t> Seen;
+  llvm::SmallVector<va_t, 64> Pending;
+  /// Answers of the no-return index, which serves some under a lock.
+  llvm::DenseMap<va_t, bool> NoReturnTargets;
+  llvm::DenseMap<va_t, bool> NoReturnSlots;
+};
+
+} // namespace fast
+} // namespace neverd
+
+#endif // NEVERD_LIB_FAST_FASTEXPLORE_H

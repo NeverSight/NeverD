@@ -1,0 +1,300 @@
+//===- FastPrint.h - Text of the fast route -------------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Writes one evaluated function as pseudocode. A register that carries a
+/// value between blocks is a variable named after it, assigned where a block
+/// ends; inside a block values are expressions, and one that is used more
+/// than once, or after memory may have changed under a read it contains,
+/// gets a name where it is computed. The expressions are C: the printer
+/// knows the type C gives each text it writes and inserts a cast where C
+/// would otherwise compute something else than the value.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTPRINT_H
+#define NEVERD_LIB_FAST_FASTPRINT_H
+
+#include "FastEvaluate.h"
+#include "FastFlow.h"
+#include "FastGraph.h"
+#include "FastRegisters.h"
+#include "FastStructure.h"
+#include "FastValue.h"
+
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/StringRef.h"
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace neverd {
+
+struct BinaryImage;
+
+namespace fast {
+
+/// The names an image gives addresses. Built once, read by every worker.
+struct ImageNames {
+  /// Function entries.
+  llvm::DenseMap<va_t, std::string> Functions;
+  /// Import slots and the stubs that jump through them.
+  llvm::DenseMap<va_t, std::string> Imports;
+};
+
+class FunctionPrinter {
+public:
+  FunctionPrinter(const BinaryImage &Image, const RegisterModel &Registers,
+                  const ValueGraph &Values, const ImageNames &Names);
+
+  /// Appends the text of the function to \p Out.
+  void print(const ExploredFunction &Function, const FunctionGraph &Graph,
+             const FunctionBody &Body, const FunctionFlow &Flow,
+             const FunctionStructure &Structure, llvm::StringRef Name,
+             std::string &Out);
+
+private:
+  /// Operator precedence of the text a value prints as; higher binds
+  /// tighter.
+  enum : unsigned {
+    PrecLowest = 0,
+    PrecTernary = 1,
+    PrecOr = 2,
+    PrecAnd = 3,
+    PrecBitOr = 4,
+    PrecBitXor = 5,
+    PrecBitAnd = 6,
+    PrecEquality = 7,
+    PrecRelational = 8,
+    PrecShift = 9,
+    PrecAdditive = 10,
+    PrecMultiplicative = 11,
+    PrecUnary = 12,
+    PrecPrimary = 13,
+  };
+
+  /// How the number C reads a value's text as relates to the value.
+  enum class Extension : uint8_t {
+    /// It is the value read as an unsigned number.
+    Zero,
+    /// It is the value read as a signed number.
+    Sign,
+    /// The text's type is wider than the value and only its low bytes are
+    /// the value's.
+    Dirty,
+  };
+  /// What C makes of the text printed for a value. The text is written as
+  /// C: where C would compute something else than the value, a cast says
+  /// so, and these are what decides where.
+  struct Shown {
+    /// Bytes of the text's type once C has widened it to int: 4, 8 or 16.
+    uint8_t Bytes = 8;
+    /// The type is signed.
+    bool Signed = false;
+    Extension Ext = Extension::Zero;
+    /// The text is an integer literal.
+    bool Literal = false;
+    /// Precedence of the text's outermost operator.
+    uint8_t Prec = PrecPrimary;
+  };
+  /// What a use takes of a value's text.
+  enum class Need : uint8_t {
+    /// Its low bytes: the use cuts the text to the value's width.
+    Bytes,
+    /// The value, read either way.
+    Number,
+    /// The value as an unsigned number.
+    Zero,
+    /// A type at least as wide as the value.
+    Wide,
+    /// The value as a signed number.
+    Signed,
+    /// The value as a signed number of its own width.
+    SignedWide,
+  };
+
+  /// How one way out of a block is written.
+  enum class Arm : uint8_t {
+    /// No such way.
+    None,
+    /// Control arrives there by running off the end of what is written.
+    Falls,
+    Continue,
+    Break,
+    /// The destination is written right here.
+    Inline,
+    Goto,
+    /// The jump goes to another function.
+    Leaves,
+  };
+  /// Writes the function's blocks as nested statements. With Dry set it
+  /// writes nothing and only learns which blocks a goto names.
+  void walk();
+  /// Each writes a part and says whether control can run off its end into
+  /// \p Next: a block and all it dominates; a block and the blocks written
+  /// after it; a block and the blocks that alone follow it.
+  bool tree(uint32_t X, uint32_t Next);
+  bool sequence(uint32_t X, uint32_t Next);
+  bool own(uint32_t X, uint32_t Next);
+  bool branch(uint32_t X, const Statement &End, uint32_t Next);
+  bool table(uint32_t X, const Statement &End, uint32_t Next);
+  Arm armOf(uint32_t From, uint32_t To, uint32_t Next) const;
+  bool arm(Arm Kind, uint32_t To, uint32_t Next, const Statement *End);
+  void jump(Arm Kind, uint32_t To, const Statement *End);
+  const Statement *endOf(uint32_t Id) const;
+  void condition(Value V, bool Negated, unsigned Parent);
+  Shown comparison(const ValueNode &N, bool Negated, unsigned Parent);
+  /// The block's statements and the registers it assigns where it ends.
+  void blockBody(uint32_t Id);
+  void reference(Value V, uint32_t Order);
+  void revisit(Value V, uint32_t Order);
+  /// Names every value inside \p V that needs a name and has none yet.
+  void prepare(Value V);
+  void define(Value V);
+  /// Each prints a value and says what C makes of the text.
+  Shown value(Value V, unsigned Parent);
+  Shown body(Value V, unsigned Parent);
+  /// \p Whole: the constant is all of an operand, where the address of a
+  /// string is written as the string.
+  Shown constant(const ValueNode &N, bool Whole);
+  /// The literal for \p Bits.
+  Shown literal(uint64_t Bits);
+  /// Prints \p V for a use that takes \p N of it, with a cast where the
+  /// text alone would not give that.
+  Shown operand(Value V, unsigned Parent, Need N);
+  /// The text from \p At on, printed for a value of \p Size bytes, made to
+  /// give \p N.
+  Shown fit(size_t At, unsigned Size, Need N, const Shown &T);
+  /// Puts a cast to the type of \p Size bytes before the text in
+  /// [\p Begin, \p End).
+  Shown cast(size_t Begin, size_t End, unsigned Size, bool Signed,
+             const Shown &Was);
+  /// \p L \p Operator \p R, or \p L \p Operator the literal \p Literal
+  /// (the address \p Literal with \p Address set) when \p R names no
+  /// value, for an operation of \p Size bytes whose low bytes follow from
+  /// its operands' low bytes.
+  Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
+                   unsigned Parent, unsigned Size, NdOp Opcode,
+                   uint64_t Literal = 0, bool Address = false);
+  /// What C makes of a variable declared with the type of \p Size bytes.
+  Shown typed(unsigned Size, unsigned Prec) const;
+  void address(uint64_t Address, bool Whole);
+  /// The text at \p Address when read-only memory holds a printable string
+  /// there, quoted and escaped; empty otherwise.
+  const std::string &quoted(uint64_t Address);
+  /// Finds the stores that only save a register the convention preserves:
+  /// the incoming value of such a register put in a frame slot that nothing
+  /// else writes and that is read only to put the value back.
+  void findSaves();
+  Shown memory(Value Address, unsigned Size, uint8_t Space);
+  /// The name of the frame slot at \p Offset from the entry stack pointer.
+  void slot(int64_t Offset);
+  void statement(const Statement &S, uint32_t Index);
+  void callee(const Statement &S);
+  void arguments(const Statement &S);
+  void label(uint32_t Block);
+  void indent();
+  void hex(uint64_t Bits);
+  void decimal(uint64_t Bits);
+  void type(unsigned Size, bool Signed = false);
+  static void typeName(std::string &To, unsigned Size, bool Signed);
+  void cellName(uint32_t Cell);
+  void temp(uint32_t Number);
+  bool isCheap(Value V) const;
+  uint32_t newTemp() { return ++Temps; }
+
+  const BinaryImage &Image;
+  const RegisterModel &Registers;
+  const ValueGraph &Values;
+  const ImageNames &Names;
+  std::vector<std::string> CellNames;
+
+  const ExploredFunction *Function = nullptr;
+  const FunctionGraph *Graph = nullptr;
+  const FunctionBody *Body = nullptr;
+  const FunctionFlow *Flow = nullptr;
+  const FunctionStructure *Structure = nullptr;
+  std::string *Out = nullptr;
+  /// The loops and switches around what is being written, innermost last.
+  struct Enclosing {
+    bool IsLoop;
+    uint32_t Head;
+    /// Where a break out of it arrives.
+    uint32_t Exit;
+    bool BreakUsed;
+  };
+  std::vector<Enclosing> Around;
+  std::vector<uint8_t> Emitted;
+  /// By statement: nonzero for a store that only saves a register.
+  std::vector<uint8_t> Saves;
+  std::vector<uint8_t> Used;
+  std::string CastText;
+  llvm::DenseMap<uint64_t, std::string> Quoted;
+  unsigned Level = 1;
+  bool Dry = false;
+
+  /// By value: the block that last marked it, how often the block's text
+  /// refers to it, the latest memory order it was referred to under, its
+  /// name, and whether it needs one.
+  std::vector<uint32_t> MarkedIn;
+  std::vector<uint32_t> Uses;
+  std::vector<uint32_t> LastOrder;
+  std::vector<uint32_t> TempOf;
+  std::vector<uint8_t> Needs;
+  std::vector<uint8_t> Reads;
+  std::vector<uint8_t> Depth;
+  std::vector<uint32_t> PreparedIn;
+  /// The values the block being printed refers to.
+  std::vector<Value> Marked;
+  std::vector<Value> Named;
+  std::vector<uint64_t> Queue;
+  std::vector<uint8_t> DoneScratch;
+  /// How the function reads and writes one frame slot.
+  struct SlotUse {
+    /// The bytes of every read and write of it; zero where they differ.
+    uint8_t Bytes = 0;
+    /// The bytes of the widest one.
+    uint8_t Widest = 0;
+    /// The text names it.
+    bool Named = false;
+  };
+  /// The frame slots read or written, by offset from the entry stack
+  /// pointer.
+  llvm::DenseMap<int64_t, SlotUse> SlotBytes;
+  std::vector<std::pair<int64_t, uint8_t>> Declared;
+  /// The block's reads that are used after memory changes, by order.
+  std::vector<std::pair<uint32_t, Value>> Stale;
+  /// Results of the block's statements that its text refers to.
+  std::vector<std::pair<uint32_t, Value>> ResultsUsed;
+  std::vector<Value> Work;
+  std::vector<uint8_t> NeedsLabel;
+  /// What the block being printed assigns where it ends: a register, and
+  /// the value or the call result it takes.
+  struct Assignment {
+    uint32_t Cell;
+    /// The value, or NoValue for result Number of call Statement, which
+    /// Temp names.
+    Value V;
+    uint32_t Temp;
+    uint64_t Reads;
+    uint32_t Statement;
+    uint32_t Number;
+  };
+  std::vector<Assignment> Pending;
+  /// While the transfer that ends a block prints: values the assignments
+  /// before it put in registers, by value, as cell plus one.
+  llvm::DenseMap<Value, uint32_t> Assigned;
+  bool UseAssigned = false;
+  uint32_t Stamp = 0;
+  uint32_t Temps = 0;
+};
+
+} // namespace fast
+} // namespace neverd
+
+#endif // NEVERD_LIB_FAST_FASTPRINT_H

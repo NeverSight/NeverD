@@ -15291,6 +15291,75 @@ x87/MMX values. These ambient calls remain separate from the owned context's
 atomic restore/step/save boundary, which continues to use its established
 state transport.
 
+## Fast decompile route
+
+`neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
+linked x86-64 ELF or PE image for reading; other architectures, other formats
+and relocatable objects are refused with a message. The route is a separate command beside the
+default decompile pipeline. Neither calls the other and no pipeline option
+selects it. Its text is not recompilable and no patch can be made from it.
+
+The route shares the loader, the decoder, the LowIR lifters, the scalar
+constant evaluator `lowScalarConstantResult`, the calling-convention register
+tables of `TargetRegInfo`, the C library catalog and the no-return index. It
+builds no MedIR or HighIR, proves no frame and recovers no types beyond
+widths. `lib/fast` owns everything after LowIR, and
+`include/neverd/fast/Limits.h` owns its bounds:
+
+| Stage | Files | Owns |
+| --- | --- | --- |
+| Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
+| Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
+| Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `X86/FastX86Registers` | Each block read once into values, statements and the registers it leaves changed. |
+| Computed jumps | `FastJumps`, `X86/FastX86JumpTables` | Jump tables and jumps to other functions. |
+| Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
+| Structure | `FastStructure` | Loops and where each block is written. |
+| Text | `FastPrint` | Nested statements and expressions. |
+| Driver | `FastDecompile`, `FastSummary` | Two passes over the functions, with the facts of each kept between them. |
+
+The first pass reads every function and keeps a summary: the argument cells it
+reads as passed, the cells it passes on unchanged, its callees, the register
+cells it writes and whether it can return. Fixed points over the summaries
+give each function its parameters, the registers a call of it may change, and
+the functions that never return, after which their callers are read again.
+The second pass reads each function with those facts and writes its text.
+
+The route refuses instead of guessing. A function with an instruction that
+does not decode or lift, with x87 code, or with a computed jump it cannot
+resolve is named in the output with the reason and left out; the other
+functions are still written. A jump table is read only as far as a guard on a
+single-predecessor chain bounds its index, and only from memory that is
+read-only after relocation. A computed jump is a jump to another function only
+when the frame has been given back and the destination is a call result, a
+pointer loaded from an unscaled address, or an incoming register.
+
+The value graph keeps what a constant is to the image: a number, an address or
+an address negated. An address moved by a number is an address and two
+addresses subtract and compare to numbers; any other operation on an address
+stays an operation, because its result depends on where the image is loaded.
+
+Expression text is C. The printer carries, for each text it writes, the type C
+gives that text and whether C reads it as the value zero-extended,
+sign-extended or only in its low bytes. It inserts a cast only where C would
+otherwise compute something else: a 64-bit operation on two narrower texts, a
+comparison that needs the other signedness, or a value narrower than `int`
+whose carry C would keep. Registers are variables under their own names and
+are assigned where a block ends; a frame slot is declared with the width it
+is read and written at.
+
+Call arguments come from facts, in this order: the callee's own parameters,
+the C library catalog for an import, and for a stub of an import that the
+image itself also defines, that definition's parameters. A function that
+stores its trailing integer argument registers in order in its frame without
+reading them back, and keeps the address of the stack arguments, takes a
+variable argument list after the registers it names; the Windows x64
+convention has no such pattern, and a variadic function of a PE image is
+shown taking all four argument registers. Where nothing is known of
+a callee, the call lists the leading argument registers its block wrote and
+any register the block wrote that nothing read before the call. Arguments
+passed on the stack are shown as the stores that precede the call.
+
 ## IR representations and routes
 
 `PipelineOptions::allowsAnalysisRecovery` separates display recovery from

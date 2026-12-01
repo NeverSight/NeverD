@@ -1,0 +1,152 @@
+//===- FastValue.h - Values of the fast route -----------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The values one function computes, as a graph of immutable nodes. A node
+/// is a constant, the value a register holds where a block starts, the result
+/// of a memory read or of a call, or a LowIR operation applied to other
+/// nodes. Equal pure nodes are one node. The graph defines no operation of
+/// its own: an operation keeps its LowIR opcode, constants fold through the
+/// shared scalar evaluator, and the rewrites applied here are identities of
+/// fixed-width integers.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTVALUE_H
+#define NEVERD_LIB_FAST_FASTVALUE_H
+
+#include "neverd/Common.h"
+#include "neverd/ir/NdOps.h"
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace neverd::fast {
+
+/// A node of the value graph, by index. Zero names no value.
+using Value = uint32_t;
+inline constexpr Value NoValue = 0;
+
+enum class ValueKind : uint8_t {
+  /// No node.
+  None,
+  /// An integer: A and B hold its low and high 32 bits. Aux says whether
+  /// it is an address of the image, as ValueGraph::NotAddress and the
+  /// values after it.
+  Constant,
+  /// The stack pointer where the function starts, plus the signed 64-bit
+  /// constant in A and B.
+  Stack,
+  /// What register cell A holds where block B starts.
+  Entry,
+  /// Size bytes read at address A. B orders the read among the function's
+  /// stores and calls: reads of one address under one B see one value. Aux
+  /// is the NdMemoryAddressSpace.
+  Load,
+  /// The result of statement A; B numbers it among that statement's results.
+  Result,
+  /// What register cell B holds after the call that is statement A, which
+  /// its convention leaves undefined.
+  Clobbered,
+  /// LowIR operation Opcode applied to A, B and C, in the order of its
+  /// inputs.
+  Operation,
+  /// A with the bytes from byte offset C on replaced by B.
+  Piece,
+};
+
+struct ValueNode {
+  ValueKind Kind = ValueKind::None;
+  NdOp Opcode = NdOp::NOP;
+  /// Bytes of the value.
+  uint8_t Size = 0;
+  uint8_t Aux = 0;
+  uint32_t A = 0;
+  uint32_t B = 0;
+  uint32_t C = 0;
+};
+
+/// The nodes of one function. Cleared between functions, keeping its memory.
+class ValueGraph {
+public:
+  ValueGraph();
+
+  /// Empties the graph. \p Expected is about how many nodes will follow:
+  /// the index starts large enough for them.
+  void clear(size_t Expected = 0);
+
+  /// What a constant is to the image: a number, an address, or an address
+  /// negated, which a sum with an address turns back into a number.
+  enum : uint8_t { NotAddress = 0, IsAddress = 1, NegatedAddress = 2 };
+
+  const ValueNode &node(Value V) const { return Nodes[V]; }
+  size_t size() const { return Nodes.size(); }
+
+  Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
+  Value stack(int64_t Offset, unsigned Size);
+  Value entry(uint32_t Cell, uint32_t Block, unsigned Size);
+  Value load(Value Address, uint32_t Order, unsigned Size, uint8_t Space);
+  Value result(uint32_t Statement, uint32_t Number, unsigned Size);
+  Value clobbered(uint32_t Statement, uint32_t Cell, unsigned Size);
+
+  /// \p Opcode applied to the operands, simplified. NoValue operands are
+  /// absent inputs.
+  Value operation(NdOp Opcode, unsigned Size, Value A, Value B = NoValue,
+                  Value C = NoValue);
+
+  /// The low \p Size bytes of \p V from byte \p Offset on.
+  Value bytes(Value V, unsigned Offset, unsigned Size);
+  /// \p V widened with zeros to \p Size bytes.
+  Value zeroExtended(Value V, unsigned Size);
+  /// \p Old with \p New's bytes written from byte \p Offset on.
+  Value piece(Value Old, Value New, unsigned Offset);
+  /// The value whose low bytes are \p Low and whose remaining bytes are
+  /// \p High, \p Size bytes together.
+  Value joined(Value High, Value Low);
+
+  bool isConstant(Value V) const {
+    return Nodes[V].Kind == ValueKind::Constant;
+  }
+  /// The bits of a constant of at most eight bytes.
+  uint64_t constantBits(Value V) const {
+    return uint64_t(Nodes[V].A) | (uint64_t(Nodes[V].B) << 32);
+  }
+  std::optional<uint64_t> asConstant(Value V) const {
+    if (!isConstant(V) || Nodes[V].Size > 8)
+      return std::nullopt;
+    return constantBits(V);
+  }
+  bool isStack(Value V) const { return Nodes[V].Kind == ValueKind::Stack; }
+  int64_t stackOffset(Value V) const {
+    return static_cast<int64_t>(constantBits(V));
+  }
+  bool isOperation(Value V, NdOp Opcode) const {
+    return Nodes[V].Kind == ValueKind::Operation && Nodes[V].Opcode == Opcode;
+  }
+
+private:
+  Value intern(const ValueNode &Node);
+  Value make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
+             uint32_t A, uint32_t B, uint32_t C);
+  /// The result of \p Opcode on constants, by the shared scalar evaluator,
+  /// or NoValue when it gives none.
+  Value folded(NdOp Opcode, unsigned Size, Value A, Value B);
+  Value simplifiedCompare(NdOp Opcode, Value A, Value B);
+  Value simplifiedBool(NdOp Opcode, Value A, Value B);
+  /// \p V as a difference Left - Right, when it is one.
+  bool asDifference(Value V, Value &Left, Value &Right);
+  void grow();
+
+  std::vector<ValueNode> Nodes;
+  /// Open-addressed index of the pure nodes, by content.
+  std::vector<Value> Index;
+  size_t IndexUsed = 0;
+};
+
+} // namespace neverd::fast
+
+#endif // NEVERD_LIB_FAST_FASTVALUE_H

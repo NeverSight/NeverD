@@ -1,0 +1,64 @@
+//===- FastRegisters.cpp - Register cells of the fast route ---------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Binds the calling convention's register roles to cells.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastRegisters.h"
+
+#include "neverd/ir/TargetRegInfo.h"
+
+using namespace neverd;
+using namespace neverd::fast;
+
+void RegisterModel::bindConvention() {
+  CellCount = 0;
+  for (const CellRange &Range : Ranges)
+    CellCount =
+        Range.FirstCell +
+        static_cast<uint32_t>((Range.End - Range.Begin) / Range.CellBytes);
+  CallPreserved.assign(CellCount, 0);
+  TruthValued.assign(CellCount, 0);
+
+  const auto CellOf = [&](uint64_t Offset) {
+    uint32_t Cell = UINT32_MAX;
+    unsigned Within = 0;
+    return locate(Offset, Cell, Within) && Within == 0 ? Cell : UINT32_MAX;
+  };
+  StackPointer = CellOf(Target->StackPointer);
+  FramePointer = CellOf(Target->FramePointer);
+  IntegerArguments.clear();
+  for (uint64_t Register : Target->integerParamRegs(Convention))
+    IntegerArguments.push_back(CellOf(Register));
+  FloatArguments.clear();
+  for (uint64_t Register : Target->floatingParamRegs(Convention))
+    FloatArguments.push_back(CellOf(Register));
+  IntegerResult = CellOf(Target->IntReturnReg);
+  IntegerResultHigh =
+      Target->IntReturnReg2 ? CellOf(Target->IntReturnReg2) : UINT32_MAX;
+  FloatResult = Target->FPReturnReg ? CellOf(Target->FPReturnReg) : UINT32_MAX;
+
+  // A cell is preserved when the convention preserves every byte of it.
+  for (const TargetRegisterRange &Kept :
+       Target->callPreservedRanges(Convention))
+    for (uint64_t Offset = Kept.Offset; Offset < Kept.Offset + Kept.Bytes;) {
+      uint32_t Cell = 0;
+      unsigned Within = 0;
+      if (!locate(Offset, Cell, Within))
+        break;
+      const unsigned Width = cellBytes(Cell);
+      if (Within == 0 && Offset + Width <= Kept.Offset + Kept.Bytes)
+        CallPreserved[Cell] = 1;
+      Offset += Width - Within;
+    }
+  for (uint64_t Flag = Target->FlagRangeStart; Flag <= Target->FlagRangeEnd;
+       ++Flag)
+    if (const uint32_t Cell = CellOf(Flag);
+        Cell != UINT32_MAX && cellBytes(Cell) == 1)
+      TruthValued[Cell] = 1;
+}

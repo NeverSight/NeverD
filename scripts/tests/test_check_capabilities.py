@@ -3222,6 +3222,7 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "analysis.data-pointer-scan": "experimental",
                 "analysis.ir-view.instruction-anchors": "experimental",
                 "analysis.materialized-image-sections": "experimental",
+                "analysis.fast-pseudocode": "experimental",
                 "analysis.external-bytecode-recovery": "experimental",
                 "analysis.interpreter-source-recovery": "experimental",
                 "analysis.x86-legacy-source": "experimental",
@@ -3519,6 +3520,15 @@ class RepositoryCapabilityTests(unittest.TestCase):
                 "python": [],
                 "cli": [],
                 "json": ["neverd_ir_view_json"],
+            },
+            "analysis.fast-pseudocode": {
+                "c": ["neverd_fast_decompile"],
+                "python": [],
+                "cli": [
+                    "neverd fast-decompile",
+                    "neverd fast-decompile --o",
+                ],
+                "json": [],
             },
             "analysis.materialized-image-sections": {
                 "c": [

@@ -1,0 +1,188 @@
+//===- FastFlow.h - Register flow between blocks --------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Which registers carry a value from one block to another. A block's
+/// statements and the registers it leaves for later blocks read the values
+/// registers hold where the block starts; a register some later block reads
+/// before writing is live where the block ends, and only those need an
+/// assignment in the text. A call reads the argument registers it passes,
+/// which this decides from what is known of the callee and, failing that,
+/// from what the block set for it.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTFLOW_H
+#define NEVERD_LIB_FAST_FASTFLOW_H
+
+#include "FastEvaluate.h"
+#include "FastGraph.h"
+#include "FastRegisters.h"
+#include "FastSummary.h"
+#include "FastValue.h"
+
+#include "llvm/ADT/bit.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace neverd::fast {
+
+class FunctionFlow {
+public:
+  FunctionFlow(const RegisterModel &Registers, const ValueGraph &Values)
+      : Registers(Registers), Values(Values) {}
+
+  /// \p Facts says what known callees take, or is null before that is
+  /// known: a call then passes the leading argument cells its block set.
+  void analyze(const FunctionGraph &Graph, const FunctionBody &Body,
+               const CallFacts *Facts);
+
+  /// The arguments the function itself reads as passed: the argument cells
+  /// live where it starts.
+  ArgumentShape parameters(const FunctionGraph &Graph) const;
+  /// The argument positions of \p S, a statement with a register snapshot,
+  /// that hold what the function itself was passed there: integer positions
+  /// from bit 0, floating ones from bit 8.
+  uint16_t forwarded(const Statement &S) const;
+
+  /// Whether a later block may read \p Cell as \p Block left it.
+  bool liveOut(uint32_t Block, uint32_t Cell) const {
+    const uint8_t Index = CellIndex[Cell];
+    if (Index == Untracked)
+      return true;
+    return Index != Unread && (LiveOut[Block] >> Index) & 1;
+  }
+  /// Whether \p Block, or a block after it, reads \p Cell as it stands
+  /// where \p Block starts.
+  bool liveIn(uint32_t Block, uint32_t Cell) const {
+    const uint8_t Index = CellIndex[Cell];
+    if (Index == Untracked)
+      return true;
+    return Index != Unread && (LiveIn[Block] >> Index) & 1;
+  }
+  /// Whether the function may have written \p Cell on a path to where
+  /// \p Block ends.
+  bool writtenBefore(uint32_t Block, uint32_t Cell) const {
+    const uint8_t Index = CellIndex[Cell];
+    if (Index == Untracked)
+      return true;
+    return Index != Unread && (WrittenOut[Block] >> Index) & 1;
+  }
+  /// Whether the function may have written \p Cell on a path to where
+  /// \p Block starts.
+  bool writtenOnEntry(uint32_t Block, uint32_t Cell) const {
+    const uint8_t Index = CellIndex[Cell];
+    if (Index == Untracked)
+      return true;
+    return Index != Unread && (WrittenIn[Block] >> Index) & 1;
+  }
+  /// The cells, as a mask of tracked ones, \p V reads as they stand where
+  /// its block starts.
+  uint64_t leaves(Value V) const { return Leaves[V]; }
+  /// The tracked index of \p Cell, or a value of 64 or more.
+  unsigned indexOf(uint32_t Cell) const { return CellIndex[Cell]; }
+
+  const CallFacts *facts() const { return Facts; }
+  /// The arguments statement \p S passes.
+  ArgumentShape arguments(const Statement &S) const;
+  /// Whether the return \p S gives back the integer result cell's value,
+  /// and whether the floating one's.
+  bool returnsInteger(const Statement &S) const;
+  bool returnsFloat(const Statement &S) const;
+
+  /// The argument positions, numbered as a statement's ArgumentsWritten
+  /// numbers them, whose cells the transfer \p S reads. Where the callee's
+  /// parameters are not known that includes every cell set since the last
+  /// call: a value written to an argument cell is either passed or read
+  /// later, so what it was computed from is read either way, and the
+  /// write is kept in the text.
+  uint16_t passed(const Statement &S) const;
+  /// The argument positions the text of \p S lists.
+  uint16_t listed(const Statement &S) const;
+
+  /// Calls \p Visit with each value \p S reads; with \p Written set, with
+  /// each value its text names, which for a call are the arguments it
+  /// lists.
+  template <typename Fn>
+  void forEachUse(const FunctionBody &Body, const Statement &S, Fn Visit,
+                  bool Written = false) const {
+    const llvm::ArrayRef<Value> Operands = Body.operands(S);
+    const auto Passed = [&] { return Written ? listed(S) : passed(S); };
+    switch (S.Kind) {
+    case StatementKind::Store:
+      Visit(S.A);
+      Visit(S.B);
+      break;
+    case StatementKind::Intrinsic:
+    case StatementKind::Atomic:
+      for (Value V : Operands)
+        Visit(V);
+      break;
+    case StatementKind::Branch:
+      Visit(S.A);
+      break;
+    case StatementKind::ComputedJump:
+      if (S.Jump == JumpKind::Table) {
+        Visit(S.B);
+        break;
+      }
+      if (S.A != NoValue)
+        Visit(S.A);
+      if (S.Jump == JumpKind::Tail)
+        for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
+          Visit(Operands[llvm::countr_zero(Mask)]);
+      break;
+    case StatementKind::Call:
+    case StatementKind::TailCall:
+    case StatementKind::RunsInto: {
+      if (S.A != NoValue)
+        Visit(S.A);
+      for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
+        Visit(Operands[llvm::countr_zero(Mask)]);
+      break;
+    }
+    case StatementKind::Return:
+      if (returnsInteger(S))
+        Visit(Operands[0]);
+      else if (returnsFloat(S))
+        Visit(Operands[2]);
+      break;
+    case StatementKind::Stop:
+      break;
+    }
+  }
+
+private:
+  static constexpr uint8_t Unread = 0xFF;
+  static constexpr uint8_t Untracked = 0xFE;
+
+  unsigned track(uint32_t Cell);
+
+  const RegisterModel &Registers;
+  const ValueGraph &Values;
+  const CallFacts *Facts = nullptr;
+  /// By cell: its bit in the masks, or Unread when no block reads its
+  /// incoming value, or Untracked when the masks have no bit left for it.
+  std::vector<uint8_t> CellIndex;
+  std::vector<uint32_t> Tracked;
+  std::vector<uint64_t> Leaves;
+  std::vector<uint64_t> LiveOut;
+  std::vector<uint64_t> LiveIn;
+  std::vector<uint64_t> WrittenOut;
+  std::vector<uint64_t> WrittenIn;
+  /// By block: the argument positions whose cell every path to the block
+  /// wrote after its last call.
+  std::vector<uint16_t> SetIn;
+  std::vector<uint16_t> SetOut;
+  std::vector<uint64_t> Reads;
+  std::vector<uint64_t> Writes;
+  std::vector<uint64_t> CallWrites;
+};
+
+} // namespace neverd::fast
+
+#endif // NEVERD_LIB_FAST_FASTFLOW_H

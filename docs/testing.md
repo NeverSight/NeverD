@@ -15980,6 +15980,25 @@ The genuine WDK `driver_kmdf_pnp.c` file modes cover filter-default, explicit en
 
 Legacy cancellation tests retain the API continuation across cancellation, nested cleanup and final destruction; Ex still returns cancellation without callback delivery for an already canceled request. `KernelFrameworkRequestAccessorTests.cpp` and `KernelRequestMDLTests.cpp` check shared 64-bit Information, completion-time length validation, originating queue/IRP identity, NULL WDF file handles, retained-handle getter results, buffered MDL caching and first-direction ByteCount, direct descriptor identity and deferred mapping, completion retirement and rejected WDM-completion bypass. Genuine control-fixture modes L, M, D and C exercise legacy cancellation, buffered MDL/information, direct READ/WRITE MDLs and accessors after completion in normal/active-CFG images.
 
+## Fast decompile checks
+
+`NeverDFastDecompileTests` runs the fast decompile route on a small
+hand-assembled x86-64 image whose code and instructions are listed in the
+test. It asserts the text of straight code, a loop, a guarded jump table,
+calls and jumps to other functions, a variadic function and its caller, the
+casts that make an expression exact in C, frame-slot declarations, the reason
+given for a function that is left out, and that the text is the same for any
+number of workers.
+
+```sh
+cmake --build build-release --target NeverDFastDecompileTests
+ctest --test-dir build-release -R '^FastDecompile\.' --output-on-failure
+```
+
+Change these tests with `lib/fast`. A change to a shared lifter, to
+`lowScalarConstantResult` or to the calling-convention tables also reaches the
+route; run the suite for those too.
+
 ## Test layout
 
 Set `NEVERD_IR_TEST_CLANG_EXECUTABLE` to select the Clang driver for the x86

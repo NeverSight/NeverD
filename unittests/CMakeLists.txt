@@ -126,6 +126,7 @@ target_compile_definitions(NeverDLuaRecoveryTests PRIVATE
 
 add_subdirectory(acceleration)
 add_subdirectory(digest)
+add_subdirectory(fast)
 
 add_neverd_unittest(NeverDExportTableTests
   ExportTableTests.cpp

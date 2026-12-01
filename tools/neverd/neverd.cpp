@@ -488,6 +488,8 @@ static int realMain(int Argc, char *Argv[]) {
     return runStrings(Sess);
   if (FuncsCmd)
     return runFuncs(Sess);
+  if (FastDecompileCmd)
+    return runFastDecompile(Sess);
   if (DisasmCmd)
     return runDisasm(Sess);
   if (HexCmd)

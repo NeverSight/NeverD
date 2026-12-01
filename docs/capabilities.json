@@ -24394,6 +24394,169 @@
           "neverd_analysis_sections_json"
         ]
       }
+    },
+    {
+      "id": "analysis.fast-pseudocode",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "fast",
+      "targets": [
+        "Linked x86-64 ELF and PE images"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/testing.md"
+      ],
+      "limitations": [
+        "A separate command beside the default decompile pipeline, which it never replaces. Its text is for reading: it is not recompilable, and no patch can be made from it.",
+        "Other architectures, other formats and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out.",
+        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Arguments passed on the stack appear as the stores before the call, a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. No types beyond widths, no structures, and SSE floating-point operations are spelled as the lifter's state intrinsics."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesStraightCodeAsAnExpression",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesALoopWithoutGotos",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.ReadsAJumpTableAsFarAsItsGuardAllows",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.LeavesOutATableWithoutAGuardAndSaysWhy",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.EndsAPathAtACallThatNeverReturns",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesAJumpToAnotherFunctionWithItsArguments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.KeepsARegisterTheCalleeDoesNotWrite",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesExpressionsThatAreTheValuesInC",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.DeclaresTheFrameSlotsItNames",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.NamesTheParametersOfAVariadicFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesTheSameTextForAnyNumberOfWorkers",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.RefusesWhatItDoesNotRead",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_fast_decompile"
+        ],
+        "python": [],
+        "cli": [
+          "neverd fast-decompile",
+          "neverd fast-decompile --o"
+        ],
+        "json": []
+      }
     }
   ]
 }

@@ -1,0 +1,874 @@
+//===- FastEvaluate.cpp - Block evaluation for the fast route -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast route's evaluation of lifted operations into values and
+/// statements.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastEvaluate.h"
+
+#include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowIntrinsicOutputs.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/bit.h"
+
+#include <algorithm>
+
+using namespace neverd;
+using namespace neverd::fast;
+
+namespace {
+
+std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+/// Whether an operation only computes a value from its inputs.
+bool isPure(NdOp Opcode) {
+  switch (Opcode) {
+  case NdOp::LOAD:
+  case NdOp::STORE:
+  case NdOp::ATOMIC_XCHG:
+  case NdOp::ATOMIC_ADD:
+  case NdOp::ATOMIC_CMPXCHG:
+  case NdOp::BRANCH:
+  case NdOp::COND_BR:
+  case NdOp::INDIR_BR:
+  case NdOp::CALL:
+  case NdOp::INDIR_CALL:
+  case NdOp::RETURN:
+  case NdOp::NOP:
+  case NdOp::INTRINSIC:
+  case NdOp::_COUNT:
+    return false;
+  default:
+    return true;
+  }
+}
+
+} // namespace
+
+BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
+                               ValueGraph &Graph)
+    : Registers(Registers), Values(Graph), Cells(Registers.CellCount),
+      ArgumentPosition(Registers.CellCount, 0) {
+  uint8_t Position = 0;
+  for (uint32_t Cell : Registers.IntegerArguments)
+    ArgumentPosition[Cell] = ++Position;
+  for (uint32_t Cell : Registers.FloatArguments)
+    ArgumentPosition[Cell] = ++Position;
+  for (uint32_t Cell = 0; Cell < 64 && Cell < Registers.CellCount; ++Cell)
+    if (!Registers.CallPreserved[Cell])
+      Unpreserved |= uint64_t(1) << Cell;
+}
+
+bool BlockEvaluator::fail(std::string Reason) {
+  if (Refusal.empty())
+    Refusal = std::move(Reason);
+  return false;
+}
+
+Value BlockEvaluator::entryValue(uint32_t Cell) {
+  if (const auto Known = EntryFacts.find(Cell); Known != EntryFacts.end())
+    return Known->second;
+  return Values.entry(Cell, Current, Registers.cellBytes(Cell));
+}
+
+void BlockEvaluator::settle(uint32_t Cell) {
+  CellState &S = Cells[Cell];
+  if (!S.Touched) {
+    S.Touched = true;
+    Touched.push_back(Cell);
+  }
+  if (const uint32_t Lost = lostTick(Cell); Lost > S.Stamp) {
+    // A call wrote it since: a result where the convention returns one,
+    // otherwise whatever the callee left.
+    const unsigned Width = Registers.cellBytes(Cell);
+    const uint32_t By = lostBy(Cell);
+    if (Cell == Registers.IntegerResult)
+      S.V = Values.result(By, 0, Width);
+    else if (Cell == Registers.IntegerResultHigh)
+      S.V = Values.result(By, 1, Width);
+    else if (Cell == Registers.FloatResult)
+      S.V = Values.result(By, 2, Width);
+    else
+      S.V = Values.clobbered(By, Cell, Width);
+    S.Part = 0;
+    S.Low = NoValue;
+    S.LowSize = 0;
+    S.Stamp = Lost;
+  } else if (S.V == NoValue) {
+    S.V = entryValue(Cell);
+    S.Part = 0;
+  }
+}
+
+Value BlockEvaluator::cell(uint32_t Cell) {
+  settle(Cell);
+  CellState &S = Cells[Cell];
+  const unsigned Width = Registers.cellBytes(Cell);
+  Value Whole = S.Part == 0 && Values.node(S.V).Size == Width
+                    ? S.V
+                    : Values.bytes(S.V, S.Part * Width, Width);
+  if (S.Low != NoValue) {
+    Whole = Values.piece(Whole, S.Low, 0);
+    S.V = Whole;
+    S.Part = 0;
+    S.Low = NoValue;
+    S.LowSize = 0;
+  }
+  return Whole;
+}
+
+void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
+  CellState &S = Cells[Cell];
+  if (!S.Touched) {
+    S.Touched = true;
+    Touched.push_back(Cell);
+  }
+  S.V = V;
+  S.Part = static_cast<uint8_t>(Part);
+  S.Low = NoValue;
+  S.LowSize = 0;
+  S.Stamp = ++Tick;
+}
+
+void BlockEvaluator::noteRead(uint32_t Cell) {
+  const uint8_t Position = ArgumentPosition[Cell];
+  if (Position == 0)
+    return;
+  const uint16_t Bit = uint16_t(1) << (Position - 1);
+  // The instruction that writes a register may read it back to finish the
+  // write.
+  if (Cells[Cell].Stamp > lostTick(Cell) &&
+      WrittenBy[Position - 1] != Instruction)
+    ReadSinceWritten |= Bit;
+}
+
+void BlockEvaluator::noteWrite(uint32_t Cell) {
+  const uint8_t Position = ArgumentPosition[Cell];
+  if (Position == 0)
+    return;
+  WrittenBy[Position - 1] = Instruction;
+  ReadSinceWritten &= ~(uint16_t(1) << (Position - 1));
+}
+
+Value BlockEvaluator::read(const NdVar &Var) {
+  if (Var.isConst())
+    return Values.constant(Var.Offset, Var.Size,
+                           isAddressProvenance(Var.Provenance) ? 1 : 0);
+  if (Var.isTemp()) {
+    for (const auto &[Offset, V] : llvm::reverse(Temps))
+      if (Offset == Var.Offset) {
+        if (Values.node(V).Size != Var.Size) {
+          fail("a temporary is read at a width it was not written at");
+          return NoValue;
+        }
+        return V;
+      }
+    fail("a temporary is read before it is written");
+    return NoValue;
+  }
+  if (!Var.isReg()) {
+    fail("an operand names memory directly");
+    return NoValue;
+  }
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  if (!Registers.locate(Var.Offset, Cell, Within)) {
+    fail("a register outside the register file is read");
+    return NoValue;
+  }
+  const unsigned Width = Registers.cellBytes(Cell);
+  for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
+    noteRead(Cell + K);
+  if (Within + Var.Size <= Width) {
+    settle(Cell);
+    CellState &S = Cells[Cell];
+    if (S.Low != NoValue && Within + Var.Size <= S.LowSize)
+      return Values.bytes(S.Low, Within, Var.Size);
+    if (S.Low != NoValue)
+      return Values.bytes(cell(Cell), Within, Var.Size);
+    return Values.bytes(S.V, S.Part * Width + Within, Var.Size);
+  }
+  if (Within != 0 || Var.Size % Width != 0) {
+    fail("a register read does not align with the register file's cells");
+    return NoValue;
+  }
+  const unsigned Count = Var.Size / Width;
+  // The cells of one value written whole read back as that value.
+  bool Whole = true;
+  for (unsigned K = 0; K < Count && Whole; ++K) {
+    settle(Cell + K);
+    const CellState &S = Cells[Cell + K];
+    Whole = S.Low == NoValue && S.Part == K && S.V == Cells[Cell].V;
+  }
+  if (Whole && Values.node(Cells[Cell].V).Size == Var.Size)
+    return Cells[Cell].V;
+  Value Joined = cell(Cell + Count - 1);
+  for (unsigned K = Count - 1; K-- > 0;)
+    Joined = Values.joined(Joined, cell(Cell + K));
+  return Joined;
+}
+
+bool BlockEvaluator::write(const NdVar &Var, Value V) {
+  if (V == NoValue)
+    return false;
+  if (Values.node(V).Size != Var.Size)
+    return fail("an operation's result has another width than its output");
+  if (Var.isTemp()) {
+    Temps.emplace_back(Var.Offset, V);
+    return true;
+  }
+  if (!Var.isReg())
+    return fail("an operation writes something other than a register");
+  uint32_t Cell = 0;
+  unsigned Within = 0;
+  if (!Registers.locate(Var.Offset, Cell, Within))
+    return fail("a register outside the register file is written");
+  const unsigned Width = Registers.cellBytes(Cell);
+  for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
+    noteWrite(Cell + K);
+  if (Within == 0 && Var.Size == Width) {
+    setCell(Cell, V, 0);
+    return true;
+  }
+  if (Within == 0 && Var.Size % Width == 0) {
+    for (unsigned K = 0; K < Var.Size / Width; ++K)
+      setCell(Cell + K, V, K);
+    return true;
+  }
+  if (Within + Var.Size > Width)
+    return fail("a register write does not align with the register file's "
+                "cells");
+  CellState &S = Cells[Cell];
+  if (Within == 0 && (S.Low == NoValue || S.LowSize <= Var.Size)) {
+    // The low bytes alone: what the rest holds is read only if something
+    // asks for it, which the widening write that usually follows never does.
+    if (!S.Touched) {
+      S.Touched = true;
+      Touched.push_back(Cell);
+    }
+    if (lostTick(Cell) > S.Stamp)
+      settle(Cell);
+    S.Low = V;
+    S.LowSize = static_cast<uint8_t>(Var.Size);
+    S.Stamp = ++Tick;
+    return true;
+  }
+  setCell(Cell, Values.piece(cell(Cell), V, Within), 0);
+  return true;
+}
+
+void BlockEvaluator::memoryChanged(bool StackOnly) {
+  if (!StackOnly)
+    Frame.clear();
+  Order = ++NextOrder;
+}
+
+Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
+  if (Space == 0 && Values.isStack(Address)) {
+    const int64_t Offset = Values.stackOffset(Address);
+    for (const FrameSlot &Slot : Frame)
+      if (Slot.Offset == Offset && Values.node(Slot.V).Size == Size)
+        return Slot.V;
+  }
+  return Values.load(Address, Order, Size, Space);
+}
+
+uint32_t BlockEvaluator::addStatement(StatementKind Kind, va_t At) {
+  Statement S;
+  S.Kind = Kind;
+  S.Block = Current;
+  S.Order = Order;
+  S.Address = At;
+  S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
+  Body->Statements.push_back(S);
+  return static_cast<uint32_t>(Body->Statements.size() - 1);
+}
+
+void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
+  const uint32_t Id = addStatement(StatementKind::Store, At);
+  Statement &S = Body->Statements[Id];
+  S.A = Address;
+  S.B = V;
+  S.Size = Values.node(V).Size;
+  S.Space = Space;
+  S.ChangesMemory = true;
+  const bool InFrame = Space == 0 && Values.isStack(Address);
+  if (InFrame) {
+    const int64_t Offset = Values.stackOffset(Address);
+    const int64_t End = Offset + S.Size;
+    llvm::erase_if(Frame, [&](const FrameSlot &Slot) {
+      return Slot.Offset < End &&
+             Offset < Slot.Offset + Values.node(Slot.V).Size;
+    });
+    Frame.push_back({Offset, V});
+  }
+  memoryChanged(InFrame);
+}
+
+void BlockEvaluator::snapshotArguments(Statement &S) {
+  // The cells the convention passes arguments in, then the stack pointer,
+  // above which the remaining arguments lie.
+  S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
+  unsigned Position = 0;
+  auto Take = [&](uint32_t Cell) {
+    const CellState &State = Cells[Cell];
+    const uint32_t Lost = lostTick(Cell);
+    const uint16_t Bit = uint16_t(1) << Position;
+    if (State.Stamp > Lost) {
+      S.ArgumentsWritten |= Bit;
+      S.ArgumentsUnread |= Bit & ~ReadSinceWritten;
+    } else if (Lost == 0 && State.Stamp == 0) {
+      S.ArgumentsInherited |= Bit;
+    }
+    ++Position;
+    Body->Operands.push_back(cell(Cell));
+  };
+  for (uint32_t Cell : Registers.IntegerArguments)
+    Take(Cell);
+  for (uint32_t Cell : Registers.FloatArguments)
+    Take(Cell);
+  Body->Operands.push_back(cell(Registers.StackPointer));
+  S.OperandCount =
+      static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
+}
+
+void BlockEvaluator::snapshotResults(Statement &S) {
+  S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
+  for (uint32_t Cell : {Registers.IntegerResult, Registers.IntegerResultHigh,
+                        Registers.FloatResult})
+    Body->Operands.push_back(Cell == UINT32_MAX ? NoValue : cell(Cell));
+  Body->Operands.push_back(cell(Registers.StackPointer));
+  S.OperandCount =
+      static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
+}
+
+void BlockEvaluator::markUnseen(uint32_t Id) {
+  const Block &B = Graph->Blocks[Id];
+  // Backwards over the block. Where it ends every flag may be read; inside
+  // it a flag is dead from a write back to the read or write before it. A
+  // temporary lives within its instruction.
+  uint64_t LiveFlags = ~uint64_t(0);
+  for (uint32_t I = B.First + B.Count; I-- > B.First;) {
+    const ExploredInstruction &Insn = Function->Instructions[I];
+    LiveTemps.clear();
+    for (uint32_t K = Insn.First + Insn.Count; K-- > Insn.First;) {
+      const LowOp &Op = Function->Ops[K];
+      const bool Droppable = isPure(Op.Opcode) || Op.Opcode == NdOp::LOAD;
+      bool Seen = true;
+      if (Op.Output.isTemp()) {
+        const auto Live = llvm::find(LiveTemps, Op.Output.Offset);
+        Seen = Live != LiveTemps.end();
+        if (Seen)
+          LiveTemps.erase(Live);
+      } else if (Op.Output.isReg() && Op.Output.Size == 1) {
+        uint32_t Cell = 0;
+        unsigned Within = 0;
+        if (Registers.locate(Op.Output.Offset, Cell, Within) &&
+            Registers.TruthValued[Cell] && Cell < 64) {
+          Seen = (LiveFlags >> Cell) & 1;
+          LiveFlags &= ~(uint64_t(1) << Cell);
+        }
+      }
+      if (!Seen && Droppable) {
+        Unseen[K] = 1;
+        continue;
+      }
+      for (uint8_t J = 0; J < Op.NumInputs; ++J) {
+        const NdVar &In = Op.Inputs[J];
+        if (In.isTemp()) {
+          if (!llvm::is_contained(LiveTemps, In.Offset))
+            LiveTemps.push_back(In.Offset);
+        } else if (In.isReg()) {
+          uint32_t Cell = 0;
+          unsigned Within = 0;
+          if (Registers.locate(In.Offset, Cell, Within) && Cell < 64 &&
+              Registers.TruthValued[Cell])
+            LiveFlags |= uint64_t(1) << Cell;
+        }
+      }
+    }
+  }
+}
+
+bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
+  Temps.clear();
+  const llvm::ArrayRef<LowOp> Ops =
+      llvm::ArrayRef<LowOp>(Function->Ops).slice(Insn.First, Insn.Count);
+  for (size_t Index = 0; Index < Ops.size(); ++Index) {
+    if (Unseen[Insn.First + Index])
+      continue;
+    const LowOp &Op = Ops[Index];
+    if (isPure(Op.Opcode)) {
+      if (Op.NumInputs > 3)
+        return fail(std::string("the operation ") + ndOpName(Op.Opcode) +
+                    " at " + hex(Insn.Address) + " has " +
+                    std::to_string(Op.NumInputs) + " inputs");
+      Value In[3] = {NoValue, NoValue, NoValue};
+      for (uint8_t I = 0; I < Op.NumInputs; ++I)
+        if ((In[I] = read(Op.Inputs[I])) == NoValue)
+          return false;
+      if (!write(Op.Output, Values.operation(Op.Opcode, Op.Output.Size, In[0],
+                                             In[1], In[2])))
+        return fail("the operation " + std::string(ndOpName(Op.Opcode)) +
+                    " at " + hex(Insn.Address) + " has no output");
+      continue;
+    }
+    switch (Op.Opcode) {
+    case NdOp::NOP:
+      break;
+    case NdOp::LOAD: {
+      if (Op.NumInputs != 1)
+        return fail("a memory read at " + hex(Insn.Address) +
+                    " has an unexpected shape");
+      const Value Address = read(Op.Inputs[0]);
+      if (Address == NoValue ||
+          !write(Op.Output,
+                 loadAt(Address, Op.Output.Size,
+                        static_cast<uint8_t>(Op.MemoryAddressSpace))))
+        return false;
+      break;
+    }
+    case NdOp::STORE: {
+      if (Op.NumInputs != 2)
+        return fail("a memory write at " + hex(Insn.Address) +
+                    " has an unexpected shape");
+      const Value Address = read(Op.Inputs[0]);
+      const Value V = read(Op.Inputs[1]);
+      if (Address == NoValue || V == NoValue)
+        return false;
+      storeAt(Address, V, static_cast<uint8_t>(Op.MemoryAddressSpace),
+              Insn.Address);
+      break;
+    }
+    case NdOp::ATOMIC_XCHG:
+    case NdOp::ATOMIC_ADD:
+    case NdOp::ATOMIC_CMPXCHG: {
+      const uint32_t Id = addStatement(StatementKind::Atomic, Insn.Address);
+      for (uint8_t I = 0; I < Op.NumInputs; ++I) {
+        const Value V = read(Op.Inputs[I]);
+        if (V == NoValue)
+          return false;
+        Body->Operands.push_back(V);
+      }
+      Statement &S = Body->Statements[Id];
+      S.Opcode = Op.Opcode;
+      S.Space = static_cast<uint8_t>(Op.MemoryAddressSpace);
+      S.OperandCount = Op.NumInputs;
+      S.Size = static_cast<uint8_t>(Op.Output.Size);
+      S.ChangesMemory = true;
+      memoryChanged(false);
+      if (Op.Output.Size &&
+          !write(Op.Output, Values.result(Id, 0, Op.Output.Size)))
+        return false;
+      break;
+    }
+    case NdOp::INTRINSIC: {
+      if (Op.NumInputs == 0 || !Op.Inputs[0].isConst())
+        return fail("an intrinsic at " + hex(Insn.Address) + " has no name");
+      const auto Which = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      const uint32_t Id = addStatement(StatementKind::Intrinsic, Insn.Address);
+      for (uint8_t I = 1; I < Op.NumInputs; ++I) {
+        const Value V = read(Op.Inputs[I]);
+        if (V == NoValue)
+          return false;
+        Body->Operands.push_back(V);
+      }
+      Statement &S = Body->Statements[Id];
+      S.Target = Op.Inputs[0].Offset;
+      S.OperandCount = Op.NumInputs - 1;
+      S.Size = static_cast<uint8_t>(Op.Output.Size);
+      if (isSideeffectIntrinsic(Which)) {
+        S.ChangesMemory = true;
+        memoryChanged(false);
+      }
+      // The results its following transports carry, in their order; its
+      // own output, when none of them names it, comes after them.
+      const std::vector<NdVar> Carried = collectLowIntrinsicOutputBindings(
+          Op, Ops.drop_front(Index + 1), intrinsicOutputCount(Which));
+      bool OwnCarried = false;
+      for (uint32_t K = 0; K < Carried.size(); ++K) {
+        OwnCarried |= Carried[K] == Op.Output;
+        Temps.emplace_back(Carried[K].Offset,
+                           Values.result(Id, K, Carried[K].Size));
+      }
+      if (Op.Output.Size && !OwnCarried &&
+          !write(Op.Output,
+                 Values.result(Id, static_cast<uint32_t>(Carried.size()),
+                               Op.Output.Size)))
+        return false;
+      break;
+    }
+    case NdOp::COND_BR: {
+      if (Op.NumInputs != 2)
+        return fail("a conditional jump at " + hex(Insn.Address) +
+                    " has an unexpected shape");
+      const Value Condition = read(Op.Inputs[1]);
+      if (Condition == NoValue)
+        return false;
+      const uint32_t Id = addStatement(StatementKind::Branch, Insn.Address);
+      Body->Statements[Id].A = Condition;
+      Body->Statements[Id].Target = Insn.Target;
+      break;
+    }
+    case NdOp::BRANCH:
+      if (Insn.Leaves == Transfer::Jump && Insn.LeavesFunction) {
+        const uint32_t Id = addStatement(StatementKind::TailCall, Insn.Address);
+        Body->Statements[Id].Target = Insn.Target;
+        snapshotArguments(Body->Statements[Id]);
+      }
+      break;
+    case NdOp::INDIR_BR:
+    case NdOp::INDIR_CALL:
+    case NdOp::CALL: {
+      if (Op.NumInputs < 1)
+        return fail("a transfer at " + hex(Insn.Address) +
+                    " names no destination");
+      const bool Calls = Op.Opcode != NdOp::INDIR_BR;
+      Value Destination = NoValue;
+      if (!Op.Inputs[0].isConst() &&
+          (Destination = read(Op.Inputs[0])) == NoValue)
+        return false;
+      const uint32_t Id = addStatement(Calls ? StatementKind::Call
+                                             : StatementKind::ComputedJump,
+                                       Insn.Address);
+      {
+        Statement &S = Body->Statements[Id];
+        S.A = Destination;
+        if (Op.Inputs[0].isConst()) {
+          S.Target = Op.Inputs[0].Offset;
+          // A direct call names its callee; the computed forms name the
+          // slot that holds the destination.
+          S.ThroughSlot = Op.Opcode != NdOp::CALL;
+        }
+        S.NeverReturns = Calls && Insn.CallNeverReturns;
+        S.Size =
+            static_cast<uint8_t>(Registers.cellBytes(Registers.IntegerResult));
+        snapshotArguments(S);
+      }
+      if (Calls) {
+        Body->Statements[Id].ChangesMemory = true;
+        LastCall = Id;
+        // What the callee may write: for one whose body was read, the
+        // cells it or its callees write; otherwise all the convention
+        // lets it.
+        uint64_t Written = Unpreserved;
+        if (Facts && Op.Opcode == NdOp::CALL)
+          if (const CalleeFacts *Callee =
+                  Facts->find(Op.Inputs[0].Offset, false);
+              Callee && Callee->WritesKnown)
+            Written &= Callee->Writes;
+        const uint32_t Now = ++Tick;
+        for (uint64_t Left = Written; Left; Left &= Left - 1) {
+          const unsigned Cell = llvm::countr_zero(Left);
+          LostTick[Cell] = Now;
+          LostBy[Cell] = Id;
+        }
+        WideLostTick = Now;
+        WideLostBy = Id;
+        memoryChanged(false);
+      }
+      break;
+    }
+    case NdOp::RETURN: {
+      const uint32_t Id = addStatement(StatementKind::Return, Insn.Address);
+      snapshotResults(Body->Statements[Id]);
+      break;
+    }
+    default:
+      return fail(std::string("the operation ") + ndOpName(Op.Opcode) + " at " +
+                  hex(Insn.Address) + " is not one this route takes");
+    }
+  }
+  if (!Refusal.empty())
+    return false;
+  if (Insn.FallsIntoEntry) {
+    const uint32_t Id = addStatement(StatementKind::RunsInto, Insn.Address);
+    Body->Statements[Id].Target = Insn.Address + Insn.Size;
+    snapshotArguments(Body->Statements[Id]);
+  } else if (Insn.Leaves == Transfer::Stop) {
+    addStatement(StatementKind::Stop, Insn.Address);
+  }
+  return true;
+}
+
+bool BlockEvaluator::evaluateBlock(uint32_t Id) {
+  const Block &B = Graph->Blocks[Id];
+  BlockBody &Out = Body->Blocks[Id];
+  Current = Id;
+  Tick = 0;
+  ReadSinceWritten = 0;
+  LastCall = NoStatement;
+  std::fill(std::begin(LostTick), std::end(LostTick), 0);
+  WideLostTick = 0;
+  Frame.clear();
+  EntryFacts.clear();
+
+  // What every edge into the block agrees a cell holds. An edge whose
+  // source is not evaluated yet (it closes a loop) is assumed to agree on
+  // stack addresses, which is checked once it is.
+  Out.FirstAssumed = static_cast<uint32_t>(Body->Assumed.size());
+  uint32_t SinglePred = NoBlock;
+  if (Id == Graph->Entry) {
+    EntryFacts[Registers.StackPointer] = Values.stack(0, 8);
+  } else {
+    Scratch.clear();
+    bool First = true, Pending = false;
+    for (uint32_t Pred : Graph->preds(B)) {
+      const BlockBody &P = Body->Blocks[Pred];
+      if (!P.Evaluated) {
+        Pending = true;
+        continue;
+      }
+      const llvm::ArrayRef<CellValue> Known = Body->facts(P);
+      if (First) {
+        Scratch.assign(Known.begin(), Known.end());
+        First = false;
+        continue;
+      }
+      llvm::erase_if(Scratch, [&](const CellValue &Candidate) {
+        return llvm::none_of(Known, [&](const CellValue &Other) {
+          return Other.Cell == Candidate.Cell && Other.V == Candidate.V;
+        });
+      });
+    }
+    // The edges not evaluated yet close loops. Where the block dominates
+    // their sources, every path to them passes it, and a cell that no block
+    // from here on writes comes back unchanged.
+    bool Loops = Pending;
+    if (Pending)
+      for (uint32_t Pred : Graph->preds(B))
+        if (!Body->Blocks[Pred].Evaluated && !Graph->dominates(Id, Pred))
+          Loops = false;
+    const uint64_t Rewritten =
+        Loops && !Scratch.empty() ? loopWrites(Id) : ~uint64_t(0);
+    for (const CellValue &Fact : Scratch) {
+      if (Pending && (Fact.Cell >= 64 || ((Rewritten >> Fact.Cell) & 1))) {
+        const bool Assume =
+            (Fact.Cell == Registers.StackPointer && AssumeStackPointer) ||
+            (Fact.Cell == Registers.FramePointer && AssumeFramePointer);
+        if (!Assume || !Values.isStack(Fact.V))
+          continue;
+        Body->Assumed.push_back(Fact);
+      }
+      EntryFacts[Fact.Cell] = Fact.V;
+    }
+    if (B.PredCount == 1 && Body->Blocks[Graph->Preds[B.FirstPred]].Evaluated)
+      SinglePred = Graph->Preds[B.FirstPred];
+  }
+  Out.AssumedCount =
+      static_cast<uint32_t>(Body->Assumed.size()) - Out.FirstAssumed;
+  Out.FirstKnown = static_cast<uint32_t>(Body->Known.size());
+  for (const auto &[Cell, V] : EntryFacts)
+    Body->Known.push_back({Cell, V});
+  std::sort(
+      Body->Known.begin() + Out.FirstKnown, Body->Known.end(),
+      [](const CellValue &L, const CellValue &R) { return L.Cell < R.Cell; });
+  Out.KnownCount = static_cast<uint32_t>(Body->Known.size()) - Out.FirstKnown;
+  // Reads of the block's one predecessor's memory continue under its order.
+  Order =
+      SinglePred != NoBlock ? Body->Blocks[SinglePred].OrderOut : ++NextOrder;
+
+  markUnseen(Id);
+  Out.FirstStatement = static_cast<uint32_t>(Body->Statements.size());
+  for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
+    Instruction = I + 1;
+    if (!evaluateInstruction(Function->Instructions[I]))
+      return false;
+  }
+  Out.StatementCount =
+      static_cast<uint32_t>(Body->Statements.size()) - Out.FirstStatement;
+  Out.LastCall = LastCall;
+  Out.OrderOut = Order;
+
+  // The cells written since the last call, or written before it and kept
+  // by it; a cell the call redefined is the call's.
+  Out.FirstOut = static_cast<uint32_t>(Body->Outs.size());
+  Out.FirstFact = static_cast<uint32_t>(Body->Facts.size());
+  llvm::sort(Touched);
+  // What the calls left, less what the block wrote after them.
+  Out.Lost = 0;
+  for (unsigned Cell = 0; Cell < 64; ++Cell)
+    if (LostTick[Cell] != 0 && !(Cells.size() > Cell && Cells[Cell].Touched &&
+                                 Cells[Cell].Stamp > LostTick[Cell]))
+      Out.Lost |= uint64_t(1) << Cell;
+  Out.WideLost = WideLostTick != 0;
+  Out.ArgumentsSet = Out.ArgumentsLost = 0;
+  unsigned Position = 0;
+  auto Passes = [&](uint32_t Cell) {
+    const uint32_t Lost = lostTick(Cell);
+    if (Cells[Cell].Stamp > Lost)
+      Out.ArgumentsSet |= uint16_t(1) << Position;
+    else if (Lost != 0)
+      Out.ArgumentsLost |= uint16_t(1) << Position;
+    ++Position;
+  };
+
+  for (uint32_t Cell : Registers.IntegerArguments)
+    Passes(Cell);
+  for (uint32_t Cell : Registers.FloatArguments)
+    Passes(Cell);
+  const uint32_t ResultCells[3] = {Registers.IntegerResult,
+                                   Registers.IntegerResultHigh,
+                                   Registers.FloatResult};
+  for (unsigned K = 0; K < 3; ++K) {
+    const uint32_t Cell = ResultCells[K];
+    Out.ResultOf[K] =
+        Cell != UINT32_MAX && lostTick(Cell) != 0 &&
+                !(Cells[Cell].Touched && Cells[Cell].Stamp > lostTick(Cell))
+            ? lostBy(Cell)
+            : NoStatement;
+  }
+  for (uint32_t Cell : Touched) {
+    const CellState &S = Cells[Cell];
+    if (S.Stamp != 0 && S.Stamp > lostTick(Cell)) {
+      const Value V = cell(Cell);
+      Body->Outs.push_back({Cell, V});
+      if (Registers.cellBytes(Cell) == 8 &&
+          (Values.isStack(V) || Values.isConstant(V)))
+        Body->Facts.push_back({Cell, V});
+    }
+  }
+  Out.OutCount = static_cast<uint32_t>(Body->Outs.size()) - Out.FirstOut;
+  // What the block was given and did not change still holds where it ends.
+  for (const auto &[Cell, V] : EntryFacts) {
+    const CellState &S = Cells[Cell];
+    if (S.Stamp == 0 && lostTick(Cell) == 0)
+      Body->Facts.push_back({Cell, V});
+  }
+  std::sort(
+      Body->Facts.begin() + Out.FirstFact, Body->Facts.end(),
+      [](const CellValue &L, const CellValue &R) { return L.Cell < R.Cell; });
+  Out.FactCount = static_cast<uint32_t>(Body->Facts.size()) - Out.FirstFact;
+
+  for (uint32_t Cell : Touched)
+    Cells[Cell] = CellState();
+  Touched.clear();
+  Out.Evaluated = true;
+  return true;
+}
+
+uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
+  if (!BlockWritesKnown) {
+    // The cells below 64 each block's operations write. A call writes
+    // what it does not preserve.
+    uint64_t Unpreserved = 0;
+    for (uint32_t C = 0; C < 64 && C < Registers.CellCount; ++C)
+      if (!Registers.CallPreserved[C])
+        Unpreserved |= uint64_t(1) << C;
+    BlockWrites.assign(Graph->Blocks.size(), 0);
+    for (uint32_t Id : Graph->Order) {
+      const Block &B = Graph->Blocks[Id];
+      uint64_t Mask = 0;
+      for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
+        const ExploredInstruction &Insn = Function->Instructions[I];
+        if (Insn.Calls)
+          Mask |= Unpreserved;
+        for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
+          const NdVar &Out = Function->Ops[K].Output;
+          if (!Out.isReg() || !Out.Size)
+            continue;
+          uint32_t C = 0;
+          unsigned Within = 0;
+          if (!Registers.locate(Out.Offset, C, Within))
+            continue;
+          const unsigned Width = Registers.cellBytes(C);
+          for (unsigned Byte = 0; Byte < Within + Out.Size && C < 64;
+               Byte += Width, ++C)
+            Mask |= uint64_t(1) << C;
+        }
+      }
+      BlockWrites[Id] = Mask;
+    }
+    InLoop.assign(Graph->Blocks.size(), 0);
+    LoopStamp = 0;
+    BlockWritesKnown = true;
+  }
+  // The loop's blocks: those that reach an edge back to the head without
+  // passing the head.
+  ++LoopStamp;
+  uint64_t Mask = BlockWrites[Head];
+  InLoop[Head] = LoopStamp;
+  LoopWork.clear();
+  for (uint32_t Pred : Graph->preds(Graph->Blocks[Head]))
+    if (!Body->Blocks[Pred].Evaluated && InLoop[Pred] != LoopStamp) {
+      InLoop[Pred] = LoopStamp;
+      LoopWork.push_back(Pred);
+    }
+  while (!LoopWork.empty()) {
+    const uint32_t Id = LoopWork.back();
+    LoopWork.pop_back();
+    Mask |= BlockWrites[Id];
+    for (uint32_t Pred : Graph->preds(Graph->Blocks[Id]))
+      if (InLoop[Pred] != LoopStamp) {
+        InLoop[Pred] = LoopStamp;
+        LoopWork.push_back(Pred);
+      }
+  }
+  return Mask;
+}
+
+bool BlockEvaluator::evaluateOnce() {
+  const FunctionGraph &G = *Graph;
+  FunctionBody &B = *Body;
+  BlockWritesKnown = false;
+  Unseen.assign(Function->Ops.size(), 0);
+  B.clear();
+  B.Blocks.resize(G.Blocks.size());
+  Values.clear(Function->Ops.size());
+  NextOrder = 0;
+  for (uint32_t Id : G.Order)
+    if (!evaluateBlock(Id)) {
+      // Leave the cell table clean for the next function.
+      for (uint32_t Cell : Touched)
+        Cells[Cell] = CellState();
+      Touched.clear();
+      return false;
+    }
+  // The assumptions made about edges that close loops.
+  for (uint32_t Id : G.Order) {
+    const BlockBody &Head = B.Blocks[Id];
+    for (const CellValue &Assumed : llvm::ArrayRef<CellValue>(B.Assumed).slice(
+             Head.FirstAssumed, Head.AssumedCount))
+      for (uint32_t Pred : G.preds(G.Blocks[Id])) {
+        const BlockBody &P = B.Blocks[Pred];
+        if (!P.Evaluated)
+          continue;
+        if (llvm::none_of(B.facts(P), [&](const CellValue &Known) {
+              return Known.Cell == Assumed.Cell && Known.V == Assumed.V;
+            })) {
+          (Assumed.Cell == Registers.StackPointer ? AssumeStackPointer
+                                                  : AssumeFramePointer) = false;
+          return false;
+        }
+      }
+  }
+  return true;
+}
+
+bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
+                              const CallFacts *Known, FunctionBody &B,
+                              std::string &Why) {
+  Function = &F;
+  Graph = &G;
+  Facts = Known;
+  Body = &B;
+  Refusal.clear();
+  AssumeStackPointer = AssumeFramePointer = true;
+  // An assumption that fails is dropped and the function evaluated again:
+  // at most once for each of the two cells.
+  while (!evaluateOnce())
+    if (!Refusal.empty()) {
+      Why = Refusal;
+      return false;
+    }
+  return true;
+}

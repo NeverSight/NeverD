@@ -1,0 +1,303 @@
+//===- FastFlow.cpp - Register flow between blocks ------------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Liveness of register cells across the blocks of one function.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastFlow.h"
+
+#include "llvm/ADT/STLExtras.h"
+
+#include <algorithm>
+
+using namespace neverd;
+using namespace neverd::fast;
+
+unsigned FunctionFlow::track(uint32_t Cell) {
+  uint8_t &Index = CellIndex[Cell];
+  if (Index == Unread) {
+    if (Tracked.size() < 64) {
+      Index = static_cast<uint8_t>(Tracked.size());
+      Tracked.push_back(Cell);
+    } else {
+      Index = Untracked;
+    }
+  }
+  return Index;
+}
+
+ArgumentShape FunctionFlow::arguments(const Statement &S) const {
+  // A callee whose parameters are known takes those; a variadic one takes
+  // at least the ones it names.
+  ArgumentShape Shape;
+  bool Later = false;
+  if (Facts && S.A == NoValue) {
+    if (const CalleeFacts *Callee = Facts->find(S.Target, S.ThroughSlot)) {
+      if (!Callee->Variadic)
+        return Callee->Arguments;
+      Shape = Callee->Arguments;
+    } else {
+      Later = !S.ThroughSlot && Facts->Later && Facts->Later->count(S.Target);
+    }
+  }
+  // Otherwise the cells set for it. The leading cells the block wrote
+  // are. So is a value the block wrote to an argument cell and nothing
+  // read before the call: no other path leaves the block between the two,
+  // and the call leaves the cell undefined. The convention fills the cells
+  // in order, so the cells below such a one are passed too, while each
+  // holds something: what was set since the last call on every path, or
+  // what the function itself was passed. A callee whose own facts are
+  // still to come may keep a register its caller set for later, which
+  // only the leading cells do not mistake for an argument.
+  const unsigned Integers = Registers.IntegerArguments.size();
+  const unsigned Floats = Registers.FloatArguments.size();
+  const uint16_t Set =
+      S.ArgumentsWritten | (S.ArgumentsInherited & SetIn[S.Block]);
+  const uint16_t Holds = Set | [&] {
+    // The positions forwarded() numbers, as the snapshot numbers them.
+    const uint16_t Passed = forwarded(S);
+    return uint16_t((Passed & 0xff) | ((Passed >> 8) << Integers));
+  }();
+  auto Count = [&](unsigned First, unsigned Cells) {
+    unsigned Leading = 0, Proven = 0;
+    while (Leading < Cells && (S.ArgumentsWritten >> (First + Leading)) & 1)
+      ++Leading;
+    if (Later)
+      return Leading;
+    for (unsigned I = 0; I < Cells && (Holds >> (First + I)) & 1; ++I)
+      if ((S.ArgumentsUnread >> (First + I)) & 1)
+        Proven = I + 1;
+    return std::max(Leading, Proven);
+  };
+  Shape.Integers = std::max(Shape.Integers, Count(0, Integers));
+  Shape.Floats = std::max(Shape.Floats, Count(Integers, Floats));
+  return Shape;
+}
+
+uint16_t FunctionFlow::listed(const Statement &S) const {
+  const ArgumentShape Shape = arguments(S);
+  return static_cast<uint16_t>(
+      ((1u << Shape.Integers) - 1) |
+      (((1u << Shape.Floats) - 1) << Registers.IntegerArguments.size()));
+}
+
+uint16_t FunctionFlow::passed(const Statement &S) const {
+  const uint16_t Set =
+      S.ArgumentsWritten | (S.ArgumentsInherited & SetIn[S.Block]);
+  const CalleeFacts *Callee =
+      Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot) : nullptr;
+  if (!Callee && Facts && S.A == NoValue && !S.ThroughSlot && Facts->Later &&
+      Facts->Later->count(S.Target))
+    return Set;
+  const uint16_t Counted = listed(S);
+  // A callee with known parameters reads those and no more.
+  return Callee && !Callee->Variadic ? Counted : Counted | Set;
+}
+
+ArgumentShape FunctionFlow::parameters(const FunctionGraph &Graph) const {
+  ArgumentShape Shape;
+  if (Graph.Entry == NoBlock)
+    return Shape;
+  for (unsigned I = 0; I < Registers.IntegerArguments.size(); ++I)
+    if (liveIn(Graph.Entry, Registers.IntegerArguments[I]))
+      Shape.Integers = I + 1;
+  for (unsigned I = 0; I < Registers.FloatArguments.size(); ++I)
+    if (liveIn(Graph.Entry, Registers.FloatArguments[I]))
+      Shape.Floats = I + 1;
+  return Shape;
+}
+
+uint16_t FunctionFlow::forwarded(const Statement &S) const {
+  // A cell the block neither wrote nor lost to a call before the transfer,
+  // and that nothing on any path to the block wrote, still holds what the
+  // function was passed.
+  uint16_t Mask = 0;
+  const unsigned Integers = Registers.IntegerArguments.size();
+  const unsigned Floats = Registers.FloatArguments.size();
+  auto Unwritten = [&](uint32_t Cell) {
+    const uint8_t Index = CellIndex[Cell];
+    return Index == Unread ||
+           (Index != Untracked && !((WrittenIn[S.Block] >> Index) & 1));
+  };
+  for (unsigned I = 0; I < Integers; ++I)
+    if (((S.ArgumentsInherited >> I) & 1) &&
+        Unwritten(Registers.IntegerArguments[I]))
+      Mask |= uint16_t(1) << I;
+  for (unsigned I = 0; I < Floats; ++I)
+    if (((S.ArgumentsInherited >> (Integers + I)) & 1) &&
+        Unwritten(Registers.FloatArguments[I]))
+      Mask |= uint16_t(1) << (8 + I);
+  return Mask;
+}
+
+bool FunctionFlow::returnsInteger(const Statement &S) const {
+  return Registers.IntegerResult != UINT32_MAX &&
+         writtenBefore(S.Block, Registers.IntegerResult);
+}
+
+bool FunctionFlow::returnsFloat(const Statement &S) const {
+  return Registers.FloatResult != UINT32_MAX &&
+         writtenBefore(S.Block, Registers.FloatResult);
+}
+
+void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
+                           const CallFacts *Known) {
+  Facts = Known;
+  for (uint32_t Cell : Tracked)
+    CellIndex[Cell] = Unread;
+  Tracked.clear();
+  CellIndex.resize(Registers.CellCount, Unread);
+
+  // Nodes are made after their operands, so one pass in order gives each
+  // the cells it reads.
+  const size_t Nodes = Values.size();
+  Leaves.assign(Nodes, 0);
+  for (Value V = 1; V < Nodes; ++V) {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Entry:
+      if (const unsigned Index = track(N.A); Index < 64)
+        Leaves[V] = uint64_t(1) << Index;
+      break;
+    case ValueKind::Load:
+      Leaves[V] = Leaves[N.A];
+      break;
+    case ValueKind::Operation:
+      Leaves[V] = Leaves[N.A] | Leaves[N.B] | Leaves[N.C];
+      break;
+    case ValueKind::Piece:
+      Leaves[V] = Leaves[N.A] | Leaves[N.B];
+      break;
+    default:
+      break;
+    }
+  }
+
+  // The cells that carry results, and those a block writes, have a place
+  // in the masks whether or not anything reads their incoming value.
+  for (uint32_t Cell : {Registers.IntegerResult, Registers.IntegerResultHigh,
+                        Registers.FloatResult})
+    if (Cell != UINT32_MAX)
+      track(Cell);
+  for (uint32_t Id : Graph.Order)
+    for (const CellValue &Out : Body.outs(Body.Blocks[Id]))
+      track(Out.Cell);
+
+  uint64_t Results = 0;
+  for (unsigned I = 0; I < Tracked.size(); ++I)
+    if (Tracked[I] == Registers.IntegerResult ||
+        Tracked[I] == Registers.IntegerResultHigh ||
+        Tracked[I] == Registers.FloatResult)
+      Results |= uint64_t(1) << I;
+  // By block: the tracked cells that hold, where it ends, what a call left.
+  auto LeftByCalls = [&](const BlockBody &B) {
+    uint64_t Mask = 0;
+    if (B.LastCall == NoStatement)
+      return Mask;
+    for (unsigned I = 0; I < Tracked.size(); ++I) {
+      const uint32_t Cell = Tracked[I];
+      if (Cell < 64 ? (B.Lost >> Cell) & 1
+                    : B.WideLost && !Registers.CallPreserved[Cell])
+        Mask |= uint64_t(1) << I;
+    }
+    return Mask;
+  };
+
+  const size_t Blocks = Graph.Blocks.size();
+  CallWrites.assign(Blocks, 0);
+  for (uint32_t Id : Graph.Order)
+    CallWrites[Id] = LeftByCalls(Body.Blocks[Id]);
+  Writes.assign(Blocks, 0);
+  WrittenOut.assign(Blocks, 0);
+  WrittenIn.assign(Blocks, 0);
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (const CellValue &Out : Body.outs(B))
+      if (const unsigned Index = CellIndex[Out.Cell]; Index < 64)
+        Writes[Id] |= uint64_t(1) << Index;
+  }
+  // Written on some path: forward, to a fixed point. A call writes the
+  // cells its convention returns results in.
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (uint32_t Id : Graph.Order) {
+      uint64_t In = 0;
+      for (uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+        In |= WrittenOut[Pred];
+      WrittenIn[Id] = In;
+      const uint64_t Out = In | Writes[Id] | (CallWrites[Id] & Results);
+      if (Out != WrittenOut[Id]) {
+        WrittenOut[Id] = Out;
+        Changed = true;
+      }
+    }
+  }
+
+  // Set for a call on every path: forward, to a fixed point, from all
+  // set everywhere but where the function starts and where unwinding
+  // enters it.
+  SetIn.assign(Blocks, 0xffff);
+  SetOut.assign(Blocks, 0xffff);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (uint32_t Id : Graph.Order) {
+      const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
+      uint16_t In = Id == Graph.Entry || Preds.empty() ? 0 : 0xffff;
+      for (uint32_t Pred : Preds)
+        In &= SetOut[Pred];
+      const BlockBody &B = Body.Blocks[Id];
+      const uint16_t Out = (In & ~B.ArgumentsLost) | B.ArgumentsSet;
+      if (In != SetIn[Id] || Out != SetOut[Id]) {
+        SetIn[Id] = In;
+        SetOut[Id] = Out;
+        Changed = true;
+      }
+    }
+  }
+
+  // What each block's statements read, whatever is live after it.
+  Reads.assign(Blocks, 0);
+  for (uint32_t Id : Graph.Order) {
+    uint64_t Mask = 0;
+    for (const Statement &S : Body.statements(Body.Blocks[Id]))
+      forEachUse(Body, S, [&](Value V) { Mask |= Leaves[V]; });
+    Reads[Id] = Mask;
+  }
+
+  LiveOut.assign(Blocks, 0);
+  LiveIn.assign(Blocks, 0);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (uint32_t Id : llvm::reverse(Graph.Order)) {
+      const Block &G = Graph.Blocks[Id];
+      const BlockBody &B = Body.Blocks[Id];
+      uint64_t Out = 0;
+      Graph.forEachSuccessor(G, [&](uint32_t S) { Out |= LiveIn[S]; });
+      // A computed jump whose destinations are unknown may go to code that
+      // reads anything.
+      const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+      if (!Statements.empty() &&
+          Statements.back().Kind == StatementKind::ComputedJump &&
+          Statements.back().Jump == JumpKind::Unresolved)
+        Out = ~uint64_t(0);
+      uint64_t In = Reads[Id];
+      uint64_t Defined = Writes[Id];
+      for (const CellValue &Value : Body.outs(B))
+        if (const unsigned Index = CellIndex[Value.Cell];
+            Index < 64 && ((Out >> Index) & 1))
+          In |= Leaves[Value.V];
+      Defined |= CallWrites[Id];
+      In |= Out & ~Defined;
+      if (Out != LiveOut[Id] || In != LiveIn[Id]) {
+        LiveOut[Id] = Out;
+        LiveIn[Id] = In;
+        Changed = true;
+      }
+    }
+  }
+}

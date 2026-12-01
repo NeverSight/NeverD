@@ -1,0 +1,660 @@
+//===- FastValue.cpp - Values of the fast route ---------------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast route's value graph: interning and the identities applied when a
+/// node is made.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastValue.h"
+
+#include "neverd/fast/Limits.h"
+#include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowScalarConstant.h"
+
+#include <cassert>
+
+using namespace neverd;
+using namespace neverd::fast;
+
+namespace {
+
+/// The sum is none of the kinds a constant has: it moves with the image
+/// twice over.
+constexpr uint8_t NoAddressKind = 0xff;
+
+/// What the sum of two constants is to the image, from what each is: an
+/// address and a number make an address, an address and a negated one a
+/// number.
+uint8_t addressSum(uint8_t A, uint8_t B) {
+  const int Count =
+      (A == ValueGraph::IsAddress) - (A == ValueGraph::NegatedAddress) +
+      (B == ValueGraph::IsAddress) - (B == ValueGraph::NegatedAddress);
+  return Count == 1    ? ValueGraph::IsAddress
+         : Count == -1 ? ValueGraph::NegatedAddress
+         : Count == 0  ? ValueGraph::NotAddress
+                       : NoAddressKind;
+}
+
+uint8_t addressNegated(uint8_t A) {
+  return A == ValueGraph::IsAddress        ? ValueGraph::NegatedAddress
+         : A == ValueGraph::NegatedAddress ? ValueGraph::IsAddress
+                                           : ValueGraph::NotAddress;
+}
+
+uint64_t maskOf(unsigned Size) {
+  return Size >= 8 ? ~uint64_t{0} : (uint64_t{1} << (Size * 8)) - 1;
+}
+
+uint64_t hashOf(const ValueNode &N) {
+  uint64_t H = (uint64_t(N.Kind) << 24) | (uint64_t(N.Opcode) << 16) |
+               (uint64_t(N.Size) << 8) | N.Aux;
+  H = (H ^ N.A) * 0x9E3779B97F4A7C15ULL;
+  H = (H ^ (H >> 29) ^ N.B) * 0xBF58476D1CE4E5B9ULL;
+  H = (H ^ (H >> 31) ^ N.C) * 0x94D049BB133111EBULL;
+  return H ^ (H >> 32);
+}
+
+bool sameNode(const ValueNode &L, const ValueNode &R) {
+  return L.Kind == R.Kind && L.Opcode == R.Opcode && L.Size == R.Size &&
+         L.Aux == R.Aux && L.A == R.A && L.B == R.B && L.C == R.C;
+}
+
+} // namespace
+
+ValueGraph::ValueGraph() { clear(); }
+
+void ValueGraph::clear(size_t Expected) {
+  Nodes.clear();
+  Nodes.emplace_back();
+  size_t Slots = limits::kInitialValueIndexSlots;
+  while (Slots < Expected * 2)
+    Slots *= 2;
+  Index.assign(Slots, NoValue);
+  IndexUsed = 0;
+}
+
+void ValueGraph::grow() {
+  std::vector<Value> Old;
+  Old.swap(Index);
+  Index.assign(Old.size() * 2, NoValue);
+  const size_t Mask = Index.size() - 1;
+  for (Value V : Old) {
+    if (V == NoValue)
+      continue;
+    size_t Slot = hashOf(Nodes[V]) & Mask;
+    while (Index[Slot] != NoValue)
+      Slot = (Slot + 1) & Mask;
+    Index[Slot] = V;
+  }
+}
+
+Value ValueGraph::intern(const ValueNode &Node) {
+  if ((IndexUsed + 1) * 2 > Index.size())
+    grow();
+  const size_t Mask = Index.size() - 1;
+  size_t Slot = hashOf(Node) & Mask;
+  while (Index[Slot] != NoValue) {
+    if (sameNode(Nodes[Index[Slot]], Node))
+      return Index[Slot];
+    Slot = (Slot + 1) & Mask;
+  }
+  const Value V = static_cast<Value>(Nodes.size());
+  Nodes.push_back(Node);
+  Index[Slot] = V;
+  ++IndexUsed;
+  return V;
+}
+
+Value ValueGraph::make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
+                       uint32_t A, uint32_t B, uint32_t C) {
+  ValueNode Node;
+  Node.Kind = Kind;
+  Node.Opcode = Opcode;
+  Node.Size = static_cast<uint8_t>(Size);
+  Node.Aux = Aux;
+  Node.A = A;
+  Node.B = B;
+  Node.C = C;
+  return intern(Node);
+}
+
+Value ValueGraph::constant(uint64_t Bits, unsigned Size, uint8_t Provenance) {
+  Bits &= maskOf(Size);
+  return make(ValueKind::Constant, NdOp::NOP, Size, Provenance,
+              static_cast<uint32_t>(Bits), static_cast<uint32_t>(Bits >> 32),
+              0);
+}
+
+Value ValueGraph::stack(int64_t Offset, unsigned Size) {
+  const uint64_t Bits = static_cast<uint64_t>(Offset);
+  return make(ValueKind::Stack, NdOp::NOP, Size, 0, static_cast<uint32_t>(Bits),
+              static_cast<uint32_t>(Bits >> 32), 0);
+}
+
+Value ValueGraph::entry(uint32_t Cell, uint32_t Block, unsigned Size) {
+  return make(ValueKind::Entry, NdOp::NOP, Size, 0, Cell, Block, 0);
+}
+
+Value ValueGraph::load(Value Address, uint32_t Order, unsigned Size,
+                       uint8_t Space) {
+  return make(ValueKind::Load, NdOp::NOP, Size, Space, Address, Order, 0);
+}
+
+Value ValueGraph::result(uint32_t Statement, uint32_t Number, unsigned Size) {
+  return make(ValueKind::Result, NdOp::NOP, Size, 0, Statement, Number, 0);
+}
+
+Value ValueGraph::clobbered(uint32_t Statement, uint32_t Cell, unsigned Size) {
+  return make(ValueKind::Clobbered, NdOp::NOP, Size, 0, Statement, Cell, 0);
+}
+
+Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
+  if (Size > 8 || !isConstant(A) || Nodes[A].Size > 8 ||
+      (B != NoValue && (!isConstant(B) || Nodes[B].Size > 8)))
+    return NoValue;
+  // An address is known up to where the image is loaded. Moved by a
+  // number it is an address again and two of them compare and subtract to
+  // numbers; anything else of one stays an operation on it.
+  const uint8_t KindA = Nodes[A].Aux;
+  const uint8_t KindB = B != NoValue ? Nodes[B].Aux : uint8_t(NotAddress);
+  uint8_t Kind = NotAddress;
+  if (KindA != NotAddress || KindB != NotAddress) {
+    switch (Opcode) {
+    case NdOp::COPY:
+      Kind = KindA;
+      break;
+    case NdOp::INT_ADD:
+      Kind = Size == 8 ? addressSum(KindA, KindB) : NoAddressKind;
+      break;
+    case NdOp::INT_SUB:
+      Kind =
+          Size == 8 ? addressSum(KindA, addressNegated(KindB)) : NoAddressKind;
+      break;
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
+    case NdOp::INT_LESS:
+    case NdOp::INT_LESSEQUAL:
+      Kind = KindA == KindB ? uint8_t(NotAddress) : NoAddressKind;
+      break;
+    default:
+      Kind = NoAddressKind;
+      break;
+    }
+    if (Kind == NoAddressKind)
+      return NoValue;
+  }
+  LowOp Op;
+  Op.Opcode = Opcode;
+  Op.Output = NdVar::tmp(0, static_cast<uint16_t>(Size));
+  Op.addInput(NdVar::cst(constantBits(A), Nodes[A].Size));
+  if (B != NoValue)
+    Op.addInput(NdVar::cst(constantBits(B), Nodes[B].Size));
+  const std::optional<uint64_t> Result =
+      lowScalarConstantResult(Op, [](const NdVar &Input) {
+        return Input.isConst() ? std::optional<uint64_t>(Input.Offset)
+                               : std::nullopt;
+      });
+  if (!Result)
+    return NoValue;
+  return constant(*Result, Size, Kind);
+}
+
+bool ValueGraph::asDifference(Value V, Value &Left, Value &Right) {
+  const ValueNode N = Nodes[V];
+  if (N.Kind != ValueKind::Operation)
+    return false;
+  if (N.Opcode == NdOp::INT_SUB) {
+    Left = N.A;
+    Right = N.B;
+    return true;
+  }
+  if (N.Opcode == NdOp::INT_ADD && isConstant(N.B) && N.Size <= 8) {
+    Left = N.A;
+    Right = constant(uint64_t{0} - constantBits(N.B), N.Size,
+                     addressNegated(Nodes[N.B].Aux));
+    return true;
+  }
+  return false;
+}
+
+Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
+  const ValueNode N = Nodes[V];
+  assert(Offset + Size <= N.Size && "bytes beyond the value");
+  if (Offset == 0 && Size == N.Size)
+    return V;
+  // The bytes of a number; those of an address move with the image.
+  if (N.Kind == ValueKind::Constant && N.Aux == NotAddress) {
+    const uint64_t Bits = constantBits(V);
+    return constant(Offset >= 8 ? 0 : Bits >> (Offset * 8), Size);
+  }
+  if (N.Kind == ValueKind::Operation) {
+    const unsigned Inner = Nodes[N.A].Size;
+    switch (N.Opcode) {
+    case NdOp::INT_ZEXT:
+      if (Offset + Size <= Inner)
+        return bytes(N.A, Offset, Size);
+      if (Offset >= Inner)
+        return constant(0, Size);
+      if (Offset == 0)
+        return operation(NdOp::INT_ZEXT, Size, N.A);
+      break;
+    case NdOp::INT_SEXT:
+      if (Offset + Size <= Inner)
+        return bytes(N.A, Offset, Size);
+      if (Offset == 0)
+        return operation(NdOp::INT_SEXT, Size, N.A);
+      break;
+    case NdOp::SUBBYTES:
+      return bytes(N.A, static_cast<unsigned>(constantBits(N.B)) + Offset,
+                   Size);
+    case NdOp::CONCAT: {
+      const unsigned Low = Nodes[N.B].Size;
+      if (Offset + Size <= Low)
+        return bytes(N.B, Offset, Size);
+      if (Offset >= Low && Offset - Low + Size <= Nodes[N.A].Size)
+        return bytes(N.A, Offset - Low, Size);
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  if (N.Kind == ValueKind::Piece) {
+    const unsigned Begin = N.C, End = N.C + Nodes[N.B].Size;
+    if (Offset >= Begin && Offset + Size <= End)
+      return bytes(N.B, Offset - Begin, Size);
+    if (Offset + Size <= Begin || Offset >= End)
+      return bytes(N.A, Offset, Size);
+  }
+  return make(ValueKind::Operation, NdOp::SUBBYTES, Size, 0, V,
+              constant(Offset, 4), 0);
+}
+
+Value ValueGraph::zeroExtended(Value V, unsigned Size) {
+  return Nodes[V].Size == Size ? V : operation(NdOp::INT_ZEXT, Size, V);
+}
+
+Value ValueGraph::piece(Value Old, Value New, unsigned Offset) {
+  const ValueNode O = Nodes[Old];
+  const unsigned Width = Nodes[New].Size;
+  assert(Offset + Width <= O.Size && "piece beyond the value");
+  if (Offset == 0 && Width == O.Size)
+    return New;
+  // A later write of the same bytes replaces the earlier one.
+  if (O.Kind == ValueKind::Piece && O.C == Offset && Nodes[O.B].Size == Width)
+    Old = O.A;
+  if (isConstant(Old) && isConstant(New) && O.Size <= 8 &&
+      O.Aux == NotAddress && Nodes[New].Aux == NotAddress) {
+    const uint64_t Mask = maskOf(Width) << (Offset * 8);
+    return constant((constantBits(Old) & ~Mask) |
+                        (constantBits(New) << (Offset * 8)),
+                    O.Size);
+  }
+  return make(ValueKind::Piece, NdOp::NOP, O.Size, 0, Old, New, Offset);
+}
+
+Value ValueGraph::joined(Value High, Value Low) {
+  const unsigned LowSize = Nodes[Low].Size;
+  const unsigned Size = LowSize + Nodes[High].Size;
+  // The two halves of one value, in place, are that value.
+  const ValueNode H = Nodes[High], L = Nodes[Low];
+  if (H.Kind == ValueKind::Operation && H.Opcode == NdOp::SUBBYTES &&
+      constantBits(H.B) == LowSize && Nodes[H.A].Size == Size &&
+      bytes(H.A, 0, LowSize) == Low)
+    return H.A;
+  if (isConstant(High) && constantBits(High) == 0)
+    return operation(NdOp::INT_ZEXT, Size, Low);
+  (void)L;
+  return make(ValueKind::Operation, NdOp::CONCAT, Size, 0, High, Low, 0);
+}
+
+Value ValueGraph::simplifiedCompare(NdOp Opcode, Value A, Value B) {
+  // The sign of a difference against the signed borrow of its operands is
+  // their signed order: SF != OF is Left < Right, SF == OF is Right <= Left.
+  auto SignedOrder = [&](Value Sign, Value Borrow, Value &Left, Value &Right) {
+    const ValueNode S = Nodes[Sign], O = Nodes[Borrow];
+    if (S.Kind != ValueKind::Operation || S.Opcode != NdOp::INT_SLESS ||
+        O.Kind != ValueKind::Operation || O.Opcode != NdOp::INT_SBOR)
+      return false;
+    const std::optional<uint64_t> Zero = asConstant(S.B);
+    if (!Zero || *Zero != 0 || Nodes[O.A].Size != Nodes[S.A].Size ||
+        Nodes[O.B].Size != Nodes[S.A].Size)
+      return false;
+    // The sign is that of the borrow's own operands' difference, however
+    // the difference came to be written.
+    if (operation(NdOp::INT_SUB, Nodes[S.A].Size, O.A, O.B) != S.A)
+      return false;
+    Left = O.A;
+    Right = O.B;
+    return true;
+  };
+  Value Left = NoValue, Right = NoValue;
+  if (SignedOrder(A, B, Left, Right) || SignedOrder(B, A, Left, Right))
+    return Opcode == NdOp::INT_NOTEQUAL
+               ? operation(NdOp::INT_SLESS, 1, Left, Right)
+               : operation(NdOp::INT_SLESSEQUAL, 1, Right, Left);
+  return NoValue;
+}
+
+/// Whether \p N is zero or one by its operation.
+static bool isTruthValue(const ValueNode &N) {
+  if (N.Kind == ValueKind::Constant)
+    return N.Size == 1 && N.A <= 1 && N.B == 0;
+  if (N.Kind != ValueKind::Operation || N.Size != 1)
+    return false;
+  switch (N.Opcode) {
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL:
+  case NdOp::INT_LESS:
+  case NdOp::INT_SLESS:
+  case NdOp::INT_LESSEQUAL:
+  case NdOp::INT_SLESSEQUAL:
+  case NdOp::INT_CARRY:
+  case NdOp::INT_SOVF:
+  case NdOp::INT_SBOR:
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR:
+  case NdOp::BOOL_XOR:
+  case NdOp::BOOL_NOT:
+    return true;
+  default:
+    return false;
+  }
+}
+
+Value ValueGraph::simplifiedBool(NdOp Opcode, Value A, Value B) {
+  // An order with equality added or removed: for the unsigned and the signed
+  // comparison alike, (x < y || x == y) is x <= y, and (y <= x && x != y) is
+  // y < x.
+  auto Match = [&](Value Order, Value Equality) -> Value {
+    const ValueNode O = Nodes[Order], E = Nodes[Equality];
+    if (O.Kind != ValueKind::Operation || E.Kind != ValueKind::Operation)
+      return NoValue;
+    bool SameOperands =
+        (O.A == E.A && O.B == E.B) || (O.A == E.B && O.B == E.A);
+    const unsigned Width = Nodes[O.A].Size;
+    if (!SameOperands && Width <= 8 && Nodes[O.B].Size == Width &&
+        Nodes[E.A].Size == Width && Nodes[E.B].Size == Width) {
+      // The equality may compare other operands with the same difference:
+      // x + 16 == 9 is written x == -7.
+      const Value Order1 = operation(NdOp::INT_SUB, Width, O.A, O.B);
+      const Value Order2 = operation(NdOp::INT_SUB, Width, O.B, O.A);
+      const Value Equal1 = operation(NdOp::INT_SUB, Width, E.A, E.B);
+      const Value Equal2 = operation(NdOp::INT_SUB, Width, E.B, E.A);
+      SameOperands = Order1 == Equal1 || Order1 == Equal2 || Order2 == Equal1 ||
+                     Order2 == Equal2;
+    }
+    if (!SameOperands)
+      return NoValue;
+    if (Opcode == NdOp::BOOL_OR && E.Opcode == NdOp::INT_EQUAL) {
+      if (O.Opcode == NdOp::INT_LESS)
+        return operation(NdOp::INT_LESSEQUAL, 1, O.A, O.B);
+      if (O.Opcode == NdOp::INT_SLESS)
+        return operation(NdOp::INT_SLESSEQUAL, 1, O.A, O.B);
+    }
+    if (Opcode == NdOp::BOOL_AND && E.Opcode == NdOp::INT_NOTEQUAL) {
+      if (O.Opcode == NdOp::INT_LESSEQUAL)
+        return operation(NdOp::INT_LESS, 1, O.A, O.B);
+      if (O.Opcode == NdOp::INT_SLESSEQUAL)
+        return operation(NdOp::INT_SLESS, 1, O.A, O.B);
+    }
+    return NoValue;
+  };
+  if (const Value V = Match(A, B))
+    return V;
+  return Match(B, A);
+}
+
+Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
+                            Value C) {
+  const auto Generic = [&] {
+    return make(ValueKind::Operation, Opcode, Size, 0, A, B, C);
+  };
+  if (A == NoValue)
+    return Generic();
+  const unsigned ASize = Nodes[A].Size;
+  const std::optional<uint64_t> KA = asConstant(A);
+  const std::optional<uint64_t> KB =
+      B == NoValue ? std::nullopt : asConstant(B);
+  const uint64_t Ones = maskOf(Size);
+
+  switch (Opcode) {
+  case NdOp::COPY:
+    return ASize == Size ? A : Generic();
+
+  case NdOp::INT_ADD:
+    if (B == NoValue || ASize != Size || Nodes[B].Size != Size)
+      break;
+    if (KA && !KB)
+      return operation(Opcode, Size, B, A);
+    if (KB) {
+      if (*KB == 0)
+        return A;
+      if (KA)
+        break;
+      const ValueNode N = Nodes[A];
+      if (N.Kind == ValueKind::Stack && Size == 8)
+        return stack(stackOffset(A) + static_cast<int64_t>(*KB), 8);
+      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
+          isConstant(N.B) && Size <= 8)
+        if (const uint8_t Kind = addressSum(Nodes[N.B].Aux, Nodes[B].Aux);
+            Kind != NoAddressKind)
+          return operation(Opcode, Size, N.A,
+                           constant(constantBits(N.B) + *KB, Size, Kind));
+    }
+    break;
+
+  case NdOp::INT_SUB:
+    if (B == NoValue || ASize != Size || Nodes[B].Size != Size)
+      break;
+    if (A == B && Size <= 8)
+      return constant(0, Size);
+    if (KB && Size <= 8)
+      return operation(
+          NdOp::INT_ADD, Size, A,
+          constant(uint64_t{0} - *KB, Size, addressNegated(Nodes[B].Aux)));
+    if (isStack(A) && isStack(B) && Size == 8)
+      return constant(static_cast<uint64_t>(stackOffset(A) - stackOffset(B)),
+                      8);
+    break;
+
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR:
+    if (B == NoValue || ASize != Size || Nodes[B].Size != Size)
+      break;
+    // A value combined with itself, at any width.
+    if (A == B)
+      return Opcode == NdOp::INT_XOR ? constant(0, Size) : A;
+    if (Size > 8)
+      break;
+    if (KA && !KB)
+      return operation(Opcode, Size, B, A);
+    if (A == B)
+      return Opcode == NdOp::INT_XOR ? constant(0, Size) : A;
+    if (KB && !KA) {
+      if (*KB == 0)
+        return Opcode == NdOp::INT_AND ? B : A;
+      if (*KB == Ones && Opcode != NdOp::INT_XOR)
+        return Opcode == NdOp::INT_AND ? A : B;
+    }
+    break;
+
+  case NdOp::INT_MULT:
+    if (B == NoValue || ASize != Size || Nodes[B].Size != Size || Size > 8)
+      break;
+    if (KA && !KB)
+      return operation(Opcode, Size, B, A);
+    if (KB && !KA) {
+      if (*KB == 1)
+        return A;
+      if (*KB == 0)
+        return B;
+    }
+    break;
+
+  case NdOp::INT_LEFT:
+  case NdOp::INT_RIGHT:
+  case NdOp::INT_ASHR:
+    if (KB && *KB == 0 && ASize == Size)
+      return A;
+    break;
+
+  case NdOp::INT_ZEXT:
+    if (ASize == Size)
+      return A;
+    if (ASize > Size)
+      break;
+    if (isOperation(A, NdOp::INT_ZEXT))
+      return operation(Opcode, Size, Nodes[A].A);
+    break;
+
+  case NdOp::INT_SEXT:
+    if (ASize == Size)
+      return A;
+    if (ASize > Size)
+      break;
+    if (isOperation(A, NdOp::INT_SEXT))
+      return operation(Opcode, Size, Nodes[A].A);
+    // A zero-extended value has a clear sign bit.
+    if (isOperation(A, NdOp::INT_ZEXT))
+      return operation(NdOp::INT_ZEXT, Size, Nodes[A].A);
+    break;
+
+  case NdOp::SUBBYTES:
+    if (KB && *KB + Size <= ASize)
+      return bytes(A, static_cast<unsigned>(*KB), Size);
+    break;
+
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL: {
+    if (B == NoValue || ASize != Nodes[B].Size || Size != 1)
+      break;
+    const bool Equal = Opcode == NdOp::INT_EQUAL;
+    if (KA && !KB)
+      return operation(Opcode, Size, B, A);
+    if (A == B)
+      return constant(Equal ? 1 : 0, 1);
+    if (KB && !KA) {
+      const ValueNode N = Nodes[A];
+      if (*KB == 0) {
+        Value Left = NoValue, Right = NoValue;
+        if (asDifference(A, Left, Right) ||
+            (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_XOR &&
+             ((Left = N.A), (Right = N.B), true)))
+          return operation(Opcode, 1, Left, Right);
+      }
+      if (isTruthValue(N) && *KB <= 1) {
+        // A truth value against zero or one is itself or its negation.
+        const bool Same = (*KB == 1) == Equal;
+        return Same ? A : operation(NdOp::BOOL_NOT, 1, A);
+      }
+    }
+    if (!KA && !KB)
+      if (const Value V = simplifiedCompare(Opcode, A, B))
+        return V;
+    break;
+  }
+
+  case NdOp::INT_LESS:
+    // Nothing is below zero.
+    if (KB && *KB == 0 && Size == 1)
+      return constant(0, 1);
+    if (A == B && Size == 1)
+      return constant(0, 1);
+    break;
+  case NdOp::INT_SLESS:
+    if (A == B && Size == 1)
+      return constant(0, 1);
+    break;
+  case NdOp::INT_LESSEQUAL:
+    if (KA && *KA == 0 && Size == 1)
+      return constant(1, 1);
+    if (A == B && Size == 1)
+      return constant(1, 1);
+    break;
+  case NdOp::INT_SLESSEQUAL:
+    if (A == B && Size == 1)
+      return constant(1, 1);
+    break;
+
+  case NdOp::INT_CARRY:
+  case NdOp::INT_SOVF:
+  case NdOp::INT_SBOR:
+    // Adding or subtracting zero neither carries nor overflows.
+    if (KB && *KB == 0 && Size == 1)
+      return constant(0, 1);
+    break;
+
+  case NdOp::BOOL_NOT: {
+    if (Size != 1 || ASize != 1)
+      break;
+    const ValueNode N = Nodes[A];
+    if (N.Kind != ValueKind::Operation)
+      break;
+    switch (N.Opcode) {
+    case NdOp::BOOL_NOT:
+      if (isTruthValue(Nodes[N.A]))
+        return N.A;
+      break;
+    case NdOp::INT_EQUAL:
+      return operation(NdOp::INT_NOTEQUAL, 1, N.A, N.B);
+    case NdOp::INT_NOTEQUAL:
+      return operation(NdOp::INT_EQUAL, 1, N.A, N.B);
+    case NdOp::INT_LESS:
+      return operation(NdOp::INT_LESSEQUAL, 1, N.B, N.A);
+    case NdOp::INT_LESSEQUAL:
+      return operation(NdOp::INT_LESS, 1, N.B, N.A);
+    case NdOp::INT_SLESS:
+      return operation(NdOp::INT_SLESSEQUAL, 1, N.B, N.A);
+    case NdOp::INT_SLESSEQUAL:
+      return operation(NdOp::INT_SLESS, 1, N.B, N.A);
+    default:
+      break;
+    }
+    break;
+  }
+
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR:
+  case NdOp::BOOL_XOR: {
+    if (B == NoValue || Size != 1 || ASize != 1 || Nodes[B].Size != 1)
+      break;
+    if (KA && !KB)
+      return operation(Opcode, Size, B, A);
+    const bool TruthA = isTruthValue(Nodes[A]), TruthB = isTruthValue(Nodes[B]);
+    if (KB && !KA && *KB <= 1 && TruthA) {
+      if (Opcode == NdOp::BOOL_AND)
+        return *KB ? A : B;
+      if (Opcode == NdOp::BOOL_OR)
+        return *KB ? B : A;
+      return *KB ? operation(NdOp::BOOL_NOT, 1, A) : A;
+    }
+    if (TruthA && TruthB && !KA && !KB) {
+      if (Opcode == NdOp::BOOL_XOR) {
+        if (const Value V = simplifiedCompare(NdOp::INT_NOTEQUAL, A, B))
+          return V;
+      } else {
+        if (A == B)
+          return A;
+        if (const Value V = simplifiedBool(Opcode, A, B))
+          return V;
+      }
+    }
+    break;
+  }
+
+  default:
+    break;
+  }
+
+  if (KA && (B == NoValue || KB) && C == NoValue)
+    if (const Value V = folded(Opcode, Size, A, B))
+      return V;
+  return Generic();
+}

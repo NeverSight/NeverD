@@ -1,0 +1,676 @@
+//===- FastDecompile.cpp - Fast whole-image pseudocode --------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast decompile route's driver. Two passes over the functions on the
+/// worker threads: the first reads each function to learn what it takes and
+/// whether it returns, the second writes each function's text with what
+/// the first learned about its callees. The text is put together in address
+/// order.
+///
+//===----------------------------------------------------------------------===//
+
+#include "neverd/fast/FastDecompile.h"
+
+#include "FastEvaluate.h"
+#include "FastExplore.h"
+#include "FastFlow.h"
+#include "FastGraph.h"
+#include "FastJumps.h"
+#include "FastPrint.h"
+#include "FastRegisters.h"
+#include "FastStructure.h"
+#include "FastSummary.h"
+#include "FastValue.h"
+
+#include "neverd/fast/Limits.h"
+#include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCVariant.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
+#include "neverd/support/Parallel.h"
+
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace neverd;
+using namespace neverd::fast;
+
+namespace {
+
+/// What the first pass keeps of one function.
+struct Summary {
+  /// The argument cells it reads as passed.
+  ArgumentShape Arguments;
+  /// Whether it saves the argument registers for a variable argument
+  /// list, and then how many leading integer argument cells it takes by
+  /// name.
+  bool Variadic = false;
+  uint8_t Named = 0;
+  /// Each transfer to a known destination that passes on what the function
+  /// itself was passed: the destination, whether it is a slot, and the
+  /// positions, integer ones from bit 0 and floating ones from bit 8.
+  struct Forward {
+    va_t Target;
+    bool ThroughSlot;
+    uint16_t Positions;
+  };
+  std::vector<Forward> Forwards;
+  /// The functions it calls or jumps to.
+  std::vector<va_t> Callees;
+  /// The import slot it does nothing but jump through, or InvalidVA.
+  va_t ThunkSlot = InvalidVA;
+  /// The register cells below 64 its own operations write, and whether it
+  /// makes a call whose callee is not one of Callees.
+  uint64_t Writes = 0;
+  bool CallsUnknown = false;
+  bool Read = false;
+  bool MayReturn = true;
+};
+
+/// What one worker thread holds: everything is reused from one function to
+/// the next.
+class Worker {
+public:
+  Worker(const BinaryImage &Image, llvm::ArrayRef<va_t> Entries,
+         const ExecutableCodeOwnerIndex &Owners,
+         const libc::NoReturnTargetIndex &NoReturn,
+         const RegisterModel &Registers, const ImageNames &Names,
+         const llvm::DenseSet<va_t> &NeverReturns)
+      : Image(Image), Entries(Entries), Registers(Registers), Names(Names),
+        NeverReturns(NeverReturns), Explorer(Image, Entries, Owners, NoReturn),
+        Evaluator(Registers, Values), Flow(Registers, Values),
+        Printer(Image, Registers, Values, Names) {
+    Explorer.setAlsoNeverReturn(&NeverReturns);
+    Explorer.setUnfollowedRegisters(Registers.UnfollowedBegin,
+                                    Registers.UnfollowedEnd);
+  }
+
+  /// Reads the function at \p Entry: its instructions, its computed jumps
+  /// and the code they name, its values, with what \p Facts says of its
+  /// callees. False with refusal() set when the route does not take it.
+  bool read(va_t Entry, const CallFacts &Facts);
+  const std::string &refusal() const { return Function.Refusal; }
+  void summarize(const CallFacts &Facts, Summary &Out);
+  /// Whether the function saves its argument registers for a variable
+  /// argument list: it stores the trailing integer argument cells in its
+  /// frame, in order, never reads them back by address, and keeps the
+  /// address of the arguments passed on the stack; or it reads every
+  /// floating argument cell. \p Named is then how many leading integer
+  /// argument cells it takes by name.
+  bool savesArguments(unsigned &Named) const;
+  void print(const CallFacts &Facts, llvm::StringRef Name, std::string &Text);
+
+  const ExploredFunction &function() const { return Function; }
+
+private:
+  const BinaryImage &Image;
+  llvm::ArrayRef<va_t> Entries;
+  const RegisterModel &Registers;
+  const ImageNames &Names;
+  const llvm::DenseSet<va_t> &NeverReturns;
+  FunctionExplorer Explorer;
+  ExploredFunction Function;
+  FunctionGraph Graph;
+  ValueGraph Values;
+  BlockEvaluator Evaluator;
+  FunctionBody Body;
+  FunctionFlow Flow;
+  FunctionPrinter Printer;
+  FunctionStructure Structure;
+  std::vector<ResolvedJump> Jumps;
+  std::vector<std::pair<va_t, std::vector<va_t>>> CaseTargets, NewCases;
+  std::vector<va_t> NewTargets;
+};
+
+bool Worker::read(va_t Entry, const CallFacts &Facts) {
+  Explorer.explore(Entry, Function);
+  if (Function.Refusal.empty() && Function.UsesUnfollowed)
+    Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
+  // Read the function, say what its computed jumps are, read the code its
+  // jump tables name, and again until nothing is new.
+  CaseTargets.clear();
+  for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
+    Graph.build(Function, CaseTargets);
+    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal))
+      break;
+    resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Entry,
+                         Jumps);
+    NewCases.clear();
+    NewTargets.clear();
+    for (const ResolvedJump &Jump : Jumps) {
+      const Statement &S = Body.Statements[Jump.Statement];
+      if (Jump.Kind == JumpKind::Unresolved) {
+        Function.Refusal = "the computed jump at 0x" +
+                           llvm::utohexstr(S.Address) + ": " + Jump.Why;
+        break;
+      }
+      if (Jump.Kind == JumpKind::Table) {
+        NewCases.emplace_back(S.Address, Jump.Targets);
+        NewTargets.insert(NewTargets.end(), Jump.Targets.begin(),
+                          Jump.Targets.end());
+      }
+    }
+    if (!Function.Refusal.empty())
+      break;
+    if (NewCases == CaseTargets) {
+      for (const ResolvedJump &Jump : Jumps) {
+        Statement &S = Body.Statements[Jump.Statement];
+        S.Jump = Jump.Kind;
+        if (Jump.Kind == JumpKind::Table)
+          S.B = Jump.Index;
+      }
+      return true;
+    }
+    if (Round == fast::limits::kMaxJumpTableRounds) {
+      Function.Refusal = "its jump tables kept naming new code";
+      break;
+    }
+    CaseTargets.swap(NewCases);
+    Explorer.extend(Function, NewTargets);
+  }
+  return false;
+}
+
+bool Worker::savesArguments(unsigned &Named) const {
+  const llvm::ArrayRef<uint32_t> Cells = Registers.IntegerArguments;
+  // By argument position: its incoming value is used for more than one
+  // store into the frame, and where that store puts it.
+  constexpr int64_t Nowhere = INT64_MIN;
+  llvm::SmallVector<uint8_t, 8> Used(Cells.size(), 0);
+  llvm::SmallVector<int64_t, 8> SavedAt(Cells.size(), Nowhere);
+  // The position of the argument cell whose incoming value \p V is.
+  auto Position = [&](Value V) -> int {
+    if (V == NoValue)
+      return -1;
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Entry || Flow.writtenOnEntry(N.B, N.A))
+      return -1;
+    for (unsigned I = 0; I < Cells.size(); ++I)
+      if (Cells[I] == N.A)
+        return static_cast<int>(I);
+    return -1;
+  };
+  auto Use = [&](Value V) {
+    if (const int P = Position(V); P >= 0)
+      Used[P] = 1;
+  };
+  // Frame slots read by their own address: where each read starts and
+  // ends.
+  llvm::SmallVector<std::pair<int64_t, int64_t>, 32> Reads;
+  for (Value V = 1; V < Values.size(); ++V) {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Use(N.A);
+      if (N.Aux == 0 && Values.isStack(N.A))
+        Reads.emplace_back(Values.stackOffset(N.A),
+                           Values.stackOffset(N.A) + N.Size);
+      break;
+    case ValueKind::Operation:
+      Use(N.A);
+      Use(N.B);
+      Use(N.C);
+      break;
+    case ValueKind::Piece:
+      Use(N.A);
+      Use(N.B);
+      break;
+    default:
+      break;
+    }
+  }
+  llvm::sort(Reads);
+  // Whether the frame is given the address of the arguments passed on the
+  // stack, where a variable argument list goes on once the registers are
+  // used up.
+  bool KeepsStackArguments = false;
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (const Statement &S : Body.statements(B)) {
+      if (S.Kind == StatementKind::Store && S.Space == 0 &&
+          Values.isStack(S.A)) {
+        if (Values.isStack(S.B) && Values.stackOffset(S.B) > 0)
+          KeepsStackArguments = true;
+        // A store into the frame uses the value when the slot is read
+        // back by address, or when it is not the one place the value is
+        // kept whole.
+        const int64_t Offset = Values.stackOffset(S.A);
+        const int64_t End = Offset + S.Size;
+        bool ReadBack = false;
+        // No read is wider than a register of the widest kind.
+        for (auto Near = llvm::lower_bound(
+                 Reads, std::pair<int64_t, int64_t>(Offset - 64, INT64_MIN));
+             Near != Reads.end() && Near->first < End && !ReadBack; ++Near)
+          ReadBack = Near->second > Offset;
+        if (const int P = Position(S.B); P >= 0) {
+          if (ReadBack || S.Size != 8 || SavedAt[P] != Nowhere)
+            Used[P] = 1;
+          else
+            SavedAt[P] = Offset;
+        }
+        continue;
+      }
+      Flow.forEachUse(Body, S, Use);
+    }
+    // Moved to another register that is read later.
+    for (const CellValue &Out : Body.outs(B))
+      if (const int P = Position(Out.V);
+          P >= 0 && Cells[P] != Out.Cell && Flow.liveOut(Id, Out.Cell))
+        Used[P] = 1;
+  }
+  // The trailing cells only saved, each a register's width past the one
+  // before it, as the area a variable argument list reads is laid out.
+  Named = Cells.size();
+  while (Named != 0 && !Used[Named - 1] && SavedAt[Named - 1] != Nowhere &&
+         (Named == Cells.size() || SavedAt[Named] == SavedAt[Named - 1] + 8))
+    --Named;
+  const bool SavesIntegers = Named != Cells.size() && KeepsStackArguments;
+  const bool SavesFloats =
+      Flow.parameters(Graph).Floats >= Registers.FloatArguments.size();
+  if (!SavesIntegers && SavesFloats) {
+    // Every floating cell is read: the integer ones past the last one
+    // used are not named either.
+    Named = Cells.size();
+    while (Named != 0 && !Used[Named - 1])
+      --Named;
+  }
+  return SavesIntegers || SavesFloats;
+}
+
+void Worker::summarize(const CallFacts &Facts, Summary &Out) {
+  Flow.analyze(Graph, Body, &Facts);
+  Out = Summary();
+  Out.Read = true;
+  Out.Arguments = Flow.parameters(Graph);
+  // The convention with a register save area: more floating argument
+  // cells than integer positions a callee could home.
+  if (unsigned Named = 0;
+      Registers.FloatArguments.size() > 4 && savesArguments(Named)) {
+    Out.Variadic = true;
+    Out.Named = static_cast<uint8_t>(Named);
+  }
+  Out.MayReturn = false;
+  size_t Count = 0;
+  const Statement *Only = nullptr;
+  for (uint32_t Id : Graph.Order)
+    for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+      ++Count;
+      Only = &S;
+      const bool Direct = S.A == NoValue && !S.ThroughSlot;
+      const bool Leaves =
+          S.Kind == StatementKind::TailCall ||
+          S.Kind == StatementKind::RunsInto ||
+          (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail);
+      switch (S.Kind) {
+      case StatementKind::Return:
+        Out.MayReturn = true;
+        break;
+      case StatementKind::Call:
+      case StatementKind::TailCall:
+      case StatementKind::RunsInto:
+      case StatementKind::ComputedJump:
+        if (S.Kind == StatementKind::ComputedJump && !Leaves)
+          break;
+        if (Direct)
+          Out.Callees.push_back(S.Target);
+        else
+          Out.CallsUnknown = true;
+        // It returns when what it jumps to does.
+        if (Leaves && !(Direct && NeverReturns.count(S.Target)))
+          Out.MayReturn = true;
+        if (S.A == NoValue)
+          if (const uint16_t Positions = Flow.forwarded(S))
+            Out.Forwards.push_back({S.Target, S.ThroughSlot, Positions});
+        break;
+      default:
+        break;
+      }
+    }
+  if (Count == 1 && Only->Kind == StatementKind::ComputedJump &&
+      Only->Jump == JumpKind::Tail && Only->A == NoValue &&
+      Names.Imports.count(Only->Target))
+    Out.ThunkSlot = Only->Target;
+  llvm::sort(Out.Callees);
+  Out.Callees.erase(std::unique(Out.Callees.begin(), Out.Callees.end()),
+                    Out.Callees.end());
+  // The cells its operations write.
+  for (const LowOp &Op : Function.Ops) {
+    if (!Op.Output.isReg() || !Op.Output.Size)
+      continue;
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    if (!Registers.locate(Op.Output.Offset, Cell, Within))
+      continue;
+    const unsigned Width = Registers.cellBytes(Cell);
+    for (unsigned Byte = 0; Byte < Within + Op.Output.Size && Cell < 64;
+         Byte += Width, ++Cell)
+      Out.Writes |= uint64_t(1) << Cell;
+  }
+}
+
+void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
+                   std::string &Text) {
+  Flow.analyze(Graph, Body, &Facts);
+  Structure.build(Graph);
+  Printer.print(Function, Graph, Body, Flow, Structure, Name, Text);
+}
+
+/// What the C library catalog says a routine of this name takes.
+std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
+                                        libc::LibCVariant Variant) {
+  const std::string_view Spelling(Name.data(), Name.size());
+  if (const std::optional<libc::LibCArity> Arity =
+          libc::libcArityForSymbol(Spelling, Variant)) {
+    if (Arity->IntArgs < 0 || Arity->FpArgs < 0)
+      return std::nullopt;
+    return CalleeFacts{{unsigned(Arity->IntArgs), unsigned(Arity->FpArgs)},
+                       false};
+  }
+  if (const unsigned Fixed = libc::varArgFixedCount(Spelling, Variant))
+    return CalleeFacts{{Fixed, 0}, true};
+  return std::nullopt;
+}
+
+} // namespace
+
+std::optional<std::string>
+neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
+  if (Image.Arch != Arch::X64)
+    return std::string("fast decompile reads x86-64 code only");
+  if (Image.IsRelocatable)
+    return std::string("fast decompile does not read relocatable objects");
+  // The calling conventions and the import forms it knows are those of
+  // these two formats.
+  if (Image.Format != BinaryFormat::ELF && Image.Format != BinaryFormat::COFF)
+    return std::string("fast decompile reads ELF and PE images only");
+  return std::nullopt;
+}
+
+llvm::Error neverd::fast::fastDecompile(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    llvm::raw_ostream &OS, FastDecompileStats *Stats) {
+  if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   Why->c_str());
+
+  // The functions in address order, one for each entry.
+  std::vector<size_t> Order(Functions.size());
+  for (size_t I = 0; I < Order.size(); ++I)
+    Order[I] = I;
+  std::stable_sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
+    return Functions[A].first < Functions[B].first;
+  });
+  Order.erase(std::unique(Order.begin(), Order.end(),
+                          [&](size_t A, size_t B) {
+                            return Functions[A].first == Functions[B].first;
+                          }),
+              Order.end());
+  std::vector<va_t> Entries;
+  Entries.reserve(Order.size());
+  for (size_t I : Order)
+    Entries.push_back(Functions[I].first);
+  const size_t Count = Entries.size();
+  llvm::DenseMap<va_t, size_t> IndexOf;
+  for (size_t I = 0; I < Count; ++I)
+    IndexOf[Entries[I]] = I;
+
+  // Larger functions first: the distance to the next entry stands for size.
+  std::vector<uint64_t> Weight(Count, 1);
+  for (size_t I = 0; I + 1 < Count; ++I)
+    Weight[I] = Entries[I + 1] - Entries[I];
+
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const RegisterModel Registers = x86RegisterModel(Image);
+  ImageNames Names;
+  for (size_t I : Order)
+    Names.Functions.try_emplace(Functions[I].first, Functions[I].second);
+  for (const auto &[Address, Name] : Image.getImportAddressNames())
+    Names.Imports.try_emplace(Address, Name);
+  {
+    // The pointer slots the loader binds to imports.
+    const ImportStorageSlotCollection Storage =
+        Image.collectImportStorageSlots();
+    for (const auto &[Address, Slot] : Storage.Slots)
+      if (!Storage.Conflicts.count(Address) && Slot.Addend == 0 &&
+          !Slot.Name.empty())
+        Names.Imports.try_emplace(Address, Slot.Name);
+  }
+  // What the C library declares for the imports.
+  const libc::LibCVariant Variant = libc::libcVariantOf(Image);
+  CallFacts Facts;
+  Facts.Later = &IndexOf;
+  for (const auto &[Address, Name] : Names.Imports)
+    if (const std::optional<CalleeFacts> Known = catalogFacts(Name, Variant))
+      Facts.Slots.try_emplace(Address, *Known);
+
+  // The first pass: what each function takes and whether it returns. A
+  // function found never to return ends the paths of its callers, which
+  // are read again, until no more are found.
+  std::vector<Summary> Summaries(Count);
+  llvm::DenseSet<va_t> NeverReturns;
+  std::vector<size_t> Todo(Count);
+  for (size_t I = 0; I < Count; ++I)
+    Todo[I] = I;
+  std::vector<uint64_t> TodoWeight = Weight;
+  while (!Todo.empty()) {
+    parallelForEachWeighted(
+        TodoWeight,
+        [&](auto Claim, size_t Total) {
+          Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
+                   NeverReturns);
+          for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
+            const size_t I = Todo[Slot];
+            if (W.read(Entries[I], Facts))
+              W.summarize(Facts, Summaries[I]);
+            else
+              Summaries[I] = Summary();
+          }
+        },
+        fast::limits::kMinParallelFunctions);
+    std::vector<va_t> Found;
+    for (size_t I : Todo)
+      if (Summaries[I].Read && !Summaries[I].MayReturn &&
+          !NeverReturns.count(Entries[I]))
+        Found.push_back(Entries[I]);
+    if (Found.empty())
+      break;
+    for (va_t Entry : Found)
+      NeverReturns.insert(Entry);
+    llvm::sort(Found);
+    Todo.clear();
+    TodoWeight.clear();
+    for (size_t I = 0; I < Count; ++I)
+      if (llvm::any_of(Summaries[I].Callees, [&](va_t Callee) {
+            return std::binary_search(Found.begin(), Found.end(), Callee);
+          })) {
+        Todo.push_back(I);
+        TodoWeight.push_back(Weight[I]);
+      }
+  }
+
+  // A function that only jumps through an import's slot is that import.
+  // Where nothing is known of the import and the image itself has a
+  // function of its name, the slot is filled with that function unless
+  // another image defines the name first: the two take the same
+  // arguments either way, and nothing else is carried over.
+  constexpr size_t NoFunction = ~size_t(0);
+  std::vector<size_t> SameName(Count, NoFunction);
+  llvm::StringMap<size_t> ByName;
+  for (size_t I = 0; I < Count; ++I)
+    if (Summaries[I].ThunkSlot != InvalidVA) {
+      const std::string &Import =
+          Names.Imports
+              .try_emplace(Entries[I],
+                           Names.Imports.lookup(Summaries[I].ThunkSlot))
+              .first->second;
+      if (const CalleeFacts *Known = Facts.find(Summaries[I].ThunkSlot, true)) {
+        Facts.Functions.try_emplace(Entries[I], *Known);
+        continue;
+      }
+      if (ByName.empty()) {
+        for (size_t J = 0; J < Count; ++J)
+          if (const auto Named = Names.Functions.find(Entries[J]);
+              Named != Names.Functions.end())
+            ByName.try_emplace(Named->second, J);
+        // A function may be exported under further names.
+        for (const Export &Exported : Image.Exports)
+          if (const auto Index = IndexOf.find(Exported.Addr);
+              Index != IndexOf.end() && !Exported.Name.empty())
+            ByName.try_emplace(Exported.Name, Index->second);
+      }
+      if (const auto Own = ByName.find(Import); Own != ByName.end() &&
+                                                Own->second != I &&
+                                                Summaries[Own->second].Read)
+        SameName[I] = Own->second;
+    }
+  // What a function passes on to a callee it reads as passed if the callee
+  // does: to a fixed point.
+  std::vector<ArgumentShape> Shape(Count);
+  // A function that saves its argument registers for a variable argument
+  // list takes the cells it names; past them, what it is passed is what
+  // each call sets, and no floating cell is passed on to it by position.
+  std::vector<uint8_t> SavesAll(Count);
+  for (size_t I = 0; I < Count; ++I) {
+    SavesAll[I] = Summaries[I].Variadic;
+    Shape[I] = Summaries[I].Arguments;
+    if (SavesAll[I])
+      Shape[I] = ArgumentShape{Summaries[I].Named, 0};
+  }
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (size_t I = 0; I < Count; ++I)
+      if (SameName[I] != NoFunction) {
+        const ArgumentShape &Own = Shape[SameName[I]];
+        if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats) {
+          Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
+          Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
+          Changed = true;
+        }
+      }
+    for (size_t I = 0; I < Count; ++I)
+      for (const Summary::Forward &F : Summaries[I].Forwards) {
+        // The cells past the named ones are the variable arguments.
+        if (SavesAll[I])
+          break;
+        ArgumentShape Callee;
+        if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
+          Callee = Known->Arguments;
+        } else if (!F.ThroughSlot) {
+          const auto Index = IndexOf.find(F.Target);
+          if (Index == IndexOf.end() || !Summaries[Index->second].Read)
+            continue;
+          Callee = Shape[Index->second];
+        } else {
+          continue;
+        }
+        for (unsigned P = 0; P < Callee.Integers && P < 8; ++P)
+          if (((F.Positions >> P) & 1) && Shape[I].Integers < P + 1) {
+            Shape[I].Integers = P + 1;
+            Changed = true;
+          }
+        for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
+          if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
+            Shape[I].Floats = P + 1;
+            Changed = true;
+          }
+      }
+  }
+  // What a function writes includes what its callees write; a callee that
+  // was not read, or is not known, may write anything.
+  std::vector<uint64_t> Writes(Count);
+  for (size_t I = 0; I < Count; ++I)
+    Writes[I] = Summaries[I].Read && !Summaries[I].CallsUnknown &&
+                        Summaries[I].ThunkSlot == InvalidVA
+                    ? Summaries[I].Writes
+                    : ~uint64_t(0);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (size_t I = 0; I < Count; ++I) {
+      uint64_t Mask = Writes[I];
+      for (va_t Callee : Summaries[I].Callees) {
+        const auto Index = IndexOf.find(Callee);
+        Mask |= Index == IndexOf.end() ? ~uint64_t(0) : Writes[Index->second];
+      }
+      if (Mask != Writes[I]) {
+        Writes[I] = Mask;
+        Changed = true;
+      }
+    }
+  }
+  for (size_t I = 0; I < Count; ++I)
+    if (Summaries[I].Read) {
+      CalleeFacts &Known = Facts.Functions[Entries[I]];
+      if (Summaries[I].ThunkSlot == InvalidVA) {
+        Known.Arguments = Shape[I];
+        Known.Variadic = SavesAll[I];
+      } else if (SameName[I] != NoFunction) {
+        Known.Arguments = Shape[I];
+        Known.Variadic = SavesAll[SameName[I]];
+        CalleeFacts &Slot = Facts.Slots[Summaries[I].ThunkSlot];
+        Slot.Arguments = Known.Arguments;
+        Slot.Variadic = Known.Variadic;
+      }
+      Known.WritesKnown = true;
+      Known.Writes = Writes[I];
+    }
+
+  // The second pass: the text.
+  Facts.Later = nullptr;
+  std::vector<std::string> Text(Count);
+  std::atomic<size_t> LeftOut{0};
+  std::atomic<uint64_t> Instructions{0}, Operations{0};
+  parallelForEachWeighted(
+      Weight,
+      [&](auto Claim, size_t Total) {
+        Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
+                 NeverReturns);
+        size_t Left = 0;
+        uint64_t Insns = 0, Ops = 0;
+        for (size_t I = Claim(); I < Total; I = Claim()) {
+          const std::string &Name = Functions[Order[I]].second;
+          if (!W.read(Entries[I], Facts)) {
+            ++Left;
+            Text[I] = "// " + Name + " at 0x" + llvm::utohexstr(Entries[I]) +
+                      " is left out: " + W.refusal() + "\n\n";
+            continue;
+          }
+          Insns += W.function().Instructions.size();
+          Ops += W.function().Ops.size();
+          W.print(Facts, Name, Text[I]);
+        }
+        LeftOut += Left;
+        Instructions += Insns;
+        Operations += Ops;
+      },
+      fast::limits::kMinParallelFunctions);
+
+  OS << "// NeverD fast decompile: " << Count << " functions, "
+     << LeftOut.load() << " left out; " << Instructions.load()
+     << " instructions. For reading only: not recompilable.\n\n";
+  for (const std::string &Function : Text)
+    OS << Function;
+  if (Stats) {
+    Stats->Functions = Count;
+    Stats->LeftOut = LeftOut;
+    Stats->Instructions = Instructions;
+    Stats->Operations = Operations;
+  }
+  return llvm::Error::success();
+}

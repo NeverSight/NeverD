@@ -1,0 +1,326 @@
+//===- FastEvaluate.h - Block evaluation for the fast route ---*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Turns each block's lifted operations into values and statements. A block
+/// reads registers as the values they hold where it starts, computes with
+/// the value graph, and leaves two things: the statements whose effects are
+/// seen outside it (stores, calls, the transfer that ends it) and the value
+/// of each register it wrote where it ends. Memory reads are values ordered
+/// against the block's stores and calls; nothing is assumed about what a
+/// store through a pointer may change.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTEVALUATE_H
+#define NEVERD_LIB_FAST_FASTEVALUATE_H
+
+#include "FastExplore.h"
+#include "FastGraph.h"
+#include "FastRegisters.h"
+#include "FastSummary.h"
+#include "FastValue.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace neverd::fast {
+
+inline constexpr uint32_t NoStatement = UINT32_MAX;
+
+enum class StatementKind : uint8_t {
+  /// Writes B, Size bytes, at address A.
+  Store,
+  /// Calls Target, the destination a slot at Target holds (ThroughSlot), or
+  /// the computed destination A. Its operands are the argument cells'
+  /// values where it is made.
+  Call,
+  /// Intrinsic Target applied to the operands.
+  Intrinsic,
+  /// The atomic memory operation Opcode applied to the operands.
+  Atomic,
+  /// Ends the block: goes to the block's Taken edge when A holds, else on.
+  Branch,
+  /// Ends the block: jumps to the destination A computes, or to the one
+  /// the slot at Target holds (ThroughSlot).
+  ComputedJump,
+  /// Ends the block: returns. Its operands are the result cells' values.
+  Return,
+  /// Ends the block: jumps to the function at Target. Operands as a call's.
+  TailCall,
+  /// Ends the block: runs on into the function at Target, which follows
+  /// it. Operands as a call's.
+  RunsInto,
+  /// Ends the block where the instruction stops execution, as a trap does.
+  Stop,
+};
+
+/// What a computed jump turned out to be.
+enum class JumpKind : uint8_t {
+  /// Not known: the code it reaches is not part of what was read.
+  Unresolved,
+  /// A jump table: B indexes the cases of the statement's block.
+  Table,
+  /// A jump to another function with the frame given back: the import a
+  /// slot holds, or the destination A computes.
+  Tail,
+};
+
+struct Statement {
+  StatementKind Kind = StatementKind::Stop;
+  JumpKind Jump = JumpKind::Unresolved;
+  NdOp Opcode = NdOp::NOP;
+  /// Store: the bytes written. Otherwise the bytes of the first result.
+  uint8_t Size = 0;
+  /// The memory address space of a store.
+  uint8_t Space = 0;
+  bool ThroughSlot = false;
+  /// A call that does not come back.
+  bool NeverReturns = false;
+  /// Whether running it changes memory, which ends its memory order.
+  bool ChangesMemory = false;
+  /// For a statement with a register snapshot: the argument positions
+  /// whose cell the block wrote before it and after any earlier call, and
+  /// those it neither wrote nor lost to an earlier call, which hold what
+  /// they held where the block starts.
+  uint16_t ArgumentsWritten = 0;
+  uint16_t ArgumentsInherited = 0;
+  /// Of the written ones: those whose cell no instruction has read since,
+  /// other than the one that wrote it. A value put in an argument cell and
+  /// read by nothing before a call is there for the call.
+  uint16_t ArgumentsUnread = 0;
+  uint32_t Block = NoBlock;
+  /// The memory order its operands are read under.
+  uint32_t Order = 0;
+  Value A = NoValue;
+  Value B = NoValue;
+  uint32_t FirstOperand = 0;
+  uint32_t OperandCount = 0;
+  uint64_t Target = 0;
+  va_t Address = 0;
+};
+
+struct CellValue {
+  uint32_t Cell = 0;
+  Value V = NoValue;
+};
+
+struct BlockBody {
+  /// Its statements, in order: Count of them from First.
+  uint32_t FirstStatement = 0;
+  uint32_t StatementCount = 0;
+  /// The cells it wrote, with the value each holds where it ends.
+  uint32_t FirstOut = 0;
+  uint32_t OutCount = 0;
+  /// Cells that hold a constant or a stack address where it ends.
+  uint32_t FirstFact = 0;
+  uint32_t FactCount = 0;
+  /// Cells known to hold a constant or a stack address where it starts,
+  /// which its evaluation used in place of the cell's incoming value.
+  uint32_t FirstKnown = 0;
+  uint32_t KnownCount = 0;
+  /// The cells assumed, where it starts, to hold what an edge that was not
+  /// yet evaluated must also give them.
+  uint32_t FirstAssumed = 0;
+  uint32_t AssumedCount = 0;
+  /// Its last call, or NoStatement.
+  uint32_t LastCall = NoStatement;
+  /// The cells below 64 that hold, where it ends, what one of its calls
+  /// left in them, and whether the wider cells a call does not preserve do.
+  uint64_t Lost = 0;
+  bool WideLost = false;
+  /// Argument positions, as in a statement's ArgumentsWritten: those whose
+  /// cell it wrote after its last call, and those a call of it left
+  /// undefined and nothing wrote since.
+  uint16_t ArgumentsSet = 0;
+  uint16_t ArgumentsLost = 0;
+  /// The calls whose results the integer result cell, its second half and
+  /// the floating result cell hold where it ends, or NoStatement.
+  uint32_t ResultOf[3] = {NoStatement, NoStatement, NoStatement};
+  /// The memory order where it ends.
+  uint32_t OrderOut = 0;
+  bool Evaluated = false;
+};
+
+/// The evaluated form of one function.
+struct FunctionBody {
+  std::vector<Statement> Statements;
+  std::vector<Value> Operands;
+  std::vector<CellValue> Outs;
+  std::vector<CellValue> Facts;
+  std::vector<CellValue> Known;
+  std::vector<CellValue> Assumed;
+  std::vector<BlockBody> Blocks;
+
+  void clear() {
+    Statements.clear();
+    Operands.clear();
+    Outs.clear();
+    Facts.clear();
+    Known.clear();
+    Assumed.clear();
+    Blocks.clear();
+  }
+  llvm::ArrayRef<CellValue> known(const BlockBody &B) const {
+    return llvm::ArrayRef<CellValue>(Known).slice(B.FirstKnown, B.KnownCount);
+  }
+  llvm::ArrayRef<Statement> statements(const BlockBody &B) const {
+    return llvm::ArrayRef<Statement>(Statements)
+        .slice(B.FirstStatement, B.StatementCount);
+  }
+  llvm::ArrayRef<CellValue> outs(const BlockBody &B) const {
+    return llvm::ArrayRef<CellValue>(Outs).slice(B.FirstOut, B.OutCount);
+  }
+  llvm::ArrayRef<CellValue> facts(const BlockBody &B) const {
+    return llvm::ArrayRef<CellValue>(Facts).slice(B.FirstFact, B.FactCount);
+  }
+  llvm::ArrayRef<Value> operands(const Statement &S) const {
+    return llvm::ArrayRef<Value>(Operands).slice(S.FirstOperand,
+                                                 S.OperandCount);
+  }
+};
+
+/// Evaluates the blocks of functions of one image. One for each worker.
+class BlockEvaluator {
+public:
+  BlockEvaluator(const RegisterModel &Registers, ValueGraph &Graph);
+
+  /// Evaluates every reachable block of \p Function into \p Body, in the
+  /// graph's order. \p Facts, when given, says which registers known
+  /// callees write; any other call writes every cell the convention does
+  /// not preserve. False with \p Why set when the function has an operation
+  /// the route does not take.
+  bool evaluate(const ExploredFunction &Function, const FunctionGraph &Graph,
+                const CallFacts *Facts, FunctionBody &Body, std::string &Why);
+
+private:
+  struct CellState {
+    /// The value whose part Part the cell holds, or NoValue before the
+    /// block first reads or writes it.
+    Value V = NoValue;
+    /// The low LowSize bytes written over V, or NoValue.
+    Value Low = NoValue;
+    /// When the cell was last written, in the block's count of writes and
+    /// calls; zero before the block writes it.
+    uint32_t Stamp = 0;
+    uint8_t Part = 0;
+    uint8_t LowSize = 0;
+    bool Touched = false;
+  };
+
+  /// One pass over the blocks. False with Refusal set on an operation the
+  /// route does not take; false with Refusal empty when an assumption about
+  /// a loop did not hold, after which that cell is no longer assumed.
+  bool evaluateOnce();
+  bool evaluateBlock(uint32_t Id);
+  bool evaluateInstruction(const ExploredInstruction &Insn);
+  /// Marks the operations of block \p Id whose result nothing can see: a
+  /// flag the block writes again before reading, a temporary only such
+  /// flags read. Most of an instruction's operations compute flags.
+  void markUnseen(uint32_t Id);
+
+  Value read(const NdVar &Var);
+  bool write(const NdVar &Var, Value V);
+  /// The whole of \p Cell, as a value of the cell's width.
+  Value cell(uint32_t Cell);
+  /// Brings \p Cell's value up to date: its entry value before the block
+  /// writes it, what a call left in it after one.
+  void settle(uint32_t Cell);
+  void setCell(uint32_t Cell, Value V, unsigned Part);
+  Value entryValue(uint32_t Cell);
+  Value loadAt(Value Address, unsigned Size, uint8_t Space);
+  void storeAt(Value Address, Value V, uint8_t Space, va_t At);
+  void memoryChanged(bool StackOnly);
+  uint32_t addStatement(StatementKind Kind, va_t At);
+  void snapshotArguments(Statement &S);
+  void snapshotResults(Statement &S);
+  bool fail(std::string Reason);
+  /// The cells below 64, as a mask, that the blocks of the loop \p Head
+  /// heads write: the blocks that reach an edge back to it.
+  uint64_t loopWrites(uint32_t Head);
+
+  const RegisterModel &Registers;
+  ValueGraph &Values;
+  const ExploredFunction *Function = nullptr;
+  const FunctionGraph *Graph = nullptr;
+  FunctionBody *Body = nullptr;
+  std::string Refusal;
+
+  uint32_t Current = NoBlock;
+  std::vector<CellState> Cells;
+  std::vector<uint32_t> Touched;
+  /// When a call last wrote \p Cell, in the block's count of writes and
+  /// calls, or zero; and that call.
+  uint32_t lostTick(uint32_t Cell) const {
+    return Cell < 64                       ? LostTick[Cell]
+           : Registers.CallPreserved[Cell] ? 0
+                                           : WideLostTick;
+  }
+  uint32_t lostBy(uint32_t Cell) const {
+    return Cell < 64 ? LostBy[Cell] : WideLostBy;
+  }
+
+  const CallFacts *Facts = nullptr;
+  /// By cell: its argument position plus one, or zero.
+  std::vector<uint8_t> ArgumentPosition;
+  /// By argument position: the instruction that last wrote the cell.
+  uint32_t WrittenBy[16] = {};
+  /// Argument positions the block wrote and then read from another
+  /// instruction.
+  uint16_t ReadSinceWritten = 0;
+  uint32_t Instruction = 0;
+  void noteRead(uint32_t Cell);
+  void noteWrite(uint32_t Cell);
+  /// The cells below 64 the convention lets a callee change.
+  uint64_t Unpreserved = 0;
+  /// The count of writes and calls in the block so far.
+  uint32_t Tick = 0;
+  uint32_t LastCall = NoStatement;
+  uint32_t LostTick[64] = {};
+  uint32_t LostBy[64] = {};
+  uint32_t WideLostTick = 0;
+  uint32_t WideLostBy = NoStatement;
+  /// Memory order: reads under one order see one memory.
+  uint32_t Order = 0;
+  uint32_t NextOrder = 0;
+  /// What the block's own stores left in the frame, by offset from the
+  /// entry stack pointer.
+  struct FrameSlot {
+    int64_t Offset;
+    Value V;
+  };
+  std::vector<FrameSlot> Frame;
+  /// By operation of the function: nonzero when markUnseen found that
+  /// nothing reads its result.
+  std::vector<uint8_t> Unseen;
+  llvm::SmallVector<uint64_t, 16> LiveTemps;
+  /// The instruction's temporaries, by offset, in the order written.
+  llvm::SmallVector<std::pair<uint64_t, Value>, 16> Temps;
+  /// Whether the stack pointer and the frame pointer are assumed to hold,
+  /// where a loop starts, the stack address they hold where it is entered.
+  bool AssumeStackPointer = true;
+  bool AssumeFramePointer = true;
+  /// The cells below 64 each block writes, as a mask; filled when a loop
+  /// first asks.
+  std::vector<uint64_t> BlockWrites;
+  bool BlockWritesKnown = false;
+  std::vector<uint32_t> InLoop;
+  std::vector<uint32_t> LoopWork;
+  uint32_t LoopStamp = 0;
+  /// Entry facts of the block being evaluated, by cell.
+  llvm::DenseMap<uint32_t, Value> EntryFacts;
+  std::vector<CellValue> Scratch;
+};
+
+} // namespace neverd::fast
+
+#endif // NEVERD_LIB_FAST_FASTEVALUATE_H

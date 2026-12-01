@@ -1,0 +1,58 @@
+//===- Limits.h - Fast decompile bounds -----------------------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Bounds of the fast decompile route.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_FAST_LIMITS_H
+#define NEVERD_FAST_LIMITS_H
+
+#include <cstddef>
+
+namespace neverd::fast::limits {
+
+/// Instructions one function may decode. A walk that reaches the bound has
+/// run into data or another function's code, and the function is left out.
+inline constexpr size_t kMaxFunctionInstructions = size_t{1} << 20;
+
+/// Functions below which the route runs on the calling thread.
+inline constexpr size_t kMinParallelFunctions = 16;
+
+/// Slots the index of a function's values starts with; a power of two. The
+/// index doubles as a function needs more.
+inline constexpr size_t kInitialValueIndexSlots = 1024;
+
+/// Entries a jump table may have. A guard that allows more is taken for
+/// something other than a table's bound.
+inline constexpr uint64_t kMaxJumpTableEntries = 4096;
+
+/// Blocks, each the only predecessor of the next, searched backwards from a
+/// jump table for the guard that bounds its index.
+inline constexpr unsigned kMaxGuardChain = 4;
+
+/// Operations nested in a jump's destination or index that the search for
+/// a guard looks through.
+inline constexpr unsigned kMaxGuardExpressionDepth = 32;
+
+/// Times a function is read again after its jump tables named new code.
+inline constexpr unsigned kMaxJumpTableRounds = 16;
+
+/// Statements nested inside one another in the text before a block is
+/// written at the outer level under a label instead.
+inline constexpr unsigned kMaxNesting = 64;
+
+/// Bytes of a string in read-only memory that the text quotes where its
+/// address is used; a longer one is cut there.
+inline constexpr size_t kMaxQuotedString = 48;
+
+/// Operations one printed expression nests before the rest gets a name.
+inline constexpr unsigned kMaxExpressionDepth = 6;
+
+} // namespace neverd::fast::limits
+
+#endif // NEVERD_FAST_LIMITS_H
