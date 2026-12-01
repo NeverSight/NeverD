@@ -379,6 +379,14 @@ bool HighExpr::hasOrderedMemoryAccess() const {
 }
 
 HighExprSet findOrderedMemoryAncestors(const std::vector<ExprPtr> &Roots) {
+  std::vector<const HighExpr *> Borrowed;
+  Borrowed.reserve(Roots.size());
+  for (const ExprPtr &Root : Roots)
+    Borrowed.push_back(Root.get());
+  return findOrderedMemoryAncestors(llvm::ArrayRef<const HighExpr *>(Borrowed));
+}
+
+HighExprSet findOrderedMemoryAncestors(llvm::ArrayRef<const HighExpr *> Roots) {
   // Leaves have no descendants to analyze. Record their own boundaries
   // directly, without adding them to the reverse-edge graph.
   auto HasChildren = [](const HighExpr &Expr) {
@@ -388,14 +396,14 @@ HighExprSet findOrderedMemoryAncestors(const std::vector<ExprPtr> &Roots) {
   llvm::DenseMap<const HighExpr *, llvm::SmallVector<const HighExpr *, 2>>
       Parents;
   std::vector<const HighExpr *> Nodes, Ordered;
-  for (const auto &Root : Roots) {
+  for (const HighExpr *Root : Roots) {
     if (!Root)
       continue;
     if (!HasChildren(*Root)) {
       if (hasMemoryBoundary(*Root))
-        Result.insert(Root.get());
-    } else if (Parents.try_emplace(Root.get()).second) {
-      Nodes.push_back(Root.get());
+        Result.insert(Root);
+    } else if (Parents.try_emplace(Root).second) {
+      Nodes.push_back(Root);
     }
   }
   // Record every edge before propagating effects. A recursive memo can mark

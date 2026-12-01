@@ -187,17 +187,17 @@ void MedToHighConverter::stripPrologueEpilogue(HighFunc &Func) {
   if (SavesEntryValue)
     walkStmts(Func.Body, [&](const HighStmt &S) {
       const auto Read = [&](const ExprPtr &Root) {
-        std::vector<ExprPtr> Pending{Root};
+        // The statement keeps its expressions alive for the walk.
+        llvm::SmallVector<const HighExpr *, 16> Pending{Root.get()};
         while (!Pending.empty() && FrameBudget) {
-          auto E = Pending.back();
-          Pending.pop_back();
+          const HighExpr *E = Pending.pop_back_val();
           --FrameBudget;
-          if (!E || !ReadExpressions.insert(E.get()).second)
+          if (!E || !ReadExpressions.insert(E).second)
             continue;
           if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi)
             ReadValues.insert(varKey(E->Var));
           E->forEachChildExpr(
-              [&](const ExprPtr &Child) { Pending.push_back(Child); });
+              [&](const ExprPtr &Child) { Pending.push_back(Child.get()); });
         }
       };
       forEachRhsExpr(S, Read);

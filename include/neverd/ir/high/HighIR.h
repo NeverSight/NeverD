@@ -24,6 +24,7 @@
 #include "neverd/ir/med/AArch64/AArch64ReturnProtection.h"
 #include "neverd/ir/med/MedIR.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallPtrSet.h"
 
 #include <algorithm>
@@ -219,6 +220,8 @@ using HighExprSet = llvm::SmallPtrSet<const HighExpr *, 16>;
 /// once. The borrowed identities remain valid only while this graph is kept
 /// alive and no transformation introduces or relocates a memory access.
 HighExprSet findOrderedMemoryAncestors(const std::vector<ExprPtr> &Roots);
+/// The same for roots their owner keeps alive.
+HighExprSet findOrderedMemoryAncestors(llvm::ArrayRef<const HighExpr *> Roots);
 
 /// Termination promised by the bound source routine, independently of a
 /// native CFG flag or call spelling. Source admission revalidates the binding.

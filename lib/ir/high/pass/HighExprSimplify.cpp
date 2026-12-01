@@ -1901,9 +1901,10 @@ simplifyExprGraph(ExprPtr &Root, HighExprSet &Seen,
 }
 
 bool simplifyAllExprs(std::vector<HighStmt> &Stmts) {
-  std::vector<ExprPtr> Roots;
+  // The statements keep their expressions alive for this pass.
+  std::vector<const HighExpr *> Roots;
   walkStmts(Stmts, [&](const HighStmt &S) {
-    forEachRhsExpr(S, [&](const ExprPtr &EP) { Roots.push_back(EP); });
+    forEachRhsExpr(S, [&](const ExprPtr &EP) { Roots.push_back(EP.get()); });
   });
   // These rewrites only replace pure expressions. No ordered node or its
   // ancestors can be removed, and new nodes contain only pure operands, so

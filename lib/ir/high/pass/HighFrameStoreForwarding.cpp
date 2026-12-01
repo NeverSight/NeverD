@@ -426,23 +426,24 @@ bool isStraightLinePrivateFrameFunction(llvm::ArrayRef<HighStmt> Body,
       return false;
     bool Safe = true;
     forEachExpr(Stmt, [&](const ExprPtr &Root) {
-      std::vector<std::pair<ExprPtr, bool>> Work{{Root, false}};
+      // The statement keeps its expressions alive for the walk.
+      llvm::SmallVector<std::pair<const HighExpr *, bool>, 16> Work{
+          {Root.get(), false}};
       while (Safe && !Work.empty()) {
-        const auto [E, Ready] = Work.back();
-        Work.pop_back();
-        if (!Budget || !E || (E->Kind == ExprKind::Call && E.get() != Call)) {
+        const auto [E, Ready] = Work.pop_back_val();
+        if (!Budget || !E || (E->Kind == ExprKind::Call && E != Call)) {
           Safe = false;
           break;
         }
         --Budget;
-        if (Seen.count(E.get()))
+        if (Seen.count(E))
           continue;
         if (Ready) {
-          Active.erase(E.get());
-          Seen.insert(E.get());
+          Active.erase(E);
+          Seen.insert(E);
           continue;
         }
-        if (!Active.insert(E.get()).second || !hasValidShape(*E) ||
+        if (!Active.insert(E).second || !hasValidShape(*E) ||
             E->IndirectTarget || E->Kind == ExprKind::Addr ||
             E->Kind == ExprKind::Store || E->Op == NdOp::ATOMIC_ADD ||
             E->Op == NdOp::ATOMIC_XCHG || E->Op == NdOp::ATOMIC_CMPXCHG ||
@@ -454,7 +455,7 @@ bool isStraightLinePrivateFrameFunction(llvm::ArrayRef<HighStmt> Body,
         }
         Work.push_back({E, true});
         for (const auto &Child : E->Operands)
-          Work.push_back({Child, false});
+          Work.push_back({Child.get(), false});
       }
     });
     if (!Safe)
