@@ -1,0 +1,47 @@
+name: Released MIPS LLVM C API clients
+on:
+  push:
+    branches: [codex/mips-r24-static-sdk-verification]
+    paths: ['.github/workflows/mips-static-sdk-qualification.yml']
+permissions:
+  contents: read
+jobs:
+  consumer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: Linux, runner: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
+          - {host: macOS, runner: macos-15, cc: clang, cxx: clang++}
+          - {host: Windows, runner: windows-latest, cc: clang-cl, cxx: clang-cl}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/mips-sdk-client
+            scripts/ci
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
+      - name: Compile the external SDK clients and verify six target ABI and byte-order combinations
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -Bu .github/scripts/mips-sdk-client/verify.py ${{ matrix.host }} artifacts
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: released-mips-sdk-${{ matrix.host }}
+          path: artifacts
+          retention-days: 14
+          if-no-files-found: error

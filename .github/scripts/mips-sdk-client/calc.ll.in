@@ -1,0 +1,8 @@
+
+source_filename = "calc.c"
+define i32 @calc(i32 %x) section ".text.calc" {
+  %twice = shl i32 %x, 1
+  %result = add i32 %twice, ADJUST
+  ret i32 %result
+}
+@neighbor = constant i32 12345

@@ -1,0 +1,1394 @@
+{
+  "r23/o32-be/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "325f9f0b0eac2427fe6c3a5c8e648aa4a781d47dcd5cc5fc9ea6011741115e55",
+    "text": "87b3566361ffca7e0d3fac8938f964faf2054d36dedbc07a9d64624ea4f293a0",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/o32-be/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "fe0f22345786fc5d7368c177b19e88c33a666d3eefcbfb0a42fd4d2ecc2c435e",
+    "text": "f3d6e62613efc597b07e4fca1921bc788e5acac79c8b03078a70feb80a906f60",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/o32-be/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "325f9f0b0eac2427fe6c3a5c8e648aa4a781d47dcd5cc5fc9ea6011741115e55",
+    "text": "87b3566361ffca7e0d3fac8938f964faf2054d36dedbc07a9d64624ea4f293a0",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/o32-be/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "fe0f22345786fc5d7368c177b19e88c33a666d3eefcbfb0a42fd4d2ecc2c435e",
+    "text": "f3d6e62613efc597b07e4fca1921bc788e5acac79c8b03078a70feb80a906f60",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/o32-be/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "28f5f1f121e42f895a53885ce4832a41dc96f7d7e6f780fc8d6542096ab5ca14",
+    "text": "9577c8274931d1ccd90b93b7ff34a31c47bf35ea48321f80bc4e46d737669907",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "addu",
+        "$1,",
+        "$4,",
+        "$4"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/o32-be/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "cf6dee1f1eb84c50c8691d34cf0d7700ac3285ffe0f86960933a12dd5d55b598",
+    "text": "4601d54cb34808e2956de4d8be00038f410edcb988e1b184fe9bd65af2f83968",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "addu",
+        "$1,",
+        "$4,",
+        "$4"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/o32-be/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "28f5f1f121e42f895a53885ce4832a41dc96f7d7e6f780fc8d6542096ab5ca14",
+    "text": "9577c8274931d1ccd90b93b7ff34a31c47bf35ea48321f80bc4e46d737669907",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "addu",
+        "$1,",
+        "$4,",
+        "$4"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/o32-be/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "cf6dee1f1eb84c50c8691d34cf0d7700ac3285ffe0f86960933a12dd5d55b598",
+    "text": "4601d54cb34808e2956de4d8be00038f410edcb988e1b184fe9bd65af2f83968",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "addu",
+        "$1,",
+        "$4,",
+        "$4"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/o32-le/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "728d8ac92d1d2c777c7323f10631390980c0fa650a61479776264cfe991c921e",
+    "text": "3ccaf309318aefa916888492bed57aa7a8fd20ceb83b2d5872bbca2417e14b12",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/o32-le/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "0d5519166d052379430cc6691ace67cce54ea8fdfb18a9787c34c124f53016aa",
+    "text": "5f882cd82de0c921c26ce9d909e3c916e88c9ef10526708ea1cc8c996250d761",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/o32-le/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "728d8ac92d1d2c777c7323f10631390980c0fa650a61479776264cfe991c921e",
+    "text": "3ccaf309318aefa916888492bed57aa7a8fd20ceb83b2d5872bbca2417e14b12",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/o32-le/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "0d5519166d052379430cc6691ace67cce54ea8fdfb18a9787c34c124f53016aa",
+    "text": "5f882cd82de0c921c26ce9d909e3c916e88c9ef10526708ea1cc8c996250d761",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/o32-le/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "e628625af19cb396058e16296634ddcc4fd3d5ac6ec92a2083d424ff67493243",
+    "text": "6f22a3014f3501950ef650adf1b5f70217cd0db5f2e5798899daffd177aa320c",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "addu",
+        "$1,",
+        "$4,",
+        "$4"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/o32-le/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "9b7ebf5f5588a16da6e31bf07fc9f70acbf7ff5e69ded1c240022eaf1d15530e",
+    "text": "55213c3bdf6e4085914c947d7fe3a0b5a871757663ba8bd6dc5d6872e6160a3a",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "addu",
+        "$1,",
+        "$4,",
+        "$4"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/o32-le/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "e628625af19cb396058e16296634ddcc4fd3d5ac6ec92a2083d424ff67493243",
+    "text": "6f22a3014f3501950ef650adf1b5f70217cd0db5f2e5798899daffd177aa320c",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "addu",
+        "$1,",
+        "$4,",
+        "$4"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/o32-le/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "9b7ebf5f5588a16da6e31bf07fc9f70acbf7ff5e69ded1c240022eaf1d15530e",
+    "text": "55213c3bdf6e4085914c947d7fe3a0b5a871757663ba8bd6dc5d6872e6160a3a",
+    "offset": 64,
+    "length": 12,
+    "disassembly": [
+      [
+        "addu",
+        "$1,",
+        "$4,",
+        "$4"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/n32-be/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "4e9edf1528322b5736674ffecd2d474ee0909f6bea36d156d90e27f2918bcaaf",
+    "text": "87adb5c5679db2776adab37ade5e43435bedfce5d0eaa256dfd46a4690a5e91c",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/n32-be/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "b573d06bd0864266839c06ee5a22872f2220eb5ff022939aa9b79aa4c35f619f",
+    "text": "987e6043ea44a8183f43cd74bef008b407bd6ad1e1dd323e3c764c0f03d5f708",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/n32-be/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "4e9edf1528322b5736674ffecd2d474ee0909f6bea36d156d90e27f2918bcaaf",
+    "text": "87adb5c5679db2776adab37ade5e43435bedfce5d0eaa256dfd46a4690a5e91c",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/n32-be/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "b573d06bd0864266839c06ee5a22872f2220eb5ff022939aa9b79aa4c35f619f",
+    "text": "987e6043ea44a8183f43cd74bef008b407bd6ad1e1dd323e3c764c0f03d5f708",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/n32-be/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "da481e471ef1608bd163c9846c7146185377df9c01b099538a3c1c53fb7cc524",
+    "text": "815eedf177cc4ded5fd1599389dcad22f7f2d0aeb5013b082f7eee1ef2b9879b",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/n32-be/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "fed00d092422e07e69cbd52135f5b9dd8a515761690f9f9f3c898a10c1c172c2",
+    "text": "0858803bcbb502a8784928d3ca1f961727ab6b4a4ad1a5669abcb161545e6667",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/n32-be/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "da481e471ef1608bd163c9846c7146185377df9c01b099538a3c1c53fb7cc524",
+    "text": "815eedf177cc4ded5fd1599389dcad22f7f2d0aeb5013b082f7eee1ef2b9879b",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/n32-be/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "fed00d092422e07e69cbd52135f5b9dd8a515761690f9f9f3c898a10c1c172c2",
+    "text": "0858803bcbb502a8784928d3ca1f961727ab6b4a4ad1a5669abcb161545e6667",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/n32-le/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "01db5d67209607aee1befdc5fa9655895711ffa100654f914c50cbc02c42939f",
+    "text": "ea063862b9dfdf0721ff576070d9f2b3f64ada952baa0edc3ec2ae0401621566",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/n32-le/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "6bcc979401cbb14d66d88f19ead84818f7221302447e4778decaa3c038a8483b",
+    "text": "7d191997874e4459b7a33685fee23ffa59cb53b578f2bab1894e16c2de8691a9",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/n32-le/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "01db5d67209607aee1befdc5fa9655895711ffa100654f914c50cbc02c42939f",
+    "text": "ea063862b9dfdf0721ff576070d9f2b3f64ada952baa0edc3ec2ae0401621566",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/n32-le/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "6bcc979401cbb14d66d88f19ead84818f7221302447e4778decaa3c038a8483b",
+    "text": "7d191997874e4459b7a33685fee23ffa59cb53b578f2bab1894e16c2de8691a9",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/n32-le/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "3d7173950f2ed18efdabce9b335e328327f54980fa53a45943833bcb0542007f",
+    "text": "e3284ee28b5f20367333a8f738c446cd3d0701882f5517111d7f79915773ce25",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/n32-le/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "e1550671b088f6fd82da7112d9ab464daa536bb3f8cfbcfc652aa63d11cec68c",
+    "text": "c0665b5b88686c48b0737bef5bfbc18b33013f657cde6cc24f5a4fb583148dba",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/n32-le/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "3d7173950f2ed18efdabce9b335e328327f54980fa53a45943833bcb0542007f",
+    "text": "e3284ee28b5f20367333a8f738c446cd3d0701882f5517111d7f79915773ce25",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/n32-le/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "e1550671b088f6fd82da7112d9ab464daa536bb3f8cfbcfc652aa63d11cec68c",
+    "text": "c0665b5b88686c48b0737bef5bfbc18b33013f657cde6cc24f5a4fb583148dba",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/n64-be/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "12ec78d96d453f2aa89e2e24869b2219b5bde5c57a397c39a9e96362523bcc36",
+    "text": "87adb5c5679db2776adab37ade5e43435bedfce5d0eaa256dfd46a4690a5e91c",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/n64-be/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "7fd19aaa31f9f288c1124d71261345037f63dbc0f1da26e01e9456db39f653a8",
+    "text": "987e6043ea44a8183f43cd74bef008b407bd6ad1e1dd323e3c764c0f03d5f708",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/n64-be/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "12ec78d96d453f2aa89e2e24869b2219b5bde5c57a397c39a9e96362523bcc36",
+    "text": "87adb5c5679db2776adab37ade5e43435bedfce5d0eaa256dfd46a4690a5e91c",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/n64-be/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "7fd19aaa31f9f288c1124d71261345037f63dbc0f1da26e01e9456db39f653a8",
+    "text": "987e6043ea44a8183f43cd74bef008b407bd6ad1e1dd323e3c764c0f03d5f708",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/n64-be/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "d16e671f3ea9cd0833105df2c6ced6a26cbd17ed5ee45ed7bc8fcb3c76ef6a9f",
+    "text": "815eedf177cc4ded5fd1599389dcad22f7f2d0aeb5013b082f7eee1ef2b9879b",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/n64-be/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "5d194408bbb4999a8f60a77f28340d5acaa36a3e690861eecb66920c0f500c7c",
+    "text": "0858803bcbb502a8784928d3ca1f961727ab6b4a4ad1a5669abcb161545e6667",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/n64-be/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "d16e671f3ea9cd0833105df2c6ced6a26cbd17ed5ee45ed7bc8fcb3c76ef6a9f",
+    "text": "815eedf177cc4ded5fd1599389dcad22f7f2d0aeb5013b082f7eee1ef2b9879b",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/n64-be/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "5d194408bbb4999a8f60a77f28340d5acaa36a3e690861eecb66920c0f500c7c",
+    "text": "0858803bcbb502a8784928d3ca1f961727ab6b4a4ad1a5669abcb161545e6667",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/n64-le/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "11d08daf556c3cfeabb0f0d44cffdbf9dd4edf8902572a275802ab977b89c56b",
+    "text": "ea063862b9dfdf0721ff576070d9f2b3f64ada952baa0edc3ec2ae0401621566",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/n64-le/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "95074517e30c3dbd099afb4a4b811a33488f3a9cb897a818347054ab09375f05",
+    "text": "7d191997874e4459b7a33685fee23ffa59cb53b578f2bab1894e16c2de8691a9",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/n64-le/ir/calc": {
+    "ir": "299380e3307c32603a54bff2f121eaa0f2d03fd2d1552d116c7dcb5422c100d3",
+    "object": "11d08daf556c3cfeabb0f0d44cffdbf9dd4edf8902572a275802ab977b89c56b",
+    "text": "ea063862b9dfdf0721ff576070d9f2b3f64ada952baa0edc3ec2ae0401621566",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/n64-le/ir/updated": {
+    "ir": "332febb8fadb0399d147fff70ddfea7003747acdf95b88bc1a69888c0367aee2",
+    "object": "95074517e30c3dbd099afb4a4b811a33488f3a9cb897a818347054ab09375f05",
+    "text": "7d191997874e4459b7a33685fee23ffa59cb53b578f2bab1894e16c2de8691a9",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "sll",
+        "$1,",
+        "$1,",
+        "1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r23/n64-le/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "6fadee08c4563e8db562259579a41e1a986f3cb8da3be0336dae2efac07acb14",
+    "text": "e3284ee28b5f20367333a8f738c446cd3d0701882f5517111d7f79915773ce25",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r23/n64-le/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "37dbbfed62147ba6c416d9c5a4e12cd4e0537d1ca98585ceb4c1774449b32d2d",
+    "text": "c0665b5b88686c48b0737bef5bfbc18b33013f657cde6cc24f5a4fb583148dba",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  },
+  "r24/n64-le/inline-asm/calc": {
+    "ir": "173d17f99ab208a77c210adc7cf43b88e6aeda52276bfacf73874d1cf73752d0",
+    "object": "6fadee08c4563e8db562259579a41e1a986f3cb8da3be0336dae2efac07acb14",
+    "text": "e3284ee28b5f20367333a8f738c446cd3d0701882f5517111d7f79915773ce25",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "3"
+      ]
+    ]
+  },
+  "r24/n64-le/inline-asm/updated": {
+    "ir": "4b5bcad16a59a6896a883959a91a3a46b106c52a51e9156ba2d4e4de61cdcc8d",
+    "object": "37dbbfed62147ba6c416d9c5a4e12cd4e0537d1ca98585ceb4c1774449b32d2d",
+    "text": "c0665b5b88686c48b0737bef5bfbc18b33013f657cde6cc24f5a4fb583148dba",
+    "offset": 64,
+    "length": 16,
+    "disassembly": [
+      [
+        "sll",
+        "$1,",
+        "$4,",
+        "0"
+      ],
+      [
+        "addu",
+        "$1,",
+        "$1,",
+        "$1"
+      ],
+      [
+        "jr",
+        "$ra"
+      ],
+      [
+        "addiu",
+        "$2,",
+        "$1,",
+        "7"
+      ]
+    ]
+  }
+}

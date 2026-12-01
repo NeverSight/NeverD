@@ -1,0 +1,48 @@
+{
+  "r23": {
+    "llvm": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+    "neverd": "d56affa05c83194bbce46d833bfd7649c8250eb7",
+    "tag": "neverd-llvm-v23.0.0-r23",
+    "url": "https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r23",
+    "packages": {
+      "Linux": {
+        "archive": "neverd-llvm-linux-x86_64.tar.xz",
+        "sha256": "69fb60d7e07cd27e06be87f0684e0b356c2bf1145078d593de60097294a9b400",
+        "bytes": 36573608
+      },
+      "macOS": {
+        "archive": "neverd-llvm-macos-arm64.tar.xz",
+        "sha256": "7f1358bb3cb641f8259193de46566815f78c09d96f82eab2646d3db980039e6a",
+        "bytes": 31067408
+      },
+      "Windows": {
+        "archive": "neverd-llvm-windows-x64.zip",
+        "sha256": "2bfa3cad3f42833b44bc1b9c76f76c366ede41c536bdde925748d6264f0e89ed",
+        "bytes": 79404338
+      }
+    }
+  },
+  "r24": {
+    "llvm": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+    "neverd": "aaacf9aa7570d69ca8f9f9b6219e64087a14d811",
+    "tag": "neverd-llvm-v23.0.0-r24",
+    "url": "https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r24",
+    "packages": {
+      "Linux": {
+        "archive": "neverd-llvm-linux-x86_64.tar.xz",
+        "sha256": "611e2487b5f639e7156e8d1f68cd5581f4e1a4b554b4dc9db940f158332d54a7",
+        "bytes": 36592712
+      },
+      "macOS": {
+        "archive": "neverd-llvm-macos-arm64.tar.xz",
+        "sha256": "f474eba9eea34034cc5c840d409af30de84fb69f36a68eab74aea7615526d58b",
+        "bytes": 31063824
+      },
+      "Windows": {
+        "archive": "neverd-llvm-windows-x64.zip",
+        "sha256": "7d1c0b21b6968967d0a83777f117079043a7ff391b927ac98ba87a59439c9d02",
+        "bytes": 79404799
+      }
+    }
+  }
+}
