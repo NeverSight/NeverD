@@ -4925,7 +4925,7 @@ TEST(SysVCallContract, AReturnThatHoldsACalleesLeftoverReturnsNoFloat) {
   compileAndRun(Source + R"(
 int main(void) {
   double sum = 1.5;
-  long n = 3;
+  int64_t n = 3;
   either((int64_t)&sum, (int64_t)&n, 1, 2.0);
   if (sum != 3.5 || n != 3)
     return 1;
