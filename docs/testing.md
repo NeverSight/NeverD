@@ -16053,8 +16053,8 @@ architecture before anything else.
 every function of the text into C and compiles it without generating code;
 the rewrite supplies the declarations the text leaves out, so a compiler error
 is a defect of the text: a label nothing defines, a temporary used outside the
-block that defines it, an unbalanced expression. With `--run`, for an x86-64
-ELF image on an x86-64 Linux host, it then compiles each function the rewrite
+block that defines it, an unbalanced expression. With `--run`, for an ELF
+image on an x86-64 Linux host, it then compiles each function the rewrite
 covers and runs it beside the function's own machine code, mapped from the
 image, on the same pseudo-random arguments and memory. Both sides must fault
 or not fault together, write the same memory and, where the text returns a
@@ -16068,6 +16068,34 @@ tools/neverd-bench/fast_text_check.py image image.c
 tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
+The machine code of an x86-64 image runs on the processor. That of an AArch64
+image runs in the Unicorn emulator, and so does that of an x86-64 image with
+`--emulate`, which checks the emulated run against the native one. The
+emulator is the one the semantic tests build:
+
+```sh
+cmake --build build-release --target unicorn
+tools/neverd-bench/fast_text_check.py image image.c --run --trials 32 \
+  --unicorn-include third_party/unicorn/include \
+  --unicorn-lib build-release/third_party/unicorn
+```
+
+The text is compiled for the host either way, and reads and writes the memory
+the emulated code uses: the image, the arguments' memory and the text's own
+frame are mapped at the same low addresses for both. What the run knows of a
+machine it does not take from the route: the registers that carry arguments
+and results, and the image's relocation types. Under the emulator the stack
+below the stack pointer is cleared when a call returns, so a value read
+before it is written, such as the padding of a structure, is the same on both
+sides; and two endings of the machine code are told from a fault: reaching
+the routine that reports a broken stack guard, which a text that leaves the
+protector out does not do, and returning through an address a store
+overwrote, which the text does not keep. Trials that end so are not compared,
+nor is the result of a function the text leaves through where that function
+wrote none into a register that also carries the first argument. The summary
+counts each kind, so a rise in one shows. A new architecture needs its entry
+in the script's table of machines before its text can be run.
+
 The summary gives the functions run, those with at least one trial completed
 on both sides, and those disagreeing. A trial in which both sides fault
 compares nothing, so read coverage from the second number. Functions the
@@ -16078,7 +16106,8 @@ and callers of functions the text leaves out.
 `--run` executes code of the image. Imports are left unresolved, so a call of
 one faults on both sides, and each child process keeps only its result pipe
 and runs under a seccomp filter that allows writing to that pipe, the signal
-mask and return, the interval timer and exit. Run it only on images you would
+mask and return, the interval timer and exit, and under the emulator its
+memory management. Run it only on images you would
 run, under a memory limit and a timeout; the check refuses to start where the
 filter cannot be installed.
 

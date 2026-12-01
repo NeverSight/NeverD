@@ -2,6 +2,7 @@
 """Check the text of `neverd fast-decompile` as C and against the machine code.
 
     fast_text_check.py IMAGE TEXT [--work DIR] [--run] [--trials N]
+                       [--emulate --unicorn-include DIR --unicorn-lib DIR]
 
 TEXT is what `neverd fast-decompile IMAGE -o TEXT` wrote. Two checks:
 
@@ -12,8 +13,8 @@ TEXT is what `neverd fast-decompile IMAGE -o TEXT` wrote. Two checks:
    temporary used outside the block that defines it or defined twice, an
    unbalanced expression. Any compiler error is a defect of the text.
 
-2. With --run, for an x86-64 ELF image on an x86-64 Linux host, each function
-   the rewrite covers is compiled and run beside the function's own machine
+2. With --run, for an ELF image on an x86-64 Linux host, each function the
+   rewrite covers is compiled and run beside the function's own machine
    code, mapped from the image, on the same pseudo-random arguments and
    memory. Both must fault or not fault together, write the same memory and,
    where the text returns a value, return the same. A function the text calls
@@ -22,11 +23,20 @@ TEXT is what `neverd fast-decompile IMAGE -o TEXT` wrote. Two checks:
    rewrite does not cover are counted by reason: floating-point and vector
    code, strings, arguments on the stack, intrinsics, variadic functions.
 
+   The machine code of an x86-64 image runs on the processor. That of any
+   other machine, and of an x86-64 image with --emulate, runs in the Unicorn
+   emulator: --unicorn-include names the directory that holds its
+   unicorn/unicorn.h and --unicorn-lib the directory that holds its static
+   libraries, as the build of the semantic tests leaves them. What the run
+   knows of a machine it does not take from the route: which registers carry
+   arguments and results, and how the image is relocated.
+
 Running code of the image is confined. Imports are left unresolved, so a call
 of one faults. Each child process closes every descriptor but its result
 pipe and installs a seccomp filter that allows writing to that pipe, the
-signal mask and return, the interval timer and exit; anything else kills it.
-The run check refuses to start where the filter cannot be installed.
+signal mask and return, the interval timer and exit, and under the emulator
+its memory management; anything else kills it. The run check refuses to
+start where the filter cannot be installed.
 
 Exit status: 0 when the text compiles and every function run agrees, 1 on a
 compiler error or a disagreement, 2 when a tool is missing or fails.
@@ -38,6 +48,7 @@ import argparse
 import collections
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -51,9 +62,90 @@ TYPES = {
     "int32_t", "int64_t",
 }
 WIDE = re.compile(r"^u?int(\d+)_t$")
-FLAGS = {"cf", "pf", "af", "zf", "sf", "of", "df", "tf"}
-SYSV = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
-WIN64 = ["rcx", "rdx", "r8", "r9"]
+
+
+class Machine:
+    """What the checks know of one architecture, apart from the route."""
+
+    def __init__(self, name, arguments, flags=(), vector=None, wide=False,
+                 relocations=None, emulator=None, result_address=None):
+        self.name = name
+        # The registers that carry integer arguments, in order, as the text
+        # names them; after them the register that carries the address of
+        # a result, where the convention keeps one for that.
+        self.arguments = arguments + ([result_address] if result_address
+                                      else [])
+        self.result_address = result_address
+        # Registers one bit wide.
+        self.flags = set(flags)
+        # Floating-point and vector registers, and whether the text names
+        # one whole, wider than any C integer.
+        self.vector = re.compile(vector) if vector else None
+        self.wide = wide
+        # ELF relocation types: relative, data slot, call slot, absolute.
+        self.relocations = relocations
+        # C that names the machine to the emulator; None where it has none.
+        self.emulator = emulator
+
+    def is_vector(self, name):
+        return bool(self.vector and self.vector.fullmatch(name))
+
+
+X86_FLAGS = ("cf", "pf", "af", "zf", "sf", "of", "df", "tf")
+X86_VECTOR = r"[xyz]mm\d+(_\d+)?|st\d|mxcsr\w*"
+X86_EMULATOR = r"""
+#define MACHINE_ARCH UC_ARCH_X86
+#define MACHINE_MODE UC_MODE_64
+static const int arguments_[] = {UC_X86_REG_RDI, UC_X86_REG_RSI,
+                                 UC_X86_REG_RDX, UC_X86_REG_RCX,
+                                 UC_X86_REG_R8,  UC_X86_REG_R9};
+#define RESULT_REGISTER UC_X86_REG_RAX
+#define SECOND_REGISTER UC_X86_REG_RDX
+#define FLOAT_REGISTER UC_X86_REG_XMM0
+#define STACK_REGISTER UC_X86_REG_RSP
+#define COUNTER_REGISTER UC_X86_REG_RIP
+#define THREAD_REGISTER UC_X86_REG_FS_BASE
+/* A call leaves the address it returns to on the stack. */
+static void machine_setup_(void) {}
+"""
+AARCH64_EMULATOR = r"""
+#define MACHINE_ARCH UC_ARCH_ARM64
+#define MACHINE_MODE UC_MODE_ARM
+#define MACHINE_MODEL UC_CPU_ARM64_MAX
+static const int arguments_[] = {UC_ARM64_REG_X0, UC_ARM64_REG_X1,
+                                 UC_ARM64_REG_X2, UC_ARM64_REG_X3,
+                                 UC_ARM64_REG_X4, UC_ARM64_REG_X5,
+                                 UC_ARM64_REG_X6, UC_ARM64_REG_X7,
+                                 UC_ARM64_REG_X8};
+#define RESULT_REGISTER UC_ARM64_REG_X0
+#define SECOND_REGISTER UC_ARM64_REG_X1
+#define FLOAT_REGISTER UC_ARM64_REG_D0
+#define STACK_REGISTER UC_ARM64_REG_SP
+#define COUNTER_REGISTER UC_ARM64_REG_PC
+#define THREAD_REGISTER UC_ARM64_REG_TPIDR_EL0
+#define LINK_REGISTER UC_ARM64_REG_LR
+/* A result comes back in the register the first argument is passed in. */
+#define RESULT_IN_FIRST_ARGUMENT 1
+static void machine_setup_(void) {
+  /* Floating-point and vector instructions run rather than trap. */
+  uint64_t control = 0;
+  uc_reg_read(uc_, UC_ARM64_REG_CPACR_EL1, &control);
+  control |= 3ULL << 20;
+  uc_reg_write(uc_, UC_ARM64_REG_CPACR_EL1, &control);
+}
+"""
+X86_64 = Machine(
+    "x86-64", ["rdi", "rsi", "rdx", "rcx", "r8", "r9"], X86_FLAGS, X86_VECTOR,
+    wide=True, relocations=(8, 6, 7, 1), emulator=X86_EMULATOR)
+# The same machine under the convention of a PE image, which is not run.
+X86_64_PE = Machine("x86-64", ["rcx", "rdx", "r8", "r9"], X86_FLAGS,
+                    X86_VECTOR, wide=True)
+AARCH64 = Machine(
+    "AArch64", ["x%d" % n for n in range(8)], (), r"q\d+(_\d+)?",
+    relocations=(1027, 1025, 1026, 257), emulator=AARCH64_EMULATOR,
+    result_address="x8")
+# By the ELF header's machine number.
+MACHINES = {62: X86_64, 183: AARCH64}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"
@@ -141,8 +233,53 @@ def rewrite_calls_through_pointers(text):
             i = k + 2
 
 
-def transform(f, names, imports, argregs):
+def split_arguments(text):
+    """The arguments of a call, cut where its commas are."""
+    parts, depth, last = [], 0, 0
+    for index, char in enumerate(text):
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(text[last:index])
+            last = index + 1
+    parts.append(text[last:])
+    return parts
+
+
+def place_result_address(body, takes, place):
+    """Where a call passes the address of its result first, puts it among
+    the call's arguments where its register is. The text marks such a call,
+    or the callee's heading names the register first."""
+    starts = [m.start() for m in re.finditer(r"CALL[NP]_\(", body)]
+    # Last first, so that a call inside the arguments of another is done
+    # before the other.
+    for start in reversed(starts):
+        opened = body.index("(", start)
+        closed = match_paren(body, opened)
+        parts = split_arguments(body[opened + 1:closed])
+        if len(parts) < 2:
+            continue
+        first = parts[1].strip()
+        if first.startswith("\x02"):
+            first = first[1:]
+        else:
+            callee = re.fullmatch(r"0x([0-9a-f]+)ULL", parts[0].strip())
+            if not (body.startswith("CALLN_", start) and callee and
+                    int(callee.group(1), 16) in takes):
+                continue
+        moved = [parts[0], " [%d] = (%s)" % (place, first)]
+        if len(parts) > 2:
+            moved.append(" [0] = " + parts[2].strip())
+            moved += parts[3:]
+        body = body[:opened + 1] + ",".join(moved) + body[closed:]
+    return body
+
+
+def transform(f, names, imports, machine, slots, takes):
     """The function as C, with f.facts and f.called filled in."""
+    argregs = machine.arguments
     strings = []
 
     def stash(m):
@@ -150,7 +287,12 @@ def transform(f, names, imports, argregs):
         return "\x01%d\x01" % (len(strings) - 1)
 
     body = STRING.sub(stash, "\n".join(f.body))
+    # The result of a function that is jumped to is marked as such.
+    body = re.sub(r"\breturn ([^;\n]+); // jumps there", "return \x03\\1;",
+                  body)
     body = re.sub(r"//[^\n]*", "", body)
+    if machine.result_address:
+        body = body.replace("/* %s */ " % machine.result_address, "\x02")
     facts = f.facts
     if strings:
         facts["string"] += 1
@@ -200,6 +342,18 @@ def transform(f, names, imports, argregs):
         if re.fullmatch(r"v\d+|L_[0-9a-fA-F]+", tok):
             pieces.append(tok)
             continue
+        # The slot the loader binds to an import, and what the slot holds:
+        # the import's address.
+        if before == "&" and after != "(":
+            slot = slots.get(tok[6:]) if tok.startswith("__imp_") else None
+            if slot is not None:
+                pieces[-1] = pieces[-1][:-1]
+                pieces.append("(BASE_ + 0x%xULL)" % slot)
+                continue
+            if tok in slots:
+                pieces[-1] = pieces[-1][:-1]
+                pieces.append("(*(uint64_t *)(BASE_ + 0x%xULL))" % slots[tok])
+                continue
         sub = re.fullmatch(r"sub_([0-9A-Fa-f]+)", tok)
         if tok in names or sub:
             addr = names[tok] if tok in names else int(sub.group(1), 16)
@@ -215,6 +369,8 @@ def transform(f, names, imports, argregs):
                 facts["left_by_call"] += 1
             elif clean in ("__second_result", "__float_result"):
                 pass
+            elif tok == "__stack_chk_fail":
+                clean = "GUARD_BROKEN_"
             elif clean.startswith("__") and tok not in imports:
                 facts["intrinsic"] += 1
                 f.called.add(clean)
@@ -227,7 +383,7 @@ def transform(f, names, imports, argregs):
         elif clean.startswith("__"):
             facts["special"] += 1
             f.called.add("=" + clean)
-        elif re.fullmatch(r"[xyz]mm\d+(_\d+)?|st\d|mxcsr\w*", clean):
+        elif machine.is_vector(clean):
             facts["vector"] += 1
             regs.add(clean)
         else:
@@ -238,12 +394,16 @@ def transform(f, names, imports, argregs):
 
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(\)", r"CALLN_(\1)", body)
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(", r"CALLN_(\1, ", body)
+    if machine.result_address:
+        body = place_result_address(
+            body, takes, machine.arguments.index(machine.result_address))
     # A jump to another function leaves with the registers as they are.
     body, jumps = re.subn(r"goto \(BASE_ \+ (0x[0-9a-f]+ULL)\);",
                           r"return CALLN_(\1);", body)
     if jumps:
         facts["jump_out"] += 1
     body = re.sub(r"\breturn ([^;]+);", r"return RETV(\1);", body)
+    body = body.replace("RETV(\x03", "RETC(")
     body = re.sub(r"\breturn\s*;", "return 0;", body)
     # A string stands for its address.
     body = re.sub(r"\x01(\d+)\x01",
@@ -259,9 +419,9 @@ def transform(f, names, imports, argregs):
             facts["odd_parameter"] += 1
     for reg in sorted(regs - set(argregs)):
         kind = "uint64_t"
-        if re.match(r"[xyz]mm", reg):
+        if machine.wide and machine.is_vector(reg):
             kind = "uint128_t"
-        elif reg in FLAGS:
+        elif reg in machine.flags:
             kind = "uint8_t"
         head.append("    %s %s = 0;" % (kind, reg))
     deepest = 0
@@ -297,19 +457,25 @@ typedef __int128 int24_t, int40_t, int48_t, int56_t, int80_t, int96_t,
     int256_t;
 extern uint64_t BASE_;
 extern int has_result_;
-uint64_t call_native_(uint64_t target, uint64_t *args);
+uint64_t call_machine_(uint64_t target, uint64_t *args);
 uint64_t second_result_();
 uint64_t float_result_();
 uint64_t import_(void);
+uint64_t guard_broken_(void);
+uint64_t thread_block_(void);
 #define RETV(x) (has_result_ = 1, (uint64_t)(x))
+/* The result of the function another was left through. */
+#define RETC(x) (has_result_ = 2, (uint64_t)(x))
 #define CALLN_(addr, ...) \
-  call_native_(BASE_ + (addr), (uint64_t[16]){__VA_ARGS__})
-#define CALLP_(x, ...) call_native_((uint64_t)(x), (uint64_t[16]){__VA_ARGS__})
+  call_machine_(BASE_ + (addr), (uint64_t[16]){__VA_ARGS__})
+#define CALLP_(x, ...) \
+  call_machine_((uint64_t)(x), (uint64_t[16]){__VA_ARGS__})
 #define IMPORT_(...) import_()
+#define GUARD_BROKEN_(...) guard_broken_()
 #define __left_by_call(x) 0
 #define __second_result second_result_
 #define __float_result float_result_
-#define __fs_base ((uint64_t)__builtin_thread_pointer())
+#define __fs_base thread_block_()
 """
 
 HARNESS = r"""
@@ -331,18 +497,41 @@ HARNESS = r"""
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef EMULATED
+#include <unicorn/unicorn.h>
+#endif
 
 uint64_t BASE_;
 int has_result_;
 #define ARENA_SIZE 0x4000
 #define RESULT_FD 3
+#define ARGUMENTS @ARGUMENTS@
 static uint8_t *arena_, *pristine_;
 static sigjmp_buf env_;
+/* Why a run ended early: a fault, the end of its time, the routine that
+   reports a broken stack guard, or a return to somewhere other than the
+   caller, after something overwrote the address the code kept. */
+enum { FAULTED = 1, OUT_OF_TIME = 2, GUARD_BROKEN = 3, RETURNED_ELSEWHERE = 4 };
 static volatile int why_;
+static volatile int emulating_;
 static void on_signal(int sig) {
-  why_ = sig == SIGALRM ? 2 : 1;
+  /* A fault of the emulator is not a fault of the code it runs. */
+  if (emulating_) _exit(5);
+  why_ = sig == SIGALRM ? OUT_OF_TIME : FAULTED;
   siglongjmp(env_, 1);
 }
+/* The routine a function calls when the stack guard it kept is broken. */
+uint64_t guard_broken_(void) {
+  why_ = GUARD_BROKEN;
+  siglongjmp(env_, 1);
+}
+
+#ifndef EMULATED
+static uint64_t guard_ = 0x5bd1e995a3c59ac3ULL;
+#define GUARD_AT ((uint64_t)&guard_)
+#define FAIL_AT ((uint64_t)guard_broken_)
+uint64_t thread_block_(void) { return (uint64_t)__builtin_thread_pointer(); }
+static void reset_thread_block_(void) {}
 
 /* Calls fn(args[0..5]) with every other register the text may name set to
    zero, as the text's own variables start; out gets rax, rdx and xmm0. */
@@ -361,10 +550,206 @@ __asm__(".text\n.globl native_call\nnative_call:\n"
         " movq %xmm0,16(%rcx)\n"
         " pop %rdx\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n"
         " pop %rbx\n ret\n");
+static void machine_call(uint64_t target, uint64_t *args, uint64_t *out) {
+  native_call((void *)target, args, out);
+}
+#else
+/* What the image's code and the text both use lies at the same addresses
+   for both, and low enough for a register of any machine: the image, the
+   arena, the thread's block with the stack guard in it, a page the code
+   returns to, the stack the code runs on and the stack the text runs on. */
+#define IMAGE_AT 0x10000000ULL
+#define ARENA_AT 0x60000000ULL
+#define THREAD_AT 0x61000000ULL
+#define THREAD_SIZE 0x2000ULL
+#define RETURN_AT 0x62000000ULL
+#define CODE_STACK_AT 0x68000000ULL
+#define CODE_STACK_SIZE 0x40000ULL
+#define TEXT_STACK_AT 0x70000000ULL
+#define TEXT_STACK_SIZE 0x400000ULL
+#define GUARD_AT (THREAD_AT + 0x1800)
+/* Nothing is mapped here: code that comes here reports a broken guard. */
+#define FAIL_AT 0x63000000ULL
+/* The blocks of code one emulated call may run before it is out of time. */
+#define BLOCK_LIMIT 200000UL
+/* Bytes below the stack pointer a function that calls nothing may use,
+   and some more. */
+#define RED_ZONE 160
+static uc_engine *uc_;
+static uc_context *fresh_;
+static unsigned long blocks_;
+/* The lowest address of the code's stack that may hold something, and the
+   stack pointer where the block before this one started. */
+static uint64_t used_from_, stack_before_;
+@MACHINE@
+/* The thread pointer is in the middle of the block: a machine keeps what
+   belongs to the thread on one side of it or the other. */
+uint64_t thread_block_(void) { return THREAD_AT + THREAD_SIZE / 2; }
+static void reset_thread_block_(void) {
+  uint64_t *words = (uint64_t *)THREAD_AT;
+  for (unsigned i = 0; i < THREAD_SIZE / 8; i++)
+    words[i] = 0x5bd1e995a3c59ac3ULL * (i + 1);
+}
+/* Clears the code's stack below the stack pointer once the stack pointer
+   has gone up: a call returned or a frame was left, and what is below is
+   nothing the code may rely on. The text's calls each start on a clear
+   stack, so a value read before it is written, such as the padding of a
+   structure, is then the same on both sides. */
+static void clear_below_(uc_engine *uc) {
+  uint64_t sp = 0;
+  uc_reg_read(uc, STACK_REGISTER, &sp);
+  if (sp < CODE_STACK_AT + RED_ZONE || sp > CODE_STACK_AT + CODE_STACK_SIZE)
+    return;
+  if (sp - RED_ZONE < used_from_) used_from_ = sp - RED_ZONE;
+  if (sp > stack_before_) {
+    memset((void *)used_from_, 0, sp - used_from_);
+    used_from_ = sp;
+  }
+  stack_before_ = sp;
+}
+static void on_block(uc_engine *uc, uint64_t address, uint32_t size,
+                     void *user) {
+  (void)address;
+  (void)size;
+  (void)user;
+  if (++blocks_ > BLOCK_LIMIT) {
+    uc_emu_stop(uc);
+    return;
+  }
+  clear_below_(uc);
+}
+
+/* Runs the machine code at target as a call with these arguments, every
+   other register zero, as the text's own variables start; out gets the
+   result, its second register and the floating one. Returns why it ended
+   early, or zero. */
+static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
+  uint64_t sp = CODE_STACK_AT + CODE_STACK_SIZE - 0x400, value = RETURN_AT;
+  const uint64_t entered_at = sp;
+  uint8_t wide[64];
+  sigset_t timer, before;
+  /* The timer does not interrupt the emulator: it is delivered after. */
+  sigemptyset(&timer);
+  sigaddset(&timer, SIGALRM);
+  sigprocmask(SIG_BLOCK, &timer, &before);
+  uc_context_restore(uc_, fresh_);
+  for (int i = 0; i < ARGUMENTS; i++)
+    uc_reg_write(uc_, arguments_[i], &args[i]);
+  used_from_ = stack_before_ = sp;
+#ifdef LINK_REGISTER
+  uc_reg_write(uc_, LINK_REGISTER, &value);
+#else
+  sp -= 8;
+  memcpy((void *)sp, &value, 8);
+#endif
+  uc_reg_write(uc_, STACK_REGISTER, &sp);
+  blocks_ = 0;
+  emulating_ = 1;
+  uc_err err = uc_emu_start(uc_, target, RETURN_AT, 0, 0);
+  emulating_ = 0;
+  /* The stack is clear again for the next call, wherever this one ended. */
+  clear_below_(uc_);
+  used_from_ = used_from_ > CODE_STACK_AT + 0x1000 ? used_from_ - 0x1000
+                                                   : CODE_STACK_AT;
+  memset((void *)used_from_, 0, CODE_STACK_AT + CODE_STACK_SIZE - used_from_);
+  uc_reg_read(uc_, COUNTER_REGISTER, &value);
+  uc_reg_read(uc_, STACK_REGISTER, &sp);
+  /* Code that has given its frame back and has let go of the address it
+     was called from, by taking it off the stack or by loading another into
+     the link register, returned through an address that was overwritten.
+     A jump through a pointer still holds the address. */
+  int returned = sp >= entered_at;
+#ifdef LINK_REGISTER
+  uint64_t link = RETURN_AT;
+  uc_reg_read(uc_, LINK_REGISTER, &link);
+  returned = returned && link != RETURN_AT;
+#endif
+  int why = blocks_ > BLOCK_LIMIT ? OUT_OF_TIME
+            : value == RETURN_AT && err == UC_ERR_OK ? 0
+            : value == FAIL_AT ? GUARD_BROKEN
+            : (err == UC_ERR_FETCH_UNMAPPED || err == UC_ERR_FETCH_PROT) &&
+                      returned
+                  ? RETURNED_ELSEWHERE
+                  : FAULTED;
+  if (!why) {
+    uc_reg_read(uc_, RESULT_REGISTER, &out[0]);
+    uc_reg_read(uc_, SECOND_REGISTER, &out[1]);
+    memset(wide, 0, sizeof wide);
+    uc_reg_read(uc_, FLOAT_REGISTER, wide);
+    memcpy(&out[2], wide, 8);
+  }
+  sigprocmask(SIG_SETMASK, &before, 0);
+  return why;
+}
+/* The same for the text: a call that ends early ends the text's run, as a
+   fault. Where the code the text calls returns is the code's own affair. */
+static void machine_call(uint64_t target, uint64_t *args, uint64_t *out) {
+  const int why = emulate_(target, args, out);
+  if (why) {
+    why_ = why == RETURNED_ELSEWHERE ? FAULTED : why;
+    siglongjmp(env_, 1);
+  }
+}
+
+static void *place_(uint64_t at, uint64_t size) {
+  void *got = mmap((void *)at, size, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+  if (got != (void *)at) {
+    fprintf(stderr, "cannot map 0x%lx bytes at 0x%lx\n", (unsigned long)size,
+            (unsigned long)at);
+    exit(2);
+  }
+  return got;
+}
+static void share_(uint64_t at, uint64_t size, uint32_t access) {
+  if (uc_mem_map_ptr(uc_, at, size, access, (void *)at) != UC_ERR_OK) {
+    fprintf(stderr, "the emulator does not map 0x%lx bytes at 0x%lx\n",
+            (unsigned long)size, (unsigned long)at);
+    exit(2);
+  }
+}
+static void open_emulator(uint64_t image_size) {
+  const uint32_t data = UC_PROT_READ | UC_PROT_WRITE;
+  uc_hook hook;
+  uint64_t thread;
+  if (uc_open(MACHINE_ARCH, MACHINE_MODE, &uc_) != UC_ERR_OK) {
+    fprintf(stderr, "the emulator does not open for the machine\n");
+    exit(2);
+  }
+#ifdef MACHINE_MODEL
+  uc_ctl_set_cpu_model(uc_, MACHINE_MODEL);
+#endif
+  place_(THREAD_AT, THREAD_SIZE);
+  place_(RETURN_AT, 0x1000);
+  place_(CODE_STACK_AT, CODE_STACK_SIZE);
+  place_(TEXT_STACK_AT, TEXT_STACK_SIZE);
+  share_(BASE_, image_size, UC_PROT_ALL);
+  share_(ARENA_AT, ARENA_SIZE, data);
+  share_(THREAD_AT, THREAD_SIZE, data);
+  share_(RETURN_AT, 0x1000, UC_PROT_READ | UC_PROT_EXEC);
+  share_(CODE_STACK_AT, CODE_STACK_SIZE, data);
+  share_(TEXT_STACK_AT, TEXT_STACK_SIZE, data);
+  if (uc_hook_add(uc_, &hook, UC_HOOK_BLOCK, on_block, 0, 1, 0) != UC_ERR_OK ||
+      uc_context_alloc(uc_, &fresh_) != UC_ERR_OK) {
+    fprintf(stderr, "the emulator does not set up\n");
+    exit(2);
+  }
+  machine_setup_();
+  thread = thread_block_();
+  uc_reg_write(uc_, THREAD_REGISTER, &thread);
+  uc_context_save(uc_, fresh_);
+}
+
+/* Calls fn(arg) on the stack that ends at top. */
+void on_stack_(void (*fn)(void *), void *arg, void *top);
+__asm__(".text\n.globl on_stack_\non_stack_:\n"
+        " push %rbp\n mov %rsp,%rbp\n mov %rdx,%rsp\n mov %rdi,%rax\n"
+        " mov %rsi,%rdi\n call *%rax\n mov %rbp,%rsp\n pop %rbp\n ret\n");
+#endif
 
 static uint64_t last_out_[3];
-uint64_t call_native_(uint64_t target, uint64_t *args) {
-  native_call((void *)target, args, last_out_);
+uint64_t call_machine_(uint64_t target, uint64_t *args) {
+  machine_call(target, args, last_out_);
   return last_out_[0];
 }
 uint64_t second_result_(void) { return last_out_[1]; }
@@ -376,11 +761,12 @@ uint64_t import_(void) {
   return 0;
 }
 
-typedef uint64_t text_function(uint64_t, uint64_t, uint64_t, uint64_t,
-                               uint64_t, uint64_t);
+typedef uint64_t text_function(@TEXT_PARAMETERS@);
 struct entry {
   uint64_t addr;
   text_function *text;
+  /* The text leaves the function's stack protector out. */
+  int unguarded;
 };
 static const struct entry table_[];
 static const unsigned count_;
@@ -395,8 +781,9 @@ static uint64_t next_(void) {
 
 /* Maps the image's segments and applies its relative relocations and those
    against a symbol the image itself defines, as the loader does when nothing
-   else defines the symbol first. Imports stay unresolved. */
-static void map_image(const char *path) {
+   else defines the symbol first. Imports stay unresolved, but for the
+   variable that holds the stack guard. Returns the bytes mapped. */
+static uint64_t map_image(const char *path) {
   int fd = open(path, O_RDONLY);
   if (fd < 0) {
     perror("open");
@@ -415,12 +802,16 @@ static void map_image(const char *path) {
     if (ph[i].p_type == PT_LOAD && ph[i].p_vaddr + ph[i].p_memsz > top)
       top = ph[i].p_vaddr + ph[i].p_memsz;
   top = (top + 0xfff) & ~0xfffULL;
+#ifdef EMULATED
+  uint8_t *base = place_(IMAGE_AT, top);
+#else
   uint8_t *base = mmap(0, top, PROT_READ | PROT_WRITE | PROT_EXEC,
                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (base == MAP_FAILED) {
     perror("mmap image");
     exit(2);
   }
+#endif
   Elf64_Dyn *dyn = 0;
   for (int i = 0; i < eh->e_phnum; i++) {
     if (ph[i].p_type == PT_LOAD)
@@ -429,13 +820,14 @@ static void map_image(const char *path) {
       dyn = (Elf64_Dyn *)(base + ph[i].p_vaddr);
   }
   uint64_t rela = 0, relasz = 0, relr = 0, relrsz = 0, jmprel = 0,
-           pltrelsz = 0, symtab = 0;
+           pltrelsz = 0, symtab = 0, strtab = 0;
   for (; dyn && dyn->d_tag != DT_NULL; dyn++) {
     if (dyn->d_tag == DT_RELA) rela = dyn->d_un.d_ptr;
     if (dyn->d_tag == DT_RELASZ) relasz = dyn->d_un.d_val;
     if (dyn->d_tag == DT_JMPREL) jmprel = dyn->d_un.d_ptr;
     if (dyn->d_tag == DT_PLTRELSZ) pltrelsz = dyn->d_un.d_val;
     if (dyn->d_tag == DT_SYMTAB) symtab = dyn->d_un.d_ptr;
+    if (dyn->d_tag == DT_STRTAB) strtab = dyn->d_un.d_ptr;
     if (dyn->d_tag == 36 /* DT_RELR */) relr = dyn->d_un.d_ptr;
     if (dyn->d_tag == 35 /* DT_RELRSZ */) relrsz = dyn->d_un.d_val;
   }
@@ -445,16 +837,24 @@ static void map_image(const char *path) {
       Elf64_Rela *r = (Elf64_Rela *)(base + at) + i;
       unsigned type = ELF64_R_TYPE(r->r_info);
       uint64_t *slot = (uint64_t *)(base + r->r_offset);
-      if (type == R_X86_64_RELATIVE)
+      if (type == @RELATIVE@)
         *slot = (uint64_t)base + r->r_addend;
-      if ((type == R_X86_64_JUMP_SLOT || type == R_X86_64_GLOB_DAT ||
-           type == R_X86_64_64) && symtab) {
+      if ((type == @CALL_SLOT@ || type == @DATA_SLOT@ || type == @ABSOLUTE@) &&
+          symtab) {
         Elf64_Sym *sym = (Elf64_Sym *)(base + symtab) + ELF64_R_SYM(r->r_info);
         unsigned kind = ELF64_ST_TYPE(sym->st_info);
         if (sym->st_shndx != SHN_UNDEF && kind != STT_GNU_IFUNC &&
             kind != STT_TLS)
           *slot = (uint64_t)base + sym->st_value +
-                  (type == R_X86_64_64 ? r->r_addend : 0);
+                  (type == @ABSOLUTE@ ? r->r_addend : 0);
+        else if (sym->st_shndx == SHN_UNDEF && type != @CALL_SLOT@ && strtab &&
+                 !strcmp((char *)base + strtab + sym->st_name,
+                         "__stack_chk_guard"))
+          *slot = GUARD_AT;
+        else if (sym->st_shndx == SHN_UNDEF && strtab &&
+                 !strcmp((char *)base + strtab + sym->st_name,
+                         "__stack_chk_fail"))
+          *slot = FAIL_AT;
       }
     }
   }
@@ -471,6 +871,7 @@ static void map_image(const char *path) {
     }
   }
   BASE_ = (uint64_t)base;
+  return top;
 }
 
 struct record {
@@ -504,7 +905,7 @@ static void make_state(unsigned fn, unsigned trial, uint64_t args[16]) {
     else words[i] = (r >> 8) % 5 - 2;
   }
   memset(args, 0, 16 * sizeof *args);
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < ARGUMENTS; i++) {
     uint64_t r = next_();
     uint64_t inside = (uint64_t)arena_ + (((r >> 8) % (ARENA_SIZE / 2)) & ~7ULL);
     switch (r % 8) {
@@ -518,34 +919,56 @@ static void make_state(unsigned fn, unsigned trial, uint64_t args[16]) {
 }
 
 /* Leaves the process able to write to its result pipe, to return from and
-   mask signals, to set the interval timer and to exit. */
+   mask signals, to set the interval timer and to exit; under the emulator,
+   which allocates as it translates, also to manage its memory. */
 static void confine(void) {
+  static const int allowed[] = {
+      __NR_rt_sigreturn, __NR_rt_sigprocmask, __NR_setitimer, __NR_exit_group,
+#ifdef EMULATED
+      __NR_mmap, __NR_munmap, __NR_mprotect, __NR_madvise, __NR_brk,
+      __NR_futex,
+#endif
+  };
+  enum { COUNT = sizeof allowed / sizeof *allowed };
   struct rlimit none = {0, 0};
   setrlimit(RLIMIT_CORE, &none);
-  struct sock_filter filter[] = {
+  struct sock_filter filter[10 + 2 * COUNT] = {
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_write, 0, 3),
+      /* A write, to the result pipe only. */
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_write, 0, 4),
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
                offsetof(struct seccomp_data, args[0])),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, RESULT_FD, 6, 0),
-      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rt_sigreturn, 4, 0),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rt_sigprocmask, 3, 0),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_setitimer, 2, 0),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_exit_group, 1, 0),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, RESULT_FD, 1, 0),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
   };
-  struct sock_fprog program = {sizeof filter / sizeof *filter, filter};
+  unsigned length = 9;
+  for (unsigned i = 0; i < COUNT; i++) {
+    filter[length++] = (struct sock_filter)BPF_JUMP(
+        BPF_JMP | BPF_JEQ | BPF_K, allowed[i], 0, 1);
+    filter[length++] =
+        (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+  }
+  filter[length++] =
+      (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+  struct sock_fprog program = {length, filter};
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
       prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program))
     _exit(4);
 }
 
-static void run_side(unsigned fn, int native, unsigned trials) {
+struct job {
+  unsigned fn, trials;
+  int machine;
+};
+
+static void run_side(void *given) {
+  const struct job *job = given;
+  const unsigned fn = job->fn;
+  const int machine = job->machine;
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
   sa.sa_handler = on_signal;
@@ -557,10 +980,11 @@ static void run_side(unsigned fn, int native, unsigned trials) {
   for (unsigned i = 0; i < sizeof sigs / sizeof *sigs; i++)
     sigaction(sigs[i], &sa, 0);
   confine();
-  for (unsigned t = 0; t < trials; t++) {
+  for (unsigned t = 0; t < job->trials; t++) {
     uint64_t args[16];
     make_state(fn, t, args);
     memcpy(arena_, pristine_, ARENA_SIZE);
+    reset_thread_block_();
     struct record rec = {0, 0, 0, 0, 0};
     static uint64_t out[3];
     has_result_ = 0;
@@ -568,16 +992,23 @@ static void run_side(unsigned fn, int native, unsigned trials) {
     struct itimerval tv = {{0, 0}, {0, 30000}}, off = {{0, 0}, {0, 0}};
     if (sigsetjmp(env_, 1) == 0) {
       setitimer(ITIMER_REAL, &tv, 0);
-      if (native) {
-        native_call((void *)(BASE_ + table_[fn].addr), args, out);
+      if (machine) {
+#ifdef EMULATED
+        const int why = emulate_(BASE_ + table_[fn].addr, args, out);
+        if (why) {
+          why_ = why;
+          siglongjmp(env_, 1);
+        }
+#else
+        machine_call(BASE_ + table_[fn].addr, args, out);
+#endif
         rec.result = out[0];
         rec.other = out[2];
       } else {
-        rec.result = table_[fn].text(args[0], args[1], args[2], args[3],
-                                     args[4], args[5]);
+        rec.result = table_[fn].text(@TEXT_ARGUMENTS@);
       }
       setitimer(ITIMER_REAL, &off, 0);
-      rec.has_result = native ? 1 : has_result_;
+      rec.has_result = machine ? 1 : has_result_;
     } else {
       setitimer(ITIMER_REAL, &off, 0);
       rec.status = why_;
@@ -588,32 +1019,63 @@ static void run_side(unsigned fn, int native, unsigned trials) {
   _exit(0);
 }
 
+/* Whether both results are addresses of a stack: one left in the result
+   register differs with the frames below it. */
+static int both_on_a_stack(uint64_t a, uint64_t b) {
+#ifdef EMULATED
+  int on[2];
+  uint64_t v[2] = {a, b};
+  for (int i = 0; i < 2; i++)
+    on[i] = (v[i] >= CODE_STACK_AT && v[i] < CODE_STACK_AT + CODE_STACK_SIZE) ||
+            (v[i] >= TEXT_STACK_AT && v[i] < TEXT_STACK_AT + TEXT_STACK_SIZE);
+  return on[0] && on[1];
+#else
+  return (a >> 40) == (b >> 40) && (a >> 40) >= 0x7f;
+#endif
+}
+
 int main(int argc, char **argv) {
   unsigned trials = argc > 2 ? atoi(argv[2]) : 16;
   if (trials > 256) trials = 256;
-  map_image(argv[1]);
+  uint64_t image_size = map_image(argv[1]);
+#ifdef EMULATED
+  arena_ = place_(ARENA_AT, ARENA_SIZE);
+#else
+  (void)image_size;
   arena_ = mmap(0, ARENA_SIZE, PROT_READ | PROT_WRITE,
                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#endif
   pristine_ = mmap(0, ARENA_SIZE, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#ifdef EMULATED
+  open_emulator(image_size);
+#endif
   unsigned bad = 0, compared = 0, completed = 0, stack_only = 0, alive = 0;
+  unsigned out_of_time = 0, unguarded = 0, elsewhere = 0, unwritten = 0;
   for (unsigned fn = 0; fn < count_; fn++) {
     static struct record recs[2][256];
     unsigned got[2] = {0, 0};
-    int unconfined = 0;
+    int refused = 0;
     for (int side = 0; side < 2; side++) {
       int p[2];
       if (pipe(p)) return 2;
       fflush(stdout);
       pid_t pid = fork();
       if (pid == 0) {
+        struct job job = {fn, trials, side == 0};
         /* Only the result pipe stays open. */
         if (dup2(p[1], RESULT_FD) != RESULT_FD) _exit(4);
         if (syscall(__NR_close_range, 0, RESULT_FD - 1, 0) ||
             syscall(__NR_close_range, RESULT_FD + 1, ~0U, 0))
           for (int fd = 0; fd < 4096; fd++)
             if (fd != RESULT_FD) close(fd);
-        run_side(fn, side == 0, trials);
+#ifdef EMULATED
+        /* What the text keeps in its frame, the code it calls reads. */
+        if (side == 1)
+          on_stack_(run_side, &job,
+                    (void *)(TEXT_STACK_AT + TEXT_STACK_SIZE - 0x100));
+#endif
+        run_side(&job);
       }
       close(p[1]);
       size_t have = 0;
@@ -625,11 +1087,17 @@ int main(int argc, char **argv) {
       got[side] = have / sizeof(struct record);
       int status = 0;
       waitpid(pid, &status, 0);
-      if (WIFEXITED(status) && WEXITSTATUS(status) == 4) unconfined = 1;
+      if (WIFEXITED(status) && WEXITSTATUS(status) == 4) refused = 1;
+      if (WIFEXITED(status) && WEXITSTATUS(status) == 5) refused = 2;
+      if (WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS) refused = 3;
     }
-    if (unconfined) {
-      printf("REFUSED the filter that confines the image's code could not "
-             "be installed\n");
+    if (refused) {
+      printf(refused == 1 ? "REFUSED the filter that confines the image's "
+                            "code could not be installed\n"
+             : refused == 2 ? "REFUSED the emulator faulted at 0x%lx\n"
+                            : "REFUSED the filter stopped a call the run "
+                              "needs at 0x%lx\n",
+             (unsigned long)table_[fn].addr);
       return 3;
     }
     int reported = 0;
@@ -644,22 +1112,51 @@ int main(int argc, char **argv) {
       }
       struct record *a = &recs[0][t], *b = &recs[1][t];
       compared++;
-      if (a->status == 2 || b->status == 2) continue; /* out of time */
+      if (a->status == OUT_OF_TIME || b->status == OUT_OF_TIME) {
+        out_of_time++;
+        continue;
+      }
+      /* The text keeps no return address for a store to overwrite. */
+      if (a->status == RETURNED_ELSEWHERE) {
+        elsewhere++;
+        continue;
+      }
+      /* Where the machine code finds its guard broken, a text that leaves
+         the stack protector out goes on. */
+      if (table_[fn].unguarded && a->status == GUARD_BROKEN &&
+          b->status != GUARD_BROKEN) {
+        unguarded++;
+        continue;
+      }
       const char *what = 0;
       if (a->status != b->status)
-        what = a->status ? "the machine code faults, the text does not"
-                         : "the text faults, the machine code does not";
+        what = a->status && b->status
+                   ? "the machine code and the text stop for different reasons"
+               : a->status ? "the machine code faults, the text does not"
+                           : "the text faults, the machine code does not";
       else if (a->status == 0 && a->hash != b->hash)
         what = "memory differs";
       else if (a->status == 0 && b->has_result && a->result != b->result &&
                a->other != b->result) {
-        /* A stack address left in the result register differs with the
-           frames below it. */
-        if ((a->result >> 40) == (b->result >> 40) &&
-            (a->result >> 40) >= 0x7f) {
+        if (both_on_a_stack(a->result, b->result)) {
           stack_only++;
           continue;
         }
+#ifdef RESULT_IN_FIRST_ARGUMENT
+        /* The text leaves through another function and returns what that
+           one does. Where the machine code comes back with the register
+           as the first argument was passed in it, that function wrote no
+           result there, and the register holds nothing the text speaks
+           of. */
+        if (b->has_result == 2) {
+          uint64_t args[16];
+          make_state(fn, t, args);
+          if (a->result == args[0]) {
+            unwritten++;
+            continue;
+          }
+        }
+#endif
         what = "the result differs";
       }
       if (a->status == 0 && b->status == 0 && !what) good++;
@@ -671,7 +1168,7 @@ int main(int argc, char **argv) {
                at, t, what, a->status, (unsigned long)a->result,
                (unsigned long)a->other, b->status, (unsigned long)b->result,
                b->has_result ? "" : " (none)");
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < ARGUMENTS; i++) {
           uint64_t v = args[i];
           if (v >= (uint64_t)arena_ && v < (uint64_t)arena_ + ARENA_SIZE)
             printf(" arena+0x%lx", (unsigned long)(v - (uint64_t)arena_));
@@ -687,8 +1184,12 @@ int main(int argc, char **argv) {
   }
   printf("SUMMARY functions run %u, with a trial completed on both sides %u, "
          "disagreeing %u; trials compared %u, completed on both sides %u, "
-         "differing only in a stack address %u\n",
-         count_, alive, bad, compared, completed, stack_only);
+         "differing only in a stack address %u; not compared: out of time "
+         "%u, a broken guard the text leaves out %u, a return through an "
+         "overwritten address %u, a result the function jumped to did not "
+         "write %u\n",
+         count_, alive, bad, compared, completed, stack_only, out_of_time,
+         unguarded, elsewhere, unwritten);
   return bad != 0;
 }
 """
@@ -702,6 +1203,68 @@ def tool(command):
     except OSError:
         return None
     return done.stdout if done.returncode == 0 else None
+
+
+def read_elf(path):
+    """The machine number of a 64-bit little-endian ELF image, or None, and
+    for each symbol it imports the slot the loader binds to it."""
+    with open(path, "rb") as source:
+        data = source.read()
+    if data[:4] != b"\x7fELF" or data[4:6] != b"\x02\x01":
+        return None, {}
+    machine = struct.unpack_from("<H", data, 18)[0]
+    table = struct.unpack_from("<Q", data, 32)[0]
+    entry, count = struct.unpack_from("<HH", data, 54)
+    loads, dynamic = [], None
+    for index in range(count):
+        kind, _, offset, address, _, size, _, _ = struct.unpack_from(
+            "<IIQQQQQQ", data, table + index * entry)
+        if kind == 1:
+            loads.append((address, offset, size))
+        elif kind == 2:
+            dynamic = (offset, size)
+
+    def at(address):
+        for start, offset, size in loads:
+            if start <= address < start + size:
+                return offset + address - start
+        return None
+
+    tags = {}
+    if dynamic:
+        for offset in range(dynamic[0], dynamic[0] + dynamic[1] - 15, 16):
+            tag, value = struct.unpack_from("<qQ", data, offset)
+            if tag == 0:
+                break
+            tags.setdefault(tag, value)
+    symbols, strings = at(tags.get(6, -1)), at(tags.get(5, -1))
+    known = MACHINES.get(machine)
+    slots = {}
+    if symbols is None or strings is None or not known:
+        return machine, slots
+    call_slot = known.relocations[2]
+    # The relocations of data, then those of calls: a slot of data is the
+    # one a read of the import's address goes through.
+    for where, size in ((tags.get(7), tags.get(8, 0)),
+                        (tags.get(23), tags.get(2, 0))):
+        offset = at(where) if where is not None else None
+        if offset is None:
+            continue
+        for entry_at in range(offset, offset + size - 23, 24):
+            slot, info, addend = struct.unpack_from("<QQq", data, entry_at)
+            if not info >> 32 or addend:
+                continue
+            name_at, _, _, section = struct.unpack_from(
+                "<IBBH", data, symbols + (info >> 32) * 24)
+            if section:
+                continue
+            end = data.index(b"\0", strings + name_at)
+            name = data[strings + name_at:end].decode("latin-1")
+            if (info & 0xffffffff) == call_slot:
+                slots.setdefault(name, slot)
+            else:
+                slots[name] = slot
+    return machine, slots
 
 
 def image_names(image, funcs, text):
@@ -768,13 +1331,15 @@ def compile_check(compiler, funcs, texts, work):
     return kinds, errors
 
 
-def choose(funcs, texts, names, broken, only):
+def choose(funcs, texts, names, broken, only, machine):
     """The functions the run check covers, and why the others are not."""
     # Where each argument goes is not said by a call of a function that takes
     # some on the stack or in floating registers, and nothing is known of
     # what a function the text leaves out takes.
     apart = {f.addr for f in funcs
-             if f.facts["incoming"] or re.search(r"\b[xyz]mm\d", f.params)}
+             if f.facts["incoming"] or any(
+                 machine.is_vector(param.strip().split(" ")[-1])
+                 for param in f.params.split(","))}
     left_out = set(names.values()) - {f.addr for f in funcs}
     chosen, tally = [], collections.Counter()
     for index, f in enumerate(funcs):
@@ -795,27 +1360,56 @@ def choose(funcs, texts, names, broken, only):
     return chosen, tally
 
 
-def run_check(compiler, image, funcs, texts, chosen, work, trials):
-    """Builds and runs the side-by-side check; its exit status."""
+def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
+              emulator):
+    """Builds and runs the side-by-side check; its exit status. The machine
+    code runs in the emulator where emulator is given: the directories of
+    its header and of its static libraries."""
+    count = len(machine.arguments)
+    harness = HARNESS
+    for key, value in (
+            ("ARGUMENTS", str(count)),
+            ("TEXT_PARAMETERS", ", ".join(["uint64_t"] * count)),
+            ("TEXT_ARGUMENTS", ", ".join("args[%d]" % n
+                                         for n in range(count))),
+            ("MACHINE", machine.emulator or ""),
+            ("RELATIVE", str(machine.relocations[0])),
+            ("DATA_SLOT", str(machine.relocations[1])),
+            ("CALL_SLOT", str(machine.relocations[2])),
+            ("ABSOLUTE", str(machine.relocations[3]))):
+        harness = harness.replace("@%s@" % key, value)
     source = os.path.join(work, "run.c")
     with open(source, "w") as out:
         out.write(PRELUDE.replace("extern uint64_t BASE_;", "")
                          .replace("extern int has_result_;", ""))
-        out.write(HARNESS)
+        out.write(harness)
         for index in chosen:
             out.write(texts[index].replace("uint64_t def_",
                                            "static uint64_t def_", 1))
         out.write("static const struct entry table_[] = {\n")
         for index in chosen:
-            out.write("  {0x%x, def_%x},\n" % (funcs[index].addr,
-                                               funcs[index].addr))
+            out.write("  {0x%x, def_%x, %d},\n" % (
+                funcs[index].addr, funcs[index].addr,
+                any("stack protector is left out" in line
+                    for line in funcs[index].body)))
         out.write("};\nstatic const unsigned count_ = %d;\n" % len(chosen))
     binary = os.path.join(work, "run")
+    command = [compiler, "-D_GNU_SOURCE", "-std=gnu2x", "-O0", "-fwrapv",
+               "-fno-strict-aliasing", "-fpermissive", "-w", "-o", binary,
+               source]
+    if emulator:
+        include, libraries = emulator
+        archives = sorted(os.path.join(libraries, name)
+                          for name in os.listdir(libraries)
+                          if name.endswith(".a"))
+        # Position-independent, so that the low addresses stay free for
+        # what the image's code and the text share.
+        command += ["-DEMULATED", "-fPIE", "-pie", "-I", include,
+                    "-Wl,--start-group"] + archives + [
+                        "-Wl,--end-group", "-lpthread", "-lm"]
     try:
-        built = subprocess.run(
-            [compiler, "-D_GNU_SOURCE", "-std=gnu2x", "-O0", "-fwrapv",
-             "-fno-strict-aliasing", "-fpermissive", "-w", "-o", binary,
-             source], capture_output=True, text=True, check=False)
+        built = subprocess.run(command, capture_output=True, text=True,
+                               check=False)
     except OSError:
         print("run check: %s is not available" % compiler)
         return 2
@@ -852,7 +1446,15 @@ def main():
                         "the log; a temporary one by default")
     parser.add_argument("--run", action="store_true",
                         help="also run each covered function beside its "
-                        "machine code (x86-64 ELF on x86-64 Linux)")
+                        "machine code (an ELF image, on x86-64 Linux)")
+    parser.add_argument("--emulate", action="store_true",
+                        help="run the machine code of an x86-64 image in the "
+                        "emulator too, as that of any other machine is")
+    parser.add_argument("--unicorn-include", metavar="DIR",
+                        help="the directory that holds unicorn/unicorn.h")
+    parser.add_argument("--unicorn-lib", metavar="DIR",
+                        help="the directory that holds Unicorn's static "
+                        "libraries")
     parser.add_argument("--trials", type=int, default=24,
                         help="states each function is run on (default 24, "
                         "at most 256)")
@@ -870,9 +1472,17 @@ def main():
         return 2
     is_elf = open(args.image, "rb").read(4) == b"\x7fELF"
     names, imports = image_names(args.image, funcs, text)
-    argregs = SYSV if is_elf else WIN64
-    texts = [transform(f, names, imports, argregs) for f in funcs]
-    print("functions in the text: %d" % len(funcs))
+    number, slots = read_elf(args.image) if is_elf else (None, {})
+    # A machine nothing is known of still has its text compiled.
+    machine = MACHINES.get(number, Machine("another machine", [])) \
+        if is_elf else X86_64_PE
+    # The functions whose heading names the result's address first.
+    takes = {f.addr for f in funcs if machine.result_address and
+             f.params.split(",")[0].strip().split(" ")[-1] ==
+             machine.result_address}
+    texts = [transform(f, names, imports, machine, slots, takes)
+             for f in funcs]
+    print("functions in the text: %d (%s)" % (len(funcs), machine.name))
 
     with tempfile.TemporaryDirectory() as temporary:
         work = args.work or temporary
@@ -892,19 +1502,29 @@ def main():
         status = 1 if kinds else 0
 
         only = int(args.only, 16) if args.only else None
-        chosen, tally = choose(funcs, texts, names, broken, only)
+        chosen, tally = choose(funcs, texts, names, broken, only, machine)
         print("run check: %d functions covered; not covered: %s" % (
             len(chosen),
             ", ".join("%s %d" % item for item in tally.most_common()) or
             "none"))
         if args.run and chosen:
-            if not is_elf or os.uname().machine != "x86_64" or \
+            if not is_elf or not machine.relocations or \
+                    os.uname().machine != "x86_64" or \
                     not sys.platform.startswith("linux"):
-                print("run check: needs an x86-64 ELF image on x86-64 Linux")
+                print("run check: needs a 64-bit ELF image of a machine it "
+                      "knows, on x86-64 Linux")
                 return 2
-            status = max(status, run_check(args.cc, args.image, funcs, texts,
-                                           chosen, work,
-                                           max(1, min(args.trials, 256))))
+            emulator = None
+            if args.emulate or machine is not X86_64:
+                if not (args.unicorn_include and args.unicorn_lib):
+                    print("run check: the machine code of this image runs in "
+                          "the emulator: give --unicorn-include and "
+                          "--unicorn-lib")
+                    return 2
+                emulator = (args.unicorn_include, args.unicorn_lib)
+            status = max(status, run_check(
+                args.cc, args.image, funcs, texts, chosen, work,
+                max(1, min(args.trials, 256)), machine, emulator))
     return status
 
 
