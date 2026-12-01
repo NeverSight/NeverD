@@ -673,6 +673,9 @@ def qualify_upgrade(args):
     old, new = tools_in(args.original_tools.resolve()), tools_in(args.tools.resolve())
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
+    if args.second_updates:
+        qualify_cross_release_second_updates(old, new, args.neverd, root)
+        return
     results, object_hashes = {}, {}
     suite = C_CALL_UPGRADES.get(args.c_calls)
     fp_upgrade = args.c_calls == "fp-compare"
@@ -805,13 +808,50 @@ def qualify_second_updates(args, build, out, profile, manifest, patch):
             expected = references[old_script if mode == "inplace" else moved_script]
             if digest(output) != expected:
                 raise ValueError(f"{profile.name}: {key} differs from the independent second link")
+            previous_mode = stat.S_IMODE(output.stat().st_mode)
             encode(build / "manifest.json", {**second_manifest, "objects": manifest["objects"],
                                              "original": manifest["original"]})
             patch(mode, output, input_elf=previous, error="do not reproduce the input ELF")
-            if digest(output) != expected:
+            if digest(output) != expected or stat.S_IMODE(output.stat().st_mode) != previous_mode:
                 raise ValueError(f"{profile.name}: stale link inputs replaced the {key} output")
             results[key] = expected
     return results
+
+
+def qualify_cross_release_second_updates(old, new, neverd, root):
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="mips repeat upgrade ") as temp:
+        for profile in profiles(1):
+            build = Path(temp) / profile.name
+            out = root / profile.name
+            build.mkdir()
+            out.mkdir(exist_ok=True)
+            objects = build_upgrade_objects(old, old, build, out, profile, None)
+            for separate, script in ((False, "base.ld"), (True, "section.ld")):
+                write(build / script, layout(profile, separate))
+            manifest = dict(objects=objects, original="calc.o", replacement="updated.o",
+                            function="calc", layout="base.ld", sectionLayout="section.ld",
+                            section=".calc.update", linuxPageSize=65536)
+            path = build / "manifest.json"
+            encode(path, manifest)
+            original = out / "original.elf"
+            run([old.lld, "-static", "-T", build / "base.ld", "-o", original,
+                 *(build / obj for obj in objects)])
+            # Reproduce the earlier release's two first updates. CI verifies
+            # their whole-file hashes against that release's published ELFs.
+            for mode in MODES:
+                run([neverd, "patch", original, f"--relink={path}", f"--linker-path={old.lld}",
+                     f"--mode={mode}", "-o", out / f"{mode}.elf"])
+
+            def patch(mode, output, *, input_elf, error=None):
+                run([neverd, "patch", input_elf, f"--relink={path}", f"--original-linker-path={old.lld}",
+                     f"--linker-path={new.lld}", f"--mode={mode}", "-o", output], error=error)
+
+            row = {role: digest(out / f"{role}.elf") for role in ("original", *MODES)}
+            row.update(qualify_second_updates(new, build, out, profile, manifest, patch))
+            results[profile.name] = row
+    encode(root / "products.json", dict(version=PRODUCT_VERSION, suite="second-update-upgrade",
+                                        profiles=results, objects={}))
 
 
 def qualify_republished_input(neverd, lld, directory, out, expected):
@@ -1499,7 +1539,10 @@ def execute(args):
         version = 1
         hashes = manifest
     suite = manifest.get("suite")
-    if suite in C_CALL_UPGRADES.values():
+    repeated_upgrade = suite == "second-update-upgrade"
+    if repeated_upgrade:
+        cases = list(profiles(1))
+    elif suite in C_CALL_UPGRADES.values():
         cases = c_call_upgrade_profiles(suite, version)
     else:
         cases = list(profiles(version))
@@ -1543,7 +1586,8 @@ def execute(args):
         elif profile.linkage or profile.c_pic:
             verify_linkage_objects(root / profile.name, profile, object_hashes[profile.name], digest)
         expected_results = {"original": original, "section": updated, "inplace": updated}
-        if version >= 3 and not (profile.c_call or profile.linkage or profile.dwarf_version or profile.entry_alias):
+        if version >= 3 and not (repeated_upgrade or profile.c_call or profile.linkage
+                                 or profile.dwarf_version or profile.entry_alias):
             # The larger body returns 61, 56 and 44 for the three startup calls.
             expected_results["section-grown"] = 161
         second_updates = version >= 10 and profile == Profile(profile.abi, profile.little)
@@ -1631,6 +1675,8 @@ if __name__ == "__main__":
     upgrade.add_argument("--neverd", required=True)
     upgrade.add_argument("--original-tools", required=True, type=Path)
     upgrade.add_argument("--tools", required=True, type=Path)
+    upgrade.add_argument("--second-updates", action="store_true",
+                         help="update both first-generation ELF placements with the later fork")
     upgrade.add_argument("--c-calls", nargs="?", const="direct", choices=C_CALL_UPGRADES,
                          help="relink previous C inputs for calls, PIC, o32 comparisons, or floating-point selects")
     upgrade.add_argument("--archive-tool", type=Path,
@@ -1645,4 +1691,6 @@ if __name__ == "__main__":
         parser.error("--archive-tool requires --partial-link")
     if args.command == "upgrade" and args.c_calls and args.partial_link:
         parser.error("--c-calls and --partial-link select different input sets")
+    if args.command == "upgrade" and args.second_updates and (args.c_calls or args.partial_link):
+        parser.error("--second-updates uses the six scalar arithmetic profiles")
     {"qualify": qualify, "upgrade": qualify_upgrade, "execute": execute}[args.command](args)

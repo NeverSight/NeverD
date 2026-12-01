@@ -536,6 +536,17 @@ process exits. Each boot read the page size from the guest auxiliary vector.
 [Retained r23 inputs](../scripts/fixtures/mips_relink/r23-originals.sha256)
 and [per-file hashes and kernel results](evidence/mips-elf-relink-r23-to-r24-linux.json).
 
+The scalar arithmetic suite also reproduces the two first updates published
+by r23 and checks their file hashes. For each ABI and byte order, r24 updates
+each file in place and in a different section. All four second updates match
+independent r24 links and return 49. Their r23 inputs return 37. Reusing the
+objects from before the first update fails to reproduce the input and
+preserves the preceding output and its permissions.
+To run this qualification, use `upgrade --second-updates` with the two fork
+tool directories and then `execute` on its output.
+[Published r23 inputs](https://github.com/NeverSight/NeverD/actions/runs/46426526669)
+and [retained file hashes](../scripts/fixtures/mips_relink/r23-first-updates.sha256).
+
 On the big-endian Octeon EBB7304 model, Linux 6.1.128 ran the same 51
 classic programs with both 8 and 32 KiB pages. With
 `CONFIG_MIPS_O32_FP64_SUPPORT=y`, all 51 reached their expected exits
