@@ -1057,6 +1057,14 @@ class ModelScan(unittest.TestCase):
         )
         self.assertEqual(r["packages"][0]["tensor_payload_bytes_read"], 5)
         self.assertEqual(r["packages"][0]["snapshot_id"], p["snapshot_id"])
+        member = "données/weights.data"
+        nested = self.root / member
+        nested.parent.mkdir()
+        nested.write_bytes(raw.read_bytes())
+        initializer(member)
+        p = self.scan(path, "--onnx-external-data")["packages"][0]
+        self.assertEqual(p["tensors"][0]["artifact"], member)
+        self.assertIn(member, {m["id"] for m in p["members"]})
         for location, offset, length in [
             (raw.name, "-1", "12"),
             (raw.name, "4", "20"),

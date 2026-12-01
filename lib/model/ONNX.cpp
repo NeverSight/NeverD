@@ -9,7 +9,6 @@
 
 #include "ModelInternal.h"
 
-#include "neverd/support/FilePath.h"
 #include "neverd/support/SHA256.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -345,7 +344,7 @@ class GraphReader {
                {"offset", Offset},
                {"length", Length ? Json(*Length) : Json(nullptr)}});
       else {
-        T.FileId = pathToUTF8(Relative);
+        T.FileId = packagePathUTF8(Relative);
         auto &ExternalFile = P.file(T.FileId);
         if (Offset > ExternalFile.size() ||
             (Length && *Length > ExternalFile.size() - Offset))
