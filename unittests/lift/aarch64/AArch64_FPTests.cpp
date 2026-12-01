@@ -1,3 +1,4 @@
+#include "../../HostCompiler.h"
 #include "AArch64HighCBehavior.h"
 #include "CSourceText.h"
 
@@ -126,9 +127,10 @@ int main(void) {
     const auto Program = tmpFile("fp-zero-generated.exe");
     for (const char *Level : {"-O0", "-O2"}) {
       SCOPED_TRACE(Level);
-      const auto Compiled =
-          exec(NEVERD_TEST_CLANG, {"-std=gnu11", Level, CFile.string(), "-lm",
-                                   "-o", Program.string()});
+      std::vector<std::string> LinkArgs{"-std=gnu11", Level, CFile.string(),
+                                        "-o", Program.string()};
+      neverd::test::appendHostCLinkFlags(LinkArgs, /*LinkMath=*/true);
+      const auto Compiled = exec(NEVERD_TEST_CLANG, LinkArgs);
       ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err << "\n" << Source;
       const auto Executed = exec(Program.string(), {});
       EXPECT_EQ(Executed.exitCode, 0) << Executed.err << "\n" << Source;
@@ -228,9 +230,10 @@ int main(void) {
     const auto Program = tmpFile("fp-angle-generated.exe");
     for (const char *Level : {"-O0", "-O2"}) {
       SCOPED_TRACE(Level);
-      const auto Compiled =
-          exec(NEVERD_TEST_CLANG, {"-std=gnu11", Level, CFile.string(), "-lm",
-                                   "-o", Program.string()});
+      std::vector<std::string> LinkArgs{"-std=gnu11", Level, CFile.string(),
+                                        "-o", Program.string()};
+      neverd::test::appendHostCLinkFlags(LinkArgs, /*LinkMath=*/true);
+      const auto Compiled = exec(NEVERD_TEST_CLANG, LinkArgs);
       ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err << '\n' << Source;
       const auto Executed = exec(Program.string(), {});
       EXPECT_EQ(Executed.exitCode, 0) << Executed.err << '\n' << Source;
@@ -325,9 +328,10 @@ int main(void) {
   const auto Provider =
       fs::path(TEST_SOURCE_DIR) / "core/fixtures/half_fma_host.c";
   ASSERT_TRUE(fs::exists(Provider));
-  const auto Compiled = exec(
-      NEVERD_TEST_CLANG, {"-std=gnu11", "-O2", CFile.string(),
-                          Provider.string(), "-lm", "-o", Program.string()});
+  std::vector<std::string> LinkArgs{"-std=gnu11",      "-O2", CFile.string(),
+                                    Provider.string(), "-o",  Program.string()};
+  neverd::test::appendHostCLinkFlags(LinkArgs, /*LinkMath=*/true);
+  const auto Compiled = exec(NEVERD_TEST_CLANG, LinkArgs);
   ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err << "\n" << Source;
   const auto Executed = exec(Program.string(), {});
   EXPECT_EQ(Executed.exitCode, 0) << Source;
@@ -399,9 +403,10 @@ int main(void) {
     EXPECT_EQ(IR.find("@llvm.fma."), std::string::npos) << IR;
     for (const auto Optimization : {"-O0", "-O2"}) {
       const auto Program = tmpFile("unfused-host.exe");
-      const auto Compiled =
-          exec(NEVERD_TEST_CLANG, {"-std=gnu11", Optimization, CFile.string(),
-                                   "-lm", "-o", Program.string()});
+      std::vector<std::string> LinkArgs{"-std=gnu11", Optimization,
+                                        CFile.string(), "-o", Program.string()};
+      neverd::test::appendHostCLinkFlags(LinkArgs, /*LinkMath=*/true);
+      const auto Compiled = exec(NEVERD_TEST_CLANG, LinkArgs);
       ASSERT_EQ(Compiled.exitCode, 0) << Compiled.err << Source;
       EXPECT_EQ(exec(Program.string(), {}).exitCode, 0) << Source;
     }
