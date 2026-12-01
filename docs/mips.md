@@ -860,6 +860,20 @@ layouts keep glibc's local entry symbol at its original address. The C++
 fixture requests a 64 KiB Linux page layout for both modes, including when
 the original executable was produced by an earlier fork release.
 
+The r23 upgrade also exercises a second update of each classic Release 2
+C++ executable on o32, n32 and n64 in both byte orders. After either first
+placement, restoring the original function in its current or alternate slot
+returns 41. Moving the function while changing its catch type returns 181.
+An inplace change to the catch table preserves the last successful output
+and its permissions when rejected.
+
+The retained r23 CLI and the fork's r23 and r24 linkers produced 72 second
+updates with both unwinders. Each matched an independent r24 link. The
+108 original, first and second stage programs ran in Linux user-mode
+emulation. Six Malta boots ran them on Linux 4.19.249 with 16 KiB pages
+and Linux 6.12.40 with 4 and 64 KiB pages, giving 324 checked process exits.
+[Typed second-update file hashes, placements and kernel results](evidence/mips-elf-relink-r24-typed-second-linux.json).
+
 All 26 C++ configurations also ran under full Linux kernels with both
 unwinders. We tested an r23 build and a build that retains the r22 original
 ELF and link inputs for the r23 replacement. Across the two builds, the

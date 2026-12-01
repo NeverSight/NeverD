@@ -2,11 +2,12 @@
 
 from dataclasses import replace
 import json
+import shutil
 from pathlib import Path
 import stat
 import tempfile
 
-from check_mips_elf_relink import ABIS, FIXTURES, Profile, digest, encode, execute_image, inspect_elf, run
+from check_mips_elf_relink import ABIS, FIXTURES, MODES, Profile, digest, encode, execute_image, inspect_elf, run
 
 
 SOURCES = FIXTURES / "unwind"
@@ -30,7 +31,20 @@ def typed_profiles(coverage):
                     yield replace(profile, isa="micromips"), Path("typed-cxx") / ("micromips-" + name)
 
 
-def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=None, original_fixture="scalar"):
+def second_update_profile(profile):
+    return profile.release == 2 and profile.isa == "classic"
+
+
+def second_update_cases(first):
+    other = "section" if first == "inplace" else "inplace"
+    # Case name, requested mode, final slot, replacement object and process exit.
+    return ((first + "-restore-inplace", "inplace", first, "calc.o", EXITS["original"]),
+            (first + "-restore-section", "section", other, "calc.o", EXITS["original"]),
+            (first + "-outer-section", "section", other, "outer.o", EXITS["outer-catch"]))
+
+
+def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=None, original_fixture="scalar",
+                      second_updates=False):
     profile = profiles[0][0]
     original_clang, original_lld, original_llvm = original_tools or (args.clang, args.lld, args.llvm)
     caller_clang, caller_llvm = caller_tools or (original_clang, original_llvm)
@@ -112,7 +126,8 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
                             owners[words[-1]] = origin
                 if any(not owners.get(name, "").endswith(obj) for name, obj in expected.items()):
                     raise ValueError(f"{provider}: unexpected C++ personality or unwinder in the link map")
-                summary[provider] = link_typed_cxx(args, build, out, original_lld)
+                summary[provider] = link_typed_cxx(args, build, out, original_lld,
+                                                   second_updates=second_updates and second_update_profile(profile))
             encode(output / "products.json", summary)
 
 
@@ -137,7 +152,7 @@ def preserve_comment_extent(layout, link_map):
     raise ValueError("missing .comment or preceding output section in the C++ fixture link map")
 
 
-def link_typed_cxx(args, build, out, original_lld=None):
+def link_typed_cxx(args, build, out, original_lld=None, *, second_updates=False):
     original_lld = original_lld or args.lld
     objects = ["support.o", "calc.o", "crt-last.o"]
     manifest = dict(objects=objects, original="calc.o", replacement="updated.o", function="calc",
@@ -171,10 +186,51 @@ def link_typed_cxx(args, build, out, original_lld=None):
     run([*command, "--mode=inplace", "-o", previous], error="inplace relink changed other loaded bytes")
     if before != (digest(previous), stat.S_IMODE(previous.stat().st_mode)):
         raise ValueError(f"{out.name}: rejected catch-type change replaced the previous executable")
+    if second_updates:
+        link_second_typed_updates(args, build, out, manifest)
     return {case: digest(out / (case + ".elf")) for case in EXITS}
 
 
-def execute_typed_cxx(root, profile, *, all_encodings=False, original_producer=None):
+def link_second_typed_updates(args, build, out, manifest):
+    # The first link staged its replacement under calc.o's original name.
+    current = build / "current" / "calc.o"
+    current.parent.mkdir(exist_ok=True)
+    shutil.copyfile(build / manifest["replacement"], current)
+    name = current.relative_to(build).as_posix()
+    objects = [name if obj == manifest["original"] else obj for obj in manifest["objects"]]
+    manifest_path = build / "second-relink.json"
+    layouts = {"inplace": (manifest["layout"], ".calc.original"),
+               "section": (manifest["sectionLayout"], ".calc.update")}
+    products = {}
+    for first in MODES:
+        previous = out / (first + ".elf")
+        old_layout = layouts[first][0]
+        moved_layout, section = layouts["section" if first == "inplace" else "inplace"]
+        second = dict(manifest, original=name, objects=objects, layout=old_layout,
+                      sectionLayout=moved_layout, section=section)
+        command = [args.neverd, "patch", previous, f"--relink={manifest_path}", f"--linker-path={args.lld}"]
+        for case, mode, slot, replacement, _ in second_update_cases(first):
+            encode(manifest_path, dict(second, replacement=replacement))
+            target = out / (case + ".elf")
+            run([*command, f"--mode={mode}", "-o", target])
+            direct = build / "second-direct.elf"
+            inputs = [build / (replacement if obj == name else obj) for obj in objects]
+            run([args.lld, "-static", "-T", build / layouts[slot][0], "-o", direct, *inputs])
+            products[case] = digest(target)
+            if products[case] != digest(direct):
+                raise ValueError(f"{out.name}/{case}: output differs from the independent second link")
+
+        # Catching long instead of int changes a loaded exception table outside calc.
+        kept = out / (first + "-restore-inplace.elf")
+        before = products[first + "-restore-inplace"], stat.S_IMODE(kept.stat().st_mode)
+        encode(manifest_path, dict(second, replacement="outer.o"))
+        run([*command, "--mode=inplace", "-o", kept], error="inplace relink changed other loaded bytes")
+        if before != (digest(kept), stat.S_IMODE(kept.stat().st_mode)):
+            raise ValueError(f"{out.name}/{first}: rejected catch-type change replaced the second update")
+    encode(out / "second-products.json", products)
+
+
+def execute_typed_cxx(root, profile, *, all_encodings=False, original_producer=None, second_updates=False):
     from elftools.elf.elffile import ELFFile
 
     products = json.loads((root / "products.json").read_text())
@@ -184,10 +240,22 @@ def execute_typed_cxx(root, profile, *, all_encodings=False, original_producer=N
     # microMIPS Linux models lack the required GPR width or FPU.
     qemu = profile.isa != "micromips" or (profile.abi == "o32" and profile.release == 6)
     model = not qemu or (all_encodings and profile.isa != "mips16")
+    next_cases = {}
+    if second_updates and second_update_profile(profile):
+        for first in MODES:
+            for case, _, slot, _, status in second_update_cases(first):
+                next_cases[case] = (slot, status)
+    statuses = {**EXITS, **{case: status for case, (_, status) in next_cases.items()}}
     results = {}
+    second_results = {}
     for provider, files in products.items():
+        if next_cases:
+            additions = json.loads((root / provider / "second-products.json").read_text())
+            if additions.keys() != next_cases.keys():
+                raise ValueError(f"{provider}: incomplete second-update set")
+            files = {**files, **additions}
         placements = {}
-        for case, expected in EXITS.items():
+        for case, expected in statuses.items():
             path = root / provider / (case + ".elf")
             if digest(path) != files[case]:
                 raise ValueError(f"{provider}/{case}: file digest changed")
@@ -216,5 +284,15 @@ def execute_typed_cxx(root, profile, *, all_encodings=False, original_producer=N
                        or placements[case]["va"] == placements["original"]["va"]
                        for case in ("section", "outer-catch"))):
             raise ValueError(f"{provider}: incorrect typed C++ function placement")
+        if next_cases:
+            second_results[provider] = {}
+            for case, (slot, status) in next_cases.items():
+                destination = placements[slot]
+                actual = placements[case]
+                if (actual["section"], actual["va"]) != (destination["section"], destination["va"]):
+                    raise ValueError(f"{provider}/{case}: incorrect second-update placement")
+                second_results[provider][case] = dict(actual, exit=status, sha256=files[case])
         results[provider] = dict(EXITS)
     encode(root / "execution.json", results)
+    if next_cases:
+        encode(root / "second-execution.json", second_results)

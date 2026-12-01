@@ -1,0 +1,1070 @@
+{
+  "suite": "Consecutive source-backed MIPS updates with typed C++ catches and rethrows",
+  "relink": {
+    "neverd": "d56affa05c83194bbce46d833bfd7649c8250eb7",
+    "cli_sha256": "1b9f27d966050710c7a58b6e4eb7e4d7c0008cef0fcf2e332dcf1bdb1a0e2d78",
+    "library_sha256": "ec3d8ddea74782cfe2a035b2e2fcd9c821cbf4278119e960a9af164622a05045",
+    "original_llvm": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+    "update_llvm": "57cbd6a13f0d5a926416ad79ba38318bc2498637"
+  },
+  "retained_originals": {
+    "neverd": "0bfaccd7d930359f3bb782fe1becc92f52c6ebf0",
+    "run": "https://github.com/NeverSight/NeverD/actions/runs/46426526669",
+    "artifact": 15388074797,
+    "archive": "sha256:7835c21e40e42de67a7d514da1ba595eaa032d0c898b69a80217ab2a5d3a1eee"
+  },
+  "first_update_reference": {
+    "neverd": "3ecb26690973a049276ffd0c893801eddf7a6f4a",
+    "job": "https://github.com/NeverSight/NeverD/actions/runs/46582999120/job/142422455430",
+    "artifact": 15460741789,
+    "archive": "sha256:a9f54c8a3348097352ec184e4b379a27855a5056e9060904ea991620b0592cba"
+  },
+  "summary": {
+    "profiles": 6,
+    "unwinders": 2,
+    "original_and_first_programs": 36,
+    "second_updates": 72,
+    "rejected_catch_table_changes": 24,
+    "linux_user_process_exits": 108,
+    "full_system_boots": 6,
+    "full_system_process_exits": 324
+  },
+  "program_columns": [
+    "program",
+    "exit",
+    "function_va",
+    "function_size",
+    "section",
+    "sha256"
+  ],
+  "profiles": {
+    "classic-o32-be-r2/fork": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0xb1530",
+          296,
+          ".calc.original",
+          "54e6acc8e45ebadf0389f69a8eefbe33d0ab65ec44158896baeed9a503b2b45a"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "c19b6cfd46c275323802f4c4c7d7ef6af70df875f2b7b5393f116ddba5364f74"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0xb1530",
+          296,
+          ".calc.original",
+          "d9e9b974be56a7443087c69ea154ef164a3cdede2848eaca6db3b9fd41877ce4"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "3fd8f4baf2445bd6e76fb67af7c07ca3598efe64f1a4dc26ab825e78d9bc905c"
+        ],
+        [
+          "original",
+          41,
+          "0xb1530",
+          296,
+          ".calc.original",
+          "f1563c137c351f7ec61d4122ff2b9236840f2e745ffd23767bca5aac0cfb80c3"
+        ],
+        [
+          "section",
+          73,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "0c2659abdad370b5bf70cf6970eeb5925f6c14095a13fbb067db272bf7ab33dd"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0xb1530",
+          296,
+          ".calc.original",
+          "388280ee84ffd831deb3572dbaddd78b4c7ac804867521706cfe4f5aab15ea67"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "3fd8f4baf2445bd6e76fb67af7c07ca3598efe64f1a4dc26ab825e78d9bc905c"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0xb1530",
+          296,
+          ".calc.original",
+          "d9e9b974be56a7443087c69ea154ef164a3cdede2848eaca6db3b9fd41877ce4"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "classic-o32-be-r2/gnu": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0xb1250",
+          296,
+          ".calc.original",
+          "3bc1cae1f7f3091a175309620118a5ac4d3a6c19e7f847b2afe041aa01df1d20"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "8c507b898af91357b35e6acab416f4c2bd9d1995a543c57dafd38bddbd9b104c"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0xb1250",
+          296,
+          ".calc.original",
+          "056cf2a5852fa66fad24838fc12c2dad29939ee6d618fe2b86d0d67422961b07"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "6304c21ab74fa58a2613dfb6e22ddea3829dd1486e55d459b7d20a1db20efd5b"
+        ],
+        [
+          "original",
+          41,
+          "0xb1250",
+          296,
+          ".calc.original",
+          "7c4f8ac0b65a40bdb9f18791879a8639ede1d75376b7d8c649de8c34adaee0b0"
+        ],
+        [
+          "section",
+          73,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "4af4a572b7f4b4dad4884fe52b1dbc7896705f65990acb39ac5e28ed1b083ea3"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0xb1250",
+          296,
+          ".calc.original",
+          "6e4b69b8cc2a44ea73e1244f006fdcd77e6ba648addf977bbf98fc770448b69b"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "6304c21ab74fa58a2613dfb6e22ddea3829dd1486e55d459b7d20a1db20efd5b"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0xb1250",
+          296,
+          ".calc.original",
+          "056cf2a5852fa66fad24838fc12c2dad29939ee6d618fe2b86d0d67422961b07"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "classic-o32-le-r2/fork": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0xb1850",
+          296,
+          ".calc.original",
+          "c1f29501fbf285dc653b9de74d3317a7a592610bfa44bc5069d81f1dafdf121c"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "66e81f35f15c2ab0576b33327aaf4a7d7537adfbc3e1e52ed4f828e047d0590c"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0xb1850",
+          296,
+          ".calc.original",
+          "b4d9ce3af91d39ecb12fc1c77489a63c4f4dc3e4739d36d3b1f42a272585950b"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "17ce39aa39606d3b0f88387a3917c744120ba2e72fe15e6906e84207a8e85923"
+        ],
+        [
+          "original",
+          41,
+          "0xb1850",
+          296,
+          ".calc.original",
+          "8bcfa9f5a902c5a5568d220404ef89fee6d01d5c4fce21ef1915ab10558682f8"
+        ],
+        [
+          "section",
+          73,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "9a7755414c7d66fd4025a9eea9d9d9c04de218cc499d31d766413a53cd2c7a1b"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0xb1850",
+          296,
+          ".calc.original",
+          "910a87a19898a4620c6286a3aac7abcfd474a17ac2d0c747fd6cbfaffd67ecda"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "17ce39aa39606d3b0f88387a3917c744120ba2e72fe15e6906e84207a8e85923"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0xb1850",
+          296,
+          ".calc.original",
+          "b4d9ce3af91d39ecb12fc1c77489a63c4f4dc3e4739d36d3b1f42a272585950b"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "classic-o32-le-r2/gnu": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0xb1570",
+          296,
+          ".calc.original",
+          "fb280090335fed66f6413e99ae981919f0ace793ee1a18167475ba6db50f9959"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "f3fa9691352e39963a53360c4730470fb84cb747cc02235d3d9854aa030a9b9c"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0xb1570",
+          296,
+          ".calc.original",
+          "592a3224b6f5d2b6b9aaab59448991affad36c5c82abe1479dd5c1b2a6d2bdc1"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "c80d5b1188f11931471a36e328cf914386739ca8354627da6e4c16ac43a62582"
+        ],
+        [
+          "original",
+          41,
+          "0xb1570",
+          296,
+          ".calc.original",
+          "1174ce58175e537900b097af0e8abd70c263d6ef6da0a9d1d3e9d92439ea7072"
+        ],
+        [
+          "section",
+          73,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "ab12e167b9596c943b2ce4a155bc080e2b93820ef76706f3ded72fa28459bb46"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0xb1570",
+          296,
+          ".calc.original",
+          "16d082aa0e8ee80fa5d19e44b42cdca9bf2931792fe578ffef9835d82c4376a4"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0xb3000",
+          296,
+          ".calc.update",
+          "c80d5b1188f11931471a36e328cf914386739ca8354627da6e4c16ac43a62582"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0xb1570",
+          296,
+          ".calc.original",
+          "592a3224b6f5d2b6b9aaab59448991affad36c5c82abe1479dd5c1b2a6d2bdc1"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "n32-be-r2/fork": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0xb4a30",
+          280,
+          ".calc.original",
+          "9c760af735fb219c78197202737513427803382353c6da2b8c60281b9437d2da"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0xb6000",
+          280,
+          ".calc.update",
+          "a17d80ee5210284ef644a3f70ffdcfed286c59623d411423fc681fb5e0e42f9a"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0xb4a30",
+          280,
+          ".calc.original",
+          "67b30549cfb8cdc8d571b08aa8287bcf63e27bc8d8921f9db23fe2a44682bb45"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0xb6000",
+          280,
+          ".calc.update",
+          "0518f31883ffeff23ebce2add71130822055de4fb84a872c069a531c014ea9c1"
+        ],
+        [
+          "original",
+          41,
+          "0xb4a30",
+          280,
+          ".calc.original",
+          "50166725df6f06ff0a83b632627177d2eeb108ce2b18267c8b0aee3d107e290e"
+        ],
+        [
+          "section",
+          73,
+          "0xb6000",
+          280,
+          ".calc.update",
+          "525fc2f92ddde4fe10ab7510cfa1db6a761032b9a9221a821b0328001563d7b8"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0xb4a30",
+          280,
+          ".calc.original",
+          "7ee8e65f507d4c480336d0e11a875d3d4f9e6054b33993557f610e5ad3202aa2"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0xb6000",
+          280,
+          ".calc.update",
+          "0518f31883ffeff23ebce2add71130822055de4fb84a872c069a531c014ea9c1"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0xb4a30",
+          280,
+          ".calc.original",
+          "67b30549cfb8cdc8d571b08aa8287bcf63e27bc8d8921f9db23fe2a44682bb45"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "n32-be-r2/gnu": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0xb6430",
+          280,
+          ".calc.original",
+          "cd2239ece0797bbe2983f81aba19295dcdb0cf9238a9195c8d4ec5964d26e43f"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0xb8000",
+          280,
+          ".calc.update",
+          "9e379a9cdc0339f82291489e2ffb8a875ad6f3f98607657b916fa9df65eb010c"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0xb6430",
+          280,
+          ".calc.original",
+          "23c35b02320bc1e892793556144bc7241fae4d1917f8ee461130063bb81c824e"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0xb8000",
+          280,
+          ".calc.update",
+          "c73413577ccedec6fc4abd5f2066ac19435b65564f5909d5e4d96d1ef36c07ad"
+        ],
+        [
+          "original",
+          41,
+          "0xb6430",
+          280,
+          ".calc.original",
+          "f0c27577cd141b67b744d590b732dee1580d0a7a09e31b1dd16782f60b9303ae"
+        ],
+        [
+          "section",
+          73,
+          "0xb8000",
+          280,
+          ".calc.update",
+          "8c8229325431dc5419744ece6354baec0ec016b226886af1c11e89088095adf2"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0xb6430",
+          280,
+          ".calc.original",
+          "cdd8787685367629a3af7cc5eb6ff55e22aab56aec86f6a171b58250d31055a4"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0xb8000",
+          280,
+          ".calc.update",
+          "c73413577ccedec6fc4abd5f2066ac19435b65564f5909d5e4d96d1ef36c07ad"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0xb6430",
+          280,
+          ".calc.original",
+          "23c35b02320bc1e892793556144bc7241fae4d1917f8ee461130063bb81c824e"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "n32-le-r2/fork": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0xb4d60",
+          280,
+          ".calc.original",
+          "50a011ced492b6ffd26ced09e4214ab95ffdc1b04d3f4a761b377de9bc96ea5b"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0xb6000",
+          280,
+          ".calc.update",
+          "d90bf84268e08a5e6ed48cf7f45e8fa562febfcb0311865608ac5dd3f8075e74"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0xb4d60",
+          280,
+          ".calc.original",
+          "1196a91f847d785d810d80d743f4d5b84868c98e3e915b272908a07418337644"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0xb6000",
+          280,
+          ".calc.update",
+          "c3b92e3d5abdef7637bdd4b3c3d576a93be693c21f841322e6a676bdc02cf3e1"
+        ],
+        [
+          "original",
+          41,
+          "0xb4d60",
+          280,
+          ".calc.original",
+          "adc8a3d81ae0674a6175599470105624e635640c41605810c773ed133cf44d65"
+        ],
+        [
+          "section",
+          73,
+          "0xb6000",
+          280,
+          ".calc.update",
+          "bf7ed8078092fefc1c727146ab7d86bf64d2ef36efe0157aeee82c682d59381a"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0xb4d60",
+          280,
+          ".calc.original",
+          "aff81887bd7f170d32ca3143574af44321389c795bae94f992f22c196a510a54"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0xb6000",
+          280,
+          ".calc.update",
+          "c3b92e3d5abdef7637bdd4b3c3d576a93be693c21f841322e6a676bdc02cf3e1"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0xb4d60",
+          280,
+          ".calc.original",
+          "1196a91f847d785d810d80d743f4d5b84868c98e3e915b272908a07418337644"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "n32-le-r2/gnu": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0xb6720",
+          280,
+          ".calc.original",
+          "5f091c9514e80a6145fbb89e0377415a113c77226a1f9fee3b1af7473c1b016c"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0xb8000",
+          280,
+          ".calc.update",
+          "1dd127d6beb68909648a996252c99f6a61ed1c9636bb2edc6f2d21d1f1d006fa"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0xb6720",
+          280,
+          ".calc.original",
+          "9b8677bffc488bc26bbc97e7e0035932e7e5d9cf94f95520177fd26a89ebe816"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0xb8000",
+          280,
+          ".calc.update",
+          "9f2c4b1f3d9fc4954f34e1bd50da90b9c79ee65d9429e88817084ca27e7bc5da"
+        ],
+        [
+          "original",
+          41,
+          "0xb6720",
+          280,
+          ".calc.original",
+          "db1117123bf98c872bc73d7dd8485485213d969fcfff19fa59bc187e563d6c4d"
+        ],
+        [
+          "section",
+          73,
+          "0xb8000",
+          280,
+          ".calc.update",
+          "814971adde701e722d8210a4a46d487aa88bc5487cdfca8f6adfc07bb62897c5"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0xb6720",
+          280,
+          ".calc.original",
+          "7851f7c2418e9dd8dc6bcd8a8e4a9991df30268d9136b648f0e02521e4530ab0"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0xb8000",
+          280,
+          ".calc.update",
+          "9f2c4b1f3d9fc4954f34e1bd50da90b9c79ee65d9429e88817084ca27e7bc5da"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0xb6720",
+          280,
+          ".calc.original",
+          "9b8677bffc488bc26bbc97e7e0035932e7e5d9cf94f95520177fd26a89ebe816"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "n64-be-r2/fork": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0x1200a3300",
+          284,
+          ".calc.original",
+          "826aa5e0d6966075f2ebe89aca7176632e60ac12aad7ffc537ed63341b04daec"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0x1200a5000",
+          284,
+          ".calc.update",
+          "b86c67dd98221a40d3468c67305dd62673ec1cd63d64d731f8ad3376fcb6cc5a"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0x1200a3300",
+          284,
+          ".calc.original",
+          "8cf8f8ada3dcb69c7b785546619f3800a2070f6a4d20c92d9ffee96508eec8f6"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0x1200a5000",
+          284,
+          ".calc.update",
+          "d3c9d14f723657c43637b4412b3c0a11af7be2c4e344f079c4dfdfdd77826d8e"
+        ],
+        [
+          "original",
+          41,
+          "0x1200a3300",
+          284,
+          ".calc.original",
+          "d63b7d64b09266ac9c6e5aeade573c29d0afc7d325fee68c0294ece3a02f7e5d"
+        ],
+        [
+          "section",
+          73,
+          "0x1200a5000",
+          284,
+          ".calc.update",
+          "3f077910df56a20a576d77b0227c0379eab4f0a8ef4d2840c7a335379941ca0f"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0x1200a3300",
+          284,
+          ".calc.original",
+          "e936f0557f3fee94aed67b10f123f81cda534829a9d461879c45c8bd4d4f7cf3"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0x1200a5000",
+          284,
+          ".calc.update",
+          "d3c9d14f723657c43637b4412b3c0a11af7be2c4e344f079c4dfdfdd77826d8e"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0x1200a3300",
+          284,
+          ".calc.original",
+          "8cf8f8ada3dcb69c7b785546619f3800a2070f6a4d20c92d9ffee96508eec8f6"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "n64-be-r2/gnu": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0x1200a4f20",
+          284,
+          ".calc.original",
+          "7d49185351e619db72e0421116aa33f91de26d4bb30e94f8d9160d7a3f42783e"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0x1200a6000",
+          284,
+          ".calc.update",
+          "0e429d1ce416f52671ac3c63b9d14ab5015deabbfe6a561aaefbbac8fa55aa89"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0x1200a4f20",
+          284,
+          ".calc.original",
+          "3972185d89848dc93808b0a9c11fb5b020787bd0f3f62597f0b371306d1fac9e"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0x1200a6000",
+          284,
+          ".calc.update",
+          "f85368bbc3dea8210622ab7b4e68285b9278ae95d33fe2ddc0cebbed04fadbc1"
+        ],
+        [
+          "original",
+          41,
+          "0x1200a4f20",
+          284,
+          ".calc.original",
+          "30618ac0c5b9a6cc3400486158c25d05d9bf9447c5d5c0b691511606b6f0b24b"
+        ],
+        [
+          "section",
+          73,
+          "0x1200a6000",
+          284,
+          ".calc.update",
+          "f581d4b2a562825240f8a4d55993a78737449b6d4efe0bec9494afd972f623bb"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0x1200a4f20",
+          284,
+          ".calc.original",
+          "006ab33c79d24d5b76ccd9524ad4d99927d3b5e6ecc7f649492bf8475a4fdae1"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0x1200a6000",
+          284,
+          ".calc.update",
+          "f85368bbc3dea8210622ab7b4e68285b9278ae95d33fe2ddc0cebbed04fadbc1"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0x1200a4f20",
+          284,
+          ".calc.original",
+          "3972185d89848dc93808b0a9c11fb5b020787bd0f3f62597f0b371306d1fac9e"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "n64-le-r2/fork": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0x1200a3710",
+          284,
+          ".calc.original",
+          "532e8a6db3c27738ab574d43fcd6e1d2b7f4776eee493bc7b33571d54c206506"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0x1200a5000",
+          284,
+          ".calc.update",
+          "776b5221d834e5293d052fbc9b3206f1e55e34419038f21ff3fc1084dba9d6bc"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0x1200a3710",
+          284,
+          ".calc.original",
+          "9794be62f6650d5ae2fb149301ed5cabc7de4932c30849359043ebeb22d89b96"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0x1200a5000",
+          284,
+          ".calc.update",
+          "a3d331fa66dec9ee87b0f3575eb0c4347dbd062ef4fb1ab174b0ce93f324ba0c"
+        ],
+        [
+          "original",
+          41,
+          "0x1200a3710",
+          284,
+          ".calc.original",
+          "d2fa86cdd8739d4a4e024364800b4988300c3e9f7159e12a55249e459a9716a2"
+        ],
+        [
+          "section",
+          73,
+          "0x1200a5000",
+          284,
+          ".calc.update",
+          "2f1989d360724f6f6f7fea4c768b115fbe6684141cad3aea0d00bf646afc9699"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0x1200a3710",
+          284,
+          ".calc.original",
+          "8b26599f6feb218e74e6fb115543264a63c3117549682caa4534297b86732438"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0x1200a5000",
+          284,
+          ".calc.update",
+          "a3d331fa66dec9ee87b0f3575eb0c4347dbd062ef4fb1ab174b0ce93f324ba0c"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0x1200a3710",
+          284,
+          ".calc.original",
+          "9794be62f6650d5ae2fb149301ed5cabc7de4932c30849359043ebeb22d89b96"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    },
+    "n64-le-r2/gnu": {
+      "stages": [
+        [
+          "inplace",
+          73,
+          "0x1200a5310",
+          284,
+          ".calc.original",
+          "ae2a76007d0540f738282cbfb03487d9282abc51cf48efd6f98c1a9e05e29e27"
+        ],
+        [
+          "inplace-outer-section",
+          181,
+          "0x1200a7000",
+          284,
+          ".calc.update",
+          "2ed180f7b141cb216f847bff711964398dbaa880d980b12628268ed97dde03a5"
+        ],
+        [
+          "inplace-restore-inplace",
+          41,
+          "0x1200a5310",
+          284,
+          ".calc.original",
+          "59ef758da8a45b4e7c092621133c61362af8b404c785e41ab80c6bb08eb920b1"
+        ],
+        [
+          "inplace-restore-section",
+          41,
+          "0x1200a7000",
+          284,
+          ".calc.update",
+          "d88acceecc412b3036ddca0b0daa7734d04abbc2b94f7093210bfbdd00c7a56e"
+        ],
+        [
+          "original",
+          41,
+          "0x1200a5310",
+          284,
+          ".calc.original",
+          "ce9b9417ff7959d8064092953656c5b70f28df7d1d97c363d03647057ab12b61"
+        ],
+        [
+          "section",
+          73,
+          "0x1200a7000",
+          284,
+          ".calc.update",
+          "913f59c40f2215dcbf7238ab278bc2d85355447a52ec29ade16c7100b5f4baa8"
+        ],
+        [
+          "section-outer-section",
+          181,
+          "0x1200a5310",
+          284,
+          ".calc.original",
+          "003b924b04bd5adec4c86a859ff28b1cd5ee04d3f36c8f888f7556447c71776b"
+        ],
+        [
+          "section-restore-inplace",
+          41,
+          "0x1200a7000",
+          284,
+          ".calc.update",
+          "d88acceecc412b3036ddca0b0daa7734d04abbc2b94f7093210bfbdd00c7a56e"
+        ],
+        [
+          "section-restore-section",
+          41,
+          "0x1200a5310",
+          284,
+          ".calc.original",
+          "59ef758da8a45b4e7c092621133c61362af8b404c785e41ab80c6bb08eb920b1"
+        ]
+      ],
+      "rejected_inplace_after": {
+        "inplace": "0o755",
+        "section": "0o755"
+      }
+    }
+  },
+  "malta_linux": [
+    {
+      "version": "4.19.249",
+      "cpu": "MIPS64R2-generic",
+      "endian": "be",
+      "page": 16384,
+      "kernel": "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b",
+      "config": "fd7bc753375c3bdc87e9ac62f7e9063d7585e4d49e0ef56cca4b54f640907b21",
+      "emulator": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs": "b41429f7cd83e6c71b041c33c33f4190899a9a3b720e35c76c0ea458375a189f",
+      "serial": "b725a21d83a0ec22fe9dd55a685b638ae597e358bf21a94505c6b5b931964cdf"
+    },
+    {
+      "version": "4.19.249",
+      "cpu": "MIPS64R2-generic",
+      "endian": "le",
+      "page": 16384,
+      "kernel": "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382",
+      "config": "7218d41f55a3dae19817cd0ef8503e18afe6b00c725eccbcfb89733dd6023282",
+      "emulator": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs": "62d58a8da83512f56230e22a0a65ce20042315f53320006896107e3faa86c932",
+      "serial": "dd10355afa73f67862d07ee28e93467b52804887b6b0f8606a8b04d21c6bbaa1"
+    },
+    {
+      "version": "6.12.40",
+      "cpu": "MIPS64R2-generic",
+      "endian": "be",
+      "page": 4096,
+      "kernel": "6d664277bb858a98749f2b1186ae2d0cf641135ae998b05440ef4e9c7e50f286",
+      "config": "9c0b6d0bba7f61679e8420a05e1ef9b4c57d027ea02786071a3f9dc45e0a1a59",
+      "emulator": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs": "b41429f7cd83e6c71b041c33c33f4190899a9a3b720e35c76c0ea458375a189f",
+      "serial": "989fa6ce5b37c9a75e3d16d7483f00cdfb419a8daa40841f0b13c1a3b36fe069"
+    },
+    {
+      "version": "6.12.40",
+      "cpu": "MIPS64R2-generic",
+      "endian": "le",
+      "page": 4096,
+      "kernel": "e80d1efca047f98ea7633186526b25f06ea67e12d15f01b294f7a59ac8822b72",
+      "config": "44859e3291adb03ec7fbbda2cc3fdb9af2aac25da023f190d88aee6f7df9a4de",
+      "emulator": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs": "62d58a8da83512f56230e22a0a65ce20042315f53320006896107e3faa86c932",
+      "serial": "464f8f189c8769445d7b097ca70f64aa9a64a0557aafcf19c1b09224c56fa413"
+    },
+    {
+      "version": "6.12.40",
+      "cpu": "MIPS64R2-generic",
+      "endian": "be",
+      "page": 65536,
+      "kernel": "37669c08e87c74fcb529f7defc2565633422b7e5b3be1953137b92433acc832f",
+      "config": "6d08ab359da877309ae91db15fb3e7b95309425cda9687d70c841f08fa37c976",
+      "emulator": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs": "b41429f7cd83e6c71b041c33c33f4190899a9a3b720e35c76c0ea458375a189f",
+      "serial": "d7a542d96dae6cd986736b775b3ada2e09235771e20b641d2207f62be3744f0b"
+    },
+    {
+      "version": "6.12.40",
+      "cpu": "MIPS64R2-generic",
+      "endian": "le",
+      "page": 65536,
+      "kernel": "75d9fdc71277533d37604de5cd9e6be1d6c36426acd6e1e1989276ff17aa08dc",
+      "config": "53938e4cda736d2b5ba8f03bd0b15e92e120a2f96a4a9813a4b9b4217674b1d1",
+      "emulator": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs": "62d58a8da83512f56230e22a0a65ce20042315f53320006896107e3faa86c932",
+      "serial": "486635141e3d852c2af98cd136dc8f852c5fbb5c6797df4d9c846badca786e3c"
+    }
+  ]
+}
