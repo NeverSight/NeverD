@@ -154,6 +154,14 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     case ppc::VMXOperation::Sub:
       Result = Builder.CreateSub(Left, Right);
       break;
+    case ppc::VMXOperation::SMin:
+      Result =
+          Builder.CreateBinaryIntrinsic(llvm::Intrinsic::smin, Left, Right);
+      break;
+    case ppc::VMXOperation::SMax:
+      Result =
+          Builder.CreateBinaryIntrinsic(llvm::Intrinsic::smax, Left, Right);
+      break;
     case ppc::VMXOperation::UMin:
       Result =
           Builder.CreateBinaryIntrinsic(llvm::Intrinsic::umin, Left, Right);

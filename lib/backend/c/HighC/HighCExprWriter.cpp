@@ -2386,8 +2386,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           return Render("(", " + ");
         case ppc::VMXOperation::Sub:
           return Render("(", " - ");
+        case ppc::VMXOperation::SMin:
         case ppc::VMXOperation::UMin:
           return Render("__builtin_elementwise_min(", ", ");
+        case ppc::VMXOperation::SMax:
         case ppc::VMXOperation::UMax:
           return Render("__builtin_elementwise_max(", ", ");
         case ppc::VMXOperation::And:
@@ -2408,10 +2410,12 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         }
         llvm_unreachable("unknown VMX binary operation");
       };
-      if (Form->LaneBytes == 1)
+      const bool Signed = Form->Operation == ppc::VMXOperation::SMin ||
+                          Form->Operation == ppc::VMXOperation::SMax;
+      if (Form->LaneBytes == 1 && !Signed)
         return Binary(Bytes);
       return "__builtin_bit_cast(" + Bytes + ", " +
-             Binary(typeToC(ppc::vmxVectorType(Form->LaneBytes))) + ")";
+             Binary(typeToC(ppc::vmxVectorType(Form->LaneBytes, Signed))) + ")";
     }
     if (E.IntrinsicId == Intrinsic::RISCVFloating ||
         E.IntrinsicId == Intrinsic::RISCVFPControl) {
