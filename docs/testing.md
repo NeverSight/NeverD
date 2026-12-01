@@ -15999,6 +15999,25 @@ Change these tests with `lib/fast`. A change to a shared lifter, to
 `lowScalarConstantResult` or to the calling-convention tables also reaches the
 route; run the suite for those too.
 
+`neverd-fast-check` checks the values the route derives on a whole image. For
+each block it runs the block's lifted operations through `NdOpEmulator` from
+pseudo-random registers and memory, and compares every store, branch
+condition, call argument register and register the block leaves written with
+what the route computed for it. A block with an operation the emulator does
+not carry out exactly is counted and skipped; the summary reports blocks
+checked, blocks skipped by reason, values compared and mismatching blocks,
+which must be zero.
+
+```sh
+cmake --build build-release --target neverd-fast-check
+build-release/bin/neverd-fast-check --trials 8 image
+build-release/bin/neverd-fast-check --only 401000 --max-reports 4 image
+```
+
+The check evaluates blocks without the facts the route's first pass collects,
+so it covers the value graph, the block evaluator and the lifters beneath
+them, not what a call is taken to pass or change.
+
 ## Test layout
 
 Set `NEVERD_IR_TEST_CLANG_EXECUTABLE` to select the Clang driver for the x86
