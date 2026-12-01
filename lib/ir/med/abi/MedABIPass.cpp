@@ -4037,6 +4037,72 @@ void recoverCallAbi(
       // forwarder's parameters are promoted only during its own ABI
       // recovery, so its arity is not yet known here.
       const int NumIntRegArgs = static_cast<int>(IntParamRegs.size());
+      // An unknown callee reads, beside the registers its setup writes, only
+      // those the setup leaves below the highest one it writes and does not
+      // read again (forwardedArgumentRegisters, which the register summaries
+      // take): one the setup reads again for a load or the target proves no
+      // argument below it.  An incoming register above that is none of the
+      // call's, and taking it would give this function a parameter its
+      // summary does not read, which its callers cannot pass.
+      if (CI.IsIndirect && !IsIndirectImport && !VariableCallee &&
+          CalleeRegArgs < 0 && !ExternalArity && !HeaderVariadic &&
+          !PrototypeArguments && Op.CalleeRegisterArgs < 0 && IntRegArgsApply) {
+        size_t Begin = 0;
+        for (size_t J = OI; J-- > 0;)
+          if (endsCallArgumentSetup(Blk.Ops[J], /*RegistersOnly=*/true)) {
+            Begin = J + 1;
+            break;
+          }
+        // The values each written register holds: its own, and the
+        // temporary it is a copy of, which copy propagation leaves the later
+        // reads naming (`mov rdx, [rdi]; call [rdx+8]` reads the load).
+        using HeldValue = std::tuple<int, int, int>;
+        const auto Identity = [](const MedVar &V) {
+          return HeldValue{V.Kind, V.Id, V.SSAVer};
+        };
+        std::vector<bool> Written(MaxArgs), ReadAgain(MaxArgs);
+        std::vector<std::vector<HeldValue>> Holds(MaxArgs);
+        for (size_t J = Begin; J <= OI; ++J) {
+          const MedOp &Setup = Blk.Ops[J];
+          for (uint8_t I = 0; I < Setup.NumInputs; ++I) {
+            const MedVar &In = Setup.Inputs[I];
+            if (In.Kind != MedVar::Reg && In.Kind != MedVar::Temp)
+              continue;
+            for (int K = 0; K < MaxArgs; ++K)
+              if (Written[K] && llvm::is_contained(Holds[K], Identity(In)))
+                ReadAgain[K] = true;
+          }
+          if (J == OI)
+            break;
+          if (Setup.Output.Kind == MedVar::Reg && Setup.Output.Size)
+            if (const int K = regToIntArgIdx(Setup.Output.RegOff);
+                K >= 0 && K < MaxArgs) {
+              Written[K] = true;
+              ReadAgain[K] = false;
+              Holds[K] = {Identity(Setup.Output)};
+              if (Setup.Opcode == NdOp::COPY && Setup.NumInputs == 1 &&
+                  Setup.Inputs[0].Kind == MedVar::Temp)
+                Holds[K].push_back(Identity(Setup.Inputs[0]));
+            }
+        }
+        int Highest = -1;
+        for (int K = 0; K < MaxArgs; ++K)
+          if (Written[K] && !ReadAgain[K])
+            Highest = K;
+        // Only a register this call alone would make a parameter goes: one
+        // the function reads anyway, or an earlier call promoted, stays and
+        // the call passes it, as it does any value a setup wrote.
+        for (int K = Highest + 1; K < MaxArgs; ++K) {
+          const MedVar &Value = Found[K];
+          if (!FoundMask[K] || Value.Kind != MedVar::Param ||
+              !PromoteParams.count(Value.RegOff) ||
+              PromotedBefore.count(Value.RegOff))
+            continue;
+          PromoteParams.erase(Value.RegOff);
+          FoundMask[K] = false;
+          Found[K] = MedVar();
+        }
+      }
       bool CalleeHasFP = false;
       if (!CheckedStackCall && !CI.IsIndirect && !IsRelocExtern &&
           CalleeFPArity) {

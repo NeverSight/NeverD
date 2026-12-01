@@ -40,6 +40,9 @@ not a member comparison key. Fixed-name exports use exclusive no-follow
 writes, refuse existing destinations and verify every written file by SHA-256.
 Container paths are manifest evidence rather than output filenames.
 
+Windows x64 CI uses the Web product's pinned ICU package and puts its two
+runtime DLLs beside the test binaries before CTest discovery.
+
 Each named reader bounds member counts, nesting, stored/expanded bytes and
 format-specific offsets. Unsupported encryption/compression or compiled data
 remains an explicit unavailable/opaque member where the envelope is supported;

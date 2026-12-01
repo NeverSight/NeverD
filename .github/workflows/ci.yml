@@ -331,6 +331,14 @@ jobs:
         shell: pwsh
         run: choco install ninja --yes --no-progress
 
+      - name: Install the Unicode path policy for Windows Web tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ICU = Join-Path $env:RUNNER_TEMP 'neverd-web-icu'
+          ./scripts/ci/Install-WindowsWebICU.ps1 -Destination $ICU -RuntimeDirectory build-ci/bin
+          "ICU_ROOT=$ICU" >> $env:GITHUB_ENV
+
       - name: Install Clang for Darwin arm64e fixtures
         if: runner.os == 'Windows'
         shell: pwsh
@@ -463,6 +471,7 @@ jobs:
               "-DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=$source_patch_clang")
           elif [ "$RUNNER_OS" = "Windows" ]; then
             fixture_compiler_args+=(
+              "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"
               "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"
               "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$NEVERD_IR_CLANG")
           fi

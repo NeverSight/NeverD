@@ -1,0 +1,1148 @@
+{
+  "project_revision": "3ec9355cfccda8fd26ff8dfa66df459311655fa9",
+  "llvm_revision": "c1cc128e790dbd381c80d93c0fea2d79261cfa09",
+  "toolchain_release": "neverd-llvm-v23.0.0-r22",
+  "qualifier": "scripts/check_mips_elf_relink.py",
+  "product_version": 25,
+  "product_manifest_sha256": "a5c53d871ea8c7574b668b236f060b3de872369027297b22d0e14ef24c8a18ed",
+  "runtime_results_sha256": "85b85baacd22a3db75079cfac830260b04883a3c8ca637395164473d19890886",
+  "platform": "QEMU 8.2.2 system emulation, distribution CPUs and supplemental microMIPS64 CPUs, running Linux guests",
+  "kernel_source_6_1": {
+    "version": "6.1.128",
+    "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.1.128.tar.xz",
+    "sha256": "874d67d3181570e69ac6b33853f0448f05fc90d4cf3e4baaadc4a9cede7c50f3"
+  },
+  "scenarios": {
+    "total": 652,
+    "executables": 2120,
+    "kernel_executed_profiles": 652,
+    "kernel_executed_named_files": 2120,
+    "kernel_process_checks": 3798,
+    "isa_runtime_only": [],
+    "boots": 66,
+    "distinct_kernel_images": 19,
+    "distribution_qemu": {
+      "profiles": 466,
+      "named_files": 1514,
+      "process_checks": 3192,
+      "boots": 54
+    },
+    "supplemental_qemu": {
+      "profiles": 186,
+      "named_files": 606,
+      "process_checks": 606,
+      "boots": 12
+    }
+  },
+  "boot_columns": [
+    "abi",
+    "endian",
+    "page_bytes",
+    "linux",
+    "cpu",
+    "process_checks",
+    "serial_sha256",
+    "vmlinux_sha256"
+  ],
+  "groups": {
+    "classic-r2-kernel-smoke": {
+      "description": "Classic R2, including process entry, callbacks, TLS and four successive update orders.",
+      "cases": 1690,
+      "boots": [
+        [
+          "n32",
+          "be",
+          16384,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "beeb34132a4826041279cf4f0287576fe837e38e8596b4eada1d4be4252641b1",
+          "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b"
+        ],
+        [
+          "n32",
+          "le",
+          16384,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "bad595149b9db0d9238bd514987a5a06f4177cbd51e83b40863e1897f0bd27fc",
+          "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382"
+        ],
+        [
+          "n64",
+          "be",
+          16384,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "d7aa3238062461716d64e44ac3d4246886c437ec8febc1b27d2ef2f1a57d5b07",
+          "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b"
+        ],
+        [
+          "n64",
+          "le",
+          16384,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "baa5383743b65df28b9498c3a2ae968a28f2a1fe3b76b3e7891a51ddef56774f",
+          "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382"
+        ],
+        [
+          "o32",
+          "be",
+          16384,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "11517370d5a5ab3e5992f750694bac027bd0fd6e8cebb8d2fc71fd621d4b232e",
+          "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b"
+        ],
+        [
+          "o32",
+          "le",
+          16384,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "18b968faca2c0de9d963ee88bedcc3c7a4069b9abf92580c4c7da985e438ca1e",
+          "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382"
+        ],
+        [
+          "n32",
+          "be",
+          4096,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "5c0567ee0e72d74c5c45d0b08ebc2f00d7ed9bc2f8b9382585c2d21da03a867c",
+          "3b557be44333e771888027c2ba78429ef23b941884b03793679407ada305ddf4"
+        ],
+        [
+          "n32",
+          "le",
+          4096,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "6a8e8b639a76ec8c018bee5a5a3d77288b470faac906f3e019496c4026d2a967",
+          "050177af79a19e4b064b34b793ba8e66bd0b34d6b740d57fb548700facee3914"
+        ],
+        [
+          "n64",
+          "be",
+          4096,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "97ad80a68c4338a8b2c8f61789bf7d5ca5f00499dae2a9dc03f3ef9eff874f48",
+          "3b557be44333e771888027c2ba78429ef23b941884b03793679407ada305ddf4"
+        ],
+        [
+          "n64",
+          "le",
+          4096,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "3e13c0b7f1ece8bab235826e98908deae253794b4ead63c22b37163e2ba935cd",
+          "050177af79a19e4b064b34b793ba8e66bd0b34d6b740d57fb548700facee3914"
+        ],
+        [
+          "o32",
+          "be",
+          4096,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "9c1ed629e1099e9fc3ec4130b2a1e7927b8bd6fc9c9754f2d4daf7d8e7a0e5f7",
+          "3b557be44333e771888027c2ba78429ef23b941884b03793679407ada305ddf4"
+        ],
+        [
+          "o32",
+          "le",
+          4096,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "ba675b4dafaaa2447b4fd14ee4f18fc80ba39b575b8e876cc961c00ddf1f3427",
+          "050177af79a19e4b064b34b793ba8e66bd0b34d6b740d57fb548700facee3914"
+        ],
+        [
+          "n32",
+          "be",
+          65536,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "def090e8a070116dac346b03ea2c3c62dc2a3eaef1c893cc4a69b31fe4e49a45",
+          "0948f4950962b7c2b0feade8cd5c4cff16913d8e0a7c9860d049a242f5c5d9d1"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "2dc37fc69b885b828e4e59c46cd4832ffead33b409451b542a1a1ac2530d05f0",
+          "9b7015457fe8c52fbb77358096d974e83d587b3286f12bb33d3fa5b07a98d1fe"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "bf34f96d2f929daea5cae737c1e520993ee44210e2bad310a2a4ad3a68db6a71",
+          "0948f4950962b7c2b0feade8cd5c4cff16913d8e0a7c9860d049a242f5c5d9d1"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "cf8c71e8ca9b12eb5e1ce68418b87513c722f5e97e901eb7d5d9ad594ad342cb",
+          "9b7015457fe8c52fbb77358096d974e83d587b3286f12bb33d3fa5b07a98d1fe"
+        ],
+        [
+          "o32",
+          "be",
+          65536,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "a3c7fd7f46981fb34a961e39858cd1e02db10109aa0fbbdbd630266683d67e65",
+          "0948f4950962b7c2b0feade8cd5c4cff16913d8e0a7c9860d049a242f5c5d9d1"
+        ],
+        [
+          "o32",
+          "le",
+          65536,
+          "4.19.249",
+          "MIPS64R2-generic",
+          65,
+          "39c21f68a166453fb215da411f5df067429d00a0f76e994a32f83b0e452208ad",
+          "9b7015457fe8c52fbb77358096d974e83d587b3286f12bb33d3fa5b07a98d1fe"
+        ],
+        [
+          "o32",
+          "be",
+          4096,
+          "6.1.128",
+          "24Kf",
+          65,
+          "57cd417e724e04c171e2c4384b060a0ee14aec8d64f361a2bbb779463b9549d1",
+          "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca"
+        ],
+        [
+          "o32",
+          "le",
+          4096,
+          "6.1.128",
+          "24Kf",
+          65,
+          "c8a1092553e37c32b0ccf77e518482c01a2342a9e8c2b924d0e5693c79d003ff",
+          "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a"
+        ],
+        [
+          "n32",
+          "be",
+          65536,
+          "6.1.128",
+          "MIPS64R2-generic",
+          65,
+          "28b616110ecce7e4fe7791f3375008992a5fbd780906c90197cc7b2798506494",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "MIPS64R2-generic",
+          65,
+          "ca1b3402f9c42ea5daae3f1dd1289cc8abfc0ff028b426aa54f40f777f27b53a",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "6.1.128",
+          "MIPS64R2-generic",
+          65,
+          "ff604f40d79a389a8d93fb0c8948a34d934fc089cb9687956eab071c941e4b96",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "MIPS64R2-generic",
+          65,
+          "5082be569d2d7ee834117913d3a3bbe0af21a6f1d5051b6a2dca528bb86987b5",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ],
+        [
+          "o32",
+          "be",
+          65536,
+          "6.1.128",
+          "MIPS64R2-generic",
+          65,
+          "1448255ce0e3ca2b224d01efe32136e2764d588100566d2eaadde7735cf628d8",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "o32",
+          "le",
+          65536,
+          "6.1.128",
+          "MIPS64R2-generic",
+          65,
+          "dc925e2a7ead0fdaac2ea6b277edc4dd48b54ee419e84d52fcfb8ebcdfe29c67",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ]
+      ]
+    },
+    "mips16": {
+      "description": "MIPS16e, including compressed function entries.",
+      "cases": 164,
+      "boots": [
+        [
+          "o32",
+          "be",
+          4096,
+          "6.1.128",
+          "74Kf",
+          82,
+          "4ba3923ab28138455e2412cef088f2961c3f625188c46a437c4ebfa848954ec8",
+          "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca"
+        ],
+        [
+          "o32",
+          "le",
+          4096,
+          "6.1.128",
+          "74Kf",
+          82,
+          "4e9810e11a793384e0fbd46c68c62ea60951b72b7f626c0d3ec266ef41df600a",
+          "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a"
+        ]
+      ],
+      "profiles": 52
+    },
+    "classic-r6": {
+      "description": "Classic Release 6, including the 64-bit GPR o32 cases.",
+      "cases": 248,
+      "boots": [
+        [
+          "n32",
+          "be",
+          65536,
+          "6.1.128",
+          "I6400",
+          40,
+          "f230f3b1b4f8a40e849ac714e41d56ad5538a55908754b815f41eca0a2e796b0",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "I6400",
+          40,
+          "f15f7683b8a5debf72481b499b4a9ad9c7db5e945a0a7be77b2a91fa63946e5d",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "6.1.128",
+          "I6400",
+          40,
+          "176d13e2e1f1334e7ea0d3ca1062455d5f0fcae9eeb92d18fb827d387da613d9",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "I6400",
+          40,
+          "1de7e15e61659080499fe6a94dd49f26c29369458823bbf7f15ecf31c6560ab5",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ],
+        [
+          "o32",
+          "be",
+          65536,
+          "6.1.128",
+          "I6400",
+          44,
+          "2fb1f54a9499c14bb62954e0366e2b419733867a8fbd38832eabb39e7c187b4a",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "o32",
+          "le",
+          65536,
+          "6.1.128",
+          "I6400",
+          44,
+          "2db70577b985fd4dc33986df04eee5a4ea3b1f202cc5f013c125fd7662da7d84",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ]
+      ],
+      "profiles": 80
+    },
+    "micro-r2": {
+      "description": "microMIPS32 Release 2 o32.",
+      "cases": 160,
+      "boots": [
+        [
+          "o32",
+          "be",
+          4096,
+          "6.1.128",
+          "M14Kc",
+          80,
+          "cb0605b257a031b77ddd620312a0f1ea50e3b9aea262f87afbb5baf8aa3de414",
+          "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca"
+        ],
+        [
+          "o32",
+          "le",
+          4096,
+          "6.1.128",
+          "M14Kc",
+          80,
+          "bb063a08b44a47db0c6f9d825caa0f43fdb7252237d6ce648bb46269ff7f4bd2",
+          "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a"
+        ]
+      ],
+      "profiles": 52
+    },
+    "micro-r6": {
+      "description": "microMIPS32 Release 6 o32.",
+      "cases": 88,
+      "boots": [
+        [
+          "o32",
+          "be",
+          4096,
+          "6.1.128",
+          "mips32r6-generic",
+          44,
+          "cdc05a4fb735eafbc6208e1ff558d3fe1bede1e4879ead36e910c83776ac3089",
+          "94c2a93c997ef9d222756e000c157deefa83ba314070c87f445492ef4ce78a16"
+        ],
+        [
+          "o32",
+          "le",
+          4096,
+          "6.1.128",
+          "mips32r6-generic",
+          44,
+          "24d2676e5fabedc4e3f59bf1fa43dfaefd4e6e5bdd87cc88bb71c6ca33ec140c",
+          "3b744a2f8cee204e07195f0fb4dc0f0c1856842c79a47a67bb6a8b42dd579c19"
+        ]
+      ],
+      "profiles": 28
+    },
+    "classic-before-r6": {
+      "description": "Classic scalar, DSP, floating-point and historical binaries on the MIPS64R2 model with DSP.",
+      "cases": 786,
+      "boots": [
+        [
+          "n32",
+          "be",
+          65536,
+          "6.1.128",
+          "mips64dspr2",
+          117,
+          "2bc966d4e54962aca2edae5ca20da740cc10a0f86e143f6cc5dc33784092da56",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "mips64dspr2",
+          117,
+          "2c7b180367796d14c48af001cf65df89ef6544978052a246f6090c6b293e652c",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "6.1.128",
+          "mips64dspr2",
+          117,
+          "fb0bac126795e12bb57a0c922658fbb1d1ab03606ebfc607097607f4b0b41902",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "mips64dspr2",
+          117,
+          "eaf7cd7c9a8fa33df1ba51b49983c7305160ef073efbb03ff24caf06ca16a613",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ],
+        [
+          "o32",
+          "be",
+          65536,
+          "6.1.128",
+          "mips64dspr2",
+          159,
+          "d36377a7453b9a570c0b274c30c0b90bba2ec36f9bca9a61382cc8cf508b45df",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "o32",
+          "le",
+          65536,
+          "6.1.128",
+          "mips64dspr2",
+          159,
+          "661e4bcd10af4d49243fb8b30b5ded93bb8316ae3f915de989e75907d6b72f60",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ]
+      ],
+      "profiles": 234
+    },
+    "micro-r3-r5": {
+      "description": "Scalar microMIPS32 Release 3 and 5 fixtures on the M14Kc.",
+      "cases": 32,
+      "boots": [
+        [
+          "o32",
+          "be",
+          4096,
+          "6.1.128",
+          "M14Kc",
+          16,
+          "1b2d79fc9f7e8b23ac5724ba0550be94c6269749c00cf925bcc4bfba3c4d6162",
+          "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca"
+        ],
+        [
+          "o32",
+          "le",
+          4096,
+          "6.1.128",
+          "M14Kc",
+          16,
+          "f02b18528764789452cb13f405652a72c4cf552d36c401ee4b97b339071db54d",
+          "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a"
+        ]
+      ],
+      "profiles": 8
+    },
+    "msa-o32": {
+      "description": "MSA o32 with NaN2008 on the P5600.",
+      "cases": 6,
+      "boots": [
+        [
+          "o32",
+          "be",
+          4096,
+          "6.1.128",
+          "P5600",
+          3,
+          "2f4bd246599dcc5342e7b1830070677eea454086ec2263f12acd6afd684d590a",
+          "fb392a25226d6cccd92974a15b4b371f24082d5e80068c865a8a6fbabab91600"
+        ],
+        [
+          "o32",
+          "le",
+          4096,
+          "6.1.128",
+          "P5600",
+          3,
+          "6d4402a343deb34c9f5deb85551c93fd42d7dcb88f3d78e5a85b22a57a713ba9",
+          "0defd20ae458db7bcbf1d3b048ef3b05076071e4809a94f06c081d6b1bcb774c"
+        ]
+      ],
+      "profiles": 2
+    },
+    "msa-loongson": {
+      "description": "Little-endian n32 and n64 MSA on the Loongson virtual board.",
+      "cases": 6,
+      "boots": [
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "Loongson-3A4000",
+          3,
+          "41370130b6771760f95a1217b64d293b247d024ccb683dc74a0eccc383db0538",
+          "aa91cfb9c980c03bf7d40d568284b1a373892ab1992cf2c70a53b022c4d2517c"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "Loongson-3A4000",
+          3,
+          "a50dd4967dacc3cfc79774dc4f669584f7ba615090aa3025931914c1cb1c3c37",
+          "aa91cfb9c980c03bf7d40d568284b1a373892ab1992cf2c70a53b022c4d2517c"
+        ]
+      ],
+      "profiles": 2
+    },
+    "msa-r6-compat": {
+      "description": "R5 MSA programs on Linux with the R2-to-R6 compatibility option and relaxed NaN admission.",
+      "cases": 12,
+      "boots": [
+        [
+          "n32",
+          "be",
+          65536,
+          "6.1.128",
+          "I6400",
+          3,
+          "39a5c4f213721090df61b0972604120735c6f4333916e69d4e990ffe853f521e",
+          "72cf654d86b68c3788c9239b73beb066fb1461e6d57750875d780a6c9e2ec744"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "I6400",
+          3,
+          "82696b19d30452ae7c652ce4590e32671e444a4d3ecfc2c46f61de606c15ad71",
+          "0c840319e4781f4604a172413d69521cc7558903d4a8083393c63f2520a27a3f"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "6.1.128",
+          "I6400",
+          3,
+          "69c921524a172cb167db50ef7b5162a59b03d9cdbbf5e7c23ab1ad187bd8b43d",
+          "72cf654d86b68c3788c9239b73beb066fb1461e6d57750875d780a6c9e2ec744"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "I6400",
+          3,
+          "5aac7a3bbd555d9d1652f0bc023de68c5c03d781322cb60f48c034bf3655db91",
+          "0c840319e4781f4604a172413d69521cc7558903d4a8083393c63f2520a27a3f"
+        ]
+      ],
+      "profiles": 4
+    },
+    "wide-r2": {
+      "description": "Pre-R6 wide-register microMIPS on the supplemental system model.",
+      "cases": 414,
+      "boots": [
+        [
+          "n32",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          87,
+          "310f0c84244c3286bf4d70e24e004b2d9a3f8301d73494125d6daf5f1fac3062",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          87,
+          "72832cb8980b85c8317b5d1ad5c8df4bf0ce424ca5ef4c389df754ffdc57b039",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          87,
+          "2a14e7c2022b5275f3ad82cec93da7cb5658b87742c7e2d4f7880e36beb3459f",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          87,
+          "a5e3b71998cacb2220156b9f521b41d2ec286b8a491d5261c8b2e67d6720eb60",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ],
+        [
+          "o32",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          33,
+          "1b576fdf4c2ead394adb381a6ba4ee0dd50526378a6cd3a9135ca7dde1b604a7",
+          "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162"
+        ],
+        [
+          "o32",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R2-linux-test",
+          33,
+          "c30f342fc4b3b8aa3e7a45c79728b795a9ee2c66dd48ce4f08629eec32ef31f4",
+          "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9"
+        ]
+      ],
+      "profiles": 126
+    },
+    "wide-r6": {
+      "description": "Release 6 wide-register microMIPS on the supplemental system model.",
+      "cases": 192,
+      "boots": [
+        [
+          "n32",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          44,
+          "7725fd3a3486b187473faf697594344f667f7a7e2de605006ec314e3b4d55757",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "n32",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          44,
+          "d6c92ba65c36aa43e8f5f02fef614fc4304dbf9bb7b95682f500d6d312ba8894",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ],
+        [
+          "n64",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          44,
+          "f9c51f786f81d7c60723b5096b737a0678219d2c8564a9a26e964cffee63d28e",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "n64",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          44,
+          "ee20933fa716d36bc90362e160973d519279514573f2770e04a548578260c980",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ],
+        [
+          "o32",
+          "be",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          8,
+          "0f470e1c793864a60fe23acb68aeeb5c9363904f772bee3ed50b5925d2d15e5a",
+          "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db"
+        ],
+        [
+          "o32",
+          "le",
+          65536,
+          "6.1.128",
+          "microMIPS64R6-linux-test",
+          8,
+          "44b017581651925a63fd054bbdfd7096ebb038093d2683c95c63e6acc68636b1",
+          "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84"
+        ]
+      ],
+      "profiles": 60
+    }
+  },
+  "kernel_columns": [
+    "linux",
+    "cpu",
+    "kernel_bits",
+    "endian",
+    "page_bytes",
+    "vmlinux_sha256",
+    "config_sha256"
+  ],
+  "kernels": [
+    [
+      "4.19.249",
+      "MIPS64R2-generic",
+      64,
+      "be",
+      4096,
+      "3b557be44333e771888027c2ba78429ef23b941884b03793679407ada305ddf4",
+      "f9078169f71feaed733ce4dc7c2581f43aee157a8ebf2f95a1ba7721dae74b17"
+    ],
+    [
+      "4.19.249",
+      "MIPS64R2-generic",
+      64,
+      "be",
+      16384,
+      "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b",
+      "fd7bc753375c3bdc87e9ac62f7e9063d7585e4d49e0ef56cca4b54f640907b21"
+    ],
+    [
+      "4.19.249",
+      "MIPS64R2-generic",
+      64,
+      "be",
+      65536,
+      "0948f4950962b7c2b0feade8cd5c4cff16913d8e0a7c9860d049a242f5c5d9d1",
+      "8dd8e37437f3ba002cdc1470ddeea509564c00d9016d8209a6022d7b10026208"
+    ],
+    [
+      "4.19.249",
+      "MIPS64R2-generic",
+      64,
+      "le",
+      4096,
+      "050177af79a19e4b064b34b793ba8e66bd0b34d6b740d57fb548700facee3914",
+      "30a6d88a42cf57675e537136536e4a3c3206fa2df8c9f2c143776f0eead56408"
+    ],
+    [
+      "4.19.249",
+      "MIPS64R2-generic",
+      64,
+      "le",
+      16384,
+      "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382",
+      "7218d41f55a3dae19817cd0ef8503e18afe6b00c725eccbcfb89733dd6023282"
+    ],
+    [
+      "4.19.249",
+      "MIPS64R2-generic",
+      64,
+      "le",
+      65536,
+      "9b7015457fe8c52fbb77358096d974e83d587b3286f12bb33d3fa5b07a98d1fe",
+      "be914f38c41d48db6b537c78595fa8e12717d3b5bf2e788ad7fd6bab1019cb22"
+    ],
+    [
+      "6.1.128",
+      "24Kf",
+      32,
+      "be",
+      4096,
+      "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca",
+      "5cd2ee9b812e8ef632be0880623069d455c96a16404e2e3673d95d61d551c298"
+    ],
+    [
+      "6.1.128",
+      "24Kf",
+      32,
+      "le",
+      4096,
+      "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a",
+      "39c9f126284f3447d8a6d1008038c7458f3340ab508547ccb1d66a18bf4933bb"
+    ],
+    [
+      "6.1.128",
+      "74Kf",
+      32,
+      "be",
+      4096,
+      "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca",
+      "5cd2ee9b812e8ef632be0880623069d455c96a16404e2e3673d95d61d551c298"
+    ],
+    [
+      "6.1.128",
+      "74Kf",
+      32,
+      "le",
+      4096,
+      "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a",
+      "39c9f126284f3447d8a6d1008038c7458f3340ab508547ccb1d66a18bf4933bb"
+    ],
+    [
+      "6.1.128",
+      "I6400",
+      64,
+      "be",
+      65536,
+      "72cf654d86b68c3788c9239b73beb066fb1461e6d57750875d780a6c9e2ec744",
+      "5df798cfcb1addb4a6341ad4c0a484876accb3bf6912d8426c5774dfb2598ac0"
+    ],
+    [
+      "6.1.128",
+      "I6400",
+      64,
+      "be",
+      65536,
+      "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db",
+      "2373d1ec00a765582dd710b931fb137cd8fe20947c094616ae05660406b6bc25"
+    ],
+    [
+      "6.1.128",
+      "I6400",
+      64,
+      "le",
+      65536,
+      "0c840319e4781f4604a172413d69521cc7558903d4a8083393c63f2520a27a3f",
+      "6d2618a8aad8329550cf9b6fd2123ab6d1d5d488cc7b46bd536e12a6159c8450"
+    ],
+    [
+      "6.1.128",
+      "I6400",
+      64,
+      "le",
+      65536,
+      "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84",
+      "5b354647f247b5d3b2930fa172e7b54d4e312771a237f69a592848d460388edd"
+    ],
+    [
+      "6.1.128",
+      "Loongson-3A4000",
+      64,
+      "le",
+      65536,
+      "aa91cfb9c980c03bf7d40d568284b1a373892ab1992cf2c70a53b022c4d2517c",
+      "0b4dac8548f125c2ab767307ed5417705b35a475b018fa2608d56b82dbefd5a7"
+    ],
+    [
+      "6.1.128",
+      "M14Kc",
+      32,
+      "be",
+      4096,
+      "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca",
+      "5cd2ee9b812e8ef632be0880623069d455c96a16404e2e3673d95d61d551c298"
+    ],
+    [
+      "6.1.128",
+      "M14Kc",
+      32,
+      "le",
+      4096,
+      "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a",
+      "39c9f126284f3447d8a6d1008038c7458f3340ab508547ccb1d66a18bf4933bb"
+    ],
+    [
+      "6.1.128",
+      "MIPS64R2-generic",
+      64,
+      "be",
+      65536,
+      "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162",
+      "565bf13a45c8d1a086ca35bd8c8e683a6d1a7f50e0e663b388403110b4f6acf7"
+    ],
+    [
+      "6.1.128",
+      "MIPS64R2-generic",
+      64,
+      "le",
+      65536,
+      "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9",
+      "cb75c652ca3af7eaa904ef9743537efae8ac5dcde7897b049f2a1549b2b05b8d"
+    ],
+    [
+      "6.1.128",
+      "P5600",
+      32,
+      "be",
+      4096,
+      "fb392a25226d6cccd92974a15b4b371f24082d5e80068c865a8a6fbabab91600",
+      "2702b3aa7d6add1451e0a3599b4fe23eb207e091764972d8571ff3923ed4dbca"
+    ],
+    [
+      "6.1.128",
+      "P5600",
+      32,
+      "le",
+      4096,
+      "0defd20ae458db7bcbf1d3b048ef3b05076071e4809a94f06c081d6b1bcb774c",
+      "38b4a2d499968149160db80e24b5a0b06a948150596cd2be85d9e05a4a391bcf"
+    ],
+    [
+      "6.1.128",
+      "microMIPS64R2-linux-test",
+      64,
+      "be",
+      65536,
+      "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162",
+      "565bf13a45c8d1a086ca35bd8c8e683a6d1a7f50e0e663b388403110b4f6acf7"
+    ],
+    [
+      "6.1.128",
+      "microMIPS64R2-linux-test",
+      64,
+      "le",
+      65536,
+      "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9",
+      "cb75c652ca3af7eaa904ef9743537efae8ac5dcde7897b049f2a1549b2b05b8d"
+    ],
+    [
+      "6.1.128",
+      "microMIPS64R6-linux-test",
+      64,
+      "be",
+      65536,
+      "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db",
+      "2373d1ec00a765582dd710b931fb137cd8fe20947c094616ae05660406b6bc25"
+    ],
+    [
+      "6.1.128",
+      "microMIPS64R6-linux-test",
+      64,
+      "le",
+      65536,
+      "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84",
+      "5b354647f247b5d3b2930fa172e7b54d4e312771a237f69a592848d460388edd"
+    ],
+    [
+      "6.1.128",
+      "mips32r6-generic",
+      32,
+      "be",
+      4096,
+      "94c2a93c997ef9d222756e000c157deefa83ba314070c87f445492ef4ce78a16",
+      "8c05a04cc529ee6cca0455deb4ebc215188942d74d48a49a6a02f2455852c8d9"
+    ],
+    [
+      "6.1.128",
+      "mips32r6-generic",
+      32,
+      "le",
+      4096,
+      "3b744a2f8cee204e07195f0fb4dc0f0c1856842c79a47a67bb6a8b42dd579c19",
+      "cb16e4b4ea8d1dd0e06a5f84d2f4f04f8def520f6e34d979674a2cdc3a3a620b"
+    ],
+    [
+      "6.1.128",
+      "mips64dspr2",
+      64,
+      "be",
+      65536,
+      "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162",
+      "565bf13a45c8d1a086ca35bd8c8e683a6d1a7f50e0e663b388403110b4f6acf7"
+    ],
+    [
+      "6.1.128",
+      "mips64dspr2",
+      64,
+      "le",
+      65536,
+      "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9",
+      "cb75c652ca3af7eaa904ef9743537efae8ac5dcde7897b049f2a1549b2b05b8d"
+    ]
+  ],
+  "page_size_validation": {
+    "cli_trials": 1008,
+    "invalid_fields": 26,
+    "kernel_sizes_bytes": [
+      4096,
+      8192,
+      16384,
+      32768,
+      65536
+    ],
+    "structural_only_sizes_bytes": [],
+    "independently_linked_kernel_controls": 378,
+    "ran": 180,
+    "refused": 198,
+    "little_endian_structural_only_sizes_bytes": [
+      8192,
+      32768
+    ],
+    "octeon_big_endian": {
+      "record": "mips-elf-relink-octeon-2026-11-29.json",
+      "record_sha256": "66084e111f4713b46097e42e6311e4ade49e2ea41afec64e78845aed03194fac",
+      "boundary_and_pic_processes": 162,
+      "page_contract_accepted": 90,
+      "accepted_expected_exits": 90,
+      "page_contract_refused": 72,
+      "refused_expected_exits": 54,
+      "refused_signals": 18,
+      "classic_r2_processes": 390,
+      "classic_r2_expected_exits": 390,
+      "classic_r2_profiles": 42,
+      "classic_r2_named_elf_files": 141,
+      "boots": 4
+    }
+  },
+  "supplemental_model": {
+    "groups": [
+      "wide-r2",
+      "wide-r6"
+    ],
+    "board": "Malta",
+    "distribution_source": "qemu 1:8.2.2+ds-0ubuntu1.18",
+    "source_archive_sha256": {
+      "qemu_8.2.2+ds-0ubuntu1.18.dsc": "0c7baad16818c5cd29d5031dc8c88cc632f4f8bdb864e80c5c7df9db53a365f2",
+      "qemu_8.2.2+ds-0ubuntu1.18.debian.tar.xz": "7f1993808bbe15fee04c13aeb8ab5bc4f011b0b3b3a15d511c19d8956b34dc48",
+      "qemu_8.2.2+ds.orig.tar.xz": "5e692dd20950a819ff6550cd3974e00319a93f47c0a15f808c58df1a9e4d2478"
+    },
+    "unicorn_revision": "c3b31533f0707790afbb294427d6a99d7232259a",
+    "cpu_source": "https://github.com/NeverSight/unicorn/blob/c3b31533f0707790afbb294427d6a99d7232259a/qemu/target/mips/translate_init.inc.c",
+    "decoder_source": "https://github.com/NeverSight/unicorn/blob/c3b31533f0707790afbb294427d6a99d7232259a/qemu/target/mips/translate.c",
+    "decoder_source_sha256": "5cc0cd7be7547a280b492ed8ec0805c6266372212577ecaab981cec865441407",
+    "source_files": {
+      "target/mips/cpu-defs.c.inc": {
+        "distribution_sha256": "1c9bb8ce6631e2ae9137727f49dfeddb7cd7bf697a4295e801b7f7a832b33c6d",
+        "tested_sha256": "27c1efc4ac3095533ddce4b9cb5d7d10756bb17c1caa84039388ccbbe2b7aca0",
+        "unicorn_sha256": "e442f2cbede288a453fbce519ab19df342e85b8347efb398fbccad9516b8481d"
+      },
+      "target/mips/tcg/micromips_translate.c.inc": {
+        "distribution_sha256": "ae64aee4c9207198b2580d4fdfaa96a2d0c505532bee430603a1ed2e6ca0a190",
+        "tested_sha256": "5aec6123805d0404b7da57b2bdde78449f7a8755c9998e35aab48afb9a99a6f1",
+        "unicorn_sha256": "5cc0cd7be7547a280b492ed8ec0805c6266372212577ecaab981cec865441407"
+      }
+    },
+    "configure": [
+      "--target-list=mips64-softmmu,mips64el-softmmu",
+      "--without-default-features",
+      "--enable-tcg",
+      "--enable-fdt=system",
+      "--enable-pixman",
+      "--disable-werror",
+      "--disable-docs",
+      "--disable-download",
+      "--disable-install-blobs"
+    ],
+    "emulator_sha256": {
+      "qemu-system-mips64": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+      "qemu-system-mips64el": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699"
+    },
+    "r6_processor_id": "0x00010000 (PRID_COMP_MIPS | PRID_IMP_QEMU_GENERIC)",
+    "guest": "The same 64 KiB Linux 6.1.128 kernels used for the distribution R2 and R6 Malta runs. The guest parent used execve and wait4, and reported AT_PAGESZ and each program status on the serial console.",
+    "manifest_order": "Each row contains profile name, product stage, whole-ELF SHA-256, and expected and observed exit code. Within each boot, array position is the CHECK index printed on its serial console.",
+    "execution_manifest": "mips-elf-relink-micromips64-2026-11-29.json",
+    "execution_manifest_sha256": "f6d30e53f0884e1d629a707c8884bca58e878badb4312e29151d9bd16fa28b27",
+    "source_recipe": "scripts/fixtures/mips_relink/linux_micro64_model.py"
+  }
+}
