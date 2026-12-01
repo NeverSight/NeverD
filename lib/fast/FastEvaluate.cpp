@@ -12,6 +12,8 @@
 
 #include "FastEvaluate.h"
 
+#include "FastImageBytes.h"
+
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
@@ -308,6 +310,13 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
       if (Slot.Offset == Offset && Values.node(Slot.V).Size == Size)
         return Slot.V;
   }
+  // A constant the code keeps among its instructions.
+  if (LiteralImage && Space == 0)
+    if (const std::optional<uint64_t> At = Values.asConstant(Address))
+      if (const std::optional<uint64_t> Bits =
+              unrelocatedBytes(*LiteralImage, LiteralRelocations, *At, Size,
+                               /*AmongCode=*/true))
+        return Values.constant(*Bits, Size);
   return Values.load(Address, Order, Size, Space);
 }
 

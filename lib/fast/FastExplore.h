@@ -9,7 +9,8 @@
 /// The decoder and the lifter are the default pipeline's; the walk is this
 /// route's own and proves nothing: it follows direct transfers, stops at
 /// other functions' entries, and refuses the function when an instruction
-/// cannot be decoded or lifted.
+/// cannot be decoded or lifted. A machine instruction that runs under a
+/// condition is two entries of the walk: the jump over it and what runs.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -75,6 +76,17 @@ struct ExploredInstruction {
   /// The next instruction is another function's entry, which this one falls
   /// into.
   bool FallsIntoEntry = false;
+  /// It is the first part of a machine instruction that runs under a
+  /// condition: the jump, one byte long, over the rest of the instruction,
+  /// which is the entry after it.
+  bool GuardsNext = false;
+  /// It is a machine instruction that runs under a condition and has no
+  /// test of its own: it comes right after one whose test also decides it,
+  /// and that one's parts lead to it or past it.
+  bool Joined = false;
+  /// The jump it ends with is the walk's, to where the instructions that
+  /// run with it go on: the machine instruction itself runs on.
+  bool Threaded = false;
 };
 
 /// What a walk from one entry found.
@@ -121,6 +133,25 @@ public:
   void setUnfollowedRegisters(uint64_t Begin, uint64_t End) {
     UnfollowedBegin = Begin;
     UnfollowedEnd = End;
+  }
+
+  /// How the machine's code is walked: whether the image has code of more
+  /// than one instruction mode and says which one an address is in;
+  /// whether the lifter writes an instruction that runs under a condition
+  /// as a jump over the rest of its own operations; and how many of the
+  /// instructions after one the decoder reads in that one's light, which
+  /// are then decoded right after it and in order. Null where none are.
+  /// \p Flags and \p FlagsEnd bound the run of the register file that
+  /// holds the flags such conditions test.
+  void setWalk(bool ByAddress, bool Guards,
+               unsigned (*Followers)(InstructionMode Mode, const uint8_t *Bytes,
+                                     unsigned Size),
+               uint64_t Flags, uint64_t FlagsEnd) {
+    ModeByAddress = ByAddress;
+    GuardsInstructions = Guards;
+    InstructionFollowers = Followers;
+    FlagBegin = Flags;
+    FlagEnd = FlagsEnd;
   }
 
   /// The stubs of the image's imports, ascending; they outlive the
@@ -180,6 +211,38 @@ private:
   uint64_t UnfollowedEnd = 0;
   Decoder Dec;
   bool Ready = false;
+  /// The image has code of more than one instruction mode, and says which
+  /// one an address is in.
+  bool ModeByAddress = false;
+  /// The lifter writes an instruction that runs under a condition as a
+  /// jump over the rest of its own operations.
+  bool GuardsInstructions = false;
+  unsigned (*InstructionFollowers)(InstructionMode Mode, const uint8_t *Bytes,
+                                   unsigned Size) = nullptr;
+  uint64_t FlagBegin = 0;
+  uint64_t FlagEnd = 0;
+  /// Instructions under one condition or its opposite, each right after
+  /// the one before, while none of them changes the flags or calls: only
+  /// the first is tested.
+  static constexpr size_t NoPart = ~size_t(0);
+  struct {
+    /// Whether the instruction that comes next may still join it.
+    bool Open = false;
+    /// By the state of the flags, as flagTable() numbers them: whether the
+    /// first instruction is jumped over.
+    uint16_t Skips = 0;
+    /// Among the instructions: the jump over the first; then the last
+    /// that runs where the first is jumped over and the last that runs
+    /// where it runs, NoPart for none.
+    size_t Guard = 0;
+    size_t Last[2] = {NoPart, NoPart};
+    /// The address after the last instruction of the run.
+    va_t End = 0;
+  } Run;
+  /// How many instructions the decoder still reads in the light of an
+  /// earlier one, and where the next of them is.
+  unsigned Following = 0;
+  va_t FollowedAt = 0;
   /// The run of code the last instruction lay in: most lie in the same one.
   /// CodeBytes holds the bytes from CodeBase up to CodeLimit.
   va_t CodeBegin = 0;

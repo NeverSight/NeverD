@@ -12,6 +12,8 @@
 
 #include "FastJumps.h"
 
+#include "FastImageBytes.h"
+
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ReadOnlyBytes.h"
@@ -370,28 +372,18 @@ bool Resolver::scalesIndex(Value V, unsigned Depth) {
 }
 
 std::optional<uint64_t> Resolver::offsetEntry(va_t At, unsigned Bytes) const {
-  if (!Names.ReadsOwnTables)
-    return readImmutableImageScalar(Image, At, Bytes);
-  // The loader's reader does not take this image's machine. The bytes the
-  // file gives a segment that is never writable stay what they are, unless
-  // the loader relocates something there all the same.
-  const Segment *Seg = Image.getSegmentFor(At);
-  if (!Seg || Seg->isWritable() || At - Seg->VA > Seg->Data.size() ||
-      Bytes > Seg->Data.size() - (At - Seg->VA))
+  if (!Names.ReadsOwnTables) {
+    if (const std::optional<uint64_t> Entry =
+            readImmutableImageScalar(Image, At, Bytes))
+      return Entry;
+    // A table the machine keeps among the code that jumps through it.
+    if (Registers.ReadsLiteralsAmongCode)
+      return unrelocatedBytes(Image, Names.RelocatedAt, At, Bytes,
+                              /*AmongCode=*/true);
     return std::nullopt;
-  // A relocation writes no more than a register holds.
-  constexpr va_t Widest = sizeof(uint64_t);
-  const auto Near =
-      std::lower_bound(Names.RelocatedAt.begin(), Names.RelocatedAt.end(),
-                       At >= Widest - 1 ? At - (Widest - 1) : 0);
-  if (Near != Names.RelocatedAt.end() && *Near < At + Bytes)
-    return std::nullopt;
-  const uint8_t *First = Seg->Data.data() + (At - Seg->VA);
-  uint64_t Entry = 0;
-  for (unsigned I = 0; I < Bytes; ++I)
-    Entry |= uint64_t(First[I])
-             << (8 * (archLittleEndian(Image.Arch) ? I : Bytes - 1 - I));
-  return Entry;
+  }
+  // The loader's reader does not take this image's machine.
+  return unrelocatedBytes(Image, Names.RelocatedAt, At, Bytes);
 }
 
 bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {

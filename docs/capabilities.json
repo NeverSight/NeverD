@@ -24403,6 +24403,7 @@
       "targets": [
         "Linked x86-64 ELF and PE images",
         "Linked AArch64 ELF images",
+        "Linked 32-bit ARM ELF images of ARM and Thumb code",
         "Linked RISC-V ELF images of 32-bit and 64-bit code"
       ],
       "docs": [
@@ -24411,8 +24412,8 @@
       ],
       "limitations": [
         "A separate command beside the default decompile pipeline, which it never replaces. Its text is for reading: it is not recompilable, and no patch can be made from it.",
-        "Other architectures, other formats, AArch64 and RISC-V images that are not ELF among them, and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out.",
-        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Arguments passed on the stack appear as the stores before the call, a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. A function that returns in two registers is written returning the first. No types beyond widths, no structures, and floating-point and vector operations are spelled as the lifter's operations and state intrinsics. On AArch64 the signing and authentication of pointers is left out, which the text says once. On 32-bit RISC-V a value of 64 bits is the two registers that carry it, and a register a call left unset before two it set is taken for the padding before such an argument and left out. On RISC-V the slot the loader binds to a data import has no name, so a read of it is a read of memory and the stack protector stays in the text."
+        "Other architectures, other formats, AArch64, ARM and RISC-V images that are not ELF among them, and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out.",
+        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Arguments passed on the stack appear as the stores before the call, a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. A function that returns in two registers is written returning the first. No types beyond widths, no structures, and floating-point and vector operations are spelled as the lifter's operations and state intrinsics. On AArch64 the signing and authentication of pointers is left out, which the text says once. On 32-bit RISC-V a value of 64 bits is the two registers that carry it, and a register a call left unset before two it set is taken for the padding before such an argument and left out. On 32-bit ARM the same holds of a value of 64 bits; an instruction that sets the flags under a condition is a choice between values, and a register it reads only where the condition holds may show as a parameter the function does not take. On RISC-V the slot the loader binds to a data import has no name, so a read of it is a read of memory and the stack protector stays in the text."
       ],
       "tests": [
         {
@@ -24849,6 +24850,116 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastRISCVTests.cpp",
           "filter": "FastRISCV.PassesOnAnArgumentWhereThePaddingWouldBe",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsACallAndWhatItKeeps",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.WritesInstructionsUnderOppositeConditionsAsOneTest",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsAConstantKeptAmongTheCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsAJumpTableKeptAmongTheCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.LeavesOutThePaddingBeforeANamedArgumentOfTwoRegisters",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.TestsAShiftCountThatMayReachTheWidth",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.TakesNoArgumentItOnlyPushesForTheRoom",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsThumbInstructionsUnderOneCondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsAReturnUnderACondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsItsCodeInELFImagesOnly",
           "platforms": [
             "darwin",
             "linux",

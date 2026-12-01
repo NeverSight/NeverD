@@ -18,6 +18,7 @@
 #include "FastEvaluate.h"
 #include "FastExplore.h"
 #include "FastGraph.h"
+#include "FastImageBytes.h"
 #include "FastRegisters.h"
 #include "FastValue.h"
 #include "FastWalk.h"
@@ -554,10 +555,20 @@ int run() {
   const libc::NoReturnTargetIndex NoReturn(Image);
   const RegisterModel Registers = registerModel(Image);
   FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
+                   Registers.InstructionFollowers, Registers.GuardFlags,
+                   Registers.GuardFlagsEnd);
   ExploredFunction Function;
   FunctionGraph Graph;
   ValueGraph Values;
   BlockEvaluator Evaluator(Registers, Values);
+  // The constants a machine keeps among its code are read as the route
+  // reads them.
+  const std::vector<va_t> RelocatedAt = Registers.ReadsLiteralsAmongCode
+                                            ? relocatedAddresses(Image)
+                                            : std::vector<va_t>();
+  if (Registers.ReadsLiteralsAmongCode)
+    Evaluator.setLiterals(&Image, RelocatedAt);
   FunctionBody Body;
   Counts Total;
   uint64_t Evaluated = 0, Refused = 0;

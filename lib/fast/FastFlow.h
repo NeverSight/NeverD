@@ -91,6 +91,14 @@ public:
   /// The tracked index of \p Cell, or a value of 64 or more.
   unsigned indexOf(uint32_t Cell) const { return CellIndex[Cell]; }
 
+  /// Whether statement \p Index of the body stores an argument, as the
+  /// function was passed it, into a slot of the frame that nothing reads
+  /// and whose address goes nowhere: where the register model says
+  /// compilers do that for the room, the store reads nothing.
+  bool storesUnread(size_t Index) const {
+    return Index < UnreadStore.size() && UnreadStore[Index];
+  }
+
   const CallFacts *facts() const { return Facts; }
   /// The arguments statement \p S passes. Where the convention pads before
   /// an argument of two registers, the padding of a call whose callee does
@@ -132,7 +140,8 @@ public:
     switch (S.Kind) {
     case StatementKind::Store:
       Visit(S.A);
-      Visit(S.B);
+      if (!storesUnread(static_cast<size_t>(&S - Body.Statements.data())))
+        Visit(S.B);
       break;
     case StatementKind::Intrinsic:
     case StatementKind::Atomic:
@@ -178,6 +187,10 @@ private:
   static constexpr uint8_t Untracked = 0xFE;
 
   unsigned track(uint32_t Cell);
+  /// Finds the stores storesUnread() answers for, from the reads counted
+  /// with every store taken to read what it stores; false when there are
+  /// none.
+  bool findUnreadStores(const FunctionGraph &Graph, const FunctionBody &Body);
 
   const RegisterModel &Registers;
   const ValueGraph &Values;
@@ -212,6 +225,10 @@ private:
   std::vector<uint64_t> Reads;
   std::vector<uint64_t> Writes;
   std::vector<uint64_t> CallWrites;
+  /// By statement: what storesUnread() answers; and, by value, how
+  /// findUnreadStores() found it read.
+  std::vector<uint8_t> UnreadStore;
+  std::vector<uint8_t> Used;
 };
 
 } // namespace neverd::fast

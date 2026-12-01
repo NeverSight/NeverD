@@ -142,6 +142,49 @@ static void machine_setup_(void) {
   uc_reg_write(uc_, UC_ARM64_REG_CPACR_EL1, &control);
 }
 """
+ARM_EMULATOR = r"""
+#define MACHINE_ARCH UC_ARCH_ARM
+#define MACHINE_MODE UC_MODE_ARM
+static const int arguments_[] = {UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+                                 UC_ARM_REG_R3};
+#define RESULT_REGISTER UC_ARM_REG_R0
+#define SECOND_REGISTER UC_ARM_REG_R1
+#define FLOAT_REGISTER UC_ARM_REG_D0
+#define STACK_REGISTER UC_ARM_REG_SP
+#define COUNTER_REGISTER UC_ARM_REG_PC
+#define THREAD_REGISTER UC_ARM_REG_C13_C0_3
+#define LINK_REGISTER UC_ARM_REG_LR
+#define RESULT_IN_FIRST_ARGUMENT 1
+/* The functions of Thumb code, by their address in the image and ascending,
+   as the image's symbols tell them: one is entered at its address with the
+   lowest bit set. The list ends with a zero that is not part of it. */
+static const uint32_t thumb_[] = {@THUMB@ 0};
+extern uint64_t BASE_;
+static uint64_t machine_entry_(uint64_t target) {
+  const uint64_t address = target - BASE_;
+  size_t low = 0, high = sizeof thumb_ / sizeof thumb_[0] - 1;
+  while (low < high) {
+    const size_t middle = (low + high) / 2;
+    if (thumb_[middle] < address)
+      low = middle + 1;
+    else
+      high = middle;
+  }
+  return low < sizeof thumb_ / sizeof thumb_[0] - 1 && thumb_[low] == address
+             ? target | 1
+             : target;
+}
+#define MACHINE_ENTRY(target) machine_entry_(target)
+static void machine_setup_(void) {
+  /* Floating-point and vector instructions run rather than trap. */
+  uint32_t control = 0;
+  uc_reg_read(uc_, UC_ARM_REG_C1_C0_2, &control);
+  control |= 0xfu << 20;
+  uc_reg_write(uc_, UC_ARM_REG_C1_C0_2, &control);
+  control = 0x40000000;
+  uc_reg_write(uc_, UC_ARM_REG_FPEXC, &control);
+}
+"""
 RISCV_EMULATOR = r"""
 #define MACHINE_ARCH UC_ARCH_RISCV
 #define MACHINE_MODE UC_MODE_RISCV@BITS@
@@ -182,9 +225,14 @@ RISCV64 = Machine(
 RISCV32 = Machine(
     "32-bit RISC-V", ["a%d" % n for n in range(8)], (), r"f[ast]\d+",
     relocations=(3, 1, 5, 1), emulator=RISCV_EMULATOR, bits=32)
+# Relocations carry no addend; a slot of data is relocated by its own type.
+ARM = Machine(
+    "ARM", ["r0", "r1", "r2", "r3"], ("n", "z", "c", "v"),
+    r"[dsq]\d+(_\d+)?", relocations=(23, 21, 22, 2), emulator=ARM_EMULATOR,
+    bits=32)
 # By the ELF header's machine number and the width of its addresses.
 MACHINES = {(62, 64): X86_64, (183, 64): AARCH64, (243, 64): RISCV64,
-            (243, 32): RISCV32}
+            (243, 32): RISCV32, (40, 32): ARM}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"
@@ -719,7 +767,10 @@ static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
   uc_reg_write(uc_, STACK_REGISTER, &sp);
   blocks_ = 0;
   emulating_ = 1;
-  uc_err err = uc_emu_start(uc_, target, RETURN_AT, 0, 0);
+#ifndef MACHINE_ENTRY
+#define MACHINE_ENTRY(target) (target)
+#endif
+  uc_err err = uc_emu_start(uc_, MACHINE_ENTRY(target), RETURN_AT, 0, 0);
   emulating_ = 0;
   /* The stack is clear again for the next call, wherever this one ended. */
   clear_below_(uc_);
@@ -1411,6 +1462,31 @@ def read_elf(path):
     return machine, slots
 
 
+def thumb_functions(path):
+    """The addresses of the functions of Thumb code a 32-bit ARM ELF image
+    has symbols for, ascending: such a symbol's value has its lowest bit
+    set. Empty for any other image."""
+    with open(path, "rb") as source:
+        data = source.read()
+    if data[:6] != b"\x7fELF\x01\x01" or \
+            struct.unpack_from("<H", data, 18)[0] != 40:
+        return []
+    table = struct.unpack_from("<I", data, 32)[0]
+    entry, count = struct.unpack_from("<HH", data, 46)
+    found = set()
+    for index in range(count):
+        kind, _, _, offset, size, _, _, _, each = struct.unpack_from(
+            "<IIIIIIIII", data, table + index * entry + 4)
+        # A symbol table, of the file or of what it exports.
+        if kind not in (2, 11) or each < 16:
+            continue
+        for at in range(offset, offset + size - 15, each):
+            _, value, _, info, _, _ = struct.unpack_from("<IIIBBH", data, at)
+            if info & 0xf == 2 and value & 1:
+                found.add(value & ~1)
+    return sorted(found)
+
+
 def image_names(image, funcs, text):
     """Names the text may call: function name -> entry, and the imports."""
     names = {f.name: f.addr for f in funcs}
@@ -1522,7 +1598,8 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
             ("DATA_SLOT", str(machine.relocations[1])),
             ("CALL_SLOT", str(machine.relocations[2])),
             ("ABSOLUTE", str(machine.relocations[3])),
-            ("BITS", str(machine.bits))):
+            ("BITS", str(machine.bits)),
+            ("THUMB", "".join("0x%x, " % a for a in thumb_functions(image)))):
         harness = harness.replace("@%s@" % key, value)
     source = os.path.join(work, "run.c")
     with open(source, "w") as out:

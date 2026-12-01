@@ -151,6 +151,13 @@ ArgumentShape FunctionFlow::parameters(const FunctionGraph &Graph) const {
   for (unsigned I = 0; I < Registers.IntegerArguments.size(); ++I)
     if (liveIn(Graph.Entry, Registers.IntegerArguments[I]))
       Shape.Integers = I + 1;
+  // The padding before an argument of two registers the function names:
+  // an odd cell it does not read, below one it does.
+  if (Registers.PadsNamedArgumentPairs)
+    for (unsigned I = 1; I + 1 < Shape.Integers; I += 2)
+      if (!liveIn(Graph.Entry, Registers.IntegerArguments[I]) &&
+          liveIn(Graph.Entry, Registers.IntegerArguments[I + 1]))
+        Shape.Skipped |= uint8_t(1) << I;
   for (unsigned I = 0; I < Registers.FloatArguments.size(); ++I)
     if (liveIn(Graph.Entry, Registers.FloatArguments[I]))
       Shape.Floats = I + 1;
@@ -193,6 +200,105 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
       !writtenBefore(S.Block, Registers.IntegerResult))
     return true;
   return FloatUnread[S.Block] && !IntegerUnread[S.Block];
+}
+
+bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
+                                    const FunctionBody &Body) {
+  // The stores of an argument cell's incoming value into the frame: where
+  // each goes and which statement it is.
+  struct Candidate {
+    int64_t Offset;
+    unsigned Size;
+    uint32_t Statement;
+  };
+  llvm::SmallVector<Candidate, 8> Candidates;
+  const auto IsArgument = [&](uint32_t Cell) {
+    return llvm::is_contained(Registers.IntegerArguments, Cell) ||
+           llvm::is_contained(Registers.FloatArguments, Cell);
+  };
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount; ++I) {
+      const Statement &S = Body.Statements[I];
+      if (S.Kind != StatementKind::Store || S.Space != 0 ||
+          !Values.isStack(S.A))
+        continue;
+      const ValueNode &Stored = Values.node(S.B);
+      if (Stored.Kind == ValueKind::Entry && Stored.B == Id &&
+          S.Size == Registers.cellBytes(Stored.A) && IsArgument(Stored.A) &&
+          !writtenOnEntry(Id, Stored.A))
+        Candidates.push_back({Values.stackOffset(S.A), S.Size, I});
+    }
+  }
+  if (Candidates.empty())
+    return false;
+  // What something reads, as the reads just counted have it: a statement,
+  // a register a later block reads, or a value that is itself read. A
+  // register given back what was stored, where nothing reads it after, is
+  // none of these. Bit 0: read as a value. Bit 1: read as the address of
+  // a load or a store.
+  const size_t Nodes = Values.size();
+  Used.assign(Nodes, 0);
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (const Statement &S : Body.statements(B)) {
+      if (S.Kind == StatementKind::Store) {
+        Used[S.A] |= 2;
+        Used[S.B] |= 1;
+        continue;
+      }
+      forEachUse(Body, S, [&](Value V) { Used[V] |= 1; });
+    }
+    // The stack pointer is an address of the frame wherever it is read.
+    for (const CellValue &Out : Body.outs(B))
+      if (Out.Cell != Registers.StackPointer && liveOut(Id, Out.Cell))
+        Used[Out.V] |= 1;
+  }
+  for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+    if (!Used[V])
+      continue;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Used[N.A] |= 2;
+      break;
+    case ValueKind::Operation:
+      Used[N.A] |= 1;
+      Used[N.B] |= 1;
+      Used[N.C] |= 1;
+      break;
+    case ValueKind::Piece:
+      Used[N.A] |= 1;
+      Used[N.B] |= 1;
+      break;
+    default:
+      break;
+    }
+  }
+  // A slot something reads, or whose address is a value of its own, is no
+  // such store's.
+  const auto Spoil = [&](int64_t Offset, unsigned Size) {
+    llvm::erase_if(Candidates, [&](const Candidate &C) {
+      return Offset < C.Offset + int64_t(C.Size) &&
+             C.Offset < Offset + int64_t(Size);
+    });
+  };
+  for (Value V = 1; V < Nodes && !Candidates.empty(); ++V) {
+    if (!Used[V])
+      continue;
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A))
+      Spoil(Values.stackOffset(N.A), N.Size);
+    if ((Used[V] & 1) && Values.isStack(V))
+      Spoil(Values.stackOffset(V), 1);
+  }
+  if (Candidates.empty())
+    return false;
+  UnreadStore.assign(Body.Statements.size(), 0);
+  for (const Candidate &C : Candidates)
+    UnreadStore[C.Statement] = 1;
+  return true;
 }
 
 void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
@@ -349,17 +455,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     }
   }
 
-  // What each block's statements read, whatever is live after it.
-  Reads.assign(Blocks, 0);
-  for (uint32_t Id : Graph.Order) {
-    uint64_t Mask = 0;
-    for (const Statement &S : Body.statements(Body.Blocks[Id]))
-      forEachUse(Body, S, [&](Value V) { Mask |= Leaves[V]; });
-    Reads[Id] = Mask;
-  }
-
-  LiveOut.assign(Blocks, 0);
-  LiveIn.assign(Blocks, 0);
+  UnreadStore.clear();
   Last.assign(Blocks, 0);
   for (uint32_t Id : Graph.Order) {
     bool Followed = false;
@@ -372,34 +468,51 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
                        Statements.back().Kind == StatementKind::ComputedJump &&
                        Statements.back().Jump == JumpKind::Unresolved);
   }
-  for (bool Changed = true; Changed;) {
-    Changed = false;
-    for (uint32_t Id : llvm::reverse(Graph.Order)) {
-      const Block &G = Graph.Blocks[Id];
-      const BlockBody &B = Body.Blocks[Id];
-      uint64_t Out = 0;
-      Graph.forEachSuccessor(G, [&](uint32_t S) { Out |= LiveIn[S]; });
-      // A computed jump whose destinations are unknown may go to code that
-      // reads anything.
-      const llvm::ArrayRef<Statement> Statements = Body.statements(B);
-      if (!Statements.empty() &&
-          Statements.back().Kind == StatementKind::ComputedJump &&
-          Statements.back().Jump == JumpKind::Unresolved)
-        Out = ~uint64_t(0);
-      uint64_t In = Reads[Id];
-      uint64_t Defined = Writes[Id];
-      for (const CellValue &Value : Body.outs(B))
-        if (const unsigned Index = CellIndex[Value.Cell];
-            Index < 64 && ((Out >> Index) & 1))
-          In |= Leaves[Value.V];
-      Defined |= CallWrites[Id];
-      In |= Out & ~Defined;
-      if (Out != LiveOut[Id] || In != LiveIn[Id]) {
-        LiveOut[Id] = Out;
-        LiveIn[Id] = In;
-        Changed = true;
+  // What is read, with every store taken to read what it stores; and once
+  // more where that shows a store of an argument to be one nothing reads.
+  for (bool Again = true; Again;) {
+    // What each block's statements read, whatever is live after it.
+    Reads.assign(Blocks, 0);
+    for (uint32_t Id : Graph.Order) {
+      uint64_t Mask = 0;
+      for (const Statement &S : Body.statements(Body.Blocks[Id]))
+        forEachUse(Body, S, [&](Value V) { Mask |= Leaves[V]; });
+      Reads[Id] = Mask;
+    }
+
+    LiveOut.assign(Blocks, 0);
+    LiveIn.assign(Blocks, 0);
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      for (uint32_t Id : llvm::reverse(Graph.Order)) {
+        const Block &G = Graph.Blocks[Id];
+        const BlockBody &B = Body.Blocks[Id];
+        uint64_t Out = 0;
+        Graph.forEachSuccessor(G, [&](uint32_t S) { Out |= LiveIn[S]; });
+        // A computed jump whose destinations are unknown may go to code
+        // that reads anything.
+        const llvm::ArrayRef<Statement> Statements = Body.statements(B);
+        if (!Statements.empty() &&
+            Statements.back().Kind == StatementKind::ComputedJump &&
+            Statements.back().Jump == JumpKind::Unresolved)
+          Out = ~uint64_t(0);
+        uint64_t In = Reads[Id];
+        uint64_t Defined = Writes[Id];
+        for (const CellValue &Value : Body.outs(B))
+          if (const unsigned Index = CellIndex[Value.Cell];
+              Index < 64 && ((Out >> Index) & 1))
+            In |= Leaves[Value.V];
+        Defined |= CallWrites[Id];
+        In |= Out & ~Defined;
+        if (Out != LiveOut[Id] || In != LiveIn[Id]) {
+          LiveOut[Id] = Out;
+          LiveIn[Id] = In;
+          Changed = true;
+        }
       }
     }
+    Again = Registers.PushesUnreadArguments && UnreadStore.empty() &&
+            findUnreadStores(Graph, Body);
   }
   Analyzed = true;
 }

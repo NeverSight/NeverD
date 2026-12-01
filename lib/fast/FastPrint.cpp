@@ -632,6 +632,33 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     return T;
   };
   const unsigned Natural = naturalBytes(N.Size);
+  // C leaves a shift by the width it computes in, or by more, undefined,
+  // where the operation leaves nothing of the value, or only its sign.
+  // Below that width the two agree, also for a value narrower than C
+  // computes in. A count that is not known to be smaller is tested first:
+  // the text says "count < width ? " before the shift, and this says
+  // whether it did.
+  const unsigned Width = Natural * 8u;
+  const auto CountBelowWidth = [&] {
+    if (Values.isConstant(N.B))
+      return Values.constantBits(N.B) < Width;
+    const ValueNode &Count = Values.node(N.B);
+    if (Count.Kind != ValueKind::Operation || Count.Opcode != NdOp::INT_AND)
+      return false;
+    for (Value Side : {Count.A, Count.B})
+      if (Values.isConstant(Side) && Values.constantBits(Side) < Width)
+        return true;
+    return false;
+  };
+  const auto Tested = [&] {
+    if (CountBelowWidth())
+      return false;
+    operand(N.B, PrecRelational + 1, Need::Zero);
+    Out->append(" < ");
+    decimal(Width);
+    Out->append(" ? ");
+    return true;
+  };
   switch (N.Opcode) {
   case NdOp::INT_ADD: {
     // Adding a constant with its top bit set reads as a subtraction.
@@ -680,7 +707,9 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     return Close(Wrapped, PrecMultiplicative, T);
   }
   case NdOp::INT_LEFT: {
-    const bool Wrapped = Open(PrecShift);
+    const unsigned Prec = CountBelowWidth() ? PrecShift : PrecTernary;
+    const bool Wrapped = Open(Prec);
+    const bool Guarded = Tested();
     const size_t At = Out->size();
     Shown T = value(N.A, PrecShift);
     // C shifts in the left operand's type alone.
@@ -688,10 +717,14 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
       T = cast(At, Out->size(), N.Size, false, T);
     Out->append(" << ");
     operand(N.B, PrecShift + 1, Need::Zero);
-    return Close(Wrapped, PrecShift, Computed(T));
+    if (Guarded)
+      Out->append(" : 0");
+    return Close(Wrapped, Prec, Computed(T));
   }
   case NdOp::INT_RIGHT: {
-    const bool Wrapped = Open(PrecShift);
+    const unsigned Prec = CountBelowWidth() ? PrecShift : PrecTernary;
+    const bool Wrapped = Open(Prec);
+    const bool Guarded = Tested();
     const size_t At = Out->size();
     Shown T = operand(N.A, PrecShift, Need::Zero);
     // A narrower type shifts to the same number while the count stays
@@ -701,14 +734,30 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
       T = cast(At, Out->size(), N.Size, false, T);
     Out->append(" >> ");
     operand(N.B, PrecShift + 1, Need::Zero);
+    if (Guarded)
+      Out->append(" : 0");
     T.Ext = Extension::Zero;
-    return Close(Wrapped, PrecShift, T);
+    return Close(Wrapped, Prec, T);
   }
   case NdOp::INT_ASHR: {
     const bool Wrapped = Open(PrecShift);
     Shown T = operand(N.A, PrecShift, Need::SignedWide);
     Out->append(" >> ");
-    operand(N.B, PrecShift + 1, Need::Zero);
+    if (CountBelowWidth()) {
+      operand(N.B, PrecShift + 1, Need::Zero);
+    } else {
+      // Past the width nothing is left but the sign, as after a shift by
+      // one less than the width.
+      Out->push_back('(');
+      operand(N.B, PrecRelational + 1, Need::Zero);
+      Out->append(" < ");
+      decimal(Width);
+      Out->append(" ? ");
+      operand(N.B, PrecTernary + 1, Need::Zero);
+      Out->append(" : ");
+      decimal(Width - 1);
+      Out->push_back(')');
+    }
     T.Ext = Extension::Sign;
     return Close(Wrapped, PrecShift, T);
   }
@@ -1071,7 +1120,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
       }
   };
 
-  if (Saves[Index])
+  if (Saves[Index] || Flow->storesUnread(Index))
     return;
   switch (S.Kind) {
   case StatementKind::Store:
@@ -2406,6 +2455,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
     Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
     Takes.ResultAddress |= Known->Arguments.ResultAddress;
+    // What its callers leave out is what the facts say: a cell it passes
+    // on to a callee that reads it is not left out.
+    Takes.Skipped = Known->Arguments.Skipped;
   }
   // The address its result goes to comes first.
   if (Takes.ResultAddress)
@@ -2418,7 +2470,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Text.append(First ? "..." : ", ...");
   } else {
     for (unsigned I = 0; I < Takes.Integers; ++I)
-      Parameter(Registers.IntegerArguments[I]);
+      if (!((Takes.Skipped >> I) & 1))
+        Parameter(Registers.IntegerArguments[I]);
     for (unsigned I = 0; I < Takes.Floats; ++I)
       Parameter(Registers.FloatArguments[I]);
   }

@@ -19,6 +19,7 @@
 #include "FastExplore.h"
 #include "FastFlow.h"
 #include "FastGraph.h"
+#include "FastImageBytes.h"
 #include "FastJumps.h"
 #include "FastPrint.h"
 #include "FastRegisters.h"
@@ -83,6 +84,10 @@ struct Summary {
   uint64_t Writes = 0;
   bool CallsUnknown = false;
   bool Read = false;
+  /// It was not read because its walk failed. The walk of a function runs
+  /// on past a call that is not yet known never to return, into whatever
+  /// follows the call, which need not be code.
+  bool WalkFailed = false;
   bool MayReturn = true;
   /// It may return, but only by a path through a call of itself: once
   /// that call is taken never to return, nothing of it does. Then it never
@@ -105,7 +110,12 @@ public:
         Printer(Image, Registers, Values, Names) {
     Explorer.setAlsoNeverReturn(&NeverReturns);
     Explorer.setImportStubs(Names.ImportStubs);
+    Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
+                     Registers.InstructionFollowers, Registers.GuardFlags,
+                     Registers.GuardFlagsEnd);
     Evaluator.setImportSlots(&Names.Imports);
+    if (Registers.ReadsLiteralsAmongCode)
+      Evaluator.setLiterals(&Image, Names.RelocatedAt);
     Evaluator.setOtherFunctions(&Names.Functions, Names.ImportStubs);
     Explorer.setUnfollowedRegisters(Registers.UnfollowedBegin,
                                     Registers.UnfollowedEnd);
@@ -116,6 +126,9 @@ public:
   /// callees. False with refusal() set when the route does not take it.
   bool read(va_t Entry, const CallFacts &Facts);
   const std::string &refusal() const { return Function.Refusal; }
+  /// Whether the last read failed in the walk, before any value was
+  /// derived.
+  bool walkFailed() const { return WalkFailed; }
   void summarize(const CallFacts &Facts, Summary &Out);
   /// Whether no path of the function returns once a call of itself is
   /// taken to end its path, and it has such a call.
@@ -156,6 +169,7 @@ private:
   /// The calls through a register of the function being read that the walk
   /// ends a path at, by the address of their instruction.
   std::vector<va_t> EndingCalls;
+  bool WalkFailed = false;
   /// For returnsOnlyThroughItself: the blocks reached, and those whose
   /// successors are still to be reached.
   std::vector<uint8_t> Reached;
@@ -166,6 +180,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
   EndingCalls.clear();
   Explorer.setEndingCalls(EndingCalls);
   Explorer.explore(Entry, Function);
+  WalkFailed = !Function.Refusal.empty();
   if (Function.Refusal.empty() && Function.UsesUnfollowed)
     Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
   // Read the function, say what its computed jumps are, read the code its
@@ -187,6 +202,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
       llvm::sort(EndingCalls);
       Explorer.setEndingCalls(EndingCalls);
       Explorer.explore(Entry, Function);
+      WalkFailed = !Function.Refusal.empty();
       if (Function.Refusal.empty() && Function.UsesUnfollowed)
         Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
       CaseTargets.clear();
@@ -226,6 +242,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
     }
     CaseTargets.swap(NewCases);
     Explorer.extend(Function, NewTargets);
+    WalkFailed = !Function.Refusal.empty();
   }
   return false;
 }
@@ -522,7 +539,47 @@ void Worker::walk(std::string &Text) const {
   Text = "F " + llvm::utohexstr(Function.Entry) + "\n";
   for (va_t Address : Function.ExceptionEntries)
     Text += "E " + llvm::utohexstr(Address) + "\n";
-  for (const ExploredInstruction &Insn : Function.Instructions) {
+  const auto Cases = [&](va_t Jump) -> const std::vector<va_t> * {
+    for (const auto &[At, Targets] : CaseTargets)
+      if (At == Jump)
+        return &Targets;
+    return nullptr;
+  };
+  // A machine instruction that runs under a condition, at \p Address, of
+  // which \p Part is what runs: it leads past itself where the condition
+  // fails, and wherever that part leads on its own. A jump the walk gave
+  // the part, to the next part that runs with it, is not the machine's.
+  const auto Conditional = [&](va_t Address, const ExploredInstruction &Part) {
+    const std::string Next = llvm::utohexstr(Part.Address + Part.Size);
+    Text += "I " + llvm::utohexstr(Address) + " ";
+    const std::vector<va_t> *Table =
+        Part.Leaves == Transfer::IndirectJump ? Cases(Part.Address) : nullptr;
+    if (Table) {
+      Text += "X - " + Next + " - table";
+      for (va_t Target : *Table)
+        Text += " " + llvm::utohexstr(Target);
+      Text += " " + Next;
+    } else if ((Part.Leaves == Transfer::Jump ||
+                Part.Leaves == Transfer::ConditionalJump) &&
+               !Part.Threaded && Part.Target != InvalidVA) {
+      Text += "C " + llvm::utohexstr(Part.Target) + " " + Next +
+              (Part.LeavesFunction ? " L" : " -");
+    } else {
+      Text += "N - " + Next + (Part.Calls ? " c" : " -");
+    }
+    Text += "\n";
+  };
+  for (size_t I = 0; I != Function.Instructions.size(); ++I) {
+    const ExploredInstruction &Insn = Function.Instructions[I];
+    if (Insn.GuardsNext && I + 1 != Function.Instructions.size()) {
+      // One machine instruction in two parts.
+      Conditional(Insn.Address, Function.Instructions[++I]);
+      continue;
+    }
+    if (Insn.Joined) {
+      Conditional(Insn.Address, Insn);
+      continue;
+    }
     Text += "I " + llvm::utohexstr(Insn.Address) + " ";
     Text += "NJCXRS"[static_cast<unsigned>(Insn.Leaves)];
     Text += " " +
@@ -541,16 +598,13 @@ void Worker::walk(std::string &Text) const {
     if (Text.size() == Marks)
       Text += '-';
     if (Insn.Leaves == Transfer::IndirectJump) {
-      bool Table = false;
-      for (const auto &[Jump, Targets] : CaseTargets)
-        if (Jump == Insn.Address) {
-          Table = true;
-          Text += " table";
-          for (va_t Target : Targets)
-            Text += " " + llvm::utohexstr(Target);
-        }
-      if (!Table)
+      if (const std::vector<va_t> *Table = Cases(Insn.Address)) {
+        Text += " table";
+        for (va_t Target : *Table)
+          Text += " " + llvm::utohexstr(Target);
+      } else {
         Text += " tail";
+      }
     }
     Text += "\n";
   }
@@ -592,6 +646,7 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
       {Arch::X64, "x86-64", BinaryFormat::ELF, "ELF"},
       {Arch::X64, "x86-64", BinaryFormat::COFF, "PE"},
       {Arch::AArch64, "AArch64", BinaryFormat::ELF, "ELF"},
+      {Arch::ARM, "ARM", BinaryFormat::ELF, "ELF"},
       {Arch::RISCV32, "RISC-V", BinaryFormat::ELF, "ELF"},
       {Arch::RISCV32D, "RISC-V", BinaryFormat::ELF, "ELF"},
       {Arch::RISCV64, "RISC-V", BinaryFormat::ELF, "ELF"},
@@ -711,17 +766,11 @@ llvm::Error run(const BinaryImage &Image,
   llvm::sort(Names.ImportStubs);
   // Where the loader's reads of immutable memory do not take the image's
   // machine, the route reads a jump table's offsets itself and has to know
-  // where the loader relocates.
-  if (!supportsImmutableImageReads(Image)) {
-    Names.ReadsOwnTables = true;
-    Names.RelocatedAt.reserve(Image.Relocations.size() +
-                              Image.BaseRelocations.size());
-    for (const RelocationEntry &Entry : Image.Relocations)
-      Names.RelocatedAt.push_back(Entry.Address);
-    for (const BaseRelocation &Entry : Image.BaseRelocations)
-      Names.RelocatedAt.push_back(Entry.Address);
-    llvm::sort(Names.RelocatedAt);
-  }
+  // where the loader relocates; so it does to read the constants a machine
+  // keeps among its code.
+  Names.ReadsOwnTables = !supportsImmutableImageReads(Image);
+  if (Names.ReadsOwnTables || Registers.ReadsLiteralsAmongCode)
+    Names.RelocatedAt = relocatedAddresses(Image);
   // What the C library declares for the imports. A stub that is not one of
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);
@@ -786,10 +835,12 @@ llvm::Error run(const BinaryImage &Image,
                    NeverReturns);
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
             const size_t I = Todo[Slot];
-            if (W.read(Entries[I], Facts))
+            if (W.read(Entries[I], Facts)) {
               W.summarize(Facts, Summaries[I]);
-            else
+            } else {
               Summaries[I] = Summary();
+              Summaries[I].WalkFailed = W.walkFailed();
+            }
           }
         },
         fast::limits::kMinParallelFunctions);
@@ -813,8 +864,11 @@ llvm::Error run(const BinaryImage &Image,
     llvm::sort(Found);
     Todo.clear();
     TodoWeight.clear();
+    // A function whose walk failed is read again too: it may have failed
+    // past a call of one of those found.
     for (size_t I = 0; I < Count; ++I)
-      if (llvm::any_of(Summaries[I].Callees, [&](va_t Callee) {
+      if (Summaries[I].WalkFailed ||
+          llvm::any_of(Summaries[I].Callees, [&](va_t Callee) {
             return std::binary_search(Found.begin(), Found.end(), Callee);
           })) {
         Todo.push_back(I);
@@ -865,6 +919,9 @@ llvm::Error run(const BinaryImage &Image,
         const ArgumentShape &Own = Shape[SameName[I]];
         if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
             Shape[I].ResultAddress < Own.ResultAddress) {
+          // The stub only jumps there: what the definition leaves out it
+          // leaves out.
+          Shape[I].Skipped = Own.Skipped;
           Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
           Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
           Shape[I].ResultAddress |= Own.ResultAddress;
@@ -892,11 +949,21 @@ llvm::Error run(const BinaryImage &Image,
         // The cells past the named ones are the variable arguments.
         if (SavesAll[I])
           continue;
-        for (unsigned P = 0; P < Callee.Integers && P < 8; ++P)
-          if (((F.Positions >> P) & 1) && Shape[I].Integers < P + 1) {
+        // A cell the callee reads and the function passes on as it was
+        // passed is one the function takes, also where its own reads
+        // left it out as padding.
+        for (unsigned P = 0; P < Callee.Integers && P < 8; ++P) {
+          if (!((F.Positions >> P) & 1) || ((Callee.Skipped >> P) & 1))
+            continue;
+          if (Shape[I].Integers < P + 1) {
             Shape[I].Integers = P + 1;
             Changed = true;
           }
+          if ((Shape[I].Skipped >> P) & 1) {
+            Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
+            Changed = true;
+          }
+        }
         for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
           if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
             Shape[I].Floats = P + 1;

@@ -98,6 +98,11 @@ struct RegisterModel {
   /// Cells that carry integer and floating arguments, in order.
   llvm::SmallVector<uint32_t, 8> IntegerArguments;
   llvm::SmallVector<uint32_t, 8> FloatArguments;
+  /// Compilers store an argument register they have no use for in the
+  /// frame, to keep the stack aligned or to make room there. A store of an
+  /// argument as it was passed, into a slot of the frame nothing reads, is
+  /// then no read of the argument, and is not written.
+  bool PushesUnreadArguments = false;
   /// The caller keeps room on its stack for the arguments it passes in
   /// registers, and a function with a variable argument list puts them
   /// there: such a function has no save area in a frame of its own.
@@ -108,6 +113,10 @@ struct RegisterModel {
   /// that sets the two registers after an odd one it did not set is then
   /// taken to leave that one out.
   bool PadsArgumentPairs = false;
+  /// The same holds of the arguments a function names, not only of the
+  /// variable ones: a function that reads an argument register and not the
+  /// odd one before it does not take that one, and nothing passes it.
+  bool PadsNamedArgumentPairs = false;
   /// Cells that carry a result: the integer one, its second half and the
   /// floating one. UINT32_MAX where the convention has none.
   uint32_t IntegerResult = UINT32_MAX;
@@ -123,6 +132,18 @@ struct RegisterModel {
   /// The low bits a jump through a register clears in the address it goes
   /// to: a destination with them masked off is the destination.
   uint64_t JumpClears = 0;
+  /// How the walk reads the machine's code: FunctionExplorer::setWalk()
+  /// says what each of these is.
+  bool ModeByAddress = false;
+  bool GuardsInstructions = false;
+  unsigned (*InstructionFollowers)(InstructionMode Mode, const uint8_t *Bytes,
+                                   unsigned Size) = nullptr;
+  uint64_t GuardFlags = 0;
+  uint64_t GuardFlagsEnd = 0;
+  /// The code keeps constants among its instructions and reads them by
+  /// their address: such a read, of bytes the image never changes, is the
+  /// bytes.
+  bool ReadsLiteralsAmongCode = false;
   /// Reads the destination of a computed jump, a value of
   /// \p AddressBytes, as one of the forms the architecture's compilers
   /// give a jump through a table.
@@ -204,11 +225,16 @@ inline Value jumpTarget(const ValueGraph &Values,
 /// The cells of each architecture's register file.
 RegisterModel x86RegisterModel(const BinaryImage &Image);
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
+RegisterModel armRegisterModel(const BinaryImage &Image);
+unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
+                                 unsigned Size);
 RegisterModel riscvRegisterModel(const BinaryImage &Image);
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                            Value Destination, JumpTableShape &Shape);
+bool matchARMJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                       Value Destination, JumpTableShape &Shape);
 bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape);
 IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,

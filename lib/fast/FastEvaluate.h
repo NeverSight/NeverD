@@ -242,6 +242,15 @@ public:
     ImportSlots = Slots;
   }
 
+  /// The image, and every address the loader writes at when it relocates
+  /// it, ascending, for a model that reads constants kept among the code:
+  /// a read at a constant address of bytes the image never changes is
+  /// then their value.
+  void setLiterals(const BinaryImage *Image, llvm::ArrayRef<va_t> RelocatedAt) {
+    LiteralImage = Image;
+    LiteralRelocations = RelocatedAt;
+  }
+
   /// The entries of the image's functions, by address, and the stubs of
   /// its imports, ascending: a jump to the constant address of one leaves
   /// the function.
@@ -320,6 +329,8 @@ private:
 
   const CallFacts *Facts = nullptr;
   const llvm::DenseMap<va_t, std::string> *ImportSlots = nullptr;
+  const BinaryImage *LiteralImage = nullptr;
+  llvm::ArrayRef<va_t> LiteralRelocations;
   const llvm::DenseMap<va_t, std::string> *FunctionEntries = nullptr;
   llvm::ArrayRef<va_t> ImportStubs;
   /// Whether \p Address starts a function other than the one evaluated.

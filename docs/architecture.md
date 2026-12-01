@@ -15302,8 +15302,8 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked AArch64 or RISC-V ELF image,
-for reading; other architectures, other formats and relocatable
+linked x86-64 ELF or PE image, or of a linked AArch64, 32-bit ARM or RISC-V
+ELF image, for reading; other architectures, other formats and relocatable
 objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
@@ -15329,8 +15329,8 @@ widths. `lib/fast` owns everything after LowIR, and
 
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
-file cut into cells as wide as its registers, four bytes on 32-bit RISC-V
-and eight elsewhere, bound to the convention of `TargetRegInfo`, with the
+file cut into cells as wide as its registers, four bytes on 32-bit ARM and
+32-bit RISC-V and eight elsewhere, bound to the convention of `TargetRegInfo`, with the
 link register where a call leaves its return address in one and the register
 that carries the address of a result where the convention keeps one for that
 (AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
@@ -15342,9 +15342,42 @@ heading. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses. And where the
 stack protector's value is: an address of a memory address space on x86-64,
-a variable of another image on AArch64 and RISC-V. A RISC-V jump through a
-register goes to the address without its lowest bit; the statement keeps the
-masked value, and the text and the matching of forms look through the mask.
+a variable of another image on AArch64, ARM and RISC-V. A RISC-V jump
+through a register goes to the address without its lowest bit, and so does an
+ARM one; the statement keeps the masked value, and the text and the matching
+of forms look through the mask.
+
+32-bit ARM asks more of the walk, and its model says so. The image has ARM
+and Thumb code and says which an address is in, so each path of a walk starts
+by selecting the mode. The disassembler reads the instructions after a Thumb
+IT instruction in its light and keeps that state between calls: the walk
+decodes those instructions right after it and in order, refuses a function
+whose paths would not, and starts the decoder afresh after a walk that
+stopped among them. An instruction that runs under a condition is lifted as
+a jump over the rest of its own operations; the walk makes it two entries,
+the jump and what runs, and folds a jump under a condition into one
+conditional jump. Instructions right after one another under one condition
+or its opposite, while none of them changes the flags or calls, need one
+test: each part leads to the next that runs with it, and past the run where
+none does. An instruction lifted as a choice between a new value and the old
+one joins such a run, since it does nothing where its condition fails. The
+model also says that the code keeps constants among its instructions, so a
+read at a constant address of bytes the image never changes is their value,
+and a jump table may lie there; that an argument of two registers starts at
+an even one, named or not, so a function's heading and the calls of it leave
+out an odd register it does not read below one it does; and that a store of
+an argument, as passed, into a frame slot nothing reads is no read of the
+argument, since compilers push a register for the room alone.
+
+A shift by a count that is not known to be less than the width C computes in
+is written with a test of the count first, on every architecture: C leaves
+such a shift undefined, while the operation leaves nothing of the value, or
+only its sign. Only ARM shifts by a count its instruction does not mask.
+
+The first pass reads a function again when its walk failed and another
+function was found never to return: a walk runs on past a call that is not
+yet known to end its path, into whatever follows it, which on ARM is often
+the constants of the function.
 The table in
 `fastDecompileRefusal` lists each architecture with the formats read for it;
 adding a row there is the last step of adding an architecture, after the

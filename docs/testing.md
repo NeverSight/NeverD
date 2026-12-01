@@ -16028,11 +16028,16 @@ arguments begin, and a jump to a stub that is no function of the list; and
 on an image of 32-bit RISC-V code, registers written at their own width, a
 table of offsets as wide as an address, the same variadic save area, a call
 that leaves out the padding before an argument of two registers, and one that
-passes on an argument where that padding would be.
+passes on an argument where that padding would be. `FastARMTests.cpp` covers
+an image of ARM and Thumb code: a call and what it keeps, instructions under
+opposite conditions and under one condition as one test, a return under a
+condition, a constant and a jump table kept among the code, the padding
+before a named argument of two registers, a shift count that may reach the
+width, and a register pushed only for the room.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|RISCV)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|RISCV)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
@@ -16099,9 +16104,10 @@ tools/neverd-bench/fast_text_check.py image image.c
 tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
-The machine code of an x86-64 image runs on the processor. That of an AArch64
-or RISC-V image runs in the Unicorn emulator, and so does that of an x86-64
-image with
+The machine code of an x86-64 image runs on the processor. That of an
+AArch64, ARM or RISC-V image runs in the Unicorn emulator, where a function of
+Thumb code is entered as such when the image has a symbol for it, and so does
+that of an x86-64 image with
 `--emulate`, which checks the emulated run against the native one. The
 emulator is the one the semantic tests build:
 
