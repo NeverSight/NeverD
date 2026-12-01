@@ -24,6 +24,20 @@ add_custom_command(
   COMMENT "Generating Windows SDK ordinal import names"
   VERBATIM)
 
+set(NEVERD_OBJC_RECEIVERS "${CMAKE_CURRENT_BINARY_DIR}/ObjC/PackedReceiverDeclarations.inc")
+set(_neverd_receiver_inputs
+  "${CMAKE_CURRENT_SOURCE_DIR}/ObjC/ObjCIOSReceiverDeclarations.inc"
+  "${CMAKE_CURRENT_SOURCE_DIR}/ObjC/ObjCReceiverDeclarations.inc")
+add_custom_command(
+  OUTPUT "${NEVERD_OBJC_RECEIVERS}"
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/pack_objc_receiver_declarations.py"
+          "${NEVERD_OBJC_RECEIVERS}" ${_neverd_receiver_inputs}
+  DEPENDS "${PROJECT_SOURCE_DIR}/scripts/pack_objc_receiver_declarations.py" ${_neverd_receiver_inputs}
+  COMMENT "Packing Objective-C receiver declarations"
+  VERBATIM)
+set_property(SOURCE ObjC/ObjCReceiverDeclarations.cpp APPEND PROPERTY
+  INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/ObjC")
+
 # The fixed frame Windows x64 unwind codes record, which the lift's frame
 # proof and the output gate both read; it needs nothing of the loader.
 add_neverd_component_library(NeverDX64UnwindFrame
@@ -179,6 +193,7 @@ add_neverd_component_library(NeverDLoader
   ObjC/ObjCProtocols.cpp
   ObjC/ObjCProperties.cpp
   ObjC/ObjCReceiverDeclarations.cpp
+  "${NEVERD_OBJC_RECEIVERS}"
   ObjC/ObjCMetadataJSON.cpp
   ObjC/ObjCStorage.cpp
   ObjC/ObjCConstantStrings.cpp
