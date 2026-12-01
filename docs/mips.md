@@ -527,10 +527,23 @@ cover all three ABIs, o32 floating-point register modes, and both C++ unwinders.
 Another eight Release 2 boots cover Linux 4.19.249 at 4, 16 and 64 KiB and
 Linux 6.1.128 at 64 KiB. Two I6400 boots run the Release 6 programs on
 Linux 6.1.128 with 64 KiB pages. Four 32-bit Linux boots cover o32
-microMIPS Release 2 and Release 6 at 4 KiB in both byte orders. The 18
-full-system boots ran 740 processes from 230 distinct programs. Each boot
-read the page size from the guest auxiliary vector.
-[Retained r23 inputs](../scripts/fixtures/mips_relink/r23-originals.sha256).
+microMIPS Release 2 and Release 6 at 4 KiB in both byte orders. Two
+74Kf boots cover the 16 o32 MIPS16 typed-exception programs. Four
+supplemental microMIPS64 boots cover the remaining 106 programs on the
+Release 2 and Release 6 CPU models described below. Across these 24
+QEMU Malta boots all 352 distinct ELF files ran, with 862 expected
+process exits. Each boot read the page size from the guest auxiliary vector.
+[Retained r23 inputs](../scripts/fixtures/mips_relink/r23-originals.sha256)
+and [per-file hashes and kernel results](evidence/mips-elf-relink-r23-to-r24-linux.json).
+
+On the big-endian Octeon EBB7304 model, Linux 6.1.128 ran the same 51
+classic programs with both 8 and 32 KiB pages. With
+`CONFIG_MIPS_O32_FP64_SUPPORT=y`, all 51 reached their expected exits
+on each kernel. With that option disabled, the six o32 FP64 programs
+returned 185 on each kernel at the ordered or unordered floating-point
+comparison. These six are the original and both updates with either
+32-bit or 64-bit general-purpose registers. The other 45 passed on each
+kernel. The four boots used the same initramfs and firmware.
 
 The cross-object arithmetic programs exercise their own stack, function pointer, ELF
 global pointer, 64-bit data and arguments beyond the register argument area.
