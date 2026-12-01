@@ -1234,6 +1234,54 @@ Only a promotion of the call's own goes; a register the function reads
 anyway, one an earlier call promoted and any value a setup wrote stay, and
 the setup's reads count through the copies propagation leaves
 (`RDX = COPY t` read as `t + 8`).
+`modelCallStructReturn` takes a call's record fields from the reads in the
+blocks only the call's block enters too, past no other call and before the
+register is written again, the blocks its rewire already follows: there an
+integer register's only, since a scalar SSE write keeps a vector register's
+other lanes (`pinsrw xmm0, m, 0` past sqlite's `sqlite3ResultSetOfSelect`),
+and no store at the stack pointer, since a `push rdx` that aligns a later
+call's stack arguments (gawk's `fprintf` past its bucket search) stores
+whatever the register holds. The rewire gives the field to the PHIs of a
+join past any block of that chain, on the edge from it, as to those of the
+call block's own successors: rustc-demangle's `try_parse_uint` walks the
+pointer `trim_start_matches` returns in a loop entered two blocks past the
+call, whose join otherwise named a register version no write defines.
+LDC's `TypeInfo.opEquals` compares the second slice a virtual call returns
+in the block a branch on its length leads to, and printed a trap for its
+pointer. Reading past the block makes more callees pairs, Rust's
+`Option<&[u8]>` functions among them, whose `None` returns a zero pointer and
+leaves RDX as it came, on a return of its own or one the slice's path
+joins (`Path::_strip_prefix`). In an x86-64 run over the whole image
+(`PipelineResult::CallersComplete`), `proveUnsetRecordFieldsUnread` marks
+such a function (`MedFunc::UnsetRecordFieldsUnread`) where the values the
+high register holds that nothing computed for it (`unknownValuesOf`: its
+entry value where no parameter arrives in it, and what a call left there)
+reach nothing but returns, every path that returns such a value gives the
+low half one constant (each PHI of the low half taken on the edge the path
+enters by: `RawVec::grow_amortized` returns `Ok` as -1 with RDX as a call
+left it), its address reaches only direct calls the run converted, and each
+call reads the high half only past an edge where the low half differs from
+that constant, tested whole, by its low bytes or through a mask (gimli's
+`AttributeValue::u8_value` flags `Some` in AL, tested by `test al, 1`). A caller whose record
+returns the high register hands it on at its returns; a PHI may take the
+half from an edge past such a test, and from another edge only where no
+read takes the join, which in a loop may hold an earlier call's half; a
+clobber of the high register counts as the half. The address escapes where
+an export, the entry, a relocated pointer, an aligned word of an image at
+its link-time addresses or another operand names it (a constant code slot
+only calls read is
+none; nor is a global only a linked ELF image's `.symtab` names,
+`Export::StaticOnly`), and every direct call or jump the executable bytes
+encode to it
+(`findX64DirectBranchSites`) must be a converted call: code no converted
+function holds, a function refused before LowIR among it, may call it too.
+The proof runs after the last return settlement of the HighIR and lifting
+routes, over the MedIR they lower. No caller reads the half on those paths:
+the return lowering gives a return no path writes it on zero
+(`returnLeavesEntryValue`), and those unknown values read as zero, as does
+the LLVM route's unwritten field. Without
+the proof, gimli's `build_id` and rustc-demangle's `basic_type` were
+refused, and the joined returns printed their unknown halves.
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or

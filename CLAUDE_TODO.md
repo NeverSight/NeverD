@@ -217,7 +217,10 @@ typed call argument printed.
     `(bool, T)`) is left unremodeled by `materializeRecordCallSites`, since
     no field defines the wide read: its RDX read past the call's block stays
     what the call clobbered. Give such a call the field's low bytes for
-    narrower views and leave only the wider read unknown;
+    narrower views and leave only the wider read unknown (rustc-demangle's
+    `print_sep_list`, a record since its fields are read past the block,
+    is read as AL in a `print_type` closure, 1 placeholder per Linux
+    probe);
   - AArch64's `materializeKnownStructReturnCallSites` defines a field's
     narrower clobber views after the field (the RETURN's high-register
     search then finds the narrow view) and `isTailForwarder` still needs
@@ -226,27 +229,23 @@ typed call argument printed.
   - a return that joins two calls' records before a stack protector's check
     is only right where each call is remodeled at its site; a forwarder
     whose callee has no record yet gets none from it.
-  - an indirect call's pair whose RDX a later block reads is never
-    remodeled (LowToMed collects fields in the call's block only, and
-    `materializeRecordCallSites` needs a callee with a record): LDC's
-    `TypeInfo.opEquals` compares two virtual `toString()` slices, and the
-    second slice's pointer is a trap (it was the first slice's, wrong code,
-    before the rewire fix). A scan of the blocks only the call enters (the
-    rewire's own bound) fixes it and removes 1,645 placeholders over the
-    corpus, but it exposed three things first fixed or decided: a vector
-    lane merge (`pinsrw xmm0, m, 0` after sqlite's
-    `sqlite3ResultSetOfSelect`) reads XMM0 as a field (scan integer
-    registers only past the block); Rust `Option<&[u8]>` callees
-    (gimli's `build_id`, rustc-demangle's `basic_type`) whose `None` path
-    leaves RDX as the caller had it become refused pairs (the return
-    lowering has no value for that high half); and Darwin thread-local
-    calls (below) keep RCX/RDX in Rust's `catch_unwind::cleanup`. The
-    `None` high half can be proved unobservable, as eac78c00a9 proved an
-    unknown argument unread: every unset path returns one constant low
-    half, the function's address escapes nowhere, and each direct caller
-    reads the high field only past an edge where the low field differs
-    from that constant (`test rax, rax; je`). Then the high half there may
-    be anything, zero among it.
+  - a call's record fields are read past its block only off AArch64:
+    there the check of lanes re-housed from an integer pair
+    (`mov v0.d[0], x0`) reads the call's block only, so a later block's
+    X1 read is no field yet;
+  - the proof that a pair's unset high half is unread
+    (`proveUnsetRecordFieldsUnread`) runs on x86-64 only (the scan for
+    direct branches no converted call accounts for is x86's), and only in
+    a run over the whole image: a run over some functions (a plugin host's
+    `--function`, source inlining's roots and supports) that holds such a
+    callee and some of its callers still refuses it. Code no converted
+    function holds is searched for direct calls and jumps to a candidate,
+    not for other uses of its address (`lea`, `mov r, [slot]`). A Mach-O
+    executable exports its globals (ld64's export trie), so Rust's
+    `Option`/`Result` functions there are escapes and keep their unknown
+    halves (8 placeholders per Darwin probe); only a half nothing computed
+    counts, not one a byte merged into a call's clobber (miniz_oxide's
+    `init_tree` payload, 2 per Linux probe).
 - GOT slots a RELATIVE relocation starts at a routine of the image now call
   it (`elf_loader::recordConstantCodeSlots`), but only for `.rela.dyn`
   RELATIVE entries: DT_RELR-packed relative relocations (`-z
@@ -285,7 +284,18 @@ typed call argument printed.
   RELATIVE type check, its one-relocation-per-slot check and its function
   entry check (a GLOB_DAT slot of a defined function would print as a
   direct call either way); the rewire's single-predecessor bound in
-  `modelCallStructReturn`, which the cross-block scan above would share;
+  `modelCallStructReturn`, which the field scan past the call's block
+  shares, and that scan's step bound (`kLowToMedCallReturnStructBlocks`);
+  in the unset high half proof (`proveUnsetRecordFieldsUnread`), its check
+  that the high register's entry value reaches only returns, its refusal of
+  a read of a join that took the half from an untested edge (the loop case),
+  its counting of a clobber of the high register as the half, its forwarding
+  check's counting of the call itself as the write a return carries, the low
+  half of a call no record replaced, its check that a branch's two
+  successors differ, its rejection of direct jumps to a candidate as
+  unconverted calls, and the skip of constant code slots only calls read;
+  the ELF loader's clearing of `Export::StaticOnly` when a `.dynsym` copy
+  follows the `.symtab` one (both fixtures list `.dynsym` first);
   HighIR's structural equality of calls comparing their AL counts
   (`HighExpr::VariadicVectorCount`), which keeps a merged call from passing
   another's padding; in call recovery's bound on an unknown callee's

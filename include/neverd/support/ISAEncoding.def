@@ -48,6 +48,8 @@
 // --- Opcode bytes ---
 NEVERD_X86_ENCODING(uint8_t, kCallRel32, 0xE8)
 NEVERD_X86_ENCODING(uint8_t, kJmpRel32, 0xE9)
+// `jmp rel8` has the form of a short jcc (kJccShortLen, kJccShortDispOffset).
+NEVERD_X86_ENCODING(uint8_t, kJmpRel8, 0xEB)
 NEVERD_X86_ENCODING(uint8_t, kJccShortBase, 0x70)
 NEVERD_X86_ENCODING(uint8_t, kJccShortEnd, 0x7F)
 NEVERD_X86_ENCODING(uint8_t, kTwoByteEscape, 0x0F)
@@ -59,6 +61,8 @@ NEVERD_X86_ENCODING(uint8_t, kNop, 0x90)
 NEVERD_X86_ENCODING(uint8_t, kRetNear, 0xC3)
 NEVERD_X86_ENCODING(uint8_t, kJmpIndirectOp, 0xFF)
 NEVERD_X86_ENCODING(uint8_t, kJmpIndirectModRM, 0x25)
+// `call [rip + disp32]` (FF /2) has the form of kJmpIndirectModRM's jump.
+NEVERD_X86_ENCODING(uint8_t, kCallIndirectModRM, 0x15)
 // `jmp [ebx+disp32]`: a 32-bit position-independent PLT entry jumps through
 // its GOT entry by the GOT address its caller holds in EBX.
 NEVERD_X86_ENCODING(uint8_t, kJmpIndirectGOTModRM, 0xA3)
@@ -241,7 +245,8 @@ NEVERD_ARM_ENCODING(uint32_t, kArmNop, 0xE1A00000u) // MOV r0, r0
 NEVERD_ARM_ENCODING(uint32_t, kArmHintNop, 0xE320F000u)
 NEVERD_ARM_ENCODING(uint16_t, kThumbNop, 0xBF00)
 NEVERD_ARM_ENCODING(uint16_t, kThumbLegacyNop, 0x46C0) // MOV r8, r8
-NEVERD_ARM_ENCODING(uint32_t, kThumbWideNop, 0x8000F3AFu) // NOP.W, little endian
+NEVERD_ARM_ENCODING(uint32_t, kThumbWideNop,
+                    0x8000F3AFu) // NOP.W, little endian
 NEVERD_ARM_ENCODING(uint32_t, kPCBias, branch::ArmPCOffset)
 NEVERD_ARM_ENCODING(size_t, kInsnSize, branch::ArmInstructionBytes)
 NEVERD_ARM_ENCODING(size_t, kThumbInsnSize, branch::ThumbHalfwordBytes)

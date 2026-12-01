@@ -150,6 +150,15 @@ void keepCallersValueInReturnRegister(const BinaryImage &Img,
 void settleReturnContracts(const BinaryImage &Img, PipelineResult &Result,
                            const DebugContext *Dbg = nullptr);
 
+/// Mark each function returning an integer pair whose returns that leave the
+/// high half as the function was entered give the low half one constant,
+/// whose address reaches only direct calls the run converted, and whose calls
+/// read the high half only past a test finding the low half other than that
+/// constant (MedFunc::UnsetRecordFieldsUnread).  Only on x86-64, and only
+/// where \p CallersComplete.
+void proveUnsetRecordFieldsUnread(const BinaryImage &Img,
+                                  PipelineResult &Result, bool CallersComplete);
+
 /// Remodel struct-return tail-call forwarders after call-ABI recovery so the
 /// forwarding call produces every field register the RETURN reassembles.
 /// 64-bit targets.

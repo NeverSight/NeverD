@@ -9818,6 +9818,32 @@ reads RSI itself and one whose RDX holds the RSP it came in: the lambda and
 its caller take one parameter, the second still passes `arg0`, the third
 keeps RSI as its parameter with no trap, the fourth passes it and the fifth
 passes its frame, in the HighC and in MedIR's call records.
+`AnIndirectCallsPairReadPastItsBlockIsItsResult` passes the second slice two
+virtual calls return to `same` in the block a length test leads to;
+`AVectorLaneMergedPastACallIsNoFieldOfIt` merges a word into XMM0 with
+`pinsrw` there, which leaves the callee a scalar.
+`AFieldReadPastItsBlockReachesTheLoopThatWalksIt` reads a returned pointer
+a block past the call, where the loop that walks it begins, whose join takes
+the pointer. `AnAlignmentPushPastACallIsNoFieldOfIt` pushes the RDX a callee
+leaves to align a later call's stack argument, which leaves the callee a
+scalar.
+`ANoneThatLeavesRDXIsReadOnlyPastItsTest` runs whole images whose `optslice`
+returns `None` with RDX as it came: read only past its callers' tests (one
+joining RDX with a zero nothing reads, one joining it from the tested edge),
+it is decompiled with zero there, on the LLVM route too; with a caller
+reading RDX untested, returning it where the pointer is null, or past the
+join of both edges, its address taken, exported, the entry or in data, the
+pair returned on to a function that stores both halves, or a call from code
+no symbol names, it is refused; a global only the static symbol table names
+leaves it decompiled.
+`AFlagTestedByABitOrAHalfACallLeftIsUnread` returns an `Option<u8>` flagged
+in AL and tested by `test al, 1`, and an `Ok` that leaves RDX as a call left
+it: both unknown halves are zero, and the flag's stays unknown where a caller
+reads the value with the flag clear.
+`ANoneJoinedWithTheSliceIsReadOnlyPastItsTest` joins `None` with the slice
+at one return, which gives RDX zero on `None`'s path; it keeps the unknown
+value where a caller reads it untested, or where the paths that leave RDX
+give the pointer no one constant.
 `AVariadicCallPassesTheRegistersItLoads` lifts callers of a GCC `va_start`
 routine: two integers with AL zero, a double with AL one, and five integers
 with two stack arguments and AL zero, beside an indirect call that makes the

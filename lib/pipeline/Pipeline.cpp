@@ -203,6 +203,8 @@ PipelineResult Pipeline::run(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   PipelineResult Result;
   Result.SourceImage = &Img;
   Result.KnownFunctionEntries = Opts.KnownFunctionEntries;
+  Result.CallersComplete =
+      Opts.OnlyFunctionEntries.empty() && !Opts.MaxFunctions;
   if (Opts.MedAnalysisOnly &&
       (Opts.PatchMode || Opts.LiftMode || Opts.DeferHighIR || Opts.DeferMedIR ||
        Opts.DumpHigh || Opts.DumpLlvm || Opts.SourceProjection ||

@@ -23,6 +23,7 @@
 
 #include <optional>
 #include <tuple>
+#include <vector>
 
 namespace neverd {
 
@@ -55,6 +56,29 @@ std::optional<MedVar> valueLeftByCall(const MedFunc &Func, const MedOp &Call,
                                       uint64_t RegOff, uint16_t Size,
                                       const TargetRegInfo &TRI,
                                       BinaryFormat Format);
+
+/// Whether the register view \p Size bytes wide at \p RegOff still holds,
+/// before op \p Before of \p Block, what \p Func was entered with on every
+/// path: no write of it (the copy that names the incoming value aside), no
+/// call that may change it (callClobbersRegister) and no PHI of it lies on
+/// any way back to the entry.  A block exceptional edges enter answers false.
+bool returnLeavesEntryValue(const MedFunc &Func, const MedBlock &Block,
+                            size_t Before, uint64_t RegOff, uint16_t Size,
+                            const TargetRegInfo &TRI, BinaryFormat Format);
+
+/// The values an operation or PHI of \p Func reads that hold the register
+/// view \p Size bytes wide at \p RegOff as \p Func was entered: its rename
+/// sentinel, a version zero nothing in \p Func defines, and an entry seed's
+/// copy of it (isEntryLiveInValue), each once.
+std::vector<MedVar> entryValuesOf(const MedFunc &Func, uint64_t RegOff,
+                                  uint16_t Size);
+
+/// The values of \p Func the register view \p Size bytes wide at \p RegOff
+/// may hold that nothing computed for it: what a call that may change it
+/// leaves there (MedFunc::CallClobbers), and where no parameter arrives in
+/// it, its entry values (entryValuesOf).
+std::vector<MedVar> unknownValuesOf(const MedFunc &Func, uint64_t RegOff,
+                                    uint16_t Size);
 
 /// Each call's clobber of a caller-saved register it may change whole
 /// (MedFunc::CallClobbers), and exact copies/joins of nothing else in the same

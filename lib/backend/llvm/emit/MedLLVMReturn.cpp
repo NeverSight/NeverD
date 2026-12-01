@@ -20,6 +20,7 @@
 
 #define DEBUG_TYPE "neverd-med-llvm-return"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 
@@ -297,6 +298,19 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         Iv = Builder.CreateZExt(Iv, llvm::Type::getIntNTy(*Ctx, FBits));
       return FT->isIntegerTy() ? Iv : Builder.CreateBitCast(Iv, FT);
     };
+    // Whether no caller reads \p Field on this return, which leaves it as the
+    // function was entered (MedFunc::UnsetRecordFieldsUnread), as the native
+    // route's return lowering decides.
+    const auto UnsetFieldUnread = [&](const MedReturnReg &Field) {
+      const TargetRegInfo &Registers = getTargetRegInfo(TargetArch);
+      return CurMedFunc->UnsetRecordFieldsUnread && RetBlk &&
+             Registers.IntReturnRegs.size() >= 2 &&
+             Field.RegOff == Registers.IntReturnRegs[1] &&
+             returnLeavesEntryValue(
+                 *CurMedFunc, *RetBlk,
+                 static_cast<size_t>(&Op - RetBlk->Ops.data()), Field.RegOff,
+                 Field.Size, Registers, Img ? Img->abiFormat() : TargetFormat);
+    };
     llvm::Value *Agg = llvm::UndefValue::get(ST);
     for (unsigned I = 0;
          I < CurMedFunc->MultiReturn.size() && I < ST->getNumElements(); ++I) {
@@ -322,6 +336,9 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
             V = Builder.CreatePtrToInt(Sym, llvm::Type::getInt64Ty(*Ctx));
         if (!V)
           V = GetReturnValue(*RV);
+      } else if (UnsetFieldUnread(RR)) {
+        // No caller reads what the field holds here: it may be anything.
+        V = llvm::Constant::getNullValue(FT);
       } else {
         // No write reaches the field: it returns the register's incoming
         // value, the argument a caller passed there when recoverCallAbi made

@@ -522,6 +522,10 @@ struct PipelineResult {
   SharedValue<std::map<va_t, int>> CallVariadicFrom;
   std::vector<MedFunc> MedFuncs;
   std::vector<HighFunc> HighFuncs;
+  /// The run lifted every function the image's detection found, bound by no
+  /// OnlyFunctionEntries or MaxFunctions: what each function's calls do with
+  /// a result is known (proveUnsetRecordFieldsUnread).
+  bool CallersComplete = false;
   /// Shared source MedIR is ready; HighIR projection has not been requested.
   bool HighIRDeferred = false;
   /// LowIR is ready; MedIR and everything after it have not been requested.

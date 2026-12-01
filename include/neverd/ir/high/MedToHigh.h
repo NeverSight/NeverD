@@ -476,6 +476,11 @@ private:
   ExprPtr i386GotRelativeAddress(const MedOp &Op, unsigned Displacement);
   VarKeySet I386GotBase;
   VarKeySet I386GotRooted;
+  /// The values the high register of an integer pair holds that nothing
+  /// computed for it (unknownValuesOf), where no caller reads that half on
+  /// the paths they reach (MedFunc::UnsetRecordFieldsUnread): they read as
+  /// zero.
+  VarKeySet UnsetHighValues;
   /// i386 PIC (I386PicAddresses.cpp): the values the CFG proved to be the
   /// return address a get-PC call pushed, outside unlinked ELF objects, and
   /// the exact sums of them and constants, such as the GOT address.

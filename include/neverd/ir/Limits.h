@@ -172,6 +172,11 @@ inline constexpr unsigned kHighDemandedBytesMaybeNonzeroWork = 256;
 /// views and PHI arguments.  Past it the bytes count as the function's own.
 inline constexpr unsigned kMedTypeCallResultValues = 64;
 
+// lib/ir/med/lower/LowToMedCallReturnStruct.cpp
+/// Blocks past a call's own that the record field scan reads, each entered
+/// only from the one before it.
+inline constexpr unsigned kLowToMedCallReturnStructBlocks = 16;
+
 // lib/ir/high/pass/HighExprSimplify.cpp
 inline constexpr size_t kHighExprSimplifyIsEffectFreeBudget = 128;
 inline constexpr size_t kHighExprSimplifyDropBudget = 128;
