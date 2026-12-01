@@ -883,6 +883,15 @@ programs and 240 second updates in 12 Linux 6.1.128 boots. Eight boots per
 build used the MIPS16, microMIPS32 or classic Release 6 CPU models. The
 four microMIPS64 boots used the supplemental CPU models for n32 and n64 in
 both byte orders.
+
+With r24 as both the original and replacement toolchain, the ordinary
+`build` and `execute` commands exercise the same 26 configurations using
+`--with-cxx all-encodings --second-updates`. The 208 original and first-stage
+ELFs matched an independent Linux CI build byte for byte. All 312 second
+updates matched direct r24 links. All 520 stages returned their expected
+values in 14 Linux 6.1.128 boots, including four on the supplemental
+microMIPS64 models. The 104 rejected inplace updates preserved the prior
+file and its permissions.
 [File hashes, function placements and kernel results](evidence/mips-elf-relink-r24-typed-second-linux.json).
 
 All 26 C++ configurations also ran under full Linux kernels with both

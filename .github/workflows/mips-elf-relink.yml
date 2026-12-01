@@ -173,7 +173,7 @@ jobs:
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
-          python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx all-encodings --root products/unwind \
+          python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx all-encodings --second-updates --root products/unwind \
             --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
             --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
       - name: Relink original r13 through r23 executables with the current fork
@@ -293,7 +293,7 @@ jobs:
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r23-originals.sha256" \
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r23-first-updates.sha256")
             /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$dir/from-r23-second"
-            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-encodings --root "$dir/unwind"
+            /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-encodings --second-updates --root "$dir/unwind"
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-r19-cxx"
             for release in r20 r21 r22 r23; do
               cxx_args=(--original-clang-version "$dir/from-$release/clang.txt")
@@ -314,6 +314,7 @@ jobs:
             products/*/unwind/unwind-execution.json
             products/*/unwind/cleanup/unwind-execution.json
             products/*/unwind/typed-cxx/*/execution.json
+            products/*/unwind/typed-cxx/*/second-execution.json
             products/*/from-r19-cxx/typed-cxx/*/execution.json
             products/*/from-r20-cxx/typed-cxx/*/execution.json
             products/*/from-r21-cxx/typed-cxx/*/execution.json

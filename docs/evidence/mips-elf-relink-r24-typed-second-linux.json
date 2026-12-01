@@ -2131,5 +2131,141 @@
     "changed_stages": {},
     "inputs_sha256": "32300454ed4523c47180fc5b29aeb4e91d3ff745ac9dfbfb7e69f93e76190144",
     "raw_sha256": "9d96cc3085331a9ee9f93b43e9c8c737f51401749f041ccbab4ef9f7f61a2871"
+  },
+  "ordinary_r24_originals": {
+    "consumer": "aaacf9aa7570d69ca8f9f9b6219e64087a14d811",
+    "library_sha256": "80052e2394ee85d581b6749313e2a871b264ff7790cc867ab1bc1cf359ee7fe7",
+    "cli_sha256": "1b9f27d966050710c7a58b6e4eb7e4d7c0008cef0fcf2e332dcf1bdb1a0e2d78",
+    "original_and_update_llvm": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+    "original_producer": "clang version 23.0.0git (https://github.com/NeverSight/llvm-project 57cbd6a13f0d5a926416ad79ba38318bc2498637)",
+    "verified_original_producers": 52,
+    "profiles": 26,
+    "unwinders": 2,
+    "original_and_first": 208,
+    "second_updates": 312,
+    "unique_elf": 312,
+    "rejected_inplace": 104,
+    "executions": {
+      "process_model_stages": 520,
+      "kernel_exits": 520,
+      "linux_6_1_128_boots": 14
+    },
+    "products_sha256sums": {
+      "sha256": "017e1240774736c06e8eb9bf6325b55f5a177a547c9bbadc0c7fa56238712b5f",
+      "entries": 520,
+      "format": "One sha256sum line per ELF, sorted by its path relative to typed-cxx, with LF line endings."
+    },
+    "native_linux_first_stage_reference": {
+      "head": "7a6346530007f6ed5f6c94909a46b1e52e393667",
+      "job": "https://github.com/NeverSight/NeverD/actions/runs/46610261494/job/142513702053",
+      "artifact": 15476116224,
+      "archive": "sha256:4da27ff07fafe22f06f14ae8e07ff405da0a362e720abf84cc950536071653b6",
+      "ordinary": 208
+    },
+    "linux_6_1_128": {
+      "classic-r2/be": {
+        "cpu": "MIPS64R2-generic",
+        "page": 65536,
+        "additional_model": false,
+        "serial": "7cc4003525b4a36c1670b3489acdb50a1799d4555b7de8d122cdac1d24cc9339",
+        "exits": 60
+      },
+      "classic-r2/le": {
+        "cpu": "MIPS64R2-generic",
+        "page": 65536,
+        "additional_model": false,
+        "serial": "dcb616a6ab80738b5373d52341eb2e0f07c955651f606232baf7e745cf99420c",
+        "exits": 60
+      },
+      "mips16/be": {
+        "cpu": "74Kf",
+        "page": 4096,
+        "additional_model": false,
+        "serial": "77481637ad5f154ec374341c3ba5e165fb3d0ad16352c4dd42c6f9c5a5ea246c",
+        "exits": 20
+      },
+      "mips16/le": {
+        "cpu": "74Kf",
+        "page": 4096,
+        "additional_model": false,
+        "serial": "a1644ddf33bfd37f862db5dc33a2b3c2ec6bd91e8d0f633d98492b1209d15453",
+        "exits": 20
+      },
+      "r6/be": {
+        "cpu": "I6400",
+        "page": 65536,
+        "additional_model": false,
+        "serial": "cfbd9d0aff4590eb6aa9f9809e83a05c2e46275806c60c938f411aaaeb4abebc",
+        "exits": 60
+      },
+      "r6/le": {
+        "cpu": "I6400",
+        "page": 65536,
+        "additional_model": false,
+        "serial": "a5d89279a50ddc3b86a8dbf9942338e46e25f5257ec03bbedbe8246762ceab48",
+        "exits": 60
+      },
+      "micro-r6/be": {
+        "cpu": "mips32r6-generic",
+        "page": 4096,
+        "additional_model": false,
+        "serial": "9700f91bd18d11aba64284dffce2a81735f21c54010c74b239bde4b19687728c",
+        "exits": 20
+      },
+      "micro-r6/le": {
+        "cpu": "mips32r6-generic",
+        "page": 4096,
+        "additional_model": false,
+        "serial": "eb383b86b81528ac4e40402d96253474a1acf8d920b3a845716b943a021fdcfd",
+        "exits": 20
+      },
+      "wide-r2/be": {
+        "cpu": "microMIPS64R2-linux-test",
+        "page": 65536,
+        "additional_model": true,
+        "serial": "591cb8e788043f35929a323a061fe4776044816a0d6de112bb57d5c66c6820c7",
+        "exits": 40
+      },
+      "wide-r2/le": {
+        "cpu": "microMIPS64R2-linux-test",
+        "page": 65536,
+        "additional_model": true,
+        "serial": "f6deb5ea3a0f0bb8a7b7fd3e43b9f72d8c718bee488631f409d9265132f164be",
+        "exits": 40
+      },
+      "wide-r6/be": {
+        "cpu": "microMIPS64R6-linux-test",
+        "page": 65536,
+        "additional_model": true,
+        "serial": "4cce6a00487272aee937c9beeb8ebf5a327f66b5a454703dad8f325e8bbbf5e9",
+        "exits": 40
+      },
+      "wide-r6/le": {
+        "cpu": "microMIPS64R6-linux-test",
+        "page": 65536,
+        "additional_model": true,
+        "serial": "0cd2209eebc6e726231da7065cd2dfbb4fcdd53febc607776eae9379d2936a34",
+        "exits": 40
+      },
+      "micro-r2/be": {
+        "cpu": "M14Kc",
+        "page": 4096,
+        "additional_model": false,
+        "serial": "bcecb17579773e8d2e3484f6ee4df9d4ec01368fd6549ff68341812ae33f2d1c",
+        "exits": 20
+      },
+      "micro-r2/le": {
+        "cpu": "M14Kc",
+        "page": 4096,
+        "additional_model": false,
+        "serial": "47626b452a8aaf185f99a72809f351b5b7bf3381f48e5aeeb990855a1fe69bba",
+        "exits": 20
+      }
+    },
+    "record_sha256": {
+      "linked.json": "1e49bd887da5b2bb96f293177095f739199d6ef3c476fe54eef01be9b613a93a",
+      "verified.json": "c58b5a18a6b84a970db09f49037793f9d23c852aa85eda53c57a71f3efe41337",
+      "linux/verified.json": "9d0be518cfb4fb742902a9139fbdd0558b859e3a77fb0164a96646f536af6100"
+    }
   }
 }
