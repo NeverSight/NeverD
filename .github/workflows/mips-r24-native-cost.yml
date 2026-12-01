@@ -75,7 +75,8 @@ jobs:
           git -C project fetch --no-tags --depth 1 origin "$NEW_PROJECT"
           git -C llvm-src fetch --no-tags --depth 1 origin "$NEW_FORK"
           git -C llvm-src remote set-url origin https://github.com/NeverSight/llvm-project
-          opts=()
+          opts=(-DCMAKE_BUILD_TYPE=Release)
+          json_dir=$(python .github/scripts/mips-r24-cost/prepare_json.py "$PWD/worker-json")
           exe=
           if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
           if [[ "$RUNNER_OS" == Linux ]]; then opts+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14'); fi
@@ -84,7 +85,7 @@ jobs:
             if [[ "$tag" == r24 ]]; then project_rev="$NEW_PROJECT"; llvm_rev="$NEW_FORK"; fi
             git -C llvm-src checkout --detach "$llvm_rev"
             test "$(git -C llvm-src rev-parse HEAD)" = "$llvm_rev"
-            cmake -S llvm-src/llvm -B linker -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            cmake -S llvm-src/llvm -B linker -G Ninja \
               -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=Mips \
               -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ASSERTIONS=ON \
               -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
@@ -93,7 +94,8 @@ jobs:
             cmake --build linker --parallel 4 --target lld
             git -C project checkout --detach "$project_rev"
             git -C project submodule update --init --depth 1 third_party/capstone third_party/unicorn signatures
-            cmake -S project -B project/build-cost -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            cmake -S project -B project/build-cost -G Ninja \
+              "-DFETCHCONTENT_SOURCE_DIR_NEVERD_WORKER_JSON=$json_dir" \
               -DBUILD_TESTING=OFF -DNEVERD_LLVM_PREBUILT=ON \
               -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF "${opts[@]}"
             (cd project && python scripts/build.py build-cost --config Release --parallel 4 --target neverd)
