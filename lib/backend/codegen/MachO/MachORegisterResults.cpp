@@ -140,7 +140,7 @@ bool independent(const DecodedInsn &I) {
     return D.op_count == unsigned(PCSigning->Authenticate) &&
            (!D.op_count || D.operands[0].type == AARCH64_OP_IMM ||
             D.operands[0].type == AARCH64_OP_REG);
-  if (aarch64::fullWidthRegisterTransfer(I) || aarch64::registerByteTransfer(I))
+  if (aarch64::fullWidthRegisterTransfer(I) || aarch64::registerBitTransfer(I))
     return true;
   switch (I.Id) {
 #define MACHO_REGISTER_ALU(Name) case AARCH64_INS_##Name:
@@ -257,11 +257,12 @@ addressedReturnTail(Decoder &Decode, const BinaryImage &Image,
 }
 
 bool retainedSigningWord(const BinaryImage &Image, const Entries &Functions,
-                         va_t Current, va_t Address, uint32_t Word) {
+                         va_t Current, va_t Address, uint32_t Word,
+                         bool SignedAtEntry) {
   const auto Next = Functions.upper_bound(Address);
   return Next != Functions.begin() &&
          machORetainsSigningWord(Image, Current, std::prev(Next)->first,
-                                 Address, Word);
+                                 Address, Word, SignedAtEntry);
 }
 
 // Keep the constants and callees as actual LLVM operands. In particular a
@@ -933,7 +934,7 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
                       })) &&
         (I.Id == AARCH64_INS_UBFM || I.Id == AARCH64_INS_SBFM ||
          aarch64::fullWidthRegisterTransfer(I) ||
-         aarch64::registerByteTransfer(I));
+         aarch64::registerBitTransfer(I));
     const bool KeepEncoding = EncodedOperands || (OutsideCFG && !PCSigning &&
                                                   !PACM && independent(I));
     const bool RecoveredCode = OutsideCFG && !Body.RecoveredData.empty();
@@ -1166,9 +1167,9 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
           Sign.Use = MachOSigningAddress::Observable;
       }
       if (Sign.Use == MachOSigningAddress::None)
-        for (auto SigningWord : Joins.RetainedSigningWords)
-          if (retainedSigningWord(Image, Functions, Start, Target,
-                                  SigningWord)) {
+        for (auto [SigningWord, AtEntry] : Joins.RetainedSigningWords)
+          if (retainedSigningWord(Image, Functions, Start, Target, SigningWord,
+                                  AtEntry)) {
             Sign.Use = MachOSigningAddress::Observable;
             Sign.InstalledSigner = SigningWord;
             break;
@@ -1231,7 +1232,9 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
             if ((!Owner || !Functions.contains(*Owner)) &&
                 !(Sign.InstalledSigner &&
                   retainedSigningWord(Image, Functions, Start, Target,
-                                      *Sign.InstalledSigner)))
+                                      *Sign.InstalledSigner,
+                                      Joins.RetainedSigningWords.lookup(
+                                          *Sign.InstalledSigner))))
               return std::nullopt;
           }
           if (Sign.Use != MachOSigningAddress::Observable &&

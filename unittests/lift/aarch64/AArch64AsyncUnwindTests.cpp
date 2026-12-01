@@ -1673,13 +1673,26 @@ TEST(AArch64LiftedImage, ObservableSigningAddressesKeepBothIdentities) {
   unsigned Published = 0, SignedRows = 0, ModelCases = 0, Refused = 0;
   constexpr auto Word = aarch64::kInsnSize;
   for (bool KeyB : {false, true})
-    for (const char *Use :
-         {static_cast<const char *>(nullptr), kSigningAddressCopy,
-          kSigningAddressStore, kSigningPairStore, kSigningAddressBoth,
-          kSigningAddressReturn, kSigningBeforeAuth, kSigningPagePair,
-          kSigningForwardReturn, kSigningForwardStore, kBothIPLive,
-          kAllSigningScratchLive, kLiveModifierCopy, kLiveFallthrough,
-          kLivePage, kSigningReturnAliases, kOtherModifierEntry}) {
+    for (const char *Use : {static_cast<const char *>(nullptr),
+                            kSigningAddressCopy,
+                            kSigningAddressStore,
+                            kSigningPairStore,
+                            kSigningAddressBoth,
+                            kSigningAddressReturn,
+                            kSigningBeforeAuth,
+                            kSigningPagePair,
+                            kSigningForwardReturn,
+                            kSigningForwardStore,
+                            kBothIPLive,
+                            kAllSigningScratchLive,
+                            kLiveModifierCopy,
+                            kLiveFallthrough,
+                            kLivePage,
+                            kSigningReturnAliases,
+                            kOtherModifierEntry,
+                            kLinearSigningSplit,
+                            kLinearSigningSpill,
+                            kLinearSigningLost}) {
       SCOPED_TRACE(Use ? Use : kOriginal);
       SCOPED_TRACE(KeyB);
       const bool Fallthrough = Use == kLiveFallthrough;
@@ -1691,6 +1704,9 @@ TEST(AArch64LiftedImage, ObservableSigningAddressesKeepBothIdentities) {
       if (Use)
         Args.push_back(Use);
       const bool OtherEntry = Use == kOtherModifierEntry;
+      const bool Linear = Use == kLinearSigningSplit ||
+                          Use == kLinearSigningSpill ||
+                          Use == kLinearSigningLost;
       const bool ForwardReturn =
           Use == kSigningForwardReturn || Use == kSigningReturnAliases;
       const bool IPPair = Use == kBothIPLive;
@@ -1698,7 +1714,7 @@ TEST(AArch64LiftedImage, ObservableSigningAddressesKeepBothIdentities) {
       const bool LivePage = Use == kLivePage;
       const bool AllLive =
           Use == kAllSigningScratchLive || LiveCopy || Fallthrough || LivePage;
-      const bool Refusal = OtherEntry;
+      const bool Refusal = OtherEntry || Use == kLinearSigningLost;
       const bool ForwardStore =
           Use == kSigningForwardStore || IPPair || AllLive;
       const bool Forward = ForwardReturn || ForwardStore;
@@ -1725,7 +1741,7 @@ TEST(AArch64LiftedImage, ObservableSigningAddressesKeepBothIdentities) {
       va_t Owner = Public->Addr;
       const bool Returns = Use == kSigningAddressCopy ||
                            Use == kSigningAddressBoth || AuthReturn || Before ||
-                           Page || ForwardStore;
+                           Page || ForwardStore || Linear;
       const bool Stores =
           Use == kSigningAddressStore || Use == kSigningPairStore ||
           Use == kSigningAddressBoth || Before || Page || ForwardStore;
@@ -1737,12 +1753,12 @@ TEST(AArch64LiftedImage, ObservableSigningAddressesKeepBothIdentities) {
         ASSERT_NE(F, nullptr);
         auto Body = machOLiftedSource(Candidate, Entry, F->CodeRange.End);
         ASSERT_TRUE(Body && !Body->ForwardTarget);
-        Calls += llvm::formatv(kSigningModelCall, ModelCases,
-                               int64_t(Observable - Entry), unsigned(Returns),
-                               unsigned(Stores),
-                               unsigned(AuthReturn || Before || ForwardStore),
-                               unsigned(Before || ForwardStore),
-                               unsigned(AllLive), unsigned(Fallthrough))
+        Calls += llvm::formatv(
+                     kSigningModelCall, ModelCases, int64_t(Observable - Entry),
+                     unsigned(Returns), unsigned(Stores),
+                     unsigned(AuthReturn || Before || ForwardStore || Linear),
+                     unsigned(Before || ForwardStore), unsigned(AllLive),
+                     unsigned(Fallthrough))
                      .str();
         if (Page || AllLive)
           Bodies += llvm::formatv(kSigningModelPage, branch::A64PageBytes,

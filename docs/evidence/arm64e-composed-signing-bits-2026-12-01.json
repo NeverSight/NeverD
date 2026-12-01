@@ -1,0 +1,318 @@
+{
+  "comparison_revision": "83dc7b08fa7d90dd8dfc483161840d124e67c7e0",
+  "execution_host": "Apple M4 Max",
+  "llvm_publication_toolchain": "neverd-llvm-v23.0.0-r6",
+  "original_false_refusals_fixed": 24,
+  "additional_spill_false_refusals_fixed": 12,
+  "single_block_false_refusals_fixed": 20,
+  "publication_attempts": 956,
+  "distinct_input_images": 428,
+  "publication_suites": {
+    "green-baseline": {
+      "inputs": 34,
+      "attempts": 68,
+      "published": 40,
+      "proved_rows": 88,
+      "unproved_rows": 14,
+      "refused": 28,
+      "matrix_sha256": "8e8e69f8bc2fa8ae4dada7e748eba6e9065dec1da664c81d4097f63128504443",
+      "per_key_and_optimization": {
+        "IA_O0": {
+          "published": 10,
+          "refused": 7
+        },
+        "IA_O2": {
+          "published": 10,
+          "refused": 7
+        },
+        "IB_O0": {
+          "published": 10,
+          "refused": 7
+        },
+        "IB_O2": {
+          "published": 10,
+          "refused": 7
+        }
+      }
+    },
+    "green-extended": {
+      "inputs": 210,
+      "attempts": 420,
+      "published": 344,
+      "proved_rows": 592,
+      "unproved_rows": 38,
+      "refused": 76,
+      "matrix_sha256": "e9db00565657ad8ef928178760843942d7ea3b59ef293cb33871016903d4dde0",
+      "per_key_and_optimization": {
+        "IA_O0": {
+          "published": 86,
+          "refused": 19
+        },
+        "IA_O2": {
+          "published": 86,
+          "refused": 19
+        },
+        "IB_O0": {
+          "published": 86,
+          "refused": 19
+        },
+        "IB_O2": {
+          "published": 86,
+          "refused": 19
+        }
+      }
+    },
+    "whole": {
+      "inputs": 34,
+      "attempts": 68,
+      "published": 40,
+      "proved_rows": 88,
+      "unproved_rows": 14,
+      "refused": 28,
+      "matrix_sha256": "f90da7a6e37aef4e92f64dd2d3639dbc580b29e264173e5221b89cabc27ece68",
+      "per_key_and_optimization": {
+        "IA_O0": {
+          "published": 10,
+          "refused": 7
+        },
+        "IA_O2": {
+          "published": 10,
+          "refused": 7
+        },
+        "IB_O0": {
+          "published": 10,
+          "refused": 7
+        },
+        "IB_O2": {
+          "published": 10,
+          "refused": 7
+        }
+      }
+    },
+    "old-masks": {
+      "inputs": 42,
+      "attempts": 84,
+      "published": 56,
+      "proved_rows": 112,
+      "unproved_rows": 14,
+      "refused": 28,
+      "matrix_sha256": "32f762f79c03ff892a1baa90eabe7888328e59c90d187c972bcbd22e9e2f5d3f",
+      "per_key_and_optimization": {
+        "IA_O0": {
+          "published": 14,
+          "refused": 7
+        },
+        "IA_O2": {
+          "published": 14,
+          "refused": 7
+        },
+        "IB_O0": {
+          "published": 14,
+          "refused": 7
+        },
+        "IB_O2": {
+          "published": 14,
+          "refused": 7
+        }
+      }
+    },
+    "old-logical": {
+      "inputs": 54,
+      "attempts": 108,
+      "published": 68,
+      "proved_rows": 142,
+      "unproved_rows": 20,
+      "refused": 40,
+      "matrix_sha256": "7ddfd801de082e7ec768832542323d426a36d836b987a655ae236dd82ae738e7",
+      "per_key_and_optimization": {
+        "IA_O0": {
+          "published": 17,
+          "refused": 10
+        },
+        "IA_O2": {
+          "published": 17,
+          "refused": 10
+        },
+        "IB_O0": {
+          "published": 17,
+          "refused": 10
+        },
+        "IB_O2": {
+          "published": 17,
+          "refused": 10
+        }
+      }
+    },
+    "old-legacy": {
+      "inputs": 84,
+      "attempts": 168,
+      "published": 152,
+      "proved_rows": 244,
+      "unproved_rows": 8,
+      "refused": 16,
+      "matrix_sha256": "196b3d7bc3f454b90779c971a4e69962a485faa2f77949c2c6625b9f79ec20a7",
+      "per_key_and_optimization": {
+        "IA_O0": {
+          "published": 38,
+          "refused": 4
+        },
+        "IA_O2": {
+          "published": 38,
+          "refused": 4
+        },
+        "IB_O0": {
+          "published": 38,
+          "refused": 4
+        },
+        "IB_O2": {
+          "published": 38,
+          "refused": 4
+        }
+      }
+    },
+    "single-block": {
+      "inputs": 20,
+      "attempts": 40,
+      "published": 24,
+      "refused": 16,
+      "proved_rows": 12,
+      "unproved_rows": 8,
+      "matrix_sha256": "f1b2ae09781ff02226864a49fad454eb4fe0447a04d5627fe4d240dbcefd4114",
+      "per_key_and_optimization": {
+        "IA_O0": {
+          "published": 6,
+          "refused": 4
+        },
+        "IA_O2": {
+          "published": 6,
+          "refused": 4
+        },
+        "IB_O0": {
+          "published": 6,
+          "refused": 4
+        },
+        "IB_O2": {
+          "published": 6,
+          "refused": 4
+        }
+      }
+    }
+  },
+  "scalar_encodings": {
+    "distinct": 58311,
+    "decode_paths": [
+      "Capstone",
+      "NeverD native with Capstone fallback"
+    ],
+    "llvm_toolchains": [
+      "r6",
+      "r24"
+    ],
+    "executions": 1399464,
+    "mismatches": 0,
+    "assembly_sha256": "f691341bcdac413eb1e2e77e65683d032e2c5f4568308a910263b6ba4bd69033"
+  },
+  "native_scalar_compositions": {
+    "forms": 29,
+    "executions": 14848,
+    "assembly_sha256": "5af08dec458a1a401789450dd8ed3168d3abb3a72128fbaf258ba17647c80392"
+  },
+  "bit_truth_tables": {
+    "expressions": 490,
+    "concrete_valuations_per_expression": 32,
+    "test": "AArch64RegisterBitTransfer.ClassifiesEverySingleOriginBitExpression"
+  },
+  "signing_model_guest": {
+    "bodies": 108,
+    "inventory": "single-block-signing-modifiers",
+    "files": {
+      "guests.json": {
+        "sha256": "b837a148e35ed1f7c3d08016bea5ef562819a2d31f18b9bdbc25fdb42f75b114",
+        "bytes": 605
+      },
+      "observable-signing-address": {
+        "sha256": "6c746d36f5e83a2abdcd4d793528ff028d80b268a539011f880deb26d7d8f4c9",
+        "bytes": 164088
+      }
+    }
+  },
+  "arm_model_actions": {
+    "url": "https://github.com/gmh5225/test_mac_intel/actions/runs/46623684099",
+    "head_sha": "4e97c1f1b27ea12d1d26927d41c8ecb3d52a6ead",
+    "model_version": "11.32+19",
+    "model_sha256": "22dc2c236b2857241882e796e510230b87db9714281de8e5d1a2f6c944796168",
+    "exception_levels": [
+      "EL0",
+      "EL1"
+    ],
+    "enpacm_settings": [
+      "00",
+      "01",
+      "10",
+      "11"
+    ],
+    "caller_inputs": 2,
+    "guests": {
+      "guests": {
+        "bodies": 108,
+        "calls": 1728,
+        "assembly_sha256": "182d55586109a06f60fe54f0885b494459916cfbf83ff5816b9b9f3c6d8755d1",
+        "guest_sha256": "6c746d36f5e83a2abdcd4d793528ff028d80b268a539011f880deb26d7d8f4c9",
+        "report_sha256": "2d98bb3310638a7268c6464e9b1c7d2a6befde2493c2c1faf7b8ec7658b7d668",
+        "feature_disabled_control": "feature mismatch"
+      },
+      "previous": {
+        "bodies": 96,
+        "calls": 1536,
+        "assembly_sha256": "3749ff07a8eb78f0fe8073855ad1b4402550f1e8e18fbe20a1cb2ae4e1818c8d",
+        "guest_sha256": "8c39cf4b1f8ae20373f7a2400bd261ae5de62085edbbb9d9c8752143d9a5c67b",
+        "report_sha256": "a615100f635f29edd08bf1e9207574e132f29329dba3976b38c58449b6001110",
+        "feature_disabled_control": "feature mismatch"
+      },
+      "legacy": {
+        "bodies": 66,
+        "calls": 1056,
+        "assembly_sha256": "652f5d7aa65d2650d780125d5ae2408a506288a7f6f2c31712b6d19c5fd0e208",
+        "guest_sha256": "cd3cb071590e01d50a384f57231cd1cc0fadac3a46c405703d2bf1b6ffdeb49d",
+        "report_sha256": "4f5f25ae215006497265294af931c84d108cae0385a1b565b64da563cf1d52cc",
+        "feature_disabled_control": "feature mismatch"
+      }
+    },
+    "total_calls": 4320
+  },
+  "model_inventory_unit_tests": 9,
+  "release_cases": {
+    "lifted_images_and_async_unwind": 226,
+    "other": 63,
+    "unwind": 46,
+    "discovery": 34,
+    "language": 53,
+    "operands": 49
+  },
+  "release_tests_skipped": 0,
+  "gtest_published_image_checks": {
+    "published_signing_address_images": "528",
+    "verified_signing_rows": "3520",
+    "refused_signing_address_cases": "198",
+    "resolved_interrupted_signing_pcs": "4224",
+    "verified_distant_signing_islands": "0",
+    "resolved_stack_signing_pcs": "0",
+    "verified_shared_authentication_exits": "0",
+    "rejected_image_exit_rows": "198",
+    "resolved_active_spill_snapshots": "29920",
+    "verified_cross_block_authentication_rows": "0",
+    "verified_cross_block_slot_snapshots": "0",
+    "verified_nested_authentication_rows": "0",
+    "verified_nested_backedge_snapshots": "0",
+    "verified_nested_exit_snapshots": "0",
+    "exported_nested_signing_bodies": "0",
+    "verified_loop_exit_authentication_rows": "2310",
+    "verified_loop_edge_snapshots": "9240",
+    "verified_loop_terminal_snapshots": "1540",
+    "exported_signing_address_bodies": "0"
+  },
+  "llvm_prebuilt_sha256": "ffada4ba7a77b9394d02665dc1893f378a82f076af0ea057157d9cbfaab40fad",
+  "capstone_checkout": "9794e5b43203c7481439b1f4ff528222ed44c372",
+  "image_regression_binary_sha256": "ffccb2fa9f3da823ec7acad0f13e56fa391b93d247db30129c5c7343555610b1",
+  "build_receipt_sha256": "9b217d7007e53ca02df4f3aec99f875b768c817ec9409c551f1567e099973e89"
+}

@@ -64,6 +64,62 @@ EACH_EXIT_AND_SCRATCH("and $0, $0, #0x00ff0000\n lsr $0, $0, #16")
 EACH_EXIT_AND_SCRATCH("lsr $0, $0, #16\n and $1, $1, #0xff")
 EACH_EXIT_AND_SCRATCH("bfc $0, #24, #8\n ubfx $0, $0, #16, #8")
 
+// The inserted and retained halves can have the same signing origin. A
+// neutral operand may still change other bytes of the numeric address.
+#define SIGNING_LANE "\n ubfx $0, $0, #16, #8"
+EACH_EXIT_AND_SCRATCH("orr x11, $0, #0xff\n"
+                      " bfxil $0, x11, #0, #20" SIGNING_LANE)
+EACH_EXIT_AND_SCRATCH("and x11, x11, #0xff\n orr $0, $0, x11" SIGNING_LANE)
+EACH_UNPROVED_EXIT("eor x11, $0, #0x10000\n"
+                   " bfxil $0, x11, #0, #20" SIGNING_LANE)
+EACH_UNPROVED_EXIT("mov x11, #0x10000\n orr $0, $0, x11" SIGNING_LANE)
+
+// Reassemble disjoint masks, permute individual bits, and undo an inversion.
+#define SPLIT_LANE                                                             \
+  "and x11, $0, #0xf0000\n bic $0, $0, #0xf0000\n "                            \
+  "orr $0, x11, $0" SIGNING_LANE
+WIDE_CASE(SPLIT_LANE, 3, 7, 3)
+WIDE_CASE("ror $0, $0, #13\n ror $0, $0, #51" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("eor $0, $0, #0x10000\n eor $0, $0, #0x10000" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("orr w11, w11, #0xff0000\n ands $1, w11, $1" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("and x11, x11, #0xff\n bic $0, $0, x11" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("mvn x11, $0\n eon $0, xzr, x11" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("eor x11, x11, x11\n eor $0, x11, $0" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("movk $0, #0xabcd, lsl #32" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("orr x11, x11, #0x1fe0000\n orn $0, $0, x11, lsr #1" SIGNING_LANE, 3,
+          7, 3)
+WIDE_CASE("ubfx x11, $0, #16, #4\n bfi $0, x11, #16, #4" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("and x11, $0, #0xe0000\n bic $0, $0, #0xf0000\n"
+          " orr $0, $0, x11" SIGNING_LANE,
+          0, 5, 3)
+WIDE_CASE("ubfx x11, $0, #15, #4\n bfi $0, x11, #16, #4" SIGNING_LANE, 2, 3, 0)
+BYTE_CASE("-DFRAGMENT_SPARSE_FOREIGN_SECOND", SPLIT_LANE, 3, 6, 3)
+#undef SPLIT_LANE
+EACH_UNPROVED_EXIT("adr x11, Lleft\n bfxil $0, x11, #0, #20" SIGNING_LANE)
+#define SPILL_NIBBLE                                                           \
+  "ubfx x11, $0, #16, #8\n and w11, w11, #15\n"                                \
+  " strb w11, [sp, #24]\n bic $0, $0, #0xf0000\n "
+#define MERGE_NIBBLE                                                           \
+  "ldrb w11, [sp, #24]\n orr $0, $0, x11, lsl #16" SIGNING_LANE
+EACH_EXIT_AND_SCRATCH("and x11, $0, #0xf0000\n str x11, [sp, #24]\n"
+                      " bic $0, $0, #0xf0000\n ldr x11, [sp, #24]\n"
+                      " orr $0, $0, x11" SIGNING_LANE)
+EACH_EXIT_AND_SCRATCH(SPILL_NIBBLE MERGE_NIBBLE)
+EACH_UNPROVED_EXIT(SPILL_NIBBLE "strb wzr, [sp, #24]\n " MERGE_NIBBLE)
+WIDE_CASE("ubfx x11, $0, #16, #8\n strb w11, [sp, #24]\n"
+          " ldrsb x11, [sp, #24]\n lsr x11, x11, #37\n"
+          " bfi $0, x11, #23, #1" SIGNING_LANE,
+          3, 7, 3)
+WIDE_CASE("strb wzr, [sp, #24]\n ldrb w11, [sp, #24]\n"
+          " orr $0, $0, x11, lsl #16" SIGNING_LANE,
+          3, 7, 3)
+WIDE_CASE("movn x11, #0xf\n and $0, $0, x11" SIGNING_LANE, 3, 7, 3)
+WIDE_CASE("mov x11, #0x00ff00ff00ff00ff\n and $0, $0, x11" SIGNING_LANE, 3, 7,
+          3)
+#undef MERGE_NIBBLE
+#undef SPILL_NIBBLE
+#undef SIGNING_LANE
+
 WIDE_CASE("ubfx $0, $0, #16, #8", 3, 7, 3)
 WIDE_CASE("mov x11, $0\n cmp x1, #0\n csel $0, $0, x11, eq\n"
           " ubfx $0, $0, #16, #8",

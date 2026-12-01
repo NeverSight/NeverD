@@ -1,4 +1,4 @@
-//===- AArch64RegisterCopy.def - AArch64 register copy encodings -----------===//
+//===- AArch64RegisterCopy.def - Scalar register encodings ----------------===//
 //
 // NeverD Decompiler
 //
@@ -19,4 +19,21 @@ NEVERD_A64_BITFIELD_VALUE(kBitfieldRotateShift, 16)
 NEVERD_A64_BITFIELD_VALUE(kBitfieldEndShift, 10)
 NEVERD_A64_BITFIELD_VALUE(kBitfieldImmediateMask, 0x3f)
 #undef NEVERD_A64_BITFIELD_VALUE
+#endif
+
+#ifdef NEVERD_A64_LOGICAL_BITS
+NEVERD_A64_LOGICAL_BITS(AND, And, false)
+NEVERD_A64_LOGICAL_BITS(ANDS, And, false)
+NEVERD_A64_LOGICAL_BITS(BIC, And, true)
+NEVERD_A64_LOGICAL_BITS(BICS, And, true)
+NEVERD_A64_LOGICAL_BITS(ORR, Or, false)
+NEVERD_A64_LOGICAL_BITS(ORN, Or, true)
+NEVERD_A64_LOGICAL_BITS(EOR, Xor, false)
+NEVERD_A64_LOGICAL_BITS(EON, Xor, true)
+#undef NEVERD_A64_LOGICAL_BITS
+#endif
+
+#ifdef NEVERD_A64_REGISTER_TEXT
+NEVERD_A64_REGISTER_TEXT(kUnknownLayout, "unknown scalar register bit layout")
+#undef NEVERD_A64_REGISTER_TEXT
 #endif
