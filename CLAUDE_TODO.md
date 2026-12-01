@@ -239,9 +239,14 @@ typed call argument printed.
     registers only past the block); Rust `Option<&[u8]>` callees
     (gimli's `build_id`, rustc-demangle's `basic_type`) whose `None` path
     leaves RDX as the caller had it become refused pairs (the return
-    lowering has no value for that high half; a struct whose member C
-    leaves indeterminate would say it exactly); and Darwin thread-local
-    calls (below) keep RCX/RDX in Rust's `catch_unwind::cleanup`.
+    lowering has no value for that high half); and Darwin thread-local
+    calls (below) keep RCX/RDX in Rust's `catch_unwind::cleanup`. The
+    `None` high half can be proved unobservable, as eac78c00a9 proved an
+    unknown argument unread: every unset path returns one constant low
+    half, the function's address escapes nowhere, and each direct caller
+    reads the high field only past an edge where the low field differs
+    from that constant (`test rax, rax; je`). Then the high half there may
+    be anything, zero among it.
 - GOT slots a RELATIVE relocation starts at a routine of the image now call
   it (`elf_loader::recordConstantCodeSlots`), but only for `.rela.dyn`
   RELATIVE entries: DT_RELR-packed relative relocations (`-z
@@ -283,7 +288,10 @@ typed call argument printed.
   `modelCallStructReturn`, which the cross-block scan above would share;
   HighIR's structural equality of calls comparing their AL counts
   (`HighExpr::VariadicVectorCount`), which keeps a merged call from passing
-  another's padding.
+  another's padding; in call recovery's bound on an unknown callee's
+  incoming registers, the checks that what goes is a parameter this call
+  itself promoted (its kind, its promotion and no earlier call's): the
+  fixtures promote nothing else above the bound.
 - Guards of `31c8052928`/`6113026ba9` without a failing test:
   `promoteFloatReturnsByCallers`' argument reads exclude variadic image
   functions, unknown imports and indirect calls; `lowerReturn`'s clobber

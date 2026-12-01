@@ -1221,6 +1221,19 @@ a bounds check in DMD's code went on past the call and every variable it
 joined carried a `_known` flag and a trap. Over the corpus 722 placeholders
 went and none came, most in DMD's demangler and Go's runtime, at the same
 CPU time.
+For a call whose callee nothing describes (an indirect call through a value
+no summary, prototype or import names), call recovery takes no incoming
+register above the highest argument register the call's setup writes and
+does not read again: one the setup reads again for a load or the target, as
+`mov rdx, [rdi]; call [rdx+8]` does, proves nothing of the registers below
+it. The register summaries decided so already (`forwardedArgumentRegisters`),
+and promoting such a register made it a parameter they did not list, which
+the function's callers then passed as an unknown value: DMD's
+`TypeInfo_StaticArray.toString` passed a trap to its lambda on every call.
+Only a promotion of the call's own goes; a register the function reads
+anyway, one an earlier call promoted and any value a setup wrote stay, and
+the setup's reads count through the copies propagation leaves
+(`RDX = COPY t` read as `t + 8`).
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or

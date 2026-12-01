@@ -9810,6 +9810,14 @@ where the record's first field is EAX, which keeps the call's result defined.
 `body` finds a function's definition, not its declaration, and
 `AProgramsOwnErrReturnsToTheCodeAfterItsCall` gives its `err` a store, so no
 consumer may drop the call as one that does nothing.
+`AnUnknownCallReadsNoRegisterAboveItsLastArgument` lifts a lambda that calls
+the second virtual method of `(*ctx)->obj` on obj, reading RCX, RDI and RDX
+again in the setup, its caller, a routine making such a call through the RDI
+it came in, one whose other call takes RSI below an RDX it sets, one that
+reads RSI itself and one whose RDX holds the RSP it came in: the lambda and
+its caller take one parameter, the second still passes `arg0`, the third
+keeps RSI as its parameter with no trap, the fourth passes it and the fifth
+passes its frame, in the HighC and in MedIR's call records.
 `AVariadicCallPassesTheRegistersItLoads` lifts callers of a GCC `va_start`
 routine: two integers with AL zero, a double with AL one, and five integers
 with two stack arguments and AL zero, beside an indirect call that makes the

@@ -4581,6 +4581,129 @@ TEST(SysVCallContract, AProbeLoopAllocatesTheFrameItsExitProves) {
   EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, AnUnknownCallReadsNoRegisterAboveItsLastArgument) {
+  // lam calls (*ctx)->obj->vtbl[1](obj), as DMD's TypeInfo lambda does: its
+  // setup writes RCX, RDI and RDX, and reads each again for the next load or
+  // the target.  None of them shows an argument above RDI, so the call reads
+  // no RSI lam left as it came, and lam and outer, which calls it, take one
+  // parameter each.  early makes such a call in a later block, through the
+  // RDI it came in: a register the function reads anyway is still the
+  // argument it passes.  twice's first call takes RSI as it came, below the
+  // RDX it sets, so RSI is its parameter, which its other call, setting only
+  // RDI, keeps.  both reads its RSI itself and passes it to a call through
+  // the vtable it loads into RDX.  spcopy's RDX holds the RSP it came in,
+  // as Go's asmcgocall passes its stack: another register's value is set.
+  constexpr va_t Lam = Text, Outer = Text + 0x20, Early = Text + 0x40,
+                 Twice = Text + 0x60, Both = Text + 0x80, SpCopy = Text + 0xA0;
+  const std::vector<uint8_t> Code = {
+      0x53,                   // lam: push rbx
+      0x48, 0x89, 0xF8,       // mov rax,rdi
+      0x48, 0x8B, 0x08,       // mov rcx,[rax]
+      0x48, 0x8B, 0x79, 0x10, // mov rdi,[rcx+0x10]
+      0x48, 0x8B, 0x17,       // mov rdx,[rdi]
+      0xFF, 0x52, 0x08,       // call [rdx+0x8]
+      0x5B,                   // pop rbx
+      0xC3,                   // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC,                               // padding
+      0x53,                                                 // outer: push rbx
+      0x48, 0x83, 0xEC, 0x10,                               // sub rsp,0x10
+      0x48, 0x89, 0x3C, 0x24,                               // mov [rsp],rdi
+      0x48, 0x89, 0xE7,                                     // mov rdi,rsp
+      0xE8, 0xCF, 0xFF, 0xFF, 0xFF,                         // call lam
+      0x48, 0x83, 0xC4, 0x10,                               // add rsp,0x10
+      0x5B,                                                 // pop rbx
+      0xC3,                                                 // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                                 // early: push rbx
+      0x48, 0x85, 0xFF,                                     // test rdi,rdi
+      0x74, 0x06,                                           // je early+0xc
+      0x48, 0x8B, 0x07,                                     // mov rax,[rdi]
+      0xFF, 0x50, 0x08,                                     // call [rax+0x8]
+      0x5B,                                                 // pop rbx
+      0xC3,                                                 // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                                 // twice: push rbx
+      0x48, 0x85, 0xFF,                                     // test rdi,rdi
+      0x74, 0x09,                                           // je twice+0xf
+      0xBA, 0x07, 0x00, 0x00, 0x00,                         // mov edx,0x7
+      0xFF, 0x17,                                           // call [rdi]
+      0x5B,                                                 // pop rbx
+      0xC3,                                                 // ret
+      0x48, 0x8B, 0x01,                                     // mov rax,[rcx]
+      0x48, 0x89, 0xCF,                                     // mov rdi,rcx
+      0xFF, 0x50, 0x08,                                     // call [rax+0x8]
+      0x5B,                                                 // pop rbx
+      0xC3,                                                 // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,                   // padding
+      0x53,                                                 // both: push rbx
+      0x48, 0x89, 0xF3,                                     // mov rbx,rsi
+      0x48, 0x8B, 0x17,                                     // mov rdx,[rdi]
+      0xFF, 0x52, 0x08,                                     // call [rdx+0x8]
+      0x48, 0x01, 0xD8,                                     // add rax,rbx
+      0x5B,                                                 // pop rbx
+      0xC3,                                                 // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x89, 0xE2,                               // spcopy: mov rdx,rsp
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xF3,                               // mov rbx,rsi
+      0x48, 0x8B, 0x02,                               // mov rax,[rdx]
+      0x48, 0x8B, 0x0F,                               // mov rcx,[rdi]
+      0xFF, 0x51, 0x08,                               // call [rcx+0x8]
+      0x48, 0x01, 0xD8,                               // add rax,rbx
+      0x5B,                                           // pop rbx
+      0xC3                                            // ret
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{Lam, "lam"},
+                                           {Outer, "outer"},
+                                           {Early, "early"},
+                                           {Twice, "twice"},
+                                           {Both, "both"},
+                                           {SpCopy, "spcopy"}},
+                                          {});
+  const std::string Source =
+      liftEntries(Img, {Lam, Outer, Early, Twice, Both, SpCopy});
+  for (const char *Name : {"lam", "outer"}) {
+    const std::string Body = body(Source, Name);
+    ASSERT_FALSE(Body.empty()) << Name << Source;
+    EXPECT_EQ(Body.substr(0, Body.find('{')).find("arg1"), std::string::npos)
+        << Name << Source;
+  }
+  EXPECT_NE(body(Source, "early").find(")(arg0)"), std::string::npos) << Source;
+  const std::string TwiceBody = body(Source, "twice");
+  EXPECT_NE(TwiceBody.substr(0, TwiceBody.find('{')).find("arg1"),
+            std::string::npos)
+      << Source;
+  EXPECT_EQ(TwiceBody.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(body(Source, "both").find(", arg1"), std::string::npos) << Source;
+  EXPECT_NE(body(Source, "spcopy").find("arg1, frame_base"), std::string::npos)
+      << Source;
+  // MedIR's calls, which the LLVM route reads as they are, pass the same.
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  Options.OnlyFunctionEntries = {Early, Both, SpCopy};
+  const auto Result = Pipeline().run(Img, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Arguments = [&](va_t Entry) {
+    for (const MedFunc &Function : Result.MedFuncs)
+      if (Function.Entry == Entry)
+        for (const MedBlock &Block : Function.Blocks)
+          for (size_t I = 0; I < Block.Ops.size(); ++I)
+            if (Block.Ops[I].Opcode == NdOp::INDIR_CALL)
+              if (const MedCallInfo *Call =
+                      Function.findCall(Block.Id, static_cast<int>(I)))
+                return static_cast<int>(Call->Args.size());
+    return -1;
+  };
+  EXPECT_EQ(Arguments(Early), 1);
+  EXPECT_GE(Arguments(Both), 2);
+  EXPECT_GE(Arguments(SpCopy), 3);
+}
+
 TEST(SysVCallContract, AVariadicCallPassesTheRegistersItLoads) {
   // vfmt saves the integer argument registers and, where AL is nonzero, the
   // vector ones for its va_list.  twoints sets RDI and RSI with AL zero, and
