@@ -547,6 +547,19 @@ tool directories and then `execute` on its output.
 [Published r23 inputs](https://github.com/NeverSight/NeverD/actions/runs/46426526669)
 and [retained file hashes](../scripts/fixtures/mips_relink/r23-first-updates.sha256).
 
+The 42 executables from the Windows r24 job also ran on 14 emulated Linux
+boots. Malta covered both byte orders on Linux 4.19.249, 6.1.128 and 6.12.40.
+Octeon covered big-endian Linux 6.1.128 with 8 and 32 KiB pages. Across
+those boots all 294 processes returned the expected status. Linux user-mode
+emulation ran every executable at 4, 8, 16, 32 and 64 KiB, with a separate
+program checking `AT_PAGESZ` for each ABI, byte order and page size.
+
+Compared with the corresponding r23 programs, all 42 stages executed the
+same number of guest instructions in the process and in `calc`. Each file
+ran three times per release. The record includes whole-file hashes, function
+placements and the serial-log digest for each boot.
+[Retained-update execution and instruction counts](evidence/mips-elf-relink-r23-second-linux.json).
+
 On the big-endian Octeon EBB7304 model, Linux 6.1.128 ran the same 51
 classic programs with both 8 and 32 KiB pages. With
 `CONFIG_MIPS_O32_FP64_SUPPORT=y`, all 51 reached their expected exits
@@ -710,7 +723,9 @@ status on this kernel and 18 terminated with `SIGSEGV`. For each ABI, a
 failed on both kernels. Selecting the guest page size rejected that
 update and preserved the destination. The inplace update retained the
 original layout and ran. The same board's U-Boot rejected both
-little-endian kernel ELF files before Linux started. Full-system results
+little-endian kernel ELF files before Linux started. QMP reported a big-endian
+CPU on this board at reset, including with `OcteonCN73XX,big-endian=off`.
+Full-system results
 at 8 and 32 KiB cover the big-endian guest. The static C++ suite below
 also exercises those page sizes under little-endian QEMU user mode.
 [Octeon process results](evidence/mips-elf-relink-octeon-2026-11-29.json).
@@ -846,6 +861,28 @@ libsupc++ personality and both the fork's libunwind and GNU libgcc. Both
 layouts keep glibc's local entry symbol at its original address. The C++
 fixture requests a 64 KiB Linux page layout for both modes, including when
 the original executable was produced by an earlier fork release.
+
+The r23 upgrade exercises consecutive C++ updates with both unwinders
+across 26 configurations covering classic MIPS, MIPS16 and microMIPS.
+After either first placement, restoring the original function in its current
+or alternate slot returns 41. Moving the function and changing its catch
+type returns 181. All 312 successful second updates matched independent
+r24 links. The 104 inplace requests that would change a loaded exception
+table preserved the previous file and its permissions.
+
+The retained r23 NeverD build exercised 208 original and first-stage cases
+and all 312 second updates. For the six classic Release 2 ABI and byte-order
+combinations, a NeverD Release built against the r24 SDK ran the same
+108 programs. Each build produced 324 checked exits across
+six Malta boots on Linux 4.19.249 and 6.12.40 with 4, 16 or 64 KiB pages.
+The 324 pairs of r23 and r24 executions had identical function and
+whole-process instruction counts.
+
+For the other 20 configurations, 12 Linux 6.1.128 boots ran 160 original
+or first-stage programs and 240 second updates. Eight boots used the MIPS16,
+microMIPS32 or classic Release 6 CPU models. The four microMIPS64 boots
+used the supplemental CPU models for n32 and n64 in both byte orders.
+[File hashes, function placements and kernel results](evidence/mips-elf-relink-r24-typed-second-linux.json).
 
 All 26 C++ configurations also ran under full Linux kernels with both
 unwinders. We tested an r23 build and a build that retains the r22 original

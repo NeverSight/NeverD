@@ -274,6 +274,9 @@ def main():
         command.add_argument("--headers", required=True, type=Path, help="target Linux sysroots")
         for tool in ("clang", "lld", "neverd"):
             command.add_argument("--" + tool, required=True, type=Path)
+    for command in (upgrade, check_upgrade):
+        command.add_argument("--second-updates", action="store_true",
+                             help="check consecutive section and inplace C++ updates for every selected instruction mode")
     upgrade.add_argument("--original-clang", required=True, type=Path)
     upgrade.add_argument("--original-lld", required=True, type=Path)
     upgrade.add_argument("--original-llvm", required=True, type=Path, help="original LLVM headers and libunwind source tree")
@@ -297,14 +300,17 @@ def main():
             cases = list(profiles)
             sdk = args.headers / target / "cxx"
             if args.keep_compressed_inputs:
-                build_typed_group(args, cases, sdk, original_tools=previous, original_fixture=args.original_fixture)
+                build_typed_group(args, cases, sdk, original_tools=previous, original_fixture=args.original_fixture,
+                                  second_updates=args.second_updates)
                 continue
             build_typed_group(args, [case for case in cases if case[0].isa == "classic"], sdk,
-                              original_tools=previous, original_fixture=args.original_fixture)
+                              original_tools=previous, original_fixture=args.original_fixture,
+                              second_updates=args.second_updates)
             # r19 compressed code needs the current exception tables and unwinder.
             # Preserve the original caller across the baseline rebuild and both updates.
             build_typed_group(args, [case for case in cases if case[0].isa != "classic"], sdk,
-                              caller_tools=(args.original_clang, args.original_llvm), original_fixture=args.original_fixture)
+                              caller_tools=(args.original_clang, args.original_llvm), original_fixture=args.original_fixture,
+                              second_updates=args.second_updates)
         return
     if args.action == "execute-cxx-upgrade":
         producer = None
@@ -314,7 +320,8 @@ def main():
                 raise ValueError("Expected the original Clang --version output")
             producer = lines[0]
         for profile, output in typed_profiles("all-encodings"):
-            execute_typed_cxx(args.root / output, profile, all_encodings=True, original_producer=producer)
+            execute_typed_cxx(args.root / output, profile, all_encodings=True, original_producer=producer,
+                              second_updates=args.second_updates)
         return
     if args.action == "build":
         build_all(args)

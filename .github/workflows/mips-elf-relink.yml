@@ -242,6 +242,7 @@ jobs:
             if [[ "$release" == r19 || "$release" == r20 || "$release" == r21 || "$release" == r22 || "$release" == r23 ]]; then
               cxx_args=()
               if [[ "$release" != r19 ]]; then cxx_args+=(--keep-compressed-inputs); fi
+              if [[ "$release" == r23 ]]; then cxx_args+=(--second-updates); fi
               if [[ "$release" == r21 ]]; then cxx_args+=(--original-fixture rethrow); fi
               if [[ "$release" == r22 || "$release" == r23 ]]; then cxx_args+=(--original-fixture class); fi
               python scripts/check_mips_relink_unwind.py upgrade-cxx "${cxx_args[@]}" --root "$root-cxx" \
@@ -295,8 +296,9 @@ jobs:
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-encodings --root "$dir/unwind"
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-r19-cxx"
             for release in r20 r21 r22 r23; do
-              /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-$release-cxx" \
-                --original-clang-version "$dir/from-$release/clang.txt"
+              cxx_args=(--original-clang-version "$dir/from-$release/clang.txt")
+              if [[ "$release" == r23 ]]; then cxx_args+=(--second-updates); fi
+              /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-$release-cxx" "${cxx_args[@]}"
             done
             for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c" "$dir/from-r20-c" "$dir/from-r21-c" "$dir/from-r21-fp" "$dir/from-r22-c" "$dir/from-r23-c"; do
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
@@ -317,6 +319,7 @@ jobs:
             products/*/from-r21-cxx/typed-cxx/*/execution.json
             products/*/from-r22-cxx/typed-cxx/*/execution.json
             products/*/from-r23-cxx/typed-cxx/*/execution.json
+            products/*/from-r23-cxx/typed-cxx/*/second-execution.json
             products/*/entry-stack-execution.json
             products/*/board-copy/execution.json
             products/*/placements.json

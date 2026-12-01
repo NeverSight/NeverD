@@ -43,9 +43,12 @@ most time. Each step is an instruction, its reason and the case it comes from.
 - **Measure the binary you mean.** `bin/neverd` and the test binaries that link
   the library dynamically load `libneverd.so` at run time. Copying the launcher
   compares nothing, and a relink during a run swaps the library under it. Keep
-  one library per variant, select it through the loader path, and confirm with
-  `ldd`. Unit-test binaries link the archives statically and need their own
-  link.
+  one library per variant, select it through the loader path, and confirm
+  the path with `ldd` on Linux or `DYLD_PRINT_LIBRARIES=1` on a macOS
+  invocation. Record the digest of the loaded library for each side.
+  The r23 and r24 MIPS relink checks ran
+  byte-identical launchers with different builds of `libneverd.dylib`.
+  Unit-test binaries link the archives statically and need their own link.
 - **Confirm the code runs in the request.** The MBA simplifier takes 0% of a
   default decompile; a change there matters only with the symbolic mode on. A
   1,500-view sample lacked the one function that reset a session cache and
