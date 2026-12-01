@@ -10336,6 +10336,10 @@ screen sends a callee to the proof only when each of its returns follows such
 a call, so one that calls the function on an error path costs no proof. A
 tail jump into a function that is stated, named or proved never to return
 ends its path, and a statement that the target returns decides over both.
+`InternalNoReturn.CalleeWhoseReturnsFollowANamedNoReturnChainIsProved`
+chains `caller`, `b1`, `b2` and `abort`, each b keeping its `ret` after its
+call: with nothing stated, the call to b1 ends its block, as a call of
+DMD's `_d_arraybounds_indexp` does.
 `InternalNoReturn.UniversalCRTTerminateNeverReturns` checks that `terminate`
 imported from the Universal CRT ends its caller's block, and that the same name
 imported from another module does not.

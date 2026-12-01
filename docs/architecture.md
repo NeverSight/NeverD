@@ -1209,6 +1209,18 @@ images, and 2,952 placeholders went over the corpus (150 came, where a
 callee's contract now asks for an argument its caller cannot name). A slot
 outside RELRO or one another relocation also names stays a variable, as does
 a pointer loaded from a slot and called through a register.
+The no-return screen also sends to the proof a callee whose every return
+follows, in straight-line code no branch enters, a call that cannot come
+back: into a routine stated or known by name never to return, or into a
+callee this holds of within the proof depth (`returnsFollowNoReturnCalls`).
+It did so only while the user stated some function never returns. A
+compiler that does not know its callee never returns keeps the epilogue
+after the call, as DMD does throughout its druntime (`_d_arraybounds_indexp`
+calls `onArrayIndexError`, which calls the raiser that ends in `abort`), so
+a bounds check in DMD's code went on past the call and every variable it
+joined carried a `_known` flag and a trap. Over the corpus 722 placeholders
+went and none came, most in DMD's demangler and Go's runtime, at the same
+CPU time.
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or
