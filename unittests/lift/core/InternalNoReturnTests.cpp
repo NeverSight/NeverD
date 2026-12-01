@@ -720,7 +720,8 @@ TEST(InternalNoReturn, ScreenPreservesReachabilityThroughPaddingAndTraps) {
   EXPECT_TRUE(screen({0xeb, 0xfe, 0x90, 0xc3}));  // Self-loop; nop; ret.
   EXPECT_FALSE(screen({0xeb, 0x00, 0x90, 0xc3})); // Jump to the nop.
   EXPECT_FALSE(screen({0xcc, 0x90, 0xc3}));       // Resumable int3; nop; ret.
-  EXPECT_FALSE(screen({0xeb, 0xfe, 0x90, 0xc3, 0x0f})); // Truncated suffix.
+  // A decoded nop alone cannot establish what a truncated instruction does.
+  EXPECT_FALSE(screen({0x90, 0x0f}));
 }
 
 TEST(InternalNoReturn, ScreenTreatsAnUnliftableByteAsUnknown) {
