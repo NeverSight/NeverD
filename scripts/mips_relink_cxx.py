@@ -31,10 +31,6 @@ def typed_profiles(coverage):
                     yield replace(profile, isa="micromips"), Path("typed-cxx") / ("micromips-" + name)
 
 
-def second_update_profile(profile):
-    return profile.release == 2 and profile.isa == "classic"
-
-
 def second_update_cases(first):
     other = "section" if first == "inplace" else "inplace"
     # Case name, requested mode, final slot, replacement object and process exit.
@@ -126,8 +122,7 @@ def build_typed_group(args, profiles, sdk, *, original_tools=None, caller_tools=
                             owners[words[-1]] = origin
                 if any(not owners.get(name, "").endswith(obj) for name, obj in expected.items()):
                     raise ValueError(f"{provider}: unexpected C++ personality or unwinder in the link map")
-                summary[provider] = link_typed_cxx(args, build, out, original_lld,
-                                                   second_updates=second_updates and second_update_profile(profile))
+                summary[provider] = link_typed_cxx(args, build, out, original_lld, second_updates=second_updates)
             encode(output / "products.json", summary)
 
 
@@ -241,7 +236,7 @@ def execute_typed_cxx(root, profile, *, all_encodings=False, original_producer=N
     qemu = profile.isa != "micromips" or (profile.abi == "o32" and profile.release == 6)
     model = not qemu or (all_encodings and profile.isa != "mips16")
     next_cases = {}
-    if second_updates and second_update_profile(profile):
+    if second_updates:
         for first in MODES:
             for case, _, slot, _, status in second_update_cases(first):
                 next_cases[case] = (slot, status)

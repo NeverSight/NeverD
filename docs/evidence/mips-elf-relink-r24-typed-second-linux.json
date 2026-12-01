@@ -1066,5 +1066,1040 @@
       "initramfs": "62d58a8da83512f56230e22a0a65ce20042315f53320006896107e3faa86c932",
       "serial": "486635141e3d852c2af98cd136dc8f852c5fbb5c6797df4d9c846badca786e3c"
     }
-  ]
+  ],
+  "all_encodings": {
+    "consumer": "d56affa05c83194bbce46d833bfd7649c8250eb7",
+    "library_sha256": "ec3d8ddea74782cfe2a035b2e2fcd9c821cbf4278119e960a9af164622a05045",
+    "original_llvm": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+    "update_llvm": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+    "programs": {
+      "profiles": 26,
+      "unwinders": 2,
+      "ordinary_cases": 208,
+      "second_updates": 312,
+      "distinct_elf_files": 364,
+      "rejected_inplace_changes": 104
+    },
+    "execution": "Each stage checks the expected process result with QEMU Linux user emulation, the project process model, or both, according to the ISA and ABI.",
+    "stage_order": [
+      "inplace-outer-section",
+      "inplace-restore-inplace",
+      "inplace-restore-section",
+      "section-outer-section",
+      "section-restore-inplace",
+      "section-restore-section"
+    ],
+    "expected_exit": [
+      181,
+      41,
+      41,
+      181,
+      41,
+      41
+    ],
+    "stage_columns": [
+      "function_section",
+      "function_size",
+      "elf_sha256"
+    ],
+    "profiles": {
+      "classic-o32-be-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb1530"
+          },
+          "stages": [
+            [".calc.update", 296, "c19b6cfd46c275323802f4c4c7d7ef6af70df875f2b7b5393f116ddba5364f74"],
+            [".calc.original", 296, "d9e9b974be56a7443087c69ea154ef164a3cdede2848eaca6db3b9fd41877ce4"],
+            [".calc.update", 296, "3fd8f4baf2445bd6e76fb67af7c07ca3598efe64f1a4dc26ab825e78d9bc905c"],
+            [".calc.original", 296, "388280ee84ffd831deb3572dbaddd78b4c7ac804867521706cfe4f5aab15ea67"],
+            [".calc.update", 296, "3fd8f4baf2445bd6e76fb67af7c07ca3598efe64f1a4dc26ab825e78d9bc905c"],
+            [".calc.original", 296, "d9e9b974be56a7443087c69ea154ef164a3cdede2848eaca6db3b9fd41877ce4"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb1250"
+          },
+          "stages": [
+            [".calc.update", 296, "8c507b898af91357b35e6acab416f4c2bd9d1995a543c57dafd38bddbd9b104c"],
+            [".calc.original", 296, "056cf2a5852fa66fad24838fc12c2dad29939ee6d618fe2b86d0d67422961b07"],
+            [".calc.update", 296, "6304c21ab74fa58a2613dfb6e22ddea3829dd1486e55d459b7d20a1db20efd5b"],
+            [".calc.original", 296, "6e4b69b8cc2a44ea73e1244f006fdcd77e6ba648addf977bbf98fc770448b69b"],
+            [".calc.update", 296, "6304c21ab74fa58a2613dfb6e22ddea3829dd1486e55d459b7d20a1db20efd5b"],
+            [".calc.original", 296, "056cf2a5852fa66fad24838fc12c2dad29939ee6d618fe2b86d0d67422961b07"]
+          ]
+        }
+      },
+      "classic-o32-le-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb1850"
+          },
+          "stages": [
+            [".calc.update", 296, "66e81f35f15c2ab0576b33327aaf4a7d7537adfbc3e1e52ed4f828e047d0590c"],
+            [".calc.original", 296, "b4d9ce3af91d39ecb12fc1c77489a63c4f4dc3e4739d36d3b1f42a272585950b"],
+            [".calc.update", 296, "17ce39aa39606d3b0f88387a3917c744120ba2e72fe15e6906e84207a8e85923"],
+            [".calc.original", 296, "910a87a19898a4620c6286a3aac7abcfd474a17ac2d0c747fd6cbfaffd67ecda"],
+            [".calc.update", 296, "17ce39aa39606d3b0f88387a3917c744120ba2e72fe15e6906e84207a8e85923"],
+            [".calc.original", 296, "b4d9ce3af91d39ecb12fc1c77489a63c4f4dc3e4739d36d3b1f42a272585950b"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb1570"
+          },
+          "stages": [
+            [".calc.update", 296, "f3fa9691352e39963a53360c4730470fb84cb747cc02235d3d9854aa030a9b9c"],
+            [".calc.original", 296, "592a3224b6f5d2b6b9aaab59448991affad36c5c82abe1479dd5c1b2a6d2bdc1"],
+            [".calc.update", 296, "c80d5b1188f11931471a36e328cf914386739ca8354627da6e4c16ac43a62582"],
+            [".calc.original", 296, "16d082aa0e8ee80fa5d19e44b42cdca9bf2931792fe578ffef9835d82c4376a4"],
+            [".calc.update", 296, "c80d5b1188f11931471a36e328cf914386739ca8354627da6e4c16ac43a62582"],
+            [".calc.original", 296, "592a3224b6f5d2b6b9aaab59448991affad36c5c82abe1479dd5c1b2a6d2bdc1"]
+          ]
+        }
+      },
+      "micromips-n32-be-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb6000",
+            ".calc.original": "0xb4a30"
+          },
+          "stages": [
+            [".calc.update", 280, "7e5460cfced7961c62813ed62a0d966c4321094af4f900b360d87026242ba7fe"],
+            [".calc.original", 280, "bf636af29cb17670449632fcc86470e1adcac2a910fb2ed45a507b1935ee9813"],
+            [".calc.update", 280, "e2c3640546b8472d89d3ba3affd4c3c82405a1b9a33b08c506b0f7bab1f0d00e"],
+            [".calc.original", 280, "30efb06b7c70dbb818c9ab129fc5919be5a5cc780fd110dc40a7616e594d1a4a"],
+            [".calc.update", 280, "e2c3640546b8472d89d3ba3affd4c3c82405a1b9a33b08c506b0f7bab1f0d00e"],
+            [".calc.original", 280, "bf636af29cb17670449632fcc86470e1adcac2a910fb2ed45a507b1935ee9813"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb8000",
+            ".calc.original": "0xb6420"
+          },
+          "stages": [
+            [".calc.update", 280, "08ad86cce55ba85ee52b124189d65c0899da3f3beba8244c149429bdd8d585b1"],
+            [".calc.original", 280, "98e4491f3704b4f946fb6c661c67d02aca9304b66fd93224afb0f1a083e18691"],
+            [".calc.update", 280, "216d41081a808c05af759f086f2ab8fa81cc97f4e34fb88bf2bd998ff97d8d9b"],
+            [".calc.original", 280, "65c010b6405252b552921168c1589754d71e54c0d3e463bce2b91edd3b39b795"],
+            [".calc.update", 280, "216d41081a808c05af759f086f2ab8fa81cc97f4e34fb88bf2bd998ff97d8d9b"],
+            [".calc.original", 280, "98e4491f3704b4f946fb6c661c67d02aca9304b66fd93224afb0f1a083e18691"]
+          ]
+        }
+      },
+      "micromips-n32-be-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb0000",
+            ".calc.original": "0xae3d0"
+          },
+          "stages": [
+            [".calc.update", 246, "83e12917e2dd567a95f88833c8c4427dbf056c078ec960a7138eba0dd2066aeb"],
+            [".calc.original", 246, "4e6cebbdb0da9de93c5caec7492914c4d5a857762ce7c36cc6e2e2d58341dbfa"],
+            [".calc.update", 246, "53d9e50437e70d54e58b57f9c97a3ff20e1da4941c5fac14280f1e8ab979ac6a"],
+            [".calc.original", 246, "d3da1b11a9cb4c800f9dd962a12586c920549a5073eb45d31bee1c6945665fd3"],
+            [".calc.update", 246, "53d9e50437e70d54e58b57f9c97a3ff20e1da4941c5fac14280f1e8ab979ac6a"],
+            [".calc.original", 246, "4e6cebbdb0da9de93c5caec7492914c4d5a857762ce7c36cc6e2e2d58341dbfa"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb1000",
+            ".calc.original": "0xafea0"
+          },
+          "stages": [
+            [".calc.update", 246, "5820a0a278c475a6ff9996e12d0ae145fd202b576964587df4f52641a3229db6"],
+            [".calc.original", 246, "e408a293ba8d5bffed1e1868bbfcfd4505c8ac1ad00d3e2a9dac67a5f521de61"],
+            [".calc.update", 246, "db449bef8849e00980ecf2ede52aed51a255c9f5460610d268e4e4c119a7d282"],
+            [".calc.original", 246, "135b2124b7004e0446ffef13c3d7e8668af26db5ebc4d2f49fbf978c7f47f73c"],
+            [".calc.update", 246, "db449bef8849e00980ecf2ede52aed51a255c9f5460610d268e4e4c119a7d282"],
+            [".calc.original", 246, "e408a293ba8d5bffed1e1868bbfcfd4505c8ac1ad00d3e2a9dac67a5f521de61"]
+          ]
+        }
+      },
+      "micromips-n32-le-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb6000",
+            ".calc.original": "0xb4d50"
+          },
+          "stages": [
+            [".calc.update", 280, "ab64b9b92ce947aab01a40cf13dd61a8f0d6ff1eb462703b71cbad531df5b926"],
+            [".calc.original", 280, "43328d44a10ff6a99ed824c25cb88f904a072b17f3401581e90bf9324c014da7"],
+            [".calc.update", 280, "7140cb5e1f0521bff4701df6dcdcbb02d2bc60eca95cf93ecd4d61d544c8d31d"],
+            [".calc.original", 280, "d5f3f4ab145b5ff7a48e7f1f44d262f6630a0fd817a49e2c7308e33aa99b0404"],
+            [".calc.update", 280, "7140cb5e1f0521bff4701df6dcdcbb02d2bc60eca95cf93ecd4d61d544c8d31d"],
+            [".calc.original", 280, "43328d44a10ff6a99ed824c25cb88f904a072b17f3401581e90bf9324c014da7"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb8000",
+            ".calc.original": "0xb6710"
+          },
+          "stages": [
+            [".calc.update", 280, "5c2660268f84bbd97291cd70108dde443fd6021e15110e6f640387d90d6a594d"],
+            [".calc.original", 280, "e432629be39a8db7ea0f96c03b3e36a99151ae7ef343ef6955783467124c3e42"],
+            [".calc.update", 280, "d91773dd29e1de9248fe0c63c7a59f617e968c53493a50ed25db622a85dc6775"],
+            [".calc.original", 280, "7957833c610f2434b1e65e40140e67971092046ee93f78967857bc63181302b0"],
+            [".calc.update", 280, "d91773dd29e1de9248fe0c63c7a59f617e968c53493a50ed25db622a85dc6775"],
+            [".calc.original", 280, "e432629be39a8db7ea0f96c03b3e36a99151ae7ef343ef6955783467124c3e42"]
+          ]
+        }
+      },
+      "micromips-n32-le-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb0000",
+            ".calc.original": "0xae4e0"
+          },
+          "stages": [
+            [".calc.update", 246, "e798279eaecfb19b9bc330f3befd975e214bcb5b6147ec2e1824c4b08edbfe43"],
+            [".calc.original", 246, "a96b3c97c828b9c028b3509ab33c648888c4280400d051d2168adf626c626b55"],
+            [".calc.update", 246, "5ff6a0b23839707477ea503d49b8f1eff338ec5c16b6b9aadc009d1fd1fd5fc2"],
+            [".calc.original", 246, "30cc40f93324a56dec178625a386b2145c27e5200298f257e812173729d5768a"],
+            [".calc.update", 246, "5ff6a0b23839707477ea503d49b8f1eff338ec5c16b6b9aadc009d1fd1fd5fc2"],
+            [".calc.original", 246, "a96b3c97c828b9c028b3509ab33c648888c4280400d051d2168adf626c626b55"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb1000",
+            ".calc.original": "0xaff50"
+          },
+          "stages": [
+            [".calc.update", 246, "933b8f6c3d75ebad1668c2efa0aa8732e5225da370bc48b75ad63b932e8feb72"],
+            [".calc.original", 246, "9351d64aeaef4b555584cfa8667dc3b53f41bab4489f5baaa1738c1ab78bdae9"],
+            [".calc.update", 246, "932135c554f8bef8f1e45080ee112c650310bfdf9ceadbabac57ffb886eeba4f"],
+            [".calc.original", 246, "c2ba0facf78e7db545d8d37e018950ea11529ee0a3dfd1a9e2268fd4663eeb5b"],
+            [".calc.update", 246, "932135c554f8bef8f1e45080ee112c650310bfdf9ceadbabac57ffb886eeba4f"],
+            [".calc.original", 246, "9351d64aeaef4b555584cfa8667dc3b53f41bab4489f5baaa1738c1ab78bdae9"]
+          ]
+        }
+      },
+      "micromips-n64-be-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0x1200a5000",
+            ".calc.original": "0x1200a3300"
+          },
+          "stages": [
+            [".calc.update", 276, "9664bf3b46246e9fd09d930738b96544d49e038639c6ae6f3f94f415caede5ae"],
+            [".calc.original", 276, "b9b22d26dcf2fa432fdc89f8810ec8e7835667400e2b3b5cfa379e332d6e7d74"],
+            [".calc.update", 276, "48c33e807c24314fd80ced478ca60f7e746b80612048b4f186dc7656213dafb4"],
+            [".calc.original", 276, "1b424bcdef67886d06e1397a60b871e9a4c2d57b56ad784864674aa566cd9461"],
+            [".calc.update", 276, "48c33e807c24314fd80ced478ca60f7e746b80612048b4f186dc7656213dafb4"],
+            [".calc.original", 276, "b9b22d26dcf2fa432fdc89f8810ec8e7835667400e2b3b5cfa379e332d6e7d74"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0x1200a6000",
+            ".calc.original": "0x1200a4f20"
+          },
+          "stages": [
+            [".calc.update", 276, "d819c48613ddd3553eb8cc6bfe825780cdb6a0d21719eb40ed0edb122a053d63"],
+            [".calc.original", 276, "acfae353e1b356f730eebd4dee578ec2f8471151698e865519dba30298235eb3"],
+            [".calc.update", 276, "291a1384812f625860a73f5195e530d108c48288017d5b4fb104ad58212b8e93"],
+            [".calc.original", 276, "32c77dcba3a8f07a3a3ddb0c4b57b25a1793c59155911a606e2e8d4952cb9ec2"],
+            [".calc.update", 276, "291a1384812f625860a73f5195e530d108c48288017d5b4fb104ad58212b8e93"],
+            [".calc.original", 276, "acfae353e1b356f730eebd4dee578ec2f8471151698e865519dba30298235eb3"]
+          ]
+        }
+      },
+      "micromips-n64-be-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0x12009e000",
+            ".calc.original": "0x12009cf20"
+          },
+          "stages": [
+            [".calc.update", 252, "3125c1f690930d68f768eb6b6ff616593b4125ae874c2d4b0c771e4d54d3393f"],
+            [".calc.original", 252, "3665bd8b2e7c28b4446ffb2245ce01d99815e8d802ea1c1c3a5322eba47b3ebe"],
+            [".calc.update", 252, "ceb415d7aa922a32d36047d63a97790688ceb2c065e5cedac385e1d715ad2ecb"],
+            [".calc.original", 252, "aea08e9e369d46b846d2fa1b4aa25e7ff03b3d96c26fd4a1b1056b1e5e5e4e24"],
+            [".calc.update", 252, "ceb415d7aa922a32d36047d63a97790688ceb2c065e5cedac385e1d715ad2ecb"],
+            [".calc.original", 252, "3665bd8b2e7c28b4446ffb2245ce01d99815e8d802ea1c1c3a5322eba47b3ebe"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0x1200a0000",
+            ".calc.original": "0x12009eca0"
+          },
+          "stages": [
+            [".calc.update", 252, "3dc39ccc1162fc5244ee3ab3badd4e72590466b14b9385e6a14dcca1e09b6002"],
+            [".calc.original", 252, "8e8046d6f01607bb706bca8a8901e0be69977c8564d2195ec45b4e2c92bad42c"],
+            [".calc.update", 252, "26d92e99a4f380cfbe90f476531fc3bdd89786d1f61e612f37b2a4fb66c20a5d"],
+            [".calc.original", 252, "518c72af3186d61fcc1b6d35c8d0c0d57e08aefdab92500087c4b2ab014cab9a"],
+            [".calc.update", 252, "26d92e99a4f380cfbe90f476531fc3bdd89786d1f61e612f37b2a4fb66c20a5d"],
+            [".calc.original", 252, "8e8046d6f01607bb706bca8a8901e0be69977c8564d2195ec45b4e2c92bad42c"]
+          ]
+        }
+      },
+      "micromips-n64-le-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0x1200a5000",
+            ".calc.original": "0x1200a3700"
+          },
+          "stages": [
+            [".calc.update", 276, "0f67b20885e477c6b7abd92984fa92bbdfc034a7b9f1b9bf5af95445cee7880b"],
+            [".calc.original", 276, "23c850770eb0e764217c81da694850744ec71dc96c0a35cfb62c322b16ade8b4"],
+            [".calc.update", 276, "5517a3c265dfcb833230d0b22376a44f0948527b79279e0de46439800f9b0d24"],
+            [".calc.original", 276, "8aac4a2fbd6753b75b76c51cd985f4a1240af25ec9b9da9c0daa703b9b881a4c"],
+            [".calc.update", 276, "5517a3c265dfcb833230d0b22376a44f0948527b79279e0de46439800f9b0d24"],
+            [".calc.original", 276, "23c850770eb0e764217c81da694850744ec71dc96c0a35cfb62c322b16ade8b4"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0x1200a7000",
+            ".calc.original": "0x1200a5300"
+          },
+          "stages": [
+            [".calc.update", 276, "8912c0a0a6fa7130c081bc5a63f93e6b20e3090f091308b3b86294dd025770f3"],
+            [".calc.original", 276, "dbe7f5dd8d262268a24d6a1ef9447b8f01f53dc577a05d37a49e950c46b190e2"],
+            [".calc.update", 276, "8ec90708a0139df02bb72df5864fe3a7bfb3ddcea87724df76e4a682da80e718"],
+            [".calc.original", 276, "6a86d620ca5b5415a4d1aa48f4bb5346257c67be60835958a0685e25702a70e5"],
+            [".calc.update", 276, "8ec90708a0139df02bb72df5864fe3a7bfb3ddcea87724df76e4a682da80e718"],
+            [".calc.original", 276, "dbe7f5dd8d262268a24d6a1ef9447b8f01f53dc577a05d37a49e950c46b190e2"]
+          ]
+        }
+      },
+      "micromips-n64-le-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0x12009f000",
+            ".calc.original": "0x12009d0d0"
+          },
+          "stages": [
+            [".calc.update", 252, "4987d28f5c898434f4681586bbe6126f4ebf13dce100ec1c9fbba5db30f5c717"],
+            [".calc.original", 252, "3818544f2310cf24bcc456874bb0499e8c36132c498638586518c925eecf4187"],
+            [".calc.update", 252, "ad3488fab4c109681639924bb1bb90a837835803dec6e521b2fb88fa781ce0c2"],
+            [".calc.original", 252, "009aa7b6b42011a2ae0d2634777ac3a43cb41b76e6552f2b1ec967c45df8527a"],
+            [".calc.update", 252, "ad3488fab4c109681639924bb1bb90a837835803dec6e521b2fb88fa781ce0c2"],
+            [".calc.original", 252, "3818544f2310cf24bcc456874bb0499e8c36132c498638586518c925eecf4187"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0x1200a0000",
+            ".calc.original": "0x12009ee00"
+          },
+          "stages": [
+            [".calc.update", 252, "e0011a17355fe9ead6c960d973c494b0db901c19acd201cfc65020568d3eacfd"],
+            [".calc.original", 252, "0ccdb026dbc8a645e57070931df399e9ef4999e4dc9e273509a6f8ff15b081fa"],
+            [".calc.update", 252, "aae0088b4ee9602eebd8090225ac65a12901aa9b894b6473713e0e272b134338"],
+            [".calc.original", 252, "7dc409e82a85715d0586440cfddc5dacfaf7a04d14c8c732e44a5559fc77b522"],
+            [".calc.update", 252, "aae0088b4ee9602eebd8090225ac65a12901aa9b894b6473713e0e272b134338"],
+            [".calc.original", 252, "0ccdb026dbc8a645e57070931df399e9ef4999e4dc9e273509a6f8ff15b081fa"]
+          ]
+        }
+      },
+      "micromips-o32-be-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb14f0"
+          },
+          "stages": [
+            [".calc.update", 250, "d76300420c2661df5e10f55c9391217920c08be8b593db906c6bbf0e2a7f197d"],
+            [".calc.original", 250, "2042ecaf3da8e1a77781f388969644c6c8303422cb148f376d064e44dfc050fd"],
+            [".calc.update", 250, "675c94fdff6618000e4c9a992def6384dba552adc6718af26cb16aa527d1ddd8"],
+            [".calc.original", 250, "2f2efdeb345d64215dd669c3b742c602c16809cac2743197042a537da3c12064"],
+            [".calc.update", 250, "675c94fdff6618000e4c9a992def6384dba552adc6718af26cb16aa527d1ddd8"],
+            [".calc.original", 250, "2042ecaf3da8e1a77781f388969644c6c8303422cb148f376d064e44dfc050fd"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb1220"
+          },
+          "stages": [
+            [".calc.update", 250, "54970108dd48722471899b92dec097bf9c432cc12619dc9123de46dcacf548d7"],
+            [".calc.original", 250, "1a1797ff0036c3466539616e68efc7f21967ce06de42655186130836a6ee47a1"],
+            [".calc.update", 250, "2b662560e1770bb05df6a4f7ccadc48ec328521c6ead16e5be2b9edaea528de4"],
+            [".calc.original", 250, "2455530072b5dab5b7176809108ac6c8b3deac5aee822ce074c9afb06112d273"],
+            [".calc.update", 250, "2b662560e1770bb05df6a4f7ccadc48ec328521c6ead16e5be2b9edaea528de4"],
+            [".calc.original", 250, "1a1797ff0036c3466539616e68efc7f21967ce06de42655186130836a6ee47a1"]
+          ]
+        }
+      },
+      "micromips-o32-be-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xad000",
+            ".calc.original": "0xabe60"
+          },
+          "stages": [
+            [".calc.update", 228, "faa3154e5845931223297fd18bff812058979c6e683a80921a3791db87fd013d"],
+            [".calc.original", 228, "775275d51593dd5979a28cbd64b532519a3c2c032dc8a5e39b430d91aa6f2256"],
+            [".calc.update", 228, "22c66ef2c46fe8402b798863a57cfa5a8b1a2deddd046dd2d7f369eaf7fbe49a"],
+            [".calc.original", 228, "fad10ee8069f85121869eeb3ae9165f70b1465d3f950c1de4ff7f3d0ebdd6bc0"],
+            [".calc.update", 228, "22c66ef2c46fe8402b798863a57cfa5a8b1a2deddd046dd2d7f369eaf7fbe49a"],
+            [".calc.original", 228, "775275d51593dd5979a28cbd64b532519a3c2c032dc8a5e39b430d91aa6f2256"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xad000",
+            ".calc.original": "0xabb90"
+          },
+          "stages": [
+            [".calc.update", 228, "e739e4a43b55507f117c1976b7fdcfcb1b641f749e62a42de72c59819adc4494"],
+            [".calc.original", 228, "a690c01ff0aec315c038970c32ee2365e2a2718514e3fe7cd58fd7667115407c"],
+            [".calc.update", 228, "3e50c94ebb769adf8c280797232ad17054b995fa7a1bd090e4deeb80bfaf1b2f"],
+            [".calc.original", 228, "73770156fbe731a23e7770601919fc1d7f89356d54fded2e1b96b6ec532ddd38"],
+            [".calc.update", 228, "3e50c94ebb769adf8c280797232ad17054b995fa7a1bd090e4deeb80bfaf1b2f"],
+            [".calc.original", 228, "a690c01ff0aec315c038970c32ee2365e2a2718514e3fe7cd58fd7667115407c"]
+          ]
+        }
+      },
+      "micromips-o32-le-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb1820"
+          },
+          "stages": [
+            [".calc.update", 250, "c8bed965d942a8750bd61d28795ad31520038e5d41ee286e5fe3fe335554cbc6"],
+            [".calc.original", 250, "aa80e87d94eb5aebc0cc00210098d5e92ba17f64d187afa823e68872100e66fa"],
+            [".calc.update", 250, "2ba8a2c7d5e1264b911f944e682c3d09dbfcd8f70f51673a8b3b624594b68f31"],
+            [".calc.original", 250, "3cd75389fa4a39da5d0fc2d0456a2ae6db169379a4c9bf6c4c4d966c87be654c"],
+            [".calc.update", 250, "2ba8a2c7d5e1264b911f944e682c3d09dbfcd8f70f51673a8b3b624594b68f31"],
+            [".calc.original", 250, "aa80e87d94eb5aebc0cc00210098d5e92ba17f64d187afa823e68872100e66fa"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb1530"
+          },
+          "stages": [
+            [".calc.update", 250, "230a02290cbd8c0477fdc08f2fb4c71613be9d29c283042e9d6ce723b96fd8dd"],
+            [".calc.original", 250, "e95e84dc611d7b0a60cef9c504f84055f3d01e32ec0bf010b36c4a3806425193"],
+            [".calc.update", 250, "e507b4ac65359fa3f6843773def82a5b5f936ec09cece353adf0367a1fd8fef5"],
+            [".calc.original", 250, "23f550829a62a1651322ff71372a3e8a7c5398a498b87f590caf865f5e0fc597"],
+            [".calc.update", 250, "e507b4ac65359fa3f6843773def82a5b5f936ec09cece353adf0367a1fd8fef5"],
+            [".calc.original", 250, "e95e84dc611d7b0a60cef9c504f84055f3d01e32ec0bf010b36c4a3806425193"]
+          ]
+        }
+      },
+      "micromips-o32-le-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xae000",
+            ".calc.original": "0xac010"
+          },
+          "stages": [
+            [".calc.update", 228, "f912224f030a9b7b2e4014e60d863101584ac22e688ecd62375fb63cf9d32d51"],
+            [".calc.original", 228, "cb5ca486f3e0dfdc5741afa491eaac9e5b8d2aecc2e9ed352e6fe663ee14a5eb"],
+            [".calc.update", 228, "90a70df8a42d4228b8795097f5d8018bed0fe1f44659cc20bea1a9a92c8ca7d7"],
+            [".calc.original", 228, "fde559d142b7fa22dff31c6c98eb7056cf025ab4ef5cacc4905d2b6ef46df0fc"],
+            [".calc.update", 228, "90a70df8a42d4228b8795097f5d8018bed0fe1f44659cc20bea1a9a92c8ca7d7"],
+            [".calc.original", 228, "cb5ca486f3e0dfdc5741afa491eaac9e5b8d2aecc2e9ed352e6fe663ee14a5eb"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xad000",
+            ".calc.original": "0xabd30"
+          },
+          "stages": [
+            [".calc.update", 228, "1e484c2999f9277e570533e432d596dd9cdf40c6652cf045e88fb159ca442a88"],
+            [".calc.original", 228, "61825dd337179d100f270ee2f23cc221bf5cc9e1b894cf8099c456c899417195"],
+            [".calc.update", 228, "e29b90368514dc3c1f6dc710b9dbef329d5f57483b2293855f8f784e861031c3"],
+            [".calc.original", 228, "9c6940fb7737d8358ee4633fbdbc655b67d9c3b7aa5965a10337f3fb5514cb7d"],
+            [".calc.update", 228, "e29b90368514dc3c1f6dc710b9dbef329d5f57483b2293855f8f784e861031c3"],
+            [".calc.original", 228, "61825dd337179d100f270ee2f23cc221bf5cc9e1b894cf8099c456c899417195"]
+          ]
+        }
+      },
+      "n32-be-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb6000",
+            ".calc.original": "0xb4a30"
+          },
+          "stages": [
+            [".calc.update", 280, "a17d80ee5210284ef644a3f70ffdcfed286c59623d411423fc681fb5e0e42f9a"],
+            [".calc.original", 280, "67b30549cfb8cdc8d571b08aa8287bcf63e27bc8d8921f9db23fe2a44682bb45"],
+            [".calc.update", 280, "0518f31883ffeff23ebce2add71130822055de4fb84a872c069a531c014ea9c1"],
+            [".calc.original", 280, "7ee8e65f507d4c480336d0e11a875d3d4f9e6054b33993557f610e5ad3202aa2"],
+            [".calc.update", 280, "0518f31883ffeff23ebce2add71130822055de4fb84a872c069a531c014ea9c1"],
+            [".calc.original", 280, "67b30549cfb8cdc8d571b08aa8287bcf63e27bc8d8921f9db23fe2a44682bb45"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb8000",
+            ".calc.original": "0xb6430"
+          },
+          "stages": [
+            [".calc.update", 280, "9e379a9cdc0339f82291489e2ffb8a875ad6f3f98607657b916fa9df65eb010c"],
+            [".calc.original", 280, "23c35b02320bc1e892793556144bc7241fae4d1917f8ee461130063bb81c824e"],
+            [".calc.update", 280, "c73413577ccedec6fc4abd5f2066ac19435b65564f5909d5e4d96d1ef36c07ad"],
+            [".calc.original", 280, "cdd8787685367629a3af7cc5eb6ff55e22aab56aec86f6a171b58250d31055a4"],
+            [".calc.update", 280, "c73413577ccedec6fc4abd5f2066ac19435b65564f5909d5e4d96d1ef36c07ad"],
+            [".calc.original", 280, "23c35b02320bc1e892793556144bc7241fae4d1917f8ee461130063bb81c824e"]
+          ]
+        }
+      },
+      "n32-be-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb0000",
+            ".calc.original": "0xae3b0"
+          },
+          "stages": [
+            [".calc.update", 236, "87c5dfa7d291859092d5e0971c73c599cb0960551012a4d65c4986a7cba20f80"],
+            [".calc.original", 236, "5351e343741f3272dcda07d4a018a72cc64a552764f7cfcf187701ad7be0dfd8"],
+            [".calc.update", 236, "c018d638bd7f8d23bcb388ac55af34ec6094e38782cbf161f9bf710cd61d4f1a"],
+            [".calc.original", 236, "ec683e784e9c6892c4d8c09dadc316270b57c9143189035543458950eb2a606b"],
+            [".calc.update", 236, "c018d638bd7f8d23bcb388ac55af34ec6094e38782cbf161f9bf710cd61d4f1a"],
+            [".calc.original", 236, "5351e343741f3272dcda07d4a018a72cc64a552764f7cfcf187701ad7be0dfd8"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb1000",
+            ".calc.original": "0xafe80"
+          },
+          "stages": [
+            [".calc.update", 236, "85dd6ebeb335878ac2ff1246a1624f42564c91ab99b1bbe78dccdae3582af53b"],
+            [".calc.original", 236, "748cca6ef014f9447c854434ba655850718813d66e52d8fd4e9b670ada148995"],
+            [".calc.update", 236, "3e9c25e3e2364bc55558b40db41ab8ade185945f7813a44c2b5f4ca7c0beb3bf"],
+            [".calc.original", 236, "b0fdde7d80c063cac7695bc8884e39e12a994c529a89f4e8f3a2ab36f8713e48"],
+            [".calc.update", 236, "3e9c25e3e2364bc55558b40db41ab8ade185945f7813a44c2b5f4ca7c0beb3bf"],
+            [".calc.original", 236, "748cca6ef014f9447c854434ba655850718813d66e52d8fd4e9b670ada148995"]
+          ]
+        }
+      },
+      "n32-le-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb6000",
+            ".calc.original": "0xb4d60"
+          },
+          "stages": [
+            [".calc.update", 280, "d90bf84268e08a5e6ed48cf7f45e8fa562febfcb0311865608ac5dd3f8075e74"],
+            [".calc.original", 280, "1196a91f847d785d810d80d743f4d5b84868c98e3e915b272908a07418337644"],
+            [".calc.update", 280, "c3b92e3d5abdef7637bdd4b3c3d576a93be693c21f841322e6a676bdc02cf3e1"],
+            [".calc.original", 280, "aff81887bd7f170d32ca3143574af44321389c795bae94f992f22c196a510a54"],
+            [".calc.update", 280, "c3b92e3d5abdef7637bdd4b3c3d576a93be693c21f841322e6a676bdc02cf3e1"],
+            [".calc.original", 280, "1196a91f847d785d810d80d743f4d5b84868c98e3e915b272908a07418337644"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb8000",
+            ".calc.original": "0xb6720"
+          },
+          "stages": [
+            [".calc.update", 280, "1dd127d6beb68909648a996252c99f6a61ed1c9636bb2edc6f2d21d1f1d006fa"],
+            [".calc.original", 280, "9b8677bffc488bc26bbc97e7e0035932e7e5d9cf94f95520177fd26a89ebe816"],
+            [".calc.update", 280, "9f2c4b1f3d9fc4954f34e1bd50da90b9c79ee65d9429e88817084ca27e7bc5da"],
+            [".calc.original", 280, "7851f7c2418e9dd8dc6bcd8a8e4a9991df30268d9136b648f0e02521e4530ab0"],
+            [".calc.update", 280, "9f2c4b1f3d9fc4954f34e1bd50da90b9c79ee65d9429e88817084ca27e7bc5da"],
+            [".calc.original", 280, "9b8677bffc488bc26bbc97e7e0035932e7e5d9cf94f95520177fd26a89ebe816"]
+          ]
+        }
+      },
+      "n32-le-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb0000",
+            ".calc.original": "0xae4c0"
+          },
+          "stages": [
+            [".calc.update", 236, "b1a9be70a6dfcb0b322bf2ff72f2ed62d46ea059e21f4e8b3c0b5ea5bd2f91e2"],
+            [".calc.original", 236, "ecb30ffd9f053ce07387c63fe19f6d9e3d91a365d566aa52d565b7ce6485513d"],
+            [".calc.update", 236, "f6344ebf0b90165ff22f56b4cb80e7963b3ec148600a60b5315b0359396d1a40"],
+            [".calc.original", 236, "ed58e1cbb24e607b682f232374565e2bbbb6083500c00172c5d795ed8d570621"],
+            [".calc.update", 236, "f6344ebf0b90165ff22f56b4cb80e7963b3ec148600a60b5315b0359396d1a40"],
+            [".calc.original", 236, "ecb30ffd9f053ce07387c63fe19f6d9e3d91a365d566aa52d565b7ce6485513d"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb1000",
+            ".calc.original": "0xaff40"
+          },
+          "stages": [
+            [".calc.update", 236, "87b4fb9f199d1201020a1961a1250dc8e1c128c4761976d4dc91bf523f1b2ab7"],
+            [".calc.original", 236, "38cd04756087eced9e0130e8360c2bdf5ce84993ce469f3d8be9b4a7d52434c3"],
+            [".calc.update", 236, "70a1b03955db74a50ce69f39d807114b1e0c85fcbba93db9ab7fa71c26a78a2b"],
+            [".calc.original", 236, "4850f155ec5bb77aafb2967b509a543b952edd6b4204638a89b5f918e2e0294c"],
+            [".calc.update", 236, "70a1b03955db74a50ce69f39d807114b1e0c85fcbba93db9ab7fa71c26a78a2b"],
+            [".calc.original", 236, "38cd04756087eced9e0130e8360c2bdf5ce84993ce469f3d8be9b4a7d52434c3"]
+          ]
+        }
+      },
+      "n64-be-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0x1200a5000",
+            ".calc.original": "0x1200a3300"
+          },
+          "stages": [
+            [".calc.update", 284, "b86c67dd98221a40d3468c67305dd62673ec1cd63d64d731f8ad3376fcb6cc5a"],
+            [".calc.original", 284, "8cf8f8ada3dcb69c7b785546619f3800a2070f6a4d20c92d9ffee96508eec8f6"],
+            [".calc.update", 284, "d3c9d14f723657c43637b4412b3c0a11af7be2c4e344f079c4dfdfdd77826d8e"],
+            [".calc.original", 284, "e936f0557f3fee94aed67b10f123f81cda534829a9d461879c45c8bd4d4f7cf3"],
+            [".calc.update", 284, "d3c9d14f723657c43637b4412b3c0a11af7be2c4e344f079c4dfdfdd77826d8e"],
+            [".calc.original", 284, "8cf8f8ada3dcb69c7b785546619f3800a2070f6a4d20c92d9ffee96508eec8f6"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0x1200a6000",
+            ".calc.original": "0x1200a4f20"
+          },
+          "stages": [
+            [".calc.update", 284, "0e429d1ce416f52671ac3c63b9d14ab5015deabbfe6a561aaefbbac8fa55aa89"],
+            [".calc.original", 284, "3972185d89848dc93808b0a9c11fb5b020787bd0f3f62597f0b371306d1fac9e"],
+            [".calc.update", 284, "f85368bbc3dea8210622ab7b4e68285b9278ae95d33fe2ddc0cebbed04fadbc1"],
+            [".calc.original", 284, "006ab33c79d24d5b76ccd9524ad4d99927d3b5e6ecc7f649492bf8475a4fdae1"],
+            [".calc.update", 284, "f85368bbc3dea8210622ab7b4e68285b9278ae95d33fe2ddc0cebbed04fadbc1"],
+            [".calc.original", 284, "3972185d89848dc93808b0a9c11fb5b020787bd0f3f62597f0b371306d1fac9e"]
+          ]
+        }
+      },
+      "n64-be-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0x12009e000",
+            ".calc.original": "0x12009cf10"
+          },
+          "stages": [
+            [".calc.update", 240, "2a9db94163a7a0910a77665a1c17ae92940d8c3b9c26e4631ce5d4679e1719f8"],
+            [".calc.original", 240, "54a43f37fcdfb55b61e73b7f075e017aa3b710a2df12776167d5559f7eb082fa"],
+            [".calc.update", 240, "e3a85a3c5bf144a339dba47e18ff3ea17ab250611ac3d9d733840441e9f02126"],
+            [".calc.original", 240, "8b71fcf2194b4408665ce95b31ad70eeb55c3b171859e1b2751fe85cdd81741e"],
+            [".calc.update", 240, "e3a85a3c5bf144a339dba47e18ff3ea17ab250611ac3d9d733840441e9f02126"],
+            [".calc.original", 240, "54a43f37fcdfb55b61e73b7f075e017aa3b710a2df12776167d5559f7eb082fa"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0x1200a0000",
+            ".calc.original": "0x12009ec90"
+          },
+          "stages": [
+            [".calc.update", 240, "268e8473419a3b706306718dba81f25cd0ac2687bbba2cd2189124a4b8e8e174"],
+            [".calc.original", 240, "c33f8b1d57c6d8efef68e7c4fababf008a633a9c8e85fd4d4d6ea3aee351307c"],
+            [".calc.update", 240, "ada05fa8897009c4aa6af7090f6952e62b26999f658999ef6195a7183ba27a09"],
+            [".calc.original", 240, "20e98bb75e83c8ed6b47ec34a0ad01ceccb3b97fbcc089457d7e1bf392f06375"],
+            [".calc.update", 240, "ada05fa8897009c4aa6af7090f6952e62b26999f658999ef6195a7183ba27a09"],
+            [".calc.original", 240, "c33f8b1d57c6d8efef68e7c4fababf008a633a9c8e85fd4d4d6ea3aee351307c"]
+          ]
+        }
+      },
+      "n64-le-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0x1200a5000",
+            ".calc.original": "0x1200a3710"
+          },
+          "stages": [
+            [".calc.update", 284, "776b5221d834e5293d052fbc9b3206f1e55e34419038f21ff3fc1084dba9d6bc"],
+            [".calc.original", 284, "9794be62f6650d5ae2fb149301ed5cabc7de4932c30849359043ebeb22d89b96"],
+            [".calc.update", 284, "a3d331fa66dec9ee87b0f3575eb0c4347dbd062ef4fb1ab174b0ce93f324ba0c"],
+            [".calc.original", 284, "8b26599f6feb218e74e6fb115543264a63c3117549682caa4534297b86732438"],
+            [".calc.update", 284, "a3d331fa66dec9ee87b0f3575eb0c4347dbd062ef4fb1ab174b0ce93f324ba0c"],
+            [".calc.original", 284, "9794be62f6650d5ae2fb149301ed5cabc7de4932c30849359043ebeb22d89b96"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0x1200a7000",
+            ".calc.original": "0x1200a5310"
+          },
+          "stages": [
+            [".calc.update", 284, "2ed180f7b141cb216f847bff711964398dbaa880d980b12628268ed97dde03a5"],
+            [".calc.original", 284, "59ef758da8a45b4e7c092621133c61362af8b404c785e41ab80c6bb08eb920b1"],
+            [".calc.update", 284, "d88acceecc412b3036ddca0b0daa7734d04abbc2b94f7093210bfbdd00c7a56e"],
+            [".calc.original", 284, "003b924b04bd5adec4c86a859ff28b1cd5ee04d3f36c8f888f7556447c71776b"],
+            [".calc.update", 284, "d88acceecc412b3036ddca0b0daa7734d04abbc2b94f7093210bfbdd00c7a56e"],
+            [".calc.original", 284, "59ef758da8a45b4e7c092621133c61362af8b404c785e41ab80c6bb08eb920b1"]
+          ]
+        }
+      },
+      "n64-le-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0x12009f000",
+            ".calc.original": "0x12009d0b0"
+          },
+          "stages": [
+            [".calc.update", 240, "9ebc0f2c35d6253e167ba8a21c4be889227795dd1f8456045092d1de69825ab6"],
+            [".calc.original", 240, "3ef531fc8dbc419d50acedb9d9403eae66eb93b3a6da1f6e04c7db5e698afd25"],
+            [".calc.update", 240, "d4d6f88454079068616441d1bb503e445984cd4fc1d497740f59bb1923ac8d7a"],
+            [".calc.original", 240, "a794dba028847334787cc53cf39dab0e2137e5adf23548399d1f6eaf3d41d83b"],
+            [".calc.update", 240, "d4d6f88454079068616441d1bb503e445984cd4fc1d497740f59bb1923ac8d7a"],
+            [".calc.original", 240, "3ef531fc8dbc419d50acedb9d9403eae66eb93b3a6da1f6e04c7db5e698afd25"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0x1200a0000",
+            ".calc.original": "0x12009edf0"
+          },
+          "stages": [
+            [".calc.update", 240, "a79e5b23bc46f212fe90ff62dd7237c86f9b41204785d844b07d97968804dfee"],
+            [".calc.original", 240, "25f0bb8ff9afa15a1bc42d890a3ccc48859f65298f279bd4d08c2cd54efcbafb"],
+            [".calc.update", 240, "0d66af64aa6bb34f9caaf203574cae632b724f7259ba121d35b6efde440764ca"],
+            [".calc.original", 240, "977afe8643dad1d86a2a07911b3a57a6c11e36521966a767fa012d8ffb383b07"],
+            [".calc.update", 240, "0d66af64aa6bb34f9caaf203574cae632b724f7259ba121d35b6efde440764ca"],
+            [".calc.original", 240, "25f0bb8ff9afa15a1bc42d890a3ccc48859f65298f279bd4d08c2cd54efcbafb"]
+          ]
+        }
+      },
+      "o32-be-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb14a0"
+          },
+          "stages": [
+            [".calc.update", 204, "d32b348acb904050884d0d457adff1e7e2df7ed3e5ee1c7d3b9c3796be9b0f44"],
+            [".calc.original", 204, "fbeced7fbc841cb301d3259a39ed873451506e65741b408111d4b7cfe21416e7"],
+            [".calc.update", 204, "3e6a2ac33f64f77fde56cfebfe244be9b0abca31f060ae96d4d3fbdad882b525"],
+            [".calc.original", 204, "1529f349b9df93b2a81257d39c0843f1b1376688eb128cd4acd7b28b8112cd59"],
+            [".calc.update", 204, "3e6a2ac33f64f77fde56cfebfe244be9b0abca31f060ae96d4d3fbdad882b525"],
+            [".calc.original", 204, "fbeced7fbc841cb301d3259a39ed873451506e65741b408111d4b7cfe21416e7"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb11c0"
+          },
+          "stages": [
+            [".calc.update", 204, "8c773c69bb8966d54d8cb459258b77c7052924f424270db0e257ffb9d31fab20"],
+            [".calc.original", 204, "3102fe71ceec4b4cda4be017669e549722cd53f7b783ba6d7143c35f9239fb42"],
+            [".calc.update", 204, "80300b5464171aba5ced35a7c4edd9d790036ace379b75a3ccee712dd939c602"],
+            [".calc.original", 204, "be092952d8387acbf3d3390cbbbbf7fd2419fee494cb24e8c78a829c54e5a428"],
+            [".calc.update", 204, "80300b5464171aba5ced35a7c4edd9d790036ace379b75a3ccee712dd939c602"],
+            [".calc.original", 204, "3102fe71ceec4b4cda4be017669e549722cd53f7b783ba6d7143c35f9239fb42"]
+          ]
+        }
+      },
+      "o32-be-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xad000",
+            ".calc.original": "0xabe90"
+          },
+          "stages": [
+            [".calc.update", 284, "3bb1f5bad9c2bb972e9249e799eb55c918dea6a765533df1c1825d332ded7970"],
+            [".calc.original", 284, "6e32235a97f21598f1b5f4acaf598c0c73f3b8a6c8bfeb9e910dec71d9c08642"],
+            [".calc.update", 284, "0405d2dfbfdd5ec7a7689baf7256531d6689c7eb43ed22d0fe08a649932210ee"],
+            [".calc.original", 284, "f4854a5e4cb5cc07cff969697ce6dccec2846478bb9d2b271cbc91acce825067"],
+            [".calc.update", 284, "0405d2dfbfdd5ec7a7689baf7256531d6689c7eb43ed22d0fe08a649932210ee"],
+            [".calc.original", 284, "6e32235a97f21598f1b5f4acaf598c0c73f3b8a6c8bfeb9e910dec71d9c08642"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xad000",
+            ".calc.original": "0xabbc0"
+          },
+          "stages": [
+            [".calc.update", 284, "eefaf54aaec16315fd1a0139fe6f538321ecfd49decabcab45900fb54d13d956"],
+            [".calc.original", 284, "b318c00fcba33cc10731e79882d5843d4800087490fbd2ddff7a9c8f6ab08261"],
+            [".calc.update", 284, "a06e48d7838ceabdd09e285a331d1a2091341c6fbed256f27b0131e1ab29cb22"],
+            [".calc.original", 284, "fe8d4c69597babbd16370e5de3d2e4539d4a74d4e9e7dfc7469e46b1df75ae47"],
+            [".calc.update", 284, "a06e48d7838ceabdd09e285a331d1a2091341c6fbed256f27b0131e1ab29cb22"],
+            [".calc.original", 284, "b318c00fcba33cc10731e79882d5843d4800087490fbd2ddff7a9c8f6ab08261"]
+          ]
+        }
+      },
+      "o32-le-r2": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb17c0"
+          },
+          "stages": [
+            [".calc.update", 204, "3a198376cb422de7b0550fdac9b35923cfec9fd240c17e47b990706febcc62ed"],
+            [".calc.original", 204, "d8e3114faeab84cf51ba86a04fd2d03e84b0e0f760443cb19de9e93185d96399"],
+            [".calc.update", 204, "75e123a735773f4ed363ac2b54209d7887d901c0409c790330de6c302fc408cf"],
+            [".calc.original", 204, "d0f07fa4da8268eab8934c75e30aa04d357747a74db321047c1161270649b62a"],
+            [".calc.update", 204, "75e123a735773f4ed363ac2b54209d7887d901c0409c790330de6c302fc408cf"],
+            [".calc.original", 204, "d8e3114faeab84cf51ba86a04fd2d03e84b0e0f760443cb19de9e93185d96399"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xb3000",
+            ".calc.original": "0xb14d0"
+          },
+          "stages": [
+            [".calc.update", 204, "c09ecbc4f41c93bcafe16c31b19096448efdc29d268140ea2a7fce7282bcbcbb"],
+            [".calc.original", 204, "ce82027f7bb2cc2dc50970a2129e4333fa8045d66ccf4b21d4a7c6191752a83e"],
+            [".calc.update", 204, "e7876c6350a473f299d4cda93aec4172bbf2023c6e2f3d6ed00c039aadf905fd"],
+            [".calc.original", 204, "3814b249ebe1bfdc91cc7696ecaba24861443e48ec2e5b235b3d250b7b7007cf"],
+            [".calc.update", 204, "e7876c6350a473f299d4cda93aec4172bbf2023c6e2f3d6ed00c039aadf905fd"],
+            [".calc.original", 204, "ce82027f7bb2cc2dc50970a2129e4333fa8045d66ccf4b21d4a7c6191752a83e"]
+          ]
+        }
+      },
+      "o32-le-r6": {
+        "fork": {
+          "function_addresses": {
+            ".calc.update": "0xae000",
+            ".calc.original": "0xac040"
+          },
+          "stages": [
+            [".calc.update", 284, "766493b3330f018d1cacfcef3a30f511ac75c709caab5f55167a8fd955a920ea"],
+            [".calc.original", 284, "18bd0a3f7c99a6032534532b81a856e770aaaf99d1b6779442d553286c2ba389"],
+            [".calc.update", 284, "74a5aa87b616fe09c586b4d99329bfbb1d1a9201f121a83e92849186e1a6861f"],
+            [".calc.original", 284, "5924808fc8fe53267b409de91dcb6c24fb27ce2a84645c1466e071f01a56632f"],
+            [".calc.update", 284, "74a5aa87b616fe09c586b4d99329bfbb1d1a9201f121a83e92849186e1a6861f"],
+            [".calc.original", 284, "18bd0a3f7c99a6032534532b81a856e770aaaf99d1b6779442d553286c2ba389"]
+          ]
+        },
+        "gnu": {
+          "function_addresses": {
+            ".calc.update": "0xad000",
+            ".calc.original": "0xabd60"
+          },
+          "stages": [
+            [".calc.update", 284, "212bb29dec29b282e4c1d23726e6f5dae1b7ccc6e7a92883af68cda59bcb1b5d"],
+            [".calc.original", 284, "6775e7c8e4bc76145b1eb230e9191268d3bc5e6b9775433f92e64c45030cced4"],
+            [".calc.update", 284, "ed2e2e189cb087be7e79d283fd23e9683cf012c4bfbe21d85b63a8112145dc38"],
+            [".calc.original", 284, "a1c87a13428a14c2e0472d0dec12921820f5520c97e21ee82c09524b00d547ea"],
+            [".calc.update", 284, "ed2e2e189cb087be7e79d283fd23e9683cf012c4bfbe21d85b63a8112145dc38"],
+            [".calc.original", 284, "6775e7c8e4bc76145b1eb230e9191268d3bc5e6b9775433f92e64c45030cced4"]
+          ]
+        }
+      }
+    },
+    "extra_linux_6_1_128": {
+      "mips16/be": {
+        "cpu": "74Kf",
+        "kernel": "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca",
+        "config": "5cd2ee9b812e8ef632be0880623069d455c96a16404e2e3673d95d61d551c298",
+        "emulator_sha256": "7a3cf6008ae6ac79b96b342dc677bdc6cc88d13f8d3e35f40306af90d98f2bae",
+        "supplemental": false,
+        "page_size": 4096,
+        "version": "6.1.128",
+        "processes": 20,
+        "serial_sha256": "6c9351b157fdb074c54b5674c04b3920b46bf0c227e49d0129d3afc8685f39e9"
+      },
+      "mips16/le": {
+        "cpu": "74Kf",
+        "kernel": "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a",
+        "config": "39c9f126284f3447d8a6d1008038c7458f3340ab508547ccb1d66a18bf4933bb",
+        "emulator_sha256": "2998433e293dfdd0a6ba2a2cf0bf773453e1243f73e5913a55dd29b707a529ec",
+        "supplemental": false,
+        "page_size": 4096,
+        "version": "6.1.128",
+        "processes": 20,
+        "serial_sha256": "3a7bb6e28e123ce7b037979c524c7892b7c943667065f7616f5a178d895a7e59"
+      },
+      "r6/be": {
+        "cpu": "I6400",
+        "kernel": "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db",
+        "config": "2373d1ec00a765582dd710b931fb137cd8fe20947c094616ae05660406b6bc25",
+        "emulator_sha256": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+        "supplemental": false,
+        "page_size": 65536,
+        "version": "6.1.128",
+        "processes": 60,
+        "serial_sha256": "07027fed9975275d3d87399f160ebb3f15b53262841b91805b00bc6d6455925d"
+      },
+      "r6/le": {
+        "cpu": "I6400",
+        "kernel": "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84",
+        "config": "5b354647f247b5d3b2930fa172e7b54d4e312771a237f69a592848d460388edd",
+        "emulator_sha256": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+        "supplemental": false,
+        "page_size": 65536,
+        "version": "6.1.128",
+        "processes": 60,
+        "serial_sha256": "59a94220aa162b5463e32601a21c1f80daa216a1928f5a8e83253e66d6e4509a"
+      },
+      "micro-r6/be": {
+        "cpu": "mips32r6-generic",
+        "kernel": "94c2a93c997ef9d222756e000c157deefa83ba314070c87f445492ef4ce78a16",
+        "config": "8c05a04cc529ee6cca0455deb4ebc215188942d74d48a49a6a02f2455852c8d9",
+        "emulator_sha256": "7a3cf6008ae6ac79b96b342dc677bdc6cc88d13f8d3e35f40306af90d98f2bae",
+        "supplemental": false,
+        "page_size": 4096,
+        "version": "6.1.128",
+        "processes": 20,
+        "serial_sha256": "dedf4b4897d943a38b5183cd9eae76dad2ba9ae308bf67160dd542c50f05d827"
+      },
+      "micro-r6/le": {
+        "cpu": "mips32r6-generic",
+        "kernel": "3b744a2f8cee204e07195f0fb4dc0f0c1856842c79a47a67bb6a8b42dd579c19",
+        "config": "cb16e4b4ea8d1dd0e06a5f84d2f4f04f8def520f6e34d979674a2cdc3a3a620b",
+        "emulator_sha256": "2998433e293dfdd0a6ba2a2cf0bf773453e1243f73e5913a55dd29b707a529ec",
+        "supplemental": false,
+        "page_size": 4096,
+        "version": "6.1.128",
+        "processes": 20,
+        "serial_sha256": "d332983b07393434cc5dc889718a84e368fb5e88a7302414493ac2102d3464e4"
+      },
+      "wide-r2/be": {
+        "cpu": "microMIPS64R2-linux-test",
+        "kernel": "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162",
+        "config": "565bf13a45c8d1a086ca35bd8c8e683a6d1a7f50e0e663b388403110b4f6acf7",
+        "emulator_sha256": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+        "supplemental": true,
+        "page_size": 65536,
+        "version": "6.1.128",
+        "processes": 40,
+        "serial_sha256": "943e18ec4bc35bbd00265cff8ce07987d1337388c2ff3b16c9cba6fffd2147d3"
+      },
+      "wide-r2/le": {
+        "cpu": "microMIPS64R2-linux-test",
+        "kernel": "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9",
+        "config": "cb75c652ca3af7eaa904ef9743537efae8ac5dcde7897b049f2a1549b2b05b8d",
+        "emulator_sha256": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+        "supplemental": true,
+        "page_size": 65536,
+        "version": "6.1.128",
+        "processes": 40,
+        "serial_sha256": "093a1f999a4ac6dd0bdbdbe6f60e828fab651f74f8ff1ce53181f8e4e730b446"
+      },
+      "wide-r6/be": {
+        "cpu": "microMIPS64R6-linux-test",
+        "kernel": "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db",
+        "config": "2373d1ec00a765582dd710b931fb137cd8fe20947c094616ae05660406b6bc25",
+        "emulator_sha256": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+        "supplemental": true,
+        "page_size": 65536,
+        "version": "6.1.128",
+        "processes": 40,
+        "serial_sha256": "fc1f36e839e51b1389fc48f744b140e024460c32616733d3de47fa62d491f601"
+      },
+      "wide-r6/le": {
+        "cpu": "microMIPS64R6-linux-test",
+        "kernel": "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84",
+        "config": "5b354647f247b5d3b2930fa172e7b54d4e312771a237f69a592848d460388edd",
+        "emulator_sha256": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+        "supplemental": true,
+        "page_size": 65536,
+        "version": "6.1.128",
+        "processes": 40,
+        "serial_sha256": "74f400f4b9c7b79271474aa56e953b21f1da42b86258c40f58eda52e1ba0709a"
+      },
+      "micro-r2/be": {
+        "cpu": "M14Kc",
+        "kernel": "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca",
+        "config": "5cd2ee9b812e8ef632be0880623069d455c96a16404e2e3673d95d61d551c298",
+        "emulator_sha256": "7a3cf6008ae6ac79b96b342dc677bdc6cc88d13f8d3e35f40306af90d98f2bae",
+        "supplemental": false,
+        "page_size": 4096,
+        "version": "6.1.128",
+        "processes": 20,
+        "serial_sha256": "df6196fcfc54d87ab4fea34de23c993cb230dc1cb67fb0b148489a593591dde2"
+      },
+      "micro-r2/le": {
+        "cpu": "M14Kc",
+        "kernel": "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a",
+        "config": "39c9f126284f3447d8a6d1008038c7458f3340ab508547ccb1d66a18bf4933bb",
+        "emulator_sha256": "2998433e293dfdd0a6ba2a2cf0bf773453e1243f73e5913a55dd29b707a529ec",
+        "supplemental": false,
+        "page_size": 4096,
+        "version": "6.1.128",
+        "processes": 20,
+        "serial_sha256": "915c4e54bf4633194155d1f4ede7e3a337227f387d8575eb355c609ab005378d"
+      }
+    }
+  },
+  "installed_classic_replay": {
+    "consumer": "aaacf9aa7570d69ca8f9f9b6219e64087a14d811",
+    "cli_sha256": "1b9f27d966050710c7a58b6e4eb7e4d7c0008cef0fcf2e332dcf1bdb1a0e2d78",
+    "library_sha256": "80052e2394ee85d581b6749313e2a871b264ff7790cc867ab1bc1cf359ee7fe7",
+    "original_llvm": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+    "update_llvm": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+    "programs": 108,
+    "boots": 6,
+    "processes": 324,
+    "malta_linux": [
+      {
+        "version": "4.19.249",
+        "endian": "be",
+        "page": 16384,
+        "kernel": "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b",
+        "serial": "50bcea436ea9b0fb875bc0677f5b455e2c0fab76c31a5f1c301b203fb398d32b"
+      },
+      {
+        "version": "4.19.249",
+        "endian": "le",
+        "page": 16384,
+        "kernel": "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382",
+        "serial": "14a62e1ed9f7cc2293b77562c9f6e7a43c329b826453b159777ce1b65f7cc478"
+      },
+      {
+        "version": "6.12.40",
+        "endian": "be",
+        "page": 4096,
+        "kernel": "6d664277bb858a98749f2b1186ae2d0cf641135ae998b05440ef4e9c7e50f286",
+        "serial": "52c9e62cc77cb394a6dcfcfdccc89e2ed2ba729d58acd275636a7a1eef0eec54"
+      },
+      {
+        "version": "6.12.40",
+        "endian": "le",
+        "page": 4096,
+        "kernel": "e80d1efca047f98ea7633186526b25f06ea67e12d15f01b294f7a59ac8822b72",
+        "serial": "a67ba5a0ddcccfcb9bd203efdfa5c1d4af0c49b313f0ba62cc23b9d195771955"
+      },
+      {
+        "version": "6.12.40",
+        "endian": "be",
+        "page": 65536,
+        "kernel": "37669c08e87c74fcb529f7defc2565633422b7e5b3be1953137b92433acc832f",
+        "serial": "04a0f90a4b1803275b0721db7f7ddb21ceb42dc7dbbde61cf974e7d480a9bc31"
+      },
+      {
+        "version": "6.12.40",
+        "endian": "le",
+        "page": 65536,
+        "kernel": "75d9fdc71277533d37604de5cd9e6be1d6c36426acd6e1e1989276ff17aa08dc",
+        "serial": "d121153304bdd23a668e1bde316c128ece578f17305ce32cbb16e88279250c3b"
+      }
+    ]
+  },
+  "classic_guest_cost": {
+    "neverd": {
+      "r23": "d56affa05c83194bbce46d833bfd7649c8250eb7",
+      "r24": "aaacf9aa7570d69ca8f9f9b6219e64087a14d811"
+    },
+    "llvm": {
+      "r23": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+      "r24": "57cbd6a13f0d5a926416ad79ba38318bc2498637"
+    },
+    "profiles": 6,
+    "unwinders": 2,
+    "stages": 108,
+    "second_updates": 72,
+    "trials": 648,
+    "counts": "Three passes per release. The function-range counter and a second instruction counter agree on the total. The function and whole-process instruction counts are equal between releases for every stage.",
+    "observed_ranges": {
+      "whole": [
+        537932,
+        2328428
+      ],
+      "calc": [
+        94,
+        122
+      ]
+    },
+    "changed_stages": {},
+    "inputs_sha256": "32300454ed4523c47180fc5b29aeb4e91d3ff745ac9dfbfb7e69f93e76190144",
+    "raw_sha256": "9d96cc3085331a9ee9f93b43e9c8c737f51401749f041ccbab4ef9f7f61a2871"
+  }
 }

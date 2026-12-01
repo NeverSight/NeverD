@@ -276,7 +276,7 @@ def main():
             command.add_argument("--" + tool, required=True, type=Path)
     for command in (upgrade, check_upgrade):
         command.add_argument("--second-updates", action="store_true",
-                             help="check consecutive section and inplace C++ updates for all six classic R2 ABIs and byte orders")
+                             help="check consecutive section and inplace C++ updates for every selected instruction mode")
     upgrade.add_argument("--original-clang", required=True, type=Path)
     upgrade.add_argument("--original-lld", required=True, type=Path)
     upgrade.add_argument("--original-llvm", required=True, type=Path, help="original LLVM headers and libunwind source tree")
@@ -309,7 +309,8 @@ def main():
             # r19 compressed code needs the current exception tables and unwinder.
             # Preserve the original caller across the baseline rebuild and both updates.
             build_typed_group(args, [case for case in cases if case[0].isa != "classic"], sdk,
-                              caller_tools=(args.original_clang, args.original_llvm), original_fixture=args.original_fixture)
+                              caller_tools=(args.original_clang, args.original_llvm), original_fixture=args.original_fixture,
+                              second_updates=args.second_updates)
         return
     if args.action == "execute-cxx-upgrade":
         producer = None
