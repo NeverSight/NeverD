@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 667e84d127aa07db15acd38278d66a7f80201e7ba9ec1ac592968237266dfffc -->
+<!-- i18n-source: 2591b69abb20883c12a2a04da7b7b60fde2272c58d522f9c6fdd171381cc56d2 -->
 
 <div align="center">
 
@@ -154,6 +154,9 @@ cmake --build build
 ./build/bin/neverd decompile --language=source -o out.rs rust-binary
 ./build/bin/neverd decompile --language=cpp -o out.cpp cpp-binary
 ./build/bin/neverd decompile --language=go --func main.main go-binary
+
+# 읽기용 고속 x86-64 의사 코드(별도 명령, 재컴파일 불가)
+./build/bin/neverd fast-decompile -o fast.c binary
 
 # 단일 네이티브 함수의 선택적 변환 (일반 HighC는 이 단계를 건너뜁니다)
 ./build/bin/neverd decompile --func main --symbolic-simplify -o enhanced.c binary
