@@ -43,6 +43,11 @@ ASYNC_FRAME_TEXT(kSigningBytePrelude, R"asm(
   WIDE_CASE(Body, 2, 7, 3)                                                     \
   WIDE_CASE(Body, -1, 7, 3)
 
+#define EACH_UNPROVED_EXIT(Body)                                               \
+  WIDE_CASE(Body, 0, 5, 3)                                                     \
+  WIDE_CASE(Body, 1, 6, 3)                                                     \
+  WIDE_CASE(Body, 2, 3, 0)
+
 EACH_EXIT_AND_SCRATCH("lsl $0, $0, #8\n ubfx $0, $0, #24, #8")
 EACH_EXIT_AND_SCRATCH("ror $0, $0, #16")
 EACH_EXIT_AND_SCRATCH("extr $0, x11, $0, #16")
@@ -55,6 +60,10 @@ EACH_EXIT_AND_SCRATCH("rev $0, $0\n ubfx $0, $0, #40, #8")
 EACH_EXIT_AND_SCRATCH("mov w11, $1\n cmp x1, #0\n csel $1, $1, w11, eq\n"
                       " ubfx $1, $1, #16, #8")
 
+EACH_EXIT_AND_SCRATCH("and $0, $0, #0x00ff0000\n lsr $0, $0, #16")
+EACH_EXIT_AND_SCRATCH("lsr $0, $0, #16\n and $1, $1, #0xff")
+EACH_EXIT_AND_SCRATCH("bfc $0, #24, #8\n ubfx $0, $0, #16, #8")
+
 WIDE_CASE("ubfx $0, $0, #16, #8", 3, 7, 3)
 WIDE_CASE("mov x11, $0\n cmp x1, #0\n csel $0, $0, x11, eq\n"
           " ubfx $0, $0, #16, #8",
@@ -62,10 +71,25 @@ WIDE_CASE("mov x11, $0\n cmp x1, #0\n csel $0, $0, x11, eq\n"
 // The damaged byte and the equal-valued byte of a different signing PC each
 // invalidate only the affected exit. Physical AUT order is second, first,
 // third.
-WIDE_CASE("ubfx $0, $0, #8, #8", 0, 5, 3)
-WIDE_CASE("ubfx $0, $0, #8, #8", 1, 6, 3)
-WIDE_CASE("ubfx $0, $0, #8, #8", 2, 3, 0)
+EACH_UNPROVED_EXIT("ubfx $0, $0, #8, #8")
+EACH_UNPROVED_EXIT("and $0, $0, #0x00fe0000\n lsr $0, $0, #16")
+EACH_UNPROVED_EXIT("bfc $0, #16, #8\n ubfx $0, $0, #16, #8")
 BYTE_CASE("-DFRAGMENT_SPARSE_FOREIGN_SECOND", "ubfx $0, $0, #16, #8", 3, 6, 3)
+BYTE_CASE("-DFRAGMENT_SPARSE_FOREIGN_SECOND",
+          "bfc $0, #24, #8\n and $0, $0, #0xff0000\n lsr $0, $0, #16", 3, 6, 3)
+
+// Cover the byte boundaries in both register widths and each logical opcode.
+WIDE_CASE("ands w11, $1, #0xfffff800\n ubfx $0, x11, #16, #8", 3, 7, 3)
+WIDE_CASE("orr $0, $0, #0xff000000\n ubfx $0, $0, #16, #8", 3, 7, 3)
+WIDE_CASE("eor $0, $0, #0x8000000000000001\n ubfx $0, $0, #16, #8", 3, 7, 3)
+WIDE_CASE("bfc $1, #6, #10\n ubfx $0, $0, #16, #8", 3, 7, 3)
+WIDE_CASE("bfc $1, #23, #2\n ubfx $0, $0, #16, #8", 0, 5, 3)
+WIDE_CASE("orr $0, $0, #0x800000\n ubfx $0, $0, #16, #8", 1, 6, 3)
+WIDE_CASE("eor $0, $0, #0x10000\n ubfx $0, $0, #16, #8", 2, 3, 0)
+
+// A damaged byte confined to a scratch register leaves all exits provable.
+WIDE_CASE("and $0, $0, #0x00fe0000\n lsr $0, $0, #16", -1, 7, 3)
+WIDE_CASE("bfc $0, #16, #8\n ubfx $0, $0, #16, #8", -1, 7, 3)
 
 // The upper EXTR operand and the surviving byte of the old BFI destination.
 WIDE_CASE("extr $0, $0, x6, #48\n ubfx $0, $0, #32, #8", 3, 7, 3)
@@ -79,6 +103,7 @@ WIDE_CASE("adr x11, Lleft\n cmp x1, #0\n csel $1, $1, w11, eq\n"
           " ubfx $1, $1, #16, #8",
           1, 6, 3)
 
+#undef EACH_UNPROVED_EXIT
 #undef EACH_EXIT_AND_SCRATCH
 #undef WIDE_CASE
 #undef BYTE_CASE
