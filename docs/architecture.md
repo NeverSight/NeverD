@@ -15302,9 +15302,9 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked AArch64 ELF image, for reading;
-other architectures, other formats and relocatable objects are refused with a
-message that names what is read. The route is a separate command beside the
+linked x86-64 ELF or PE image, or of a linked AArch64 or 64-bit RISC-V ELF
+image, for reading; other architectures, other formats and relocatable
+objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
 
@@ -15320,8 +15320,8 @@ widths. `lib/fast` owns everything after LowIR, and
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `X86/FastX86Registers`, `AArch64/FastAArch64Registers`, `AArch64/FastAArch64Intrinsics` | Each block read once into values, statements and the registers it leaves changed. |
-| Computed jumps | `FastJumps`, `X86/FastX86JumpTables`, `AArch64/FastAArch64JumpTables` | Jump tables and jumps to other functions. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `X86/FastX86Registers`, `AArch64/FastAArch64Registers`, `AArch64/FastAArch64Intrinsics`, `RISCV/FastRISCVRegisters` | Each block read once into values, statements and the registers it leaves changed. |
+| Computed jumps | `FastJumps`, `X86/FastX86JumpTables`, `AArch64/FastAArch64JumpTables`, `RISCV/FastRISCVJumpTables` | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
 | Text | `FastPrint` | Nested statements and expressions. |
@@ -15341,7 +15341,10 @@ heading. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses. And where the
 stack protector's value is: an address of a memory address space on x86-64,
-a variable of another image on AArch64. The table in
+a variable of another image on AArch64 and RISC-V. A RISC-V jump through a
+register goes to the address without its lowest bit; the statement keeps the
+masked value, and the text and the matching of forms look through the mask.
+The table in
 `fastDecompileRefusal` lists each architecture with the formats read for it;
 adding a row there is the last step of adding an architecture, after the
 checks in [Fast decompile checks](testing.md#fast-decompile-checks) agree.
@@ -15363,9 +15366,22 @@ does not decode or lift, with x87 code, or with a computed jump it cannot
 resolve is named in the output with the reason and left out; the other
 functions are still written. A jump table is read only as far as a guard on a
 single-predecessor chain bounds its index, and only from memory that is
-read-only after relocation. A computed jump is a jump to another function only
-when the frame has been given back and the destination is a call result, a
-pointer loaded from an unscaled address, or an incoming register.
+read-only after relocation. The guard may test the index itself, the value it
+widens with zeros, the value it widens with its sign where the bound leaves
+the sign clear, or a wider value whose low bytes it is where the bound fits in
+them; an index read from a frame slot is what the predecessor stored there,
+by the rule a block reads back its own slots. The loader's reads of immutable
+memory take the images of some machines only. For the others the route reads
+a table's offsets itself, from bytes the file gives a segment that is never
+writable and that no relocation record of the image touches. A computed call
+or jump whose destination is a constant, as after a pair of instructions that
+first make a far address in a register, is the direct call or jump it stands
+for; where such a call goes to something that never returns, the function is
+walked again with its path ending there. Any other computed jump is a jump to another function only when the
+frame has been given back and the destination is a call result, a pointer
+loaded from an unscaled address, or an incoming register. A jump to the stub
+of an import leaves the function whether or not the stub is one of the
+functions written.
 
 The value graph keeps what a constant is to the image: a number, an address or
 an address negated. An address moved by a number is an address and two
@@ -15403,12 +15419,16 @@ text needs it, `&__imp_name`.
 
 Call arguments come from facts, in this order: the callee's own parameters,
 the C library catalog for an import, and for a stub of an import that the
-image itself also defines, that definition's parameters. A function that
+image itself also defines, that definition's parameters, whether the stub is
+one of the functions written or only an address calls go to. A function that
 stores its trailing integer argument registers in order in its frame without
 reading them back, and keeps the address of the stack arguments, takes a
-variable argument list after the registers it names; the Windows x64
-convention has no such pattern, and a variadic function of a PE image is
-shown taking all four argument registers. Where nothing is known of
+variable argument list after the registers it names. So does one that stores
+them in order right below the stack arguments and takes the address of the
+first, as a convention that passes every variable argument in an integer
+register has it: what the function then reads of them it reads as variable
+arguments. The Windows x64 convention has no such pattern, and a variadic
+function of a PE image is shown taking all four argument registers. Where nothing is known of
 a callee, the call lists the leading argument registers its block wrote and
 any register the block wrote that nothing read before the call. Arguments
 passed on the stack are shown as the stores that precede the call. Where the

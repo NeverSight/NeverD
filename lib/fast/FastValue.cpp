@@ -16,6 +16,8 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 
+#include "llvm/Support/MathExtras.h"
+
 #include <cassert>
 
 using namespace neverd;
@@ -181,6 +183,21 @@ Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
     case NdOp::INT_LESSEQUAL:
       Kind = KindA == KindB ? uint8_t(NotAddress) : NoAddressKind;
       break;
+    case NdOp::INT_AND: {
+      // A mask that keeps every bit from the image's alignment up clears
+      // the same low bits of an address wherever the image is loaded.
+      const Value Mask = KindA == IsAddress ? B : A;
+      const uint64_t Low =
+          llvm::maskTrailingOnes<uint64_t>(fast::limits::kImageAlignmentBits);
+      Kind = Size == AddressBytes &&
+                     (KindA == IsAddress) != (KindB == IsAddress) &&
+                     Nodes[Mask].Aux == NotAddress &&
+                     (constantBits(Mask) | Low) ==
+                         llvm::maskTrailingOnes<uint64_t>(Size * 8)
+                 ? uint8_t(IsAddress)
+                 : NoAddressKind;
+      break;
+    }
     default:
       Kind = NoAddressKind;
       break;
@@ -525,6 +542,19 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
   case NdOp::INT_ASHR:
     if (KB && *KB == 0 && ASize == Size)
       return A;
+    // A value shifted up by whole bytes and back down by as many is its
+    // low bytes widened: with zeros by a logical shift, with the sign by
+    // an arithmetic one. Machines without an instruction that widens
+    // write the pair.
+    if (Opcode != NdOp::INT_LEFT && KB && ASize == Size && Size <= 8 &&
+        *KB % 8 == 0 && *KB != 0 && *KB < Size * 8 &&
+        isOperation(A, NdOp::INT_LEFT) && Nodes[A].Size == Size &&
+        asConstant(Nodes[A].B) == KB) {
+      const Value Low = bytes(Nodes[A].A, 0, Size - unsigned(*KB / 8));
+      return operation(Opcode == NdOp::INT_RIGHT ? NdOp::INT_ZEXT
+                                                 : NdOp::INT_SEXT,
+                       Size, Low);
+    }
     break;
 
   case NdOp::INT_ZEXT:

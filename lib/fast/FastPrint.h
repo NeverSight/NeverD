@@ -46,6 +46,15 @@ struct ImageNames {
   llvm::DenseMap<va_t, std::string> Functions;
   /// Import slots and the stubs that jump through them.
   llvm::DenseMap<va_t, std::string> Imports;
+  /// The stubs of imports, ascending: a jump to one leaves the function
+  /// whether or not the stub is one of the functions written.
+  std::vector<va_t> ImportStubs;
+  /// Whether the route reads a jump table's entries itself, because the
+  /// loader's reads of immutable memory do not take the image's machine;
+  /// and then every address the loader writes at when it relocates the
+  /// image, ascending.
+  bool ReadsOwnTables = false;
+  std::vector<va_t> RelocatedAt;
 };
 
 class FunctionPrinter {

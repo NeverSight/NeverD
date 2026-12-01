@@ -242,6 +242,15 @@ public:
     ImportSlots = Slots;
   }
 
+  /// The entries of the image's functions, by address, and the stubs of
+  /// its imports, ascending: a jump to the constant address of one leaves
+  /// the function.
+  void setOtherFunctions(const llvm::DenseMap<va_t, std::string> *Entries,
+                         llvm::ArrayRef<va_t> Stubs) {
+    FunctionEntries = Entries;
+    ImportStubs = Stubs;
+  }
+
 private:
   struct CellState {
     /// The value whose part Part the cell holds, or NoValue before the
@@ -311,6 +320,10 @@ private:
 
   const CallFacts *Facts = nullptr;
   const llvm::DenseMap<va_t, std::string> *ImportSlots = nullptr;
+  const llvm::DenseMap<va_t, std::string> *FunctionEntries = nullptr;
+  llvm::ArrayRef<va_t> ImportStubs;
+  /// Whether \p Address starts a function other than the one evaluated.
+  bool startsAnother(va_t Address) const;
   /// By cell: its argument position plus one, or zero.
   std::vector<uint8_t> ArgumentPosition;
   /// By argument position: the instruction that last wrote the cell.

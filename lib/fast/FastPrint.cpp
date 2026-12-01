@@ -959,8 +959,9 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
 
 void FunctionPrinter::callee(const Statement &S) {
   if (S.A != NoValue) {
+    // Without a mask the machine applies to the address anyway.
     Out->append("(*");
-    value(S.A, PrecUnary);
+    value(jumpTarget(Values, Registers, S.A), PrecUnary);
     Out->push_back(')');
     return;
   }
@@ -1173,11 +1174,18 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     Out->append("// unwinding enters here\n");
   }
 
-  // What the block leaves in registers that later blocks read.
-  for (const CellValue &Value : Body->outs(B))
-    if (Flow->liveOut(Id, Value.Cell))
-      Pending.push_back(
-          {Value.Cell, Value.V, 0, Flow->leaves(Value.V), NoStatement, 0});
+  // What the block leaves in registers that later blocks read. A register
+  // given back what it held where the block starts, as after a call that
+  // changed it, is in the text the variable it was all along.
+  for (const CellValue &Value : Body->outs(B)) {
+    if (!Flow->liveOut(Id, Value.Cell))
+      continue;
+    if (const ValueNode &Held = Values.node(Value.V);
+        Held.Kind == ValueKind::Entry && Held.A == Value.Cell && Held.B == Id)
+      continue;
+    Pending.push_back(
+        {Value.Cell, Value.V, 0, Flow->leaves(Value.V), NoStatement, 0});
+  }
   {
     // A result register a call of the block left and a later block reads.
     const uint32_t Results[3] = {Registers.IntegerResult,
@@ -2167,26 +2175,9 @@ void FunctionPrinter::findProtector() {
 void FunctionPrinter::findSaves() {
   const size_t Nodes = Values.size();
   Saves.assign(Body->Statements.size(), 0);
-  // What reads each value: another value, a statement, or a register a
-  // later block reads.
+  // What something reads: a statement, a register a later block reads,
+  // or a value that is itself read.
   Used.assign(Nodes, 0);
-  for (Value V = 1; V < Nodes; ++V) {
-    const ValueNode &N = Values.node(V);
-    switch (N.Kind) {
-    case ValueKind::Load:
-      Used[N.A] |= 2;
-      break;
-    case ValueKind::Operation:
-      Used[N.A] = Used[N.B] = Used[N.C] = 1;
-      break;
-    case ValueKind::Piece:
-      Used[N.A] = Used[N.B] = 1;
-      break;
-    default:
-      break;
-    }
-  }
-  Used[NoValue] = 0;
   // Candidate saves: the one store to a slot, of a preserved register's
   // incoming value.
   llvm::DenseMap<int64_t, uint32_t> Slot;
@@ -2222,6 +2213,28 @@ void FunctionPrinter::findSaves() {
       if (Flow->liveOut(Id, Out.Cell))
         Used[Out.V] |= 1;
   }
+  // A value is made after its operands: last made first, each one that is
+  // read passes that on to what it is computed from. A value nothing reads,
+  // such as the masked address a return goes to, reads nothing.
+  for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+    if (!Used[V])
+      continue;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Used[N.A] = 1;
+      break;
+    case ValueKind::Operation:
+      Used[N.A] = Used[N.B] = Used[N.C] = 1;
+      break;
+    case ValueKind::Piece:
+      Used[N.A] = Used[N.B] = 1;
+      break;
+    default:
+      break;
+    }
+  }
+  Used[NoValue] = 0;
   // A slot that is read for anything, or overlaps another slot written or
   // read, holds more than a saved register.
   const unsigned Whole = Registers.AddressBytes;

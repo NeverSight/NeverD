@@ -32,6 +32,7 @@
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseSet.h"
@@ -103,7 +104,9 @@ public:
         Evaluator(Registers, Values), Flow(Registers, Values),
         Printer(Image, Registers, Values, Names) {
     Explorer.setAlsoNeverReturn(&NeverReturns);
+    Explorer.setImportStubs(Names.ImportStubs);
     Evaluator.setImportSlots(&Names.Imports);
+    Evaluator.setOtherFunctions(&Names.Functions, Names.ImportStubs);
     Explorer.setUnfollowedRegisters(Registers.UnfollowedBegin,
                                     Registers.UnfollowedEnd);
   }
@@ -150,6 +153,9 @@ private:
   std::vector<ResolvedJump> Jumps;
   std::vector<std::pair<va_t, std::vector<va_t>>> CaseTargets, NewCases;
   std::vector<va_t> NewTargets;
+  /// The calls through a register of the function being read that the walk
+  /// ends a path at, by the address of their instruction.
+  std::vector<va_t> EndingCalls;
   /// For returnsOnlyThroughItself: the blocks reached, and those whose
   /// successors are still to be reached.
   std::vector<uint8_t> Reached;
@@ -157,6 +163,8 @@ private:
 };
 
 bool Worker::read(va_t Entry, const CallFacts &Facts) {
+  EndingCalls.clear();
+  Explorer.setEndingCalls(EndingCalls);
   Explorer.explore(Entry, Function);
   if (Function.Refusal.empty() && Function.UsesUnfollowed)
     Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
@@ -167,6 +175,23 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
     Graph.build(Function, CaseTargets);
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal))
       break;
+    // A call through a register that the values show to be a direct call of
+    // something that never returns ends its path, which the walk did not
+    // know: the function is walked again from its start with that said.
+    const size_t Known = EndingCalls.size();
+    for (const Statement &S : Body.Statements)
+      if (S.Kind == StatementKind::Call && S.A == NoValue && !S.ThroughSlot &&
+          !S.NeverReturns && Explorer.neverReturnsFrom(S.Target))
+        EndingCalls.push_back(S.Address);
+    if (EndingCalls.size() != Known) {
+      llvm::sort(EndingCalls);
+      Explorer.setEndingCalls(EndingCalls);
+      Explorer.explore(Entry, Function);
+      if (Function.Refusal.empty() && Function.UsesUnfollowed)
+        Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
+      CaseTargets.clear();
+      continue;
+    }
     resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Entry,
                          Jumps);
     NewCases.clear();
@@ -213,6 +238,12 @@ bool Worker::savesArguments(unsigned &Named) const {
   constexpr int64_t Nowhere = INT64_MIN;
   llvm::SmallVector<uint8_t, 8> Used(Cells.size(), 0);
   llvm::SmallVector<int64_t, 8> SavedAt(Cells.size(), Nowhere);
+  // By argument position: where the one whole store of its incoming value
+  // into the frame puts it, read back or not; and the frame addresses that
+  // are stored or passed on as values.
+  constexpr int64_t Twice = INT64_MAX;
+  llvm::SmallVector<int64_t, 8> HomedAt(Cells.size(), Nowhere);
+  llvm::SmallVector<int64_t, 16> Escaped;
   // The position of the argument cell whose incoming value \p V is.
   auto Position = [&](Value V) -> int {
     if (V == NoValue)
@@ -228,6 +259,8 @@ bool Worker::savesArguments(unsigned &Named) const {
   auto Use = [&](Value V) {
     if (const int P = Position(V); P >= 0)
       Used[P] = 1;
+    if (V != NoValue && Values.isStack(V))
+      Escaped.push_back(Values.stackOffset(V));
   };
   // Frame slots read by their own address: where each read starts and
   // ends.
@@ -267,8 +300,11 @@ bool Worker::savesArguments(unsigned &Named) const {
     for (const Statement &S : Body.statements(B)) {
       if (S.Kind == StatementKind::Store && S.Space == 0 &&
           Values.isStack(S.A)) {
-        if (Values.isStack(S.B) && Values.stackOffset(S.B) >= StackArguments)
-          KeepsStackArguments = true;
+        if (Values.isStack(S.B)) {
+          Escaped.push_back(Values.stackOffset(S.B));
+          if (Values.stackOffset(S.B) >= StackArguments)
+            KeepsStackArguments = true;
+        }
         // A store into the frame uses the value when the slot is read
         // back by address, or when it is not the one place the value is
         // kept whole.
@@ -281,6 +317,8 @@ bool Worker::savesArguments(unsigned &Named) const {
              Near != Reads.end() && Near->first < End && !ReadBack; ++Near)
           ReadBack = Near->second > Offset;
         if (const int P = Position(S.B); P >= 0) {
+          if (S.Size == Width)
+            HomedAt[P] = HomedAt[P] == Nowhere ? Offset : Twice;
           if (ReadBack || S.Size != Width || SavedAt[P] != Nowhere)
             Used[P] = 1;
           else
@@ -295,6 +333,24 @@ bool Worker::savesArguments(unsigned &Named) const {
       if (const int P = Position(Out.V);
           P >= 0 && Cells[P] != Out.Cell && Flow.liveOut(Id, Out.Cell))
         Used[P] = 1;
+  }
+  // A convention that passes every variable argument as an integer keeps
+  // the registers that may hold one right below the stack arguments, in
+  // order, so that one walk reads them all; the walk starts at the address
+  // of the first, which the function therefore takes. What it reads of
+  // them afterwards it reads as variable arguments.
+  {
+    unsigned First = Cells.size();
+    while (First != 0 && HomedAt[First - 1] != Nowhere &&
+           HomedAt[First - 1] != Twice &&
+           (First == Cells.size()
+                ? HomedAt[First - 1] + int64_t(Width) == StackArguments
+                : HomedAt[First] == HomedAt[First - 1] + int64_t(Width)))
+      --First;
+    if (First != Cells.size() && llvm::is_contained(Escaped, HomedAt[First])) {
+      Named = First;
+      return true;
+    }
   }
   // The trailing cells only saved, each a register's width past the one
   // before it, as the area a variable argument list reads is laid out.
@@ -536,6 +592,8 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
       {Arch::X64, "x86-64", BinaryFormat::ELF, "ELF"},
       {Arch::X64, "x86-64", BinaryFormat::COFF, "PE"},
       {Arch::AArch64, "AArch64", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV64, "64-bit RISC-V", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV64D, "64-bit RISC-V", BinaryFormat::ELF, "ELF"},
   };
   // "A", "A and B", "A, B and C".
   const auto Listed = [](llvm::ArrayRef<const char *> Names) {
@@ -643,13 +701,71 @@ llvm::Error run(const BinaryImage &Image,
           !Slot.Name.empty())
         Names.Imports.try_emplace(Address, Slot.Name);
   }
-  // What the C library declares for the imports.
+  // The stubs among them: the addresses that are code.
+  for (const auto &[Address, Name] : Names.Imports)
+    if (const Segment *Seg = Image.getSegmentFor(Address);
+        Seg && Seg->isExecutable())
+      Names.ImportStubs.push_back(Address);
+  llvm::sort(Names.ImportStubs);
+  // Where the loader's reads of immutable memory do not take the image's
+  // machine, the route reads a jump table's offsets itself and has to know
+  // where the loader relocates.
+  if (!supportsImmutableImageReads(Image)) {
+    Names.ReadsOwnTables = true;
+    Names.RelocatedAt.reserve(Image.Relocations.size() +
+                              Image.BaseRelocations.size());
+    for (const RelocationEntry &Entry : Image.Relocations)
+      Names.RelocatedAt.push_back(Entry.Address);
+    for (const BaseRelocation &Entry : Image.BaseRelocations)
+      Names.RelocatedAt.push_back(Entry.Address);
+    llvm::sort(Names.RelocatedAt);
+  }
+  // What the C library declares for the imports. A stub that is not one of
+  // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);
   CallFacts Facts;
-  Facts.Later = &IndexOf;
   for (const auto &[Address, Name] : Names.Imports)
-    if (const std::optional<CalleeFacts> Known = catalogFacts(Name, Variant))
+    if (const std::optional<CalleeFacts> Known = catalogFacts(Name, Variant)) {
       Facts.Slots.try_emplace(Address, *Known);
+      if (!IndexOf.count(Address) &&
+          std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
+                             Address))
+        Facts.Functions.try_emplace(Address, *Known);
+    }
+  // The functions of the image by name, with the further names they are
+  // exported under: made when a stub is first matched with one.
+  llvm::StringMap<size_t> ByName;
+  const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<size_t> {
+    if (ByName.empty()) {
+      for (size_t J = 0; J < Count; ++J)
+        if (const auto Named = Names.Functions.find(Entries[J]);
+            Named != Names.Functions.end())
+          ByName.try_emplace(Named->second, J);
+      for (const Export &Exported : Image.Exports)
+        if (const auto Index = IndexOf.find(Exported.Addr);
+            Index != IndexOf.end() && !Exported.Name.empty())
+          ByName.try_emplace(Exported.Name, Index->second);
+    }
+    const auto Own = ByName.find(Name);
+    return Own == ByName.end() ? std::nullopt
+                               : std::optional<size_t>(Own->second);
+  };
+  // A stub that is not one of the functions written, of an import nothing
+  // is known of that the image itself defines: the slot is filled with
+  // that definition unless another image defines the name first, and the
+  // two take the same arguments either way. Nothing else is carried over.
+  // A call of such a stub waits for the definition's facts as a call of
+  // the definition does.
+  llvm::DenseMap<va_t, size_t> DefinedLike = IndexOf;
+  std::vector<std::pair<va_t, size_t>> StubsOfOwn;
+  for (va_t Stub : Names.ImportStubs)
+    if (!IndexOf.count(Stub) && !Facts.Functions.count(Stub))
+      if (const std::optional<size_t> Own =
+              NamedLike(Names.Imports.find(Stub)->second)) {
+        DefinedLike.try_emplace(Stub, *Own);
+        StubsOfOwn.emplace_back(Stub, *Own);
+      }
+  Facts.Later = &DefinedLike;
 
   // The first pass: what each function takes and whether it returns. A
   // function found never to return ends the paths of its callers, which
@@ -711,7 +827,6 @@ llvm::Error run(const BinaryImage &Image,
   // arguments either way, and nothing else is carried over.
   constexpr size_t NoFunction = ~size_t(0);
   std::vector<size_t> SameName(Count, NoFunction);
-  llvm::StringMap<size_t> ByName;
   for (size_t I = 0; I < Count; ++I)
     if (Summaries[I].ThunkSlot != InvalidVA) {
       const std::string &Import =
@@ -723,21 +838,9 @@ llvm::Error run(const BinaryImage &Image,
         Facts.Functions.try_emplace(Entries[I], *Known);
         continue;
       }
-      if (ByName.empty()) {
-        for (size_t J = 0; J < Count; ++J)
-          if (const auto Named = Names.Functions.find(Entries[J]);
-              Named != Names.Functions.end())
-            ByName.try_emplace(Named->second, J);
-        // A function may be exported under further names.
-        for (const Export &Exported : Image.Exports)
-          if (const auto Index = IndexOf.find(Exported.Addr);
-              Index != IndexOf.end() && !Exported.Name.empty())
-            ByName.try_emplace(Exported.Name, Index->second);
-      }
-      if (const auto Own = ByName.find(Import); Own != ByName.end() &&
-                                                Own->second != I &&
-                                                Summaries[Own->second].Read)
-        SameName[I] = Own->second;
+      if (const std::optional<size_t> Own = NamedLike(Import);
+          Own && *Own != I && Summaries[*Own].Read)
+        SameName[I] = *Own;
     }
   // What a function passes on to a callee it reads as passed if the callee
   // does: to a fixed point.
@@ -772,8 +875,8 @@ llvm::Error run(const BinaryImage &Image,
         if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
           Callee = Known->Arguments;
         } else if (!F.ThroughSlot) {
-          const auto Index = IndexOf.find(F.Target);
-          if (Index == IndexOf.end() || !Summaries[Index->second].Read)
+          const auto Index = DefinedLike.find(F.Target);
+          if (Index == DefinedLike.end() || !Summaries[Index->second].Read)
             continue;
           Callee = Shape[Index->second];
         } else {
@@ -843,6 +946,13 @@ llvm::Error run(const BinaryImage &Image,
       }
       Known.WritesKnown = true;
       Known.Writes = Writes[I];
+    }
+  for (const auto &[Stub, Own] : StubsOfOwn)
+    if (Summaries[Own].Read) {
+      CalleeFacts &Known = Facts.Functions[Stub];
+      Known.Arguments = Shape[Own];
+      Known.ResultAddressKnown = true;
+      Known.Variadic = SavesAll[Own];
     }
 
   // The second pass: the text.

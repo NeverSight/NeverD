@@ -24,6 +24,7 @@
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace neverd {
@@ -109,6 +110,9 @@ struct RegisterModel {
   uint64_t UnfollowedBegin = 0;
   uint64_t UnfollowedEnd = 0;
   const char *Unfollowed = "";
+  /// The low bits a jump through a register clears in the address it goes
+  /// to: a destination with them masked off is the destination.
+  uint64_t JumpClears = 0;
   /// Reads the destination of a computed jump, a value of
   /// \p AddressBytes, as one of the forms the architecture's compilers
   /// give a jump through a table.
@@ -168,13 +172,35 @@ struct RegisterModel {
   void bindConvention();
 };
 
-/// The cells of an x86-64 image's register file, and of an AArch64 one.
+/// The address a computed transfer goes to, as the text names it:
+/// \p Destination without the mask that clears the low bits the machine
+/// clears of itself, where it has just that mask.
+inline Value jumpTarget(const ValueGraph &Values,
+                        const RegisterModel &Registers, Value Destination) {
+  if (Destination == NoValue || Registers.JumpClears == 0 ||
+      !Values.isOperation(Destination, NdOp::INT_AND))
+    return Destination;
+  const ValueNode &Masked = Values.node(Destination);
+  const uint64_t Kept =
+      ~Registers.JumpClears &
+      (Registers.AddressBytes >= 8
+           ? ~uint64_t(0)
+           : (uint64_t(1) << (Registers.AddressBytes * 8)) - 1);
+  return Values.asConstant(Masked.B) == std::optional<uint64_t>(Kept)
+             ? Masked.A
+             : Destination;
+}
+
+/// The cells of each architecture's register file.
 RegisterModel x86RegisterModel(const BinaryImage &Image);
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
+RegisterModel riscvRegisterModel(const BinaryImage &Image);
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                            Value Destination, JumpTableShape &Shape);
+bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                         Value Destination, JumpTableShape &Shape);
 IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
 

@@ -123,6 +123,11 @@ public:
     UnfollowedEnd = End;
   }
 
+  /// The stubs of the image's imports, ascending; they outlive the
+  /// explorer. A jump to one leaves the function, whether or not the stub
+  /// is among the entries.
+  void setImportStubs(llvm::ArrayRef<va_t> Stubs) { ImportStubs = Stubs; }
+
   /// Functions of the image, by entry, that never return, beyond those the
   /// image's names say. The set outlives the explorer and does not change
   /// while it walks.
@@ -135,8 +140,18 @@ public:
   void explore(va_t Entry, ExploredFunction &Function);
 
   /// Whether a transfer through the constant slot \p Slot goes to something
-  /// that never returns, by the image's names.
+  /// that never returns, by the image's names; and whether a call to
+  /// \p Target does.
   bool neverReturnsThrough(va_t Slot);
+  bool neverReturnsFrom(va_t Target);
+
+  /// The calls through a register, by the address of their instruction and
+  /// ascending, that the walks to come end a path at: the values of the
+  /// function show such a call to go to something that never returns,
+  /// which the walk itself cannot see.
+  void setEndingCalls(llvm::ArrayRef<va_t> Calls) {
+    EndingCalls.assign(Calls.begin(), Calls.end());
+  }
 
   /// Continues the walk of the function last given to explore() from
   /// \p Targets, addresses inside it that no instruction names, such as the
@@ -153,11 +168,11 @@ private:
   /// Makes [CodeBegin, CodeEnd) a run of code that holds \p Address, as the
   /// loader owns it; false when the address is not code with bytes.
   bool enterCode(va_t Address);
-  /// Whether a call to \p Target never returns, by the image's names.
-  bool neverReturnsFrom(va_t Target);
 
   const BinaryImage &Image;
   llvm::ArrayRef<va_t> Entries;
+  llvm::ArrayRef<va_t> ImportStubs;
+  std::vector<va_t> EndingCalls;
   const ExecutableCodeOwnerIndex &Owners;
   const libc::NoReturnTargetIndex &NoReturn;
   const llvm::DenseSet<va_t> *AlsoNeverReturn = nullptr;

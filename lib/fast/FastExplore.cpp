@@ -42,9 +42,12 @@ FunctionExplorer::FunctionExplorer(const BinaryImage &Image,
       Ready(Dec.init(Image)) {}
 
 bool FunctionExplorer::startsAnotherFunction(va_t Address) {
-  if (Address == Current ||
-      !std::binary_search(Entries.begin(), Entries.end(), Address))
+  if (Address == Current)
     return false;
+  if (!std::binary_search(Entries.begin(), Entries.end(), Address))
+    return !ImportStubs.empty() && Address >= ImportStubs.front() &&
+           Address <= ImportStubs.back() &&
+           std::binary_search(ImportStubs.begin(), ImportStubs.end(), Address);
   if (std::binary_search(CurrentExceptionEntries->begin(),
                          CurrentExceptionEntries->end(), Address))
     return false;
@@ -290,8 +293,13 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         case NdOp::INDIR_CALL:
           Insn.Calls = true;
           // A call through a constant slot names the slot, not the callee.
+          // One through a register the walk cannot follow; whoever reads
+          // the function's values says where it does not come back.
           if (Direct)
             Insn.CallNeverReturns = neverReturnsThrough(Op.Inputs[0].Offset);
+          else
+            Insn.CallNeverReturns =
+                std::binary_search(EndingCalls.begin(), EndingCalls.end(), Cur);
           break;
         case NdOp::RETURN:
           Insn.Leaves = Transfer::Return;

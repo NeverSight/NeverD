@@ -19,8 +19,10 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <optional>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -138,6 +140,13 @@ void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
   S.Low = NoValue;
   S.LowSize = 0;
   S.Stamp = ++Tick;
+}
+
+bool BlockEvaluator::startsAnother(va_t Address) const {
+  if (Address == Function->Entry)
+    return false;
+  return (FunctionEntries && FunctionEntries->count(Address)) ||
+         std::binary_search(ImportStubs.begin(), ImportStubs.end(), Address);
 }
 
 void BlockEvaluator::noteRead(uint32_t Cell) {
@@ -654,20 +663,44 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (!Op.Inputs[0].isConst() &&
           (Destination = read(Op.Inputs[0])) == NoValue)
         return false;
-      const uint32_t Id = addStatement(Calls ? StatementKind::Call
-                                             : StatementKind::ComputedJump,
+
+      // The address the transfer goes to where that is a constant: a
+      // direct call's operand, or what earlier instructions of the block
+      // left in the register it goes through, as a far call makes it.
+      std::optional<va_t> Named;
+      if (Op.Opcode == NdOp::CALL && Op.Inputs[0].isConst())
+        Named = Op.Inputs[0].Offset;
+      else if (Destination != NoValue)
+        if (const Value Target = jumpTarget(Values, Registers, Destination);
+            Values.isConstant(Target) &&
+            Values.node(Target).Size == Registers.AddressBytes)
+          Named = Values.constantBits(Target);
+      // A jump to a constant address that starts another function leaves
+      // for that function, as a direct jump there does.
+      const bool Leaves = !Calls && Named && startsAnother(*Named);
+      const uint32_t Id = addStatement(Calls    ? StatementKind::Call
+                                       : Leaves ? StatementKind::TailCall
+                                                : StatementKind::ComputedJump,
                                        Insn.Address);
+      if (Leaves) {
+        Body->Statements[Id].Target = *Named;
+        snapshotArguments(Body->Statements[Id]);
+        break;
+      }
       {
         Statement &S = Body->Statements[Id];
         S.A = Destination;
-        if (Op.Inputs[0].isConst()) {
+        if (Calls && Named) {
+          S.A = NoValue;
+          S.Target = *Named;
+        } else if (Op.Inputs[0].isConst()) {
+          // The computed forms name the slot that holds the destination.
           S.Target = Op.Inputs[0].Offset;
-          // A direct call names its callee; the computed forms name the
-          // slot that holds the destination.
-          S.ThroughSlot = Op.Opcode != NdOp::CALL;
+          S.ThroughSlot = true;
         }
-        if (Destination != NoValue && ImportSlots) {
-          const ValueNode &Read = Values.node(Destination);
+        if (S.A != NoValue && ImportSlots) {
+          const ValueNode &Read =
+              Values.node(jumpTarget(Values, Registers, Destination));
           if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
               Read.Size == Registers.AddressBytes)
             if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
@@ -689,9 +722,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         // cells it or its callees write; otherwise all the convention
         // lets it.
         uint64_t Written = Unpreserved;
-        if (Facts && Op.Opcode == NdOp::CALL)
-          if (const CalleeFacts *Callee =
-                  Facts->find(Op.Inputs[0].Offset, false);
+        if (Facts && Named)
+          if (const CalleeFacts *Callee = Facts->find(*Named, false);
               Callee && Callee->WritesKnown)
             Written &= Callee->Writes;
         const uint32_t Now = ++Tick;

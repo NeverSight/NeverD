@@ -75,12 +75,14 @@ struct JumpTableShape {
 bool matchGeneralJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                            Value Destination, JumpTableShape &Shape);
 
-/// The x86 and the AArch64 shapes: false when \p Destination is none of
+/// The shapes of each architecture: false when \p Destination is none of
 /// them.
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                            Value Destination, JumpTableShape &Shape);
+bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                         Value Destination, JumpTableShape &Shape);
 
 /// Classifies the computed jumps of \p Body, the function at
 /// \p FunctionEntry, into \p Jumps, one entry for each. May add values to

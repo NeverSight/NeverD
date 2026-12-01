@@ -16001,11 +16001,18 @@ registers, the address of a result passed in its own register, a stack
 protector kept in a variable of another image, a stub written as its import,
 a floating result read through a work register, jump tables that count
 instructions, the parameters a variadic function names, and that a function
-is written the same whatever its worker read before it.
+is written the same whatever its worker read before it. On the RISC-V image:
+a saved link register that is left out although the return goes to its
+masked value, a far call made by two instructions and the end of a path at
+such a call of something that never returns, a computed jump named
+without the machine's mask, a jump table read from memory the loader leaves
+alone and two that are refused because the image or the loader can change
+them, a variadic function whose saved registers end where its stack
+arguments begin, and a jump to a stub that is no function of the list.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|RISCV)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
@@ -16069,7 +16076,8 @@ tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
 The machine code of an x86-64 image runs on the processor. That of an AArch64
-image runs in the Unicorn emulator, and so does that of an x86-64 image with
+or 64-bit RISC-V image runs in the Unicorn emulator, and so does that of an
+x86-64 image with
 `--emulate`, which checks the emulated run against the native one. The
 emulator is the one the semantic tests build:
 

@@ -47,6 +47,13 @@ private:
   /// \p V, a value of block \p Of, in the values of its one predecessor
   /// \p Pred; NoValue when it has no such form.
   Value pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth);
+  /// What \p Block stored whole in the frame slot of \p Size bytes at
+  /// \p Offset before memory stood as it does under \p Order, with no
+  /// statement after that store that the route takes to change the frame:
+  /// the rule by which a block reads back its own slots. NoValue when it
+  /// stored nothing there so.
+  Value storedBy(uint32_t Block, int64_t Offset, unsigned Size,
+                 uint32_t Order) const;
   /// The largest value \p Index, a value of \p Block, can have where the
   /// block's end is reached.
   std::optional<uint64_t> boundOf(Value Index, uint32_t Block);
@@ -55,6 +62,10 @@ private:
   std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index);
   /// The registers, reads and results \p V is computed from.
   void leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves, unsigned Depth);
+  /// The \p Bytes of a table's entry at \p At that is an offset, read from
+  /// memory that is read-only once the image is loaded and that the loader
+  /// relocates nothing in.
+  std::optional<uint64_t> offsetEntry(va_t At, unsigned Bytes) const;
   /// Whether \p V, a value of \p Block, can only be the address of code
   /// outside the function: something a call returned, a pointer read from
   /// memory at an address no index scales, a register as the function
@@ -96,6 +107,29 @@ Value Resolver::atEnd(uint32_t Block, uint32_t Cell) {
   return Values.entry(Cell, Block, Width);
 }
 
+Value Resolver::storedBy(uint32_t Block, int64_t Offset, unsigned Size,
+                         uint32_t Order) const {
+  Value Stored = NoValue;
+  for (const Statement &S : Body.statements(Body.Blocks[Block])) {
+    // A statement read under this order or a later one had not run yet.
+    if (S.Order >= Order)
+      break;
+    if (!S.ChangesMemory)
+      continue;
+    if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.A)) {
+      const int64_t At = Values.stackOffset(S.A);
+      if (At == Offset && S.Size == Size)
+        Stored = S.B;
+      else if (At < Offset + int64_t(Size) && Offset < At + int64_t(S.Size))
+        Stored = NoValue;
+      continue;
+    }
+    // A call, or a store somewhere else, may have written the slot.
+    Stored = NoValue;
+  }
+  return Stored;
+}
+
 Value Resolver::pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth) {
   if (Depth > fast::limits::kMaxGuardExpressionDepth)
     return NoValue;
@@ -117,9 +151,17 @@ Value Resolver::pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth) {
       Result = atEnd(Pred, N.A);
     break;
   case ValueKind::Load:
-    // The same memory order names the same memory in either block.
-    if (const Value Address = pullBack(N.A, Of, Pred, Depth + 1))
+    if (const Value Address = pullBack(N.A, Of, Pred, Depth + 1)) {
+      // A frame slot the predecessor stored to holds what it stored there.
+      if (N.Aux == 0 && Values.isStack(Address))
+        if (const Value Stored =
+                storedBy(Pred, Values.stackOffset(Address), N.Size, N.B)) {
+          Result = Stored;
+          break;
+        }
+      // The same memory order names the same memory in either block.
       Result = Values.load(Address, N.B, N.Size, N.Aux);
+    }
     break;
   case ValueKind::Piece: {
     const Value Old = pullBack(N.A, Of, Pred, Depth + 1);
@@ -166,24 +208,53 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
   if (C.Kind != ValueKind::Operation ||
       (C.Opcode != NdOp::INT_LESS && C.Opcode != NdOp::INT_LESSEQUAL))
     return std::nullopt;
-  // The index, and what it widens with zeros, have the same value.
+  // The index, and what it widens with zeros, have the same value. What
+  // it widens with its sign has it too wherever the test leaves the sign
+  // clear: a bound below the sign's weight does.
   Value Narrow = Index;
   while (Values.isOperation(Narrow, NdOp::INT_ZEXT))
     Narrow = Values.node(Narrow).A;
+  const unsigned NarrowBits = Values.node(Narrow).Size * 8;
+  const uint64_t SignWeight = uint64_t(1) << (NarrowBits - 1);
+  // The index may be the low bytes of a wider value, which it equals while
+  // that value fits in them.
+  const Value Whole = Values.isOperation(Narrow, NdOp::SUBBYTES) &&
+                              Values.asConstant(Values.node(Narrow).B) ==
+                                  std::optional<uint64_t>(0)
+                          ? Values.node(Narrow).A
+                          : NoValue;
+  enum { Other, Same, Signed, Wider };
   auto Is = [&](Value V) {
+    if (Whole != NoValue && V == Whole)
+      return Wider;
     while (Values.isOperation(V, NdOp::INT_ZEXT))
       V = Values.node(V).A;
-    return V == Narrow;
+    if (V == Narrow)
+      return Same;
+    if (!Values.isOperation(V, NdOp::INT_SEXT))
+      return Other;
+    V = Values.node(V).A;
+    while (Values.isOperation(V, NdOp::INT_ZEXT))
+      V = Values.node(V).A;
+    return V == Narrow ? Signed : Other;
   };
   const bool Strict = C.Opcode == NdOp::INT_LESS;
   const std::optional<uint64_t> Left = Values.asConstant(C.A);
   const std::optional<uint64_t> Right = Values.asConstant(C.B);
+  std::optional<uint64_t> Bound;
+  int Tested = Other;
   // index < K or index <= K holds; K < index or K <= index fails.
-  if (Holds && Right && Is(C.A) && (!Strict || *Right != 0))
-    return Strict ? *Right - 1 : *Right;
-  if (!Holds && Left && Is(C.B) && (Strict || *Left != 0))
-    return Strict ? *Left : *Left - 1;
-  return std::nullopt;
+  if (Holds && Right && (Tested = Is(C.A)) != Other && (!Strict || *Right != 0))
+    Bound = Strict ? *Right - 1 : *Right;
+  else if (!Holds && Left && (Tested = Is(C.B)) != Other &&
+           (Strict || *Left != 0))
+    Bound = Strict ? *Left : *Left - 1;
+  if (Bound && Tested == Signed && *Bound >= SignWeight)
+    return std::nullopt;
+  if (Bound && Tested == Wider && NarrowBits < 64 &&
+      *Bound >= uint64_t(1) << NarrowBits)
+    return std::nullopt;
+  return Bound;
 }
 
 void Resolver::leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves,
@@ -298,6 +369,31 @@ bool Resolver::scalesIndex(Value V, unsigned Depth) {
   }
 }
 
+std::optional<uint64_t> Resolver::offsetEntry(va_t At, unsigned Bytes) const {
+  if (!Names.ReadsOwnTables)
+    return readImmutableImageScalar(Image, At, Bytes);
+  // The loader's reader does not take this image's machine. The bytes the
+  // file gives a segment that is never writable stay what they are, unless
+  // the loader relocates something there all the same.
+  const Segment *Seg = Image.getSegmentFor(At);
+  if (!Seg || Seg->isWritable() || At - Seg->VA > Seg->Data.size() ||
+      Bytes > Seg->Data.size() - (At - Seg->VA))
+    return std::nullopt;
+  // A relocation writes no more than a register holds.
+  constexpr va_t Widest = sizeof(uint64_t);
+  const auto Near =
+      std::lower_bound(Names.RelocatedAt.begin(), Names.RelocatedAt.end(),
+                       At >= Widest - 1 ? At - (Widest - 1) : 0);
+  if (Near != Names.RelocatedAt.end() && *Near < At + Bytes)
+    return std::nullopt;
+  const uint8_t *First = Seg->Data.data() + (At - Seg->VA);
+  uint64_t Entry = 0;
+  for (unsigned I = 0; I < Bytes; ++I)
+    Entry |= uint64_t(First[I])
+             << (8 * (archLittleEndian(Image.Arch) ? I : Bytes - 1 - I));
+  return Entry;
+}
+
 bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
   if (Depth > fast::limits::kMaxGuardChain)
     return false;
@@ -377,9 +473,12 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
     return;
   }
 
+  // The address it goes to, without a mask the machine applies anyway.
+  const Value Destination = jumpTarget(Values, Registers, S.A);
   JumpTableShape Shape;
   if (Registers.MatchJumpTable &&
-      Registers.MatchJumpTable(Values, Registers.AddressBytes, S.A, Shape)) {
+      Registers.MatchJumpTable(Values, Registers.AddressBytes, Destination,
+                               Shape)) {
 
     const std::optional<uint64_t> Bound = boundOf(Shape.Index, S.Block);
     if (!Bound) {
@@ -401,7 +500,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
                 readImmutableImageCodePointer(Image, At))
           Target = *Pointer;
       } else if (const std::optional<uint64_t> Entry =
-                     readImmutableImageScalar(Image, At, Shape.EntryBytes)) {
+                     offsetEntry(At, Shape.EntryBytes)) {
         const uint64_t Offset =
             Shape.Entries == JumpTableShape::Entry::SignedOffset
                 ? static_cast<uint64_t>(
@@ -428,7 +527,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
                "still in place";
     return;
   }
-  if (!isCalleePointer(S.A, S.Block, 0)) {
+  if (!isCalleePointer(Destination, S.Block, 0)) {
     Jump.Why = "its destination is not known to be another function";
     return;
   }

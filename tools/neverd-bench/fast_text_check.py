@@ -134,6 +134,29 @@ static void machine_setup_(void) {
   uc_reg_write(uc_, UC_ARM64_REG_CPACR_EL1, &control);
 }
 """
+RISCV64_EMULATOR = r"""
+#define MACHINE_ARCH UC_ARCH_RISCV
+#define MACHINE_MODE UC_MODE_RISCV64
+static const int arguments_[] = {UC_RISCV_REG_A0, UC_RISCV_REG_A1,
+                                 UC_RISCV_REG_A2, UC_RISCV_REG_A3,
+                                 UC_RISCV_REG_A4, UC_RISCV_REG_A5,
+                                 UC_RISCV_REG_A6, UC_RISCV_REG_A7};
+#define RESULT_REGISTER UC_RISCV_REG_A0
+#define SECOND_REGISTER UC_RISCV_REG_A1
+#define FLOAT_REGISTER UC_RISCV_REG_FA0
+#define STACK_REGISTER UC_RISCV_REG_SP
+#define COUNTER_REGISTER UC_RISCV_REG_PC
+#define THREAD_REGISTER UC_RISCV_REG_TP
+#define LINK_REGISTER UC_RISCV_REG_RA
+#define RESULT_IN_FIRST_ARGUMENT 1
+static void machine_setup_(void) {
+  /* Floating-point instructions run rather than trap. */
+  uint64_t status = 0;
+  uc_reg_read(uc_, UC_RISCV_REG_MSTATUS, &status);
+  status |= 3ULL << 13;
+  uc_reg_write(uc_, UC_RISCV_REG_MSTATUS, &status);
+}
+"""
 X86_64 = Machine(
     "x86-64", ["rdi", "rsi", "rdx", "rcx", "r8", "r9"], X86_FLAGS, X86_VECTOR,
     wide=True, relocations=(8, 6, 7, 1), emulator=X86_EMULATOR)
@@ -144,8 +167,12 @@ AARCH64 = Machine(
     "AArch64", ["x%d" % n for n in range(8)], (), r"q\d+(_\d+)?",
     relocations=(1027, 1025, 1026, 257), emulator=AARCH64_EMULATOR,
     result_address="x8")
+# A slot of data is relocated as any address is.
+RISCV64 = Machine(
+    "64-bit RISC-V", ["a%d" % n for n in range(8)], (), r"f[ast]\d+",
+    relocations=(3, 2, 5, 2), emulator=RISCV64_EMULATOR)
 # By the ELF header's machine number.
-MACHINES = {62: X86_64, 183: AARCH64}
+MACHINES = {62: X86_64, 183: AARCH64, 243: RISCV64}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"

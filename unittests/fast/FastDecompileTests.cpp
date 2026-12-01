@@ -347,9 +347,10 @@ TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();
   Other.Arch = Arch::EVM;
-  EXPECT_EQ(fast::fastDecompileRefusal(Other),
-            std::optional<std::string>(
-                "fast decompile reads x86-64 and AArch64 code only"));
+  EXPECT_EQ(
+      fast::fastDecompileRefusal(Other),
+      std::optional<std::string>(
+          "fast decompile reads x86-64, AArch64 and 64-bit RISC-V code only"));
   BinaryImage Object = fixtureImage();
   Object.IsRelocatable = true;
   EXPECT_EQ(fast::fastDecompileRefusal(Object),

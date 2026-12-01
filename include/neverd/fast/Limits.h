@@ -13,6 +13,7 @@
 #define NEVERD_FAST_LIMITS_H
 
 #include <cstddef>
+#include <cstdint>
 
 namespace neverd::fast::limits {
 
@@ -30,6 +31,10 @@ inline constexpr size_t kInitialValueIndexSlots = 1024;
 /// Entries a jump table may have. A guard that allows more is taken for
 /// something other than a table's bound.
 inline constexpr uint64_t kMaxJumpTableEntries = 4096;
+
+/// An image is loaded at a multiple of two to this power, so the bits of an
+/// address below it are the same wherever its image is loaded.
+inline constexpr unsigned kImageAlignmentBits = 12;
 
 /// Blocks, each the only predecessor of the next, searched backwards from a
 /// jump table for the guard that bounds its index.
