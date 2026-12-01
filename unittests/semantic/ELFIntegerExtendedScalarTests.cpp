@@ -23,6 +23,7 @@
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <iomanip>
@@ -348,7 +349,12 @@ TEST(RISCVCounter, SamplesOncePerReadAcrossRV32Rollover) {
       for (size_t I = 0; I <= std::size(Samples); ++I) {
         const bool High = !Wide && I % 3 != 1;
         const bool Discard = I == std::size(Samples) || (Wide && I == 3);
-        const uint32_t Word = Discard ? C.Discard : High ? C.High : C.Low;
+        const uint32_t Word =
+            (Discard ? C.Discard
+             : High  ? C.High
+                     : C.Low) |
+            cycle_fixture::ReadFormBits[I %
+                                        std::size(cycle_fixture::ReadFormBits)];
         uint8_t Code[4];
         llvm::support::endian::write32le(Code, Word);
         DecodedInsn Insn;
@@ -502,7 +508,7 @@ TEST(PowerPCVMX, ConstantsAndWideViewsRespectTheOperandWidth) {
   }
 }
 
-TEST(PowerPCVMX, LanesWrapAndOverlappingOperandsReadTheirOldValues) {
+TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
   for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE,
                  Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
     BinaryImage Img;
@@ -542,6 +548,20 @@ TEST(PowerPCVMX, LanesWrapAndOverlappingOperandsReadTheirOldValues) {
       const bool Subtract = Form.Op == Op::Sub || Form.Op == Op::SubCarry;
       const bool CarryOnly = Form.Op == Op::AddCarry || Form.Op == Op::SubCarry;
       for (unsigned Lane = 0; Lane < Left.size(); Lane += Form.LaneBytes) {
+        const bool Signed = Form.Op == Op::SMin || Form.Op == Op::SMax;
+        if (Signed || Form.Op == Op::UMin || Form.Op == Op::UMax) {
+          // The emulator stores wide registers least-significant byte first.
+          auto L = llvm::ArrayRef(Left).slice(Lane, Form.LaneBytes);
+          auto R = llvm::ArrayRef(Right).slice(Lane, Form.LaneBytes);
+          bool Less = std::lexicographical_compare(L.rbegin(), L.rend(),
+                                                   R.rbegin(), R.rend());
+          if (Signed && ((L.back() ^ R.back()) & 0x80))
+            Less = !Less;
+          const bool Minimum = Form.Op == Op::UMin || Form.Op == Op::SMin;
+          const auto Chosen = Less == Minimum ? L : R;
+          llvm::copy(Chosen, Expected.begin() + Lane);
+          continue;
+        }
         int Carry = 0;
         for (unsigned J = Lane; J < Lane + Form.LaneBytes; ++J) {
           int Result = Left[J] + Carry + (Subtract ? -Right[J] : Right[J]);

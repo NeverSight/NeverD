@@ -15,6 +15,7 @@
 #define NEVERD_DECODE_DECODER_H
 
 #include "neverd/decode/AArch64/AArch64DecodeContract.h"
+#include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowPreservedState.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
@@ -93,6 +94,9 @@ struct DecodedInsn {
   /// on the fallthrough path. An absent value means the follower was outside
   /// the supplied byte window. Disassembly still returns the physical head.
   std::optional<bool> MIPSForbiddenFollower;
+  /// Available UD0 address bytes in the same code64 input window. Its
+  /// disassembly boundary remains the size reported by the decoder.
+  X86UD0FetchTail UD0Tail{};
 };
 
 /// A semantic unit with truthful physical-instruction identities. MIPS delayed
@@ -202,7 +206,8 @@ public:
   /// the lifter reads and lifts identically to Capstone (see
   /// AArch64NativeDecode.h), but leaves the rendered mnemonic/op_str text
   /// empty, so it must not be used by callers that print disassembly.
-  /// Identical to decodeOne on non-AArch64 targets.
+  /// For x64, a LOCK-prefixed UD0 rejected by strict disassembly can still
+  /// be lifted as an architecturally faulting instruction.
   int decodeOneForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
                        DecodedInsn &Out);
 
@@ -411,6 +416,11 @@ private:
                         llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs);
   void liftARMToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
                     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs);
+
+  static void recordX64UD0Tail(const uint8_t *Bytes, size_t Len,
+                               DecodedInsn &Out);
+  int decodeX64LockedUD0ForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
+                                DecodedInsn &Out);
 
   /// Decode an x86 fence carrying otherwise redundant operand-size prefixes.
   /// Capstone rejects these encodings even though LLVM and real x86-64

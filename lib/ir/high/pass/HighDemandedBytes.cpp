@@ -135,6 +135,8 @@ private:
   /// Variables a join copy assigns: their definitions need not cover every
   /// path that reaches a use.
   std::set<HighSourceLocalIdentity> JoinCopied;
+  /// Which bits of each AND operand looked at may be nonzero.
+  std::unordered_map<const HighExpr *, BitMask> MaybeNonzero;
   /// The status operands of the compare REPs met so far, by the variable
   /// each returns its flags in.
   std::map<HighSourceLocalIdentity, std::vector<const HighExpr *>>
@@ -192,39 +194,66 @@ private:
     });
   }
 
-  /// The bytes of \p E that may be nonzero, where E is a constant: a number,
-  /// a concatenation or zero extension of constants, or a variable assigned
-  /// once to one (a vector mask built from two halves, `vand q, q9` after
-  /// `vmov.i32 q9, #0xff`).
-  std::optional<BitMask> constantNonzeroBits(const HighExpr &E,
-                                             unsigned Depth) const {
-    if (Depth > ::neverd::limits::ir::kHighDemandedBytesMaxConstantMaskDepth)
-      return std::nullopt;
-    if (E.Kind == ExprKind::Const)
+  /// The bits of \p E that may be nonzero: a constant's own; those a zero
+  /// extension, a concatenation or a constant byte slice keeps of its
+  /// operands'; and those of the one assignment of a variable assigned once.
+  /// Every bit of its width otherwise, and once \p Work runs out.
+  BitMask maybeNonzeroBits(const HighExpr &E, unsigned Depth,
+                           unsigned &Work) const {
+    const BitMask All = allBytes(exprBytes(E));
+    if (!Work ||
+        Depth > ::neverd::limits::ir::kHighDemandedBytesMaxConstantMaskDepth ||
+        !E.Type || E.Type->Kind != NdTypeKind::Int)
+      return All;
+    --Work;
+    const auto Operand = [&](size_t I) -> const HighExpr * {
+      return I < E.Operands.size() ? E.Operands[I].get() : nullptr;
+    };
+    const auto Bits = [&](size_t I) {
+      return maybeNonzeroBits(*Operand(I), Depth + 1, Work);
+    };
+    switch (E.Kind) {
+    case ExprKind::Const:
       return nonzeroBytes(E.ConstVal, exprBytes(E), MaskWidth);
-    if (E.Kind == ExprKind::BinOp && E.Op == NdOp::CONCAT &&
-        E.Operands.size() == 2 && E.Operands[0] && E.Operands[1]) {
-      const uint16_t LowBytes = exprBytes(*E.Operands[1]);
-      if (!LowBytes || LowBytes >= 64)
-        return std::nullopt;
-      const auto High = constantNonzeroBits(*E.Operands[0], Depth + 1);
-      const auto Low = constantNonzeroBits(*E.Operands[1], Depth + 1);
-      if (!High || !Low)
-        return std::nullopt;
-      return (*Low & allBytes(LowBytes)) | (*High << (LowBytes * 8));
+    case ExprKind::Var:
+    case ExprKind::Phi:
+      if (!JoinCopied.count(highSourceLocalIdentity(E.Var))) {
+        const auto It = Definitions.find(highSourceLocalIdentity(E.Var));
+        if (It != Definitions.end() && It->second.size() == 1 && It->second[0])
+          return maybeNonzeroBits(*It->second[0], Depth + 1, Work) & All;
+      }
+      return All;
+    case ExprKind::UnaryOp:
+      if (E.Op == NdOp::INT_ZEXT && E.Operands.size() == 1 && Operand(0))
+        return Bits(0) & allBytes(exprBytes(*Operand(0))) & All;
+      return All;
+    case ExprKind::BinOp:
+      if (E.Operands.size() != 2 || !Operand(0) || !Operand(1))
+        return All;
+      if (E.Op == NdOp::CONCAT) {
+        const uint16_t Low = exprBytes(*Operand(1));
+        if (!Low || Low >= 64)
+          return All;
+        return ((Bits(1) & allBytes(Low)) | Bits(0).shl(Low * 8)) & All;
+      }
+      if (E.Op == NdOp::SUBBYTES && Operand(1)->Kind == ExprKind::Const &&
+          Operand(1)->ConstVal < 64)
+        return Bits(0).lshr(static_cast<unsigned>(Operand(1)->ConstVal) * 8) &
+               All;
+      return All;
+    default:
+      return All;
     }
-    if (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::INT_ZEXT &&
-        E.Operands.size() == 1 && E.Operands[0])
-      return constantNonzeroBits(*E.Operands[0], Depth + 1);
-    // One assignment defines the variable everywhere: an incoming value has
-    // none, and a join whose entry edge brings one is a join copy.
-    if ((E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) &&
-        !JoinCopied.count(highSourceLocalIdentity(E.Var))) {
-      const auto It = Definitions.find(highSourceLocalIdentity(E.Var));
-      if (It != Definitions.end() && It->second.size() == 1 && It->second[0])
-        return constantNonzeroBits(*It->second[0], Depth + 1);
+  }
+
+  /// maybeNonzeroBits of \p E, once per node.
+  const BitMask &maybeNonzero(const HighExpr &E) {
+    auto [It, Inserted] = MaybeNonzero.try_emplace(&E, MaskWidth, 0);
+    if (Inserted) {
+      unsigned Work = ::neverd::limits::ir::kHighDemandedBytesMaybeNonzeroWork;
+      It->second = maybeNonzeroBits(E, 0, Work);
     }
-    return std::nullopt;
+    return It->second;
   }
 
   void demand(const HighExpr *E, BitMask Mask) {
@@ -543,22 +572,12 @@ private:
       return;
     }
     case NdOp::INT_AND:
-      // A byte a constant mask clears is no byte of the other operand.
-      if (const auto Mask = constantNonzeroBits(*R, 0)) {
-        demand(L.get(), D & *Mask);
-        if (!Constant(R))
-          demand(R.get(), D & allBytes(exprBytes(*R)));
-        return;
-      }
-      if (integer(R))
-        if (const auto Mask = constantNonzeroBits(*L, 0)) {
-          demand(R.get(), D & *Mask);
-          if (!Constant(L))
-            demand(L.get(), D & allBytes(Bytes));
-          return;
-        }
-      demand(L.get(), D & allBytes(Bytes));
-      demand(R.get(), D & allBytes(exprBytes(*R)));
+      // A bit the other operand holds zero for certain is no bit of this
+      // one: one a constant mask clears, or one a zero extension adds.
+      if (!Constant(L))
+        demand(L.get(), D & allBytes(Bytes) & maybeNonzero(*R));
+      if (!Constant(R))
+        demand(R.get(), D & allBytes(exprBytes(*R)) & maybeNonzero(*L));
       return;
     case NdOp::INT_OR:
     case NdOp::INT_XOR:

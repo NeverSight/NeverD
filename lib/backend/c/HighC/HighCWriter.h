@@ -743,6 +743,11 @@ public:
   /// The failure an unknown value prints at its use, or empty when \p E
   /// names a value the function defines.
   bool isPlatformRegisterEntry(const HighExpr &E) const;
+  /// Whether \p Op, an operand no statement assigns, is a register's value
+  /// at entry that C prints as something it holds, not as the unknown value:
+  /// the link register's return address, the platform register's state, or
+  /// the caller's frame (isCallerFrameEntry).
+  bool isMeaningfulEntryRegister(const HighExpr *Op) const;
   /// Whether \p E is the frame pointer the function was entered with, kept
   /// as its caller's frame (collectCapturedEntryRegisters): it prints as
   /// `__builtin_frame_address(1)`.
@@ -1116,8 +1121,9 @@ public:
   /// The operands a call \p E of the va_start forwarder \p Callee passes:
   /// its named parameters, then the integer, vector and stack arguments.
   /// \p Printed, for the call CurrentFunc prints, takes each kind up to the
-  /// last the call sets, and no stack argument call recovery only padded the
-  /// call with; otherwise every operand that may be passed.
+  /// last the call sets, no vector register past the count it loads, and no
+  /// stack argument call recovery only padded the call with; otherwise every
+  /// operand that may be passed.
   std::vector<size_t> vaStartCallOperands(const HighExpr &E,
                                           const HighFunc &Callee,
                                           const HighFunc::VaStartForwarder &Va,

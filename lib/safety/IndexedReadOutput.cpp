@@ -222,8 +222,9 @@ IndexedReadBlock::sourceRange(const Address &Read, unsigned J,
   return IndexedRange{Base->Base, {*First, *Last}};
 }
 
-bool IndexedReadBlock::written(const Address &Read, uint16_t Bytes,
-                               int LastWrite) const {
+bool IndexedReadBlock::written(
+    const Address &Read, uint16_t Bytes, int LastWrite,
+    llvm::function_ref<bool(int)> PrivateStore) const {
   if (LastWrite < 0 || !Read.Exact || !Read.Index || !Bytes)
     return false;
   for (unsigned J = 0; J < (Read.Index->Opcode == NdOp::INT_SUB ? 1u : 2u);
@@ -247,12 +248,16 @@ bool IndexedReadBlock::written(const Address &Read, uint16_t Bytes,
       const MedVar *Dest = Part ? &Op.Inputs[1] : memoryAddress(Op);
       const MedVar *Value = Part ? &Op.Inputs[2] : storedValue(Op);
       if (!Dest || !Value || Op.MemoryOrdering != NdMemoryOrdering::None ||
-          !literal(*Value, At))
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
         break;
-      const auto Origin = address(*Dest, At);
+      const auto Origin =
+          literal(*Value, At) ? address(*Dest, At) : std::nullopt;
       if (!Origin || !Origin->Exact ||
-          !sameReadValue(Range->Base, Origin->Base))
+          !sameReadValue(Range->Base, Origin->Base)) {
+        if (!Part && PrivateStore && PrivateStore(At))
+          continue;
         break;
+      }
       if (Part)
         Alignments = std::max<unsigned>(Alignments, Part->Bytes);
       Writes.push_back({Origin->Offset, Value->Size, Part});

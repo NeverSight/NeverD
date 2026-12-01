@@ -19,6 +19,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -290,8 +291,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       const bool NoPrimaryOutput =
           TargetArch == Arch::AArch64 && Op.Opcode == NdOp::CALL &&
           Op.Inputs[0].isConst() && Op.Output.Size == 0;
-      if (!NoPrimaryOutput &&
-          (Op.Output.Kind != MedVar::Reg || TRI.isX87StackReg(Op.Output.RegOff)))
+      if (!NoPrimaryOutput && (Op.Output.Kind != MedVar::Reg ||
+                               TRI.isX87StackReg(Op.Output.RegOff)))
         continue;
 
       // A loader-bound scalar libm result cannot become a mixed aggregate
@@ -579,11 +580,11 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       // With no primary output, only a complete observation of this call's
       // own floating clobbers can propose a shape. The callee must still
       // prove all returned fields before the pipeline can bind any of them.
-      if (NoPrimaryOutput &&
-          (AnyInt || HasUnobservedFields ||
-           !llvm::all_of(Fields, [&](const auto &Field) {
-             return isCallClobber(Field.Value, Op.CallSiteId);
-           })))
+      if (NoPrimaryOutput && (AnyInt || HasUnobservedFields ||
+                              !llvm::all_of(Fields, [&](const auto &Field) {
+                                return isCallClobber(Field.Value,
+                                                     Op.CallSiteId);
+                              })))
         continue;
       if (TRI.ReturnAggregatesSingleClass && Op.Opcode == NdOp::CALL &&
           HasImplicitField) {
@@ -640,6 +641,18 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       Blk.Ops.insert(Blk.Ops.begin() + OI + 1, Extracts.begin(),
                      Extracts.end());
 
+      // Whether \p Nx ends the reads of field \p F: it writes the field's
+      // register (a view of the register's own value forwards it), or it is
+      // a call that returns in or clobbers that register, after which reads
+      // see what that call left there (SSA's call clobbers).
+      const auto EndsField = [&](const MedOp &Nx, const FieldRead &F) {
+        if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == F.RegOff &&
+            !isSelfView(Nx))
+          return true;
+        return (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL) &&
+               callClobbersRegister(Nx, F.RegOff, F.Size, TRI, TargetFormat);
+      };
+
       // Rewire straight-line reads of each field register to its extract
       // version until that register is redefined (before copy propagation, so a
       // plain by-RegOff match is exact).
@@ -647,8 +660,16 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       for (size_t J = OI + 1 + Extracts.size();
            J < Blk.Ops.size() && Done.size() < Fields.size(); ++J) {
         auto &Nx = Blk.Ops[J];
-        if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL)
+        // The next call ends the straight-line reads.  A field register it
+        // returns in or clobbers holds that call's value from there on, in
+        // this block's successors too (`return g(f());`); only a register it
+        // keeps still holds the field there.
+        if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL) {
+          for (const FieldRead &F : Fields)
+            if (EndsField(Nx, F))
+              Done.insert(F.RegOff);
           break;
+        }
         for (uint8_t I = 0; I < Nx.NumInputs; ++I) {
           auto &In = Nx.Inputs[I];
           if (In.Kind != MedVar::Reg)
@@ -679,7 +700,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       // single-predecessor successors so the call block provably dominates
       // them; a field carried through a PHI is handled by the PHI-arg update
       // below.
-      for (auto &NV : NewVers) {
+      for (size_t K = 0; K < NewVers.size(); ++K) {
+        const auto &NV = NewVers[K];
         if (Done.count(NV.first))
           continue;
         std::set<int> Seen{Blk.Id};
@@ -711,8 +733,7 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
                 Nx.Inputs[I].Id = NV.second.first;
                 Nx.Inputs[I].SSAVer = NV.second.second;
               }
-            if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == NV.first &&
-                !isSelfView(Nx)) {
+            if (EndsField(Nx, Fields[K])) {
               Redef = true;
               break;
             }

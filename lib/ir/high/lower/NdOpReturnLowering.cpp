@@ -451,12 +451,20 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       RetVal = medvarToExpr(CurOp.Inputs[0]);
   }
 
-  // A call after the register's last write leaves what its callee put
-  // there, which this function computed none of: no write before it, on
-  // this block or one before it, is the result.
+  // A call after the vector register's last write leaves what its callee
+  // put there, which this function computed none of: no write before it,
+  // on this block or one before it, is the result.  A callee's float
+  // result the lift did not bind may be that value (an import of no known
+  // type), so it prints as unknown.  The integer register is a call's
+  // output wherever its callee returns a value; a call that leaves it
+  // otherwise returns nothing there, and any value is as good as what it
+  // left, so the integer search walks on.
   const uint16_t ReturnBytes = Func.ReturnType && Func.ReturnType->Size
                                    ? Func.ReturnType->Size
                                    : TRI.FullRegWidth;
+  const auto Clobbers = [&](const MedOp &Op) {
+    return UsesFPReturnReg && !callKeepsRegister(Op, ReturnReg, ReturnBytes);
+  };
   bool Clobbered = false;
   if (!RetVal) {
     for (auto RIt = CurBlock.Ops.rbegin(); RIt != CurBlock.Ops.rend(); ++RIt) {
@@ -475,7 +483,7 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
         RetVal = ValueFromDefinition(*RIt);
         break;
       }
-      if ((Clobbered = !callKeepsRegister(*RIt, ReturnReg, ReturnBytes)))
+      if ((Clobbered = Clobbers(*RIt)))
         break;
     }
   }
@@ -505,7 +513,7 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
           Out = RIt->Output;
           return true;
         }
-        if (!callKeepsRegister(*RIt, ReturnReg, ReturnBytes))
+        if (Clobbers(*RIt))
           return false;
       }
       if (!reachingRegAtBlockEntry(*Pred, ReturnReg, Out))
@@ -551,7 +559,7 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
           RetVal = ValueFromDefinition(*RIt);
           break;
         }
-        if ((Clobbered = !callKeepsRegister(*RIt, ReturnReg, ReturnBytes)))
+        if ((Clobbered = Clobbers(*RIt)))
           break;
       }
       if (Clobbered)

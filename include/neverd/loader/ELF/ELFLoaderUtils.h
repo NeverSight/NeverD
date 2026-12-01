@@ -80,6 +80,17 @@ bool recordIRelativeResolver(uint32_t RelocType, va_t Slot,
 bool recordRuntimeCallableRelocation(uint32_t RelocType, va_t Slot,
                                      BinaryImage &Img);
 
+/// Whether ELF relocation \p RelocType stores the load base plus its addend
+/// (RELATIVE): the slot holds an address of the image itself.
+bool isRelativeRelocation(Arch Target, uint32_t RelocType);
+
+/// Record in Img.ConstantCodeSlots each slot of a linked image that a single
+/// RELATIVE relocation starts at one of its function entries and that stays
+/// read-only once relocated (PT_GNU_RELRO): no code can change it, so a call
+/// through it calls that function, as the GOT calls `-fno-plt` and Rust make
+/// of a routine the image defines do.
+void recordConstantCodeSlots(BinaryImage &Img);
+
 /// Whether a relocation stores a full-width symbol address plus its addend.
 bool isAbsoluteSymbolRelocation(Arch Target, uint32_t Type);
 

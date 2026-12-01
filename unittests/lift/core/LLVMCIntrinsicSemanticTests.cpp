@@ -905,6 +905,38 @@ int main(void) {
     compileAndCheck(Source, false, {}, Optimization);
 }
 
+TEST(LLVMCIntrinsicSemantics, FixedVectorMinMaxComparesUnsignedLanes) {
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    declare <4 x i16> @llvm.umin.v4i16(<4 x i16>, <4 x i16>)
+    declare <4 x i16> @llvm.umax.v4i16(<4 x i16>, <4 x i16>)
+    define i64 @extrema(i64 %a, i64 %b, i32 %maximum) {
+      %left = bitcast i64 %a to <4 x i16>
+      %right = bitcast i64 %b to <4 x i16>
+      %lo = call <4 x i16> @llvm.umin.v4i16(<4 x i16> %left, <4 x i16> %right)
+      %hi = call <4 x i16> @llvm.umax.v4i16(<4 x i16> %left, <4 x i16> %right)
+      %choose = icmp ne i32 %maximum, 0
+      %lanes = select i1 %choose, <4 x i16> %hi, <4 x i16> %lo
+      %result = bitcast <4 x i16> %lanes to i64
+      ret i64 %result
+    })",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module);
+  Module->setDataLayout("e-p:64:64");
+  const std::string Source =
+      "#include <stdint.h>\n#include <stdbool.h>\n" + emit(*Module) + R"(
+int main(void) {
+  const uint64_t a = UINT64_C(0x80007fff1234ffff);
+  const uint64_t b = UINT64_C(0x7fff800055550000);
+  return extrema(a, b, 0) != UINT64_C(0x7fff7fff12340000) ||
+         extrema(a, b, 1) != UINT64_C(0x800080005555ffff);
+}
+)";
+  for (llvm::StringRef Optimization : {"-O0", "-O2"})
+    compileAndCheck(Source, false, {}, Optimization);
+}
+
 TEST(LLVMCIntrinsicSemantics, IntegerMinMaxRejectsUnsupportedScalarWidths) {
   for (unsigned Bits : {2u, 7u, 24u, 65u, 129u}) {
     SCOPED_TRACE(Bits);

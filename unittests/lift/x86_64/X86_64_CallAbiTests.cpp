@@ -1009,6 +1009,10 @@ int forward(int x) {
 // count, though another call passes two on the stack: those of a call that
 // passes fewer were only padding.  `sum(6, ..., 0)` passes its zero.
 TEST_F(X86_64_CallAbi, AVariadicForwarderPassesItsVaListOn) {
+#if defined(_WIN32) || !defined(__x86_64__)
+  LinuxX64Entry = fs::path(TEST_SOURCE_DIR).parent_path() /
+                  "emulation/fixtures/linux_process.S";
+#endif
   expectHighCRunsLikeSource(
       {"-target", "x86_64-linux-gnu"}, VariadicForwarders, "forward",
       {"forward", "sum", "vsum", "dsum", "vdsum"}, {0, 1, -1, 7, 1000});

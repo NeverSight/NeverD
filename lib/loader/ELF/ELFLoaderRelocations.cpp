@@ -307,19 +307,7 @@ void applyDynamicRelativeRelocations(
   using Elf_Shdr = typename ELFT::Shdr;
 
   auto IsRelative = [&](uint32_t Type) {
-    if (isRISCV(Img.Arch))
-      return Type == R_RISCV_RELATIVE;
-    if (isPowerPC(Img.Arch)) {
-      if constexpr (ELFT::Is64Bits)
-        return Type == R_PPC64_RELATIVE;
-      return Type == R_PPC_RELATIVE;
-    }
-    if constexpr (ELFT::Is64Bits) {
-      return (Img.Arch == Arch::X64 && Type == R_X86_64_RELATIVE) ||
-             (Img.Arch == Arch::AArch64 && Type == R_AARCH64_RELATIVE);
-    }
-    return (Img.Arch == Arch::X86 && Type == R_386_RELATIVE) ||
-           (Img.Arch == Arch::ARM && Type == R_ARM_RELATIVE);
+    return elf_loader::isRelativeRelocation(Img.Arch, Type);
   };
 
   constexpr size_t PtrSize = sizeof(typename ELFT::Addr);
