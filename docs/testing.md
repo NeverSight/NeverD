@@ -9911,6 +9911,13 @@ call's block, or tested zero by that branch.
 checks that a function which only hands its arguments to a callee ending in
 a jump through a pointer still takes them, and that a tail jump to it passes
 them.
+`SysVCallContract.AWayThatLeavesOnlyACallsLeftoverSetsNoArgument` runs call
+recovery (the stub's jump makes the run recover its calls' arguments) over
+a call of an import nothing describes after a join: where one side computes
+RDI and the other calls another import, the call takes nothing; where each
+side computes it, or one leaves the function's own RDI, the call passes it;
+and where each side sets RDI and only one RSI, as cross-jumped calls of
+different arity do, the call keeps RSI.
 `SysVCallContract.ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps` and
 its `AAPCS64CallContract` counterpart call the thunk of a Darwin
 thread-local variable's descriptor (`lea rdi, [desc]; call [rdi]`, and

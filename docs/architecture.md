@@ -14281,7 +14281,13 @@ register, since one call instruction can serve calls of different arity
 incoming value, which the function may pass on. sqlite's `parse.o` called
 `sqlite3ErrorMsg(pParse, "too many terms in compound SELECT")` with two more
 unknown values from such joins, and `printf.o` passed `sqlite3_value_int64`,
-which takes one pointer, two.
+which takes one pointer, two. The first register is different: a callee that
+takes an argument takes its first on every call, a variadic one its first
+named parameter, so where some way into the call leaves only an earlier
+call's leftover there, the call takes no argument at all
+(`leftGarbageOnSomeWay`). gawk called `mpfr_set_erangeflag`, which takes
+none, with RDI after a branch one side of which set it and the other called
+a routine.
 The named count of an AAPCS64, Windows ARM64 or AAPCS32 variadic
 routine comes from its register save area, which spills the argument registers
 from the first unnamed one to the last (`MedFunc::VariadicFirstRegister`).

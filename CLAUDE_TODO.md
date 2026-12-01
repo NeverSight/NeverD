@@ -255,6 +255,15 @@ typed call argument printed.
 - bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
   functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
   compiler-runtime double-word list does not cover, and is refused.
+- A call of a callee nothing describes still passes a later argument
+  register that some way into it leaves holding only an earlier call's
+  leftover: cross-jumped calls of a variadic routine (`sqlite3ErrorMsg`)
+  set different numbers of registers, and nothing says which callee is
+  one. Dropping such registers removes 2,161 placeholders over the corpus
+  (sqlite's objects, gawk) and would drop real arguments of those calls;
+  a proof that the callee takes a fixed number (its body in the image, a
+  declaration, or every call site setting the same registers) would let
+  the first-register rule (`leftGarbageOnSomeWay`) reach them.
 - Darwin thread-local reads are `Intrinsic::DarwinThreadLocalAddress`
   (CFG construction, `liftDarwinThreadLocalCalls`): HighC prints
   `neverd_tlv_address(&descriptor)`, a helper that calls the descriptor's

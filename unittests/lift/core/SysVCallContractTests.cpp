@@ -6328,4 +6328,90 @@ TEST(SysVCallContract, ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps) {
   }
 }
 
+TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
+  // pick(flag, x) computes RDI from x on one side of a branch and calls
+  // another import on the other; after the join it loads a constant into
+  // RDX, compares it and branches to a call of an import nothing describes,
+  // as gawk calls `mpfr_set_erangeflag`.  That import takes nothing, since a
+  // compiler sets each argument on every way to its call.  both(flag, x)
+  // computes RDI on each side, and forward(a, x) leaves its own RDI on one,
+  // so each of their calls passes RDI.  cross(flag, x) sets RDI on each side
+  // and RSI on one only, as two cross-jumped calls of different arity do: the
+  // call keeps RSI.
+  constexpr va_t Pick = Text, Both = Text + 0x40, Forward = Text + 0x80;
+  constexpr va_t Cross = Text + 0xC0;
+  constexpr va_t FlagStub = Text + 0x100, OtherStub = Text + 0x108;
+  std::vector<uint8_t> Code(0x120, 0xCC);
+  // The join: movabs rdx, C; cmp rbx, rdx; je call; xor eax, eax; pop rbx;
+  // ret; call: call flag_import; xor eax, eax; pop rbx; ret.
+  const auto Join = [&](std::vector<uint8_t> &Body, va_t Start) {
+    Body.insert(Body.end(), {0x48, 0xBA, 0x03, 0x00, 0x00,
+                             0x00, 0x00, 0x00, 0x00, 0x80, // movabs rdx, C
+                             0x48, 0x39, 0xD3,             // cmp rbx, rdx
+                             0x74, 0x04,                   // je call
+                             0x31, 0xC0, 0x5B, 0xC3, 0xE8});
+    for (uint8_t B : rel32(Start + Body.size() + 4, FlagStub))
+      Body.push_back(B);
+    Body.insert(Body.end(), {0x31, 0xC0, 0x5B, 0xC3});
+  };
+  // push rbx; mov rbx, rsi; test edi, edi (or esi in forward).
+  std::vector<uint8_t> P = {0x53, 0x48, 0x89, 0xF3,
+                            0x85, 0xFF, 0x74, 0x06, // je other
+                            0x48, 0x8D, 0x7B, 0x08, // lea rdi, [rbx+8]
+                            0xEB, 0x05,             // jmp join
+                            0xE8};                  // other: call other
+  for (uint8_t B : rel32(Pick + 0x13, OtherStub))
+    P.push_back(B);
+  Join(P, Pick);
+  put(Code, Pick, P);
+  std::vector<uint8_t> B2 = {0x53, 0x48, 0x89, 0xF3,
+                             0x85, 0xFF, 0x74, 0x06,  // je second
+                             0x48, 0x8D, 0x7B, 0x08,  // lea rdi, [rbx+8]
+                             0xEB, 0x04,              // jmp join
+                             0x48, 0x8D, 0x7B, 0x10}; // second: lea rdi, ...
+  Join(B2, Both);
+  put(Code, Both, B2);
+  std::vector<uint8_t> F = {0x53, 0x48, 0x89, 0xF3,
+                            0x85, 0xF6, 0x74, 0x04,  // je join
+                            0x48, 0x8D, 0x7B, 0x08}; // lea rdi, [rbx+8]
+  Join(F, Forward);
+  put(Code, Forward, F);
+  std::vector<uint8_t> C = {0x53, 0x48, 0x89, 0xF3, 0x85,
+                            0xFF, 0x74, 0x0C,             // je other
+                            0xBE, 0x07, 0x00, 0x00, 0x00, // mov esi, 7
+                            0xBF, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
+                            0xEB, 0x0A,                   // jmp join
+                            0xE8};                        // other: call other
+  for (uint8_t B : rel32(Cross + 0x19, OtherStub))
+    C.push_back(B);
+  C.insert(C.end(), {0xBF, 0x02, 0x00, 0x00, 0x00}); // mov edi, 2
+  Join(C, Cross);
+  put(Code, Cross, C);
+  const BinaryImage Img = makeImportImage(
+      std::move(Code),
+      {{Pick, "pick"}, {Both, "both"}, {Forward, "forward"}, {Cross, "cross"}},
+      {{FlagStub, "neverd_flag_import"}, {OtherStub, "neverd_other_import"}});
+  // The stub's jump through its slot is an indirect call, which makes the
+  // run recover its calls' arguments as a run of the whole image does.
+  const std::string Source =
+      liftEntries(Img, {Pick, Both, Forward, Cross, FlagStub});
+  const std::string Picked = body(Source, "pick");
+  ASSERT_FALSE(Picked.empty()) << Source;
+  EXPECT_NE(Picked.find("neverd_flag_import()"), std::string::npos) << Source;
+  EXPECT_EQ(Picked.find("__builtin_trap"), std::string::npos) << Source;
+  for (const char *Name : {"both", "forward", "cross"}) {
+    const std::string Body = body(Source, Name);
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_NE(Body.find("neverd_flag_import("), std::string::npos) << Source;
+    EXPECT_EQ(Body.find("neverd_flag_import()"), std::string::npos) << Source;
+  }
+  const std::string Crossed = body(Source, "cross");
+  const size_t Call = Crossed.find("neverd_flag_import(");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  EXPECT_NE(
+      Crossed.substr(Call, Crossed.find(';', Call) - Call).find("_known ?"),
+      std::string::npos)
+      << Source;
+}
+
 } // namespace
