@@ -547,6 +547,19 @@ tool directories and then `execute` on its output.
 [Published r23 inputs](https://github.com/NeverSight/NeverD/actions/runs/46426526669)
 and [retained file hashes](../scripts/fixtures/mips_relink/r23-first-updates.sha256).
 
+The 42 executables from the Windows r24 job also ran on 14 emulated Linux
+boots. Malta covered both byte orders on Linux 4.19.249, 6.1.128 and 6.12.40.
+Octeon covered big-endian Linux 6.1.128 with 8 and 32 KiB pages. Across
+those boots all 294 processes returned the expected status. Linux user-mode
+emulation ran every executable at 4, 8, 16, 32 and 64 KiB, with a separate
+program checking `AT_PAGESZ` for each ABI, byte order and page size.
+
+Compared with the corresponding r23 programs, all 42 stages executed the
+same number of guest instructions in the process and in `calc`. Each file
+ran three times per release. The record includes whole-file hashes, function
+placements and the serial-log digest for each boot.
+[Retained-update execution and instruction counts](evidence/mips-elf-relink-r23-second-linux.json).
+
 On the big-endian Octeon EBB7304 model, Linux 6.1.128 ran the same 51
 classic programs with both 8 and 32 KiB pages. With
 `CONFIG_MIPS_O32_FP64_SUPPORT=y`, all 51 reached their expected exits
