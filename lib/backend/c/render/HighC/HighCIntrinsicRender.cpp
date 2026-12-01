@@ -150,6 +150,16 @@ std::string renderIntrinsicCall(Intrinsic Id, Arch TheArch,
       throw std::invalid_argument("Go closure context of a malformed shape");
     return goRegisterReadC(*Read);
   }
+  // A Darwin thread-local variable's address, which the thunk of the
+  // descriptor the operand addresses returns; the unit defines the helper
+  // that calls it (DarwinThreadLocalCalls.h).
+  if (Id == Intrinsic::DarwinThreadLocalAddress) {
+    if (Ops.size() != 1 || ResultBytes != 8 ||
+        (TheArch != Arch::X64 && TheArch != Arch::AArch64))
+      throw std::invalid_argument(
+          "Darwin thread-local address of a malformed shape");
+    return std::string(intrinsicCName(Id)) + "(" + Ops[0] + ")";
+  }
   std::string Result;
   if (TheArch == Arch::ARM || TheArch == Arch::AArch64) {
     if (TheArch == Arch::AArch64 && GnuToolchain)

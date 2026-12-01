@@ -933,6 +933,12 @@ inline constexpr int
 inline constexpr int
     kLowToMedConverterNeutralizeStackProbeCallsConstAddrDepthLimit = 8;
 
+// lib/ir/low/MachO/DarwinThreadLocalCalls.cpp: the copies a called word
+// passes through to the register its call names, and the rounds that look
+// again for thunks' calls once those found keep their registers.
+inline constexpr int kDarwinThreadLocalCallsCopyDepthLimit = 8;
+inline constexpr int kDarwinThreadLocalCallsRoundLimit = 16;
+
 // lib/ir/med/lower/LowToMedSourceCalls.cpp
 inline constexpr int
     kLowToMedSourceCallsLowToMedConverterBindSourceCallsParametersSizeLimit =

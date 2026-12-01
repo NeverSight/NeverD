@@ -30,6 +30,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/BinaryFormat/MachO.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
@@ -3856,6 +3857,128 @@ int main(void) {
   return pick(&byte, 1) == 0x41 && pick(&byte, 0) == 0x30 ? 0 : 1;
 }
 )C");
+}
+
+TEST(AAPCS64CallContract,
+     ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps) {
+  // current_id(_, bias) returns *ID + bias for a thread-local variable ID:
+  // `mov x9, x1; adrp x0, desc; add x0, x0, desc; ldr x8, [x0]; blr x8;
+  // ldr x0, [x0]; add x0, x0, x9; ret`.  The descriptor's thunk, which dyld
+  // points at tlv_get_addr, returns the variable's address and keeps X9.
+  // reuse_id(flag, bias) computes the descriptor into X8 before a branch, as
+  // rustc does: one path calls the thunk with it and adds *ID to the bias,
+  // and after the join the function calls the thunk with X8 again, which
+  // holds the descriptor there only because the first call keeps it.
+  // Mixed overwrites X8 on that path instead, so the second call reads an
+  // unknown descriptor.
+  constexpr va_t Vars = 0x20C18;
+  constexpr va_t Reuse = Text + 0x40;
+  constexpr va_t Clear = Text + 0x80;
+  enum class Kind { ThreadLocal, Regular, Mixed, StaleTarget };
+  const auto Decompile = [&](Kind K) {
+    BinaryImage Img;
+    Img.Arch = Arch::AArch64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::MachO;
+    Segment TextSeg = codeSegment("__TEXT", Text, 0x100);
+    if (K == Kind::StaleTarget)
+      // The word loaded is X8's until a call writes X8; the call through X8
+      // after it, with the descriptor set again, calls something else.
+      place(TextSeg, Text,
+            {0xAA0103E9u, // mov x9, x1
+             adrp(0, Text + 4, Vars), addX(0, 0, Vars), ldrX(8, 0, 0),
+             0x9400001Cu, // bl clear
+             adrp(0, Text + 0x14, Vars), addX(0, 0, Vars), blr(8),
+             ldrX(0, 0, 0),
+             0x8B090000u, // add x0, x0, x9
+             Ret});
+    else
+      place(TextSeg, Text,
+            {0xAA0103E9u, // mov x9, x1
+             adrp(0, Text + 4, Vars), addX(0, 0, Vars), ldrX(8, 0, 0), blr(8),
+             ldrX(0, 0, 0),
+             0x8B090000u, // add x0, x0, x9
+             Ret});
+    place(TextSeg, Clear, {0xD2800008u /* mov x8, #0 */, Ret});
+    place(TextSeg, Reuse,
+          {0xAA0103E9u, // mov x9, x1
+           adrp(8, Reuse + 4, Vars), addX(8, 8, Vars),
+           0xB40000C0u, // cbz x0, join
+           ldrX(10, 8, 0),
+           0xAA0803E0u, // mov x0, x8
+           blr(10), ldrX(11, 0, 0),
+           K == Kind::Mixed ? 0xAA0103E8u  // mov x8, x1
+                            : 0x8B0B0129u, // add x9, x9, x11
+           ldrX(10, 8, 0),                 // join:
+           0xAA0803E0u,                    // mov x0, x8
+           blr(10), ldrX(0, 0, 0),
+           0x8B090000u, // add x0, x0, x9
+           Ret});
+    Img.Segments.push_back(std::move(TextSeg));
+    Segment Data;
+    Data.Name = "__DATA";
+    Data.VA = Vars;
+    Data.Size = Data.FileSz = 24;
+    Data.Data.assign(24, 0);
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Img.Segments.push_back(std::move(Data));
+    Section Thread;
+    Thread.Name = "__thread_vars";
+    Thread.SegmentName = "__DATA";
+    Thread.VA = Vars;
+    Thread.Size = 24;
+    Thread.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Thread.Type = K == Kind::Regular ? llvm::MachO::S_REGULAR
+                                     : llvm::MachO::S_THREAD_LOCAL_VARIABLES;
+    Img.Sections.push_back(std::move(Thread));
+    // Where the descriptor lies in a regular section, the image's
+    // thread-local variables are elsewhere.
+    if (K == Kind::Regular) {
+      Section Elsewhere;
+      Elsewhere.Name = "__thread_vars";
+      Elsewhere.SegmentName = "__DATA";
+      Elsewhere.VA = Vars + 0x100;
+      Elsewhere.Size = 24;
+      Elsewhere.Type = llvm::MachO::S_THREAD_LOCAL_VARIABLES;
+      Img.Sections.push_back(std::move(Elsewhere));
+    }
+    EXPECT_TRUE(Img.recordDyldBindSlot(Vars, "__tlv_bootstrap", 0,
+                                       "/usr/lib/libSystem.B.dylib", false));
+    for (const auto &[Entry, Name] :
+         {std::pair<va_t, const char *>{Text, "_current_id"},
+          {Reuse, "_reuse_id"},
+          {Clear, "_clear"}}) {
+      Symbol Function = Symbol::makeFunc(Entry, Entry == Clear ? 8 : 0x3C);
+      Function.Name = Name;
+      Img.Symbols.push_back(std::move(Function));
+    }
+    return highC(Img, {Text, Reuse, Clear});
+  };
+  const auto Reads = [](const std::string &Body) {
+    size_t Count = 0;
+    for (size_t At = Body.find("neverd_tlv_address("); At != std::string::npos;
+         At = Body.find("neverd_tlv_address(", At + 1))
+      ++Count;
+    return Count;
+  };
+  const std::string Kept = Decompile(Kind::ThreadLocal);
+  const std::string KeptBody = body(Kept, "current_id");
+  ASSERT_FALSE(KeptBody.empty()) << Kept;
+  EXPECT_EQ(Reads(KeptBody), 1u) << Kept;
+  EXPECT_EQ(KeptBody.find("__builtin_trap"), std::string::npos) << Kept;
+  const std::string ReuseBody = body(Kept, "reuse_id");
+  ASSERT_FALSE(ReuseBody.empty()) << Kept;
+  EXPECT_EQ(Reads(ReuseBody), 2u) << Kept;
+  EXPECT_EQ(ReuseBody.find("__builtin_trap"), std::string::npos) << Kept;
+  const std::string Mixed = Decompile(Kind::Mixed);
+  ASSERT_FALSE(body(Mixed, "reuse_id").empty()) << Mixed;
+  EXPECT_EQ(Reads(body(Mixed, "reuse_id")), 1u) << Mixed;
+  const std::string Regular = Decompile(Kind::Regular);
+  ASSERT_FALSE(body(Regular, "current_id").empty()) << Regular;
+  EXPECT_EQ(Regular.find("neverd_tlv_address"), std::string::npos) << Regular;
+  const std::string Stale = Decompile(Kind::StaleTarget);
+  ASSERT_FALSE(body(Stale, "current_id").empty()) << Stale;
+  EXPECT_EQ(Reads(body(Stale, "current_id")), 0u) << Stale;
 }
 
 } // namespace

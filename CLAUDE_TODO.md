@@ -255,31 +255,16 @@ typed call argument printed.
 - bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
   functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
   compiler-runtime double-word list does not cover, and is refused.
-- Darwin thread-local reads call through the variable's descriptor
-  (`lea rdi, [desc]; call *(%rdi)`). The thunk field is bound to
-  `_tlv_bootstrap`, which dyld replaces with `tlv_get_addr`: it returns the
-  variable's address in RAX and keeps every other register (LLVM's
-  `TLSCall_64` defines RAX and EFLAGS only). NeverD takes the call for an
-  import declared `void _tlv_bootstrap(void)` that clobbers the caller-saved
-  registers, so the load through RAX is a trap (Rust darwin `default_hook`)
-  and values held in RCX/RDX across the call are lost (Rust's
-  `catch_unwind::cleanup` returns `__rust_panic_cleanup`'s pair across one).
-  Needs: the Mach-O loader names the descriptors' thunk slots (section type
-  `S_THREAD_LOCAL_VARIABLES`, 24-byte descriptors), the call keeps every
-  register but RAX (`MedOp::PreservesCallerSaved`, as the stack probes and
-  x86 cookie checks), and RAX stays its pointer result, rendered best as the
-  address of a `__thread` variable. Marking the call preserving alone would
-  make a later RAX read see its value before the call: wrong code. The
-  descriptors' thunk fields are import storage slots named `_tlv_bootstrap`
-  (`BinaryImage::ImportStorageSlots`); the LowToMed stack-probe pass
-  (`neutralizeStackProbeCalls`) already resolves a call's slot. Model the
-  call as a runtime routine intrinsic, as `__aeabi_read_tp` is
-  (`RuntimeRoutineIntrinsics.def`, `ArmThreadPointer`), taking the
-  descriptor and writing only RAX, rendered as the address of a `__thread`
-  variable and emitted through `llvm.threadlocal.address`. The macOS headers
-  are generated (`void _tlv_bootstrap(void)`), so the contract belongs in
-  that rule, not in them. Since bd7ea80bcb `catch_unwind::cleanup` is
-  refused (its pair crosses the call) where it printed traps before.
+- Darwin thread-local reads are `Intrinsic::DarwinThreadLocalAddress`
+  (CFG construction, `liftDarwinThreadLocalCalls`): HighC prints
+  `neverd_tlv_address(&descriptor)`, a helper that calls the descriptor's
+  thunk. Rendering the address of a `_Thread_local` variable instead (the
+  descriptor's symbol, typed from its `__thread_data`/`__thread_bss`
+  initial bytes) needs HighC and LLVM C declarations of thread-local
+  globals, which neither writes yet. ELF TLS descriptor calls (`call
+  *(%rax)` through an `ELFTLSDescriptor` slot, which returns the variable's
+  offset from the thread pointer and keeps every other register) have no
+  model either and stay ordinary calls.
 - AArch64 Darwin Rust probes keep about 365 placeholders each, about 150
   of them X0 read 64 bits wide after a call to an import that returns a
   32-bit `int` (`(unknown & 0xFFFFFFFF00000000) | (uint32_t)result`):
@@ -296,6 +281,13 @@ typed call argument printed.
   is at the stack pointer (the alignment-push rule): an unoptimized spill of
   an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps
   that parameter, as do spills narrower than the register.
+- Guards without a failing test in the Darwin thread-local rewrite
+  (`liftDarwinThreadLocalCalls`, `isDarwinThreadLocalThunkSlot`): the
+  rewritten instruction's control reset to none, a handler block starting
+  with no known register constants, the load's ordering and address-space
+  checks, the bind's zero addend and conflict checks, and the renderers'
+  shape checks; the image-level skip where no section holds thread-local
+  variables only saves time.
 - Guards without a failing test: `elf_loader::recordConstantCodeSlots`'
   RELATIVE type check, its one-relocation-per-slot check and its function
   entry check (a GLOB_DAT slot of a defined function would print as a

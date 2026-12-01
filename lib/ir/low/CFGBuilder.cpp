@@ -17,6 +17,7 @@
 
 #include "neverd/ir/low/CFGBuilder.h"
 
+#include "MachO/DarwinThreadLocalCalls.h"
 #include "PrologueStackAllocation.h"
 #include "X86/FrameEffects.h"
 #include "X86/RegistrationSEHControl.h"
@@ -2372,6 +2373,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     }
   canonicalizePrologueStackAllocation(Img, Func);
   canonicalizeStackClashProbeLoops(Img, Func);
+  liftDarwinThreadLocalCalls(Img, Func);
   return Func;
 }
 

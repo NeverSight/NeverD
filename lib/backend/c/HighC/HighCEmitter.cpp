@@ -1656,6 +1656,8 @@ void HighCWriter::collectCallTargetsExpr(const HighExpr &Expr,
         NeedsX64SyscallHelper = true;
       else if (Ex.IntrinsicId == Intrinsic::X64WindowsSyscall)
         NeedsX64WindowsSyscallHelper = true;
+      else if (Ex.IntrinsicId == Intrinsic::DarwinThreadLocalAddress)
+        NeedsDarwinThreadLocalHelper = true;
       else if (modeledSyscallConvention(Ex.IntrinsicId))
         LinuxSyscallHelpers.insert(Ex.IntrinsicId);
       else if (isX86SystemStateIntrinsic(Ex.IntrinsicId))
@@ -5402,6 +5404,24 @@ void HighCWriter::writeLinuxSyscallHelpers() {
       OS << linuxSyscallHelperDefinition(*Convention, intrinsicCName(Id));
 }
 
+void HighCWriter::writeDarwinThreadLocalHelper() {
+  if (!NeedsDarwinThreadLocalHelper)
+    return;
+  // The thunk a thread-local variable's descriptor starts with, which dyld
+  // points at tlv_get_addr, returns the address of the calling thread's copy
+  // of the variable when called with the descriptor
+  // (DarwinThreadLocalCalls.h).
+  OS << "/* The address of the calling thread's copy of the thread-local\n"
+        "   variable at descriptor, which the descriptor's thunk returns. */\n"
+        "static inline uint64_t "
+     << intrinsicCName(Intrinsic::DarwinThreadLocalAddress)
+     << "(uint64_t descriptor) {\n"
+        "    void *(*thunk)(uint64_t) =\n"
+        "        *(void *(**)(uint64_t))(uintptr_t)descriptor;\n"
+        "    return (uint64_t)(uintptr_t)thunk(descriptor);\n"
+        "}\n\n";
+}
+
 void HighCWriter::writeX64WindowsSyscallHelper() {
   if (!NeedsX64WindowsSyscallHelper)
     return;
@@ -5556,6 +5576,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   writeX64SyscallHelper();
   writeX64WindowsSyscallHelper();
   writeLinuxSyscallHelpers();
+  writeDarwinThreadLocalHelper();
   writeRegistrationEntryDeclarations(Funcs);
   writeForwardDecls(Funcs);
   writeImageObjects();

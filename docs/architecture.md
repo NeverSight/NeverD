@@ -16283,6 +16283,38 @@ both C routes print `(uint32_t)__builtin_thread_pointer()`, which LLVM
 (`llvm.thread.pointer`) lowers to an MRC or to the same call as the target
 needs.
 
+Darwin code reaches a thread-local variable through its descriptor (thunk,
+key, offset) in an `S_THREAD_LOCAL_VARIABLES` section: it calls the thunk
+with the descriptor's address in the first argument register (`lea rdi,
+[desc]; call [rdi]`, or `adrp x0`, `add x0`, `ldr x8, [x0]`, `blr x8`). The
+image binds the thunk to `__tlv_bootstrap` and dyld points it at
+`tlv_get_addr`, which returns the variable's address and changes no other
+register but the flags (LLVM's `TLSCall_64`, and its arm64 TLS call mask).
+As an ordinary call to an import declared `void _tlv_bootstrap(void)`, the
+load through its result was a trap and the values a caller kept in other
+registers across it were lost. CFG construction makes such a call
+`Intrinsic::DarwinThreadLocalAddress` (`liftDarwinThreadLocalCalls`), which
+reads the descriptor register and writes only the result, where the word
+called is loaded in the call's block from a descriptor's thunk
+(`isDarwinThreadLocalThunkSlot`: the section's type, the descriptor's first
+word and the bind) and the first argument register holds that descriptor's
+address there. Both addresses are the constants the function's registers
+are known to hold, propagated forward through its blocks: rustc computes a
+descriptor into X8 once, before a branch, and calls its thunk through X8 on
+both sides of the join. An ordinary call or another intrinsic loses the
+registers the convention does not keep, a thunk's call only its result, and
+a join keeps what all its predecessors agree on; each thunk's call found
+keeps more registers, so the search repeats until it finds none. Any other
+call keeps the ordinary contract. The no-return proof, the register
+summaries and the conversion to MedIR all read the operation: the summaries
+took the call for an unknown one, which passes on the argument registers
+its setup leaves alone (`forwardedArgumentRegisters`), and gave its function
+parameters it never reads. The intrinsic keeps a later call's argument
+setup (`preservesCallSetup`), and like `ArmThreadPointer` it leaves the
+flags, which no compiler reads across a call. HighC calls the
+descriptor's thunk through `neverd_tlv_address`, which the unit defines
+once; the LLVM route loads the thunk and calls it with the descriptor.
+
 An SMC or HVC #0 follows Arm's SMC Calling Convention: the lift binds its
 results in x0-x3 (r0-r3) as the outputs of a multi-output intrinsic, and
 LowToMed gives it the registers it reads, its function identifier and

@@ -153,6 +153,7 @@ add_neverd_component_library(NeverDLoader
   PointerRelocation.cpp
   StaticSymbolTable.cpp
   MachO/DarwinRuntimeCalls.cpp
+  MachO/DarwinThreadLocal.cpp
   MachO/DyldSharedCache.cpp
   MachO/DyldCacheImage.cpp
   MachO/DyldCacheLoading.cpp

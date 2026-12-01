@@ -60,6 +60,7 @@ struct CNameTable {
     C(Intrinsic::X86SEHRegisterRead, "__neverd_seh_register_read");
     C(Intrinsic::X86SEHRegisterWrite, "__neverd_seh_register_write");
     C(Intrinsic::GoCurrentGoroutine, "__neverd_go_getg");
+    C(Intrinsic::DarwinThreadLocalAddress, "neverd_tlv_address");
 #define NEVERD_INTEGER_MEMORY_INTRINSIC(Id, Value, Name) C(Intrinsic::Id, Name);
 #include "neverd/ir/intrinsics/IntegerMemory.def"
 #define NEVERD_PPC_FIXED_POINT(Kind, Id, Value, RecordId, RecordValue, Bytes,  \

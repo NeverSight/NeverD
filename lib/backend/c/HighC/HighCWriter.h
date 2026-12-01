@@ -290,6 +290,7 @@ public:
   void writeX64SyscallHelper();
   void writeX64WindowsSyscallHelper();
   void writeLinuxSyscallHelpers();
+  void writeDarwinThreadLocalHelper();
   // X86/HighCRegistration.cpp: explicit runtime ABI inputs in the EH view.
   void writeRegistrationEntryDeclarations(const std::vector<HighFunc> &Funcs);
   std::string registrationEntryExpression(const HighExpr &E) const;
@@ -1490,6 +1491,9 @@ public:
   std::string useX87Helper(X87CHelper Helper) const;
   bool NeedsX64SyscallHelper = false;
   bool NeedsX64WindowsSyscallHelper = false;
+  /// A function reads a Darwin thread-local variable's address
+  /// (Intrinsic::DarwinThreadLocalAddress), whose helper the output defines.
+  bool NeedsDarwinThreadLocalHelper = false;
   /// The modeled supervisor calls the output makes, whose helpers it defines.
   std::set<Intrinsic> LinuxSyscallHelpers;
   /// A Windows function renders an <intrin.h>-only intrinsic.

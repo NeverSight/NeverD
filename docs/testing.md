@@ -9910,7 +9910,23 @@ call's block, or tested zero by that branch.
 `SysVCallContract.ACalleeThatLeavesForUnknownCodeStillReadsItsArguments`
 checks that a function which only hands its arguments to a callee ending in
 a jump through a pointer still takes them, and that a tail jump to it passes
-them. Copied import addresses and callable values use the same
+them.
+`SysVCallContract.ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps` and
+its `AAPCS64CallContract` counterpart call the thunk of a Darwin
+thread-local variable's descriptor (`lea rdi, [desc]; call [rdi]`, and
+`adrp`, `add`, `ldr x8, [x0]`, `blr x8`) while RCX or X9 holds a parameter
+across the call: HighC reads the variable through `neverd_tlv_address` and
+adds the parameter with no trap, as the LLVM route does on x86-64. A
+descriptor in a regular section (with the image's thread-local variables
+elsewhere), another import in the thunk, a descriptor's key word, a
+descriptor other than the one whose thunk is called, a call between that
+writes RDI and a tail jump through the thunk each leave the transfer an
+ordinary one. On x86-64 an argument a later call takes is set up before the
+thunk's call and still reaches that call. On arm64 the descriptor is
+computed into X8 before a branch and called through on one side and after
+the join, which reads it only because the first call keeps X8; overwriting
+X8 on that side leaves the second call ordinary, and so does a word loaded
+before a call that writes its register. Copied import addresses and callable values use the same
 bounded slot proof as call ABI recovery. The x86/x64/ARM32/ARM64 cases cover
 COFF, ELF and Mach-O, including numeric collisions, dynamic addresses, cycles,
 segment overrides and nonvoid declarations.

@@ -30,6 +30,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/BinaryFormat/MachO.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/FileSystem.h"
@@ -45,6 +46,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -6147,6 +6149,183 @@ TEST(SysVCallContract, FourStoredArgumentsAreNoContextSave) {
   const std::string Source = liftEntries(Img, {Text});
   EXPECT_EQ(Source.find("%%r10"), std::string::npos) << Source;
   EXPECT_NE(Source.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps) {
+  // current_id(_, bias) returns *ID + bias for a thread-local variable ID:
+  // `mov rcx, rsi; lea rdi, [desc]; call [rdi]; mov rax, [rax]; add rax, rcx;
+  // ret`.  The descriptor's thunk, which dyld points at tlv_get_addr, returns
+  // the variable's address and keeps RCX.  Each other variant changes one
+  // fact that makes the call such a thunk's.
+  constexpr va_t Vars = 0x600000;
+  constexpr va_t Other = Vars + 24;
+  constexpr va_t Consume = Vars + 48;
+  constexpr va_t Clear = Text + 0x40;
+  constexpr va_t PassId = Text + 0x48;
+  enum class Variant {
+    Kept,
+    RegularSection,
+    OtherImport,
+    KeyField,
+    OtherDescriptor,
+    CallBetween,
+    TailJump
+  };
+  const auto Decompile = [&](Variant V, bool LLVM = false) {
+    std::vector<uint8_t> Code(0x80, 0xCC);
+    std::vector<uint8_t> Body = {0x48, 0x89, 0xF1}; // mov rcx, rsi
+    const auto Lea = [&](uint8_t ModRM, va_t Target) {
+      Body.insert(Body.end(), {0x48, 0x8D, ModRM}); // lea r, [rip+disp32]
+      for (uint8_t B : rel32(Text + Body.size() + 4, Target))
+        Body.push_back(B);
+    };
+    if (V == Variant::OtherDescriptor) {
+      Lea(0x3D, Other);                      // lea rdi, [other]
+      Lea(0x05, Vars);                       // lea rax, [desc]
+      Body.insert(Body.end(), {0xFF, 0x10}); // call [rax]
+    } else {
+      Lea(0x3D, V == Variant::KeyField ? Vars + 8 : Vars); // lea rdi, [desc]
+      if (V == Variant::CallBetween) {
+        Body.push_back(0xE8); // call clear, which writes EDI
+        for (uint8_t B : rel32(Text + Body.size() + 4, Clear))
+          Body.push_back(B);
+      }
+      if (V == Variant::TailJump)
+        Body.insert(Body.end(), {0xFF, 0x27}); // jmp [rdi]
+      Body.insert(Body.end(), {0xFF, 0x17});   // call [rdi]
+    }
+    Body.insert(Body.end(), {0x48, 0x8B, 0x00, // mov rax, [rax]
+                             0x48, 0x01, 0xC8, // add rax, rcx
+                             0xC3});           // ret
+    put(Code, Text, Body);
+    put(Code, Clear, {0x31, 0xFF, 0xC3}); // xor edi, edi; ret
+    // pass_id() sets a later call's second argument before the thunk's call:
+    // `mov esi, 7; lea rdi, [desc]; call [rdi]; mov rdi, rax;
+    // call [consume]; ret`.
+    std::vector<uint8_t> Pass = {0xBE, 0x07, 0x00, 0x00, 0x00, // mov esi, 7
+                                 0x48, 0x8D, 0x3D}; // lea rdi, [desc]
+    for (uint8_t B : rel32(PassId + 12, Vars))
+      Pass.push_back(B);
+    Pass.insert(Pass.end(), {0xFF, 0x17,       // call [rdi]
+                             0x48, 0x89, 0xC7, // mov rdi, rax
+                             0xFF, 0x15});     // call [rip+consume]
+    for (uint8_t B : rel32(PassId + 23, Consume))
+      Pass.push_back(B);
+    Pass.push_back(0xC3); // ret
+    put(Code, PassId, Pass);
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::MachO;
+    Img.Base = 0x400000;
+    Segment TextSeg;
+    TextSeg.Name = "__TEXT";
+    TextSeg.VA = Text;
+    TextSeg.Size = TextSeg.FileSz = Code.size();
+    TextSeg.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    TextSeg.Data = std::move(Code);
+    Img.Segments.push_back(std::move(TextSeg));
+    Segment Data;
+    Data.Name = "__DATA";
+    Data.VA = Vars;
+    Data.Size = Data.FileSz = 56;
+    Data.Data.assign(56, 0);
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Img.Segments.push_back(std::move(Data));
+    // Two descriptors (thunk, key, offset) in the image's thread-local
+    // variable section.
+    Section Thread;
+    Thread.Name = "__thread_vars";
+    Thread.SegmentName = "__DATA";
+    Thread.VA = Vars;
+    Thread.Size = 48;
+    Thread.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Thread.Type = V == Variant::RegularSection
+                      ? llvm::MachO::S_REGULAR
+                      : llvm::MachO::S_THREAD_LOCAL_VARIABLES;
+    Img.Sections.push_back(std::move(Thread));
+    // Where the descriptors lie in a regular section, the image's
+    // thread-local variables are elsewhere.
+    if (V == Variant::RegularSection) {
+      Section Elsewhere;
+      Elsewhere.Name = "__thread_vars";
+      Elsewhere.SegmentName = "__DATA";
+      Elsewhere.VA = Vars + 0x100;
+      Elsewhere.Size = 24;
+      Elsewhere.Type = llvm::MachO::S_THREAD_LOCAL_VARIABLES;
+      Img.Sections.push_back(std::move(Elsewhere));
+    }
+    for (const va_t Slot : {Vars, Other, Vars + 8}) {
+      if (Slot == Vars + 8 && V != Variant::KeyField)
+        continue;
+      EXPECT_TRUE(Img.recordDyldBindSlot(
+          Slot,
+          V == Variant::OtherImport && Slot == Vars ? "_pthread_self"
+                                                    : "__tlv_bootstrap",
+          0, "/usr/lib/libSystem.B.dylib", false));
+    }
+    EXPECT_TRUE(Img.recordDyldBindSlot(Consume, "_neverd_test_consume", 0,
+                                       "/usr/lib/libSystem.B.dylib", false));
+    for (const auto &[Entry, Size, Name] :
+         {std::tuple<va_t, uint64_t, const char *>{Text, 0x20, "_current_id"},
+          {Clear, 3, "_clear"},
+          {PassId, 24, "_pass_id"}}) {
+      Symbol Function = Symbol::makeFunc(Entry, Size);
+      Function.Name = Name;
+      Img.Symbols.push_back(std::move(Function));
+      Img.KnownCodeRanges.push_back({Entry, Entry + Size});
+    }
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = Opts.SourceProjection = LLVM;
+    Opts.OnlyFunctionEntries = {Text, Clear, PassId};
+    auto Result = Pipeline().run(Img, Ctx, Opts);
+    EXPECT_TRUE(Result.Success) << Result.Error;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Img.Arch;
+    Options.Format = Img.Format;
+    Options.Image = &Img;
+    EXPECT_TRUE(LLVM ? Result.LlvmModule &&
+                           LLVMCEmitter().emit(*Result.LlvmModule, OS, Options,
+                                               nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, Options));
+    return Source;
+  };
+  const std::string Kept = Decompile(Variant::Kept);
+  const std::string KeptBody = body(Kept, "current_id");
+  ASSERT_FALSE(KeptBody.empty()) << Kept;
+  EXPECT_NE(KeptBody.find("neverd_tlv_address("), std::string::npos) << Kept;
+  EXPECT_EQ(KeptBody.find("__builtin_trap"), std::string::npos) << Kept;
+  EXPECT_NE(Kept.find("static inline uint64_t neverd_tlv_address("),
+            std::string::npos)
+      << Kept;
+  // The bias arrives in RSI and stays in RCX across the call.
+  EXPECT_EQ(declaredParameters(Kept, "current_id"), 2u) << Kept;
+  // The argument set up before the thunk's call reaches the next call.
+  const std::string PassBody = body(Kept, "pass_id");
+  EXPECT_NE(PassBody.find("neverd_tlv_address("), std::string::npos) << Kept;
+  const size_t Consumed = PassBody.find("neverd_test_consume(");
+  ASSERT_NE(Consumed, std::string::npos) << Kept;
+  EXPECT_NE(PassBody.substr(Consumed, PassBody.find(';', Consumed) - Consumed)
+                .find("7)"),
+            std::string::npos)
+      << Kept;
+  const std::string Lifted = Decompile(Variant::Kept, /*LLVM=*/true);
+  const std::string LiftedBody = body(Lifted, "current_id");
+  ASSERT_FALSE(LiftedBody.empty()) << Lifted;
+  EXPECT_EQ(LiftedBody.find("__builtin_trap"), std::string::npos) << Lifted;
+  for (const Variant V :
+       {Variant::RegularSection, Variant::OtherImport, Variant::KeyField,
+        Variant::OtherDescriptor, Variant::CallBetween, Variant::TailJump}) {
+    SCOPED_TRACE(static_cast<int>(V));
+    const std::string Source = Decompile(V);
+    const std::string Body = body(Source, "current_id");
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_EQ(Body.find("neverd_tlv_address"), std::string::npos) << Source;
+  }
 }
 
 } // namespace

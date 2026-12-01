@@ -467,6 +467,26 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
             Read->LLVMAssembly, "=r", /*hasSideEffects=*/true),
         {}, "go.closure");
   }
+  // A Darwin thread-local variable's address: the thunk the descriptor
+  // starts with, which dyld points at tlv_get_addr, called with the
+  // descriptor (DarwinThreadLocalCalls.h).
+  if (IC == I::DarwinThreadLocalAddress) {
+    if (Op.NumInputs != 2 || Op.Output.Size != 8 ||
+        (TargetArch != Arch::X64 && TargetArch != Arch::AArch64))
+      llvm::report_fatal_error(
+          "Darwin thread-local address of a malformed shape");
+    llvm::Value *Descriptor = Builder.CreateIntToPtr(
+        Builder.CreateZExtOrTrunc(getVar(Op.Inputs[1], Builder),
+                                  Builder.getInt64Ty()),
+        Builder.getPtrTy(), "tlv.descriptor");
+    llvm::Value *Thunk =
+        Builder.CreateLoad(Builder.getPtrTy(), Descriptor, "tlv.thunk");
+    auto *Address =
+        Builder.CreateCall(llvm::FunctionType::get(Builder.getPtrTy(),
+                                                   {Builder.getPtrTy()}, false),
+                           Thunk, {Descriptor}, "tlv.address");
+    return Builder.CreatePtrToInt(Address, Builder.getInt64Ty());
+  }
 
   llvm::Value *R = nullptr;
 

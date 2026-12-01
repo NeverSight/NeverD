@@ -556,6 +556,11 @@ enum class Intrinsic : uint16_t {
   // captured (GoCurrentGoroutine.h).
   GoClosureContext,
 
+  // Append-only: the address of the calling thread's copy of a Darwin
+  // thread-local variable, which the thunk of the descriptor its operand
+  // addresses returns (DarwinThreadLocalCalls.h).
+  DarwinThreadLocalAddress,
+
 #define NEVERD_MIPS_MERGE_LOAD(Id, Value, ...) Id = Value,
 #define NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"
@@ -1537,12 +1542,16 @@ constexpr bool keepsGeneralRegisters(Intrinsic Id) {
 /// Also true for the reads of the goroutine and the closure context Go's
 /// internal ABI keeps in registers (GoCurrentGoroutine, GoClosureContext),
 /// each of which defines that register and nothing else: a call that
-/// forwards its caller's arguments past it passes them.
+/// forwards its caller's arguments past it passes them.  So does a Darwin
+/// thread-local variable's address (DarwinThreadLocalAddress): its thunk
+/// writes only the result register, so a compiler sets up a later call's
+/// arguments across it.
 constexpr bool preservesCallSetup(Intrinsic Id) {
   return Id == Intrinsic::X87Wait || Id == Intrinsic::X87ContextExport ||
          Id == Intrinsic::X87ContextRefresh ||
          Id == Intrinsic::GoCurrentGoroutine ||
-         Id == Intrinsic::GoClosureContext || keepsGeneralRegisters(Id);
+         Id == Intrinsic::GoClosureContext ||
+         Id == Intrinsic::DarwinThreadLocalAddress || keepsGeneralRegisters(Id);
 }
 
 /// The control or debug register (`%cr8`, `%dr7`) that a ReadCr*/WriteCr*
