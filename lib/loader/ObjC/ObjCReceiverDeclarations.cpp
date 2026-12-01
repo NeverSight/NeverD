@@ -6,6 +6,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ObjC/ObjCEncoding.h"
 
+#include <cstdint>
 #include <map>
 #include <tuple>
 
@@ -23,33 +24,57 @@ struct Framework {
 };
 using Catalog = std::map<std::string, Framework>;
 
+// Offsets let the loader map these tables without fixing up every string.
+// Zero denotes nullptr. An empty declaration has its own offset.
+enum class TextOffset : uint32_t {};
+struct OwnerRow {
+  TextOffset Provider, Modules, Kind, Name, Category, Arm, X64;
+};
+struct MemberRow {
+  TextOffset Provider, Modules, Kind, Name, Category;
+  bool ClassMethod;
+  TextOffset Selector, Arm, ArmClass;
+  bool ArmSelf;
+  TextOffset X64, X64Class;
+  bool X64Self;
+};
+struct OutParameterRow {
+  TextOffset Provider, Modules, Kind, Name, Category;
+  bool ClassMethod;
+  TextOffset Selector;
+  unsigned Parameter;
+  TextOffset ArmClass, X64Class;
+};
+#include "PackedReceiverDeclarations.inc"
+
+const char *text(TextOffset Offset) {
+  const auto Index = static_cast<uint32_t>(Offset);
+  return Index ? reinterpret_cast<const char *>(ReceiverText + Index) : nullptr;
+}
+
 Catalog buildCatalog(Arch Architecture) {
   Catalog Result;
-  auto AddOwner = [&](const char *Provider, const char *Modules,
-                      const char *Kind, const char *Name, const char *Category,
-                      const char *Arm, const char *X64) {
-    const char *Parents = Architecture == Arch::AArch64 ? Arm : X64;
+  const bool A64 = Architecture == Arch::AArch64;
+  for (const auto &D : Owners) {
+    const char *Parents = text(A64 ? D.Arm : D.X64);
     if (!Parents)
-      return;
-    auto &Framework = Result[Provider];
-    Framework.Modules = Modules;
-    auto &Owner = Framework.Owners[{Kind, Name, Category}];
+      continue;
+    auto &Framework = Result[text(D.Provider)];
+    Framework.Modules = text(D.Modules);
+    auto &Owner =
+        Framework.Owners[{text(D.Kind), text(D.Name), text(D.Category)}];
     if (Owner.Parents && *Owner.Parents != Parents)
       Owner.Parents = "!";
     else
       Owner.Parents = Parents;
-  };
-  auto AddMember = [&](const char *Provider, const char *Modules,
-                       const char *Kind, const char *Name, const char *Category,
-                       bool ClassMethod, const char *Selector, const char *Arm,
-                       const char *ArmClass, bool ArmSelf, const char *X64,
-                       const char *X64Class, bool X64Self) {
-    const bool A64 = Architecture == Arch::AArch64;
-    const char *Encoding = A64 ? Arm : X64;
+  }
+  for (const auto &D : Members) {
+    const char *Encoding = text(A64 ? D.Arm : D.X64);
     if (!Encoding)
-      return;
-    auto &Framework = Result[Provider];
-    Framework.Modules = Modules;
+      continue;
+    auto &Framework = Result[text(D.Provider)];
+    Framework.Modules = text(D.Modules);
+    const char *Selector = text(D.Selector);
     auto Signature = parseObjCMethodEncoding(Selector, Encoding);
     std::string Diagnostic;
     if (Signature) {
@@ -60,81 +85,22 @@ Catalog buildCatalog(Arch Architecture) {
       if (!assignDarwinFixedSourceABI(*Signature, Architecture, Diagnostic))
         Signature.reset();
     }
-    Framework.Owners[{Kind, Name, Category}]
-        .Members[{ClassMethod, Selector}]
-        .push_back({std::move(Signature), A64 ? ArmClass : X64Class,
-                    A64 ? ArmSelf : X64Self});
-  };
-  auto AddOutParameter = [&](const char *Provider, const char *Modules,
-                             const char *Kind, const char *Name,
-                             const char *Category, bool ClassMethod,
-                             const char *Selector, unsigned Parameter,
-                             const char *ArmClass, const char *X64Class) {
-    const char *Class = Architecture == Arch::AArch64 ? ArmClass : X64Class;
+    Framework.Owners[{text(D.Kind), text(D.Name), text(D.Category)}]
+        .Members[{D.ClassMethod, Selector}]
+        .push_back({std::move(Signature), text(A64 ? D.ArmClass : D.X64Class),
+                    A64 ? D.ArmSelf : D.X64Self});
+  }
+  for (const auto &D : OutParameters) {
+    const char *Class = text(A64 ? D.ArmClass : D.X64Class);
     if (!Class || !*Class)
-      return;
-    auto &Framework = Result[Provider];
-    Framework.Modules = Modules;
-    auto &Members = Framework.Owners[{Kind, Name, Category}]
-                        .Members[{ClassMethod, Selector}];
-    for (auto &Member : Members)
-      Member.OutParameterClasses[Parameter] = Class;
-  };
-  static constexpr struct {
-    const char *Provider, *Modules, *Kind, *Name, *Category, *Arm, *X64;
-  } Owners[] = {
-#define ND_OBJC_OWNER(...) {__VA_ARGS__},
-#define ND_OBJC_MEMBER(...)
-#define ND_OBJC_OUT_PARAMETER(...)
-#include "ObjCIOSReceiverDeclarations.inc"
-#include "ObjCReceiverDeclarations.inc"
-#undef ND_OBJC_OUT_PARAMETER
-#undef ND_OBJC_MEMBER
-#undef ND_OBJC_OWNER
-  };
-  static constexpr struct {
-    const char *Provider, *Modules, *Kind, *Name, *Category;
-    bool ClassMethod;
-    const char *Selector, *Arm, *ArmClass;
-    bool ArmSelf;
-    const char *X64, *X64Class;
-    bool X64Self;
-  } Members[] = {
-#define ND_OBJC_OWNER(...)
-#define ND_OBJC_MEMBER(...) {__VA_ARGS__},
-#define ND_OBJC_OUT_PARAMETER(...)
-#include "ObjCIOSReceiverDeclarations.inc"
-#include "ObjCReceiverDeclarations.inc"
-#undef ND_OBJC_OUT_PARAMETER
-#undef ND_OBJC_MEMBER
-#undef ND_OBJC_OWNER
-  };
-  static constexpr struct {
-    const char *Provider, *Modules, *Kind, *Name, *Category;
-    bool ClassMethod;
-    const char *Selector;
-    unsigned Parameter;
-    const char *ArmClass, *X64Class;
-  } OutParameters[] = {
-#define ND_OBJC_OWNER(...)
-#define ND_OBJC_MEMBER(...)
-#define ND_OBJC_OUT_PARAMETER(...) {__VA_ARGS__},
-#include "ObjCIOSReceiverDeclarations.inc"
-#include "ObjCReceiverDeclarations.inc"
-#undef ND_OBJC_OUT_PARAMETER
-#undef ND_OBJC_MEMBER
-#undef ND_OBJC_OWNER
-  };
-  for (const auto &D : Owners)
-    AddOwner(D.Provider, D.Modules, D.Kind, D.Name, D.Category, D.Arm, D.X64);
-  for (const auto &D : Members)
-    AddMember(D.Provider, D.Modules, D.Kind, D.Name, D.Category, D.ClassMethod,
-              D.Selector, D.Arm, D.ArmClass, D.ArmSelf, D.X64, D.X64Class,
-              D.X64Self);
-  for (const auto &D : OutParameters)
-    AddOutParameter(D.Provider, D.Modules, D.Kind, D.Name, D.Category,
-                    D.ClassMethod, D.Selector, D.Parameter, D.ArmClass,
-                    D.X64Class);
+      continue;
+    auto &Framework = Result[text(D.Provider)];
+    Framework.Modules = text(D.Modules);
+    auto &Owner =
+        Framework.Owners[{text(D.Kind), text(D.Name), text(D.Category)}];
+    for (auto &Member : Owner.Members[{D.ClassMethod, text(D.Selector)}])
+      Member.OutParameterClasses[D.Parameter] = Class;
+  }
   return Result;
 }
 
