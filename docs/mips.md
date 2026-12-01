@@ -870,18 +870,19 @@ type returns 181. All 312 successful second updates matched independent
 r24 links. The 104 inplace requests that would change a loaded exception
 table preserved the previous file and its permissions.
 
-The retained r23 NeverD build exercised 208 original and first-stage cases
-and all 312 second updates. For the six classic Release 2 ABI and byte-order
-combinations, a NeverD Release built against the r24 SDK ran the same
-108 programs. Each build produced 324 checked exits across
+NeverD Release builds using the r23 and r24 SDKs each ran 208 original and
+first-stage cases and all 312 second updates. The 364 distinct ELF files
+matched byte for byte between builds. For the six classic Release 2 ABI and
+byte-order combinations, each build produced 324 checked process exits in
 six Malta boots on Linux 4.19.249 and 6.12.40 with 4, 16 or 64 KiB pages.
 The 324 pairs of r23 and r24 executions had identical function and
 whole-process instruction counts.
 
-For the other 20 configurations, 12 Linux 6.1.128 boots ran 160 original
-or first-stage programs and 240 second updates. Eight boots used the MIPS16,
-microMIPS32 or classic Release 6 CPU models. The four microMIPS64 boots
-used the supplemental CPU models for n32 and n64 in both byte orders.
+For the other 20 configurations, each build ran 160 original or first-stage
+programs and 240 second updates in 12 Linux 6.1.128 boots. Eight boots per
+build used the MIPS16, microMIPS32 or classic Release 6 CPU models. The
+four microMIPS64 boots used the supplemental CPU models for n32 and n64 in
+both byte orders.
 [File hashes, function placements and kernel results](evidence/mips-elf-relink-r24-typed-second-linux.json).
 
 All 26 C++ configurations also ran under full Linux kernels with both

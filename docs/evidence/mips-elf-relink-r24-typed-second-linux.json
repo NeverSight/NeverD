@@ -1894,7 +1894,8 @@
         "page_size": 4096,
         "version": "6.1.128",
         "processes": 20,
-        "serial_sha256": "6c9351b157fdb074c54b5674c04b3920b46bf0c227e49d0129d3afc8685f39e9"
+        "serial_sha256": "6c9351b157fdb074c54b5674c04b3920b46bf0c227e49d0129d3afc8685f39e9",
+        "r24_sdk_serial_sha256": "b5c289c7455ff6b0c0eb50cb3753b818519879fa583a8f6e04a9d4f6ea9f7f05"
       },
       "mips16/le": {
         "cpu": "74Kf",
@@ -1905,7 +1906,8 @@
         "page_size": 4096,
         "version": "6.1.128",
         "processes": 20,
-        "serial_sha256": "3a7bb6e28e123ce7b037979c524c7892b7c943667065f7616f5a178d895a7e59"
+        "serial_sha256": "3a7bb6e28e123ce7b037979c524c7892b7c943667065f7616f5a178d895a7e59",
+        "r24_sdk_serial_sha256": "2dccaa5df4c1b091f9c4f045e7804cc123ee463901d8e965ee82954d503dea66"
       },
       "r6/be": {
         "cpu": "I6400",
@@ -1916,7 +1918,8 @@
         "page_size": 65536,
         "version": "6.1.128",
         "processes": 60,
-        "serial_sha256": "07027fed9975275d3d87399f160ebb3f15b53262841b91805b00bc6d6455925d"
+        "serial_sha256": "07027fed9975275d3d87399f160ebb3f15b53262841b91805b00bc6d6455925d",
+        "r24_sdk_serial_sha256": "1d17352cd47d46993f1b9df8d5841599f82efc0606c115ef0f22a795288b57f5"
       },
       "r6/le": {
         "cpu": "I6400",
@@ -1927,7 +1930,8 @@
         "page_size": 65536,
         "version": "6.1.128",
         "processes": 60,
-        "serial_sha256": "59a94220aa162b5463e32601a21c1f80daa216a1928f5a8e83253e66d6e4509a"
+        "serial_sha256": "59a94220aa162b5463e32601a21c1f80daa216a1928f5a8e83253e66d6e4509a",
+        "r24_sdk_serial_sha256": "922d7e12fdd4bf43fcce48ed8236b64d2bc5969ecedebb4988590fdfeffcd5e5"
       },
       "micro-r6/be": {
         "cpu": "mips32r6-generic",
@@ -1938,7 +1942,8 @@
         "page_size": 4096,
         "version": "6.1.128",
         "processes": 20,
-        "serial_sha256": "dedf4b4897d943a38b5183cd9eae76dad2ba9ae308bf67160dd542c50f05d827"
+        "serial_sha256": "dedf4b4897d943a38b5183cd9eae76dad2ba9ae308bf67160dd542c50f05d827",
+        "r24_sdk_serial_sha256": "c9a780b0d44d6770dd4366c6da57120305245509767d81c46475b1e15c927008"
       },
       "micro-r6/le": {
         "cpu": "mips32r6-generic",
@@ -1949,7 +1954,8 @@
         "page_size": 4096,
         "version": "6.1.128",
         "processes": 20,
-        "serial_sha256": "d332983b07393434cc5dc889718a84e368fb5e88a7302414493ac2102d3464e4"
+        "serial_sha256": "d332983b07393434cc5dc889718a84e368fb5e88a7302414493ac2102d3464e4",
+        "r24_sdk_serial_sha256": "cdd7a43da9fc2f6e8be0221bf7a964132ddf313a8a9e80d0865229f213419f02"
       },
       "wide-r2/be": {
         "cpu": "microMIPS64R2-linux-test",
@@ -1960,7 +1966,8 @@
         "page_size": 65536,
         "version": "6.1.128",
         "processes": 40,
-        "serial_sha256": "943e18ec4bc35bbd00265cff8ce07987d1337388c2ff3b16c9cba6fffd2147d3"
+        "serial_sha256": "943e18ec4bc35bbd00265cff8ce07987d1337388c2ff3b16c9cba6fffd2147d3",
+        "r24_sdk_serial_sha256": "8fe0fffcf33fe6b8cfc155de8849af65fb861a6bb369a1e13c179193104a69e5"
       },
       "wide-r2/le": {
         "cpu": "microMIPS64R2-linux-test",
@@ -1971,7 +1978,8 @@
         "page_size": 65536,
         "version": "6.1.128",
         "processes": 40,
-        "serial_sha256": "093a1f999a4ac6dd0bdbdbe6f60e828fab651f74f8ff1ce53181f8e4e730b446"
+        "serial_sha256": "093a1f999a4ac6dd0bdbdbe6f60e828fab651f74f8ff1ce53181f8e4e730b446",
+        "r24_sdk_serial_sha256": "3335a740187c262ef2bc961f216d139646f5cd9f3b73d3209a5edf9564b193cc"
       },
       "wide-r6/be": {
         "cpu": "microMIPS64R6-linux-test",
@@ -1982,7 +1990,8 @@
         "page_size": 65536,
         "version": "6.1.128",
         "processes": 40,
-        "serial_sha256": "fc1f36e839e51b1389fc48f744b140e024460c32616733d3de47fa62d491f601"
+        "serial_sha256": "fc1f36e839e51b1389fc48f744b140e024460c32616733d3de47fa62d491f601",
+        "r24_sdk_serial_sha256": "815aedb92829ecad1cfcaa7cb7e7092ef5b8850c9b86a6fc3b33173afa4b38df"
       },
       "wide-r6/le": {
         "cpu": "microMIPS64R6-linux-test",
@@ -1993,7 +2002,8 @@
         "page_size": 65536,
         "version": "6.1.128",
         "processes": 40,
-        "serial_sha256": "74f400f4b9c7b79271474aa56e953b21f1da42b86258c40f58eda52e1ba0709a"
+        "serial_sha256": "74f400f4b9c7b79271474aa56e953b21f1da42b86258c40f58eda52e1ba0709a",
+        "r24_sdk_serial_sha256": "3b1a98fd82cf674a62f8833950a1e5a87765942071a8ed94a60709aab36c24db"
       },
       "micro-r2/be": {
         "cpu": "M14Kc",
@@ -2004,7 +2014,8 @@
         "page_size": 4096,
         "version": "6.1.128",
         "processes": 20,
-        "serial_sha256": "df6196fcfc54d87ab4fea34de23c993cb230dc1cb67fb0b148489a593591dde2"
+        "serial_sha256": "df6196fcfc54d87ab4fea34de23c993cb230dc1cb67fb0b148489a593591dde2",
+        "r24_sdk_serial_sha256": "abf4ad1ebe68746d92447f8df8af3c115ccba79affca52f3b04b5cbc3daa5da5"
       },
       "micro-r2/le": {
         "cpu": "M14Kc",
@@ -2015,7 +2026,26 @@
         "page_size": 4096,
         "version": "6.1.128",
         "processes": 20,
-        "serial_sha256": "915c4e54bf4633194155d1f4ede7e3a337227f387d8575eb355c609ab005378d"
+        "serial_sha256": "915c4e54bf4633194155d1f4ede7e3a337227f387d8575eb355c609ab005378d",
+        "r24_sdk_serial_sha256": "8bcdcfc7507e9a2f891539f8dc763e4553714f62afb568ce549c50a170481efe"
+      }
+    },
+    "r24_sdk_replay": {
+      "consumer": "aaacf9aa7570d69ca8f9f9b6219e64087a14d811",
+      "cli_sha256": "1b9f27d966050710c7a58b6e4eb7e4d7c0008cef0fcf2e332dcf1bdb1a0e2d78",
+      "library_sha256": "80052e2394ee85d581b6749313e2a871b264ff7790cc867ab1bc1cf359ee7fe7",
+      "sdk_llvm": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+      "comparison": "Both NeverD builds produced the same ELF bytes and observed the same 520 process results. Each rejected 104 inplace updates and preserved the prior output and permissions.",
+      "linux_6_1_128": {
+        "boots": 12,
+        "original_and_first_exits": 160,
+        "second_update_exits": 240,
+        "supplemental_boots": 4
+      },
+      "record_sha256": {
+        "linked.json": "243018513b8bbe314df67bf531f4752893aa1f6f3dc933ffe3114316095fd07c",
+        "verified.json": "e457e4450e7eba7cad2f371b3bc22cd3aa9f597092116265b64c8142c5d1475d",
+        "linux/verified.json": "ba8d85cabdc2461a91a63c2b9c87550217aa6da06c74780bcc48381b437296db"
       }
     }
   },
