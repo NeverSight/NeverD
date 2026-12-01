@@ -160,6 +160,20 @@ static int realMain(int Argc, char *Argv[]) {
     return 1;
   }
 
+  // Manifest relinking validates the ELF and its original link inputs directly.
+  if (PatchCmd) {
+    if (PatchRelink.getNumOccurrences())
+      return runRelinkPatch();
+    if (PatchLinkerPath.getNumOccurrences() ||
+        PatchOriginalLinkerPath.getNumOccurrences()) {
+      const auto &Option = PatchLinkerPath.getNumOccurrences()
+                               ? PatchLinkerPath
+                               : PatchOriginalLinkerPath;
+      WithColor::error() << "--" << Option.ArgStr << " requires --relink\n";
+      return 1;
+    }
+  }
+
   // Protect the complete sidecar read/modify/write transaction, including
   // restoration before the edit. The GUI holds the same project lock.
   std::unique_ptr<ProjectWriteLock> SectionWriter;

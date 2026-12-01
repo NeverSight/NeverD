@@ -1,0 +1,1790 @@
+{
+  "project_revision": "3ec9355cfccda8fd26ff8dfa66df459311655fa9",
+  "llvm_revision": "c1cc128e790dbd381c80d93c0fea2d79261cfa09",
+  "toolchain_release": "neverd-llvm-v23.0.0-r22",
+  "product_version": 25,
+  "classic_producer_cli_sha256": "0fc948e73ce06051f8c81bf95416c3abc2afd020f7e9f3807ed2744a6355d0ab",
+  "boundary_probe_cli_sha256": "6b2b21524bab921e9e960d77bbd61adc83925be8a3ab87b7133d6868fb9cca6d",
+  "kernel": {
+    "version": "6.1.128",
+    "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.1.128.tar.xz",
+    "sha256": "874d67d3181570e69ac6b33853f0448f05fc90d4cf3e4baaadc4a9cede7c50f3"
+  },
+  "target": "Cavium Octeon III EBB7304, big-endian full-system emulation",
+  "board": {
+    "qemu_commit": "c5144642b37fc7f6e2fd42b018b3fca06360e1b7",
+    "functional_test": "https://github.com/patchew-project/qemu/blob/c5144642b37fc7f6e2fd42b018b3fca06360e1b7/tests/functional/mips64/test_octeon3.py",
+    "qemu_sha256": "181894e12be669dfba234fb9fe2fdeac0d2bc725cea78df7c2b2ada802a42ba3",
+    "source_archive_sha256": "4a36b94b209dc558132964cd1ce8f2b3616db71783743b2aa14b448ef4a5e83a",
+    "firmware": "https://kirill.korins.ky/pub/qemu-mips64-openbsd/u-boot.bin",
+    "firmware_sha256": "7e519b2e52ba44b27bfafd16738c8f485e9eda5438b4899cf6a70520a6d34396",
+    "qemu_configure": [
+      "--target-list=mips64-softmmu",
+      "--without-default-features",
+      "--enable-tcg",
+      "--enable-slirp",
+      "--enable-fdt=system",
+      "--enable-pixman",
+      "--disable-werror",
+      "--disable-docs",
+      "--disable-install-blobs"
+    ],
+    "uart_clock_hz": 1000000000
+  },
+  "classic_file_columns": [
+    "guest_path",
+    "abi",
+    "stage",
+    "profile",
+    "sha256"
+  ],
+  "classic_files": [
+    ["prog/o32-be-after-inplace-inplace", "o32", "after-inplace-inplace", "o32-be", "e4a27f0a93a7f6a86c046f1930a922e1a74b01496a09a14299a9c63441c50335"],
+    ["prog/o32-be-after-inplace-section", "o32", "after-inplace-section", "o32-be", "bb9ca9c3061cd35cb135625b9fc9f69056c237d7dce50ac7c9643d9a5849bbdb"],
+    ["prog/o32-be-after-section-inplace", "o32", "after-section-inplace", "o32-be", "bb9ca9c3061cd35cb135625b9fc9f69056c237d7dce50ac7c9643d9a5849bbdb"],
+    ["prog/o32-be-after-section-section", "o32", "after-section-section", "o32-be", "e4a27f0a93a7f6a86c046f1930a922e1a74b01496a09a14299a9c63441c50335"],
+    ["prog/o32-be-inplace", "o32", "inplace", "o32-be", "1fdce8b9751e2ae30fb41fc08c21d95e21b3f03fd37205220ee6c773c801cf3b"],
+    ["prog/o32-be-original", "o32", "original", "o32-be", "3813df2553ff030de2d600437c73a9fa7e1af43dd6d5f15c1e326ecd3a719a55"],
+    ["prog/o32-be-section", "o32", "section", "o32-be", "64db0d66b8a6b16d27cf40181d716122dbf21df189d35308a001dd7758ae6519"],
+    ["prog/o32-be-section-grown", "o32", "section-grown", "o32-be", "5da610dbe0913294c9a9748b39cbd50deeea13d6a12f2b34dda32778a0689a0b"],
+    ["prog/entry-stack-classic-r2-o32-be-inplace", "o32", "inplace", "entry-stack-classic-r2-o32-be", "31ee2cb776ddb9d592e4fb3da72f896c9e0203c5f8c6c21c7513f8448831d3f8"],
+    ["prog/entry-stack-classic-r2-o32-be-original", "o32", "original", "entry-stack-classic-r2-o32-be", "9e737e86136240939a7712a3592c475f89e232007c7866e3e3fbdde4fb77aebd"],
+    ["prog/entry-stack-classic-r2-o32-be-section", "o32", "section", "entry-stack-classic-r2-o32-be", "3d6fa3a1e11aad0ae21c345b8bced5dbc2ea2254ed7c1ab3f52c01a8e3d8a620"],
+    ["prog/callback-table-classic-r2-o32-be-inplace", "o32", "inplace", "callback-table-classic-r2-o32-be", "054cb8ca790b98e5e288a842570a6277f31b1d14db7c9268063eb4e229e5b8f9"],
+    ["prog/callback-table-classic-r2-o32-be-original", "o32", "original", "callback-table-classic-r2-o32-be", "731cc2282c336a92ca1a9c5af6bbb2cad7dc86786ef13248030c0bf68f36b4b0"],
+    ["prog/callback-table-classic-r2-o32-be-section", "o32", "section", "callback-table-classic-r2-o32-be", "cc662677aef6c30f178aaaf8fdc028281b12137786dfef2d5376d5b7ad512ceb"],
+    ["prog/large-segments-classic-r2-o32-be-inplace", "o32", "inplace", "large-segments-classic-r2-o32-be", "feb5b2c6c2768ac6aae1256135dd31709114fb735af3af2cdba716d1ac6ba0de"],
+    ["prog/large-segments-classic-r2-o32-be-original", "o32", "original", "large-segments-classic-r2-o32-be", "467adfb59e017d3cce3c143fe7551e8b562c93043467b792261a36b08d1e8778"],
+    ["prog/large-segments-classic-r2-o32-be-section", "o32", "section", "large-segments-classic-r2-o32-be", "4ec68f51f65e5ddb9ef324158434993a60a3bdd6a9a56d7953d6ccf94424bf69"],
+    ["prog/init-arrays-classic-r2-o32-be-inplace", "o32", "inplace", "init-arrays-classic-r2-o32-be", "7b030bf4ab7c5915de473219d00c496a5ffaef1f6ee4050955236412b234c2e4"],
+    ["prog/init-arrays-classic-r2-o32-be-original", "o32", "original", "init-arrays-classic-r2-o32-be", "d579f586efa5c9064fd5339b0c8243f02f7e008a68a01bd7f5bc9a515984825c"],
+    ["prog/init-arrays-classic-r2-o32-be-section", "o32", "section", "init-arrays-classic-r2-o32-be", "ce9afca3b7d86ab2b74b7f12fc453edb742db2fa8d36b0d742987aaeac2aa891"],
+    ["prog/pic-hard-classic-r2-o32-be-inplace", "o32", "inplace", "pic-hard-classic-r2-o32-be", "ba5adf10863914fa32e5bd6355a19bf7321d310d2e62dba81a1c9239d53db9ee"],
+    ["prog/pic-hard-classic-r2-o32-be-original", "o32", "original", "pic-hard-classic-r2-o32-be", "180baf74b1c0bc1e112acf61f15216955f729a85855284a78c012163e30d2ee5"],
+    ["prog/pic-hard-classic-r2-o32-be-section", "o32", "section", "pic-hard-classic-r2-o32-be", "00080e6a7984caba8b2e85ef05b3e16ca32380d5c6a9ae192a4ce413a4ee2770"],
+    ["prog/pic-soft-classic-r2-o32-be-inplace", "o32", "inplace", "pic-soft-classic-r2-o32-be", "8d3faf8cc1be31921a04d67704a91283c12c600cdd85b76ed3d6ce8aa69f8424"],
+    ["prog/pic-soft-classic-r2-o32-be-original", "o32", "original", "pic-soft-classic-r2-o32-be", "dc124f588b1a5f29e67326510940057bbf08c187ef915c8bbf8185a48b2373d8"],
+    ["prog/pic-soft-classic-r2-o32-be-section", "o32", "section", "pic-soft-classic-r2-o32-be", "e3053a566bfa8cc4da6e1089031d4686e769c536f6cfc64e48f05a8e5e8ffe65"],
+    ["prog/small-data-classic-r2-o32-be-inplace", "o32", "inplace", "small-data-classic-r2-o32-be", "f73db8c90b498feabfc937cb41199a4b62b9f75b733c77a3ff8e05326f55ecf1"],
+    ["prog/small-data-classic-r2-o32-be-original", "o32", "original", "small-data-classic-r2-o32-be", "093d34761cc5d129f6322079449cafcf2fbd4fddb776022690df89bfa5150d37"],
+    ["prog/small-data-classic-r2-o32-be-section", "o32", "section", "small-data-classic-r2-o32-be", "8103b4768710f6e7bed1756471b69316a3c91774bb4f8b438be5bf74ca8add01"],
+    ["prog/tls-classic-r2-o32-be-inplace", "o32", "inplace", "tls-classic-r2-o32-be", "942837fe52a023936bc3c4817ca45a905ebdb6f3f74df24ae19323d862bf69f7"],
+    ["prog/tls-classic-r2-o32-be-original", "o32", "original", "tls-classic-r2-o32-be", "0fbcae8f7d2960d283e2c37a35c525c1692f6715c2f6d6ee0b4a5f8484e40e95"],
+    ["prog/tls-classic-r2-o32-be-section", "o32", "section", "tls-classic-r2-o32-be", "faa3cd0af48e4b2447a6e7a10664d5eed41b6a421d3c7acf30eaaf7fc0ef7556"],
+    ["prog/tls-ie-classic-r2-o32-be-inplace", "o32", "inplace", "tls-ie-classic-r2-o32-be", "55abc54c3237d4bad63d72feef69bfa2889f5bc09b63cb6fd09ff5f17a0eedaf"],
+    ["prog/tls-ie-classic-r2-o32-be-original", "o32", "original", "tls-ie-classic-r2-o32-be", "424b5d8f00be0d5330f2f36db4fe407c5ac3de8e36a0d8ce6d15b8754beba73d"],
+    ["prog/tls-ie-classic-r2-o32-be-section", "o32", "section", "tls-ie-classic-r2-o32-be", "68ca076dfd7996dca2592dc903f041f6371047dd9e20a137813cba85fa07e149"],
+    ["prog/tls-bss-classic-r2-o32-be-inplace", "o32", "inplace", "tls-bss-classic-r2-o32-be", "1a9b7ae2c3ee77e047c486e0101361c9a5a2b1997237d3977225d92b24789a55"],
+    ["prog/tls-bss-classic-r2-o32-be-original", "o32", "original", "tls-bss-classic-r2-o32-be", "2719a80b70a051cf552d20b8926785558bfaa3e74e549cd8206126d8dbe58a5a"],
+    ["prog/tls-bss-classic-r2-o32-be-section", "o32", "section", "tls-bss-classic-r2-o32-be", "a3b6058e778d7841d3c88f7b92122017cf5ff6474d3ea4583972896162041196"],
+    ["prog/tls-bss-ie-classic-r2-o32-be-inplace", "o32", "inplace", "tls-bss-ie-classic-r2-o32-be", "653a84b4925b05d7e4d0d9454bbf75aa757bb352762942c75a166a6bd830f180"],
+    ["prog/tls-bss-ie-classic-r2-o32-be-original", "o32", "original", "tls-bss-ie-classic-r2-o32-be", "400962267b16ee7c5238af8e886e8360d301b030062e8e6c51d23ef0fd2e434b"],
+    ["prog/tls-bss-ie-classic-r2-o32-be-section", "o32", "section", "tls-bss-ie-classic-r2-o32-be", "7867866ea1f8800e058903a2534a62d830ae630eb5b6d39db750f591aabadf16"],
+    ["prog/relocation-bounds-classic-r2-o32-be-inplace", "o32", "inplace", "relocation-bounds-classic-r2-o32-be", "0e0784f19e494ed2894c0b24f5841ae85cc83968688db301d672572c95016fec"],
+    ["prog/relocation-bounds-classic-r2-o32-be-original", "o32", "original", "relocation-bounds-classic-r2-o32-be", "ca845704e00eda677d7e265c40189f989a8e2c2f6c376c586048cd2317138516"],
+    ["prog/relocation-bounds-classic-r2-o32-be-section", "o32", "section", "relocation-bounds-classic-r2-o32-be", "0f2621fb771df118b40c91997779757290128169c0b9e6c0c5172d9e6f2f07b7"],
+    ["prog/branch-slots-classic-r2-o32-be-inplace", "o32", "inplace", "branch-slots-classic-r2-o32-be", "3ab7c42a366ff3eb2a12842a41917720c216b47d2737fedef267f85e72396e07"],
+    ["prog/branch-slots-classic-r2-o32-be-original", "o32", "original", "branch-slots-classic-r2-o32-be", "414ffd1db35c8afc4a89422b5aca6bc76ee2dbc0edd66a27b9090fb23a67019c"],
+    ["prog/branch-slots-classic-r2-o32-be-section", "o32", "section", "branch-slots-classic-r2-o32-be", "3b8ba4e4915d1b895ae280c770a3ea4a2c59549f3e84a1b0c712d78387c9355d"],
+    ["prog/n32-be-after-inplace-inplace", "n32", "after-inplace-inplace", "n32-be", "d4cc2060db78180a429f58994f9c18d99f9850122855cf40b6054bbf2917dc4c"],
+    ["prog/n32-be-after-inplace-section", "n32", "after-inplace-section", "n32-be", "a1e27e7b51c0f2681b0cd9fd16169e7e44ad5aee6c9a6d832c69cb7b3784968b"],
+    ["prog/n32-be-after-section-inplace", "n32", "after-section-inplace", "n32-be", "a1e27e7b51c0f2681b0cd9fd16169e7e44ad5aee6c9a6d832c69cb7b3784968b"],
+    ["prog/n32-be-after-section-section", "n32", "after-section-section", "n32-be", "d4cc2060db78180a429f58994f9c18d99f9850122855cf40b6054bbf2917dc4c"],
+    ["prog/n32-be-inplace", "n32", "inplace", "n32-be", "e3452f70c70b217275987f978ec5c6f90f59c15974e09630cc17c16c7d4f1a1b"],
+    ["prog/n32-be-original", "n32", "original", "n32-be", "f8f5c9890cdee29df304f111d166c8677f4ae7e6781402ecfadcfd0e81f748c8"],
+    ["prog/n32-be-section", "n32", "section", "n32-be", "84853f77288b25d4e1c5fb86432383f4247e28e4b02635cb9c11ee7c8a4b0c09"],
+    ["prog/n32-be-section-grown", "n32", "section-grown", "n32-be", "4001aafb1b438c01e9cc8d1c7cb472352025cb6301176b5680bf8fb77ab0e0b2"],
+    ["prog/entry-stack-classic-r2-n32-be-inplace", "n32", "inplace", "entry-stack-classic-r2-n32-be", "1c1aa962c16ed55fabf9a6d48683eb34dd98df68d747f12a0be0e2d4ec3bd2e5"],
+    ["prog/entry-stack-classic-r2-n32-be-original", "n32", "original", "entry-stack-classic-r2-n32-be", "c15bc78eb6143547e3736c290ce0eadf4caece7e6af79698eb3938fce6c1b147"],
+    ["prog/entry-stack-classic-r2-n32-be-section", "n32", "section", "entry-stack-classic-r2-n32-be", "01ea3d928af4cfff46f2824b9225876155e5bb55ca2f41e33d0659d2e404991f"],
+    ["prog/callback-table-classic-r2-n32-be-inplace", "n32", "inplace", "callback-table-classic-r2-n32-be", "9852d3d2a0efc2773b8a7cc62646e87c970c8aac700fa746a354e36f98d3a699"],
+    ["prog/callback-table-classic-r2-n32-be-original", "n32", "original", "callback-table-classic-r2-n32-be", "0aa342624aea62c6cf2c7d12d75c836e8485612a06c7342c5966a1f02ba894ab"],
+    ["prog/callback-table-classic-r2-n32-be-section", "n32", "section", "callback-table-classic-r2-n32-be", "99537d12f0ef1a6994ff5a6a0f01316ee44de5407f4c694fc18c4db3695f756a"],
+    ["prog/large-segments-classic-r2-n32-be-inplace", "n32", "inplace", "large-segments-classic-r2-n32-be", "66f72a56f48642898fd7c3c97e0f19cbce5df1427a2c8cab97ed16e1cd439a56"],
+    ["prog/large-segments-classic-r2-n32-be-original", "n32", "original", "large-segments-classic-r2-n32-be", "457c94ac7af16713e2daf80a91b59528e30f427e9457c08931499518925ff7b5"],
+    ["prog/large-segments-classic-r2-n32-be-section", "n32", "section", "large-segments-classic-r2-n32-be", "c90b5ac15cb013cca049521904fe58c32bcd8f725d2841166a4bcaceecde1455"],
+    ["prog/init-arrays-classic-r2-n32-be-inplace", "n32", "inplace", "init-arrays-classic-r2-n32-be", "5ab511143ce6821bd0982ffe1b60525c5f7d6b1a7b041c04363e2889fd171984"],
+    ["prog/init-arrays-classic-r2-n32-be-original", "n32", "original", "init-arrays-classic-r2-n32-be", "3a3c13f9a35c1df904ca911b6ee100bd6ce2c83fb1578ef40821880a6c78f44e"],
+    ["prog/init-arrays-classic-r2-n32-be-section", "n32", "section", "init-arrays-classic-r2-n32-be", "f451a5c304cde61ea289c7db95436a9daa669ed9dac11dd8daaaf1741cf2add7"],
+    ["prog/pic-hard-classic-r2-n32-be-inplace", "n32", "inplace", "pic-hard-classic-r2-n32-be", "1296aef299d8fc1cc634bd81e8315f92c7ddc55148acded12d35253fc9e53bdb"],
+    ["prog/pic-hard-classic-r2-n32-be-original", "n32", "original", "pic-hard-classic-r2-n32-be", "69ccf3070da8db82853cd0d885bb71ebfc3e6acf5544d228b9c3f0523f6bf720"],
+    ["prog/pic-hard-classic-r2-n32-be-section", "n32", "section", "pic-hard-classic-r2-n32-be", "b9808d4f6862ee8fdd4d7d7268ca3035244e0f6b4c72b569f328411fdfd1cd46"],
+    ["prog/pic-soft-classic-r2-n32-be-inplace", "n32", "inplace", "pic-soft-classic-r2-n32-be", "99cd90fb5c5e9077c21a34c6ceb94ed42db4ec3439477fde90b5b6e4894982d2"],
+    ["prog/pic-soft-classic-r2-n32-be-original", "n32", "original", "pic-soft-classic-r2-n32-be", "4c354f4f70dcef65479e8f484f6bd809e450bbb662d0dbda88e33da4c492481e"],
+    ["prog/pic-soft-classic-r2-n32-be-section", "n32", "section", "pic-soft-classic-r2-n32-be", "6c9a1b3b29d1c8889ee032fde5831b631d8b6ac50c71c013119d3b7191f85f3a"],
+    ["prog/small-data-classic-r2-n32-be-inplace", "n32", "inplace", "small-data-classic-r2-n32-be", "12a724bed60cb142251a5bc5bdca43216eb8c7407ffe3ef44d4deb9158958780"],
+    ["prog/small-data-classic-r2-n32-be-original", "n32", "original", "small-data-classic-r2-n32-be", "440ff0603acaae35b70b3a0405e6dc3047d688ab04b62608dda2968bd97c1d2e"],
+    ["prog/small-data-classic-r2-n32-be-section", "n32", "section", "small-data-classic-r2-n32-be", "a4411472ee07f955d2abd1107bc514020c00c5f3473b591174b308fe1b684bf7"],
+    ["prog/tls-classic-r2-n32-be-inplace", "n32", "inplace", "tls-classic-r2-n32-be", "1195f548b73bb4abc5c94de7603c91e24fe2d890289ec255e1e65f9698415718"],
+    ["prog/tls-classic-r2-n32-be-original", "n32", "original", "tls-classic-r2-n32-be", "5a7e86a95cba37ff133f407fddc79a979bd27c3fe95b7789457c12ea134713d2"],
+    ["prog/tls-classic-r2-n32-be-section", "n32", "section", "tls-classic-r2-n32-be", "ebb2e2475d10afdd66b03a09e16b34c1874ea3360972d69beff26115a0abde6d"],
+    ["prog/tls-ie-classic-r2-n32-be-inplace", "n32", "inplace", "tls-ie-classic-r2-n32-be", "83cb4db56680ebd19fe0484b9e85c06182de529edf99537a3734638a19a30b3f"],
+    ["prog/tls-ie-classic-r2-n32-be-original", "n32", "original", "tls-ie-classic-r2-n32-be", "7807ed4dc803468d399607fc6deeeaa3ef5c1e962f64fe06f5272635efa77d3a"],
+    ["prog/tls-ie-classic-r2-n32-be-section", "n32", "section", "tls-ie-classic-r2-n32-be", "0e269c74611b3e75c56dc4c4cc0e2e7f2bb1c1469b3b3cb28361c045f12615c6"],
+    ["prog/tls-bss-classic-r2-n32-be-inplace", "n32", "inplace", "tls-bss-classic-r2-n32-be", "420385a49cc765de280d406f25758076a2263f6e8b76b13b9c8093142955ce9e"],
+    ["prog/tls-bss-classic-r2-n32-be-original", "n32", "original", "tls-bss-classic-r2-n32-be", "67485dbe9b2fcffdd4433d6f5779565fa96f904a9ac8288b82bdbe0a5ad8258f"],
+    ["prog/tls-bss-classic-r2-n32-be-section", "n32", "section", "tls-bss-classic-r2-n32-be", "5c2520fcd05c0633e28e9a9b5df1be6034ad6b2e504224de09f4e123e3147958"],
+    ["prog/tls-bss-ie-classic-r2-n32-be-inplace", "n32", "inplace", "tls-bss-ie-classic-r2-n32-be", "f1bf67d362e8351a745784caf90eeeff413be4c271555b801e2579d432cf0399"],
+    ["prog/tls-bss-ie-classic-r2-n32-be-original", "n32", "original", "tls-bss-ie-classic-r2-n32-be", "80b3dcd8af41417e13a0e9fa722f79f0bb83dbc626c553f073f02a2fc7807857"],
+    ["prog/tls-bss-ie-classic-r2-n32-be-section", "n32", "section", "tls-bss-ie-classic-r2-n32-be", "99eac372b825a85309c2bad88c2244b4f98fd9cc219e9a8c12f67891cc01820a"],
+    ["prog/relocation-bounds-classic-r2-n32-be-inplace", "n32", "inplace", "relocation-bounds-classic-r2-n32-be", "0c14ea28e795aea42935eceb72c4d61dd7f94ef8d8bb8a939868edce205fa348"],
+    ["prog/relocation-bounds-classic-r2-n32-be-original", "n32", "original", "relocation-bounds-classic-r2-n32-be", "72d9748dc3a5830a05f57678e391cac0dab09f133c798cc52e23f9e37fc2e86c"],
+    ["prog/relocation-bounds-classic-r2-n32-be-section", "n32", "section", "relocation-bounds-classic-r2-n32-be", "67ddd830a13166d982a0a9a0fc83756922e0c8c65c99084941320eed7ab35b2c"],
+    ["prog/branch-slots-classic-r2-n32-be-inplace", "n32", "inplace", "branch-slots-classic-r2-n32-be", "3c5718eb26eb1166760568d672831684db3185f803e393a6c07ac2e095597051"],
+    ["prog/branch-slots-classic-r2-n32-be-original", "n32", "original", "branch-slots-classic-r2-n32-be", "e4a96728553829a87c44d6b7ed31b5dbe36c4456e876984654419b4064060651"],
+    ["prog/branch-slots-classic-r2-n32-be-section", "n32", "section", "branch-slots-classic-r2-n32-be", "83074a1ee1aca717a1b690965121f9702e20f6221a75271a8184ae52a2b6df94"],
+    ["prog/n64-be-after-inplace-inplace", "n64", "after-inplace-inplace", "n64-be", "35bf583eea475f05d5167d4548470804cbdb9119a84ca04d5c51501e3febc105"],
+    ["prog/n64-be-after-inplace-section", "n64", "after-inplace-section", "n64-be", "1d0cb71cf048e02e8a4514d4c82c9593498afff73bd4bbd1efe5b75dc7105084"],
+    ["prog/n64-be-after-section-inplace", "n64", "after-section-inplace", "n64-be", "1d0cb71cf048e02e8a4514d4c82c9593498afff73bd4bbd1efe5b75dc7105084"],
+    ["prog/n64-be-after-section-section", "n64", "after-section-section", "n64-be", "35bf583eea475f05d5167d4548470804cbdb9119a84ca04d5c51501e3febc105"],
+    ["prog/n64-be-inplace", "n64", "inplace", "n64-be", "33a5130b6f15247a30dc5166d62a8dc95d07ef255c57b9fcdc7a7da97e5260d6"],
+    ["prog/n64-be-original", "n64", "original", "n64-be", "854000bde0f9da9c771e424a5e607d4270e7686a351b78ec19279faaac88ba8a"],
+    ["prog/n64-be-section", "n64", "section", "n64-be", "15756cae5c93e7e37c8e4b661aea8fb8e79f0b7c924752f8476c403861bf7eb7"],
+    ["prog/n64-be-section-grown", "n64", "section-grown", "n64-be", "e67cd6128456c69fb5e868600b5dd25b422bb8eeec9739133b61efc98934273b"],
+    ["prog/entry-stack-classic-r2-n64-be-inplace", "n64", "inplace", "entry-stack-classic-r2-n64-be", "81451f2b6e5c2e688437d3780ba5528831934e11615722650c1ede3f593ac0bf"],
+    ["prog/entry-stack-classic-r2-n64-be-original", "n64", "original", "entry-stack-classic-r2-n64-be", "6bd089de8cc3bd8b1affd7f183879c1f29ebe42359fc51578d0771c9f0818ae6"],
+    ["prog/entry-stack-classic-r2-n64-be-section", "n64", "section", "entry-stack-classic-r2-n64-be", "58d12b8dd49705e8bc93c01d35ab98a4e4e78efa5236ef1d98352373e748d699"],
+    ["prog/callback-table-classic-r2-n64-be-inplace", "n64", "inplace", "callback-table-classic-r2-n64-be", "4bbab4fbcdacfc444812facbbbe5e213eb3e58ce8f1da28ee76faa84da5b61be"],
+    ["prog/callback-table-classic-r2-n64-be-original", "n64", "original", "callback-table-classic-r2-n64-be", "afebe3f0bce21569c870be944e3e33c5d02800a1c644f5d580d455a306b2aad9"],
+    ["prog/callback-table-classic-r2-n64-be-section", "n64", "section", "callback-table-classic-r2-n64-be", "d73028752aafeb1ea2c44b7bc94dd39422abc488d6a1295edd145d320107041b"],
+    ["prog/large-segments-classic-r2-n64-be-inplace", "n64", "inplace", "large-segments-classic-r2-n64-be", "5161edcb197aa52f43c4057876ed80a33b2ce1628dd1507519088700edc6901e"],
+    ["prog/large-segments-classic-r2-n64-be-original", "n64", "original", "large-segments-classic-r2-n64-be", "f2ab3f45ca1c864b1771d475f0ad2434a9eb5bfdbb9c8c7daa1445bf0eae0ad0"],
+    ["prog/large-segments-classic-r2-n64-be-section", "n64", "section", "large-segments-classic-r2-n64-be", "17d3c47535255409980473aacd00586c996bf643be08a29aaaebda676ec0d791"],
+    ["prog/init-arrays-classic-r2-n64-be-inplace", "n64", "inplace", "init-arrays-classic-r2-n64-be", "602f7eff4456b96a054af96d3365fa5cc0bfea4a00bcaa9af1cc7408d63c7727"],
+    ["prog/init-arrays-classic-r2-n64-be-original", "n64", "original", "init-arrays-classic-r2-n64-be", "c7516f68e0c8318212ba3b8dbb4c80d85beda7fb56b1fafb3807866810e490ad"],
+    ["prog/init-arrays-classic-r2-n64-be-section", "n64", "section", "init-arrays-classic-r2-n64-be", "f9cefcc8eeae07d28a6a630eb9207305af6ce6670eaea5dfac86009bd050b636"],
+    ["prog/pic-hard-classic-r2-n64-be-inplace", "n64", "inplace", "pic-hard-classic-r2-n64-be", "6746694b8b249f12d72de079b27afc10f3e88e49daa9b1ead65190c578e937ca"],
+    ["prog/pic-hard-classic-r2-n64-be-original", "n64", "original", "pic-hard-classic-r2-n64-be", "0d3accfb18f6be37f811618654f66aef3a27c2757fb04bf227daedaa67973684"],
+    ["prog/pic-hard-classic-r2-n64-be-section", "n64", "section", "pic-hard-classic-r2-n64-be", "abfddb649b0e303ba3063c5f80851d94d69afb12fa0cff35ba61eff644d00529"],
+    ["prog/pic-soft-classic-r2-n64-be-inplace", "n64", "inplace", "pic-soft-classic-r2-n64-be", "0635567ad1489aef6f07992d81d3fcf8e1046d3bf0d5404c75c3f09fcf3cf74c"],
+    ["prog/pic-soft-classic-r2-n64-be-original", "n64", "original", "pic-soft-classic-r2-n64-be", "054bf72981fc202b03e2bb720f1473597784c6fcca367649a284e0f7850ede81"],
+    ["prog/pic-soft-classic-r2-n64-be-section", "n64", "section", "pic-soft-classic-r2-n64-be", "36597018492c10fa5e3bf1a757756e55133a3a106f429bac0a09fd976ffa9a4d"],
+    ["prog/small-data-classic-r2-n64-be-inplace", "n64", "inplace", "small-data-classic-r2-n64-be", "219816bb90aa1f8ee0f6b9a41b0ee4ef19ca794cc885d0db2fe22ea2d0a547c2"],
+    ["prog/small-data-classic-r2-n64-be-original", "n64", "original", "small-data-classic-r2-n64-be", "ddfb7364cab18b8d8d56cc42e6185ae330a86f2b9ec34595710389734655dfd7"],
+    ["prog/small-data-classic-r2-n64-be-section", "n64", "section", "small-data-classic-r2-n64-be", "e148556f762da6550f82b0025ba0f4529c5608e2f0a4d98f6b832ed17fc1bf57"],
+    ["prog/tls-classic-r2-n64-be-inplace", "n64", "inplace", "tls-classic-r2-n64-be", "020591f03b67a98cef963e6dc95f1f0effbdd96c01bff8bd2c05db4810857d00"],
+    ["prog/tls-classic-r2-n64-be-original", "n64", "original", "tls-classic-r2-n64-be", "727bebc2c9995723bb575f444ef4a53680cb014f85f78fd98daffc65888c10b3"],
+    ["prog/tls-classic-r2-n64-be-section", "n64", "section", "tls-classic-r2-n64-be", "d8dbfbf92697f2a121b5809c1eaf6379caaa0a8f527c9e7205dcb6be55b89792"],
+    ["prog/tls-ie-classic-r2-n64-be-inplace", "n64", "inplace", "tls-ie-classic-r2-n64-be", "b8846da54976e28d4e939f1907d1827a2da4a64a6c78ef16aa75499145073d64"],
+    ["prog/tls-ie-classic-r2-n64-be-original", "n64", "original", "tls-ie-classic-r2-n64-be", "bc46871278c6fd5d3ebe4a29491870b8b780ba6c7a186dccfb0b2ce1e9dfca5e"],
+    ["prog/tls-ie-classic-r2-n64-be-section", "n64", "section", "tls-ie-classic-r2-n64-be", "69f3da0882685a9827f5d41e835f30a68b5a88386437c534d7fdeec33e5c74cc"],
+    ["prog/tls-bss-classic-r2-n64-be-inplace", "n64", "inplace", "tls-bss-classic-r2-n64-be", "9f0e684200d1e24f547fd83c8b25fb3f783696b2f2e5515af0f90cfea6b53150"],
+    ["prog/tls-bss-classic-r2-n64-be-original", "n64", "original", "tls-bss-classic-r2-n64-be", "ec0cd290fe7cec0352218dc701fec6bd6110f40da143f5d94b06b67743f1360a"],
+    ["prog/tls-bss-classic-r2-n64-be-section", "n64", "section", "tls-bss-classic-r2-n64-be", "f46d18832aa9124552307bad2508daed217085f617241dfd3cac35861da6d27e"],
+    ["prog/tls-bss-ie-classic-r2-n64-be-inplace", "n64", "inplace", "tls-bss-ie-classic-r2-n64-be", "2386ffdaa4ffaddff1dfd7b069888161592b99c6b1cbd5c9a2d6208d3d9e22e5"],
+    ["prog/tls-bss-ie-classic-r2-n64-be-original", "n64", "original", "tls-bss-ie-classic-r2-n64-be", "1c3031398be74097bb073f1d8aa057b23c85b295d13b9f2705b381a9772a2f82"],
+    ["prog/tls-bss-ie-classic-r2-n64-be-section", "n64", "section", "tls-bss-ie-classic-r2-n64-be", "94a72547ef5fe3b51a78786578dd5570b5be067534850964a2b6f6d493274dd5"],
+    ["prog/relocation-bounds-classic-r2-n64-be-inplace", "n64", "inplace", "relocation-bounds-classic-r2-n64-be", "970b4cf19b7e25f2427bf92b2317c242f340d7f2b2151ab79d6890ed81df44ff"],
+    ["prog/relocation-bounds-classic-r2-n64-be-original", "n64", "original", "relocation-bounds-classic-r2-n64-be", "80b0687b3f8d78ba5151ca875250c0440c9c1a06f63483a53c449b700c22a86e"],
+    ["prog/relocation-bounds-classic-r2-n64-be-section", "n64", "section", "relocation-bounds-classic-r2-n64-be", "565c8a1b71c09d258313be6bd87f5d73c2b673591f3f66a45bab7b3d7d170a2f"],
+    ["prog/branch-slots-classic-r2-n64-be-inplace", "n64", "inplace", "branch-slots-classic-r2-n64-be", "e3d051d718a4f7cd015d287d08c63aca4424941e4cb7a50e746680ba3ffe5cdd"],
+    ["prog/branch-slots-classic-r2-n64-be-original", "n64", "original", "branch-slots-classic-r2-n64-be", "97b02fa888b18e43a4fc674c750fc88e2ae414fb4a7c510f25c6fbb91622af7c"],
+    ["prog/branch-slots-classic-r2-n64-be-section", "n64", "section", "branch-slots-classic-r2-n64-be", "db42cc44aba2dafc72ce86d4924732b9bc25cc1dafe900774ec16de495b720e8"]
+  ],
+  "classic_invocation_columns": [
+    "file_index",
+    "argument",
+    "environment",
+    "expected_exit"
+  ],
+  "classic_invocations": [
+    [0, null, null, 49],
+    [1, null, null, 49],
+    [2, null, null, 49],
+    [3, null, null, 49],
+    [4, null, null, 37],
+    [5, null, null, 25],
+    [6, null, null, 37],
+    [7, null, null, 161],
+    [8, "C", "NEVERD_RELINK_INPUT=A", 73],
+    [8, "C", "NEVERD_RELINK_INPUT=B", 75],
+    [8, "H", "NEVERD_RELINK_INPUT=A", 78],
+    [8, "H", "NEVERD_RELINK_INPUT=B", 80],
+    [8, null, "NEVERD_RELINK_INPUT=A", 121],
+    [8, "C", null, 123],
+    [8, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [9, "C", "NEVERD_RELINK_INPUT=A", 41],
+    [9, "C", "NEVERD_RELINK_INPUT=B", 43],
+    [9, "H", "NEVERD_RELINK_INPUT=A", 46],
+    [9, "H", "NEVERD_RELINK_INPUT=B", 48],
+    [9, null, "NEVERD_RELINK_INPUT=A", 121],
+    [9, "C", null, 123],
+    [9, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [10, "C", "NEVERD_RELINK_INPUT=A", 73],
+    [10, "C", "NEVERD_RELINK_INPUT=B", 75],
+    [10, "H", "NEVERD_RELINK_INPUT=A", 78],
+    [10, "H", "NEVERD_RELINK_INPUT=B", 80],
+    [10, null, "NEVERD_RELINK_INPUT=A", 121],
+    [10, "C", null, 123],
+    [10, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [11, null, null, 73],
+    [12, null, null, 41],
+    [13, null, null, 73],
+    [14, null, null, 73],
+    [15, null, null, 41],
+    [16, null, null, 73],
+    [17, null, null, 73],
+    [18, null, null, 41],
+    [19, null, null, 73],
+    [20, null, null, 73],
+    [21, null, null, 41],
+    [22, null, null, 73],
+    [23, null, null, 73],
+    [24, null, null, 41],
+    [25, null, null, 73],
+    [26, null, null, 73],
+    [27, null, null, 41],
+    [28, null, null, 73],
+    [29, null, null, 73],
+    [30, null, null, 41],
+    [31, null, null, 73],
+    [32, null, null, 73],
+    [33, null, null, 41],
+    [34, null, null, 73],
+    [35, null, null, 73],
+    [36, null, null, 41],
+    [37, null, null, 73],
+    [38, null, null, 73],
+    [39, null, null, 41],
+    [40, null, null, 73],
+    [41, null, null, 73],
+    [42, null, null, 41],
+    [43, null, null, 73],
+    [44, null, null, 73],
+    [45, null, null, 41],
+    [46, null, null, 73],
+    [47, null, null, 49],
+    [48, null, null, 49],
+    [49, null, null, 49],
+    [50, null, null, 49],
+    [51, null, null, 37],
+    [52, null, null, 25],
+    [53, null, null, 37],
+    [54, null, null, 161],
+    [55, "C", "NEVERD_RELINK_INPUT=A", 73],
+    [55, "C", "NEVERD_RELINK_INPUT=B", 75],
+    [55, "H", "NEVERD_RELINK_INPUT=A", 78],
+    [55, "H", "NEVERD_RELINK_INPUT=B", 80],
+    [55, null, "NEVERD_RELINK_INPUT=A", 121],
+    [55, "C", null, 123],
+    [55, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [56, "C", "NEVERD_RELINK_INPUT=A", 41],
+    [56, "C", "NEVERD_RELINK_INPUT=B", 43],
+    [56, "H", "NEVERD_RELINK_INPUT=A", 46],
+    [56, "H", "NEVERD_RELINK_INPUT=B", 48],
+    [56, null, "NEVERD_RELINK_INPUT=A", 121],
+    [56, "C", null, 123],
+    [56, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [57, "C", "NEVERD_RELINK_INPUT=A", 73],
+    [57, "C", "NEVERD_RELINK_INPUT=B", 75],
+    [57, "H", "NEVERD_RELINK_INPUT=A", 78],
+    [57, "H", "NEVERD_RELINK_INPUT=B", 80],
+    [57, null, "NEVERD_RELINK_INPUT=A", 121],
+    [57, "C", null, 123],
+    [57, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [58, null, null, 73],
+    [59, null, null, 41],
+    [60, null, null, 73],
+    [61, null, null, 73],
+    [62, null, null, 41],
+    [63, null, null, 73],
+    [64, null, null, 73],
+    [65, null, null, 41],
+    [66, null, null, 73],
+    [67, null, null, 73],
+    [68, null, null, 41],
+    [69, null, null, 73],
+    [70, null, null, 73],
+    [71, null, null, 41],
+    [72, null, null, 73],
+    [73, null, null, 73],
+    [74, null, null, 41],
+    [75, null, null, 73],
+    [76, null, null, 73],
+    [77, null, null, 41],
+    [78, null, null, 73],
+    [79, null, null, 73],
+    [80, null, null, 41],
+    [81, null, null, 73],
+    [82, null, null, 73],
+    [83, null, null, 41],
+    [84, null, null, 73],
+    [85, null, null, 73],
+    [86, null, null, 41],
+    [87, null, null, 73],
+    [88, null, null, 73],
+    [89, null, null, 41],
+    [90, null, null, 73],
+    [91, null, null, 73],
+    [92, null, null, 41],
+    [93, null, null, 73],
+    [94, null, null, 49],
+    [95, null, null, 49],
+    [96, null, null, 49],
+    [97, null, null, 49],
+    [98, null, null, 37],
+    [99, null, null, 25],
+    [100, null, null, 37],
+    [101, null, null, 161],
+    [102, "C", "NEVERD_RELINK_INPUT=A", 73],
+    [102, "C", "NEVERD_RELINK_INPUT=B", 75],
+    [102, "H", "NEVERD_RELINK_INPUT=A", 78],
+    [102, "H", "NEVERD_RELINK_INPUT=B", 80],
+    [102, null, "NEVERD_RELINK_INPUT=A", 121],
+    [102, "C", null, 123],
+    [102, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [103, "C", "NEVERD_RELINK_INPUT=A", 41],
+    [103, "C", "NEVERD_RELINK_INPUT=B", 43],
+    [103, "H", "NEVERD_RELINK_INPUT=A", 46],
+    [103, "H", "NEVERD_RELINK_INPUT=B", 48],
+    [103, null, "NEVERD_RELINK_INPUT=A", 121],
+    [103, "C", null, 123],
+    [103, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [104, "C", "NEVERD_RELINK_INPUT=A", 73],
+    [104, "C", "NEVERD_RELINK_INPUT=B", 75],
+    [104, "H", "NEVERD_RELINK_INPUT=A", 78],
+    [104, "H", "NEVERD_RELINK_INPUT=B", 80],
+    [104, null, "NEVERD_RELINK_INPUT=A", 121],
+    [104, "C", null, 123],
+    [104, "Z", "NEVERD_RELINK_INPUT=A", 122],
+    [105, null, null, 73],
+    [106, null, null, 41],
+    [107, null, null, 73],
+    [108, null, null, 73],
+    [109, null, null, 41],
+    [110, null, null, 73],
+    [111, null, null, 73],
+    [112, null, null, 41],
+    [113, null, null, 73],
+    [114, null, null, 73],
+    [115, null, null, 41],
+    [116, null, null, 73],
+    [117, null, null, 73],
+    [118, null, null, 41],
+    [119, null, null, 73],
+    [120, null, null, 73],
+    [121, null, null, 41],
+    [122, null, null, 73],
+    [123, null, null, 73],
+    [124, null, null, 41],
+    [125, null, null, 73],
+    [126, null, null, 73],
+    [127, null, null, 41],
+    [128, null, null, 73],
+    [129, null, null, 73],
+    [130, null, null, 41],
+    [131, null, null, 73],
+    [132, null, null, 73],
+    [133, null, null, 41],
+    [134, null, null, 73],
+    [135, null, null, 73],
+    [136, null, null, 41],
+    [137, null, null, 73],
+    [138, null, null, 73],
+    [139, null, null, 41],
+    [140, null, null, 73]
+  ],
+  "boundary_file_columns": [
+    "guest_path",
+    "abi",
+    "stage",
+    "kind",
+    "sha256",
+    "expected_exit"
+  ],
+  "boundary_files": [
+    ["prog/o32-be-0-inplace", "o32", "inplace", "loader", "e087f8137b1f2468ea87ae1138740eb49f1ebdd7dee539417919e553e008be5a", 73],
+    ["prog/o32-be-0-original", "o32", "original", "loader", "c8e5116d1344ad6ca43f9f63e862003278779281c5277a3993ff7449309b1ce6", 41],
+    ["prog/o32-be-0-section", "o32", "section", "loader", "1b74eb1f6363695c93ccaea4e9e83b5097d0a27fa1d1707e1da4aa296a366f3b", 73],
+    ["prog/o32-be-16384-inplace", "o32", "inplace", "loader", "06bd7f463b3b0fac1acad6f1f1829506201ae6f8cfc8587570594aa9da9bd525", 73],
+    ["prog/o32-be-16384-original", "o32", "original", "loader", "4474d9b767cfd3fc80e4175ec45decf71c7d5651658b546a7df80c67ad1dd8d4", 41],
+    ["prog/o32-be-16384-section", "o32", "section", "loader", "e94e8f2d55ea3120ff34f1732cbe5a62977ac2007ce2a65854846e1251d9baf2", 73],
+    ["prog/o32-be-32768-inplace", "o32", "inplace", "loader", "e33531246832302bb59bb1f381776f263c247f371600230948da21933ab1240a", 73],
+    ["prog/o32-be-32768-original", "o32", "original", "loader", "44b432aaf202fff8eb2f180da64e3052a6b2fc17afd3b5522d302ad77ef75e3e", 41],
+    ["prog/o32-be-32768-section", "o32", "section", "loader", "8daf12e5c27abf3fef0f7f5b7990ce134a600fe7dbcfe7b9ba79838c547806b9", 73],
+    ["prog/o32-be-4096-inplace", "o32", "inplace", "loader", "2e5c428c03b2e2d1b9b9fe35aafc4c1aef2db94012700a0e34aec861ae8fe98f", 73],
+    ["prog/o32-be-4096-original", "o32", "original", "loader", "55b3836f39f6d55a8af404a53d890d96572f801168807d2bccd67506b408ed08", 41],
+    ["prog/o32-be-4096-section", "o32", "section", "loader", "80a4d66fa39bf7ee69c3a34be90805fa23d71d9b6e4bac0213835b1e83eb3a8b", 73],
+    ["prog/o32-be-65536-inplace", "o32", "inplace", "loader", "054cb8ca790b98e5e288a842570a6277f31b1d14db7c9268063eb4e229e5b8f9", 73],
+    ["prog/o32-be-65536-original", "o32", "original", "loader", "731cc2282c336a92ca1a9c5af6bbb2cad7dc86786ef13248030c0bf68f36b4b0", 41],
+    ["prog/o32-be-65536-section", "o32", "section", "loader", "cc662677aef6c30f178aaaf8fdc028281b12137786dfef2d5376d5b7ad512ceb", 73],
+    ["prog/o32-be-8192-inplace", "o32", "inplace", "loader", "94e55b12aa59081bfd50e8ae3415685f67a7d2ef0f74552c487e7fe95a52ae1c", 73],
+    ["prog/o32-be-8192-original", "o32", "original", "loader", "4f197eb1fe8a45dba2bc62886a0fcfdfc63931e06476f9bf25a4d63bb69d4a75", 41],
+    ["prog/o32-be-8192-section", "o32", "section", "loader", "a320e29893bf0a6baeb6c60fdb3b3890c09e830b2cf891718d2be5cfbfeccf38", 73],
+    ["prog/o32-be-file4k-inplace", "o32", "inplace", "loader", "e37c37817c0845a4800a2f799c5c603edfeff89734e283e68763ff96af6174e6", 73],
+    ["prog/o32-be-file4k-original", "o32", "original", "loader", "1585e111063c32678bdccfa4845074e2234154433a0e4f43e9218bdae5031e75", 41],
+    ["prog/o32-be-file4k-section", "o32", "section", "loader", "6584910fd48977dfc14f9ece554635ac2c7460f31166cf91e9d8a0d3ad494751", 73],
+    ["prog/pic-hard-classic-r2-o32-be-original", "o32", "original", "relink", "180baf74b1c0bc1e112acf61f15216955f729a85855284a78c012163e30d2ee5", 41],
+    ["prog/pic-hard-classic-r2-o32-be-section", "o32", "section", "relink", "00080e6a7984caba8b2e85ef05b3e16ca32380d5c6a9ae192a4ce413a4ee2770", 73],
+    ["prog/pic-hard-classic-r2-o32-be-inplace", "o32", "inplace", "relink", "ba5adf10863914fa32e5bd6355a19bf7321d310d2e62dba81a1c9239d53db9ee", 73],
+    ["prog/pic-soft-classic-r2-o32-be-original", "o32", "original", "relink", "dc124f588b1a5f29e67326510940057bbf08c187ef915c8bbf8185a48b2373d8", 41],
+    ["prog/pic-soft-classic-r2-o32-be-section", "o32", "section", "relink", "e3053a566bfa8cc4da6e1089031d4686e769c536f6cfc64e48f05a8e5e8ffe65", 73],
+    ["prog/pic-soft-classic-r2-o32-be-inplace", "o32", "inplace", "relink", "8d3faf8cc1be31921a04d67704a91283c12c600cdd85b76ed3d6ce8aa69f8424", 73],
+    ["prog/n32-be-0-inplace", "n32", "inplace", "loader", "9db938ccdca983329c076fbaaec15be4952d85cf779edc811ef14329a287b281", 73],
+    ["prog/n32-be-0-original", "n32", "original", "loader", "02c14cff0828e5fa6b6bc12602370ad158e8914862084850778731736a4deaf1", 41],
+    ["prog/n32-be-0-section", "n32", "section", "loader", "7a349c495fa57ada5f726df732b49aeb70afe4a70707d115406789d64850986f", 73],
+    ["prog/n32-be-16384-inplace", "n32", "inplace", "loader", "9ea86c3de5680a8632616516269fad58ecf4e66e93c94657d746a319bdf7c03c", 73],
+    ["prog/n32-be-16384-original", "n32", "original", "loader", "eb9db22e1646f5ed50436f86a16d7a89dbd23d31a3ab9249e436489c7462b42a", 41],
+    ["prog/n32-be-16384-section", "n32", "section", "loader", "704ef6ad6c4cfb6cf989c7151622ada76de8bac023af5e8201428d5dd08adc33", 73],
+    ["prog/n32-be-32768-inplace", "n32", "inplace", "loader", "d0629ba05f7ee6367ec51dc7734a7f9b8ec3577d05ff1050665c9f23cc2c5d74", 73],
+    ["prog/n32-be-32768-original", "n32", "original", "loader", "c718274abeb986df537b1501d14b30ec1a1111b5827ca6172d38dfa41bf97fde", 41],
+    ["prog/n32-be-32768-section", "n32", "section", "loader", "936315e5f9dbe8d38ab70724d94cf79686ec8cfc584b30925c902649bc0835b1", 73],
+    ["prog/n32-be-4096-inplace", "n32", "inplace", "loader", "468ed502f7e3cc5d2e1cc78b3a55a4e012b92a9aabb2c69cf954de592fec8432", 73],
+    ["prog/n32-be-4096-original", "n32", "original", "loader", "f69fff18b0b8871f5a38fec479050c24c1e66e8431e37bf000efe060105b0708", 41],
+    ["prog/n32-be-4096-section", "n32", "section", "loader", "a788b583bcd9c4a2721498f41e3ebd2892dff84bf99a30db903e50b44b99957f", 73],
+    ["prog/n32-be-65536-inplace", "n32", "inplace", "loader", "9852d3d2a0efc2773b8a7cc62646e87c970c8aac700fa746a354e36f98d3a699", 73],
+    ["prog/n32-be-65536-original", "n32", "original", "loader", "0aa342624aea62c6cf2c7d12d75c836e8485612a06c7342c5966a1f02ba894ab", 41],
+    ["prog/n32-be-65536-section", "n32", "section", "loader", "99537d12f0ef1a6994ff5a6a0f01316ee44de5407f4c694fc18c4db3695f756a", 73],
+    ["prog/n32-be-8192-inplace", "n32", "inplace", "loader", "4c2c673f1222b59e09284fa0f3c123692f93eb84c413b3aef3c032f482a9a1ac", 73],
+    ["prog/n32-be-8192-original", "n32", "original", "loader", "16b676726aa06e4ca62d1330a87d44917f334fcc70efd9a4defdc9ebc5412d20", 41],
+    ["prog/n32-be-8192-section", "n32", "section", "loader", "14d14eb75702e2eb2672c38661cc5b5bdbda008ee5315d623544379f19c5ae0f", 73],
+    ["prog/n32-be-file4k-inplace", "n32", "inplace", "loader", "2a40bbfb079b615a43209ecad7f53fafeb5ddc94c802b510accddd9b2c4ab6f3", 73],
+    ["prog/n32-be-file4k-original", "n32", "original", "loader", "874ee0e0e05c2039dedef2e20d7be619f704249579e42b7ab3b4b422510a2e1b", 41],
+    ["prog/n32-be-file4k-section", "n32", "section", "loader", "7d35d55ee1713a451bd003cda54b16377bcb6ec5637335f81197908d69cfdcfd", 73],
+    ["prog/pic-hard-classic-r2-n32-be-original", "n32", "original", "relink", "69ccf3070da8db82853cd0d885bb71ebfc3e6acf5544d228b9c3f0523f6bf720", 41],
+    ["prog/pic-hard-classic-r2-n32-be-section", "n32", "section", "relink", "b9808d4f6862ee8fdd4d7d7268ca3035244e0f6b4c72b569f328411fdfd1cd46", 73],
+    ["prog/pic-hard-classic-r2-n32-be-inplace", "n32", "inplace", "relink", "1296aef299d8fc1cc634bd81e8315f92c7ddc55148acded12d35253fc9e53bdb", 73],
+    ["prog/pic-soft-classic-r2-n32-be-original", "n32", "original", "relink", "4c354f4f70dcef65479e8f484f6bd809e450bbb662d0dbda88e33da4c492481e", 41],
+    ["prog/pic-soft-classic-r2-n32-be-section", "n32", "section", "relink", "6c9a1b3b29d1c8889ee032fde5831b631d8b6ac50c71c013119d3b7191f85f3a", 73],
+    ["prog/pic-soft-classic-r2-n32-be-inplace", "n32", "inplace", "relink", "99cd90fb5c5e9077c21a34c6ceb94ed42db4ec3439477fde90b5b6e4894982d2", 73],
+    ["prog/n64-be-0-inplace", "n64", "inplace", "loader", "084116e6ecd5bb3302d40ecdbc1c33ea4284c324869cea323984dd98b3b540de", 73],
+    ["prog/n64-be-0-original", "n64", "original", "loader", "4108736d05a06d1fecbe5ad424abdce4d730c30668ae0df8fb9193bfc6ccf10b", 41],
+    ["prog/n64-be-0-section", "n64", "section", "loader", "f603afc390bb4b97d526c57bbdfa3be2925774e5a679617689e18117fe2667e2", 73],
+    ["prog/n64-be-16384-inplace", "n64", "inplace", "loader", "55c39399ddecbc40728c54df824917a57032885385adf13fb0e77ee3e25f861e", 73],
+    ["prog/n64-be-16384-original", "n64", "original", "loader", "66e1c66ebbc2c6f89ee9ea0e639d308bdbfa58e9bbd36de8acf676bffadd01a0", 41],
+    ["prog/n64-be-16384-section", "n64", "section", "loader", "8714367ede06b5e5f8ac36b2e306865f9d3e02d86f86b4d6b29238a6afcb9d3a", 73],
+    ["prog/n64-be-32768-inplace", "n64", "inplace", "loader", "ba7369676a35fd55bf7992a4573cce1fd7b38ac47315c225d4d22b83db3f5183", 73],
+    ["prog/n64-be-32768-original", "n64", "original", "loader", "0362f4b639c06942fdbabc0168e3eff3d906d1db1c6ba06a9749cb7c27958fbd", 41],
+    ["prog/n64-be-32768-section", "n64", "section", "loader", "32b82b63b9d0ea39b5cc4aca1edd85d656daa4c5a8ae295b01d25d6b91f6456c", 73],
+    ["prog/n64-be-4096-inplace", "n64", "inplace", "loader", "40a78bf062282121e4a1b60018aaa9ac8ff4f08924d848e370c0f29362b1b0d0", 73],
+    ["prog/n64-be-4096-original", "n64", "original", "loader", "bceaa4c44b263eaff0a877b89f8ccc90c80e4d36d3ed79c4ebd7c7e9bb2c488f", 41],
+    ["prog/n64-be-4096-section", "n64", "section", "loader", "6b5a4eb5cd83de1c39bd74d9be82d5bd8d60f49ecb3d5a023563ec88dff35333", 73],
+    ["prog/n64-be-65536-inplace", "n64", "inplace", "loader", "4bbab4fbcdacfc444812facbbbe5e213eb3e58ce8f1da28ee76faa84da5b61be", 73],
+    ["prog/n64-be-65536-original", "n64", "original", "loader", "afebe3f0bce21569c870be944e3e33c5d02800a1c644f5d580d455a306b2aad9", 41],
+    ["prog/n64-be-65536-section", "n64", "section", "loader", "d73028752aafeb1ea2c44b7bc94dd39422abc488d6a1295edd145d320107041b", 73],
+    ["prog/n64-be-8192-inplace", "n64", "inplace", "loader", "7e4881b81674dd9a43ce58847a0d2568a2b585b494a555dfa9a531091890fe96", 73],
+    ["prog/n64-be-8192-original", "n64", "original", "loader", "98ab1192d0ee548e623189ee6277fb9c526a2a1e6ddb68e513a37398f7e0e6e3", 41],
+    ["prog/n64-be-8192-section", "n64", "section", "loader", "f1b561e7e5e87a9a95a29637b209287db2d9f870e9f2909c22fd7a01881a631a", 73],
+    ["prog/n64-be-file4k-inplace", "n64", "inplace", "loader", "b6a559f09e0703189abe275058316fd9c3e4cdab439d4be9dd4a85123bad7069", 73],
+    ["prog/n64-be-file4k-original", "n64", "original", "loader", "c7be7911d2dc3c6923283d2b0b474cc091c3574e8ed55b4c662fb80b3fdd19cc", 41],
+    ["prog/n64-be-file4k-section", "n64", "section", "loader", "da8f9d19da5261effde1ea6e353e43be85778bd8c5c8847c0386f0bcc756b0a7", 73],
+    ["prog/pic-hard-classic-r2-n64-be-original", "n64", "original", "relink", "0d3accfb18f6be37f811618654f66aef3a27c2757fb04bf227daedaa67973684", 41],
+    ["prog/pic-hard-classic-r2-n64-be-section", "n64", "section", "relink", "abfddb649b0e303ba3063c5f80851d94d69afb12fa0cff35ba61eff644d00529", 73],
+    ["prog/pic-hard-classic-r2-n64-be-inplace", "n64", "inplace", "relink", "6746694b8b249f12d72de079b27afc10f3e88e49daa9b1ead65190c578e937ca", 73],
+    ["prog/pic-soft-classic-r2-n64-be-original", "n64", "original", "relink", "054bf72981fc202b03e2bb720f1473597784c6fcca367649a284e0f7850ede81", 41],
+    ["prog/pic-soft-classic-r2-n64-be-section", "n64", "section", "relink", "36597018492c10fa5e3bf1a757756e55133a3a106f429bac0a09fd976ffa9a4d", 73],
+    ["prog/pic-soft-classic-r2-n64-be-inplace", "n64", "inplace", "relink", "0635567ad1489aef6f07992d81d3fcf8e1046d3bf0d5404c75c3f09fcf3cf74c", 73]
+  ],
+  "boundary_result_columns": [
+    "accepted_by_page_contract",
+    "wait_status",
+    "value"
+  ],
+  "big_endian_runs": {
+    "8192": {
+      "aux_page": 8192,
+      "boundary": {
+        "kernel_sha256": "51ea322b77484910b7b34c4909e954cbc9664b42f6b6f84b20c19cd3c335002c",
+        "config_sha256": "59dbc1e6701592eaaeaa18fe43dabd64d1ec931b71f715a3b8c37ca90b4e0a68",
+        "serial_sha256": "1ff127328fbaa9b1ddaad36725fbb71e1b6eee66442f1ad2ee3ef7111029307a",
+        "initramfs_sha256": "08ee211f0f53d4fa358d44e258ce20c248403656cc0c112749776ed0b4a7ffc7",
+        "results": [
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ]
+        ]
+      },
+      "classic_r2": {
+        "kernel_sha256": "e5a77925534544ffd2891b7d074dab95fe31112fa8139a36a2b3e6b6c62fd7c7",
+        "config_sha256": "a56a99429df00aa9895440540bba138283a70a7571884a5614212bef4af3dc54",
+        "serial_sha256": "f135d3d9e4ecbadc154609165135dd74c911454aec481417c95176c3787c18bc",
+        "initramfs_gzip_sha256": "79f8d090deceaaae3ab8f0753754a069b237e8dcdd65eb0968de04e33f82d58d",
+        "observed_exit_codes": [
+          49,
+          49,
+          49,
+          49,
+          37,
+          25,
+          37,
+          161,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          41,
+          43,
+          46,
+          48,
+          121,
+          123,
+          122,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          49,
+          49,
+          49,
+          49,
+          37,
+          25,
+          37,
+          161,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          41,
+          43,
+          46,
+          48,
+          121,
+          123,
+          122,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          49,
+          49,
+          49,
+          49,
+          37,
+          25,
+          37,
+          161,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          41,
+          43,
+          46,
+          48,
+          121,
+          123,
+          122,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73
+        ]
+      },
+      "section_transition": [
+        {
+          "abi": "o32",
+          "original_sha256": "731cc2282c336a92ca1a9c5af6bbb2cad7dc86786ef13248030c0bf68f36b4b0",
+          "section_without_target_sha256": "6584910fd48977dfc14f9ece554635ac2c7460f31166cf91e9d8a0d3ad494751",
+          "strict_section_exit": 1,
+          "preserved_output_sha256": "06bfafebbd7028c7a1cfc906960018625dd3c34aa6feed07e63f7d43f17d5388",
+          "inplace_sha256": "054cb8ca790b98e5e288a842570a6277f31b1d14db7c9268063eb4e229e5b8f9"
+        },
+        {
+          "abi": "n32",
+          "original_sha256": "0aa342624aea62c6cf2c7d12d75c836e8485612a06c7342c5966a1f02ba894ab",
+          "section_without_target_sha256": "7d35d55ee1713a451bd003cda54b16377bcb6ec5637335f81197908d69cfdcfd",
+          "strict_section_exit": 1,
+          "preserved_output_sha256": "06bfafebbd7028c7a1cfc906960018625dd3c34aa6feed07e63f7d43f17d5388",
+          "inplace_sha256": "9852d3d2a0efc2773b8a7cc62646e87c970c8aac700fa746a354e36f98d3a699"
+        },
+        {
+          "abi": "n64",
+          "original_sha256": "afebe3f0bce21569c870be944e3e33c5d02800a1c644f5d580d455a306b2aad9",
+          "section_without_target_sha256": "da8f9d19da5261effde1ea6e353e43be85778bd8c5c8847c0386f0bcc756b0a7",
+          "strict_section_exit": 1,
+          "preserved_output_sha256": "06bfafebbd7028c7a1cfc906960018625dd3c34aa6feed07e63f7d43f17d5388",
+          "inplace_sha256": "4bbab4fbcdacfc444812facbbbe5e213eb3e58ce8f1da28ee76faa84da5b61be"
+        }
+      ]
+    },
+    "32768": {
+      "aux_page": 32768,
+      "boundary": {
+        "kernel_sha256": "2afd49087dfe26fb295fd8c5000a6343d2d42d0edce6060d6de98860006520f9",
+        "config_sha256": "a8ded0743b9093566e422f93b7a099d0c62fc8c87285c21e9a8977ce60ee81d7",
+        "serial_sha256": "3370b1f58154a25d20dcc59cd3774e0d454daa470b23566b5fe98b128aba833d",
+        "initramfs_sha256": "08ee211f0f53d4fa358d44e258ce20c248403656cc0c112749776ed0b4a7ffc7",
+        "results": [
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "EXIT",
+            41
+          ],
+          [
+            false,
+            "EXIT",
+            73
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            false,
+            "SIGNAL",
+            11
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            41
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ],
+          [
+            true,
+            "EXIT",
+            73
+          ]
+        ]
+      },
+      "classic_r2": {
+        "kernel_sha256": "3e7ac61f8cc1ac18d2cace9e9fb0996b406ab0aaec7b13ac1a5bea3bfd86111b",
+        "config_sha256": "a865820717d3f9d3854cd276a206e65bd436a0284759c1b60d863e67a2d8034f",
+        "serial_sha256": "672529e136c13b5924a1b1345c27346f34a9c5ea20b35f70475053a3df220647",
+        "initramfs_gzip_sha256": "79f8d090deceaaae3ab8f0753754a069b237e8dcdd65eb0968de04e33f82d58d",
+        "observed_exit_codes": [
+          49,
+          49,
+          49,
+          49,
+          37,
+          25,
+          37,
+          161,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          41,
+          43,
+          46,
+          48,
+          121,
+          123,
+          122,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          49,
+          49,
+          49,
+          49,
+          37,
+          25,
+          37,
+          161,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          41,
+          43,
+          46,
+          48,
+          121,
+          123,
+          122,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          49,
+          49,
+          49,
+          49,
+          37,
+          25,
+          37,
+          161,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          41,
+          43,
+          46,
+          48,
+          121,
+          123,
+          122,
+          73,
+          75,
+          78,
+          80,
+          121,
+          123,
+          122,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73,
+          73,
+          41,
+          73
+        ]
+      },
+      "section_transition": [
+        {
+          "abi": "o32",
+          "original_sha256": "731cc2282c336a92ca1a9c5af6bbb2cad7dc86786ef13248030c0bf68f36b4b0",
+          "section_without_target_sha256": "6584910fd48977dfc14f9ece554635ac2c7460f31166cf91e9d8a0d3ad494751",
+          "strict_section_exit": 1,
+          "preserved_output_sha256": "06bfafebbd7028c7a1cfc906960018625dd3c34aa6feed07e63f7d43f17d5388",
+          "inplace_sha256": "054cb8ca790b98e5e288a842570a6277f31b1d14db7c9268063eb4e229e5b8f9"
+        },
+        {
+          "abi": "n32",
+          "original_sha256": "0aa342624aea62c6cf2c7d12d75c836e8485612a06c7342c5966a1f02ba894ab",
+          "section_without_target_sha256": "7d35d55ee1713a451bd003cda54b16377bcb6ec5637335f81197908d69cfdcfd",
+          "strict_section_exit": 1,
+          "preserved_output_sha256": "06bfafebbd7028c7a1cfc906960018625dd3c34aa6feed07e63f7d43f17d5388",
+          "inplace_sha256": "9852d3d2a0efc2773b8a7cc62646e87c970c8aac700fa746a354e36f98d3a699"
+        },
+        {
+          "abi": "n64",
+          "original_sha256": "afebe3f0bce21569c870be944e3e33c5d02800a1c644f5d580d455a306b2aad9",
+          "section_without_target_sha256": "da8f9d19da5261effde1ea6e353e43be85778bd8c5c8847c0386f0bcc756b0a7",
+          "strict_section_exit": 1,
+          "preserved_output_sha256": "06bfafebbd7028c7a1cfc906960018625dd3c34aa6feed07e63f7d43f17d5388",
+          "inplace_sha256": "4bbab4fbcdacfc444812facbbbe5e213eb3e58ce8f1da28ee76faa84da5b61be"
+        }
+      ]
+    }
+  },
+  "little_endian_kernel_builds": {
+    "8192": {
+      "kernel_sha256": "97d15835c625a5297b7ce795c88ba9a78676ad3300241fde11f1218fb8de85f2",
+      "config_sha256": "bb31925a9c4c233b4a364ee486d3e3c6cd2150f4d5094e5660e2febdb75d87a7",
+      "initramfs_gzip_sha256": "6f2ae9b8f58ea76acc6d11ead81ea9b3cb24195349f8adb88520e0ebf3b19c36",
+      "planned_processes": 195
+    },
+    "32768": {
+      "kernel_sha256": "a4c417121b12b98c7439c64bdbef26383ebfe6426c1e20d6382902e949ff8ff5",
+      "config_sha256": "bfb75fc38656549f228a0eb52986d928f87f1a84ce136897e0eda74394bc44c1",
+      "initramfs_gzip_sha256": "6f2ae9b8f58ea76acc6d11ead81ea9b3cb24195349f8adb88520e0ebf3b19c36",
+      "planned_processes": 195
+    }
+  },
+  "little_endian_status": "Cross-built. This publicly reviewed board model selects MIPS64 with TARGET_BIG_ENDIAN. Little-endian Linux guest execution at 8 and 32 KiB requires a separate platform."
+}

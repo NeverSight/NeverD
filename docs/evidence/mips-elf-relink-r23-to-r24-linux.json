@@ -1,0 +1,2256 @@
+{
+  "suite": "MIPS static ELF relinking from retained r23 object files",
+  "original_llvm": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+  "replacement_llvm": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+  "local_linking_neverd": "d56affa05c83194bbce46d833bfd7649c8250eb7",
+  "original_hashes": "scripts/fixtures/mips_relink/r23-originals.sha256",
+  "original_hash_manifest_sha256": "ef9fd71d3a89d5a8d09e7ef0a3f1dbf7b9701a9f195067cca847dc3d891b7f32",
+  "mips_ci": {
+    "neverd": "aaacf9aa7570d69ca8f9f9b6219e64087a14d811",
+    "url": "https://github.com/NeverSight/NeverD/actions/runs/46475572871",
+    "execution_artifact_sha256": "cfb383308ba3d012ab9009efcbe9785a8d360247e4e304aad301429f4c9a0211"
+  },
+  "ordinary_exit_by_filename": {
+    "original.elf": 41,
+    "section.elf": 73,
+    "inplace.elf": 73,
+    "outer-catch.elf": 181
+  },
+  "summary": {
+    "regular_boots": 24,
+    "regular_processes": 862,
+    "regular_distinct": 352,
+    "octeon_boots": 4,
+    "octeon_processes": 204,
+    "octeon_expected": 192,
+    "octeon_fp64_diagnostics": 12
+  },
+  "program_columns": [
+    "archive member",
+    "whole ELF SHA-256"
+  ],
+  "programs": [
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fp64/inplace.elf",
+      "872752ab7b5b271b86c857a981736b7fbb590969965cb77bac5bd926aaf0ebd6"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fp64/original.elf",
+      "e4e9de2341d7426772ff805c842f039987835e50ea818f0e7f32fe08a3005544"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fp64/section.elf",
+      "7a65e6f92143e47e4f821c656ecf6cc8132faf50d388b93dfd1ecb75d2498c63"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fp64a/inplace.elf",
+      "7874bdb4c92fa36a0601f1e082c6276ada783156047bc3ee8b3634bb4ecc441d"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fp64a/original.elf",
+      "949b0447bdb270d0f95ce9be391e80d927635420a89ab93b9a0ae0703a2538e0"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fp64a/section.elf",
+      "da665bb5d0890208e38e58ea41f425411e335e2570525b83c103d1c1f3e357b5"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fpxx/inplace.elf",
+      "aa1ad905676fd85532c9840d9ee95803ec038deafb70b9afb25dfb3b8d6c8243"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fpxx/original.elf",
+      "d0525602a01f039005fcb9dbd092f46ad1beee686340594e99cd86c92430e0ad"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-be-fpxx/section.elf",
+      "f840e438ec47a7b21defca550260897516b192de0cbbf92a66b8c928dc8249dd"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fp64/inplace.elf",
+      "d9c904c7db2e8a9370a2845cd97d3662b62e4fb7cd236feba25bf811e83d2011"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fp64/original.elf",
+      "fcfdd5274446883b79b0d68bf3ba29af826ac58d4b79a367db2787f03e48171e"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fp64/section.elf",
+      "c291b4bce2cb25e9e3d0d74ff12146aa1bbc5c9658ef8b7c656baf8a2cb52671"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fp64a/inplace.elf",
+      "35d71d8f91eb06c629c9cb041d02c1ce7e88ddc0fb1cd456ff7430e404cc8e84"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fp64a/original.elf",
+      "c406d9237e67b3834567eb8423d002ce86ccfb68a23454b094a10a323678e5b6"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fp64a/section.elf",
+      "08c320b138f4915ac689e2532a336eff94be03c74d454821bc30d90935f9578f"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fpxx/inplace.elf",
+      "f7cc49dd4c053a5481b7122c49390ee3aefb689be3ed52b9ad4b39d0623ec697"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fpxx/original.elf",
+      "daf52e6c158266401c50b4eac7c760ace544bbf1861bf9c9248630c7f040c7a9"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-gp64-o32-le-fpxx/section.elf",
+      "8a15927411c804e504af7be0bcd86de234b065e8ff673a7da35f830072c97546"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n32-be/inplace.elf",
+      "214eb5460a606c6233b58e6e7a1e23c292ee185f802a4b8afeeb59eaf80ed793"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n32-be/original.elf",
+      "59d86ab501b73bdea9e866cc316ce4a92774bf1fda7fa7c57132432a7941d7f0"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n32-be/section.elf",
+      "2bd7ae271db4f681da3798aed52d905ba6cb97c2e90e34fd78f5c961963ad642"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n32-le/inplace.elf",
+      "8bfc87f733b53045e77d9eb66594179e1ce35fa99a0b2d893a837c3e3c657cfc"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n32-le/original.elf",
+      "33cc19f4bd264a8e15678752288d06aabf6f5210d424ec28bf7d696a6dd51cfb"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n32-le/section.elf",
+      "97ff2e937187518544435f70d32aec3e2408972658357ded9bdb65c3b9b612b1"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n64-be/inplace.elf",
+      "c742054438b896980379a9d2579d841d3a6a790f9f8260acafaff56cfdd58a24"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n64-be/original.elf",
+      "c460d86b03fbb37665423a5ef4f5345037a27159d0ea5a0c0b2d9ffd9c09092a"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n64-be/section.elf",
+      "1877eab66ba362caca2a6b774fb465948fb988adaeb97eab1e4859fb6c455dac"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n64-le/inplace.elf",
+      "33d2b12cfb23b8fdeee07ab075d870bdda7c164b8ee4ea2429e8edb0fd0e51e1"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n64-le/original.elf",
+      "72ee40a26ff84b0fce04259139bd9825741134f45553bff66bed3a9b0ea7625b"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-n64-le/section.elf",
+      "dc6c6b50ae93e510a1028e28671a8f4133c49d8c5f62351a9ebda3c0459e7e44"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fp64/inplace.elf",
+      "26ce400bc451bbf66c9cff74cacc17212245a2494b7644d150c86ad458890826"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fp64/original.elf",
+      "e15e529096578a27ae51260b9e014d01040e34a1718ca4e9a9201994ca8e6cdf"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fp64/section.elf",
+      "09f7b490005fe85a66c3dbd6395566a15520b840a080757a22ec23c2511cf125"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fp64a/inplace.elf",
+      "eecb821275d4c17537dc2b22a3b5864c40b4f11089e2c2d28affb0fad20ece4f"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fp64a/original.elf",
+      "6ce88c8578cca7325402b7a1eee3786c3378bb5c51e0886aac79b2370a5a35ea"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fp64a/section.elf",
+      "7a0e344226a971b2f69674f51ff65dbfa316f0ad4f462e512b1b9628c2c2d334"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fpxx/inplace.elf",
+      "803b522c4e0dfe6ae5e49ad31e7cebb72f95a3ee03f2ff5d208d7dafa9b9e79a"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fpxx/original.elf",
+      "68928fc2c324565878a9c14033eab061f54573912eaec9ce3160b27ee1d575a0"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be-fpxx/section.elf",
+      "f9d4893adb8eeecc3224b013d257f573dbdc9d29675aa4eb285df338ff603eca"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be/inplace.elf",
+      "900982e18204f30af2b6c82c1e563063fd759ca5671c89e66e147a1478a83ee2"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be/original.elf",
+      "3b27f9d8eb7beb5fdf2e700bbea71de7beba3b83cdb95bb477bae140c79a1a11"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-be/section.elf",
+      "318866e3ca4140c1157a32904cbb453ba7793e88aff9dca5870d4318a84ba98a"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fp64/inplace.elf",
+      "175109670529084c6314ea33c0477876a6e430c53a602456452f71edc53fa354"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fp64/original.elf",
+      "619ab4b3b34cee046a30cd2f2a4fe47c0a4bc17aa47ad5054e25307d1a05bac2"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fp64/section.elf",
+      "fe02d94718f783c2a2c2ffd55b3d253c53a4957d8cb0b1b3b0d9e6faeeb6cd7d"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fp64a/inplace.elf",
+      "4f3895a6713a94f98d51ebdc6e0fa4ace12771618646bfa8265a5d594c4f3515"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fp64a/original.elf",
+      "fd8becdaf9363fbecdbe3f138f71c063e0b5baca5f0d20b212dc4e67866b3b66"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fp64a/section.elf",
+      "b871652b3420a1714a761cba5e75edb647ba135443ea6888c1342bb4de84deba"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fpxx/inplace.elf",
+      "62cd91b2110a485d8083edb06e18320d9cd17be1e7e5de4b9f64d715af28f7fb"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fpxx/original.elf",
+      "cc763d2ffeb710d60fcb0ca5dfa554726886a3b084e8aeeb71a0a151adb54a52"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le-fpxx/section.elf",
+      "e3454bba86f06e05a6daae6c851e6d0fea4f2f1acded990f2de8ef189f320da7"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le/inplace.elf",
+      "d289e166a63e83e048286595eb138426c3e7fc5de15611139ff00ccbfae53576"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le/original.elf",
+      "846f3205899119ff55c831d624571a99386d5fa48c31191c1fb6e75c23309703"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r2-o32-le/section.elf",
+      "940464d66461605c6bf669200b4dae906965ed03e6a66ef626b4218441b80f19"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n32-be/inplace.elf",
+      "bc6df6f1fe64025b1d475a075edcae6db8ed1c374a5314a7f9388b10c4be52ef"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n32-be/original.elf",
+      "064fcb32b9f753415e2b68a1f1c1eabd98f1dccdab938734219ff11f0d483a67"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n32-be/section.elf",
+      "f2999bd3c8c91f7ef6ac6a05e0a9fe6d66d0419c002d46351e8c93ade34cacd5"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n32-le/inplace.elf",
+      "c36b83cdb34254ada9b16bb30ca872106ee08e9306a9913f60b99a8fa71978aa"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n32-le/original.elf",
+      "30eac10e5d613459e2143a78ac0ee8c3f8312d90a3f2a9013cd2e55ea802fec2"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n32-le/section.elf",
+      "e690f9ee7680974d4c90c604c1f675f9868de4a0bc5c391acd8c8804e36a0c80"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n64-be/inplace.elf",
+      "a8f3f605385e79b3dae1be7e8ba92d408bc96424c892c1252a36e7220b46c30d"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n64-be/original.elf",
+      "c864c8516130aca16f4f335bf5db91034a749e2987e54696aaa64e0abce13ca0"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n64-be/section.elf",
+      "e052e724b92dcd573841309f08862a6bf31aa8b1ea5966dd40e8202fe50a4ba1"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n64-le/inplace.elf",
+      "4586ccee16b41c05fcfb834a67ba18713ba7192bb02252e5fac93ecea0dc7042"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n64-le/original.elf",
+      "52340f53f517004cdeed30417e93b986d55b97c45f8b2cc3a79f83a17388f753"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-n64-le/section.elf",
+      "e7e6e31e49d4c3ff1ffe76fe23479b6395c834f69d09bce49ecbd2516bba1ebd"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-o32-be/inplace.elf",
+      "dc10f04e78842c0d2b2cc112a6747ee2280f9c1239b97cefd6e1b07aa4371afc"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-o32-be/original.elf",
+      "bfef3c58ce7fb3dcb749baaa0e4388f88428cc0d4d71ceb44005a81f37d3eca7"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-o32-be/section.elf",
+      "7b8fa137c4309252f836421cbdde30491d0ab4dd85225d4f09e7973aabeee1f1"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-o32-le/inplace.elf",
+      "d57e1fe52cb1b19483839463a6f27a4fb882c665616917a5083e900d9cda5b54"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-o32-le/original.elf",
+      "fd424b5c204b995d7b8c5f02f0e3b8b4f2d13dd332dbe4018b9196223c45b6a7"
+    ],
+    [
+      "from-r23-c/fp-select-classic-r6-o32-le/section.elf",
+      "f79632365454244fadf5b802f2f9181338975ad12a14b3ff06c4bdacbf7984b9"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fp64/inplace.elf",
+      "90d8ce4f5ee71d822bb50f9dc0593c3a583258d7542dc1d69bedd8da3256e2d4"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fp64/original.elf",
+      "74ae71ebc4749e5ff7a70bdbf57e7f0b85cb180852def92370cc887aceacf5a7"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fp64/section.elf",
+      "e91e775bd137d69b2f24fa3aee1952ead261b27fda7a846c160ae2f84e58d7ad"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fp64a/inplace.elf",
+      "8b5710f4cd33942bc58768f19b16754ccb549c693a8f427f2b2a373b09e605a3"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fp64a/original.elf",
+      "f068ac5d186e8f0040e3154e7f3582a76faf06dc2f059b3c98cfa82fada8ccd3"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fp64a/section.elf",
+      "19828d4654d44ed377b9ae04fd20df1ba5b30a34496eb77611b79290c3eba238"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fpxx/inplace.elf",
+      "aaeda9de79c1316d48d570badacf899aa2323fd42766a501413856b41c6d3392"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fpxx/original.elf",
+      "009df7ae683a75600de9c04fea367366b5a9cf83526e04add50dc3bf153962aa"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-be-fpxx/section.elf",
+      "e14b2e78f0c00a5c2e5410ca3e342661c1ee30a965d38c2c8f25a20ce0311894"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fp64/inplace.elf",
+      "660c1420170d4707a3d02f914849faa5afc731859dbdc4da1592ead38ab1d225"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fp64/original.elf",
+      "2ab26eb22bcfb662858f7643d68a6b99d59719dea9682a8a9befb0952c26abf6"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fp64/section.elf",
+      "cd73cbb89948e598cb30778d79078a865fdcda94932cd42a6a36f8834812cd23"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fp64a/inplace.elf",
+      "b8cb7f54156b7ca6fd2ea72e8d8a2eb0730bcc85fe3f80afd483abd2238b4438"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fp64a/original.elf",
+      "67cfb2663d6e254af16a588629f4f824148acb47afb27a1efa263a0935791284"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fp64a/section.elf",
+      "ce80581a5f06082035e82cec670d0eefe0e8295412e7d6feabdf218e25d588d0"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fpxx/inplace.elf",
+      "cc71f6e56db7ca64cc9ce127cad5e265865b8ea1e0298d4eca61a7789d408e5b"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fpxx/original.elf",
+      "fbb383e6aa708352ed653f3b53c107f42eca0e1053b38177f38be237e3002e64"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-gp64-o32-le-fpxx/section.elf",
+      "de03bcb064d021afe7a6b35dd8a7e35b8256539a2fddf376dc7c0e20eeaba94f"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n32-be/inplace.elf",
+      "08b6288db54d584af1a90f431b98fdae077ed8e7e58f8a3f8a624c28f2e5de7b"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n32-be/original.elf",
+      "f709b3bede64aeee42ee2dd3e00f0f1751a00eb913992698bd318348281b6ce3"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n32-be/section.elf",
+      "794fb157937d745b2cf80163cc448f00386343e0a93b784492a61a83f27e9c7e"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n32-le/inplace.elf",
+      "59efb6d836a05dc43d5476fa4360cc1149b75311e9e0db5560d1c38caa7ded52"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n32-le/original.elf",
+      "abe52f449c2f6109c182e1cbce1f7f280624cbc889bbf0be35944910c47ec814"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n32-le/section.elf",
+      "e5569f90203ac2529095e7b2832d6f77232ef4cdf3ef0b7b526a1b2424598641"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n64-be/inplace.elf",
+      "991b9a9f1f7d3ebfaf1d1aea2ffbfbe318158bf5926c9c0686896fb5df894c95"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n64-be/original.elf",
+      "1d03c48e39c7cb8393c2d82f7cde8af71793c7259fd180fcdd2d53cf3b7b86cc"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n64-be/section.elf",
+      "6046a04c5e9f5cac2693937663918c9e716acdce96fdb24c3ca1961117f1360a"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n64-le/inplace.elf",
+      "07fb76c9cb78315fa496539160f282d1536db8981e73bd5e26ecd45ea156ddea"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n64-le/original.elf",
+      "f734d61f15a26d6cb8456ac4ccc25ff79b75d5208b12ea46757be7fc873e313b"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-n64-le/section.elf",
+      "754125dfe059781088a9e8ed81e00c29bcaf27d5bbaacd6639b06783e082bfe6"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fp64/inplace.elf",
+      "2654988553a5c77b30fead4c9cdae59887e096c44480414cd5f733f91d3d8760"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fp64/original.elf",
+      "c27bc7b0e79d1d50341e6e375cd1d760f5c1ca5fcabddc829bd06282bb5479c9"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fp64/section.elf",
+      "75bea49983c54443b81d8ba5662c9feaf7913b9efb85d3e0f9ed0ccb89cd264d"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fp64a/inplace.elf",
+      "ca7ebd7eefc1591f1f88611345696bf7b22c97d585952544f09f14fe7bd52e4f"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fp64a/original.elf",
+      "d28eb1b6ccaaffa9bd18fca3cf0134c5fd8d41d47922054d6a41384670bbf883"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fp64a/section.elf",
+      "8dcc91b94a49fc509d31c63555d1ce5416a8d4e1782e01fe5004bfa6fec76859"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fpxx/inplace.elf",
+      "3b3d39a100509f8e253d963fea192a4d8ad0e29ba0831c614661bbdfaa56b8ba"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fpxx/original.elf",
+      "fcb686c49e9e3a7cd0aacf32a6cde11b15196a379ea5b523d7bd011fdb6f701d"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be-fpxx/section.elf",
+      "0b6a5a24c1ca6c4430a03d634f7caf60710d06b81408b36ddc78916a7ada3397"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be/inplace.elf",
+      "c1a9025bd58af890346be03bf2c9bf0df5dc5b3d2cf9a089a2662d729f391d41"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be/original.elf",
+      "3a665ce7da8c9515f89fd178184db0ace55ecfbe8bf7e3fa44b8610371143ef9"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-be/section.elf",
+      "f5cde96b25a5e2f7d8ba08468b400eab22f85b1fef5e5f6195ac9ca170024fc1"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fp64/inplace.elf",
+      "4e73dd91e4d71cc5246d231c3a5dae1e1bfdbfda943bacad2e34cfe5c17b2000"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fp64/original.elf",
+      "a6c9a8709511ee663180b520db213964a15101ab00f495892e4ab930d553e709"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fp64/section.elf",
+      "f8ad1363d8d4384ba82fc7af8da693889de30c0b5cdda51da69682098f47c8b1"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fp64a/inplace.elf",
+      "5c03f6d8662668cc158d2dc6f0c8f1373d5f33ce6f830e095bb9bc56efc03338"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fp64a/original.elf",
+      "3c32d85f926b2d24e2a8b85d8f6fc58a03b85a2bc36e44d344c6be263b65c3b1"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fp64a/section.elf",
+      "8a1a1721032dc6057b60c258e678a65031943771e756ca68588675ca17d68ed9"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fpxx/inplace.elf",
+      "c41fc5c84663bff4f2a3442574a62971921f1be600282f108ca4ccc9a76281e1"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fpxx/original.elf",
+      "5b2a96144c08bf9b41cc22425fa9917d84f1c5b509f04b505c9c785ad29135ea"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le-fpxx/section.elf",
+      "87c25b460146d07007ccfc8591029b22b5396d2a2f84c0ed35207470bd749ffc"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le/inplace.elf",
+      "43ca5bbec4e948a3a200e894b08154eec29119fb024c4e09ed67f60686f27096"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le/original.elf",
+      "119686aab7c0d3371c428f1a3980b3c1de14ab8412e465d8619415f372df8c82"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r2-o32-le/section.elf",
+      "7ec7d023f76a8d43939c56a7b722184f13587b71ac2dffa29e47d7d335eac5b9"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n32-be/inplace.elf",
+      "fa7a5abe25564efb5c83ce628ed0f9a0199f50e5243210d09ebaa8d03f81e2f4"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n32-be/original.elf",
+      "e23ed5a44b534fd133df30b399a84e5eda91f25b1efc5788ef2cce7cc4dbdd10"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n32-be/section.elf",
+      "34bbc245e4b17ff8ab8ee8ff6f598cbc9da449d5663b14be867f17a22808217b"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n32-le/inplace.elf",
+      "870ca6ac2564eff0e1bfe88fd083bddbfc245ff8407d13188f2a0fa77e8e0ce2"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n32-le/original.elf",
+      "93109522624eac3f84e1f5697240e71e908dde1933a96d3e2f5c9210c1fe3830"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n32-le/section.elf",
+      "25bdab7427c6aa3dba50fcbe46716d40bd3e921e1999132637de136e6ea155ae"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n64-be/inplace.elf",
+      "dc1f38cdf0cbf7999dd59d923228065a459885d6d995ba25607f68b741bc9f43"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n64-be/original.elf",
+      "eba1d9d35150ce6b2f21be61b1c70cca910c3f96f1973f61e789a0a099c1a642"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n64-be/section.elf",
+      "5a7be033f8779eebddf2888ef53031df25c4ce3e05b17e1930f4eea627a28f37"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n64-le/inplace.elf",
+      "0901fc6cfbd79f3e14914cf765e0b3a2e8e6b16461c0f3a4cf62844e79bdffcc"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n64-le/original.elf",
+      "8cce3044bb10dae321663dcb9cf3307e69f8e3e249352572d2ad67be24d0bc13"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-n64-le/section.elf",
+      "00b3de6d7cce2679861518c378b1a3c65f04e4f40639010ab5caca7cc6122c0b"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-o32-be/inplace.elf",
+      "00cb647f7439556ed40038822a37f066670d6e6c41ee63f455decbf62f0fd315"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-o32-be/original.elf",
+      "0023e377cba144fda6e9cfb088ba0b4bdb229f5115ef3927abac4cda482965c2"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-o32-be/section.elf",
+      "7db624f681a432129acc5457bbff4a611473df357486955c75993736fe49eeee"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-o32-le/inplace.elf",
+      "b6b1a850596a02c4c159dbbffb1d248f3ff016dd9267f7b72148d921d8777018"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-o32-le/original.elf",
+      "52a338db7c8710a20fdf670df9ed184b3f418c936f56cbf00b5900c425f3e5f7"
+    ],
+    [
+      "from-r23-c/fp-select-micromips-r6-o32-le/section.elf",
+      "696bd6c55cee41aa62834805071a991763da317563ca15d3088578c806443fd6"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-be-r2/fork/inplace.elf",
+      "54e6acc8e45ebadf0389f69a8eefbe33d0ab65ec44158896baeed9a503b2b45a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-be-r2/fork/original.elf",
+      "f1563c137c351f7ec61d4122ff2b9236840f2e745ffd23767bca5aac0cfb80c3"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-be-r2/fork/outer-catch.elf",
+      "c19b6cfd46c275323802f4c4c7d7ef6af70df875f2b7b5393f116ddba5364f74"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-be-r2/fork/section.elf",
+      "0c2659abdad370b5bf70cf6970eeb5925f6c14095a13fbb067db272bf7ab33dd"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-be-r2/gnu/inplace.elf",
+      "3bc1cae1f7f3091a175309620118a5ac4d3a6c19e7f847b2afe041aa01df1d20"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-be-r2/gnu/original.elf",
+      "7c4f8ac0b65a40bdb9f18791879a8639ede1d75376b7d8c649de8c34adaee0b0"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-be-r2/gnu/outer-catch.elf",
+      "8c507b898af91357b35e6acab416f4c2bd9d1995a543c57dafd38bddbd9b104c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-be-r2/gnu/section.elf",
+      "4af4a572b7f4b4dad4884fe52b1dbc7896705f65990acb39ac5e28ed1b083ea3"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-le-r2/fork/inplace.elf",
+      "c1f29501fbf285dc653b9de74d3317a7a592610bfa44bc5069d81f1dafdf121c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-le-r2/fork/original.elf",
+      "8bcfa9f5a902c5a5568d220404ef89fee6d01d5c4fce21ef1915ab10558682f8"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-le-r2/fork/outer-catch.elf",
+      "66e81f35f15c2ab0576b33327aaf4a7d7537adfbc3e1e52ed4f828e047d0590c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-le-r2/fork/section.elf",
+      "9a7755414c7d66fd4025a9eea9d9d9c04de218cc499d31d766413a53cd2c7a1b"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-le-r2/gnu/inplace.elf",
+      "fb280090335fed66f6413e99ae981919f0ace793ee1a18167475ba6db50f9959"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-le-r2/gnu/original.elf",
+      "1174ce58175e537900b097af0e8abd70c263d6ef6da0a9d1d3e9d92439ea7072"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-le-r2/gnu/outer-catch.elf",
+      "f3fa9691352e39963a53360c4730470fb84cb747cc02235d3d9854aa030a9b9c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/classic-o32-le-r2/gnu/section.elf",
+      "ab12e167b9596c943b2ce4a155bc080e2b93820ef76706f3ded72fa28459bb46"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r2/fork/inplace.elf",
+      "1a57a44068c464a2810be717061ce5f7f68e821dd210c6403046fc5ca2bf06f4"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r2/fork/original.elf",
+      "c9f5e2dea0b86fcc9d724f4ffe37defea55db2d1442605cbc76a584a04d1dbc2"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r2/fork/outer-catch.elf",
+      "7e5460cfced7961c62813ed62a0d966c4321094af4f900b360d87026242ba7fe"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r2/fork/section.elf",
+      "169ec347730b869f6769f2a8ee8d0d2b233d0865fbbc10d3c0261da5f6a6ec0a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r2/gnu/inplace.elf",
+      "f373b60bdc4c1dbf104a4630b7dc4d855fbce197141702d08f116004b40c862d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r2/gnu/original.elf",
+      "b46920edd17da077c248dd8a5624836d9057140faec099e6676b60d7ba1b28ed"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r2/gnu/outer-catch.elf",
+      "08ad86cce55ba85ee52b124189d65c0899da3f3beba8244c149429bdd8d585b1"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r2/gnu/section.elf",
+      "a075a4ed4b706999a3feb87db03f05de373411f4e92872472cb8890194f0dd17"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r6/fork/inplace.elf",
+      "59b2f2f5ea2a0c9221960b0c9fdebfa3fe0542659cc85b81e446fa619d796e88"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r6/fork/original.elf",
+      "e13b6c7710d6fda2ba740d80bcc7c2bc3f486a2cfe3810cfc145c00695caf1e9"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r6/fork/outer-catch.elf",
+      "83e12917e2dd567a95f88833c8c4427dbf056c078ec960a7138eba0dd2066aeb"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r6/fork/section.elf",
+      "412ad4627f62c23103ecc3cc9f4061a015b33da44ceae9c247cac86154f93e4c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r6/gnu/inplace.elf",
+      "b72b47aded76c05497d7c5f0673d53f72771da4ef032a069d7b7057abe3e0bee"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r6/gnu/original.elf",
+      "d17f788fb5245c1f4ede838362928fbd769db01a4bd2fae8d35b2ccd5c8a9711"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r6/gnu/outer-catch.elf",
+      "5820a0a278c475a6ff9996e12d0ae145fd202b576964587df4f52641a3229db6"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-be-r6/gnu/section.elf",
+      "92671aef2e5e0e942080fe11eed30ae7c050ab33fecbec93af6f86d09d96dc05"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r2/fork/inplace.elf",
+      "2235737fbfca509749d4a0a4a227450f0232178bedaafe2023ec1bdfed5aef8f"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r2/fork/original.elf",
+      "30274f44c008ed7afeca2f348a2b7cd7577b1ca375a6413ee40e208bd170c6dc"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r2/fork/outer-catch.elf",
+      "ab64b9b92ce947aab01a40cf13dd61a8f0d6ff1eb462703b71cbad531df5b926"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r2/fork/section.elf",
+      "2d778db9be759b1eac91b1dd8019a8148ed91cf3c2389213851b4d53e49c5c02"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r2/gnu/inplace.elf",
+      "81e3bb8aed9da8ce83ad6d552c29370bc096259e19424cf2acdd77e427b23af1"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r2/gnu/original.elf",
+      "c7b5ab8e752c629385df86d59bce1b3427135a70b46f52df6abb981dad0b464a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r2/gnu/outer-catch.elf",
+      "5c2660268f84bbd97291cd70108dde443fd6021e15110e6f640387d90d6a594d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r2/gnu/section.elf",
+      "948a3cfcb3c2b340afa1bbd66ec470491da59077d2d9d094f4fdb97cf3b11b67"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r6/fork/inplace.elf",
+      "d75ec01a1172cd9839816e0ffd19384879000b198af3d048b0b1409e1712a90d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r6/fork/original.elf",
+      "08d68c0e16431060d3d34d53bbc9bd8e35a8426c25c665e5f913b9f5860f4de0"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r6/fork/outer-catch.elf",
+      "e798279eaecfb19b9bc330f3befd975e214bcb5b6147ec2e1824c4b08edbfe43"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r6/fork/section.elf",
+      "5ce4d5c997c9734e9f3d55be9d0b72416ea971a3189c6a81fe2f71e9f8157445"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r6/gnu/inplace.elf",
+      "2b8b02860796b8dfcef502756ee9dad4c23b4e3ff784e0ec37fc73bdfc3faf01"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r6/gnu/original.elf",
+      "3c5353f43d651ca4c287c6fc73b34a341ed0eae3aae7e24b775b27fa9d3bc7b3"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r6/gnu/outer-catch.elf",
+      "933b8f6c3d75ebad1668c2efa0aa8732e5225da370bc48b75ad63b932e8feb72"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n32-le-r6/gnu/section.elf",
+      "a708ea9f2c23e52b98b0c839dbfc46a7957ab583b71daacc9444ed1a1d751631"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r2/fork/inplace.elf",
+      "aa1a36975b36804a5bd7b4f47137b6cb9ba830e7262cb6905b19a6f776a33cd2"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r2/fork/original.elf",
+      "ab587ac7e464beb8b88dc20145d035c02a086bfc46e0bd0ba61feb2a94aa568b"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r2/fork/outer-catch.elf",
+      "9664bf3b46246e9fd09d930738b96544d49e038639c6ae6f3f94f415caede5ae"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r2/fork/section.elf",
+      "51ea0a9925d7c84e06b83a3585b031e7a6ed4a8eb4ed3e6a048d4709fd9e8b38"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r2/gnu/inplace.elf",
+      "8611ae64655a714f5a2e9b53a92206a91e9f48c5e96f6fb294ededbbfab2105a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r2/gnu/original.elf",
+      "1c4ac756263e4c3c0a1a67a14ac3e2c97593f3f8aa3a10f6f89ad54d37c5337c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r2/gnu/outer-catch.elf",
+      "d819c48613ddd3553eb8cc6bfe825780cdb6a0d21719eb40ed0edb122a053d63"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r2/gnu/section.elf",
+      "0fcecd074c1f09deaf51c69807553a87c6b9d3446f2338cb6a99951312d40b3a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r6/fork/inplace.elf",
+      "990b38f4af8e08c9863ffd337c8e40bc69d7ce69bf18fb1803292141dd9a7ada"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r6/fork/original.elf",
+      "ccc11034c8c6dd6a62b887ffe012cfc41fbaff5a4da1adbe566c5ee76e389448"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r6/fork/outer-catch.elf",
+      "3125c1f690930d68f768eb6b6ff616593b4125ae874c2d4b0c771e4d54d3393f"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r6/fork/section.elf",
+      "ffebb70568115efca9e3d5f72d17b2f0c1bfa777439ed1b5ad924f5e1253d72a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r6/gnu/inplace.elf",
+      "7890c7ace83d5bb6b29ea4aca7205b1c3972b2e5fda3f6f6310c172ae2b3c2d9"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r6/gnu/original.elf",
+      "99e456cb11185dd4a6f9603025417da819a191f9b61ca15c932cc833c6bb15d8"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r6/gnu/outer-catch.elf",
+      "3dc39ccc1162fc5244ee3ab3badd4e72590466b14b9385e6a14dcca1e09b6002"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-be-r6/gnu/section.elf",
+      "b27e69560cdbd5357016e7777fd8d6c4f6b784e5712b3e05484353cc6438cc41"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r2/fork/inplace.elf",
+      "65bb891b4cb7bcef776b00394356edd3d9c27b4e5e3677448a3fe7b5077dcdeb"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r2/fork/original.elf",
+      "3ddd957ae095e4f97f07d86178aec48eaf3b7541274a220454c5db25d57faad7"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r2/fork/outer-catch.elf",
+      "0f67b20885e477c6b7abd92984fa92bbdfc034a7b9f1b9bf5af95445cee7880b"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r2/fork/section.elf",
+      "88452ad39739770f465f23f3ae8adf51ff16e9c64c3fb0e79c249630e5148fd9"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r2/gnu/inplace.elf",
+      "e9006bb5a3c5f98b8f25c15f95485c55f32b5cbd60bb64234a6d0d58801c533d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r2/gnu/original.elf",
+      "c17b4e6f982bf3b82d128c33dd7c2b877596ccc428588df2dc8ae5ea0b455b23"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r2/gnu/outer-catch.elf",
+      "8912c0a0a6fa7130c081bc5a63f93e6b20e3090f091308b3b86294dd025770f3"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r2/gnu/section.elf",
+      "ec45e9e19253253b06ff7dba4550963e66459616ee58294ae92557ff8c437257"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r6/fork/inplace.elf",
+      "1a4c230f4a13df049d110fa91fac5c47f7fa371adf583113f0d8bf41c86947dc"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r6/fork/original.elf",
+      "231552c31dc2474aeee148a9bedda1adf39fe6f51e9e2cb1e934e78619e6b2ca"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r6/fork/outer-catch.elf",
+      "4987d28f5c898434f4681586bbe6126f4ebf13dce100ec1c9fbba5db30f5c717"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r6/fork/section.elf",
+      "02a3306a512c8c92ab5534eeba9b20e474c05bb9571e8153ebd5db6495a10828"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r6/gnu/inplace.elf",
+      "632f64fb3efe2ecde9f04cf0fd8dc813ffdff0f8ff7e2d087069df3035be6a2d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r6/gnu/original.elf",
+      "584b724b00d28fd7cea29b47967be618d4a3d0e840e5ab791231475e2466874c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r6/gnu/outer-catch.elf",
+      "e0011a17355fe9ead6c960d973c494b0db901c19acd201cfc65020568d3eacfd"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-n64-le-r6/gnu/section.elf",
+      "6fb55337f55e4fb5967bc8019e9039cb6636e756c0c6b0f5d427b4b76135213b"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r2/fork/inplace.elf",
+      "21106c143cbbe54fbf076b67bc154b8724da21c4dc39962527801a879f4fda26"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r2/fork/original.elf",
+      "f452e8d1b3046d23c787642d2283ccd5049c519a296cd604b647ec277c5e6dfc"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r2/fork/outer-catch.elf",
+      "d76300420c2661df5e10f55c9391217920c08be8b593db906c6bbf0e2a7f197d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r2/fork/section.elf",
+      "35ccea007fdf6d4614f9bedd1eb4ae991febead75a26a41b9d9a09c352c20224"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r2/gnu/inplace.elf",
+      "39f7d7aa48b9fc44f14524949b7c227be5059e4c3cdf9e1183aea9aaa28d69e5"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r2/gnu/original.elf",
+      "13df241d6c4b2806bbc6ae53ea1019ec4409a0fdc2de18432053ba6257170e53"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r2/gnu/outer-catch.elf",
+      "54970108dd48722471899b92dec097bf9c432cc12619dc9123de46dcacf548d7"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r2/gnu/section.elf",
+      "879e6094abd1b7b921318e5644fcec6b7fdbfe2dd9cb32b85909f73a78987844"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r6/fork/inplace.elf",
+      "d8a2b1791ee7d57b88da33ef9a45ee77969a5270103d96ba0b6ab8e98e187718"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r6/fork/original.elf",
+      "82a273f9845237ad0f5e32f2b8022573bf5469e661be3026bc8615769842e54f"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r6/fork/outer-catch.elf",
+      "faa3154e5845931223297fd18bff812058979c6e683a80921a3791db87fd013d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r6/fork/section.elf",
+      "91b20db635b2fa4b315000a39a78d6c1a6218c5dcdc17263299bd104ca4fd897"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r6/gnu/inplace.elf",
+      "7d7d91cabf6e8f0abedd53dd5beaf4c11a3f2ede059f71dde376a521d4320fa0"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r6/gnu/original.elf",
+      "64e60f32b136d5e1f6d543c5340addaa8fa02e64f08958de0889f17a1e570214"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r6/gnu/outer-catch.elf",
+      "e739e4a43b55507f117c1976b7fdcfcb1b641f749e62a42de72c59819adc4494"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-be-r6/gnu/section.elf",
+      "57b71df29f91c042571a545f263695ee8870a4639c117b0e413d96fa7e2271b9"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r2/fork/inplace.elf",
+      "282a2fb118f97da57b5cf388ff7b4ea2e2dd6ff2083df5d07a9c484580f1dc64"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r2/fork/original.elf",
+      "b58c3f554f1551aae2be79e6e6dbf8ddb0019dcbeaffa266c5e4cf7db6434c5a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r2/fork/outer-catch.elf",
+      "c8bed965d942a8750bd61d28795ad31520038e5d41ee286e5fe3fe335554cbc6"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r2/fork/section.elf",
+      "81e4a3517d23daffdd008a7deec1b62e3dc9c7d0c223b2f37524de8c4db2462c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r2/gnu/inplace.elf",
+      "1201bc3015907a938f0f69ad37d39845dacc768f5e6dde399a0cd0cb405e7848"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r2/gnu/original.elf",
+      "3fa00c53f1f8e82fd9a71145936383f6f711623981ceb63dacb24ed1910a9b14"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r2/gnu/outer-catch.elf",
+      "230a02290cbd8c0477fdc08f2fb4c71613be9d29c283042e9d6ce723b96fd8dd"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r2/gnu/section.elf",
+      "aada8ff36aeeef2951af81671d8cb555bcd56d171fa8f066384738c8c1936b4f"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r6/fork/inplace.elf",
+      "cc75179d78daf3c640f96f47a9eff859578fac7be734879f3975c0345b2de46d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r6/fork/original.elf",
+      "7b375913868bb0254dd4f7dd4dbaf78aab7a220299b78288a073ca5ebe05a6b8"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r6/fork/outer-catch.elf",
+      "f912224f030a9b7b2e4014e60d863101584ac22e688ecd62375fb63cf9d32d51"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r6/fork/section.elf",
+      "805584fc9c177a8fcbd897cd7175c0486926baf212b17d50d69a27dbe431fe09"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r6/gnu/inplace.elf",
+      "abf4131f8c19b9a130fdd29de121934cadc5867b390d4579dc18c50e539e2f18"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r6/gnu/original.elf",
+      "0babf305f4204e5c0c4741865df38c610206db30f0010b631f0d5271d6a49b49"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r6/gnu/outer-catch.elf",
+      "1e484c2999f9277e570533e432d596dd9cdf40c6652cf045e88fb159ca442a88"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/micromips-o32-le-r6/gnu/section.elf",
+      "9b50787e59e277a5d800d12004a59984e3ecafe94e53d952e0d498819ffb5f0e"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r2/fork/inplace.elf",
+      "9c760af735fb219c78197202737513427803382353c6da2b8c60281b9437d2da"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r2/fork/original.elf",
+      "50166725df6f06ff0a83b632627177d2eeb108ce2b18267c8b0aee3d107e290e"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r2/fork/outer-catch.elf",
+      "a17d80ee5210284ef644a3f70ffdcfed286c59623d411423fc681fb5e0e42f9a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r2/fork/section.elf",
+      "525fc2f92ddde4fe10ab7510cfa1db6a761032b9a9221a821b0328001563d7b8"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r2/gnu/inplace.elf",
+      "cd2239ece0797bbe2983f81aba19295dcdb0cf9238a9195c8d4ec5964d26e43f"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r2/gnu/original.elf",
+      "f0c27577cd141b67b744d590b732dee1580d0a7a09e31b1dd16782f60b9303ae"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r2/gnu/outer-catch.elf",
+      "9e379a9cdc0339f82291489e2ffb8a875ad6f3f98607657b916fa9df65eb010c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r2/gnu/section.elf",
+      "8c8229325431dc5419744ece6354baec0ec016b226886af1c11e89088095adf2"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r6/fork/inplace.elf",
+      "c19f9d5c93d3ffed1388f15058a4c4b61cccbe901edd612fc1126a2d8ff8fb18"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r6/fork/original.elf",
+      "4b6ed0ef478a82ee8f1e7cd4633a3228f559061db0bfd4834d525d07b32e3304"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r6/fork/outer-catch.elf",
+      "87c5dfa7d291859092d5e0971c73c599cb0960551012a4d65c4986a7cba20f80"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r6/fork/section.elf",
+      "4f8b356a8d59a9dade00195f65a1bd47214abcc4d657206d49834d26298a5572"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r6/gnu/inplace.elf",
+      "097235937eda86bba61fd4f4d183e9e24e44b4eb21d89e6f963f3b01fe8728cb"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r6/gnu/original.elf",
+      "1c6f34cbaf59fa7da45dc9e743b684a6867f00357721eea12e8c4a80f470db88"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r6/gnu/outer-catch.elf",
+      "85dd6ebeb335878ac2ff1246a1624f42564c91ab99b1bbe78dccdae3582af53b"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-be-r6/gnu/section.elf",
+      "ff248dcf9d398c944bbb4f65416f37d690a143442a2c9c11127d6c9fbb45c427"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r2/fork/inplace.elf",
+      "50a011ced492b6ffd26ced09e4214ab95ffdc1b04d3f4a761b377de9bc96ea5b"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r2/fork/original.elf",
+      "adc8a3d81ae0674a6175599470105624e635640c41605810c773ed133cf44d65"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r2/fork/outer-catch.elf",
+      "d90bf84268e08a5e6ed48cf7f45e8fa562febfcb0311865608ac5dd3f8075e74"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r2/fork/section.elf",
+      "bf7ed8078092fefc1c727146ab7d86bf64d2ef36efe0157aeee82c682d59381a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r2/gnu/inplace.elf",
+      "5f091c9514e80a6145fbb89e0377415a113c77226a1f9fee3b1af7473c1b016c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r2/gnu/original.elf",
+      "db1117123bf98c872bc73d7dd8485485213d969fcfff19fa59bc187e563d6c4d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r2/gnu/outer-catch.elf",
+      "1dd127d6beb68909648a996252c99f6a61ed1c9636bb2edc6f2d21d1f1d006fa"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r2/gnu/section.elf",
+      "814971adde701e722d8210a4a46d487aa88bc5487cdfca8f6adfc07bb62897c5"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r6/fork/inplace.elf",
+      "3e76a227caea5067f0e99ca8fc0b029a70da0b015087a0bee12606a0b7eaeb7c"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r6/fork/original.elf",
+      "235615e6f9cec29bf5735411e9a426a72ec1e4514361ba5bec397f6dd0a03f3e"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r6/fork/outer-catch.elf",
+      "b1a9be70a6dfcb0b322bf2ff72f2ed62d46ea059e21f4e8b3c0b5ea5bd2f91e2"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r6/fork/section.elf",
+      "5daf2382fb9d8bdc2bc7d8521942f86f22f0020570d7633c0611c1d4e12f976a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r6/gnu/inplace.elf",
+      "8e31f2c0e9e4b94a96a9e61a8a160a2b2ff3429d767f2d6d5a3860e47564433d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r6/gnu/original.elf",
+      "4642bfb2d21423668337281b34f14997a6b1b0dd8b62da213c1f5505501edca4"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r6/gnu/outer-catch.elf",
+      "87b4fb9f199d1201020a1961a1250dc8e1c128c4761976d4dc91bf523f1b2ab7"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n32-le-r6/gnu/section.elf",
+      "9b5922b2bccb8c8140ad29b09ab5a258ed06210da2ba441e94c998707caec498"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r2/fork/inplace.elf",
+      "826aa5e0d6966075f2ebe89aca7176632e60ac12aad7ffc537ed63341b04daec"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r2/fork/original.elf",
+      "d63b7d64b09266ac9c6e5aeade573c29d0afc7d325fee68c0294ece3a02f7e5d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r2/fork/outer-catch.elf",
+      "b86c67dd98221a40d3468c67305dd62673ec1cd63d64d731f8ad3376fcb6cc5a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r2/fork/section.elf",
+      "3f077910df56a20a576d77b0227c0379eab4f0a8ef4d2840c7a335379941ca0f"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r2/gnu/inplace.elf",
+      "7d49185351e619db72e0421116aa33f91de26d4bb30e94f8d9160d7a3f42783e"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r2/gnu/original.elf",
+      "30618ac0c5b9a6cc3400486158c25d05d9bf9447c5d5c0b691511606b6f0b24b"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r2/gnu/outer-catch.elf",
+      "0e429d1ce416f52671ac3c63b9d14ab5015deabbfe6a561aaefbbac8fa55aa89"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r2/gnu/section.elf",
+      "f581d4b2a562825240f8a4d55993a78737449b6d4efe0bec9494afd972f623bb"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r6/fork/inplace.elf",
+      "0b048426b30e16f1b6968685e7b5439e4a659a2792c2d3aa8acb99c753316a87"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r6/fork/original.elf",
+      "92b2faca7520a4198427293c1fe918306f8c7f93b4dc13a472cb4a57232c15ac"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r6/fork/outer-catch.elf",
+      "2a9db94163a7a0910a77665a1c17ae92940d8c3b9c26e4631ce5d4679e1719f8"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r6/fork/section.elf",
+      "97b4dd8391a2f6da380a81edfdad5306fb3790be4b648b3c51945ad62327730e"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r6/gnu/inplace.elf",
+      "c6e369646f0f86f30d778fbb2aa9af619fcc95a000d4b7a40017b3498c6f474e"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r6/gnu/original.elf",
+      "817ea320079da1467d115ca0de0cb1efceb2ff6535bd9dbc441ca82fd1eac62b"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r6/gnu/outer-catch.elf",
+      "268e8473419a3b706306718dba81f25cd0ac2687bbba2cd2189124a4b8e8e174"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-be-r6/gnu/section.elf",
+      "4853811a74b68328ae955573cf0147613c186518bf1cf7e9cdd1e341a5d2fb80"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r2/fork/inplace.elf",
+      "532e8a6db3c27738ab574d43fcd6e1d2b7f4776eee493bc7b33571d54c206506"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r2/fork/original.elf",
+      "d2fa86cdd8739d4a4e024364800b4988300c3e9f7159e12a55249e459a9716a2"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r2/fork/outer-catch.elf",
+      "776b5221d834e5293d052fbc9b3206f1e55e34419038f21ff3fc1084dba9d6bc"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r2/fork/section.elf",
+      "2f1989d360724f6f6f7fea4c768b115fbe6684141cad3aea0d00bf646afc9699"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r2/gnu/inplace.elf",
+      "ae2a76007d0540f738282cbfb03487d9282abc51cf48efd6f98c1a9e05e29e27"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r2/gnu/original.elf",
+      "ce9b9417ff7959d8064092953656c5b70f28df7d1d97c363d03647057ab12b61"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r2/gnu/outer-catch.elf",
+      "2ed180f7b141cb216f847bff711964398dbaa880d980b12628268ed97dde03a5"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r2/gnu/section.elf",
+      "913f59c40f2215dcbf7238ab278bc2d85355447a52ec29ade16c7100b5f4baa8"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r6/fork/inplace.elf",
+      "3cf41b290ee5e10f08c4aac2116a71e129c4683e785b1328a42a0e79e8c80f40"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r6/fork/original.elf",
+      "6ccb2b32cb6cbd0ad04f0308cc0fb560f3f5cbb52173ea81c380025b3baee841"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r6/fork/outer-catch.elf",
+      "9ebc0f2c35d6253e167ba8a21c4be889227795dd1f8456045092d1de69825ab6"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r6/fork/section.elf",
+      "c4b1dbed426263f042ee6bbcf860a195d4f0ad9983deea095467ea2c77693d06"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r6/gnu/inplace.elf",
+      "cb06b94888d29a7030722d13855caa13cf081b935e5804773e242e5b08c889c4"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r6/gnu/original.elf",
+      "1c1860258d4e5c273f1bf98516a92bdb4ec22f7513cf9d41960d95626d77b32d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r6/gnu/outer-catch.elf",
+      "a79e5b23bc46f212fe90ff62dd7237c86f9b41204785d844b07d97968804dfee"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/n64-le-r6/gnu/section.elf",
+      "7ddbbf31deb485625bb10ee6828221e515e90491faa171cfe05673ec00442f06"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r2/fork/inplace.elf",
+      "fa426e2586a104d8fa8bda4943f2c3cb81a7ccc8b967a8f79db45bbbff5b8194"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r2/fork/original.elf",
+      "dab064d664e4fa16e0dca2d8a60f1e60a69854c61204bd726c4f526c86160c83"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r2/fork/outer-catch.elf",
+      "d32b348acb904050884d0d457adff1e7e2df7ed3e5ee1c7d3b9c3796be9b0f44"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r2/fork/section.elf",
+      "c6dc9d96f09df3a7fb58a0022a032f4eaca7260333847d27146f33f224bc93ba"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r2/gnu/inplace.elf",
+      "435c92122d25bb73ad007cb50ce6319d3de54691e6e7297505366e5d9c2772e4"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r2/gnu/original.elf",
+      "071c9552090d0494083608fe7c254faf60541d56100956e823be41914c6a6986"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r2/gnu/outer-catch.elf",
+      "8c773c69bb8966d54d8cb459258b77c7052924f424270db0e257ffb9d31fab20"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r2/gnu/section.elf",
+      "5d4decfa2d3f6cfb7c8a48004f52e854d0dc51d66123a3f140d9a763e81f4f3f"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r6/fork/inplace.elf",
+      "a714edc9797c72aa2ab9967e15d351409ce1a1e756a1cabd6ce594d6b88b1cb0"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r6/fork/original.elf",
+      "675bfc5663d0be945b24605aba86f801c22b01d1699f83b71a23314810f0c976"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r6/fork/outer-catch.elf",
+      "3bb1f5bad9c2bb972e9249e799eb55c918dea6a765533df1c1825d332ded7970"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r6/fork/section.elf",
+      "ecd81d69dcb6dce46a793dc69675f6d00859761aa2e24fe79af2b4ec42b0221a"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r6/gnu/inplace.elf",
+      "6e7bc107086787413e6ab1de393b638da204c53a1ffc659da0f93e16622b188e"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r6/gnu/original.elf",
+      "287bee36643457488be6f59c431c65d6d2516bb83ccdf98950512f403100b0df"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r6/gnu/outer-catch.elf",
+      "eefaf54aaec16315fd1a0139fe6f538321ecfd49decabcab45900fb54d13d956"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-be-r6/gnu/section.elf",
+      "d3f83c92e626cd57977d98b9fe349fb0ffd6748c69022738f3c57d1848bf4d05"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r2/fork/inplace.elf",
+      "5223f7c4ebd72f8c9b103ab7634c107b98668ca12f03e8e8129b76fa78fac4f9"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r2/fork/original.elf",
+      "3d29b314d39d00fa121a050e08bcc8e0b5c31c1acf1d7692e9c950c334c118f2"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r2/fork/outer-catch.elf",
+      "3a198376cb422de7b0550fdac9b35923cfec9fd240c17e47b990706febcc62ed"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r2/fork/section.elf",
+      "17cd1a757cf2ba064a700d02f6538027edabeba75944ceeeb64722daa0fe4716"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r2/gnu/inplace.elf",
+      "093f06cc6ab96ef160e74d12eed71bd779256f84393fa2297cd8a862d8e3d145"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r2/gnu/original.elf",
+      "7bf39ec6029c3e81983ece38f1ea2ce4f6f85d6f6f49c1119e7fafca635a876f"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r2/gnu/outer-catch.elf",
+      "c09ecbc4f41c93bcafe16c31b19096448efdc29d268140ea2a7fce7282bcbcbb"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r2/gnu/section.elf",
+      "7e4cf43f76631b49d6db8f67b190009a95caa8bac302e2422cd9617dc5818358"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r6/fork/inplace.elf",
+      "c29f61961ebdcb8216f4ba43c7c007fe46b9188c31d97d5cb13a36ee06e83952"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r6/fork/original.elf",
+      "aaa80eed7174f676964eb7e084fce692c399264842eb6f2510409a8fbbac0e96"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r6/fork/outer-catch.elf",
+      "766493b3330f018d1cacfcef3a30f511ac75c709caab5f55167a8fd955a920ea"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r6/fork/section.elf",
+      "351813d140f5a5b95b412ffc82a616d5d06b31d6826c2d0809dc20a3249acb67"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r6/gnu/inplace.elf",
+      "367ec09c1b3e48d15aa3750b895db66150ff7db9dcd9a21db364d083f317e1f9"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r6/gnu/original.elf",
+      "ff6b3379d9b84f2060b5b0dfdafc5ccde2c2a56068d080bca5b75ea60d61b762"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r6/gnu/outer-catch.elf",
+      "212bb29dec29b282e4c1d23726e6f5dae1b7ccc6e7a92883af68cda59bcb1b5d"
+    ],
+    [
+      "from-r23-cxx/typed-cxx/o32-le-r6/gnu/section.elf",
+      "5211b5f492ddfe0cb8b8a56e698150c7a1373cdd722347928f217dcdd58acd87"
+    ]
+  ],
+  "process_order_by_group": {
+    "Malta R2 be": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      18,
+      19,
+      20,
+      24,
+      25,
+      26,
+      39,
+      40,
+      41,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      144,
+      145,
+      146,
+      147,
+      148,
+      149,
+      150,
+      151,
+      256,
+      257,
+      258,
+      259,
+      260,
+      261,
+      262,
+      263,
+      288,
+      289,
+      290,
+      291,
+      292,
+      293,
+      294,
+      295
+    ],
+    "Malta R2 le": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      21,
+      22,
+      23,
+      27,
+      28,
+      29,
+      51,
+      52,
+      53,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      152,
+      153,
+      154,
+      155,
+      156,
+      157,
+      158,
+      159,
+      272,
+      273,
+      274,
+      275,
+      276,
+      277,
+      278,
+      279,
+      304,
+      305,
+      306,
+      307,
+      308,
+      309,
+      310,
+      311
+    ],
+    "I6400 R6 be": [
+      54,
+      55,
+      56,
+      60,
+      61,
+      62,
+      66,
+      67,
+      68,
+      328,
+      329,
+      330,
+      331,
+      332,
+      333,
+      334,
+      335,
+      264,
+      265,
+      266,
+      267,
+      268,
+      269,
+      270,
+      271,
+      296,
+      297,
+      298,
+      299,
+      300,
+      301,
+      302,
+      303
+    ],
+    "I6400 R6 le": [
+      57,
+      58,
+      59,
+      63,
+      64,
+      65,
+      69,
+      70,
+      71,
+      344,
+      345,
+      346,
+      347,
+      348,
+      349,
+      350,
+      351,
+      280,
+      281,
+      282,
+      283,
+      284,
+      285,
+      286,
+      287,
+      312,
+      313,
+      314,
+      315,
+      316,
+      317,
+      318,
+      319
+    ],
+    "microMIPS32 R2 be": [
+      111,
+      112,
+      113,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+      224,
+      225,
+      226,
+      227,
+      228,
+      229,
+      230,
+      231
+    ],
+    "microMIPS32 R2 le": [
+      123,
+      124,
+      125,
+      114,
+      115,
+      116,
+      117,
+      118,
+      119,
+      120,
+      121,
+      122,
+      240,
+      241,
+      242,
+      243,
+      244,
+      245,
+      246,
+      247
+    ],
+    "microMIPS32 R6 be": [
+      138,
+      139,
+      140,
+      232,
+      233,
+      234,
+      235,
+      236,
+      237,
+      238,
+      239
+    ],
+    "microMIPS32 R6 le": [
+      141,
+      142,
+      143,
+      248,
+      249,
+      250,
+      251,
+      252,
+      253,
+      254,
+      255
+    ],
+    "MIPS16 be": [
+      320,
+      321,
+      322,
+      323,
+      324,
+      325,
+      326,
+      327
+    ],
+    "MIPS16 le": [
+      336,
+      337,
+      338,
+      339,
+      340,
+      341,
+      342,
+      343
+    ],
+    "microMIPS64 R2 supplemental be": [
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      90,
+      91,
+      92,
+      96,
+      97,
+      98,
+      160,
+      161,
+      162,
+      163,
+      164,
+      165,
+      166,
+      167,
+      192,
+      193,
+      194,
+      195,
+      196,
+      197,
+      198,
+      199
+    ],
+    "microMIPS64 R2 supplemental le": [
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      93,
+      94,
+      95,
+      99,
+      100,
+      101,
+      176,
+      177,
+      178,
+      179,
+      180,
+      181,
+      182,
+      183,
+      208,
+      209,
+      210,
+      211,
+      212,
+      213,
+      214,
+      215
+    ],
+    "microMIPS64 R6 supplemental be": [
+      126,
+      127,
+      128,
+      132,
+      133,
+      134,
+      168,
+      169,
+      170,
+      171,
+      172,
+      173,
+      174,
+      175,
+      200,
+      201,
+      202,
+      203,
+      204,
+      205,
+      206,
+      207
+    ],
+    "microMIPS64 R6 supplemental le": [
+      129,
+      130,
+      131,
+      135,
+      136,
+      137,
+      184,
+      185,
+      186,
+      187,
+      188,
+      189,
+      190,
+      191,
+      216,
+      217,
+      218,
+      219,
+      220,
+      221,
+      222,
+      223
+    ],
+    "Octeon o32 FP64 off be": [
+      144,
+      145,
+      146,
+      147,
+      148,
+      149,
+      150,
+      151,
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      18,
+      19,
+      20,
+      24,
+      25,
+      26,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      256,
+      257,
+      258,
+      259,
+      260,
+      261,
+      262,
+      263,
+      288,
+      289,
+      290,
+      291,
+      292,
+      293,
+      294,
+      295
+    ],
+    "Octeon o32 FP64 on be": [
+      144,
+      145,
+      146,
+      147,
+      148,
+      149,
+      150,
+      151,
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      18,
+      19,
+      20,
+      24,
+      25,
+      26,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      256,
+      257,
+      258,
+      259,
+      260,
+      261,
+      262,
+      263,
+      288,
+      289,
+      290,
+      291,
+      292,
+      293,
+      294,
+      295
+    ]
+  },
+  "boots": [
+    {
+      "group": "Malta R2 be",
+      "linux": "6.12.40",
+      "page_bytes": 4096,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "6d664277bb858a98749f2b1186ae2d0cf641135ae998b05440ef4e9c7e50f286",
+      "config_sha256": "9c0b6d0bba7f61679e8420a05e1ef9b4c57d027ea02786071a3f9dc45e0a1a59",
+      "emulator_sha256": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs_sha256": "1f0fc704733846deaa6a242a9f021a339b7a560fa23535eb605b78eedd11a149",
+      "serial_sha256": "11d2e66361e524a91d3bac2daf09eae58c155a99bad4e12f3db2eedad53db625"
+    },
+    {
+      "group": "Malta R2 be",
+      "linux": "6.12.40",
+      "page_bytes": 65536,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "37669c08e87c74fcb529f7defc2565633422b7e5b3be1953137b92433acc832f",
+      "config_sha256": "6d08ab359da877309ae91db15fb3e7b95309425cda9687d70c841f08fa37c976",
+      "emulator_sha256": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs_sha256": "1f0fc704733846deaa6a242a9f021a339b7a560fa23535eb605b78eedd11a149",
+      "serial_sha256": "4d69c55085d132c5f6d04af67f36dd3301aacf393e003b0ece8b643909f0860c"
+    },
+    {
+      "group": "Malta R2 le",
+      "linux": "6.12.40",
+      "page_bytes": 4096,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "e80d1efca047f98ea7633186526b25f06ea67e12d15f01b294f7a59ac8822b72",
+      "config_sha256": "44859e3291adb03ec7fbbda2cc3fdb9af2aac25da023f190d88aee6f7df9a4de",
+      "emulator_sha256": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs_sha256": "3b79bf8a3c02adcf5c1cd279f16bd43d0abde59fcc2b1a4018ad1f57ffe43a8f",
+      "serial_sha256": "ea8d7f3624b7f2442a08850c5bdfd62d930f539912868b276a2a439cee77fb1f"
+    },
+    {
+      "group": "Malta R2 le",
+      "linux": "6.12.40",
+      "page_bytes": 65536,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "75d9fdc71277533d37604de5cd9e6be1d6c36426acd6e1e1989276ff17aa08dc",
+      "config_sha256": "53938e4cda736d2b5ba8f03bd0b15e92e120a2f96a4a9813a4b9b4217674b1d1",
+      "emulator_sha256": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs_sha256": "3b79bf8a3c02adcf5c1cd279f16bd43d0abde59fcc2b1a4018ad1f57ffe43a8f",
+      "serial_sha256": "fd26712c331387e59d9658f5881bae59e7f81426bc389489391a558929f52fc1"
+    },
+    {
+      "group": "Malta R2 be",
+      "linux": "4.19.249",
+      "page_bytes": 16384,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b",
+      "config_sha256": "fd7bc753375c3bdc87e9ac62f7e9063d7585e4d49e0ef56cca4b54f640907b21",
+      "emulator_sha256": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs_sha256": "1f0fc704733846deaa6a242a9f021a339b7a560fa23535eb605b78eedd11a149",
+      "serial_sha256": "83212d8a68c84f7197cab0ba5095c459f6699c12c38b31aca3b0b3e86702e9fa"
+    },
+    {
+      "group": "Malta R2 be",
+      "linux": "4.19.249",
+      "page_bytes": 4096,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "3b557be44333e771888027c2ba78429ef23b941884b03793679407ada305ddf4",
+      "config_sha256": "f9078169f71feaed733ce4dc7c2581f43aee157a8ebf2f95a1ba7721dae74b17",
+      "emulator_sha256": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs_sha256": "1f0fc704733846deaa6a242a9f021a339b7a560fa23535eb605b78eedd11a149",
+      "serial_sha256": "12b5da79df87a9d049da82a7c1c864be2ad909bf79c4cc66ee16d56cbabfda6f"
+    },
+    {
+      "group": "Malta R2 be",
+      "linux": "4.19.249",
+      "page_bytes": 65536,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "0948f4950962b7c2b0feade8cd5c4cff16913d8e0a7c9860d049a242f5c5d9d1",
+      "config_sha256": "8dd8e37437f3ba002cdc1470ddeea509564c00d9016d8209a6022d7b10026208",
+      "emulator_sha256": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs_sha256": "1f0fc704733846deaa6a242a9f021a339b7a560fa23535eb605b78eedd11a149",
+      "serial_sha256": "7371218081ec6e8cdc4115542303f48735e205a901c86ed9665d466403e40ffc"
+    },
+    {
+      "group": "Malta R2 le",
+      "linux": "4.19.249",
+      "page_bytes": 16384,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382",
+      "config_sha256": "7218d41f55a3dae19817cd0ef8503e18afe6b00c725eccbcfb89733dd6023282",
+      "emulator_sha256": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs_sha256": "3b79bf8a3c02adcf5c1cd279f16bd43d0abde59fcc2b1a4018ad1f57ffe43a8f",
+      "serial_sha256": "f1673d6d047f237e54df2ce0299cd3b3ef7f8d7eca14eef1f855917e7b14cdd1"
+    },
+    {
+      "group": "Malta R2 le",
+      "linux": "4.19.249",
+      "page_bytes": 4096,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "050177af79a19e4b064b34b793ba8e66bd0b34d6b740d57fb548700facee3914",
+      "config_sha256": "30a6d88a42cf57675e537136536e4a3c3206fa2df8c9f2c143776f0eead56408",
+      "emulator_sha256": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs_sha256": "3b79bf8a3c02adcf5c1cd279f16bd43d0abde59fcc2b1a4018ad1f57ffe43a8f",
+      "serial_sha256": "440b197e6b163dc94126d958262cd2dbc189ba8a140cbe1aece52e39a39c7b38"
+    },
+    {
+      "group": "Malta R2 le",
+      "linux": "4.19.249",
+      "page_bytes": 65536,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "9b7015457fe8c52fbb77358096d974e83d587b3286f12bb33d3fa5b07a98d1fe",
+      "config_sha256": "be914f38c41d48db6b537c78595fa8e12717d3b5bf2e788ad7fd6bab1019cb22",
+      "emulator_sha256": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs_sha256": "3b79bf8a3c02adcf5c1cd279f16bd43d0abde59fcc2b1a4018ad1f57ffe43a8f",
+      "serial_sha256": "f456f7ecbe7aac2f8ad4132db6877239a0104ee09144327ffe0d335d9e5db87f"
+    },
+    {
+      "group": "Malta R2 be",
+      "linux": "6.1.128",
+      "page_bytes": 65536,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162",
+      "config_sha256": "565bf13a45c8d1a086ca35bd8c8e683a6d1a7f50e0e663b388403110b4f6acf7",
+      "emulator_sha256": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs_sha256": "1f0fc704733846deaa6a242a9f021a339b7a560fa23535eb605b78eedd11a149",
+      "serial_sha256": "551c73031a36b8ce9b77a6ae8406df1a1956b3be44c0b167a990f2a905fcfce9"
+    },
+    {
+      "group": "Malta R2 le",
+      "linux": "6.1.128",
+      "page_bytes": 65536,
+      "cpu": "MIPS64R2-generic",
+      "kernel_sha256": "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9",
+      "config_sha256": "cb75c652ca3af7eaa904ef9743537efae8ac5dcde7897b049f2a1549b2b05b8d",
+      "emulator_sha256": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs_sha256": "3b79bf8a3c02adcf5c1cd279f16bd43d0abde59fcc2b1a4018ad1f57ffe43a8f",
+      "serial_sha256": "2ef3f645c703a1e842a242853aca545500abcea6eb389b574b9439385324f1bb"
+    },
+    {
+      "group": "I6400 R6 be",
+      "linux": "6.1.128",
+      "page_bytes": 65536,
+      "cpu": "I6400",
+      "kernel_sha256": "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db",
+      "config_sha256": "2373d1ec00a765582dd710b931fb137cd8fe20947c094616ae05660406b6bc25",
+      "emulator_sha256": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+      "initramfs_sha256": "6cd1e06c9f8d6f4ded22c3e7fbe78e1dbd52a5cf3092ca50954db6172887ee28",
+      "serial_sha256": "c1b5ad0d975a12b0c57060837b955717497813ff6a420e5652bb2e0508f3cec1"
+    },
+    {
+      "group": "I6400 R6 le",
+      "linux": "6.1.128",
+      "page_bytes": 65536,
+      "cpu": "I6400",
+      "kernel_sha256": "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84",
+      "config_sha256": "5b354647f247b5d3b2930fa172e7b54d4e312771a237f69a592848d460388edd",
+      "emulator_sha256": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+      "initramfs_sha256": "9f75519011fea5bed7f115280085539a341662beb86b7c787eecfca5f9498ba3",
+      "serial_sha256": "52e2ff8b000a5ac20f0ec0e24b23a43cf570eb708c48055b3aaf6f147d9a516d"
+    },
+    {
+      "group": "microMIPS32 R2 be",
+      "linux": "6.1.128",
+      "page_bytes": 4096,
+      "cpu": "M14Kc",
+      "kernel_sha256": "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca",
+      "config_sha256": "5cd2ee9b812e8ef632be0880623069d455c96a16404e2e3673d95d61d551c298",
+      "emulator_sha256": "7a3cf6008ae6ac79b96b342dc677bdc6cc88d13f8d3e35f40306af90d98f2bae",
+      "initramfs_sha256": "7a0e393b83ed75e6c09337e09340cf550717af0bc241da6d66953589568410ce",
+      "serial_sha256": "fcd5a8b038bff37efc975f512937d23888ad0e0318f7f6347bb0a3ef210ec208"
+    },
+    {
+      "group": "microMIPS32 R2 le",
+      "linux": "6.1.128",
+      "page_bytes": 4096,
+      "cpu": "M14Kc",
+      "kernel_sha256": "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a",
+      "config_sha256": "39c9f126284f3447d8a6d1008038c7458f3340ab508547ccb1d66a18bf4933bb",
+      "emulator_sha256": "2998433e293dfdd0a6ba2a2cf0bf773453e1243f73e5913a55dd29b707a529ec",
+      "initramfs_sha256": "07fc3aee761877b89cc0e7443ed0abfd3eccfa21ac48c03858afec2283d430cf",
+      "serial_sha256": "ecbbf4d7a798fe9938648a1243e9c501f1e93bdb1a9a8524e82ed43b57ab367d"
+    },
+    {
+      "group": "microMIPS32 R6 be",
+      "linux": "6.1.128",
+      "page_bytes": 4096,
+      "cpu": "mips32r6-generic",
+      "kernel_sha256": "94c2a93c997ef9d222756e000c157deefa83ba314070c87f445492ef4ce78a16",
+      "config_sha256": "8c05a04cc529ee6cca0455deb4ebc215188942d74d48a49a6a02f2455852c8d9",
+      "emulator_sha256": "7a3cf6008ae6ac79b96b342dc677bdc6cc88d13f8d3e35f40306af90d98f2bae",
+      "initramfs_sha256": "49bc8cb375648b0c93155319f111f1a0625a567e71a64e83a51f4fe28a2c678d",
+      "serial_sha256": "baaabcb2c32a320798528520646dee939f3d85f776ac0c28c3ae0317d2aaaba1"
+    },
+    {
+      "group": "microMIPS32 R6 le",
+      "linux": "6.1.128",
+      "page_bytes": 4096,
+      "cpu": "mips32r6-generic",
+      "kernel_sha256": "3b744a2f8cee204e07195f0fb4dc0f0c1856842c79a47a67bb6a8b42dd579c19",
+      "config_sha256": "cb16e4b4ea8d1dd0e06a5f84d2f4f04f8def520f6e34d979674a2cdc3a3a620b",
+      "emulator_sha256": "2998433e293dfdd0a6ba2a2cf0bf773453e1243f73e5913a55dd29b707a529ec",
+      "initramfs_sha256": "1aa8f4440f0c03e35226b51baebc8e468ed9092c674b3b068e5e9127afef3607",
+      "serial_sha256": "c0078844cfb36d4cd3dd2edab2720c3d372aecbb4d722ce1ed2cb3008872bcfa"
+    },
+    {
+      "group": "MIPS16 be",
+      "linux": "6.1.128",
+      "page_bytes": 4096,
+      "cpu": "74Kf",
+      "kernel_sha256": "946bae7348c38b9d1e1d8354d86a060ee282e28a5ffb3ed6415314db316f56ca",
+      "config_sha256": "5cd2ee9b812e8ef632be0880623069d455c96a16404e2e3673d95d61d551c298",
+      "emulator_sha256": "7a3cf6008ae6ac79b96b342dc677bdc6cc88d13f8d3e35f40306af90d98f2bae",
+      "initramfs_sha256": "f18ba6936018a0309757bc15f188b0ad8fb464cf16a918e96f76a1c0a27c0116",
+      "serial_sha256": "2fbad79b1c2171eaa5dcd05f9fdb7f8ccffcf88230ff41e052dad19f23d2e675"
+    },
+    {
+      "group": "MIPS16 le",
+      "linux": "6.1.128",
+      "page_bytes": 4096,
+      "cpu": "74Kf",
+      "kernel_sha256": "9dc214e0e4320f96277f91b650a3cfddccc2ebddf2325466ab05d89a2b34a30a",
+      "config_sha256": "39c9f126284f3447d8a6d1008038c7458f3340ab508547ccb1d66a18bf4933bb",
+      "emulator_sha256": "2998433e293dfdd0a6ba2a2cf0bf773453e1243f73e5913a55dd29b707a529ec",
+      "initramfs_sha256": "316ea125c5559656d7f860779c541acb89825ed6e1ffa140ef053d6b53e43d6b",
+      "serial_sha256": "a2c1c74cd4f3987b5f87c24cb53dc114eef68e3557785f23499911e9a8570772"
+    },
+    {
+      "group": "microMIPS64 R2 supplemental be",
+      "linux": "6.1.128",
+      "page_bytes": 65536,
+      "cpu": "microMIPS64R2-linux-test",
+      "kernel_sha256": "179c8a2c5edc5c8bb15fbd7022087f494837db4f58aef9f65d000b665223f162",
+      "config_sha256": "565bf13a45c8d1a086ca35bd8c8e683a6d1a7f50e0e663b388403110b4f6acf7",
+      "emulator_sha256": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+      "initramfs_sha256": "75d47e7fa78a837ec873702316118cfe55bafa5b21c96c3c03e7f212475d1402",
+      "serial_sha256": "df145b6eb89e45e196f1b6ca4e54f565a226f562ec53d618fb98b6365ddde7e1"
+    },
+    {
+      "group": "microMIPS64 R2 supplemental le",
+      "linux": "6.1.128",
+      "page_bytes": 65536,
+      "cpu": "microMIPS64R2-linux-test",
+      "kernel_sha256": "fca80a6f8139decc2167a1075c3c60f717a627cded3646ae309bb8d3c60c32b9",
+      "config_sha256": "cb75c652ca3af7eaa904ef9743537efae8ac5dcde7897b049f2a1549b2b05b8d",
+      "emulator_sha256": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+      "initramfs_sha256": "2a3ec637618ba4ca868a2d7d9cd7e2527f24d7f12e82f5bc0aef4f28372f1496",
+      "serial_sha256": "0164db0a4e5b9d7e88a42698879e9b775d79660ac451dd4b2c75c516c909c4e1"
+    },
+    {
+      "group": "microMIPS64 R6 supplemental be",
+      "linux": "6.1.128",
+      "page_bytes": 65536,
+      "cpu": "microMIPS64R6-linux-test",
+      "kernel_sha256": "fb71880c6fa9ed9b0733824fe661390716a0da16c817853241df1a01d561a5db",
+      "config_sha256": "2373d1ec00a765582dd710b931fb137cd8fe20947c094616ae05660406b6bc25",
+      "emulator_sha256": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+      "initramfs_sha256": "e1ab5096f477dd97e53bd2ebe90787cc92be786479040b321766f6211256ebd8",
+      "serial_sha256": "e20a6afb79f71dc73fa97337caa31cb005e28e54385a235d983520b131ee57f4"
+    },
+    {
+      "group": "microMIPS64 R6 supplemental le",
+      "linux": "6.1.128",
+      "page_bytes": 65536,
+      "cpu": "microMIPS64R6-linux-test",
+      "kernel_sha256": "cb4f6b2c38b5a16ab05acc296cafc37a71d521d044bc5bf368cb23fa21287e84",
+      "config_sha256": "5b354647f247b5d3b2930fa172e7b54d4e312771a237f69a592848d460388edd",
+      "emulator_sha256": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+      "initramfs_sha256": "c6d565f9d759cf907c871e17977738da05fe724e2b22a09ed78cc0b5998f5624",
+      "serial_sha256": "f268c44985a53a491548159e4e0d23db453bf88189e69ff4ec6fec291f4d2b5b"
+    },
+    {
+      "group": "Octeon o32 FP64 off be",
+      "linux": "6.1.128",
+      "page_bytes": 8192,
+      "cpu": "Octeon III",
+      "kernel_sha256": "9eb5868340a992b5850b105d8bc1205f003fbf1e89ff29002f71db55c9bec379",
+      "config_sha256": "1f302364e4e09307b07b2c5ffee4db5e76f5337b31f1b3dd0610db20b3f4cd62",
+      "emulator_sha256": "181894e12be669dfba234fb9fe2fdeac0d2bc725cea78df7c2b2ada802a42ba3",
+      "initramfs_sha256": "40dc575d7a51ddd6dc5bb82c64acf1bece918f728d06b0630712db625a2d8ded",
+      "serial_sha256": "fc0824db4fff9c10cffa35c1d415fb36ec68512f789b217b1eceb76b02630560",
+      "diagnostic_exits_by_program": {
+        "0": 185,
+        "1": 185,
+        "2": 185,
+        "30": 185,
+        "31": 185,
+        "32": 185
+      }
+    },
+    {
+      "group": "Octeon o32 FP64 on be",
+      "linux": "6.1.128",
+      "page_bytes": 8192,
+      "cpu": "Octeon III",
+      "kernel_sha256": "ef31227362dce64ad64f8c610585d674ba70f0b4c95d1380783b58f4db1623ee",
+      "config_sha256": "7e9071602a996cf495463e816058d9b0cd5fa9e4b4b8b82ab64b580c902597dc",
+      "emulator_sha256": "181894e12be669dfba234fb9fe2fdeac0d2bc725cea78df7c2b2ada802a42ba3",
+      "initramfs_sha256": "40dc575d7a51ddd6dc5bb82c64acf1bece918f728d06b0630712db625a2d8ded",
+      "serial_sha256": "d5ee1e481024bc36f9f2c650a8db6953c5db9aff4192a24e4d2ed02fc4ab8256"
+    },
+    {
+      "group": "Octeon o32 FP64 off be",
+      "linux": "6.1.128",
+      "page_bytes": 32768,
+      "cpu": "Octeon III",
+      "kernel_sha256": "184ab7cb59cad6a2d699e0cfeca1e0e740a0477de8b991a5c9c5f687128e8fe2",
+      "config_sha256": "4f7699d3cc8ed3e4a950f4d247ee6bc593801f8bc8b5ffaa8b08cbee1fec9254",
+      "emulator_sha256": "181894e12be669dfba234fb9fe2fdeac0d2bc725cea78df7c2b2ada802a42ba3",
+      "initramfs_sha256": "40dc575d7a51ddd6dc5bb82c64acf1bece918f728d06b0630712db625a2d8ded",
+      "serial_sha256": "750da71b3ee739b26fe1ae2ba79680f76f9cd0dc91a2d304f76248e95df3ab5f",
+      "diagnostic_exits_by_program": {
+        "0": 185,
+        "1": 185,
+        "2": 185,
+        "30": 185,
+        "31": 185,
+        "32": 185
+      }
+    },
+    {
+      "group": "Octeon o32 FP64 on be",
+      "linux": "6.1.128",
+      "page_bytes": 32768,
+      "cpu": "Octeon III",
+      "kernel_sha256": "1abf8a202ada39b1f1c3e95906db9dc71c4489deeaad035890b7f60270f32faf",
+      "config_sha256": "7cbe0e787a6b495b97fabc71969fcfb899807d3aafcb7a00034a6524c040612c",
+      "emulator_sha256": "181894e12be669dfba234fb9fe2fdeac0d2bc725cea78df7c2b2ada802a42ba3",
+      "initramfs_sha256": "40dc575d7a51ddd6dc5bb82c64acf1bece918f728d06b0630712db625a2d8ded",
+      "serial_sha256": "6227d47e224b2440da8dacfe9942b49ef09e55acc4eb9389a7248984ca43dee1"
+    }
+  ]
+}

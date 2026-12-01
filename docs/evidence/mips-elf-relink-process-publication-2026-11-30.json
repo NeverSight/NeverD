@@ -1,0 +1,233 @@
+{
+  "project": "e3d094d726251e01e1ca436ed4ddffcd5c6be248",
+  "llvm": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+  "toolchain": "neverd-llvm-v23.0.0-r23",
+  "producer": {
+    "cli_sha256": "ac62fb06b098c5187941f25a38df5cfa948b13cc90a5b736e79cfbbe944a9ffb",
+    "library_sha256": "526c80ac911b35788df6b06b8e3c1310b03b125073c5b435aadec5d1a71dd7f1",
+    "llc_sha256": "86e90247fbe391bfcc0c9952e5ea418653a4c361c209bb3249131c999df88835",
+    "llvm_mc_sha256": "27d32e91da0de200da29c412b7e31311575b3750624ca404f24255bf29b6d914",
+    "lld_sha256": "06c41c746de955da59ab6d3260d2b57e2efb5157e5aec0074c63c244b2153de8"
+  },
+  "fixture": "Each classic R2 program announces readiness on stdout and waits for one input byte before calling calc. G runs the three arithmetic calls and X returns 93.",
+  "ELF_columns": [
+    "original",
+    "section",
+    "inplace"
+  ],
+  "ELF_sha256": {
+    "o32-be": [
+      "3b44d9ed14c4534563b090a8aec49b21c1afcf60664e489f64ae2bbdef98498b",
+      "55e47561476ac929a81e49b17c4d10ff596116b8abd9b223ef5c13d57400be31",
+      "38782cbeb45147430dab36a21e12467ea1bb3c9f295f3e82ba3020a492c9389f"
+    ],
+    "o32-le": [
+      "e8eccea79369909bb4d8958390782de27a7f13eef296360abcf7f4451c8fdfc9",
+      "88bfdfd33b7f428d12c1cff18d91057b76205f86773333d63773c367fd5dc8c1",
+      "d37ebe27308b1233e46eb56778f540c1a3db1f951d331c68b8895dceb983246b"
+    ],
+    "n32-be": [
+      "537bd7f1b35cd8c4ca6c7fb8e53a990fcdf4f01d43f1378a79cfd23811d3be25",
+      "d70f2027374725bc52e7065e04d5928ccb15b3c570ae446b1fa0a5ca9c97d1b7",
+      "ab56bece44135dc76dbfde2f8e405d63866878330357c1cc7b0507b97964b0cd"
+    ],
+    "n32-le": [
+      "383c969ab936df68b6e7556eefb33a5584e61a4811782d2de4528a8752250019",
+      "bc8297da9f09fbe936e904f6d0f34fbb9d8485c3ff88a95017caa703db7602ac",
+      "e3740405581c61da0f8c0e697eb02aeaf12867d28674e642b6eb828241fcb629"
+    ],
+    "n64-be": [
+      "c6ad816b6e428d851fcf87af67f7ecf2a894b868036d3d11f509f6bee38814cd",
+      "a701c57a4d020419764c6d2fbfddeffef47ede5d75099c0f5aa21806bb2a03b8",
+      "912783f5987eb7951af4271c1c2458536e0f7cece764b050f8f6a8c3213b2af2"
+    ],
+    "n64-le": [
+      "c4cb76b3d63648cc4d9d3d904a9b08e8183353c3b9020c0eb08b3688e3f7c6fa",
+      "09e62e43a6adb096a615d7f374e5c620cefc95f36c0cae5ae89ab84216de3c3e",
+      "7e83ca69044a41ed91dead951a74bf96f4e5f999ed332c22b66c2395a4d06755"
+    ]
+  },
+  "native_publication": {
+    "host": "macOS arm64",
+    "same_path_updates": 12,
+    "stale_retries": 12,
+    "file_mode": "0751",
+    "observed": "A retained file descriptor and memory mapping contained the original bytes after publication and after a stale retry. Each new file matched the independent whole-file LLD link."
+  },
+  "linux_guest": {
+    "kernel_version": "6.12.40",
+    "machine": "Malta",
+    "boots": [
+      {
+        "page": 4096,
+        "endian": "be",
+        "kernel": "6d664277bb858a98749f2b1186ae2d0cf641135ae998b05440ef4e9c7e50f286",
+        "configuration": "9c0b6d0bba7f61679e8420a05e1ef9b4c57d027ea02786071a3f9dc45e0a1a59",
+        "emulator": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+        "cpu": "MIPS64R2-generic",
+        "serial": "861c8d25722fc72de14bf55ec59c757ef96c879cbeb99b9f63ec33d2f904004b",
+        "init": "78f3993a9ed59e156d1d6411639df82e7b5238b517fc0d263e2e5a1218bc21b7",
+        "ram": "4ed65fc7fa5495867f328aa41153011bdf1788d59e1e309ce01a6997c72497cb"
+      },
+      {
+        "page": 4096,
+        "endian": "le",
+        "kernel": "e80d1efca047f98ea7633186526b25f06ea67e12d15f01b294f7a59ac8822b72",
+        "configuration": "44859e3291adb03ec7fbbda2cc3fdb9af2aac25da023f190d88aee6f7df9a4de",
+        "emulator": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+        "cpu": "MIPS64R2-generic",
+        "serial": "59a87ad7f8b30eaf4cc10ba90b3b043b25ce43d3225378549e7b2f21f015c348",
+        "init": "5c6f0c35349ccc20d1436d89823dce0b88aacd0d89a850de0acdaf74b69a0abc",
+        "ram": "7d6099800936af97fbcdc086f7d9fdfb85fbae330cd143602dc3d5921de1c87f"
+      },
+      {
+        "page": 65536,
+        "endian": "be",
+        "kernel": "37669c08e87c74fcb529f7defc2565633422b7e5b3be1953137b92433acc832f",
+        "configuration": "6d08ab359da877309ae91db15fb3e7b95309425cda9687d70c841f08fa37c976",
+        "emulator": "963baed1de618bdb3eaf5f582a58916e613b4487491ce559ac3f5742c404e767",
+        "cpu": "MIPS64R2-generic",
+        "serial": "a78cf544314b733bd671553d543a4e6c8c4d82e049e958d2af949d0c64dae64e",
+        "init": "78f3993a9ed59e156d1d6411639df82e7b5238b517fc0d263e2e5a1218bc21b7",
+        "ram": "4ed65fc7fa5495867f328aa41153011bdf1788d59e1e309ce01a6997c72497cb"
+      },
+      {
+        "page": 65536,
+        "endian": "le",
+        "kernel": "75d9fdc71277533d37604de5cd9e6be1d6c36426acd6e1e1989276ff17aa08dc",
+        "configuration": "53938e4cda736d2b5ba8f03bd0b15e92e120a2f96a4a9813a4b9b4217674b1d1",
+        "emulator": "48b52f0f16f28252940288d7cd6879fa9d0927b3389c5835b5749de515750a82",
+        "cpu": "MIPS64R2-generic",
+        "serial": "56271664b7e920911b85e7688ab35ad2327453e57227793f86a2bfe9187b1e3d",
+        "init": "5c6f0c35349ccc20d1436d89823dce0b88aacd0d89a850de0acdaf74b69a0abc",
+        "ram": "7d6099800936af97fbcdc086f7d9fdfb85fbae330cd143602dc3d5921de1c87f"
+      }
+    ],
+    "launch_order": "Start the original and wait for R. Rename the prebuilt CLI output onto the same path. Start the new executable and wait for R before releasing either process. Start the wrong-byte control after both exits.",
+    "processes": 72,
+    "per_boot": "section and inplace for o32, n32 and n64 in the kernel's byte order",
+    "observed_exit": {
+      "old": 25,
+      "new": 37,
+      "wrong_byte": 93
+    },
+    "launcher_c_sha256": "6d054ed945096558b57bf01e35fe87df30b01d17d4867fff41c6ad2e13ea7d37",
+    "per_process_result_sha256": "8fca5a6b21af591ff38b4c050f260d1e3bb270866bd1eb4e8bdae3cbf493fc7e"
+  },
+  "filesystem_controls": {
+    "old_new_exit_counts": {
+      "host-direct": [
+        {
+          "old": 25,
+          "new": 1,
+          "runs": 6
+        },
+        {
+          "old": 25,
+          "new": 37,
+          "runs": 5
+        },
+        {
+          "old": 139,
+          "new": 37,
+          "runs": 1
+        }
+      ],
+      "host-cli": [
+        {
+          "old": 25,
+          "new": 37,
+          "runs": 12
+        }
+      ],
+      "host-open-mapping": [
+        {
+          "old": 25,
+          "new": 37,
+          "runs": 12
+        }
+      ],
+      "guest-local": [
+        {
+          "old": 25,
+          "new": 37,
+          "runs": 12
+        }
+      ]
+    },
+    "guest-local": "Guest-local Linux overlayfs with independent rename of the CLI output, QEMU user mode, both processes alive.",
+    "host-direct": "Host os.replace of a direct LLD image on the macOS-to-Docker virtiofs bind mount.",
+    "host-cli": "Host public CLI on the same bind mount.",
+    "host-open-mapping": "Host public CLI on the bind mount with an additional open host mapping.",
+    "earlier_trial": "An earlier host-cli o32-le section trial on the bind mount also saw the old process terminate with signal 11 after the replacement reported readiness. The shared-mount observations varied between trials.",
+    "per_process_result_sha256": "296724d959a494bbaeb1a9366c6d9aa0e60265e052bff064de879991ccca7a7c"
+  },
+  "macos_release_measurement": {
+    "baseline": "600813474e21472c84b9615f7c073b30feea7c7e",
+    "candidate": "e3d094d726251e01e1ca436ed4ddffcd5c6be248",
+    "fork": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+    "workloads_per_sample": 6,
+    "counterbalanced_rounds_per_mode": 64,
+    "method": "Two installations of each binary pair changed positions halfway through the experiment. Every sample checked the whole resulting ELF against the direct link.",
+    "interval": "95% paired four-round block bootstrap, stratified by installation placement",
+    "percent_change": {
+      "section": {
+        "cpu": {
+          "median_pct": -0.12206822496129144,
+          "ci95": [
+            -0.9567275631163552,
+            0.6652864845122064
+          ],
+          "phase_medians": [
+            -0.8462296648541257,
+            0.4894785660648715
+          ]
+        },
+        "wall": {
+          "median_pct": -0.6067980465568057,
+          "ci95": [
+            -2.1019676181711633,
+            1.1101320839854933
+          ],
+          "phase_medians": [
+            -1.0592471206428478,
+            0.1313827906445575
+          ]
+        }
+      },
+      "inplace": {
+        "cpu": {
+          "median_pct": 0.0028583216687971813,
+          "ci95": [
+            -0.7381578051644189,
+            0.6879491527636117
+          ],
+          "phase_medians": [
+            -0.3635606381335921,
+            0.10784277519525487
+          ]
+        },
+        "wall": {
+          "median_pct": -0.07946188912456575,
+          "ci95": [
+            -0.6670834510792867,
+            0.3434686072690596
+          ],
+          "phase_medians": [
+            -0.5021173481185526,
+            -0.03917575048920652
+          ]
+        }
+      }
+    },
+    "raw_sha256": "cb1808b453cac3f02bd81b919a1ad6d1c2837a422696ffb33c0be8845cbaf68c"
+  },
+  "native_release_products": {
+    "reference": "600813474e21472c84b9615f7c073b30feea7c7e",
+    "manifest": "b73afedaceb0e4f5f0cf80711e1bed031cd01f0d260454e4e84bfd2e5f707e9a",
+    "version": 25,
+    "profiles": 652,
+    "elfs": 2120,
+    "objects": 878
+  }
+}
