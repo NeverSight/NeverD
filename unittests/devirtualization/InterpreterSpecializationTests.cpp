@@ -6120,4 +6120,59 @@ TEST(InterpreterSpecialization, TimestampTransitionMatchesCompleteStateOracle) {
 #include "ReturningCallReplayJoinTests.inc"
 #include "ReturningCallStateEffectTests.inc"
 
+TEST(InterpreterSpecialization,
+     FiniteNativeReturnWordSurvivesConditionalAlias) {
+  Provider P;
+  P.add(0x100, {op(NdOp::CALL, reg(0), {constant(0x200)})});
+  P.Code.at(0x100).NativeStackControl = SpecializationNativeStackControl::Call;
+  P.add(0x101, {op(NdOp::COPY, reg(0), {constant(17)})});
+  P.add(0x102, {ret()});
+  P.Code.at(0x102).NativeStackControl =
+      SpecializationNativeStackControl::Return;
+  P.add(0x103, {op(NdOp::COPY, reg(0), {constant(29)})});
+  P.add(0x104, {ret()});
+  P.Code.at(0x104).NativeStackControl =
+      SpecializationNativeStackControl::Return;
+  P.add(0x200, {op(NdOp::COPY, reg(48), {reg(32)}),
+                op(NdOp::INT_SUB, reg(56), {reg(32), constant(8)}),
+                op(NdOp::SELECT, reg(40), {reg(8, 1), reg(48), reg(56)}),
+                op(NdOp::STORE, {}, {reg(40), constant(0x103)}), jump(0x201)});
+  P.add(0x201, {ret()});
+  P.Code.at(0x201).NativeStackControl =
+      SpecializationNativeStackControl::Return;
+
+  auto O = separatedStoreOptions();
+  O.DiscoverControlState = true;
+  O.MaxControlRefinements = 0;
+  O.MaxChainedTransfers = 0;
+  const auto R = specializeInterpreter(P, {0x100}, O);
+  ASSERT_TRUE(R.complete()) << R.Diagnostic;
+  for (uint64_t Root : {0x1008u, 0x2008u})
+    for (uint64_t Alias : {0u, 1u}) {
+      SCOPED_TRACE(Root);
+      SCOPED_TRACE(Alias);
+      WideByteOracle Actual(llvm::endianness::little);
+      Actual.word(reg(32), Root);
+      Actual.word(reg(8, 1), Alias);
+      for (unsigned I = 0; I != 8; ++I)
+        Actual.Memory[Root + I] = 0xa0 + I;
+      Actual.Memory[Root - 16] = 0x55;
+      ASSERT_TRUE(Actual.run(R.Residual)) << Actual.Diagnostic;
+      EXPECT_EQ(Actual.number(reg(0)), Alias ? 29u : 17u);
+      EXPECT_EQ(Actual.Memory.at(Root - 16), Alias ? 0x55u : 3u);
+      EXPECT_EQ(Actual.Memory.at(Root - 8), Alias ? 3u : 1u);
+    }
+
+  auto Narrow = O;
+  Narrow.MaxNativeReturnTargets = 1;
+  const auto TooMany = specializeInterpreter(P, {0x100}, Narrow);
+  EXPECT_FALSE(TooMany.complete());
+  EXPECT_TRUE(TooMany.Residual.Blocks.empty());
+
+  P.Code.at(0x200).Ops[3].Inputs[1] = reg(16);
+  const auto Unbounded = specializeInterpreter(P, {0x100}, O);
+  EXPECT_FALSE(Unbounded.complete());
+  EXPECT_TRUE(Unbounded.Residual.Blocks.empty());
+}
+
 } // namespace
