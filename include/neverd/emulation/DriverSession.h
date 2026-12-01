@@ -209,6 +209,9 @@ struct DriverOptions {
   std::string ServiceName = profile::DefaultServiceName;
   /// Zero selects the preferred PE image base.
   uint64_t LoadAddress = 0;
+  /// Primary guest stack base. A nondefault base must name a page-aligned
+  /// canonical kernel range; callback stacks retain their profile addresses.
+  uint64_t StackBase = profile::StackBase;
   std::vector<DriverRequest> Requests;
   bool Unload = false;
   /// Explicit export availability overrides for this concrete environment.

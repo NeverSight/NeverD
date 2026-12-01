@@ -2515,6 +2515,15 @@ driverOptionsFromScenarioJSON(llvm::StringRef JSON, DriverOptions Base) {
       return Number.takeError();
     Base.LoadAddress = *Number;
   }
+  if (const auto *Address = Object->get(StackBaseField)) {
+    auto Text = Address->getAsString();
+    if (!Text)
+      return invalid("stack_base must be a hexadecimal string");
+    auto Number = hexNumber(*Text, "stack_base");
+    if (!Number)
+      return Number.takeError();
+    Base.StackBase = *Number;
+  }
   if (const auto *Trace = Object->get(TraceMemoryWritesField)) {
     auto Boolean = Trace->getAsBoolean();
     if (!Boolean)

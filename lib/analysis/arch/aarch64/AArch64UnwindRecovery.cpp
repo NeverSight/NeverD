@@ -124,33 +124,70 @@ std::optional<int64_t> add(std::optional<int64_t> Base, int64_t Delta) {
   return Result;
 }
 
-// A known register byte holds one bit identifying its source lane in the
-// signing PC. Zero means unknown; a meet keeps only identical origins.
+// A signed bit index names the original signing PC bit or its complement.
+// Zero denotes unknown. Two separate symbols encode frame-memory literals.
 struct SigningBytes {
-  std::array<uint8_t, kRegisterBytes> Lanes{};
+  static constexpr unsigned Width = kRegisterBytes * CHAR_BIT;
+  static constexpr int8_t One = Width + 1, Zero = -One;
+  std::array<int8_t, Width> Bits{};
   bool operator==(const SigningBytes &) const = default;
 
+  // Frame fragments also retain the literal bits adjacent to a signing bit.
+  // Registers keep their numeric facts in Value::Index.
+  void addConstants(const IndexBits &Index) {
+    for (unsigned I = 0; I < Width; ++I) {
+      if (Bits[I])
+        continue;
+      const uint64_t Mask = uint64_t(1) << I;
+      if (Index.Min & Mask)
+        Bits[I] = One;
+      else if (!(Index.Max & Mask))
+        Bits[I] = Zero;
+    }
+  }
+  void takeConstants(IndexBits &Index) {
+    for (unsigned I = 0; I < Width; ++I) {
+      const uint64_t Mask = uint64_t(1) << I;
+      if (Bits[I] == One)
+        Index.Min |= Mask;
+      else if (Bits[I] == Zero)
+        Index.Max &= ~Mask;
+      else
+        continue;
+      Bits[I] = 0;
+    }
+  }
+  std::optional<unsigned> sourceByte(unsigned Byte) const {
+    const int Start = Bits[Byte * CHAR_BIT] - 1;
+    if (Start < 0 || unsigned(Start) >= Width || Start % CHAR_BIT)
+      return std::nullopt;
+    for (unsigned J = 1; J < CHAR_BIT; ++J)
+      if (Bits[Byte * CHAR_BIT + J] != Start + int(J) + 1)
+        return std::nullopt;
+    return unsigned(Start) / CHAR_BIT;
+  }
   static constexpr SigningBytes identity() {
     SigningBytes Result;
-    for (unsigned I = 0; I < kRegisterBytes; ++I)
-      Result.Lanes[I] = 1u << I;
+    for (unsigned I = 0; I < Width; ++I)
+      Result.Bits[I] = I + 1;
     return Result;
   }
   SigningBytes common(const SigningBytes &Other) const {
     auto Result = *this;
-    for (unsigned I = 0; I < kRegisterBytes; ++I)
-      Result.Lanes[I] &= Other.Lanes[I];
+    for (unsigned I = 0; I < Width; ++I)
+      if (Bits[I] != Other.Bits[I])
+        Result.Bits[I] = 0;
     return Result;
   }
 };
 
 // Compare distances before narrowing them. End addresses could overflow.
 struct FrameOverlap {
-  unsigned CellLane = 0, TransferLane = 0, Count = 0;
+  unsigned CellLane = 0, Count = 0;
 
-  uint64_t cellMask(unsigned BitsPerByte) const {
-    return Count ? llvm::maskTrailingOnes<uint64_t>(Count * BitsPerByte)
-                       << (CellLane * BitsPerByte)
+  uint64_t cellMask() const {
+    return Count ? llvm::maskTrailingOnes<uint64_t>(Count * CHAR_BIT)
+                       << (CellLane * CHAR_BIT)
                  : 0;
   }
 };
@@ -160,18 +197,16 @@ FrameOverlap overlap(int64_t Cell, int64_t Address, unsigned Size) {
   const uint64_t Skip = Cell > Address ? uint64_t(Cell) - Address : 0;
   if (Start >= kRegisterBytes || Skip >= Size)
     return {};
-  return {unsigned(Start), unsigned(Skip),
+  return {unsigned(Start),
           std::min(kRegisterBytes - unsigned(Start), Size - unsigned(Skip))};
 }
 
 // Different signing instructions can reach the same PC. Track the GPRs and
 // frame bytes that match the live LR's signing address on every incoming path.
 struct SigningModifiers {
-  static constexpr uint8_t AllBytes =
-      llvm::maskTrailingOnes<uint8_t>(kRegisterBytes);
   struct Slot {
     int64_t Offset;
-    uint8_t Mask;
+    SigningBytes Contents;
     bool operator==(const Slot &) const = default;
   };
 
@@ -183,7 +218,9 @@ struct SigningModifiers {
   // Keep only partially known or rearranged GPRs outside the full-GPR bitset.
   llvm::SmallVector<std::pair<unsigned, SigningBytes>, 0> Fragments;
 
-  bool hasEvidence() const {
+  // Frame facts may include literal bits. Only a complete identity in a
+  // register or in the active stack can supply an unwind modifier.
+  bool hasFacts() const {
     return Registers || !Slots.empty() || !Fragments.empty();
   }
   SigningBytes registerBytes(unsigned R) const {
@@ -223,75 +260,109 @@ struct SigningModifiers {
     for (unsigned R = 0; R < kLR; ++R)
       setRegister(R, registerBytes(R).common(Other.registerBytes(R)));
   }
+  // Partition physical CFA addresses into aligned words. A narrow store can
+  // split a signing byte across registers; its spill still has exactly the
+  // same bits, including any independently known zeroes or ones.
+  static auto findSlot(auto &Cells, int64_t Base) {
+    return llvm::lower_bound(Cells, Base, [](const Slot &S, int64_t Offset) {
+      return S.Offset < Offset;
+    });
+  }
+  static void visitStack(int64_t At, unsigned Width, auto Visit) {
+    for (unsigned I = 0; I < Width;) {
+      const auto Address = At + I;
+      const unsigned Lane = uint64_t(Address) % kRegisterBytes;
+      const unsigned Count = std::min(kRegisterBytes - Lane, Width - I);
+      Visit(Address - Lane, Lane * CHAR_BIT, I * CHAR_BIT, Count * CHAR_BIT);
+      I += Count;
+    }
+  }
   SigningBytes stackBytes(int64_t At, unsigned Width) const {
     SigningBytes Result;
-    for (const auto &Cell : Slots) {
-      if (Cell.Offset == At && Width == kRegisterBytes && Cell.Mask == AllBytes)
-        return SigningBytes::identity();
-      const auto Span = overlap(Cell.Offset, At, Width);
-      for (unsigned I = 0; I < Span.Count; ++I) {
-        const unsigned Bit = 1u << (Span.CellLane + I);
-        if (Cell.Mask & Bit)
-          Result.Lanes[Span.TransferLane + I] = Bit;
-      }
-    }
+    visitStack(At, Width,
+               [&](int64_t Base, unsigned D, unsigned S, unsigned N) {
+                 auto It = findSlot(Slots, Base);
+                 if (It != Slots.end() && It->Offset == Base)
+                   std::copy_n(It->Contents.Bits.begin() + D, N,
+                               Result.Bits.begin() + S);
+               });
     return Result;
   }
-  uint8_t slotMask(int64_t Offset) const {
-    for (auto &Cell : Slots)
-      if (Cell.Offset == Offset)
-        return Cell.Mask;
-    return 0;
+  void writeStack(int64_t At, unsigned Width, const SigningBytes &Value) {
+    visitStack(At, Width,
+               [&](int64_t Base, unsigned D, unsigned S, unsigned N) {
+                 auto Input = llvm::ArrayRef(Value.Bits).slice(S, N);
+                 if (llvm::all_of(Input, [](int8_t Bit) { return !Bit; }))
+                   return;
+                 auto It = findSlot(Slots, Base);
+                 if (It == Slots.end() || It->Offset != Base)
+                   It = Slots.insert(It, {Base, {}});
+                 llvm::copy(Input, It->Contents.Bits.begin() + D);
+               });
+  }
+  void discardStack(int64_t At, unsigned Width) {
+    llvm::erase_if(Slots, [&](Slot &S) {
+      auto Span = overlap(S.Offset, At, Width);
+      std::fill_n(S.Contents.Bits.begin() + Span.CellLane * CHAR_BIT,
+                  Span.Count * CHAR_BIT, 0);
+      return S.Contents == SigningBytes{};
+    });
+  }
+  void releaseStack(std::optional<int64_t> SP) {
+    llvm::erase_if(Slots, [&](Slot &S) {
+      if (!SP)
+        return true;
+      if (S.Offset >= *SP)
+        return false;
+      const uint64_t Released = uint64_t(*SP) - uint64_t(S.Offset);
+      if (Released >= kRegisterBytes)
+        return true;
+      std::fill_n(S.Contents.Bits.begin(), Released * CHAR_BIT, 0);
+      return S.Contents == SigningBytes{};
+    });
+  }
+  void intersectStack(const SigningModifiers &Other) {
+    llvm::erase_if(Slots, [&](Slot &S) {
+      const auto It = findSlot(Other.Slots, S.Offset);
+      if (It == Other.Slots.end() || It->Offset != S.Offset)
+        return true;
+      S.Contents = S.Contents.common(It->Contents);
+      return S.Contents == SigningBytes{};
+    });
   }
   std::optional<int64_t> completeSlot() const {
-    for (auto &Cell : Slots)
-      if (Cell.Mask == AllBytes)
-        return Cell.Offset;
+    for (const auto &S : Slots) {
+      if (S.Contents == SigningBytes::identity())
+        return S.Offset;
+      for (unsigned I = 0; I < kRegisterBytes; ++I)
+        if (S.Contents.Bits[I * CHAR_BIT] == 1 &&
+            S.Offset + I <= -int(kRegisterBytes) &&
+            stackBytes(S.Offset + I, kRegisterBytes) ==
+                SigningBytes::identity())
+          return S.Offset + I;
+    }
     return std::nullopt;
   }
-  void intersectSlots(auto MaskAt) {
-    for (auto &Cell : Slots)
-      Cell.Mask &= MaskAt(Cell.Offset);
-    llvm::erase_if(Slots, [](const Slot &Cell) { return !Cell.Mask; });
-  }
-  uint8_t recordBytes(int64_t Offset, uint8_t Mask = AllBytes) {
-    for (auto &Cell : Slots)
-      if (Cell.Offset == Offset) {
-        Cell.Mask |= Mask;
-        return Cell.Mask;
-      }
-    Slots.push_back({Offset, Mask});
-    return Mask;
-  }
-
   void storeBytes(int64_t At, int64_t Lower, unsigned Width,
                   const SigningBytes &Source, AArch64FrameAccess *Access) {
-    if (Source == SigningBytes{})
+    writeStack(At, Width, Source);
+    if (!Access ||
+        (Width == kRegisterBytes && Source == SigningBytes::identity()))
       return;
-    if (Width == kRegisterBytes && Source == SigningBytes::identity()) {
-      recordBytes(At);
-      return;
-    }
-    // Each consecutive run from the signing PC maps to one stack-cell base.
-    for (unsigned I = 0; I < Width;) {
-      const unsigned Begin = I++;
-      const unsigned Bit = Source.Lanes[Begin];
-      if (!Bit)
+    for (unsigned I = 0; I < Width; ++I) {
+      const auto Origin = Source.sourceByte(I);
+      if (!Origin)
         continue;
-      const unsigned First = std::countr_zero(Bit);
-      while (I < Width && Source.Lanes[I] == (Bit << (I - Begin)))
-        ++I;
-      const auto Cell = add(At, int(Begin) - int(First));
-      if (!Cell || *Cell < Lower || *Cell > -int(kRegisterBytes))
-        continue;
-      const uint8_t Mask = llvm::maskTrailingOnes<uint8_t>(I - Begin) << First;
-      if (recordBytes(*Cell, Mask) != AllBytes || !Access)
+      const auto Base = add(At, int(I) - int(*Origin));
+      if (!Base || *Base < Lower || *Base > -int(kRegisterBytes) ||
+          Access->CompletedSigningSlot == Base ||
+          stackBytes(*Base, kRegisterBytes) != SigningBytes::identity())
         continue;
       if (Access->CompletedSigningSlot)
         Access->SecondSigningSlotDistance =
-            *Cell - *Access->CompletedSigningSlot;
+            *Base - *Access->CompletedSigningSlot;
       else
-        Access->CompletedSigningSlot = *Cell;
+        Access->CompletedSigningSlot = *Base;
       if (Source == SigningBytes::identity())
         Access->Register = Access->ByteRegister;
     }
@@ -339,32 +410,59 @@ SigningBytes signingBytes(const State &S, unsigned R) {
   return S.Modifiers.registerBytes(R);
 }
 
-SigningBytes
-transferSigningBytes(const State &S,
-                     const neverd::aarch64::RegisterByteTransfer &T) {
-  const auto Input = [&](aarch64_reg Source) {
-    const auto R = reg(Source);
-    return R ? signingBytes(S, *R) : SigningBytes{};
-  };
-  const auto First = Input(T.First), Second = Input(T.Second);
-  SigningBytes Result;
-  using Lane = neverd::aarch64::RegisterByteTransfer::Lane;
-  for (auto [Byte, L] : llvm::enumerate(T.Lanes)) {
-    switch (L.From) {
-    case Lane::First:
-      Result.Lanes[Byte] = First.Lanes[L.Index];
-      break;
-    case Lane::Second:
-      Result.Lanes[Byte] = Second.Lanes[L.Index];
-      break;
-    case Lane::Both:
-      Result.Lanes[Byte] = First.Lanes[L.Index] & Second.Lanes[L.Index];
-      break;
-    case Lane::None:
-      break;
+void transferSigningBits(State &After, const State &Before,
+                         const neverd::aarch64::RegisterBitTransfer &T,
+                         AArch64SigningBitWitness *Witness) {
+  using Transfer = neverd::aarch64::RegisterBitTransfer;
+  constexpr auto Literal = Transfer::Expression::Literal;
+  struct Operand {
+    SigningBytes Signing;
+    IndexBits Index;
+    int symbol(unsigned Bit) const {
+      if (const int Symbol = Signing.Bits[Bit])
+        return Symbol;
+      const uint64_t Mask = uint64_t(1) << Bit;
+      if (Index.Min & Mask)
+        return Literal;
+      return Index.Max & Mask ? 0 : -Literal;
     }
+  };
+  const auto Input = [&](aarch64_reg Source) -> Operand {
+    if (const auto R = reg(Source))
+      return {signingBytes(Before, *R), Before.Registers[*R].Index};
+    if (Source == AARCH64_REG_XZR || Source == AARCH64_REG_WZR)
+      return {{}, IndexBits::constant(0)};
+    return {};
+  };
+  const auto First = Input(T.FirstReg), Second = Input(T.SecondReg);
+  const auto Read = [&](Transfer::Source S) {
+    return S.From == Transfer::First ? First.symbol(S.Index)
+                                     : Second.symbol(S.Index);
+  };
+  SigningBytes Bytes;
+  IndexBits Index = IndexBits::constant(0);
+  for (unsigned I = 0; I < T.Width; ++I) {
+    const auto E = T.bit(I);
+    const auto V = E.evaluate(Read(E.Left), Read(E.Right));
+    const uint64_t Mask = uint64_t(1) << I;
+    if (V.Symbol == Literal)
+      Index.Min |= Mask;
+    if (V.Symbol != -Literal)
+      Index.Max |= Mask;
+    if (!V.Symbol || V.Symbol == Literal || V.Symbol == -Literal)
+      continue;
+    Bytes.Bits[I] = V.Symbol;
+    if (Witness)
+      (V.Witness.From == Transfer::First ? Witness->First : Witness->Second) |=
+          Mask;
   }
-  return Result;
+  const auto Dest = *reg(T.Destination);
+  After.Registers[Dest].Index = Index;
+  if (Dest < kLR) {
+    After.Modifiers.setRegister(Dest, Bytes);
+    if (Witness)
+      Witness->Full = Bytes == SigningBytes::identity();
+  }
 }
 
 SigningModifiers signingModifiers(const State &S) {
@@ -378,8 +476,9 @@ SigningModifiers signingModifiers(const State &S) {
       for (auto It = S.Stack.lower_bound(*SP);
            It != S.Stack.end() && It->first <= -int(kRegisterBytes); ++It)
         if (It->second.CodeAddress == PC)
-          Result.recordBytes(It->first);
-    if (Result.hasEvidence())
+          Result.writeStack(It->first, kRegisterBytes,
+                            SigningBytes::identity());
+    if (Result.hasFacts())
       Result.SigningPCs.assign(1, *PC);
   }
   return Result;
@@ -387,7 +486,7 @@ SigningModifiers signingModifiers(const State &S) {
 
 bool merge(State &A, const State &B) {
   bool Changed = intersect(A.PACM, B.PACM);
-  if (A.Modifiers.hasEvidence() || B.Modifiers.hasEvidence() ||
+  if (A.Modifiers.hasFacts() || B.Modifiers.hasFacts() ||
       A.Registers[kLR].Return != B.Registers[kLR].Return) {
     auto Common = signingModifiers(A);
     const auto Other = signingModifiers(B);
@@ -395,10 +494,8 @@ bool merge(State &A, const State &B) {
       Common = {};
     else
       Common.intersectRegisters(Other);
-    Common.intersectSlots([&](int64_t Offset) {
-      return Common.Key == Other.Key ? Other.slotMask(Offset) : 0;
-    });
-    if (Common.hasEvidence()) {
+    Common.intersectStack(Other);
+    if (Common.hasFacts()) {
       for (va_t PC : Other.SigningPCs) {
         auto It = llvm::lower_bound(Common.SigningPCs, PC);
         if (It == Common.SigningPCs.end() || *It != PC)
@@ -686,12 +783,9 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
   const auto DiscardOverlapping = [&](int64_t Address, unsigned Size) {
     // Partial signing cells are evidence only for subsequent repairs. The
     // unwinder can expose a slot only when every byte matches the live signer.
-    S.Modifiers.intersectSlots([&](int64_t Offset) {
-      return ~overlap(Offset, Address, Size).cellMask(1);
-    });
+    S.Modifiers.discardStack(Address, Size);
     for (auto It = S.Stack.begin(); It != S.Stack.end();) {
-      const uint64_t Mask =
-          overlap(It->first, Address, Size).cellMask(CHAR_BIT);
+      const uint64_t Mask = overlap(It->first, Address, Size).cellMask();
       if (!Mask) {
         ++It;
         continue;
@@ -797,15 +891,6 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
       if (Accesses && (Store || Operand))
         Access = &Accesses->emplace_back(
             AArch64FrameAccess{Store, Slot, Bytes, WholeRegister, Operand});
-      if (Operand && *Operand < kLR &&
-          (Before.Modifiers.hasEvidence() || liveSigningPC(Before))) {
-        if (Store)
-          S.Modifiers.storeBytes(*Slot, *Lower, Bytes,
-                                 signingBytes(Before, *Operand), Access);
-        else
-          S.Modifiers.setRegister(*Operand,
-                                  S.Modifiers.stackBytes(*Slot, Bytes));
-      }
       const auto Transfer = [&](unsigned R, int64_t Offset) {
         if (Store) {
           auto Cell = Before.Registers[R];
@@ -829,6 +914,38 @@ void memory(State &S, const State &Before, const DecodedInsn &I,
         if (Bytes == 2 * kRegisterBytes)
           if (const auto High = add(Slot, kRegisterBytes))
             Transfer(*D + NDArm64ePreservedDCount, *High);
+      }
+      if (!ActiveTransfer ||
+          (!Before.Modifiers.hasFacts() && !liveSigningPC(Before)))
+        continue;
+      if (Store && (Reg == AARCH64_REG_XZR || Reg == AARCH64_REG_WZR)) {
+        SigningBytes Zero;
+        Zero.Bits.fill(SigningBytes::Zero);
+        S.Modifiers.writeStack(*Slot, Bytes, Zero);
+      }
+      if (Operand && *Operand < kLR) {
+        if (Store) {
+          auto Source = signingBytes(Before, *Operand);
+          Source.addConstants(Before.Registers[*Operand].Index);
+          S.Modifiers.storeBytes(*Slot, *Lower, Bytes, Source, Access);
+        } else {
+          auto Loaded = Before.Modifiers.stackBytes(*Slot, Bytes);
+          const unsigned ResultBits =
+              (wide(Reg) ? kRegisterBytes : sizeof(uint32_t)) * CHAR_BIT;
+          const bool Signed =
+              AddressOp ? AddressOp->operation().Signed
+                        : WritebackOp && WritebackOp->operation().Signed;
+          if (Access && Signed)
+            Access->SignExtendedBytes = ResultBits / CHAR_BIT;
+          const auto Fill =
+              Signed ? Loaded.Bits[Bytes * CHAR_BIT - 1] : SigningBytes::Zero;
+          std::fill(Loaded.Bits.begin() + Bytes * CHAR_BIT,
+                    Loaded.Bits.begin() + ResultBits, Fill);
+          std::fill(Loaded.Bits.begin() + ResultBits, Loaded.Bits.end(),
+                    SigningBytes::Zero);
+          Loaded.takeConstants(S.Registers[*Operand].Index);
+          S.Modifiers.setRegister(*Operand, Loaded);
+        }
       }
     }
   }
@@ -920,7 +1037,8 @@ void adjustAddress(Value &Dest, const Value &Base, const cs_aarch64_op &Index,
 
 bool transfer(State &S, const State &Before, Decoder &Decode,
               const DecodedInsn &I, const BinaryImage &Image,
-              llvm::SmallVectorImpl<AArch64FrameAccess> *Accesses) {
+              llvm::SmallVectorImpl<AArch64FrameAccess> *Accesses,
+              AArch64SigningBitWitness *Witness) {
   const auto &D = I.Raw->detail->aarch64;
   const auto Ops = llvm::ArrayRef(D.operands, D.op_count);
   cs_regs Reads, Writes;
@@ -978,22 +1096,6 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
     if (const auto R = reg(Ops.front().reg))
       S.Registers[*R].CodeAddress =
           machORebasedLiteralAddress(Image, Word, I.Addr);
-  if ((I.Raw->alias_id == AARCH64_INS_ALIAS_MOV || I.Id == AARCH64_INS_MOV) &&
-      Ops.size() == 2 && Ops[0].type == AARCH64_OP_REG)
-    if (const auto R = reg(Ops[0].reg); R && *R < kSP) {
-      if (Ops[1].type == AARCH64_OP_IMM)
-        S.Registers[*R].Index = IndexBits::constant(
-            wide(Ops[0].reg) ? uint64_t(Ops[1].imm) : uint32_t(Ops[1].imm));
-      else if (!wide(Ops[0].reg) && Ops[1].type == AARCH64_OP_REG &&
-               !Ops[1].shift.value && Ops[1].ext == AARCH64_EXT_INVALID) {
-        // A W copy zero-extends numeric bits and discards pointer provenance.
-        if (const auto Src = reg(Ops[1].reg)) {
-          const auto Index = Before.Registers[*Src].Index;
-          S.Registers[*R].Index = {uint32_t(Index.Min), uint32_t(Index.Max)};
-        } else if (Ops[1].reg == AARCH64_REG_WZR)
-          S.Registers[*R].Index = IndexBits::constant(0);
-      }
-    }
   if (const auto Copy = neverd::aarch64::fullWidthRegisterTransfer(I)) {
     const auto Dest = *reg(Copy->Destination), First = *reg(Copy->First),
                Second = *reg(Copy->Second);
@@ -1006,10 +1108,8 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
       S.Modifiers.setRegister(
           Dest,
           signingBytes(Before, First).common(signingBytes(Before, Second)));
-  } else if (const auto T = neverd::aarch64::registerByteTransfer(I)) {
-    const auto Dest = *reg(T->Destination);
-    if (Dest < kLR)
-      S.Modifiers.setRegister(Dest, transferSigningBytes(Before, *T));
+  } else if (const auto T = neverd::aarch64::registerBitTransfer(I)) {
+    transferSigningBits(S, Before, *T, Witness);
   }
   const bool Subtract = I.Id == AARCH64_INS_SUB || I.Id == AARCH64_INS_SUBS;
   if ((Subtract || I.Id == AARCH64_INS_ADD || I.Id == AARCH64_INS_ADDS) &&
@@ -1021,16 +1121,14 @@ bool transfer(State &S, const State &Before, Decoder &Decode,
                     Subtract);
   }
   memory(S, Before, I, Accesses);
-  if (S.Modifiers.SigningPCs.empty() && S.Modifiers.hasEvidence())
+  if (S.Modifiers.SigningPCs.empty() && S.Modifiers.hasFacts())
     if (const auto PC = liveSigningPC(S)) {
       S.Modifiers.Key = S.Registers[kLR].Return->Key;
       S.Modifiers.SigningPCs.push_back(*PC);
     }
   if (S.Registers[kSP].StackOffset != Before.Registers[kSP].StackOffset) {
     const auto SP = S.Registers[kSP].StackOffset;
-    llvm::erase_if(S.Modifiers.Slots, [&](const SigningModifiers::Slot &Slot) {
-      return !SP || Slot.Offset < *SP;
-    });
+    S.Modifiers.releaseStack(SP);
     // A released cell cannot re-establish a signing address on reallocation.
     const auto End = SP ? S.Stack.lower_bound(*SP) : S.Stack.end();
     for (auto It = S.Stack.begin(); It != End; ++It) {
@@ -1325,7 +1423,8 @@ llvm::Expected<std::vector<AArch64RecoveredUnwindRow>> recoverImplicitFrame(
     llvm::ArrayRef<va_t> Roots, const AArch64UnwindRecoveryLimits &Limits,
     const AArch64ClassicReturnCFI *Source = nullptr,
     AArch64FrameAccesses *Accesses = nullptr,
-    llvm::SmallVectorImpl<va_t> *UnsignedLRSites = nullptr) {
+    llvm::SmallVectorImpl<va_t> *UnsignedLRSites = nullptr,
+    AArch64SigningBitWitnesses *Witnesses = nullptr) {
   const auto Start = Function.CodeRange.Begin;
   const uint64_t Size = Function.Dwarf ? Function.Dwarf->AddressRange
                                        : Function.Compact->CodeRange.size();
@@ -1438,9 +1537,16 @@ llvm::Expected<std::vector<AArch64RecoveredUnwindRow>> recoverImplicitFrame(
     const auto &Before = *StateAt(Index);
     State After = Before;
     llvm::SmallVector<AArch64FrameAccess, 2> Memory;
-    if (!transfer(After, Before, Decode, I, Image,
-                  Accesses ? &Memory : nullptr))
+    AArch64SigningBitWitness Witness;
+    if (!transfer(After, Before, Decode, I, Image, Accesses ? &Memory : nullptr,
+                  Witnesses ? &Witness : nullptr))
       return fail(kCode);
+    if (Witnesses) {
+      if (Witness.First || Witness.Second)
+        (*Witnesses)[I.Addr] = Witness;
+      else
+        Witnesses->erase(I.Addr);
+    }
     if (Accesses) {
       if (Memory.empty())
         Accesses->erase(I.Addr);
@@ -1802,6 +1908,17 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
                            const AArch64UnwindRecoveryLimits &Limits,
                            AArch64FrameAccesses *Accesses,
                            llvm::SmallVectorImpl<va_t> *UnsignedLRSites) {
+  return recoverDarwinAArch64Unwind(Image, Function, Limits, Accesses,
+                                    UnsignedLRSites, nullptr);
+}
+
+llvm::Expected<std::vector<AArch64RecoveredUnwindRow>>
+recoverDarwinAArch64Unwind(const BinaryImage &Image,
+                           const ExceptionFunction &Function,
+                           const AArch64UnwindRecoveryLimits &Limits,
+                           AArch64FrameAccesses *Accesses,
+                           llvm::SmallVectorImpl<va_t> *UnsignedLRSites,
+                           AArch64SigningBitWitnesses *Witnesses) {
   const auto Range = Function.CodeRange;
   if (!Image.isArm64e() || Range.End <= Range.Begin)
     return fail(kProfile);
@@ -1817,7 +1934,7 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
     const auto Query = queryAArch64UnwindSigning(Image, Function, Range.Begin);
     if (implicitProfile(Image, Function, Query)) {
       auto Rows = recoverImplicitFrame(Image, Function, Roots, Limits, nullptr,
-                                       Accesses, UnsignedLRSites);
+                                       Accesses, UnsignedLRSites, Witnesses);
       if (!Rows || Forwarders.empty())
         return Rows;
       Base = std::move(*Rows);

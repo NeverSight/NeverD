@@ -14,6 +14,8 @@ NEVERD_DRIVER_SESSION_DIAGNOSTIC(
     DirectScheduling,
     "direct driver execution does not support instruction-driven scheduling")
 NEVERD_DRIVER_SESSION_DIAGNOSTIC(
+    DirectStackBase, "direct driver execution requires the profile stack base")
+NEVERD_DRIVER_SESSION_DIAGNOSTIC(
     DirectWriteTrace,
     "direct driver execution requires trace_memory_writes=false")
 NEVERD_DRIVER_SESSION_DIAGNOSTIC(DirectCPUID,
@@ -31,6 +33,10 @@ NEVERD_DRIVER_SESSION_DIAGNOSTIC(MissingSecurityCookie,
                                  "x64 SEH: image has no security cookie")
 NEVERD_DRIVER_SESSION_DIAGNOSTIC(
     StackRange, "guest stack pointer exceeds the invocation stack")
+NEVERD_DRIVER_SESSION_DIAGNOSTIC(
+    StackBase,
+    "driver stack_base must be the profile default or a page-aligned "
+    "canonical kernel range")
 NEVERD_DRIVER_SESSION_DIAGNOSTIC(
     CallbackStack, "driver callback returned with an unbalanced stack")
 NEVERD_DRIVER_SESSION_DIAGNOSTIC(UnsupportedImport, "unsupported import: ")

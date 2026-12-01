@@ -975,7 +975,7 @@ KernelModel::executionProcessContext() const {
     }
     return Context;
   }
-  if (CurrentExecution == profile::StackBase) {
+  if (CurrentExecution == Result.Configuration.StackBase) {
     const uint32_t Process =
         UserRequestContext ? CurrentUserProcessID : SystemProcessID;
     return ExecutionProcessContext{
@@ -1040,8 +1040,8 @@ bool KernelModel::canCatchUserAccess(uint64_t Address, uint64_t Size) const {
       Inherited->second.UserMemoryAuthority;
   return Size && Address < profile::UserProbeLimit &&
          Size <= profile::UserProbeLimit - Address && UserRequestContext &&
-         (CurrentExecution == profile::StackBase || InheritedPermission ||
-          (hasProcessAttachment(CurrentExecution))) &&
+         (CurrentExecution == Result.Configuration.StackBase ||
+          InheritedPermission || (hasProcessAttachment(CurrentExecution))) &&
          CurrentIRQL <= APCLevel;
 }
 

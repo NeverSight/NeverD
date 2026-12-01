@@ -36,7 +36,8 @@ struct MachOSigningJoins {
   llvm::DenseMap<va_t, MachOSigningConsumer> Dispatches{};
   llvm::DenseMap<va_t, llvm::SmallVector<MachOSigningIsland, 1>> Islands{};
   llvm::SmallDenseSet<va_t, 2> SigningPCs{};
-  llvm::SmallDenseSet<uint32_t, 2> RetainedSigningWords{};
+  // A true value identifies a signer proved at the current entry itself.
+  llvm::SmallDenseMap<uint32_t, bool, 2> RetainedSigningWords{};
 };
 
 /// Prove ordinary incoming edges against their own reaching modifier and LR

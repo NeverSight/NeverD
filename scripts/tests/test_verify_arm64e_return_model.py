@@ -87,6 +87,11 @@ class ModelProfileTests(unittest.TestCase):
         legacy = {count: policy["legacy_bodies"]}
         model.check_signing_address_inventory(current)
         model.check_signing_address_inventory(legacy)
+        for label, bodies in policy["archived_inventories"].items():
+            model.check_signing_address_inventory({version: label, count: bodies})
+            for mismatched in (current | {version: label}, current | {count: bodies}):
+                with self.subTest(manifest=mismatched), self.assertRaises(ValueError):
+                    model.check_signing_address_inventory(mismatched)
         for invalid in ({}, {count: current[count]}, {**current, count: legacy[count]},
                         {**legacy, version: None}, {**current, version: policy["profile"]}):
             with self.subTest(manifest=invalid), self.assertRaisesRegex(ValueError, model.CONFIG["bad_inventory"]):

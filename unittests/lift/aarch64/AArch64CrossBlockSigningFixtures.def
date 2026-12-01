@@ -224,6 +224,18 @@ LthirdDone:
  cmp x1, #0
  csel x15, x15, x14, ne
 #endif
+#if defined(CROSS_COMPOSED) || defined(CROSS_COMPOSED_LOST)
+#ifdef CROSS_COMPOSED_LOST
+ and x11, x15, #0xe0000
+#else
+ and x11, x15, #0xf0000
+#endif
+ bic x15, x15, #0xf0000
+ orr x15, x11, x15
+#elif defined(CROSS_COMPOSED_FOREIGN)
+ adr x11, Lleft
+ bfxil x15, x11, #0, #20
+#endif
  add sp, sp, #32
  .cfi_def_cfa_offset 0
  AUTH
@@ -263,6 +275,9 @@ CROSS_BLOCK_CASE(LoopLost, "-DCROSS_LOOP_LOST", 0, 0, -1)
 CROSS_BLOCK_CASE(Always, "-DCROSS_ALWAYS", 7, 3, -1)
 CROSS_BLOCK_CASE(NeverEncoding, "-DCROSS_NV", 7, 3, -1)
 CROSS_BLOCK_CASE(SelectWrong, "-DCROSS_SELECT_WRONG", 0, 0, -1)
+CROSS_BLOCK_CASE(Composed, "-DCROSS_COMPOSED", 7, 3, -1)
+CROSS_BLOCK_CASE(ComposedLost, "-DCROSS_COMPOSED_LOST", 3, 3, -1)
+CROSS_BLOCK_CASE(ComposedForeign, "-DCROSS_COMPOSED_FOREIGN", 3, 3, -1)
 CROSS_BLOCK_CASE(ThirdSelect, "-DCROSS_THIRD_SELECT", 7, 3, -1)
 CROSS_BLOCK_CASE(ThirdSelectLost, "-DCROSS_THIRD_SELECT_LOST", 3, 3, -1)
 CROSS_BLOCK_CASE(HalfRelease, "-DCROSS_HALF_RELEASE", 7, 3, -1)

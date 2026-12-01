@@ -70,8 +70,9 @@ inline constexpr uint64_t DriverSecurityCookie = profile::SecurityCookie;
 /// Strict x64 PE native-subsystem executable profile. LoadAddress zero selects
 /// the preferred base; explicit bases require complete supported relocations.
 /// Reject malformed/truncated metadata and unsupported load-time features.
-llvm::Expected<DriverImage> loadDriverImage(const std::filesystem::path &Path,
-                                            uint64_t MemoryLimit,
-                                            uint64_t LoadAddress = 0);
+llvm::Expected<DriverImage>
+loadDriverImage(const std::filesystem::path &Path, uint64_t MemoryLimit,
+                uint64_t LoadAddress = 0,
+                uint64_t StackBase = profile::StackBase);
 } // namespace neverd::emulation
 #endif
