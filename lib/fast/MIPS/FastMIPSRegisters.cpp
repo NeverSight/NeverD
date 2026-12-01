@@ -1,0 +1,72 @@
+//===- FastMIPSRegisters.cpp - MIPS register cells ------------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The cells the fast route cuts the MIPS register file into, and what the
+/// route needs to know of the machine beside its convention.
+///
+//===----------------------------------------------------------------------===//
+
+#include "../FastRegisters.h"
+
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/lift/MIPS/MIPSRegs.h"
+#include "neverd/loader/BinaryImage.h"
+
+#include <cstdint>
+
+using namespace neverd;
+using namespace neverd::fast;
+
+RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
+  RegisterModel Model;
+  Model.Target = &getTargetRegInfo(Image.Arch);
+  Model.Convention = Image.abiFormat();
+  // The integer registers, the multiply registers and the program counter
+  // lie eight bytes apart whatever their width, a register of four bytes
+  // the first cell of its slot; the floating registers are the low halves
+  // of vector registers of sixteen bytes. The lifter writes the register
+  // that is always zero as the number.
+  const unsigned Width = Model.Target->PointerSize;
+  const uint64_t IntegerEnd = mipsreg::AC0Pending + mipsreg::SlotBytes;
+  Model.Ranges.push_back({0, IntegerEnd, 0, static_cast<uint8_t>(Width)});
+  Model.Ranges.push_back({mipsreg::VectorBase, mipsreg::w(mipsreg::VectorCount),
+                          static_cast<uint32_t>(IntegerEnd / Width), 8});
+  Model.MatchJumpTable = matchMIPSJumpTable;
+  // With registers of four bytes an argument of 64 bits is two of them
+  // and starts at an even one, named or not.
+  Model.PadsArgumentPairs = Width == 4;
+  Model.PadsNamedArgumentPairs = Width == 4;
+  // A call under a condition is lifted as a jump over the call.
+  Model.GuardsInstructions = true;
+  // Every memory access traps on an address that is not aligned, and
+  // every 32-bit operation of a 64-bit machine wants operands that are
+  // words widened with their sign.
+  Model.LeavesOutCheck = [](uint64_t Which) {
+    const auto Id = static_cast<Intrinsic>(Which);
+    return Id == Intrinsic::RequireAligned || Id == Intrinsic::MIPSRequireWord;
+  };
+  Model.LeftOutNote =
+      "The trap of a memory access whose address is not aligned is left "
+      "out, and so is\n// the check that the operands of a 32-bit operation "
+      "are words widened with their\n// sign.";
+  // The result registers are v0 and v1.
+  Model.TemporaryPrefix = "u";
+  // Code that may be loaded anywhere takes every address it needs from
+  // the global offset table.
+  Model.OwnAddressTable = ".got";
+  if (Image.Format == BinaryFormat::ELF) {
+    Model.ProtectorVariable = "__stack_chk_guard";
+    Model.ProtectorFailure = "__stack_chk_fail";
+  }
+  Model.bindConvention();
+  // A function is called with its own address in t9, from which code that
+  // may be loaded anywhere makes the addresses of its data.
+  unsigned Within = 0;
+  Model.locate(mipsreg::T9, Model.EntryAddress, Within);
+  return Model;
+}

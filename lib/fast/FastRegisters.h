@@ -90,6 +90,28 @@ struct RegisterModel {
   /// call puts it on the stack, at the stack pointer the callee starts
   /// with.
   uint32_t LinkRegister = UINT32_MAX;
+  /// The cell of the register a function is called with its own address
+  /// in, where the convention has one; UINT32_MAX where it has none. A
+  /// function nothing jumps back to the start of then starts with that
+  /// register holding its entry.
+  uint32_t EntryAddress = UINT32_MAX;
+  /// The code reaches the image's own code and data through a table of
+  /// addresses, the section named OwnAddressTable, whose slots the loader
+  /// only moves with the image unless it binds one to a symbol: a read of
+  /// such a slot that no import is bound to is the address the file gives
+  /// it. Null where the machine has no such table.
+  const char *OwnAddressTable = nullptr;
+  /// Says of a lifter intrinsic, by its number, that it is a check the
+  /// machine makes at nearly every instruction, as of the alignment of an
+  /// address before each memory access: the text leaves those out and
+  /// says so once, in the words of LeftOutNote, a whole sentence. Null
+  /// where the text writes every check.
+  bool (*LeavesOutCheck)(uint64_t Intrinsic) = nullptr;
+  const char *LeftOutNote = nullptr;
+  /// What the names of the text's own variables start with, before their
+  /// number: a letter no register of the machine is named with a number
+  /// after.
+  const char *TemporaryPrefix = "v";
   /// The cell a caller puts the address of a result in that the result
   /// registers do not hold, where the convention keeps a register of its
   /// own for that; UINT32_MAX where the address is an argument like any
@@ -226,6 +248,7 @@ inline Value jumpTarget(const ValueGraph &Values,
 RegisterModel x86RegisterModel(const BinaryImage &Image);
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
+RegisterModel mipsRegisterModel(const BinaryImage &Image);
 unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
                                  unsigned Size);
 RegisterModel riscvRegisterModel(const BinaryImage &Image);
@@ -235,6 +258,8 @@ bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                            Value Destination, JumpTableShape &Shape);
 bool matchARMJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
+bool matchMIPSJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                        Value Destination, JumpTableShape &Shape);
 bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape);
 IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,

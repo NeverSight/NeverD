@@ -310,6 +310,16 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
       if (Slot.Offset == Offset && Values.node(Slot.V).Size == Size)
         return Slot.V;
   }
+  // An address the image's own table holds, which only moves with the
+  // image.
+  if (TableImage && Space == 0 && Size == Registers.AddressBytes)
+    if (const std::optional<uint64_t> At = Values.asConstant(Address);
+        At && *At >= TableBegin && *At - TableBegin <= TableEnd - TableBegin &&
+        TableEnd - *At >= Size && !(ImportSlots && ImportSlots->count(*At)))
+      if (const std::optional<uint64_t> Bits =
+              unrelocatedBytes(*TableImage, {}, *At, Size, false,
+                               /*Writable=*/true))
+        return Values.constant(*Bits, Size, ValueGraph::IsAddress);
   // A constant the code keeps among its instructions.
   if (LiteralImage && Space == 0)
     if (const std::optional<uint64_t> At = Values.asConstant(Address))
@@ -582,6 +592,12 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Op.NumInputs == 0 || !Op.Inputs[0].isConst())
         return fail("an intrinsic at " + hex(Insn.Address) + " has no name");
       const auto Which = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      // A check the machine makes at nearly every instruction.
+      if (Registers.LeavesOutCheck &&
+          Registers.LeavesOutCheck(Op.Inputs[0].Offset)) {
+        Body->LeavesOutChecks = true;
+        break;
+      }
       llvm::SmallVector<Value, 8> Read;
       for (uint8_t I = 1; I < Op.NumInputs; ++I) {
         const Value V = read(Op.Inputs[I]);
@@ -799,6 +815,10 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   if (Id == Graph->Entry) {
     EntryFacts[Registers.StackPointer] =
         Values.stack(0, Registers.AddressBytes);
+    if (Registers.EntryAddress != UINT32_MAX && Graph->preds(B).empty())
+      EntryFacts[Registers.EntryAddress] = Values.constant(
+          Function->Entry, Registers.cellBytes(Registers.EntryAddress),
+          ValueGraph::IsAddress);
   } else {
     Scratch.clear();
     bool First = true, Pending = false;

@@ -185,6 +185,8 @@ struct FunctionBody {
   /// A pointer's signing, authenticating or stripping was read as the
   /// pointer.
   bool LeavesOutSigning = false;
+  /// A check the register model says the text leaves out was left out.
+  bool LeavesOutChecks = false;
   std::vector<Statement> Statements;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
@@ -195,6 +197,7 @@ struct FunctionBody {
 
   void clear() {
     LeavesOutSigning = false;
+    LeavesOutChecks = false;
     Statements.clear();
     Operands.clear();
     Outs.clear();
@@ -249,6 +252,15 @@ public:
   void setLiterals(const BinaryImage *Image, llvm::ArrayRef<va_t> RelocatedAt) {
     LiteralImage = Image;
     LiteralRelocations = RelocatedAt;
+  }
+
+  /// The image and the bounds of its table of own addresses, for a model
+  /// that has one: a read of a slot of it that no import is bound to is
+  /// the address the file gives the slot.
+  void setOwnAddressTable(const BinaryImage *Image, va_t Begin, va_t End) {
+    TableImage = Image;
+    TableBegin = Begin;
+    TableEnd = End;
   }
 
   /// The entries of the image's functions, by address, and the stubs of
@@ -329,6 +341,9 @@ private:
 
   const CallFacts *Facts = nullptr;
   const llvm::DenseMap<va_t, std::string> *ImportSlots = nullptr;
+  const BinaryImage *TableImage = nullptr;
+  va_t TableBegin = 0;
+  va_t TableEnd = 0;
   const BinaryImage *LiteralImage = nullptr;
   llvm::ArrayRef<va_t> LiteralRelocations;
   const llvm::DenseMap<va_t, std::string> *FunctionEntries = nullptr;

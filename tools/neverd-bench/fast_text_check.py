@@ -70,8 +70,10 @@ class Machine:
 
     def __init__(self, name, arguments, flags=(), vector=None, wide=False,
                  relocations=None, emulator=None, result_address=None,
-                 bits=64, pushed=0):
+                 bits=64, pushed=0, temporary="v"):
         self.name = name
+        # What the names of the text's own variables start with.
+        self.temporary = temporary
         # The bytes a call leaves on the stack: by so much the stack pointer
         # a function starts with is off the stack's alignment.
         self.pushed = pushed
@@ -185,6 +187,61 @@ static void machine_setup_(void) {
   uc_reg_write(uc_, UC_ARM_REG_FPEXC, &control);
 }
 """
+MIPS_EMULATOR = r"""
+#define MACHINE_ARCH UC_ARCH_MIPS
+#define MACHINE_MODE (UC_MODE_MIPS@BITS@ | UC_MODE_LITTLE_ENDIAN)
+static const int arguments_[] = {UC_MIPS_REG_A0, UC_MIPS_REG_A1,
+                                 UC_MIPS_REG_A2, UC_MIPS_REG_A3,
+                                 UC_MIPS_REG_T0, UC_MIPS_REG_T1,
+                                 UC_MIPS_REG_T2, UC_MIPS_REG_T3};
+#define RESULT_REGISTER UC_MIPS_REG_V0
+#define SECOND_REGISTER UC_MIPS_REG_V1
+#define FLOAT_REGISTER UC_MIPS_REG_F0
+#define STACK_REGISTER UC_MIPS_REG_SP
+#define COUNTER_REGISTER UC_MIPS_REG_PC
+#define THREAD_REGISTER UC_MIPS_REG_CP0_USERLOCAL
+#define LINK_REGISTER UC_MIPS_REG_RA
+/* A function is called with its own address in t9. */
+#define MACHINE_ENTER(target)                                                  \
+  do {                                                                         \
+    uint64_t entered_ = (target);                                              \
+    uc_reg_write(uc_, UC_MIPS_REG_T9, &entered_);                              \
+  } while (0)
+/* The text leaves out the traps of an access that is not aligned and of a
+   32-bit operation on a value that is no word widened with its sign. */
+#define MACHINE_LEAVES_OUT_TRAPS 1
+/* The global offset table: the loader moves its first entries with the
+   image and binds the rest to the dynamic symbols from a given one on,
+   without a relocation for either. */
+#define MACHINE_MIPS_GOT 1
+#if @BITS@ == 64
+/* A 64-bit relocation's type is the top byte of its info, its symbol the
+   low half. */
+#define MACHINE_R_TYPE(info) ((unsigned)((info) >> 56))
+#define MACHINE_R_SYM(info) ((unsigned)((info) & 0xffffffffu))
+#endif
+/* The processor runs in the kernel's mode, which maps part of the upper
+   half of the address space onto the lowest half gigabyte: the image goes
+   above that, so that an address up there is no memory, as on the host. */
+#undef IMAGE_AT
+#define IMAGE_AT 0x30000000ULL
+/* The emulator's translator faults on some of the code this machine's
+   exceptions lead it to: a function it faults in is counted and not
+   compared, where any other machine's run is refused. */
+#define MACHINE_TOLERATES_EMULATOR_FAULTS 1
+static void machine_setup_(void) {
+  /* Floating-point instructions run rather than trap. A register is as
+     wide as the machine's. */
+  uint64_t status = 0;
+  uc_reg_read(uc_, UC_MIPS_REG_CP0_STATUS, &status);
+  status |= 1u << 29;
+#if @BITS@ == 64
+  /* The 64-bit convention keeps a double in one floating register. */
+  status |= 1u << 26;
+#endif
+  uc_reg_write(uc_, UC_MIPS_REG_CP0_STATUS, &status);
+}
+"""
 RISCV_EMULATOR = r"""
 #define MACHINE_ARCH UC_ARCH_RISCV
 #define MACHINE_MODE UC_MODE_RISCV@BITS@
@@ -230,9 +287,21 @@ ARM = Machine(
     "ARM", ["r0", "r1", "r2", "r3"], ("n", "z", "c", "v"),
     r"[dsq]\d+(_\d+)?", relocations=(23, 21, 22, 2), emulator=ARM_EMULATOR,
     bits=32)
-# By the ELF header's machine number and the width of its addresses.
+# A relocation of an address carries no addend and may name a symbol; the
+# slots of imports are entries of the global offset table.
+MIPS32EL = Machine(
+    "little-endian MIPS", ["a0", "a1", "a2", "a3"], (),
+    r"[fw]\d+(_\d+)?", relocations=(3, 127, 127, 2), emulator=MIPS_EMULATOR,
+    bits=32, temporary="u")
+MIPS64EL = Machine(
+    "little-endian MIPS", ["a%d" % n for n in range(8)], (),
+    r"[fw]\d+(_\d+)?", relocations=(3, 127, 127, 18), emulator=MIPS_EMULATOR,
+    temporary="u")
+# By the ELF header's machine number and the width of its addresses; a
+# big-endian image has a third part to its key and none of these.
 MACHINES = {(62, 64): X86_64, (183, 64): AARCH64, (243, 64): RISCV64,
-            (243, 32): RISCV32, (40, 32): ARM}
+            (243, 32): RISCV32, (40, 32): ARM, (8, 32): MIPS32EL,
+            (8, 64): MIPS64EL}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"
@@ -443,7 +512,7 @@ def transform(f, names, imports, machine, slots, takes):
                 facts["incoming"] += 1
             pieces.append(tok)
             continue
-        if re.fullmatch(r"v\d+|L_[0-9a-fA-F]+", tok):
+        if re.fullmatch(r"%s\d+|L_[0-9a-fA-F]+" % machine.temporary, tok):
             pieces.append(tok)
             continue
         # The slot the loader binds to an import, and what the slot holds:
@@ -633,7 +702,13 @@ static sigjmp_buf env_;
 /* Why a run ended early: a fault, the end of its time, the routine that
    reports a broken stack guard, or a return to somewhere other than the
    caller, after something overwrote the address the code kept. */
-enum { FAULTED = 1, OUT_OF_TIME = 2, GUARD_BROKEN = 3, RETURNED_ELSEWHERE = 4 };
+enum {
+  FAULTED = 1,
+  OUT_OF_TIME = 2,
+  GUARD_BROKEN = 3,
+  RETURNED_ELSEWHERE = 4,
+  TRAPPED = 5
+};
 static volatile int why_;
 static volatile int emulating_;
 static void on_signal(int sig) {
@@ -770,6 +845,9 @@ static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
 #ifndef MACHINE_ENTRY
 #define MACHINE_ENTRY(target) (target)
 #endif
+#ifdef MACHINE_ENTER
+  MACHINE_ENTER(target);
+#endif
   uc_err err = uc_emu_start(uc_, MACHINE_ENTRY(target), RETURN_AT, 0, 0);
   emulating_ = 0;
   /* The stack is clear again for the next call, wherever this one ended. */
@@ -796,6 +874,11 @@ static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
                       returned
                   ? RETURNED_ELSEWHERE
                   : FAULTED;
+#ifdef MACHINE_LEAVES_OUT_TRAPS
+  /* An exception that is no fault of memory: a trap of the machine. */
+  if (why == FAULTED && err == UC_ERR_EXCEPTION)
+    why = TRAPPED;
+#endif
   if (!why) {
     uc_reg_read(uc_, RESULT_REGISTER, &out[0]);
     uc_reg_read(uc_, SECOND_REGISTER, &out[1]);
@@ -904,6 +987,10 @@ static uint64_t next_(void) {
   return rng_;
 }
 
+#ifdef MACHINE_R_TYPE
+#define R_TYPE(info) MACHINE_R_TYPE(info)
+#define R_SYM(info) MACHINE_R_SYM(info)
+#endif
 #if @BITS@ == 64
 typedef Elf64_Ehdr Ehdr;
 typedef Elf64_Phdr Phdr;
@@ -911,8 +998,10 @@ typedef Elf64_Dyn Dyn;
 typedef Elf64_Sym Sym;
 typedef Elf64_Rela Rela;
 typedef Elf64_Rel Rel;
+#ifndef R_TYPE
 #define R_TYPE(info) ELF64_R_TYPE(info)
 #define R_SYM(info) ELF64_R_SYM(info)
+#endif
 #else
 typedef Elf32_Ehdr Ehdr;
 typedef Elf32_Phdr Phdr;
@@ -934,14 +1023,19 @@ static void relocate_(uint8_t *base, uint64_t offset, uint64_t info,
   const unsigned type = R_TYPE(info);
   word_t *slot = (word_t *)(base + offset);
   if (!has_addend) addend = (int64_t)*slot;
-  if (type == @RELATIVE@) *slot = (word_t)((uint64_t)base + addend);
-  if ((type == @CALL_SLOT@ || type == @DATA_SLOT@ || type == @ABSOLUTE@) &&
+  /* A relative relocation that names a symbol adds the symbol's address
+     in place of the image's. */
+  const int named = type == @RELATIVE@ && R_SYM(info) != 0;
+  if (type == @RELATIVE@ && !named)
+    *slot = (word_t)((uint64_t)base + addend);
+  if ((type == @CALL_SLOT@ || type == @DATA_SLOT@ || type == @ABSOLUTE@ ||
+       named) &&
       symtab) {
     Sym *sym = (Sym *)(base + symtab) + R_SYM(info);
     unsigned kind = ELF64_ST_TYPE(sym->st_info);
     if (sym->st_shndx != SHN_UNDEF && kind != STT_GNU_IFUNC && kind != STT_TLS)
       *slot = (word_t)((uint64_t)base + sym->st_value +
-                       (type == @ABSOLUTE@ ? addend : 0));
+                       (type == @ABSOLUTE@ || named ? addend : 0));
     else if (sym->st_shndx == SHN_UNDEF && type != @CALL_SLOT@ && strtab &&
              !strcmp((char *)base + strtab + sym->st_name,
                      "__stack_chk_guard"))
@@ -992,6 +1086,9 @@ static uint64_t map_image(const char *path) {
   }
   uint64_t rela = 0, relasz = 0, rel = 0, relsz = 0, relr = 0, relrsz = 0,
            jmprel = 0, pltrelsz = 0, pltrel = DT_RELA, symtab = 0, strtab = 0;
+#ifdef MACHINE_MIPS_GOT
+  uint64_t got = 0, got_local = 0, got_symbols = 0, got_first = 0;
+#endif
   for (; dyn && dyn->d_tag != DT_NULL; dyn++) {
     if (dyn->d_tag == DT_RELA) rela = dyn->d_un.d_ptr;
     if (dyn->d_tag == DT_RELASZ) relasz = dyn->d_un.d_val;
@@ -1002,6 +1099,12 @@ static uint64_t map_image(const char *path) {
     if (dyn->d_tag == DT_PLTREL) pltrel = dyn->d_un.d_val;
     if (dyn->d_tag == DT_SYMTAB) symtab = dyn->d_un.d_ptr;
     if (dyn->d_tag == DT_STRTAB) strtab = dyn->d_un.d_ptr;
+#ifdef MACHINE_MIPS_GOT
+    if (dyn->d_tag == DT_PLTGOT) got = dyn->d_un.d_ptr;
+    if (dyn->d_tag == 0x7000000a) got_local = dyn->d_un.d_val;
+    if (dyn->d_tag == 0x70000011) got_symbols = dyn->d_un.d_val;
+    if (dyn->d_tag == 0x70000013) got_first = dyn->d_un.d_val;
+#endif
     if (dyn->d_tag == 36 /* DT_RELR */) relr = dyn->d_un.d_ptr;
     if (dyn->d_tag == 35 /* DT_RELRSZ */) relrsz = dyn->d_un.d_val;
   }
@@ -1022,6 +1125,28 @@ static uint64_t map_image(const char *path) {
       relocate_(base, r->r_offset, r->r_info, 0, 0, symtab, strtab);
     }
   }
+#ifdef MACHINE_MIPS_GOT
+  /* The entries after the two the loader keeps move with the image; the
+     rest are the addresses of the dynamic symbols from got_first on. */
+  if (got && symtab) {
+    word_t *entry = (word_t *)(base + got);
+    for (uint64_t i = 2; i < got_local; i++)
+      entry[i] += (word_t)(uint64_t)base;
+    for (uint64_t i = got_first; i < got_symbols; i++) {
+      Sym *sym = (Sym *)(base + symtab) + i;
+      word_t *slot = &entry[got_local + i - got_first];
+      const char *name = strtab ? (char *)base + strtab + sym->st_name : "";
+      if (sym->st_shndx != SHN_UNDEF)
+        *slot = (word_t)((uint64_t)base + sym->st_value);
+      else if (!strcmp(name, "__stack_chk_guard"))
+        *slot = (word_t)GUARD_AT;
+      else if (!strcmp(name, "__stack_chk_fail"))
+        *slot = (word_t)FAIL_AT;
+      else
+        *slot = (word_t)(FAIL_AT + 0x1000);
+    }
+  }
+#endif
   /* Relative relocations packed as addresses and bitmaps of the words
      after them. */
   word_t *where = 0;
@@ -1218,6 +1343,7 @@ int main(int argc, char **argv) {
 #endif
   unsigned bad = 0, compared = 0, completed = 0, stack_only = 0, alive = 0;
   unsigned out_of_time = 0, unguarded = 0, elsewhere = 0, unwritten = 0;
+  unsigned trapped = 0, emulator_faults = 0;
   for (unsigned fn = 0; fn < count_; fn++) {
     static struct record recs[2][256];
     unsigned got[2] = {0, 0};
@@ -1257,6 +1383,14 @@ int main(int argc, char **argv) {
       if (WIFEXITED(status) && WEXITSTATUS(status) == 5) refused = 2;
       if (WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS) refused = 3;
     }
+#ifdef MACHINE_TOLERATES_EMULATOR_FAULTS
+    /* The emulator's own fault in one function is counted; the function
+       is not compared. */
+    if (refused == 2) {
+      emulator_faults++;
+      continue;
+    }
+#endif
     if (refused) {
       printf(refused == 1 ? "REFUSED the filter that confines the image's "
                             "code could not be installed\n"
@@ -1280,6 +1414,12 @@ int main(int argc, char **argv) {
       compared++;
       if (a->status == OUT_OF_TIME || b->status == OUT_OF_TIME) {
         out_of_time++;
+        continue;
+      }
+      /* A trap the text leaves out, in the code or in what the text
+         called. */
+      if (a->status == TRAPPED || b->status == TRAPPED) {
+        trapped++;
         continue;
       }
       /* The text keeps no return address for a store to overwrite. */
@@ -1353,9 +1493,10 @@ int main(int argc, char **argv) {
          "differing only in a stack address %u; not compared: out of time "
          "%u, a broken guard the text leaves out %u, a return through an "
          "overwritten address %u, a result the function jumped to did not "
-         "write %u\n",
+         "write %u, a trap the text leaves out %u; functions the emulator "
+         "itself faulted in %u\n",
          count_, alive, bad, compared, completed, stack_only, out_of_time,
-         unguarded, elsewhere, unwritten);
+         unguarded, elsewhere, unwritten, trapped, emulator_faults);
   return bad != 0;
 }
 """
@@ -1385,6 +1526,8 @@ def read_elf(path):
     word = "Q" if wide else "I"
     number = struct.unpack_from(order + "H", data, 18)[0]
     machine = (number, 64 if wide else 32)
+    if order == ">":
+        machine += ("big-endian",)
     table = struct.unpack_from(order + word, data, 32 if wide else 28)[0]
     entry, count = struct.unpack_from(order + "HH", data, 54 if wide else 42)
     loads, dynamic = [], None
@@ -1428,6 +1571,23 @@ def read_elf(path):
     # calls: a slot of data is the one a read of the import's address goes
     # through. Tags: DT_RELA 7 and its size 8, DT_REL 17 and 18, DT_JMPREL
     # 23 and its size 2, DT_PLTREL 20 naming the kind of the last.
+    # A MIPS image binds the entries of its global offset table from a
+    # given one on to the dynamic symbols from a given one on, in order.
+    if number == 8 and 0x70000013 in tags and tags.get(3) is not None:
+        first, local = tags[0x70000013], tags.get(0x7000000a, 0)
+        each = 8 if wide else 4
+        for index in range(first, tags.get(0x70000011, first)):
+            if wide:
+                name_at, _, _, section = struct.unpack_from(
+                    order + "IBBH", data, symbols + index * symbol_size)
+            else:
+                name_at, _, _, _, _, section = struct.unpack_from(
+                    order + "IIIBBH", data, symbols + index * symbol_size)
+            if section:
+                continue
+            end = data.index(b"\0", strings + name_at)
+            slots[data[strings + name_at:end].decode("latin-1")] = \
+                tags[3] + (local + index - first) * each
     tables = [(tags.get(7), tags.get(8, 0), True),
               (tags.get(17), tags.get(18, 0), False),
               (tags.get(23), tags.get(2, 0), tags.get(20, 7) == 7)]
@@ -1443,6 +1603,10 @@ def read_elf(path):
                 entry_at + step - (8 if wide else 4))[0] if with_addend else 0
             symbol = info >> 32 if wide else info >> 8
             kind = info & 0xffffffff if wide else info & 0xff
+            if number == 8 and wide:
+                # A 64-bit MIPS relocation keeps its symbol in the low half
+                # of its info and its type in the top byte.
+                symbol, kind = info & 0xffffffff, info >> 56
             if not symbol or addend:
                 continue
             if wide:

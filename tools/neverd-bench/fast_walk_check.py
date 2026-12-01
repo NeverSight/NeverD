@@ -36,10 +36,14 @@ def read_reference(path):
     def finish():
         if entry is None:
             return
-        starts = {number: (addresses[0] if addresses else start)
+        starts = {number: (min(addresses) if addresses else start)
                   for number, (start, addresses, _) in blocks.items()}
         leads = {}
         for start, addresses, successors in blocks.values():
+            # By address: the listing has the instruction of a delay slot
+            # where it runs, among the operations of the transfer that
+            # carries it.
+            addresses.sort()
             for index, address in enumerate(addresses):
                 if index + 1 < len(addresses):
                     leads[address] = {addresses[index + 1]}
@@ -66,7 +70,7 @@ def read_reference(path):
             if m and entry is not None and block is not None:
                 address = int(m.group(1), 16)
                 addresses = blocks[block][1]
-                if not addresses or addresses[-1] != address:
+                if address not in addresses[-2:]:
                     addresses.append(address)
     finish()
     return functions

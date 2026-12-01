@@ -66,6 +66,9 @@ struct ExploredInstruction {
   uint32_t First = 0;
   uint32_t Count = 0;
   uint16_t Size = 0;
+  /// Where in it the instruction of its delay slot starts, for a transfer
+  /// that carries the instruction after it along; zero for any other.
+  uint16_t SlotAt = 0;
   Transfer Leaves = Transfer::None;
   /// Calls a function, directly at Target or through a computed address.
   bool Calls = false;

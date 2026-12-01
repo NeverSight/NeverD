@@ -136,7 +136,7 @@ void FunctionPrinter::type(unsigned Size, bool Signed) {
 void FunctionPrinter::cellName(uint32_t Cell) { Out->append(CellNames[Cell]); }
 
 void FunctionPrinter::temp(uint32_t Number) {
-  Out->push_back('v');
+  Out->append(Registers.TemporaryPrefix);
   decimal(Number);
 }
 

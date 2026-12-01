@@ -101,6 +101,94 @@ std::optional<uint16_t> flagTable(llvm::ArrayRef<LowOp> Guard,
   return Table;
 }
 
+/// What \p Condition holds once \p Guard has run, where that does not
+/// depend on any register or on memory: an instruction whose condition is
+/// written with constants, as a call that always links is, has one answer.
+std::optional<bool> fixedCondition(llvm::ArrayRef<LowOp> Guard,
+                                   const NdVar &Condition) {
+  llvm::SmallVector<std::pair<uint64_t, uint64_t>, 8> Temps;
+  const auto Read = [&](const NdVar &Var) -> std::optional<uint64_t> {
+    const uint64_t Mask =
+        Var.Size >= 8 ? ~uint64_t(0) : (uint64_t(1) << (Var.Size * 8)) - 1;
+    if (Var.isConst())
+      return Var.Offset & Mask;
+    if (Var.isTemp())
+      for (const auto &[Offset, Value] : llvm::reverse(Temps))
+        if (Offset == Var.Offset)
+          return Value & Mask;
+    return std::nullopt;
+  };
+  const auto Signed = [](uint64_t Value, unsigned Size) {
+    const unsigned Shift = 64 - 8 * std::min(Size, 8u);
+    return static_cast<int64_t>(Value << Shift) >> Shift;
+  };
+  for (const LowOp &Op : Guard) {
+    if (!Op.Output.isTemp())
+      continue;
+    // What it computes, where every operand is known; otherwise the value
+    // an earlier operation gave the same place is no longer there.
+    std::optional<uint64_t> Value;
+    const std::optional<uint64_t> A =
+        Op.NumInputs >= 1 ? Read(Op.Inputs[0]) : std::nullopt;
+    const std::optional<uint64_t> B =
+        Op.NumInputs >= 2 ? Read(Op.Inputs[1]) : std::nullopt;
+    const unsigned Size = Op.NumInputs >= 1 ? Op.Inputs[0].Size : 0;
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+      Value = A;
+      break;
+    case NdOp::BOOL_NOT:
+      if (A)
+        Value = !*A;
+      break;
+    case NdOp::BOOL_AND:
+      if (A && B)
+        Value = *A && *B;
+      break;
+    case NdOp::BOOL_OR:
+      if (A && B)
+        Value = *A || *B;
+      break;
+    case NdOp::BOOL_XOR:
+    case NdOp::INT_NOTEQUAL:
+      if (A && B)
+        Value = *A != *B;
+      break;
+    case NdOp::INT_EQUAL:
+      if (A && B)
+        Value = *A == *B;
+      break;
+    case NdOp::INT_LESS:
+      if (A && B)
+        Value = *A < *B;
+      break;
+    case NdOp::INT_LESSEQUAL:
+      if (A && B)
+        Value = *A <= *B;
+      break;
+    case NdOp::INT_SLESS:
+      if (A && B)
+        Value = Signed(*A, Size) < Signed(*B, Size);
+      break;
+    case NdOp::INT_SLESSEQUAL:
+      if (A && B)
+        Value = Signed(*A, Size) <= Signed(*B, Size);
+      break;
+    default:
+      break;
+    }
+    llvm::erase_if(Temps, [&](const auto &Known) {
+      return Known.first == Op.Output.Offset;
+    });
+    if (Value)
+      Temps.emplace_back(Op.Output.Offset, *Value);
+  }
+  if (const std::optional<uint64_t> Holds = Read(Condition);
+      Holds && !Condition.isConst())
+    return *Holds != 0;
+  return std::nullopt;
+}
+
 } // namespace
 
 FunctionExplorer::FunctionExplorer(const BinaryImage &Image,
@@ -320,6 +408,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       ExploredInstruction Insn;
       Insn.Address = Cur;
       Insn.Size = static_cast<uint16_t>(Size);
+      Insn.SlotAt = Unit.HasDelaySlot ? Unit.Head.Size : 0;
       Insn.First = static_cast<uint32_t>(Ops.size());
       const InstructionRelocations Relocations =
           instructionRelocations(Image, DI);
@@ -451,6 +540,35 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               Ops[I].Inputs[0].isConst() && Ops[I].Inputs[0].Offset == Next) {
             Guard = I;
             break;
+          }
+        // A jump over the rest that is never taken, as the lifter writes
+        // a call that links whatever its condition, is no jump; one that
+        // is always taken leaves nothing of the rest to run.
+        if (Guard != End)
+          if (const std::optional<bool> Skips =
+                  fixedCondition(llvm::ArrayRef<LowOp>(Ops).slice(
+                                     Insn.First, Guard - Insn.First),
+                                 Ops[Guard].Inputs[1])) {
+            if (*Skips)
+              for (uint32_t I = Guard; I != End; ++I)
+                Ops[I] = LowOp();
+            else
+              Ops[Guard] = LowOp();
+            Guard = End;
+          }
+        // The same of a jump the instruction ends with: one whose
+        // condition is written with constants always goes, or never.
+        if (Guard == End && Insn.Count != 0 &&
+            Ops[End - 1].Opcode == NdOp::COND_BR && Ops[End - 1].NumInputs == 2)
+          if (const std::optional<bool> Goes = fixedCondition(
+                  llvm::ArrayRef<LowOp>(Ops).slice(Insn.First, Insn.Count - 1),
+                  Ops[End - 1].Inputs[1])) {
+            const NdVar Destination = Ops[End - 1].Inputs[0];
+            Ops[End - 1] = LowOp();
+            if (*Goes) {
+              Ops[End - 1].Opcode = NdOp::BRANCH;
+              Ops[End - 1].addInput(Destination);
+            }
           }
         // Instructions right after one another under one condition, or
         // under its opposite, with the flags as they were, need one test:

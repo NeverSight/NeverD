@@ -32,12 +32,12 @@ std::vector<va_t> neverd::fast::relocatedAddresses(const BinaryImage &Image) {
 std::optional<uint64_t>
 neverd::fast::unrelocatedBytes(const BinaryImage &Image,
                                llvm::ArrayRef<va_t> RelocatedAt, va_t At,
-                               unsigned Bytes, bool AmongCode) {
+                               unsigned Bytes, bool AmongCode, bool Writable) {
   if (Bytes == 0 || Bytes > sizeof(uint64_t))
     return std::nullopt;
   const Segment *Seg = Image.getSegmentFor(At);
-  if (!Seg || Seg->isWritable() || (AmongCode && !Seg->isExecutable()) ||
-      At - Seg->VA > Seg->Data.size() ||
+  if (!Seg || (Seg->isWritable() && !Writable) ||
+      (AmongCode && !Seg->isExecutable()) || At - Seg->VA > Seg->Data.size() ||
       Bytes > Seg->Data.size() - (At - Seg->VA))
     return std::nullopt;
   // A relocation writes no more than a register holds.

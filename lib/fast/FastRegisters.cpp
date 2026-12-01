@@ -78,6 +78,9 @@ RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
     return aarch64RegisterModel(Image);
   case Arch::ARM:
     return armRegisterModel(Image);
+  case Arch::MIPS32EL:
+  case Arch::MIPS64EL:
+    return mipsRegisterModel(Image);
   case Arch::RISCV32:
   case Arch::RISCV32D:
   case Arch::RISCV64:

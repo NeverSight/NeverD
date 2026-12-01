@@ -37,12 +37,14 @@ std::vector<va_t> relocatedAddresses(const BinaryImage &Image);
 /// writes nothing over them when it relocates the image. \p RelocatedAt
 /// holds every address it writes at, ascending. With \p AmongCode set the
 /// segment must also be executable, as the constants are that a compiler
-/// keeps among the instructions that read them. Nothing where that does
-/// not hold.
+/// keeps among the instructions that read them. With \p Writable set the
+/// segment may be writable: the caller knows that nothing but the loader
+/// writes there. Nothing where that does not hold.
 std::optional<uint64_t> unrelocatedBytes(const BinaryImage &Image,
                                          llvm::ArrayRef<va_t> RelocatedAt,
                                          va_t At, unsigned Bytes,
-                                         bool AmongCode = false);
+                                         bool AmongCode = false,
+                                         bool Writable = false);
 
 } // namespace fast
 } // namespace neverd

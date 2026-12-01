@@ -116,6 +116,11 @@ public:
     Evaluator.setImportSlots(&Names.Imports);
     if (Registers.ReadsLiteralsAmongCode)
       Evaluator.setLiterals(&Image, Names.RelocatedAt);
+    if (Registers.OwnAddressTable)
+      if (const Section *Table =
+              Image.getSectionByName(Registers.OwnAddressTable))
+        Evaluator.setOwnAddressTable(&Image, Table->VA,
+                                     Table->VA + Table->Size);
     Evaluator.setOtherFunctions(&Names.Functions, Names.ImportStubs);
     Explorer.setUnfollowedRegisters(Registers.UnfollowedBegin,
                                     Registers.UnfollowedEnd);
@@ -147,6 +152,7 @@ public:
 
   const ExploredFunction &function() const { return Function; }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
+  bool leavesOutChecks() const { return Body.LeavesOutChecks; }
 
 private:
   const BinaryImage &Image;
@@ -195,8 +201,9 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
     // know: the function is walked again from its start with that said.
     const size_t Known = EndingCalls.size();
     for (const Statement &S : Body.Statements)
-      if (S.Kind == StatementKind::Call && S.A == NoValue && !S.ThroughSlot &&
-          !S.NeverReturns && Explorer.neverReturnsFrom(S.Target))
+      if (S.Kind == StatementKind::Call && S.A == NoValue && !S.NeverReturns &&
+          (S.ThroughSlot ? Explorer.neverReturnsThrough(S.Target)
+                         : Explorer.neverReturnsFrom(S.Target)))
         EndingCalls.push_back(S.Address);
     if (EndingCalls.size() != Known) {
       llvm::sort(EndingCalls);
@@ -545,68 +552,80 @@ void Worker::walk(std::string &Text) const {
         return &Targets;
     return nullptr;
   };
+  // A line for the instruction at \p Address. Where it carries the
+  // instruction of its delay slot along, \p Slot bytes on, the two are
+  // written in the order of their addresses: the first runs on into the
+  // second, and the transfer is the second's.
+  const auto Line = [&](va_t Address, unsigned Slot, const std::string &Rest) {
+    if (Slot != 0) {
+      Text += "I " + llvm::utohexstr(Address) + " N - " +
+              llvm::utohexstr(Address + Slot) + " -\n";
+      Address += Slot;
+    }
+    Text += "I " + llvm::utohexstr(Address) + " " + Rest + "\n";
+  };
   // A machine instruction that runs under a condition, at \p Address, of
   // which \p Part is what runs: it leads past itself where the condition
   // fails, and wherever that part leads on its own. A jump the walk gave
   // the part, to the next part that runs with it, is not the machine's.
-  const auto Conditional = [&](va_t Address, const ExploredInstruction &Part) {
+  const auto Conditional = [&](va_t Address, unsigned Slot,
+                               const ExploredInstruction &Part) {
     const std::string Next = llvm::utohexstr(Part.Address + Part.Size);
-    Text += "I " + llvm::utohexstr(Address) + " ";
+    std::string Rest;
     const std::vector<va_t> *Table =
         Part.Leaves == Transfer::IndirectJump ? Cases(Part.Address) : nullptr;
     if (Table) {
-      Text += "X - " + Next + " - table";
+      Rest = "X - " + Next + " - table";
       for (va_t Target : *Table)
-        Text += " " + llvm::utohexstr(Target);
-      Text += " " + Next;
+        Rest += " " + llvm::utohexstr(Target);
+      Rest += " " + Next;
     } else if ((Part.Leaves == Transfer::Jump ||
                 Part.Leaves == Transfer::ConditionalJump) &&
                !Part.Threaded && Part.Target != InvalidVA) {
-      Text += "C " + llvm::utohexstr(Part.Target) + " " + Next +
-              (Part.LeavesFunction ? " L" : " -");
+      Rest = "C " + llvm::utohexstr(Part.Target) + " " + Next +
+             (Part.LeavesFunction ? " L" : " -");
     } else {
-      Text += "N - " + Next + (Part.Calls ? " c" : " -");
+      Rest = "N - " + Next + (Part.Calls ? " c" : " -");
     }
-    Text += "\n";
+    Line(Address, Slot, Rest);
   };
   for (size_t I = 0; I != Function.Instructions.size(); ++I) {
     const ExploredInstruction &Insn = Function.Instructions[I];
     if (Insn.GuardsNext && I + 1 != Function.Instructions.size()) {
       // One machine instruction in two parts.
-      Conditional(Insn.Address, Function.Instructions[++I]);
+      Conditional(Insn.Address, Insn.SlotAt, Function.Instructions[++I]);
       continue;
     }
     if (Insn.Joined) {
-      Conditional(Insn.Address, Insn);
+      Conditional(Insn.Address, Insn.SlotAt, Insn);
       continue;
     }
-    Text += "I " + llvm::utohexstr(Insn.Address) + " ";
-    Text += "NJCXRS"[static_cast<unsigned>(Insn.Leaves)];
-    Text += " " +
+    std::string Rest(1, "NJCXRS"[static_cast<unsigned>(Insn.Leaves)]);
+    Rest += " " +
             (Insn.Target == InvalidVA ? std::string("-")
                                       : llvm::utohexstr(Insn.Target)) +
             " " + llvm::utohexstr(Insn.Address + Insn.Size) + " ";
-    const size_t Marks = Text.size();
+    const size_t Marks = Rest.size();
     if (Insn.Calls)
-      Text += 'c';
+      Rest += 'c';
     if (Insn.CallNeverReturns)
-      Text += 'K';
+      Rest += 'K';
     if (Insn.LeavesFunction)
-      Text += 'L';
+      Rest += 'L';
     if (Insn.FallsIntoEntry)
-      Text += 'F';
-    if (Text.size() == Marks)
-      Text += '-';
+      Rest += 'F';
+    if (Rest.size() == Marks)
+      Rest += '-';
     if (Insn.Leaves == Transfer::IndirectJump) {
       if (const std::vector<va_t> *Table = Cases(Insn.Address)) {
-        Text += " table";
+        Rest += " table";
         for (va_t Target : *Table)
-          Text += " " + llvm::utohexstr(Target);
+          Rest += " " + llvm::utohexstr(Target);
       } else {
-        Text += " tail";
+        Rest += " tail";
       }
     }
-    Text += "\n";
+    Line(Insn.Address, Insn.SlotAt, Rest);
   }
 }
 
@@ -647,6 +666,8 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
       {Arch::X64, "x86-64", BinaryFormat::COFF, "PE"},
       {Arch::AArch64, "AArch64", BinaryFormat::ELF, "ELF"},
       {Arch::ARM, "ARM", BinaryFormat::ELF, "ELF"},
+      {Arch::MIPS32EL, "little-endian MIPS", BinaryFormat::ELF, "ELF"},
+      {Arch::MIPS64EL, "little-endian MIPS", BinaryFormat::ELF, "ELF"},
       {Arch::RISCV32, "RISC-V", BinaryFormat::ELF, "ELF"},
       {Arch::RISCV32D, "RISC-V", BinaryFormat::ELF, "ELF"},
       {Arch::RISCV64, "RISC-V", BinaryFormat::ELF, "ELF"},
@@ -1029,7 +1050,7 @@ llvm::Error run(const BinaryImage &Image,
   std::vector<std::string> Text(Count);
   std::atomic<size_t> LeftOut{0};
   std::atomic<uint64_t> Instructions{0}, Operations{0};
-  std::atomic<bool> Signing{false};
+  std::atomic<bool> Signing{false}, Checks{false};
   parallelForEachWeighted(
       Weight,
       [&](auto Claim, size_t Total) {
@@ -1052,6 +1073,8 @@ llvm::Error run(const BinaryImage &Image,
           Ops += W.function().Ops.size();
           if (W.leavesOutSigning())
             Signing.store(true, std::memory_order_relaxed);
+          if (W.leavesOutChecks())
+            Checks.store(true, std::memory_order_relaxed);
           if (Walk)
             W.walk(Text[I]);
           else
@@ -1071,7 +1094,9 @@ llvm::Error run(const BinaryImage &Image,
                             "is signed, authenticated or stripped\n// is "
                             "written as the pointer.\n"
                           : "")
-       << "\n";
+       << (Checks.load() ? "// " : "")
+       << (Checks.load() ? Registers.LeftOutNote : "")
+       << (Checks.load() ? "\n" : "") << "\n";
   for (const std::string &Function : Text)
     OS << Function;
   if (Stats) {

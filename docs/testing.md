@@ -16040,11 +16040,16 @@ an image of ARM and Thumb code: a call and what it keeps, instructions under
 opposite conditions and under one condition as one test, a return under a
 condition, a constant and a jump table kept among the code, the padding
 before a named argument of two registers, a shift count that may reach the
-width, and a register pushed only for the room.
+width, and a register pushed only for the room. `FastMIPSTests.cpp` covers
+an image of little-endian 32-bit MIPS code: the instruction after a transfer,
+the text's own variables beside `v0` and `v1`, an address read from the
+global offset table through `t9` and `gp`, a call that links under a
+condition and one that always links, and the alignment traps left out with
+their note.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|RISCV)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|RISCV)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
@@ -16112,8 +16117,9 @@ tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
 The machine code of an x86-64 image runs on the processor. That of an
-AArch64, ARM or RISC-V image runs in the Unicorn emulator, where a function of
-Thumb code is entered as such when the image has a symbol for it, and so does
+AArch64, ARM, little-endian MIPS or RISC-V image runs in the Unicorn emulator,
+where a function of Thumb code is entered as such when the image has a symbol
+for it and a MIPS function is entered with its address in `t9`, and so does
 that of an x86-64 image with
 `--emulate`, which checks the emulated run against the native one. The
 emulator is the one the semantic tests build:
@@ -16140,6 +16146,13 @@ nor is the result of a function the text leaves through where that function
 wrote none into a register that also carries the first argument. The summary
 counts each kind, so a rise in one shows. A new architecture needs its entry
 in the script's table of machines before its text can be run.
+
+On MIPS the summary also counts trials that ended in a trap the text leaves
+out, which are not compared, and functions the emulator's own translator
+faulted in, which are not compared either; on any other machine a fault of
+the emulator itself refuses the run. The MIPS image is mapped above the half
+gigabyte that the processor's kernel mode would let the upper half of the
+address space alias.
 
 The summary gives the functions run, those with at least one trial completed
 on both sides, and those disagreeing. A trial in which both sides fault

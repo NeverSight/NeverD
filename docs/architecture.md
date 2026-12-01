@@ -15308,8 +15308,8 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked AArch64, 32-bit ARM or RISC-V
-ELF image, for reading; other architectures, other formats and relocatable
+linked x86-64 ELF or PE image, or of a linked AArch64, 32-bit ARM,
+little-endian MIPS or RISC-V ELF image, for reading; other architectures, other formats and relocatable
 objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
@@ -15335,8 +15335,8 @@ widths. `lib/fast` owns everything after LowIR, and
 
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
-file cut into cells as wide as its registers, four bytes on 32-bit ARM and
-32-bit RISC-V and eight elsewhere, bound to the convention of `TargetRegInfo`, with the
+file cut into cells as wide as its registers, four bytes on 32-bit ARM,
+32-bit MIPS and 32-bit RISC-V and eight elsewhere, bound to the convention of `TargetRegInfo`, with the
 link register where a call leaves its return address in one and the register
 that carries the address of a result where the convention keeps one for that
 (AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
@@ -15374,6 +15374,25 @@ an even one, named or not, so a function's heading and the calls of it leave
 out an odd register it does not read below one it does; and that a store of
 an argument, as passed, into a frame slot nothing reads is no read of the
 argument, since compilers push a register for the room alone.
+
+Little-endian MIPS, of 32-bit and of 64-bit code, adds four facts to its
+model. A function is called with its own address in `t9`, which it makes
+`gp` from: where nothing jumps back to a function's first block, that block
+starts with `t9` holding the entry, an address. The code takes every other
+address from the global offset table: a read of a slot of the section `.got`
+that no import is bound to is the address the file gives the slot, which the
+loader only moves with the image. Every memory access traps on an address
+that is not aligned, and every 32-bit operation of 64-bit code wants words
+widened with their sign; the lifter writes those checks at each instruction,
+and the text leaves them out and says so once in its heading, as a model's
+`LeavesOutCheck` and `LeftOutNote` tell it. And the result registers are
+`v0` and `v1`, so the text's own variables are `u1`, `u2` and on. A transfer
+carries the instruction after it along: the decoder gives both as one unit,
+lifted in the order they run, and the walk keeps where the second starts. A
+call that links under a condition is lifted, like an ARM conditional
+instruction, as a jump over the call; a condition written with constants, as
+of the call that always links, is no test, in a guard and in the jump an
+instruction ends with.
 
 A shift by a count that is not known to be less than the width C computes in
 is written with a test of the count first, on every architecture: C leaves

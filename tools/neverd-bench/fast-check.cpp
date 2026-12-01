@@ -25,6 +25,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/fast/FastDecompile.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/libc/LibCNames.h"
@@ -119,7 +120,9 @@ private:
   /// \p Bits as an address in the middle of the image's writable memory,
   /// where the emulator lets a block read and write.
   uint64_t pointer(uint64_t Bits) const {
-    return WritableBase + WritableSpan / 4 + Bits % (WritableSpan / 2);
+    // Aligned, as a machine that traps on other addresses needs them.
+    return (WritableBase + WritableSpan / 4 + Bits % (WritableSpan / 2)) &
+           ~uint64_t(7);
   }
   uint8_t initialByte(uint64_t Address) const {
     return static_cast<uint8_t>(mix(Seed ^ Address ^ 0xABCDEF) >> 17);
@@ -403,6 +406,16 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
       const LowOp &Op = Function.Ops[K];
       switch (Op.Opcode) {
       case NdOp::INTRINSIC:
+        // A check the route leaves out for this machine: the emulator
+        // carries it out, and a trial it fails in compares nothing.
+        if (Registers.LeavesOutCheck && Op.NumInputs >= 1 &&
+            Op.Inputs[0].isConst() &&
+            Registers.LeavesOutCheck(Op.Inputs[0].Offset)) {
+          if (!Emulator.step(Op))
+            return SkipFor("a check the text leaves out fails");
+          break;
+        }
+        [[fallthrough]];
       case NdOp::ATOMIC_XCHG:
       case NdOp::ATOMIC_ADD:
       case NdOp::ATOMIC_CMPXCHG:
