@@ -26,6 +26,7 @@ unsigned FunctionFlow::track(uint32_t Cell) {
       Tracked.push_back(Cell);
     } else {
       Index = Untracked;
+      Overflowed.push_back(Cell);
     }
   }
   return Index;
@@ -36,15 +37,27 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
   // at least the ones it names.
   ArgumentShape Shape;
   bool Later = false;
-  if (Facts && S.A == NoValue) {
-    if (const CalleeFacts *Callee = Facts->find(S.Target, S.ThroughSlot)) {
-      if (!Callee->Variadic)
-        return Callee->Arguments;
-      Shape = Callee->Arguments;
-    } else {
-      Later = !S.ThroughSlot && Facts->Later && Facts->Later->count(S.Target);
-    }
+  // The address of a result: a callee whose body was read says whether it
+  // takes one. Of any other, a register the block set for the call and
+  // nothing else read is passed; one whose facts are still to come reads
+  // whatever the block set.
+  bool AddressKnown = false;
+  const CalleeFacts *Callee =
+      Facts && S.A == NoValue ? Facts->find(S.Target, S.ThroughSlot) : nullptr;
+  if (Facts && S.A == NoValue && !Callee)
+    Later = !S.ThroughSlot && Facts->Later && Facts->Later->count(S.Target);
+  if (Callee && Callee->ResultAddressKnown)
+    AddressKnown = true;
+  const bool Address = AddressKnown ? Callee->Arguments.ResultAddress
+                       : Later      ? (S.ResultAddress & AddressWritten) != 0
+                                    : (S.ResultAddress & AddressUnread) != 0;
+  if (Callee && Callee->ArgumentsKnown) {
+    Shape = Callee->Arguments;
+    Shape.ResultAddress = Address;
+    if (!Callee->Variadic)
+      return Shape;
   }
+  Shape.ResultAddress = Address;
   // Otherwise the cells set for it. The leading cells the block wrote
   // are. So is a value the block wrote to an argument cell and nothing
   // read before the call: no other path leaves the block between the two,
@@ -96,13 +109,25 @@ uint16_t FunctionFlow::passed(const Statement &S) const {
     return Set;
   const uint16_t Counted = listed(S);
   // A callee with known parameters reads those and no more.
-  return Callee && !Callee->Variadic ? Counted : Counted | Set;
+  return Callee && Callee->ArgumentsKnown && !Callee->Variadic ? Counted
+                                                               : Counted | Set;
+}
+
+bool FunctionFlow::forwardsResultAddress(const Statement &S) const {
+  // As forwarded(): neither the block nor any path to it wrote the cell.
+  if (!(S.ResultAddress & AddressInherited))
+    return false;
+  const uint8_t Index = CellIndex[Registers.ResultAddress];
+  return Index == Unread ||
+         (Index != Untracked && !((WrittenIn[S.Block] >> Index) & 1));
 }
 
 ArgumentShape FunctionFlow::parameters(const FunctionGraph &Graph) const {
   ArgumentShape Shape;
   if (Graph.Entry == NoBlock)
     return Shape;
+  Shape.ResultAddress = Registers.ResultAddress != UINT32_MAX &&
+                        liveIn(Graph.Entry, Registers.ResultAddress);
   for (unsigned I = 0; I < Registers.IntegerArguments.size(); ++I)
     if (liveIn(Graph.Entry, Registers.IntegerArguments[I]))
       Shape.Integers = I + 1;
@@ -137,20 +162,30 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
 
 bool FunctionFlow::returnsInteger(const Statement &S) const {
   return Registers.IntegerResult != UINT32_MAX &&
-         writtenBefore(S.Block, Registers.IntegerResult);
+         writtenBefore(S.Block, Registers.IntegerResult) && !returnsFloat(S);
 }
 
 bool FunctionFlow::returnsFloat(const Statement &S) const {
-  return Registers.FloatResult != UINT32_MAX &&
-         writtenBefore(S.Block, Registers.FloatResult);
+  if (Registers.FloatResult == UINT32_MAX ||
+      !writtenBefore(S.Block, Registers.FloatResult))
+    return false;
+  if (Registers.IntegerResult == UINT32_MAX ||
+      !writtenBefore(S.Block, Registers.IntegerResult))
+    return true;
+  return FloatUnread[S.Block] && !IntegerUnread[S.Block];
 }
 
 void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
                            const CallFacts *Known) {
   Facts = Known;
+  // Every cell the function before this one gave a place, or found no
+  // place for, starts again as unread.
   for (uint32_t Cell : Tracked)
     CellIndex[Cell] = Unread;
+  for (uint32_t Cell : Overflowed)
+    CellIndex[Cell] = Unread;
   Tracked.clear();
+  Overflowed.clear();
   CellIndex.resize(Registers.CellCount, Unread);
 
   // Nodes are made after their operands, so one pass in order gives each
@@ -238,6 +273,38 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     }
   }
 
+  // What the result cells hold where a block ends: what an instruction
+  // wrote and nothing read since. For the integer one on some path, from
+  // nowhere; for the floating one on every path, from everywhere but where
+  // the function starts and where unwinding enters it.
+  auto StillUnread = [](uint8_t Use, bool In) {
+    if (Use & ResultWritten)
+      return !(Use & ResultReadSince);
+    return !(Use & ResultLeftByCall) && In && !(Use & ResultReadFirst);
+  };
+  IntegerUnread.assign(Blocks, 0);
+  FloatUnread.assign(Blocks, 1);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (uint32_t Id : Graph.Order) {
+      const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
+      bool Integer = false;
+      bool Float = Id != Graph.Entry && !Preds.empty();
+      for (uint32_t Pred : Preds) {
+        Integer |= IntegerUnread[Pred] != 0;
+        Float &= FloatUnread[Pred] != 0;
+      }
+      const BlockBody &B = Body.Blocks[Id];
+      const uint8_t IntegerOut = StillUnread(B.ResultUses[0], Integer);
+      const uint8_t FloatOut = StillUnread(B.ResultUses[1], Float);
+      if (IntegerOut != IntegerUnread[Id] || FloatOut != FloatUnread[Id]) {
+        IntegerUnread[Id] = IntegerOut;
+        FloatUnread[Id] = FloatOut;
+        Changed = true;
+      }
+    }
+  }
+
   // Set for a call on every path: forward, to a fixed point, from all
   // set everywhere but where the function starts and where unwinding
   // enters it.
@@ -271,6 +338,18 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
 
   LiveOut.assign(Blocks, 0);
   LiveIn.assign(Blocks, 0);
+  Last.assign(Blocks, 0);
+  for (uint32_t Id : Graph.Order) {
+    bool Followed = false;
+    Graph.forEachSuccessor(Graph.Blocks[Id],
+                           [&](uint32_t) { Followed = true; });
+    const llvm::ArrayRef<Statement> Statements =
+        Body.statements(Body.Blocks[Id]);
+    Last[Id] =
+        !Followed && !(!Statements.empty() &&
+                       Statements.back().Kind == StatementKind::ComputedJump &&
+                       Statements.back().Jump == JumpKind::Unresolved);
+  }
   for (bool Changed = true; Changed;) {
     Changed = false;
     for (uint32_t Id : llvm::reverse(Graph.Order)) {

@@ -48,12 +48,17 @@ public:
   /// that hold what the function itself was passed there: integer positions
   /// from bit 0, floating ones from bit 8.
   uint16_t forwarded(const Statement &S) const;
+  /// Whether the transfer \p S passes on the address of a result the
+  /// function itself was passed, in the register kept for it.
+  bool forwardsResultAddress(const Statement &S) const;
 
-  /// Whether a later block may read \p Cell as \p Block left it.
+  /// Whether a later block may read \p Cell as \p Block left it. A cell
+  /// the masks have no bit for may be read by any block that follows; no
+  /// block follows one the function leaves through.
   bool liveOut(uint32_t Block, uint32_t Cell) const {
     const uint8_t Index = CellIndex[Cell];
     if (Index == Untracked)
-      return true;
+      return !Last[Block];
     return Index != Unread && (LiveOut[Block] >> Index) & 1;
   }
   /// Whether \p Block, or a block after it, reads \p Cell as it stands
@@ -90,7 +95,11 @@ public:
   /// The arguments statement \p S passes.
   ArgumentShape arguments(const Statement &S) const;
   /// Whether the return \p S gives back the integer result cell's value,
-  /// and whether the floating one's.
+  /// and whether the floating one's. Where the function wrote both, the
+  /// floating one is the result when every path left in it what an
+  /// instruction wrote and nothing read since, and no path left the like
+  /// in the integer one: a register written to be read again was a place
+  /// to work in.
   bool returnsInteger(const Statement &S) const;
   bool returnsFloat(const Statement &S) const;
 
@@ -111,7 +120,13 @@ public:
   void forEachUse(const FunctionBody &Body, const Statement &S, Fn Visit,
                   bool Written = false) const {
     const llvm::ArrayRef<Value> Operands = Body.operands(S);
-    const auto Passed = [&] { return Written ? listed(S) : passed(S); };
+    const auto Passed = [&] {
+      // The address of the result, where the transfer passes one.
+      if (Registers.ResultAddress != UINT32_MAX && arguments(S).ResultAddress)
+        Visit(Operands[Registers.IntegerArguments.size() +
+                       Registers.FloatArguments.size()]);
+      return Written ? listed(S) : passed(S);
+    };
     switch (S.Kind) {
     case StatementKind::Store:
       Visit(S.A);
@@ -169,11 +184,20 @@ private:
   /// incoming value, or Untracked when the masks have no bit left for it.
   std::vector<uint8_t> CellIndex;
   std::vector<uint32_t> Tracked;
+  /// The cells the masks had no bit left for.
+  std::vector<uint32_t> Overflowed;
   std::vector<uint64_t> Leaves;
   std::vector<uint64_t> LiveOut;
   std::vector<uint64_t> LiveIn;
+  /// By block: nothing of the function runs after it.
+  std::vector<uint8_t> Last;
   std::vector<uint64_t> WrittenOut;
   std::vector<uint64_t> WrittenIn;
+  /// By block, where it ends: whether on some path the integer result cell
+  /// holds what an instruction wrote and nothing read since, and whether
+  /// on every path the floating one does.
+  std::vector<uint8_t> IntegerUnread;
+  std::vector<uint8_t> FloatUnread;
   /// By block: the argument positions whose cell every path to the block
   /// wrote after its last call.
   std::vector<uint16_t> SetIn;

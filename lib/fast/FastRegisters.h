@@ -16,8 +16,11 @@
 #ifndef NEVERD_LIB_FAST_FASTREGISTERS_H
 #define NEVERD_LIB_FAST_FASTREGISTERS_H
 
+#include "FastValue.h"
+
 #include "neverd/Common.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
@@ -29,6 +32,38 @@ struct BinaryImage;
 struct TargetRegInfo;
 
 namespace fast {
+
+struct JumpTableShape;
+
+/// One use of an intrinsic of the lifter: which one, its operands after
+/// the one that names it, and the bytes of its result.
+struct IntrinsicUse {
+  uint64_t Which = 0;
+  llvm::ArrayRef<Value> Operands;
+  unsigned OutputBytes = 0;
+};
+
+/// What an intrinsic is in plain operations, where it is one of them.
+struct IntrinsicMeaning {
+  enum : uint8_t {
+    /// Nothing plainer: it stays a statement of its own.
+    Unknown,
+    /// Its result is the value V.
+    IsValue,
+    /// Its result is AccessBytes read at Address, widened with zeros, or
+    /// with the sign when Signed, where the result is wider.
+    IsLoad,
+    /// It stores V at Address.
+    IsStore,
+  } Kind = Unknown;
+  Value V = NoValue;
+  Value Address = NoValue;
+  uint8_t AccessBytes = 0;
+  bool Signed = false;
+  /// The intrinsic signs, authenticates or strips a pointer, and V is the
+  /// pointer: the text then says once that this is left out.
+  bool LeavesOutSigning = false;
+};
 
 /// A run of the register file cut into cells of one width.
 struct CellRange {
@@ -54,6 +89,11 @@ struct RegisterModel {
   /// call puts it on the stack, at the stack pointer the callee starts
   /// with.
   uint32_t LinkRegister = UINT32_MAX;
+  /// The cell a caller puts the address of a result in that the result
+  /// registers do not hold, where the convention keeps a register of its
+  /// own for that; UINT32_MAX where the address is an argument like any
+  /// other.
+  uint32_t ResultAddress = UINT32_MAX;
   /// Cells that carry integer and floating arguments, in order.
   llvm::SmallVector<uint32_t, 8> IntegerArguments;
   llvm::SmallVector<uint32_t, 8> FloatArguments;
@@ -69,12 +109,24 @@ struct RegisterModel {
   uint64_t UnfollowedBegin = 0;
   uint64_t UnfollowedEnd = 0;
   const char *Unfollowed = "";
+  /// Reads the destination of a computed jump, a value of
+  /// \p AddressBytes, as one of the forms the architecture's compilers
+  /// give a jump through a table.
+  bool (*MatchJumpTable)(const ValueGraph &Values, unsigned AddressBytes,
+                         Value Destination, JumpTableShape &Shape) = nullptr;
+  /// Reads an intrinsic of the architecture's lifter as plain operations,
+  /// or null where the architecture has none to read so.
+  IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
+                                    const IntrinsicUse &Use) = nullptr;
   /// The value the image's functions guard their frames with, when it has
-  /// one: the memory address space and the address in it that hold the
-  /// value, and the routine a function calls when the copy in its frame
-  /// was overwritten.
+  /// one. It is read at ProtectorAddress of the memory address space
+  /// ProtectorSpace, or, where ProtectorVariable is set, from the variable
+  /// of that name another image defines, whose address the loader puts in
+  /// a slot. ProtectorFailure is the routine a function calls when the
+  /// copy in its frame was overwritten; null where there is no such guard.
   uint8_t ProtectorSpace = 0;
   uint64_t ProtectorAddress = 0;
+  const char *ProtectorVariable = nullptr;
   const char *ProtectorFailure = nullptr;
   /// By cell: whether a call leaves it as it was, and whether it holds a
   /// truth value, as a flag does.
@@ -116,8 +168,15 @@ struct RegisterModel {
   void bindConvention();
 };
 
-/// The cells of an x86-64 image's register file.
+/// The cells of an x86-64 image's register file, and of an AArch64 one.
 RegisterModel x86RegisterModel(const BinaryImage &Image);
+RegisterModel aarch64RegisterModel(const BinaryImage &Image);
+bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                       Value Destination, JumpTableShape &Shape);
+bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                           Value Destination, JumpTableShape &Shape);
+IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
+                                      const IntrinsicUse &Use);
 
 /// The register model of \p Image, for an architecture and format
 /// fastDecompileRefusal() accepts.

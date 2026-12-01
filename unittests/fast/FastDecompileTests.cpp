@@ -11,21 +11,19 @@
 ///
 //===----------------------------------------------------------------------===//
 
-#include "gtest/gtest.h"
+#include "FastTestImage.h"
 
-#include "neverd/fast/FastDecompile.h"
-#include "neverd/loader/BinaryImage.h"
 #include "neverd/support/Parallel.h"
 
-#include "llvm/Support/Error.h"
-#include "llvm/Support/raw_ostream.h"
-
 #include <cstdint>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 using namespace neverd;
+using fasttest::functionText;
 
 namespace {
 
@@ -66,6 +64,9 @@ namespace {
 //               out: mov 0x8(%rsp), %rdx; sub %fs:0x28, %rdx; jne fail;
 //                    add $0x18, %rsp; ret
 //               fail: call *slot(%rip)
+//   again:      test %rdi, %rdi; jne deeper; ud2
+//               deeper: sub $1, %rdi; call again
+//   onward:     call again; add $1, %eax; ret
 //
 // its read-only data, at 0x402000: the table of four offsets from the
 // table to the cases, then the string "hello fast"; and, at 0x403000, the
@@ -106,7 +107,10 @@ constexpr uint8_t Code[] = {
     0x24, 0x08, 0x85, 0xff, 0x75, 0x07, 0xb8, 0x07, 0x00, 0x00, 0x00, 0xeb,
     0x05, 0xb8, 0x09, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x64,
     0x48, 0x2b, 0x14, 0x25, 0x28, 0x00, 0x00, 0x00, 0x75, 0x05, 0x48, 0x83,
-    0xc4, 0x18, 0xc3, 0xff, 0x15, 0x53, 0x1e, 0x00, 0x00,
+    0xc4, 0x18, 0xc3, 0xff, 0x15, 0x53, 0x1e, 0x00, 0x00, 0x0f, 0x1f, 0x00,
+    0x48, 0x85, 0xff, 0x75, 0x02, 0x0f, 0x0b, 0x48, 0x83, 0xef, 0x01, 0xe8,
+    0xf0, 0xff, 0xff, 0xff, 0xe8, 0xeb, 0xff, 0xff, 0xff, 0x83, 0xc0, 0x01,
+    0xc3,
 };
 constexpr uint8_t ReadOnly[] = {
     0x47, 0xf0, 0xff, 0xff, 0x4d, 0xf0, 0xff, 0xff, 0x53,
@@ -118,7 +122,8 @@ constexpr va_t AddOne = 0x401000, SumList = 0x401010, Classify = 0x401030,
                Unguarded = 0x401070, Die = 0x401080, Caller = 0x401090,
                Tail = 0x4010b0, Keeps = 0x4010c0, Scale = 0x4010d0,
                Below = 0x4010e0, Spill = 0x4010f0, Format = 0x401110,
-               Report = 0x401150, Guarded = 0x401170;
+               Report = 0x401150, Guarded = 0x401170, Again = 0x4011b0,
+               Onward = 0x4011c0;
 
 /// The slot bound to __stack_chk_fail.
 constexpr va_t FailureSlot = 0x403000;
@@ -130,39 +135,17 @@ BinaryImage fixtureImage() {
   Image.Format = BinaryFormat::ELF;
   Image.Base = 0x400000;
   Image.Entry = AddOne;
-  // Each segment with the section that fills it, as a loader records a
-  // mapped file: the table is read only from memory with such an owner.
-  const auto Map = [&](const char *Name, va_t VA, SegmentFlags Flags,
-                       const uint8_t *Begin, const uint8_t *End) {
-    Segment Seg;
-    Seg.Name = Name;
-    Seg.VA = VA;
-    Seg.Flags = Flags;
-    Seg.Data.assign(Begin, End);
-    Seg.Size = Seg.FileSz = Seg.Data.size();
-    Seg.FileOff = VA - Image.Base;
-    Image.Segments.push_back(Seg);
-    Section Sec;
-    Sec.Name = Name;
-    Sec.VA = VA;
-    Sec.Size = Sec.FileSz = Seg.Size;
-    Sec.FileOff = Seg.FileOff;
-    Sec.Flags = Flags;
-    Image.Sections.push_back(Sec);
-  };
-  Map(".text", 0x401000, SegmentFlags::Readable | SegmentFlags::Executable,
-      std::begin(Code), std::end(Code));
-  Map(".rodata", 0x402000, SegmentFlags::Readable, std::begin(ReadOnly),
-      std::end(ReadOnly));
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     std::begin(ReadOnly), std::end(ReadOnly));
   // The slot of the one import, which the loader fills.
   static constexpr uint8_t Slot[8] = {};
-  Map(".got", FailureSlot, SegmentFlags::Readable | SegmentFlags::Writable,
-      std::begin(Slot), std::end(Slot));
-  Import Failure;
-  Failure.Module = "libc.so.6";
-  Failure.Name = "__stack_chk_fail";
-  Failure.IATAddr = FailureSlot;
-  Image.Imports.push_back(Failure);
+  fasttest::mapBytes(Image, ".got", FailureSlot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, "__stack_chk_fail", FailureSlot);
   return Image;
 }
 
@@ -172,28 +155,13 @@ std::vector<std::pair<va_t, std::string>> fixtureFunctions() {
       {Unguarded, "unguarded"}, {Die, "die"},          {Caller, "caller"},
       {Tail, "tail"},           {Keeps, "keeps"},      {Scale, "scale"},
       {Below, "below"},         {Spill, "spill"},      {Format, "format"},
-      {Report, "report"},       {Guarded, "guarded"}};
+      {Report, "report"},       {Guarded, "guarded"},  {Again, "again"},
+      {Onward, "onward"}};
 }
 
 std::string decompile(const BinaryImage &Image,
                       fast::FastDecompileStats *Stats = nullptr) {
-  std::string Text;
-  llvm::raw_string_ostream OS(Text);
-  llvm::Error Failure =
-      fast::fastDecompile(Image, fixtureFunctions(), OS, Stats);
-  EXPECT_FALSE(static_cast<bool>(Failure));
-  llvm::consumeError(std::move(Failure));
-  return Text;
-}
-
-/// The text of the function \p Name: from its heading to its closing brace.
-std::string functionText(const std::string &Text, const std::string &Name) {
-  const size_t Start = Text.find("\n" + Name + "(");
-  if (Start == std::string::npos)
-    return {};
-  const size_t End = Text.find("\n}\n", Start);
-  return Text.substr(Start + 1,
-                     End == std::string::npos ? End : End - Start + 2);
+  return fasttest::decompile(Image, fixtureFunctions(), Stats);
 }
 
 TEST(FastDecompile, WritesStraightCodeAsAnExpression) {
@@ -237,7 +205,7 @@ TEST(FastDecompile, LeavesOutATableWithoutAGuardAndSaysWhy) {
             std::string::npos)
       << Text;
   EXPECT_EQ(functionText(Text, "unguarded"), "");
-  EXPECT_EQ(Stats.Functions, 14u);
+  EXPECT_EQ(Stats.Functions, 16u);
   EXPECT_EQ(Stats.LeftOut, 1u);
 }
 
@@ -249,6 +217,22 @@ TEST(FastDecompile, EndsAPathAtACallThatNeverReturns) {
   EXPECT_NE(Function.find("die(); // does not return"), std::string::npos)
       << Function;
   EXPECT_NE(Function.find("add_one(rdi)"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, EndsAPathAtAFunctionThatReturnsOnlyThroughItself) {
+  // again traps or calls itself, and nothing follows that call: it could
+  // return only if a call of itself did, so it never does, and the path of
+  // onward ends at its call of again.
+  const std::string Text = decompile(fixtureImage());
+  const std::string Itself = functionText(Text, "again");
+  EXPECT_NE(Itself.find("again(rdi - 1); // does not return"),
+            std::string::npos)
+      << Itself;
+  EXPECT_EQ(Itself.find("onward"), std::string::npos) << Itself;
+  const std::string Caller = functionText(Text, "onward");
+  EXPECT_NE(Caller.find("again(rdi); // does not return"), std::string::npos)
+      << Caller;
+  EXPECT_EQ(Caller.find("+ 1"), std::string::npos) << Caller;
 }
 
 TEST(FastDecompile, WritesAJumpToAnotherFunctionWithItsArguments) {
@@ -360,11 +344,12 @@ TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {
 }
 
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
+  // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();
-  Other.Arch = Arch::AArch64;
-  EXPECT_EQ(
-      fast::fastDecompileRefusal(Other),
-      std::optional<std::string>("fast decompile reads x86-64 code only"));
+  Other.Arch = Arch::EVM;
+  EXPECT_EQ(fast::fastDecompileRefusal(Other),
+            std::optional<std::string>(
+                "fast decompile reads x86-64 and AArch64 code only"));
   BinaryImage Object = fixtureImage();
   Object.IsRelocatable = true;
   EXPECT_EQ(fast::fastDecompileRefusal(Object),
@@ -374,7 +359,7 @@ TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   MachO.Format = BinaryFormat::MachO;
   EXPECT_EQ(fast::fastDecompileRefusal(MachO),
             std::optional<std::string>(
-                "fast decompile reads ELF and PE images only"));
+                "fast decompile reads x86-64 code in ELF and PE images only"));
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
   std::string Text;
   llvm::raw_string_ostream OS(Text);

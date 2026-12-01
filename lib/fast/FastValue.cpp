@@ -482,6 +482,28 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
         return Opcode == NdOp::INT_AND ? B : A;
       if (*KB == Ones && Opcode != NdOp::INT_XOR)
         return Opcode == NdOp::INT_AND ? A : B;
+      // A mask that keeps every bit a zero-extended value can have set
+      // keeps the value.
+      if (Opcode == NdOp::INT_AND && isOperation(A, NdOp::INT_ZEXT)) {
+        const uint64_t Inner = maskOf(Nodes[Nodes[A].A].Size);
+        if ((*KB & Inner) == Inner)
+          return A;
+      }
+    }
+    break;
+
+  case NdOp::SELECT:
+    // One of two equal values is that value; one or zero by a truth value
+    // is the truth value, or its negation, widened.
+    if (B != NoValue && B == C)
+      return B;
+    if (B != NoValue && C != NoValue && Size <= 8 && ASize == 1 &&
+        isTruthValue(Nodes[A])) {
+      const std::optional<uint64_t> Then = asConstant(B), Else = asConstant(C);
+      if (Then && Else && *Then == 1 && *Else == 0)
+        return zeroExtended(A, Size);
+      if (Then && Else && *Then == 0 && *Else == 1)
+        return zeroExtended(operation(NdOp::BOOL_NOT, 1, A), Size);
     }
     break;
 
@@ -553,6 +575,12 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
         // A truth value against zero or one is itself or its negation.
         const bool Same = (*KB == 1) == Equal;
         return Same ? A : operation(NdOp::BOOL_NOT, 1, A);
+      }
+      // So is one that was widened first.
+      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+          Nodes[N.A].Size == 1 && isTruthValue(Nodes[N.A]) && *KB <= 1) {
+        const bool Same = (*KB == 1) == Equal;
+        return Same ? N.A : operation(NdOp::BOOL_NOT, 1, N.A);
       }
     }
     if (!KA && !KB)

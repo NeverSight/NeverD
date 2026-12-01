@@ -141,6 +141,16 @@ void BlockEvaluator::setCell(uint32_t Cell, Value V, unsigned Part) {
 }
 
 void BlockEvaluator::noteRead(uint32_t Cell) {
+  if (Cell == Registers.ResultAddress && AddressWriter != Instruction)
+    AddressRead = true;
+  for (unsigned K = 0; K < 2; ++K)
+    if (Cell == (K ? Registers.FloatResult : Registers.IntegerResult)) {
+      uint8_t &Use = ResultUses[K];
+      if (!(Use & (ResultWritten | ResultLeftByCall)))
+        Use |= ResultReadFirst;
+      else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction)
+        Use |= ResultReadSince;
+    }
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)
     return;
@@ -153,6 +163,15 @@ void BlockEvaluator::noteRead(uint32_t Cell) {
 }
 
 void BlockEvaluator::noteWrite(uint32_t Cell) {
+  if (Cell == Registers.ResultAddress) {
+    AddressWriter = Instruction;
+    AddressRead = false;
+  }
+  for (unsigned K = 0; K < 2; ++K)
+    if (Cell == (K ? Registers.FloatResult : Registers.IntegerResult)) {
+      ResultUses[K] = (ResultUses[K] & ResultReadFirst) | ResultWritten;
+      ResultWriter[K] = Instruction;
+    }
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)
     return;
@@ -337,6 +356,16 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
     Take(Cell);
   for (uint32_t Cell : Registers.FloatArguments)
     Take(Cell);
+  if (const uint32_t Cell = Registers.ResultAddress; Cell != UINT32_MAX) {
+    const CellState &State = Cells[Cell];
+    const uint32_t Lost = lostTick(Cell);
+    if (State.Stamp > Lost)
+      S.ResultAddress =
+          AddressRead ? AddressWritten : AddressWritten | AddressUnread;
+    else if (Lost == 0 && State.Stamp == 0)
+      S.ResultAddress = AddressInherited;
+    Body->Operands.push_back(cell(Cell));
+  }
   Body->Operands.push_back(cell(Registers.StackPointer));
   S.OperandCount =
       static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
@@ -400,6 +429,63 @@ void BlockEvaluator::markUnseen(uint32_t Id) {
   }
 }
 
+void BlockEvaluator::level(const LowOp &Op, Value &A, Value &B) {
+  const unsigned SizeA = Values.node(A).Size, SizeB = Values.node(B).Size;
+  // An operand narrower than the width an operation works at is read as
+  // the emulator of these operations reads it: with zeros above it, or
+  // with its sign for a signed comparison. One wider is cut.
+  const auto Unsigned = [&](Value V, unsigned Width) {
+    const unsigned Size = Values.node(V).Size;
+    return Size < Width   ? Values.zeroExtended(V, Width)
+           : Size > Width ? Values.bytes(V, 0, Width)
+                          : V;
+  };
+  const auto Signed = [&](Value V, unsigned Width) {
+    return Values.node(V).Size < Width
+               ? Values.operation(NdOp::INT_SEXT, Width, V)
+               : V;
+  };
+  switch (Op.Opcode) {
+  case NdOp::INT_ADD:
+  case NdOp::INT_SUB:
+  case NdOp::INT_MULT:
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR:
+    if (Op.Output.Size <= 8 &&
+        (SizeA != Op.Output.Size || SizeB != Op.Output.Size)) {
+      A = Unsigned(A, Op.Output.Size);
+      B = Unsigned(B, Op.Output.Size);
+    }
+    return;
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL:
+  case NdOp::INT_LESS:
+  case NdOp::INT_LESSEQUAL:
+    if (SizeA != SizeB && SizeA <= 8 && SizeB <= 8) {
+      A = Unsigned(A, std::max(SizeA, SizeB));
+      B = Unsigned(B, std::max(SizeA, SizeB));
+    }
+    return;
+  case NdOp::INT_SLESS:
+  case NdOp::INT_SLESSEQUAL:
+    if (SizeA != SizeB && SizeA <= 8 && SizeB <= 8) {
+      A = Signed(A, std::max(SizeA, SizeB));
+      B = Signed(B, std::max(SizeA, SizeB));
+    }
+    return;
+  case NdOp::INT_CARRY:
+  case NdOp::INT_SOVF:
+  case NdOp::INT_SBOR:
+    // These work at the width of their first operand.
+    if (SizeA != SizeB && SizeA <= 8)
+      B = Unsigned(B, SizeA);
+    return;
+  default:
+    return;
+  }
+}
+
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
   const llvm::ArrayRef<LowOp> Ops =
@@ -417,6 +503,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       for (uint8_t I = 0; I < Op.NumInputs; ++I)
         if ((In[I] = read(Op.Inputs[I])) == NoValue)
           return false;
+      if (Op.NumInputs == 2)
+        level(Op, In[0], In[1]);
       if (!write(Op.Output, Values.operation(Op.Opcode, Op.Output.Size, In[0],
                                              In[1], In[2])))
         return fail("the operation " + std::string(ndOpName(Op.Opcode)) +
@@ -476,13 +564,41 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Op.NumInputs == 0 || !Op.Inputs[0].isConst())
         return fail("an intrinsic at " + hex(Insn.Address) + " has no name");
       const auto Which = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-      const uint32_t Id = addStatement(StatementKind::Intrinsic, Insn.Address);
+      llvm::SmallVector<Value, 8> Read;
       for (uint8_t I = 1; I < Op.NumInputs; ++I) {
         const Value V = read(Op.Inputs[I]);
         if (V == NoValue)
           return false;
-        Body->Operands.push_back(V);
+        Read.push_back(V);
       }
+      // One the architecture reads as a plain operation is that operation.
+      if (Registers.ReadIntrinsic) {
+        const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(
+            Values, {Op.Inputs[0].Offset, Read, Op.Output.Size});
+        Value Result = NoValue;
+        if (Meaning.Kind == IntrinsicMeaning::IsValue) {
+          Result = Meaning.V;
+        } else if (Meaning.Kind == IntrinsicMeaning::IsLoad) {
+          Result = loadAt(Meaning.Address, Meaning.AccessBytes, 0);
+          if (Meaning.AccessBytes < Op.Output.Size)
+            Result = Values.operation(Meaning.Signed ? NdOp::INT_SEXT
+                                                     : NdOp::INT_ZEXT,
+                                      Op.Output.Size, Result);
+          else if (Meaning.AccessBytes > Op.Output.Size)
+            Result = Values.bytes(Result, 0, Op.Output.Size);
+        } else if (Meaning.Kind == IntrinsicMeaning::IsStore) {
+          storeAt(Meaning.Address, Meaning.V, 0, Insn.Address);
+          continue;
+        }
+        if (Result != NoValue) {
+          Body->LeavesOutSigning |= Meaning.LeavesOutSigning;
+          if (!write(Op.Output, Result))
+            return false;
+          continue;
+        }
+      }
+      const uint32_t Id = addStatement(StatementKind::Intrinsic, Insn.Address);
+      Body->Operands.insert(Body->Operands.end(), Read.begin(), Read.end());
       Statement &S = Body->Statements[Id];
       S.Target = Op.Inputs[0].Offset;
       S.OperandCount = Op.NumInputs - 1;
@@ -550,6 +666,17 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           // slot that holds the destination.
           S.ThroughSlot = Op.Opcode != NdOp::CALL;
         }
+        if (Destination != NoValue && ImportSlots) {
+          const ValueNode &Read = Values.node(Destination);
+          if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
+              Read.Size == Registers.AddressBytes)
+            if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
+                Slot && ImportSlots->count(*Slot)) {
+              S.A = NoValue;
+              S.Target = *Slot;
+              S.ThroughSlot = true;
+            }
+        }
         S.NeverReturns = Calls && Insn.CallNeverReturns;
         S.Size =
             static_cast<uint8_t>(Registers.cellBytes(Registers.IntegerResult));
@@ -575,6 +702,15 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         }
         WideLostTick = Now;
         WideLostBy = Id;
+        for (unsigned K = 0; K < 2; ++K) {
+          const uint32_t Cell =
+              K ? Registers.FloatResult : Registers.IntegerResult;
+          if (Cell != UINT32_MAX &&
+              (Cell < 64 ? (Written >> Cell) & 1
+                         : !Registers.CallPreserved[Cell]))
+            ResultUses[K] =
+                (ResultUses[K] & ResultReadFirst) | ResultLeftByCall;
+        }
         memoryChanged(false);
       }
       break;
@@ -607,6 +743,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Current = Id;
   Tick = 0;
   ReadSinceWritten = 0;
+  ResultUses[0] = ResultUses[1] = 0;
   LastCall = NoStatement;
   std::fill(std::begin(LostTick), std::end(LostTick), 0);
   WideLostTick = 0;
@@ -690,6 +827,8 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       static_cast<uint32_t>(Body->Statements.size()) - Out.FirstStatement;
   Out.LastCall = LastCall;
   Out.OrderOut = Order;
+  Out.ResultUses[0] = ResultUses[0];
+  Out.ResultUses[1] = ResultUses[1];
 
   // The cells written since the last call, or written before it and kept
   // by it; a cell the call redefined is the call's.

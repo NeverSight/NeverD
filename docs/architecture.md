@@ -15302,8 +15302,9 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image for reading; other architectures, other formats
-and relocatable objects are refused with a message. The route is a separate command beside the
+linked x86-64 ELF or PE image, or of a linked AArch64 ELF image, for reading;
+other architectures, other formats and relocatable objects are refused with a
+message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
 
@@ -15319,19 +15320,43 @@ widths. `lib/fast` owns everything after LowIR, and
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `X86/FastX86Registers` | Each block read once into values, statements and the registers it leaves changed. |
-| Computed jumps | `FastJumps`, `X86/FastX86JumpTables` | Jump tables and jumps to other functions. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `X86/FastX86Registers`, `AArch64/FastAArch64Registers`, `AArch64/FastAArch64Intrinsics` | Each block read once into values, statements and the registers it leaves changed. |
+| Computed jumps | `FastJumps`, `X86/FastX86JumpTables`, `AArch64/FastAArch64JumpTables` | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
 | Text | `FastPrint` | Nested statements and expressions. |
 | Driver | `FastDecompile`, `FastSummary` | Two passes over the functions, with the facts of each kept between them. |
 
+Everything outside the architecture directories is the same for every
+architecture. An architecture gives the route a register model: the register
+file cut into cells, bound to the convention of `TargetRegInfo`, with the
+link register where a call leaves its return address in one and the register
+that carries the address of a result where the convention keeps one for that
+(AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
+are plain operations: on AArch64 a load or store whose address is a base and
+a register or an offset from the instruction word, decoded by the lifter's
+own `AArch64AddressMemoryInstruction`, and the signing, authentication and
+stripping of a pointer, which is written as the pointer and noted once in the
+heading. The forms its compilers give a jump through a table, taken from one
+general matcher: on AArch64 entries of one, two or four bytes that count
+instructions from a label, beside byte offsets and addresses. And where the
+stack protector's value is: an address of a memory address space on x86-64,
+a variable of another image on AArch64. The table in
+`fastDecompileRefusal` lists each architecture with the formats read for it;
+adding a row there is the last step of adding an architecture, after the
+checks in [Fast decompile checks](testing.md#fast-decompile-checks) agree.
+
 The first pass reads every function and keeps a summary: the argument cells it
 reads as passed, the cells it passes on unchanged, its callees, the register
 cells it writes and whether it can return. Fixed points over the summaries
 give each function its parameters, the registers a call of it may change, and
-the functions that never return, after which their callers are read again.
-The second pass reads each function with those facts and writes its text.
+the functions that never return, after which their callers are read again. A
+function never returns when no path of it reaches a return, a jump to
+something that may return, or a computed jump it does not know; nor when
+every such path runs through a call of the function itself, since each
+return would then need an earlier one. A path that unwinding enters counts
+from where it enters. The second pass reads each function with those facts
+and writes its text.
 
 The route refuses instead of guessing. A function with an instruction that
 does not decode or lift, with x87 code, or with a computed jump it cannot
@@ -15365,6 +15390,17 @@ calls that report an overwritten guard. It does so only when nothing else
 reads or writes the slot or takes its address and every read of the guard in
 the function is one of those; otherwise the protector stays in the text.
 
+A return gives back the integer result register where the function wrote
+it, and otherwise the floating one. Where it wrote both, the floating one is
+the result when every path left in it what an instruction wrote and nothing
+read since, and no path left the like in the integer one: a register written
+to be read again, such as one holding the address a number is loaded from,
+was a place to work in.
+
+What the loader puts in the slot of an import is the import's address, so a
+read of the whole slot is written `&name`, and the slot itself, where the
+text needs it, `&__imp_name`.
+
 Call arguments come from facts, in this order: the callee's own parameters,
 the C library catalog for an import, and for a stub of an import that the
 image itself also defines, that definition's parameters. A function that
@@ -15375,7 +15411,12 @@ convention has no such pattern, and a variadic function of a PE image is
 shown taking all four argument registers. Where nothing is known of
 a callee, the call lists the leading argument registers its block wrote and
 any register the block wrote that nothing read before the call. Arguments
-passed on the stack are shown as the stores that precede the call.
+passed on the stack are shown as the stores that precede the call. Where the
+convention keeps a register for the address of a result, a function that
+reads it as passed names it first among its parameters, a call of such a
+function passes it first, and a call of anything else passes it when its
+block set the register and nothing else read it; that call marks the
+argument with the register's name.
 
 ## IR representations and routes
 

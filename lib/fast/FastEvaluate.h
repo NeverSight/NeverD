@@ -98,6 +98,9 @@ struct Statement {
   /// other than the one that wrote it. A value put in an argument cell and
   /// read by nothing before a call is there for the call.
   uint16_t ArgumentsUnread = 0;
+  /// The same of the cell that carries a result's address, where the
+  /// convention has one: ResultAddressUse bits.
+  uint8_t ResultAddress = 0;
   uint32_t Block = NoBlock;
   /// The memory order its operands are read under.
   uint32_t Order = 0;
@@ -112,6 +115,29 @@ struct Statement {
 struct CellValue {
   uint32_t Cell = 0;
   Value V = NoValue;
+};
+
+/// How the cell that carries a result's address stands at a transfer.
+enum ResultAddressUse : uint8_t {
+  /// The block wrote it before the transfer and after any earlier call.
+  AddressWritten = 1,
+  /// It was written so, and no other instruction has read it since.
+  AddressUnread = 2,
+  /// The block neither wrote it nor lost it to an earlier call.
+  AddressInherited = 4,
+};
+
+/// What a block did to a cell that carries a result.
+enum ResultUse : uint8_t {
+  /// An instruction wrote it, after the block's last call.
+  ResultWritten = 1,
+  /// A call left it, and no instruction wrote it since.
+  ResultLeftByCall = 2,
+  /// An instruction other than the one that wrote it read what the block
+  /// last gave it.
+  ResultReadSince = 4,
+  /// The block read it before giving it anything.
+  ResultReadFirst = 8,
 };
 
 struct BlockBody {
@@ -146,6 +172,9 @@ struct BlockBody {
   /// The calls whose results the integer result cell, its second half and
   /// the floating result cell hold where it ends, or NoStatement.
   uint32_t ResultOf[3] = {NoStatement, NoStatement, NoStatement};
+  /// What the block did last to the integer result cell and to the
+  /// floating one: ResultUse bits.
+  uint8_t ResultUses[2] = {0, 0};
   /// The memory order where it ends.
   uint32_t OrderOut = 0;
   bool Evaluated = false;
@@ -153,6 +182,9 @@ struct BlockBody {
 
 /// The evaluated form of one function.
 struct FunctionBody {
+  /// A pointer's signing, authenticating or stripping was read as the
+  /// pointer.
+  bool LeavesOutSigning = false;
   std::vector<Statement> Statements;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
@@ -162,6 +194,7 @@ struct FunctionBody {
   std::vector<BlockBody> Blocks;
 
   void clear() {
+    LeavesOutSigning = false;
     Statements.clear();
     Operands.clear();
     Outs.clear();
@@ -201,6 +234,13 @@ public:
   /// the route does not take.
   bool evaluate(const ExploredFunction &Function, const FunctionGraph &Graph,
                 const CallFacts *Facts, FunctionBody &Body, std::string &Why);
+
+  /// The addresses of the slots the loader binds to imports. A transfer
+  /// whose destination was read from one goes through that slot, whether
+  /// the instruction names the slot or an earlier one loaded it.
+  void setImportSlots(const llvm::DenseMap<va_t, std::string> *Slots) {
+    ImportSlots = Slots;
+  }
 
 private:
   struct CellState {
@@ -270,6 +310,7 @@ private:
   }
 
   const CallFacts *Facts = nullptr;
+  const llvm::DenseMap<va_t, std::string> *ImportSlots = nullptr;
   /// By cell: its argument position plus one, or zero.
   std::vector<uint8_t> ArgumentPosition;
   /// By argument position: the instruction that last wrote the cell.
@@ -278,8 +319,19 @@ private:
   /// instruction.
   uint16_t ReadSinceWritten = 0;
   uint32_t Instruction = 0;
+  /// Brings the two operands of an integer operation to the width it
+  /// works at.
+  void level(const LowOp &Op, Value &A, Value &B);
   void noteRead(uint32_t Cell);
   void noteWrite(uint32_t Cell);
+  /// The integer and the floating result cell: ResultUse bits of the block
+  /// so far, and the instruction that last wrote each.
+  uint8_t ResultUses[2] = {0, 0};
+  uint32_t ResultWriter[2] = {0, 0};
+  /// The cell that carries a result's address: the instruction that last
+  /// wrote it, and whether another has read it since.
+  uint32_t AddressWriter = 0;
+  bool AddressRead = false;
   /// The cells below 64 the convention lets a callee change.
   uint64_t Unpreserved = 0;
   /// The count of writes and calls in the block so far.

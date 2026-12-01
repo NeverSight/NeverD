@@ -42,6 +42,9 @@ void RegisterModel::bindConvention() {
   FloatArguments.clear();
   for (uint64_t Register : Target->floatingParamRegs(Convention))
     FloatArguments.push_back(CellOf(Register));
+  ResultAddress = Target->indirectResultReg()
+                      ? CellOf(Target->indirectResultReg())
+                      : UINT32_MAX;
   IntegerResult = CellOf(Target->IntReturnReg);
   IntegerResultHigh =
       Target->IntReturnReg2 ? CellOf(Target->IntReturnReg2) : UINT32_MAX;
@@ -71,6 +74,8 @@ RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
   switch (Image.Arch) {
   case Arch::X64:
     return x86RegisterModel(Image);
+  case Arch::AArch64:
+    return aarch64RegisterModel(Image);
   default:
     break;
   }

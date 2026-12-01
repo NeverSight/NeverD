@@ -20,6 +20,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <optional>
@@ -377,7 +378,8 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   }
 
   JumpTableShape Shape;
-  if (matchX86JumpTable(Values, S.A, Shape)) {
+  if (Registers.MatchJumpTable &&
+      Registers.MatchJumpTable(Values, Registers.AddressBytes, S.A, Shape)) {
 
     const std::optional<uint64_t> Bound = boundOf(Shape.Index, S.Block);
     if (!Bound) {
@@ -403,9 +405,9 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
         const uint64_t Offset =
             Shape.Entries == JumpTableShape::Entry::SignedOffset
                 ? static_cast<uint64_t>(
-                      static_cast<int64_t>(static_cast<int32_t>(*Entry)))
+                      llvm::SignExtend64(*Entry, Shape.EntryBytes * 8))
                 : *Entry;
-        Target = Shape.Base + Offset;
+        Target = Shape.Base + (Offset << Shape.Shift);
       }
       if (!Target) {
         Jump.Targets.clear();
@@ -434,6 +436,92 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
 }
 
 } // namespace
+
+namespace {
+
+/// \p Address as Table + Index * Scale with a constant table.
+bool matchScaledIndex(const ValueGraph &Values, Value Address,
+                      unsigned AddressBytes, unsigned Scale, Value &Index,
+                      uint64_t &Table) {
+  const ValueNode &N = Values.node(Address);
+  if (N.Kind != ValueKind::Operation || N.Opcode != NdOp::INT_ADD ||
+      N.Size != AddressBytes || !Values.isConstant(N.B))
+    return false;
+  Table = Values.constantBits(N.B);
+  if (Scale == 1) {
+    Index = N.A;
+    return true;
+  }
+  const ValueNode &Scaled = Values.node(N.A);
+  if (Scaled.Kind != ValueKind::Operation || Scaled.Size != AddressBytes)
+    return false;
+  const std::optional<uint64_t> Factor = Values.asConstant(Scaled.B);
+  if (!Factor)
+    return false;
+  if ((Scaled.Opcode == NdOp::INT_MULT && *Factor == Scale) ||
+      (Scaled.Opcode == NdOp::INT_LEFT && *Factor < 8 &&
+       (uint64_t(1) << *Factor) == Scale)) {
+    Index = Scaled.A;
+    return true;
+  }
+  return false;
+}
+
+} // namespace
+
+bool neverd::fast::matchGeneralJumpTable(const ValueGraph &Values,
+                                         unsigned AddressBytes,
+                                         Value Destination,
+                                         JumpTableShape &Shape) {
+  const ValueNode &N = Values.node(Destination);
+  if (N.Size != AddressBytes)
+    return false;
+  Shape.Shift = 0;
+  if (N.Kind == ValueKind::Load && N.Aux == 0) {
+    if (!matchScaledIndex(Values, N.A, AddressBytes, AddressBytes, Shape.Index,
+                          Shape.Table))
+      return false;
+    Shape.EntryBytes = AddressBytes;
+    Shape.Entries = JumpTableShape::Entry::Address;
+    Shape.Base = 0;
+    return true;
+  }
+  if (N.Kind != ValueKind::Operation || N.Opcode != NdOp::INT_ADD ||
+      !Values.isConstant(N.B))
+    return false;
+  Shape.Base = Values.constantBits(N.B);
+  Value Offset = N.A;
+  if (Values.isOperation(Offset, NdOp::INT_LEFT)) {
+    const ValueNode &Shifted = Values.node(Offset);
+    const std::optional<uint64_t> Count = Values.asConstant(Shifted.B);
+    if (!Count || *Count >= 8)
+      return false;
+    Shape.Shift = static_cast<unsigned>(*Count);
+    Offset = Shifted.A;
+  }
+  // Widened once with its sign, or with zeros any number of times: a
+  // value widened with zeros and then with its sign is still unsigned.
+  const ValueNode *Extended = &Values.node(Offset);
+  if (Extended->Kind != ValueKind::Operation ||
+      (Extended->Opcode != NdOp::INT_SEXT &&
+       Extended->Opcode != NdOp::INT_ZEXT))
+    return false;
+  bool Signed = Extended->Opcode == NdOp::INT_SEXT;
+  while (Values.isOperation(Extended->A, NdOp::INT_ZEXT)) {
+    Extended = &Values.node(Extended->A);
+    Signed = false;
+  }
+  const ValueNode &Entry = Values.node(Extended->A);
+  if (Entry.Kind != ValueKind::Load || Entry.Aux != 0 ||
+      (Entry.Size != 1 && Entry.Size != 2 && Entry.Size != 4) ||
+      !matchScaledIndex(Values, Entry.A, AddressBytes, Entry.Size, Shape.Index,
+                        Shape.Table))
+    return false;
+  Shape.EntryBytes = Entry.Size;
+  Shape.Entries = Signed ? JumpTableShape::Entry::SignedOffset
+                         : JumpTableShape::Entry::UnsignedOffset;
+  return true;
+}
 
 void neverd::fast::resolveComputedJumps(const BinaryImage &Image,
                                         const RegisterModel &Registers,

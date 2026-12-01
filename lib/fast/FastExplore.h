@@ -134,6 +134,10 @@ public:
   /// Walks the function at \p Entry into \p Function, replacing what it held.
   void explore(va_t Entry, ExploredFunction &Function);
 
+  /// Whether a transfer through the constant slot \p Slot goes to something
+  /// that never returns, by the image's names.
+  bool neverReturnsThrough(va_t Slot);
+
   /// Continues the walk of the function last given to explore() from
   /// \p Targets, addresses inside it that no instruction names, such as the
   /// cases of a jump table.
@@ -149,10 +153,8 @@ private:
   /// Makes [CodeBegin, CodeEnd) a run of code that holds \p Address, as the
   /// loader owns it; false when the address is not code with bytes.
   bool enterCode(va_t Address);
-  /// Whether a call to \p Target, or through the constant slot \p Slot,
-  /// never returns, by the image's names.
+  /// Whether a call to \p Target never returns, by the image's names.
   bool neverReturnsFrom(va_t Target);
-  bool neverReturnsThrough(va_t Slot);
 
   const BinaryImage &Image;
   llvm::ArrayRef<va_t> Entries;

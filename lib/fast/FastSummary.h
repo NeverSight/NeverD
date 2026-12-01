@@ -29,10 +29,20 @@ namespace neverd::fast {
 struct ArgumentShape {
   unsigned Integers = 0;
   unsigned Floats = 0;
+  /// It is also passed the address its result goes to, in the register
+  /// the convention keeps for that.
+  bool ResultAddress = false;
 };
 
 struct CalleeFacts {
+  /// The arguments it takes, when ArgumentsKnown: a stub of an import
+  /// nothing is known of has facts without them.
   ArgumentShape Arguments;
+  bool ArgumentsKnown = true;
+  /// Whether Arguments.ResultAddress was read from the callee's own body.
+  /// Where it was not, a caller that sets the register for the call and
+  /// reads it nowhere else passes it.
+  bool ResultAddressKnown = false;
   /// Further arguments may follow the ones counted.
   bool Variadic = false;
   /// Whether Writes is known, and then the register cells below 64 the

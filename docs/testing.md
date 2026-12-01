@@ -15986,18 +15986,26 @@ Legacy cancellation tests retain the API continuation across cancellation, neste
 
 ## Fast decompile checks
 
-`NeverDFastDecompileTests` runs the fast decompile route on a small
-hand-assembled x86-64 image whose code and instructions are listed in the
-test. It asserts the text of straight code, a loop, a guarded jump table,
-calls and jumps to other functions, a variadic function and its caller, the
-casts that make an expression exact in C, frame-slot declarations, a stack
-protector that is left out with a note, the reason
-given for a function that is left out, and that the text is the same for any
-number of workers.
+`NeverDFastDecompileTests` runs the fast decompile route on small
+hand-assembled images, one for each architecture, whose code and
+instructions are listed in the tests. On the x86-64 image it asserts the text
+of straight code, a loop, a guarded jump table, calls and jumps to other
+functions, a path that ends at a function that never returns or returns only
+through itself, a variadic function and its caller, the casts that make an
+expression exact in C, frame-slot declarations, a stack protector that is
+left out with a note, the reason given for a function that is left out, and
+that the text is the same for any number of workers. On the AArch64 image it
+asserts what differs there: a return through the link register, a signed and
+saved link register that is left out, a load and a store addressed by two
+registers, the address of a result passed in its own register, a stack
+protector kept in a variable of another image, a stub written as its import,
+a floating result read through a work register, jump tables that count
+instructions, the parameters a variadic function names, and that a function
+is written the same whatever its worker read before it.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^FastDecompile\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to

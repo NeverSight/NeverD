@@ -217,6 +217,12 @@ private:
   /// else writes and that is read only to put the value back.
   void findSaves();
   Shown memory(Value Address, unsigned Size, uint8_t Space);
+  /// Whether \p Address, which names an import, is the slot the loader
+  /// binds to it rather than a stub that jumps to it.
+  bool isImportSlot(uint64_t Address) const;
+  /// The import whose address \p Read, a read of memory, gives: the read
+  /// of the whole slot the loader binds to it. Null for any other read.
+  const std::string *importReadAt(const ValueNode &Read) const;
   /// The name of the frame slot at \p Offset from the entry stack pointer.
   void slot(int64_t Offset);
   void statement(const Statement &S, uint32_t Index);

@@ -24401,7 +24401,8 @@
       "status": "experimental",
       "owner": "fast",
       "targets": [
-        "Linked x86-64 ELF and PE images"
+        "Linked x86-64 ELF and PE images",
+        "Linked AArch64 ELF images"
       ],
       "docs": [
         "docs/architecture.md",
@@ -24409,8 +24410,8 @@
       ],
       "limitations": [
         "A separate command beside the default decompile pipeline, which it never replaces. Its text is for reading: it is not recompilable, and no patch can be made from it.",
-        "Other architectures, other formats and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out.",
-        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Arguments passed on the stack appear as the stores before the call, a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. No types beyond widths, no structures, and SSE floating-point operations are spelled as the lifter's state intrinsics."
+        "Other architectures, other formats, AArch64 Mach-O and PE images among them, and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out.",
+        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Arguments passed on the stack appear as the stores before the call, a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. A function that returns in two registers is written returning the first. No types beyond widths, no structures, and floating-point and vector operations are spelled as the lifter's operations and state intrinsics. On AArch64 the signing and authentication of pointers is left out, which the text says once."
       ],
       "tests": [
         {
@@ -24550,6 +24551,138 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastDecompileTests.cpp",
           "filter": "FastDecompile.RefusesWhatItDoesNotRead",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReturnsThroughTheLinkRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.LeavesTheSignedAndSavedLinkRegisterOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReadsAnAddressOfTwoRegistersAsMemory",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.PassesTheAddressOfAResultInItsRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.LeavesOutAStackProtectorKeptInAVariable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.WritesAStubAsTheImportItJumpsTo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReturnsAFloatingResultReadThroughAWorkRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReadsJumpTablesThatCountInstructions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReadsItsCodeInELFImagesOnly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.WritesAFunctionTheSameWhateverWasReadBeforeIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.NamesTheParametersOfAVariadicFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.EndsAPathAtAFunctionThatReturnsOnlyThroughItself",
           "platforms": [
             "darwin",
             "linux",

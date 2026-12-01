@@ -61,11 +61,26 @@ struct JumpTableShape {
     Address,
   } Entries = Entry::SignedOffset;
   uint64_t Base = 0;
+  /// An offset counts units of two to the power Shift.
+  unsigned Shift = 0;
 };
 
-/// The x86 shapes: false when \p Destination is none of them.
-bool matchX86JumpTable(const ValueGraph &Values, Value Destination,
-                       JumpTableShape &Shape);
+/// Reads \p Destination, a value of \p AddressBytes, as a jump through a
+/// table of any form: an entry as wide as an address that is the
+/// destination, read at table + index * its width; or an entry of one, two
+/// or four bytes read so, widened with zeros or with its sign, shifted
+/// left by a constant and added to a constant base. False for anything
+/// else. An architecture's matcher takes from these the forms its
+/// compilers write.
+bool matchGeneralJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                           Value Destination, JumpTableShape &Shape);
+
+/// The x86 and the AArch64 shapes: false when \p Destination is none of
+/// them.
+bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                       Value Destination, JumpTableShape &Shape);
+bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                           Value Destination, JumpTableShape &Shape);
 
 /// Classifies the computed jumps of \p Body, the function at
 /// \p FunctionEntry, into \p Jumps, one entry for each. May add values to

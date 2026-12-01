@@ -179,7 +179,9 @@ void FunctionPrinter::address(uint64_t Address, bool Whole) {
   }
   if (const auto Import = Names.Imports.find(Address);
       Import != Names.Imports.end()) {
-    Out->push_back('&');
+    // A stub of an import stands for the import. The slot the loader puts
+    // the import's address in is a pointer of its own.
+    Out->append(isImportSlot(Address) ? "&__imp_" : "&");
     Out->append(Import->second);
     return;
   }
@@ -282,6 +284,23 @@ FunctionPrinter::Shown FunctionPrinter::constant(const ValueNode &N,
     return typed(Registers.AddressBytes, PrecUnary);
   }
   return literal(Bits);
+}
+
+bool FunctionPrinter::isImportSlot(uint64_t Address) const {
+  const Segment *Seg = Image.getSegmentFor(Address);
+  return Seg && !Seg->isExecutable();
+}
+
+const std::string *FunctionPrinter::importReadAt(const ValueNode &Read) const {
+  if (Read.Aux != 0 || Read.Size != Registers.AddressBytes ||
+      TempOf[Read.A] != 0)
+    return nullptr;
+  const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
+  if (!Slot)
+    return nullptr;
+  const auto Import = Names.Imports.find(*Slot);
+  return Import != Names.Imports.end() && isImportSlot(*Slot) ? &Import->second
+                                                              : nullptr;
 }
 
 FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
@@ -521,7 +540,15 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = PrecUnary < Parent;
     if (Wrapped)
       Out->push_back('(');
-    Shown T = memory(N.A, N.Size, N.Aux);
+    Shown T;
+    if (const std::string *Import = importReadAt(N)) {
+      // What the loader put in an import's slot is the import's address.
+      Out->push_back('&');
+      Out->append(*Import);
+      T = typed(N.Size, PrecUnary);
+    } else {
+      T = memory(N.A, N.Size, N.Aux);
+    }
     if (Wrapped) {
       Out->push_back(')');
       T.Prec = PrecPrimary;
@@ -968,6 +995,21 @@ void FunctionPrinter::arguments(const Statement &S) {
     First = false;
     value(V, PrecLowest);
   };
+  if (Shape.ResultAddress) {
+    // The address the result goes to comes first. Where the callee has no
+    // heading that says which register it is, the call does.
+    const CalleeFacts *Callee =
+        Flow->facts() && S.A == NoValue
+            ? Flow->facts()->find(S.Target, S.ThroughSlot)
+            : nullptr;
+    if (!Callee || !Callee->ResultAddressKnown) {
+      Out->append("/* ");
+      cellName(Registers.ResultAddress);
+      Out->append(" */ ");
+    }
+    Argument(Operands[Registers.IntegerArguments.size() +
+                      Registers.FloatArguments.size()]);
+  }
   for (unsigned I = 0; I < Shape.Integers; ++I)
     Argument(Operands[I]);
   for (unsigned I = 0; I < Shape.Floats; ++I)
@@ -1971,10 +2013,25 @@ void FunctionPrinter::findProtector() {
     return;
   // The guard is as wide as an address.
   const unsigned Guard = Registers.AddressBytes;
+  // The variable's address, read from the slot the loader binds to it.
+  auto IsVariable = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Load || N.Size != Guard || N.Aux != 0)
+      return false;
+    const std::optional<uint64_t> Slot = Values.asConstant(N.A);
+    if (!Slot)
+      return false;
+    const auto Name = Names.Imports.find(*Slot);
+    return Name != Names.Imports.end() &&
+           Name->second == Registers.ProtectorVariable;
+  };
   auto IsGuard = [&](Value V) {
     const ValueNode &N = Values.node(V);
-    return N.Kind == ValueKind::Load && N.Size == Guard &&
-           N.Aux == Registers.ProtectorSpace &&
+    if (N.Kind != ValueKind::Load || N.Size != Guard)
+      return false;
+    if (Registers.ProtectorVariable)
+      return N.Aux == 0 && IsVariable(N.A);
+    return N.Aux == Registers.ProtectorSpace &&
            Values.asConstant(N.A) ==
                std::optional<uint64_t>(Registers.ProtectorAddress);
   };
@@ -2320,7 +2377,11 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     Variadic = Known->Variadic;
     Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
     Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
+    Takes.ResultAddress |= Known->Arguments.ResultAddress;
   }
+  // The address its result goes to comes first.
+  if (Takes.ResultAddress)
+    Parameter(Registers.ResultAddress);
   if (Variadic) {
     // The cells it names, then the variable ones.
     const CalleeFacts *Known = Fl.facts()->find(F.Entry, false);
