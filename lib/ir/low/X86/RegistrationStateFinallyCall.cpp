@@ -58,8 +58,10 @@ bool RegistrationStateSolver::transferOrdinaryFinally(
   // RETURN alone also represents far/interrupt returns on x86, so it cannot
   // supply that architectural fact. The pop count still proves neither the
   // actual return PC nor any frame-memory effect inspected below.
-  const auto Stack = StackPops.find({Op.Inputs[0].Offset, false});
-  if (Stack == StackPops.end() || Stack->second != 0)
+  const auto Stack = StackContracts.find({Op.Inputs[0].Offset, false});
+  if (Stack == StackContracts.end() ||
+      Stack->second->StackPopRequiresCallerWord ||
+      Stack->second->StackPopBytes != 0)
     return Refuse();
   if (!charge(Block.Ops.size() + Block.InstructionBoundaries.size() + 1))
     return Refuse();
