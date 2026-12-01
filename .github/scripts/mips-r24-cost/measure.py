@@ -32,14 +32,6 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def install_link(source, dest):
-    if dest.exists() and dest.samefile(source):
-        return
-    stage = dest.with_name(".next-" + dest.name)
-    os.link(source, stage)
-    os.replace(stage, dest)
-
-
 def run(exe, *args, cwd=None, env=None):
     return subprocess.run([exe, *args], cwd=cwd, env=env, capture_output=True,
                           text=True, check=True)
@@ -72,25 +64,13 @@ def run_benchmark(options):
     records = []
     with TemporaryDirectory(prefix="neverd-release-cost-", dir=options.installs) as tmp, ZipFile(inputs) as archive:
         root = Path(tmp)
-        slot = root / "bin"
-        slot.mkdir()
-        env = dict(os.environ, PATH=str(slot) + os.pathsep + os.environ["PATH"])
-        if not WIN:
-            env["DYLD_LIBRARY_PATH" if MAC else "LD_LIBRARY_PATH"] = str(slot)
-        active = None
-        def install(tag):
-            nonlocal active
-            if active == tag:
-                return
-            for n in receipts[tag]["files"]:
-                install_link(options.installs / tag / n, slot / n)
-            if active is not None:
-                for n in receipts[active]["files"].keys() - receipts[tag]["files"].keys():
-                    (slot / n).unlink()
-            active = tag
-
+        environments = {}
         for tag in receipts:
-            install(tag)
+            slot = options.installs / tag
+            env = dict(os.environ, PATH=str(slot) + os.pathsep + os.environ["PATH"])
+            if not WIN:
+                env["DYLD_LIBRARY_PATH" if MAC else "LD_LIBRARY_PATH"] = str(slot)
+            environments[tag] = env
             trace = dict(env)
             if not WIN:
                 trace["DYLD_PRINT_LIBRARIES" if MAC else "LD_DEBUG"] = "1" if MAC else "libs"
@@ -123,7 +103,8 @@ def run_benchmark(options):
 
         def sample(label, route, size, mode):
             tag = label.split("-")[0]
-            install(tag)
+            slot = options.installs / tag
+            env = environments[tag]
             cases = sorted(k for k in fixtures if k.startswith(size + "-"))
             if WIN and not options.smoke:
                 cases *= (8 + len(cases) - 1) // len(cases)
@@ -132,9 +113,9 @@ def run_benchmark(options):
             for case in cases:
                 work = root / case
                 old = "r23" if route == "upgrade" else tag
-                install_link(work / (old + "-original.elf"), work / "input.elf")
+                original = work / (old + "-original.elf")
                 target = work / "published"
-                args = [slot / CLI, "patch", work / "input.elf", "--relink=" + str(work / "manifest.json"),
+                args = [slot / CLI, "patch", original, "--relink=" + str(work / "manifest.json"),
                         "--linker-path=" + str(slot / LLD), "--mode=" + mode, "-o", target]
                 if route == "upgrade":
                     args.append("--original-linker-path=" + str(options.installs / "r23" / LLD))
