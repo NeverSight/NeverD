@@ -1,0 +1,112 @@
+name: MIPS r23 and r24 native relink cost
+on:
+  push:
+    branches: [codex/mips-merged-relink-host-cost-864088ba5454]
+permissions:
+  contents: read
+env:
+  OLD_PROJECT: d56affa05c83194bbce46d833bfd7649c8250eb7
+  NEW_PROJECT: 864088ba545477f336965ff0067f87c3d3a927bb
+  OLD_FORK: 0ccdf2738499c52055a83cc962cd71bc2356b499
+  NEW_FORK: 57cbd6a13f0d5a926416ad79ba38318bc2498637
+jobs:
+  compare:
+    name: Compare both releases (${{ matrix.host }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: Linux, runner: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
+          - {host: macOS, runner: macos-15, cc: clang, cxx: clang++}
+          - {host: Windows, runner: windows-latest, cc: clang-cl, cxx: clang-cl}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-r24-cost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/NeverD
+          ref: ${{ env.OLD_PROJECT }}
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/llvm-project
+          ref: ${{ env.OLD_FORK }}
+          path: llvm-src
+          sparse-checkout: |
+            cmake
+            llvm
+            lld
+            libunwind
+            compiler-rt/lib/builtins
+            third-party
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes ninja-build clang-18 lld-18 g++-14
+      - if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install ninja
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./project/scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
+      - name: Build each complete Release and its MIPS linker
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          set -eu -o pipefail
+          git -C project fetch --no-tags --depth 1 origin "$NEW_PROJECT"
+          git -C llvm-src fetch --no-tags --depth 1 origin "$NEW_FORK"
+          git -C llvm-src remote set-url origin https://github.com/NeverSight/llvm-project
+          opts=()
+          exe=
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=.exe; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then opts+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14'); fi
+          for tag in r23 r24; do
+            project_rev="$OLD_PROJECT"; llvm_rev="$OLD_FORK"
+            if [[ "$tag" == r24 ]]; then project_rev="$NEW_PROJECT"; llvm_rev="$NEW_FORK"; fi
+            git -C llvm-src checkout --detach "$llvm_rev"
+            test "$(git -C llvm-src rev-parse HEAD)" = "$llvm_rev"
+            cmake -S llvm-src/llvm -B linker -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=Mips \
+              -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ASSERTIONS=ON \
+              -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+              -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
+              -DLLVM_PARALLEL_LINK_JOBS=1 "${opts[@]}"
+            cmake --build linker --parallel 4 --target lld
+            git -C project checkout --detach "$project_rev"
+            git -C project submodule update --init --depth 1 third_party/capstone third_party/unicorn signatures
+            cmake -S project -B project/build-cost -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DBUILD_TESTING=OFF -DNEVERD_LLVM_PREBUILT=ON \
+              -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF "${opts[@]}"
+            (cd project && python scripts/build.py build-cost --config Release --parallel 4 --target neverd)
+            python .github/scripts/mips-r24-cost/stage.py project project/build-cost \
+              "linker/bin/ld.lld$exe" "versions/$tag" "$tag" "$project_rev" "$llvm_rev"
+            cmake -E rm -rf project/build-cost
+          done
+      - name: Measure both placements with native and retained inputs
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then python .github/scripts/mips-r24-cost/windows_cpu.py; fi
+          python .github/scripts/mips-r24-cost/measure.py versions receipts/results.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: mips-r24-cost-${{ matrix.host }}
+          path: receipts/results.json
+          if-no-files-found: error
