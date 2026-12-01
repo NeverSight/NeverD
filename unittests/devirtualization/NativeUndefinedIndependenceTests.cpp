@@ -890,7 +890,7 @@ TEST(NativeUndefinedIndependence,
   const auto Valid = Check();
   ASSERT_TRUE(Valid.Proof.proved()) << Valid.Proof.Diagnostic;
   const auto Original = Provider.Instructions.at(0x200);
-  for (unsigned Mutation = 0; Mutation != 16; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 20; ++Mutation) {
     SCOPED_TRACE(Mutation);
     auto &Insn = Provider.Instructions.at(0x200);
     Insn = Original;
@@ -946,6 +946,20 @@ TEST(NativeUndefinedIndependence,
     case 15:
       // INCSSPD's count width under INCSSPQ's bytes.
       Insn.Ops[0].Inputs[1] = NdVar::reg(x86reg::RAX, 4);
+      break;
+    case 16:
+      Insn.NativeBytes[4] = 0xe9; // RCX instead of RAX.
+      break;
+    case 17:
+      Insn.NativeBytes[1] = 0x49; // R8 instead of RAX.
+      break;
+    case 18:
+      Insn.NativeBytes[1] = 0x40; // EAX instead of RAX.
+      break;
+    case 19:
+      // The obsolete shape claims an output and drops the count operand.
+      Insn.Ops[0].NumInputs = 1;
+      Insn.Ops[0].Output = NdVar::reg(x86reg::RAX, 8);
       break;
     }
     if (Mutation != 11)
