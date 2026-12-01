@@ -22752,6 +22752,11 @@ and its i386 build `mingw_text_data32.exe`, which keep a -1-headed pointer
 table in `.text` as GNU ld keeps `__CTOR_LIST__`: the table is data, the
 pointer to it in `.data` points to data, and its entry is a slot that holds
 code.
+`StaticSymbolTableTest.StaticTableGlobalsAreNoExportsOthersBindTo` loads
+`safety_cases_elf_x64` with one `.dynsym` global made local: only its
+`.symtab` copy names it, an export no other module binds to
+(`Export::StaticOnly`), while the other globals, and an object file's, stay
+exports others bind to.
 
 `X86SEHDisplay.FinallyCallMembershipPreservesRangeUnions` checks LowIR call
 membership across interior addresses, half-open ends, gaps, nested/overlapping

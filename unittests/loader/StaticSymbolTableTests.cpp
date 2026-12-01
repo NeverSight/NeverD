@@ -64,6 +64,38 @@ std::vector<char> withoutSymbolTable(std::vector<char> Bytes) {
   return Bytes;
 }
 
+/// A copy of an ELF64 image whose dynamic symbol \p Name is local, so that
+/// only its static symbol table names it as a global.
+std::vector<char> withLocalDynamicSymbol(std::vector<char> Bytes,
+                                         llvm::StringRef Name) {
+  ELFT::Ehdr Header;
+  std::memcpy(&Header, Bytes.data(), sizeof(Header));
+  const auto SectionAt = [&](unsigned Index) {
+    ELFT::Shdr Section;
+    std::memcpy(&Section,
+                Bytes.data() + Header.e_shoff + Index * Header.e_shentsize,
+                sizeof(Section));
+    return Section;
+  };
+  for (unsigned Index = 0; Index < Header.e_shnum; ++Index) {
+    const ELFT::Shdr Table = SectionAt(Index);
+    if (Table.sh_type != llvm::ELF::SHT_DYNSYM)
+      continue;
+    const ELFT::Shdr Strings = SectionAt(Table.sh_link);
+    for (size_t At = Table.sh_offset + sizeof(ELFT::Sym);
+         At + sizeof(ELFT::Sym) <= Table.sh_offset + Table.sh_size;
+         At += sizeof(ELFT::Sym)) {
+      ELFT::Sym Symbol;
+      std::memcpy(&Symbol, Bytes.data() + At, sizeof(Symbol));
+      if (Name != Bytes.data() + Strings.sh_offset + Symbol.st_name)
+        continue;
+      Symbol.setBindingAndType(llvm::ELF::STB_LOCAL, Symbol.getType());
+      std::memcpy(Bytes.data() + At, &Symbol, sizeof(Symbol));
+    }
+  }
+  return Bytes;
+}
+
 /// A copy of a 64-bit Mach-O image in which the exported symbol \p Name is
 /// local, one of the symbols strip removes; its export trie still exports it.
 std::vector<char> withLocalSymbol(std::vector<char> Bytes,
@@ -239,6 +271,23 @@ TEST(StaticSymbolTableTest, DeclinedELFReadsAsTheImageWithoutItsTable) {
   EXPECT_LT(symbolNames(Declined).size(), symbolNames(Read).size());
   // Dynamic linking still has what it needs.
   EXPECT_EQ(Declined.Imports.size(), Read.Imports.size());
+}
+
+TEST(StaticSymbolTableTest, StaticTableGlobalsAreNoExportsOthersBindTo) {
+  // guarded_free is global only in the static table of this copy: no other
+  // module binds to it.  The dynamic table's globals, and an object file's,
+  // are exports others bind to.
+  const auto Bytes = withLocalDynamicSymbol(
+      readBytes(safetyFixture("safety_cases_elf_x64")), "guarded_free");
+  const auto Read = load(Bytes, /*ReadStaticSymbols=*/true);
+  ASSERT_TRUE(exportNames(Read).count("guarded_free"));
+  for (const Export &Exp : Read.Exports)
+    EXPECT_EQ(Exp.StaticOnly, Exp.Name == "guarded_free") << Exp.Name;
+  EXPECT_FALSE(exportNames(load(Bytes, false)).count("guarded_free"));
+  const auto Object = load(relocatableObject(), true);
+  ASSERT_TRUE(exportNames(Object).count("function"));
+  for (const Export &Exp : Object.Exports)
+    EXPECT_FALSE(Exp.StaticOnly) << Exp.Name;
 }
 
 TEST(StaticSymbolTableTest, ObjectFileCannotDeclineItsTable) {

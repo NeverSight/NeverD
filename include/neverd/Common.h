@@ -572,6 +572,9 @@ struct Export {
   std::string Name;
   uint32_t Ordinal = 0;
   va_t Addr = 0;
+  /// Only the static symbol table of a linked image names it (an ELF
+  /// `.symtab` global its `.dynsym` lacks): no other module binds to it.
+  bool StaticOnly = false;
 };
 
 struct Symbol {
