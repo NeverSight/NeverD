@@ -5,8 +5,9 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The fast decompile route on a small hand-assembled 64-bit RISC-V image:
-/// what differs there from the other machines. A jump through a register
+/// The fast decompile route on small hand-assembled RISC-V images, one of
+/// 64-bit code and one of 32-bit code: what differs there from the other
+/// machines. A jump through a register
 /// goes to the address without its lowest bit; the loader's reads of
 /// immutable memory do not take the machine, so the route reads a jump
 /// table's offsets itself; a stub of an import need not be one of the
@@ -245,13 +246,131 @@ TEST(FastRISCV, EndsAPathAtAFarCallOfWhatNeverReturns) {
   EXPECT_EQ(Function.find("return 5"), std::string::npos) << Function;
 }
 
+// The 32-bit image's code, at 0x401000, with compressed instructions:
+//
+//   add_one:    addi a0, a0, 1; ret
+//   keeps:      addi sp, sp, -16; sw ra, 12(sp); sw s0, 8(sp); mv s0, a1;
+//               call add_one; add a0, a0, s0; lw ra, 12(sp); lw s0, 8(sp);
+//               addi sp, sp, 16; ret
+//   classify:   li a5, 3; bltu a5, a0, other; slli a0, a0, 2;
+//               lla a5, table; add a0, a0, a5; lw a0, 0(a0);
+//               add a0, a0, a5; jr a0
+//               four cases: li a0, 10/20/30/40; ret
+//               other: li a0, 0; ret
+//   format:     addi sp, sp, -32; sw a2, 8(sp); sw a3, 12(sp);
+//               sw a4, 16(sp); sw a5, 20(sp); sw a6, 24(sp); sw a7, 28(sp);
+//               addi a5, sp, 8; sw a5, 4(sp); lw a5, 4(sp); lw a5, 0(a5);
+//               add a0, a5, a1; addi sp, sp, 32; ret
+//   wide:       addi sp, sp, -16; sw ra, 12(sp); lw a6, 8(a0); lw a2, 0(a0);
+//               lw a3, 4(a0); li a0, 7; jalr a6; lw ra, 12(sp);
+//               addi sp, sp, 16; ret
+//   passes:     the same, with sw a1, 12(a0) before li a0, 7
+//
+// and at 0x402000 the table of classify: four offsets from the table to
+// the cases, each as wide as an address.
+constexpr uint8_t Code32[] = {
+    0x05, 0x05, 0x82, 0x80, 0x13, 0x00, 0x00, 0x00, 0x13, 0x00, 0x00, 0x00,
+    0x13, 0x00, 0x00, 0x00, 0x41, 0x11, 0x06, 0xc6, 0x22, 0xc4, 0x2e, 0x84,
+    0x97, 0x00, 0x00, 0x00, 0xe7, 0x80, 0x80, 0xfe, 0x22, 0x95, 0xb2, 0x40,
+    0x22, 0x44, 0x41, 0x01, 0x82, 0x80, 0x01, 0x00, 0x13, 0x00, 0x00, 0x00,
+    0x8d, 0x47, 0x63, 0xe4, 0xa7, 0x02, 0x0a, 0x05, 0x97, 0x17, 0x00, 0x00,
+    0x93, 0x87, 0x87, 0xfc, 0x3e, 0x95, 0x08, 0x41, 0x3e, 0x95, 0x02, 0x85,
+    0x29, 0x45, 0x82, 0x80, 0x51, 0x45, 0x82, 0x80, 0x79, 0x45, 0x82, 0x80,
+    0x13, 0x05, 0x80, 0x02, 0x82, 0x80, 0x01, 0x45, 0x82, 0x80, 0x01, 0x00,
+    0x01, 0x11, 0x32, 0xc4, 0x36, 0xc6, 0x3a, 0xc8, 0x3e, 0xca, 0x42, 0xcc,
+    0x46, 0xce, 0x3c, 0x00, 0x3e, 0xc2, 0x92, 0x47, 0x9c, 0x43, 0x33, 0x85,
+    0xb7, 0x00, 0x05, 0x61, 0x82, 0x80, 0x01, 0x00, 0x41, 0x11, 0x06, 0xc6,
+    0x03, 0x28, 0x85, 0x00, 0x10, 0x41, 0x54, 0x41, 0x1d, 0x45, 0x02, 0x98,
+    0xb2, 0x40, 0x41, 0x01, 0x82, 0x80, 0x01, 0x00, 0x13, 0x00, 0x00, 0x00,
+    0x13, 0x00, 0x00, 0x00, 0x41, 0x11, 0x06, 0xc6, 0x03, 0x28, 0x85, 0x00,
+    0x10, 0x41, 0x54, 0x41, 0x4c, 0xc5, 0x1d, 0x45, 0x02, 0x98, 0xb2, 0x40,
+    0x41, 0x01, 0x82, 0x80,
+};
+constexpr uint8_t ReadOnly32[] = {
+    0x48, 0xf0, 0xff, 0xff, 0x4c, 0xf0, 0xff, 0xff,
+    0x50, 0xf0, 0xff, 0xff, 0x54, 0xf0, 0xff, 0xff,
+};
+
+constexpr va_t Keeps32 = 0x401010, Classify32 = 0x401030, Format32 = 0x401060;
+constexpr va_t Wide32 = 0x401080, Passes32 = 0x4010a0;
+
+std::string decompile32() {
+  BinaryImage Image;
+  Image.Arch = Arch::RISCV32D;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = AddOne;
+  Image.RISCV.Multiply = Image.RISCV.Atomic = Image.RISCV.Compressed = true;
+  Image.RISCV.SingleFloat = Image.RISCV.DoubleFloat = true;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code32), std::end(Code32));
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     std::begin(ReadOnly32), std::end(ReadOnly32));
+  return fasttest::decompile(Image, {{AddOne, "add_one"},
+                                     {Keeps32, "keeps"},
+                                     {Classify32, "classify"},
+                                     {Format32, "format"},
+                                     {Wide32, "wide"},
+                                     {Passes32, "passes"}});
+}
+
+TEST(FastRISCV, WritesRegistersOfFourBytesAsTheirOwnWidth) {
+  const std::string Text = decompile32();
+  const std::string Callee = functionText(Text, "add_one");
+  EXPECT_NE(Callee.find("add_one(uint32_t a0)"), std::string::npos) << Callee;
+  EXPECT_NE(Callee.find("return a0 + 1;"), std::string::npos) << Callee;
+  const std::string Caller = functionText(Text, "keeps");
+  EXPECT_NE(Caller.find("keeps(uint32_t a0, uint32_t a1)"), std::string::npos)
+      << Caller;
+  EXPECT_NE(Caller.find("add_one(a0)"), std::string::npos) << Caller;
+  for (const char *Absent : {"ra", "local_", "uint64_t"})
+    EXPECT_EQ(Caller.find(Absent), std::string::npos) << Caller;
+}
+
+TEST(FastRISCV, ReadsATableOfOffsetsAsWideAsAnAddress) {
+  const std::string Function = functionText(decompile32(), "classify");
+  EXPECT_NE(Function.find("switch ("), std::string::npos) << Function;
+  for (const char *Line : {"case 0:", "case 3:", "return 0xa;", "return 0x14;",
+                           "return 0x1e;", "return 0x28;", "return 0;"})
+    EXPECT_NE(Function.find(Line), std::string::npos) << Function;
+}
+
+TEST(FastRISCV, NamesTheParametersOfAVariadicFunctionOfFourByteRegisters) {
+  const std::string Function = functionText(decompile32(), "format");
+  EXPECT_NE(Function.find("format(uint32_t a0, uint32_t a1, ...)"),
+            std::string::npos)
+      << Function;
+}
+
+// A call that sets a1's neighbours a2 and a3 and not a1 passes an argument
+// of two registers there, which starts at an even one: a1 is the padding
+// before it, and reading it would make it an argument of the caller.
+TEST(FastRISCV, LeavesOutThePaddingBeforeAnArgumentOfTwoRegisters) {
+  const std::string Function = functionText(decompile32(), "wide");
+  EXPECT_NE(Function.find("wide(uint32_t a0)"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("(7, /* a2 */ "), std::string::npos) << Function;
+}
+
+// Where the function reads the argument it was passed in a1 anyway, a1 as
+// it was passed is an argument the call passes on.
+TEST(FastRISCV, PassesOnAnArgumentWhereThePaddingWouldBe) {
+  const std::string Function = functionText(decompile32(), "passes");
+  EXPECT_NE(Function.find("passes(uint32_t a0, uint32_t a1)"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("(7, a1, "), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("/* a2 */"), std::string::npos) << Function;
+}
+
 TEST(FastRISCV, ReadsItsCodeInELFImagesOnly) {
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
   BinaryImage Other = fixtureImage();
   Other.Format = BinaryFormat::COFF;
   EXPECT_EQ(fast::fastDecompileRefusal(Other),
             std::optional<std::string>(
-                "fast decompile reads 64-bit RISC-V code in ELF images only"));
+                "fast decompile reads RISC-V code in ELF images only"));
 }
 
 } // namespace

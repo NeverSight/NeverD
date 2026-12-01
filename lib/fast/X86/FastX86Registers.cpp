@@ -24,6 +24,7 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Arch::X64);
   Model.Convention = Image.abiFormat();
+  Model.CallerHomesArguments = Model.Convention == BinaryFormat::COFF;
   // The flags are one byte each, in the eight bytes from CF on; everything
   // else aligns to eight bytes, up to the x87 context handle.
   const uint64_t FlagsEnd = x86reg::CF + 8;

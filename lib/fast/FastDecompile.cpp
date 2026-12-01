@@ -361,6 +361,7 @@ bool Worker::savesArguments(unsigned &Named) const {
     --Named;
   const bool SavesIntegers = Named != Cells.size() && KeepsStackArguments;
   const bool SavesFloats =
+      !Registers.FloatArguments.empty() &&
       Flow.parameters(Graph).Floats >= Registers.FloatArguments.size();
   if (!SavesIntegers && SavesFloats) {
     // Every floating cell is read: the integer ones past the last one
@@ -438,10 +439,9 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
   Out = Summary();
   Out.Read = true;
   Out.Arguments = Flow.parameters(Graph);
-  // The convention with a register save area: more floating argument
-  // cells than integer positions a callee could home.
+  // The convention with a register save area in the callee's frame.
   if (unsigned Named = 0;
-      Registers.FloatArguments.size() > 4 && savesArguments(Named)) {
+      !Registers.CallerHomesArguments && savesArguments(Named)) {
     Out.Variadic = true;
     Out.Named = static_cast<uint8_t>(Named);
   }
@@ -592,8 +592,10 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
       {Arch::X64, "x86-64", BinaryFormat::ELF, "ELF"},
       {Arch::X64, "x86-64", BinaryFormat::COFF, "PE"},
       {Arch::AArch64, "AArch64", BinaryFormat::ELF, "ELF"},
-      {Arch::RISCV64, "64-bit RISC-V", BinaryFormat::ELF, "ELF"},
-      {Arch::RISCV64D, "64-bit RISC-V", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV32, "RISC-V", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV32D, "RISC-V", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV64, "RISC-V", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV64D, "RISC-V", BinaryFormat::ELF, "ELF"},
   };
   // "A", "A and B", "A, B and C".
   const auto Listed = [](llvm::ArrayRef<const char *> Names) {

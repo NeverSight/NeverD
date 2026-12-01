@@ -506,7 +506,8 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
                 ? static_cast<uint64_t>(
                       llvm::SignExtend64(*Entry, Shape.EntryBytes * 8))
                 : *Entry;
-        Target = Shape.Base + (Offset << Shape.Shift);
+        Target = (Shape.Base + (Offset << Shape.Shift)) &
+                 llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
       }
       if (!Target) {
         Jump.Targets.clear();
@@ -597,6 +598,18 @@ bool neverd::fast::matchGeneralJumpTable(const ValueGraph &Values,
       return false;
     Shape.Shift = static_cast<unsigned>(*Count);
     Offset = Shifted.A;
+  }
+  // An entry as wide as an address is not widened at all: the sum wraps
+  // at that width, so its sign makes no difference.
+  if (const ValueNode &Whole = Values.node(Offset);
+      Whole.Kind == ValueKind::Load && Whole.Aux == 0 &&
+      Whole.Size == AddressBytes) {
+    if (!matchScaledIndex(Values, Whole.A, AddressBytes, AddressBytes,
+                          Shape.Index, Shape.Table))
+      return false;
+    Shape.EntryBytes = AddressBytes;
+    Shape.Entries = JumpTableShape::Entry::SignedOffset;
+    return true;
   }
   // Widened once with its sign, or with zeros any number of times: a
   // value widened with zeros and then with its sign is still unsigned.

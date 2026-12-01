@@ -92,7 +92,9 @@ public:
   unsigned indexOf(uint32_t Cell) const { return CellIndex[Cell]; }
 
   const CallFacts *facts() const { return Facts; }
-  /// The arguments statement \p S passes.
+  /// The arguments statement \p S passes. Where the convention pads before
+  /// an argument of two registers, the padding of a call whose callee does
+  /// not say what it takes is left out of them.
   ArgumentShape arguments(const Statement &S) const;
   /// Whether the return \p S gives back the integer result cell's value,
   /// and whether the floating one's. Where the function wrote both, the
@@ -180,6 +182,11 @@ private:
   const RegisterModel &Registers;
   const ValueGraph &Values;
   const CallFacts *Facts = nullptr;
+  /// The block the function starts at, and whether what each block reads
+  /// is known: the arguments of a call are asked for while that is still
+  /// being counted, and again once it is.
+  uint32_t EntryBlock = NoBlock;
+  bool Analyzed = false;
   /// By cell: its bit in the masks, or Unread when no block reads its
   /// incoming value, or Untracked when the masks have no bit left for it.
   std::vector<uint8_t> CellIndex;

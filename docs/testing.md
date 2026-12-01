@@ -16008,7 +16008,11 @@ such a call of something that never returns, a computed jump named
 without the machine's mask, a jump table read from memory the loader leaves
 alone and two that are refused because the image or the loader can change
 them, a variadic function whose saved registers end where its stack
-arguments begin, and a jump to a stub that is no function of the list.
+arguments begin, and a jump to a stub that is no function of the list; and
+on an image of 32-bit RISC-V code, registers written at their own width, a
+table of offsets as wide as an address, the same variadic save area, a call
+that leaves out the padding before an argument of two registers, and one that
+passes on an argument where that padding would be.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
@@ -16026,7 +16030,11 @@ condition, call argument register and register the block leaves written with
 what the route computed for it. A block with an operation the emulator does
 not carry out exactly is counted and skipped; the summary reports blocks
 checked, blocks skipped by reason, values compared and mismatching blocks,
-which must be zero.
+which must be zero. Half the trials draw their register values from the
+image's largest writable range, so that the reads and writes through them are
+ones the emulator carries out; an image whose writable ranges are all under a
+kilobyte gets none of those, and nearly every block of it that touches memory
+is skipped. Read the share of blocks checked before trusting a zero.
 
 ```sh
 cmake --build build-release --target neverd-fast-check
@@ -16076,8 +16084,8 @@ tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
 The machine code of an x86-64 image runs on the processor. That of an AArch64
-or 64-bit RISC-V image runs in the Unicorn emulator, and so does that of an
-x86-64 image with
+or RISC-V image runs in the Unicorn emulator, and so does that of an x86-64
+image with
 `--emulate`, which checks the emulated run against the native one. The
 emulator is the one the semantic tests build:
 
@@ -16108,8 +16116,11 @@ The summary gives the functions run, those with at least one trial completed
 on both sides, and those disagreeing. A trial in which both sides fault
 compares nothing, so read coverage from the second number. Functions the
 rewrite does not cover are counted by reason and not run: floating-point and
-vector code, strings, arguments on the stack, intrinsics, variadic functions
-and callers of functions the text leaves out.
+vector code, strings, arguments on the stack, intrinsics other than the check
+of an alignment, variadic functions and callers of functions the text leaves
+out. The text's frame starts as far off the stack's alignment as a call of
+the machine leaves it, so a check of a frame address's alignment holds or
+fails as it does in the machine code.
 
 `--run` executes code of the image. Imports are left unresolved, so a call of
 one faults on both sides, and each child process keeps only its result pipe

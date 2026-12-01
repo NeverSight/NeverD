@@ -76,6 +76,12 @@ uint64_t maskOf(unsigned Size) {
   return Size >= 8 ? ~uint64_t{0} : (uint64_t{1} << (Size * 8)) - 1;
 }
 
+/// The smallest writable range of an image that register values are drawn
+/// from: a block reads and writes a little way off the addresses it is
+/// given, and a range any smaller leaves too few of those inside it. The
+/// data of a small 32-bit image is under a page.
+constexpr uint64_t MinPointerSpan = 0x400;
+
 struct Counts {
   uint64_t Blocks = 0, Checked = 0, Skipped = 0, Values = 0, Mismatches = 0;
   std::map<std::string, uint64_t> SkipReasons;
@@ -312,7 +318,7 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   Emulator.clearSkips();
   // Even seeds draw register values from writable memory, so that reads
   // and writes through them are ones the emulator carries out.
-  Pointers = WritableSpan >= 0x1000 && (Seed & 1) == 0;
+  Pointers = WritableSpan >= MinPointerSpan && (Seed & 1) == 0;
   StackBase = Pointers ? (WritableBase + WritableSpan / 2) & ~uint64_t(15)
                        : (mix(Seed ^ 0x5555) & 0x00007FFFFFFFF000ULL) |
                              0x100000000000ULL;

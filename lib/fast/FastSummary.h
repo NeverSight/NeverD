@@ -32,6 +32,10 @@ struct ArgumentShape {
   /// It is also passed the address its result goes to, in the register
   /// the convention keeps for that.
   bool ResultAddress = false;
+  /// The integer cells among the counted ones that are not passed: the
+  /// padding a convention leaves before an argument of two registers. Bit
+  /// N is the cell at position N.
+  uint8_t Skipped = 0;
 };
 
 struct CalleeFacts {

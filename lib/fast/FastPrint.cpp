@@ -990,10 +990,17 @@ void FunctionPrinter::arguments(const Statement &S) {
   const ArgumentShape Shape = Flow->arguments(S);
   Out->push_back('(');
   bool First = true;
-  auto Argument = [&](Value V) {
+  // \p In is the cell an argument is passed in where the ones before it
+  // do not say so.
+  auto Argument = [&](Value V, uint32_t In = UINT32_MAX) {
     if (!First)
       Out->append(", ");
     First = false;
+    if (In != UINT32_MAX) {
+      Out->append("/* ");
+      cellName(In);
+      Out->append(" */ ");
+    }
     value(V, PrecLowest);
   };
   if (Shape.ResultAddress) {
@@ -1003,16 +1010,21 @@ void FunctionPrinter::arguments(const Statement &S) {
         Flow->facts() && S.A == NoValue
             ? Flow->facts()->find(S.Target, S.ThroughSlot)
             : nullptr;
-    if (!Callee || !Callee->ResultAddressKnown) {
-      Out->append("/* ");
-      cellName(Registers.ResultAddress);
-      Out->append(" */ ");
-    }
     Argument(Operands[Registers.IntegerArguments.size() +
-                      Registers.FloatArguments.size()]);
+                      Registers.FloatArguments.size()],
+             !Callee || !Callee->ResultAddressKnown ? Registers.ResultAddress
+                                                    : UINT32_MAX);
   }
-  for (unsigned I = 0; I < Shape.Integers; ++I)
-    Argument(Operands[I]);
+  // The argument after one the call leaves out says where it is.
+  bool LeftOut = false;
+  for (unsigned I = 0; I < Shape.Integers; ++I) {
+    if ((Shape.Skipped >> I) & 1) {
+      LeftOut = true;
+      continue;
+    }
+    Argument(Operands[I], LeftOut ? Registers.IntegerArguments[I] : UINT32_MAX);
+    LeftOut = false;
+  }
   for (unsigned I = 0; I < Shape.Floats; ++I)
     Argument(Operands[Registers.IntegerArguments.size() + I]);
   Out->push_back(')');
@@ -1045,10 +1057,13 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
   auto Others = [&] {
     static const char *const Which[] = {"", "__second_result",
                                         "__float_result"};
+    const uint32_t Cells[] = {UINT32_MAX, Registers.IntegerResultHigh,
+                              Registers.FloatResult};
     for (unsigned K = 1; K < 3; ++K)
       if (ResultTemp[K]) {
         indent();
-        Out->append("uint64_t ");
+        type(Registers.cellBytes(Cells[K]));
+        Out->push_back(' ');
         temp(ResultTemp[K]);
         Out->append(" = ");
         Out->append(Which[K]);

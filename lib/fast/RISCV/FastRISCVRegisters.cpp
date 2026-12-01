@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The cells the fast route cuts the 64-bit RISC-V register file into, and
-/// what the route needs to know of the machine beside its convention.
+/// The cells the fast route cuts the RISC-V register file into, and what
+/// the route needs to know of the machine beside its convention.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -16,6 +16,8 @@
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include <cstdint>
+
 using namespace neverd;
 using namespace neverd::fast;
 
@@ -23,11 +25,20 @@ RegisterModel neverd::fast::riscvRegisterModel(const BinaryImage &Image) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Image.Arch);
   Model.Convention = Image.abiFormat();
-  // The integer registers, the program counter and the floating registers
-  // lie one after another, eight bytes each, from the slot of x0 on. The
-  // lifter writes x0 as the number zero, never as a register.
+  // The integer registers and the program counter lie one after another
+  // from the slot of x0 on, eight bytes apart whatever their width; the
+  // floating registers follow, eight bytes each. A register of four bytes
+  // is the first cell of its slot. The lifter writes x0 as the number
+  // zero, never as a register.
+  const unsigned Width = Model.Target->PointerSize;
+  const uint64_t IntegerEnd = integerreg::PC + 8;
   Model.Ranges.push_back(
-      {integerreg::gpr(0), integerreg::riscv::fpr(32), 0, 8});
+      {integerreg::gpr(0), IntegerEnd, 0, static_cast<uint8_t>(Width)});
+  Model.Ranges.push_back(
+      {integerreg::riscv::fpr(0), integerreg::riscv::fpr(32),
+       static_cast<uint32_t>((IntegerEnd - integerreg::gpr(0)) / Width), 8});
+  // A variable argument of two registers starts at an even one.
+  Model.PadsArgumentPairs = Width == 4;
   Model.MatchJumpTable = matchRISCVJumpTable;
   // A jump through a register goes to the address without its lowest bit.
   Model.JumpClears = 1;

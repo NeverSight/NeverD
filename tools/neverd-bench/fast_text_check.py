@@ -21,7 +21,8 @@ TEXT is what `neverd fast-decompile IMAGE -o TEXT` wrote. Two checks:
    runs as machine code on both sides, so the check covers what the text
    says a call is passed and what it says survives the call. Functions the
    rewrite does not cover are counted by reason: floating-point and vector
-   code, strings, arguments on the stack, intrinsics, variadic functions.
+   code, strings, arguments on the stack, intrinsics other than the check of
+   an alignment, variadic functions.
 
    The machine code of an x86-64 image runs on the processor. That of any
    other machine, and of an x86-64 image with --emulate, runs in the Unicorn
@@ -68,8 +69,15 @@ class Machine:
     """What the checks know of one architecture, apart from the route."""
 
     def __init__(self, name, arguments, flags=(), vector=None, wide=False,
-                 relocations=None, emulator=None, result_address=None):
+                 relocations=None, emulator=None, result_address=None,
+                 bits=64, pushed=0):
         self.name = name
+        # The bytes a call leaves on the stack: by so much the stack pointer
+        # a function starts with is off the stack's alignment.
+        self.pushed = pushed
+        # The width of a register and of an address.
+        self.bits = bits
+        self.word = "uint%d_t" % bits
         # The registers that carry integer arguments, in order, as the text
         # names them; after them the register that carries the address of
         # a result, where the convention keeps one for that.
@@ -134,9 +142,9 @@ static void machine_setup_(void) {
   uc_reg_write(uc_, UC_ARM64_REG_CPACR_EL1, &control);
 }
 """
-RISCV64_EMULATOR = r"""
+RISCV_EMULATOR = r"""
 #define MACHINE_ARCH UC_ARCH_RISCV
-#define MACHINE_MODE UC_MODE_RISCV64
+#define MACHINE_MODE UC_MODE_RISCV@BITS@
 static const int arguments_[] = {UC_RISCV_REG_A0, UC_RISCV_REG_A1,
                                  UC_RISCV_REG_A2, UC_RISCV_REG_A3,
                                  UC_RISCV_REG_A4, UC_RISCV_REG_A5,
@@ -159,10 +167,10 @@ static void machine_setup_(void) {
 """
 X86_64 = Machine(
     "x86-64", ["rdi", "rsi", "rdx", "rcx", "r8", "r9"], X86_FLAGS, X86_VECTOR,
-    wide=True, relocations=(8, 6, 7, 1), emulator=X86_EMULATOR)
+    wide=True, relocations=(8, 6, 7, 1), emulator=X86_EMULATOR, pushed=8)
 # The same machine under the convention of a PE image, which is not run.
 X86_64_PE = Machine("x86-64", ["rcx", "rdx", "r8", "r9"], X86_FLAGS,
-                    X86_VECTOR, wide=True)
+                    X86_VECTOR, wide=True, pushed=8)
 AARCH64 = Machine(
     "AArch64", ["x%d" % n for n in range(8)], (), r"q\d+(_\d+)?",
     relocations=(1027, 1025, 1026, 257), emulator=AARCH64_EMULATOR,
@@ -170,9 +178,13 @@ AARCH64 = Machine(
 # A slot of data is relocated as any address is.
 RISCV64 = Machine(
     "64-bit RISC-V", ["a%d" % n for n in range(8)], (), r"f[ast]\d+",
-    relocations=(3, 2, 5, 2), emulator=RISCV64_EMULATOR)
-# By the ELF header's machine number.
-MACHINES = {62: X86_64, 183: AARCH64, 243: RISCV64}
+    relocations=(3, 2, 5, 2), emulator=RISCV_EMULATOR)
+RISCV32 = Machine(
+    "32-bit RISC-V", ["a%d" % n for n in range(8)], (), r"f[ast]\d+",
+    relocations=(3, 1, 5, 1), emulator=RISCV_EMULATOR, bits=32)
+# By the ELF header's machine number and the width of its addresses.
+MACHINES = {(62, 64): X86_64, (183, 64): AARCH64, (243, 64): RISCV64,
+            (243, 32): RISCV32}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"
@@ -275,10 +287,15 @@ def split_arguments(text):
     return parts
 
 
-def place_result_address(body, takes, place):
-    """Where a call passes the address of its result first, puts it among
-    the call's arguments where its register is. The text marks such a call,
-    or the callee's heading names the register first."""
+def place_arguments(body, takes, machine):
+    """Puts the arguments of each call in the registers the text says they
+    are passed in. The argument after a mark is in the register the mark
+    names and the ones after it in the registers that follow. The address
+    of a result, passed first, is marked so or the callee's heading names
+    its register first; the arguments after it start at the first
+    register."""
+    result = (machine.arguments.index(machine.result_address)
+              if machine.result_address else None)
     starts = [m.start() for m in re.finditer(r"CALL[NP]_\(", body)]
     # Last first, so that a call inside the arguments of another is done
     # before the other.
@@ -286,21 +303,29 @@ def place_result_address(body, takes, place):
         opened = body.index("(", start)
         closed = match_paren(body, opened)
         parts = split_arguments(body[opened + 1:closed])
-        if len(parts) < 2:
-            continue
-        first = parts[1].strip()
-        if first.startswith("\x02"):
-            first = first[1:]
-        else:
-            callee = re.fullmatch(r"0x([0-9a-f]+)ULL", parts[0].strip())
-            if not (body.startswith("CALLN_", start) and callee and
-                    int(callee.group(1), 16) in takes):
-                continue
-        moved = [parts[0], " [%d] = (%s)" % (place, first)]
-        if len(parts) > 2:
-            moved.append(" [0] = " + parts[2].strip())
-            moved += parts[3:]
-        body = body[:opened + 1] + ",".join(moved) + body[closed:]
+        callee = re.fullmatch(r"0x([0-9a-f]+)ULL", parts[0].strip())
+        takes_address = (result is not None and callee is not None and
+                         body.startswith("CALLN_", start) and
+                         int(callee.group(1), 16) in takes)
+        placed, changed, restart = [parts[0]], False, False
+        for index, part in enumerate(parts[1:]):
+            text = part.strip()
+            mark = re.match("\x02(\\d+)\x02", text)
+            place = None
+            if mark:
+                place, text = int(mark.group(1)), text[mark.end():]
+            elif index == 0 and takes_address:
+                place = result
+            if place is not None:
+                placed.append(" [%d] = (%s)" % (place, text))
+                changed, restart = True, place == result
+            elif restart:
+                placed.append(" [0] = (%s)" % text)
+                restart = False
+            else:
+                placed.append(part)
+        if changed:
+            body = body[:opened + 1] + ",".join(placed) + body[closed:]
     return body
 
 
@@ -318,8 +343,11 @@ def transform(f, names, imports, machine, slots, takes):
     body = re.sub(r"\breturn ([^;\n]+); // jumps there", "return \x03\\1;",
                   body)
     body = re.sub(r"//[^\n]*", "", body)
-    if machine.result_address:
-        body = body.replace("/* %s */ " % machine.result_address, "\x02")
+    # The marks that say which register an argument is passed in.
+    if argregs:
+        body = re.sub(
+            r"/\* (%s) \*/ " % "|".join(map(re.escape, argregs)),
+            lambda m: "\x02%d\x02" % argregs.index(m.group(1)), body)
     facts = f.facts
     if strings:
         facts["string"] += 1
@@ -335,8 +363,8 @@ def transform(f, names, imports, machine, slots, takes):
                   flags=re.M)
     for name in re.findall(r"\b%s\b" % SLOT, body):
         slots.setdefault(name, "uint8_t")
-    body = re.sub(r"&(%s)\b" % SLOT, r"((uint64_t)&\1)", body)
-    body = re.sub(r"&g_([0-9a-f]+)\b", r"(BASE_ + 0x\1ULL)", body)
+    body = re.sub(r"&(%s)\b" % SLOT, r"((word_t)(uintptr_t)&\1)", body)
+    body = re.sub(r"&g_([0-9a-f]+)\b", r"AT_(0x\1ULL)", body)
     body = rewrite_calls_through_pointers(body)
     if "goto *" in body:
         facts["special"] += 1
@@ -353,8 +381,9 @@ def transform(f, names, imports, machine, slots, takes):
         if before.isdigit():
             pieces.append(tok)      # the rest of a number
             continue
-        if tok in KEYWORDS or tok in TYPES or tok in ("BASE_", "CALLP_", "ULL",
-                                                      "void"):
+        if tok in KEYWORDS or tok in TYPES or tok in (
+                "BASE_", "AT_", "CALLP_", "ULL", "void", "word_t",
+                "uintptr_t"):
             pieces.append(tok)
             continue
         if WIDE.match(tok):
@@ -375,26 +404,27 @@ def transform(f, names, imports, machine, slots, takes):
             slot = slots.get(tok[6:]) if tok.startswith("__imp_") else None
             if slot is not None:
                 pieces[-1] = pieces[-1][:-1]
-                pieces.append("(BASE_ + 0x%xULL)" % slot)
+                pieces.append("AT_(0x%xULL)" % slot)
                 continue
             if tok in slots:
                 pieces[-1] = pieces[-1][:-1]
-                pieces.append("(*(uint64_t *)(BASE_ + 0x%xULL))" % slots[tok])
+                pieces.append("(*(word_t *)(BASE_ + 0x%xULL))" % slots[tok])
                 continue
         sub = re.fullmatch(r"sub_([0-9A-Fa-f]+)", tok)
         if tok in names or sub:
             addr = names[tok] if tok in names else int(sub.group(1), 16)
             pieces.append(("CALL_(0x%xULL)" if after == "("
-                           else "(BASE_ + 0x%xULL)") % addr)
+                           else "AT_(0x%xULL)") % addr)
             continue
         if re.fullmatch(r"g_[0-9a-f]+", tok):
-            pieces.append("(*(uint64_t *)(BASE_ + 0x%sULL))" % tok[2:])
+            pieces.append("(*(word_t *)(BASE_ + 0x%sULL))" % tok[2:])
             continue
         clean = re.sub(r"[^A-Za-z0-9_]", "_", tok)
         if after == "(":
             if clean == "__left_by_call":
                 facts["left_by_call"] += 1
-            elif clean in ("__second_result", "__float_result"):
+            elif clean in ("__second_result", "__float_result",
+                           "__neverd_require_aligned"):
                 pass
             elif tok == "__stack_chk_fail":
                 clean = "GUARD_BROKEN_"
@@ -421,11 +451,11 @@ def transform(f, names, imports, machine, slots, takes):
 
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(\)", r"CALLN_(\1)", body)
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(", r"CALLN_(\1, ", body)
-    if machine.result_address:
-        body = place_result_address(
-            body, takes, machine.arguments.index(machine.result_address))
+    body = place_arguments(body, takes, machine)
+    # A call that is not run passes nothing.
+    body = re.sub("\x02\\d+\x02", "", body)
     # A jump to another function leaves with the registers as they are.
-    body, jumps = re.subn(r"goto \(BASE_ \+ (0x[0-9a-f]+ULL)\);",
+    body, jumps = re.subn(r"goto AT_\((0x[0-9a-f]+ULL)\);",
                           r"return CALLN_(\1);", body)
     if jumps:
         facts["jump_out"] += 1
@@ -434,10 +464,11 @@ def transform(f, names, imports, machine, slots, takes):
     body = re.sub(r"\breturn\s*;", "return 0;", body)
     # A string stands for its address.
     body = re.sub(r"\x01(\d+)\x01",
-                  lambda m: "((uint64_t)%s)" % strings[int(m.group(1))], body)
+                  lambda m: "((word_t)(uintptr_t)%s)" % strings[int(m.group(1))],
+                  body)
 
     head = ["uint64_t def_%x(%s)" % (
-        f.addr, ", ".join("uint64_t " + r for r in argregs)), "{"]
+        f.addr, ", ".join("word_t " + r for r in argregs)), "{"]
     if "..." in f.params:
         facts["variadic"] += 1
     for param in f.params.split(","):
@@ -445,7 +476,7 @@ def transform(f, names, imports, machine, slots, takes):
         if name and name != "..." and name not in argregs:
             facts["odd_parameter"] += 1
     for reg in sorted(regs - set(argregs)):
-        kind = "uint64_t"
+        kind = "word_t"
         if machine.wide and machine.is_vector(reg):
             kind = "uint128_t"
         elif reg in machine.flags:
@@ -464,8 +495,12 @@ def transform(f, names, imports, machine, slots, takes):
                 where = "ESP_ + 0x%x" % offset
         head.append("#define %s (*(%s *)(%s))" % (name, kind, where))
     if slots:
-        head.insert(2, "    uint8_t frame_[0x2000]; uint8_t *ESP_ = frame_ + "
-                       "0x1c00; __builtin_memset(frame_, 0, sizeof frame_);")
+        # The frame, with the stack pointer the function starts with as far
+        # off the stack's alignment as a call of the machine leaves it.
+        head.insert(2, "    uint8_t frame_[0x2000] __attribute__((aligned(64)));"
+                       " uint8_t *ESP_ = frame_ + 0x%x; "
+                       "__builtin_memset(frame_, 0, sizeof frame_);"
+                    % (0x1c00 - machine.pushed))
         if deepest > 0x1b00:
             facts["deep_frame"] += 1
     tail = ["    return 0;", "}"] + ["#undef " + n for n in sorted(slots)]
@@ -474,6 +509,8 @@ def transform(f, names, imports, machine, slots, takes):
 
 PRELUDE = r"""
 #include <stdint.h>
+/* A register, and an address, of the image's machine. */
+typedef @WORD@ word_t;
 typedef unsigned __int128 uint128_t;
 typedef __int128 int128_t;
 /* Widths C has no type for: enough to compile; such functions are not run. */
@@ -490,9 +527,15 @@ uint64_t float_result_();
 uint64_t import_(void);
 uint64_t guard_broken_(void);
 uint64_t thread_block_(void);
-#define RETV(x) (has_result_ = 1, (uint64_t)(x))
+/* An address of the image, as wide as the machine's addresses. */
+#define AT_(x) ((word_t)(BASE_ + (x)))
+/* What the text returns: a register's width of it, or all of a wider
+   value, as a floating result is on a machine of narrower registers. */
+#define RESULT_(x) \
+  (sizeof(x) > sizeof(word_t) ? (uint64_t)(x) : (uint64_t)(word_t)(x))
+#define RETV(x) (has_result_ = 1, RESULT_(x))
 /* The result of the function another was left through. */
-#define RETC(x) (has_result_ = 2, (uint64_t)(x))
+#define RETC(x) (has_result_ = 2, RESULT_(x))
 #define CALLN_(addr, ...) \
   call_machine_(BASE_ + (addr), (uint64_t[16]){__VA_ARGS__})
 #define CALLP_(x, ...) \
@@ -500,6 +543,10 @@ uint64_t thread_block_(void);
 #define IMPORT_(...) import_()
 #define GUARD_BROKEN_(...) guard_broken_()
 #define __left_by_call(x) 0
+/* The check an instruction makes of an address or of a jump's destination:
+   it faults where the value is not a multiple of the alignment. */
+#define __neverd_require_aligned(x, a) \
+  ((void)((uint64_t)(x) % (uint64_t)(a) ? *(volatile char *)(uintptr_t)1 : 0))
 #define __second_result second_result_
 #define __float_result float_result_
 #define __fs_base thread_block_()
@@ -806,10 +853,57 @@ static uint64_t next_(void) {
   return rng_;
 }
 
-/* Maps the image's segments and applies its relative relocations and those
-   against a symbol the image itself defines, as the loader does when nothing
-   else defines the symbol first. Imports stay unresolved, but for the
-   variable that holds the stack guard. Returns the bytes mapped. */
+#if @BITS@ == 64
+typedef Elf64_Ehdr Ehdr;
+typedef Elf64_Phdr Phdr;
+typedef Elf64_Dyn Dyn;
+typedef Elf64_Sym Sym;
+typedef Elf64_Rela Rela;
+typedef Elf64_Rel Rel;
+#define R_TYPE(info) ELF64_R_TYPE(info)
+#define R_SYM(info) ELF64_R_SYM(info)
+#else
+typedef Elf32_Ehdr Ehdr;
+typedef Elf32_Phdr Phdr;
+typedef Elf32_Dyn Dyn;
+typedef Elf32_Sym Sym;
+typedef Elf32_Rela Rela;
+typedef Elf32_Rel Rel;
+#define R_TYPE(info) ELF32_R_TYPE(info)
+#define R_SYM(info) ELF32_R_SYM(info)
+#endif
+
+/* Applies one relocation of the kinds the run resolves: a relative one, and
+   one against a symbol the image itself defines, as the loader does when
+   nothing else defines the symbol first. An addend the record does not
+   carry is what the slot holds. */
+static void relocate_(uint8_t *base, uint64_t offset, uint64_t info,
+                      int has_addend, int64_t addend, uint64_t symtab,
+                      uint64_t strtab) {
+  const unsigned type = R_TYPE(info);
+  word_t *slot = (word_t *)(base + offset);
+  if (!has_addend) addend = (int64_t)*slot;
+  if (type == @RELATIVE@) *slot = (word_t)((uint64_t)base + addend);
+  if ((type == @CALL_SLOT@ || type == @DATA_SLOT@ || type == @ABSOLUTE@) &&
+      symtab) {
+    Sym *sym = (Sym *)(base + symtab) + R_SYM(info);
+    unsigned kind = ELF64_ST_TYPE(sym->st_info);
+    if (sym->st_shndx != SHN_UNDEF && kind != STT_GNU_IFUNC && kind != STT_TLS)
+      *slot = (word_t)((uint64_t)base + sym->st_value +
+                       (type == @ABSOLUTE@ ? addend : 0));
+    else if (sym->st_shndx == SHN_UNDEF && type != @CALL_SLOT@ && strtab &&
+             !strcmp((char *)base + strtab + sym->st_name,
+                     "__stack_chk_guard"))
+      *slot = (word_t)GUARD_AT;
+    else if (sym->st_shndx == SHN_UNDEF && strtab &&
+             !strcmp((char *)base + strtab + sym->st_name, "__stack_chk_fail"))
+      *slot = (word_t)FAIL_AT;
+  }
+}
+
+/* Maps the image's segments and applies its relocations. Imports stay
+   unresolved, but for the variable that holds the stack guard and the
+   routine that reports a broken one. Returns the bytes mapped. */
 static uint64_t map_image(const char *path) {
   int fd = open(path, O_RDONLY);
   if (fd < 0) {
@@ -818,12 +912,12 @@ static uint64_t map_image(const char *path) {
   }
   off_t size = lseek(fd, 0, SEEK_END);
   uint8_t *file = mmap(0, size, PROT_READ, MAP_PRIVATE, fd, 0);
-  if (file == MAP_FAILED || size < (off_t)sizeof(Elf64_Ehdr)) {
+  if (file == MAP_FAILED || size < (off_t)sizeof(Ehdr)) {
     fprintf(stderr, "cannot read the image\n");
     exit(2);
   }
-  Elf64_Ehdr *eh = (Elf64_Ehdr *)file;
-  Elf64_Phdr *ph = (Elf64_Phdr *)(file + eh->e_phoff);
+  Ehdr *eh = (Ehdr *)file;
+  Phdr *ph = (Phdr *)(file + eh->e_phoff);
   uint64_t top = 0;
   for (int i = 0; i < eh->e_phnum; i++)
     if (ph[i].p_type == PT_LOAD && ph[i].p_vaddr + ph[i].p_memsz > top)
@@ -839,62 +933,56 @@ static uint64_t map_image(const char *path) {
     exit(2);
   }
 #endif
-  Elf64_Dyn *dyn = 0;
+  Dyn *dyn = 0;
   for (int i = 0; i < eh->e_phnum; i++) {
     if (ph[i].p_type == PT_LOAD)
       memcpy(base + ph[i].p_vaddr, file + ph[i].p_offset, ph[i].p_filesz);
-    if (ph[i].p_type == PT_DYNAMIC)
-      dyn = (Elf64_Dyn *)(base + ph[i].p_vaddr);
+    if (ph[i].p_type == PT_DYNAMIC) dyn = (Dyn *)(base + ph[i].p_vaddr);
   }
-  uint64_t rela = 0, relasz = 0, relr = 0, relrsz = 0, jmprel = 0,
-           pltrelsz = 0, symtab = 0, strtab = 0;
+  uint64_t rela = 0, relasz = 0, rel = 0, relsz = 0, relr = 0, relrsz = 0,
+           jmprel = 0, pltrelsz = 0, pltrel = DT_RELA, symtab = 0, strtab = 0;
   for (; dyn && dyn->d_tag != DT_NULL; dyn++) {
     if (dyn->d_tag == DT_RELA) rela = dyn->d_un.d_ptr;
     if (dyn->d_tag == DT_RELASZ) relasz = dyn->d_un.d_val;
+    if (dyn->d_tag == DT_REL) rel = dyn->d_un.d_ptr;
+    if (dyn->d_tag == DT_RELSZ) relsz = dyn->d_un.d_val;
     if (dyn->d_tag == DT_JMPREL) jmprel = dyn->d_un.d_ptr;
     if (dyn->d_tag == DT_PLTRELSZ) pltrelsz = dyn->d_un.d_val;
+    if (dyn->d_tag == DT_PLTREL) pltrel = dyn->d_un.d_val;
     if (dyn->d_tag == DT_SYMTAB) symtab = dyn->d_un.d_ptr;
     if (dyn->d_tag == DT_STRTAB) strtab = dyn->d_un.d_ptr;
     if (dyn->d_tag == 36 /* DT_RELR */) relr = dyn->d_un.d_ptr;
     if (dyn->d_tag == 35 /* DT_RELRSZ */) relrsz = dyn->d_un.d_val;
   }
+  /* The tables with addends, then those without: each the image's own and
+     the one of its calls. */
   for (int pass = 0; pass < 2; pass++) {
+    const int with = pass ? pltrel == DT_RELA : 1;
     uint64_t at = pass ? jmprel : rela, bytes = pass ? pltrelsz : relasz;
-    for (uint64_t i = 0; i < bytes / sizeof(Elf64_Rela); i++) {
-      Elf64_Rela *r = (Elf64_Rela *)(base + at) + i;
-      unsigned type = ELF64_R_TYPE(r->r_info);
-      uint64_t *slot = (uint64_t *)(base + r->r_offset);
-      if (type == @RELATIVE@)
-        *slot = (uint64_t)base + r->r_addend;
-      if ((type == @CALL_SLOT@ || type == @DATA_SLOT@ || type == @ABSOLUTE@) &&
-          symtab) {
-        Elf64_Sym *sym = (Elf64_Sym *)(base + symtab) + ELF64_R_SYM(r->r_info);
-        unsigned kind = ELF64_ST_TYPE(sym->st_info);
-        if (sym->st_shndx != SHN_UNDEF && kind != STT_GNU_IFUNC &&
-            kind != STT_TLS)
-          *slot = (uint64_t)base + sym->st_value +
-                  (type == @ABSOLUTE@ ? r->r_addend : 0);
-        else if (sym->st_shndx == SHN_UNDEF && type != @CALL_SLOT@ && strtab &&
-                 !strcmp((char *)base + strtab + sym->st_name,
-                         "__stack_chk_guard"))
-          *slot = GUARD_AT;
-        else if (sym->st_shndx == SHN_UNDEF && strtab &&
-                 !strcmp((char *)base + strtab + sym->st_name,
-                         "__stack_chk_fail"))
-          *slot = FAIL_AT;
-      }
+    for (uint64_t i = 0; with && i < bytes / sizeof(Rela); i++) {
+      Rela *r = (Rela *)(base + at) + i;
+      relocate_(base, r->r_offset, r->r_info, 1, r->r_addend, symtab, strtab);
+    }
+    const int without = pass ? pltrel == DT_REL : 1;
+    at = pass ? jmprel : rel;
+    bytes = pass ? pltrelsz : relsz;
+    for (uint64_t i = 0; without && i < bytes / sizeof(Rel); i++) {
+      Rel *r = (Rel *)(base + at) + i;
+      relocate_(base, r->r_offset, r->r_info, 0, 0, symtab, strtab);
     }
   }
-  uint64_t *where = 0;
-  for (uint64_t i = 0; i < relrsz / 8; i++) {
-    uint64_t e = ((uint64_t *)(base + relr))[i];
+  /* Relative relocations packed as addresses and bitmaps of the words
+     after them. */
+  word_t *where = 0;
+  for (uint64_t i = 0; i < relrsz / sizeof(word_t); i++) {
+    word_t e = ((word_t *)(base + relr))[i];
     if (!(e & 1)) {
-      where = (uint64_t *)(base + e);
-      *where++ += (uint64_t)base;
+      where = (word_t *)(base + e);
+      *where++ += (word_t)(uint64_t)base;
     } else {
       for (int b = 0; (e >>= 1) != 0; b++)
-        if (e & 1) where[b] += (uint64_t)base;
-      where += 63;
+        if (e & 1) where[b] += (word_t)(uint64_t)base;
+      where += 8 * sizeof(word_t) - 1;
     }
   }
   BASE_ = (uint64_t)base;
@@ -1233,19 +1321,30 @@ def tool(command):
 
 
 def read_elf(path):
-    """The machine number of a 64-bit little-endian ELF image, or None, and
-    for each symbol it imports the slot the loader binds to it."""
+    """The machine of an ELF image as (machine number, bits of an address),
+    or None, and for each symbol it imports the slot the loader binds to
+    it."""
     with open(path, "rb") as source:
         data = source.read()
-    if data[:4] != b"\x7fELF" or data[4:6] != b"\x02\x01":
+    if data[:4] != b"\x7fELF" or data[4] not in (1, 2) or \
+            data[5] not in (1, 2):
         return None, {}
-    machine = struct.unpack_from("<H", data, 18)[0]
-    table = struct.unpack_from("<Q", data, 32)[0]
-    entry, count = struct.unpack_from("<HH", data, 54)
+    wide = data[4] == 2
+    order = "<" if data[5] == 1 else ">"
+    word = "Q" if wide else "I"
+    number = struct.unpack_from(order + "H", data, 18)[0]
+    machine = (number, 64 if wide else 32)
+    table = struct.unpack_from(order + word, data, 32 if wide else 28)[0]
+    entry, count = struct.unpack_from(order + "HH", data, 54 if wide else 42)
     loads, dynamic = [], None
     for index in range(count):
-        kind, _, offset, address, _, size, _, _ = struct.unpack_from(
-            "<IIQQQQQQ", data, table + index * entry)
+        at_header = table + index * entry
+        if wide:
+            kind, _, offset, address, _, size = struct.unpack_from(
+                order + "IIQQQQ", data, at_header)
+        else:
+            kind, offset, address, _, size = struct.unpack_from(
+                order + "IIIII", data, at_header)
         if kind == 1:
             loads.append((address, offset, size))
         elif kind == 2:
@@ -1259,8 +1358,11 @@ def read_elf(path):
 
     tags = {}
     if dynamic:
-        for offset in range(dynamic[0], dynamic[0] + dynamic[1] - 15, 16):
-            tag, value = struct.unpack_from("<qQ", data, offset)
+        step = 16 if wide else 8
+        for offset in range(dynamic[0], dynamic[0] + dynamic[1] - step + 1,
+                            step):
+            tag, value = struct.unpack_from(
+                order + ("qQ" if wide else "iI"), data, offset)
             if tag == 0:
                 break
             tags.setdefault(tag, value)
@@ -1270,24 +1372,39 @@ def read_elf(path):
     if symbols is None or strings is None or not known:
         return machine, slots
     call_slot = known.relocations[2]
-    # The relocations of data, then those of calls: a slot of data is the
-    # one a read of the import's address goes through.
-    for where, size in ((tags.get(7), tags.get(8, 0)),
-                        (tags.get(23), tags.get(2, 0))):
+    symbol_size = 24 if wide else 16
+    # The relocations of data, with addends and without, then those of
+    # calls: a slot of data is the one a read of the import's address goes
+    # through. Tags: DT_RELA 7 and its size 8, DT_REL 17 and 18, DT_JMPREL
+    # 23 and its size 2, DT_PLTREL 20 naming the kind of the last.
+    tables = [(tags.get(7), tags.get(8, 0), True),
+              (tags.get(17), tags.get(18, 0), False),
+              (tags.get(23), tags.get(2, 0), tags.get(20, 7) == 7)]
+    for where, size, with_addend in tables:
         offset = at(where) if where is not None else None
         if offset is None:
             continue
-        for entry_at in range(offset, offset + size - 23, 24):
-            slot, info, addend = struct.unpack_from("<QQq", data, entry_at)
-            if not info >> 32 or addend:
+        step = (24 if wide else 12) if with_addend else (16 if wide else 8)
+        for entry_at in range(offset, offset + size - step + 1, step):
+            slot, info = struct.unpack_from(order + word * 2, data, entry_at)
+            addend = struct.unpack_from(
+                order + word.lower(), data,
+                entry_at + step - (8 if wide else 4))[0] if with_addend else 0
+            symbol = info >> 32 if wide else info >> 8
+            kind = info & 0xffffffff if wide else info & 0xff
+            if not symbol or addend:
                 continue
-            name_at, _, _, section = struct.unpack_from(
-                "<IBBH", data, symbols + (info >> 32) * 24)
+            if wide:
+                name_at, _, _, section = struct.unpack_from(
+                    order + "IBBH", data, symbols + symbol * symbol_size)
+            else:
+                name_at, _, _, _, _, section = struct.unpack_from(
+                    order + "IIIBBH", data, symbols + symbol * symbol_size)
             if section:
                 continue
             end = data.index(b"\0", strings + name_at)
             name = data[strings + name_at:end].decode("latin-1")
-            if (info & 0xffffffff) == call_slot:
+            if kind == call_slot:
                 slots.setdefault(name, slot)
             else:
                 slots[name] = slot
@@ -1318,8 +1435,9 @@ def image_names(image, funcs, text):
     return names, imports
 
 
-def compile_check(compiler, funcs, texts, work):
+def compile_check(compiler, funcs, texts, work, machine):
     """Compiles every function without generating code; errors by function."""
+    prelude = PRELUDE.replace("@WORD@", machine.word)
     path = os.path.join(work, "all.c")
     declared = set()
     for f in funcs:
@@ -1330,7 +1448,7 @@ def compile_check(compiler, funcs, texts, work):
             lines.append("uint64_t %s(...);" % name)
         elif name[1:] not in declared:
             lines.append("extern uint64_t %s;" % name[1:])
-    head = PRELUDE + "\n".join(lines) + "\n"
+    head = prelude + "\n".join(lines) + "\n"
     owner = [-1] * (head.count("\n") + 1)
     with open(path, "w") as out:
         out.write(head)
@@ -1396,19 +1514,21 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
     harness = HARNESS
     for key, value in (
             ("ARGUMENTS", str(count)),
-            ("TEXT_PARAMETERS", ", ".join(["uint64_t"] * count)),
+            ("TEXT_PARAMETERS", ", ".join(["word_t"] * count)),
             ("TEXT_ARGUMENTS", ", ".join("args[%d]" % n
                                          for n in range(count))),
             ("MACHINE", machine.emulator or ""),
             ("RELATIVE", str(machine.relocations[0])),
             ("DATA_SLOT", str(machine.relocations[1])),
             ("CALL_SLOT", str(machine.relocations[2])),
-            ("ABSOLUTE", str(machine.relocations[3]))):
+            ("ABSOLUTE", str(machine.relocations[3])),
+            ("BITS", str(machine.bits))):
         harness = harness.replace("@%s@" % key, value)
     source = os.path.join(work, "run.c")
     with open(source, "w") as out:
         out.write(PRELUDE.replace("extern uint64_t BASE_;", "")
-                         .replace("extern int has_result_;", ""))
+                         .replace("extern int has_result_;", "")
+                         .replace("@WORD@", machine.word))
         out.write(harness)
         for index in chosen:
             out.write(texts[index].replace("uint64_t def_",
@@ -1501,8 +1621,10 @@ def main():
     names, imports = image_names(args.image, funcs, text)
     number, slots = read_elf(args.image) if is_elf else (None, {})
     # A machine nothing is known of still has its text compiled.
-    machine = MACHINES.get(number, Machine("another machine", [])) \
-        if is_elf else X86_64_PE
+    machine = X86_64_PE
+    if is_elf:
+        machine = MACHINES.get(number) or Machine(
+            "another machine", [], bits=number[1] if number else 64)
     # The functions whose heading names the result's address first.
     takes = {f.addr for f in funcs if machine.result_address and
              f.params.split(",")[0].strip().split(" ")[-1] ==
@@ -1514,7 +1636,7 @@ def main():
     with tempfile.TemporaryDirectory() as temporary:
         work = args.work or temporary
         os.makedirs(work, exist_ok=True)
-        kinds, errors = compile_check(args.cc, funcs, texts, work)
+        kinds, errors = compile_check(args.cc, funcs, texts, work, machine)
         if kinds is None:
             print("compile check: %s is not available" % args.cc)
             return 2
@@ -1538,8 +1660,8 @@ def main():
             if not is_elf or not machine.relocations or \
                     os.uname().machine != "x86_64" or \
                     not sys.platform.startswith("linux"):
-                print("run check: needs a 64-bit ELF image of a machine it "
-                      "knows, on x86-64 Linux")
+                print("run check: needs an ELF image of a machine it knows, "
+                      "on x86-64 Linux")
                 return 2
             emulator = None
             if args.emulate or machine is not X86_64:

@@ -15302,8 +15302,8 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked AArch64 or 64-bit RISC-V ELF
-image, for reading; other architectures, other formats and relocatable
+linked x86-64 ELF or PE image, or of a linked AArch64 or RISC-V ELF image,
+for reading; other architectures, other formats and relocatable
 objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
@@ -15329,7 +15329,8 @@ widths. `lib/fast` owns everything after LowIR, and
 
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
-file cut into cells, bound to the convention of `TargetRegInfo`, with the
+file cut into cells as wide as its registers, four bytes on 32-bit RISC-V
+and eight elsewhere, bound to the convention of `TargetRegInfo`, with the
 link register where a call leaves its return address in one and the register
 that carries the address of a result where the convention keeps one for that
 (AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
@@ -15430,7 +15431,15 @@ register has it: what the function then reads of them it reads as variable
 arguments. The Windows x64 convention has no such pattern, and a variadic
 function of a PE image is shown taking all four argument registers. Where nothing is known of
 a callee, the call lists the leading argument registers its block wrote and
-any register the block wrote that nothing read before the call. Arguments
+any register the block wrote that nothing read before the call. On 32-bit
+RISC-V a variable argument of two registers starts at an even one, so such a
+call may leave the odd register before it unset: where a call set the two
+registers after an odd one it did not set, the odd one is left out of its
+arguments and the argument after it is marked with its register's name.
+Reading the unset register instead would make it a parameter of the caller,
+and of that function's callers in turn. An odd register that still holds
+what the function was passed is listed after all when the function reads
+that parameter elsewhere. Arguments
 passed on the stack are shown as the stores that precede the call. Where the
 convention keeps a register for the address of a result, a function that
 reads it as passed names it first among its parameters, a call of such a

@@ -76,26 +76,46 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
     const uint16_t Passed = forwarded(S);
     return uint16_t((Passed & 0xff) | ((Passed >> 8) << Integers));
   }();
+  // The padding before an argument of two registers: an odd integer cell
+  // that was not set, below two that were. Where it still holds what the
+  // function was passed it may be an argument passed on instead, which it
+  // is taken for only if the function reads that argument anyway; while
+  // the reads are still being counted it is taken for padding, so that
+  // the padding of a call does not make an argument of its caller.
+  const unsigned Named = Shape.Integers;
+  auto Padding = [&](unsigned I) {
+    if (!Registers.PadsArgumentPairs || !(I & 1) || I < Named ||
+        I + 2 >= Integers || ((Set >> I) & 1) || ((Set >> (I + 1)) & 3) != 3)
+      return false;
+    return !Analyzed || EntryBlock == NoBlock || !((Holds >> I) & 1) ||
+           !liveIn(EntryBlock, Registers.IntegerArguments[I]);
+  };
   auto Count = [&](unsigned First, unsigned Cells) {
     unsigned Leading = 0, Proven = 0;
     while (Leading < Cells && (S.ArgumentsWritten >> (First + Leading)) & 1)
       ++Leading;
     if (Later)
       return Leading;
-    for (unsigned I = 0; I < Cells && (Holds >> (First + I)) & 1; ++I)
+    for (unsigned I = 0; I < Cells && (((Holds >> (First + I)) & 1) ||
+                                       (First == 0 && Padding(I)));
+         ++I)
       if ((S.ArgumentsUnread >> (First + I)) & 1)
         Proven = I + 1;
     return std::max(Leading, Proven);
   };
   Shape.Integers = std::max(Shape.Integers, Count(0, Integers));
   Shape.Floats = std::max(Shape.Floats, Count(Integers, Floats));
+  if (!Later)
+    for (unsigned I = 1; I < Shape.Integers; I += 2)
+      if (Padding(I))
+        Shape.Skipped |= uint8_t(1) << I;
   return Shape;
 }
 
 uint16_t FunctionFlow::listed(const Statement &S) const {
   const ArgumentShape Shape = arguments(S);
   return static_cast<uint16_t>(
-      ((1u << Shape.Integers) - 1) |
+      (((1u << Shape.Integers) - 1) & ~unsigned(Shape.Skipped)) |
       (((1u << Shape.Floats) - 1) << Registers.IntegerArguments.size()));
 }
 
@@ -178,6 +198,8 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
 void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
                            const CallFacts *Known) {
   Facts = Known;
+  Analyzed = false;
+  EntryBlock = Graph.Entry;
   // Every cell the function before this one gave a place, or found no
   // place for, starts again as unread.
   for (uint32_t Cell : Tracked)
@@ -379,4 +401,5 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
       }
     }
   }
+  Analyzed = true;
 }

@@ -67,11 +67,11 @@ struct JumpTableShape {
 
 /// Reads \p Destination, a value of \p AddressBytes, as a jump through a
 /// table of any form: an entry as wide as an address that is the
-/// destination, read at table + index * its width; or an entry of one, two
-/// or four bytes read so, widened with zeros or with its sign, shifted
-/// left by a constant and added to a constant base. False for anything
-/// else. An architecture's matcher takes from these the forms its
-/// compilers write.
+/// destination, read at table + index * its width; or an entry read so,
+/// of one, two or four bytes widened with zeros or with its sign or as
+/// wide as an address, shifted left by a constant and added to a constant
+/// base. False for anything else. An architecture's matcher takes from
+/// these the forms its compilers write.
 bool matchGeneralJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                            Value Destination, JumpTableShape &Shape);
 

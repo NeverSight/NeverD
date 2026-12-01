@@ -98,6 +98,16 @@ struct RegisterModel {
   /// Cells that carry integer and floating arguments, in order.
   llvm::SmallVector<uint32_t, 8> IntegerArguments;
   llvm::SmallVector<uint32_t, 8> FloatArguments;
+  /// The caller keeps room on its stack for the arguments it passes in
+  /// registers, and a function with a variable argument list puts them
+  /// there: such a function has no save area in a frame of its own.
+  bool CallerHomesArguments = false;
+  /// An argument of two registers starts at an even one, so that the odd
+  /// one before it stays unset, and such arguments are common, as the
+  /// 64-bit ones of a machine with registers of four bytes are. A call
+  /// that sets the two registers after an odd one it did not set is then
+  /// taken to leave that one out.
+  bool PadsArgumentPairs = false;
   /// Cells that carry a result: the integer one, its second half and the
   /// floating one. UINT32_MAX where the convention has none.
   uint32_t IntegerResult = UINT32_MAX;
