@@ -13066,6 +13066,11 @@ boundary. Physical AVX-512 execution is a separate, unqualified capability.
 
 Source projection also revalidates variadic object lists after this cleanup: empty instruction anchors are accepted, while hidden effects or control transfers are rejected. Synchronized cleanup accepts a single `int64_t` or `uint64_t` view of the same saved receiver; narrowing, floating conversions, address arithmetic and reassignment remain rejected. Foundation object sets and normal/exceptional unlock traces run at both `-O0` and `-O2`.
 
+The synchronized Objective-C fixtures compile emitted GNU C and link the C++
+exception harness with the same Clang driver. Set
+`NEVERD_OBJC_TEST_CLANG_EXECUTABLE` to a Clang compatible with the host C++
+standard library. Windows CI uses its installed LLVM 22 fixture toolchain.
+
 ```sh
 cmake --build build-release --target NeverDARM32InterworkingTests --parallel 4
 build-release/bin/NeverDARM32InterworkingTests

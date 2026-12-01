@@ -471,6 +471,7 @@ jobs:
               "-DNEVERD_SOURCE_PATCH_TEST_CLANG_EXECUTABLE=$source_patch_clang")
           elif [ "$RUNNER_OS" = "Windows" ]; then
             fixture_compiler_args+=(
+              "-DNEVERD_OBJC_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"
               "-DNEVERD_ARM64E_TEST_CLANG_EXECUTABLE=$(cygpath -m "$NEVERD_SOURCE_CLANG")"
               "-DNEVERD_IR_TEST_CLANG_EXECUTABLE=$NEVERD_IR_CLANG")
           fi
