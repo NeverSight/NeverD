@@ -514,6 +514,10 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
     // is the truth value, or its negation, widened.
     if (B != NoValue && B == C)
       return B;
+    // By a constant it is the one the constant picks.
+    if (KA && B != NoValue && C != NoValue && Nodes[B].Size == Size &&
+        Nodes[C].Size == Size)
+      return *KA ? B : C;
     if (B != NoValue && C != NoValue && Size <= 8 && ASize == 1 &&
         isTruthValue(Nodes[A])) {
       const std::optional<uint64_t> Then = asConstant(B), Else = asConstant(C);

@@ -1,0 +1,455 @@
+//===- FastPowerPCTests.cpp - Fast decompile route on PowerPC
+//--------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast decompile route on small hand-assembled images of PowerPC code:
+/// what differs there from the other machines. With 64-bit registers a
+/// function has two ways in and keeps the address of its module's table in
+/// r2, which linkage code stores in the caller's frame and the caller loads
+/// back; a return may run under a condition; a word of zeros is no
+/// instruction; the stack guard is found by the thread's register. With
+/// 32-bit registers position-independent code makes the address of its
+/// table from its own address and a word among the code, and calls an
+/// import through linkage code that reads a slot by the caller's r30.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastTestImage.h"
+
+#include <cstdint>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace neverd;
+using fasttest::functionText;
+
+namespace {
+
+// The 64-bit image's code, at 0x10000; its module's table is at 0x28000,
+// 0x8000 past the data at 0x20000: the slots of puts and of
+// __stack_chk_fail, then two words of data.
+//
+//   add_one:       addi r3, r3, 1; blr
+//   reads_toc:     addis r2, r12, 1; addi r2, r2, 0x7ff0;
+//                  ld r3, -0x7ff0(r2); blr
+//   calls_stub:    addis r2, r12, 1; addi r2, r2, 0x7fe0; mflr r0;
+//                  std r0, 16(r1); stdu r1, -32(r1); bl stub_puts;
+//                  ld r2, 24(r1); ld r3, -0x7ff0(r2); addi r1, r1, 32;
+//                  ld r0, 16(r1); mtlr r0; blr
+//   local_call:    addis r2, r12, 1; addi r2, r2, 0x7fb0; mflr r0;
+//                  std r0, 16(r1); stdu r1, -32(r1); bl reads_toc + 8; nop;
+//                  ld r4, -0x7fe8(r2); add r3, r3, r4; addi r1, r1, 32;
+//                  ld r0, 16(r1); mtlr r0; blr
+//   returns_early: cmpdi r3, 0; beqlr; addi r3, r3, 5; blr
+//   stops:         cmpdi r3, 0; bne 1f; .long 0; 1: blr
+//   guarded:       addis r2, r12, 1; addi r2, r2, 0x7f50; mflr r0;
+//                  std r0, 16(r1); stdu r1, -48(r1); ld r4, -0x7010(r13);
+//                  std r4, 40(r1); bl add_one; nop; ld r4, 40(r1);
+//                  ld r5, -0x7010(r13); cmpld r5, r4; bne 2f;
+//                  addi r1, r1, 48; ld r0, 16(r1); mtlr r0; blr;
+//                  2: bl stub_fail; .long 0
+//   stub_puts:     std r2, 24(r1); addis r12, r2, 0; ld r12, -0x8000(r12);
+//                  mtctr r12; bctr
+//   stub_fail:     std r2, 24(r1); addis r12, r2, 0; ld r12, -0x7ff8(r12);
+//                  mtctr r12; bctr
+//   shifts:        sradi r3, r3, 4; blr
+//   loops:         addis r2, r12, 1; addi r2, r2, 0x7eb0; again: cmpdi r3, 0;
+//                  beq 5f; addi r3, r3, -1; b again; 5: ld r3, -0x7ff0(r2);
+//                  blr
+//   jumps_on:      cmpdi r3, 0; beq reads_toc + 8; addi r3, r3, 1; blr
+constexpr uint8_t Code64[] = {
+    0x01, 0x00, 0x63, 0x38, 0x20, 0x00, 0x80, 0x4e, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x4c, 0x3c, 0xf0, 0x7f, 0x42, 0x38,
+    0x10, 0x80, 0x62, 0xe8, 0x20, 0x00, 0x80, 0x4e, 0x01, 0x00, 0x4c, 0x3c,
+    0xe0, 0x7f, 0x42, 0x38, 0xa6, 0x02, 0x08, 0x7c, 0x10, 0x00, 0x01, 0xf8,
+    0xe1, 0xff, 0x21, 0xf8, 0xc9, 0x00, 0x00, 0x48, 0x18, 0x00, 0x41, 0xe8,
+    0x10, 0x80, 0x62, 0xe8, 0x20, 0x00, 0x21, 0x38, 0x10, 0x00, 0x01, 0xe8,
+    0xa6, 0x03, 0x08, 0x7c, 0x20, 0x00, 0x80, 0x4e, 0x01, 0x00, 0x4c, 0x3c,
+    0xb0, 0x7f, 0x42, 0x38, 0xa6, 0x02, 0x08, 0x7c, 0x10, 0x00, 0x01, 0xf8,
+    0xe1, 0xff, 0x21, 0xf8, 0xb5, 0xff, 0xff, 0x4b, 0x00, 0x00, 0x00, 0x60,
+    0x18, 0x80, 0x82, 0xe8, 0x14, 0x22, 0x63, 0x7c, 0x20, 0x00, 0x21, 0x38,
+    0x10, 0x00, 0x01, 0xe8, 0xa6, 0x03, 0x08, 0x7c, 0x20, 0x00, 0x80, 0x4e,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x23, 0x2c, 0x20, 0x00, 0x82, 0x4d, 0x05, 0x00, 0x63, 0x38,
+    0x20, 0x00, 0x80, 0x4e, 0x00, 0x00, 0x23, 0x2c, 0x08, 0x00, 0x82, 0x40,
+    0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x80, 0x4e, 0x01, 0x00, 0x4c, 0x3c,
+    0x50, 0x7f, 0x42, 0x38, 0xa6, 0x02, 0x08, 0x7c, 0x10, 0x00, 0x01, 0xf8,
+    0xd1, 0xff, 0x21, 0xf8, 0xf0, 0x8f, 0x8d, 0xe8, 0x28, 0x00, 0x81, 0xf8,
+    0x35, 0xff, 0xff, 0x4b, 0x00, 0x00, 0x00, 0x60, 0x28, 0x00, 0x81, 0xe8,
+    0xf0, 0x8f, 0xad, 0xe8, 0x40, 0x20, 0x25, 0x7c, 0x14, 0x00, 0x82, 0x40,
+    0x30, 0x00, 0x21, 0x38, 0x10, 0x00, 0x01, 0xe8, 0xa6, 0x03, 0x08, 0x7c,
+    0x20, 0x00, 0x80, 0x4e, 0x29, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x00,
+    0x18, 0x00, 0x41, 0xf8, 0x00, 0x00, 0x82, 0x3d, 0x00, 0x80, 0x8c, 0xe9,
+    0xa6, 0x03, 0x89, 0x7d, 0x20, 0x04, 0x80, 0x4e, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x41, 0xf8,
+    0x00, 0x00, 0x82, 0x3d, 0x08, 0x80, 0x8c, 0xe9, 0xa6, 0x03, 0x89, 0x7d,
+    0x20, 0x04, 0x80, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x74, 0x26, 0x63, 0x7c, 0x20, 0x00, 0x80, 0x4e,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x4c, 0x3c, 0xb0, 0x7e, 0x42, 0x38, 0x00, 0x00, 0x23, 0x2c,
+    0x0c, 0x00, 0x82, 0x41, 0xff, 0xff, 0x63, 0x38, 0xf4, 0xff, 0xff, 0x4b,
+    0x10, 0x80, 0x62, 0xe8, 0x20, 0x00, 0x80, 0x4e, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x23, 0x2c, 0x94, 0xfe, 0x82, 0x41, 0x01, 0x00, 0x63, 0x38,
+    0x20, 0x00, 0x80, 0x4e,
+};
+constexpr uint8_t Table64[] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33,
+    0x22, 0x11, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+
+constexpr va_t Text = 0x10000, Data = 0x20000, Module = 0x28000;
+constexpr va_t AddOne = 0x10000, ReadsModule = 0x10010, CallsStub = 0x10020,
+               LocalCall = 0x10050, ReturnsEarly = 0x10090, Stops = 0x100a0,
+               Guarded = 0x100b0, StubPuts = 0x100fc, StubFail = 0x1011c,
+               Shifts = 0x1013c, Loops = 0x10150, JumpsOn = 0x10180;
+
+BinaryImage image64() {
+  BinaryImage Image;
+  Image.Arch = Arch::PPC64LE;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Text;
+  Image.Entry = AddOne;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code64), std::end(Code64));
+  fasttest::mapBytes(Image, ".got", Data,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Table64), std::end(Table64));
+  // What the loader reads from the symbols and the linkage code: the two
+  // ways into a function and the table it uses, and where a stub goes.
+  for (va_t Entry : {ReadsModule, CallsStub, LocalCall, Guarded, Loops}) {
+    BinaryImage::PPC64EntryContext Context;
+    Context.TOC = Module;
+    Context.LocalEntryOffset = 8;
+    Image.PPC64EntryContexts.emplace(Entry, Context);
+  }
+  for (va_t Entry : {AddOne, ReturnsEarly, Stops, Shifts, JumpsOn}) {
+    BinaryImage::PPC64EntryContext Context;
+    Context.PreservesTOC = true;
+    Image.PPC64EntryContexts.emplace(Entry, Context);
+  }
+  fasttest::bindImport(Image, "puts", Data);
+  fasttest::bindImport(Image, "__stack_chk_fail", Data + 8);
+  for (va_t Stub : {StubPuts, StubFail}) {
+    BinaryImage::PPC64LinkageStub Linkage;
+    Linkage.IncomingTOC = Module;
+    Linkage.Target = Stub;
+    Linkage.SavesTOC = true;
+    Image.PPC64LinkageStubs.emplace(Stub, Linkage);
+  }
+  return Image;
+}
+
+std::string decompile64() {
+  return fasttest::decompile(image64(), {{AddOne, "add_one"},
+                                         {ReadsModule, "reads_toc"},
+                                         {CallsStub, "calls_stub"},
+                                         {LocalCall, "local_call"},
+                                         {ReturnsEarly, "returns_early"},
+                                         {Stops, "stops"},
+                                         {Guarded, "guarded"},
+                                         {Shifts, "shifts"},
+                                         {Loops, "loops"},
+                                         {JumpsOn, "jumps_on"},
+                                         {StubPuts, "__plt_puts"},
+                                         {StubFail, "__plt___stack_chk_fail"}});
+}
+
+// A function makes the address of its module's table from its own
+// address, which it is called with in r12: what it reads by r2 is read at
+// an address of the image.
+TEST(FastPowerPC, ReadsDataByTheModuleRegister) {
+  const std::string Function = functionText(decompile64(), "reads_toc");
+  EXPECT_NE(Function.find("reads_toc()"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return *(uint64_t *)&g_20010;"), std::string::npos)
+      << Function;
+  for (const char *Absent : {"r2", "r12"})
+    EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
+}
+
+// Linkage code stores r2 in the caller's frame before it goes to an
+// import, and the caller loads it back: r2 holds the module's address
+// again, and neither the store nor the load is written.
+TEST(FastPowerPC, KeepsTheModuleRegisterAcrossACallThroughLinkageCode) {
+  const std::string Text = decompile64();
+  const std::string Function = functionText(Text, "calls_stub");
+  EXPECT_NE(Function.find("puts(r3);"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return *(uint64_t *)&g_20010;"), std::string::npos)
+      << Function;
+  for (const char *Absent : {"r2", "local_", "stack_", "__plt_puts"})
+    EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
+  // The linkage code is that import, with the store left to its callers.
+  const std::string Stub = functionText(Text, "__plt_puts");
+  EXPECT_NE(Stub.find("return puts(r3); // jumps there"), std::string::npos)
+      << Stub;
+  EXPECT_EQ(Stub.find("stack_"), std::string::npos) << Stub;
+}
+
+// A call past the instructions that make r2 is a call of the function,
+// which returns with r2 as it found it.
+TEST(FastPowerPC, CallsAFunctionByItsSecondWayIn) {
+  const std::string Function = functionText(decompile64(), "local_call");
+  EXPECT_NE(Function.find("uint64_t u1 = reads_toc();"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("return u1 + *(uint64_t *)&g_20018;"),
+            std::string::npos)
+      << Function;
+  for (const char *Absent : {"r2", "sub_10018"})
+    EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
+}
+
+// A return under a condition is a return under a test.
+TEST(FastPowerPC, ReadsAReturnUnderACondition) {
+  const std::string Function = functionText(decompile64(), "returns_early");
+  EXPECT_NE(Function.find("returns_early(uint64_t r3)"), std::string::npos)
+      << Function;
+  const size_t Test = Function.find("if (r3 != 0) {");
+  const size_t Later = Function.find("return r3 + 5;");
+  const size_t Early = Function.find("return;");
+  ASSERT_NE(Test, std::string::npos) << Function;
+  ASSERT_NE(Later, std::string::npos) << Function;
+  ASSERT_NE(Early, std::string::npos) << Function;
+  EXPECT_LT(Test, Later) << Function;
+  EXPECT_LT(Later, Early) << Function;
+  EXPECT_EQ(Function.find("lr"), std::string::npos) << Function;
+}
+
+// A word of zeros is no instruction and never will be: a path stops there
+// and the function is read.
+TEST(FastPowerPC, StopsAPathAtAWordOfZeros) {
+  const std::string Text = decompile64();
+  EXPECT_EQ(Text.find("stops at 0x100A0 is left out"), std::string::npos)
+      << Text;
+  const std::string Function = functionText(Text, "stops");
+  EXPECT_NE(Function.find("stops(uint64_t r3)"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return;"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("// execution stops here"), std::string::npos)
+      << Function;
+}
+
+// The guard lies at a fixed place below what r13 points to; the call that
+// reports it overwritten goes through linkage code.
+TEST(FastPowerPC, LeavesOutTheStackProtector) {
+  const std::string Function = functionText(decompile64(), "guarded");
+  EXPECT_NE(Function.find("Its stack protector is left out"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("add_one(r3)"), std::string::npos) << Function;
+  for (const char *Absent : {"r13", "__stack_chk_fail", "local_"})
+    EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
+}
+
+// A jump back to the function's own second way in stays in the function,
+// past the instructions that make r2: the loop does not make r2 again from
+// an r12 that no longer holds the entry.
+TEST(FastPowerPC, KeepsAJumpToItsOwnSecondWayInInside) {
+  const std::string Function = functionText(decompile64(), "loops");
+  EXPECT_NE(Function.find("loops(uint64_t r3)"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return *(uint64_t *)&g_20010;"), std::string::npos)
+      << Function;
+  for (const char *Absent : {"r2", "r12", "loops("})
+    EXPECT_EQ(Function.find(Absent, Function.find('{')), std::string::npos)
+        << Function;
+}
+
+// A jump under a condition to another function's second way in leaves for
+// that function.
+TEST(FastPowerPC, LeavesForAnotherFunctionByAJumpUnderACondition) {
+  const std::string Function = functionText(decompile64(), "jumps_on");
+  EXPECT_NE(Function.find("if (r3 == 0) goto reads_toc; // another function"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("return r3 + 1;"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("g_20010"), std::string::npos) << Function;
+}
+
+// The lifter writes an arithmetic shift by a count of the instruction as a
+// choice between that count and the width less one: a choice by a constant
+// is the value it picks.
+TEST(FastPowerPC, ReadsAShiftByACountOfTheInstruction) {
+  const std::string Function = functionText(decompile64(), "shifts");
+  EXPECT_NE(Function.find("return (int64_t)r3 >> 4;"), std::string::npos)
+      << Function;
+  EXPECT_EQ(Function.find("?"), std::string::npos) << Function;
+}
+
+// The 32-bit image's code, at 0x10000, with the table's address 0x28000
+// and at 0x20000 the slot of puts, a word of data and the slot of abort:
+//
+//   add_one:       addi r3, r3, 1; blr; .long 0
+//   literal:       .long 0x28000 - taken
+//   calls_through: mflr r0; stwu r1, -16(r1); stw r30, 8(r1);
+//                  stw r0, 20(r1); bcl 20, 31, taken;
+//                  taken: mflr r30; lwz r4, -24(r30); add r30, r4, r30;
+//                  bl stub_puts; lwz r3, -0x7ffc(r30); lwz r0, 20(r1);
+//                  lwz r30, 8(r1); addi r1, r1, 16; mtlr r0; blr; .long 0
+//   stub_puts:     lwz r11, -0x8000(r30); mtctr r11; bctr
+//   literal2:      .long 0x28000 - taken2
+//   ends_in_bytes: mflr r0; stwu r1, -16(r1); stw r30, 8(r1);
+//                  stw r0, 20(r1); bcl 20, 31, taken2;
+//                  taken2: mflr r30; lwz r4, -24(r30); add r30, r4, r30;
+//                  cmpwi r3, 0; bne 3f; bl stub_abort; .long 0x12345;
+//                  3: lwz r0, 20(r1); lwz r30, 8(r1); addi r1, r1, 16;
+//                  mtlr r0; blr
+//   literal3:      .long 0x28000 - taken3
+//   comes_back:    the same with stub_puts for stub_abort
+//   stub_abort:    lwz r11, -0x7ff8(r30); mtctr r11; bctr
+constexpr uint8_t BigCode32[] = {
+    0x38, 0x63, 0x00, 0x01, 0x4e, 0x80, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x7f, 0xdc, 0x7c, 0x08, 0x02, 0xa6, 0x94, 0x21, 0xff, 0xf0,
+    0x93, 0xc1, 0x00, 0x08, 0x90, 0x01, 0x00, 0x14, 0x42, 0x9f, 0x00, 0x05,
+    0x7f, 0xc8, 0x02, 0xa6, 0x80, 0x9e, 0xff, 0xe8, 0x7f, 0xc4, 0xf2, 0x14,
+    0x48, 0x00, 0x00, 0x21, 0x80, 0x7e, 0x80, 0x04, 0x80, 0x01, 0x00, 0x14,
+    0x83, 0xc1, 0x00, 0x08, 0x38, 0x21, 0x00, 0x10, 0x7c, 0x08, 0x03, 0xa6,
+    0x4e, 0x80, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x81, 0x7e, 0x80, 0x00,
+    0x7d, 0x69, 0x03, 0xa6, 0x4e, 0x80, 0x04, 0x20, 0x00, 0x01, 0x7f, 0x8c,
+    0x7c, 0x08, 0x02, 0xa6, 0x94, 0x21, 0xff, 0xf0, 0x93, 0xc1, 0x00, 0x08,
+    0x90, 0x01, 0x00, 0x14, 0x42, 0x9f, 0x00, 0x05, 0x7f, 0xc8, 0x02, 0xa6,
+    0x80, 0x9e, 0xff, 0xe8, 0x7f, 0xc4, 0xf2, 0x14, 0x2c, 0x03, 0x00, 0x00,
+    0x40, 0x82, 0x00, 0x0c, 0x48, 0x00, 0x00, 0x69, 0x00, 0x01, 0x23, 0x45,
+    0x80, 0x01, 0x00, 0x14, 0x83, 0xc1, 0x00, 0x08, 0x38, 0x21, 0x00, 0x10,
+    0x7c, 0x08, 0x03, 0xa6, 0x4e, 0x80, 0x00, 0x20, 0x00, 0x01, 0x7f, 0x44,
+    0x7c, 0x08, 0x02, 0xa6, 0x94, 0x21, 0xff, 0xf0, 0x93, 0xc1, 0x00, 0x08,
+    0x90, 0x01, 0x00, 0x14, 0x42, 0x9f, 0x00, 0x05, 0x7f, 0xc8, 0x02, 0xa6,
+    0x80, 0x9e, 0xff, 0xe8, 0x7f, 0xc4, 0xf2, 0x14, 0x2c, 0x03, 0x00, 0x00,
+    0x40, 0x82, 0x00, 0x0c, 0x4b, 0xff, 0xff, 0x81, 0x00, 0x01, 0x23, 0x45,
+    0x80, 0x01, 0x00, 0x14, 0x83, 0xc1, 0x00, 0x08, 0x38, 0x21, 0x00, 0x10,
+    0x7c, 0x08, 0x03, 0xa6, 0x4e, 0x80, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00,
+    0x81, 0x7e, 0x80, 0x08, 0x7d, 0x69, 0x03, 0xa6, 0x4e, 0x80, 0x04, 0x20,
+};
+constexpr uint8_t BigTable32[] = {
+    0x00, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00, 0x00, 0x00,
+};
+
+// The same code and data with the bytes of each word the other way round.
+constexpr uint8_t Code32[] = {
+    0x01, 0x00, 0x63, 0x38, 0x20, 0x00, 0x80, 0x4e, 0x00, 0x00, 0x00, 0x00,
+    0xdc, 0x7f, 0x01, 0x00, 0xa6, 0x02, 0x08, 0x7c, 0xf0, 0xff, 0x21, 0x94,
+    0x08, 0x00, 0xc1, 0x93, 0x14, 0x00, 0x01, 0x90, 0x05, 0x00, 0x9f, 0x42,
+    0xa6, 0x02, 0xc8, 0x7f, 0xe8, 0xff, 0x9e, 0x80, 0x14, 0xf2, 0xc4, 0x7f,
+    0x21, 0x00, 0x00, 0x48, 0x04, 0x80, 0x7e, 0x80, 0x14, 0x00, 0x01, 0x80,
+    0x08, 0x00, 0xc1, 0x83, 0x10, 0x00, 0x21, 0x38, 0xa6, 0x03, 0x08, 0x7c,
+    0x20, 0x00, 0x80, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x7e, 0x81,
+    0xa6, 0x03, 0x69, 0x7d, 0x20, 0x04, 0x80, 0x4e, 0x8c, 0x7f, 0x01, 0x00,
+    0xa6, 0x02, 0x08, 0x7c, 0xf0, 0xff, 0x21, 0x94, 0x08, 0x00, 0xc1, 0x93,
+    0x14, 0x00, 0x01, 0x90, 0x05, 0x00, 0x9f, 0x42, 0xa6, 0x02, 0xc8, 0x7f,
+    0xe8, 0xff, 0x9e, 0x80, 0x14, 0xf2, 0xc4, 0x7f, 0x00, 0x00, 0x03, 0x2c,
+    0x0c, 0x00, 0x82, 0x40, 0x69, 0x00, 0x00, 0x48, 0x45, 0x23, 0x01, 0x00,
+    0x14, 0x00, 0x01, 0x80, 0x08, 0x00, 0xc1, 0x83, 0x10, 0x00, 0x21, 0x38,
+    0xa6, 0x03, 0x08, 0x7c, 0x20, 0x00, 0x80, 0x4e, 0x44, 0x7f, 0x01, 0x00,
+    0xa6, 0x02, 0x08, 0x7c, 0xf0, 0xff, 0x21, 0x94, 0x08, 0x00, 0xc1, 0x93,
+    0x14, 0x00, 0x01, 0x90, 0x05, 0x00, 0x9f, 0x42, 0xa6, 0x02, 0xc8, 0x7f,
+    0xe8, 0xff, 0x9e, 0x80, 0x14, 0xf2, 0xc4, 0x7f, 0x00, 0x00, 0x03, 0x2c,
+    0x0c, 0x00, 0x82, 0x40, 0x81, 0xff, 0xff, 0x4b, 0x45, 0x23, 0x01, 0x00,
+    0x14, 0x00, 0x01, 0x80, 0x08, 0x00, 0xc1, 0x83, 0x10, 0x00, 0x21, 0x38,
+    0xa6, 0x03, 0x08, 0x7c, 0x20, 0x00, 0x80, 0x4e, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x80, 0x7e, 0x81, 0xa6, 0x03, 0x69, 0x7d, 0x20, 0x04, 0x80, 0x4e,
+};
+constexpr uint8_t Table32[] = {
+    0x00, 0x00, 0x00, 0x00, 0x44, 0x33, 0x22, 0x11, 0x00, 0x00, 0x00, 0x00,
+};
+
+constexpr va_t CallsThrough = 0x10010, Stub32 = 0x10050, EndsInBytes = 0x10060,
+               ComesBack = 0x100a8, StubAbort = 0x100f0;
+
+BinaryImage image32(bool Little = false) {
+  BinaryImage Image;
+  Image.Arch = Little ? Arch::PPC32LE : Arch::PPC32;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Text;
+  Image.Entry = AddOne;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Little ? std::begin(Code32) : std::begin(BigCode32),
+                     Little ? std::end(Code32) : std::end(BigCode32));
+  fasttest::mapBytes(Image, ".plt", Data,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     Little ? std::begin(Table32) : std::begin(BigTable32),
+                     Little ? std::end(Table32) : std::end(BigTable32));
+  fasttest::bindImport(Image, "puts", Data);
+  fasttest::bindImport(Image, "abort", Data + 8);
+  // What the loader reads from the linkage code: the slot it goes through
+  // lies this far from what the caller's r30 holds.
+  Image.PPC32PLTGOTDisplacements.emplace(Stub32, uint32_t(Data - Module));
+  Image.PPC32PLTGOTDisplacements.emplace(StubAbort,
+                                         uint32_t(Data + 8 - Module));
+  return Image;
+}
+
+std::string decompile32(bool Little = false) {
+  return fasttest::decompile(image32(Little), {{AddOne, "add_one"},
+                                               {CallsThrough, "calls_through"},
+                                               {Stub32, "stub_puts"},
+                                               {EndsInBytes, "ends_in_bytes"},
+                                               {ComesBack, "comes_back"},
+                                               {StubAbort, "stub_abort"}});
+}
+
+// Position-independent code takes its own address with a branch that
+// always goes to the next instruction and adds a word kept among the
+// code: r30 holds the table's address, and a call of linkage code that
+// reads a slot by it is a call of the import the slot is bound to.
+TEST(FastPowerPC, CallsAnImportThroughTheCallersTableRegister) {
+  const std::string Function = functionText(decompile32(), "calls_through");
+  EXPECT_NE(Function.find("calls_through(uint32_t r3)"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("puts(r3);"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return *(uint32_t *)&g_20004;"), std::string::npos)
+      << Function;
+  for (const char *Absent : {"stub_puts", "r30", "local_"})
+    EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
+}
+
+// What a call would come back to is no instruction. The walk cannot tell
+// where a call of linkage code goes; the function's values can: the call
+// that goes to abort ends its path, and the function is read. The same
+// function with a call that comes back is left out for the bytes.
+TEST(FastPowerPC, EndsAPathAtACallTheValuesShowNotToComeBack) {
+  const std::string Text = decompile32();
+  const std::string Function = functionText(Text, "ends_in_bytes");
+  EXPECT_NE(Function.find("ends_in_bytes(uint32_t r3)"), std::string::npos)
+      << Text;
+  EXPECT_NE(Function.find("abort(); // does not return"), std::string::npos)
+      << Function;
+  EXPECT_NE(Text.find("// comes_back at 0x100A8 is left out: no instruction "
+                      "decodes at 0x100D4"),
+            std::string::npos)
+      << Text;
+}
+
+// Little-endian code reads the same.
+TEST(FastPowerPC, ReadsBothByteOrders) {
+  const std::string Callee = functionText(decompile32(), "add_one");
+  EXPECT_NE(Callee.find("return r3 + 1;"), std::string::npos) << Callee;
+  EXPECT_EQ(decompile32(/*Little=*/true), decompile32());
+}
+
+TEST(FastPowerPC, ReadsItsCodeInELFImagesOnly) {
+  EXPECT_EQ(fast::fastDecompileRefusal(image64()), std::nullopt);
+  EXPECT_EQ(fast::fastDecompileRefusal(image32()), std::nullopt);
+  EXPECT_EQ(fast::fastDecompileRefusal(image32(/*Little=*/true)), std::nullopt);
+  BinaryImage Other = image64();
+  Other.Format = BinaryFormat::COFF;
+  EXPECT_EQ(fast::fastDecompileRefusal(Other),
+            std::optional<std::string>(
+                "fast decompile reads PowerPC code in ELF images only"));
+  // The convention of function descriptors is not read.
+  BinaryImage Descriptors = image64();
+  Descriptors.Arch = Arch::PPC64ELFv1;
+  EXPECT_EQ(fast::fastDecompileRefusal(Descriptors),
+            std::optional<std::string>(
+                "fast decompile reads x86-64, AArch64, ARM, MIPS, PowerPC and "
+                "RISC-V code only"));
+}
+
+} // namespace

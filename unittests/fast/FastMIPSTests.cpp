@@ -212,8 +212,9 @@ TEST(FastMIPS, ReadsItsCodeInELFImagesOnly) {
   BinaryImage Narrow = fixtureImage();
   Narrow.Arch = Arch::MIPS64N32EL;
   EXPECT_EQ(fast::fastDecompileRefusal(Narrow),
-            std::optional<std::string>("fast decompile reads x86-64, AArch64, "
-                                       "ARM, MIPS and RISC-V code only"));
+            std::optional<std::string>(
+                "fast decompile reads x86-64, AArch64, ARM, MIPS, PowerPC and "
+                "RISC-V code only"));
 }
 
 } // namespace

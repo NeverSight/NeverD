@@ -30,6 +30,7 @@
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +56,9 @@ struct ImageNames {
   /// image, ascending.
   bool ReadsOwnTables = false;
   std::vector<va_t> RelocatedAt;
+  /// The address of its module every function starts with in the register
+  /// the convention keeps for it, where the image has one such address.
+  std::optional<va_t> SharedModule;
 };
 
 class FunctionPrinter {

@@ -90,6 +90,8 @@ struct ExploredInstruction {
   /// The jump it ends with is the walk's, to where the instructions that
   /// run with it go on: the machine instruction itself runs on.
   bool Threaded = false;
+  /// What it calls returns with the module register as it found it.
+  bool KeepsModule = false;
 };
 
 /// What a walk from one entry found.
@@ -106,6 +108,12 @@ struct ExploredFunction {
   bool UsesUnfollowed = false;
   /// Why the function is left out; empty when every instruction lifted.
   std::string Refusal;
+  /// The first place a call comes back to that could not be read, and why:
+  /// the walk stopped that path there. Whoever reads the function's values
+  /// either finds that the call does not come back, and walks again with
+  /// that said, or leaves the function out for this reason.
+  va_t Unread = InvalidVA;
+  std::string UnreadWhy;
 
   void clear() {
     Entry = 0;
@@ -114,6 +122,8 @@ struct ExploredFunction {
     ExceptionEntries.clear();
     UsesUnfollowed = false;
     Refusal.clear();
+    Unread = InvalidVA;
+    UnreadWhy.clear();
   }
 };
 
@@ -146,15 +156,36 @@ public:
   /// are then decoded right after it and in order. Null where none are.
   /// \p Flags and \p FlagsEnd bound the run of the register file that
   /// holds the flags such conditions test.
+  /// \p Illegal gives the size of bytes the architecture promises to trap
+  /// on, or zero.
   void setWalk(bool ByAddress, bool Guards,
                unsigned (*Followers)(InstructionMode Mode, const uint8_t *Bytes,
                                      unsigned Size),
-               uint64_t Flags, uint64_t FlagsEnd) {
+               uint64_t Flags, uint64_t FlagsEnd,
+               unsigned (*Illegal)(const uint8_t *Bytes,
+                                   size_t Available) = nullptr) {
+    IllegalInstruction = Illegal;
     ModeByAddress = ByAddress;
     GuardsInstructions = Guards;
     InstructionFollowers = Followers;
     FlagBegin = Flags;
     FlagEnd = FlagsEnd;
+  }
+
+  /// Says where a direct call or jump to an address goes, for a machine
+  /// whose functions have more than one way in; null where it goes there.
+  /// Linkage code on the way may store the register at \p Module of
+  /// \p Bytes bytes \p Offset past the one at \p Stack, which the walk
+  /// then writes out before the transfer.
+  void setResolver(va_t (*Resolve)(const BinaryImage &Image, va_t Target,
+                                   bool &SavesModule, bool &KeepsModule),
+                   uint64_t Module, uint64_t Stack, int64_t Offset,
+                   unsigned Bytes) {
+    ResolveTarget = Resolve;
+    ModuleRegisterAt = Module;
+    StackRegisterAt = Stack;
+    ModuleSaveOffset = Offset;
+    ModuleBytes = static_cast<uint16_t>(Bytes);
   }
 
   /// The stubs of the image's imports, ascending; they outlive the
@@ -179,10 +210,11 @@ public:
   bool neverReturnsThrough(va_t Slot);
   bool neverReturnsFrom(va_t Target);
 
-  /// The calls through a register, by the address of their instruction and
-  /// ascending, that the walks to come end a path at: the values of the
-  /// function show such a call to go to something that never returns,
-  /// which the walk itself cannot see.
+  /// The calls, by the address of their instruction and ascending, that
+  /// the walks to come end a path at: the values of the function show such
+  /// a call, through a register or through linkage code that reads one, to
+  /// go to something that never returns, which the walk itself cannot
+  /// see.
   void setEndingCalls(llvm::ArrayRef<va_t> Calls) {
     EndingCalls.assign(Calls.begin(), Calls.end());
   }
@@ -220,6 +252,14 @@ private:
   /// The lifter writes an instruction that runs under a condition as a
   /// jump over the rest of its own operations.
   bool GuardsInstructions = false;
+  va_t (*ResolveTarget)(const BinaryImage &Image, va_t Target,
+                        bool &SavesModule, bool &KeepsModule) = nullptr;
+  uint64_t ModuleRegisterAt = 0;
+  uint64_t StackRegisterAt = 0;
+  int64_t ModuleSaveOffset = 0;
+  uint16_t ModuleBytes = 0;
+  unsigned (*IllegalInstruction)(const uint8_t *Bytes,
+                                 size_t Available) = nullptr;
   unsigned (*InstructionFollowers)(InstructionMode Mode, const uint8_t *Bytes,
                                    unsigned Size) = nullptr;
   uint64_t FlagBegin = 0;

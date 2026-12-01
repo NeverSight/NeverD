@@ -17,6 +17,8 @@ add_neverd_component_library(NeverDFast
   ARM/FastARMRegisters.cpp
   MIPS/FastMIPSJumpTables.cpp
   MIPS/FastMIPSRegisters.cpp
+  PowerPC/FastPowerPCJumpTables.cpp
+  PowerPC/FastPowerPCRegisters.cpp
   RISCV/FastRISCVJumpTables.cpp
   RISCV/FastRISCVRegisters.cpp
   X86/FastX86JumpTables.cpp

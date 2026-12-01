@@ -16024,8 +16024,11 @@ of straight code, a loop, a guarded jump table, calls and jumps to other
 functions, a path that ends at a function that never returns or returns only
 through itself, a variadic function and its caller, the casts that make an
 expression exact in C, frame-slot declarations, a stack protector that is
-left out with a note, the reason given for a function that is left out, and
-that the text is the same for any number of workers. On the AArch64 image it
+left out with a note, the reason given for a function that is left out, what
+a call passes to such a function and what its caller then takes, a caller
+written again once the text of the function it calls takes more than the
+first pass counted, a name that starts with a digit, and that the text is
+the same for any number of workers. On the AArch64 image it
 asserts what differs there: a return through the link register, a signed and
 saved link register that is left out, a load and a store addressed by two
 registers, the address of a result passed in its own register, a stack
@@ -16054,11 +16057,23 @@ the instruction after a transfer,
 the text's own variables beside `v0` and `v1`, an address read from the
 global offset table through `t9` and `gp`, a call that links under a
 condition and one that always links, and the alignment traps left out with
-their note.
+their note. `FastPowerPCTests.cpp` covers an image of 64-bit little-endian
+PowerPC code, whose loader facts the test fills in as the loader would, and
+one of 32-bit code in both byte orders: data read by the module register, a
+call through linkage code that keeps that register and the load that brings
+it back, a call of a function by its second way in, a jump back to a
+function's own second way in, a jump under a condition to another
+function's, a return under a
+condition, a path that stops at a word of zeros, a stack protector found by
+the thread's register, an arithmetic shift by a count of the instruction, a
+call of an import through linkage code that reads the caller's table
+register, and a path that ends at such a call of something that never
+returns although what follows it is no instruction, beside the same function
+left out where the call comes back.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|RISCV)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|PowerPC|RISCV)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
@@ -16082,7 +16097,11 @@ is skipped. Read the share of blocks checked before trusting a zero.
 cmake --build build-release --target neverd-fast-check
 build-release/bin/neverd-fast-check --trials 8 image
 build-release/bin/neverd-fast-check --only 401000 --max-reports 4 image
+build-release/bin/neverd-fast-check --only 401000 --ops image
 ```
+
+`--ops` prints the operations the walk lifted for the one function, with the
+operations the walk itself adds, before the check.
 
 The check evaluates blocks without the facts the route's first pass collects,
 so it covers the value graph, the block evaluator and the lifters beneath
@@ -16110,7 +16129,10 @@ architecture before anything else.
 every function of the text into C and compiles it without generating code;
 the rewrite supplies the declarations the text leaves out, so a compiler error
 is a defect of the text: a label nothing defines, a temporary used outside the
-block that defines it, an unbalanced expression. With `--run`, for an ELF
+block that defines it, an unbalanced expression. It then compares each call
+with the heading of the function called: a call that passes fewer arguments
+than that function takes is a defect too, and one the run below does not
+find where both sides fault on every argument tried. With `--run`, for an ELF
 image on an x86-64 Linux host, it then compiles each function the rewrite
 covers and runs it beside the function's own machine code, mapped from the
 image, on the same pseudo-random arguments and memory. Both sides must fault
@@ -16126,11 +16148,17 @@ tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
 The machine code of an x86-64 image runs on the processor. That of an
-AArch64, ARM, little-endian MIPS or RISC-V image runs in the Unicorn emulator
+AArch64, ARM, little-endian MIPS, little-endian PowerPC or RISC-V image runs
+in the Unicorn emulator
 (the text of a big-endian image is compiled but not run: it would read the
 host's memory in the wrong byte order),
 where a function of Thumb code is entered as such when the image has a symbol
-for it and a MIPS function is entered with its address in `t9`, and so does
+for it, a MIPS function is entered with its address in `t9` and a 64-bit
+PowerPC function with its address in `r12` and its module's table in `r2`.
+The run of little-endian PowerPC sets the emulated processor's byte order
+after it opens; where the emulator does not give the 64-bit processor the
+harness names, which keeps the mode from being set, the harness says so and
+runs nothing. So does
 that of an x86-64 image with
 `--emulate`, which checks the emulated run against the native one. The
 emulator is the one the semantic tests build:

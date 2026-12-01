@@ -67,6 +67,12 @@ namespace {
 //   again:      test %rdi, %rdi; jne deeper; ud2
 //               deeper: sub $1, %rdi; call again
 //   onward:     call again; add $1, %eax; ret
+//   wraps:      mov $7, %esi; jmp unguarded
+//   passes:     mov $5, %edi; call wraps; ret
+//   takes2:     lea (%rdi,%rsi), %eax; ret
+//   either:     test %edi, %edi; jne on; mov $1, %esi
+//               on: jmp takes2
+//   outer:      mov $2, %edi; mov $3, %esi; call either; ret
 //
 // its read-only data, at 0x402000: the table of four offsets from the
 // table to the cases, then the string "hello fast"; and, at 0x403000, the
@@ -110,7 +116,14 @@ constexpr uint8_t Code[] = {
     0xc4, 0x18, 0xc3, 0xff, 0x15, 0x53, 0x1e, 0x00, 0x00, 0x0f, 0x1f, 0x00,
     0x48, 0x85, 0xff, 0x75, 0x02, 0x0f, 0x0b, 0x48, 0x83, 0xef, 0x01, 0xe8,
     0xf0, 0xff, 0xff, 0xff, 0xe8, 0xeb, 0xff, 0xff, 0xff, 0x83, 0xc0, 0x01,
-    0xc3,
+    0xc3, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00, 0xbe, 0x07, 0x00, 0x00,
+    0x00, 0xe9, 0x96, 0xfe, 0xff, 0xff, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+    0xbf, 0x05, 0x00, 0x00, 0x00, 0xe8, 0xe6, 0xff, 0xff, 0xff, 0xc3, 0x0f,
+    0x1f, 0x44, 0x00, 0x00, 0x8d, 0x04, 0x37, 0xc3, 0x66, 0x66, 0x2e, 0x0f,
+    0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x85, 0xff, 0x75, 0x05,
+    0xbe, 0x01, 0x00, 0x00, 0x00, 0xe9, 0xe2, 0xff, 0xff, 0xff, 0x66, 0x90,
+    0xbf, 0x02, 0x00, 0x00, 0x00, 0xbe, 0x03, 0x00, 0x00, 0x00, 0xe8, 0xe1,
+    0xff, 0xff, 0xff, 0xc3,
 };
 constexpr uint8_t ReadOnly[] = {
     0x47, 0xf0, 0xff, 0xff, 0x4d, 0xf0, 0xff, 0xff, 0x53,
@@ -123,7 +136,8 @@ constexpr va_t AddOne = 0x401000, SumList = 0x401010, Classify = 0x401030,
                Tail = 0x4010b0, Keeps = 0x4010c0, Scale = 0x4010d0,
                Below = 0x4010e0, Spill = 0x4010f0, Format = 0x401110,
                Report = 0x401150, Guarded = 0x401170, Again = 0x4011b0,
-               Onward = 0x4011c0;
+               Onward = 0x4011c0, Wraps = 0x4011d0, Passes = 0x4011e0,
+               Takes2 = 0x4011f0, Either = 0x401200, Outer = 0x401210;
 
 /// The slot bound to __stack_chk_fail.
 constexpr va_t FailureSlot = 0x403000;
@@ -156,7 +170,8 @@ std::vector<std::pair<va_t, std::string>> fixtureFunctions() {
       {Tail, "tail"},           {Keeps, "keeps"},      {Scale, "scale"},
       {Below, "below"},         {Spill, "spill"},      {Format, "format"},
       {Report, "report"},       {Guarded, "guarded"},  {Again, "again"},
-      {Onward, "onward"}};
+      {Onward, "onward"},       {Wraps, "wraps"},      {Passes, "passes"},
+      {Takes2, "takes2"},       {Either, "either"},    {Outer, "outer"}};
 }
 
 std::string decompile(const BinaryImage &Image,
@@ -205,7 +220,7 @@ TEST(FastDecompile, LeavesOutATableWithoutAGuardAndSaysWhy) {
             std::string::npos)
       << Text;
   EXPECT_EQ(functionText(Text, "unguarded"), "");
-  EXPECT_EQ(Stats.Functions, 16u);
+  EXPECT_EQ(Stats.Functions, 21u);
   EXPECT_EQ(Stats.LeftOut, 1u);
 }
 
@@ -343,14 +358,68 @@ TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {
   EXPECT_EQ(One, Run(8));
 }
 
+// Nothing will say what a function that is left out takes: a call of it
+// passes what the call shows. A function that sets the second argument and
+// jumps there passes its own first argument on, so it takes one, and its
+// caller says so too.
+TEST(FastDecompile, PassesWhatACallShowsToAFunctionThatIsLeftOut) {
+  const std::string Text = decompile(fixtureImage());
+  const std::string Wrapper = functionText(Text, "wraps");
+  EXPECT_NE(Wrapper.find("wraps(uint64_t rdi)"), std::string::npos) << Text;
+  EXPECT_NE(Wrapper.find("return unguarded(rdi, 7); // jumps there"),
+            std::string::npos)
+      << Wrapper;
+  const std::string Caller = functionText(Text, "passes");
+  EXPECT_NE(Caller.find("wraps(5)"), std::string::npos) << Caller;
+}
+
+// A function passes its second argument on to another as it was passed on
+// one path and writes it on the other. While the first pass reads it, what
+// the other takes is not known yet; the text reads it, so the function
+// takes two arguments, and its caller is written with both.
+TEST(FastDecompile, TellsCallersWhatTheTextOfAFunctionTakes) {
+  const std::string Text = decompile(fixtureImage());
+  const std::string Middle = functionText(Text, "either");
+  EXPECT_NE(Middle.find("either(uint64_t rdi, uint64_t rsi)"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Middle.find("return takes2(rdi, rsi); // jumps there"),
+            std::string::npos)
+      << Middle;
+  const std::string Caller = functionText(Text, "outer");
+  EXPECT_NE(Caller.find("either(2, 3)"), std::string::npos) << Caller;
+}
+
+// A name that starts with a digit would read as a number: it is written
+// with an underscore before it, in the heading and at a call, and with the
+// function's address too where another function has that name. Any other
+// name is written as the image spells it.
+TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
+  const std::string Text = fasttest::decompile(
+      fixtureImage(), {{AddOne, "0add.one"}, {Tail, "tail.cold"}});
+  EXPECT_NE(Text.find("\n_0add.one(uint64_t rdi)\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("\ntail.cold(uint64_t rdi)\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return _0add.one(rdi + 5); // jumps there"),
+            std::string::npos)
+      << Text;
+  const std::string Taken = fasttest::decompile(
+      fixtureImage(),
+      {{AddOne, "0add.one"}, {Die, "_0add.one"}, {Tail, "tail"}});
+  EXPECT_NE(Taken.find("\n_0add.one_401000(uint64_t rdi)\n"), std::string::npos)
+      << Taken;
+  EXPECT_NE(Taken.find("\n_0add.one()\n"), std::string::npos) << Taken;
+}
+
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();
   Other.Arch = Arch::EVM;
   EXPECT_EQ(fast::fastDecompileRefusal(Other),
             std::optional<std::string>(
-                "fast decompile reads x86-64, AArch64, ARM, MIPS and RISC-V "
-                "code only"));
+                "fast decompile reads x86-64, AArch64, ARM, MIPS, PowerPC and "
+                "RISC-V code only"));
   BinaryImage Object = fixtureImage();
   Object.IsRelocatable = true;
   EXPECT_EQ(fast::fastDecompileRefusal(Object),

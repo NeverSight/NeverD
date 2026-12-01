@@ -95,6 +95,42 @@ struct RegisterModel {
   /// function nothing jumps back to the start of then starts with that
   /// register holding its entry.
   uint32_t EntryAddress = UINT32_MAX;
+  /// Where a direct call or jump to \p Target goes, for a machine whose
+  /// functions have more than one way in or are reached through linkage
+  /// code the loader knows the end of; null where a destination is itself.
+  /// \p SavesModule is set where linkage code on the way stores the module
+  /// register in the slot the convention keeps for it, \p KeepsModule
+  /// where what is called returns with that register as it found it.
+  va_t (*ResolveTarget)(const BinaryImage &Image, va_t Target,
+                        bool &SavesModule, bool &KeepsModule) = nullptr;
+  /// The cell of a register that holds an address of the function's
+  /// module where the function starts, and that address for the function
+  /// at \p Entry, where the loader knows it; UINT32_MAX and null where
+  /// the convention has no such register.
+  uint32_t ModuleRegister = UINT32_MAX;
+  std::optional<va_t> (*ModuleAddress)(const BinaryImage &Image,
+                                       va_t Entry) = nullptr;
+  /// Where the convention has a caller keep the module register across a
+  /// call that loses it: a slot of the caller's frame, ModuleSaveOffset
+  /// past the stack pointer, that no callee writes. ModuleSave is a cell
+  /// of the model's own, no register of the machine, for what that slot
+  /// holds; ModuleRegisterAt and StackRegisterAt are the two registers'
+  /// places in the register file. UINT32_MAX where there is no such slot.
+  uint32_t ModuleSave = UINT32_MAX;
+  int64_t ModuleSaveOffset = 0;
+  uint64_t ModuleRegisterAt = 0;
+  uint64_t StackRegisterAt = 0;
+  /// Whether the code at \p Target is linkage code that goes on to the
+  /// address a slot holds, the slot lying \p Displacement past what the
+  /// register at \p Register of the caller's holds: a call there is a
+  /// call through that slot. Null where the machine has no such code.
+  bool (*LinkageSlot)(const BinaryImage &Image, va_t Target, uint64_t &Register,
+                      uint64_t &Displacement) = nullptr;
+  /// The address every function of the image the loader knows one for
+  /// has there, when they all have the same: code the loader has nothing
+  /// for, as the linkage code a linker adds, is entered with it too.
+  std::optional<va_t> (*SharedModuleAddress)(const BinaryImage &Image) =
+      nullptr;
   /// The code reaches the image's own code and data through a table of
   /// addresses, the section named OwnAddressTable, whose slots the loader
   /// only moves with the image unless it binds one to a symbol: a read of
@@ -162,6 +198,13 @@ struct RegisterModel {
                                    unsigned Size) = nullptr;
   uint64_t GuardFlags = 0;
   uint64_t GuardFlagsEnd = 0;
+  /// The size of the instruction at \p Bytes where the architecture
+  /// promises that those bytes are no instruction and trap, as a word of
+  /// zeros does on PowerPC, where linkers pad code with it; zero for
+  /// anything else. A path that reaches such bytes stops there. Null
+  /// where the architecture promises nothing of the kind.
+  unsigned (*IllegalInstruction)(const uint8_t *Bytes,
+                                 size_t Available) = nullptr;
   /// The code keeps constants among its instructions and reads them by
   /// their address: such a read, of bytes the image never changes, is the
   /// bytes.
@@ -175,14 +218,22 @@ struct RegisterModel {
   /// or null where the architecture has none to read so.
   IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
                                     const IntrinsicUse &Use) = nullptr;
+  /// The convention has each frame start with the address of the frame
+  /// of the caller, which a function stores as it makes its own: the
+  /// convention's own bookkeeping, as a saved register is.
+  bool LinksFrames = false;
   /// The value the image's functions guard their frames with, when it has
   /// one. It is read at ProtectorAddress of the memory address space
   /// ProtectorSpace, or, where ProtectorVariable is set, from the variable
   /// of that name another image defines, whose address the loader puts in
   /// a slot. ProtectorFailure is the routine a function calls when the
   /// copy in its frame was overwritten; null where there is no such guard.
+  /// Where ProtectorRegister is set it is read ProtectorAddress past
+  /// what that cell holds where the function starts: a register the
+  /// convention gives to the thread and no function changes.
   uint8_t ProtectorSpace = 0;
   uint64_t ProtectorAddress = 0;
+  uint32_t ProtectorRegister = UINT32_MAX;
   const char *ProtectorVariable = nullptr;
   const char *ProtectorFailure = nullptr;
   /// By cell: whether a call leaves it as it was, and whether it holds a
@@ -249,6 +300,7 @@ RegisterModel x86RegisterModel(const BinaryImage &Image);
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
 RegisterModel mipsRegisterModel(const BinaryImage &Image);
+RegisterModel powerPCRegisterModel(const BinaryImage &Image);
 unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
                                  unsigned Size);
 RegisterModel riscvRegisterModel(const BinaryImage &Image);
@@ -260,6 +312,8 @@ bool matchARMJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchMIPSJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                         Value Destination, JumpTableShape &Shape);
+bool matchPowerPCJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                           Value Destination, JumpTableShape &Shape);
 bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape);
 IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,

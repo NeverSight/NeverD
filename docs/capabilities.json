@@ -24405,6 +24405,7 @@
         "Linked AArch64 ELF images",
         "Linked 32-bit ARM ELF images of ARM and Thumb code",
         "Linked MIPS ELF images of 32-bit and 64-bit code, little-endian and big-endian",
+        "Linked PowerPC ELF images of 32-bit and 64-bit code, little-endian and big-endian, under the convention without function descriptors",
         "Linked RISC-V ELF images of 32-bit and 64-bit code"
       ],
       "docs": [
@@ -24413,8 +24414,8 @@
       ],
       "limitations": [
         "A separate command beside the default decompile pipeline, which it never replaces. Its text is for reading: it is not recompilable, and no patch can be made from it.",
-        "Other architectures, other formats, AArch64, ARM, MIPS and RISC-V images that are not ELF and MIPS images of the 32-bit conventions of 64-bit code among them, and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out.",
-        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Arguments passed on the stack appear as the stores before the call, a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. A function that returns in two registers is written returning the first. No types beyond widths, no structures, and floating-point and vector operations are spelled as the lifter's operations and state intrinsics. On AArch64 the signing and authentication of pointers is left out, which the text says once. On 32-bit RISC-V a value of 64 bits is the two registers that carry it, and a register a call left unset before two it set is taken for the padding before such an argument and left out. On 32-bit ARM the same holds of a value of 64 bits; an instruction that sets the flags under a condition is a choice between values, and a register it reads only where the condition holds may show as a parameter the function does not take. On MIPS the traps of an access that is not aligned and of a 32-bit operation on a value that is not a word widened with its sign are left out, which the text says once; the lifter does not take the floating-point instructions of the 32-bit hard-float convention or a trap on a condition, so functions with them are left out. On RISC-V the slot the loader binds to a data import has no name, so a read of it is a read of memory and the stack protector stays in the text."
+        "Other architectures, other formats, AArch64, ARM, MIPS, PowerPC and RISC-V images that are not ELF, MIPS images of the 32-bit conventions of 64-bit code and PowerPC images of the convention with function descriptors among them, and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out.",
+        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Arguments passed on the stack appear as the stores before the call, a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. A function that returns in two registers is written returning the first. No types beyond widths, no structures, and floating-point and vector operations are spelled as the lifter's operations and state intrinsics. On AArch64 the signing and authentication of pointers is left out, which the text says once. On 32-bit RISC-V a value of 64 bits is the two registers that carry it, and a register a call left unset before two it set is taken for the padding before such an argument and left out. On 32-bit ARM the same holds of a value of 64 bits; an instruction that sets the flags under a condition is a choice between values, and a register it reads only where the condition holds may show as a parameter the function does not take. On MIPS the traps of an access that is not aligned and of a 32-bit operation on a value that is not a word widened with its sign are left out, which the text says once; the lifter does not take the floating-point instructions of the 32-bit hard-float convention or a trap on a condition, so functions with them are left out. On RISC-V the slot the loader binds to a data import has no name, so a read of it is a read of memory and the stack protector stays in the text. On PowerPC the lifter does not take the floating-point and vector-scalar instructions or the moves of one field of the condition register, so functions with them are left out; a call through linkage code whose slot the caller's registers do not settle is a call of that code, and a function is left out when such a call is followed by bytes that are no instruction."
       ],
       "tests": [
         {
@@ -24686,6 +24687,39 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastDecompileTests.cpp",
           "filter": "FastDecompile.EndsAPathAtAFunctionThatReturnsOnlyThroughItself",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.PassesWhatACallShowsToAFunctionThatIsLeftOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.TellsCallersWhatTheTextOfAFunctionTakes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesAnUnderscoreBeforeANameThatStartsWithADigit",
           "platforms": [
             "darwin",
             "linux",
@@ -25038,6 +25072,149 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastMIPSTests.cpp",
           "filter": "FastMIPS.ReadsItsCodeInELFImagesOnly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsDataByTheModuleRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.KeepsTheModuleRegisterAcrossACallThroughLinkageCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.CallsAFunctionByItsSecondWayIn",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.KeepsAJumpToItsOwnSecondWayInInside",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.LeavesForAnotherFunctionByAJumpUnderACondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsAReturnUnderACondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.StopsAPathAtAWordOfZeros",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.LeavesOutTheStackProtector",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsAShiftByACountOfTheInstruction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.CallsAnImportThroughTheCallersTableRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.EndsAPathAtACallTheValuesShowNotToComeBack",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsBothByteOrders",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsItsCodeInELFImagesOnly",
           "platforms": [
             "darwin",
             "linux",

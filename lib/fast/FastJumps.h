@@ -85,6 +85,8 @@ bool matchARMJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchMIPSJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                         Value Destination, JumpTableShape &Shape);
+bool matchPowerPCJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                           Value Destination, JumpTableShape &Shape);
 bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape);
 

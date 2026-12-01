@@ -83,6 +83,11 @@ RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
   case Arch::MIPS32EL:
   case Arch::MIPS64EL:
     return mipsRegisterModel(Image);
+  case Arch::PPC32:
+  case Arch::PPC32LE:
+  case Arch::PPC64:
+  case Arch::PPC64LE:
+    return powerPCRegisterModel(Image);
   case Arch::RISCV32:
   case Arch::RISCV32D:
   case Arch::RISCV64:

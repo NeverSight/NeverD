@@ -15327,8 +15327,8 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked AArch64, 32-bit ARM, MIPS or
-RISC-V ELF image, for reading; other architectures, other formats and relocatable
+linked x86-64 ELF or PE image, or of a linked AArch64, 32-bit ARM, MIPS,
+PowerPC or RISC-V ELF image, for reading; other architectures, other formats and relocatable
 objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
@@ -15345,8 +15345,8 @@ widths. `lib/fast` owns everything after LowIR, and
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `X86/FastX86Registers`, `AArch64/FastAArch64Registers`, `AArch64/FastAArch64Intrinsics`, `RISCV/FastRISCVRegisters` | Each block read once into values, statements and the registers it leaves changed. |
-| Computed jumps | `FastJumps`, `X86/FastX86JumpTables`, `AArch64/FastAArch64JumpTables`, `RISCV/FastRISCVJumpTables` | Jump tables and jumps to other functions. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its `FastX86Registers`, `FastAArch64Registers`, `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters` or `FastRISCVRegisters` | Each block read once into values, statements and the registers it leaves changed. |
+| Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables` | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
 | Text | `FastPrint` | Nested statements and expressions. |
@@ -15355,7 +15355,7 @@ widths. `lib/fast` owns everything after LowIR, and
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
 file cut into cells as wide as its registers, four bytes on 32-bit ARM,
-32-bit MIPS and 32-bit RISC-V and eight elsewhere, bound to the convention of `TargetRegInfo`, with the
+32-bit MIPS, 32-bit PowerPC and 32-bit RISC-V and eight elsewhere, bound to the convention of `TargetRegInfo`, with the
 link register where a call leaves its return address in one and the register
 that carries the address of a result where the convention keeps one for that
 (AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
@@ -15367,7 +15367,8 @@ heading. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses. And where the
 stack protector's value is: an address of a memory address space on x86-64,
-a variable of another image on AArch64, ARM and RISC-V. A RISC-V jump
+a variable of another image on AArch64, ARM, MIPS and RISC-V, a fixed place
+below what the thread's register holds on PowerPC. A RISC-V jump
 through a register goes to the address without its lowest bit, and so does an
 ARM one; the statement keeps the masked value, and the text and the matching
 of forms look through the mask.
@@ -15413,6 +15414,40 @@ instruction, as a jump over the call; a condition written with constants, as
 of the call that always links, is no test, in a guard and in the jump an
 instruction ends with.
 
+PowerPC, of 32-bit and of 64-bit code in either byte order, is read under
+the convention without function descriptors; the one with them is refused.
+The loader says what the linkage of the image is, and the model passes it
+on. With 64-bit registers a function has two ways in: one for a caller that
+has only its address, in `r12`, from which the function makes the address of
+its module's table in `r2`, and one past those instructions for a caller of
+the same module. A call of the second is a call of the function, which
+returns with `r2` as it found it; the first block starts with `r12` holding
+the entry and `r2` the table's address, where the loader knows the table.
+A call that may change `r2` goes through linkage code that stores `r2` in a
+slot of the caller's frame, or follows such a store of the function's own,
+and comes back to a load of that slot. The walk writes the linkage code's
+store out before the call. The model gives the slot a cell of its own, no
+register of the machine: a store to the slot sets it, a load of the slot
+reads it where it holds a constant, a call leaves it alone and a change of
+the stack pointer forgets it. So `r2` holds the table's address again after
+such a call, in the block and, by the facts blocks pass on, across blocks;
+around a loop that is assumed first and checked after, as a stack pointer
+is. A store that only keeps `r2` for a load the values already answer is not
+written, and linkage code that makes such a store and jumps through an
+import's slot is that import. A frame starts with the address of the
+caller's frame; the store of it is left out as a saved register is. With
+32-bit registers position-independent code takes its own address with a
+branch that always goes to the next instruction, adds a word kept among the
+code and has the address of its table of addresses in `r30`; linkage code
+for an import reads a slot by the caller's `r30`, and a call of it is a call
+through that slot where `r30` holds a constant there and the slot is an
+import's, and a call of the linkage code itself otherwise. A return or a
+call under a condition is lifted as a jump over it, as on ARM. A word of
+zeros is promised to be no instruction, and linkers pad code with it: a path
+that reaches one stops there. The stack guard lies at a fixed place below
+what the thread's register holds, `r13` or with 32-bit registers `r2`, which
+no function changes.
+
 A shift by a count that is not known to be less than the width C computes in
 is written with a test of the count first, on every architecture: C leaves
 such a shift undefined, while the operation leaves nothing of the value, or
@@ -15421,7 +15456,29 @@ only its sign. Only ARM shifts by a count its instruction does not mask.
 The first pass reads a function again when its walk failed and another
 function was found never to return: a walk runs on past a call that is not
 yet known to end its path, into whatever follows it, which on ARM is often
-the constants of the function.
+the constants of the function. Where the walk cannot read what a call comes
+back to, it stops that path and keeps the reason: the values of the function
+may show the call to go to something that never returns, through a register
+or through linkage code that reads one, which the walk itself cannot see.
+The function is then walked again with that said; otherwise it is left out
+for the reason kept. Every path the walk ended at a call by values has to be
+confirmed by the values the function has once nothing about it is new.
+
+The text may read more of what a function was passed than its callers
+were told. The first pass counts what a function passes on to a callee whose
+facts are still to come only where no path wrote it; the text lists what
+the callee takes, also where one path wrote the cell and another did not,
+and a function that is left out, or a stub of an import nothing is known
+of, is passed what the call itself shows. So the second pass keeps what each
+function's text reads as passed, and where that is more than its callers
+were told, they are told and written again, with the stubs that stand for
+the function, until every heading and every call of it agree. What a
+function takes only grows, so this ends.
+
+A function's name that starts with a digit, as a linker gives the code it
+adds, would read as a number: it is written with an underscore before it, in
+the heading and wherever the function is named, and with the function's
+address after it where another function already has that name.
 The table in
 `fastDecompileRefusal` lists each architecture with the formats read for it;
 adding a row there is the last step of adding an architecture, after the

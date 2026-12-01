@@ -351,6 +351,23 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
     // The first start of another function above this path's start: reaching
     // it by falling through leaves the function.
     const va_t Boundary = boundaryAfter(Cur);
+    // Whether the instruction before this one is a call that, as far as
+    // the walk knows, comes back here.
+    bool AfterCall = false;
+    // What such a call comes back to cannot be read: the path stops, and
+    // the reason is kept for whoever reads the function's values.
+    const auto LeaveUnread = [&](std::string Why) {
+      if (Function.Unread == InvalidVA) {
+        Function.Unread = Cur;
+        Function.UnreadWhy = std::move(Why);
+      }
+      ExploredInstruction Stop;
+      Stop.Address = Cur;
+      Stop.Size = 1;
+      Stop.First = static_cast<uint32_t>(Ops.size());
+      Stop.Leaves = Transfer::Stop;
+      Instructions.push_back(Stop);
+    };
     while (true) {
       if (Cur == Boundary) {
         // The path fell into the next function, which is a tail call the
@@ -378,8 +395,27 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           CodeBytes + (Cur - CodeBase), static_cast<size_t>(CodeLimit - Cur),
           Cur, Unit);
       const DecodedInsn &DI = Unit.Head;
-      if (Size <= 0)
+      if (Size <= 0) {
+        // Bytes the architecture promises to trap on: the path stops.
+        if (const unsigned Trap =
+                IllegalInstruction
+                    ? IllegalInstruction(CodeBytes + (Cur - CodeBase),
+                                         static_cast<size_t>(CodeLimit - Cur))
+                    : 0) {
+          ExploredInstruction Stop;
+          Stop.Address = Cur;
+          Stop.Size = static_cast<uint16_t>(Trap);
+          Stop.First = static_cast<uint32_t>(Ops.size());
+          Stop.Leaves = Transfer::Stop;
+          Instructions.push_back(Stop);
+          break;
+        }
+        if (AfterCall) {
+          LeaveUnread("no instruction decodes at " + hex(Cur));
+          break;
+        }
         return Refuse("no instruction decodes at " + hex(Cur));
+      }
       const va_t Next = Cur + static_cast<va_t>(Size);
       if (Following != 0)
         --Following;
@@ -416,6 +452,11 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
         Dec.liftUnitToLow(Unit, Ops, Relocations.Addresses,
                           Relocations.Scalars);
       } catch (const UnliftedInstruction &Failure) {
+        if (AfterCall && Following == 0) {
+          Ops.resize(Insn.First);
+          LeaveUnread(Failure.what());
+          break;
+        }
         return Refuse(Failure.what());
       }
       // A call or a jump through a slot that always holds one of the
@@ -431,6 +472,51 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             continue;
           Op.Opcode = Op.Opcode == NdOp::INDIR_CALL ? NdOp::CALL : NdOp::BRANCH;
           Op.Inputs[0] = NdVar::cst(Slot->second, Op.Inputs[0].Size);
+        }
+      // A direct call or jump goes where the machine's linkage says.
+      if (ResolveTarget)
+        for (uint32_t I = Insn.First; I != Ops.size(); ++I) {
+          const bool Call = Ops[I].Opcode == NdOp::CALL;
+          const bool Conditional = Ops[I].Opcode == NdOp::COND_BR;
+          if ((!Call && !Conditional && Ops[I].Opcode != NdOp::BRANCH) ||
+              Ops[I].NumInputs < 1 || !Ops[I].Inputs[0].isConst())
+            continue;
+          const va_t Named = Ops[I].Inputs[0].Offset;
+          // The jump over the rest of an instruction that runs under a
+          // condition names no place of the image's linkage.
+          if (Conditional && Named == Next)
+            continue;
+          bool Saves = false, Keeps = false;
+          const va_t Goes = ResolveTarget(Image, Named, Saves, Keeps);
+          // A jump to the function's own second way in stays in the
+          // function, past the instructions its first way in starts
+          // with; and linkage code that stores on the way to where a jump
+          // under a condition goes is read where it stands, since it
+          // stores only where the jump is taken.
+          if (!Call &&
+              ((Goes == Entry && Named != Entry) || (Conditional && Saves)))
+            continue;
+          Ops[I].Inputs[0] = NdVar::cst(Goes, Ops[I].Inputs[0].Size);
+          Insn.KeepsModule |= Keeps && Call;
+          if (!Saves || ModuleBytes == 0)
+            continue;
+          // The linkage code on the way stores the module register in the
+          // slot the convention keeps for it: written out before the
+          // transfer, with a temporary no instruction's own lifting has.
+          constexpr uint64_t SlotAddress = UINT64_C(0x7FFFFF00);
+          LowOp Address, Store;
+          Address.Opcode = NdOp::INT_ADD;
+          Address.Output = NdVar::tmp(SlotAddress, ModuleBytes);
+          Address.addInput(NdVar::reg(StackRegisterAt, ModuleBytes));
+          Address.addInput(
+              NdVar::cst(static_cast<uint64_t>(ModuleSaveOffset), ModuleBytes));
+          Address.Addr = Cur;
+          Store.Opcode = NdOp::STORE;
+          Store.addInput(Address.Output);
+          Store.addInput(NdVar::reg(ModuleRegisterAt, ModuleBytes));
+          Store.Addr = Cur;
+          Ops.insert(Ops.begin() + I, {Address, Store});
+          I += 2;
         }
       Insn.Count = static_cast<uint32_t>(Ops.size()) - Insn.First;
 
@@ -476,7 +562,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             Part.Calls = true;
             if (Direct) {
               Part.Target = Op.Inputs[0].Offset;
-              Part.CallNeverReturns = neverReturnsFrom(Part.Target);
+              Part.CallNeverReturns =
+                  neverReturnsFrom(Part.Target) ||
+                  std::binary_search(EndingCalls.begin(), EndingCalls.end(),
+                                     Part.Address);
             }
             break;
           case NdOp::INDIR_CALL:
@@ -533,7 +622,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       // An instruction that runs only where a condition holds is lifted as
       // a jump over the rest of its own operations where it does not.
       if (GuardsInstructions) {
-        const uint32_t End = Insn.First + Insn.Count;
+        uint32_t End = Insn.First + Insn.Count;
         uint32_t Guard = End;
         for (uint32_t I = Insn.First; I + 1 < End; ++I)
           if (Ops[I].Opcode == NdOp::COND_BR && Ops[I].NumInputs == 2 &&
@@ -644,22 +733,70 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           // the rest reads may come from before the jump but registers.
           llvm::SmallVector<NdVar, 8> Written;
           bool Changes = false;
+          // A value the rest reads that was made before the jump, as the
+          // address a return under a condition goes to, is made again in
+          // the rest, by the operations that made it, where no register
+          // they read changes in between.
+          llvm::SmallVector<uint32_t, 4> Again;
+          const auto MadeBefore = [&](const NdVar &Var) {
+            llvm::SmallVector<NdVar, 4> Wanted{Var};
+            for (uint32_t I = Guard; I-- != Insn.First && !Wanted.empty();) {
+              const LowOp &Op = Ops[I];
+              const auto *Found = llvm::find_if(Wanted, [&](const NdVar &W) {
+                return Op.Output.isTemp() && W.Offset == Op.Output.Offset;
+              });
+              if (Found == Wanted.end())
+                continue;
+              Wanted.erase(Found);
+              if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::INTRINSIC ||
+                  Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+                return false;
+              for (uint8_t Input = 0; Input < Op.NumInputs; ++Input) {
+                const NdVar &Read = Op.Inputs[Input];
+                if (Read.isTemp())
+                  Wanted.push_back(Read);
+                // A register it reads must still hold that at the jump.
+                if (Read.isReg())
+                  for (uint32_t Later = I + 1; Later <= Guard; ++Later)
+                    if (Ops[Later].Output.isReg() &&
+                        Ops[Later].Output.Offset < Read.Offset + Read.Size &&
+                        Read.Offset <
+                            Ops[Later].Output.Offset + Ops[Later].Output.Size)
+                      return false;
+              }
+              if (!llvm::is_contained(Again, I))
+                Again.push_back(I);
+            }
+            return Wanted.empty();
+          };
           for (uint32_t I = Guard + 1; I != End; ++I) {
             const LowOp &Op = Ops[I];
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
               if (Op.Inputs[Input].isTemp() &&
                   llvm::none_of(Written, [&](const NdVar &Var) {
                     return Var.Offset == Op.Inputs[Input].Offset;
-                  }))
-                return Refuse("the instruction at " + hex(Cur) +
-                              " runs under a condition that shares a value "
-                              "with what it does");
+                  })) {
+                if (!MadeBefore(Op.Inputs[Input]))
+                  return Refuse("the instruction at " + hex(Cur) +
+                                " runs under a condition that shares a "
+                                "value with what it does");
+                Written.push_back(Op.Inputs[Input]);
+              }
             if (Op.Output.isTemp())
               Written.push_back(Op.Output);
             // What the conditions after it read is no longer what this
             // one read.
             Changes |= Op.Opcode == NdOp::CALL ||
                        Op.Opcode == NdOp::INDIR_CALL || WritesFlags(Op);
+          }
+          if (!Again.empty()) {
+            llvm::sort(Again);
+            llvm::SmallVector<LowOp, 4> Copies;
+            for (uint32_t I : Again)
+              Copies.push_back(Ops[I]);
+            Ops.insert(Ops.begin() + Guard + 1, Copies.begin(), Copies.end());
+            End += static_cast<uint32_t>(Copies.size());
+            Insn.Count += static_cast<uint32_t>(Copies.size());
           }
           // Where the jump over it is taken, by the state of the flags.
           const std::optional<uint16_t> Skips =
@@ -744,6 +881,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       Instructions.push_back(Insn);
       if (!Continues)
         break;
+      AfterCall = Insn.Calls;
       Cur = Next;
     }
   }

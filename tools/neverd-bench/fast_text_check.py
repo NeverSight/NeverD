@@ -70,8 +70,11 @@ class Machine:
 
     def __init__(self, name, arguments, flags=(), vector=None, wide=False,
                  relocations=None, emulator=None, result_address=None,
-                 bits=64, pushed=0, temporary="v"):
+                 bits=64, pushed=0, temporary="v", thread=None):
         self.name = name
+        # The register the convention gives to the thread, where the text
+        # names it as any other register.
+        self.thread = thread
         # What the names of the text's own variables start with.
         self.temporary = temporary
         # The bytes a call leaves on the stack: by so much the stack pointer
@@ -242,6 +245,63 @@ static void machine_setup_(void) {
   uc_reg_write(uc_, UC_MIPS_REG_CP0_STATUS, &status);
 }
 """
+POWERPC_EMULATOR = r"""
+#define MACHINE_ARCH UC_ARCH_PPC
+#define MACHINE_MODE (UC_MODE_PPC@BITS@ | UC_MODE_BIG_ENDIAN)
+static const int arguments_[] = {UC_PPC_REG_3, UC_PPC_REG_4, UC_PPC_REG_5,
+                                 UC_PPC_REG_6, UC_PPC_REG_7, UC_PPC_REG_8,
+                                 UC_PPC_REG_9, UC_PPC_REG_10};
+#define RESULT_REGISTER UC_PPC_REG_3
+#define SECOND_REGISTER UC_PPC_REG_4
+#define FLOAT_REGISTER UC_PPC_REG_FPR1
+#define STACK_REGISTER UC_PPC_REG_1
+#define COUNTER_REGISTER UC_PPC_REG_PC
+#define LINK_REGISTER UC_PPC_REG_LR
+#define RESULT_IN_FIRST_ARGUMENT 1
+#if @BITS@ == 64
+/* A processor whose real mode needs no hypervisor's tables. */
+#define MACHINE_MODEL UC_CPU_PPC64_POWER8_V2_0
+#define THREAD_REGISTER UC_PPC_REG_13
+/* What belongs to the thread lies below the thread pointer, the stack
+   guard 0x7010 bytes below it. */
+#define MACHINE_THREAD_POINTER (THREAD_AT + 0x7810)
+/* A function is called with its own address in r12; code that is entered
+   past the instructions that make r2 from that, as linkage code is, finds
+   the address of its module there. */
+#define MACHINE_ENTER(target)                                                  \
+  do {                                                                         \
+    uint64_t entered_ = (target), module_ = BASE_ + @MODULE@ULL;               \
+    uc_reg_write(uc_, UC_PPC_REG_12, &entered_);                               \
+    uc_reg_write(uc_, UC_PPC_REG_2, &module_);                                 \
+  } while (0)
+/* 64-bit mode; vector instructions of both kinds. */
+#define MACHINE_STATE (1ULL << 63 | 1ULL << 25 | 1ULL << 23)
+#else
+#define THREAD_REGISTER UC_PPC_REG_2
+/* The stack guard lies 0x7008 bytes below the thread pointer. */
+#define MACHINE_THREAD_POINTER (THREAD_AT + 0x7808)
+#define MACHINE_STATE (1ULL << 25)
+#endif
+static void machine_setup_(void) {
+  /* Little-endian memory and instructions; floating-point instructions
+     run rather than trap. */
+  const uint64_t wanted = MACHINE_STATE | 1ULL << 13 | 1ULL;
+  uint64_t state = 0;
+  uc_reg_read(uc_, UC_PPC_REG_MSR, &state);
+  state |= wanted;
+  uc_reg_write(uc_, UC_PPC_REG_MSR, &state);
+  state = 0;
+  uc_reg_read(uc_, UC_PPC_REG_MSR, &state);
+  /* An emulator that gives another processor for the one named keeps the
+     mode or the byte order from being set: nothing is run then. */
+  if ((state & wanted) != wanted) {
+    printf("REFUSED the emulator has no little-endian PowerPC of this width: "
+           "the machine code is not run\n");
+    fflush(stdout);
+    exit(3);
+  }
+}
+"""
 RISCV_EMULATOR = r"""
 #define MACHINE_ARCH UC_ARCH_RISCV
 #define MACHINE_MODE UC_MODE_RISCV@BITS@
@@ -305,12 +365,34 @@ MIPS32 = Machine(
 MIPS64 = Machine(
     "big-endian MIPS", ["a%d" % n for n in range(8)], (),
     r"[fw]\d+(_\d+)?", temporary="u")
+# PowerPC: the bits of the condition register are registers of their own;
+# the thread has r13 with 64-bit registers and r2 with 32-bit ones. The
+# big-endian ones are compiled and not run.
+POWERPC_FLAGS = tuple("cr%d_%s" % (field, bit) for field in range(8)
+                      for bit in ("lt", "gt", "eq", "so"))
+POWERPC_ARGUMENTS = ["r%d" % n for n in range(3, 11)]
+POWERPC64LE = Machine(
+    "little-endian 64-bit PowerPC", POWERPC_ARGUMENTS, POWERPC_FLAGS,
+    r"v\d+(_\d+)?", relocations=(22, 20, 21, 38), emulator=POWERPC_EMULATOR,
+    temporary="u", thread="r13")
+POWERPC64 = Machine(
+    "big-endian 64-bit PowerPC", POWERPC_ARGUMENTS, POWERPC_FLAGS,
+    r"v\d+(_\d+)?", temporary="u", thread="r13")
+POWERPC32 = Machine(
+    "big-endian 32-bit PowerPC", POWERPC_ARGUMENTS, POWERPC_FLAGS,
+    r"v\d+(_\d+)?", bits=32, temporary="u", thread="r2")
+POWERPC32LE = Machine(
+    "little-endian 32-bit PowerPC", POWERPC_ARGUMENTS, POWERPC_FLAGS,
+    r"v\d+(_\d+)?", relocations=(22, 20, 21, 1), emulator=POWERPC_EMULATOR,
+    bits=32, temporary="u", thread="r2")
 # By the ELF header's machine number and the width of its addresses; a
 # big-endian image has a third part to its key.
 MACHINES = {(62, 64): X86_64, (183, 64): AARCH64, (243, 64): RISCV64,
             (243, 32): RISCV32, (40, 32): ARM, (8, 32): MIPS32EL,
             (8, 64): MIPS64EL, (8, 32, "big-endian"): MIPS32,
-            (8, 64, "big-endian"): MIPS64}
+            (8, 64, "big-endian"): MIPS64, (21, 64): POWERPC64LE,
+            (21, 64, "big-endian"): POWERPC64,
+            (20, 32, "big-endian"): POWERPC32, (20, 32): POWERPC32LE}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"
@@ -413,6 +495,33 @@ def split_arguments(text):
     return parts
 
 
+def argument_check(funcs):
+    """The calls of the text that pass fewer arguments than the heading of
+    the function they call has parameters, each as "caller: callee(passed
+    of taken)". A function the text has no heading for, a stub or an
+    import, is not counted, nor one that takes a variable number."""
+    takes = {}
+    for f in funcs:
+        named = [p for p in split_arguments(f.params) if p.strip()]
+        if not any(p.strip() == "..." for p in named):
+            takes[f.name] = len(named)
+    call = re.compile(r"(?<![A-Za-z_0-9$.@])([A-Za-z_][A-Za-z_0-9$.@]*)\(")
+    short = []
+    for f in funcs:
+        body = re.sub(r"//[^\n]*", "", STRING.sub('""', "\n".join(f.body)))
+        for m in call.finditer(body):
+            want = takes.get(m.group(1))
+            end = match_paren(body, m.end() - 1) if want is not None else -1
+            if end < 0:
+                continue
+            passed = [a for a in split_arguments(body[m.end():end])
+                      if a.strip()]
+            if len(passed) < want:
+                short.append("%s: %s(%d of %d)" % (
+                    f.name, m.group(1), len(passed), want))
+    return short
+
+
 def place_arguments(body, takes, machine):
     """Puts the arguments of each call in the registers the text says they
     are passed in. The argument after a mark is in the register the mark
@@ -495,6 +604,16 @@ def transform(f, names, imports, machine, slots, takes):
     if "goto *" in body:
         facts["special"] += 1
         body = re.sub(r"goto \*([^;]+);", r"goto *(void *)(\1);", body)
+
+    # Code that runs on into the stub of an import goes to the import.
+    def runs_into(m):
+        if m.group(1) == "__stack_chk_fail":
+            return "return GUARD_BROKEN_();"
+        if m.group(1) in imports and m.group(1) not in names:
+            return "return IMPORT_();"
+        return m.group(0)
+
+    body = re.sub(r"\bgoto ([A-Za-z_][A-Za-z_0-9]*);", runs_into, body)
 
     regs = set()
     pieces, last = [], 0
@@ -607,7 +726,9 @@ def transform(f, names, imports, machine, slots, takes):
             kind = "uint128_t"
         elif reg in machine.flags:
             kind = "uint8_t"
-        head.append("    %s %s = 0;" % (kind, reg))
+        head.append("    %s %s = %s;" % (
+            kind, reg,
+            "(word_t)thread_block_()" if reg == machine.thread else "0"))
     deepest = 0
     for name, kind in sorted(slots.items()):
         if name == "return_address":
@@ -789,8 +910,12 @@ static unsigned long blocks_;
 static uint64_t used_from_, stack_before_;
 @MACHINE@
 /* The thread pointer is in the middle of the block: a machine keeps what
-   belongs to the thread on one side of it or the other. */
-uint64_t thread_block_(void) { return THREAD_AT + THREAD_SIZE / 2; }
+   belongs to the thread on one side of it or the other, unless it says
+   how far off. */
+#ifndef MACHINE_THREAD_POINTER
+#define MACHINE_THREAD_POINTER (THREAD_AT + THREAD_SIZE / 2)
+#endif
+uint64_t thread_block_(void) { return MACHINE_THREAD_POINTER; }
 static void reset_thread_block_(void) {
   uint64_t *words = (uint64_t *)THREAD_AT;
   for (unsigned i = 0; i < THREAD_SIZE / 8; i++)
@@ -1661,6 +1786,32 @@ def thumb_functions(path):
     return sorted(found)
 
 
+def module_address(path):
+    """The address a 64-bit PowerPC ELF image's code keeps in r2: 0x8000
+    past the start of its .got section. Zero for any other image."""
+    with open(path, "rb") as source:
+        data = source.read()
+    if data[:5] != b"\x7fELF\x02" or data[5] not in (1, 2):
+        return 0
+    order = "<" if data[5] == 1 else ">"
+    if struct.unpack_from(order + "H", data, 18)[0] != 21:
+        return 0
+    table = struct.unpack_from(order + "Q", data, 40)[0]
+    entry, count, names = struct.unpack_from(order + "HHH", data, 58)
+    if not table or names >= count:
+        return 0
+    strings = struct.unpack_from(order + "Q", data,
+                                 table + names * entry + 24)[0]
+    for index in range(count):
+        name_at = struct.unpack_from(order + "I", data,
+                                     table + index * entry)[0]
+        end = data.index(b"\0", strings + name_at)
+        if data[strings + name_at:end] == b".got":
+            return struct.unpack_from(order + "Q", data,
+                                      table + index * entry + 16)[0] + 0x8000
+    return 0
+
+
 def image_names(image, funcs, text):
     """Names the text may call: function name -> entry, and the imports."""
     names = {f.name: f.addr for f in funcs}
@@ -1773,7 +1924,8 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
             ("CALL_SLOT", str(machine.relocations[2])),
             ("ABSOLUTE", str(machine.relocations[3])),
             ("BITS", str(machine.bits)),
-            ("THUMB", "".join("0x%x, " % a for a in thumb_functions(image)))):
+            ("THUMB", "".join("0x%x, " % a for a in thumb_functions(image))),
+            ("MODULE", "0x%x" % module_address(image))):
         harness = harness.replace("@%s@" % key, value)
     source = os.path.join(work, "run.c")
     with open(source, "w") as out:
@@ -1900,6 +2052,15 @@ def main():
             print("  0x%x %s: %s" % (funcs[index].addr, funcs[index].name[:40],
                                      errors[index][0][:100]))
         status = 1 if kinds else 0
+        # What the run cannot see where both sides fault: a call that
+        # passes less than the function called takes.
+        short = argument_check(funcs)
+        print("argument check: %d calls pass fewer arguments than the "
+              "function called takes" % len(short))
+        for line in short[:8]:
+            print("  " + line[:120])
+        if short:
+            status = 1
 
         only = int(args.only, 16) if args.only else None
         chosen, tally = choose(funcs, texts, names, broken, only, machine)

@@ -184,6 +184,9 @@ struct BlockBody {
 struct FunctionBody {
   /// A pointer's signing, authenticating or stripping was read as the
   /// pointer.
+  /// The address of the function's module that the convention gives it in
+  /// a register where it starts, as a value; NoValue where it has none.
+  Value Module = NoValue;
   bool LeavesOutSigning = false;
   /// A check the register model says the text leaves out was left out.
   bool LeavesOutChecks = false;
@@ -198,6 +201,7 @@ struct FunctionBody {
   void clear() {
     LeavesOutSigning = false;
     LeavesOutChecks = false;
+    Module = NoValue;
     Statements.clear();
     Operands.clear();
     Outs.clear();
@@ -252,6 +256,16 @@ public:
   void setLiterals(const BinaryImage *Image, llvm::ArrayRef<va_t> RelocatedAt) {
     LiteralImage = Image;
     LiteralRelocations = RelocatedAt;
+  }
+
+  /// The image, for a model whose convention keeps an address of the
+  /// function's module in a register where the function starts, or whose
+  /// calls go through linkage code the image describes.
+  /// \p Shared is the address every function has there that the image
+  /// says nothing else of.
+  void setModuleImage(const BinaryImage *Image, std::optional<va_t> Shared) {
+    ModuleImage = Image;
+    SharedModule = Shared;
   }
 
   /// The image and the bounds of its table of own addresses, for a model
@@ -341,6 +355,8 @@ private:
 
   const CallFacts *Facts = nullptr;
   const llvm::DenseMap<va_t, std::string> *ImportSlots = nullptr;
+  const BinaryImage *ModuleImage = nullptr;
+  std::optional<va_t> SharedModule;
   const BinaryImage *TableImage = nullptr;
   va_t TableBegin = 0;
   va_t TableEnd = 0;
@@ -400,6 +416,9 @@ private:
   /// where a loop starts, the stack address they hold where it is entered.
   bool AssumeStackPointer = true;
   bool AssumeFramePointer = true;
+  /// Likewise for the module register and the slot it is kept in: that
+  /// an edge closing a loop brings the function's module address back.
+  bool AssumeModule = true;
   /// The cells below 64 each block writes, as a mask; filled when a loop
   /// first asks.
   std::vector<uint64_t> BlockWrites;

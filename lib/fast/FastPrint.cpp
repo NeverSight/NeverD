@@ -2097,10 +2097,30 @@ void FunctionPrinter::findProtector() {
     return Name != Names.Imports.end() &&
            Name->second == Registers.ProtectorVariable;
   };
+  // A function that writes the register the guard is found by reads it
+  // elsewhere than this follows.
+  if (Registers.ProtectorRegister != UINT32_MAX)
+    for (uint32_t Id : Graph->Order)
+      for (const CellValue &Out : Body->outs(Body->Blocks[Id]))
+        if (Out.Cell == Registers.ProtectorRegister)
+          return;
   auto IsGuard = [&](Value V) {
     const ValueNode &N = Values.node(V);
     if (N.Kind != ValueKind::Load || N.Size != Guard)
       return false;
+    if (Registers.ProtectorRegister != UINT32_MAX) {
+      // At a fixed place past what the thread's register holds, which is
+      // what it held where the block started, in every block.
+      const ValueNode &At = Values.node(N.A);
+      if (N.Aux != 0 || At.Kind != ValueKind::Operation ||
+          At.Opcode != NdOp::INT_ADD)
+        return false;
+      const ValueNode &Base = Values.node(At.A);
+      return Base.Kind == ValueKind::Entry &&
+             Base.A == Registers.ProtectorRegister &&
+             Values.asConstant(At.B) ==
+                 std::optional<uint64_t>(Registers.ProtectorAddress);
+    }
     if (Registers.ProtectorVariable)
       return N.Aux == 0 && IsVariable(N.A);
     return N.Aux == Registers.ProtectorSpace &&
@@ -2178,8 +2198,15 @@ void FunctionPrinter::findProtector() {
   auto Reports = [&](uint32_t Id) {
     if (Id == NoBlock)
       return false;
-    const llvm::ArrayRef<Statement> Statements =
-        Body->statements(Body->Blocks[Id]);
+    llvm::ArrayRef<Statement> Statements = Body->statements(Body->Blocks[Id]);
+    // Before the call, nothing but the stores that keep the module
+    // register for it.
+    while (Statements.size() > 1 &&
+           Statements.front().Kind == StatementKind::Store &&
+           Statements.front().Space == 0 &&
+           Values.isStack(Statements.front().A) && Body->Module != NoValue &&
+           Statements.front().B == Body->Module)
+      Statements = Statements.drop_front();
     if (Statements.size() != 1 ||
         Statements.front().Kind != StatementKind::Call ||
         !Statements.front().NeverReturns || Statements.front().A != NoValue)
@@ -2245,6 +2272,16 @@ void FunctionPrinter::findSaves() {
   // Candidate saves: the one store to a slot, of a preserved register's
   // incoming value.
   llvm::DenseMap<int64_t, uint32_t> Slot;
+  // And the slots the module's address is stored in, as wide as the cell
+  // the convention keeps it in: with a slot nothing reads, every such
+  // store only keeps the module register for a load the values already
+  // answer.
+  llvm::DenseMap<int64_t, bool> ModuleSlot;
+  const auto KeepsModule = [&](const Statement &S) {
+    return Registers.ModuleSave != UINT32_MAX && Body->Module != NoValue &&
+           S.B == Body->Module &&
+           S.Size == Registers.cellBytes(Registers.ModuleSave);
+  };
   for (uint32_t Id : Graph->Order) {
     const BlockBody &B = Body->Blocks[Id];
     for (uint32_t I = B.FirstStatement;
@@ -2254,14 +2291,21 @@ void FunctionPrinter::findSaves() {
           Values.isStack(S.A)) {
         const ValueNode &Stored = Values.node(S.B);
         // What a call must give back as it found it, and where a call
-        // left the address it returns to.
-        const bool Incoming = Stored.Kind == ValueKind::Entry &&
-                              Stored.B == Id &&
-                              S.Size == Registers.cellBytes(Stored.A) &&
-                              Stored.A != Registers.StackPointer &&
-                              (Registers.CallPreserved[Stored.A] ||
-                               Stored.A == Registers.LinkRegister) &&
-                              !Flow->writtenOnEntry(Id, Stored.A);
+        // left the address it returns to; and, where frames are linked,
+        // the stack pointer the function started with.
+        const bool Incoming =
+            (Stored.Kind == ValueKind::Entry && Stored.B == Id &&
+             S.Size == Registers.cellBytes(Stored.A) &&
+             Stored.A != Registers.StackPointer &&
+             (Registers.CallPreserved[Stored.A] ||
+              Stored.A == Registers.LinkRegister) &&
+             !Flow->writtenOnEntry(Id, Stored.A)) ||
+            (Registers.LinksFrames && Stored.Kind == ValueKind::Stack &&
+             Values.stackOffset(S.B) == 0 && S.Size == Registers.AddressBytes);
+        if (KeepsModule(S)) {
+          ModuleSlot.try_emplace(Values.stackOffset(S.A), true);
+          continue;
+        }
         const auto [Known, New] = Slot.try_emplace(Values.stackOffset(S.A),
                                                    Incoming ? I : NoStatement);
         if (!New)
@@ -2309,22 +2353,42 @@ void FunctionPrinter::findSaves() {
         if (const auto Known = Slot.find(At); Known != Slot.end())
           Known->second = NoStatement;
   };
+  // Any read of such a slot, and any other store that reaches into it,
+  // shows the stores to it.
+  auto Shows = [&](int64_t Offset, unsigned Size) {
+    for (int64_t At = Offset - int64_t(Whole - 1); At < Offset + int64_t(Size);
+         ++At)
+      if (const auto Known = ModuleSlot.find(At); Known != ModuleSlot.end())
+        Known->second = false;
+  };
   for (Value V = 1; V < Nodes; ++V) {
     const ValueNode &N = Values.node(V);
     if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A)) {
       const int64_t Offset = Values.stackOffset(N.A);
       Spoil(Offset, N.Size,
             (Used[V] & 1) || N.Size != Whole ? INT64_MIN : Offset);
+      if (!ModuleSlot.empty() && (Used[V] & 1))
+        Shows(Offset, N.Size);
     }
   }
   for (const Statement &S : Body->Statements)
     if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.A)) {
       const int64_t Offset = Values.stackOffset(S.A);
       Spoil(Offset, S.Size, S.Size == Whole ? Offset : INT64_MIN);
+      if (!ModuleSlot.empty() && !KeepsModule(S))
+        Shows(Offset, S.Size);
     }
   for (const auto &[Offset, Statement] : Slot)
     if (Statement != NoStatement)
       Saves[Statement] = 1;
+  if (!ModuleSlot.empty())
+    for (uint32_t I = 0; I < Body->Statements.size(); ++I) {
+      const Statement &S = Body->Statements[I];
+      if (S.Kind == StatementKind::Store && S.Space == 0 &&
+          Values.isStack(S.A) && KeepsModule(S) &&
+          ModuleSlot.lookup(Values.stackOffset(S.A)))
+        Saves[I] = 1;
+    }
 }
 
 void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,

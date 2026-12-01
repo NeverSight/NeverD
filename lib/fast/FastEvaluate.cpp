@@ -266,6 +266,13 @@ bool BlockEvaluator::write(const NdVar &Var, Value V) {
   const unsigned Width = Registers.cellBytes(Cell);
   for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
     noteWrite(Cell + K);
+  // Another stack pointer has another slot for the module register.
+  if (Cell == Registers.StackPointer && Registers.ModuleSave != UINT32_MAX &&
+      !(Within == 0 && Var.Size == Width && V == cell(Cell)))
+    setCell(Registers.ModuleSave,
+            Values.entry(Registers.ModuleSave, Current,
+                         Registers.cellBytes(Registers.ModuleSave)),
+            0);
   if (Within == 0 && Var.Size == Width) {
     setCell(Cell, V, 0);
     return true;
@@ -304,6 +311,18 @@ void BlockEvaluator::memoryChanged(bool StackOnly) {
 }
 
 Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
+  // The slot the convention keeps the module register in, where what it
+  // holds is known: no callee writes it.
+  if (Registers.ModuleSave != UINT32_MAX && Space == 0 &&
+      Values.isStack(Address) &&
+      Size == Registers.cellBytes(Registers.ModuleSave))
+    if (const Value Top = cell(Registers.StackPointer);
+        Values.isStack(Top) &&
+        Values.stackOffset(Address) ==
+            Values.stackOffset(Top) + Registers.ModuleSaveOffset)
+      if (const Value Kept = cell(Registers.ModuleSave);
+          Values.isConstant(Kept))
+        return Kept;
   if (Space == 0 && Values.isStack(Address)) {
     const int64_t Offset = Values.stackOffset(Address);
     for (const FrameSlot &Slot : Frame)
@@ -358,6 +377,19 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
              Offset < Slot.Offset + Values.node(Slot.V).Size;
     });
     Frame.push_back({Offset, V});
+    // The slot the convention keeps the module register in now holds
+    // this; a store that only overlaps it leaves it unknown.
+    if (Registers.ModuleSave != UINT32_MAX)
+      if (const Value Top = cell(Registers.StackPointer); Values.isStack(Top)) {
+        const unsigned Width = Registers.cellBytes(Registers.ModuleSave);
+        const int64_t Slot =
+            Values.stackOffset(Top) + Registers.ModuleSaveOffset;
+        if (Offset == Slot && Values.node(V).Size == Width)
+          setCell(Registers.ModuleSave, V, 0);
+        else if (Offset < Slot + int64_t(Width) && Slot < End)
+          setCell(Registers.ModuleSave,
+                  Values.entry(Registers.ModuleSave, Current, Width), 0);
+      }
   }
   memoryChanged(InFrame);
 }
@@ -700,6 +732,28 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             Values.isConstant(Target) &&
             Values.node(Target).Size == Registers.AddressBytes)
           Named = Values.constantBits(Target);
+      // A call of linkage code that goes on through a slot at a register
+      // of this function's is a call through that slot, where the register
+      // holds a constant there and the slot is an import's.
+      std::optional<va_t> Through;
+      if (Op.Opcode == NdOp::CALL && Named && ModuleImage &&
+          Registers.LinkageSlot && ImportSlots) {
+        uint64_t Register = 0, Displacement = 0;
+        if (Registers.LinkageSlot(*ModuleImage, *Named, Register,
+                                  Displacement)) {
+          const Value Base = read(NdVar::reg(
+              Register, static_cast<uint16_t>(Registers.AddressBytes)));
+          if (Base == NoValue)
+            return false;
+          if (const std::optional<uint64_t> At = Values.asConstant(Base)) {
+            const va_t Slot =
+                (*At + Displacement) &
+                llvm::maskTrailingOnes<uint64_t>(Registers.AddressBytes * 8);
+            if (ImportSlots->count(Slot))
+              Through = Slot;
+          }
+        }
+      }
       // A jump to a constant address that starts another function leaves
       // for that function, as a direct jump there does.
       const bool Leaves = !Calls && Named && startsAnother(*Named);
@@ -721,6 +775,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         } else if (Op.Inputs[0].isConst()) {
           // The computed forms name the slot that holds the destination.
           S.Target = Op.Inputs[0].Offset;
+          S.ThroughSlot = true;
+        }
+        if (Through) {
+          S.Target = *Through;
           S.ThroughSlot = true;
         }
         if (S.A != NoValue && ImportSlots) {
@@ -751,6 +809,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           if (const CalleeFacts *Callee = Facts->find(*Named, false);
               Callee && Callee->WritesKnown)
             Written &= Callee->Writes;
+        // What is called returns with the module register as it found it.
+        if (Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
+            Registers.ModuleRegister < 64)
+          Written &= ~(uint64_t(1) << Registers.ModuleRegister);
         const uint32_t Now = ++Tick;
         for (uint64_t Left = Written; Left; Left &= Left - 1) {
           const unsigned Cell = llvm::countr_zero(Left);
@@ -815,6 +877,13 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   if (Id == Graph->Entry) {
     EntryFacts[Registers.StackPointer] =
         Values.stack(0, Registers.AddressBytes);
+    if (ModuleImage && Registers.ModuleAddress && Graph->preds(B).empty())
+      if (std::optional<va_t> Module =
+              Registers.ModuleAddress(*ModuleImage, Function->Entry);
+          Module || (Module = SharedModule))
+        EntryFacts[Registers.ModuleRegister] = Body->Module = Values.constant(
+            *Module, Registers.cellBytes(Registers.ModuleRegister),
+            ValueGraph::IsAddress);
     if (Registers.EntryAddress != UINT32_MAX && Graph->preds(B).empty())
       EntryFacts[Registers.EntryAddress] = Values.constant(
           Function->Entry, Registers.cellBytes(Registers.EntryAddress),
@@ -855,7 +924,13 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
         const bool Assume =
             (Fact.Cell == Registers.StackPointer && AssumeStackPointer) ||
             (Fact.Cell == Registers.FramePointer && AssumeFramePointer);
-        if (!Assume || !Values.isStack(Fact.V))
+        // The module register and the slot it is kept in are written
+        // again and again with the module's address.
+        const bool AssumeItsModule = AssumeModule && Body->Module != NoValue &&
+                                     Fact.V == Body->Module &&
+                                     (Fact.Cell == Registers.ModuleRegister ||
+                                      Fact.Cell == Registers.ModuleSave);
+        if (!AssumeItsModule && (!Assume || !Values.isStack(Fact.V)))
           continue;
         Body->Assumed.push_back(Fact);
       }
@@ -975,6 +1050,11 @@ uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
         if (Insn.Calls)
           Mask |= Unpreserved;
         for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
+          // A store may be one to the slot the module register is kept
+          // in, which has a cell of its own.
+          if (Function->Ops[K].Opcode == NdOp::STORE &&
+              Registers.ModuleSave < 64)
+            Mask |= uint64_t(1) << Registers.ModuleSave;
           const NdVar &Out = Function->Ops[K].Output;
           if (!Out.isReg() || !Out.Size)
             continue;
@@ -982,6 +1062,9 @@ uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
           unsigned Within = 0;
           if (!Registers.locate(Out.Offset, C, Within))
             continue;
+          // Another stack pointer has another such slot.
+          if (C == Registers.StackPointer && Registers.ModuleSave < 64)
+            Mask |= uint64_t(1) << Registers.ModuleSave;
           const unsigned Width = Registers.cellBytes(C);
           for (unsigned Byte = 0; Byte < Within + Out.Size && C < 64;
                Byte += Width, ++C)
@@ -1047,8 +1130,9 @@ bool BlockEvaluator::evaluateOnce() {
         if (llvm::none_of(B.facts(P), [&](const CellValue &Known) {
               return Known.Cell == Assumed.Cell && Known.V == Assumed.V;
             })) {
-          (Assumed.Cell == Registers.StackPointer ? AssumeStackPointer
-                                                  : AssumeFramePointer) = false;
+          (Assumed.Cell == Registers.StackPointer   ? AssumeStackPointer
+           : Assumed.Cell == Registers.FramePointer ? AssumeFramePointer
+                                                    : AssumeModule) = false;
           return false;
         }
       }
@@ -1064,9 +1148,9 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   Facts = Known;
   Body = &B;
   Refusal.clear();
-  AssumeStackPointer = AssumeFramePointer = true;
+  AssumeStackPointer = AssumeFramePointer = AssumeModule = true;
   // An assumption that fails is dropped and the function evaluated again:
-  // at most once for each of the two cells.
+  // at most once for each of them.
   while (!evaluateOnce())
     if (!Refusal.empty()) {
       Why = Refusal;

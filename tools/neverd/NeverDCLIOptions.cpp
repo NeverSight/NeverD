@@ -208,9 +208,9 @@ cl::SubCommand IdentifyCmd("identify",
 cl::SubCommand StringsCmd("strings", "Scan binary for strings");
 cl::SubCommand XrefsCmd("xrefs", "Show cross-references for address");
 cl::SubCommand FuncsCmd("funcs", "List discovered functions");
-cl::SubCommand FastDecompileCmd(
-    "fast-decompile",
-    "Write fast x86-64 pseudocode for reading; not recompilable");
+cl::SubCommand
+    FastDecompileCmd("fast-decompile",
+                     "Write fast pseudocode for reading; not recompilable");
 cl::SubCommand DisasmCmd("disasm", "Disassemble a function");
 cl::SubCommand CfgCmd("cfg", "Show control flow graph");
 cl::SubCommand HexCmd("hex", "Hex dump bytes at address");

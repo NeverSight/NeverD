@@ -66,6 +66,11 @@ llvm::cl::opt<std::string>
                             "function's instructions and where they lead "
                             "to this file"));
 
+llvm::cl::opt<bool>
+    ShowOps("ops", llvm::cl::init(false),
+            llvm::cl::desc("With --only, also print the operations the walk "
+                           "lifted for the function"));
+
 uint64_t mix(uint64_t X) {
   X ^= X >> 33;
   X *= 0xFF51AFD7ED558CCDULL;
@@ -375,6 +380,25 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
     Emulator.setRegister(Registers.cellOffset(Cell), Start(Cell));
   Emulator.setRegister(Registers.cellOffset(Registers.StackPointer),
                        Start(Registers.StackPointer));
+  // The slot the convention keeps the module register in holds what the
+  // route knows it to hold where the block starts.
+  if (Registers.ModuleSave != UINT32_MAX)
+    if (const auto Kept = Known.find(Registers.ModuleSave);
+        Kept != Known.end()) {
+      const unsigned Width = Registers.cellBytes(Registers.ModuleSave);
+      const uint64_t At = Start(Registers.StackPointer) +
+                          static_cast<uint64_t>(Registers.ModuleSaveOffset);
+      LowOp Slot;
+      Slot.Opcode = NdOp::STORE;
+      Slot.addInput(NdVar::cst(At, 8));
+      Slot.addInput(NdVar::cst(Kept->second, static_cast<uint16_t>(Width)));
+      if (!Emulator.step(Slot))
+        return SkipFor("a write the emulator does not carry out");
+      for (unsigned I = 0; I < Width; ++I)
+        Seeded[At + I] = static_cast<uint8_t>(
+            Kept->second >>
+            (8 * (archLittleEndian(Image.Arch) ? I : Width - 1 - I)));
+    }
 
   const llvm::ArrayRef<Statement> Statements = Body.statements(B);
   size_t Next = 0;
@@ -483,8 +507,12 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
         if (Op.Opcode == NdOp::INDIR_BR)
           break;
         // The callee leaves anything in the registers a call does not keep.
+        // What the image says of a callee that returns with the module
+        // register as it found it is taken as the route takes it.
         for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell)
           if (!Registers.CallPreserved[Cell] &&
+              !(Insn.KeepsModule && Op.Opcode == NdOp::CALL &&
+                Cell == Registers.ModuleRegister) &&
               Emulator.getRegister(Registers.cellOffset(Cell)))
             Emulator.setRegister(Registers.cellOffset(Cell),
                                  havoc(Index, Cell));
@@ -526,10 +554,30 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
   }
 
   const va_t End = Function.Instructions[G.First + G.Count - 1].Address;
-  for (const CellValue &Out : Body.outs(B))
+  for (const CellValue &Out : Body.outs(B)) {
+    if (Out.Cell == Registers.ModuleSave) {
+      // No register of the machine: the slot of the frame it stands for.
+      const std::optional<uint64_t> Top =
+          Emulator.getRegister(Registers.cellOffset(Registers.StackPointer));
+      if (!Top || !Values.isConstant(Out.V))
+        continue;
+      LowOp Slot;
+      Slot.Opcode = NdOp::LOAD;
+      Slot.Output = NdVar::tmp(
+          UINT64_C(0x7FFFFE00),
+          static_cast<uint16_t>(Registers.cellBytes(Registers.ModuleSave)));
+      Slot.addInput(NdVar::cst(
+          *Top + static_cast<uint64_t>(Registers.ModuleSaveOffset), 8));
+      if (prepareLoad(Slot) && Emulator.step(Slot))
+        Compare(Out.V, operand(Slot.Output),
+                "the slot the module register is kept in where the block ends",
+                End);
+      continue;
+    }
     if (Registers.cellBytes(Out.Cell) <= 8)
       Compare(Out.V, Emulator.getRegister(Registers.cellOffset(Out.Cell)),
               "a register where the block ends", End);
+  }
   return Trouble;
 }
 
@@ -575,9 +623,14 @@ int run() {
   const libc::NoReturnTargetIndex NoReturn(Image);
   const RegisterModel Registers = registerModel(Image);
   FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  Explorer.setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
+                       Registers.StackRegisterAt, Registers.ModuleSaveOffset,
+                       Registers.ModuleSave != UINT32_MAX
+                           ? Registers.cellBytes(Registers.ModuleSave)
+                           : 0);
   Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
                    Registers.InstructionFollowers, Registers.GuardFlags,
-                   Registers.GuardFlagsEnd);
+                   Registers.GuardFlagsEnd, Registers.IllegalInstruction);
   ExploredFunction Function;
   FunctionGraph Graph;
   ValueGraph Values;
@@ -589,6 +642,10 @@ int run() {
                                             : std::vector<va_t>();
   if (Registers.ReadsLiteralsAmongCode)
     Evaluator.setLiterals(&Image, RelocatedAt);
+  if (Registers.ModuleAddress || Registers.LinkageSlot)
+    Evaluator.setModuleImage(&Image, Registers.SharedModuleAddress
+                                         ? Registers.SharedModuleAddress(Image)
+                                         : std::nullopt);
   FunctionBody Body;
   Counts Total;
   uint64_t Evaluated = 0, Refused = 0;
@@ -598,6 +655,32 @@ int run() {
       continue;
     Explorer.explore(Entry, Function);
     std::string Why = Function.Refusal;
+    // What a call comes back to could not be read: the route reads on
+    // only where the function's values show the call to stay away, which
+    // this check does not follow.
+    if (Why.empty() && Function.Unread != InvalidVA)
+      Why = Function.UnreadWhy;
+    if (ShowOps && !Only.empty()) {
+      const auto Operand = [](const NdVar &Var) {
+        return (Var.isConst() ? "cst:0x"
+                : Var.isReg() ? "reg:0x"
+                              : "tmp:0x") +
+               llvm::utohexstr(Var.Offset) + ":" + std::to_string(Var.Size);
+      };
+      for (const ExploredInstruction &Insn : Function.Instructions)
+        for (uint32_t I = Insn.First; I != Insn.First + Insn.Count; ++I) {
+          const LowOp &Op = Function.Ops[I];
+          llvm::outs() << "0x" << llvm::utohexstr(Insn.Address) << "  "
+                       << ndOpName(Op.Opcode);
+          if (Op.Output.Size)
+            llvm::outs() << ' ' << Operand(Op.Output) << " <-";
+          for (uint8_t K = 0; K < Op.NumInputs; ++K)
+            llvm::outs() << ' ' << Operand(Op.Inputs[K]);
+          llvm::outs() << '\n';
+        }
+      if (!Why.empty())
+        llvm::outs() << "refused: " << Why << '\n';
+    }
     if (Why.empty()) {
       Graph.build(Function, {});
       Evaluator.evaluate(Function, Graph, nullptr, Body, Why);
