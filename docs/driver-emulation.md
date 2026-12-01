@@ -91,6 +91,14 @@ stderr. The default limits are 100000 guest instructions, 64 MiB of guest
 memory, 10000 recorded events, and 5000 milliseconds. The instruction limit
 must be positive. An exhausted execution budget stops with partial observations; allocation APIs retain their documented shortage return contracts, including MMIO mapping NULL below.
 
+An optional scenario `"stack_base":"0xffff800000100000"` selects a page-aligned
+canonical kernel address for the primary guest stack. The default remains
+`0x71000000`. The selected base appears in `configuration.stack_base` in the
+report and applies to Unicorn, KVM, WHP and HVF through the common driver
+session. The direct supervisor contract requires the default stack base.
+Callback stacks retain their profile addresses. The loader rejects an image
+that overlaps the selected stack.
+
 | Exit code | Meaning |
 |-----------|---------|
 | `0` | Initialization and every requested completed operation succeeded |

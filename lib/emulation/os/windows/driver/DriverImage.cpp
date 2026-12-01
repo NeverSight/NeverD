@@ -710,7 +710,10 @@ validateGuard(const COFFObjectFile &Object,
 
 llvm::Expected<DriverImage> loadDriverImage(const std::filesystem::path &Path,
                                             uint64_t MemoryLimit,
-                                            uint64_t LoadAddress) {
+                                            uint64_t LoadAddress,
+                                            uint64_t StackBase) {
+  if (!profile::validPrimaryStackBase(StackBase))
+    return invalid(image::InvalidStackBase);
   std::error_code FileError;
   const uint64_t FileSize = std::filesystem::file_size(Path, FileError);
   if (FileError)
@@ -770,7 +773,7 @@ llvm::Expected<DriverImage> loadDriverImage(const std::filesystem::path &Path,
                   profile::KernelArenaBase + profile::KernelArenaSize},
         std::pair{profile::ProcessorEnvironmentBase,
                   profile::ProcessorEnvironmentBase + profile::PageSize},
-        std::pair{profile::StackBase, profile::StackBase + profile::StackSize},
+        std::pair{StackBase, StackBase + profile::StackSize},
         std::pair{profile::ThunkBase, profile::ThunkBase + profile::ThunkSize},
         std::pair{profile::KernelModuleBase,
                   profile::KernelModuleBase +

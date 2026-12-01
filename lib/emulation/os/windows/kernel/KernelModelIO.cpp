@@ -103,7 +103,7 @@ llvm::Error KernelModel::stackAttachProcess(uint64_t Process, uint64_t ApcState,
            KernelScheduler::CallbackKind::FrameworkDeferred &&
        Scheduler.active()->Kind !=
            KernelScheduler::CallbackKind::SystemThread) ||
-      CurrentExecution == profile::StackBase)
+      CurrentExecution == Result.Configuration.StackBase)
     return ioError("process attachment requires a system work-item thread");
   auto Target = ProcessObjectIDs.find(Process);
   if (Target == ProcessObjectIDs.end() || Target->second == 4)

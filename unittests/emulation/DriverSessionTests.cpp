@@ -15,6 +15,7 @@
 
 #include "neverd/emulation/CPU.h"
 #include "neverd/emulation/DriverSession.h"
+#include "neverd/emulation/ProcessObserver.h"
 
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/Object/COFF.h"
@@ -42,7 +43,7 @@ const DriverAPIEvent *findCall(const DriverResult &Result, const char *Name) {
 }
 
 TEST(DriverSession, DirectRejectsUnobservableScenarioOptionsBeforeLoading) {
-  for (unsigned Mode = 0; Mode != 3; ++Mode) {
+  for (unsigned Mode = 0; Mode != 4; ++Mode) {
     SCOPED_TRACE(Mode);
     DriverOptions Options;
     Options.Contract = ExecutionContract::DirectDriverX64;
@@ -54,9 +55,12 @@ TEST(DriverSession, DirectRejectsUnobservableScenarioOptionsBeforeLoading) {
     } else if (Mode == 1) {
       Options.TraceMemoryWrites = true;
       Expected = "trace_memory_writes=false";
-    } else {
+    } else if (Mode == 2) {
       Options.CPUID = {{0, std::nullopt, {0, 0, 0, 0}}};
       Expected = "cannot apply scenario cpuid";
+    } else {
+      Options.StackBase = 0xffff800000100000ULL;
+      Expected = "requires the profile stack base";
     }
     auto Result = emulateDriver("missing-direct-driver.sys", Options);
     ASSERT_FALSE(bool(Result));
@@ -280,6 +284,117 @@ TEST(DriverEmulation, MemoryBudgetIncludesStackAndKernelEnvironment) {
   auto Result = emulateDriver(fixture("success"), Options);
   ASSERT_FALSE(static_cast<bool>(Result));
   EXPECT_NE(llvm::toString(Result.takeError()).find("memory limit"),
+            std::string::npos);
+}
+
+class DriverStackObserver final : public ProcessObserver {
+public:
+  std::optional<ProcessStackView> EntryStack;
+  std::optional<uint64_t> EntrySP;
+
+  llvm::Expected<std::vector<ExecutionWatch>>
+  started(ProcessView &Process) override {
+    EntryStack = Process.stack();
+    auto SP = Process.readRegister(CPURegister::X64SP);
+    if (!SP)
+      return SP.takeError();
+    EntrySP = (*SP)[0];
+    return std::vector<ExecutionWatch>{};
+  }
+
+  llvm::Expected<std::optional<std::vector<ExecutionWatch>>>
+  watched(ProcessView &, uint64_t) override {
+    return std::nullopt;
+  }
+};
+
+class DriverStackConfiguration
+    : public testing::TestWithParam<ExecutionBackendKind> {};
+
+TEST_P(DriverStackConfiguration, HighCanonicalStackExecutesSameEntry) {
+  DriverOptions Options;
+  Options.Backend = GetParam();
+  Options.Contract = ExecutionContract::CheckedX64;
+  auto Backend = createExecutionBackend(Options.Backend, Options.Contract,
+                                        Options.MemoryLimit);
+  if (!Backend) {
+    auto Error = Backend.takeError();
+    const bool Unavailable = Error.isA<BackendUnavailableError>();
+    const auto Reason = llvm::toString(std::move(Error));
+    if (Unavailable)
+      GTEST_SKIP() << Reason;
+    FAIL() << Reason;
+  }
+  Backend->CPU.reset();
+
+  for (const char *Name : {"success", "devices", "gs"}) {
+    SCOPED_TRACE(Name);
+    const auto Path = fixture(Name);
+    DriverStackObserver DefaultObserver;
+    auto Default = observeDriver(Path, Options, DefaultObserver);
+    ASSERT_TRUE(bool(Default)) << llvm::toString(Default.takeError());
+    ASSERT_EQ(Default->Stop, DriverStopReason::Returned) << Default->Diagnostic;
+    ASSERT_TRUE(DefaultObserver.EntryStack);
+    ASSERT_TRUE(DefaultObserver.EntrySP);
+    EXPECT_EQ(DefaultObserver.EntryStack->Base, profile::StackBase);
+    EXPECT_GE(*DefaultObserver.EntrySP, profile::StackBase);
+    EXPECT_LT(*DefaultObserver.EntrySP,
+              profile::StackBase + profile::StackSize);
+
+    Options.StackBase = 0xffff800000100000ULL;
+    DriverStackObserver HighObserver;
+    auto High = observeDriver(Path, Options, HighObserver);
+    ASSERT_TRUE(bool(High)) << llvm::toString(High.takeError());
+    ASSERT_EQ(High->Stop, DriverStopReason::Returned) << High->Diagnostic;
+    ASSERT_TRUE(HighObserver.EntryStack);
+    ASSERT_TRUE(HighObserver.EntrySP);
+    EXPECT_EQ(HighObserver.EntryStack->Base, Options.StackBase);
+    EXPECT_EQ(HighObserver.EntryStack->Size, profile::StackSize);
+    EXPECT_GE(*HighObserver.EntrySP, Options.StackBase);
+    EXPECT_LT(*HighObserver.EntrySP, Options.StackBase + profile::StackSize);
+    EXPECT_EQ(*HighObserver.EntrySP - Options.StackBase,
+              *DefaultObserver.EntrySP - profile::StackBase);
+    EXPECT_EQ(High->NTStatus, Default->NTStatus);
+    EXPECT_EQ(High->Instructions, Default->Instructions);
+    EXPECT_EQ(High->Calls.size(), Default->Calls.size());
+    EXPECT_EQ(High->Devices.size(), Default->Devices.size());
+    Options.StackBase = profile::StackBase;
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Backends, DriverStackConfiguration,
+    testing::Values(ExecutionBackendKind::Unicorn, ExecutionBackendKind::KVM,
+                    ExecutionBackendKind::WHP, ExecutionBackendKind::HVF),
+    [](const testing::TestParamInfo<ExecutionBackendKind> &Info) {
+      return std::string(executionBackendName(Info.param));
+    });
+
+TEST(DriverEmulation, InvalidCustomStackFailsBeforeImageLoading) {
+  for (uint64_t StackBase : {uint64_t(0), profile::StackBase + 1,
+                             profile::CanonicalKernelMin - profile::PageSize,
+                             UINT64_MAX - profile::StackSize + 1}) {
+    DriverOptions Options;
+    Options.StackBase = StackBase;
+    auto Run = emulateDriver("absent-stack-driver.sys", Options);
+    ASSERT_FALSE(bool(Run));
+    EXPECT_NE(llvm::toString(Run.takeError()).find("stack_base"),
+              std::string::npos);
+  }
+}
+
+TEST(DriverEmulation, ImageCannotOverlapCustomStack) {
+  DriverOptions Options;
+  Options.StackBase = 0xffff800000100000ULL;
+  Options.LoadAddress = Options.StackBase;
+  auto Run = emulateDriver(fixture("success"), Options);
+  ASSERT_FALSE(bool(Run));
+  EXPECT_NE(llvm::toString(Run.takeError()).find("reserved emulation memory"),
+            std::string::npos);
+  auto Invalid =
+      loadDriverImage(fixture("success"), Options.MemoryLimit, 0, UINT64_MAX);
+  ASSERT_FALSE(bool(Invalid));
+  EXPECT_NE(llvm::toString(Invalid.takeError()).find("invalid primary stack"),
             std::string::npos);
 }
 
