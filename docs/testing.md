@@ -16018,6 +16018,43 @@ The check evaluates blocks without the facts the route's first pass collects,
 so it covers the value graph, the block evaluator and the lifters beneath
 them, not what a call is taken to pass or change.
 
+`tools/neverd-bench/fast_text_check.py` checks the text itself. It rewrites
+every function of the text into C and compiles it without generating code;
+the rewrite supplies the declarations the text leaves out, so a compiler error
+is a defect of the text: a label nothing defines, a temporary used outside the
+block that defines it, an unbalanced expression. With `--run`, for an x86-64
+ELF image on an x86-64 Linux host, it then compiles each function the rewrite
+covers and runs it beside the function's own machine code, mapped from the
+image, on the same pseudo-random arguments and memory. Both sides must fault
+or not fault together, write the same memory and, where the text returns a
+value, return the same. A function the text calls runs as machine code on
+both sides, so this is the check of what the text says a call is passed and
+what it says survives the call.
+
+```sh
+build-release/bin/neverd fast-decompile image -o image.c
+tools/neverd-bench/fast_text_check.py image image.c
+tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
+```
+
+The summary gives the functions run, those with at least one trial completed
+on both sides, and those disagreeing. A trial in which both sides fault
+compares nothing, so read coverage from the second number. Functions the
+rewrite does not cover are counted by reason and not run: floating-point and
+vector code, strings, arguments on the stack, intrinsics, variadic functions
+and callers of functions the text leaves out.
+
+`--run` executes code of the image. Imports are left unresolved, so a call of
+one faults on both sides, and each child process keeps only its result pipe
+and runs under a seccomp filter that allows writing to that pipe, the signal
+mask and return, the interval timer and exit. Run it only on images you would
+run, under a memory limit and a timeout; the check refuses to start where the
+filter cannot be installed.
+
+One disagreement is known: an argument register set in the blocks before a
+conditional branch for a jump through a pointer after it is written in the
+text, but the jump does not list it.
+
 ## Test layout
 
 Set `NEVERD_IR_TEST_CLANG_EXECUTABLE` to select the Clang driver for the x86
