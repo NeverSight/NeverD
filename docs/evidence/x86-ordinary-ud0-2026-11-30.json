@@ -1,0 +1,465 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "scope": "Ordinary Linux x64 UD0 executables, including length-sensitive function entries",
+  "neverd_implementation": "ecf71cc119003b3ad8305675534e55acfaf2dc1c",
+  "dependencies": {
+    "production_llvm": {
+      "tag": "neverd-llvm-v23.0.0-r12",
+      "gitlink": "6947b7db63e913244e0aa6de087d1ad2e791e86f"
+    },
+    "comparison_llvm_sdk": {
+      "tag": "neverd-llvm-v23.0.0-r17",
+      "commit": "93a7e578d2b105139e938d1da8b502d0689a25a0"
+    },
+    "candidate_llvm": "f7db11fc8e1bea85fd1e6a9db0342a98b543fe27",
+    "candidate_llvm_pr": "https://github.com/NeverSight/llvm-project/pull/38",
+    "neverc_dev": "05d689eee6cad08c6ec053fd8a47e183b6851a93",
+    "capstone": "acd3662e8935f7ab7927d84d7a850b899904aafd"
+  },
+  "host": {
+    "cpu": "Intel Core i9-13900H",
+    "microcode": "0x6134",
+    "linux": "7.0.0-44-generic",
+    "p_cpu": 4,
+    "e_cpu": 12
+  },
+  "comparison": {
+    "fixtures": {
+      "register": "0f ff c0",
+      "locked": "f0 0f ff c0",
+      "lock_repeat": "f2 f0 0f ff 40 00",
+      "address_size": "67 0f ff 40 00",
+      "sib_disp32": "67 48 0f ff 84 25 01 02 80 ff",
+      "partial_disp32": "0f ff 84 25 44 33",
+      "opcode_only": "0f ff",
+      "length_limit": "66 66 66 66 66 66 66 66 66 66 66 66 66 0f ff",
+      "length_after_nop": "66 66 66 66 66 66 66 66 66 66 66 66 66 0f ff",
+      "length_after_16_nops": "66 66 66 66 66 66 66 66 66 66 66 66 66 0f ff"
+    },
+    "single_byte_entry_nops": {
+      "length_after_nop": 1,
+      "length_after_16_nops": 16
+    },
+    "optimizations": [
+      "O0",
+      "O2"
+    ],
+    "outputs": [
+      "LLVM object",
+      "HighC with Clang",
+      "HighC with NeverC",
+      "LLVM-to-C with Clang",
+      "LLVM-to-C with NeverC"
+    ],
+    "observables": [
+      "signal",
+      "si_code",
+      "exception vector",
+      "complete error code",
+      "RIP at the encoded UD0",
+      "si_addr relative to RIP or the protected page"
+    ],
+    "unapplied_elf_relocations": {
+      "inside_displacement": "rejected",
+      "past_ud0": "accepted"
+    },
+    "placements": "Every byte split of each encoding with an executable or inaccessible following page. Each probe starts at the complete function entry.",
+    "reference_faults_with_inaccessible_next_page": {
+      "P": {
+        "register": {
+          "exception": "PF",
+          "signal_code": 2,
+          "vector": 14,
+          "error_code": 20,
+          "fault_address_delta": 2
+        },
+        "length_limit": {
+          "exception": "GP",
+          "signal_code": 128,
+          "vector": 13,
+          "error_code": 0,
+          "fault_address_delta": 0
+        },
+        "length_after_nop": {
+          "exception": "PF",
+          "signal_code": 2,
+          "vector": 14,
+          "error_code": 20,
+          "fault_address_delta": 15
+        },
+        "length_after_16_nops": {
+          "exception": "GP",
+          "signal_code": 128,
+          "vector": 13,
+          "error_code": 0,
+          "fault_address_delta": 0
+        },
+        "pre_fix_ud2_at_register_boundary": {
+          "exception": "UD",
+          "signal_code": 2,
+          "vector": 6,
+          "error_code": 0,
+          "fault_address_delta": 0
+        },
+        "prior_O0_frame_at_length_limit": {
+          "exception": "PF",
+          "signal_code": 2,
+          "vector": 14,
+          "error_code": 20,
+          "fault_address_delta": 15
+        }
+      },
+      "E": {
+        "register": {
+          "exception": "UD",
+          "signal_code": 2,
+          "vector": 6,
+          "error_code": 0,
+          "fault_address_delta": 0
+        },
+        "length_limit": {
+          "exception": "UD",
+          "signal_code": 2,
+          "vector": 6,
+          "error_code": 0,
+          "fault_address_delta": 0
+        },
+        "length_after_nop": {
+          "exception": "UD",
+          "signal_code": 2,
+          "vector": 6,
+          "error_code": 0,
+          "fault_address_delta": 0
+        },
+        "length_after_16_nops": {
+          "exception": "UD",
+          "signal_code": 2,
+          "vector": 6,
+          "error_code": 0,
+          "fault_address_delta": 0
+        },
+        "pre_fix_ud2_at_register_boundary": {
+          "exception": "UD",
+          "signal_code": 2,
+          "vector": 6,
+          "error_code": 0,
+          "fault_address_delta": 0
+        },
+        "prior_O0_frame_at_length_limit": {
+          "exception": "UD",
+          "signal_code": 2,
+          "vector": 6,
+          "error_code": 0,
+          "fault_address_delta": 0
+        }
+      }
+    },
+    "per_sdk": {
+      "r12": {
+        "llvm_emission": "assembly",
+        "c_compiler_features": {
+          "clang": {
+            "builtin": false,
+            "naked": false
+          },
+          "neverc": {
+            "builtin": true,
+            "naked": true
+          }
+        },
+        "neverd_sha256": "416629bf2e26dd1c1e9c54aea0a238f40fcfbbaed377c0ca38699da4e7b4bd2c",
+        "vmrun_exports_compared_to_hosted_amd": {
+          "reference_run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46265710740",
+          "export_sha256": {
+            "high": "58c427f5125e570f2b5360b5c0b796985a30c454ff5094d0e439214b19ef01a4",
+            "llvm": "8994182bbf4e5a732e0369208a3ab4f6f03d4042d2d09d708b6356e2c806f11b"
+          }
+        },
+        "runtime_comparisons": [
+          {
+            "cpu": 4,
+            "fault": "GP",
+            "comparisons": 470
+          },
+          {
+            "cpu": 4,
+            "fault": "PF",
+            "comparisons": 740
+          },
+          {
+            "cpu": 4,
+            "fault": "UD",
+            "comparisons": 410
+          },
+          {
+            "cpu": 12,
+            "fault": "PF",
+            "comparisons": 550
+          },
+          {
+            "cpu": 12,
+            "fault": "UD",
+            "comparisons": 1070
+          }
+        ],
+        "total_comparisons": 3240,
+        "runtime_report_sha256": "00ab628e0457f18f7c7fc97d2ff8e29207af8de774b185a718ead7f2743eae7a",
+        "regressions": {
+          "encoding": {
+            "tests": 11,
+            "passed": 11,
+            "skipped": []
+          },
+          "text": {
+            "tests": 24,
+            "passed": 24,
+            "skipped": []
+          },
+          "modes": {
+            "tests": 117,
+            "passed": 117,
+            "skipped": [],
+            "suites": {
+              "X86ModeExecutionTest": 16,
+              "X86ModeInterruptTest": 44,
+              "X86ModeSgxThreadTest": 40,
+              "X86ModeSgxSupervisorTest": 7,
+              "X86ModeCETEventTest": 9,
+              "X86ModeSgxTest": 1
+            }
+          },
+          "paged-p": {
+            "tests": 8,
+            "passed": 8,
+            "skipped": []
+          },
+          "paged-e": {
+            "tests": 8,
+            "passed": 8,
+            "skipped": []
+          }
+        }
+      },
+      "r17": {
+        "llvm_emission": "assembly",
+        "c_compiler_features": {
+          "clang": {
+            "builtin": false,
+            "naked": false
+          },
+          "neverc": {
+            "builtin": true,
+            "naked": true
+          }
+        },
+        "neverd_sha256": "ad184511ca62c2bde0a256a4d6c56ce975910ed99adff2449ced7ff483904584",
+        "vmrun_exports_compared_to_hosted_amd": {
+          "reference_run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46265710740",
+          "export_sha256": {
+            "high": "58c427f5125e570f2b5360b5c0b796985a30c454ff5094d0e439214b19ef01a4",
+            "llvm": "8994182bbf4e5a732e0369208a3ab4f6f03d4042d2d09d708b6356e2c806f11b"
+          }
+        },
+        "runtime_comparisons": [
+          {
+            "cpu": 4,
+            "fault": "GP",
+            "comparisons": 470
+          },
+          {
+            "cpu": 4,
+            "fault": "PF",
+            "comparisons": 740
+          },
+          {
+            "cpu": 4,
+            "fault": "UD",
+            "comparisons": 410
+          },
+          {
+            "cpu": 12,
+            "fault": "PF",
+            "comparisons": 550
+          },
+          {
+            "cpu": 12,
+            "fault": "UD",
+            "comparisons": 1070
+          }
+        ],
+        "total_comparisons": 3240,
+        "runtime_report_sha256": "00ab628e0457f18f7c7fc97d2ff8e29207af8de774b185a718ead7f2743eae7a",
+        "regressions": {
+          "encoding": {
+            "tests": 11,
+            "passed": 11,
+            "skipped": []
+          },
+          "text": {
+            "tests": 24,
+            "passed": 24,
+            "skipped": []
+          },
+          "modes": {
+            "tests": 117,
+            "passed": 117,
+            "skipped": [],
+            "suites": {
+              "X86ModeExecutionTest": 16,
+              "X86ModeInterruptTest": 44,
+              "X86ModeSgxThreadTest": 40,
+              "X86ModeSgxSupervisorTest": 7,
+              "X86ModeCETEventTest": 9,
+              "X86ModeSgxTest": 1
+            }
+          },
+          "paged-p": {
+            "tests": 8,
+            "passed": 8,
+            "skipped": []
+          },
+          "paged-e": {
+            "tests": 8,
+            "passed": 8,
+            "skipped": []
+          }
+        }
+      },
+      "candidate": {
+        "llvm_emission": "native",
+        "c_compiler_features": {
+          "clang": {
+            "builtin": true,
+            "naked": true
+          },
+          "neverc": {
+            "builtin": true,
+            "naked": true
+          }
+        },
+        "neverd_sha256": "2fc6c0d5ca4c1ebf0c7ad980a8a4ec4a1afab757a6f635b8ab0207f8c8763d1e",
+        "vmrun_exports_compared_to_hosted_amd": {
+          "reference_run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46265710740",
+          "export_sha256": {
+            "high": "58c427f5125e570f2b5360b5c0b796985a30c454ff5094d0e439214b19ef01a4",
+            "llvm": "8994182bbf4e5a732e0369208a3ab4f6f03d4042d2d09d708b6356e2c806f11b"
+          }
+        },
+        "runtime_comparisons": [
+          {
+            "cpu": 4,
+            "fault": "GP",
+            "comparisons": 470
+          },
+          {
+            "cpu": 4,
+            "fault": "PF",
+            "comparisons": 740
+          },
+          {
+            "cpu": 4,
+            "fault": "UD",
+            "comparisons": 410
+          },
+          {
+            "cpu": 12,
+            "fault": "PF",
+            "comparisons": 550
+          },
+          {
+            "cpu": 12,
+            "fault": "UD",
+            "comparisons": 1070
+          }
+        ],
+        "total_comparisons": 3240,
+        "runtime_report_sha256": "b8f9f5ab7b955ec86db0f937b884cab09862b666c8044759a12be3c017e6d2d3",
+        "regressions": {
+          "encoding": {
+            "tests": 11,
+            "passed": 11,
+            "skipped": []
+          },
+          "text": {
+            "tests": 24,
+            "passed": 24,
+            "skipped": []
+          },
+          "modes": {
+            "tests": 117,
+            "passed": 117,
+            "skipped": [],
+            "suites": {
+              "X86ModeExecutionTest": 16,
+              "X86ModeInterruptTest": 44,
+              "X86ModeSgxThreadTest": 40,
+              "X86ModeSgxSupervisorTest": 7,
+              "X86ModeCETEventTest": 9,
+              "X86ModeSgxTest": 1
+            }
+          },
+          "paged-p": {
+            "tests": 8,
+            "passed": 8,
+            "skipped": []
+          },
+          "paged-e": {
+            "tests": 8,
+            "passed": 8,
+            "skipped": []
+          }
+        }
+      }
+    }
+  },
+  "cross_compiled_c_outputs": {
+    "case": "length_after_16_nops",
+    "complete_function_bytes": "90909090909090909090909090909090666666666666666666666666660fff",
+    "matched": 36,
+    "c_routes": [
+      "highc",
+      "llvmc"
+    ],
+    "compilers": [
+      "fork",
+      "neverc",
+      "system"
+    ],
+    "targets": [
+      "x86_64-apple-darwin",
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
+  "native_toolchains": {
+    "objects_verified": 12,
+    "targets": [
+      "x86_64-apple-darwin",
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu"
+    ],
+    "compilers": [
+      "clang",
+      "neverc"
+    ],
+    "naked_entry_bytes": "666666666666666666666666660fff",
+    "neverc_x86_tests": {
+      "tests": 77,
+      "passed": 77,
+      "skipped": []
+    },
+    "neverc_native_bits": 64,
+    "accepted_native_targets": 6,
+    "rejected_target_triples": 9,
+    "rejected_x64_abi_options": [
+      "ilp32",
+      "x32"
+    ],
+    "neverc_sha256": "f055bad3d8357e35e3f036ac9fac4cf4dab1477015c1c20ab6818b15bc12dcd2"
+  },
+  "scope_limits": [
+    "UD0 entry-stream preservation covers a bare 15-byte leaf instruction and an initial sequence of single-byte NOPs. Fault priority in other code layouts and on other processors requires separate observations.",
+    "Native SGX ECALL and RSM from SMM with active BTF still require hardware observations. See x86-hosted-hardware-2026-11-30.json."
+  ]
+}
