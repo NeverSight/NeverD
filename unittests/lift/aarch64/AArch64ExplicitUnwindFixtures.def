@@ -207,6 +207,9 @@ ASYNC_FRAME_TEXT(kSigningAddressKeyB, "-DNEVERD_SIGN_WITH_B")
 ASYNC_FRAME_TEXT(kOtherModifierEntry, "-DNEVERD_OTHER_MODIFIER_ENTRY")
 ASYNC_FRAME_TEXT(kRepublishedSigningImage, "republished.dylib")
 ASYNC_FRAME_TEXT(kSigningAddressBoth, "-DNEVERD_RETURN_AND_STORE")
+ASYNC_FRAME_TEXT(kLinearSigningSplit, "-DNEVERD_LINEAR_SIGNING_SPLIT")
+ASYNC_FRAME_TEXT(kLinearSigningLost, "-DNEVERD_LINEAR_SIGNING_LOST")
+ASYNC_FRAME_TEXT(kLinearSigningSpill, "-DNEVERD_LINEAR_SIGNING_SPILL")
 ASYNC_FRAME_TEXT(kSigningBeforeAuth, "-DNEVERD_STORE_AND_COPY_BEFORE_AUTH")
 ASYNC_FRAME_TEXT(kSigningPagePair, "-DNEVERD_SIGNING_PAGE_PAIR")
 ASYNC_FRAME_TEXT(kSigningForwardReturn, "-DNEVERD_FORWARD_RETURN")
@@ -889,6 +892,23 @@ Lsign:
  str x15, [x0]
  mov x0, x15
 #endif
+#if defined(NEVERD_LINEAR_SIGNING_SPLIT) || defined(NEVERD_LINEAR_SIGNING_LOST)
+#ifdef NEVERD_LINEAR_SIGNING_LOST
+ and x11, x15, #0xe0000
+#else
+ and x11, x15, #0xf0000
+#endif
+ bic x15, x15, #0xf0000
+ orr x15, x11, x15
+#elif defined(NEVERD_LINEAR_SIGNING_SPILL)
+ sub sp, sp, #16
+ .cfi_def_cfa_offset 16
+ str x15, [sp]
+ mov x15, xzr
+ ldr x15, [sp]
+ add sp, sp, #16
+ .cfi_def_cfa_offset 0
+#endif
 Lauth:
 #if defined(NEVERD_SIGN_WITH_B) && defined(NEVERD_STORE_AND_COPY_BEFORE_AUTH)
  .inst 0xdac1941e // autibsppc x0
@@ -899,6 +919,9 @@ Lauth:
 #else
  .inst 0xdac191fe // autiasppc x15
 #endif
+#if defined(NEVERD_LINEAR_SIGNING_SPLIT) || defined(NEVERD_LINEAR_SIGNING_LOST) || defined(NEVERD_LINEAR_SIGNING_SPILL)
+ mov x0, x15
+#else
  cbz x1, Lreturn
 #if defined(NEVERD_STORE_SIGNING_PAIR)
  stp xzr, x15, [x0, #-8]
@@ -911,6 +934,7 @@ Lauth:
  mov x15, xzr
 #endif
 Lreturn:
+#endif
  ret
 #endif
 #endif

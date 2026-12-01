@@ -45,7 +45,7 @@ std::optional<unsigned> gpr(aarch64_reg R) {
 struct Instruction {
   uint32_t Writes = 0;
   std::optional<unsigned> Definition, Copy, Alternative;
-  std::optional<aarch64::RegisterByteTransfer> Transfer;
+  std::optional<aarch64::RegisterBitTransfer> Transfer;
   std::optional<va_t> Address;
   va_t Producer = InvalidVA;
   std::optional<AArch64PAuthLROperation> Signing;
@@ -71,7 +71,7 @@ struct Proof {
   bool Joined = false;
   bool Unknown = false;
   bool Mismatch = false;
-  bool NeedsSpills = false;
+  bool UsesFrameValues = false;
   bool WritesSigningSP = false;
 };
 
@@ -83,10 +83,12 @@ Proof reachingSigners(const LowFunc &CFG,
                       unsigned Key,
                       const llvm::DenseMap<va_t, Preparation> &Prepared,
                       const AArch64FrameAccesses *Accesses,
+                      const AArch64SigningBitWitnesses &Witnesses,
                       llvm::ArrayRef<AArch64RecoveredUnwindRow> Rows,
                       va_t FrameStart, bool PreparedOnly) {
-  // Byte is a low GPR lane, or WholeRegister until a complete-cell proof.
-  constexpr unsigned WholeRegister = kRegisterBytes;
+  // In a register, Bit names the physical bit. In a CFA byte, its low
+  // three bits retain the bit offset until we reach the defining store.
+  constexpr unsigned WholeRegister = aarch64::RegisterBitTransfer::Bits;
   using Cursor =
       std::tuple<int, va_t, unsigned, va_t, va_t, va_t, int, int64_t, unsigned>;
   llvm::SmallVector<Cursor, 4> Work;
@@ -99,7 +101,7 @@ Proof reachingSigners(const LowFunc &CFG,
     const auto State = Work.pop_back_val();
     if (!Seen.insert(State).second)
       continue;
-    auto [Id, End, R, Origin, Target, Signer, Edge, Slot, Byte] = State;
+    auto [Id, End, R, Origin, Target, Signer, Edge, Slot, Bit] = State;
     const auto &B = CFG.Blocks[Id];
     bool Done = false;
     for (va_t PC = End; PC > B.StartAddr;) {
@@ -135,7 +137,7 @@ Proof reachingSigners(const LowFunc &CFG,
                 continue;
               if (Write.CFAOffset && Write.Bytes) {
                 const auto At = *Write.CFAOffset;
-                const bool Whole = Byte == WholeRegister;
+                const bool Whole = Bit == WholeRegister;
                 const auto Width = Whole ? kRegisterBytes : 1u;
                 if (At <= Slot ? uint64_t(Slot) - uint64_t(At) >= Write.Bytes
                                : uint64_t(At) - uint64_t(Slot) >= Width)
@@ -149,7 +151,7 @@ Proof reachingSigners(const LowFunc &CFG,
                   const auto Lane = Whole ? Write.signingWitness(Slot)
                                           : std::optional(unsigned(Slot - At));
                   if (Lane) {
-                    Byte = *Lane;
+                    Bit = *Lane * CHAR_BIT + Bit % CHAR_BIT;
                     R = *Write.ByteRegister;
                     Slot = 0;
                     break;
@@ -176,42 +178,61 @@ Proof reachingSigners(const LowFunc &CFG,
           // Each one must meet the actual LR signer before the path is proved.
           if (I.Alternative)
             Work.emplace_back(Id, PC, *I.Alternative, Origin, Target, Signer,
-                              Edge, Slot, Byte);
+                              Edge, Slot, Bit);
           R = *I.Copy;
-        } else if (Byte != WholeRegister && I.Definition == R && I.Transfer) {
-          const auto &T = *I.Transfer;
-          using Lane = aarch64::RegisterByteTransfer::Lane;
-          const auto L = T.Lanes[Byte];
-          const auto Source = gpr(L.From == Lane::Second ? T.Second : T.First);
-          const auto Alternative =
-              L.From == Lane::Both ? gpr(T.Second) : Source;
-          if (L.From == Lane::None || !Source || !Alternative) {
+        } else if (I.Definition == R && I.Transfer) {
+          Result.UsesFrameValues = true;
+          const auto W = Witnesses.find(PC);
+          if (W == Witnesses.end() ||
+              (Bit == WholeRegister && !W->second.Full)) {
             Result.Unknown = true;
             Done = true;
             break;
           }
-          Byte = L.Index;
-          if (Source != Alternative)
-            Work.emplace_back(Id, PC, *Alternative, Origin, Target, Signer,
-                              Edge, Slot, Byte);
+          // A complete word or stack cell has already been proved on every
+          // incoming edge. Follow one of its bits to an executed address
+          // producer on that same edge, keeping the LR signer in the cursor.
+          if (Bit == WholeRegister)
+            Bit = 0;
+          const auto Mask = uint64_t(1) << Bit;
+          if (!((W->second.First | W->second.Second) & Mask)) {
+            Result.Unknown = true;
+            Done = true;
+            break;
+          }
+          const auto &T = *I.Transfer;
+          const bool First = W->second.First & Mask;
+          const auto Side = First ? aarch64::RegisterBitTransfer::First
+                                  : aarch64::RegisterBitTransfer::Second;
+          const auto E = T.bit(Bit);
+          const auto Input = E.Left.From == Side ? E.Left : E.Right;
+          const auto Source = gpr(First ? T.FirstReg : T.SecondReg);
+          if (!Source) {
+            Result.Unknown = true;
+            Done = true;
+            break;
+          }
+          Bit = Input.Index;
           R = *Source;
         } else if (I.Writes & (uint32_t(1) << R)) {
+          Result.UsesFrameValues |= I.MayReload;
           if (I.MayReload && Accesses) {
             const auto A = Accesses->find(PC);
             if (A != Accesses->end())
               for (const auto &Read : A->second) {
                 if (Read.Store || !Read.CFAOffset)
                   continue;
-                if (Byte == WholeRegister && Read.Register == R)
+                if (Bit == WholeRegister && Read.Register == R)
                   Slot = *Read.CFAOffset;
-                else if (Byte < Read.Bytes && Read.ByteRegister == R) {
-                  Slot = *Read.CFAOffset + Byte;
-                  Byte = 0;
+                else if (Bit != WholeRegister && Read.ByteRegister == R) {
+                  if (const auto Source = Read.loadedBit(Bit)) {
+                    Slot = *Read.CFAOffset + *Source / CHAR_BIT;
+                    Bit = *Source % CHAR_BIT;
+                  }
                 }
               }
           }
           if (!Slot) {
-            Result.NeedsSpills |= I.MayReload && !Accesses;
             Result.Unknown = true;
             Done = true;
             break;
@@ -263,7 +284,7 @@ Proof reachingSigners(const LowFunc &CFG,
       Result.Unknown = true;
     for (auto Pred : B.Preds)
       Work.emplace_back(Pred, CFG.Blocks[Pred].EndAddr, R, Origin, Target,
-                        Signer, Edge < 0 ? Pred : Edge, Slot, Byte);
+                        Signer, Edge < 0 ? Pred : Edge, Slot, Bit);
   }
   return Result;
 }
@@ -319,7 +340,7 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
                                     const LowFunc &CFG) {
   MachOSigningJoins Result;
   const auto Count = Source.Bytes.size() / Word;
-  if (CFG.Blocks.size() < 2 || !Count)
+  if (CFG.Blocks.empty() || !Count)
     return Result;
   llvm::SmallVector<std::pair<const LowBlock *, va_t>> Consumers;
   // Most bodies contain no explicit register authenticator. Inspect their
@@ -354,9 +375,11 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
                      : std::nullopt;
         };
         const auto Sign = Operation(SignPC), Auth = Operation(PC);
-        if (Sign && !Sign->Authenticate && Auth && Auth->Key == Sign->Key)
-          Result.RetainedSigningWords.insert(
-              readLE<uint32_t>(Source.Bytes.data() + (SignPC - CFG.Entry)));
+        if (Sign && !Sign->Authenticate && Auth && Auth->Key == Sign->Key) {
+          const auto Encoding =
+              readLE<uint32_t>(Source.Bytes.data() + (SignPC - CFG.Entry));
+          Result.RetainedSigningWords[Encoding] |= SignPC == CFG.Entry;
+        }
       }
     }
   if (Consumers.empty())
@@ -412,7 +435,7 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
         Fact.Copy = gpr(Copy->First);
         if (Copy->First != Copy->Second)
           Fact.Alternative = gpr(Copy->Second);
-      } else if (const auto T = aarch64::registerByteTransfer(I)) {
+      } else if (const auto T = aarch64::registerBitTransfer(I)) {
         Fact.Definition = gpr(T->Destination);
         Fact.Transfer = T;
       }
@@ -455,6 +478,7 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
   const auto *Frame = Image.ExceptionMetadata.findFunction(CFG.Entry);
   llvm::DenseMap<va_t, Preparation> Prepared;
   std::optional<AArch64FrameAccesses> Accesses;
+  AArch64SigningBitWitnesses Witnesses;
   std::vector<AArch64RecoveredUnwindRow> Rows;
   // A shared signing PC can move for one exit even when another lost its LR
   // or its modifier before the predecessor walk reaches the join.
@@ -471,19 +495,19 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
     const auto Trace = [&](unsigned Register, bool PreparedOnly = false) {
       return reachingSigners(CFG, Code, *Block, PC, Register, I.Signing->Key,
                              Prepared, Rows.empty() ? nullptr : &*Accesses,
-                             Rows, Frame ? Frame->CodeRange.Begin : 0,
-                             PreparedOnly);
+                             Witnesses, Rows,
+                             Frame ? Frame->CodeRange.Begin : 0, PreparedOnly);
     };
     auto Paths = Trace(R);
-    if ((ProveEveryExit || Paths.NeedsSpills || Paths.WritesSigningSP) &&
+    if ((ProveEveryExit || Paths.UsesFrameValues || Paths.WritesSigningSP) &&
         Frame && !Accesses) {
       Accesses.emplace();
       auto Recovered = recoverDarwinAArch64Unwind(
           Image, *Frame, {}, &*Accesses,
-          ProveEveryExit ? &UnsignedLRSites : nullptr);
+          ProveEveryExit ? &UnsignedLRSites : nullptr, &Witnesses);
       if (Recovered) {
         Rows = std::move(*Recovered);
-        if (Paths.NeedsSpills)
+        if (Paths.UsesFrameValues)
           Paths = Trace(R);
       } else {
         llvm::consumeError(Recovered.takeError());
@@ -511,7 +535,9 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
           }))
         return {.Unresolved = true};
     }
-    if (!Paths.Joined &&
+    // The straight-line address scanner handles plain register aliases. A
+    // composed word or a spill needs the frame proof even within one block.
+    if (!Paths.UsesFrameValues && !Paths.Joined &&
         (!Paths.CrossesEdge || (!Paths.Mismatch && Paths.Definitions.empty())))
       continue;
     if (Paths.Unknown || Paths.Mismatch || Paths.Definitions.empty()) {
@@ -612,7 +638,7 @@ MachOSigningJoins machOSigningJoins(const BinaryImage &Image, Decoder &Decode,
       const auto SigningWord =
           readLE<uint32_t>(Source.Bytes.data() + (Sign - CFG.Entry));
       Result.SigningPCs.insert(Sign);
-      Result.RetainedSigningWords.insert(SigningWord);
+      Result.RetainedSigningWords[SigningWord] |= Sign == CFG.Entry;
       if (!Local && (Scratch || First))
         A.Authentications.push_back(
             {Dispatch.value_or(

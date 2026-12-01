@@ -341,9 +341,12 @@ def check_signing_address_inventory(manifest):
         if manifest.get(version) not in inventories or manifest.get(profile["count_property"]) != inventories[manifest[version]]:
             raise ValueError(CONFIG["bad_inventory"])
         return
-    if version in manifest and manifest[version] != profile["inventory"]:
-        raise ValueError(CONFIG["bad_inventory"])
-    count = profile["bodies"] if version in manifest else profile["legacy_bodies"]
+    count = profile["legacy_bodies"]
+    if version in manifest:
+        inventories = {**profile["archived_inventories"], profile["inventory"]: profile["bodies"]}
+        if manifest[version] not in inventories:
+            raise ValueError(CONFIG["bad_inventory"])
+        count = inventories[manifest[version]]
     if manifest.get(profile["count_property"]) != count:
         raise ValueError(CONFIG["bad_inventory"])
 

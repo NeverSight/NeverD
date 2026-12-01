@@ -113,8 +113,8 @@ signingAddressUse(Decoder &Decode, const MachOLiftedSource &Source, va_t Start,
           Copy && (Copy->First == Reg || Copy->Second == Reg)) {
         Observed |= D.update_flags;
         Work.emplace_back(PC + Word, Copy->Destination);
-      } else if (const auto T = aarch64::registerByteTransfer(I);
-                 T && (Matches(T->First) || Matches(T->Second))) {
+      } else if (const auto T = aarch64::registerBitTransfer(I);
+                 T && (Matches(T->FirstReg) || Matches(T->SecondReg))) {
         // Transferred bytes observe the numeric address even if the destination
         // is later overwritten. A separate reaching proof owns each AUT.
         Observed = true;
@@ -379,16 +379,19 @@ MachOSigningAddress machOSigningAddress(Decoder &Decode,
 }
 
 bool machORetainsSigningWord(const BinaryImage &Image, va_t Current, va_t Entry,
-                             va_t Address, uint32_t Word) {
+                             va_t Address, uint32_t Word, bool SignedAtEntry) {
   const auto *Section = Image.getSectionFor(Entry);
-  if (Entry == Current || Entry == Address || !Section ||
+  if (Entry == Current || (Entry == Address && !SignedAtEntry) || !Section ||
       Section != Image.getSectionFor(Address) ||
       !rangeInBounds(Address - Section->VA, aarch64::kInsnSize,
                      Section->FileSz) ||
       !machODataInCodeRanges(Image.MachODataInCode, Address, aarch64::kInsnSize)
            .empty())
     return false;
-  const auto *Bytes = Image.readVA(Address, aarch64::kInsnSize);
+  // The forwarding branch replaces the old entry word. Its destination must
+  // itself start with the signer proved by an authenticator in this body.
+  const auto *Bytes =
+      Image.readVA(Entry == Address ? Current : Address, aarch64::kInsnSize);
   if (!Bytes || readLE<uint32_t>(Bytes) != Word)
     return false;
   llvm::SmallDenseSet<va_t, 4> Seen;
@@ -484,9 +487,10 @@ bool needsMachONativeRegisterBody(const MedFunc &Function,
       return false;
     const auto Next = llvm::upper_bound(FunctionStarts, *Target);
     return Next != FunctionStarts.begin() &&
-           llvm::any_of(Joins.RetainedSigningWords, [&](uint32_t SigningWord) {
-             return machORetainsSigningWord(
-                 Image, Function.Entry, *std::prev(Next), *Target, SigningWord);
+           llvm::any_of(Joins.RetainedSigningWords, [&](const auto &Signer) {
+             return machORetainsSigningWord(Image, Function.Entry,
+                                            *std::prev(Next), *Target,
+                                            Signer.first, Signer.second);
            });
   };
   if (CFG && !Joins.RetainedSigningWords.empty()) {
