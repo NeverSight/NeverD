@@ -811,17 +811,19 @@ void X86Lifter::lift(const cs_insn *Insn, std::vector<LowOp> &Ops,
                      llvm::ArrayRef<RelocatedAddressOperand> Relocs,
                      llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
                      LowInstructionUndefinedEffects *UndefinedEffects,
-                     LowInstructionPreservedState *PreservedState) {
+                     LowInstructionPreservedState *PreservedState,
+                     X86UD0FetchTail UD0Tail) {
   liftImpl(Insn, Ops, Relocs, ScalarRelocs, false, UndefinedEffects,
-           PreservedState);
+           PreservedState, nullptr, UD0Tail);
 }
 
 void X86Lifter::liftWithUndefinedTransfer(
     const cs_insn *Insn, std::vector<LowOp> &Ops,
     llvm::ArrayRef<RelocatedAddressOperand> Relocs,
     llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
-    LowUndefinedTransfer &Transfer) {
-  liftImpl(Insn, Ops, Relocs, ScalarRelocs, false, nullptr, nullptr, &Transfer);
+    LowUndefinedTransfer &Transfer, X86UD0FetchTail UD0Tail) {
+  liftImpl(Insn, Ops, Relocs, ScalarRelocs, false, nullptr, nullptr, &Transfer,
+           UD0Tail);
 }
 
 namespace {
@@ -895,7 +897,8 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
                          bool LoadMemoryControlTarget,
                          LowInstructionUndefinedEffects *UndefinedEffects,
                          LowInstructionPreservedState *PreservedState,
-                         LowUndefinedTransfer *Transfer) {
+                         LowUndefinedTransfer *Transfer,
+                         X86UD0FetchTail UD0Tail) {
   if (Transfer)
     *Transfer = {};
   if (PreservedState)
@@ -947,6 +950,7 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
   }
 
   LiftState S(Insn->address, static_cast<uint16_t>(Insn->size), Ops);
+  S.UD0Tail = UD0Tail;
   // Each decoded instruction is one publication transaction. A refused
   // handler may already have computed an address or emitted a partial result.
   llvm::scope_exit Rollback([&] { Ops.resize(S.OpsStart); });

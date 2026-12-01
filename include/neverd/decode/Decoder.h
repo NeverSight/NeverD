@@ -15,6 +15,7 @@
 #define NEVERD_DECODE_DECODER_H
 
 #include "neverd/decode/AArch64/AArch64DecodeContract.h"
+#include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowPreservedState.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
@@ -93,6 +94,9 @@ struct DecodedInsn {
   /// on the fallthrough path. An absent value means the follower was outside
   /// the supplied byte window. Disassembly still returns the physical head.
   std::optional<bool> MIPSForbiddenFollower;
+  /// Available UD0 address bytes in the same code64 input window. Its
+  /// disassembly boundary remains the size reported by the decoder.
+  X86UD0FetchTail UD0Tail{};
 };
 
 /// A semantic unit with truthful physical-instruction identities. MIPS delayed

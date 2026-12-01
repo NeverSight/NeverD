@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "neverd/backend/X86/X86InvpcidSource.h"
+#include "neverd/backend/X86/X86UD0.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
 #include "neverd/backend/llvm/X86/LLVMX86StackEffects.h"
@@ -119,8 +120,45 @@ bool MedLLVMEmitter::emitX86DebugTrap(const MedOp &Op, Intrinsic IC,
     Builder.CreateCall(IA, {});
     return true;
   }
-  case I::Ud2:
   case I::Ud0:
+    if (TargetArch == Arch::X64) {
+      if (Op.Output.Size || (Op.NumInputs != 1 && Op.NumInputs != 4))
+        throw std::invalid_argument("invalid x64 UD0 operands");
+      X86UD0Encoding Encoding = X86UD0OpcodeOnly;
+      if (Op.NumInputs == 4) {
+        for (unsigned I = 1; I < Op.NumInputs; ++I)
+          if (!Op.Inputs[I].isConst() ||
+              Op.Inputs[I].Size !=
+                  (I == 1 ? sizeof(uint32_t) : sizeof(uint64_t)))
+            throw std::invalid_argument(
+                "x64 UD0 requires constant encoding operands");
+        Encoding =
+            requireX86UD0Encoding(Op.Inputs[1].ConstVal, Op.Inputs[2].ConstVal,
+                                  Op.Inputs[3].ConstVal);
+      }
+      llvm::Value *Args[] = {Builder.getInt32(Encoding.Size),
+                             Builder.getInt64(Encoding.Low),
+                             Builder.getInt64(Encoding.High)};
+      const auto Native = llvm::Intrinsic::lookupIntrinsicID(X86UD0NativeName);
+      if (Native != llvm::Intrinsic::not_intrinsic) {
+        Builder.CreateCall(llvm::Intrinsic::getOrInsertDeclaration(Mod, Native),
+                           Args);
+      } else {
+        auto *Ty = llvm::FunctionType::get(
+            Builder.getVoidTy(),
+            {Builder.getInt32Ty(), Builder.getInt64Ty(), Builder.getInt64Ty()},
+            false);
+        auto *Asm = llvm::InlineAsm::get(Ty, x86UD0Assembly(Encoding),
+                                         X86UD0Constraints, true);
+        auto *Call = Builder.CreateCall(Asm, Args);
+        Call->setMetadata(X86UD0AssemblyTag, llvm::MDNode::get(*Ctx, {}));
+        Call->setDoesNotReturn();
+        Call->setDoesNotThrow();
+      }
+      return true;
+    }
+    [[fallthrough]];
+  case I::Ud2:
   case I::Ud1: {
     auto *Fn =
         llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap);

@@ -32,6 +32,7 @@
 #include "../render/X86/X86RepState.h"
 #include "../render/X86/X86Sgx.h"
 #include "../render/X86/X86SystemState.h"
+#include "../render/X86/X86UD0.h"
 #include "../render/X86/X86Virtualization.h"
 #include "../render/X86/X87NativeState.h"
 #include "HighCWriter.h"
@@ -2209,6 +2210,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       E.Operands.size() == 1 && !StackAllocationSizeHelper.empty())
     return "__builtin_alloca(" + StackAllocationSizeHelper + "(" +
            exprStr(*E.Operands[0]) + "))";
+  if (E.IntrinsicId == Intrinsic::Ud0 && Opts.TheArch == Arch::X64)
+    return renderX86UD0Expression(E);
   if (E.IntrinsicId == Intrinsic::X86FourSourceMemory)
     return renderX86FourSourceExpression(
         Opts.TheArch, E, x86NativeMemoryArguments(E), typeToC(E.Type));
@@ -7784,6 +7787,7 @@ const HighExpr *HighCWriter::sameWidthVariable(const HighExpr &E) const {
 
 std::string HighCWriter::intrinsicInstruction(const HighExpr &E) const {
   if (E.Kind != ExprKind::Call ||
+      (E.IntrinsicId == Intrinsic::Ud0 && Opts.TheArch == Arch::X64) ||
       !intrinsicCarriesInstructionOperand(E.IntrinsicId) ||
       E.Operands.empty() || !E.Operands[0])
     return {};

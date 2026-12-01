@@ -265,6 +265,51 @@ TEST(X86EncodingAccuracy, Ud0TerminalDoesNotSynthesizeRAXOutput) {
   }
 }
 
+TEST(X86EncodingAccuracy, Ud0CarriesOnlyTheAvailableInstructionFetchBytes) {
+  const std::vector<std::vector<uint8_t>> Encodings = {
+      {0x0f, 0xff, 0xc0},
+      {0x0f, 0xff, 0x40, 0x00},
+      {0x67, 0x48, 0x0f, 0xff, 0x84, 0x25, 0x01, 0x02, 0x80, 0xff},
+      {0x0f, 0xff, 0x04, 0x25, 0, 0, 0, 0}};
+  Decoder D;
+  ASSERT_TRUE(D.init(Arch::X64));
+  DecodedInsn Insn;
+  for (unsigned Route : {0U, 1U, 2U}) {
+    for (auto Bytes : Encodings) {
+      const size_t Complete = Bytes.size();
+      Bytes.push_back(0x90);
+      const auto Head =
+          std::find(Bytes.begin(), Bytes.end(), 0xff) - Bytes.begin() + 1;
+      for (size_t Available = Head; Available <= Bytes.size(); ++Available) {
+        SCOPED_TRACE(Available);
+        ASSERT_EQ(decodeRoute(D, Route, Bytes.data(), Available, Insn), Head);
+        std::vector<LowOp> Ops;
+        D.liftToLow(Insn, Ops);
+        ASSERT_EQ(Ops.size(), 1U);
+        EXPECT_EQ(Ops[0].Opcode, NdOp::INTRINSIC);
+        ASSERT_EQ(Ops[0].Inputs[0].Offset,
+                  static_cast<uint64_t>(Intrinsic::Ud0));
+        EXPECT_EQ(Ops[0].Output.Size, 0U);
+        const auto Size = std::min(Complete, Available);
+        if (Size == 2) {
+          EXPECT_EQ(Ops[0].NumInputs, 1U);
+          continue;
+        }
+        ASSERT_EQ(Ops[0].NumInputs, 4U);
+        EXPECT_EQ(Ops[0].Inputs[1].Offset, Size);
+        auto E = X86UD0Encoding::fromWords(Size, Ops[0].Inputs[2].Offset,
+                                           Ops[0].Inputs[3].Offset);
+        ASSERT_TRUE(E);
+        for (unsigned I = 0; I < Size; ++I)
+          EXPECT_EQ(E->byte(I), Bytes[I]);
+      }
+    }
+  }
+  EXPECT_FALSE(X86UD0Encoding::fromWords(2, 0xff0f, 1));
+  EXPECT_FALSE(X86UD0Encoding::fromWords(4, 0x90c0ff0f, 0));
+  EXPECT_FALSE(X86UD0Encoding::fromWords(16, 0xff0f, 0));
+}
+
 TEST(X86EncodingAccuracy, Ud1AddressOverridesAndLengthLimitAreExplicit) {
   const std::vector<std::vector<uint8_t>> Address16 = {
       {0x67, 0x0f, 0xb9, 0x06, 0x34, 0x12},

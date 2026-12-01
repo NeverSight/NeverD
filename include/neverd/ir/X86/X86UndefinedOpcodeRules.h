@@ -12,6 +12,8 @@
 
 #include "neverd/support/ISAEncoding.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -113,6 +115,72 @@ constexpr unsigned x86UD0AddressBytes32Or64(uint8_t ModRM, uint8_t SIB = 0) {
     Disp = 4;
   return 1 + HasSIB + Disp;
 }
+
+/// Bytes following the decoded opcode belong to instruction fetch on some CPUs.
+/// The longest x64 addressing tail is one ModR/M, one SIB and a disp32.
+struct X86UD0FetchTail {
+  std::array<uint8_t, 2 + sizeof(uint32_t)> Bytes{};
+  uint8_t Size = 0;
+};
+
+/// Extent of the observable part of a single native code64 UD0. The ordinary
+/// decoder may report only the opcode. Never claim a following instruction or
+/// fabricate a missing byte at the end of the input image.
+inline unsigned x86NativeUD0Size(const uint8_t *Bytes, size_t Available) {
+  const unsigned Size = std::min<size_t>(Available, x86::kMaxInstructionLen);
+  unsigned Pos = 0;
+  while (Pos < Size && x86PagedCode64UD0Prefix(Bytes[Pos]))
+    ++Pos;
+  if (Pos < Size && Bytes[Pos] == 0xd5) {
+    if (Pos + 2 >= Size || !(Bytes[Pos + 1] & 0x80))
+      return 0;
+    Pos += 2; // REX2.M0 selects the 0F opcode map.
+  } else if (Pos == Size || Bytes[Pos++] != 0x0f)
+    return 0;
+  if (Pos == Size || Bytes[Pos++] != 0xff)
+    return 0;
+  if (Pos == Size)
+    return Size;
+  const uint8_t ModRM = Bytes[Pos];
+  if (x86UD0NeedsSIB32Or64(ModRM) && Pos + 1 == Size)
+    return Size;
+  const uint8_t SIB = x86UD0NeedsSIB32Or64(ModRM) ? Bytes[Pos + 1] : 0;
+  return std::min(Size, Pos + x86UD0AddressBytes32Or64(ModRM, SIB));
+}
+
+struct X86UD0Encoding {
+  uint32_t Size = 0;
+  uint64_t Low = 0, High = 0;
+
+  uint8_t byte(unsigned I) const {
+    return static_cast<uint8_t>((I < 8 ? Low : High) >> (8 * (I % 8)));
+  }
+
+  static std::optional<X86UD0Encoding> fromBytes(const uint8_t *Bytes,
+                                                 unsigned Size) {
+    if (!Size || Size != x86NativeUD0Size(Bytes, Size))
+      return std::nullopt;
+    X86UD0Encoding Encoding{Size};
+    for (unsigned I = 0; I < Size; ++I)
+      (I < 8 ? Encoding.Low : Encoding.High) |= uint64_t(Bytes[I])
+                                                << (8 * (I % 8));
+    return Encoding;
+  }
+
+  static std::optional<X86UD0Encoding> fromWords(uint64_t Size, uint64_t Low,
+                                                 uint64_t High) {
+    if (Size > x86::kMaxInstructionLen)
+      return std::nullopt;
+    const X86UD0Encoding In{static_cast<uint32_t>(Size), Low, High};
+    std::array<uint8_t, x86::kMaxInstructionLen> Bytes{};
+    for (unsigned I = 0; I < Size; ++I)
+      Bytes[I] = In.byte(I);
+    auto Out = fromBytes(Bytes.data(), Size);
+    if (!Out || Out->Low != Low || Out->High != High)
+      return std::nullopt;
+    return Out;
+  }
+};
 
 } // namespace neverd
 

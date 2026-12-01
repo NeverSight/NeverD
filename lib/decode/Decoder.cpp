@@ -366,6 +366,7 @@ void Decoder::setStrict(bool S) {
 }
 
 bool Decoder::beginDecode(DecodedInsn &Out) {
+  Out.UD0Tail.Size = 0;
   Out.AArch64Prefix.reset();
   Out.AArch64Occurrence.reset();
   Out.MIPSForbiddenFollower.reset();
@@ -460,6 +461,7 @@ LLVM_ATTRIBUTE_NOINLINE bool Decoder::decodeMIPSProfile(const uint8_t *Bytes,
 
 int Decoder::decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                            DecodedInsn &Out) {
+  Out.UD0Tail.Size = 0;
   Out.AArch64Prefix.reset();
   Out.AArch64Occurrence.reset();
   Out.MIPSForbiddenFollower.reset();
@@ -491,6 +493,14 @@ int Decoder::decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   return Out.Size;
 }
 
+static void recordUD0Tail(const uint8_t *Bytes, size_t Len, DecodedInsn &Out) {
+  const unsigned Extent = x86NativeUD0Size(Bytes, Len);
+  if (Extent <= Out.Size || Extent - Out.Size > Out.UD0Tail.Bytes.size())
+    return;
+  Out.UD0Tail.Size = Extent - Out.Size;
+  std::copy_n(Bytes + Out.Size, Out.UD0Tail.Size, Out.UD0Tail.Bytes.begin());
+}
+
 int Decoder::decodeOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                        DecodedInsn &Out) {
   if (MIPS)
@@ -506,6 +516,8 @@ int Decoder::decodeOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   Out.Size = static_cast<uint16_t>(InsnBuf->size);
   Out.Id = InsnBuf->id;
   Out.Raw = InsnBuf;
+  if (TargetArch == Arch::X64 && Out.Id == X86_INS_UD0)
+    recordUD0Tail(Bytes, Len, Out);
   if (AArch64)
     recordAArch64Decode(Bytes, Len, Out, Detail && Text, true);
   // The lift path and CFG classification read the mnemonic (when they need it
@@ -539,6 +551,8 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
   Out.Size = static_cast<uint16_t>(InsnBuf->size);
   Out.Id = InsnBuf->id;
   Out.Raw = InsnBuf;
+  if (TargetArch == Arch::X64 && Out.Id == X86_INS_UD0)
+    recordUD0Tail(Bytes, Len, Out);
   if (AArch64)
     recordAArch64Decode(Bytes, Len, Out, Detail && Text, true);
   return Out.Size;
@@ -580,7 +594,7 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
                               nullptr);
   if (X86) {
     X86->lift(Insn.Raw, Ops, Relocs, ScalarRelocs, UndefinedEffects,
-              PreservedState);
+              PreservedState, Insn.UD0Tail);
   } else if (AArch64) {
     liftAArch64ToLow(Insn, Ops, ScalarRelocs);
   } else if (ARM) {
@@ -605,7 +619,7 @@ void Decoder::liftWithUndefinedTransfer(
     LowUndefinedTransfer &Transfer) {
   if (X86 && !Insn.AArch64Occurrence) {
     X86->liftWithUndefinedTransfer(Insn.Raw, Ops, Relocs, ScalarRelocs,
-                                   Transfer);
+                                   Transfer, Insn.UD0Tail);
     return;
   }
   Transfer = {};

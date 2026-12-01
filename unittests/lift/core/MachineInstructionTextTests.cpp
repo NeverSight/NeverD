@@ -700,6 +700,9 @@ TEST(MachineInstructionText, TrapsEndTheFlowWithTheirCode) {
   EXPECT_TRUE(Terminates(Intrinsic::Hlt_A64, 0x0));
   EXPECT_FALSE(Terminates(Intrinsic::ArmBkpt, 0x1));
   EXPECT_FALSE(Terminates(Intrinsic::ArmHlt, 0x1));
+  EXPECT_TRUE(isTerminatingHighCall(intrinsicCall(
+      Intrinsic::Ud0, {HighExpr::makeConst(3, 4), HighExpr::makeConst(0xc0ff0f, 8),
+                       HighExpr::makeConst(0, 8)}, NdType::makeVoid())));
   // Without its code, as before.
   EXPECT_TRUE(isTerminatingHighCall(
       intrinsicCall(Intrinsic::Brk, {}, NdType::makeVoid())));
