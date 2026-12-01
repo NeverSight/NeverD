@@ -15308,8 +15308,8 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked AArch64, 32-bit ARM,
-little-endian MIPS or RISC-V ELF image, for reading; other architectures, other formats and relocatable
+linked x86-64 ELF or PE image, or of a linked AArch64, 32-bit ARM, MIPS or
+RISC-V ELF image, for reading; other architectures, other formats and relocatable
 objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
@@ -15375,8 +15375,8 @@ out an odd register it does not read below one it does; and that a store of
 an argument, as passed, into a frame slot nothing reads is no read of the
 argument, since compilers push a register for the room alone.
 
-Little-endian MIPS, of 32-bit and of 64-bit code, adds four facts to its
-model. A function is called with its own address in `t9`, which it makes
+MIPS, of 32-bit and of 64-bit code in either byte order, adds four facts to
+its model. The 32-bit conventions of 64-bit code are not read. A function is called with its own address in `t9`, which it makes
 `gp` from: where nothing jumps back to a function's first block, that block
 starts with `t9` holding the entry, an address. The code takes every other
 address from the global offset table: a read of a slot of the section `.got`

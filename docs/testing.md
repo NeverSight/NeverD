@@ -16041,7 +16041,8 @@ opposite conditions and under one condition as one test, a return under a
 condition, a constant and a jump table kept among the code, the padding
 before a named argument of two registers, a shift count that may reach the
 width, and a register pushed only for the room. `FastMIPSTests.cpp` covers
-an image of little-endian 32-bit MIPS code: the instruction after a transfer,
+an image of 32-bit MIPS code, little-endian and the same code big-endian:
+the instruction after a transfer,
 the text's own variables beside `v0` and `v1`, an address read from the
 global offset table through `t9` and `gp`, a call that links under a
 condition and one that always links, and the alignment traps left out with
@@ -16117,7 +16118,9 @@ tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
 The machine code of an x86-64 image runs on the processor. That of an
-AArch64, ARM, little-endian MIPS or RISC-V image runs in the Unicorn emulator,
+AArch64, ARM, little-endian MIPS or RISC-V image runs in the Unicorn emulator
+(the text of a big-endian image is compiled but not run: it would read the
+host's memory in the wrong byte order),
 where a function of Thumb code is entered as such when the image has a symbol
 for it and a MIPS function is entered with its address in `t9`, and so does
 that of an x86-64 image with

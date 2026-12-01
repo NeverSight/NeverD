@@ -5,8 +5,9 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// The fast decompile route on a small hand-assembled image of little-endian
-/// 32-bit MIPS code: what differs there from the other machines. A transfer
+/// The fast decompile route on a small hand-assembled image of 32-bit MIPS
+/// code, little-endian and the same code big-endian: what differs there
+/// from the other machines. A transfer
 /// carries the instruction after it along; a function is called with its
 /// own address in t9 and takes the addresses it needs from the global
 /// offset table; a call may link under a condition; every memory access
@@ -70,32 +71,57 @@ constexpr uint8_t Table[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x10, 0x40, 0x00,
 };
 
+// The same code and table with the bytes of each word the other way round.
+constexpr uint8_t BigCode[] = {
+    0x03, 0xe0, 0x00, 0x08, 0x24, 0x82, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x27, 0xbd, 0xff, 0xe8, 0xaf, 0xbf, 0x00, 0x14,
+    0xaf, 0xb0, 0x00, 0x10, 0x8f, 0x99, 0x80, 0x28, 0x04, 0x11, 0xff, 0xf7,
+    0x00, 0xa0, 0x80, 0x25, 0x00, 0x50, 0x10, 0x21, 0x8f, 0xbf, 0x00, 0x14,
+    0x8f, 0xb0, 0x00, 0x10, 0x03, 0xe0, 0x00, 0x08, 0x27, 0xbd, 0x00, 0x18,
+    0x00, 0x00, 0x00, 0x00, 0x27, 0xbd, 0xff, 0xe8, 0xaf, 0xbf, 0x00, 0x14,
+    0x8f, 0x99, 0x80, 0x28, 0x04, 0x11, 0xff, 0xec, 0x24, 0x84, 0x00, 0x05,
+    0x8f, 0xbf, 0x00, 0x14, 0x03, 0xe0, 0x00, 0x08, 0x27, 0xbd, 0x00, 0x18,
+    0x3c, 0x1c, 0x00, 0x01, 0x27, 0x9c, 0x8f, 0x90, 0x03, 0x99, 0xe0, 0x21,
+    0x8f, 0x99, 0x80, 0x18, 0x03, 0x20, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x27, 0xbd, 0xff, 0xe8,
+    0xaf, 0xbf, 0x00, 0x14, 0x04, 0x91, 0xff, 0xdd, 0x00, 0x00, 0x00, 0x00,
+    0x04, 0x11, 0xff, 0xdb, 0x00, 0x40, 0x20, 0x25, 0x8f, 0xbf, 0x00, 0x14,
+    0x03, 0xe0, 0x00, 0x08, 0x27, 0xbd, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8c, 0x82, 0x00, 0x04,
+    0x03, 0xe0, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00,
+};
+constexpr uint8_t BigTable[] = {
+    0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x40, 0x10, 0x00,
+};
+
 constexpr va_t AddOne = 0x401000, Keeps = 0x401010, Slot = 0x401040;
 constexpr va_t Through = 0x401060, Links = 0x401080, Loads = 0x4010b0;
 
-BinaryImage fixtureImage() {
+BinaryImage fixtureImage(bool Big = false) {
   BinaryImage Image;
-  Image.Arch = Arch::MIPS32EL;
+  Image.Arch = Big ? Arch::MIPS32 : Arch::MIPS32EL;
   Image.Bits = Bitness::Bits32;
   Image.Format = BinaryFormat::ELF;
   Image.Base = 0x400000;
   Image.Entry = AddOne;
   fasttest::mapBytes(Image, ".text", 0x401000,
                      SegmentFlags::Readable | SegmentFlags::Executable,
-                     std::begin(Code), std::end(Code));
+                     Big ? std::begin(BigCode) : std::begin(Code),
+                     Big ? std::end(BigCode) : std::end(Code));
   fasttest::mapBytes(Image, ".got", 0x402000,
                      SegmentFlags::Readable | SegmentFlags::Writable,
-                     std::begin(Table), std::end(Table));
+                     Big ? std::begin(BigTable) : std::begin(Table),
+                     Big ? std::end(BigTable) : std::end(Table));
   return Image;
 }
 
-std::string decompile() {
-  return fasttest::decompile(fixtureImage(), {{AddOne, "add_one"},
-                                              {Keeps, "keeps"},
-                                              {Slot, "slot"},
-                                              {Through, "through"},
-                                              {Links, "links"},
-                                              {Loads, "loads"}});
+std::string decompile(bool Big = false) {
+  return fasttest::decompile(fixtureImage(Big), {{AddOne, "add_one"},
+                                                 {Keeps, "keeps"},
+                                                 {Slot, "slot"},
+                                                 {Through, "through"},
+                                                 {Links, "links"},
+                                                 {Loads, "loads"}});
 }
 
 // The instruction after a return or a call runs before the transfer does.
@@ -160,19 +186,34 @@ TEST(FastMIPS, LeavesOutTheAlignmentTrapsAndSaysSo) {
   EXPECT_EQ(Text.find("__neverd_require_aligned"), std::string::npos) << Text;
 }
 
-TEST(FastMIPS, ReadsLittleEndianCodeInELFImagesOnly) {
+// Big-endian code reads the same: the instruction words and the table's
+// addresses are read in the image's byte order.
+TEST(FastMIPS, ReadsBigEndianCode) {
+  const std::string Text = decompile(/*Big=*/true);
+  const std::string Callee = functionText(Text, "add_one");
+  EXPECT_NE(Callee.find("return a0 + 1;"), std::string::npos) << Callee;
+  const std::string Function = functionText(Text, "through");
+  EXPECT_NE(Function.find("return add_one(a0); // jumps there"),
+            std::string::npos)
+      << Function;
+  EXPECT_EQ(Text, decompile());
+}
+
+TEST(FastMIPS, ReadsItsCodeInELFImagesOnly) {
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
+  EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage(/*Big=*/true)),
+            std::nullopt);
   BinaryImage Other = fixtureImage();
   Other.Format = BinaryFormat::COFF;
   EXPECT_EQ(fast::fastDecompileRefusal(Other),
-            std::optional<std::string>("fast decompile reads little-endian "
-                                       "MIPS code in ELF images only"));
-  BinaryImage Big = fixtureImage();
-  Big.Arch = Arch::MIPS32;
-  EXPECT_EQ(fast::fastDecompileRefusal(Big),
             std::optional<std::string>(
-                "fast decompile reads x86-64, AArch64, ARM, little-endian "
-                "MIPS and RISC-V code only"));
+                "fast decompile reads MIPS code in ELF images only"));
+  // The 32-bit conventions of 64-bit code are not read.
+  BinaryImage Narrow = fixtureImage();
+  Narrow.Arch = Arch::MIPS64N32EL;
+  EXPECT_EQ(fast::fastDecompileRefusal(Narrow),
+            std::optional<std::string>("fast decompile reads x86-64, AArch64, "
+                                       "ARM, MIPS and RISC-V code only"));
 }
 
 } // namespace

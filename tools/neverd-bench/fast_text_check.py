@@ -297,11 +297,20 @@ MIPS64EL = Machine(
     "little-endian MIPS", ["a%d" % n for n in range(8)], (),
     r"[fw]\d+(_\d+)?", relocations=(3, 127, 127, 18), emulator=MIPS_EMULATOR,
     temporary="u")
+# The big-endian ones: their text is compiled, but not run, since it would
+# read the host's memory in the wrong byte order.
+MIPS32 = Machine(
+    "big-endian MIPS", ["a0", "a1", "a2", "a3"], (), r"[fw]\d+(_\d+)?",
+    bits=32, temporary="u")
+MIPS64 = Machine(
+    "big-endian MIPS", ["a%d" % n for n in range(8)], (),
+    r"[fw]\d+(_\d+)?", temporary="u")
 # By the ELF header's machine number and the width of its addresses; a
-# big-endian image has a third part to its key and none of these.
+# big-endian image has a third part to its key.
 MACHINES = {(62, 64): X86_64, (183, 64): AARCH64, (243, 64): RISCV64,
             (243, 32): RISCV32, (40, 32): ARM, (8, 32): MIPS32EL,
-            (8, 64): MIPS64EL}
+            (8, 64): MIPS64EL, (8, 32, "big-endian"): MIPS32,
+            (8, 64, "big-endian"): MIPS64}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"
@@ -1565,7 +1574,8 @@ def read_elf(path):
     slots = {}
     if symbols is None or strings is None or not known:
         return machine, slots
-    call_slot = known.relocations[2]
+    # A machine whose text is only compiled has no relocation types here.
+    call_slot = known.relocations[2] if known.relocations else None
     symbol_size = 24 if wide else 16
     # The relocations of data, with addends and without, then those of
     # calls: a slot of data is the one a read of the import's address goes

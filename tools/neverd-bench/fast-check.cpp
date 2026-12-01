@@ -190,7 +190,10 @@ std::optional<uint64_t> BlockCheck::memoryRead(uint64_t Address, unsigned Size,
     const std::optional<uint8_t> Byte = memoryByte(Address + I, Order);
     if (!Byte)
       return std::nullopt;
-    Bits |= uint64_t(*Byte) << (8 * I);
+    // The byte at the lowest address is the lowest of the value, or on a
+    // big-endian machine the highest.
+    Bits |= uint64_t(*Byte)
+            << (8 * (archLittleEndian(Image.Arch) ? I : Size - 1 - I));
   }
   return Bits;
 }
@@ -442,7 +445,11 @@ std::string BlockCheck::run(uint32_t Id, uint64_t TheSeed, bool &Skip,
           return SkipFor("a store of something the emulator cannot show");
         for (unsigned Byte = 0; Byte < Op.Inputs[1].Size; ++Byte)
           Written[*Address + Byte].emplace_back(
-              S.Order, static_cast<uint8_t>(*Stored >> (8 * Byte)));
+              S.Order,
+              static_cast<uint8_t>(*Stored >>
+                                   (8 * (archLittleEndian(Image.Arch)
+                                             ? Byte
+                                             : Op.Inputs[1].Size - 1 - Byte))));
         if (!Emulator.step(Op))
           return SkipFor("a write the emulator does not carry out");
         break;
