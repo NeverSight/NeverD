@@ -91,9 +91,19 @@ def entry_tail(records):
                     - statistics.mean(v[key][1 - i] for v in typical) for i in (0, 1)]
               for key in slow[0]}
     fields = ("birth_to_main_ms", "pageins", "bytes_read", "faults", "cow_faults")
-    return {"slowest_mean": {k: statistics.mean(r[k] for r in tail) for k in fields},
-            "middle_mean": {k: statistics.mean(r[k] for r in middle) for k in fields},
-            "excess_bounds_ms": excess}
+    result = {"slowest_mean": {k: statistics.mean(r[k] for r in tail) for k in fields},
+              "middle_mean": {k: statistics.mean(r[k] for r in middle) for k in fields},
+              "excess_bounds_ms": excess}
+    if "file_pages" in records[0]:
+        changes = ("became_resident", "became_nonresident")
+        result["file_pages"] = {}
+        for group, rows in (("slowest_mean", tail), ("middle_mean", middle)):
+            values = {}
+            for label in records[0]["file_pages"]:
+                values[label] = {k: statistics.mean(r["file_pages"][label][k] for r in rows)
+                                 for k in changes}
+            result["file_pages"][group] = values
+    return result
 
 
 def summarize_group(cohorts, marked, draws):

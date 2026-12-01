@@ -48,6 +48,12 @@ int neverd_premain_entry(int argc, char **argv) {
   return written == (ssize_t)sizeof(marks) ? status : 125;
 }
 #else
+#include "macos-file-pages.h"
+
+int premain_file_pages(int fd, size_t size, unsigned char *pages) {
+  return file_page_residency(fd, size, pages);
+}
+
 struct entry_usage {
   uint64_t observed, birth, cpu, runnable, instructions, pageins, bytes_read;
   uint64_t faults, cow_faults, threads;

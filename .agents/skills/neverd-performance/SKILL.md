@@ -182,11 +182,33 @@ executed on each path before updating assembly expectations.
      interleave A/B pairs with an identical-binary A/A control on its own two
      inodes. This keeps both primary SDKs equally exposed. Attribute time before,
      inside and after `main` on the same slow launches.
+     For an entry read spike, check its matched launches and any A/A copies
+     sampled in the same round and pair. Count nonzero reads in the other probes.
      If the tail precedes `main`, use `--entry-counters` to bound CPU time,
      runnable wait and the remaining interval on those launches. Check page-ins
      and bytes read alongside an independent SDK load probe. Segment mapping,
      signature validation and initializers occupy different parts of loading.
      [Warm launch measurement](../../../tools/neverd-bench/sigprof/README.md#locate-a-warm-macos-launch-tail)
+   - For a pre-main read burst, record the PID and Mach time interval so file
+     I/O events can be matched to the same launch. Use `--entry-files` to
+     compare private SDK, executable and dependency pages against the mapped
+     system cache. Identify shared-cache images by both install path and Mach-O
+     UUID. Isolate one file at a time and verify its starting residency.
+     In retained macOS logs, match kernel signature messages by the exact
+     file path and service messages by the child PID in the message. Check
+     the boot UUID. Unified-log ticks include sleep. Use the probe's
+     `continuous_minus_absolute_ticks` bounds to place the entire event
+     interval between the child's absolute birth and entry ticks.
+     For naturally cold files, record device and inode before launch and defer
+     hashes and signature checks until the paired launches finish. Check
+     residency again on immediate repeats because pages can be reclaimed.
+     Keep first library validation separate from a validated file with cold pages.
+     For a section-level attribution, intersect newly resident pages with Mach-O
+     file offsets. Account for machine code, exports, symbols and the embedded
+     signature separately when comparing layouts.
+     When grouping initializer code, compare the ordered initializer targets,
+     local code symbols and exports in the linked binaries. Measure the full
+     command with both warm and cold SDK pages.
 2. **Same-base A/B.** Build baseline and candidate from the same `origin/dev`
    commit. Use Release, the same compiler, the same dependency snapshot
    (`neverd-dependency-inputs.json`), the same allocator and the same

@@ -157,6 +157,63 @@ launches. Specific SDK operations require a separate loader measurement.
 The stock CLI provides the full-command P95 in both modes. The accounting
 probe requires a single thread throughout initialization.
 
+To investigate a large entry read, find the marked launches with the same
+round and pair number. Check both A/B arms and any A/A controls, then count
+the other marked launches with nonzero reads. For those same processes,
+`main_ms` times the call to `main` after the observer releases the entry probe.
+
+Use `--entry-files` to sample the SDK and the private executable before spawn
+and again while the child is blocked at entry. Add `LABEL=PATH` arguments for
+other mapped files, including each verified shared-cache subfile. The setup
+record saves the watched pathnames and boot session UUID. The raw rows
+record file identities, the system page size, the counts of pages entering and
+leaving residency, and the timestamp bounds of each scan. The entry-tail
+report gives mean gains and losses per file for its slow and middle groups.
+Full command timings come from the stock executable.
+
+Resident pages belong to the file across processes. Read-ahead can bring in
+more pages than the child faults on, and another process can change shared
+files during a scan. For a controlled reproduction, use private copies,
+confirm their loaded identities, vary one file's initial residency at a time,
+and keep a warm and an untouched-file control. To attribute individual disk
+reads to a particular launch, correlate a file-backed kernel trace with its
+recorded PID and birth-to-entry Mach ticks from the same boot. Each row
+includes the number of milliseconds per tick.
+
+In retained macOS logs, the kernel can report an AMFI signature check for
+the exact SDK path under PID 0. A `syspolicyd` provenance message can name
+the child PID in its text. Match the boot UUID. The probe records absolute
+ticks, while the unified log's `machTimestamp` includes time spent asleep.
+For a log tick `t` and the row's `continuous_minus_absolute_ticks` bounds
+`[lo, hi]`, the corresponding absolute tick is in `[t - hi, t - lo]`.
+Attribute an event to the entry interval only when this entire range is
+between `birth_ticks` and `entry_ticks`. For older rows, establish bounds
+for the offset at the time of that launch. Check priming launches separately.
+These messages identify a file or a point in the launch timeline.
+Use file I/O events to attribute read bytes and thread counters to bound
+time spent runnable or blocked.
+
+To locate changes within an SDK, retain the page bitmaps returned by
+`macos_file_pages.sample` before spawn and at entry. Intersect newly resident
+pages with the file offsets and sizes from `otool -l`. Split pages that span
+boundaries and clip the last page to the file size. Compare `__TEXT,__text`,
+the export trie, symbol and string tables, and the embedded signature. Report
+resident bytes by range alongside the process's read and page-in counters.
+
+For naturally cold launches, use two previously loaded, byte-identical SDK
+files on distinct inodes. When both SDKs and the CLI have zero resident pages,
+launch the CLI with the first SDK, then immediately with the second. Check
+that the CLI now has resident pages and the second SDK still starts at zero.
+Swap which SDK runs first across rounds. Record residency and bytes read on
+each repeat, then verify the file hashes and signatures after the captures.
+
+To identify the images present at startup, capture `DYLD_PRINT_LIBRARIES`
+on a separate run while the child waits at the `main` entry marker. Match
+each shared-cache image by install path and Mach-O UUID in the active cache's
+image-text table. Different install paths can share a UUID. The mapping that
+contains the recorded `__TEXT` range identifies the cache file for that code.
+[dyld cache format](https://github.com/apple-oss-distributions/dyld/blob/dyld-1286.10/include/mach-o/dyld_cache_format.h)
+
 A separate `DYLD_PRINT_SEGMENTS` trace can time the SDK's segment mappings.
 In Apple's dyld, the SDK's `Mapping` line follows library validation and each
 segment line follows its mapping. Verbose logging changes launch time, so

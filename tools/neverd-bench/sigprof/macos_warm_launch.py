@@ -3,7 +3,7 @@
 
 import argparse
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import partial
 import ctypes
 import errno
@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 
+import macos_file_pages
 from macos_sdk_load import digest
 from macos_warm_report import QUIET_BACKGROUND_MAX
 
@@ -63,6 +64,8 @@ class Clock:
     def __init__(self, path):
         self.lib = ctypes.CDLL(str(path), use_errno=True)
         self.lib.warm_clock.restype = ctypes.c_uint64
+        self.continuous_ticks = ctypes.CDLL(None).mach_continuous_time
+        self.continuous_ticks.restype = ctypes.c_uint64
         self.lib.warm_ms_per_tick.restype = ctypes.c_double
         self.lib.warm_host_ticks.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
         self.lib.warm_wait_exit.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)]
@@ -109,7 +112,7 @@ def settled_ambient(clock, max_wait):
     return busy(windows[0][0], end), samples, settled
 
 
-def launch(clock, args, env, errors, packet_size, sample_entry=False):
+def launch(clock, args, env, errors, packet_size, sample_entry=False, *, entry_probe=None):
     if sample_entry:
         parent, child = socket.socketpair()
         read_fd, write_fd = parent.detach(), child.detach()
@@ -131,7 +134,7 @@ def launch(clock, args, env, errors, packet_size, sample_entry=False):
                     raise TimeoutError("CLI did not reach its main-entry probe")
                 if pipe.read(1) != b"+":
                     raise ChildProcessError("CLI exited before its main-entry probe")
-                sample = snapshot(clock, pid)
+                sample = snapshot(clock, pid) if entry_probe is None else entry_probe(pid)
                 pipe.write(b"+")
             packet = bytearray()
             while True:
@@ -160,9 +163,9 @@ def launch(clock, args, env, errors, packet_size, sample_entry=False):
     return (start, birth, exit_at, cpu, instructions, observed), packet, sample
 
 
-def observe(clock, args, env, marked, errors, *, entry_counters=False):
+def observe(clock, args, env, marked, errors, *, entry_counters=False, entry_files=()):
     if marked and entry_counters:
-        return observe_entry(clock, args, env, errors)
+        return observe_entry(clock, args, env, errors, entry_files)
     timing, packet, _ = launch(clock, args, env, errors, 16 if marked else 0)
     start, birth, exit_at, cpu, instructions, observed = timing
     ms = clock.ms
@@ -188,8 +191,23 @@ def snapshot(clock, pid):
     return values
 
 
-def observe_entry(clock, args, env, errors):
-    timing, packet, counters = launch(clock, args, env, errors, 48, sample_entry=True)
+def observe_entry(clock, args, env, errors, entry_files=()):
+    with ExitStack() as stack:
+        watched = macos_file_pages.open_files(stack, entry_files)
+        before = macos_file_pages.sample(clock, watched) if watched else {}
+
+        def at_entry(pid):
+            counters = snapshot(clock, pid)
+            after = macos_file_pages.sample(clock, watched) if watched else {}
+            return pid, counters, after
+
+        # Continuous time includes sleep. Opposite read orders bound its
+        # offset from the absolute clock throughout the child's lifetime.
+        offset_lower = clock.continuous_ticks() - clock.lib.warm_clock()
+        timing, packet, (pid, counters, after) = launch(
+            clock, args, env, errors, 48, sample_entry=True, entry_probe=at_entry)
+        absolute_after = clock.lib.warm_clock()
+        offset_upper = clock.continuous_ticks() - absolute_after
     start, birth, exit_at, _, _, observed = timing
     entry, entry_cpu, entry_runnable, gate, resumed, leave = struct.unpack("=6Q", packet)
     seen, kernel_birth, cpu, runnable, ins, pageins, reads, faults, cow, threads = counters
@@ -202,14 +220,22 @@ def observe_entry(clock, args, env, errors):
     # The final runnable interval closes when the child blocks. Bound a late
     # observer with the live counters and both edges of the gate.
     ms = clock.ms
-    return {"birth_to_main_ms": (entry - birth) * ms, "pre_main_ms": (entry - start) * ms,
+    row = {"birth_to_main_ms": (entry - birth) * ms, "pre_main_ms": (entry - start) * ms,
             "spawn_to_birth_ms": (birth - start) * ms, "main_ms": (leave - resumed) * ms,
             "cpu_at_entry_ms": entry_cpu * ms, "runnable_at_entry_ms": entry_runnable * ms,
             "cpu_at_stop_ms": cpu * ms, "runnable_at_stop_ms": runnable * ms,
             "probe_to_gate_ms": (gate - entry) * ms, "gate_to_observer_ms": (seen - gate) * ms,
             "observed_pause_ms": (resumed - entry) * ms, "entry_instructions": ins,
             "pageins": pageins, "bytes_read": reads, "faults": faults, "cow_faults": cow}
-
+    row.update(pid=pid, birth_ticks=birth, entry_ticks=entry, ms_per_tick=ms,
+               continuous_minus_absolute_ticks=[offset_lower, offset_upper])
+    if watched:
+        row["file_pages"] = macos_file_pages.changes(before, after)
+        row["page_size"] = os.sysconf("SC_PAGE_SIZE")
+        for label, (_, info) in watched.items():
+            row["file_pages"][label].update(device=info.st_dev, inode=info.st_ino,
+                                          file_bytes=info.st_size)
+    return row
 
 
 @contextmanager
@@ -248,7 +274,8 @@ def identity(path):
 
 
 def measure(args, scratch, output):
-    counters = getattr(args, "entry_counters", False)
+    extra_files = getattr(args, "entry_files", None)
+    counters = getattr(args, "entry_counters", False) or extra_files is not None
     clock, marked = prepare(args.build, scratch, counters)
     run = partial(observe, entry_counters=counters)
     cli = args.build / "bin/neverd"
@@ -293,12 +320,19 @@ def measure(args, scratch, output):
     def write(event):
         output.write(json.dumps(event) + "\n")
         output.flush()
-    write({"event": "setup", "sdk_sha256": hashes, "cli_sha256": digest(cli),
-           "marked_sha256": digest(marked), "input_sha256": digest(args.image),
-           "output_sha256": gold, "function": args.function, "cpus": os.cpu_count(),
-           "macos": platform.mac_ver()[0], "arch": platform.machine(),
-           "entry_counters": counters, "controlled_load": args.control_load, "quiet_wait": args.quiet_wait,
-           "rounds": args.rounds, "pairs": args.pairs})
+    setup = {"event": "setup", "sdk_sha256": hashes, "cli_sha256": digest(cli),
+             "marked_sha256": digest(marked), "input_sha256": digest(args.image),
+             "output_sha256": gold, "function": args.function, "cpus": os.cpu_count(),
+             "macos": platform.mac_ver()[0], "arch": platform.machine(),
+             "entry_counters": counters, "controlled_load": args.control_load, "quiet_wait": args.quiet_wait,
+             "rounds": args.rounds, "pairs": args.pairs}
+    if counters:
+        setup["boot_session_uuid"] = subprocess.check_output(
+            ["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], text=True).strip()
+    if extra_files is not None:
+        setup["entry_file_paths"] = {label: str(path) for label, path in
+                                     [("sdk", common), ("executable", marked), *extra_files]}
+    write(setup)
     for round_id in range(args.rounds):
         conditions = ["quiet", "busy"] if args.control_load else ["ambient"]
         if round_id % 2:
@@ -331,8 +365,12 @@ def measure(args, scratch, output):
                             if identity(common) != identities[side]:
                                 raise ValueError("warm SDK identity or metadata changed")
                             data.unlink(missing_ok=True)
+                            watched = {}
+                            if extra_files is not None and kind == "marked":
+                                watched["entry_files"] = [("sdk", common), ("executable", marked),
+                                                          *extra_files]
                             row = run(clock, [str(machines[kind]), *options], env,
-                                          kind == "marked", errors)
+                                      kind == "marked", errors, **watched)
                             if digest(data) != gold:
                                 raise ValueError("timed HighC output differs")
                             write({"event": "sample", "round": round_id, "condition": condition,
@@ -358,6 +396,8 @@ def main():
     parser.add_argument("--pairs", type=int, default=64)
     parser.add_argument("--entry-counters", action="store_true",
                         help="sample the blocked initial thread just after main entry")
+    parser.add_argument("--entry-files", nargs="*", metavar="LABEL=PATH",
+                        help="also sample resident pages of the SDK, marked CLI and named files")
     parser.add_argument("--control-load", action="store_true",
                         help="alternate ambient runs with two CPU workers per logical CPU")
     parser.add_argument("--quiet-wait", type=int, default=0, metavar="SECONDS",
@@ -367,6 +407,16 @@ def main():
         parser.error("rounds and pairs must be positive")
     if args.quiet_wait < 0:
         parser.error("quiet wait must be nonnegative")
+    if args.entry_files is not None:
+        files = []
+        labels = {"sdk", "executable"}
+        for spec in args.entry_files:
+            label, sep, path = spec.partition("=")
+            if not sep or not path or not label or label in labels:
+                parser.error("entry files need distinct LABEL=PATH arguments")
+            files.append((label, Path(path).resolve()))
+            labels.add(label)
+        args.entry_files = files
     args.build, args.image = args.build.resolve(), args.image.resolve()
     with args.jsonl.open("x") as output, tempfile.TemporaryDirectory(dir=args.jsonl.parent) as tmp:
         measure(args, Path(tmp).resolve(), output)
