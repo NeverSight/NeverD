@@ -4581,6 +4581,118 @@ TEST(SysVCallContract, AProbeLoopAllocatesTheFrameItsExitProves) {
   EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, AVariadicCallPassesTheRegistersItLoads) {
+  // vfmt saves the integer argument registers and, where AL is nonzero, the
+  // vector ones for its va_list.  twoints sets RDI and RSI with AL zero, and
+  // onedouble passes its double with AL one: each call passes those and no
+  // unset register past them as a zero.  stackints passes two arguments on
+  // the stack after the integer registers with AL zero: none in a vector
+  // register.
+  // through's indirect call makes the image's calls recover their arguments
+  // module-wide, as jq's do.
+  constexpr va_t VSink = Text, VFmt = Text + 0x10, TwoInts = Text + 0xA0,
+                 OneDouble = Text + 0xC0, Through = Text + 0xE0,
+                 StackInts = Text + 0x100;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x8B, 0x46, 0x10, // vsink: mov rax,[rsi+0x10]
+      0xC3,                   // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                                     // padding
+      0x55,                                     // vfmt: push rbp
+      0x48, 0x89, 0xE5,                         // mov rbp,rsp
+      0x48, 0x81, 0xEC, 0xD0, 0x00, 0x00, 0x00, // sub rsp,0xd0
+      0x48, 0x89, 0xB5, 0x58, 0xFF, 0xFF, 0xFF, // mov [rbp-0xa8],rsi
+      0x48, 0x89, 0x95, 0x60, 0xFF, 0xFF, 0xFF, // mov [rbp-0xa0],rdx
+      0x48, 0x89, 0x8D, 0x68, 0xFF, 0xFF, 0xFF, // mov [rbp-0x98],rcx
+      0x4C, 0x89, 0x85, 0x70, 0xFF, 0xFF, 0xFF, // mov [rbp-0x90],r8
+      0x4C, 0x89, 0x8D, 0x78, 0xFF, 0xFF, 0xFF, // mov [rbp-0x88],r9
+      0x84, 0xC0,                               // test al,al
+      0x74, 0x20,                               // je vfmt+0x52
+      0x0F, 0x29, 0x45, 0x80, // movaps XMMWORD PTR [rbp-0x80],xmm0
+      0x0F, 0x29, 0x4D, 0x90, // movaps XMMWORD PTR [rbp-0x70],xmm1
+      0x0F, 0x29, 0x55, 0xA0, // movaps XMMWORD PTR [rbp-0x60],xmm2
+      0x0F, 0x29, 0x5D, 0xB0, // movaps XMMWORD PTR [rbp-0x50],xmm3
+      0x0F, 0x29, 0x65, 0xC0, // movaps XMMWORD PTR [rbp-0x40],xmm4
+      0x0F, 0x29, 0x6D, 0xD0, // movaps XMMWORD PTR [rbp-0x30],xmm5
+      0x0F, 0x29, 0x75, 0xE0, // movaps XMMWORD PTR [rbp-0x20],xmm6
+      0x0F, 0x29, 0x7D, 0xF0, // movaps XMMWORD PTR [rbp-0x10],xmm7
+      0xC7, 0x85, 0x30, 0xFF, 0xFF, 0xFF, 0x08, // mov DWORD PTR
+                                                // [rbp-0xd0],0x8
+      0x00, 0x00, 0x00,                         //
+      0xC7, 0x85, 0x34, 0xFF, 0xFF, 0xFF, 0x30, // mov DWORD PTR
+                                                // [rbp-0xcc],0x30
+      0x00, 0x00, 0x00,                         //
+      0x48, 0x8D, 0x45, 0x10,                   // lea rax,[rbp+0x10]
+      0x48, 0x89, 0x85, 0x38, 0xFF, 0xFF, 0xFF, // mov [rbp-0xc8],rax
+      0x48, 0x8D, 0x85, 0x50, 0xFF, 0xFF, 0xFF, // lea rax,[rbp-0xb0]
+      0x48, 0x89, 0x85, 0x40, 0xFF, 0xFF, 0xFF, // mov [rbp-0xc0],rax
+      0x48, 0x8D, 0xB5, 0x30, 0xFF, 0xFF, 0xFF, // lea rsi,[rbp-0xd0]
+      0xE8, 0x65, 0xFF, 0xFF, 0xFF,             // call vsink
+      0xC9,                                     // leave
+      0xC3,                                     // ret
+      0xCC, 0xCC, 0xCC,                         // padding
+      0x53,                                     // twoints: push rbx
+      0x48, 0x89, 0xFE,                         // mov rsi,rdi
+      0x31, 0xC0,                               // xor eax,eax
+      0xE8, 0x65, 0xFF, 0xFF, 0xFF,             // call vfmt
+      0x48, 0x83, 0xC0, 0x01,                   // add rax,0x1
+      0x5B,                                     // pop rbx
+      0xC3,                                     // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC,             // padding
+      0x53,                         // onedouble: push rbx
+      0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax,0x1
+      0xE8, 0x45, 0xFF, 0xFF, 0xFF, // call vfmt
+      0x48, 0x83, 0xC0, 0x01,       // add rax,0x1
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, // padding
+      0x53,             // through: push rbx
+      0xFF, 0xD7,       // call rdi
+      0x5B,             // pop rbx
+      0xC3,             // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC,             // padding
+      0x53,                         // stackints: push rbx
+      0x48, 0x89, 0xFE,             // mov rsi,rdi
+      0x48, 0x89, 0xFA,             // mov rdx,rdi
+      0x48, 0x89, 0xF9,             // mov rcx,rdi
+      0x49, 0x89, 0xF8,             // mov r8,rdi
+      0x49, 0x89, 0xF9,             // mov r9,rdi
+      0x6A, 0x08,                   // push 0x8
+      0x6A, 0x07,                   // push 0x7
+      0x31, 0xC0,                   // xor eax,eax
+      0xE8, 0xF5, 0xFE, 0xFF, 0xFF, // call vfmt
+      0x48, 0x83, 0xC4, 0x10,       // add rsp,0x10
+      0x48, 0x83, 0xC0, 0x01,       // add rax,0x1
+      0x5B,                         // pop rbx
+      0xC3                          // ret
+  };
+  const BinaryImage Img = makeImportImage(Code,
+                                          {{VSink, "vsink"},
+                                           {VFmt, "vfmt"},
+                                           {TwoInts, "twoints"},
+                                           {OneDouble, "onedouble"},
+                                           {Through, "through"},
+                                           {StackInts, "stackints"}},
+                                          {});
+  const std::string Source =
+      liftEntries(Img, {VSink, VFmt, TwoInts, OneDouble, Through, StackInts});
+  const std::string Two = body(Source, "twoints");
+  ASSERT_FALSE(Two.empty()) << Source;
+  EXPECT_NE(Two.find("vfmt(arg0, arg0)"), std::string::npos) << Source;
+  const std::string One = body(Source, "onedouble");
+  ASSERT_FALSE(One.empty()) << Source;
+  EXPECT_NE(One.find("vfmt("), std::string::npos) << Source;
+  EXPECT_EQ(One.find("0.0"), std::string::npos) << Source;
+  const std::string Stack = body(Source, "stackints");
+  ASSERT_FALSE(Stack.empty()) << Source;
+  EXPECT_NE(Stack.find("vfmt("), std::string::npos) << Source;
+  EXPECT_EQ(Stack.find("0.0"), std::string::npos) << Source;
+}
+
 TEST(SysVCallContract, ACallAfterAPairEndsTheReadsOfWhatItClobbers) {
   // handsback passes pairof's RAX:RDX pair to takes2 and returns takes2's
   // RAX from another block; afterlen calls malloc in a later block and then

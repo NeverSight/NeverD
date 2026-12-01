@@ -1121,8 +1121,9 @@ public:
   /// The operands a call \p E of the va_start forwarder \p Callee passes:
   /// its named parameters, then the integer, vector and stack arguments.
   /// \p Printed, for the call CurrentFunc prints, takes each kind up to the
-  /// last the call sets, and no stack argument call recovery only padded the
-  /// call with; otherwise every operand that may be passed.
+  /// last the call sets, no vector register past the count it loads, and no
+  /// stack argument call recovery only padded the call with; otherwise every
+  /// operand that may be passed.
   std::vector<size_t> vaStartCallOperands(const HighExpr &E,
                                           const HighFunc &Callee,
                                           const HighFunc::VaStartForwarder &Va,

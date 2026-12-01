@@ -1179,6 +1179,20 @@ page (an out-parameter a callee filled) looked like a read of the return slot
 a later call pushes, and the function was refused: eleven over the corpus,
 five in zstd and `mailstat` in bash, gawk, jq and pcre2's matcher and
 compiler among them.
+A call to a variadic function of the image that takes its vector argument
+registers as parameters (System V, whose prologue saves them where AL is
+nonzero) passes the integer and vector argument registers in that order
+before its stack arguments, zero where the caller set none
+(`recoverCallAbi`). With no stack argument after them, it passes no vector
+register past the count it loads in AL, which the callee does not save, and
+no integer register past the last it sets unless a vector argument follows.
+HighIR keeps AL's count on the call (`HighExpr::VariadicVectorCount`), and
+HighC's C call of a `va_start` forwarder passes no vector register past it
+(`vaStartCallOperands`): C places each kind of argument itself, so the zeros
+that keep a stack argument's place are not printed. Before, every such call
+printed the padding, eight `0.0` among it: jq's calls of its own
+`jv_string_fmt`, lua's `lua_pushfstring`, gawk's and bash's error reporters,
+sqlite's `sqlite3_mprintf` family and cgo's `fatalf`.
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or

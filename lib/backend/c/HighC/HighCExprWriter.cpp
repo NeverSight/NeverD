@@ -1898,6 +1898,11 @@ HighCWriter::vaStartCallOperands(const HighExpr &E, const HighFunc &Callee,
       Kind.pop_back();
   };
   const size_t IntegerSlots = Integers.size(), VectorSlots = Vectors.size();
+  // Nor does one past the count the call loads (AL): call recovery keeps
+  // its place, zero, only for a callee whose parameters take each in turn.
+  if (E.VariadicVectorCount >= 0 &&
+      Vectors.size() > static_cast<size_t>(E.VariadicVectorCount))
+    Vectors.resize(static_cast<size_t>(E.VariadicVectorCount));
   Trim(Integers);
   Trim(Vectors);
   // A scalar argument goes on the stack only once its kind's registers are

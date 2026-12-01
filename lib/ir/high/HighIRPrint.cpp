@@ -246,6 +246,7 @@ bool HighExpr::structuralEq(const HighExpr &Other) const {
         ((SourceCalleeType || Other.SourceCalleeType) &&
          !equalSourceTypes(SourceCalleeType, Other.SourceCalleeType)) ||
         DenseIntegerStackArguments != Other.DenseIntegerStackArguments ||
+        VariadicVectorCount != Other.VariadicVectorCount ||
         ((FloatingCallSignature || Other.FloatingCallSignature) &&
          (!FloatingCallSignature || !Other.FloatingCallSignature ||
           *FloatingCallSignature != *Other.FloatingCallSignature)) ||

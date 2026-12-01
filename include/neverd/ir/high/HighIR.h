@@ -146,6 +146,9 @@ struct HighExpr {
   /// The recovered integer register run is complete and the remaining
   /// operands occupy consecutive, individually located ABI stack slots.
   bool DenseIntegerStackArguments = false;
+  /// MedOp::VariadicVectorCount: the vector registers a call to a variadic
+  /// callee loads (System V's AL), or -1.
+  int8_t VariadicVectorCount = -1;
   int IndirectParamIdx = -1;
   /// Unresolved `INDIR_CALL` callee.  Not a printed argument.
   std::shared_ptr<HighExpr> IndirectTarget;
