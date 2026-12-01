@@ -1,4 +1,4 @@
-name: Linux small MIPS relink cost by compiler and linker
+name: Linux MIPS relink cost at interchanged installation locations
 on:
   push:
     branches: [codex/mips-r24-linux-small-relink-cost]
@@ -33,11 +33,11 @@ jobs:
           set -euo pipefail
           echo '5a656579896b1dc907740783a14caa51cf9098a05a22efa2228db266caaba5db  package/installations.tar.zst' | sha256sum --check --strict -
           tar --zstd -xf package/installations.tar.zst
-      - name: Compare CLI startup, direct links and both complete updates
-        run: python -Bu .github/scripts/mips-r24-cost/components.py versions components.json
+      - name: Interchange installed releases across eight measurement periods
+        run: python -Bu .github/scripts/mips-r24-cost/installation-crossover.py versions placement.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: mips-linux-cost-components
-          path: components.json
+          name: mips-linux-installation-placement
+          path: placement.json
           retention-days: 14
           if-no-files-found: error
