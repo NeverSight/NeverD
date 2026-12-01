@@ -383,7 +383,7 @@ int main(void) {
 })";
   for (const char *Level : {"-O0", "-O2"}) {
     SCOPED_TRACE(Level);
-    auto Program = tmpFile("oracle");
+    auto Program = tmpExecutable("oracle");
     auto Built =
         exec(NEVERD_TEST_CLANG,
              {Level, "-fsanitize=undefined", "-fsanitize-trap=undefined",
@@ -493,7 +493,7 @@ static uint64_t word(const void *p, unsigned bytes) {
   C.close();
   for (const char *Level : {"-O0", "-O2"}) {
     SCOPED_TRACE(Level);
-    auto Program = tmpFile("mixed-oracle");
+    auto Program = tmpExecutable("mixed-oracle");
     auto Built =
         exec(NEVERD_TEST_CLANG,
              {Level, "-fsanitize=undefined", "-fsanitize-trap=undefined",

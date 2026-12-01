@@ -6790,7 +6790,7 @@ TEST(COFFExceptionIR, LLVMCLoadsKeepFSAndGSOffsets) {
         "#include <stdint.h>\n#include <intrin.h>\n" + Source,
         {X64 ? "--target=x86_64-pc-windows-msvc"
              : "--target=i686-pc-windows-msvc",
-         "-std=c11", "-ffreestanding", "-Werror", "-S", "-o", "/dev/null"});
+         "-std=c11", "-ffreestanding", "-Werror", "-S", "-o", "-"});
     EXPECT_EQ(Compiled.ExitCode, 0) << Compiled.Error << "\n" << Source;
   }
 }
@@ -6875,7 +6875,7 @@ TEST(COFFExceptionIR, LLVMCStoresKeepFSAndGSOffsets) {
           runCCompiler("#include <stdint.h>\n" + Source,
                        {X64 ? "--target=x86_64-pc-windows-msvc"
                             : "--target=i686-pc-windows-msvc",
-                        "-std=c11", "-Werror", "-S", "-o", "/dev/null"});
+                        "-std=c11", "-Werror", "-S", "-o", "-"});
       EXPECT_EQ(Compiled.ExitCode, 0) << Compiled.Error << "\n" << Source;
     }
   }
