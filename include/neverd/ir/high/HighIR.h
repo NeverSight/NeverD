@@ -104,17 +104,45 @@ enum class ExprKind : uint8_t {
 };
 
 struct HighExpr {
+  // What every walk of an expression graph reads comes first: the kind, the
+  // children and the type share the node's first cache line, the variable
+  // and the constant its second.
   ExprKind Kind = ExprKind::Const;
   NdOp Op = NdOp::NOP;
   NdMemoryOrdering MemoryOrdering = NdMemoryOrdering::None;
   NdMemoryAddressSpace MemoryAddressSpace = NdMemoryAddressSpace::Default;
+  /// For Const. Preserve the exact MedIR occurrence: matching bits do not
+  /// make a numeric immediate an image address, or allow an address to
+  /// become a scalar.
+  ConstantAddressProvenance ConstProvenance =
+      ConstantAddressProvenance::Unknown;
+  /// For Call
+  bool IsIndirectCall = false;
+  /// The recovered integer register run is complete and the remaining
+  /// operands occupy consecutive, individually located ABI stack slots.
+  bool DenseIntegerStackArguments = false;
+  /// The MedIR call never returns: its callee is a routine the name list
+  /// knows or an internal one proved not to return.
+  bool DoesNotReturn = false;
   /// ATOMIC_ADD's source-only return-slot address, proved by MedIR. Preserve
   /// the transaction but address the compiled function's actual return slot.
   std::optional<uint16_t> SourceReturnSlotOffset;
+  Intrinsic IntrinsicId = Intrinsic::None;
+
+  /// For BinOp / UnaryOp
+  std::vector<std::shared_ptr<HighExpr>> Operands;
+  /// Unresolved `INDIR_CALL` callee.  Not a printed argument.
+  std::shared_ptr<HighExpr> IndirectTarget;
   TypeRef Type;
 
   /// For Var
   MedVar Var = {};
+  /// For Const
+  uint64_t ConstVal = 0;
+  uint64_t AddressOwnerVA = InvalidVA;
+
+  /// For Cast
+  TypeRef CastTo;
   /// Source-only pointer declaration bound to this particular operand at its
   /// native instruction. The lowering owner clones shared variables before
   /// attaching it; neither other uses nor the machine carrier are retyped.
@@ -125,17 +153,6 @@ struct HighExpr {
   va_t EntryFunctionVA = InvalidVA;
   va_t EntryVA = InvalidVA;
 
-  /// For Const
-  uint64_t ConstVal = 0;
-  /// Preserve the exact MedIR occurrence: matching bits do not make a numeric
-  /// immediate an image address, or allow an address to become a scalar.
-  ConstantAddressProvenance ConstProvenance =
-      ConstantAddressProvenance::Unknown;
-  uint64_t AddressOwnerVA = InvalidVA;
-
-  /// For BinOp / UnaryOp
-  std::vector<std::shared_ptr<HighExpr>> Operands;
-
   /// For Call
   std::string CallTarget;
   va_t CallAddr = 0;
@@ -143,16 +160,10 @@ struct HighExpr {
   /// keep: a tail duplicated over a jump takes the jump's address, and work
   /// sunk into both arms has none.  0 for a call no instruction makes.
   va_t CallSiteAddr = 0;
-  bool IsIndirectCall = false;
-  /// The recovered integer register run is complete and the remaining
-  /// operands occupy consecutive, individually located ABI stack slots.
-  bool DenseIntegerStackArguments = false;
+  int IndirectParamIdx = -1;
   /// MedOp::VariadicVectorCount: the vector registers a call to a variadic
   /// callee loads (System V's AL), or -1.
   int8_t VariadicVectorCount = -1;
-  int IndirectParamIdx = -1;
-  /// Unresolved `INDIR_CALL` callee.  Not a printed argument.
-  std::shared_ptr<HighExpr> IndirectTarget;
   std::shared_ptr<const SourceCallTypeHint> SourceCallHint;
   /// Complete scalar C projection of an omitted callee, owned by module call
   /// recovery. Its explicit result-buffer parameter is not a native ABI claim.
@@ -160,11 +171,7 @@ struct HighExpr {
   /// Complete fixed scalar FP signature proven by call-ABI recovery. Operand
   /// expression types alone cannot establish a nonvariadic declaration.
   std::shared_ptr<const FloatingCallArguments> FloatingCallSignature;
-  Intrinsic IntrinsicId = Intrinsic::None;
   std::vector<MedVar> IntrinsicOutputs;
-  /// The MedIR call never returns: its callee is a routine the name list
-  /// knows or an internal one proved not to return.
-  bool DoesNotReturn = false;
 
   /// Operands plus \ref IndirectTarget.
   template <typename F> void forEachChildExpr(F &&Fn) const {
@@ -174,9 +181,6 @@ struct HighExpr {
     if (IndirectTarget)
       Fn(IndirectTarget);
   }
-
-  /// For Cast
-  TypeRef CastTo;
 
   std::string str() const;
   bool structuralEq(const HighExpr &Other) const;
