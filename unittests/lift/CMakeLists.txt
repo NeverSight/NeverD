@@ -2382,12 +2382,19 @@ if(WIN32 AND NOT NEVERD_TEST_LINUX_X64_SYSROOT)
     VERBATIM)
   add_custom_target(NeverDLinuxX64TestHeaders
     DEPENDS "${NEVERD_TEST_LINUX_X64_SYSROOT}/headers.stamp")
+  add_dependencies(NeverDAAPCS64CallContractTests NeverDLinuxX64TestHeaders)
   add_dependencies(NeverDCPointerProjectionTests NeverDLinuxX64TestHeaders)
   add_dependencies(NeverDLiftTests NeverDLinuxX64TestHeaders)
+  add_dependencies(NeverDSysVCallContractTests NeverDLinuxX64TestHeaders)
 endif()
 if(NEVERD_TEST_LINUX_X64_SYSROOT)
-  set_property(SOURCE core/HighCPointerAddressTests.cpp APPEND PROPERTY
+  set_property(SOURCE core/AAPCS64CallContractTests.cpp core/HighCPointerAddressTests.cpp
+                      core/SysVCallContractTests.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS NEVERD_TEST_LINUX_X64_SYSROOT="${NEVERD_TEST_LINUX_X64_SYSROOT}")
+endif()
+if(WIN32)
+  target_compile_definitions(NeverDAAPCS64CallContractTests PRIVATE
+    NEVERD_TEST_GETUID_INCLUDE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/host-getuid")
 endif()
 
 # Keep SEH continuation and handler projection regressions independently runnable.
