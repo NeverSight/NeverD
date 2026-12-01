@@ -10069,6 +10069,15 @@ shared library whose first segment, at VA 0, spans 0x403E, with a `long` to
 bias a number, and the rebuilt function converts 0, -5 and 2^40 exactly in a
 native harness.
 
+`DataSymbolBindingTest.ACallThroughARelocatedReadOnlySlotCallsItsTarget`
+links, without relaxation, a library whose `caller` calls its hidden `pairfn`
+through its GOT slot and takes both halves of its result, whose `passes`
+calls `readsrsi`, which reads RSI, without setting RSI, and whose `nests`
+keeps a value in R8 across a call of `wraps`, which calls `pairfn` through
+the slot. Both routes' C call `pairfn` and `readsrsi`, read no unknown value
+and run like the library in a native harness; linked with `-z norelro`, the
+calls stay calls through the writable slot.
+
 `NeverDX86X87IntegerLoadTests` compares original `FILD m16/m32/m64`
 with Codegen, HighC and LLVMC at default/NoOpt and C O0/O2. Raw binary80
 values, complete output guards, control words and defined C1 cover all RC,

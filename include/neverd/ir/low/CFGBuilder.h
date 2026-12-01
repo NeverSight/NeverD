@@ -1475,6 +1475,10 @@ private:
   /// Guard dispatch slot is lifted as the transfer through RAX the
   /// dispatcher makes (CFGBuilderX86GuardDispatch.cpp).
   void rewriteGuardDispatchTransfer(const BinaryImage &Img, InsnRecord &Rec);
+  /// An x86 call through a slot that always holds one of the image's own
+  /// functions (BinaryImage::ConstantCodeSlots) is lifted as the direct call
+  /// of that function (CFGBuilderX86ConstantSlots.cpp).
+  void rewriteConstantCodeSlotCall(const BinaryImage &Img, InsnRecord &Rec);
   struct OwnInteriorReturn {
     va_t Target;
     va_t CallSite;

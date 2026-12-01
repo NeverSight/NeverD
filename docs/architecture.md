@@ -1193,6 +1193,22 @@ that keep a stack argument's place are not printed. Before, every such call
 printed the padding, eight `0.0` among it: jq's calls of its own
 `jv_string_fmt`, lua's `lua_pushfstring`, gawk's and bash's error reporters,
 sqlite's `sqlite3_mprintf` family and cgo's `fatalf`.
+An ELF image's pointer slot that a single RELATIVE relocation starts at one
+of its function entries, inside PT_GNU_RELRO, holds that function once the
+dynamic linker has relocated it, and no instruction of the image can change
+it: `elf_loader::recordConstantCodeSlots` adds it to
+`BinaryImage::ConstantCodeSlots`, beside MinGW's `__imp_` variables. CFG
+construction lifts an x86 call through such a slot (`call *f@GOTPCREL(%rip)`)
+as the direct call of the function (`rewriteConstantCodeSlotCall`), before
+the no-return proof, its function's register summary or the conversion to
+MedIR reads the call; LowToMed's own rewrite of such calls came after the
+summaries had taken them for unknown ones. Rust calls its crates' routines
+through these slots: gimli's `Object::search_symtab` was refused for the
+high half of the record its forwarded call returns, in all eight Rust Linux
+images, and 2,952 placeholders went over the corpus (150 came, where a
+callee's contract now asks for an argument its caller cannot name). A slot
+outside RELRO or one another relocation also names stays a variable, as does
+a pointer loaded from a slot and called through a register.
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or
