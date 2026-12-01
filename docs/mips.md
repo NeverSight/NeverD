@@ -892,6 +892,15 @@ updates matched direct r24 links. All 520 stages returned their expected
 values in 14 Linux 6.1.128 boots, including four on the supplemental
 microMIPS64 models. The 104 rejected inplace updates preserved the prior
 file and its permissions.
+
+Running the same commands with r23 as the original and replacement toolchain
+gave 520 ELF pairs with identical loadable bytes, segment layouts and entry
+addresses. On the same 14 kernel and CPU configurations, both releases returned
+the expected values in all 1,040 process executions. For the 312 second
+updates, two matched runs per release produced 624 pairs with equal whole-program
+and target-function instruction counts. QEMU user mode covered 16 configurations
+and the NeverSight Unicorn runtime covered ten. The host cost of running the
+relink command is measured separately.
 [File hashes, function placements and kernel results](evidence/mips-elf-relink-r24-typed-second-linux.json).
 
 All 26 C++ configurations also ran under full Linux kernels with both
