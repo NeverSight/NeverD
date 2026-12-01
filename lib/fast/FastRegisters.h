@@ -63,6 +63,13 @@ struct RegisterModel {
   uint64_t UnfollowedBegin = 0;
   uint64_t UnfollowedEnd = 0;
   const char *Unfollowed = "";
+  /// The value the image's functions guard their frames with, when it has
+  /// one: the memory address space and the address in it that hold the
+  /// value, and the routine a function calls when the copy in its frame
+  /// was overwritten.
+  uint8_t ProtectorSpace = 0;
+  uint64_t ProtectorAddress = 0;
+  const char *ProtectorFailure = nullptr;
   /// By cell: whether a call leaves it as it was, and whether it holds a
   /// truth value, as a flag does.
   std::vector<uint8_t> CallPreserved;

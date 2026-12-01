@@ -25,6 +25,7 @@
 #include "FastStructure.h"
 #include "FastValue.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringRef.h"
 
@@ -128,6 +129,8 @@ private:
     Break,
     /// The destination is written right here.
     Inline,
+    /// The destination only returns: it is written again here.
+    Copy,
     Goto,
     /// The jump goes to another function.
     Leaves,
@@ -141,6 +144,11 @@ private:
   bool tree(uint32_t X, uint32_t Next);
   bool sequence(uint32_t X, uint32_t Next);
   bool own(uint32_t X, uint32_t Next);
+  /// Marks a block nothing reaches, and the blocks only it leads to, as
+  /// dealt with.
+  void unreached(uint32_t Block);
+  uint32_t firstWritten(llvm::ArrayRef<uint32_t> Blocks, size_t From,
+                        uint32_t Next) const;
   bool branch(uint32_t X, const Statement &End, uint32_t Next);
   bool table(uint32_t X, const Statement &End, uint32_t Next);
   Arm armOf(uint32_t From, uint32_t To, uint32_t Next) const;
@@ -150,7 +158,10 @@ private:
   void condition(Value V, bool Negated, unsigned Parent);
   Shown comparison(const ValueNode &N, bool Negated, unsigned Parent);
   /// The block's statements and the registers it assigns where it ends.
-  void blockBody(uint32_t Id);
+  /// \p Tail: the block that only returns which the block goes straight on
+  /// to, when it does. True when the block's text then ends with that
+  /// return, written with the value the block computed for it.
+  bool blockBody(uint32_t Id, uint32_t Tail = NoBlock);
   void reference(Value V, uint32_t Order);
   void revisit(Value V, uint32_t Order);
   /// Names every value inside \p V that needs a name and has none yet.
@@ -187,6 +198,20 @@ private:
   /// The text at \p Address when read-only memory holds a printable string
   /// there, quoted and escaped; empty otherwise.
   const std::string &quoted(uint64_t Address);
+  /// Finds the function's stack protector: the guard value stored in a
+  /// frame slot where the function starts, and the comparisons of the slot
+  /// with the guard that lead to the routine reporting an overwritten
+  /// frame. Nothing else may read or write the slot or take its address.
+  /// The store, the comparisons and the reports are then left out, with a
+  /// note.
+  void findProtector();
+  /// Whether \p Block does nothing but return.
+  bool onlyReturns(uint32_t Block) const;
+  /// The block that only returns which \p Block is, or leads to through
+  /// blocks that write nothing; NoBlock when there is none.
+  uint32_t returnAt(uint32_t Block) const;
+  /// Writes \p Block again, without a label.
+  void copy(uint32_t Block);
   /// Finds the stores that only save a register the convention preserves:
   /// the incoming value of such a register put in a frame slot that nothing
   /// else writes and that is read only to put the value back.
@@ -230,6 +255,21 @@ private:
   };
   std::vector<Enclosing> Around;
   std::vector<uint8_t> Emitted;
+  /// By block: for one that ends in a stack protector comparison, the
+  /// block that follows when the guard is intact; and whether the block
+  /// only reports an overwritten guard and is left out.
+  std::vector<uint32_t> Survivor;
+  /// By block: where it goes on to when it writes nothing, else NoBlock.
+  std::vector<uint32_t> Forward;
+  std::vector<uint8_t> Omitted;
+  bool Protected = false;
+  /// By block, from the walks without text: written after another block
+  /// of its level; reached by running off the end of what precedes it; and
+  /// neither that nor named by a goto, so not written at all.
+  std::vector<uint8_t> Sequenced;
+  std::vector<uint8_t> FallenInto;
+  std::vector<uint8_t> Dead;
+  std::vector<uint8_t> Touches;
   /// By statement: nonzero for a store that only saves a register.
   std::vector<uint8_t> Saves;
   std::vector<uint8_t> Used;

@@ -15348,6 +15348,15 @@ whose carry C would keep. Registers are variables under their own names and
 are assigned where a block ends; a frame slot is declared with the width it
 is read and written at.
 
+A block that only returns is written again wherever a jump would go to it,
+with the returned value itself where the jumping block computes it, and a
+block nothing then reaches is not written. The text leaves a function's stack
+protector out and says so in a note: the guard stored in a frame slot where
+the function starts, the comparisons of that slot with the guard, and the
+calls that report an overwritten guard. It does so only when nothing else
+reads or writes the slot or takes its address and every read of the guard in
+the function is one of those; otherwise the protector stays in the text.
+
 Call arguments come from facts, in this order: the callee's own parameters,
 the C library catalog for an import, and for a stub of an import that the
 image itself also defines, that definition's parameters. A function that

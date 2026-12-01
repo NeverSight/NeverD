@@ -42,6 +42,10 @@ inline constexpr unsigned kMaxGuardExpressionDepth = 32;
 /// Times a function is read again after its jump tables named new code.
 inline constexpr unsigned kMaxJumpTableRounds = 16;
 
+/// Walks of a function's blocks spent finding the ones nothing reaches
+/// once blocks that only return are written where they are jumped to.
+inline constexpr unsigned kMaxUnreachedRounds = 4;
+
 /// Statements nested inside one another in the text before a block is
 /// written at the outer level under a label instead.
 inline constexpr unsigned kMaxNesting = 64;

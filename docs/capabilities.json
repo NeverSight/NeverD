@@ -24527,6 +24527,17 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.LeavesTheStackProtectorOutAndSaysSo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
           "filter": "FastDecompile.WritesTheSameTextForAnyNumberOfWorkers",
           "platforms": [
             "darwin",

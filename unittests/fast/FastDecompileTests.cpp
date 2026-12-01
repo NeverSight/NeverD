@@ -60,9 +60,16 @@ namespace {
 //               call add_one; add $0x58, %rsp; ret
 //   report:     mov %rdi, %rdx; lea message(%rip), %rsi; mov $7, %edi;
 //               jmp format
+//   guarded:    sub $0x18, %rsp; mov %fs:0x28, %rax; mov %rax, 0x8(%rsp);
+//               test %edi, %edi; jne other; mov $7, %eax; jmp out
+//               other: mov $9, %eax
+//               out: mov 0x8(%rsp), %rdx; sub %fs:0x28, %rdx; jne fail;
+//                    add $0x18, %rsp; ret
+//               fail: call *slot(%rip)
 //
-// and its read-only data, at 0x402000: the table of four offsets from the
-// table to the cases, then the string "hello fast".
+// its read-only data, at 0x402000: the table of four offsets from the
+// table to the cases, then the string "hello fast"; and, at 0x403000, the
+// slot the loader binds to the import __stack_chk_fail.
 constexpr uint8_t Code[] = {
     0x8d, 0x47, 0x01, 0xc3, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x48, 0x85, 0xff, 0x74, 0x0b, 0x03,
@@ -93,7 +100,13 @@ constexpr uint8_t Code[] = {
     0x08, 0x48, 0x8d, 0x44, 0x24, 0x20, 0x48, 0x89, 0x44, 0x24, 0x10, 0x48,
     0x89, 0xe2, 0xe8, 0xb5, 0xfe, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x58, 0xc3,
     0x48, 0x89, 0xfa, 0x48, 0x8d, 0x35, 0xb6, 0x0e, 0x00, 0x00, 0xbf, 0x07,
-    0x00, 0x00, 0x00, 0xeb, 0xaf,
+    0x00, 0x00, 0x00, 0xeb, 0xaf, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e,
+    0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x18,
+    0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0x00, 0x00, 0x00, 0x48, 0x89, 0x44,
+    0x24, 0x08, 0x85, 0xff, 0x75, 0x07, 0xb8, 0x07, 0x00, 0x00, 0x00, 0xeb,
+    0x05, 0xb8, 0x09, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x64,
+    0x48, 0x2b, 0x14, 0x25, 0x28, 0x00, 0x00, 0x00, 0x75, 0x05, 0x48, 0x83,
+    0xc4, 0x18, 0xc3, 0xff, 0x15, 0x53, 0x1e, 0x00, 0x00,
 };
 constexpr uint8_t ReadOnly[] = {
     0x47, 0xf0, 0xff, 0xff, 0x4d, 0xf0, 0xff, 0xff, 0x53,
@@ -105,7 +118,10 @@ constexpr va_t AddOne = 0x401000, SumList = 0x401010, Classify = 0x401030,
                Unguarded = 0x401070, Die = 0x401080, Caller = 0x401090,
                Tail = 0x4010b0, Keeps = 0x4010c0, Scale = 0x4010d0,
                Below = 0x4010e0, Spill = 0x4010f0, Format = 0x401110,
-               Report = 0x401150;
+               Report = 0x401150, Guarded = 0x401170;
+
+/// The slot bound to __stack_chk_fail.
+constexpr va_t FailureSlot = 0x403000;
 
 BinaryImage fixtureImage() {
   BinaryImage Image;
@@ -138,6 +154,15 @@ BinaryImage fixtureImage() {
       std::begin(Code), std::end(Code));
   Map(".rodata", 0x402000, SegmentFlags::Readable, std::begin(ReadOnly),
       std::end(ReadOnly));
+  // The slot of the one import, which the loader fills.
+  static constexpr uint8_t Slot[8] = {};
+  Map(".got", FailureSlot, SegmentFlags::Readable | SegmentFlags::Writable,
+      std::begin(Slot), std::end(Slot));
+  Import Failure;
+  Failure.Module = "libc.so.6";
+  Failure.Name = "__stack_chk_fail";
+  Failure.IATAddr = FailureSlot;
+  Image.Imports.push_back(Failure);
   return Image;
 }
 
@@ -147,7 +172,7 @@ std::vector<std::pair<va_t, std::string>> fixtureFunctions() {
       {Unguarded, "unguarded"}, {Die, "die"},          {Caller, "caller"},
       {Tail, "tail"},           {Keeps, "keeps"},      {Scale, "scale"},
       {Below, "below"},         {Spill, "spill"},      {Format, "format"},
-      {Report, "report"}};
+      {Report, "report"},       {Guarded, "guarded"}};
 }
 
 std::string decompile(const BinaryImage &Image,
@@ -212,7 +237,7 @@ TEST(FastDecompile, LeavesOutATableWithoutAGuardAndSaysWhy) {
             std::string::npos)
       << Text;
   EXPECT_EQ(functionText(Text, "unguarded"), "");
-  EXPECT_EQ(Stats.Functions, 13u);
+  EXPECT_EQ(Stats.Functions, 14u);
   EXPECT_EQ(Stats.LeftOut, 1u);
 }
 
@@ -286,6 +311,23 @@ TEST(FastDecompile, NamesTheParametersOfAVariadicFunction) {
       Report.find("return format(7, \"hello fast\", rdi); // jumps there"),
       std::string::npos)
       << Report;
+}
+
+TEST(FastDecompile, LeavesTheStackProtectorOutAndSaysSo) {
+  const std::string Function =
+      functionText(decompile(fixtureImage()), "guarded");
+  // The guard kept in the frame, its comparison before the return and the
+  // report of an overwritten guard are left out, with a note. Each way
+  // then ends in its own return, with the value it returns.
+  EXPECT_NE(Function.find("// Its stack protector is left out"),
+            std::string::npos)
+      << Function;
+  EXPECT_EQ(Function.find("__fs_base"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("__stack_chk_fail"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return 9;"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return 7;"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
 }
 
 TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {

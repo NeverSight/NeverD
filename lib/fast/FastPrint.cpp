@@ -29,6 +29,11 @@ namespace {
 /// Needs bits.
 enum : uint8_t { NeedsName = 1, StaleRead = 2 };
 
+/// What a value is to the stack protector's frame slot: nothing; a read of
+/// it or its address; or the difference between the guard kept there and
+/// the guard itself.
+enum : uint8_t { NoTouch = 0, TouchesSlot = 1, IntactZero = 2 };
+
 /// Bytes of the type C computes a value of \p Size bytes in: it widens
 /// what is narrower than int to int.
 unsigned naturalBytes(unsigned Size) {
@@ -480,6 +485,10 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
 }
 
 FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent) {
+  // With the stack protector left out the guard is intact: the kept copy
+  // and the guard do not differ.
+  if (Protected && Touches[V] == IntactZero)
+    return literal(0);
   if (const uint32_t Name = TempOf[V]) {
     temp(Name);
     return typed(Values.node(V).Size, PrecPrimary);
@@ -833,7 +842,8 @@ void FunctionPrinter::prepare(Value Root) {
   while (!Work.empty()) {
     const Value V = Work.back();
     Work.pop_back();
-    if (PreparedIn[V] == Stamp || TempOf[V] != 0)
+    if (PreparedIn[V] == Stamp || TempOf[V] != 0 ||
+        (Protected && Touches[V] == IntactZero))
       continue;
     PreparedIn[V] = Stamp;
     const ValueNode &N = Values.node(V);
@@ -874,6 +884,8 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
     const uint64_t Entry = Queue.back();
     Queue.pop_back();
     const Value V = static_cast<Value>(Entry);
+    if (Protected && Touches[V] == IntactZero)
+      continue;
     const bool First = MarkedIn[V] != Stamp;
     if (First) {
       MarkedIn[V] = Stamp;
@@ -1100,7 +1112,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
   }
 }
 
-void FunctionPrinter::blockBody(uint32_t Id) {
+bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   const BlockBody &B = Body->Blocks[Id];
   const llvm::ArrayRef<Statement> Statements = Body->statements(B);
   ++Stamp;
@@ -1285,6 +1297,34 @@ void FunctionPrinter::blockBody(uint32_t Id) {
         define(A.V);
         A.Reads = 0;
       }
+  // The block goes straight on to one that returns the register it was
+  // handed: where that register is all this block assigns, the return is
+  // written here with the value itself.
+  if (Tail != NoBlock && Pending.size() == 1) {
+    const Statement &Return = Body->statements(Body->Blocks[Tail]).front();
+    const bool Integer = Flow->returnsInteger(Return);
+    const uint32_t Returned = Integer ? Registers.IntegerResult
+                              : Flow->returnsFloat(Return)
+                                  ? Registers.FloatResult
+                                  : UINT32_MAX;
+    const Assignment &A = Pending.front();
+    if (A.Cell == Returned) {
+      const ValueNode &Operand =
+          Values.node(Body->operands(Return)[Integer ? 0 : 2]);
+      if (Operand.Kind == ValueKind::Entry && Operand.A == Returned &&
+          Operand.B == Tail) {
+        indent();
+        Out->append("return ");
+        if (A.V == NoValue)
+          temp(A.Temp);
+        else
+          value(A.V, PrecLowest);
+        Out->append(";\n");
+        UseAssigned = false;
+        return true;
+      }
+    }
+  }
   size_t Left = Pending.size();
   std::vector<uint8_t> &Done = DoneScratch;
   Done.assign(Pending.size(), 0);
@@ -1333,11 +1373,16 @@ void FunctionPrinter::blockBody(uint32_t Id) {
   }
 
   UseAssigned = !Assigned.empty();
+  return false;
 }
 
 const Statement *FunctionPrinter::endOf(uint32_t Id) const {
   // The branch or computed jump that ends the block; a statement that says
   // the block runs on into the next function may follow it.
+  // A stack protector comparison is left out: the block goes on to where
+  // an intact guard leads.
+  if (Survivor[Id] != NoBlock)
+    return nullptr;
   const llvm::ArrayRef<Statement> Statements =
       Body->statements(Body->Blocks[Id]);
   for (size_t Back = 1; Back <= 2 && Back <= Statements.size(); ++Back) {
@@ -1492,7 +1537,41 @@ FunctionPrinter::Arm FunctionPrinter::armOf(uint32_t From, uint32_t To,
   if (!Emitted[To] && !Structure->Placed[To] &&
       Structure->OnlyFrom[To] == From && Level < limits::kMaxNesting)
     return Arm::Inline;
+  if (returnAt(To) != NoBlock)
+    return Arm::Copy;
   return Arm::Goto;
+}
+
+uint32_t FunctionPrinter::returnAt(uint32_t Id) const {
+  // Through the blocks that write nothing, as far as a block that only
+  // returns.
+  for (unsigned Step = 0; Step < limits::kMaxGuardChain; ++Step) {
+    if (onlyReturns(Id))
+      return Id;
+    Id = Forward[Id];
+    if (Id == NoBlock)
+      break;
+  }
+  return NoBlock;
+}
+
+bool FunctionPrinter::onlyReturns(uint32_t Id) const {
+  const Block &G = Graph->Blocks[Id];
+  if (G.Taken != NoBlock || G.Next != NoBlock || G.CaseCount != 0 ||
+      G.ExceptionEntry || Structure->HeadsLoop[Id])
+    return false;
+  const llvm::ArrayRef<Statement> Statements =
+      Body->statements(Body->Blocks[Id]);
+  return Statements.size() == 1 &&
+         Statements.front().Kind == StatementKind::Return;
+}
+
+void FunctionPrinter::copy(uint32_t Id) {
+  Id = returnAt(Id);
+  const uint8_t Label = NeedsLabel[Id];
+  NeedsLabel[Id] = 0;
+  blockBody(Id);
+  NeedsLabel[Id] = Label;
 }
 
 void FunctionPrinter::jump(Arm Kind, uint32_t To, const Statement *End) {
@@ -1539,6 +1618,11 @@ bool FunctionPrinter::arm(Arm Kind, uint32_t To, uint32_t Next,
     return true;
   if (Kind == Arm::Inline)
     return tree(To, Next);
+  if (Kind == Arm::Copy) {
+    if (!Dry)
+      copy(To);
+    return false;
+  }
   if (!Dry)
     indent();
   jump(Kind, To, End);
@@ -1704,8 +1788,32 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     const Statement *End = endOf(X);
     const llvm::ArrayRef<Statement> Statements =
         Body->statements(Body->Blocks[X]);
-    if (!Dry)
-      blockBody(X);
+    // Where the block goes straight on, and the block that only returns
+    // which that leads to: the block then ends with the return itself.
+    const uint32_t Onward = End                      ? NoBlock
+                            : Survivor[X] != NoBlock ? Survivor[X]
+                            : G.Taken != NoBlock     ? G.Taken
+                                                     : G.Next;
+    const uint32_t Tail = Onward != NoBlock && Level < limits::kMaxNesting
+                              ? returnAt(Onward)
+                              : NoBlock;
+    if (!Dry && !blockBody(X, Tail) && Tail != NoBlock)
+      copy(Tail);
+    if (Tail != NoBlock) {
+      // The blocks passed on the way that nothing else leads to are
+      // written by this.
+      for (uint32_t Id = Onward, From = X;; From = Id, Id = Forward[Id]) {
+        if (Structure->OnlyFrom[Id] == From && !Structure->Placed[Id])
+          Emitted[Id] = 1;
+        if (Id == Tail)
+          break;
+      }
+      if (!Dry) {
+        UseAssigned = false;
+        Assigned.clear();
+      }
+      return false;
+    }
     if (End && End->Kind == StatementKind::Branch)
       return branch(X, *End, Next);
     if (End && End->Jump == JumpKind::Table)
@@ -1735,7 +1843,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
       }
       return false;
     }
-    const uint32_t To = G.Taken != NoBlock ? G.Taken : G.Next;
+    const uint32_t To = Onward;
     if (To == NoBlock)
       return false;
     const Arm Kind = armOf(X, To, Next);
@@ -1750,11 +1858,42 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
   }
 }
 
+uint32_t FunctionPrinter::firstWritten(llvm::ArrayRef<uint32_t> Blocks,
+                                       size_t From, uint32_t Next) const {
+  // The next of the blocks that is written: not one left out, and not one
+  // that nothing reaches.
+  for (size_t I = From; I < Blocks.size(); ++I)
+    if (!Omitted[Blocks[I]] && !Dead[Blocks[I]])
+      return Blocks[I];
+  return Next;
+}
+
+void FunctionPrinter::unreached(uint32_t Id) {
+  // Nothing reaches the block, so nothing reaches what only it leads to:
+  // none of those is written anywhere else either.
+  for (uint32_t Other : Graph->Order)
+    if (Graph->dominates(Id, Other))
+      Emitted[Other] = 1;
+}
+
 bool FunctionPrinter::sequence(uint32_t X, uint32_t Next) {
   const llvm::ArrayRef<uint32_t> After = Structure->after(X);
-  bool Falls = own(X, After.empty() ? Next : After.front());
-  for (size_t I = 0; I < After.size(); ++I)
-    Falls = tree(After[I], I + 1 < After.size() ? After[I + 1] : Next);
+  bool Falls = own(X, firstWritten(After, 0, Next));
+  for (size_t I = 0; I < After.size(); ++I) {
+    const uint32_t Id = After[I];
+    if (Omitted[Id])
+      continue;
+    if (Dead[Id]) {
+      unreached(Id);
+      continue;
+    }
+    if (Dry) {
+      Sequenced[Id] = 1;
+      if (Falls)
+        FallenInto[Id] = 1;
+    }
+    Falls = tree(Id, firstWritten(After, I + 1, Next));
+  }
   return Falls;
 }
 
@@ -1776,7 +1915,7 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
     Out->append("while (1) {\n");
   }
   ++Level;
-  Around.push_back({true, X, Exits.empty() ? Next : Exits.front(), false});
+  Around.push_back({true, X, firstWritten(Exits, 0, Next), false});
   sequence(X, X);
   bool Falls = Around.back().BreakUsed;
   Around.pop_back();
@@ -1785,8 +1924,21 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
     indent();
     Out->append("}\n");
   }
-  for (size_t I = 0; I < Exits.size(); ++I)
-    Falls = tree(Exits[I], I + 1 < Exits.size() ? Exits[I + 1] : Next);
+  for (size_t I = 0; I < Exits.size(); ++I) {
+    const uint32_t Id = Exits[I];
+    if (Omitted[Id])
+      continue;
+    if (Dead[Id]) {
+      unreached(Id);
+      continue;
+    }
+    if (Dry) {
+      Sequenced[Id] = 1;
+      if (Falls)
+        FallenInto[Id] = 1;
+    }
+    Falls = tree(Id, firstWritten(Exits, I + 1, Next));
+  }
   return Falls;
 }
 
@@ -1794,16 +1946,163 @@ void FunctionPrinter::walk() {
   Emitted.assign(Graph->Blocks.size(), 0);
   Around.clear();
   Level = 1;
+  if (Dry) {
+    Sequenced.assign(Graph->Blocks.size(), 0);
+    FallenInto.assign(Graph->Blocks.size(), 0);
+  }
   if (Graph->Entry != NoBlock)
     tree(Graph->Entry, NoBlock);
   // Where unwinding enters, and anything the nesting did not reach: each
   // is written once, under a label.
   for (uint32_t Id : Graph->Order)
-    if (!Emitted[Id]) {
+    if (!Emitted[Id] && !Omitted[Id] && !Dead[Id]) {
       if (!Graph->Blocks[Id].ExceptionEntry)
         NeedsLabel[Id] = 1;
       tree(Id, NoBlock);
     }
+}
+
+void FunctionPrinter::findProtector() {
+  const size_t Blocks = Graph->Blocks.size();
+  Survivor.assign(Blocks, NoBlock);
+  Omitted.assign(Blocks, 0);
+  Protected = false;
+  if (!Registers.ProtectorFailure || Graph->Entry == NoBlock)
+    return;
+  auto IsGuard = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Load && N.Size == 8 &&
+           N.Aux == Registers.ProtectorSpace &&
+           Values.asConstant(N.A) ==
+               std::optional<uint64_t>(Registers.ProtectorAddress);
+  };
+  // The guard stored into the frame where the function starts.
+  const BlockBody &Entry = Body->Blocks[Graph->Entry];
+  uint32_t Kept = NoStatement;
+  for (uint32_t I = Entry.FirstStatement;
+       I != Entry.FirstStatement + Entry.StatementCount; ++I) {
+    const Statement &S = Body->Statements[I];
+    if (S.Kind == StatementKind::Store && S.Space == 0 && S.Size == 8 &&
+        Values.isStack(S.A) && IsGuard(S.B)) {
+      Kept = I;
+      break;
+    }
+  }
+  if (Kept == NoStatement)
+    return;
+  const int64_t Offset = Values.stackOffset(Body->Statements[Kept].A);
+  auto Overlaps = [&](int64_t At, unsigned Size) {
+    return At < Offset + 8 && Offset < At + int64_t(Size);
+  };
+  auto IsKept = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Load && N.Size == 8 && N.Aux == 0 &&
+           Values.isStack(N.A) && Values.stackOffset(N.A) == Offset;
+  };
+  auto Compares = [&](const ValueNode &N) {
+    return (IsKept(N.A) && IsGuard(N.B)) || (IsKept(N.B) && IsGuard(N.A));
+  };
+  auto IsCheck = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Operation &&
+           (N.Opcode == NdOp::INT_EQUAL || N.Opcode == NdOp::INT_NOTEQUAL) &&
+           Compares(N);
+  };
+  // By value: whether it reads the slot, holds its address or reads the
+  // guard; and, apart from those, whether it is the difference of the
+  // kept guard and the guard, which is zero where the guard is intact.
+  const size_t Nodes = Values.size();
+  Touches.assign(Nodes, NoTouch);
+  for (Value V = 1; V < Nodes; ++V) {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Stack:
+      Touches[V] = Overlaps(Values.stackOffset(V), 1);
+      break;
+    case ValueKind::Load:
+      // A read of the guard counts too: where one is compared with
+      // anything but the slot read by its own address, the function reads
+      // the slot in a way this does not follow.
+      Touches[V] = IsGuard(V) ? uint8_t(TouchesSlot)
+                   : N.Aux == 0 && Values.isStack(N.A)
+                       ? Overlaps(Values.stackOffset(N.A), N.Size)
+                       : Touches[N.A] != NoTouch;
+      break;
+    case ValueKind::Operation:
+      if ((N.Opcode == NdOp::INT_SUB || N.Opcode == NdOp::INT_XOR) &&
+          N.Size == 8 && Compares(N))
+        Touches[V] = IntactZero;
+      else
+        Touches[V] = (Touches[N.A] | Touches[N.B] | Touches[N.C]) != NoTouch;
+      break;
+    case ValueKind::Piece:
+      Touches[V] = (Touches[N.A] | Touches[N.B]) != NoTouch;
+      break;
+    default:
+      break;
+    }
+  }
+  Touches[NoValue] = NoTouch;
+  // A block that only calls the routine reporting an overwritten guard.
+  auto Reports = [&](uint32_t Id) {
+    if (Id == NoBlock)
+      return false;
+    const llvm::ArrayRef<Statement> Statements =
+        Body->statements(Body->Blocks[Id]);
+    if (Statements.size() != 1 ||
+        Statements.front().Kind != StatementKind::Call ||
+        !Statements.front().NeverReturns || Statements.front().A != NoValue)
+      return false;
+    const auto Name = Names.Imports.find(Statements.front().Target);
+    return Name != Names.Imports.end() &&
+           Name->second == Registers.ProtectorFailure;
+  };
+  // Every other statement and every register carried out of a block must
+  // leave the slot alone.
+  Work.clear();
+  for (uint32_t Id : Graph->Order) {
+    const BlockBody &B = Body->Blocks[Id];
+    const Block &G = Graph->Blocks[Id];
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount; ++I) {
+      const Statement &S = Body->Statements[I];
+      if (I == Kept)
+        continue;
+      if (S.Kind == StatementKind::Branch && IsCheck(S.A)) {
+        if (Reports(G.Taken) == Reports(G.Next))
+          return;
+        Work.push_back(I);
+        continue;
+      }
+      if (S.Kind == StatementKind::Store && S.Space == 0 &&
+          Values.isStack(S.A) && Overlaps(Values.stackOffset(S.A), S.Size))
+        return;
+      bool Touched = false;
+      Flow->forEachUse(*Body, S,
+                       [&](Value V) { Touched |= Touches[V] == TouchesSlot; });
+      if (Touched)
+        return;
+    }
+    for (const CellValue &Out : Body->outs(B))
+      if (Touches[Out.V] == TouchesSlot && Flow->liveOut(Id, Out.Cell))
+        return;
+  }
+  Protected = true;
+  Saves[Kept] = 1;
+  for (uint32_t I : Work) {
+    const Statement &S = Body->Statements[I];
+    const Block &G = Graph->Blocks[S.Block];
+    const bool TakenReports = Reports(G.Taken);
+    Saves[I] = 1;
+    Survivor[S.Block] = TakenReports ? G.Next : G.Taken;
+    Omitted[TakenReports ? G.Taken : G.Next] = 1;
+  }
+  // A report something else also reaches is still written.
+  for (uint32_t Id : Graph->Order)
+    if (Omitted[Id])
+      for (uint32_t Pred : Graph->preds(Graph->Blocks[Id]))
+        if (Survivor[Pred] == NoBlock)
+          Omitted[Id] = 0;
 }
 
 void FunctionPrinter::findSaves() {
@@ -1945,10 +2244,49 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Slot(S.A, S.Size);
 
   findSaves();
-  // Once without text, to learn which blocks a goto names; then for real.
-  NeedsLabel.assign(G.Blocks.size(), 0);
+  findProtector();
+  // The blocks that write nothing and go on to one block: no statement of
+  // theirs is written, no register they change is read later, and one way
+  // leads on.
+  Forward.assign(G.Blocks.size(), NoBlock);
+  for (uint32_t Id : G.Order) {
+    const Block &Shape = G.Blocks[Id];
+    const BlockBody &Block = B.Blocks[Id];
+    if (endOf(Id) || Shape.ExceptionEntry || St.HeadsLoop[Id] ||
+        Shape.CaseCount != 0)
+      continue;
+    bool Writes = false;
+    for (uint32_t I = Block.FirstStatement;
+         I != Block.FirstStatement + Block.StatementCount && !Writes; ++I)
+      Writes = !Saves[I];
+    for (const CellValue &Out : B.outs(Block))
+      Writes |= Fl.liveOut(Id, Out.Cell);
+    for (uint32_t Call : Block.ResultOf)
+      Writes |= Call != NoStatement;
+    if (Writes)
+      continue;
+    Forward[Id] = Survivor[Id] != NoBlock  ? Survivor[Id]
+                  : Shape.Taken != NoBlock ? Shape.Taken
+                                           : Shape.Next;
+  }
+  // Without text first, to learn which blocks a goto names and which
+  // nothing reaches once the blocks that only return are written where
+  // they are jumped to: those are not written, which may leave others
+  // unreached. Then for real.
+  Dead.assign(G.Blocks.size(), 0);
   Dry = true;
-  walk();
+  for (unsigned Round = 0;; ++Round) {
+    NeedsLabel.assign(G.Blocks.size(), 0);
+    walk();
+    bool Changed = false;
+    for (uint32_t Id : G.Order)
+      if (Sequenced[Id] && !NeedsLabel[Id] && !FallenInto[Id] && !Dead[Id]) {
+        Dead[Id] = 1;
+        Changed = true;
+      }
+    if (!Changed || Round == limits::kMaxUnreachedRounds)
+      break;
+  }
   Dry = false;
   Text.append("// 0x");
   hex(F.Entry);
@@ -1988,6 +2326,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   Text.append(")\n{\n");
   const size_t BodyStart = Text.size();
+  if (Protected)
+    Text.append("    // Its stack protector is left out: the guard kept in "
+                "the frame and the\n    // check of it before returning.\n");
   walk();
   Text.append("}\n\n");
   // The frame slots the text names, each declared with the width it is

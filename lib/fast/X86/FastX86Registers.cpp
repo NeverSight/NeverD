@@ -12,6 +12,7 @@
 
 #include "../FastRegisters.h"
 
+#include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -34,6 +35,13 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   Model.UnfollowedBegin = x86reg::ST0;
   Model.UnfollowedEnd = x86reg::FPU_SW;
   Model.Unfollowed = "the x87 register stack";
+  // The System V thread control block keeps the stack protector's value
+  // at fs:0x28.
+  if (Image.Format == BinaryFormat::ELF) {
+    Model.ProtectorSpace = static_cast<uint8_t>(NdMemoryAddressSpace::X86FS);
+    Model.ProtectorAddress = 0x28;
+    Model.ProtectorFailure = "__stack_chk_fail";
+  }
   Model.bindConvention();
   return Model;
 }

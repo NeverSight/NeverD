@@ -15986,7 +15986,8 @@ Legacy cancellation tests retain the API continuation across cancellation, neste
 hand-assembled x86-64 image whose code and instructions are listed in the
 test. It asserts the text of straight code, a loop, a guarded jump table,
 calls and jumps to other functions, a variadic function and its caller, the
-casts that make an expression exact in C, frame-slot declarations, the reason
+casts that make an expression exact in C, frame-slot declarations, a stack
+protector that is left out with a note, the reason
 given for a function that is left out, and that the text is the same for any
 number of workers.
 
