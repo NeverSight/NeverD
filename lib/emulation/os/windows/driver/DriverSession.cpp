@@ -93,7 +93,12 @@ static llvm::Expected<DriverResult> runDriver(const std::filesystem::path &Path,
   if (Options.Contract != ExecutionContract::Legacy &&
       Options.Contract != ExecutionContract::CheckedX64 && !Direct)
     return diagnostic::error(diagnostic::Contract);
+  const uint64_t StackBase = Options.StackBase;
+  if (!profile::validPrimaryStackBase(StackBase))
+    return failure(session_diagnostic::StackBase);
   if (Direct) {
+    if (StackBase != profile::StackBase)
+      return failure(session_diagnostic::DirectStackBase);
     if (Options.Scheduling)
       return failure(session_diagnostic::DirectScheduling);
     if (Options.TraceMemoryWrites)
@@ -134,7 +139,8 @@ static llvm::Expected<DriverResult> runDriver(const std::filesystem::path &Path,
   KernelExportRegistry Exports;
   if (auto E = Exports.initialize(Options))
     return std::move(E);
-  auto Image = loadDriverImage(Path, Options.MemoryLimit, Options.LoadAddress);
+  auto Image = loadDriverImage(Path, Options.MemoryLimit, Options.LoadAddress,
+                               StackBase);
   if (!Image)
     return Image.takeError();
   DriverResult Result;

@@ -22,6 +22,8 @@ NEVERD_DRIVER_IMAGE_VALUE(RuntimeFunctionBytes, unsigned, 3 * sizeof(uint32_t))
 #endif
 #ifdef NEVERD_DRIVER_IMAGE_DIAGNOSTIC
 NEVERD_DRIVER_IMAGE_DIAGNOSTIC(Prefix, "driver image: ")
+NEVERD_DRIVER_IMAGE_DIAGNOSTIC(
+    InvalidStackBase, "invalid primary stack base for the x64 driver profile")
 NEVERD_DRIVER_IMAGE_DIAGNOSTIC(MetadataRVARangeOverflows,
                                "metadata RVA range overflows")
 NEVERD_DRIVER_IMAGE_DIAGNOSTIC(

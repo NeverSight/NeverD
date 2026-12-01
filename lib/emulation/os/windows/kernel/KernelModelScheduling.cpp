@@ -141,7 +141,8 @@ KernelModel::createSystemThread(llvm::ArrayRef<uint64_t> A) {
     Attributes = uint32_t(*Flags);
   }
   const bool CallerInUserProcess =
-      (CurrentExecution == profile::StackBase && UserRequestContext) ||
+      (CurrentExecution == Result.Configuration.StackBase &&
+       UserRequestContext) ||
       (hasProcessAttachment(CurrentExecution));
   if (CallerInUserProcess && !(Attributes & windows::ObjectKernelHandle))
     return schedulingError("system-thread creation outside the system process "
@@ -207,7 +208,8 @@ KernelModel::createSystemThread(llvm::ArrayRef<uint64_t> A) {
 llvm::Expected<uint64_t> KernelModel::terminateSystemThread(uint32_t Status) {
   const auto &Active = Scheduler.active();
   if (!Active || Active->Kind != KernelScheduler::CallbackKind::SystemThread ||
-      CurrentExecution == profile::StackBase || PendingThreadTermination)
+      CurrentExecution == Result.Configuration.StackBase ||
+      PendingThreadTermination)
     return schedulingError(
         "PsTerminateSystemThread requires the running system thread");
   auto Thread = ThreadObjects.find(Active->Object);
@@ -814,7 +816,7 @@ llvm::Error KernelModel::retireStack(uint64_t Base, uint64_t Size) {
   // thread's key and must not retire its parent's priority or object.
   if (const auto Thread = ExecutionThreadKeys.find(Base);
       Thread != ExecutionThreadKeys.end() && Thread->second == Base &&
-      Base != profile::StackBase) {
+      Base != Result.Configuration.StackBase) {
     retireBorrowedThread(Base);
   }
   ExecutionThreadKeys.erase(Base);
