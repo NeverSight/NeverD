@@ -182,9 +182,14 @@ includes the number of milliseconds per tick.
 
 In retained macOS logs, the kernel can report an AMFI signature check for
 the exact SDK path under PID 0. A `syspolicyd` provenance message can name
-the child PID in its text. Match the boot UUID and compare each event's
-`machTimestamp` with `birth_ticks` and `entry_ticks`. Check priming launches
-separately. These messages identify a file or a point in the launch timeline.
+the child PID in its text. Match the boot UUID. The probe records absolute
+ticks, while the unified log's `machTimestamp` includes time spent asleep.
+For a log tick `t` and the row's `continuous_minus_absolute_ticks` bounds
+`[lo, hi]`, the corresponding absolute tick is in `[t - hi, t - lo]`.
+Attribute an event to the entry interval only when this entire range is
+between `birth_ticks` and `entry_ticks`. For older rows, establish bounds
+for the offset at the time of that launch. Check priming launches separately.
+These messages identify a file or a point in the launch timeline.
 Use file I/O events to attribute read bytes and thread counters to bound
 time spent runnable or blocked.
 

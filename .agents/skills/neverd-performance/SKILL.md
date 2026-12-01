@@ -196,7 +196,9 @@ executed on each path before updating assembly expectations.
      UUID. Isolate one file at a time and verify its starting residency.
      In retained macOS logs, match kernel signature messages by the exact
      file path and service messages by the child PID in the message. Check
-     the boot UUID and place each Mach timestamp inside the observed launch.
+     the boot UUID. Unified-log ticks include sleep. Use the probe's
+     `continuous_minus_absolute_ticks` bounds to place the entire event
+     interval between the child's absolute birth and entry ticks.
      For naturally cold files, record device and inode before launch and defer
      hashes and signature checks until the paired launches finish. Check
      residency again on immediate repeats because pages can be reclaimed.

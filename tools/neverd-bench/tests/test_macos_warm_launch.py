@@ -250,6 +250,22 @@ int main(void) { read_fixture("READ_IN_MAIN"); delay("main"); return 0; }
                 self.assertGreaterEqual(upper, minimum)
                 self.assertGreaterEqual(lower + gate, minimum)
 
+    def test_entry_bounds_cover_a_sleep_offset_that_grows_during_launch(self):
+        initial = 1 << 44
+        final = initial + (1 << 32)
+        offsets = iter((initial, final))
+
+        def continuous_ticks():
+            return self.clock.lib.warm_clock() + next(offsets)
+
+        with mock.patch.object(self.clock, "continuous_ticks", continuous_ticks):
+            row = launch.observe(self.clock, [str(self.accounted)], os.environ, True,
+                                 self.root / "stderr", entry_counters=True)
+        lower, upper = row["continuous_minus_absolute_ticks"]
+        self.assertGreater(lower, 0)
+        self.assertLessEqual(lower, initial)
+        self.assertGreaterEqual(upper, final)
+
     def test_file_observer_stops_before_main_and_leaves_control_pages_cold(self):
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
             root = Path(tmp)

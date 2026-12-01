@@ -64,6 +64,8 @@ class Clock:
     def __init__(self, path):
         self.lib = ctypes.CDLL(str(path), use_errno=True)
         self.lib.warm_clock.restype = ctypes.c_uint64
+        self.continuous_ticks = ctypes.CDLL(None).mach_continuous_time
+        self.continuous_ticks.restype = ctypes.c_uint64
         self.lib.warm_ms_per_tick.restype = ctypes.c_double
         self.lib.warm_host_ticks.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
         self.lib.warm_wait_exit.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)]
@@ -199,8 +201,13 @@ def observe_entry(clock, args, env, errors, entry_files=()):
             after = macos_file_pages.sample(clock, watched) if watched else {}
             return pid, counters, after
 
+        # Continuous time includes sleep. Opposite read orders bound its
+        # offset from the absolute clock throughout the child's lifetime.
+        offset_lower = clock.continuous_ticks() - clock.lib.warm_clock()
         timing, packet, (pid, counters, after) = launch(
             clock, args, env, errors, 48, sample_entry=True, entry_probe=at_entry)
+        absolute_after = clock.lib.warm_clock()
+        offset_upper = clock.continuous_ticks() - absolute_after
     start, birth, exit_at, _, _, observed = timing
     entry, entry_cpu, entry_runnable, gate, resumed, leave = struct.unpack("=6Q", packet)
     seen, kernel_birth, cpu, runnable, ins, pageins, reads, faults, cow, threads = counters
@@ -220,7 +227,8 @@ def observe_entry(clock, args, env, errors, entry_files=()):
             "probe_to_gate_ms": (gate - entry) * ms, "gate_to_observer_ms": (seen - gate) * ms,
             "observed_pause_ms": (resumed - entry) * ms, "entry_instructions": ins,
             "pageins": pageins, "bytes_read": reads, "faults": faults, "cow_faults": cow}
-    row.update(pid=pid, birth_ticks=birth, entry_ticks=entry, ms_per_tick=ms)
+    row.update(pid=pid, birth_ticks=birth, entry_ticks=entry, ms_per_tick=ms,
+               continuous_minus_absolute_ticks=[offset_lower, offset_upper])
     if watched:
         row["file_pages"] = macos_file_pages.changes(before, after)
         row["page_size"] = os.sysconf("SC_PAGE_SIZE")
@@ -318,9 +326,10 @@ def measure(args, scratch, output):
              "macos": platform.mac_ver()[0], "arch": platform.machine(),
              "entry_counters": counters, "controlled_load": args.control_load, "quiet_wait": args.quiet_wait,
              "rounds": args.rounds, "pairs": args.pairs}
-    if extra_files is not None:
+    if counters:
         setup["boot_session_uuid"] = subprocess.check_output(
             ["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], text=True).strip()
+    if extra_files is not None:
         setup["entry_file_paths"] = {label: str(path) for label, path in
                                      [("sdk", common), ("executable", marked), *extra_files]}
     write(setup)
