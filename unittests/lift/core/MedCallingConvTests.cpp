@@ -6194,6 +6194,56 @@ TEST(MedTypePass, ByteSetOverACallClobberIsOneByte) {
   EXPECT_EQ(Func.ReturnType->Size, 1u);
 }
 
+TEST(MedTypePass, AnIntCallsWordReturnedPastAnAArch64RetIsFourBytes) {
+  // `bl f; ldp x29, x30, [sp], #16; ret`: f returns a 32-bit int in W0, the
+  // rest of X0 being what the call left, and the `ret` names the link
+  // register it returns to, not X0: of what X0 returns only the word is
+  // defined, whether the merge is in the return's block or the one before.
+  constexpr Arch TheArch = Arch::AArch64;
+  const TargetRegInfo &TRI = getTargetRegInfo(TheArch);
+  for (const bool Before : {false, true}) {
+    SCOPED_TRACE(Before);
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(Before ? 2 : 1);
+    for (size_t I = 0; I < Func.Blocks.size(); ++I)
+      Func.Blocks[I].Id = static_cast<int>(I);
+    if (Before) {
+      Func.Blocks[0].Succs = {1};
+      Func.Blocks[1].Preds = {0};
+    }
+    MedBlock &Call = Func.Blocks[0];
+    MedOp Invoke;
+    Invoke.Opcode = NdOp::CALL;
+    Invoke.CallSiteId = 1;
+    const MedVar Word = temp(10, 0, 4, TheArch);
+    Invoke.Output = Word;
+    Invoke.addInput(MedVar::makeConst(0x2000, 8));
+    Call.Ops.push_back(Invoke);
+    const MedVar Clobbered = reg(1, 1, 8, TRI.IntReturnReg, TheArch);
+    Func.CallClobbers.push_back({Clobbered, 1});
+    const MedVar Upper = temp(11, 0, 4, TheArch);
+    Call.Ops.push_back(
+        binary(NdOp::SUBBYTES, Upper, Clobbered, MedVar::makeConst(4, 4)));
+    Call.Ops.push_back(binary(
+        NdOp::CONCAT, reg(1, 2, 8, TRI.IntReturnReg, TheArch), Upper, Word));
+    MedBlock &Exit = Func.Blocks.back();
+    const MedVar Link = temp(12, 0, 8, TheArch);
+    Exit.Ops.push_back(
+        unary(NdOp::LOAD, Link, reg(20, 0, 8, TRI.StackPointer, TheArch)));
+    MedOp Return;
+    Return.Opcode = NdOp::RETURN;
+    Return.addInput(Link);
+    Exit.Ops.push_back(Return);
+
+    inferMedTypes(Func, TheArch);
+
+    ASSERT_TRUE(Func.ReturnType);
+    EXPECT_EQ(Func.ReturnType->Kind, NdTypeKind::Int);
+    EXPECT_EQ(Func.ReturnType->Size, 4u);
+  }
+}
+
 TEST(MedTypePass, MaskedByteMergeOverUndefinedEntryRegisterIsOneByte) {
   // `sete al; ret` merges the byte as `(RAX & ~0xFF) | zext(ZF)`.
   constexpr Arch TheArch = Arch::X64;

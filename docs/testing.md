@@ -3734,6 +3734,10 @@ EAX after the double it leaves in XMM0, so the integer remains the result.
 `MedTypePass.MergedEpiloguesReturnTheRegisterWrittenLast` (in the FP-parameter
 target) checks the same rule on MedIR and keeps a floating result beside an
 integer loop counter that a branch decides on.
+`MedTypePass.AnIntCallsWordReturnedPastAnAArch64RetIsFourBytes` (same
+target) returns, past an AArch64 `ret` that names the link register, the word
+an `int` call wrote into X0 over what it left, in the return's block and in
+the one before it: the result is four bytes.
 
 `Win64CallContract.LocalPointerQualifiersAgreeWithIndependentDefinitions`
 checks the same contract for explicit local declarations.

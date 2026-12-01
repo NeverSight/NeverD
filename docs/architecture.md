@@ -6059,6 +6059,14 @@ calls to `print` and to a drop glue whose tail calls end in
 `RawVecInner::deallocate`; the bytes above made each of those return a
 value, and `deallocate`'s tail call of `__rust_dealloc`, which returns
 nothing, a trap on the path that frees.
+Where a return's operand is the address it returns to
+(`TargetRegInfo::ReturnOperandIsValue` false: AArch64's `ret` reads the link
+register), the result is the register's last whole write or whole PHI, in the
+return's block or the single predecessors before it, not a view of it. An
+AArch64 call to an import returning `int` writes W0 and leaves the rest of X0
+as the call left it: Rust's `thread_info::set_current_info` returns what
+`pthread_mutex_unlock` returns, and so returns 32 bits instead of printing the
+upper half as unknown.
 
 A reachable branch whose arms only return distinct integer constants selects
 a result even when another path leaves the register untouched. The arms may

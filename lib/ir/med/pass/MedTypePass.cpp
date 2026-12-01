@@ -2007,14 +2007,50 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   // A path that defines only the low bytes of the result over an undefined
   // entry value (`mov al, 1; ret`) bounds it: the declared type is no wider
   // than what every path defines, as a compiler returning `bool` guarantees.
+  // What a return gives as the integer result: its operand, or where that
+  // is the address it returns to (an AArch64 `ret`, !ReturnOperandIsValue),
+  // the result register's last whole write or its PHI, in the return's block
+  // or the chain of single predecessors before it.
+  std::map<int, const MedBlock *> BlockOfId;
+  for (const auto &Blk : Func.Blocks)
+    BlockOfId.emplace(Blk.Id, &Blk);
+  const auto ReturnedInteger = [&](const MedBlock &Blk,
+                                   size_t Index) -> std::optional<MedVar> {
+    const MedOp &Return = Blk.Ops[Index];
+    if (TRI.ReturnOperandIsValue)
+      return Return.NumInputs ? std::optional<MedVar>(Return.Inputs[0])
+                              : std::nullopt;
+    std::set<int> Seen;
+    for (const MedBlock *Current = &Blk;
+         Current && Seen.insert(Current->Id).second;) {
+      for (size_t I = Current == &Blk ? Index : Current->Ops.size(); I-- > 0;) {
+        const MedVar &Out = Current->Ops[I].Output;
+        if (Out.Kind == MedVar::Reg && Out.RegOff == TRI.IntReturnReg &&
+            Out.Size >= TRI.PointerSize)
+          return Out;
+      }
+      for (const PhiNode &Phi : Current->Phis)
+        if (Phi.Output.Kind == MedVar::Reg &&
+            Phi.Output.RegOff == TRI.IntReturnReg &&
+            Phi.Output.Size >= TRI.PointerSize)
+          return Phi.Output;
+      if (Current->Preds.size() != 1 || !Current->ExceptionalPreds.empty())
+        return std::nullopt;
+      const auto Pred = BlockOfId.find(Current->Preds.front());
+      Current = Pred == BlockOfId.end() ? nullptr : Pred->second;
+    }
+    return std::nullopt;
+  };
   uint16_t DefinedCap = 0;
   for (const auto &Blk : Func.Blocks)
-    for (const auto &Op : Blk.Ops) {
-      if (Op.Opcode != NdOp::RETURN || Op.NumInputs == 0 ||
-          Op.Inputs[0].isConst() || Op.Inputs[0].Size == 0)
+    for (size_t I = 0; I < Blk.Ops.size(); ++I) {
+      if (Blk.Ops[I].Opcode != NdOp::RETURN)
         continue;
-      const uint16_t Defined = DefinedBytes(Op.Inputs[0]);
-      if (Defined != 0 && Defined < Op.Inputs[0].Size)
+      const std::optional<MedVar> Value = ReturnedInteger(Blk, I);
+      if (!Value || Value->isConst() || Value->Size == 0)
+        continue;
+      const uint16_t Defined = DefinedBytes(*Value);
+      if (Defined != 0 && Defined < Value->Size)
         DefinedCap = DefinedCap ? std::min(DefinedCap, Defined) : Defined;
     }
   if (DefinedCap) {

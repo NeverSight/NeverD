@@ -280,12 +280,12 @@ typed call argument printed.
   are generated (`void _tlv_bootstrap(void)`), so the contract belongs in
   that rule, not in them. Since bd7ea80bcb `catch_unwind::cleanup` is
   refused (its pair crosses the call) where it printed traps before.
-- AArch64 Darwin Rust probes keep about 380 placeholders each, 160 of them
-  X0 read 64 bits wide after a call to an import that returns a 32-bit
-  `int` (`(unknown & 0xFFFFFFFF00000000) | (uint32_t)result`): AAPCS64
-  leaves the upper half unspecified, so the wide read comes from width
-  inference, as `std::sys::pal::unix::stack_overflow::thread_info::
-  set_current_info` returning the import's int as `int64_t`.
+- AArch64 Darwin Rust probes keep about 365 placeholders each, about 150
+  of them X0 read 64 bits wide after a call to an import that returns a
+  32-bit `int` (`(unknown & 0xFFFFFFFF00000000) | (uint32_t)result`):
+  AAPCS64 leaves the upper half unspecified. A function returning that
+  word now returns 32 bits; the rest carry X0 whole to stores, calls and
+  joins that are no returns, where the reader's width decides.
 - Variadic calls with a real double still print the integer zeros before it
   (`lua_pushfstring(L, "%f", 0, 0, 0, 0, d)`): call recovery pads the
   integer registers so a vector argument keeps its position in the callee's
