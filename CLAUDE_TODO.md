@@ -195,12 +195,95 @@ typed call argument printed.
   compiling.
 - Spurious parameters made most of bash's call-argument placeholders:
   alignment pushes (`RegisterStep::SlotRead`) and masked AND inputs
-  (`maskedAndInputBytes`) took bash from 400 placeholders to 85. Survey what
-  makes the rest before the next rule.
+  (`maskedAndInputBytes`) took bash from 400 placeholders to 85; ANDs that
+  HighIR's demanded bits now see through (`maybeNonzeroBits`) remove more.
+  Survey what makes the rest (indirect-call arguments known on some paths
+  only, SELECT arms) before the next rule. Two causes seen in bash:
+  - an infeasible path: `sub_86360` (0x86360) enters its loop at 0x864fb
+    from 0x863e8 with RBX zeroed, so `sub $1,%rbx; jle` always leaves
+    before the `movsbl (%r9)` at 0x86504, but the entry-read summary has no
+    path-sensitive constants and makes R8 and R9 parameters; callers then
+    pass a trap (0x873E6, 0x8854B, 0x88167);
+  - a C library prototype taken by name: bash's own `glob_pattern_p`
+    (1 parameter) gets glibc's `(const char *, int)`, and its declared
+    reads make ESI an argument it never reads. Callers with nothing in ESI
+    now pass 0 for it instead of a trap, but the declaration still lists
+    the flag; decide whether a name-matched declaration may add parameters
+    a complete body never reads.
+- Register records (x86-64 struct returns in RAX:RDX), after the
+  forwarder, rewire and call-site work of 2026-11-30:
+  - a call whose 8-byte RAX output is read where the callee's record has a
+    4-byte EAX or 1-byte AL first field (D `(int, T*)` pairs, Rust
+    `(bool, T)`) is left unremodeled by `materializeRecordCallSites`, since
+    no field defines the wide read: its RDX read past the call's block stays
+    what the call clobbered. Give such a call the field's low bytes for
+    narrower views and leave only the wider read unknown;
+  - AArch64's `materializeKnownStructReturnCallSites` defines a field's
+    narrower clobber views after the field (the RETURN's high-register
+    search then finds the narrow view) and `isTailForwarder` still needs
+    the call and the RETURN adjacent; move it onto `registerRecordExtracts`
+    and `forwardingCallBefore`;
+  - a return that joins two calls' records before a stack protector's check
+    is only right where each call is remodeled at its site; a forwarder
+    whose callee has no record yet gets none from it.
+  - an indirect call's pair whose RDX a later block reads is never
+    remodeled (LowToMed collects fields in the call's block only, and
+    `materializeRecordCallSites` needs a callee with a record): LDC's
+    `TypeInfo.opEquals` compares two virtual `toString()` slices, and the
+    second slice's pointer is a trap (it was the first slice's, wrong code,
+    before the rewire fix). A scan of the blocks only the call enters (the
+    rewire's own bound) fixes it and removes 1,645 placeholders over the
+    corpus, but it exposed three things first fixed or decided: a vector
+    lane merge (`pinsrw xmm0, m, 0` after sqlite's
+    `sqlite3ResultSetOfSelect`) reads XMM0 as a field (scan integer
+    registers only past the block); Rust `Option<&[u8]>` callees
+    (gimli's `build_id`, rustc-demangle's `basic_type`) whose `None` path
+    leaves RDX as the caller had it become refused pairs (the return
+    lowering has no value for that high half; a struct whose member C
+    leaves indeterminate would say it exactly); and Darwin thread-local
+    calls (below) keep RCX/RDX in Rust's `catch_unwind::cleanup`.
+- GOT slots a RELATIVE relocation starts at a routine of the image now call
+  it (`elf_loader::recordConstantCodeSlots`), but only for `.rela.dyn`
+  RELATIVE entries: DT_RELR-packed relative relocations (`-z
+  pack-relative-relocs`) never reach `BinaryImage::Relocations`, so their
+  slots stay variables. A GLOB_DAT slot bound to a symbol the image defines
+  (an interposable export) stays a variable too.
+- bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
+  functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
+  compiler-runtime double-word list does not cover, and is refused.
+- Darwin thread-local reads call through the variable's descriptor
+  (`lea rdi, [desc]; call *(%rdi)`). The thunk field is bound to
+  `_tlv_bootstrap`, which dyld replaces with `tlv_get_addr`: it returns the
+  variable's address in RAX and keeps every other register (LLVM's
+  `TLSCall_64` defines RAX and EFLAGS only). NeverD takes the call for an
+  import declared `void _tlv_bootstrap(void)` that clobbers the caller-saved
+  registers, so the load through RAX is a trap (Rust darwin `default_hook`)
+  and values held in RCX/RDX across the call are lost (Rust's
+  `catch_unwind::cleanup` returns `__rust_panic_cleanup`'s pair across one).
+  Needs: the Mach-O loader names the descriptors' thunk slots (section type
+  `S_THREAD_LOCAL_VARIABLES`, 24-byte descriptors), the call keeps every
+  register but RAX (`MedOp::PreservesCallerSaved`, as the stack probes and
+  x86 cookie checks), and RAX stays its pointer result, rendered best as the
+  address of a `__thread` variable. Marking the call preserving alone would
+  make a later RAX read see its value before the call: wrong code.
+- Variadic calls with a real double still print the integer zeros before it
+  (`lua_pushfstring(L, "%f", 0, 0, 0, 0, d)`): call recovery pads the
+  integer registers so a vector argument keeps its position in the callee's
+  parameter list, and HighC's C call cannot tell the padding from an
+  argument zero. Record the number of integer registers the call sets, as
+  AL's count is (`HighExpr::VariadicVectorCount`).
 - An unread frame store of an argument register counts as a read unless it
   is at the stack pointer (the alignment-push rule): an unoptimized spill of
   an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps
   that parameter, as do spills narrower than the register.
+- Guards without a failing test: `elf_loader::recordConstantCodeSlots`'
+  RELATIVE type check, its one-relocation-per-slot check and its function
+  entry check (a GLOB_DAT slot of a defined function would print as a
+  direct call either way); the rewire's single-predecessor bound in
+  `modelCallStructReturn`, which the cross-block scan above would share;
+  HighIR's structural equality of calls comparing their AL counts
+  (`HighExpr::VariadicVectorCount`), which keeps a merged call from passing
+  another's padding.
 - Guards of `31c8052928`/`6113026ba9` without a failing test:
   `promoteFloatReturnsByCallers`' argument reads exclude variadic image
   functions, unknown imports and indirect calls; `lowerReturn`'s clobber

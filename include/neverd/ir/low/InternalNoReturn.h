@@ -55,11 +55,10 @@ public:
   /// in a
   /// __fastfail stub or a routine that ends in a loop. Otherwise without such
   /// a range, past limits::kMaxNoReturnScreenBytes, or where a byte does not
-  /// decode, the function may return. Where the user states of some function
-  /// that it never returns, also true when each
-  /// return in that range follows a call that cannot come back
-  /// (returnsFollowStatedCalls): the function still holds its return,
-  /// although no path reaches it.  Memoized.
+  /// decode, the function may return. Also true when each return in that
+  /// range follows a call that cannot come back (returnsFollowNoReturnCalls):
+  /// the function still holds its return, although no path reaches it.
+  /// Memoized.
   bool mayNeverReturn(va_t Target) const override;
 
   /// Begin another run against the same immutable inputs, preserving this
@@ -125,11 +124,11 @@ private:
   /// the nearest call before it in straight-line code with nothing else
   /// branching in between, a call into a function that cannot come back
   /// (cannotComeBack).  Memoized.
-  bool returnsFollowStatedCalls(va_t Target, unsigned Levels) const;
-  /// Whether a call from \p Caller to \p Callee cannot come back because of
-  /// what the user states: \p Callee is stated never to return, or within
-  /// \p Levels further calls its returns follow such calls, or it holds no
-  /// return and calls or jumps to such a function.
+  bool returnsFollowNoReturnCalls(va_t Target, unsigned Levels) const;
+  /// Whether a call from \p Caller to \p Callee cannot come back: \p Callee
+  /// is stated or known by name never to return, or within \p Levels further
+  /// calls its returns follow such calls, or it holds no return and calls or
+  /// jumps to such a function.
   bool cannotComeBack(va_t Callee, va_t Caller, unsigned Levels) const;
 
   const BinaryImage &Img;
@@ -142,7 +141,7 @@ private:
   mutable std::map<va_t, bool> Screens;
   mutable std::map<va_t, std::vector<ScreenedInstruction>> Instructions;
   mutable std::map<va_t, ScreenedTransfers> Transfers;
-  mutable std::map<std::pair<va_t, unsigned>, bool> StatedCalls;
+  mutable std::map<std::pair<va_t, unsigned>, bool> FollowedCalls;
 };
 
 } // namespace neverd

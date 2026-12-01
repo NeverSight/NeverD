@@ -1898,6 +1898,11 @@ HighCWriter::vaStartCallOperands(const HighExpr &E, const HighFunc &Callee,
       Kind.pop_back();
   };
   const size_t IntegerSlots = Integers.size(), VectorSlots = Vectors.size();
+  // Nor does one past the count the call loads (AL): call recovery keeps
+  // its place, zero, only for a callee whose parameters take each in turn.
+  if (E.VariadicVectorCount >= 0 &&
+      Vectors.size() > static_cast<size_t>(E.VariadicVectorCount))
+    Vectors.resize(static_cast<size_t>(E.VariadicVectorCount));
   Trim(Integers);
   Trim(Vectors);
   // A scalar argument goes on the stack only once its kind's registers are
@@ -2381,8 +2386,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           return Render("(", " + ");
         case ppc::VMXOperation::Sub:
           return Render("(", " - ");
+        case ppc::VMXOperation::SMin:
         case ppc::VMXOperation::UMin:
           return Render("__builtin_elementwise_min(", ", ");
+        case ppc::VMXOperation::SMax:
         case ppc::VMXOperation::UMax:
           return Render("__builtin_elementwise_max(", ", ");
         case ppc::VMXOperation::And:
@@ -2403,10 +2410,12 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         }
         llvm_unreachable("unknown VMX binary operation");
       };
-      if (Form->LaneBytes == 1)
+      const bool Signed = Form->Operation == ppc::VMXOperation::SMin ||
+                          Form->Operation == ppc::VMXOperation::SMax;
+      if (Form->LaneBytes == 1 && !Signed)
         return Binary(Bytes);
       return "__builtin_bit_cast(" + Bytes + ", " +
-             Binary(typeToC(ppc::vmxVectorType(Form->LaneBytes))) + ")";
+             Binary(typeToC(ppc::vmxVectorType(Form->LaneBytes, Signed))) + ")";
     }
     if (E.IntrinsicId == Intrinsic::RISCVFloating ||
         E.IntrinsicId == Intrinsic::RISCVFPControl) {
@@ -2862,6 +2871,20 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     });
     return Reads;
   };
+  // Whether \p Param arrives in a register that also returns an integer: a
+  // callee that leaves it alone hands the argument back as part of a
+  // result its caller may read (an ARM32 callee returning R1 as passed).
+  const auto CarriesAResult = [&](const HighParam &Param) {
+    if (Param.RegOff == kNoParamReg)
+      return false;
+    const auto &TRI = getTargetRegInfo(Opts.TheArch);
+    const uint16_t Size =
+        Param.Type && Param.Type->Size ? Param.Type->Size : TRI.PointerSize;
+    const uint64_t Wide = TRI.findWideReg(Param.RegOff, Size).first;
+    return llvm::any_of(TRI.IntReturnRegs, [&](uint64_t Register) {
+      return TRI.findWideReg(Register, TRI.PointerSize).first == Wide;
+    });
+  };
   // An argument that is only available on some paths: where its text starts
   // and the flag that says so.
   size_t DeferredBegin = 0;
@@ -2918,9 +2941,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     // A variadic callee saves an argument register the call never set, and
     // va_arg reads no more arguments than a caller passes: no defined run
     // observes it, and it passes as zero.  So does a declared parameter the
-    // callee's code never reads (unreadDeclaredParams).
+    // callee's code never reads (unreadDeclaredParams), and any parameter
+    // its converted code never names: bash's own glob_pattern_p takes the
+    // quote flag of glibc's declaration and never reads it.
     if (Defined && isUnknownCallOperand(Op) &&
-        (Defined->IsVariadic || I >= emittedParamIndices(*Defined).size())) {
+        (Defined->IsVariadic || I >= emittedParamIndices(*Defined).size() ||
+         (!RecordCall && Defined->ConversionFailure.empty() &&
+          !Defined->AnalysisOnly && Source < Defined->Params.size() &&
+          !isMeaningfulEntryRegister(Op) &&
+          !CarriesAResult(Defined->Params[Source]) &&
+          !ReadsParameter(*Defined, Source)))) {
       Missing = HighExpr::makeConst(
           0, Op->Type && Op->Type->Size ? Op->Type->Size : 8);
       Op = Missing.get();
@@ -4013,6 +4043,19 @@ std::optional<FunctionSym> HighCWriter::debugCallee(const HighExpr &E) const {
   if (auto It = DebugExternSigs.find(Name); It != DebugExternSigs.end())
     return It->second;
   return std::nullopt;
+}
+
+bool HighCWriter::isMeaningfulEntryRegister(const HighExpr *Op) const {
+  const HighExpr *Inner = Op ? peelIntegerViewOps(Op) : nullptr;
+  if (!Inner)
+    Inner = Op;
+  if (!Inner || Inner->Kind != ExprKind::Var ||
+      Inner->Var.Kind != MedVar::Reg || Inner->Var.SSAVer != 0)
+    return false;
+  const auto &TRI = getTargetRegInfo(Opts.TheArch);
+  return (TRI.isLinkRegister(Inner->Var.RegOff) &&
+          Inner->Var.Size == TRI.addressRegisterBytes()) ||
+         isPlatformRegisterEntry(*Inner) || isCallerFrameEntry(*Inner);
 }
 
 template <typename UnknownOnlyFn>

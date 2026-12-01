@@ -247,6 +247,45 @@ A/B with identical output.
    thread for a visible part of the short libstdc++ runs. Entry: a latency
    target for opening small images.
 
+## Whole-image census (2026-11-30)
+
+Per-function laps of every stage on libsqlite3, an inlined SQLite program and
+capstone at `origin/dev` 6113026ba9 (`methodology.md` § 3 gives the method and
+what it showed about the flat cost). These are the items with growth or with
+a thread held; each still needs its own same-base A/B.
+
+1. **HighIR dead-code cleanup reruns.** `reduceLateGotos` runs
+   `eliminateDeadStmts` again after each phase that rewrote: 2.45 runs per
+   function, five to six on large ones, 16% to 17% of CPU on all three inputs.
+   Half the reruns change the body, through five of the 45 steps (expression
+   simplification, iterative DCE, unreachable code, PHI copies, scoped copy
+   propagation). The steps that almost never fire in a rerun (demanded bytes,
+   private-frame load forwarding, pre-DCE, prologue stripping, renaming) are
+   about half of a run's cost, and none has a cheap precondition that proves
+   it idle: demanded bytes projects any definition whose readers want part of
+   it. Entry: a per-step argument that a control-flow rewrite cannot change
+   the step's answer, with a planted defect for each.
+2. **Steps that hold one thread** in a whole-image run on six threads (the
+   SQLite program, seconds of a 13 s run, from a one-thread sampling
+   profile): call-ABI recovery 0.9 (each function reads the arities the
+   earlier ones settled), image objects 0.5, includes 0.4, memory types 0.3,
+   record definitions 0.3, forward declarations 0.2. Each of the writer's
+   walks every statement of every function into writer state; item 1 of the
+   profiled hotspots below states the ordering constraint. Read such a step
+   from a one-thread profile or from sample counts: the sampler's timer
+   follows the process's CPU time, so while several threads run it drops
+   samples and a six-thread profile overstates the share of serial steps.
+3. **A typed unit renders twice.** The first rendering finds the records the
+   code reads members of through others, and the second declares them: about
+   a tenth of capstone's CPU. Entry: a way to learn those records without
+   the first rendering's text, or a proof of which definitions' text the
+   added records cannot change.
+4. **`observeSourceImageBytes`**: 4% to 5% on every input, six times more per
+   instruction on large functions.
+5. **Memory.** A whole-image decompile of a 7.5 MB program (9,300
+   functions) peaks at 6.8 GB, since every stage keeps every function's IR
+   until the unit is written. Larger programs were not measured.
+
 ## x87 call proofs (capstone LLVM C, 2026-11-18)
 
 About a quarter of a whole-unit `decompile --llvm` of capstone (x64 ELF,

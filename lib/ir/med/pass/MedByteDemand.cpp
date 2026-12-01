@@ -309,11 +309,11 @@ void MedByteDemand::need(const MedVar &Value, MedByteMask Bytes) {
   }
 }
 
-void MedByteDemand::handBack(const MedVar &Value) {
+void MedByteDemand::handBack(const MedVar &Value, uint16_t Bytes) {
   if (Value.isConst())
     return;
   use(Value);
-  Returns.push_back(Value);
+  Returns.push_back({Value, Bytes});
 }
 
 bool MedByteDemand::handsBack(const MedVar &Value) const {
@@ -326,7 +326,7 @@ void MedByteDemand::settle() {
   // that merge it and the views of it a return reads; any other value is
   // one the function computes, read whole.
   while (!Returns.empty()) {
-    const MedVar Value = Returns.back();
+    const auto [Value, Bytes] = Returns.back();
     Returns.pop_back();
     if (Value.isConst())
       continue;
@@ -337,7 +337,7 @@ void MedByteDemand::settle() {
     if (const PhiNode *Phi = Nodes[At].Phi) {
       for (const auto &[Predecessor, Arm] : Phi->Args) {
         (void)Predecessor;
-        Returns.push_back(Arm);
+        Returns.push_back({Arm, Bytes});
       }
       continue;
     }
@@ -351,9 +351,10 @@ void MedByteDemand::settle() {
         (Op->Opcode == NdOp::SUBBYTES && Op->NumInputs == 2 &&
          Op->Inputs[1].isConst() && Op->Inputs[1].ConstVal == 0);
     if (View && !medReadsInputsWhole(*Op))
-      Returns.push_back(Op->Inputs[0]);
+      Returns.push_back({Op->Inputs[0], Bytes});
     else if (Op->Opcode != NdOp::CALL && Op->Opcode != NdOp::INDIR_CALL)
-      need(Value, medBytesOf(Value));
+      need(Value, Bytes && Bytes < Value.Size ? (MedByteMask(1) << Bytes) - 1
+                                              : medBytesOf(Value));
   }
   const auto Seen = [&](const MedVar &Value) {
     return Value.Kind == MedVar::Temp ||

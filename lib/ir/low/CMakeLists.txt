@@ -9,6 +9,7 @@ add_neverd_component_library(NeverDIRLowValidation
   SEHRuntimeMemory.cpp
   SEHEstablisherFrame.cpp
   X86/SEHFrameCRTControl.cpp
+  X86/StackClashProbeLoopX86.cpp
   X86/SEHFrameFormat.cpp
   Windows/SEHScalarFormat.cpp
   Windows/SEHImageFormat.cpp
@@ -124,6 +125,7 @@ add_neverd_component_library(NeverDIRLow
   AArch64/SEHLocalUnwindAArch64.cpp
   ARM/SEHLocalUnwindARM.cpp
   X86/CFGBuilderX86GetPc.cpp
+  X86/CFGBuilderX86ConstantSlots.cpp
   X86/CFGBuilderX86GuardDispatch.cpp
   X86/CFGBuilderX86PLT.cpp
   CallRegisterEffects.cpp

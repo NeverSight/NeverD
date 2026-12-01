@@ -275,6 +275,42 @@ bool recordRuntimeCallableRelocation(uint32_t RelocType, va_t Slot,
   return false;
 }
 
+bool isRelativeRelocation(Arch Target, uint32_t RelocType) {
+#define NEVERD_ELF_RELATIVE(TargetArch, Kind)                                  \
+  if (Target == Arch::TargetArch && RelocType == Kind)                         \
+    return true;
+#include "ELFDynamicRelocations.def"
+  return false;
+}
+
+void recordConstantCodeSlots(BinaryImage &Img) {
+  if (Img.IsRelocatable)
+    return;
+  // A slot that another relocation also names, one by symbol in particular,
+  // holds whatever the dynamic linker binds there last.
+  std::map<va_t, unsigned> Relocations;
+  for (const RelocationEntry &Relocation : Img.Relocations)
+    ++Relocations[Relocation.Address];
+  const unsigned Width = Img.getPointerSize();
+  for (const RelocationEntry &Relocation : Img.Relocations) {
+    const va_t Slot = Relocation.Address;
+    if (!isRelativeRelocation(Img.Arch, Relocation.Type) ||
+        Relocations[Slot] != 1 || !Img.readOnlyAfterRelocations(Slot, Width))
+      continue;
+    // The loader wrote the relocated address there
+    // (applyDynamicRelativeRelocations).
+    const uint8_t *Bytes = Img.readVA(Slot, Width);
+    if (!Bytes)
+      continue;
+    const va_t Target = normalizeCodeAddress(
+        static_cast<va_t>(
+            readPtr(Bytes, Img.is64Bit(), archLittleEndian(Img.Arch))),
+        Img.Arch, Img.Mode);
+    if (Img.hasAuthenticatedFunctionEntryAt(Target))
+      Img.ConstantCodeSlots.emplace(Slot, Target);
+  }
+}
+
 bool isAbsoluteSymbolRelocation(Arch Target, uint32_t Type) {
 #define NEVERD_ELF_ABSOLUTE_SYMBOL(ISA, Reloc)                                 \
   if (Target == Arch::ISA && Type == llvm::ELF::Reloc)                         \

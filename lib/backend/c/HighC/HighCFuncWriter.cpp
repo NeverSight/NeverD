@@ -43,6 +43,7 @@
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
@@ -396,13 +397,24 @@ TypeRef HighCWriter::declaredFunctionReturnType(const HighFunc &Func) const {
 }
 
 void HighCWriter::prepareFunctionReturns(std::vector<HighFunc> &Funcs) const {
-  for (HighFunc &Func : Funcs) {
+  // The declared types come from the debug context, on this thread. What a
+  // void function's body then needs reads and writes that function alone.
+  std::vector<TypeRef> DeclaredTypes(Funcs.size());
+  std::vector<bool> ReturnsNothing(Funcs.size());
+  for (size_t I = 0; I < Funcs.size(); ++I) {
+    HighFunc &Func = Funcs[I];
     const TypeRef Declared = declaredFunctionReturnType(Func);
     if (Declared)
       Func.ReturnType = Declared;
-    if (Declared ? Declared->Kind != NdTypeKind::Void
-                 : !analyzeVoidReturn(Func))
-      continue;
+    DeclaredTypes[I] = Declared;
+    ReturnsNothing[I] =
+        Declared ? Declared->Kind == NdTypeKind::Void : analyzeVoidReturn(Func);
+  }
+  const auto PrepareBody = [&](size_t Index) {
+    if (!ReturnsNothing[Index])
+      return;
+    HighFunc &Func = Funcs[Index];
+    const TypeRef &Declared = DeclaredTypes[Index];
 
     // A discarded result is not a discarded evaluation. Materialize effects
     // at the original return before liveness and frame analysis, so their
@@ -447,7 +459,21 @@ void HighCWriter::prepareFunctionReturns(std::vector<HighFunc> &Funcs) const {
     // reused local dead. Reuse the source graph's per-definition proof before
     // unknown-value transport gives those dead PHI inputs availability flags.
     eliminateHighDeadPhiCopies(Func);
+  };
+  if (Funcs.size() < limits::kMinParallelCFunctionDefinitions ||
+      workerThreadCount() < 2) {
+    for (size_t I = 0; I < Funcs.size(); ++I)
+      PrepareBody(I);
+    return;
   }
+  std::vector<uint64_t> Weight(Funcs.size(), 0);
+  for (size_t I = 0; I < Funcs.size(); ++I)
+    if (ReturnsNothing[I])
+      walkStmts(Funcs[I].Body, [&](const HighStmt &) { ++Weight[I]; });
+  parallelForEachWeighted(Weight, [&](auto Claim, size_t Total) {
+    for (size_t I = Claim(); I < Total; I = Claim())
+      PrepareBody(I);
+  });
 }
 
 bool HighCWriter::highIRIncludesIndirectReturn(const HighFunc &Func,

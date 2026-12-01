@@ -766,11 +766,14 @@ mergedLowWrite(const std::map<std::pair<int, int>, const MedOp *> &Defs,
 }
 
 /// The defined low bytes of an x86 sub-register write merged into its wide
-/// register: the low bytes come from Narrow and the rest from Old.  nullopt
-/// for any other definition.
-static std::optional<uint16_t> definedMergedLowBytes(
-    const std::map<std::pair<int, int>, const MedOp *> &Defs, const MedOp &D,
-    uint16_t Size, llvm::function_ref<uint16_t(const MedVar &)> DefinedBytes) {
+/// register: the low bytes come from Narrow and the rest from Old, unless Old
+/// is what a call left as its integer result (\p CallResult).  nullopt for
+/// any other definition.
+static std::optional<uint16_t>
+definedMergedLowBytes(const std::map<std::pair<int, int>, const MedOp *> &Defs,
+                      const MedOp &D, uint16_t Size,
+                      llvm::function_ref<uint16_t(const MedVar &)> DefinedBytes,
+                      llvm::function_ref<bool(const MedVar &)> CallResult) {
   const std::optional<MergedLowWrite> Merge = mergedLowWrite(Defs, D, Size);
   if (!Merge)
     return std::nullopt;
@@ -778,7 +781,7 @@ static std::optional<uint16_t> definedMergedLowBytes(
       Merge->Narrow.isConst()
           ? Merge->Low
           : std::min(DefinedBytes(Merge->Narrow), Merge->Low);
-  if (NarrowDefined < Merge->Low)
+  if (NarrowDefined < Merge->Low || CallResult(Merge->Old))
     return NarrowDefined;
   const uint16_t OldDefined = DefinedBytes(Merge->Old);
   return OldDefined > Merge->Low ? std::min(OldDefined, Size) : Merge->Low;
@@ -950,6 +953,52 @@ class DefinedLowBytes {
     }
   }
 
+  /// Whether \p V is what a call left as its integer result, or bytes of
+  /// it, on every path: the upper bytes a write of the low ones keeps after
+  /// `call g; mov al, 1; ret` are no bytes the function defines, whatever g
+  /// returns.
+  bool callResult(const MedVar &V) const {
+    std::set<Key> Seen;
+    std::vector<MedVar> Work{V};
+    bool Called = false;
+    while (!Work.empty()) {
+      const MedVar Value = Work.back();
+      Work.pop_back();
+      if (Value.isConst() || Value.Kind == MedVar::Unspecified)
+        return false;
+      const Key K{Value.Id, Value.SSAVer};
+      if (!Seen.insert(K).second)
+        continue;
+      if (Seen.size() > ::neverd::limits::ir::kMedTypeCallResultValues)
+        return false;
+      if (const auto P = Phis.find(K); P != Phis.end()) {
+        if (P->second->ExceptionalEntry)
+          return false;
+        for (const auto &[Pred, Arg] : P->second->Args)
+          Work.push_back(Arg);
+        continue;
+      }
+      const auto D = Defs.find(K);
+      if (D == Defs.end())
+        return false;
+      const MedOp &Op = *D->second;
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        if (Op.Output.Kind != MedVar::Reg ||
+            Op.Output.RegOff != TRI.IntReturnReg)
+          return false;
+        Called = true;
+        continue;
+      }
+      if ((Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::SUBBYTES) ||
+          !Op.NumInputs)
+        return false;
+      Work.push_back(Op.Inputs[0]);
+    }
+    // A cycle that reaches no call, as the entry value's copy of itself, is
+    // no result.
+    return Called;
+  }
+
   uint16_t evaluate(const MedVar &Value) const {
     const Key K{Value.Id, Value.SSAVer};
     if (const auto C = Clobbers.find(K); C != Clobbers.end())
@@ -984,7 +1033,9 @@ class DefinedLowBytes {
     if (Op.Opcode == NdOp::CONCAT && Op.NumInputs == 2 &&
         Op.Inputs[0].Size + Op.Inputs[1].Size == Value.Size) {
       const uint16_t Low = (*this)(Op.Inputs[1]);
-      return Low < Op.Inputs[1].Size ? Low : Low + (*this)(Op.Inputs[0]);
+      return Low < Op.Inputs[1].Size || callResult(Op.Inputs[0])
+                 ? Low
+                 : Low + (*this)(Op.Inputs[0]);
     }
     if (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
         Op.Inputs[1].isConst()) {
@@ -997,7 +1048,8 @@ class DefinedLowBytes {
     if (Op.Opcode == NdOp::SELECT && Op.NumInputs == 3)
       return std::min((*this)(Op.Inputs[1]), (*this)(Op.Inputs[2]));
     if (const auto Merged = definedMergedLowBytes(
-            Defs, Op, Value.Size, [&](const MedVar &V) { return (*this)(V); }))
+            Defs, Op, Value.Size, [&](const MedVar &V) { return (*this)(V); },
+            [&](const MedVar &V) { return callResult(V); }))
       return *Merged;
     // A bitwise operation computes each byte from the same byte of its
     // operands: its low bytes are defined as far as both of theirs are.
@@ -1967,7 +2019,7 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
     }
   if (DefinedCap) {
     const uint16_t Cap = DefinedCap >= 4 ? 4 : DefinedCap >= 2 ? 2 : 1;
-    if (!IntSize || Cap < IntSize) {
+    if (!IntSize || Cap <= IntSize) {
       IntSize = Cap;
       DefinedReturnBytes = Cap;
     }

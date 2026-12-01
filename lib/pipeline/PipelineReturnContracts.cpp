@@ -340,7 +340,7 @@ FunctionFacts collectFacts(const MedFunc &Func, const TargetRegInfo &TRI,
         Facts.Returns.push_back({&Block, Returned});
         // classify sees through the views MedByteDemand::handBack follows.
         if (Returned)
-          Demand.handBack(*Returned);
+          Demand.handBack(*Returned, Func.DefinedReturnBytes);
         continue;
       }
       Demand.define(Op);

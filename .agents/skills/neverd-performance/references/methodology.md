@@ -1,6 +1,6 @@
 # Performance: method
 
-Basis: work on `origin/dev` between 2026-10-27 and 2026-11-12. `SKILL.md` says
+Basis: work on `origin/dev` between 2026-10-27 and 2026-11-30. `SKILL.md` says
 what fast code looks like and how one A/B is run. This file is the order of
 work that produced the speedups cited here, and the mistakes that cost the
 most time. Each step is an instruction, its reason and the case it comes from.
@@ -91,6 +91,23 @@ most time. Each step is an instruction, its reason and the case it comes from.
   cost 33 to 54 ms until its preparation moved to the worker's idle time; it
   then cost 1.2 to 2.2 ms. A first visit, a revisit answered from the kept
   render (0.55 ms) and an edit are three requests with three bars.
+- **When the target is far below what the pipeline costs, find out what kind
+  of gap it is before ranking hotspots.** Time each stage per function,
+  bucket the functions by machine instructions, and count how often each
+  function passes each stage. On three inputs the stages ran once per
+  function, except the HighIR cleanup (2.45 times) and the CFG build (1.26),
+  no pass took more than 3% of CPU, and functions of 17 to 64 instructions
+  already cost about 95 microseconds per instruction, against 2 to decode
+  and lift one; larger functions cost two to four times more. So making every
+  super-linear pass linear was worth 1.7x of CPU, and the rest is the
+  pipeline's shape: several hundred whole-function passes over heavy nodes,
+  which no hotspot fix removes. Say that before starting on the first profile
+  line, and take the exact fixes from the growth column, not from the
+  self-time list.
+- A lap after every top-level statement of each stage's driver, keyed by
+  function, gives that table for the whole pipeline from one instrumented
+  build. A wall-clock lap around whole-module steps, read at six threads
+  against one, lists the steps that stay on one thread.
 
 ## 4. Look for the growth before the constant
 
@@ -121,6 +138,24 @@ most time. Each step is an instruction, its reason and the case it comes from.
 - **Then the constant.** Reading strings only from the byte runs that can hold
   one took a kernel image's string scan from 260 ms to 41 ms on one thread
   and 9.5 ms on eight (`e75c37d2bc`).
+- **A proof that fails at its budget is the dearest answer, and whoever asks
+  again pays for it again.** The stack-offset proof kept a join it proved for
+  the next query and nothing for one it could not prove. In a function built
+  around one large loop about two thousand load and store addresses each ran
+  the same failing proof to the per-query step limit, and seven passes asked
+  again: 625 million steps in one program's decompile, 12% of its CPU, 41
+  million once a failure is kept (`52ba72623b`). Count the steps of failed
+  and of successful queries apart before reading the proof's code.
+- **An index rebuilt after every change it serves costs its walk once per
+  change.** The fold of sibling skip guards asked whether a statement outside
+  the erased range reads a value. It answered from an index of the reader
+  statements, built by a walk of the function and built again after each
+  fold, since an erase moves the statements the index points at: 1,380 walks
+  over 8.3 million statements in one program's decompile, 3.4% of its CPU.
+  The question needed how many statements read the value, not which. Counts
+  follow an erase by subtraction, so one walk serves a whole pass
+  (`1ee8b3ffa7`): 0.7% of the CPU. When an index holds pointers only to answer
+  how many, keep the number.
 - **Ask whether a failing analysis could change its answer.** Module
   jump-table arbitration ran out of its budgets on every large image, and its
   failure protects every code-pointer slot and lifts every function again.
@@ -172,6 +207,14 @@ most time. Each step is an instruction, its reason and the case it comes from.
   run the saved input through the CLI: on 2026-11-12 that found in minutes one
   cause behind sixteen failing round trips (`984dbf8e70`) that had been filed
   under a guessed cause.
+- **Price the cheap versions of a lever first.** Before failures of the
+  stack-offset proof were kept with their conditions, three cheaper levers
+  were measured on the input that showed the cost: refusing values that
+  cannot derive from the stack pointer (those queries already failed in three
+  steps: 0.05% of the steps), keeping only failures that ended inside the step
+  limit (2.5%: the dear ones are exactly those that run out), and sharing one
+  proof between the passes that ask for the same frame accesses (the passes
+  rewrite the body in between). None was built.
 - **Experiment switches never ship.** A bundling step should refuse an engine
   that still contains one.
 - **Record the levers that failed, with their numbers.** ThinLTO, another
@@ -286,6 +329,34 @@ claim. [LLVM change and measurements](https://github.com/NeverSight/llvm-project
   runs of the unchanged build differed in the same lines: parallel C emission
   numbered those labels per worker thread (`11e29f6e8a`). An identity claim
   needs a base that matches itself.
+- **Keep a failure only for a query that starts the same proof, and record
+  what the proof looked at instead of arguing what it could look at.** A
+  join's failed proof depends on the query through the depth it starts at,
+  the steps it has left and those of the query's own definitions, still
+  active above the join, that the proof happens to meet. The kept failure
+  holds the depth, whether it ran out of steps and from how many, and the
+  definitions it looked at; a later query takes it only at the same depth,
+  with the same active ones among those definitions and, for a proof that ran
+  out, no more steps left. Two looser rules left every corpus output
+  identical and were still wrong: a query's own active chain makes a revisit
+  cheaper, so a proof that ran out for one query can finish for another
+  (`52ba72623b`).
+- **For a memo inside a prover, the oracle is the prover without history.**
+  That change's test generates graphs (joins, copies, displacements, masks,
+  wide containers, runs of shared and of nested joins up to both limits of a
+  query) and requires a batch, in both orders, to answer each query as a
+  separate proof does; 2.4 million such graphs were run before it landed, and
+  600 stay in the suite. One defect planted per reuse condition and per
+  recording site must fail a test: two of eight were first caught only by the
+  generated graphs, and each then got a case of its own.
+- **Check a kept summary against its own recount, not only against the
+  output.** For the reader counts above, a build that also asked a walk of
+  the function each question and recounted after each fold ran the corpus:
+  54,264 questions and 12,570 folds agreed. Of six planted defects, tests
+  caught five. The sixth, keeping what a rewritten guard read before, changed
+  no output anywhere, because the merged guard still reads those values; only
+  the recount found it. Bookkeeping that cannot change an answer today still
+  has to equal the recount (`1ee8b3ffa7`).
 - **Prove the tests can see a wrong fast path.** Plant a small defect in it,
   such as a bound off by one or a dropped invalidation, and require a test or
   the differential fuzzer to fail. Eight plants were all caught for the name

@@ -476,7 +476,8 @@ struct SpecializationOptions {
   /// 0xffbf without DAZ, or 0xffff with DAZ. Entry state is arbitrary within
   /// that mask, never a default control word. Every load/write must prove its
   /// reserved bits clear. Memory stores and other floating-point operations
-  /// remain unsupported; source and native proofs lack this state contract.
+  /// remain unsupported. The separate machine-region V4 source interface
+  /// supplies explicit scalar state; native proof still lacks this contract.
   std::optional<uint32_t> X64MXCSRMask;
   /// Raw-only environment domain: these exact ordinary named PE imports have
   /// stable loader bindings, and their callees neither return nor reenter this
@@ -496,6 +497,8 @@ struct SpecializationOptions {
   /// EntryFrameBounds; excludes restored-return, unchecked return-slot and
   /// terminal-import contracts. The invocation remains a physical raw event.
   /// Ordinary proof, execution and source APIs reject even unused declarations.
+  /// The checked x64 machine-region V4 source has a separate opt-in callback
+  /// contract for this event; it does not supply a callee implementation.
   std::vector<SpecializationX64ReturningCall> X64ReturningCalls;
   /// Raw-only supplemental code domain. Requires explicit nonfaulting,
   /// CET-disabled x64 state and an eight-byte entry RSP root. Ordinary domains

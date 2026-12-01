@@ -303,6 +303,54 @@ bool forwardsRegisterResults(const MedOp &Call, const MedOp &Return) {
          Call.Addr == Return.Addr;
 }
 
+std::optional<std::pair<size_t, size_t>>
+forwardingCallBefore(const MedFunc &MF, size_t ReturnBlock, size_t ReturnOp,
+                     const std::vector<MedReturnReg> &Fields) {
+  const MedOp &Return = MF.Blocks[ReturnBlock].Ops[ReturnOp];
+  if (Return.Opcode != NdOp::RETURN)
+    return std::nullopt;
+  const auto WritesField = [&](const MedVar &Out) {
+    return Out.Kind == MedVar::Reg && Out.Size &&
+           llvm::any_of(Fields, [&](const MedReturnReg &Field) {
+             const uint64_t Bytes = Field.Size ? Field.Size : 8;
+             return Out.RegOff < Field.RegOff + Bytes &&
+                    Field.RegOff < Out.RegOff + Out.Size;
+           });
+  };
+  size_t Block = ReturnBlock, Op = ReturnOp;
+  for (int Steps = 0;;) {
+    const MedBlock &Current = MF.Blocks[Block];
+    while (Op > 0) {
+      const MedOp &Prior = Current.Ops[--Op];
+      if (Prior.Opcode == NdOp::CALL || Prior.Opcode == NdOp::INDIR_CALL) {
+        // Past the operation just before the RETURN, the call must leave the
+        // very value the RETURN reads.
+        const bool Adjacent = Block == ReturnBlock && Op + 1 == ReturnOp;
+        if (forwardsRegisterResults(Prior, Return) &&
+            (Adjacent || (Return.Inputs[0].Id == Prior.Output.Id &&
+                          Return.Inputs[0].SSAVer == Prior.Output.SSAVer)))
+          return std::pair{Block, Op};
+        return std::nullopt;
+      }
+      if (WritesField(Prior.Output) ||
+          ++Steps >= ::neverd::limits::pipeline::kStructReturnForwarderScanOps)
+        return std::nullopt;
+    }
+    if (Current.Preds.size() != 1 || !Current.ExceptionalPreds.empty() ||
+        llvm::any_of(Current.Phis, [&](const PhiNode &Phi) {
+          return WritesField(Phi.Output);
+        }))
+      return std::nullopt;
+    const auto Pred = llvm::find_if(MF.Blocks, [&](const MedBlock &B) {
+      return B.Id == Current.Preds.front();
+    });
+    if (Pred == MF.Blocks.end())
+      return std::nullopt;
+    Block = static_cast<size_t>(Pred - MF.Blocks.begin());
+    Op = Pred->Ops.size();
+  }
+}
+
 MedFunc *forwardingCallee(const BinaryImage &Img, const PipelineResult &Result,
                           const std::map<va_t, MedFunc *> &ByEntry,
                           const MedOp &Call, bool *ThroughImport) {
@@ -375,13 +423,15 @@ void propagateStructReturnForwarderShapes(const BinaryImage &Img,
       for (auto &MF : Result.MedFuncs) {
         if (MF.MultiReturn.size() < 2)
           continue;
-        for (const auto &Blk : MF.Blocks) {
+        for (size_t B = 0; B < MF.Blocks.size(); ++B) {
           bool Found = false;
-          for (size_t I = 0; I + 1 < Blk.Ops.size(); ++I) {
-            const auto &Op = Blk.Ops[I];
-            const auto &Ret = Blk.Ops[I + 1];
-            if (!forwardsRegisterResults(Op, Ret) || !Op.NumInputs ||
-                !Op.Inputs[0].isConst())
+          for (size_t R = 0; R < MF.Blocks[B].Ops.size(); ++R) {
+            const auto Forwarded =
+                forwardingCallBefore(MF, B, R, MF.MultiReturn);
+            if (!Forwarded)
+              continue;
+            const auto &Op = MF.Blocks[Forwarded->first].Ops[Forwarded->second];
+            if (!Op.NumInputs || !Op.Inputs[0].isConst())
               continue;
             bool ThroughImport = false;
             MedFunc *Callee =

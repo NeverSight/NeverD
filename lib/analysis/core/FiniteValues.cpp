@@ -273,11 +273,7 @@ FiniteValues enumerateFiniteValues(SymContext &Ctx, SymRef Predicate,
                                    const SpecializationOptions &Options,
                                    uint64_t &Queries,
                                    FiniteValueObserver Observe) {
-  SolverOptions Settings;
-  Settings.Blast.MaxGates = Options.MaxSolverGates;
-  Settings.Sat.MaxConflicts = Options.MaxSolverConflicts;
-  Settings.Sat.MaxPropagations = Options.MaxSolverPropagations;
-  Settings.Sat.MaxWatchVisits = Options.MaxSolverWatchVisits;
+  SolverOptions Settings = finiteProofSolverOptions(Options);
   return enumerateFiniteValues(Ctx, Predicate, Values, Limit, Settings,
                                Options.MaxSolverQueries,
                                Options.MaxSymbolicNodes, Queries, Observe);

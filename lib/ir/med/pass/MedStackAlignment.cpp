@@ -27,6 +27,7 @@
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
@@ -116,6 +117,8 @@ class StackOffsetProof {
     const PhiNode *Join = nullptr;
     bool Ambiguous = false;
     size_t ActiveContext = 0;
+    /// This definition's number among the proof's definitions.
+    unsigned Index = 0;
     bool EntryChecked = false;
     bool EntryLiveIn = false;
     std::optional<int64_t> ProvenOffset;
@@ -156,6 +159,9 @@ public:
           Definition.Op = &Op;
       }
     }
+    unsigned Number = 0;
+    for (auto &Numbered : Definitions)
+      Numbered.second.Index = Number++;
     for (const auto &Seed : Seeds) {
       if (!Seed.Definition)
         continue;
@@ -237,6 +243,7 @@ public:
   /// The offset of \p Value from the authenticated entry stack pointer.
   std::optional<int64_t> offset(const MedVar &Value) {
     Steps = 0;
+    llvm::SaveAndRestore Exact(ExactQuery, true);
     return resolve(Value, 0);
   }
 
@@ -244,6 +251,8 @@ public:
     // Keep a root query's budget and cycle state independent of earlier roots.
     // Active definitions and assumptions are restored by the traversal itself.
     Completed.clear();
+    FailedRoots.clear();
+    FailedRootDefinitions = 0;
     ContextUses = 0;
     Deepest = 0;
     CycleHit = false;
@@ -991,6 +1000,8 @@ private:
       const auto Found = Definitions.find(K);
       ValueDefinition *Definition =
           Found == Definitions.end() ? nullptr : &Found->second;
+      if (Definition)
+        lookAt(*Definition);
       if (Definition && Definition->Ambiguous)
         return false;
       const MedOp *Op = Definition ? Definition->Op : nullptr;
@@ -1126,6 +1137,86 @@ private:
     return Result;
   }
 
+  /// resolveJoin, remembering a join that fails where an exact query reaches
+  /// it with no join being proved and nothing assumed. Only single-input
+  /// definitions then lie between the query and the join. Each passes the
+  /// join's answer on and stays active meanwhile, and the join's proof can
+  /// tell which query it serves only by looking at one of them. A later
+  /// query that keeps active the same ones of the definitions the failed
+  /// proof looked at, and reaches the join at the same depth, therefore
+  /// starts the same proof. It repeats that proof or runs out of steps, and
+  /// no proof succeeds after that; a proof that ran out itself is only known
+  /// to run out again from a start with no more steps left.
+  std::optional<int64_t> resolveRootJoin(const MedVar &Value,
+                                         ValueDefinition &Definition,
+                                         unsigned Depth) {
+    const bool Root = ExactQuery && !ActiveJoins && Assumed.empty() &&
+                      !JoiningComponent && !AllowedDefinitions;
+    if (!Root) {
+      ++ActiveJoins;
+      const auto Result = resolveJoin(Value, Definition, Depth);
+      --ActiveJoins;
+      return Result;
+    }
+    // The definitions active above the join that a proof looked at.
+    const auto OuterLookedAt = [&](const std::vector<unsigned> &LookedAt) {
+      llvm::SmallVector<unsigned, 4> Outer;
+      for (const ValueDefinition *Active : OuterDefinitions)
+        if (std::binary_search(LookedAt.begin(), LookedAt.end(), Active->Index))
+          Outer.push_back(Active->Index);
+      llvm::sort(Outer);
+      return Outer;
+    };
+    const Key K = key(Value);
+    if (const auto Known = FailedRoots.find(K); Known != FailedRoots.end())
+      for (const FailedRoot &Failed : Known->second)
+        if (sameOccurrence(Value, Failed.Occurrence) && Depth == Failed.Depth &&
+            (!Failed.OutOfSteps || Steps >= Failed.Steps) &&
+            OuterLookedAt(Failed.LookedAt) == Failed.Outer)
+          return std::nullopt;
+    if (RootLookedAt.size() != Definitions.size())
+      RootLookedAt.resize(Definitions.size());
+    RootLooking = true;
+    const size_t EntrySteps = Steps;
+    ++ActiveJoins;
+    const auto Result = resolveJoin(Value, Definition, Depth);
+    --ActiveJoins;
+    RootLooking = false;
+    const auto Forget = llvm::make_scope_exit([&] {
+      for (unsigned Index : RootLookedAtList)
+        RootLookedAt.reset(Index);
+      RootLookedAtList.clear();
+    });
+    if (Result)
+      return Result;
+    // Keeping no record only repeats the proof.
+    auto &Failures = FailedRoots[K];
+    if (Failures.size() >= limits::ir::kMedStackAlignmentMaxFailedRootProofs ||
+        RootLookedAtList.size() >
+            limits::ir::kMedStackAlignmentMaxFailedRootDefinitions -
+                FailedRootDefinitions)
+      return Result;
+    FailedRootDefinitions += RootLookedAtList.size();
+    FailedRoot Failed;
+    Failed.Occurrence = Value;
+    Failed.Depth = Depth;
+    Failed.OutOfSteps = Steps > kMaxProofSteps;
+    Failed.Steps = EntrySteps;
+    Failed.LookedAt.assign(RootLookedAtList.begin(), RootLookedAtList.end());
+    llvm::sort(Failed.LookedAt);
+    Failed.Outer = OuterLookedAt(Failed.LookedAt);
+    Failures.push_back(std::move(Failed));
+    return Result;
+  }
+
+  /// A proof of a root join looks at \p Definition: at whether it is active.
+  void lookAt(const ValueDefinition &Definition) {
+    if (RootLooking && !RootLookedAt.test(Definition.Index)) {
+      RootLookedAt.set(Definition.Index);
+      RootLookedAtList.push_back(Definition.Index);
+    }
+  }
+
   std::optional<int64_t> resolve(const MedVar &Query, unsigned Depth) {
     // A copy or constant displacement continues the same proof. Follow such a
     // run without recursion, so a long push/discard sequence is one chain and
@@ -1133,9 +1224,11 @@ private:
     // with the same per-step checks a recursive traversal applies.
     llvm::SmallVector<std::pair<int64_t, bool>, 8> Links;
     llvm::SmallVector<std::pair<ValueDefinition *, size_t>, 8> Activated;
+    const size_t OuterBefore = OuterDefinitions.size();
     auto Restore = llvm::make_scope_exit([&] {
       for (auto It = Activated.rbegin(); It != Activated.rend(); ++It)
         It->first->ActiveContext = It->second;
+      OuterDefinitions.resize(OuterBefore);
     });
     const auto Replay =
         [&](std::optional<int64_t> Offset) -> std::optional<int64_t> {
@@ -1165,6 +1258,8 @@ private:
       const auto It = Definitions.find(K);
       ValueDefinition *Definition =
           It == Definitions.end() ? nullptr : &It->second;
+      if (Definition)
+        lookAt(*Definition);
       // An induction assumption changes the query: an arithmetic definition
       // active outside that assumption must be checked again on the backedge.
       // The scoped marker still rejects cycles within the same context. Zero
@@ -1205,6 +1300,8 @@ private:
             !Op->IntrinsicOutputs.empty())
           return std::nullopt;
         llvm::SaveAndRestore Active(Definition->ActiveContext, Context);
+        if (ExactQuery && !ActiveJoins)
+          OuterDefinitions.push_back(Definition);
         return Replay(resolve(Op->Inputs[0], Depth + 1));
       }
       if (!OnlySeededRoots && Value.Kind == MedVar::Reg &&
@@ -1228,7 +1325,9 @@ private:
       Activated.emplace_back(Definition, Definition->ActiveContext);
       Definition->ActiveContext = Context;
       if (Definition->Join)
-        return Replay(resolveJoin(Value, *Definition, Depth));
+        return Replay(resolveRootJoin(Value, *Definition, Depth));
+      if (ExactQuery && !ActiveJoins)
+        OuterDefinitions.push_back(Definition);
       std::optional<int64_t> Result;
       if (Definition->Op) {
         const MedOp &Op = *Definition->Op;
@@ -1305,6 +1404,30 @@ private:
   // completed traversals retain the exact occurrence, work and depth proved.
   llvm::DenseMap<Key, ValueDefinition> Definitions;
   llvm::DenseMap<Key, CompletedProof> Completed;
+  /// A proof of a join that failed with no join active above it
+  /// (resolveRootJoin): where it started, the definitions it looked at, and
+  /// which of those were active above the join.
+  struct FailedRoot {
+    MedVar Occurrence;
+    unsigned Depth = 0;
+    /// Whether the proof ran out of steps, and the steps taken before it.
+    bool OutOfSteps = false;
+    size_t Steps = 0;
+    llvm::SmallVector<unsigned, 4> Outer;
+    std::vector<unsigned> LookedAt;
+  };
+  llvm::DenseMap<Key, llvm::SmallVector<FailedRoot, 1>> FailedRoots;
+  /// The definitions the kept failed proofs looked at, in all.
+  size_t FailedRootDefinitions = 0;
+  bool ExactQuery = false;
+  unsigned ActiveJoins = 0;
+  /// The single-input definitions active above the first join of an exact
+  /// query, outermost first.
+  llvm::SmallVector<const ValueDefinition *, 8> OuterDefinitions;
+  /// The definitions the current root join's proof has looked at.
+  bool RootLooking = false;
+  llvm::BitVector RootLookedAt;
+  llvm::SmallVector<unsigned, 64> RootLookedAtList;
   std::set<Key> RangeActive;
   size_t ContextUses = 0;
   unsigned Deepest = 0;

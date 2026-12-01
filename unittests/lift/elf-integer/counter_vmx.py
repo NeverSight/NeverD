@@ -17,6 +17,20 @@ from roundtrip import DATA, PROFILES, RETURN, STACK, compile_elf, compiler_flags
 
 
 COUNTERS = ("rdcycle", "rdtime", "rdinstret")
+CSR_READ_SOURCES = {"csrrc": "zero", "csrrsi": "0", "csrrci": "0"}
+
+
+def counter_instruction(name, rd, form=None):
+    if form is None:
+        return f"{name} {rd}"
+    return f"{form} {rd},{name.removeprefix('rd')},{CSR_READ_SOURCES[form]}"
+
+
+def signed_extreme(select, bits):
+    sign = 1 << (bits - 1)
+    return lambda a, b: select((a ^ sign) - sign, (b ^ sign) - sign)
+
+
 VMX_TYPES = {
     "vand": ("unsigned char", 1, "a & b", operator.and_),
     "vandc": ("unsigned char", 1, "a & ~b", lambda a, b: a & ~b),
@@ -29,6 +43,12 @@ VMX_TYPES = {
     "vmaxub": ("unsigned char", 1, "__builtin_elementwise_max(a, b)", max),
     "vmaxuh": ("unsigned short", 2, "__builtin_elementwise_max(a, b)", max),
     "vmaxuw": ("unsigned int", 4, "__builtin_elementwise_max(a, b)", max),
+    "vminsb": ("signed char", 1, "__builtin_elementwise_min(a, b)", signed_extreme(min, 8)),
+    "vminsh": ("short", 2, "__builtin_elementwise_min(a, b)", signed_extreme(min, 16)),
+    "vminsw": ("int", 4, "__builtin_elementwise_min(a, b)", signed_extreme(min, 32)),
+    "vmaxsb": ("signed char", 1, "__builtin_elementwise_max(a, b)", signed_extreme(max, 8)),
+    "vmaxsh": ("short", 2, "__builtin_elementwise_max(a, b)", signed_extreme(max, 16)),
+    "vmaxsw": ("int", 4, "__builtin_elementwise_max(a, b)", signed_extreme(max, 32)),
     "vaddubm": ("unsigned char", 1, "a + b", operator.add),
     "vadduhm": ("unsigned short", 2, "a + b", operator.add),
     "vadduwm": ("unsigned int", 4, "a + b", operator.add),
@@ -46,20 +66,23 @@ def reference_words(clang, work, profile):
     if profile.startswith("riscv"):
         target = "riscv32"  # also assemble the RV32-only high halves
         flags = ["-march=rv32i_zicsr_zicntr"]
-        names = [name + suffix for name in COUNTERS for suffix in ("", "h")]
-        operands = "zero"
+        instructions = [(name, counter_instruction(name, "zero", form))
+                        for root in COUNTERS for name in (root, root + "h")
+                        for form in (None, *CSR_READ_SOURCES)]
     else:
-        target, flags, names, operands = profile, ["-maltivec"], VMX_TYPES, "0,0,0"
+        target, flags = profile, ["-maltivec"]
+        instructions = [(name, f"{name} 0,0,0") for name in VMX_TYPES]
     source, obj = work / "reference.S", work / "reference.o"
-    source.write_text(".text\n" + "".join(f"{name} {operands}\n" for name in names))
+    source.write_text(".text\n" + "".join(insn + "\n" for _, insn in instructions))
     subprocess.run([clang, *compiler_flags(target), *flags, "-c", source, "-o", obj], check=True)
     with obj.open("rb") as stream:
         elf = ELFFile(stream)
         data = elf.get_section_by_name(".text").data()
         order = "little" if elf.little_endian else "big"
-    if len(data) != 4 * len(names):
+    if len(data) != 4 * len(instructions):
         raise RuntimeError("unexpected length for reference instruction words")
-    return {name: int.from_bytes(data[i * 4:i * 4 + 4], order) for i, name in enumerate(names)}
+    return {int.from_bytes(data[i * 4:i * 4 + 4], order): name
+            for i, (name, _) in enumerate(instructions)}
 
 
 def vector_cases(lane_bytes, order, mixed, op):
@@ -145,14 +168,13 @@ def check_counter(binary, profile, name, words, operation="wide"):
     elif operation == "high":
         samples, expected_reads = [0x89abcdef01234567], [high]
         expected = samples[0] >> 32
-    names = {word: mnemonic for mnemonic, word in words.items()}
     observed = []
 
     def counter_read(cpu, addr, size, _):
         if size != 4:
             return
         word = int.from_bytes(cpu.mem_read(addr, size), "little")
-        mnemonic = names.get(word & ~(31 << 7))
+        mnemonic = words.get(word & ~(31 << 7))
         if mnemonic is None:
             return
         if len(observed) >= len(samples) or mnemonic != expected_reads[len(observed)]:
@@ -211,7 +233,8 @@ def counter_leaf(path, body):
                     body + "\nret\n.size probe,.-probe\n")
 
 
-def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=False, double_abi=False):
+def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=False,
+                  double_abi=False, counter_form=None):
     rv = profile.startswith("riscv")
     if rv:
         extensions = "ifd" if double_abi else "i"
@@ -227,18 +250,24 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
     target = f"{profile} {name}" + (" ELFv1" if elfv1 else "")
     if double_abi:
         target += " ILP32D" if profile == "riscv32" else " LP64D"
+    if counter_form:
+        target += " " + counter_form
     if unused_vector:
         target += " unused v2"
     leaf = work / "leaf.c"
     caller = work / "caller.c"
     obj = work / "caller.o"
     if rv:
-        if name == "rdcycle":
+        def read(counter, rd):
+            return counter_instruction(counter, rd, counter_form)
+
+        if name == "rdcycle" and counter_form is None:
             leaf.write_text("unsigned long long probe(void) { return __builtin_readcyclecounter(); }\n")
         else:
             leaf = work / "leaf.S"
-            body = (f"1: {name}h a1\n{name} a0\n{name}h a2\nbne a1,a2,1b"
-                    if profile == "riscv32" else f"{name} a0")
+            body = read(name, "a0")
+            if profile == "riscv32":
+                body = f"1: {read(name + 'h', 'a1')}\n{body}\n{read(name + 'h', 'a2')}\nbne a1,a2,1b"
             counter_leaf(leaf, body)
         # QEMU user mode can report one host tick for several guest reads.
         # Check progress over the complete run and bound every individual read.
@@ -299,8 +328,9 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
             text = elf.get_section_by_name(".text").data()
             order = "little" if elf.little_endian else "big"
             encodings = {int.from_bytes(text[i:i+4], order) & 0xfc0007ff for i in range(0, len(text), 4)}
+            mnemonics = {words.get(word) for word in encodings}
             for mnemonic in ((first, "vadduwm") if mixed else (name,)):
-                if words[mnemonic] not in encodings:
+                if mnemonic not in mnemonics:
                     raise RuntimeError(f"{target}: compiler fixture contains no {mnemonic}")
     execute(linked)
     print(f"{target} original executed", flush=True)
@@ -322,11 +352,12 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
     if rv:
         # A discarded read still samples. Two reads in one subtraction must
         # keep their execution order even when the result of each is inlined.
-        operations = {"discard": f"{name} zero", "elapsed": f"{name} t0\n{name} a0\nsub a0,a0,t0"}
+        operations = {"discard": read(name, "zero"),
+                      "elapsed": f"{read(name, 't0')}\n{read(name, 'a0')}\nsub a0,a0,t0"}
         if profile == "riscv32":
-            operations["high"] = f"{name}h a0"
+            operations["high"] = read(name + "h", "a0")
         if name == "rdtime":
-            operations["mixed"] = "rdtime t0\nrdinstret a0\nsub a0,a0,t0"
+            operations["mixed"] = f"{read(name, 't0')}\n{read('rdinstret', 'a0')}\nsub a0,a0,t0"
         for operation, body in operations.items():
             leaf = work / (operation + ".S")
             counter_leaf(leaf, body)
@@ -356,7 +387,9 @@ def main():
             if profile.startswith("riscv"):
                 for name in COUNTERS:
                     for double_abi in (False, True):
-                        check_profile(args, work, profile, name, words, double_abi=double_abi)
+                        for form in (None, *CSR_READ_SOURCES):
+                            check_profile(args, work, profile, name, words, double_abi=double_abi,
+                                          counter_form=form)
             else:
                 abis = (False, True) if args.elfv1_ld and profile.startswith("powerpc64") else (False,)
                 for elfv1 in abis:
