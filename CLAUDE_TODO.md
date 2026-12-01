@@ -233,6 +233,14 @@ typed call argument printed.
     second slice's pointer is a trap (it was the first slice's, wrong code,
     before the rewire fix). Collect fields from the blocks only the call
     enters too.
+- Calls through a GOT slot that a RELATIVE relocation starts at a routine
+  of the image (`call *slot`, Rust's `ReadRef::read_bytes_at_until`) stay
+  indirect, so neither the forwarder remodel nor the call-site records see
+  the routine: gimli's `Object::search_symtab` (16 Rust Linux images) is
+  refused for a high half its forwarded call returns.
+- bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
+  functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
+  compiler-runtime double-word list does not cover, and is refused.
 - Darwin thread-local reads call `_tlv_bootstrap` through the variable's
   descriptor and use the address it returns in RAX; NeverD declares the call
   void, so the load through it is a trap (Rust darwin `default_hook` at

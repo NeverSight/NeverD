@@ -1168,6 +1168,17 @@ The proof shares the existing depth/work limits and immutable definition index.
 `MedScalarSelection` owns the exact-width complementary-mask shape shared with
 LLVM pointer projection. These ranges do not prove pointer noncapture, remove
 exceptional observers or supply missing source arguments.
+GCC's stack clash protection allocates a frame larger than a page in a loop
+(`lea -SIZE(%rsp), %r11; L: sub $PAGE, %rsp; orq $0, (%rsp); cmp %r11, %rsp;
+jne L`), whose RSP no constant offset describes. The loop falls out only where
+RSP equals the register it compares with, so the block only the loop enters
+reads that register for RSP until either is written or a call intervenes
+(`canonicalizeStackClashProbeLoops`, `lib/ir/low/X86`), and RSP at the
+calls below holds the whole allocation. Before, a frame load below the first
+page (an out-parameter a callee filled) looked like a read of the return slot
+a later call pushes, and the function was refused: eleven over the corpus,
+five in zstd and `mailstat` in bash, gawk, jq and pcre2's matcher and
+compiler among them.
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or

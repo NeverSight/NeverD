@@ -4547,6 +4547,40 @@ TEST(SysVCallContract, AByteWrittenAfterACallIsAllAFunctionReturns) {
   EXPECT_NE(Source.find("void scratch("), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, AProbeLoopAllocatesTheFrameItsExitProves) {
+  // big allocates 16 KiB a page at a time, as GCC's stack clash protection
+  // does, until RSP equals R11, then passes a local below the pages to
+  // outparam and returns it: RSP at the call lies below the local.
+  constexpr va_t OutParam = Text, Big = Text + 0x10;
+  const std::vector<uint8_t> Code = {
+      0xC7, 0x07, 0x07, 0x00, 0x00, 0x00, // outparam: mov DWORD PTR [rdi],0x7
+      0xC3,                               // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x55,                                                 // big: push rbp
+      0x48, 0x89, 0xE5,                                     // mov rbp,rsp
+      0x4C, 0x8D, 0x9C, 0x24, 0x00, 0xC0, 0xFF, // lea r11,[rsp-0x4000]
+      0xFF,                                     //
+      0x48, 0x81, 0xEC, 0x00, 0x10, 0x00, 0x00, // sub rsp,0x1000
+      0x48, 0x83, 0x0C, 0x24, 0x00,             // or [rsp],0x0
+      0x4C, 0x39, 0xDC,                         // cmp rsp,r11
+      0x75, 0xEF,                               // jne 1c <big+0xc>
+      0x48, 0x83, 0xEC, 0x20,                   // sub rsp,0x20
+      0x48, 0x8D, 0xBD, 0xF0, 0xBF, 0xFF, 0xFF, // lea rdi,[rbp-0x4010]
+      0xE8, 0xC3, 0xFF, 0xFF, 0xFF,             // call outparam
+      0x8B, 0x85, 0xF0, 0xBF, 0xFF, 0xFF, // mov eax,DWORD PTR [rbp-0x4010]
+      0xC9,                               // leave
+      0xC3                                // ret
+  };
+  const BinaryImage Img =
+      makeImportImage(Code, {{OutParam, "outparam"}, {Big, "big"}}, {});
+  const std::string Source = liftEntries(Img, {OutParam, Big});
+  EXPECT_EQ(Source.find("not-decompiled: big"), std::string::npos) << Source;
+  const std::string Body = body(Source, "big");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("outparam("), std::string::npos) << Source;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
+}
+
 TEST(SysVCallContract, ACallAfterAPairEndsTheReadsOfWhatItClobbers) {
   // handsback passes pairof's RAX:RDX pair to takes2 and returns takes2's
   // RAX from another block; afterlen calls malloc in a later block and then

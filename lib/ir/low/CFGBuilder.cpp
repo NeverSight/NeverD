@@ -2370,6 +2370,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
       Table.AuthenticatedTableLoads.clear();
     }
   canonicalizePrologueStackAllocation(Img, Func);
+  canonicalizeStackClashProbeLoops(Img, Func);
   return Func;
 }
 

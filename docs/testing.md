@@ -9782,6 +9782,13 @@ the entry X30 as a parameter the callee never reads: it stays
 load, a `sete` and a load after two paths' calls join: each function returns
 a byte, and a callee that tail-calls a void function on one path returns
 nothing, as nothing reads its result.
+`AProbeLoopAllocatesTheFrameItsExitProves` passes a local below a 16 KiB
+probe loop's pages to a callee and returns it.
+`StackClashProbeLoop.TheExitReadsTheRegisterTheLoopLeavesRSPEqualTo` builds
+the loop's LowIR and checks that only its own exit reads R11 for RSP, until
+RSP is written, and not past an exit another path enters, a loop that
+branches back while equal, a comparison without RSP, a write of R11 after
+it, a branch elsewhere, or a call.
 `ACallAfterAPairEndsTheReadsOfWhatItClobbers` passes a pair to a second call
 whose RAX a later block returns, which returns that call's result, and reads
 RDX in a later block after a call of `malloc`, which reads what `malloc` left.
