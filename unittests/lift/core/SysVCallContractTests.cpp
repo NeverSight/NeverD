@@ -6317,6 +6317,11 @@ TEST(SysVCallContract, ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps) {
   const std::string LiftedBody = body(Lifted, "current_id");
   ASSERT_FALSE(LiftedBody.empty()) << Lifted;
   EXPECT_EQ(LiftedBody.find("__builtin_trap"), std::string::npos) << Lifted;
+  // The LLVM route calls the thunk dyld installs, through the helper, never
+  // the `__tlv_bootstrap` the descriptor's word binds on disk.
+  EXPECT_NE(LiftedBody.find("neverd_tlv_address("), std::string::npos)
+      << Lifted;
+  EXPECT_EQ(LiftedBody.find("_tlv_bootstrap"), std::string::npos) << Lifted;
   for (const Variant V :
        {Variant::RegularSection, Variant::OtherImport, Variant::KeyField,
         Variant::OtherDescriptor, Variant::CallBetween, Variant::TailJump}) {

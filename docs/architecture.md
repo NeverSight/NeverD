@@ -16369,9 +16369,12 @@ took the call for an unknown one, which passes on the argument registers
 its setup leaves alone (`forwardedArgumentRegisters`), and gave its function
 parameters it never reads. The intrinsic keeps a later call's argument
 setup (`preservesCallSetup`), and like `ArmThreadPointer` it leaves the
-flags, which no compiler reads across a call. HighC calls the
+flags, which no compiler reads across a call. Both C routes call the
 descriptor's thunk through `neverd_tlv_address`, which the unit defines
-once; the LLVM route loads the thunk and calls it with the descriptor.
+once: HighC writes it, and the LLVM route defines it in each module with
+`linkonce_odr` linkage, so linking the shards keeps one. Loaded in the
+caller, the thunk folded against the descriptor's initial word and printed
+a call of `_tlv_bootstrap`, the routine dyld replaces.
 
 An SMC or HVC #0 follows Arm's SMC Calling Convention: the lift binds its
 results in x0-x3 (r0-r3) as the outputs of a multi-output intrinsic, and

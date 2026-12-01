@@ -273,7 +273,11 @@ typed call argument printed.
   globals, which neither writes yet. ELF TLS descriptor calls (`call
   *(%rax)` through an `ELFTLSDescriptor` slot, which returns the variable's
   offset from the thread pointer and keeps every other register) have no
-  model either and stay ordinary calls.
+  model either and stay ordinary calls. A thunk reached by a tail jump
+  stays one too: the arm64 MachineOutliner's accessor
+  (`OUTLINED_FUNCTION_3`: `adrp x0; add x0; ldr x8, [x0]; br x8`) prints
+  as `void` and calls `_tlv_bootstrap`; its rewrite needs the intrinsic
+  followed by the function's return.
 - AArch64 Darwin Rust probes keep about 365 placeholders each, about 150
   of them X0 read 64 bits wide after a call to an import that returns a
   32-bit `int` (`(unknown & 0xFFFFFFFF00000000) | (uint32_t)result`):

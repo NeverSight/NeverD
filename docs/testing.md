@@ -9923,7 +9923,8 @@ its `AAPCS64CallContract` counterpart call the thunk of a Darwin
 thread-local variable's descriptor (`lea rdi, [desc]; call [rdi]`, and
 `adrp`, `add`, `ldr x8, [x0]`, `blr x8`) while RCX or X9 holds a parameter
 across the call: HighC reads the variable through `neverd_tlv_address` and
-adds the parameter with no trap, as the LLVM route does on x86-64. A
+adds the parameter with no trap, as the LLVM route does on x86-64 through
+the same helper and never through `_tlv_bootstrap`. A
 descriptor in a regular section (with the image's thread-local variables
 elsewhere), another import in the thunk, a descriptor's key word, a
 descriptor other than the one whose thunk is called, a call between that
