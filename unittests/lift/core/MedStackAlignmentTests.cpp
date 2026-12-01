@@ -2314,3 +2314,350 @@ TEST(MedStackAlignment, ReusableOffsetsInvalidateChangedDefinitionsAndJoins) {
   }
 }
 } // namespace
+
+namespace {
+/// What a batch answers and what a separate proof of each value answers.
+void expectBatchAnswersAsSeparateProofs(const MedFunc &Func,
+                                        std::vector<MedVar> Values,
+                                        Arch Architecture,
+                                        BinaryFormat Format) {
+  for (bool Reversed : {false, true}) {
+    SCOPED_TRACE(Reversed);
+    if (Reversed)
+      std::reverse(Values.begin(), Values.end());
+    const auto Batch = entryStackOffsets(Func, Values, Architecture, Format);
+    ASSERT_EQ(Batch.size(), Values.size());
+    for (size_t I = 0; I < Values.size(); ++I) {
+      SCOPED_TRACE(I);
+      EXPECT_EQ(Batch[I],
+                entryStackOffset(Func, Values[I], Architecture, Format));
+    }
+  }
+}
+
+TEST(MedStackAlignment, AFailedJoinAnswersOnlyAStartWithNoMoreSteps) {
+  for (Arch Architecture : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM}) {
+    SCOPED_TRACE(static_cast<int>(Architecture));
+    const unsigned Width = getTargetRegInfo(Architecture).PointerSize;
+    MedFunc Func = frameWithEntrySP(Architecture);
+    // Fifteen shared joins take 65,535 visits, one short of a query's limit.
+    MedVar Join = reg(0, Architecture);
+    for (unsigned I = 0; I != 15; ++I) {
+      MedBlock Block;
+      Block.Id = I + 1;
+      Block.StartAddr = 0x1010 + 0x10 * I;
+      PhiNode Shared;
+      Shared.Output = temp(100 + I, Architecture);
+      Shared.Args = {{0, Join}, {int(I + 1), Join}};
+      Join = Shared.Output;
+      Block.Phis.push_back(std::move(Shared));
+      Func.Blocks.push_back(std::move(Block));
+    }
+    // One displacement above the join leaves its proof every step it needs;
+    // a second leaves one too few.
+    const MedVar Near = temp(300, Architecture);
+    const MedVar Far = temp(301, Architecture);
+    auto &Ops = Func.Blocks.back().Ops;
+    Ops.push_back(op(NdOp::INT_ADD, Near, Join, MedVar::makeConst(8, Width)));
+    Ops.push_back(op(NdOp::INT_ADD, Far, Near, MedVar::makeConst(8, Width)));
+    const BinaryFormat Format = BinaryFormat::ELF;
+    EXPECT_EQ(entryStackOffset(Func, Join, Architecture, Format), 0);
+    EXPECT_EQ(entryStackOffset(Func, Near, Architecture, Format), 8);
+    EXPECT_EQ(entryStackOffset(Func, Far, Architecture, Format), std::nullopt);
+    // The failure of the far query answers itself again, and neither the
+    // join nor the query that reaches it one step earlier.
+    for (const std::vector<MedVar> &Values :
+         {std::vector<MedVar>{Far, Near, Join, Far, Near},
+          std::vector<MedVar>{Far, Far, Join, Near},
+          std::vector<MedVar>{Join, Far, Near, Far}})
+      expectBatchAnswersAsSeparateProofs(Func, Values, Architecture, Format);
+    EXPECT_EQ(
+        entryStackOffsets(Func, {Far, Near, Join, Far}, Architecture, Format),
+        (std::vector<std::optional<int64_t>>{std::nullopt, 8, 0,
+                                             std::nullopt}));
+  }
+}
+
+TEST(MedStackAlignment, AFailedJoinAnswersOnlyUnderTheDefinitionsItMet) {
+  for (Arch Architecture : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM})
+    for (BinaryFormat Format :
+         {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {
+      SCOPED_TRACE(testing::Message() << static_cast<int>(Architecture) << ":"
+                                      << static_cast<int>(Format));
+      const unsigned Width = getTargetRegInfo(Architecture).PointerSize;
+      MedFunc Func = frameWithEntrySP(Architecture);
+      const MedVar Initial = temp(2, Architecture);
+      const MedVar Outer = temp(3, Architecture);
+      const MedVar Inner = temp(4, Architecture);
+      const MedVar Around = temp(5, Architecture);
+      const MedVar Aside = temp(6, Architecture);
+      const MedVar Above = temp(7, Architecture);
+      Func.Blocks[0].Ops.push_back(op(NdOp::INT_SUB, Initial,
+                                      reg(0, Architecture),
+                                      MedVar::makeConst(64, Width)));
+      // The inner join takes both its ways from a copy of the outer one, so
+      // only the two joins together prove the outer join's offset, through
+      // that copy.
+      MedBlock Loop;
+      Loop.Id = 1;
+      Loop.StartAddr = 0x1010;
+      Loop.Phis = {{Outer, {{0, Initial}, {1, Inner}}},
+                   {Inner, {{1, Around}, {2, Around}}}};
+      Loop.Ops.push_back(op(NdOp::COPY, Around, Outer));
+      Loop.Ops.push_back(op(NdOp::COPY, Aside, Outer));
+      Loop.Ops.push_back(
+          op(NdOp::INT_ADD, Above, Around, MedVar::makeConst(16, Width)));
+      Func.Blocks.push_back(std::move(Loop));
+      // A query that starts at the copy keeps it active, and the joins'
+      // proof refuses an active copy; one that starts beside it does not.
+      const std::optional<int64_t> None;
+      EXPECT_EQ(entryStackOffset(Func, Outer, Architecture, Format), -64);
+      EXPECT_EQ(entryStackOffset(Func, Inner, Architecture, Format), -64);
+      EXPECT_EQ(entryStackOffset(Func, Aside, Architecture, Format), -64);
+      EXPECT_EQ(entryStackOffset(Func, Around, Architecture, Format), None);
+      EXPECT_EQ(entryStackOffset(Func, Above, Architecture, Format), None);
+      for (const std::vector<MedVar> &Values :
+           {std::vector<MedVar>{Around, Outer, Aside, Above, Around, Inner},
+            std::vector<MedVar>{Above, Aside, Around, Outer},
+            std::vector<MedVar>{Aside, Around, Inner, Above, Outer}})
+        expectBatchAnswersAsSeparateProofs(Func, Values, Architecture, Format);
+      EXPECT_EQ(
+          entryStackOffsets(Func, {Around, Outer, Aside, Above, Around},
+                            Architecture, Format),
+          (std::vector<std::optional<int64_t>>{None, -64, -64, None, None}));
+    }
+}
+
+TEST(MedStackAlignment, AFailedJoinAnswersOnlyAtItsOwnDepth) {
+  const Arch Architecture = Arch::X64;
+  const BinaryFormat Format = BinaryFormat::ELF;
+  MedFunc Func = frameWithEntrySP(Architecture);
+  // Each join nests its ways one level: as many joins as the depth limit
+  // prove from a query of their own and from no deeper start.
+  MedBlock Nest;
+  Nest.Id = 1;
+  Nest.StartAddr = 0x1010;
+  MedVar Deep = reg(0, Architecture);
+  for (int I = 0; I != limits::ir::kMedStackAlignmentResolveDepthLimit; ++I) {
+    PhiNode Next;
+    Next.Output = temp(100 + I, Architecture);
+    Next.Args = {{0, Deep}, {1, reg(0, Architecture)}};
+    Nest.Phis.push_back(Next);
+    Deep = Next.Output;
+  }
+  // An alignment mask proves its operand two levels down; a displacement
+  // stays at its own level.
+  const MedVar Masked = temp(300, Architecture);
+  const MedVar Moved = temp(301, Architecture);
+  Nest.Ops.push_back(
+      op(NdOp::INT_AND, Masked, Deep, MedVar::makeConst(~uint64_t{7}, 8)));
+  Nest.Ops.push_back(op(NdOp::INT_ADD, Moved, Deep, MedVar::makeConst(16, 8)));
+  Func.Blocks.push_back(std::move(Nest));
+  EXPECT_EQ(entryStackOffset(Func, Deep, Architecture, Format), 0);
+  EXPECT_EQ(entryStackOffset(Func, Moved, Architecture, Format), 16);
+  EXPECT_EQ(entryStackOffset(Func, Masked, Architecture, Format), std::nullopt);
+  for (const std::vector<MedVar> &Values :
+       {std::vector<MedVar>{Masked, Deep, Moved, Masked},
+        std::vector<MedVar>{Masked, Masked, Moved, Deep},
+        std::vector<MedVar>{Moved, Masked, Deep}})
+    expectBatchAnswersAsSeparateProofs(Func, Values, Architecture, Format);
+  EXPECT_EQ(
+      entryStackOffsets(Func, {Masked, Deep, Moved, Masked}, Architecture,
+                        Format),
+      (std::vector<std::optional<int64_t>>{std::nullopt, 0, 16, std::nullopt}));
+}
+
+TEST(MedStackAlignment, BatchedQueriesAnswerAsSeparateProofsOfGeneratedGraphs) {
+  // Joins, copies, displacements, masks and values with no stack origin, wired
+  // at random: loops that hold their offset and loops that drift, shared and
+  // nested joins up to both limits of a query.
+  for (Arch Architecture : {Arch::X64, Arch::ARM})
+    for (uint64_t Seed = 0; Seed != 300; ++Seed) {
+      SCOPED_TRACE(testing::Message()
+                   << static_cast<int>(Architecture) << ":" << Seed);
+      uint64_t State = (Seed + 1) * 0x9E3779B97F4A7C15ull;
+      const auto Pick = [&](unsigned Bound) {
+        State ^= State << 13;
+        State ^= State >> 7;
+        State ^= State << 17;
+        return static_cast<unsigned>(State % Bound);
+      };
+      const unsigned Width = getTargetRegInfo(Architecture).PointerSize;
+      MedFunc Func = frameWithEntrySP(Architecture);
+      std::vector<MedVar> Values{reg(0, Architecture)};
+      const unsigned Count = 4 + Pick(10);
+      for (unsigned I = 0; I != Count; ++I) {
+        Values.push_back(temp(10 + I, Architecture));
+        // A 32-bit target also carries an address in a 64-bit container.
+        if (Width == 4 && Pick(6) == 0)
+          Values.back().Size = 8;
+      }
+      // Some graphs get a run of shared joins (work) or of nested joins
+      // (depth) that ends near a query's limit.
+      const unsigned Run = Pick(8);
+      if (Run < 2) {
+        const unsigned Length =
+            Run == 0
+                ? 13 + Pick(4)
+                : limits::ir::kMedStackAlignmentResolveDepthLimit - 2 + Pick(4);
+        MedVar Previous = Values[Pick(Values.size())];
+        for (unsigned I = 0; I != Length; ++I) {
+          MedBlock Block;
+          Block.Id = Func.Blocks.size();
+          Block.StartAddr = 0x1000 + 16 * Block.Id;
+          PhiNode Join;
+          Join.Output = temp(200 + I, Architecture);
+          Join.Args = {{0, Previous},
+                       {1, Run == 0 ? Previous : reg(0, Architecture)}};
+          Previous = Join.Output;
+          Block.Phis.push_back(std::move(Join));
+          Func.Blocks.push_back(std::move(Block));
+        }
+        Values.push_back(Previous);
+      }
+      const auto Any = [&] { return Values[Pick(Values.size())]; };
+      for (unsigned I = 0; I != Count; ++I) {
+        const MedVar Output = Values[1 + I];
+        MedBlock Block;
+        Block.Id = Func.Blocks.size();
+        Block.StartAddr = 0x1000 + 16 * Block.Id;
+        if (Output.Size != Width) {
+          MedVar Narrow = Any();
+          while (Narrow.Size != Width)
+            Narrow = Any();
+          Block.Ops.push_back(op(NdOp::INT_ZEXT, Output, Narrow));
+          Func.Blocks.push_back(std::move(Block));
+          continue;
+        }
+        switch (Pick(10)) {
+        case 0:
+        case 1:
+        case 2:
+        case 3: {
+          PhiNode Join;
+          Join.Output = Output;
+          const unsigned Ways = 1 + Pick(3);
+          for (unsigned Way = 0; Way != Ways; ++Way)
+            Join.Args.emplace_back(Way, Any());
+          Block.Phis.push_back(std::move(Join));
+          break;
+        }
+        case 4:
+        case 5:
+          Block.Ops.push_back(op(NdOp::COPY, Output, Any()));
+          break;
+        case 6:
+          Block.Ops.push_back(op(NdOp::INT_ADD, Output, Any(),
+                                 MedVar::makeConst(8 * Pick(3), Width)));
+          break;
+        case 7:
+          Block.Ops.push_back(op(NdOp::INT_SUB, Output, Any(),
+                                 MedVar::makeConst(8 * Pick(3), Width)));
+          break;
+        case 8:
+          Block.Ops.push_back(
+              op(NdOp::INT_AND, Output, Any(),
+                 MedVar::makeConst(
+                     Width == 8 ? ~uint64_t{3} : uint64_t{0xfffffffc}, Width)));
+          break;
+        default:
+          Block.Ops.push_back(
+              op(NdOp::INT_MULT, Output, Any(), MedVar::makeConst(3, Width)));
+          break;
+        }
+        Func.Blocks.push_back(std::move(Block));
+      }
+      std::vector<MedVar> Queries = Values;
+      for (unsigned I = 0; I != Count; ++I)
+        Queries.push_back(Any());
+      for (size_t I = Queries.size(); I > 1; --I)
+        std::swap(Queries[I - 1], Queries[Pick(I)]);
+      expectBatchAnswersAsSeparateProofs(Func, Queries, Architecture,
+                                         BinaryFormat::ELF);
+    }
+}
+} // namespace
+namespace {
+TEST(MedStackAlignment,
+     AFailedJoinAnswersOnlyUnderTheDefinitionsItsJoinWalkMet) {
+  for (Arch Architecture : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM}) {
+    SCOPED_TRACE(static_cast<int>(Architecture));
+    const BinaryFormat Format = BinaryFormat::ELF;
+    const unsigned Width = getTargetRegInfo(Architecture).PointerSize;
+    MedFunc Func = frameWithEntrySP(Architecture);
+    const MedVar Initial = temp(2, Architecture);
+    const MedVar Outer = temp(3, Architecture);
+    const MedVar Early = temp(4, Architecture);
+    const MedVar Late = temp(5, Architecture);
+    const MedVar Around = temp(6, Architecture);
+    const MedVar Aside = temp(7, Architecture);
+    Func.Blocks[0].Ops.push_back(op(NdOp::INT_SUB, Initial,
+                                    reg(0, Architecture),
+                                    MedVar::makeConst(64, Width)));
+    // The early join fails the outer join's own proof before it reaches the
+    // late one, so only the walk over the joins together reaches the copy
+    // the late join takes.
+    MedBlock Loop;
+    Loop.Id = 1;
+    Loop.StartAddr = 0x1010;
+    Loop.Phis = {{Outer, {{0, Initial}, {1, Early}, {2, Late}}},
+                 {Early, {{1, Outer}, {2, Outer}}},
+                 {Late, {{1, Around}}}};
+    Loop.Ops.push_back(op(NdOp::COPY, Around, Outer));
+    Loop.Ops.push_back(op(NdOp::COPY, Aside, Outer));
+    Func.Blocks.push_back(std::move(Loop));
+    const std::optional<int64_t> None;
+    EXPECT_EQ(entryStackOffset(Func, Outer, Architecture, Format), -64);
+    EXPECT_EQ(entryStackOffset(Func, Aside, Architecture, Format), -64);
+    EXPECT_EQ(entryStackOffset(Func, Around, Architecture, Format), None);
+    for (const std::vector<MedVar> &Values :
+         {std::vector<MedVar>{Around, Outer, Aside, Around},
+          std::vector<MedVar>{Aside, Around, Outer, Late, Early}})
+      expectBatchAnswersAsSeparateProofs(Func, Values, Architecture, Format);
+    EXPECT_EQ(entryStackOffsets(Func, {Around, Outer, Aside, Around},
+                                Architecture, Format),
+              (std::vector<std::optional<int64_t>>{None, -64, -64, None}));
+  }
+}
+
+TEST(MedStackAlignment, AFailedJoinAnswersOnlyUnderTheWideAddressItRefused) {
+  for (Arch Architecture : {Arch::X86, Arch::ARM}) {
+    SCOPED_TRACE(static_cast<int>(Architecture));
+    const BinaryFormat Format = BinaryFormat::ELF;
+    MedFunc Func = frameWithEntrySP(Architecture);
+    const MedVar Initial = temp(2, Architecture);
+    const MedVar Outer = temp(3, Architecture);
+    const MedVar Inner = temp(4, Architecture);
+    MedVar Wide = temp(5, Architecture);
+    MedVar Aside = temp(6, Architecture);
+    Wide.Size = Aside.Size = 8;
+    Func.Blocks[0].Ops.push_back(op(NdOp::INT_SUB, Initial,
+                                    reg(0, Architecture),
+                                    MedVar::makeConst(64, 4)));
+    // The inner join takes the outer one through its address container. A
+    // query that starts at that container keeps it active, and a proof
+    // refuses an active container; one that starts at another container of
+    // the same join reaches the join at the same depth and proves it.
+    MedBlock Loop;
+    Loop.Id = 1;
+    Loop.StartAddr = 0x1010;
+    Loop.Phis = {{Outer, {{0, Initial}, {1, Inner}}},
+                 {Inner, {{1, Wide}, {2, Initial}}}};
+    Loop.Ops.push_back(op(NdOp::INT_ZEXT, Wide, Outer));
+    Loop.Ops.push_back(op(NdOp::INT_ZEXT, Aside, Outer));
+    Func.Blocks.push_back(std::move(Loop));
+    const std::optional<int64_t> None;
+    EXPECT_EQ(entryStackOffset(Func, Outer, Architecture, Format), -64);
+    EXPECT_EQ(entryStackOffset(Func, Inner, Architecture, Format), -64);
+    EXPECT_EQ(entryStackOffset(Func, Aside, Architecture, Format), -64);
+    EXPECT_EQ(entryStackOffset(Func, Wide, Architecture, Format), None);
+    for (const std::vector<MedVar> &Values :
+         {std::vector<MedVar>{Wide, Aside, Outer, Inner, Wide},
+          std::vector<MedVar>{Inner, Wide, Outer, Aside}})
+      expectBatchAnswersAsSeparateProofs(Func, Values, Architecture, Format);
+    EXPECT_EQ(entryStackOffsets(Func, {Wide, Aside, Outer, Inner, Wide},
+                                Architecture, Format),
+              (std::vector<std::optional<int64_t>>{None, -64, -64, -64, None}));
+  }
+}
+} // namespace

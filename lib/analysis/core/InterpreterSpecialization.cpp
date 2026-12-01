@@ -1369,6 +1369,8 @@ private:
   SpecializationResult Result;
   // Borrowed only while evaluate() owns the matching context and cache.
   MBARewriteCache *FrameRewrites = nullptr;
+  // Reuse only the unsearched encoding of one path predicate in this node.
+  detail::FiniteDomainEncoding *FiniteEncoding = nullptr;
   // Borrowed only while evaluate() owns the matching fresh symbolic state.
   const std::map<uint64_t, SymRef> *FrameRangeSeeds = nullptr;
   // Borrowed only while emitTargets() projects this transfer's successors.
@@ -1952,9 +1954,15 @@ std::optional<uint64_t> Specializer::frameOffset(SymContext &Ctx,
                Result.EvaluatedOperations < Options.MaxOperations
                    ? Options.MaxOperations - Result.EvaluatedOperations
                    : uint64_t{0});
-  const auto Offset = detail::proveFrameOffset(
-      Ctx, Predicate, Value, Root, Options, Result.SolverQueries,
-      &Refinement.Proofs, &Normalization);
+  const auto Offset =
+      FiniteEncoding && &FiniteEncoding->context() == &Ctx
+          ? detail::proveFrameOffset(
+                *FiniteEncoding, Predicate, Value, Root,
+                Options.MaxSolverQueries, Options.MaxSymbolicNodes,
+                Result.SolverQueries, &Refinement.Proofs, &Normalization)
+          : detail::proveFrameOffset(Ctx, Predicate, Value, Root, Options,
+                                     Result.SolverQueries, &Refinement.Proofs,
+                                     &Normalization);
   Result.EvaluatedOperations += Normalization.WorkUsed;
   switch (Offset.Status) {
   case detail::FrameOffsetStatus::Exact:
@@ -2355,10 +2363,16 @@ FiniteValues Specializer::enumerate(SymContext &Ctx, SymRef Predicate,
     }
   }
   auto Cached = Refinement.Proofs.lookup(Ctx, Predicate, Values, Limit);
-  auto Domain = Cached ? std::move(*Cached)
-                       : detail::enumerateFiniteValues(
-                             Ctx, Predicate, Values, Limit, Options,
-                             Result.SolverQueries, Observe);
+  auto Domain =
+      Cached ? std::move(*Cached)
+      : FiniteEncoding && &FiniteEncoding->context() == &Ctx
+          ? detail::enumerateFiniteValues(*FiniteEncoding, Predicate, Values,
+                                          Limit, Options.MaxSolverQueries,
+                                          Options.MaxSymbolicNodes,
+                                          Result.SolverQueries, Observe)
+          : detail::enumerateFiniteValues(Ctx, Predicate, Values, Limit,
+                                          Options, Result.SolverQueries,
+                                          Observe);
   // Cached tuples prove only the numeric domain. Revalidate every observer
   // requirement against the current provider before consuming any evidence.
   if (Cached && Domain.Status == FiniteValueStatus::Complete && Observe)
@@ -3868,6 +3882,10 @@ bool Specializer::evaluate(int Id) {
   DemandCursor = Draft.Key.Cursor;
   Draft.Incoming = Nodes[Id].Incoming;
   SymContext Ctx;
+  detail::FiniteDomainEncoding Encoding(
+      Ctx, detail::finiteProofSolverOptions(Options));
+  llvm::SaveAndRestore<detail::FiniteDomainEncoding *> RestoreFiniteEncoding(
+      FiniteEncoding, &Encoding);
   // A node may normalize several related addresses, including across chained
   // transfers. Only exact context-local derivations survive those queries;
   // reevaluation and projection start with a new cache and symbolic context.

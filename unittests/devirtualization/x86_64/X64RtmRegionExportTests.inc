@@ -100,8 +100,12 @@ int main(int argc, char **argv) {
   unsigned a,b,c,d;
   const int supported=__get_cpuid_count(7,0,&a,&b,&c,&d) && (b&(1U<<11));
   if(strict)CHECK(supported==expected);
+#ifdef NEVERD_TEST_RTM_HOST_CHECK
+  CHECK(argc==1);
+#else
   void *code=mmap(0,4096,PROT_READ|PROT_WRITE|PROT_EXEC,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
   CHECK(code!=MAP_FAILED);memcpy(code,original_bytes,sizeof(original_bytes));
+#endif
   for(unsigned pattern=0;pattern<64;++pattern) {
     uint64_t ram[3]={11,22,33},native_ram[3]={11,22,33},stack[5]={91,92,93,94,95};
     neverd_x64_state_v6 s=seed();
@@ -138,11 +142,13 @@ int main(int argc, char **argv) {
       CHECK(SCENARIO==0 || SCENARIO==2 || SCENARIO==4 || SCENARIO==5);
     }
     CHECK(ram[1]==22 && ram[2]==33 && stack[0]==91 && stack[1]==92 && stack[3]==94 && stack[4]==95);
+#ifndef NEVERD_TEST_RTM_HOST_CHECK
     if(strict && supported && SCENARIO<9) {
       original(&native,code,native_ram);
       CHECK(s.GPR[0]==native.GPR[0] && s.GPR[1]==native.GPR[1] && s.GPR[2]==native.GPR[2] && s.GPR[3]==native.GPR[3]);
       CHECK(s.RFlags==native.RFlags && !memcmp(ram,native_ram,sizeof(ram)));
     }
+#endif
     uint64_t saved_ram[3],saved_stack[5];
     memcpy(saved_ram,ram,sizeof(ram));memcpy(saved_stack,stack,sizeof(stack));
     s=before;s.PC=TEST_PC;want=s;
@@ -170,7 +176,9 @@ int main(int argc, char **argv) {
     s=before;context.max_instructions=0;
     CHECK(!neverd_x64_rtm_environment_v6(&s,4,&context) && !memcmp(&s,&before,sizeof(s)));
   }
+#ifndef NEVERD_TEST_RTM_HOST_CHECK
   CHECK(!munmap(code,4096));
+#endif
   return 0;
 }
 )C";
@@ -187,7 +195,7 @@ int main(int argc, char **argv) {
         const auto *Body = Binding->getArray("body_steps");
         ASSERT_NE(Body, nullptr);
         EXPECT_FALSE(Body->empty());
-        execute(Code, Harness);
+        execute(Code, "#define NEVERD_TEST_RTM_HOST_CHECK\n" + Harness);
         if (const char *Directory =
                 std::getenv("NEVERD_ISA_REGRESSION_ARTIFACT_DIR")) {
           const auto Base = std::string(Directory) + "/rtm-region-" +

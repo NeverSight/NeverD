@@ -26,7 +26,9 @@ enum class VMXOperation : uint8_t {
   Xor,
   Nor,
   UMin,
-  UMax
+  UMax,
+  SMin,
+  SMax
 };
 
 struct VMXBinaryForm {
@@ -45,8 +47,8 @@ inline std::optional<VMXBinaryForm> vmxBinaryForm(Intrinsic Id) {
   }
 }
 
-inline TypeRef vmxVectorType(unsigned LaneBytes) {
-  return NdType::makeVector(NdType::makeInt(LaneBytes, false),
+inline TypeRef vmxVectorType(unsigned LaneBytes, bool Signed = false) {
+  return NdType::makeVector(NdType::makeInt(LaneBytes, Signed),
                             VectorBytes / LaneBytes, VectorBytes);
 }
 

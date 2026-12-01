@@ -100,6 +100,23 @@ std::optional<std::pair<unsigned, unsigned>> registerFamilyOf(Arch A,
 bool callPreservesRegisterBytes(Arch A, uint32_t Preserved, uint64_t RegOff,
                                 uint16_t Size);
 
+/// A push of an argument register into this function's own frame that no
+/// code of the function loads back and that no frame address the function
+/// lets out can reach: GCC's alignment `push %r8`.  It reads the register
+/// only where a call made while the slot lies at or above the call's stack
+/// pointer may read the slot as a stack argument; a push no call can read
+/// passes on nothing a caller set.
+struct StackSlotArgumentRead {
+  uint8_t Family = 0;
+  uint8_t Width = 0;
+  /// Each such call: the routine whose stack-argument count
+  /// (CallRegisterSummaries::EntryStackArgs) bounds what it reads, keyed as
+  /// that count is (a callee's entry, an import's stub or slot, or the
+  /// routine a function-pointer variable starts at), or InvalidVA where no
+  /// count does; and the positional argument the slot would be to it.
+  std::vector<std::pair<va_t, int>> Observers;
+};
+
 /// One straight-line step of a function, for register liveness.
 struct RegisterStep {
   GPRReadWidths Reads{};
@@ -155,6 +172,10 @@ struct RegisterStep {
   /// CPUID leaf zero consumes no source subleaf argument. Reads still records
   /// the physical ECX input for original machine-state observation proofs.
   bool CpuidIgnoresSubleaf = false;
+  /// A read of an argument register this step makes only where a call may
+  /// read the frame slot it pushes the register to: its index in
+  /// LocalRegisterEffect::SlotReads, or -1.  Reads leaves it out.
+  int32_t SlotRead = -1;
 };
 
 struct RegisterBlock {
@@ -259,6 +280,9 @@ struct LocalRegisterEffect {
   /// first AL of them, each promoted to double.  A call that loads AL with a
   /// constant passes that many (RegisterStep::VectorCount).
   bool SavesVectorArguments = false;
+  /// The pushes of argument registers whose reads depend on what calls read
+  /// of the stack (RegisterStep::SlotRead).
+  std::vector<StackSlotArgumentRead> SlotReads;
 };
 
 /// Summarize \p F.  A call into a function \p NoReturnTargets names as
@@ -343,13 +367,16 @@ struct CallRegisterSummaries {
 /// leaves the caller's entry reads unknown.  Likewise an import whose stub
 /// or slot \p FixedEntryStackArgs lists reads that many stack arguments, and
 /// a tail call into it forwards them; a tail call into another import
-/// leaves the caller's stack reads unbounded.
+/// leaves the caller's stack reads unbounded.  An import \p VariadicImports
+/// lists is variadic: it reads as many stack arguments as its caller
+/// passes, whatever count its fixed parameters give.
 CallRegisterSummaries solveCallRegisterEffects(
     const std::map<va_t, LocalRegisterEffect> &Funcs,
     GPRFamilyMask VolatileFamilies, GPRFamilyMask ArgumentFamilies,
     const std::set<va_t> &DispatchThunks = {},
     const std::map<va_t, GPRReadWidths> &FixedEntryReads = {},
-    const std::map<va_t, int> &FixedEntryStackArgs = {});
+    const std::map<va_t, int> &FixedEntryStackArgs = {},
+    const std::set<va_t> &VariadicImports = {});
 
 /// Each function's local effect, by entry, where another owner keeps it (as
 /// a cache of callee effects does).
@@ -366,7 +393,8 @@ CallRegisterSummaries solveCallRegisterEffects(
     const LocalRegisterEffectRefs &Funcs, GPRFamilyMask VolatileFamilies,
     GPRFamilyMask ArgumentFamilies, const std::set<va_t> &DispatchThunks = {},
     const std::map<va_t, GPRReadWidths> &FixedEntryReads = {},
-    const std::map<va_t, int> &FixedEntryStackArgs = {});
+    const std::map<va_t, int> &FixedEntryStackArgs = {},
+    const std::set<va_t> &VariadicImports = {});
 
 } // namespace neverd
 

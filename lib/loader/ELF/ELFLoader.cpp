@@ -515,6 +515,7 @@ llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
           pathToUTF8(std::filesystem::u8path(Buffer.getBufferIdentifier().str())
                          .filename()),
       Progress);
+  elf_loader::recordConstantCodeSlots(Img);
   // Classified before any table is read: a decoder that finds an Itanium LSDA
   // cannot tell from the table alone whether its cleanup pads are C++
   // destructors or Rust drop glue, and the evidence that settles it is the

@@ -453,7 +453,7 @@ bool floating(State &S, const RISCVProfile &P, uint32_t W) {
 
 bool liftCounterRead(State &S, Arch A, uint32_t W, unsigned Rd) {
   Intrinsic Id;
-  switch (W & opcode::ExceptRdMask) {
+  switch (W & opcode::CounterReadMask) {
 #define NEVERD_RISCV_COUNTER(Name, Value, Word, Kind, High, Text)              \
   case Word:                                                                   \
     Id = Intrinsic::Name;                                                      \

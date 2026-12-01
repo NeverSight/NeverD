@@ -394,9 +394,11 @@ resume_after:
         "}\n");
   }
 
-  /// The shared library \p Name assembled from \p Assembly for \p Target.
+  /// The shared library \p Name assembled from \p Assembly for \p Target,
+  /// linked with \p LinkFlags too.
   fs::path assembledLibrary(llvm::StringRef Target, llvm::StringRef Name,
-                            llvm::StringRef Assembly) {
+                            llvm::StringRef Assembly,
+                            std::vector<std::string> LinkFlags = {}) {
     auto Source = tmpFile(Target.str() + "-" + Name.str() + ".s");
     auto Object = tmpFile(Target.str() + "-" + Name.str() + ".o");
     auto Library = tmpFile(Target.str() + "-" + Name.str() + ".so");
@@ -405,8 +407,9 @@ resume_after:
         exec(NEVERD_TEST_CLANG, {"--target=" + Target.str(), "-c",
                                  Source.string(), "-o", Object.string()});
     EXPECT_TRUE(Assemble.ok()) << Assemble.err;
-    auto Link =
-        exec("ld.lld", {"-shared", Object.string(), "-o", Library.string()});
+    LinkFlags.insert(LinkFlags.end(),
+                     {"-shared", Object.string(), "-o", Library.string()});
+    auto Link = exec("ld.lld", LinkFlags);
     EXPECT_TRUE(Link.ok()) << Link.err;
     return Library;
   }
@@ -1298,6 +1301,116 @@ TEST(DataSymbolBindings, ExternalFunctionPointersNeedAnExactAbsoluteSymbol) {
     // A relocatable object's relocations are not the dynamic loader's.
     Image.IsRelocatable = true;
     EXPECT_TRUE(collectExternalFunctionPointers(Image).empty());
+  }
+}
+
+// A GOT slot that a RELATIVE relocation starts at a function the library
+// defines, which the linker leaves for an unrelaxed `call *f@GOTPCREL(%rip)`
+// (as Rust's and -fno-plt calls of their own routines are), is read-only once
+// relocated: a call through it calls that function, as CFG construction
+// already sees it.  caller takes the two halves pairfn returns in RAX:RDX;
+// passes calls readsrsi, which reads RSI, without setting RSI, so it takes
+// the value its caller passes there; nests keeps its second argument in R8
+// across a call of wraps, whose register summary holds only what pairfn,
+// called through the slot, writes.  Linked with `-z norelro`, the slot
+// stays writable and the calls stay calls through it.
+TEST_F(DataSymbolBindingTest,
+       ACallThroughARelocatedReadOnlySlotCallsItsTarget) {
+  if (!CanRunX64ELF)
+    GTEST_SKIP() << "ELF execution requires a Linux x64 host";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  static constexpr const char *Assembly = R"(.intel_syntax noprefix
+.text
+.globl pairfn
+.hidden pairfn
+.type pairfn,@function
+pairfn:
+  mov rax, rdi
+  lea rdx, [rdi+1]
+  ret
+.globl readsrsi
+.hidden readsrsi
+.type readsrsi,@function
+readsrsi:
+  lea rax, [rsi+rdi]
+  ret
+.globl wraps
+.hidden wraps
+.type wraps,@function
+wraps:
+  push rbx
+  call qword ptr [rip + pairfn@GOTPCREL]
+  pop rbx
+  ret
+.globl caller
+.type caller,@function
+caller:
+  push rbx
+  call qword ptr [rip + pairfn@GOTPCREL]
+  add rax, rdx
+  pop rbx
+  ret
+.globl passes
+.type passes,@function
+passes:
+  push rbx
+  mov edi, 1
+  call qword ptr [rip + readsrsi@GOTPCREL]
+  pop rbx
+  ret
+.globl nests
+.type nests,@function
+nests:
+  push rbx
+  mov r8, rsi
+  call wraps
+  add rax, r8
+  pop rbx
+  ret
+)";
+  const auto Harness = tmpFile("gotcall-main.c");
+  std::ofstream(Harness) << "long caller(long);\nlong passes(long, long);\n"
+                            "long nests(long, long);\n"
+                            "int main(void) {\n"
+                            "  return caller(5) != 11 || passes(0, 41) != 42 "
+                            "|| nests(3, 4) != 7;\n"
+                            "}\n";
+  for (const bool Relro : {true, false}) {
+    SCOPED_TRACE(Relro);
+    const std::string Name = Relro ? "gotcall" : "gotcall-norelro";
+    auto Loaded = loadBinary(
+        assembledLibrary("x86_64-linux-gnu", Name, Assembly,
+                         {"--no-relax", "-z", Relro ? "relro" : "norelro"}));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    for (const bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const auto C =
+          source(*Loaded, LLVM,
+                 {"pairfn", "readsrsi", "wraps", "caller", "passes", "nests"});
+      EXPECT_EQ(functionBody(C, "caller").find("pairfn(") != std::string::npos,
+                Relro)
+          << C;
+      EXPECT_EQ(functionBody(C, "passes").find("readsrsi(") !=
+                    std::string::npos,
+                Relro)
+          << C;
+      if (!Relro)
+        continue;
+      for (const char *Caller : {"passes", "nests"})
+        EXPECT_EQ(functionBody(C, Caller).find("__builtin_trap"),
+                  std::string::npos)
+            << Caller << C;
+      const auto Output = tmpFile(Name + (LLVM ? "-llvm.c" : "-high.c"));
+      std::ofstream(Output) << C;
+      const auto Program = tmpFile(Name + (LLVM ? "-llvm" : "-high"));
+      auto Compile = exec(NEVERD_TEST_CLANG,
+                          {"-O2", "-fno-strict-aliasing", Output.string(),
+                           Harness.string(), "-o", Program.string()});
+      ASSERT_TRUE(Compile.ok()) << Compile.err << C;
+      const auto Run = exec(Program.string(), {});
+      EXPECT_TRUE(Run.ok()) << Run.err << C;
+    }
   }
 }
 
