@@ -73,15 +73,19 @@ public:
   void trimMemoizedProofs(size_t MaxAnswers);
 
 private:
-  /// What the screen reads of an instruction, decoded without lifting.
+  /// Decoded facts shared by the two screens. MIPS execution units must also
+  /// lift successfully before their instruction facts can be used.
   struct ScreenedInstruction {
     va_t Addr = InvalidVA;
     /// Where a direct call goes, else InvalidVA.
     va_t CallTarget = InvalidVA;
     /// Whether it returns to the caller; nullopt where no lifter tells.
     std::optional<bool> Returns;
-    /// A jump, return or trap: what follows is reached only from elsewhere.
+    /// Delimits a straight-line sequence when looking for a preceding call.
     bool Ends = false;
+    /// A terminator other than a resumable trap.
+    bool StopsFallthrough = false;
+    bool AlignmentNop = false;
   };
   /// The direct branches of a screened range, lifted.
   struct ScreenedTransfers {

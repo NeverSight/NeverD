@@ -100,4 +100,6 @@ Run the direct-read cases in `NeverDSafetyTests` and the native scan adapter tes
 
 When SDK loading dominates a macOS scan, group the signed library's `dyld_info -fixups` entries by source table. A catalog for another target can contribute launch work even when the scanner never queries it. For a change to its storage, compare its decoded rows, including absent and empty strings, and time its first real query as well as the full scan. [SDK load measurements](../../../tools/neverd-bench/sigprof/README.md#isolate-first-sdk-load-on-macos)
 
+When a real scan spends time screening internal callees for returns, count range decodes per callee. Replay the observed call order with a fresh proof index and compare every answer. Check the full CLI P95 on the same inputs, including a leaf with no internal calls.
+
 The report contract, proof implementation and machine-code controls are maintained here. [Scan report](../../../docs/memory-safety-scan.md) · [Static audit](../../../lib/safety/AllocLifetime.cpp) · [Indexed byte proof](../../../lib/safety/IndexedReadOutput.cpp) · [MedIR tests](../../../unittests/safety/AllocLifetimeTests.cpp) · [Native adapter tests](../../../tools/neverd-worker/tests/memory_safety_scan_test.py)
