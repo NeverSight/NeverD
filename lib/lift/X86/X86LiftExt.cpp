@@ -15,11 +15,14 @@
 #include "X86CompatibilityReturnUndefined.h"
 #include "X86LiftDetail.h"
 
+#include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/X86/X86Lifter.h"
 
 #include "llvm/Support/Debug.h"
 
+#include <algorithm>
+#include <array>
 #include <optional>
 
 #define DEBUG_TYPE "neverd-lift-x86"
@@ -385,6 +388,26 @@ bool X86Lifter::liftExt(LiftState &S, const cs_insn *Insn, const cs_x86 &X86) {
   case X86_INS_UD1: {
     const Intrinsic Id =
         InsnId == X86_INS_UD0 ? Intrinsic::Ud0 : Intrinsic::Ud1;
+    if (Id == Intrinsic::Ud0 && TargetArch == Arch::X64) {
+      std::array<uint8_t, x86::kMaxInstructionLen> Bytes{};
+      if (S.UD0Tail.Size > S.UD0Tail.Bytes.size() ||
+          Insn->size + S.UD0Tail.Size > Bytes.size())
+        return false;
+      std::copy_n(Insn->bytes, Insn->size, Bytes.begin());
+      std::copy_n(S.UD0Tail.Bytes.begin(), S.UD0Tail.Size,
+                  Bytes.begin() + Insn->size);
+      const auto Encoding =
+          X86UD0Encoding::fromBytes(Bytes.data(), Insn->size + S.UD0Tail.Size);
+      if (!Encoding)
+        return false;
+      if (Encoding->Size == X86PagedCode64UD0OpcodeBytes)
+        S.emitVoidIntrinsic(Id, {});
+      else
+        S.emitVoidIntrinsic(Id, {NdVar::scalar(Encoding->Size, 4),
+                                 NdVar::scalar(Encoding->Low, 8),
+                                 NdVar::scalar(Encoding->High, 8)});
+      break;
+    }
     const bool SanitizerForm =
         X86.op_count == 2 && X86.operands[0].type == X86_OP_REG &&
         X86.operands[0].reg == X86_REG_EAX &&

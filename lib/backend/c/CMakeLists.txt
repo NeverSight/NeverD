@@ -79,6 +79,7 @@ add_neverd_component_library(NeverDBackendC
   render/X86/X86SystemState.cpp
   render/X86/X86RepState.cpp
   render/X86/X86Sgx.cpp
+  render/X86/X86UD0.cpp
   render/X86/X86BoundedLeaf.cpp
   render/X86/X64CallRCX.cpp
   render/X86/X86CompressExpand.cpp

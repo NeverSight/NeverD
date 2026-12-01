@@ -20,6 +20,7 @@
 #include "neverd/analysis/arch/x86_64/X86ModeExecution.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
+#include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/X64ContinuationExport.h"
