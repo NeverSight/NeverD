@@ -285,6 +285,28 @@ a thread held; each still needs its own same-base A/B.
 5. **Memory.** A whole-image decompile of a 7.5 MB program (9,300
    functions) peaks at 6.8 GB, since every stage keeps every function's IR
    until the unit is written. Larger programs were not measured.
+6. **Wall time at the default thread count.** On twenty threads the SQLite
+   program takes 12.5 s of wall time for 87 s of CPU, and about half of that
+   wall time has at most two busy threads. Seconds on one thread, from the
+   samples of those stretches in a profiled run that took 17 s on a busy
+   host: the largest function's late-goto cleanup reruns 1.6 to 1.9 (four
+   cleanup runs of that one function); the writer's
+   whole-unit passes 2.4 (includes 0.6, image objects 0.5, record
+   definitions 0.4, memory types 0.35, forward declarations 0.3, function
+   identifiers 0.25); module call-ABI recovery 0.9; the largest function's
+   own definition 0.6; destroying the pipeline's result 0.2. The writer's
+   passes read the writer through lazily filled caches, so a worker needs
+   its own copy of the writer, as the definitions' workers have, and what a
+   pass appends in first-encounter order has to be replayed in function
+   order. Call-ABI recovery writes each function's arities into the maps the
+   later functions read, so its order is part of its result.
+7. **`stripPrologueEpilogue`** is 2.6% to 2.8% of CPU and changed no body in
+   6,981 cleanup runs of libsqlite3. Its predicates ask
+   `hasOrderedMemoryAccess` about every assignment before they look at the
+   destination, which only the stack, frame and link registers pass; and it
+   maps every assigned value to answer for the few version-0 values a store
+   saves. Neither is needed in that order for an answer; a reorder was not
+   built. § Rejected has the gates that did not help.
 
 ## x87 call proofs (capstone LLVM C, 2026-11-18)
 
@@ -384,6 +406,23 @@ none is started.
   no counterpart for the listing's lines.
 
 ## Rejected
+
+Measured on whole-image decompiles on 2026-12-01, with identical output, and
+left out:
+
+- **The statement node's members in walk order** (kind and nested lists
+  first, as `240d39a97d` did for the expression node): -0.2% at best of
+  seven runs.
+- **Building the prologue strip's assigned-values map and frame-variable
+  names only when a statement can ask for them.** The step's share did not
+  move (2.63% to 2.79%): a function with a frame always holds such a
+  statement.
+- **Counting a scope's definitions in scoped copy propagation only when one
+  of its own statements copies a variable.** The share did not move (1.13%
+  to 1.07%): most lists hold one. The walk repeats for every enclosing list
+  (the step's cost per instruction grows 59-fold with function size);
+  counting definitions by position in one preorder numbering would answer
+  each list in logarithmic time.
 
 `docs/bbtree-evaluation.md` gives the reasons:
 

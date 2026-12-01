@@ -64,6 +64,20 @@ most time. Each step is an instruction, its reason and the case it comes from.
 - **Without `perf`,** sample with `tools/neverd-bench/sigprof`. For one thread
   of a GUI process, read `CLOCK_THREAD_CPUTIME_ID` around the call in a
   throwaway test slot.
+- **A sampler driven by the process's CPU time drops samples while several
+  threads run.** A six-thread profile held 2.6 ms of CPU per sample where a
+  one-thread profile held 1 ms, so the steps that run on one thread were
+  over-represented: a loop moved to the workers seemed to halve the whole
+  cost of the function it calls. Read a serial step from a one-thread
+  profile, or as a count of samples.
+- **For an effect near 1% on a busy host, pin one thread and compare the best
+  of several alternating runs, and check the function's own share.** With
+  other builds running, the medians of seven alternating runs scattered by a
+  percent or two, while the best runs of the two changes that landed
+  differed by -1.4% and -1.7% (`095a584f92`, `240d39a97d`). Two more changes
+  looked right and were dropped when the shares of the functions they
+  targeted did not move (2.63% to 2.79%, 1.13% to 1.07%):
+  `remaining-work.md` § Rejected has both.
 
 - **A rest between samples must sleep.** A GUI probe rested 1.5 s between edits
   in an event loop while a handler it had left connected asked a loop that had
@@ -207,6 +221,20 @@ most time. Each step is an instruction, its reason and the case it comes from.
   run the saved input through the CLI: on 2026-11-12 that found in minutes one
   cause behind sixteen failing round trips (`984dbf8e70`) that had been filed
   under a guessed cause.
+- **When no function stands out, look at what every pass pays.** After the
+  hotspots of a whole-image decompile were gone, two costs remained that no
+  inclusive list shows. Atomic reference counts: counting the samples that
+  sit at or just after a `lock`-prefixed instruction gave 2.5% in the 300
+  hottest functions, 1% of it in three walks that held `std::shared_ptr` only
+  to visit a graph its statements already own (`095a584f92`). Node layout: a
+  312-byte expression node kept its kind, operands and indirect target on
+  three cache lines; the same members in another order take 296 bytes and
+  1.4% less CPU (`240d39a97d`). A member reorder needs two checks that an
+  output comparison cannot give: no positional initializer of the type
+  anywhere in the tree, and no assignment of a node from one of its own
+  descendants, where the order of the implicit assignment decides what is
+  read after the source is freed. A probe member whose assignment operator
+  reports that shape found none in the lift suite or the corpus.
 - **Price the cheap versions of a lever first.** Before failures of the
   stack-offset proof were kept with their conditions, three cheaper levers
   were measured on the input that showed the cost: refusing values that
