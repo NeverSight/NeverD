@@ -19,15 +19,18 @@ std::optional<RegisterByteTransfer>
 registerByteTransfer(const DecodedInsn &Insn) {
   using Lane = RegisterByteTransfer::Lane;
   const auto &D = Insn.Raw->detail->aarch64;
+  const bool ImplicitZero = Insn.Raw->alias_id == AARCH64_INS_ALIAS_BFC;
   if (D.op_count < 2 || D.operands[0].type != AARCH64_OP_REG ||
-      D.operands[1].type != AARCH64_OP_REG)
+      (!ImplicitZero && D.operands[1].type != AARCH64_OP_REG))
     return std::nullopt;
-  const auto Dest = D.operands[0].reg, Src = D.operands[1].reg;
+  const auto Dest = D.operands[0].reg;
   const bool Narrow = Dest >= AARCH64_REG_W0 && Dest <= AARCH64_REG_W30;
   if (!Narrow && !(Dest >= AARCH64_REG_X0 && Dest <= AARCH64_REG_X28) &&
       Dest != AARCH64_REG_FP && Dest != AARCH64_REG_LR)
     return std::nullopt;
   const unsigned Width = Narrow ? sizeof(uint32_t) : sizeof(uint64_t);
+  const auto Zero = Narrow ? AARCH64_REG_WZR : AARCH64_REG_XZR;
+  const auto Src = ImplicitZero ? Zero : D.operands[1].reg;
   RegisterByteTransfer T{Dest, Src};
   const auto Set = [&](unsigned Byte, Lane::Source From, unsigned Index) {
     T.Lanes[Byte] = {From, static_cast<uint8_t>(Index)};
@@ -45,6 +48,21 @@ registerByteTransfer(const DecodedInsn &Insn) {
 #define NEVERD_A64_BITFIELD_VALUE(Name, Value) constexpr unsigned Name = Value;
 #include "neverd/decode/AArch64/AArch64RegisterCopy.def"
   switch (Insn.Id) {
+  case AARCH64_INS_AND:
+  case AARCH64_INS_ANDS:
+  case AARCH64_INS_ORR:
+  case AARCH64_INS_EOR: {
+    if (D.op_count != 3 || D.operands[2].type != AARCH64_OP_IMM)
+      return std::nullopt;
+    // A set bit in Preserved copies the corresponding input bit.
+    uint64_t Preserved = static_cast<uint64_t>(D.operands[2].imm);
+    if (Insn.Id == AARCH64_INS_ORR || Insn.Id == AARCH64_INS_EOR)
+      Preserved = ~Preserved;
+    for (unsigned I = 0; I < Width; ++I)
+      if (static_cast<uint8_t>(Preserved >> (I * CHAR_BIT)) == UINT8_MAX)
+        Set(I, Lane::First, I);
+    return T;
+  }
   case AARCH64_INS_BFM:
   case AARCH64_INS_UBFM:
   case AARCH64_INS_SBFM: {
@@ -61,7 +79,7 @@ registerByteTransfer(const DecodedInsn &Insn) {
       const unsigned Bit = I * CHAR_BIT;
       if (Bit >= Begin && Bit + CHAR_BIT <= End) {
         const unsigned InputBit = SrcBit + Bit - Begin;
-        if (InputBit % CHAR_BIT == 0)
+        if (Src != Zero && InputBit % CHAR_BIT == 0)
           Set(I, Lane::First, InputBit / CHAR_BIT);
       } else if (Insn.Id == AARCH64_INS_BFM &&
                  (Bit + CHAR_BIT <= Begin || Bit >= End)) {

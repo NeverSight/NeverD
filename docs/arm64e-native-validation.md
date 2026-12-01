@@ -3152,6 +3152,13 @@ a byte when both possible inputs have the same origin. A W write discards
 the high four bytes. A partial bitfield overwrite invalidates the affected
 byte and preserves untouched bytes of the old BFM destination.
 
+For logical immediates, a complete byte survives `AND` or `ANDS` when all
+eight mask bits are set. It survives `ORR` or `EOR` when all eight are
+clear. A `BFC` takes its surviving bytes from the old destination. Clearing
+even one bit invalidates the affected byte. These rules apply independently
+to each exit, including when a signing byte passes through a W register or
+the instruction writes only to a scratch register.
+
 `AArch64LiftedImage.SigningByteTransfersReachEachExit` checks the three
 authentication exits independently under IA and IB. It compares the ordinary
 repair instructions before and after publication, including transfers to a
@@ -3164,6 +3171,14 @@ images committed all 152 valid attempts and refused all 16 attempts with a
 damaged or foreign signing byte. Across the 252 original exit rows, the
 eight unproved rows belonged to the affected exits of the eight refused
 originals. [Qualification record](evidence/arm64e-register-byte-transfers-2026-11-30.json)
+
+A separate M4 Max run on LLVM r6 published 56 valid attempts and refused
+28 across 42 original images at O0 and O2. The byte rules recovered
+40 previous false refusals. The 112 proved exit rows each retained
+both signing PCs. The 14 affected rows remained unknown. For the four
+logical immediate opcodes and BFC, both decode paths matched the ordinary
+M4 instructions on every distinct W and X mask or clear range
+(29,152 cases). [Qualification record](evidence/arm64e-masked-signing-bytes-2026-12-01.json)
 
 ### Native x1 runner qualification
 
