@@ -10,7 +10,7 @@
 #include "X86UD0.h"
 
 #include "neverd/backend/X86/X86UD0.h"
-#include "neverd/loader/X86/X86UD0Entry.h"
+#include "neverd/loader/X86/X86FaultFetch.h"
 
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"

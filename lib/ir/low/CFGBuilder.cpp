@@ -41,6 +41,7 @@
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/PointerRelocation.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/X86/X86FaultFetch.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/BranchEncoding.h"
 
@@ -2731,9 +2732,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
         if (Img.Arch == Arch::X64 && PathMode == InstructionMode::Default) {
           const auto Fault =
               x86PagedCode64FaultEncoding(Seg->Data.data() + Off, Remain);
-          if (Fault && Img.hasExecutableCodeOwnerRange(Cur, Fault->Size) &&
-              instructionFitsCurrentOwnership(Cur, Fault->Size) &&
-              !Img.hasUnappliedCodeRelocation(Cur, Fault->Size))
+          if (Fault && x86ResolvedFaultFetchSpan(Img, Cur, Fault->Size) &&
+              instructionFitsCurrentOwnership(Cur, Fault->Size))
             UnsupportedInstructionAddresses.insert(Cur);
         }
         DecodeFailureAddresses.insert(Cur);
@@ -2769,7 +2769,11 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       const va_t Next = Cur + InsnSize;
       // A relocation the loader left unapplied was to fill a field of this
       // instruction, whose bytes are still the assembler's placeholder.
-      if (Img.hasUnappliedCodeRelocation(Cur, InsnSize)) {
+      // Some CPUs also fetch UD0's addressing tail. Its physical decoder
+      // boundary stays at the opcode, but the native emitter retains the tail.
+      if (DI.UD0Tail.Size
+              ? !x86ResolvedFaultFetchSpan(Img, Cur, InsnSize + DI.UD0Tail.Size)
+              : Img.hasUnappliedCodeRelocation(Cur, InsnSize)) {
         UnsupportedInstructionAddresses.insert(Cur);
         break;
       }

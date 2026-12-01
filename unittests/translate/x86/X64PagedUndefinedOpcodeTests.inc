@@ -37,6 +37,18 @@ TEST_F(X64PagedExecutionTest, PagedEntriesEndAtPrefixFaults) {
   auto Unapplied = exportX64Continuation(Relocated, Request, false);
   ASSERT_FALSE(bool(Unapplied));
   llvm::consumeError(Unapplied.takeError());
+  // A relocated ModR/M byte is read live in the paged profile. Ordinary
+  // native lifting would freeze the placeholder into the emitted instruction.
+  auto LiveTail = image({0xf0, 0x0f, 0xff, 0xc0});
+  LiveTail.UnappliedCodeRelocations.emplace(0x1003, 1);
+  auto Paged = exportX64Continuation(LiveTail, Request, false);
+  ASSERT_TRUE(bool(Paged)) << llvm::toString(Paged.takeError());
+  Decoder Decode;
+  ASSERT_TRUE(Decode.init(Arch::X64));
+  const auto Ordinary = CFGBuilder().build(LiveTail, Decode, 0x1000, "fault");
+  EXPECT_EQ(Ordinary.UnsupportedInstructionAddresses,
+            (std::vector<va_t>{0x1000}));
+
   auto Split = image({0xf0, 0x0f, 0xff});
   Section Text;
   Text.Name = ".text";

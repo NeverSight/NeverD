@@ -32,7 +32,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
-#include "neverd/loader/X86/X86UD0Entry.h"
+#include "neverd/loader/X86/X86FaultFetch.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/Twine.h"

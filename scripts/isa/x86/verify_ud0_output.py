@@ -28,6 +28,39 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, text=True, **kwargs)
 
 
+def check_unapplied_relocations(args, root):
+    # A relocatable object can still contain the assembler's displacement
+    # placeholder. Only the field that overlaps this UD0 affects the lift.
+    for field in (4, 8):
+        asm = root / f"relocation-{field}.s"
+        obj = asm.with_suffix(".o")
+        asm.write_text(f""".text
+.globl sample
+.type sample,@function
+sample:
+.byte 0x0f,0xff,0x84,0x25
+.long 0
+.size sample,.-sample
+.long 0
+.reloc sample+{field},R_X86_64_TLSGD,target
+.section .tdata,"awT",@progbits
+.globl target
+.type target,@tls_object
+target:
+.long 1
+.size target,.-target
+""")
+        run(args.clang, "-c", asm, "-o", obj)
+        ir = asm.with_suffix(".ll")
+        result = subprocess.run([args.neverd, "lift", obj, "-o", ir], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if field == 4:
+            if not result.returncode or "unsupported instruction" not in result.stdout:
+                raise ValueError(f"{obj}: expected an unsupported unresolved UD0 tail\n{result.stdout}")
+        elif result.returncode or "ud0" not in ir.read_text():
+            raise ValueError(f"{obj}: relocation past UD0 prevented the lift\n{result.stdout}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--neverd", required=True)
@@ -79,6 +112,7 @@ def main():
             capabilities[label] = {"builtin": "UD0" in features, "naked": "NAKED" in features}
         counts = Counter()
         ir_routes = set()
+        check_unapplied_relocations(args, root)
         for name, hex_bytes in CASES.items():
             code = bytes.fromhex(hex_bytes)
             entry_bytes = bytes([0x90]) * ENTRY_NOPS.get(name, 0)
@@ -148,7 +182,8 @@ def main():
         report = [{"cpu": cpu, "fault": fault, "comparisons": count}
                   for (cpu, fault), count in sorted(counts.items())]
         result = {"inputs": CASES, "entry_nops": ENTRY_NOPS, "llvm_emission": sorted(ir_routes), "compilers": capabilities,
-                  "optimizations": ["O0", "O2"], "comparisons": report}
+                  "optimizations": ["O0", "O2"], "comparisons": report,
+                  "unapplied_relocations": {"inside_displacement": "rejected", "past_ud0": "accepted"}}
         text = json.dumps(result, indent=2)
         if args.output_dir:
             (root / "report.json").write_text(text + "\n")
