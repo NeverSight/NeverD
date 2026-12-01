@@ -772,6 +772,7 @@ std::string driverResultJSON(const DriverResult &Result) {
        driver_process_peb::toJSON(Result.Configuration.ProcessPebs)},
       {field::TimeoutMilliseconds, Result.Configuration.TimeoutMilliseconds},
       {field::LoadAddress, Address(Result.Configuration.LoadAddress)},
+      {field::StackBase, Address(Result.Configuration.StackBase)},
       {field::Unload, Result.Configuration.Unload},
       {field::Registry, registryJSON(Result.Configuration.Registry)},
       {field::FileSystem,

@@ -15,6 +15,7 @@
 #include "neverd/decode/Decoder.h"
 
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -131,6 +132,57 @@ fullWidthRegisterTransfer(const DecodedInsn &I) {
     return From(Left.reg);
   return std::nullopt;
 }
+
+/// A scalar result bit depends on at most one bit of each register. Literals
+/// have no register origin. A signed symbol identifies an input bit or its
+/// complement; zero is an unknown origin, even when two unknowns meet.
+struct RegisterBitTransfer {
+  static constexpr unsigned Bits = sizeof(uint64_t) * CHAR_BIT;
+  enum Input : uint8_t { First, Second, Zero, One };
+  struct Source {
+    Input From = Zero;
+    uint8_t Index = 0;
+  };
+  enum Rule : uint8_t { Copy, Select, And, Or, Xor };
+  struct Expression {
+    Rule Operation = Copy;
+    Source Left, Right;
+    bool InvertRight = false;
+
+    // Positive symbols name input bits, negative symbols their complements.
+    // Literal is disjoint from both registers' symbolic bit indices.
+    static constexpr int Literal = 2 * Bits + 1;
+    struct Result {
+      int Symbol;
+      Source Witness;
+    };
+    Result evaluate(int LeftSymbol, int RightSymbol) const;
+  };
+
+  enum Layout : uint8_t {
+    Move,
+    Logical,
+    Field,
+    Insert,
+    SignExtend,
+    Pair,
+    Reverse,
+    Conditional,
+    ImmediateField
+  };
+  aarch64_reg Destination, FirstReg, SecondReg = AARCH64_REG_INVALID;
+  unsigned Width;
+  Layout Form = Move;
+  Rule Operation = Copy;
+  bool InvertRight = false;
+  unsigned Begin = 0, End = 0, SourceBegin = 0;
+  aarch64_shifter Shift = AARCH64_SFT_INVALID;
+  uint64_t Immediate = 0;
+
+  Expression bit(unsigned Index) const;
+};
+
+std::optional<RegisterBitTransfer> registerBitTransfer(const DecodedInsn &I);
 
 /// Each lane identifies the unchanged source byte in First or Second.
 /// A conditional select can demand the same byte from both operands.

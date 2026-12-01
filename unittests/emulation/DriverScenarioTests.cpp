@@ -223,6 +223,28 @@ TEST(DriverScenario, WriteTraceSelectionIsExplicitAndRoundTrips) {
   }
 }
 
+TEST(DriverScenario, StackBaseIsExplicitAndRoundTrips) {
+  auto Parsed =
+      driverOptionsFromScenarioJSON(R"({"stack_base":"0xffff800000100000"})");
+  ASSERT_TRUE(bool(Parsed)) << llvm::toString(Parsed.takeError());
+  auto Inherited = driverOptionsFromScenarioJSON("{}", *Parsed);
+  ASSERT_TRUE(bool(Inherited)) << llvm::toString(Inherited.takeError());
+  EXPECT_EQ(Inherited->StackBase, 0xffff800000100000ULL);
+  DriverResult Result;
+  Result.Configuration = *Inherited;
+  auto Report = llvm::cantFail(llvm::json::parse(driverResultJSON(Result)));
+  EXPECT_EQ(
+      Report.getAsObject()->getObject("configuration")->getString("stack_base"),
+      "0xffff800000100000");
+  for (const char *Value :
+       {"null", "0", R"("1234")", R"("0x")", R"("0x10000000000000000")"}) {
+    auto Invalid = driverOptionsFromScenarioJSON(
+        std::string("{\"stack_base\":") + Value + "}");
+    ASSERT_FALSE(bool(Invalid));
+    llvm::consumeError(Invalid.takeError());
+  }
+}
+
 TEST(DriverScenario, ParsesOrderedLifecycleWithoutChangingExecutionBudgets) {
   DriverOptions Base;
   Base.InstructionLimit = 37;

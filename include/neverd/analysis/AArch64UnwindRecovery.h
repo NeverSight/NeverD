@@ -21,6 +21,7 @@
 #include "llvm/Support/Error.h"
 
 #include <array>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -109,6 +110,16 @@ struct AArch64FrameAccess {
   std::optional<unsigned> ByteRegister = std::nullopt;
   std::optional<int64_t> CompletedSigningSlot = std::nullopt;
   unsigned SecondSigningSlotDistance = 0;
+  unsigned SignExtendedBytes = 0;
+
+  /// Physical memory bit supplying a scalar load, including sign extension.
+  std::optional<unsigned> loadedBit(unsigned Bit) const {
+    if (Bit / CHAR_BIT < Bytes)
+      return Bit;
+    if (Bit / CHAR_BIT < SignExtendedBytes)
+      return Bytes * CHAR_BIT - 1;
+    return std::nullopt;
+  }
 
   /// Select a physical source byte written into the proved cell at Offset.
   std::optional<unsigned> signingWitness(int64_t Offset) const {
@@ -124,6 +135,15 @@ struct AArch64FrameAccess {
 
 using AArch64FrameAccesses =
     llvm::DenseMap<va_t, llvm::SmallVector<AArch64FrameAccess, 1>>;
+
+/// One input register witnessing each proved signing bit at a scalar write.
+/// Full indicates that every bit equals its corresponding live signing PC bit.
+struct AArch64SigningBitWitness {
+  uint64_t First = 0, Second = 0;
+  bool Full = false;
+};
+using AArch64SigningBitWitnesses =
+    llvm::DenseMap<va_t, AArch64SigningBitWitness>;
 
 /// Collect the transfers used by the unwind analysis for a path-wise
 /// reaching-definition proof in the image publisher.
@@ -142,6 +162,15 @@ recoverDarwinAArch64Unwind(const BinaryImage &Image,
                            const AArch64UnwindRecoveryLimits &Limits,
                            AArch64FrameAccesses *Accesses,
                            llvm::SmallVectorImpl<va_t> *UnsignedLRSites);
+
+/// Collect bit witnesses from the same fixed point as the frame accesses.
+llvm::Expected<std::vector<AArch64RecoveredUnwindRow>>
+recoverDarwinAArch64Unwind(const BinaryImage &Image,
+                           const ExceptionFunction &Function,
+                           const AArch64UnwindRecoveryLimits &Limits,
+                           AArch64FrameAccesses *Accesses,
+                           llvm::SmallVectorImpl<va_t> *UnsignedLRSites,
+                           AArch64SigningBitWitnesses *Witnesses);
 
 /// Effective source rows retained while installing a classic B-key/SP object.
 /// They include remembered-state restores. Epilogues are post-AUT directives.

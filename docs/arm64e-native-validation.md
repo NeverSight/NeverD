@@ -3130,7 +3130,8 @@ unaligned store can finish the tail of one stack cell and the head of the
 next. The publisher traces a byte written into the requested cell to its
 address producer. The unwinder accepts a cell when all eight positions agree.
 Signed unscaled byte, halfword and word loads preserve the provenance of the
-bytes read from memory. The sign-extension bits carry no such provenance.
+bytes read from memory. Each sign-extension bit repeats the high bit of the
+loaded field.
 
 The M4 Max regression checks all three exits for 16 variants under IA
 and IB. O0 and O2 published 40 images and refused 24 attempts with an
@@ -3144,20 +3145,25 @@ guest matched the M4 Release export byte for byte.
 
 #### Signing bytes in scalar register operations
 
-The unwind analysis and the Mach-O publisher use the same mapping from each
-destination byte to its source register and byte. This covers byte-aligned
-left shifts, rotates and extracts across a register pair, bitfield inserts,
-and reversal within 16-, 32- or 64-bit groups. A conditional W select carries
-a byte when both possible inputs have the same origin. A W write discards
-the high four bytes. A partial bitfield overwrite invalidates the affected
-byte and preserves untouched bytes of the old BFM destination.
+Unwind recovery tracks which bit of the live LR's signing PC supplies each
+scalar register bit. It also tracks complements and independently known zero
+and one bits. This covers W and X logical immediates, shifted register
+operations, bitfield inserts and extracts, pair extracts and byte reversals.
+A W write clears the upper half. Conditional selects retain the bits on which
+both incoming values agree.
 
-For logical immediates, a complete byte survives `AND` or `ANDS` when all
-eight mask bits are set. It survives `ORR` or `EOR` when all eight are
-clear. A `BFC` takes its surviving bytes from the old destination. Clearing
-even one bit invalidates the affected byte. These rules apply independently
-to each exit, including when a signing byte passes through a W register or
-the instruction writes only to a scratch register.
+A partially overwritten byte can be restored from two registers or through
+a narrow or wide spill. A frame load recovers the actual stored bits and
+applies its architectural extension. A stack slot can supply an unwind
+modifier only when all 64 bits have their original positions and provenance
+on every incoming path.
+
+The Mach-O publisher consumes bit witnesses from the same analysis. At a
+proved stack cell or complete register, it traces a contributing bit to its
+address-producing instruction on the same edge as the LR signer. This lets
+the installed authentication use the relocated signer while ordinary code
+continues to observe its original address. A changed bit or a fragment
+from the other signing entry leaves the affected exit unproved.
 
 `AArch64LiftedImage.SigningByteTransfersReachEachExit` checks the three
 authentication exits independently under IA and IB. It compares the ordinary
@@ -3179,6 +3185,21 @@ both signing PCs. The 14 affected rows remained unknown. For the four
 logical immediate opcodes and BFC, both decode paths matched the ordinary
 M4 instructions on every distinct W and X mask or clear range
 (29,152 cases). [Qualification record](evidence/arm64e-masked-signing-bytes-2026-12-01.json)
+
+The 34-input baseline recovered all 24 previously refused valid publications.
+Across 210 originals with scalar and stack repairs, O0 and O2 published
+344 valid images and refused 76 attempts with a damaged or foreign bit.
+Tracking bits through a whole-register spill recovered 12 valid publications
+in that matrix.
+A separate 34-input run checked composition directly in the register used by
+each authentication exit. In single-block functions the same proof recovered
+20 valid publications. All 16 attempts on damaged inputs were refused.
+On M4 Max, both decoding paths matched ordinary
+native execution for 58,311 scalar encodings with LLVM r6 and r24.
+The Arm model executed the 108-body guest at EL0 and EL1 with both caller
+inputs and all four EnPACM settings. The 96- and 66-body archived guests
+also passed, for 4,320 calls across the three generations.
+[Qualification record](evidence/arm64e-composed-signing-bits-2026-12-01.json) · [Arm model execution](https://github.com/gmh5225/test_mac_intel/actions/runs/46623684099)
 
 ### Native x1 runner qualification
 
