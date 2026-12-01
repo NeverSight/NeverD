@@ -12,6 +12,7 @@
 #include "FastRegisters.h"
 
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/BinaryImage.h"
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -30,8 +31,11 @@ void RegisterModel::bindConvention() {
     unsigned Within = 0;
     return locate(Offset, Cell, Within) && Within == 0 ? Cell : UINT32_MAX;
   };
+  AddressBytes = Target->addressRegisterBytes();
   StackPointer = CellOf(Target->StackPointer);
   FramePointer = CellOf(Target->FramePointer);
+  LinkRegister =
+      Target->LinkRegister ? CellOf(Target->LinkRegister) : UINT32_MAX;
   IntegerArguments.clear();
   for (uint64_t Register : Target->integerParamRegs(Convention))
     IntegerArguments.push_back(CellOf(Register));
@@ -61,4 +65,15 @@ void RegisterModel::bindConvention() {
     if (const uint32_t Cell = CellOf(Flag);
         Cell != UINT32_MAX && cellBytes(Cell) == 1)
       TruthValued[Cell] = 1;
+}
+
+RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
+  switch (Image.Arch) {
+  case Arch::X64:
+    return x86RegisterModel(Image);
+  default:
+    break;
+  }
+  // fastDecompileRefusal() turns every other image away first.
+  return RegisterModel();
 }

@@ -169,11 +169,11 @@ Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
       Kind = KindA;
       break;
     case NdOp::INT_ADD:
-      Kind = Size == 8 ? addressSum(KindA, KindB) : NoAddressKind;
+      Kind = Size == AddressBytes ? addressSum(KindA, KindB) : NoAddressKind;
       break;
     case NdOp::INT_SUB:
-      Kind =
-          Size == 8 ? addressSum(KindA, addressNegated(KindB)) : NoAddressKind;
+      Kind = Size == AddressBytes ? addressSum(KindA, addressNegated(KindB))
+                                  : NoAddressKind;
       break;
     case NdOp::INT_EQUAL:
     case NdOp::INT_NOTEQUAL:
@@ -438,8 +438,8 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       if (KA)
         break;
       const ValueNode N = Nodes[A];
-      if (N.Kind == ValueKind::Stack && Size == 8)
-        return stack(stackOffset(A) + static_cast<int64_t>(*KB), 8);
+      if (N.Kind == ValueKind::Stack && Size == N.Size)
+        return stack(stackOffset(A) + signedConstant(B), Size);
       if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
           isConstant(N.B) && Size <= 8)
         if (const uint8_t Kind = addressSum(Nodes[N.B].Aux, Nodes[B].Aux);
@@ -458,9 +458,9 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       return operation(
           NdOp::INT_ADD, Size, A,
           constant(uint64_t{0} - *KB, Size, addressNegated(Nodes[B].Aux)));
-    if (isStack(A) && isStack(B) && Size == 8)
-      return constant(static_cast<uint64_t>(stackOffset(A) - stackOffset(B)),
-                      8);
+    if (isStack(A) && isStack(B) && Size == Nodes[A].Size)
+      return constant(
+          static_cast<uint64_t>(stackOffset(A) - stackOffset(B)) & Ones, Size);
     break;
 
   case NdOp::INT_AND:

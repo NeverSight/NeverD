@@ -20,6 +20,7 @@
 #include "FastGraph.h"
 #include "FastRegisters.h"
 #include "FastValue.h"
+#include "FastWalk.h"
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/fast/FastDecompile.h"
@@ -57,6 +58,11 @@ llvm::cl::opt<unsigned>
 llvm::cl::opt<std::string>
     Only("only", llvm::cl::init(""),
          llvm::cl::desc("Check only the function at this hexadecimal entry"));
+llvm::cl::opt<std::string>
+    WalkFile("walk", llvm::cl::init(""),
+             llvm::cl::desc("Instead of checking values, write each "
+                            "function's instructions and where they lead "
+                            "to this file"));
 
 uint64_t mix(uint64_t X) {
   X ^= X >> 33;
@@ -527,9 +533,20 @@ int run() {
   if (!Only.empty() && llvm::StringRef(Only).getAsInteger(16, Wanted))
     return fail("--only takes a hexadecimal address");
 
+  if (!WalkFile.empty()) {
+    std::error_code Failure;
+    llvm::raw_fd_ostream Out(WalkFile.getValue(), Failure);
+    if (Failure)
+      return fail("cannot write " + WalkFile.getValue() + ": " +
+                  Failure.message());
+    if (llvm::Error Problem = fastWalk(Image, Functions, Out))
+      return fail(llvm::toString(std::move(Problem)));
+    return 0;
+  }
+
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
-  const RegisterModel Registers = x86RegisterModel(Image);
+  const RegisterModel Registers = registerModel(Image);
   FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
   ExploredFunction Function;
   FunctionGraph Graph;

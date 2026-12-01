@@ -58,6 +58,7 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
                                ValueGraph &Graph)
     : Registers(Registers), Values(Graph), Cells(Registers.CellCount),
       ArgumentPosition(Registers.CellCount, 0) {
+  Values.setAddressBytes(Registers.AddressBytes);
   uint8_t Position = 0;
   for (uint32_t Cell : Registers.IntegerArguments)
     ArgumentPosition[Cell] = ++Position;
@@ -618,7 +619,8 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Out.FirstAssumed = static_cast<uint32_t>(Body->Assumed.size());
   uint32_t SinglePred = NoBlock;
   if (Id == Graph->Entry) {
-    EntryFacts[Registers.StackPointer] = Values.stack(0, 8);
+    EntryFacts[Registers.StackPointer] =
+        Values.stack(0, Registers.AddressBytes);
   } else {
     Scratch.clear();
     bool First = true, Pending = false;
@@ -732,7 +734,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     if (S.Stamp != 0 && S.Stamp > lostTick(Cell)) {
       const Value V = cell(Cell);
       Body->Outs.push_back({Cell, V});
-      if (Registers.cellBytes(Cell) == 8 &&
+      if (Registers.cellBytes(Cell) == Registers.AddressBytes &&
           (Values.isStack(V) || Values.isConstant(V)))
         Body->Facts.push_back({Cell, V});
     }

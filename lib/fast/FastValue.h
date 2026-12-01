@@ -120,6 +120,16 @@ public:
       return std::nullopt;
     return constantBits(V);
   }
+  /// Bytes of an address of the image the values are computed for: a
+  /// constant keeps what it is to the image only at this width.
+  void setAddressBytes(unsigned Bytes) { AddressBytes = Bytes; }
+
+  /// A constant of at most eight bytes read as a signed number of its own
+  /// width.
+  int64_t signedConstant(Value V) const {
+    const unsigned Shift = 64 - Nodes[V].Size * 8;
+    return static_cast<int64_t>(constantBits(V) << Shift) >> Shift;
+  }
   bool isStack(Value V) const { return Nodes[V].Kind == ValueKind::Stack; }
   int64_t stackOffset(Value V) const {
     return static_cast<int64_t>(constantBits(V));
@@ -141,6 +151,7 @@ private:
   bool asDifference(Value V, Value &Left, Value &Right);
   void grow();
 
+  unsigned AddressBytes = 8;
   std::vector<ValueNode> Nodes;
   /// Open-addressed index of the pure nodes, by content.
   std::vector<Value> Index;

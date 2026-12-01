@@ -316,7 +316,8 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
       return true;
     // A fixed slot: an import's, one the program can change, or one that
     // holds another function's address for good.
-    if (Names.Imports.count(*Slot) || !Image.readOnlyAfterRelocations(*Slot, 8))
+    if (Names.Imports.count(*Slot) ||
+        !Image.readOnlyAfterRelocations(*Slot, Registers.AddressBytes))
       return true;
     const std::optional<va_t> Fixed =
         readImmutableImageCodePointer(Image, *Slot);
@@ -362,7 +363,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       return;
     }
     if (!Names.Imports.count(S.Target) &&
-        Image.readOnlyAfterRelocations(S.Target, 8)) {
+        Image.readOnlyAfterRelocations(S.Target, Registers.AddressBytes)) {
       const std::optional<va_t> Fixed =
           readImmutableImageCodePointer(Image, S.Target);
       if (!Fixed || *Fixed == FunctionEntry || !Names.Functions.count(*Fixed)) {

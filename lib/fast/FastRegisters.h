@@ -45,9 +45,15 @@ struct RegisterModel {
   llvm::SmallVector<CellRange, 4> Ranges;
   uint32_t CellCount = 0;
 
+  /// Bytes of an address: of the stack pointer and of what a jump goes to.
+  unsigned AddressBytes = 8;
   uint32_t StackPointer = 0;
   /// The cell the convention keeps a frame address in, or UINT32_MAX.
   uint32_t FramePointer = UINT32_MAX;
+  /// The cell a call leaves its return address in, or UINT32_MAX where a
+  /// call puts it on the stack, at the stack pointer the callee starts
+  /// with.
+  uint32_t LinkRegister = UINT32_MAX;
   /// Cells that carry integer and floating arguments, in order.
   llvm::SmallVector<uint32_t, 8> IntegerArguments;
   llvm::SmallVector<uint32_t, 8> FloatArguments;
@@ -112,6 +118,10 @@ struct RegisterModel {
 
 /// The cells of an x86-64 image's register file.
 RegisterModel x86RegisterModel(const BinaryImage &Image);
+
+/// The register model of \p Image, for an architecture and format
+/// fastDecompileRefusal() accepts.
+RegisterModel registerModel(const BinaryImage &Image);
 
 } // namespace fast
 } // namespace neverd

@@ -16019,6 +16019,24 @@ The check evaluates blocks without the facts the route's first pass collects,
 so it covers the value graph, the block evaluator and the lifters beneath
 them, not what a call is taken to pass or change.
 
+The value check evaluates the blocks the route's walk produced, so it cannot
+find a wrong walk: code decoded in the wrong instruction mode, or an
+instruction left in the wrong block. `neverd-fast-check --walk=FILE` writes
+each function's instructions and where each leads instead, and
+`tools/neverd-bench/fast_walk_check.py` compares that with the default
+builder's blocks:
+
+```sh
+build-release/bin/neverd lift --dump-low image > image.low
+build-release/bin/neverd-fast-check --walk=image.walk image
+tools/neverd-bench/fast_walk_check.py image.low image.walk --list 5
+```
+
+The two builders may differ where one resolves a jump table the other leaves
+or knows that a function never returns; the script classifies every
+difference by what each side says the instruction leads to. Run it for a new
+architecture before anything else.
+
 `tools/neverd-bench/fast_text_check.py` checks the text itself. It rewrites
 every function of the text into C and compiles it without generating code;
 the rewrite supplies the declarations the text leaves out, so a compiler error

@@ -25,6 +25,7 @@
 #include "FastStructure.h"
 #include "FastSummary.h"
 #include "FastValue.h"
+#include "FastWalk.h"
 
 #include "neverd/fast/Limits.h"
 #include "neverd/libc/LibCNames.h"
@@ -114,6 +115,9 @@ public:
   /// argument cells it takes by name.
   bool savesArguments(unsigned &Named) const;
   void print(const CallFacts &Facts, llvm::StringRef Name, std::string &Text);
+  /// The function's instructions and where each leads, as FastWalk.h
+  /// describes.
+  void walk(std::string &Text) const;
 
   const ExploredFunction &function() const { return Function; }
 
@@ -188,6 +192,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
 
 bool Worker::savesArguments(unsigned &Named) const {
   const llvm::ArrayRef<uint32_t> Cells = Registers.IntegerArguments;
+  const unsigned Width = Cells.empty() ? 0 : Registers.cellBytes(Cells[0]);
   // By argument position: its incoming value is used for more than one
   // store into the frame, and where that store puts it.
   constexpr int64_t Nowhere = INT64_MIN;
@@ -258,7 +263,7 @@ bool Worker::savesArguments(unsigned &Named) const {
              Near != Reads.end() && Near->first < End && !ReadBack; ++Near)
           ReadBack = Near->second > Offset;
         if (const int P = Position(S.B); P >= 0) {
-          if (ReadBack || S.Size != 8 || SavedAt[P] != Nowhere)
+          if (ReadBack || S.Size != Width || SavedAt[P] != Nowhere)
             Used[P] = 1;
           else
             SavedAt[P] = Offset;
@@ -277,7 +282,8 @@ bool Worker::savesArguments(unsigned &Named) const {
   // before it, as the area a variable argument list reads is laid out.
   Named = Cells.size();
   while (Named != 0 && !Used[Named - 1] && SavedAt[Named - 1] != Nowhere &&
-         (Named == Cells.size() || SavedAt[Named] == SavedAt[Named - 1] + 8))
+         (Named == Cells.size() ||
+          SavedAt[Named] == SavedAt[Named - 1] + int64_t(Width)))
     --Named;
   const bool SavesIntegers = Named != Cells.size() && KeepsStackArguments;
   const bool SavesFloats =
@@ -370,6 +376,44 @@ void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
   Printer.print(Function, Graph, Body, Flow, Structure, Name, Text);
 }
 
+void Worker::walk(std::string &Text) const {
+  Text = "F " + llvm::utohexstr(Function.Entry) + "\n";
+  for (va_t Address : Function.ExceptionEntries)
+    Text += "E " + llvm::utohexstr(Address) + "\n";
+  for (const ExploredInstruction &Insn : Function.Instructions) {
+    Text += "I " + llvm::utohexstr(Insn.Address) + " ";
+    Text += "NJCXRS"[static_cast<unsigned>(Insn.Leaves)];
+    Text += " " +
+            (Insn.Target == InvalidVA ? std::string("-")
+                                      : llvm::utohexstr(Insn.Target)) +
+            " " + llvm::utohexstr(Insn.Address + Insn.Size) + " ";
+    const size_t Marks = Text.size();
+    if (Insn.Calls)
+      Text += 'c';
+    if (Insn.CallNeverReturns)
+      Text += 'K';
+    if (Insn.LeavesFunction)
+      Text += 'L';
+    if (Insn.FallsIntoEntry)
+      Text += 'F';
+    if (Text.size() == Marks)
+      Text += '-';
+    if (Insn.Leaves == Transfer::IndirectJump) {
+      bool Table = false;
+      for (const auto &[Jump, Targets] : CaseTargets)
+        if (Jump == Insn.Address) {
+          Table = true;
+          Text += " table";
+          for (va_t Target : Targets)
+            Text += " " + llvm::utohexstr(Target);
+        }
+      if (!Table)
+        Text += " tail";
+    }
+    Text += "\n";
+  }
+}
+
 /// What the C library catalog says a routine of this name takes.
 std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
                                         libc::LibCVariant Variant) {
@@ -390,21 +434,62 @@ std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
 
 std::optional<std::string>
 neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
-  if (Image.Arch != Arch::X64)
+  // The architectures and formats whose calls, returns, jump tables and
+  // conventions the route knows.
+  static constexpr struct {
+    Arch Architecture;
+    BinaryFormat Format;
+  } Read[] = {
+      {Arch::X64, BinaryFormat::ELF},
+      {Arch::X64, BinaryFormat::COFF},
+  };
+  bool Architecture = false;
+  for (const auto &Pair : Read) {
+    if (Pair.Architecture != Image.Arch)
+      continue;
+    Architecture = true;
+    if (Pair.Format == Image.Format)
+      return Image.IsRelocatable
+                 ? std::optional<std::string>(
+                       "fast decompile does not read relocatable objects")
+                 : std::nullopt;
+  }
+  if (!Architecture)
     return std::string("fast decompile reads x86-64 code only");
   if (Image.IsRelocatable)
     return std::string("fast decompile does not read relocatable objects");
-  // The calling conventions and the import forms it knows are those of
-  // these two formats.
-  if (Image.Format != BinaryFormat::ELF && Image.Format != BinaryFormat::COFF)
-    return std::string("fast decompile reads ELF and PE images only");
-  return std::nullopt;
+  return std::string("fast decompile reads ELF and PE images only");
 }
+
+namespace {
+
+/// Reads the functions and writes the text of each, or with \p Walk set
+/// its walk.
+llvm::Error run(const BinaryImage &Image,
+                llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                llvm::raw_ostream &OS, FastDecompileStats *Stats, bool Walk);
+
+} // namespace
 
 llvm::Error neverd::fast::fastDecompile(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     llvm::raw_ostream &OS, FastDecompileStats *Stats) {
+  return run(Image, Functions, OS, Stats, /*Walk=*/false);
+}
+
+llvm::Error
+neverd::fast::fastWalk(const BinaryImage &Image,
+                       llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                       llvm::raw_ostream &OS) {
+  return run(Image, Functions, OS, nullptr, /*Walk=*/true);
+}
+
+namespace {
+
+llvm::Error run(const BinaryImage &Image,
+                llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                llvm::raw_ostream &OS, FastDecompileStats *Stats, bool Walk) {
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                    Why->c_str());
@@ -437,7 +522,7 @@ llvm::Error neverd::fast::fastDecompile(
 
   const ExecutableCodeOwnerIndex Owners(Image);
   const libc::NoReturnTargetIndex NoReturn(Image);
-  const RegisterModel Registers = x86RegisterModel(Image);
+  const RegisterModel Registers = registerModel(Image);
   ImageNames Names;
   for (size_t I : Order)
     Names.Functions.try_emplace(Functions[I].first, Functions[I].second);
@@ -647,13 +732,19 @@ llvm::Error neverd::fast::fastDecompile(
           const std::string &Name = Functions[Order[I]].second;
           if (!W.read(Entries[I], Facts)) {
             ++Left;
-            Text[I] = "// " + Name + " at 0x" + llvm::utohexstr(Entries[I]) +
-                      " is left out: " + W.refusal() + "\n\n";
+            Text[I] = Walk ? "X " + llvm::utohexstr(Entries[I]) + " " +
+                                 W.refusal() + "\n"
+                           : "// " + Name + " at 0x" +
+                                 llvm::utohexstr(Entries[I]) +
+                                 " is left out: " + W.refusal() + "\n\n";
             continue;
           }
           Insns += W.function().Instructions.size();
           Ops += W.function().Ops.size();
-          W.print(Facts, Name, Text[I]);
+          if (Walk)
+            W.walk(Text[I]);
+          else
+            W.print(Facts, Name, Text[I]);
         }
         LeftOut += Left;
         Instructions += Insns;
@@ -661,9 +752,10 @@ llvm::Error neverd::fast::fastDecompile(
       },
       fast::limits::kMinParallelFunctions);
 
-  OS << "// NeverD fast decompile: " << Count << " functions, "
-     << LeftOut.load() << " left out; " << Instructions.load()
-     << " instructions. For reading only: not recompilable.\n\n";
+  if (!Walk)
+    OS << "// NeverD fast decompile: " << Count << " functions, "
+       << LeftOut.load() << " left out; " << Instructions.load()
+       << " instructions. For reading only: not recompilable.\n\n";
   for (const std::string &Function : Text)
     OS << Function;
   if (Stats) {
@@ -674,3 +766,5 @@ llvm::Error neverd::fast::fastDecompile(
   }
   return llvm::Error::success();
 }
+
+} // namespace

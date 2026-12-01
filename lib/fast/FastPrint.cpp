@@ -279,9 +279,7 @@ FunctionPrinter::Shown FunctionPrinter::constant(const ValueNode &N,
   if (N.Aux == ValueGraph::IsAddress) {
     // An address: a number as wide as a pointer.
     address(Bits, Whole);
-    Shown T;
-    T.Prec = PrecUnary;
-    return T;
+    return typed(Registers.AddressBytes, PrecUnary);
   }
   return literal(Bits);
 }
@@ -321,7 +319,9 @@ void FunctionPrinter::slot(int64_t Offset) {
   if (Offset < 0) {
     Out->append("local_");
     hex(static_cast<uint64_t>(-Offset));
-  } else if (Offset == 0) {
+  } else if (Offset == 0 && Registers.LinkRegister == UINT32_MAX) {
+    // Where a call puts the address it returns to on the stack, the
+    // function starts with the stack pointer at it.
     Out->append("return_address");
   } else {
     Out->append("stack_");
@@ -450,7 +450,7 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
     TR = value(R, Prec + 1);
   } else if (Address) {
     address(Literal, /*Whole=*/false);
-    TR.Prec = PrecUnary;
+    TR = typed(Registers.AddressBytes, PrecUnary);
   } else {
     TR = literal(Literal);
   }
@@ -512,7 +512,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   case ValueKind::Stack: {
     Out->push_back('&');
     slot(Values.stackOffset(V));
-    return typed(8, PrecUnary);
+    return typed(N.Size, PrecUnary);
   }
   case ValueKind::Entry:
     cellName(N.A);
@@ -614,8 +614,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
       const unsigned Shift = 64 - N.Size * 8;
       const int64_t Signed = static_cast<int64_t>(*K << Shift) >> Shift;
       // An address taken away is written as one.
-      const bool Address =
-          Values.node(N.B).Aux == ValueGraph::NegatedAddress && N.Size == 8;
+      const bool Address = Values.node(N.B).Aux == ValueGraph::NegatedAddress &&
+                           N.Size == Registers.AddressBytes;
       if (Signed < 0 || Address)
         return arithmetic("-", PrecAdditive, N.A, NoValue, Parent, N.Size,
                           NdOp::INT_SUB,
@@ -1969,9 +1969,11 @@ void FunctionPrinter::findProtector() {
   Protected = false;
   if (!Registers.ProtectorFailure || Graph->Entry == NoBlock)
     return;
+  // The guard is as wide as an address.
+  const unsigned Guard = Registers.AddressBytes;
   auto IsGuard = [&](Value V) {
     const ValueNode &N = Values.node(V);
-    return N.Kind == ValueKind::Load && N.Size == 8 &&
+    return N.Kind == ValueKind::Load && N.Size == Guard &&
            N.Aux == Registers.ProtectorSpace &&
            Values.asConstant(N.A) ==
                std::optional<uint64_t>(Registers.ProtectorAddress);
@@ -1982,7 +1984,7 @@ void FunctionPrinter::findProtector() {
   for (uint32_t I = Entry.FirstStatement;
        I != Entry.FirstStatement + Entry.StatementCount; ++I) {
     const Statement &S = Body->Statements[I];
-    if (S.Kind == StatementKind::Store && S.Space == 0 && S.Size == 8 &&
+    if (S.Kind == StatementKind::Store && S.Space == 0 && S.Size == Guard &&
         Values.isStack(S.A) && IsGuard(S.B)) {
       Kept = I;
       break;
@@ -1992,11 +1994,11 @@ void FunctionPrinter::findProtector() {
     return;
   const int64_t Offset = Values.stackOffset(Body->Statements[Kept].A);
   auto Overlaps = [&](int64_t At, unsigned Size) {
-    return At < Offset + 8 && Offset < At + int64_t(Size);
+    return At < Offset + int64_t(Guard) && Offset < At + int64_t(Size);
   };
   auto IsKept = [&](Value V) {
     const ValueNode &N = Values.node(V);
-    return N.Kind == ValueKind::Load && N.Size == 8 && N.Aux == 0 &&
+    return N.Kind == ValueKind::Load && N.Size == Guard && N.Aux == 0 &&
            Values.isStack(N.A) && Values.stackOffset(N.A) == Offset;
   };
   auto Compares = [&](const ValueNode &N) {
@@ -2030,7 +2032,7 @@ void FunctionPrinter::findProtector() {
       break;
     case ValueKind::Operation:
       if ((N.Opcode == NdOp::INT_SUB || N.Opcode == NdOp::INT_XOR) &&
-          N.Size == 8 && Compares(N))
+          N.Size == Guard && Compares(N))
         Touches[V] = IntactZero;
       else
         Touches[V] = (Touches[N.A] | Touches[N.B] | Touches[N.C]) != NoTouch;
@@ -2139,10 +2141,14 @@ void FunctionPrinter::findSaves() {
       if (S.Kind == StatementKind::Store && S.Space == 0 &&
           Values.isStack(S.A)) {
         const ValueNode &Stored = Values.node(S.B);
-        const bool Incoming = S.Size == 8 && Stored.Kind == ValueKind::Entry &&
+        // What a call must give back as it found it, and where a call
+        // left the address it returns to.
+        const bool Incoming = Stored.Kind == ValueKind::Entry &&
                               Stored.B == Id &&
+                              S.Size == Registers.cellBytes(Stored.A) &&
                               Stored.A != Registers.StackPointer &&
-                              Registers.CallPreserved[Stored.A] &&
+                              (Registers.CallPreserved[Stored.A] ||
+                               Stored.A == Registers.LinkRegister) &&
                               !Flow->writtenOnEntry(Id, Stored.A);
         const auto [Known, New] = Slot.try_emplace(Values.stackOffset(S.A),
                                                    Incoming ? I : NoStatement);
@@ -2161,8 +2167,10 @@ void FunctionPrinter::findSaves() {
   }
   // A slot that is read for anything, or overlaps another slot written or
   // read, holds more than a saved register.
+  const unsigned Whole = Registers.AddressBytes;
   auto Spoil = [&](int64_t Offset, unsigned Size, int64_t Except) {
-    for (int64_t At = Offset - 7; At < Offset + int64_t(Size); ++At)
+    for (int64_t At = Offset - int64_t(Whole - 1); At < Offset + int64_t(Size);
+         ++At)
       if (At != Except)
         if (const auto Known = Slot.find(At); Known != Slot.end())
           Known->second = NoStatement;
@@ -2171,13 +2179,14 @@ void FunctionPrinter::findSaves() {
     const ValueNode &N = Values.node(V);
     if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A)) {
       const int64_t Offset = Values.stackOffset(N.A);
-      Spoil(Offset, N.Size, (Used[V] & 1) || N.Size != 8 ? INT64_MIN : Offset);
+      Spoil(Offset, N.Size,
+            (Used[V] & 1) || N.Size != Whole ? INT64_MIN : Offset);
     }
   }
   for (const Statement &S : Body->Statements)
     if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.A)) {
       const int64_t Offset = Values.stackOffset(S.A);
-      Spoil(Offset, S.Size, S.Size == 8 ? Offset : INT64_MIN);
+      Spoil(Offset, S.Size, S.Size == Whole ? Offset : INT64_MIN);
     }
   for (const auto &[Offset, Statement] : Slot)
     if (Statement != NoStatement)
