@@ -1033,6 +1033,87 @@ TEST(RegistrationState, ImportedStackCleanupRequiresItsCurrentBinding) {
       }
 }
 
+TEST(RegistrationState, DirectCallUsesTheCurrentPrivateArgumentWord) {
+  struct Case {
+    unsigned Allocation;
+    uint16_t StoredBytes;
+    unsigned StoreOffset;
+    va_t RecordedTarget;
+    bool ClobberImport;
+    bool Complete;
+  };
+  constexpr va_t Helper = 0x2100, Slot = 0x2200;
+  const Case Cases[] = {
+      {16, 4, 0, Helper, false, true},      {16, 0, 0, Helper, false, false},
+      {16, 2, 0, Helper, false, false},     {16, 4, 1, Helper, false, false},
+      {4, 4, 0, Helper, false, false}, // registration administration
+      {16, 4, 0, Helper + 1, false, false}, {16, 4, 0, Helper, true, false},
+  };
+  for (bool StackRequiresWord : {false, true})
+    for (const auto &Test : Cases) {
+      SCOPED_TRACE(StackRequiresWord);
+      SCOPED_TRACE(::testing::Message()
+                   << Test.Allocation << ' ' << Test.StoredBytes << ' '
+                   << Test.StoreOffset << ' ' << Test.RecordedTarget << ' '
+                   << Test.ClobberImport);
+      auto F = makeBranchingFrame();
+      LowBlock Calls;
+      Calls.Id = F.Blocks.size();
+      Calls.StartAddr = Calls.EndAddr = 0x1100;
+      Calls.Succs = {1, 2};
+      const auto Emit = [&](NdOp Kind, NdVar Output,
+                            std::initializer_list<NdVar> Inputs,
+                            uint16_t Size) {
+        const auto Address = Calls.EndAddr;
+        Calls.InstructionBoundaries.push_back(
+            {Address, Size, Calls.Ops.size(), 1});
+        emitOp(Calls, Address, Kind, Output, Inputs);
+        Calls.EndAddr += Size;
+      };
+      const auto SP = NdVar::reg(x86reg::RSP, 4);
+      Emit(NdOp::INT_SUB, SP, {SP, NdVar::cst(Test.Allocation, 4)}, 3);
+      if (Test.ClobberImport)
+        Emit(NdOp::STORE, {}, {NdVar::cst(Slot, 4), NdVar::cst(0, 4)}, 10);
+      if (Test.StoredBytes) {
+        const auto Address = NdVar::reg(x86reg::RCX, 4);
+        Emit(NdOp::INT_ADD, Address, {SP, NdVar::cst(Test.StoreOffset, 4)}, 3);
+        Emit(NdOp::STORE, {}, {Address, NdVar::cst(1, Test.StoredBytes)}, 3);
+      }
+      Emit(NdOp::CALL, {}, {NdVar::cst(Helper, 4)}, 5);
+      Calls.InstructionBoundaries.back().Control = LowInstructionControl::Call;
+      Calls.InstructionBoundaries.back().Immediate = Test.RecordedTarget;
+      if (!StackRequiresWord) {
+        Emit(NdOp::INDIR_CALL, {}, {NdVar::cst(Slot, 4)}, 6);
+        Calls.InstructionBoundaries.back().Control =
+            LowInstructionControl::Call;
+      }
+      Emit(NdOp::INT_SUB, SP, {SP, NdVar::cst(4, 4)}, 3);
+      Emit(NdOp::STORE, {}, {SP, NdVar::cst(7, 4)}, 3);
+      F.Blocks[0].Succs = {Calls.Id};
+      F.Blocks.push_back(std::move(Calls));
+      std::vector<RegistrationCalleeStackContract> Stacks{{Helper, 0, false},
+                                                          {Slot, 0, true}};
+      registration_state::SEHJumpRuntime Runtime;
+      if (StackRequiresWord) {
+        Stacks.resize(1);
+        Stacks[0].RequiredImports = {Slot};
+        Stacks[0].StackPopRequiresCallerWord = true;
+      } else {
+        Stacks[0].PreservesImportBindingsWithCallerWord = true;
+        Runtime.ImportSlots.insert(Slot);
+      }
+      Runtime.Sleep = [](const LowOp &, size_t &) { return false; };
+      registration_state::RegistrationStateSolver Solver(
+          F, 0, 0, nullptr, nullptr, &Stacks, nullptr, nullptr, nullptr,
+          nullptr, &Runtime);
+      const auto Result = Solver.run();
+      EXPECT_EQ(Result.Complete, Test.Complete);
+      EXPECT_FALSE(Result.CallFrameEffectsComplete);
+      EXPECT_TRUE(Result.CallFrameEffects.empty());
+      EXPECT_TRUE(Result.SEHBoundCalls.empty());
+    }
+}
+
 TEST(RegistrationState, ImportBindingAndRegisterEffectsRemainIndependent) {
   for (bool EH4 : {false, true})
     for (bool Veneer : {false, true})

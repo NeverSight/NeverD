@@ -864,7 +864,7 @@ int main(void) {
     }
     for (const char *Optimization : {"-O0", "-O2"}) {
       SCOPED_TRACE(Optimization);
-      const auto Binary = tmpFile("adjacent-host");
+      const auto Binary = tmpExecutable("adjacent-host");
       const auto Built =
           exec(NEVERD_TEST_CLANG,
                {Optimization, "-std=c11", C.string(), "-o", Binary.string()});

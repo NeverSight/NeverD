@@ -350,7 +350,7 @@ int main(void) {
 })";
   for (const char *Level : {"-O0", "-O2"}) {
     SCOPED_TRACE(Level);
-    const auto Program = tmpFile("projection-oracle");
+    const auto Program = tmpExecutable("projection-oracle");
     const auto Built =
         exec(NEVERD_TEST_CLANG,
              {Level, "-fsanitize=undefined", "-fsanitize-trap=undefined",

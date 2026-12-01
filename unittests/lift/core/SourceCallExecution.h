@@ -112,20 +112,16 @@ inline void compileSource(const std::string &Source,
   std::string Error;
   const int Compiled = compileProgram(Arguments, SourcePath, BinaryPath,
                                       Redirects, 30, Error, NeedsCallerFrame);
-  auto Errors = llvm::MemoryBuffer::getFile(ErrorPath);
-  ASSERT_EQ(Compiled, 0) << Error
-                         << (Errors ? (*Errors)->getBuffer().str() : "") << "\n"
-                         << Source;
+  const auto ReadErrors = [&] {
+    auto Buffer = llvm::MemoryBuffer::getFile(ErrorPath);
+    return Buffer ? (*Buffer)->getBuffer().str() : std::string{};
+  };
+  ASSERT_EQ(Compiled, 0) << Error << ReadErrors() << '\n' << Source;
   if (!Execute)
     return;
   const int Ran = llvm::sys::ExecuteAndWait(
       BinaryPath, {BinaryPath}, std::nullopt, Redirects, 30, 0, &Error);
-  const auto RuntimeErrors = llvm::MemoryBuffer::getFile(ErrorPath);
-  ASSERT_EQ(Ran, 0) << Error
-                    << (RuntimeErrors ? (*RuntimeErrors)->getBuffer().str()
-                                      : "")
-                    << "\n"
-                    << Source;
+  ASSERT_EQ(Ran, 0) << Error << ReadErrors() << '\n' << Source;
 }
 
 inline void compileAndRun(const std::string &Source,
@@ -137,6 +133,15 @@ inline void compileAndRun(const std::string &Source,
 inline void checkSyntax(const std::string &Source,
                         llvm::ArrayRef<llvm::StringRef> ExtraArguments = {}) {
   compileSource(Source, ExtraArguments, false);
+}
+
+static inline void checkPosixSyntax(const std::string &Source) {
+#ifdef NEVERD_TEST_LINUX_X64_SYSROOT
+  checkSyntax(Source, {"--target=x86_64-linux-gnu",
+                       "--sysroot=" NEVERD_TEST_LINUX_X64_SYSROOT});
+#else
+  checkSyntax(Source);
+#endif
 }
 
 } // namespace source_call_execution_test

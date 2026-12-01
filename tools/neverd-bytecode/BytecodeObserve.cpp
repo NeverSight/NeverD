@@ -1067,8 +1067,9 @@ int main(int Argc, char **Argv) {
   if (Argc == 5 && llvm::StringRef(Argv[1]) == "--annotate-c") {
     try {
       auto Source = annotate(readFile(Argv[2]), parse(readFile(Argv[3])));
-      std::ofstream Out(Argv[4]);
+      std::ofstream Out(Argv[4], std::ios::binary);
       Out << Source;
+      Out.close();
       if (!Out)
         throw std::runtime_error("output write failed");
       return 0;

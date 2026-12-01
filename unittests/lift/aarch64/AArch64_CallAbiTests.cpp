@@ -7,6 +7,7 @@
 /// Floating register transport, native scalar interfaces and outgoing calls.
 //===----------------------------------------------------------------------===//
 
+#include "../../HostCompiler.h"
 #include "NeverDLiftFixture.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -439,10 +440,11 @@ int main(void) {
   return 0;
 }
 )C";
-  const auto Built =
-      exec(NEVERD_TEST_CLANG,
-           {"-std=gnu11", "-O2", tmpFile("call-args-a64-host.c").string(),
-            "-lm", "-o", Program.string()});
+  std::vector<std::string> LinkArgs{"-std=gnu11", "-O2",
+                                    tmpFile("call-args-a64-host.c").string(),
+                                    "-o", Program.string()};
+  neverd::test::appendHostCLinkFlags(LinkArgs, /*LinkMath=*/true);
+  const auto Built = exec(NEVERD_TEST_CLANG, LinkArgs);
   ASSERT_EQ(Built.exitCode, 0) << Built.err << "\n" << C;
   const auto Run = exec(Program.string(), {});
   EXPECT_EQ(Run.exitCode, 0) << C;

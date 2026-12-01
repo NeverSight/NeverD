@@ -1767,6 +1767,13 @@ if(MSVC)
   set_source_files_properties(core/ObjCCallHintTests.cpp PROPERTIES
     COMPILE_OPTIONS /bigobj)
 endif()
+set(NEVERD_OBJC_TEST_CLANG_EXECUTABLE "${NEVERD_TEST_CLANG_EXECUTABLE}" CACHE FILEPATH
+  "Clang driver for native Objective-C projection fixtures and their C++ callers")
+if(NEVERD_OBJC_TEST_CLANG_EXECUTABLE)
+  set_property(SOURCE sdk/ObjCSourceProjectionTests.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS NEVERD_OBJC_TEST_CLANG="${NEVERD_OBJC_TEST_CLANG_EXECUTABLE}")
+endif()
+
 add_neverd_unittest(NeverDObjCSourceCallTests
   ../loader/SwiftOpaqueValueEffectTests.cpp
   ../loader/SwiftValueWitnessCallTests.cpp
@@ -2382,12 +2389,19 @@ if(WIN32 AND NOT NEVERD_TEST_LINUX_X64_SYSROOT)
     VERBATIM)
   add_custom_target(NeverDLinuxX64TestHeaders
     DEPENDS "${NEVERD_TEST_LINUX_X64_SYSROOT}/headers.stamp")
+  add_dependencies(NeverDAAPCS64CallContractTests NeverDLinuxX64TestHeaders)
   add_dependencies(NeverDCPointerProjectionTests NeverDLinuxX64TestHeaders)
   add_dependencies(NeverDLiftTests NeverDLinuxX64TestHeaders)
+  add_dependencies(NeverDSysVCallContractTests NeverDLinuxX64TestHeaders)
 endif()
 if(NEVERD_TEST_LINUX_X64_SYSROOT)
-  set_property(SOURCE core/HighCPointerAddressTests.cpp APPEND PROPERTY
+  set_property(SOURCE core/AAPCS64CallContractTests.cpp core/HighCPointerAddressTests.cpp
+                      core/SysVCallContractTests.cpp APPEND PROPERTY
     COMPILE_DEFINITIONS NEVERD_TEST_LINUX_X64_SYSROOT="${NEVERD_TEST_LINUX_X64_SYSROOT}")
+endif()
+if(WIN32)
+  target_compile_definitions(NeverDAAPCS64CallContractTests PRIVATE
+    NEVERD_TEST_GETUID_INCLUDE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/host-getuid")
 endif()
 
 # Keep SEH continuation and handler projection regressions independently runnable.
@@ -3049,7 +3063,7 @@ add_neverd_unittest(NeverDStateSourceRecoveryTests
 target_compile_definitions(NeverDStateSourceRecoveryTests PRIVATE
   TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
-  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_TEST_CLANG="${NEVERD_IR_TEST_CLANG_EXECUTABLE}"
 )
 
 add_neverd_unittest(NeverDByteCellScalarizationTests
@@ -3130,6 +3144,15 @@ target_include_directories(NeverDPipelineLLVMShardingTests PRIVATE
 )
 
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+if(WIN32 AND NOT CMAKE_CROSSCOMPILING AND NEVERD_HAVE_WINDOWS_EH_CORPUS
+   AND TARGET NeverDSEHRuntimeMemoryTests)
+  add_test(NAME RegistrationCRTFrame.OriginalPE32XCPT4RunsOnWindows
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/scripts/check_windows_xcpt4_original.py"
+      "${NEVERD_BINARY_CORPUS_ROOT}/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe")
+  set_tests_properties(RegistrationCRTFrame.OriginalPE32XCPT4RunsOnWindows
+    PROPERTIES LABELS NeverDSEHRuntimeMemoryTests TIMEOUT 150)
+endif()
 if(TARGET NeverDX87CapabilitiesPublicTests)
   add_test(NAME X87Capabilities.GeneratedDocumentationMatchesPublicReport
     COMMAND "${Python3_EXECUTABLE}"

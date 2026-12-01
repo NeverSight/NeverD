@@ -112,7 +112,7 @@ void nestedComponents(const fs::path &Root, const Names &Dirs, Names &Common,
       continue;
     for (const auto &Name : Files)
       if (!componentFormat(Name).empty() || checkpoint(Name))
-        Common.push_back(pathToUTF8(Relative / utf8Path(Name)));
+        Common.push_back(packagePathUTF8(Relative / utf8Path(Name)));
     for (const auto &D : Children)
       Pending.push_back(Relative / utf8Path(D));
   }

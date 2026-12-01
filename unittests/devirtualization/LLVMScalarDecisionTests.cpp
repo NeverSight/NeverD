@@ -643,7 +643,7 @@ int main(void) {
 })";
   for (const char *Optimization : {"-O0", "-O2"}) {
     SCOPED_TRACE(Optimization);
-    auto Program = tmpFile("product-oracle");
+    auto Program = tmpExecutable("product-oracle");
     auto Built = exec(NEVERD_TEST_CLANG,
                       {"-std=c11", Optimization, "-fsanitize=undefined",
                        "-fsanitize-trap=undefined", Source.string(),
@@ -687,7 +687,7 @@ int main(void) {
 })";
   for (const char *Optimization : {"-O0", "-O2"}) {
     SCOPED_TRACE(Optimization);
-    auto Program = tmpFile("shift-oracle");
+    auto Program = tmpExecutable("shift-oracle");
     auto Built = exec(NEVERD_TEST_CLANG,
                       {"-std=c11", Optimization, "-fsanitize=undefined",
                        "-fsanitize-trap=undefined", Source.string(),
@@ -738,7 +738,7 @@ int main(void) {
 })";
     for (const char *Optimization : {"-O0", "-O2"}) {
       SCOPED_TRACE(Optimization);
-      auto Program = tmpFile("oracle");
+      auto Program = tmpExecutable("oracle");
       auto Built =
           exec(NEVERD_TEST_CLANG,
                {"-std=c11", Optimization, Two ? "-DTWO=1" : "-DTWO=0",

@@ -69,15 +69,13 @@ std::string emit(const HighFunc &Func) {
 
 void executeSynchronizedSource(const std::string &Source,
                                llvm::StringRef Harness) {
-#ifdef NEVERD_TEST_CLANG
-  const std::string Compiler = NEVERD_TEST_CLANG;
+#ifdef NEVERD_OBJC_TEST_CLANG
+  const std::string Compiler = NEVERD_OBJC_TEST_CLANG;
 #else
   const auto Found = llvm::sys::findProgramByName("clang");
   ASSERT_TRUE(Found);
   const std::string Compiler = *Found;
 #endif
-  const auto CXX = llvm::sys::findProgramByName("clang++");
-  ASSERT_TRUE(CXX);
   llvm::SmallString<128> SourcePath, HarnessPath, ObjectPath, BinaryPath,
       ErrorPath;
   ASSERT_FALSE(
@@ -109,10 +107,13 @@ void executeSynchronizedSource(const std::string &Source,
   const std::optional<llvm::StringRef> Redirects[] = {
       std::nullopt, std::nullopt, ErrorPath.str()};
   for (llvm::StringRef Optimization : {"-O0", "-O2"}) {
+    // MSVC compatibility mode hides __EXCEPTIONS in C even when Clang
+    // emits native unwind cleanups. The generated GNU C checks this macro.
     const llvm::SmallVector<llvm::StringRef> CompileArgs{Compiler,
                                                          "-x",
                                                          "c",
                                                          "-std=gnu11",
+                                                         "-fno-ms-compatibility",
                                                          "-fexceptions",
                                                          "-Werror",
                                                          "-Wno-unused-value",
@@ -129,10 +130,11 @@ void executeSynchronizedSource(const std::string &Source,
                           << (Errors ? (*Errors)->getBuffer().str() : "")
                           << Source;
     const llvm::SmallVector<llvm::StringRef> LinkArgs{
-        *CXX,        "-std=gnu++17", "-fexceptions", "-Werror", Optimization,
-        HarnessPath, ObjectPath,     "-o",           BinaryPath};
-    const auto Link = llvm::sys::ExecuteAndWait(*CXX, LinkArgs, std::nullopt,
-                                                Redirects, 30, 0, &Error);
+        Compiler,  "--driver-mode=g++", "-std=gnu++17", "-fexceptions",
+        "-Werror", Optimization,        HarnessPath,    ObjectPath,
+        "-o",      BinaryPath};
+    const auto Link = llvm::sys::ExecuteAndWait(
+        Compiler, LinkArgs, std::nullopt, Redirects, 30, 0, &Error);
     Errors = llvm::MemoryBuffer::getFile(ErrorPath);
     ASSERT_EQ(Link, 0) << Error << (Errors ? (*Errors)->getBuffer().str() : "")
                        << Harness.str();

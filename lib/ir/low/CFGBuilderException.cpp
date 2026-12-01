@@ -33,26 +33,43 @@
 namespace neverd {
 
 namespace {
-struct OrdinaryCxxGraphRequest {
+struct PhysicalRegistrationGraphRequest {
   const CFGBuilder *Builder;
   const BinaryImage *Image;
   va_t Entry;
+  llvm::function_ref<bool(const LowFunc &)> UsePhysicalPaths;
 };
-thread_local const OrdinaryCxxGraphRequest *CurrentOrdinaryCxxGraph = nullptr;
+thread_local const PhysicalRegistrationGraphRequest *CurrentPhysicalGraph =
+    nullptr;
 } // namespace
 
-LowFunc registration_abi::buildOrdinaryCxxFrameGraph(
+LowFunc registration_abi::buildPhysicalRegistrationGraph(
     const BinaryImage &Image, Decoder &Decode, va_t Entry,
-    RegistrationCallCalleeIndex &Callees) {
+    RegistrationCallCalleeIndex &Callees,
+    llvm::function_ref<bool(const LowFunc &)> UsePhysicalPaths) {
   if (!Callees.ownsImage(Image))
     return {};
   CFGBuilder Builder;
   Builder.setRegistrationCalleeIndex(&Callees);
-  const OrdinaryCxxGraphRequest Request{&Builder, &Image, Entry};
-  llvm::SaveAndRestore<const OrdinaryCxxGraphRequest *> Scope(
-      CurrentOrdinaryCxxGraph, &Request);
+  const PhysicalRegistrationGraphRequest Request{&Builder, &Image, Entry,
+                                                 UsePhysicalPaths};
+  llvm::SaveAndRestore<const PhysicalRegistrationGraphRequest *> Scope(
+      CurrentPhysicalGraph, &Request);
   return Builder.buildIntegerFrameProof(Image, Decode, Entry,
-                                        "ordinary-cxx-frame");
+                                        "physical-registration-frame");
+}
+
+LowFunc registration_abi::buildOrdinaryCxxFrameGraph(
+    const BinaryImage &Image, Decoder &Decode, va_t Entry,
+    RegistrationCallCalleeIndex &Callees) {
+  return buildPhysicalRegistrationGraph(
+      Image, Decode, Entry, Callees, [](const LowFunc &Func) {
+        const auto &EH = *Func.ExceptionMetadata;
+        return EH.Cxx && EH.ParseStatus == ExceptionParseStatus::Complete &&
+               EH.CodeRange.Begin == Func.Entry &&
+               !EH.Registration->RealignedFrame &&
+               EH.Registration->Scopes.empty() && EH.Cxx->TryBlocks.empty();
+      });
 }
 
 void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
@@ -75,13 +92,10 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
         "analysis view: native registration-frame proof deferred");
     return;
   }
-  if (CurrentOrdinaryCxxGraph && CurrentOrdinaryCxxGraph->Builder == this &&
-      CurrentOrdinaryCxxGraph->Image == CurrentImg &&
-      CurrentOrdinaryCxxGraph->Entry == Func.Entry && Metadata.Registration &&
-      Metadata.Cxx && Metadata.ParseStatus == ExceptionParseStatus::Complete &&
-      Metadata.CodeRange.Begin == Func.Entry &&
-      !Metadata.Registration->RealignedFrame &&
-      Metadata.Registration->Scopes.empty() && Metadata.Cxx->TryBlocks.empty())
+  if (CurrentPhysicalGraph && CurrentPhysicalGraph->Builder == this &&
+      CurrentPhysicalGraph->Image == CurrentImg &&
+      CurrentPhysicalGraph->Entry == Func.Entry && Metadata.Registration &&
+      CurrentPhysicalGraph->UsePhysicalPaths(Func))
     return;
   if (Metadata.Registration) {
     std::optional<std::vector<RegistrationCalleeFrameContract>> Callees;
