@@ -1387,8 +1387,6 @@ private:
   bool SawUndecidedGuard = false;
   // Preserve the attempt-wide signal for failure-driven guard nomination.
   bool SawUnprovedNativeReturnStore = false;
-  // Only writes in the current rebuilt node can taint its outgoing words.
-  bool SawUnprovedNativeReturnStoreInNode = false;
   bool NativeReturnStoreFailure = false;
   bool RuntimeValidityFailure = false;
   bool SawFiniteDispatch = false;
@@ -2650,29 +2648,21 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
   }
   if (Root) {
     // A live physical return word is a bounded candidate, not an asserted
-    // target. Prove its full current domain before carrying it to a successor.
-    // After a write that may alias it without a separation proof, its memory
-    // mixes the call's return address with stored bytes: that domain names no
-    // return target, and the refinement the write requested must prove the
-    // separation first, so no domain is proved for it, whether carried in,
-    // new or hinted.
-    const auto MixedReturnWord = [&](uint64_t Slot) {
-      return SawUnprovedNativeReturnStoreInNode &&
-             Frame.NativeReturnSlots.count(Slot);
-    };
+    // target. Reprove its full domain from the current memory after every
+    // write. A potentially aliasing STORE has exact conditional byte effects
+    // only while the complete word remains materialized; otherwise the
+    // materialization check below leaves the word unknown. A finite result
+    // can include both the original call target and overwritten targets.
     std::set<uint64_t> Slots;
     for (const auto &Domain : Incoming.FrameValueDomains)
-      if (!MixedReturnWord(Domain.first))
-        Slots.insert(Domain.first);
-    if (!SawUnprovedNativeReturnStoreInNode)
-      Slots.insert(Frame.NativeReturnSlots.begin(),
-                   Frame.NativeReturnSlots.end());
+      Slots.insert(Domain.first);
+    Slots.insert(Frame.NativeReturnSlots.begin(),
+                 Frame.NativeReturnSlots.end());
     const auto Hints =
         Refinement.FrameWordHints.find({Successor.Address, Successor.Mode});
     if (Hints != Refinement.FrameWordHints.end())
       for (uint64_t Slot : Hints->second)
-        if (!MixedReturnWord(Slot))
-          Slots.insert(Slot);
+        Slots.insert(Slot);
     for (uint64_t Slot : Slots) {
       bool CompleteWord = false;
       if (State.hasMaterializedRegionRange(Root, Slot, 8)) {
@@ -3866,7 +3856,6 @@ bool Specializer::evaluate(int Id) {
   FailureNode = Id;
   // Earlier nodes already projected only their proved current memory facts.
   // A write from another evaluation cannot taint this node's outgoing word.
-  SawUnprovedNativeReturnStoreInNode = false;
   if (Result.NodeEvaluations == UINT32_MAX ||
       ++Result.NodeEvaluations > Options.MaxNodeEvaluations)
     return fail(SpecializationStatus::BudgetExceeded,
@@ -5600,7 +5589,6 @@ bool Specializer::evaluate(int Id) {
                             "native return-cell dependency budget exhausted");
               if (!InPreservedFrame(Slot, 8)) {
                 SawUnprovedNativeReturnStore = true;
-                SawUnprovedNativeReturnStoreInNode = true;
                 discover(State, Exec.memoryAddressValue(Original), FrameRoot,
                          ControlDemand::Memory, /*SeparateContexts=*/true);
                 break;

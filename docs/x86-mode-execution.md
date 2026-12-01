@@ -433,8 +433,9 @@ selected mode-transition, interrupt, SMM, software SGX and CET tests. The
 ten SMI, SMM and RSM regressions are included in that count.
 [Hosted Linux branch-step results](https://github.com/gmh5225/test_mac_intel/actions/runs/46288633380) · [NeverD test and hardware records](evidence/x86-platform-qualification-2026-11-29.json)
 
-The production LLVM pin is r12 pending native enclave execution and a
-return from active SMM with BTF enabled.
+The November 29 tests used the production LLVM r12 pin. Native enclave
+execution and a return from active SMM with BTF enabled were still awaiting
+hardware verification.
 
 ## November 30 Intel Mac timeouts and SGX hardware entry
 
@@ -475,6 +476,54 @@ NeverC `e96cd55055` accepted six 64-bit targets and rejected all nine
 compiler, the November 29 NeverD test binaries passed all 117 selected cases
 on each of r12 and r17. The two native hardware checks remain open.
 [Machine-readable results and artifact hashes](evidence/x86-hosted-hardware-2026-11-30.json)
+
+## x64 LLVM candidate based on r24
+
+The MIPS relinking update selected the published r24 SDK for NeverD. The x64
+candidate includes that release, native UD0 encoding and CET carry transfers.
+[Production pin update](https://github.com/NeverSight/NeverD/pull/2670) · [CET intrinsics](https://github.com/NeverSight/llvm-project/pull/34) · [UD0 intrinsic and installed SDK checks](https://github.com/NeverSight/llvm-project/pull/38)
+
+Linux x86-64, macOS arm64 and Windows x64 each linked a consumer against the
+relocated static SDK. At O0 and O2 it checked the complete bytes emitted for
+three UD0 cases. It also checked that RSTORSSP and CLRSSBSY return CF and
+that SAVEPREVSSP receives CF in the generated assembly. Each downloaded
+archive matched the checksum supplied by the build.
+[Three-platform SDK results](https://github.com/gmh5225/test_mac_intel/actions/runs/46592242287)
+
+At NeverD `f4be10e8ea`, the production and candidate Linux SDKs each
+matched the original processor in 3,240 UD0 comparisons on Intel P and E
+cores. The published SDK used the assembly fallback and the candidate used
+the native LLVM intrinsic. Each build passed 1,950 test executions, including
+the same 326 machine-execution cases run on each core type. These covered
+mode transitions, ENCLS construction and authenticated paging, extended
+SGX state, CET interrupt returns and delivery of peer and device interrupts.
+Two native paging cases per build required LA57, which the host did not
+expose. The five Python SDK tests passed against each shared library.
+NeverC passed 77 intrinsic tests and rejected nine 32-bit target triples
+and both x64 ILP32 ABI options.
+
+After the Capstone update at `83dc7b08fa`, both builds repeated the 3,240
+UD0 comparisons, 49 focused x86 tests and five Python SDK checks. NeverD
+matched GNU objdump on four VEX2 memory forms, including signed
+displacements, RIP-relative and scaled-index addressing. Both C exports
+retained the VMRUN source hashes from hardware qualification.
+[Qualification record and archive checksums](evidence/x86-r24-candidate-2026-11-30.json)
+
+Two hosted AMD processors executed the original address-size-prefixed VMRUN
+and both NeverD C exports at O0 and O2. With the high half of RAX clear, all
+six executions per host returned to RIP+4. With the high half set to
+`0xfedcba98`, all six raised #GP(0) at `67 0f 01 d8`. The eight generated
+images rebuilt with 64-bit NeverC and the candidate LLVM matched the images
+run on both hosts byte for byte.
+[Native VMRUN traces](https://github.com/gmh5225/test_mac_intel/actions/runs/46593546421)
+
+Four Linux runner images attempted to create the same signed hardware enclave.
+Each reported zero EPC bytes and `SGX_ERROR_NO_DEVICE` before the first ECALL.
+The Intel Mac vCPUs retained DEBUGCTL.BTF during guest preparation, with the
+SMM-entry bit clear in both sets of allowed VM-entry controls. Both AMD KVM
+hosts exposed SMM and read BTF back as zero. Native enclave entry and RSM
+retirement with active BTF remain unverified.
+[Signed enclave attempt](https://github.com/gmh5225/test_mac_intel/actions/runs/46590420015) · [Mac preparation and user-mode controls](https://github.com/gmh5225/test_mac_intel/actions/runs/46388434325/attempts/2)
 
 ## Qualification at `6f81b8559b`
 

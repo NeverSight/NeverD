@@ -1,0 +1,1024 @@
+{
+  "schema_version": 1,
+  "qualification_start_date": "2026-11-30",
+  "qualification_completed_date": "2026-12-01",
+  "neverd_source": "f4be10e8ea9c61d8cf96202736ae3913850d215f",
+  "capstone_source": "8c2f9001f355dc8c5e69b6bd938f378846a2abd8",
+  "production_llvm": {
+    "release_url": "https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r24",
+    "linux_x64_archive_sha256": "611e2487b5f639e7156e8d1f68cd5581f4e1a4b554b4dc9db940f158332d54a7",
+    "tag": "neverd-llvm-v23.0.0-r24",
+    "commit": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+    "pin_change": "https://github.com/NeverSight/NeverD/pull/2670"
+  },
+  "candidate_llvm": {
+    "commit": "ea74c2b526bb3a1c4a29a76e84d33b5113b46679",
+    "cet_commit": "210ec4049973e07d03fdbbf849e101c98cc4181b",
+    "release_base": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+    "cet_pr": "https://github.com/NeverSight/llvm-project/pull/34",
+    "ud0_pr": "https://github.com/NeverSight/llvm-project/pull/38"
+  },
+  "package_workflow": {
+    "url": "https://github.com/gmh5225/test_mac_intel/actions/runs/46592242287",
+    "workflow_revision": "46ed2088a1e0f4cb32730d49e00dd63d837787c8",
+    "attempt": 1,
+    "conclusion": "success",
+    "outputs": "GitHub Actions artifacts",
+    "packages": {
+      "neverd-llvm-linux-x86_64": {
+        "artifact_id": 15461945433,
+        "artifact_digest": "sha256:7784dd9590cb57a440bdb3319034f489c7e67f08bd8be4552b2d5823b09c514d",
+        "archive": "neverd-llvm-linux-x86_64.tar.xz",
+        "archive_sha256": "78e208813454adacc9bea8b3303b62b53e3a95a57cd05be7023c5a70aaec0725",
+        "archive_bytes": 36583680,
+        "buildinfo": {
+          "name": "neverd-llvm-linux-x86_64",
+          "llvm_version": "23.0.0",
+          "llvm_commit": "ea74c2b526bb3a1c4a29a76e84d33b5113b46679",
+          "platform": "linux",
+          "host_arch": "x86_64",
+          "runner": "ubuntu-24.04",
+          "compiler": "Ubuntu clang version 18.1.3 (1ubuntu1)",
+          "targets": "X86;ARM;AArch64;Mips",
+          "build_type": "Release",
+          "link": "static (.a)",
+          "swift_demangling": "LLVMSwiftDemangle (static; Swift 6.3.3 grammar)",
+          "built_at": "2026-12-01T07:08:29Z",
+          "built_by": "https://github.com/gmh5225/test_mac_intel/actions/runs/46592242287"
+        },
+        "x86_static_library_bytes": 12808006,
+        "native_job": "https://github.com/gmh5225/test_mac_intel/actions/runs/46592242287/job/142452668075",
+        "installed_sdk_check": {
+          "step": "Consume relocated Unix package without external tools",
+          "status": "success",
+          "optimization_levels": [
+            "O0",
+            "O2"
+          ],
+          "individual_ctest_results": "passed"
+        },
+        "other_installed_sdk_checks_passed": [
+          "NeverDMipsPackageSmoke",
+          "NeverDSwiftDemanglePackageSmoke"
+        ],
+        "downloaded_archive_checks": {
+          "local_ctest_passed": 2,
+          "rebuilt_objects_and_guest_images_matching_the_hosted_vmrun_run": 8,
+          "rebuild_sha256": "c5c6e3f2528b43363880c69b9500f95c01ad2f2eeebd6235784fb97fe5b2302e"
+        }
+      },
+      "neverd-llvm-macos-arm64": {
+        "artifact_id": 15462776510,
+        "artifact_digest": "sha256:750e909683eb3f8c4eb276e7cb4643d42bdcaffebfe158d115f182c49c04155f",
+        "archive": "neverd-llvm-macos-arm64.tar.xz",
+        "archive_sha256": "777168f1fa3cf99455ed5ba4f052db0658ea76be8da7ae79d8e1fe8e148ba4d5",
+        "archive_bytes": 31066560,
+        "buildinfo": {
+          "name": "neverd-llvm-macos-arm64",
+          "llvm_version": "23.0.0",
+          "llvm_commit": "ea74c2b526bb3a1c4a29a76e84d33b5113b46679",
+          "platform": "macos",
+          "host_arch": "arm64",
+          "runner": "macos-15",
+          "compiler": "Apple clang version 17.0.0 (clang-1700.0.13.5)",
+          "targets": "X86;ARM;AArch64;Mips",
+          "build_type": "Release",
+          "link": "static (.a)",
+          "swift_demangling": "LLVMSwiftDemangle (static; Swift 6.3.3 grammar)",
+          "built_at": "2026-12-01T07:25:27Z",
+          "built_by": "https://github.com/gmh5225/test_mac_intel/actions/runs/46592242287"
+        },
+        "x86_static_library_bytes": 8071688,
+        "native_job": "https://github.com/gmh5225/test_mac_intel/actions/runs/46592242287/job/142452667511",
+        "installed_sdk_check": {
+          "step": "Consume relocated Unix package without external tools",
+          "status": "success",
+          "optimization_levels": [
+            "O0",
+            "O2"
+          ],
+          "individual_ctest_results": "passed"
+        },
+        "other_installed_sdk_checks_passed": [
+          "NeverDMipsPackageSmoke",
+          "NeverDSwiftDemanglePackageSmoke"
+        ]
+      },
+      "neverd-llvm-windows-x64": {
+        "artifact_id": 15462915007,
+        "artifact_digest": "sha256:71aba682ee2c45619d6400252fc55be2fecc7be12ad725927047d6a36b61f814",
+        "archive": "neverd-llvm-windows-x64.zip",
+        "archive_sha256": "8ac5153b8223712f2a7c8d1cf228d0a9b353fd2ec55243bff598e9b2f14e49ca",
+        "archive_bytes": 79412855,
+        "buildinfo": {
+          "name": "neverd-llvm-windows-x64",
+          "llvm_version": "23.0.0",
+          "llvm_commit": "ea74c2b526bb3a1c4a29a76e84d33b5113b46679",
+          "platform": "windows",
+          "host_arch": "x64",
+          "runner": "windows-latest",
+          "compiler": "clang version 22.1.6 (https://github.com/llvm/llvm-project fc4aad7b5db3fff421df9a9637605b9ca5667881)",
+          "targets": "X86;ARM;AArch64;Mips",
+          "build_type": "Release",
+          "link": "static (.lib)",
+          "swift_demangling": "LLVMSwiftDemangle (static; Swift 6.3.3 grammar)",
+          "built_at": "2026-12-01T07:18:02Z",
+          "built_by": "https://github.com/gmh5225/test_mac_intel/actions/runs/46592242287"
+        },
+        "x86_static_library_bytes": 14358946,
+        "native_job": "https://github.com/gmh5225/test_mac_intel/actions/runs/46592242287/job/142452668192",
+        "installed_sdk_check": {
+          "step": "Consume relocated Windows package without external tools",
+          "status": "success",
+          "optimization_levels": [
+            "O0",
+            "O2"
+          ],
+          "individual_ctest_results": "passed"
+        },
+        "other_installed_sdk_checks_passed": [
+          "NeverDMipsPackageSmoke",
+          "NeverDSwiftDemanglePackageSmoke"
+        ]
+      }
+    }
+  },
+  "local_host": {
+    "cpu": "Intel Core i9-13900H",
+    "microcode": "0x6134",
+    "kernel": "7.0.0-44-generic"
+  },
+  "neverd_package_consumers": {
+    "r24": {
+      "public_python_sdk_api": {
+        "passed": 5,
+        "tests": [
+          "test_continuation_integration.ContinuationIntegrationTests.test_failure_clears_manifest_and_reports_error",
+          "test_continuation_integration.ContinuationIntegrationTests.test_saved_observation_is_size_delimited",
+          "test_continuation_integration.ContinuationIntegrationTests.test_source_and_manifest_have_independent_ownership",
+          "test_legacy_source_integration.LegacySourceIntegrationTests.test_failure_clears_manifest_and_reports_error",
+          "test_legacy_source_integration.LegacySourceIntegrationTests.test_source_and_manifest_have_independent_ownership"
+        ],
+        "library_sha256": "f889a1932d5ce823cdb66d55c66ab4888b7a1c716e222e7f45b7930e40f1d588"
+      },
+      "neverd_sha256": "d900680fa0e9e8ff60356ae4886b09ca0bedcfda6a7da00267c1e5156221ef46",
+      "sdk_source": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+      "passed_test_executions": 1950,
+      "repeat_debug_group_bytes": {
+        "P": 1,
+        "E": 16
+      },
+      "paging_cpu": 6,
+      "paging_processor_profile": {
+        "legacy_alignment": "before",
+        "legacy_call": "store",
+        "legacy_divide_flags": "preserve",
+        "legacy_fast_system": "intel",
+        "legacy_multiply_flags": "sign-parity"
+      },
+      "suites": {
+        "encoding": {
+          "tests": 11,
+          "passed": 11,
+          "skips": [],
+          "xml_sha256": "05ba6527fdcce64b2b7a200dce3c5b32f1484f6b87aac9c9e229db8aa9066581",
+          "test_binary_sha256": "c01ca20c032117614c2fde4098539aecb8d8e7b2de1cf166ca35740d14e44b1d"
+        },
+        "text": {
+          "tests": 24,
+          "passed": 24,
+          "skips": [],
+          "xml_sha256": "cc69dce11c1b44abee2ceac8cba25a75a5371a481645506bd6f47de1ddd8bf6e",
+          "test_binary_sha256": "7a58c55e188f58fab7f6456aefeaa01cabc6456b2c285b14a8583e27a953293d"
+        },
+        "vmrun": {
+          "high": "58c427f5125e570f2b5360b5c0b796985a30c454ff5094d0e439214b19ef01a4",
+          "llvm": "8994182bbf4e5a732e0369208a3ab4f6f03d4042d2d09d708b6356e2c806f11b"
+        },
+        "ud0": {
+          "comparisons": 3240,
+          "by_core_exception": [
+            {
+              "cpu": 4,
+              "fault": "GP",
+              "comparisons": 470
+            },
+            {
+              "cpu": 4,
+              "fault": "PF",
+              "comparisons": 740
+            },
+            {
+              "cpu": 4,
+              "fault": "UD",
+              "comparisons": 410
+            },
+            {
+              "cpu": 12,
+              "fault": "PF",
+              "comparisons": 550
+            },
+            {
+              "cpu": 12,
+              "fault": "UD",
+              "comparisons": 1070
+            }
+          ],
+          "llvm_emission": [
+            "assembly"
+          ],
+          "checked_inputs": 10,
+          "compilers": {
+            "clang": {
+              "builtin": false,
+              "naked": false
+            },
+            "neverc": {
+              "builtin": true,
+              "naked": true
+            }
+          },
+          "unapplied_relocations": {
+            "inside_displacement": "rejected",
+            "past_ud0": "accepted"
+          },
+          "report_sha256": "00ab628e0457f18f7c7fc97d2ff8e29207af8de774b185a718ead7f2743eae7a"
+        },
+        "legacy": {
+          "tests": 265,
+          "passed": 265,
+          "skips": [],
+          "xml_sha256": "aba06afdc46e6a3da87f4645444bb107b46fd44a7471872f8f556a001c653586",
+          "test_binary_sha256": "8666cca831948f9bbcceb9320dfb7008f0bfc235534b025ad9663923577bbfda"
+        },
+        "continuation": {
+          "tests": 138,
+          "passed": 138,
+          "skips": [],
+          "xml_sha256": "80ebf50dcbf7e05cb8c4b44f824942da91b2f727f1a64dbf2287276b4d22bea8",
+          "test_binary_sha256": "c1cb2bcf21240791c7c5f5f7c29ffe106a15844ea6fd6dec206ce0b5d2c1875d"
+        },
+        "mode-P": {
+          "tests": 326,
+          "passed": 326,
+          "skips": [],
+          "xml_sha256": "d6a107702f2c5729faa0bfc5d23d38a9bdcd893ebd0e8556bfc88a2da9752063",
+          "test_binary_sha256": "7b3639a173d4ac9a9a3f4d8d47233d8297edab0e18403ccadf9e8df06c55db4b"
+        },
+        "mode-E": {
+          "tests": 326,
+          "passed": 326,
+          "skips": [],
+          "xml_sha256": "8003a80eb84be8cc2041d23efd35c22dd183edffaf93dd74ad685c41c8e52fc2",
+          "test_binary_sha256": "7b3639a173d4ac9a9a3f4d8d47233d8297edab0e18403ccadf9e8df06c55db4b"
+        },
+        "paging": {
+          "tests": 862,
+          "passed": 860,
+          "skips": [
+            "PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/3",
+            "IA32e/X86CompatibilityPagingNativeTest.WrapPermissionsAndLimitsMatchCPU/1"
+          ],
+          "xml_sha256": "2fa6af6a161b3a17600038fe540933a297af84db26d41f820f943681f668de09",
+          "test_binary_sha256": "d8ba7cf5d46528d7204443191c32bf7e8d088f6b0fa0d0f410bed83975f4fac7"
+        }
+      }
+    },
+    "preview": {
+      "public_python_sdk_api": {
+        "passed": 5,
+        "tests": [
+          "test_continuation_integration.ContinuationIntegrationTests.test_failure_clears_manifest_and_reports_error",
+          "test_continuation_integration.ContinuationIntegrationTests.test_saved_observation_is_size_delimited",
+          "test_continuation_integration.ContinuationIntegrationTests.test_source_and_manifest_have_independent_ownership",
+          "test_legacy_source_integration.LegacySourceIntegrationTests.test_failure_clears_manifest_and_reports_error",
+          "test_legacy_source_integration.LegacySourceIntegrationTests.test_source_and_manifest_have_independent_ownership"
+        ],
+        "library_sha256": "28a6b0ee39d21696e13a552ecc8d4a3a375aeaceb68e5e3db1242a4ea9b733ea"
+      },
+      "neverd_sha256": "bca233e108566e1fc4cb25d067bbde720ed4c58bbe73bc12725aad990356da29",
+      "sdk_source": "ea74c2b526bb3a1c4a29a76e84d33b5113b46679",
+      "passed_test_executions": 1950,
+      "repeat_debug_group_bytes": {
+        "P": 1,
+        "E": 16
+      },
+      "paging_cpu": 8,
+      "paging_processor_profile": {
+        "legacy_alignment": "before",
+        "legacy_call": "store",
+        "legacy_divide_flags": "preserve",
+        "legacy_fast_system": "intel",
+        "legacy_multiply_flags": "sign-parity"
+      },
+      "suites": {
+        "encoding": {
+          "tests": 11,
+          "passed": 11,
+          "skips": [],
+          "xml_sha256": "51f92811a812da0c5345dbf6851c877009d188c75bb33aac48235acdf786705a",
+          "test_binary_sha256": "c01ca20c032117614c2fde4098539aecb8d8e7b2de1cf166ca35740d14e44b1d"
+        },
+        "text": {
+          "tests": 24,
+          "passed": 24,
+          "skips": [],
+          "xml_sha256": "ec0b1bfa635481e182ab40bef1dae2b11d0ec12a54739bad4543bb22efd15d11",
+          "test_binary_sha256": "d9d355332be5fd68510993fe9a897e8c843baad05d926d5dfe40a0742326bd21"
+        },
+        "vmrun": {
+          "high": "58c427f5125e570f2b5360b5c0b796985a30c454ff5094d0e439214b19ef01a4",
+          "llvm": "8994182bbf4e5a732e0369208a3ab4f6f03d4042d2d09d708b6356e2c806f11b"
+        },
+        "ud0": {
+          "comparisons": 3240,
+          "by_core_exception": [
+            {
+              "cpu": 4,
+              "fault": "GP",
+              "comparisons": 470
+            },
+            {
+              "cpu": 4,
+              "fault": "PF",
+              "comparisons": 740
+            },
+            {
+              "cpu": 4,
+              "fault": "UD",
+              "comparisons": 410
+            },
+            {
+              "cpu": 12,
+              "fault": "PF",
+              "comparisons": 550
+            },
+            {
+              "cpu": 12,
+              "fault": "UD",
+              "comparisons": 1070
+            }
+          ],
+          "llvm_emission": [
+            "native"
+          ],
+          "checked_inputs": 10,
+          "compilers": {
+            "clang": {
+              "builtin": true,
+              "naked": true
+            },
+            "neverc": {
+              "builtin": true,
+              "naked": true
+            }
+          },
+          "unapplied_relocations": {
+            "inside_displacement": "rejected",
+            "past_ud0": "accepted"
+          },
+          "report_sha256": "b8f9f5ab7b955ec86db0f937b884cab09862b666c8044759a12be3c017e6d2d3"
+        },
+        "legacy": {
+          "tests": 265,
+          "passed": 265,
+          "skips": [],
+          "xml_sha256": "b7e9022eedeeadb78d0a03bf9915f08930d8c215c5d42f26b51589f7f7937f37",
+          "test_binary_sha256": "af5c4a7b1f1cc342a44b84e407005fbbd56d6105af472f800c4a8422c8727a8a"
+        },
+        "continuation": {
+          "tests": 138,
+          "passed": 138,
+          "skips": [],
+          "xml_sha256": "acf5875fc4b57e0c12e18ed63fd36f5ea78762d59c1f3dde5a0bf658234e34cc",
+          "test_binary_sha256": "fdefc662c839c54e9734aaa61124c640f402b2cdcf4de5bf5b29fec82902a698"
+        },
+        "mode-P": {
+          "tests": 326,
+          "passed": 326,
+          "skips": [],
+          "xml_sha256": "02985943a2410854ada298a93928dbd179e8e219f5f1f48322904ea481aff61a",
+          "test_binary_sha256": "5ec13af1de109690983182a44c8b26455b76f5ffe49fc43980ccd80fbc955969"
+        },
+        "mode-E": {
+          "tests": 326,
+          "passed": 326,
+          "skips": [],
+          "xml_sha256": "3eed1dffdf4817b816e94f08f406afbb648075a4f909a217bee8ffe2ce3880b8",
+          "test_binary_sha256": "5ec13af1de109690983182a44c8b26455b76f5ffe49fc43980ccd80fbc955969"
+        },
+        "paging": {
+          "tests": 862,
+          "passed": 860,
+          "skips": [
+            "PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/3",
+            "IA32e/X86CompatibilityPagingNativeTest.WrapPermissionsAndLimitsMatchCPU/1"
+          ],
+          "xml_sha256": "fdd9e9e80d8607b15a750442fa73ad452960d3f2456018df808239a78cc57d3c",
+          "test_binary_sha256": "43f2ce0aae8893ad46b2ae588f216d02aca013d07f655863fa99cea744dd399a"
+        }
+      }
+    }
+  },
+  "selected_mode_cases": [
+    "ConstructionMeasurementAndPageLifecycle",
+    "AuthenticatedPagingRelocationTrackingAndReplay",
+    "PagedSECSRetainsMeasurementOnADifferentEPCPage",
+    "ExtendedComponentsCrossPagesAndHonorXstateBV",
+    "GeneratedInterruptAndIretUseTheLiveCetBanks",
+    "GuestWritesX2ApicAndPeerAcceptsAtBoundary",
+    "DeadlineAtHaltWaitsThroughSmiAndRsm",
+    "RsmDebugUsesFirmwareBeforeCommitAndRestoredTablesAfterCommit",
+    "OriginalPeerIpiAndDeviceInterruptsMatchKvm",
+    "SoftwareSmmSaveMapAndEditedRsmMatchKvm",
+    "OriginalSupervisorCetInterruptAndIretMatchKvm",
+    "OriginalFastSystemTransfersAndMsrsMatchKvm",
+    "OriginalTransfersMatchKvmAcrossModes"
+  ],
+  "predecessor_source_comparison": {
+    "neverd_source": "d1ebb423cff837b55faf6f45f046497aa64b3c5c",
+    "llvm_source": "ea74c2b526bb3a1c4a29a76e84d33b5113b46679",
+    "full_test_binaries": {
+      "mode-P": {
+        "tests": 326,
+        "xml_sha256": "748eb284ee01d93da9f1d68c61f3dea18e736b7b044a53f6a14c6953a968eeee",
+        "repeat_debug_group_bytes": 1,
+        "repeat_xml_sha256": "32f32bea04d75e23c503ca1d5f025d348c468a9caf17da3aef18650dc5704655",
+        "passed": 326,
+        "unavailable": []
+      },
+      "mode-E": {
+        "tests": 326,
+        "xml_sha256": "2819cbf710031af4765cc834e5aaafa78998b3ffb0d9ce48c7ed62ea5f382cff",
+        "repeat_debug_group_bytes": 16,
+        "repeat_xml_sha256": "036b9b6fed2bf82ae1852d7531e03f8de90ab75e075ac446789166a472919842",
+        "passed": 326,
+        "unavailable": []
+      },
+      "paging": {
+        "tests": 862,
+        "xml_sha256": "6fed5ca0cd0fcb828ea923a8e353fe12225fa6eea37f0e6ff5e5a28bd4ad285a",
+        "processor_profile": "qualified Intel P core",
+        "processor_xml_sha256": "508dd27c86b75e0c3ae879bbf5876fdacb08890b01bef5a23827024b1dd145d0",
+        "passed": 860,
+        "unavailable": [
+          "PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/3",
+          "IA32e/X86CompatibilityPagingNativeTest.WrapPermissionsAndLimitsMatchCPU/1"
+        ]
+      },
+      "continuation": {
+        "tests": 138,
+        "xml_sha256": "13bce75279f0c1b1c30b02a0fca8773808feb9f5fac5b56063b1698db35a36b6",
+        "passed": 138,
+        "unavailable": []
+      },
+      "legacy": {
+        "tests": 265,
+        "xml_sha256": "a23f03507716e49511f5064db1dbd765c363202895839719ecfb7c5f1616d4b1",
+        "passed": 265,
+        "unavailable": []
+      }
+    },
+    "ud0_report_sha256": "b8f9f5ab7b955ec86db0f937b884cab09862b666c8044759a12be3c017e6d2d3",
+    "ud0_comparisons": 3240
+  },
+  "compiler_checks": {
+    "published_r24_x64_smoke": "missing llvm.x86.ud0 at O0 and O2",
+    "candidate_x64_smoke": "native UD0 sections and CET carry sequences at O0 and O2",
+    "r24_partial_load": "x64 insert.ll and two unsigned partial-load C controls at O0 and O2",
+    "cross_compiled_generated_functions": 36,
+    "cross_compiled_naked_builtin_objects": 12,
+    "x64_target_formats": [
+      "ELF",
+      "COFF",
+      "Mach-O"
+    ]
+  },
+  "neverc": {
+    "commit": "05d689eee6cad08c6ec053fd8a47e183b6851a93",
+    "removal_of_32bit_source_targets": "https://github.com/NeverSight/NeverC/commit/ac2335646fb80d749066029ba5ccfdfdc6bbec80",
+    "removal_of_obsolete_fixture_registrations": "https://github.com/NeverSight/NeverC/commit/6d63a76bd672a99fa30e4adada120b4090cff8b0",
+    "sha256": "f055bad3d8357e35e3f036ac9fac4cf4dab1477015c1c20ab6818b15bc12dcd2",
+    "privileged_intrinsics_passed": 77,
+    "accepted_native_targets": [
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-apple-macosx15.0.0",
+      "arm64-apple-macosx15.0.0",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc"
+    ],
+    "rejected_targets": [
+      "i386-unknown-linux-gnu",
+      "i686-unknown-linux-gnu",
+      "i686-pc-windows-msvc",
+      "i386-apple-darwin",
+      "x86_64-unknown-linux-gnux32",
+      "x86_64-unknown-linux-muslx32",
+      "arm64_32-apple-watchos",
+      "aarch64-unknown-linux-gnu_ilp32",
+      "aarch64-unknown-linux-gnuilp32"
+    ],
+    "rejected_x64_abi_options": [
+      "ilp32",
+      "x32"
+    ]
+  },
+  "hosted_hardware": {
+    "vmrun": {
+      "url": "https://github.com/gmh5225/test_mac_intel/actions/runs/46593546421/attempts/1",
+      "attempt": 1,
+      "source": "9f8dbce62e61a68d7295d1e760f5588f2ed09c17",
+      "conclusion": "success",
+      "artifact_sha256": {
+        "neverd-kvm-svm-ubuntu-22.04-attempt-1": "4238a56b425d986e27391f2c7824aafd89fe6dd092d4cdbe9b7319b50f162601",
+        "neverd-kvm-svm-ubuntu-24.04-attempt-1": "7d182fad48ce5318fe7cb4650dfafdc2f688c8414ac12da451f1f0f24dda7589"
+      },
+      "rebuilt_images": [
+        {
+          "route": "high",
+          "opt": "O0",
+          "operand": "mapped",
+          "object_sha256": "12f3efbe99a04404a2fcd5da6cf2e7c864f401b927c4cdd25610a4d6eeb75800",
+          "image_sha256": "4e13ec16635702c27f1656103ef16ade6d5a64915bb579e6db260ea038786553"
+        },
+        {
+          "route": "high",
+          "opt": "O2",
+          "operand": "mapped",
+          "object_sha256": "3300524c953cbbf069215f84ace0cd068eeb6f823211d070af7d862b6a1c8a81",
+          "image_sha256": "5751266fbd7d9d048a9148e1aada6699a68969d40251d0a2c99c1190962b5141"
+        },
+        {
+          "route": "high",
+          "opt": "O0",
+          "operand": "tagged",
+          "object_sha256": "2d8a57407173852b6f56e5dc59df5d09a222435c6b0d1ddf9eec20fb226d4c07",
+          "image_sha256": "80ef5d0ec5c2343878ea80dbf3b37fab562d2e84177f605cbb5edfb2c563ec81"
+        },
+        {
+          "route": "high",
+          "opt": "O2",
+          "operand": "tagged",
+          "object_sha256": "4ce060cf3dced71b8fe5c771f35bfb5310481b624df1e9f1dac328bc6d95059c",
+          "image_sha256": "ac43fe0ee87e2e9dca99655e0598fbdbcb16b170d0efb87a03287ed87158d10f"
+        },
+        {
+          "route": "llvm",
+          "opt": "O0",
+          "operand": "mapped",
+          "object_sha256": "985d74bf317205fadcb1c6db23b919aaf3a8b7af7d55b7937b17a51ddbf9c7ae",
+          "image_sha256": "96cf79cc90fbbc9f3e2934d8e42ca16813fafde5086e5ef80b15e9716ef7d0fa"
+        },
+        {
+          "route": "llvm",
+          "opt": "O2",
+          "operand": "mapped",
+          "object_sha256": "e836a4d9093e830c609bef4da98beb7d1dffa61a3a7e2bfe4d50355b826a7587",
+          "image_sha256": "c718bc3ae671f080663b652527d7e23938b991153ae7554d4f34526652fe3ff0"
+        },
+        {
+          "route": "llvm",
+          "opt": "O0",
+          "operand": "tagged",
+          "object_sha256": "1a8393547acbe49c7f69d530d49fd98639e02de723a47b2c1edd09fc2b4c9819",
+          "image_sha256": "87de5aaaee8fc97c385acfbe7369d049c400550b8fb6dc7e654817639315618b"
+        },
+        {
+          "route": "llvm",
+          "opt": "O2",
+          "operand": "tagged",
+          "object_sha256": "360ffdfeaa0a83f17c0cb7e9112c9b396a66fa7814458a92b834fd1e4201aee6",
+          "image_sha256": "1aea6548c931cc6132307d91d6fedc011b0275bbf8f45de2d0a5029c84fb164e"
+        }
+      ],
+      "hosts": {
+        "neverd-kvm-svm-ubuntu-22.04-attempt-1": {
+          "cpu": "AMD EPYC 7763 64-Core Processor",
+          "returns": 6,
+          "gp_zero": 6,
+          "trace_sha256": "9efb1400935179858945c5aee5c33c941fbcd5f11f89c14918d9af50538b3040",
+          "kvm_cap_x86_smm": true,
+          "smm_debugctl": [
+            {
+              "requested": 0,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            },
+            {
+              "requested": 2,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            },
+            {
+              "requested": 0,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            }
+          ]
+        },
+        "neverd-kvm-svm-ubuntu-24.04-attempt-1": {
+          "cpu": "AMD EPYC 9V45 96-Core Processor",
+          "returns": 6,
+          "gp_zero": 6,
+          "trace_sha256": "ae0039e1a1de84f8c6ee9524a4a88d82c5a5b2c4da53416074a9363fda6664fa",
+          "kvm_cap_x86_smm": true,
+          "smm_debugctl": [
+            {
+              "requested": 0,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            },
+            {
+              "requested": 2,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            },
+            {
+              "requested": 0,
+              "set_count": 1,
+              "get_count": 1,
+              "observed": 0
+            }
+          ]
+        }
+      },
+      "observed_on_both_hosts": {
+        "original-O0-tagged": {
+          "rax": "0xfedcba9800106000",
+          "instruction_rip": "0x100245",
+          "vector": 13,
+          "error": 0,
+          "fault_rip": "0x100245",
+          "bytes": "670f01d8"
+        },
+        "original-O2-tagged": {
+          "rax": "0xfedcba9800106000",
+          "instruction_rip": "0x100245",
+          "vector": 13,
+          "error": 0,
+          "fault_rip": "0x100245",
+          "bytes": "670f01d8"
+        },
+        "high-O0-tagged": {
+          "rax": "0xfedcba9800111000",
+          "instruction_rip": "0x10b045",
+          "vector": 13,
+          "error": 0,
+          "fault_rip": "0x10b045",
+          "bytes": "670f01d8"
+        },
+        "high-O2-tagged": {
+          "rax": "0xfedcba980010b000",
+          "instruction_rip": "0x105015",
+          "vector": 13,
+          "error": 0,
+          "fault_rip": "0x105015",
+          "bytes": "670f01d8"
+        },
+        "llvm-O0-tagged": {
+          "rax": "0xfedcba9800110000",
+          "instruction_rip": "0x10ab25",
+          "vector": 13,
+          "error": 0,
+          "fault_rip": "0x10ab25",
+          "bytes": "670f01d8"
+        },
+        "llvm-O2-tagged": {
+          "rax": "0xfedcba980010b000",
+          "instruction_rip": "0x104fb5",
+          "vector": 13,
+          "error": 0,
+          "fault_rip": "0x104fb5",
+          "bytes": "670f01d8"
+        },
+        "original-O0-mapped": {
+          "rax": "0x106000",
+          "instruction_rip": "0x100245",
+          "returned_rip": "0x100249"
+        },
+        "original-O2-mapped": {
+          "rax": "0x106000",
+          "instruction_rip": "0x100245",
+          "returned_rip": "0x100249"
+        },
+        "high-O0-mapped": {
+          "rax": "0x111000",
+          "instruction_rip": "0x10b035",
+          "returned_rip": "0x10b039"
+        },
+        "high-O2-mapped": {
+          "rax": "0x10b000",
+          "instruction_rip": "0x104fe5",
+          "returned_rip": "0x104fe9"
+        },
+        "llvm-O0-mapped": {
+          "rax": "0x110000",
+          "instruction_rip": "0x10ab15",
+          "returned_rip": "0x10ab19"
+        },
+        "llvm-O2-mapped": {
+          "rax": "0x10b000",
+          "instruction_rip": "0x104f85",
+          "returned_rip": "0x104f89"
+        }
+      }
+    },
+    "sgx": {
+      "url": "https://github.com/gmh5225/test_mac_intel/actions/runs/46590420015/attempts/1",
+      "attempt": 1,
+      "source": "9f8dbce62e61a68d7295d1e760f5588f2ed09c17",
+      "conclusion": "failure",
+      "artifact_sha256": {
+        "intel-sgx-hardware-ubuntu-24.04": "909ceca11c5c2812fc5b05eb782958add27e91cd0274112e34169e40826955eb",
+        "intel-sgx-hardware-ubuntu-26.04": "2e563f4751720ed8853c702404954b29ff5497a9843a0839e0fbadec73888088",
+        "intel-sgx-hardware-ubuntu-22.04": "721a7f78872e83b65de52feb003f973d01178d723e1dda3882096b6c886e8542",
+        "intel-sgx-hardware-ubuntu-slim": "dffacabd0928669d4344c8f733e1fe4b87ca63f4e11f11e9a31cecfab364517d",
+        "intel-sgx-hardware-bundle": "34bb768de5ab67be67fc99b25b8b4f781abb9fa7a7474bc664017bb4cf7a5aee"
+      },
+      "hosts": {
+        "ubuntu-22.04": {
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "epc_bytes": 0,
+          "sgx1": false,
+          "la57_advertised": false,
+          "create_error": "0x2006",
+          "hardware_ecalls": 0
+        },
+        "ubuntu-24.04": {
+          "cpu": "Intel(R) Xeon(R) 6975P-C",
+          "epc_bytes": 0,
+          "sgx1": false,
+          "la57_advertised": false,
+          "create_error": "0x2006",
+          "hardware_ecalls": 0
+        },
+        "ubuntu-26.04": {
+          "cpu": "AMD EPYC 9V45 96-Core Processor",
+          "epc_bytes": 0,
+          "sgx1": false,
+          "la57_advertised": false,
+          "create_error": "0x2006",
+          "hardware_ecalls": 0
+        },
+        "ubuntu-slim": {
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "epc_bytes": 0,
+          "sgx1": false,
+          "la57_advertised": false,
+          "create_error": "0x2006",
+          "hardware_ecalls": 0
+        }
+      },
+      "signed_enclave_sha256": "cf25d9898671bc3e96153c36c38e85c450cb9b78ae70de425a296e43a7b037ad",
+      "runtime_sha256": {
+        "libsgx_enclave_common.so.1": "ace56b708b82b5fbc87d59233dfc4220daf232ffd31d0c2831d6a4d45eb8d9f9",
+        "libsgx_urts.so.2": "f7678412d664b904d6b1664a4685fd2aeb8e942de82ba774349a1980315ab4b4"
+      }
+    },
+    "smm": {
+      "url": "https://github.com/gmh5225/test_mac_intel/actions/runs/46388434325/attempts/2",
+      "attempt": 2,
+      "source": "161d9403b250a66c18285fce018bad38a8e2c807",
+      "conclusion": "success",
+      "artifact_sha256": {
+        "hvf-signed-macos-15-intel": "8b6cf03acbb9a94dd85fda05460c5db5d947c1b04c68923f818a7a14a8611d32",
+        "hvf-build-macos-26-intel": "9220ef107eb2bccfa6917697a15838887f0173a8a05c69bfaddcfbcb758b18f0",
+        "macos-user-rsm-macos-15-intel": "f2b1118cf78232180f9f3d149a5f1f3f7910de0fa137c516928a949e9c120579",
+        "hvf-signed-macos-26-intel": "b5310a3d449012fab4e9f118f2afd4415c26ccdda7aaeba7008a041e7e2f8408",
+        "hvf-prepared-macos-26-intel": "b35f04de5a5212e70373867c1e5516b66afabd075d297631c43b7f36042d3f26",
+        "macos-user-rsm-macos-26-intel": "7483d2bb0c06af3d32f36df0746b46f8c78d6651f4d1c0079b143daad8ab3a73",
+        "hvf-prepared-macos-15-intel": "70d49bd9ebe3d0fbfe014b086dbb32a982645009398fa16bb5b4a2d7c7b20a15",
+        "hvf-build-macos-15-intel": "bebe6609a7611255f0a41c6bf2fb6bc4bcdc5500c196d0972f997ca18ab942e2"
+      },
+      "hosts": {
+        "macos-15-intel": {
+          "before_guest_entry": {
+            "step": {
+              "rip": "0x4000",
+              "rflags": "0x102",
+              "entry_controls": "0x8204",
+              "remaining_deadline_ns": 999999876,
+              "preemption_timer_hz": 24937500,
+              "debugctl": 0,
+              "global_allowed_one": "0xb3ff",
+              "vcpu_allowed_one": "0xb3ff",
+              "guest_entries": 0
+            },
+            "branch": {
+              "rip": "0x4000",
+              "rflags": "0x102",
+              "entry_controls": "0x8204",
+              "remaining_deadline_ns": 999999931,
+              "preemption_timer_hz": 24937500,
+              "debugctl": 2,
+              "global_allowed_one": "0xb3ff",
+              "vcpu_allowed_one": "0xb3ff",
+              "guest_entries": 0
+            },
+            "rsm": {
+              "rip": "0x4006",
+              "rflags": "0x102",
+              "entry_controls": "0x8204",
+              "remaining_deadline_ns": 999999933,
+              "preemption_timer_hz": 24937500,
+              "debugctl": 2,
+              "global_allowed_one": "0xb3ff",
+              "vcpu_allowed_one": "0xb3ff",
+              "guest_entries": 0
+            }
+          },
+          "user_mode_rsm": {
+            "vector": 6,
+            "error_slot": 0,
+            "bytes": "0faa"
+          },
+          "btf_smm_returns": 0
+        },
+        "macos-26-intel": {
+          "before_guest_entry": {
+            "step": {
+              "rip": "0x4000",
+              "rflags": "0x102",
+              "entry_controls": "0x8204",
+              "remaining_deadline_ns": 999999870,
+              "preemption_timer_hz": 24937500,
+              "debugctl": 0,
+              "global_allowed_one": "0xb3ff",
+              "vcpu_allowed_one": "0xb3ff",
+              "guest_entries": 0
+            },
+            "branch": {
+              "rip": "0x4000",
+              "rflags": "0x102",
+              "entry_controls": "0x8204",
+              "remaining_deadline_ns": 999999835,
+              "preemption_timer_hz": 24937500,
+              "debugctl": 2,
+              "global_allowed_one": "0xb3ff",
+              "vcpu_allowed_one": "0xb3ff",
+              "guest_entries": 0
+            },
+            "rsm": {
+              "rip": "0x4006",
+              "rflags": "0x102",
+              "entry_controls": "0x8204",
+              "remaining_deadline_ns": 999999860,
+              "preemption_timer_hz": 24937500,
+              "debugctl": 2,
+              "global_allowed_one": "0xb3ff",
+              "vcpu_allowed_one": "0xb3ff",
+              "guest_entries": 0
+            }
+          },
+          "user_mode_rsm": {
+            "vector": 6,
+            "error_slot": 0,
+            "bytes": "0faa"
+          },
+          "btf_smm_returns": 0
+        }
+      }
+    }
+  },
+  "release_requirements": {
+    "native_signed_sgx_ecall_observed": false,
+    "rsm_from_active_smm_with_btf_observed": false,
+    "x64_candidate_published": false
+  },
+  "integration_after_capstone_update": {
+    "neverd_source": "83dc7b08fa7d90dd8dfc483161840d124e67c7e0",
+    "capstone_source": "9794e5b43203c7481439b1f4ff528222ed44c372",
+    "changed_since_full_run": [
+      "third_party/capstone"
+    ],
+    "fixture_elf_sha256": "7f18bee32c43ba605874d080dd1fd6cf200b2a1117b6477575082958c1362a52",
+    "vex2_disassembly_checked_against_gnu_objdump": [
+      {
+        "addr": "0x401000",
+        "bytes": "c56d588d56341200",
+        "mnemonic": "vaddpd",
+        "op_str": "ymm9, ymm2, ymmword ptr [rbp + 0x123456]",
+        "size": 8
+      },
+      {
+        "addr": "0x401008",
+        "bytes": "c5f1d498ccedffff",
+        "mnemonic": "vpaddq",
+        "op_str": "xmm3, xmm1, xmmword ptr [rax - 0x1234]",
+        "size": 8
+      },
+      {
+        "addr": "0x401010",
+        "bytes": "c5ddef3d37000000",
+        "mnemonic": "vpxor",
+        "op_str": "ymm7, ymm4, ymmword ptr [rip + 0x37]",
+        "size": 8
+      },
+      {
+        "addr": "0x401018",
+        "bytes": "c5e558548a28",
+        "mnemonic": "vaddpd",
+        "op_str": "ymm2, ymm3, ymmword ptr [rdx + rcx*4 + 0x28]",
+        "size": 6
+      },
+      {
+        "addr": "0x40101E",
+        "bytes": "c5f877",
+        "mnemonic": "vzeroupper",
+        "op_str": "",
+        "size": 3
+      },
+      {
+        "addr": "0x401021",
+        "bytes": "c3",
+        "mnemonic": "ret",
+        "op_str": "",
+        "size": 1
+      }
+    ],
+    "package_consumers": {
+      "r24": {
+        "neverd_sha256": "d900680fa0e9e8ff60356ae4886b09ca0bedcfda6a7da00267c1e5156221ef46",
+        "suites": {
+          "encoding": {
+            "passed": 11,
+            "xml_sha256": "c8fc2d9875ea1ad1f5813924f3748d3291d2b32c07e877e38e0a6c8d9da60182"
+          },
+          "text": {
+            "passed": 24,
+            "xml_sha256": "3a5d51b6fe7669ee17f815e52427f405a50ccd171ee0a9f7cba19ee8459f4f0e"
+          },
+          "mode": {
+            "passed": 13,
+            "xml_sha256": "1c68c96178ec0677c7082069771d64c3c640a56687c28ffa81ccedc1314679f9"
+          },
+          "vmrun": {
+            "passed": 1,
+            "xml_sha256": "b4549a48c639a1d4b6f21662312272b80b707a0c5f954d538358f2c38ca4d891"
+          }
+        },
+        "vmrun_exports_sha256": {
+          "high": "58c427f5125e570f2b5360b5c0b796985a30c454ff5094d0e439214b19ef01a4",
+          "llvm": "8994182bbf4e5a732e0369208a3ab4f6f03d4042d2d09d708b6356e2c806f11b"
+        },
+        "ud0_comparisons": 3240,
+        "ud0_report_sha256": "00ab628e0457f18f7c7fc97d2ff8e29207af8de774b185a718ead7f2743eae7a",
+        "public_python_sdk_api": {
+          "passed": 5,
+          "tests": [
+            "test_continuation_integration.ContinuationIntegrationTests.test_failure_clears_manifest_and_reports_error",
+            "test_continuation_integration.ContinuationIntegrationTests.test_saved_observation_is_size_delimited",
+            "test_continuation_integration.ContinuationIntegrationTests.test_source_and_manifest_have_independent_ownership",
+            "test_legacy_source_integration.LegacySourceIntegrationTests.test_failure_clears_manifest_and_reports_error",
+            "test_legacy_source_integration.LegacySourceIntegrationTests.test_source_and_manifest_have_independent_ownership"
+          ],
+          "library_sha256": "f889a1932d5ce823cdb66d55c66ab4888b7a1c716e222e7f45b7930e40f1d588"
+        }
+      },
+      "preview": {
+        "neverd_sha256": "bca233e108566e1fc4cb25d067bbde720ed4c58bbe73bc12725aad990356da29",
+        "suites": {
+          "encoding": {
+            "passed": 11,
+            "xml_sha256": "87f72d7230aa22d8353cec8667b545bb13ef72a61952bb22423e6b413ed2c023"
+          },
+          "text": {
+            "passed": 24,
+            "xml_sha256": "de7f68cb65697a83fa9c352ad2cb26be815fb167cf58fda696f32784a46a5a80"
+          },
+          "mode": {
+            "passed": 13,
+            "xml_sha256": "e1daf6db59b9509fb2d3341750ed3ed85148fe4109f396fd9443c5e46aaaa7c1"
+          },
+          "vmrun": {
+            "passed": 1,
+            "xml_sha256": "eba8e172a26bc3d32e0fd8844db056c7a1684ccddf4a9ac6a074e929def8ce0e"
+          }
+        },
+        "vmrun_exports_sha256": {
+          "high": "58c427f5125e570f2b5360b5c0b796985a30c454ff5094d0e439214b19ef01a4",
+          "llvm": "8994182bbf4e5a732e0369208a3ab4f6f03d4042d2d09d708b6356e2c806f11b"
+        },
+        "ud0_comparisons": 3240,
+        "ud0_report_sha256": "b8f9f5ab7b955ec86db0f937b884cab09862b666c8044759a12be3c017e6d2d3",
+        "public_python_sdk_api": {
+          "passed": 5,
+          "tests": [
+            "test_continuation_integration.ContinuationIntegrationTests.test_failure_clears_manifest_and_reports_error",
+            "test_continuation_integration.ContinuationIntegrationTests.test_saved_observation_is_size_delimited",
+            "test_continuation_integration.ContinuationIntegrationTests.test_source_and_manifest_have_independent_ownership",
+            "test_legacy_source_integration.LegacySourceIntegrationTests.test_failure_clears_manifest_and_reports_error",
+            "test_legacy_source_integration.LegacySourceIntegrationTests.test_source_and_manifest_have_independent_ownership"
+          ],
+          "library_sha256": "28a6b0ee39d21696e13a552ecc8d4a3a375aeaceb68e5e3db1242a4ea9b733ea"
+        }
+      }
+    }
+  }
+}
