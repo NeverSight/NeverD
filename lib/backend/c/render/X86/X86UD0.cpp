@@ -16,6 +16,8 @@
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 
+#include <stdexcept>
+
 namespace neverd {
 namespace {
 

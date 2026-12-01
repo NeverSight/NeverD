@@ -310,6 +310,31 @@ TEST(X86EncodingAccuracy, Ud0CarriesOnlyTheAvailableInstructionFetchBytes) {
   EXPECT_FALSE(X86UD0Encoding::fromWords(16, 0xff0f, 0));
 }
 
+TEST(X86EncodingAccuracy, LockedUd0RetainsFaultBytesOnlyForLifting) {
+  Decoder D;
+  ASSERT_TRUE(D.init(Arch::X64));
+  for (const std::vector<uint8_t> Bytes :
+       {std::vector<uint8_t>{0xf0, 0x0f, 0xff, 0xc0},
+        std::vector<uint8_t>{0xf2, 0xf0, 0x0f, 0xff, 0x40, 0}}) {
+    DecodedInsn Insn;
+    EXPECT_EQ(D.decodeOne(Bytes.data(), Bytes.size(), 0x1000, Insn), 0);
+    ASSERT_GT(D.decodeOneForLift(Bytes.data(), Bytes.size(), 0x1000, Insn), 0);
+    EXPECT_TRUE(D.isFunctionTerminator(Insn));
+    std::vector<LowOp> Ops;
+    D.liftToLow(Insn, Ops);
+    ASSERT_EQ(Ops.size(), 1U);
+    ASSERT_EQ(Ops[0].NumInputs, 4U);
+    EXPECT_EQ(Ops[0].Inputs[0].Offset, static_cast<uint64_t>(Intrinsic::Ud0));
+    auto E = X86UD0Encoding::fromWords(Ops[0].Inputs[1].Offset,
+                                       Ops[0].Inputs[2].Offset,
+                                       Ops[0].Inputs[3].Offset);
+    ASSERT_TRUE(E);
+    ASSERT_EQ(E->Size, Bytes.size());
+    for (unsigned I = 0; I < E->Size; ++I)
+      EXPECT_EQ(E->byte(I), Bytes[I]);
+  }
+}
+
 TEST(X86EncodingAccuracy, Ud1AddressOverridesAndLengthLimitAreExplicit) {
   const std::vector<std::vector<uint8_t>> Address16 = {
       {0x67, 0x0f, 0xb9, 0x06, 0x34, 0x12},

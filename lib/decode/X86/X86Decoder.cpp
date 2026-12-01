@@ -14,6 +14,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/decode/Limits.h"
+#include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/X86/X87Context.h"
 #include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/support/ISAEncoding.h"
@@ -138,6 +139,60 @@ void Decoder::configureX86For(const BinaryImage &Img) {
 void Decoder::setX87ContextOwnership(bool Owned) {
   if (X86)
     X86->setX87ContextOwnership(Owned);
+}
+
+void Decoder::recordX64UD0Tail(const uint8_t *Bytes, size_t Len,
+                               DecodedInsn &Out) {
+  const unsigned Extent = x86NativeUD0Size(Bytes, Len);
+  if (Extent <= Out.Size || Extent - Out.Size > Out.UD0Tail.Bytes.size())
+    return;
+  Out.UD0Tail.Size = Extent - Out.Size;
+  std::copy_n(Bytes + Out.Size, Out.UD0Tail.Size, Out.UD0Tail.Bytes.begin());
+}
+
+int Decoder::decodeX64LockedUD0ForLift(const uint8_t *Bytes, size_t Len,
+                                       va_t Addr, DecodedInsn &Out) {
+  // LOCK is illegal on UD0. Strict disassembly rejects it, but its fault is
+  // still an executable instruction boundary. Authenticate the entire head
+  // before using the operand-free UD0 detail for the lift.
+  const auto Offset = x86PagedCode64UD0OpcodeOffset(Bytes, Len);
+  if (!Offset || std::find(Bytes, Bytes + *Offset, 0xf0) == Bytes + *Offset ||
+      decodeOne(Bytes + *Offset, X86PagedCode64UD0OpcodeBytes, Addr, Out) !=
+          X86PagedCode64UD0OpcodeBytes ||
+      Out.Id != X86_INS_UD0)
+    return 0;
+  Out.Size = *Offset + X86PagedCode64UD0OpcodeBytes;
+  InsnBuf->size = Out.Size;
+  std::copy_n(Bytes, Out.Size, InsnBuf->bytes);
+  if (Detail && InsnBuf->detail) {
+    auto &X = InsnBuf->detail->x86;
+    for (unsigned I = 0; I < *Offset; ++I) {
+      const uint8_t B = Bytes[I];
+      if (B >= 0x40 && B <= 0x4f) {
+        X.rex = B;
+        continue;
+      }
+      X.rex = 0; // A later legacy prefix supersedes REX.
+      switch (B) {
+      case 0xf0:
+      case 0xf2:
+      case 0xf3:
+        X.prefix[0] = B;
+        break;
+      case 0x66:
+        X.prefix[2] = B;
+        break;
+      case 0x67:
+        X.prefix[3] = B;
+        X.addr_size = 4;
+        break;
+      default:
+        X.prefix[1] = B; // Authenticated segment override.
+      }
+    }
+  }
+  recordX64UD0Tail(Bytes, Len, Out);
+  return Out.Size;
 }
 
 bool Decoder::decodePrefixedX86Fence(const uint8_t *Bytes, size_t Len,

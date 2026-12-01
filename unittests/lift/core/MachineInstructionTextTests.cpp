@@ -650,9 +650,10 @@ TEST(MachineInstructionText, HighCPrintsTheInstruction) {
       << C;
 }
 
-/// HighC of one AArch64 function returning \p ReturnType with \p Body.
+/// HighC of one function returning \p ReturnType with \p Body.
 std::string highCOf(HighStmt Body, TypeRef ReturnType,
-                    const BinaryImage *Image = nullptr) {
+                    const BinaryImage *Image = nullptr,
+                    Arch Target = Arch::AArch64) {
   HighFunc Func;
   Func.Name = "f";
   Func.ReturnType = std::move(ReturnType);
@@ -661,7 +662,7 @@ std::string highCOf(HighStmt Body, TypeRef ReturnType,
   std::string C;
   llvm::raw_string_ostream OS(C);
   CEmitterOptions Options;
-  Options.TheArch = Arch::AArch64;
+  Options.TheArch = Target;
   Options.Image = Image;
   EXPECT_TRUE(HighCEmitter().emit({Func}, OS, Options));
   return C;
@@ -807,6 +808,38 @@ std::string llvmC(const char *IR, Arch TheArch) {
   Options.TheArch = TheArch;
   EXPECT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
   return C;
+}
+
+TEST(MachineInstructionText, X64Ud0UsesTheSameBytesInBothCRoutes) {
+  const auto Call = intrinsicCall(Intrinsic::Ud0,
+                                  {HighExpr::makeConst(3, 4),
+                                   HighExpr::makeConst(0xc0ff0f, 8),
+                                   HighExpr::makeConst(0, 8)},
+                                  NdType::makeVoid());
+  const auto High =
+      highCOf(callOf(Call), NdType::makeVoid(), nullptr, Arch::X64);
+  const char *Native = R"(
+    declare void @llvm.x86.ud0(i32, i64, i64) noreturn
+    define void @f() {
+      call void @llvm.x86.ud0(i32 3, i64 12648207, i64 0)
+      unreachable
+    })";
+  std::string OldSDK = R"(
+    define void @f() {
+      call void asm sideeffect ".byte 15, 255, 192", "i,i,i,~{memory}"(i32 3, i64 12648207, i64 0) noreturn, !neverd.x86.ud0 !0
+      unreachable
+    }
+    !0 = !{})";
+  for (const auto &C :
+       {High, llvmC(Native, Arch::X64), llvmC(OldSDK.c_str(), Arch::X64)}) {
+    EXPECT_NE(C.find("__builtin_ia32_ud0(3U, 12648207ULL, 0ULL)"),
+              std::string::npos)
+        << C;
+    EXPECT_NE(C.find(".byte 15, 255, 192"), std::string::npos) << C;
+  }
+  OldSDK.replace(OldSDK.find(".byte 15, 255, 192"),
+                 sizeof(".byte 15, 255, 192") - 1, ".byte 15, 11");
+  EXPECT_THROW(llvmC(OldSDK.c_str(), Arch::X64), std::invalid_argument);
 }
 
 TEST(MachineInstructionText, ACallToAProgramsOwnErrKeepsTheCodeAfterIt) {

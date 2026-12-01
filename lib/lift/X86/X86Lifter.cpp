@@ -914,7 +914,8 @@ void X86Lifter::liftImpl(const cs_insn *Insn, std::vector<LowOp> &Ops,
     throw UnliftedInstruction(Insn ? Insn->address : InvalidVA,
                               "missing x86 instruction detail", nullptr);
 
-  if (hasHardwareLockElisionPrefix(Insn, TargetArch == Arch::X64))
+  if (!(TargetArch == Arch::X64 && Insn->id == X86_INS_UD0) &&
+      hasHardwareLockElisionPrefix(Insn, TargetArch == Arch::X64))
     throw UnliftedInstruction(Insn->address, Insn->mnemonic, Insn->op_str);
 
   auto &X86 = Detail->x86;

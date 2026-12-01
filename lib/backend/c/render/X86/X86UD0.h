@@ -12,6 +12,9 @@
 
 #include "neverd/ir/high/HighIR.h"
 
+#include <optional>
+#include <string>
+
 namespace llvm {
 class CallBase;
 }

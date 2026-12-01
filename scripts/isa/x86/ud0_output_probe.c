@@ -70,11 +70,17 @@ int main(int argc, char **argv) {
   }
 
   const uintptr_t instruction = (uintptr_t)start + offset;
-  if (rip != instruction)
+  if (rip != instruction) {
+    fprintf(stderr, "fault RIP is %+ld bytes from UD0 (vector=%d error=%#x)\n",
+            (long)((intptr_t)rip - (intptr_t)instruction), vector, error_code);
     return 1;
+  }
   if (vector == 6 && signal_number == SIGILL && !error_code &&
       fault_address == instruction) {
     printf("UD %d %d %d 0\n", signal_code, vector, error_code);
+  } else if (vector == 13 && signal_number == SIGSEGV &&
+             signal_code == SI_KERNEL && !error_code && !fault_address) {
+    printf("GP %d %d %d 0\n", signal_code, vector, error_code);
   } else if (guard && vector == 14 && signal_number == SIGSEGV &&
              (error_code & 16) && fault_address == (uintptr_t)(memory + page)) {
     printf("PF %d %d %d %lu\n", signal_code, vector, error_code, before);

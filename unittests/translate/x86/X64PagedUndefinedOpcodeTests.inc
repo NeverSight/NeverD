@@ -97,9 +97,11 @@ TEST(X64PagedUD0PrefixTest, QualifiedPrefixesMatchTheDecoder) {
     EXPECT_EQ(x86PagedCode64UD0OpcodeOffset(Code.data(), Code.size()),
               Code.size() - X86PagedCode64UD0OpcodeBytes);
     DecodedInsn Instruction;
-    EXPECT_EQ(
-        Decode.decodeOneForLift(Code.data(), Code.size(), 0x1000, Instruction),
-        0);
+    EXPECT_EQ(Decode.decodeOne(Code.data(), Code.size(), 0x1000, Instruction), 0);
+    EXPECT_EQ(Decode.decodeOneLight(Code.data(), Code.size(), 0x1000, Instruction), 0);
+    EXPECT_EQ(Decode.decodeOneForLift(Code.data(), Code.size(), 0x1000, Instruction),
+              static_cast<int>(Code.size()));
+    EXPECT_EQ(Instruction.Id, X86_INS_UD0);
   }
 }
 

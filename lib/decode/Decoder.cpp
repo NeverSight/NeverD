@@ -493,14 +493,6 @@ int Decoder::decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   return Out.Size;
 }
 
-static void recordUD0Tail(const uint8_t *Bytes, size_t Len, DecodedInsn &Out) {
-  const unsigned Extent = x86NativeUD0Size(Bytes, Len);
-  if (Extent <= Out.Size || Extent - Out.Size > Out.UD0Tail.Bytes.size())
-    return;
-  Out.UD0Tail.Size = Extent - Out.Size;
-  std::copy_n(Bytes + Out.Size, Out.UD0Tail.Size, Out.UD0Tail.Bytes.begin());
-}
-
 int Decoder::decodeOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                        DecodedInsn &Out) {
   if (MIPS)
@@ -517,7 +509,7 @@ int Decoder::decodeOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   Out.Id = InsnBuf->id;
   Out.Raw = InsnBuf;
   if (TargetArch == Arch::X64 && Out.Id == X86_INS_UD0)
-    recordUD0Tail(Bytes, Len, Out);
+    recordX64UD0Tail(Bytes, Len, Out);
   if (AArch64)
     recordAArch64Decode(Bytes, Len, Out, Detail && Text, true);
   // The lift path and CFG classification read the mnemonic (when they need it
@@ -532,8 +524,13 @@ int Decoder::decodeOneForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
                               DecodedInsn &Out) {
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
-  return AArch64 ? decodeAArch64ForLift(Bytes, Len, Addr, Out)
-                 : decodeOne(Bytes, Len, Addr, Out);
+  if (AArch64)
+    return decodeAArch64ForLift(Bytes, Len, Addr, Out);
+  const int Size = decodeOne(Bytes, Len, Addr, Out);
+  if (Size || TargetArch != Arch::X64 || !Bytes || !InsnBuf)
+    return Size;
+
+  return decodeX64LockedUD0ForLift(Bytes, Len, Addr, Out);
 }
 
 int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
@@ -552,7 +549,7 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
   Out.Id = InsnBuf->id;
   Out.Raw = InsnBuf;
   if (TargetArch == Arch::X64 && Out.Id == X86_INS_UD0)
-    recordUD0Tail(Bytes, Len, Out);
+    recordX64UD0Tail(Bytes, Len, Out);
   if (AArch64)
     recordAArch64Decode(Bytes, Len, Out, Detail && Text, true);
   return Out.Size;
