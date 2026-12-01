@@ -185,7 +185,7 @@ private:
   /// replaces, and paints those that changed; else leaves them to the
   /// refresh, which is still to land.
   void acceptVisible(const QJsonObject &payload, int asked, quint64 refresh);
-  void ensureLoaded();
+  void ensureLoaded(bool prefetchBefore = true);
   void placeJump(int anchor, Address address);
   void trim();
   void scrollLines(int delta);

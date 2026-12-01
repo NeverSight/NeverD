@@ -27,6 +27,9 @@ struct ListingViewTestAccess {
   static bool settled(const ListingView &view) {
     return view.rowsCurrent() && !view.fetchingBefore_ && !view.fetchingAfter_;
   }
+  static bool fetchingBefore(const ListingView &view) {
+    return view.fetchingBefore_;
+  }
   static int rows(const ListingView &view) { return int(view.lines_.size()); }
   /// The pixels the view has asked its viewport to paint, all told.
   static quint64 pixelsAsked(const ListingView &view) {
