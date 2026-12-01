@@ -60,11 +60,11 @@ jobs:
             }
           }
           $Dependencies = Get-Content cmake/web-product-dependencies.json -Raw | ConvertFrom-Json
-          foreach ($Name in @('icu', 'zstd', 'brotli', 'zlib')) {
+          ./scripts/ci/Install-WindowsWebICU.ps1 -Destination (Join-Path $PWD 'web-deps/icu')
+          foreach ($Name in @('zstd', 'brotli', 'zlib')) {
             $D = $Dependencies.$Name
             Fetch $D.url $D.archive $D.sha256
           }
-          Expand-Archive web-deps/icu77.zip web-deps/icu
           tar -xf web-deps/zstd.tar.gz -C web-deps
           tar -xf web-deps/brotli.tar.gz -C web-deps
           tar -xf web-deps/zlib.tar.gz -C web-deps
