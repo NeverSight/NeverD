@@ -28,6 +28,7 @@
 #include "neverd/lift/X86/X86SnpEncoding.h"
 #include "neverd/lift/X86/X86SvmEncoding.h"
 #include "neverd/loader/COFF/PEFixedImage.h"
+#include "neverd/loader/X86/X86FaultFetch.h"
 
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
@@ -289,6 +290,11 @@ public:
          !immutableMapping(Cursor.Address, Insn.Size, true)))
       return llvm::createStringError(llvm::errc::invalid_argument,
                                      "instruction decode or mapping failed");
+    if (FetchFault && Supplemental.empty() &&
+        !x86ResolvedFaultFetchSpan(Image, Cursor.Address, Insn.Size))
+      return llvm::createStringError(
+          llvm::errc::not_supported,
+          "paged fault opcode lacks resolved executable bytes");
     // Check the entire instruction against every record: an overlapping
     // fragment, including one starting inside the instruction's bytes, must
     // not hide its containing parent's handler or incomplete table parse.

@@ -13,6 +13,7 @@
 #ifndef NEVERD_LIFT_X86_X86LIFTER_H
 #define NEVERD_LIFT_X86_X86LIFTER_H
 
+#include "neverd/ir/X86/X86UndefinedOpcodeRules.h"
 #include "neverd/ir/low/LowPreservedState.h"
 #include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -45,7 +46,8 @@ public:
             llvm::ArrayRef<RelocatedAddressOperand> Relocs = {},
             llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs = {},
             LowInstructionUndefinedEffects *UndefinedEffects = nullptr,
-            LowInstructionPreservedState *PreservedState = nullptr);
+            LowInstructionPreservedState *PreservedState = nullptr,
+            X86UD0FetchTail UD0Tail = {});
 
   /// Consume the same undefined-output audit during this instruction's
   /// transfer, without serializing an operation-span identity.
@@ -53,7 +55,8 @@ public:
   liftWithUndefinedTransfer(const cs_insn *Insn, std::vector<LowOp> &Ops,
                             llvm::ArrayRef<RelocatedAddressOperand> Relocs,
                             llvm::ArrayRef<RelocatedScalarOperand> ScalarRelocs,
-                            LowUndefinedTransfer &Transfer);
+                            LowUndefinedTransfer &Transfer,
+                            X86UD0FetchTail UD0Tail = {});
 
   /// Lift a certified ordinary x64 memory-indirect near CALL with an explicit
   /// target LOAD, including constant IAT/GOT slots. Physical stack effects are
@@ -171,6 +174,7 @@ public:
 
   struct LiftState : LiftStateBase {
     using LiftStateBase::LiftStateBase;
+    X86UD0FetchTail UD0Tail{};
 
     /// Optional instruction-local draft, published only after the whole lift
     /// succeeds. Recording an effect never changes the selected LowIR value.
@@ -298,7 +302,8 @@ private:
                 bool LoadMemoryControlTarget,
                 LowInstructionUndefinedEffects *UndefinedEffects,
                 LowInstructionPreservedState *PreservedState,
-                LowUndefinedTransfer *Transfer = nullptr);
+                LowUndefinedTransfer *Transfer = nullptr,
+                X86UD0FetchTail UD0Tail = {});
   bool liftCore(LiftState &S, const cs_insn *Insn, const cs_x86 &X86);
   bool liftControl(LiftState &S, const cs_insn *Insn, const cs_x86 &X86);
   bool liftAtomic(LiftState &S, const cs_insn *Insn, const cs_x86 &X86);
