@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Check the actual local n32 callee for a bounded one-byte copy.
+/// Check byte transport through an actual local callee.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LIB_SAFETY_INDEXEDCALLCOPY_H
@@ -16,18 +16,20 @@
 
 #include "llvm/ADT/DenseMap.h"
 
+#include <array>
 #include <cstddef>
 #include <optional>
 
 namespace neverd::safety::detail {
 
-/// Match the recovered arguments to the last full writes to a0, a1 and a2.
-bool indexedCallArgumentsMatch(const MedBlock &Block, const MedCallInfo &Call,
-                               Arch Target);
+/// Recover the last full physical writes to the three ABI argument registers.
+std::optional<std::array<MedVar, 3>> indexedCallArguments(const MedBlock &Block,
+                                                          int At, Arch Target);
 
-/// A classic direct call whose delay slot preserves its encoded continuation.
 bool indexedCallHasLocalContinuation(const LowBlock &Block, va_t Address,
-                                     va_t Target);
+                                     va_t Target, Arch A);
+bool indexedCallHasTailReturn(const LowFunc &Caller, const LowBlock &Block,
+                              va_t Address, va_t Target, Arch A);
 
 /// Cache the distinct native LOAD origins of bodies used by completed proofs.
 using IndexedCallLoadCounts =
@@ -35,10 +37,14 @@ using IndexedCallLoadCounts =
 
 /// An engaged result proves byte transport. Cases are published only when all
 /// visited functions also have a complete inventory of native LOAD origins.
+/// Tail callers can additionally request equality of the callee result and
+/// destination.
 std::optional<IndexedCallContext> proveIndexedCallCopy(
     const llvm::DenseMap<va_t, const LowFunc *> &Bodies, const LowFunc &Callee,
     Arch Target, IndexedReadBlock::Range SourceFromDestination,
-    const SafetyBudgets &Budgets, IndexedCallLoadCounts &Counts);
+    const SafetyBudgets &Budgets, IndexedCallLoadCounts &Counts,
+    unsigned Bytes = 1, bool CallerLinkSlot = false,
+    bool *ReturnsDestination = nullptr);
 
 } // namespace neverd::safety::detail
 

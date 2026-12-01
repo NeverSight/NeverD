@@ -12,13 +12,12 @@
 
 // NEVERD_ELF_IRELATIVE(Arch, Type): GNU indirect function relocations; the
 // addend, or the slot under REL, names the resolver the dynamic linker calls.
-// The ELF relocation roles depend on XLEN, independently of the FP calling convention.
-// MSVC's traditional preprocessor passes forwarded variadic arguments on as a
-// single argument, so the helper takes the relocation type alone; a role with
-// more fields lists both targets itself.
-#define NEVERD_ELF_RISCV_RELOCATION(Role, Target, Type) \
-  Role(Target, Type) \
-  Role(Target##D, Type)
+// The ELF relocation roles depend on XLEN, independently of the FP calling
+// convention. MSVC's traditional preprocessor passes forwarded variadic
+// arguments on as a single argument, so the helper takes the relocation type
+// alone; a role with more fields lists both targets itself.
+#define NEVERD_ELF_RISCV_RELOCATION(Role, Target, Type)                        \
+  Role(Target, Type) Role(Target##D, Type)
 
 #ifndef NEVERD_ELF_IRELATIVE
 #define NEVERD_ELF_IRELATIVE(Arch, Type)
@@ -36,6 +35,26 @@ NEVERD_ELF_IRELATIVE(PPC64LE, R_PPC64_IRELATIVE)
 NEVERD_ELF_IRELATIVE(PPC64ELFv1, R_PPC64_IRELATIVE)
 NEVERD_ELF_IRELATIVE(PPC64LEELFv1, R_PPC64_IRELATIVE)
 #undef NEVERD_ELF_IRELATIVE
+
+// NEVERD_ELF_RELATIVE(Arch, Type): relocations the dynamic linker resolves to
+// the load base plus the addend, or under REL plus the slot's own value: the
+// slot holds an address of the image itself, wherever it loads.
+#ifndef NEVERD_ELF_RELATIVE
+#define NEVERD_ELF_RELATIVE(Arch, Type)
+#endif
+NEVERD_ELF_RELATIVE(X86, R_386_RELATIVE)
+NEVERD_ELF_RELATIVE(X64, R_X86_64_RELATIVE)
+NEVERD_ELF_RELATIVE(ARM, R_ARM_RELATIVE)
+NEVERD_ELF_RELATIVE(AArch64, R_AARCH64_RELATIVE)
+NEVERD_ELF_RISCV_RELOCATION(NEVERD_ELF_RELATIVE, RISCV32, R_RISCV_RELATIVE)
+NEVERD_ELF_RISCV_RELOCATION(NEVERD_ELF_RELATIVE, RISCV64, R_RISCV_RELATIVE)
+NEVERD_ELF_RELATIVE(PPC32, R_PPC_RELATIVE)
+NEVERD_ELF_RELATIVE(PPC32LE, R_PPC_RELATIVE)
+NEVERD_ELF_RELATIVE(PPC64, R_PPC64_RELATIVE)
+NEVERD_ELF_RELATIVE(PPC64LE, R_PPC64_RELATIVE)
+NEVERD_ELF_RELATIVE(PPC64ELFv1, R_PPC64_RELATIVE)
+NEVERD_ELF_RELATIVE(PPC64LEELFv1, R_PPC64_RELATIVE)
+#undef NEVERD_ELF_RELATIVE
 
 // NEVERD_ELF_SLOT_BINDING(Arch, Type): relocations that store a symbol's
 // address in a GOT slot the dynamic linker binds.

@@ -276,19 +276,64 @@ int main(void) {
       false, eventOptions());
 }
 
+constexpr char FarPointerDataPages[] = R"C(
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+static unsigned char *guarded_data_pages(size_t count, size_t *page) {
+#ifdef _WIN32
+  SYSTEM_INFO info;
+  GetSystemInfo(&info);
+  const size_t size = info.dwPageSize;
+  unsigned char *ram = VirtualAlloc(NULL, count * size,
+                                    MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  DWORD old;
+  CHECK(ram && VirtualProtect(ram + (count - 1) * size, size, PAGE_NOACCESS, &old));
+#else
+  const long host_size = sysconf(_SC_PAGESIZE);
+  CHECK(host_size > 0);
+  const size_t size = (size_t)host_size;
+  unsigned char *ram = mmap(NULL, count * size, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(ram != MAP_FAILED && mprotect(ram + (count - 1) * size, size, PROT_NONE) == 0);
+#endif
+  *page = size;
+  return ram;
+}
+
+static void descriptor_page_writable(unsigned char *ram, size_t page, int writable) {
+#ifdef _WIN32
+  DWORD old;
+  CHECK(VirtualProtect(ram, page, writable ? PAGE_READWRITE : PAGE_READONLY, &old));
+#else
+  CHECK(mprotect(ram, page, writable ? PROT_READ | PROT_WRITE : PROT_READ) == 0);
+#endif
+}
+
+static void release_data_pages(unsigned char *ram, size_t size) {
+#ifdef _WIN32
+  (void)size;
+  CHECK(VirtualFree(ram, 0, MEM_RELEASE));
+#else
+  CHECK(munmap(ram, size) == 0);
+#endif
+}
+)C";
+
 TEST_F(X64ContinuationSourceTest,
        FarPointerUsesExactMemoryWidthsAndReadOnlyAccessedDescriptors) {
   FarPointerFixture F;
   for (uint8_t Opcode : {0xb4, 0xb5, 0xb2})
     for (unsigned Width : {2u, 4u, 8u})
       F.addLoad(Opcode, Width);
-  run(F.Bytes, F.Entries, F.harness() + R"C(
-#include <sys/mman.h>
-#include <unistd.h>
+  run(F.Bytes, F.Entries, F.harness() + FarPointerDataPages + R"C(
 int main(void) {
-  const size_t page=(size_t)sysconf(_SC_PAGESIZE);
-  unsigned char *ram=mmap(0,page*4,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-  CHECK(ram!=MAP_FAILED);CHECK(!mprotect(ram+page*3,page,PROT_NONE));
+  size_t page;
+  unsigned char *ram=guarded_data_pages(4,&page);
   const unsigned widths[]={2,4,8};
   for(unsigned i=0;i<9;++i) {
     event_state_t s=event_seed((uintptr_t)ram);s.pc=0x1000+i*16;
@@ -297,12 +342,12 @@ int main(void) {
     uint64_t value=0x123456789abcdef0ULL;uint16_t selector=32;
     memcpy((void *)(uintptr_t)s.gpr[3],&value,width);
     memcpy((void *)(uintptr_t)(s.gpr[3]+width),&selector,2);
-    CHECK(!mprotect(ram,page,PROT_READ));CHECK(step(i,ARG(&s))==0);
+    descriptor_page_writable(ram,page,0);CHECK(step(i,ARG(&s))==0);
     CHECK(s.pc==0x1000+i*16+commands[i][0]);
     CHECK((i<3?s.fs.selector:i<6?s.gs.selector:s.ss.selector)==32);
-    CHECK(!mprotect(ram,page,PROT_READ|PROT_WRITE));
+    descriptor_page_writable(ram,page,1);
   }
-  CHECK(!munmap(ram,page*4));return 0;
+  release_data_pages(ram,page*4);return 0;
 }
 )C",
       false, eventOptions());
@@ -463,13 +508,11 @@ TEST_F(X64ContinuationSourceTest, FarPointerNullPoliciesNeverReadDescriptors) {
     std::string Harness = F.harness();
     Harness += std::string("static const unsigned clear_base=") +
                (Policy == X64NullSegmentBasePolicy::Clear ? "1;\n" : "0;\n");
+    Harness += FarPointerDataPages;
     Harness += R"C(
-#include <sys/mman.h>
-#include <unistd.h>
 int main(void) {
-  const size_t page=(size_t)sysconf(_SC_PAGESIZE);
-  unsigned char *ram=mmap(0,page*2,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
-  CHECK(ram!=MAP_FAILED);CHECK(!mprotect(ram+page,page,PROT_NONE));
+  size_t page;
+  unsigned char *ram=guarded_data_pages(2,&page);
   const unsigned widths[]={2,4,8};
   for(unsigned i=0;i<9;++i)for(unsigned selector=0;selector<(i<6?4:1);++selector)
     for(unsigned bad_table=0;bad_table<3;++bad_table) {
@@ -485,11 +528,11 @@ int main(void) {
       if(i<3){want.fs.selector=sel;want.unusable|=16;if(clear_base)want.fs_base=0;}
       else if(i<6){want.gs.selector=sel;want.unusable|=32;if(clear_base)want.gs_base=0;}
       else{want.ss.selector=0;want.unusable|=2;}
-      CHECK(!mprotect(ram,page,PROT_READ));
+      descriptor_page_writable(ram,page,0);
       CHECK(step(i,ARG(&s))==0 && !memcmp(&s,&want,sizeof(s)));
-      CHECK(!mprotect(ram,page,PROT_READ|PROT_WRITE));
+      descriptor_page_writable(ram,page,1);
     }
-  CHECK(!munmap(ram,page*2));return 0;
+  release_data_pages(ram,page*2);return 0;
 }
 )C";
     run(F.Bytes, F.Entries, Harness, false, O);

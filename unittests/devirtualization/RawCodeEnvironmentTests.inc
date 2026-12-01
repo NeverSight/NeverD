@@ -44,6 +44,44 @@ TEST_F(PEFixedImageTest, RawImportThunkJumpsToLoadedTarget) {
       << Unbound.Diagnostic;
 }
 
+TEST_F(PEFixedImageTest, MachineRegionSourceKeepsStableImportBinding) {
+  auto Bytes = terminalImportFixture();
+  // JMP through the bound import; its helper RET uses the entry return word.
+  Bytes[Text + 1] = 0x25;
+  // The declared machine exit is unreachable after the import JMP and RET.
+  Bytes[Text + 0x10] = 0xff;
+  Bytes[Text + 0x11] = 0xe0;
+  auto Loaded = load(Bytes);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  auto O = rawOptions();
+  O.RequireRestoredFrameAtReturn = false;
+  O.EntryFrameBounds = SpecializationEntryFrameBounds{0, 8, {}};
+  O.EntryReturnSlot = SpecializationFrameSlot{0, 8};
+  O.UndefinedModel = SpecializationUndefinedModel::FreshScalarV1;
+  O.X64FlagsProfile = InterpreterMachineStateProfile::KernelX64NoFaultV1;
+  O.X64MXCSRMask = 0xffff;
+  O.X64MachineExits.push_back(
+      {1, Base + 0x1010, SpecializationX64MachineExitKind::Jump});
+  O.X64CodeRegions[0].Bytes = {0xb8, 42, 0, 0, 0, 0xc3};
+  O.X64ImportBindings.push_back({1, Base + 0x3080, "example.dll", "StopFixture",
+                                 0x400000,
+                                 "independent stable import fixture v1"});
+  const auto Result = specializeBinaryInterpreter(*Loaded, Base + 0x1000, O);
+  ASSERT_TRUE(Result.complete()) << Result.Diagnostic;
+  auto Wrapped = wrapInterpreterMachineRegionChoiceSourceX64V4(Result, O);
+  ASSERT_TRUE(bool(Wrapped)) << llvm::toString(Wrapped.takeError());
+  ASSERT_TRUE(Wrapped->Environment.Domain);
+  EXPECT_EQ(Wrapped->Environment.Domain->Declaration.X64CodeRegions,
+            O.X64CodeRegions);
+  EXPECT_EQ(Wrapped->Environment.Domain->Declaration.X64ImportBindings,
+            O.X64ImportBindings);
+  O.X64ImportBindings[0].Evidence[0] ^= 1;
+  auto Stale = wrapInterpreterMachineRegionChoiceSourceX64V4(Result, O);
+  EXPECT_FALSE(bool(Stale));
+  if (!Stale)
+    llvm::consumeError(Stale.takeError());
+}
+
 std::vector<uint8_t> returningImportFixture() {
   auto B = terminalImportFixture();
   const uint8_t Caller[] = {

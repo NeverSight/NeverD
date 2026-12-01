@@ -24,7 +24,9 @@ enum class VMXOperation : uint8_t {
   AndComplement,
   Or,
   Xor,
-  Nor
+  Nor,
+  UMin,
+  UMax
 };
 
 struct VMXBinaryForm {

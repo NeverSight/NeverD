@@ -125,8 +125,9 @@ public:
   /// as it came, through the PHIs that merge it and the views of it a return
   /// reads, is not read by that (handsBack): whether it is depends on whether
   /// the function returns a value at all.  Any other value is one the
-  /// function computes, read whole.
-  void handBack(const MedVar &Value);
+  /// function computes, read whole, or only its low \p Bytes where the
+  /// function defines no more of its result (MedFunc::DefinedReturnBytes).
+  void handBack(const MedVar &Value, uint16_t Bytes = 0);
   /// Reads whole each value nothing reads that something unseen may, then
   /// carries every need back to the values it rests on.
   void settle();
@@ -173,7 +174,7 @@ private:
   std::vector<Node> Nodes;
   std::vector<unsigned> Pending;
   /// The values returns hand back, until settle follows them.
-  std::vector<MedVar> Returns;
+  std::vector<std::pair<MedVar, uint16_t>> Returns;
 };
 
 } // namespace neverd

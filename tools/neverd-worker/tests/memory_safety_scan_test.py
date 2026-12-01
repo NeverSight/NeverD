@@ -158,14 +158,25 @@ def verify_native_indexed_output(cli, host):
             assert combined["verdict"] == verdict and combined["analyzers"]["audit"] == audit, combined
             assert sdk_reports(host, path, analyzers=("audit",))["audit"] == report
 
-
-    # Both upstream functions remain in these ELFs. The qualified wrapper
-    # contributes one read in addition to the context-free library inventory.
-    for profile in ("mips-n32", "mipsel-n32"):
-        for case, written, output in (("lookup", "YES", "YES"),
-                                      ("lookup-caller", "UNKNOWN", "UNKNOWN"),
-                                      ("lookup-return-base", "YES", "UNKNOWN"),
-                                      ("lookup-constant", "UNKNOWN", "UNKNOWN")):
+    # Each wrapper contributes one observation beyond the context-free library
+    # inventory. LOAD addresses below come from traces of the same native objects.
+    source_loads = {
+        "ppc32": [("0x100100EC", 12), ("0x10010254", 4)],
+        "riscv32-ilp32d": [("0x110EC", 12), ("0x114CC", 4)],
+        "riscv64-lp64d": [("0x11170", 12), ("0x11550", 4)],
+    }
+    for profile in ("mips-n32", "mipsel-n32", *source_loads):
+        n32 = profile in ("mips-n32", "mipsel-n32")
+        cases = [("lookup", "YES", "YES"), ("lookup-caller", "UNKNOWN", "UNKNOWN"),
+                 ("lookup-return-base", "YES", "UNKNOWN"),
+                 ("lookup-constant", "UNKNOWN", "UNKNOWN")]
+        if n32:
+            cases.extend([("copy1", "YES", "YES"), ("copy2", "YES", "YES"),
+                          ("copy2-partial", "UNKNOWN", "UNKNOWN"),
+                          ("copy2-changed", "UNKNOWN", "UNKNOWN")])
+        elif profile.startswith("riscv"):
+            cases.append(("lookup-callee-return", "YES", "UNKNOWN"))
+        for case, written, output in cases:
             path = fixtures / f"{profile}-{case}.elf"
             report, _ = cli_report(cli, path, "--analyzer=audit")
             audit = report["analyzers"]["audit"]
@@ -179,28 +190,43 @@ def verify_native_indexed_output(cli, host):
             assert sum(q["written_before_read"].values()) == sum(q["reaches_output"].values()) == q["reads"]
             if written == "YES":
                 context = site["read_context"]
-                assert context["cases"] == 16, context
-                copy, move = context["bodies"]
-                assert (copy["function_va"], copy["unreached_loads"], copy["stack_only_loads"]) == ("0x20150", 52, 0)
-                assert (move["function_va"], move["unreached_loads"], move["stack_only_loads"]) == ("0x20600", 6, 2)
-                assert move["source_reads"] == []
-                loads = copy["source_reads"]
-                assert [(r["read_va"], r["op_seq"], r["source_cases"]) for r in loads] == [
-                    ("0x20178", 1, 12), ("0x205EC", 1, 4)]
+                assert context["cases"] == (8 if case.startswith("copy") else 16), (path, context)
+                loads = [r for body in context["bodies"] for r in body["source_reads"]]
+                if n32:
+                    copy, move = context["bodies"]
+                    assert (copy["function_va"], copy["unreached_loads"], copy["stack_only_loads"]) == (
+                        "0x20150", 50 if case == "copy2" else 52, 0)
+                    assert (move["function_va"], move["unreached_loads"], move["stack_only_loads"]) == (
+                        "0x20600", 6, 2)
+                    assert move["source_reads"] == [] and all(r["op_seq"] == 1 for r in loads)
+                    expected = [("0x20178", 12), ("0x205EC", 4)]
+                    if case == "copy1":
+                        expected = [("0x20178", 6), ("0x205EC", 2)]
+                    elif case == "copy2":
+                        expected = [("0x20178", 6), ("0x205C8", 2), ("0x205D0", 2), ("0x205EC", 2)]
+                elif case == "lookup-callee-return":
+                    expected = [("0x1111C" if profile == "riscv32-ilp32d" else "0x111A0", 16)]
+                else:
+                    expected = source_loads[profile]
+                assert [(r["read_va"], r["source_cases"]) for r in loads] == expected, (path, loads)
                 assert all("also_stack" not in r for r in loads)
                 assert all((r["written_before_read"], r["reaches_output"]) == (written, output) for r in loads)
             else:
                 assert "read_context" not in site, site
-            if case == "lookup":
-                assert (site["function_va"], site["call_va"], site["callee_va"]) == ("0x207E8", "0x20820", "0x20600")
-                assert q["reads"] == 61 and q["written_before_read"]["UNKNOWN"] == 60, (path, q)
-                for limit in ("--max-call-depth=1", "--max-steps=3", "--max-steps=2665"):
+            if case in ("lookup", "copy2"):
+                limits = ["--max-call-depth=1", "--max-steps=3"]
+                if n32 and case == "lookup":
+                    assert (site["function_va"], site["call_va"], site["callee_va"]) == (
+                        "0x207E8", "0x20820", "0x20600")
+                    assert q["reads"] == 61 and q["written_before_read"]["UNKNOWN"] == 60, (path, q)
+                    exact, _ = cli_report(cli, path, "--analyzer=audit", "--max-steps=2666")
+                    assert exact["analyzers"]["audit"]["indexed_read_output"]["call_sites"] == [site]
+                    limits.append("--max-steps=2665")
+                for limit in limits:
                     limited, _ = cli_report(cli, path, "--analyzer=audit", limit)
                     limited_site, = limited["analyzers"]["audit"]["indexed_read_output"]["call_sites"]
                     assert limited_site["written_before_read"] == limited_site["reaches_output"] == "UNKNOWN"
                     assert "read_context" not in limited_site
-                exact, _ = cli_report(cli, path, "--analyzer=audit", "--max-steps=2666")
-                assert exact["analyzers"]["audit"]["indexed_read_output"]["call_sites"] == [site]
             combined, _ = cli_report(cli, path)
             assert combined["verdict"] == "UNKNOWN" and combined["analyzers"]["audit"] == audit, combined
             assert sdk_reports(host, path, analyzers=("audit",))["audit"] == report

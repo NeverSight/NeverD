@@ -556,6 +556,39 @@ int main(void) {
   }
 }
 
+TEST(AAPCS64CallContract, AReturnAddressStaysAnArgumentItsCalleeNeverReads) {
+  // callee reads X0, X1 and X3, so X2 is a parameter its code never reads,
+  // and caller passes it the return address it was entered with.  No
+  // statement assigns that either, but C prints it as the return address it
+  // is, which stays where an unknown value would pass as zero.
+  constexpr va_t Callee = Text, Caller = Text + 0x20;
+  const BinaryImage Img =
+      makeImage({{Callee,
+                  {
+                      0x8B010000, // add x0, x0, x1
+                      0x8B030000, // add x0, x0, x3
+                      0xD65F03C0, // ret
+                  }},
+                 {Caller,
+                  {
+                      0xA9BF7BFD, // stp x29, x30, [sp, #-16]!
+                      0x910003FD, // mov x29, sp
+                      0xAA1E03E2, // mov x2, x30
+                      0xD2800020, // mov x0, #1
+                      0xD2800041, // mov x1, #2
+                      0xD2800063, // mov x3, #3
+                      0x97FFFFF2, // bl callee
+                      0xA8C17BFD, // ldp x29, x30, [sp], #16
+                      0xD65F03C0, // ret
+                  }}},
+                {{Callee, "callee"}, {Caller, "caller"}}, {});
+  const std::string Source = highC(Img, {Callee, Caller});
+  const std::string Call = body(Source, "caller");
+  ASSERT_FALSE(Call.empty()) << Source;
+  EXPECT_NE(Call.find("__builtin_return_address(0)"), std::string::npos)
+      << Source;
+}
+
 TEST(AAPCS64CallContract, AConstantFormatSelectsIntegerAndVectorArguments) {
   constexpr va_t Format = 0x21000;
   const uint32_t Call = 0x94000000u | ((Plt - (Text + 20)) / 4);
@@ -3735,7 +3768,8 @@ int main(void) {
   call((void *)&kept);
   return kept != (uintptr_t)__builtin_frame_address(0);
 }
-)C");
+)C",
+                                            {}, /*NeedsCallerFrame=*/true);
 }
 
 TEST(AAPCS64CallContract, AContextSaveReadsTheVectorRegistersItStores) {

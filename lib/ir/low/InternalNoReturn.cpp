@@ -28,12 +28,6 @@
 namespace neverd {
 
 namespace {
-/// Whether the user states of some function that it never returns.
-bool statesNoReturn(const BinaryImage &Img) {
-  return llvm::any_of(Img.UserNoReturn,
-                      [](const auto &Stated) { return Stated.second; });
-}
-
 /// Whether a call to \p Callee never comes back by what the user states of
 /// it or by its name.
 bool callNeverReturns(const BinaryImage &Img, va_t Callee,
@@ -59,17 +53,17 @@ void InternalNoReturnIndex::clearMemoizedProofs() {
   Screens.clear();
   Instructions.clear();
   Transfers.clear();
-  StatedCalls.clear();
+  FollowedCalls.clear();
 }
 
 void InternalNoReturnIndex::trimMemoizedProofs(size_t MaxAnswers) {
   std::lock_guard<std::mutex> Lock(Mutex);
   Instructions.clear();
   Transfers.clear();
-  if (Proofs.size() + Screens.size() + StatedCalls.size() > MaxAnswers) {
+  if (Proofs.size() + Screens.size() + FollowedCalls.size() > MaxAnswers) {
     Proofs.clear();
     Screens.clear();
-    StatedCalls.clear();
+    FollowedCalls.clear();
   }
 }
 
@@ -104,12 +98,12 @@ bool InternalNoReturnIndex::neverReturns(va_t Target, unsigned Depth) const {
 }
 
 bool InternalNoReturnIndex::mayNeverReturn(va_t Target) const {
-  // What the user states never returns is rare and deliberate, so a callee
-  // whose returns all follow calls into it is worth the proof: it still
-  // holds those returns, but no path reaches them.
+  // A callee whose returns all follow calls that cannot come back is worth
+  // the proof: it still holds those returns, but no path reaches them, as
+  // where its compiler did not know its callee never returns (DMD's
+  // druntime `_d_arraybounds_indexp` keeps its epilogue after the raiser).
   return nothingReturns(Target) ||
-         (statesNoReturn(Img) &&
-          returnsFollowStatedCalls(Target, limits::kMaxNoReturnProofDepth));
+         returnsFollowNoReturnCalls(Target, limits::kMaxNoReturnProofDepth);
 }
 
 va_t InternalNoReturnIndex::screenedEnd(va_t Target) const {
@@ -361,14 +355,14 @@ InternalNoReturnIndex::screenedTransfers(va_t Target) const {
   return Transfers.emplace(Target, std::move(Found)).first->second;
 }
 
-bool InternalNoReturnIndex::returnsFollowStatedCalls(va_t Target,
-                                                     unsigned Levels) const {
+bool InternalNoReturnIndex::returnsFollowNoReturnCalls(va_t Target,
+                                                       unsigned Levels) const {
   if (Levels == 0)
     return false;
   const auto Key = std::make_pair(Target, Levels);
   {
     std::lock_guard<std::mutex> Lock(Mutex);
-    if (auto It = StatedCalls.find(Key); It != StatedCalls.end())
+    if (auto It = FollowedCalls.find(Key); It != FollowedCalls.end())
       return It->second;
   }
   const std::vector<ScreenedInstruction> &Insns = screenedInstructions(Target);
@@ -404,16 +398,18 @@ bool InternalNoReturnIndex::returnsFollowStatedCalls(va_t Target,
             });
   }
   std::lock_guard<std::mutex> Lock(Mutex);
-  return StatedCalls.emplace(Key, Holds).first->second;
+  return FollowedCalls.emplace(Key, Holds).first->second;
 }
 
 bool InternalNoReturnIndex::cannotComeBack(va_t Callee, va_t Caller,
                                            unsigned Levels) const {
   if (const auto Stated = Img.userNoReturnAt(Callee))
     return *Stated;
+  if (libc::isNoReturnTarget(Img, Callee, NoReturnTargets))
+    return true;
   if (Callee == Caller || !Img.hasExecutableCodeOwnerAt(Callee))
     return false;
-  if (returnsFollowStatedCalls(Callee, Levels))
+  if (returnsFollowNoReturnCalls(Callee, Levels))
     return true;
   if (Levels == 0 || !nothingReturns(Callee))
     return false;

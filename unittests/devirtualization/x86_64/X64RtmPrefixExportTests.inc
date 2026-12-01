@@ -68,9 +68,13 @@ int main(int argc, char **argv) {
   unsigned a,b,c,d;
   const int supported=__get_cpuid_count(7,0,&a,&b,&c,&d) && (b&(1U<<11));
   if(strict)CHECK(supported==expected);
+#ifdef NEVERD_TEST_RTM_HOST_CHECK
+  CHECK(argc==1 && sizeof(original_bytes)<=4096);
+#else
   void *code=mmap(0,4096,PROT_READ|PROT_WRITE|PROT_EXEC,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
   CHECK(code!=MAP_FAILED && sizeof(original_bytes)<=4096);
   memcpy(code,original_bytes,sizeof(original_bytes));
+#endif
   for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);++i)
     for(unsigned pattern=0;pattern<64;++pattern)
       for(unsigned aborting=0;aborting<2;++aborting) {
@@ -101,12 +105,14 @@ int main(int argc, char **argv) {
             CHECK(ram[0]==before.GPR[0]);
           }
           CHECK(!memcmp(&s,&want,sizeof(s)));
+#ifndef NEVERD_TEST_RTM_HOST_CHECK
           if(strict) {
             original(&native,(char *)code+cases[i].entry-0x1000,native_ram);
             CHECK(s.GPR[0]==native.GPR[0] && s.GPR[1]==native.GPR[1]);
             CHECK(s.GPR[2]==native.GPR[2] && s.GPR[3]==native.GPR[3]);
             CHECK(s.RFlags==native.RFlags && !memcmp(ram,native_ram,sizeof(ram)));
           }
+#endif
         }
         CHECK(ram[1]==22 && ram[2]==33);
         s=before;s.PC=cases[i].test;want=s;
@@ -121,7 +127,9 @@ int main(int argc, char **argv) {
         CHECK(!neverd_x64_rtm_environment_v6(&s,4,&context));
         CHECK(!memcmp(&s,&want,sizeof(s)));
       }
+#ifndef NEVERD_TEST_RTM_HOST_CHECK
   CHECK(!munmap(code,4096));
+#endif
   return 0;
 }
 )C";
@@ -137,7 +145,7 @@ int main(int argc, char **argv) {
       EXPECT_EQ(Binding->getArray("begins")->size(), Prefixes.size());
       EXPECT_EQ(Binding->getArray("standalone_controls")->size(),
                 Prefixes.size() * 2);
-      execute(Code, Harness);
+      execute(Code, "#define NEVERD_TEST_RTM_HOST_CHECK\n" + Harness);
       if (const char *Directory =
               std::getenv("NEVERD_ISA_REGRESSION_ARTIFACT_DIR")) {
         const auto Base = std::string(Directory) + "/rtm-prefix-" +
@@ -188,9 +196,13 @@ int main(int argc, char **argv) {
   unsigned a,b,c,d;
   const int supported=__get_cpuid_count(7,0,&a,&b,&c,&d) && ((b|d)&(1U<<11));
   if(strict)CHECK(supported==expected);
+#ifdef NEVERD_TEST_RTM_HOST_CHECK
+  CHECK(argc==1 && sizeof(original_bytes)<=4096);
+#else
   void *code=mmap(0,4096,PROT_READ|PROT_WRITE|PROT_EXEC,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
   CHECK(code!=MAP_FAILED && sizeof(original_bytes)<=4096);
   memcpy(code,original_bytes,sizeof(original_bytes));
+#endif
   for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);++i)
     for(unsigned pattern=0;pattern<64;++pattern) {
       uint64_t ram[3]={11,22,33};
@@ -205,16 +217,20 @@ int main(int argc, char **argv) {
         if(status&1)CHECK((status>>24)==cases[i].code && !(status&2));
         else CHECK(!(status>>24));
         want.GPR[0]=status;want.PC=cases[i].fallback;
+#ifndef NEVERD_TEST_RTM_HOST_CHECK
         if(strict) {
           original(&native,(char *)code+cases[i].entry-0x1000,ram);
           CHECK(status==native.GPR[0] && s.RFlags==native.RFlags);
           CHECK(s.GPR[1]==native.GPR[1] && s.GPR[2]==native.GPR[2] && s.GPR[3]==native.GPR[3]);
         }
+#endif
       }
       CHECK(!memcmp(&s,&want,sizeof(s)));
       CHECK(ram[0]==11 && ram[1]==22 && ram[2]==33);
     }
+#ifndef NEVERD_TEST_RTM_HOST_CHECK
   CHECK(!munmap(code,4096));
+#endif
   return 0;
 }
 )C";
@@ -228,7 +244,7 @@ int main(int argc, char **argv) {
           Parsed->getAsObject()->getObject("native_rtm_abort_environment");
       ASSERT_NE(Binding, nullptr);
       EXPECT_EQ(Binding->getArray("regions")->size(), Prefixes.size());
-      execute(Code, Harness);
+      execute(Code, "#define NEVERD_TEST_RTM_HOST_CHECK\n" + Harness);
       if (const char *Directory =
               std::getenv("NEVERD_ISA_REGRESSION_ARTIFACT_DIR")) {
         const auto Base = std::string(Directory) + "/rtm-prefix-pair-" +

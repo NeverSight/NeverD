@@ -1118,10 +1118,16 @@ struct ControlRefinement {
   std::map<std::pair<va_t, InstructionMode>, int64_t> FramePartitions;
   std::map<std::pair<va_t, InstructionMode>, std::vector<uint64_t>> TargetHints;
   bool BudgetExceeded = false;
+  bool FieldBudgetExceeded = false;
   bool PrecisionFailure = false;
   // Finite dispatch is already a valid abstraction. Walk its optional guard
   // dependencies only after the existing precision mechanisms have stalled.
   bool DiscoverFiniteGuards = false;
+
+  void exceedFieldBudget() {
+    BudgetExceeded = true;
+    FieldBudgetExceeded = true;
+  }
 };
 
 template <class Field>
@@ -1363,6 +1369,8 @@ private:
   SpecializationResult Result;
   // Borrowed only while evaluate() owns the matching context and cache.
   MBARewriteCache *FrameRewrites = nullptr;
+  // Reuse only the unsearched encoding of one path predicate in this node.
+  detail::FiniteDomainEncoding *FiniteEncoding = nullptr;
   // Borrowed only while evaluate() owns the matching fresh symbolic state.
   const std::map<uint64_t, SymRef> *FrameRangeSeeds = nullptr;
   // Borrowed only while emitTargets() projects this transfer's successors.
@@ -1946,9 +1954,15 @@ std::optional<uint64_t> Specializer::frameOffset(SymContext &Ctx,
                Result.EvaluatedOperations < Options.MaxOperations
                    ? Options.MaxOperations - Result.EvaluatedOperations
                    : uint64_t{0});
-  const auto Offset = detail::proveFrameOffset(
-      Ctx, Predicate, Value, Root, Options, Result.SolverQueries,
-      &Refinement.Proofs, &Normalization);
+  const auto Offset =
+      FiniteEncoding && &FiniteEncoding->context() == &Ctx
+          ? detail::proveFrameOffset(
+                *FiniteEncoding, Predicate, Value, Root,
+                Options.MaxSolverQueries, Options.MaxSymbolicNodes,
+                Result.SolverQueries, &Refinement.Proofs, &Normalization)
+          : detail::proveFrameOffset(Ctx, Predicate, Value, Root, Options,
+                                     Result.SolverQueries, &Refinement.Proofs,
+                                     &Normalization);
   Result.EvaluatedOperations += Normalization.WorkUsed;
   switch (Offset.Status) {
   case detail::FrameOffsetStatus::Exact:
@@ -2122,7 +2136,7 @@ void Specializer::discover(SymState &State, SymRef Value, SymRef Root,
         Options.ControlRegisters.size() + Options.ControlFrameSlots.size() +
         Refinement.Registers.size() + Refinement.Slots.size();
     if (RawCount > uint64_t{36} * Options.MaxControlFields) {
-      Refinement.BudgetExceeded = true;
+      Refinement.exceedFieldBudget();
       return;
     }
   };
@@ -2138,7 +2152,7 @@ void Specializer::discover(SymState &State, SymRef Value, SymRef Root,
         Refinement.AddressSlots, false, ManualSlots, Slot.DemandedBits);
   if (canonicalControlCount(Options, Refinement, ManualRegisters, ManualSlots) >
       Options.MaxControlFields)
-    Refinement.BudgetExceeded = true;
+    Refinement.exceedFieldBudget();
 }
 
 llvm::SmallVector<uint64_t, 4>
@@ -2349,10 +2363,16 @@ FiniteValues Specializer::enumerate(SymContext &Ctx, SymRef Predicate,
     }
   }
   auto Cached = Refinement.Proofs.lookup(Ctx, Predicate, Values, Limit);
-  auto Domain = Cached ? std::move(*Cached)
-                       : detail::enumerateFiniteValues(
-                             Ctx, Predicate, Values, Limit, Options,
-                             Result.SolverQueries, Observe);
+  auto Domain =
+      Cached ? std::move(*Cached)
+      : FiniteEncoding && &FiniteEncoding->context() == &Ctx
+          ? detail::enumerateFiniteValues(*FiniteEncoding, Predicate, Values,
+                                          Limit, Options.MaxSolverQueries,
+                                          Options.MaxSymbolicNodes,
+                                          Result.SolverQueries, Observe)
+          : detail::enumerateFiniteValues(Ctx, Predicate, Values, Limit,
+                                          Options, Result.SolverQueries,
+                                          Observe);
   // Cached tuples prove only the numeric domain. Revalidate every observer
   // requirement against the current provider before consuming any evidence.
   if (Cached && Domain.Status == FiniteValueStatus::Complete && Observe)
@@ -2979,15 +2999,16 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
       bool PartialProof = false;
       if (Failed)
         return false;
-      // A manual address carrier can carry proved numeric bounds even when
-      // its complete value set is too large for finite control tuples. With
-      // discovery enabled, avoid optional range queries for manual fields
-      // that have not been nominated by a memory address.
-      bool AddressManual = Manual && !Options.DiscoverControlState;
-      if (Manual && Options.DiscoverControlState) {
+      // An address carrier can carry proved numeric bounds even when its
+      // complete value set is too large for finite control tuples. With
+      // discovery enabled, query only fields nominated by a memory address.
+      // This includes context fields: a join can otherwise discard the range
+      // before a later producer consumes the same pointer.
+      bool AddressSelected = Manual && !Options.DiscoverControlState;
+      if ((Manual || Context) && Options.DiscoverControlState) {
         if (Register) {
           const auto &Range = Options.ControlRegisters[Field];
-          AddressManual =
+          AddressSelected =
               llvm::any_of(Refinement.AddressRegisters, [&](const auto &Other) {
                 return Other.Offset == Range.Offset &&
                        Other.Bytes == Range.Bytes;
@@ -2996,13 +3017,13 @@ bool Specializer::projectEdge(SymState &State, SymRef Root,
           const auto &Slot =
               Options
                   .ControlFrameSlots[Field - Options.ControlRegisters.size()];
-          AddressManual =
+          AddressSelected =
               llvm::any_of(Refinement.AddressSlots, [&](const auto &Other) {
                 return Other.Offset == Slot.Offset && Other.Bytes == Slot.Bytes;
               });
         }
       }
-      if ((Producer || AddressManual) &&
+      if ((Producer || AddressSelected) &&
           !affineDisplacement(Ctx, Value, Root) &&
           (Single.Status == FiniteValueStatus::Unknown ||
            Single.Status == FiniteValueStatus::TooManyValues)) {
@@ -3861,6 +3882,10 @@ bool Specializer::evaluate(int Id) {
   DemandCursor = Draft.Key.Cursor;
   Draft.Incoming = Nodes[Id].Incoming;
   SymContext Ctx;
+  detail::FiniteDomainEncoding Encoding(
+      Ctx, detail::finiteProofSolverOptions(Options));
+  llvm::SaveAndRestore<detail::FiniteDomainEncoding *> RestoreFiniteEncoding(
+      FiniteEncoding, &Encoding);
   // A node may normalize several related addresses, including across chained
   // transfers. Only exact context-local derivations survive those queries;
   // reevaluation and projection start with a new cache and symbolic context.
@@ -7731,7 +7756,7 @@ specializeInterpreter(SpecializationProvider &Provider,
                                   Refinement.Registers.size() +
                                   Refinement.Slots.size();
         if (RawCount > uint64_t{36} * Options.MaxControlFields) {
-          Refinement.BudgetExceeded = true;
+          Refinement.exceedFieldBudget();
           break;
         }
       }
@@ -7739,7 +7764,7 @@ specializeInterpreter(SpecializationProvider &Provider,
           canonicalControlCount(
               Effective, Refinement, Options.ControlRegisters.size(),
               Options.ControlFrameSlots.size()) > Options.MaxControlFields)
-        Refinement.BudgetExceeded = true;
+        Refinement.exceedFieldBudget();
     };
     if (((Result.Status == SpecializationStatus::Unsupported &&
           !Attempt.needsRuntimeValidityRefinement()) ||
@@ -7771,7 +7796,7 @@ specializeInterpreter(SpecializationProvider &Provider,
                                     Refinement.Registers.size() +
                                     Refinement.Slots.size();
           if (RawCount > uint64_t{36} * Options.MaxControlFields)
-            Refinement.BudgetExceeded = true;
+            Refinement.exceedFieldBudget();
         };
         if (Register)
           Add(Refinement.Registers, Effective.ControlRegisters,
@@ -7786,7 +7811,7 @@ specializeInterpreter(SpecializationProvider &Provider,
       if (canonicalControlCount(
               Effective, Refinement, Options.ControlRegisters.size(),
               Options.ControlFrameSlots.size()) > Options.MaxControlFields)
-        Refinement.BudgetExceeded = true;
+        Refinement.exceedFieldBudget();
       HasCandidates |= !Refinement.PendingProducerDemands.empty();
     }
     // A widened guard can also cause an unknown indirect target or a runtime
@@ -7805,7 +7830,12 @@ specializeInterpreter(SpecializationProvider &Provider,
         (HasCandidates &&
          Result.ControlRefinements >= Options.MaxControlRefinements)) {
       Result.Status = SpecializationStatus::BudgetExceeded;
-      Result.Diagnostic = "control-state discovery/refinement budget exhausted";
+      if (Refinement.FieldBudgetExceeded)
+        Result.Diagnostic = "control-state field budget exhausted";
+      else if (Refinement.BudgetExceeded)
+        Result.Diagnostic = "control-state dependency budget exhausted";
+      else
+        Result.Diagnostic = "control-state refinement count budget exhausted";
       return Finish();
     }
     if (!HasCandidates) {

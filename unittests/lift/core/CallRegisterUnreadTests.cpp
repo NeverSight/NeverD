@@ -18,6 +18,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -354,4 +355,34 @@ TEST(CallRegisterUnread, EachCallSiteObservesOnlySurvivingEntryFamilies) {
                 (ScratchBit | OtherBit),
             ScratchBit);
 }
+TEST(CallRegisterUnread, APushedArgumentIsReadWhereACallMayReadItsSlot) {
+  // A function pushes the scratch register to a slot a call would see as
+  // its argument at position 7 (RegisterStep::SlotRead).  It reads the
+  // register where the call's routine reads that far, has no count, is
+  // unknown, or is a variadic import, whose count is only its fixed prefix.
+  constexpr va_t Function = 0x1000, Callee = 0x3000;
+  enum Case { Short, Long, Uncounted, Variadic, Unknown };
+  for (const Case C : {Short, Long, Uncounted, Variadic, Unknown}) {
+    SCOPED_TRACE(static_cast<int>(C));
+    RegisterStep Push;
+    Push.SlotRead = 0;
+    auto Effect = body({Push});
+    StackSlotArgumentRead Read;
+    Read.Family = Scratch;
+    Read.Width = 8;
+    Read.Observers = {{C == Unknown ? InvalidVA : Callee, 7}};
+    Effect.SlotReads.push_back(Read);
+    std::map<va_t, int> Counts;
+    if (C != Uncounted)
+      Counts[Callee] = C == Long ? 8 : 7;
+    std::set<va_t> VariadicImports;
+    if (C == Variadic)
+      VariadicImports.insert(Callee);
+    const auto Summaries =
+        solveCallRegisterEffects({{Function, Effect}}, ScratchBit, ScratchBit,
+                                 {}, {}, Counts, VariadicImports);
+    EXPECT_EQ(Summaries.EntryReads.at(Function)[Scratch], C == Short ? 0 : 8);
+  }
+}
+
 } // namespace

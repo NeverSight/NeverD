@@ -7024,8 +7024,8 @@ TEST(COFFExceptionIR, OutputRefusesACallbackThatUsesItsOriginalFrame) {
         // the callback itself, which is not its own parent.
         llvm::Function *Escaping =
             C.How == Use::RecoversALocal ? Owner : Lifted;
-        llvm::IRBuilder<> Entry(&*Escaping->getEntryBlock().begin());
-        llvm::IRBuilder<> &Escape = Escaping == Lifted ? B : Entry;
+        auto &Entry = Escaping->getEntryBlock();
+        llvm::IRBuilder<> Escape(&Entry, Entry.begin());
         llvm::AllocaInst *Local = Escape.CreateAlloca(Escape.getInt32Ty());
         Escape.CreateCall(llvm::Intrinsic::getOrInsertDeclaration(
                               Module.get(), llvm::Intrinsic::localescape),

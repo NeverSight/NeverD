@@ -1452,8 +1452,11 @@ TEST_F(X64ContinuationExportTest,
     EXPECT_EQ(readOutput(Output), Source);
   }
 }
+// The no-argument host check exercises the exported C on the host CPU.
+// The separate RTM reference runner passes its expected CPU feature as argv[1].
 const char RtmOriginalOracle[] = R"C(
 #include <cpuid.h>
+#ifndef NEVERD_TEST_RTM_HOST_CHECK
 #include <sys/mman.h>
 /* Execute the original relative machine code, independent of the lifted
  * instructions. Protect the compiler's red zone and restore its ABI DF. */
@@ -1467,6 +1470,7 @@ static void original(neverd_x64_state_v6 *s, void *code, uint64_t *ram) {
                    : "r8","r9","r10","r11","memory","cc");
   s->GPR[0]=a;s->GPR[3]=b;s->GPR[1]=c;s->GPR[2]=d;s->RFlags=f;
 }
+#endif
 )C";
 
 #include "X64AlignmentContinuationTests.inc"

@@ -917,13 +917,47 @@ TEST(AArch64AsyncUnwind, SignalReturnResumesCallerWithRecoveredVectorLanes) {
 #endif
 }
 
-void checkJoinedSigningModifiers(bool LoopExits) {
+#if defined(__APPLE__) && defined(__aarch64__)
+// An unused result cannot expose a lost condition or rotate in an unwind row.
+// Compare the ordinary instructions of all three repairs after each install.
+void checkSigningByteWords(llvm::ArrayRef<uint8_t> Body,
+                           std::vector<uint32_t> &Original) {
+  std::vector<uint32_t> Words;
+  unsigned Repairs = 0;
+  bool InRepair = false;
+  for (size_t Offset = 0; Offset < Body.size(); Offset += aarch64::kInsnSize) {
+    const auto Word = readLE<uint32_t>(Body.data() + Offset);
+    if (Word == kSigningByteLoad) {
+      ASSERT_FALSE(InRepair);
+      InRepair = true;
+    }
+    if (InRepair)
+      Words.push_back(Word);
+    if (Word == kSigningByteClear) {
+      ASSERT_TRUE(InRepair);
+      InRepair = false;
+      ++Repairs;
+    }
+  }
+  ASSERT_FALSE(InRepair);
+  ASSERT_EQ(Repairs, kCrossExits);
+  if (Original.empty())
+    Original = std::move(Words);
+  else
+    EXPECT_EQ(Words, Original);
+}
+#endif
+
+enum class SigningCases { Joins, LoopExits, ByteTransfers };
+
+void checkJoinedSigningModifiers(SigningCases Suite) {
 #if defined(__APPLE__) && defined(__aarch64__)
   llvm::SmallString<128> Dir;
   ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory(kDirectory, Dir));
   const std::filesystem::path Root(Dir.str().str());
   auto Cleanup = llvm::scope_exit([&] { std::filesystem::remove_all(Root); });
   const auto Source = (Root / kFrameSource).string();
+  const bool LoopExits = Suite != SigningCases::Joins;
   const char *Export = std::getenv(kJoinedModelExport);
   unsigned Published = 0, Refused = 0, ModelCases = 0, VerifiedRows = 0,
            ResolvedPCs = 0, VerifiedIslands = 0, StackPCs = 0, SharedExits = 0,
@@ -952,6 +986,8 @@ void checkJoinedSigningModifiers(bool LoopExits) {
     std::optional<NestedLoop> Loop = std::nullopt;
     std::optional<EdgeSlots> SlotsAtEdges = std::nullopt;
     const char *Repair = nullptr;
+    const char *ByteTransfer = nullptr;
+    int TransferExit = 0;
   };
   constexpr auto ThreeExitCase =
       [](const char *Flag, unsigned Exits, unsigned Slots, int Carry,
@@ -1019,16 +1055,19 @@ void checkJoinedSigningModifiers(bool LoopExits) {
                     NestedLoop{AtLoop, true, Flags}),
 #include "AArch64NestedSigningFixtures.def"
   };
-  constexpr auto LoopExitCase = [](const char *Flag, const char *Repair,
-                                   unsigned Exits, unsigned Terminal,
-                                   EdgeSlots Slots) {
-    return Case{.Flag = Flag,
-                .Behavior = Exits == kCrossAllExits ? Distinct : Refuse,
-                .ValidExits = Exits,
-                .ValidSlots = Terminal,
-                .SlotsAtEdges = Slots,
-                .Repair = Repair};
-  };
+  constexpr auto LoopExitCase =
+      [](const char *Flag, const char *Repair, unsigned Exits,
+         unsigned Terminal, EdgeSlots Slots, const char *ByteTransfer = nullptr,
+         int TransferExit = 0) {
+        return Case{.Flag = Flag,
+                    .Behavior = Exits == kCrossAllExits ? Distinct : Refuse,
+                    .ValidExits = Exits,
+                    .ValidSlots = Terminal,
+                    .SlotsAtEdges = Slots,
+                    .Repair = Repair,
+                    .ByteTransfer = ByteTransfer,
+                    .TransferExit = TransferExit};
+      };
   constexpr Case LoopCases[] = {
 #define LOOP_EXIT_CASE(Option, Exits, Terminal, ...)                           \
   LoopExitCase(Option, nullptr, Exits, Terminal, {__VA_ARGS__}),
@@ -1040,13 +1079,22 @@ void checkJoinedSigningModifiers(bool LoopExits) {
   LoopExitCase(Option, kFragmentLoop, Exits, Terminal, {__VA_ARGS__}),
 #include "AArch64OverlappingSpillFixtures.def"
   };
-  const auto SelectedCases =
-      LoopExits ? llvm::ArrayRef(LoopCases) : llvm::ArrayRef(Cases);
+  constexpr Case ByteCases[] = {
+#define SIGNING_BYTE_CASE(Flag, Body, Exit, Exits, Terminal, ...)              \
+  LoopExitCase(Flag, kFragmentLoop, Exits, Terminal, {__VA_ARGS__}, Body, Exit),
+#include "AArch64SigningByteTransfers.def"
+  };
+  auto SelectedCases = llvm::ArrayRef(Cases);
+  if (Suite == SigningCases::LoopExits)
+    SelectedCases = LoopCases;
+  else if (Suite == SigningCases::ByteTransfers)
+    SelectedCases = ByteCases;
   const auto NestedBody =
       llvm::formatv(kNestedLoopBody, kNestedSnapshotWord).str();
   for (bool KeyB : {false, true})
     for (auto [Flag, Behavior, Copy, Save, Reload, ValidExits, ValidSlots,
-               Carry, Loop, SlotsAtEdges, Repair] : SelectedCases) {
+               Carry, Loop, SlotsAtEdges, Repair, ByteTransfer, TransferExit] :
+         SelectedCases) {
       const bool ThirdOnly = Loop && Loop->ThirdOnly;
       const bool DualExit =
           Copy || Flag == kJoinTwoCommon || Flag == kJoinTwoDistinct;
@@ -1063,6 +1111,9 @@ void checkJoinedSigningModifiers(bool LoopExits) {
                                      : Loop ? llvm::StringRef(NestedBody)
                                             : llvm::StringRef();
         std::ofstream Out(Source);
+        if (ByteTransfer)
+          Out << llvm::formatv(kSigningBytePrelude, ByteTransfer, TransferExit)
+                     .str();
         if (Repair)
           Out << (Repair == kFragmentLoop ? kFragmentPrelude
                                           : kJoinedIndexPrelude);
@@ -1082,6 +1133,8 @@ void checkJoinedSigningModifiers(bool LoopExits) {
       SCOPED_TRACE(Save ? Save : Flag);
       SCOPED_TRACE(Flag);
       SCOPED_TRACE(Repair ? Repair : Flag);
+      SCOPED_TRACE(ByteTransfer ? ByteTransfer : Flag);
+      SCOPED_TRACE(TransferExit);
       SCOPED_TRACE(ThirdOnly);
       SCOPED_TRACE(KeyB);
       std::string Input = (Root / kOriginal).string();
@@ -1101,11 +1154,15 @@ void checkJoinedSigningModifiers(bool LoopExits) {
       const va_t SourceOwner = Entry->Addr;
       va_t Owner = SourceOwner;
       llvm::SmallVector<va_t, 2> Original, HistoricalSigns;
+      std::vector<uint32_t> OriginalByteWords;
       const auto Inspect = [&] {
         const auto *Frame = Image->ExceptionMetadata.findFunction(Owner);
         ASSERT_NE(Frame, nullptr);
         auto Body = machOLiftedSource(*Image, Owner, Frame->CodeRange.End);
         ASSERT_TRUE(Body && !Body->ForwardTarget);
+        if (ByteTransfer)
+          ASSERT_NO_FATAL_FAILURE(
+              checkSigningByteWords(Body->Bytes, OriginalByteWords));
         Decoder Decode;
         ASSERT_TRUE(Decode.init(*Image));
         llvm::SmallVector<va_t, 2> Signs;
@@ -1591,11 +1648,15 @@ void checkJoinedSigningModifiers(bool LoopExits) {
 }
 
 TEST(AArch64LiftedImage, JoinedSigningModifiersFollowEachIncomingPath) {
-  checkJoinedSigningModifiers(false);
+  checkJoinedSigningModifiers(SigningCases::Joins);
 }
 
 TEST(AArch64LiftedImage, LoopExitSigningModifiersFollowEachPath) {
-  checkJoinedSigningModifiers(true);
+  checkJoinedSigningModifiers(SigningCases::LoopExits);
+}
+
+TEST(AArch64LiftedImage, SigningByteTransfersReachEachExit) {
+  checkJoinedSigningModifiers(SigningCases::ByteTransfers);
 }
 
 TEST(AArch64LiftedImage, ObservableSigningAddressesKeepBothIdentities) {

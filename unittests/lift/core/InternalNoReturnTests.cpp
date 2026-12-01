@@ -637,6 +637,18 @@ TEST(InternalNoReturn, CalleeCallingWhatTheUserStatesNeverReturnsIsProved) {
   EXPECT_FALSE(callAtBaseEndsItsBlock(Image));
 }
 
+TEST(InternalNoReturn, CalleeWhoseReturnsFollowANamedNoReturnChainIsProved) {
+  // A compiler that does not know a callee never returns keeps the epilogue
+  // after its call: DMD's druntime `_d_arraybounds_indexp` calls
+  // `onArrayIndexError`, which calls the raiser that ends in abort, and each
+  // still holds its `ret`.  Here b2 calls abort, which the name list knows,
+  // and b1 calls b2: the return after each call is unreachable, so the call
+  // to b1 ends its block, though nothing is stated or named of b1 or b2.
+  auto Image = statedChain(2);
+  Image.Symbols.back().Name = "abort";
+  EXPECT_TRUE(callAtBaseEndsItsBlock(Image));
+}
+
 TEST(InternalNoReturn, ScreenWantsEveryReturnAfterACallThatCannotComeBack) {
   // Stating c never returns sends to the proof only callees whose every
   // return follows, with no branch in between, a call that cannot come back:
