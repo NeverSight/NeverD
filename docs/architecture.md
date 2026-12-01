@@ -22699,6 +22699,13 @@ For declared memory JMP exits, `NativeStackControl` converts the authenticated c
 
 `ProveStoreReturnSlotSeparation` also proves preservation of individual live native return cells across ordinary non-frame stores with 64-bit addresses. Each complete eight-byte cell must be disjoint under the current path. Only existing bytes in the accepted range union survive; gaps, unproved cells and other banks keep normal alias invalidation. Proof and preservation share the existing budgets and add no stack-ownership assumption.
 
+If separation is unproved but the conditional store model still materializes
+every byte of a live native return cell, the outgoing edge re-enumerates that
+word from current memory. It carries only a complete finite domain proved under
+the path predicate, including any overwritten targets. An incomplete proof or
+missing byte carries no target. This retains no disjointness fact and does not
+restore an entry return-slot premise retired by the possible alias.
+
 When a register has a complete entry-frame-relative offset domain on each
 incoming edge, specialization retains a conservative unsigned interval after
 the finite tuple set widens. An edge may carry that interval only across a
