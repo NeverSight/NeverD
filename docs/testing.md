@@ -9911,6 +9911,13 @@ call's block, or tested zero by that branch.
 checks that a function which only hands its arguments to a callee ending in
 a jump through a pointer still takes them, and that a tail jump to it passes
 them.
+`Win64CallContract.ARegisterPairAnImageRoutineReturnsIsItsCallsResult` runs
+a whole PE32+ image whose routine returns an import's value in RAX and that
+plus 2 in RDX: its caller adds both words with no trap, and so does the caller
+of a routine that returns what its call of a copy of it gives, which no
+caller reads directly. A routine that writes RDX on one path only, and an
+import, return RAX alone, and the import the first caller calls next takes
+its one argument.
 `SysVCallContract.AWayThatLeavesOnlyACallsLeftoverSetsNoArgument` runs call
 recovery (the stub's jump makes the run recover its calls' arguments) over
 a call of an import nothing describes after a join: where one side computes

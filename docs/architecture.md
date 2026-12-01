@@ -6236,6 +6236,25 @@ reads in the call's own block only, and `jv_cmp`'s `jv_null()` before a join
 left its RDX as what the call clobbered. A call whose result register is no
 field of the record, such as an eight-byte read of RAX where the record's
 first field is EAX, keeps its form, since no field defines that read.
+Windows x64 returns a scalar in one register and a larger record through
+caller-owned memory (`CallArgumentConvention::SingleRegisterReturns`), so
+`modelCallStructReturn` takes no read of RDX after a call there for a second
+word: the RDX a call through an import slot leaves and its caller stores is
+no result. rustc's internal ABI returns a scalar pair in RAX:RDX on Windows
+too (an `io::Result`, a `Box<dyn Fn>`), and its callers read both words, a
+jump table indexed by the second among them. `recoverSingleRegisterPairs`
+gives a routine of the module the record {RAX, RDX} where a caller reads RDX
+as its direct call of the routine left it and every return of the routine
+writes both words (`returnsStructFields`, an argument passed back counting
+for none); a routine whose returns take RDX from a call of another routine
+of the module makes that routine a candidate too. The calls of a proven
+routine return the record (`materializeRecordCallSites`), which may prove a
+routine that returns such a call's record, so the rounds repeat
+(`kSingleRegisterPairRoundLimit`), retrying a routine once a routine whose
+call gives it RDX is proven. A routine one of whose paths leaves RDX
+unwritten, a Rust `None` among them, keeps the single register and its calls
+do not change, and so does Go code, whose results Go's internal ABI gives.
+The 8 Rust Windows images lose 776 placeholders and no other output changes.
 A function that returns a float holds one at every return. Where some path
 to a return leaves in the vector return register what a call to a function
 of this image that returns no float left there, the function returns none

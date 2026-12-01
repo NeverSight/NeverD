@@ -175,10 +175,10 @@ struct CallArgumentConvention {
   /// bank as for any other call: the call reads exactly those, in the
   /// source's order (FormattedCall).
   bool FormattedCallArguments = false;
-  /// A call returns one register value at most: a scalar in the integer or
-  /// the vector result register, a larger record through caller-owned
-  /// memory.  A volatile register read after a call is then never a second
-  /// word of its result (modelCallStructReturn).
+  /// A call returns one register value at most (a scalar, a larger record
+  /// through caller-owned memory): a volatile register read after a call is
+  /// no second word of its result (modelCallStructReturn), unless a routine
+  /// of the module writes it on every return (recoverSingleRegisterPairs).
   bool SingleRegisterReturns = false;
   /// Whether an indirect call to a function of \p Prototype passes and
   /// returns each value as a call through a pointer to that C type does: the

@@ -255,6 +255,15 @@ typed call argument printed.
 - bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
   functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
   compiler-runtime double-word list does not cover, and is refused.
+- Windows x64 routines return an RAX:RDX pair only where every return
+  writes both words (`recoverSingleRegisterPairs`); a Rust `Option` or
+  `Result` whose `None`/`Err` path leaves RDX unwritten stays a single
+  register, and its callers' reads of RDX stay placeholders. The unset-half proof (`proveUnsetRecordFieldsUnread`)
+  that gives such a half zero on System V would need the PE side of its
+  escape scan (exports, relocations) to reach them. Guards without a
+  failing test: the Go-image skip (the corpus Go 1.18 Windows probe shows
+  it), the source-bound and source-hinted skips, the argument-passed-back
+  exclusion.
 - A call of a callee nothing describes still passes a later argument
   register that some way into it leaves holding only an earlier call's
   leftover: cross-jumped calls of a variadic routine (`sqlite3ErrorMsg`)
