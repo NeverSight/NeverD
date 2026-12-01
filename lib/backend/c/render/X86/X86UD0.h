@@ -17,10 +17,15 @@
 
 namespace llvm {
 class CallBase;
+class Function;
 }
 
 namespace neverd {
 
+struct BinaryImage;
+std::optional<std::string> x86UD0EntryBody(const BinaryImage *Image,
+                                           const HighFunc &F);
+std::optional<std::string> x86UD0EntryBody(Arch A, const llvm::Function &F);
 std::string renderX86UD0Expression(const HighExpr &E);
 std::optional<std::string> renderX86UD0Call(Arch A, const llvm::CallBase &Call);
 

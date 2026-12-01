@@ -842,6 +842,22 @@ TEST(MachineInstructionText, X64Ud0UsesTheSameBytesInBothCRoutes) {
   EXPECT_THROW(llvmC(OldSDK.c_str(), Arch::X64), std::invalid_argument);
 }
 
+TEST(MachineInstructionText, X64Ud0ChecksTheNakedEntryInstructionStream) {
+  std::string IR = R"(
+    declare void @llvm.x86.ud0(i32, i64, i64) noreturn
+    define void @f() naked "neverd.x86.ud0.entry"="1" {
+      call void asm sideeffect ".fill 1, 1, 0x90", "~{memory}"()
+      call void @llvm.x86.ud0(i32 15, i64 7378697629483820646, i64 71793051540285030)
+      unreachable
+    })";
+  const auto C = llvmC(IR.c_str(), Arch::X64);
+  EXPECT_NE(C.find("__attribute__((naked))"), std::string::npos) << C;
+  EXPECT_NE(C.find(".fill 1, 1, 0x90"), std::string::npos) << C;
+  EXPECT_NE(C.find("__builtin_ia32_ud0(15U,"), std::string::npos) << C;
+  IR.replace(IR.find("0x90"), 4, "0xcc");
+  EXPECT_THROW(llvmC(IR.c_str(), Arch::X64), std::invalid_argument);
+}
+
 TEST(MachineInstructionText, ACallToAProgramsOwnErrKeepsTheCodeAfterIt) {
   // A program may define err for itself (gawk does): a call to it without
   // the noreturn attribute returns, and the store after it is printed.  By

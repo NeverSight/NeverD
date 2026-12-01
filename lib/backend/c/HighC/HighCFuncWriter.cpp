@@ -19,6 +19,7 @@
 #include "../render/X86/I386WideStackArguments.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86NativeFeatures.h"
+#include "../render/X86/X86UD0.h"
 #include "HighCWriter.h"
 
 #include "neverd/ArchSupport.h"
@@ -6822,6 +6823,11 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   }
 
   if (EmitFunctionWrapper) {
+    const auto UD0Entry = Opts.TheArch == Arch::X64
+                              ? x86UD0EntryBody(Opts.Image, Func)
+                              : std::nullopt;
+    if (UD0Entry)
+      OS << "__attribute__((naked)) ";
     if (RecordEntry)
       OS << RecordEntry->Declaration << ";\nstatic ";
     if (isMIPS(Opts.TheArch))
@@ -6961,6 +6967,10 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     } else if (Emitted == 0)
       Declarator += "void";
     OS << declaredAs(ReturnType, Declarator + ")") << " {\n";
+    if (UD0Entry) {
+      OS << *UD0Entry;
+      return;
+    }
     if (Func.UsesNativeVariadicStack) {
       emitIndent(1);
       OS << llvm::formatv(

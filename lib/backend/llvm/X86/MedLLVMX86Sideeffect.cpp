@@ -32,6 +32,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
+#include "neverd/loader/X86/X86UD0Entry.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/Twine.h"
@@ -135,6 +136,25 @@ bool MedLLVMEmitter::emitX86DebugTrap(const MedOp &Op, Intrinsic IC,
         Encoding =
             requireX86UD0Encoding(Op.Inputs[1].ConstVal, Op.Inputs[2].ConstVal,
                                   Op.Inputs[3].ConstVal);
+      }
+      if (CurMedFunc && CurMedFunc->Blocks.size() == 1 &&
+          llvm::all_of(CurMedFunc->Blocks.front().Ops, [&](const MedOp &Other) {
+            return &Other == &Op || Other.Opcode == NdOp::NOP;
+          })) {
+        if (const auto Padding =
+                x86UD0EntryPadding(Img, CurMedFunc->Entry, Op.Addr, Encoding)) {
+          // A compiler frame changes fetch priority on some CPUs even with
+          // all fifteen bytes at the same page offset. Keep the entry stream.
+          auto *Fn = Builder.GetInsertBlock()->getParent();
+          Fn->addFnAttr(llvm::Attribute::Naked);
+          Fn->addFnAttr(llvm::Attribute::NoInline);
+          Fn->addFnAttr(X86UD0EntryAttribute, std::to_string(*Padding));
+          if (*Padding) {
+            auto *Ty = llvm::FunctionType::get(Builder.getVoidTy(), false);
+            Builder.CreateCall(llvm::InlineAsm::get(
+                Ty, x86UD0EntryNOPs(*Padding), "~{memory}", true));
+          }
+        }
       }
       llvm::Value *Args[] = {Builder.getInt32(Encoding.Size),
                              Builder.getInt64(Encoding.Low),
