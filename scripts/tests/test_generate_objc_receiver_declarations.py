@@ -8,6 +8,7 @@ from scripts.generate_objc_receiver_declarations import (
     ReceiverDeclarations, common_methods, common_owner, common_parameter,
     method_profiles, owner_profiles, parameter_profiles, render,
 )
+from scripts.pack_objc_receiver_declarations import pack
 
 
 def profile(name="Receiver", kind="class", category="", class_method=False,
@@ -21,6 +22,36 @@ def profile(name="Receiver", kind="class", category="", class_method=False,
 
 
 class ObjCReceiverDeclarationTests(unittest.TestCase):
+    def test_packed_rows_preserve_absent_empty_and_literal_nullptr(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ios = Path(directory) / "ios.inc"
+            mac = Path(directory) / "mac.inc"
+            ios.write_text('ND_OBJC_OWNER("F", "M", "class", "C", "",\n'
+                           '              "", /* absent on x64 */ nullptr)\n')
+            mac.write_text(
+                r'ND_OBJC_MEMBER("F", "M", "class", "C", "", true, "nullptr", '
+                r'"(Q=\"C\")", "C", false, nullptr, "", false)' + "\n" +
+                'ND_OBJC_OUT_PARAMETER("F", "M", "class", "C", "", true, '
+                '"nullptr", 2, "C", nullptr)\n')
+            pool, rows = pack([ios, mac])
+
+        def string(offset):
+            if offset == 0:
+                return None
+            return pool[offset:pool.index(0, offset)].decode()
+
+        owner, = rows["ND_OBJC_OWNER"]
+        member, = rows["ND_OBJC_MEMBER"]
+        out, = rows["ND_OBJC_OUT_PARAMETER"]
+        self.assertEqual([string(i) for i in owner], ["F", "M", "class", "C", "", "", None])
+        self.assertEqual(member[:5], owner[:5])
+        self.assertEqual(out[:7], member[:7])
+        self.assertIs(member[5], True)
+        self.assertEqual([string(i) for i in member[6:9]], ["nullptr", '(Q="C")', "C"])
+        self.assertIs(member[9], False)
+        self.assertEqual([string(i) for i in member[10:12]], [None, ""])
+        self.assertEqual(out[7:], [2, owner[3], 0])
+
     def test_unrelated_owners_and_class_roles_keep_distinct_contracts(self):
         source = profile()
         for other in [profile(name="Other", encoding="@16@0:8"),

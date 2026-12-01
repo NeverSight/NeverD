@@ -708,6 +708,22 @@ TEST(InternalNoReturn, ScreenWantsEveryReturnAfterACallThatCannotComeBack) {
   EXPECT_EQ(screened(Image), "b1 b3 w b5 ");
 }
 
+TEST(InternalNoReturn, ScreenPreservesReachabilityThroughPaddingAndTraps) {
+  const auto screen = [](std::vector<uint8_t> Code) {
+    const size_t Size = Code.size();
+    auto Image = imageWith(std::move(Code), {{Base, "callee"}});
+    Image.Symbols.front().Size = Size;
+    const InternalNoReturnIndex Index(Image, nullptr, nullptr, nullptr,
+                                      nullptr);
+    return Index.mayNeverReturn(Base);
+  };
+  EXPECT_TRUE(screen({0xeb, 0xfe, 0x90, 0xc3}));  // Self-loop; nop; ret.
+  EXPECT_FALSE(screen({0xeb, 0x00, 0x90, 0xc3})); // Jump to the nop.
+  EXPECT_FALSE(screen({0xcc, 0x90, 0xc3}));       // Resumable int3; nop; ret.
+  // A decoded nop alone cannot establish what a truncated instruction does.
+  EXPECT_FALSE(screen({0x90, 0x0f}));
+}
+
 TEST(InternalNoReturn, ScreenTreatsAnUnliftableByteAsUnknown) {
   // b: call c; getsec; ret, with c stated never to return. GETSEC remains
   // pending without a register proof, so the screen cannot know b's

@@ -584,10 +584,10 @@ void ListingView::accept(Fetch kind, const QJsonObject &payload, quint64 serial,
         !changed.isEmpty())
       viewport()->repaint(changed);
   }
-  // The next page goes out before the work of views that follow the
-  // location: decompiling a long function must not hold the listing at the
-  // end of its first page.
-  ensureLoaded();
+  // Keep forward context available for continued browsing. A jump already
+  // brings its immediate backward context; wait for interaction before
+  // looking farther back and potentially decoding another function.
+  ensureLoaded(/*prefetchBefore=*/!settledJump);
   emitLocation();
   emit searchDocumentChanged();
   if (settledJump)
@@ -730,10 +730,10 @@ void ListingView::placeJump(int anchor, Address address) {
     top_ = std::max(0, cursorLine_ - visibleLines() / 3);
 }
 
-void ListingView::ensureLoaded() {
+void ListingView::ensureLoaded(bool prefetchBefore) {
   if (lines_.empty() || !session_.loaded())
     return;
-  if (!fetchingBefore_ && !atStart_ &&
+  if (prefetchBefore && !fetchingBefore_ && !atStart_ &&
       top_ < ::neverd::limits::gui_config::kListingViewPrefetchMargin) {
     const auto &first = lines_.front();
     request(Fetch::Before, first.item, first.sub,

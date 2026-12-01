@@ -4252,6 +4252,35 @@ private slots:
                              OpenTimeoutMs);
   }
 
+  void aListingJumpFetchesEarlierRowsWhenScrolledUp() {
+    using Access = ListingViewTestAccess;
+    QTemporaryDir directory;
+    Workbench bench;
+    bench.window->openFile(
+        writeFixture(directory, QStringLiteral("chooser-refresh.bin")));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.analysisComplete(), OpenTimeoutMs);
+    auto *listing = bench.window->disassembly()->listing();
+    QTRY_VERIFY_WITH_TIMEOUT(Access::settled(*listing), OpenTimeoutMs);
+    std::optional<bool> fetchingAtJump;
+    std::pair<Address, int> first{};
+    connect(listing, &ListingView::jumpSettled, this, [&] {
+      fetchingAtJump = Access::fetchingBefore(*listing);
+      if (Access::rows(*listing))
+        first = Access::first(*listing);
+    });
+    const auto target = Base + 0x600;
+    listing->jumpTo(target);
+    QTRY_VERIFY_WITH_TIMEOUT(fetchingAtJump.has_value(), OpenTimeoutMs);
+    QCOMPARE(listing->currentAddress(), std::optional<Address>(target));
+    QVERIFY(first.first > Base && first.first < target);
+    QVERIFY(!*fetchingAtJump);
+    Access::scroll(*listing, -Access::rows(*listing));
+    QTRY_VERIFY_WITH_TIMEOUT(Access::settled(*listing) &&
+                                 Access::first(*listing).first < first.first,
+                             OpenTimeoutMs);
+    QCOMPARE(listing->currentAddress(), std::optional<Address>(target));
+  }
+
   void searchDuringAJumpStartsWhereTheJumpLands() {
     QTemporaryDir directory;
     Workbench bench;
