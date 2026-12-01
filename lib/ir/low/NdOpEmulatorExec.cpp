@@ -39,7 +39,9 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
+#include <type_traits>
 #include <utility>
 
 namespace neverd {
@@ -69,25 +71,45 @@ template <typename T>
 void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
                    llvm::ArrayRef<uint8_t> Right, ppc::VMXOperation Operation) {
   using namespace llvm::support::endian;
-  for (unsigned I = 0; I != ppc::VectorBytes; I += sizeof(T)) {
-    T A = read<T, llvm::endianness::little>(Left.data() + I);
-    T B = read<T, llvm::endianness::little>(Right.data() + I);
-    T Result;
-    switch (Operation) {
-    case ppc::VMXOperation::Add:
-      Result = A + B;
-      break;
-    case ppc::VMXOperation::Sub:
-      Result = A - B;
-      break;
-    case ppc::VMXOperation::AddCarry:
-      Result = static_cast<T>(A + B) < A;
-      break;
-    case ppc::VMXOperation::SubCarry:
-      Result = A >= B;
-      break;
+  using SignedT = std::make_signed_t<T>;
+  auto Apply = [&](auto Combine) {
+    // Read both inputs before storing the result. This lets the compiler
+    // vectorize the fixed-width loop even when the input spans may alias.
+    std::array<uint8_t, ppc::VectorBytes> Result;
+    for (unsigned I = 0; I != ppc::VectorBytes; I += sizeof(T)) {
+      const T A = read<T, llvm::endianness::little>(Left.data() + I);
+      const T B = read<T, llvm::endianness::little>(Right.data() + I);
+      write<T, llvm::endianness::little>(Result.data() + I, Combine(A, B));
     }
-    write<T, llvm::endianness::little>(Left.data() + I, Result);
+    std::memcpy(Left.data(), Result.data(), Result.size());
+  };
+  switch (Operation) {
+  case ppc::VMXOperation::Add:
+    return Apply(std::plus<>{});
+  case ppc::VMXOperation::Sub:
+    return Apply(std::minus<>{});
+  case ppc::VMXOperation::AddCarry:
+    return Apply([](T A, T B) { return static_cast<T>(A + B) < A; });
+  case ppc::VMXOperation::SubCarry:
+    return Apply(std::greater_equal<>{});
+  case ppc::VMXOperation::SMin:
+    return Apply([](SignedT A, SignedT B) { return std::min(A, B); });
+  case ppc::VMXOperation::SMax:
+    return Apply([](SignedT A, SignedT B) { return std::max(A, B); });
+  case ppc::VMXOperation::UMin:
+    return Apply([](T A, T B) { return std::min(A, B); });
+  case ppc::VMXOperation::UMax:
+    return Apply([](T A, T B) { return std::max(A, B); });
+  case ppc::VMXOperation::And:
+    return Apply(std::bit_and<>{});
+  case ppc::VMXOperation::AndComplement:
+    return Apply([](T A, T B) { return A & ~B; });
+  case ppc::VMXOperation::Or:
+    return Apply(std::bit_or<>{});
+  case ppc::VMXOperation::Xor:
+    return Apply(std::bit_xor<>{});
+  case ppc::VMXOperation::Nor:
+    return Apply([](T A, T B) { return ~(A | B); });
   }
 }
 
@@ -730,22 +752,30 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
         !knownOperandBytes(Op.Inputs[1], 0, ppc::VectorBytes) ||
         !knownOperandBytes(Op.Inputs[2], 0, ppc::VectorBytes))
       return false;
-    auto Bytes = readOperandBytes(Op.Inputs[1]);
-    const auto Right = readOperandBytes(Op.Inputs[2]);
-    switch (Form->LaneBytes) {
-    case sizeof(uint8_t):
-      applyVMXLanes<uint8_t>(Bytes, Right, Form->Operation);
-      break;
-    case sizeof(uint16_t):
-      applyVMXLanes<uint16_t>(Bytes, Right, Form->Operation);
-      break;
-    case sizeof(uint32_t):
-      applyVMXLanes<uint32_t>(Bytes, Right, Form->Operation);
-      break;
-    default:
-      llvm_unreachable("invalid VMX lane width");
-    }
-    writeOutputBytes(Op.Output, Bytes);
+    std::array<uint8_t, ppc::VectorBytes> Result;
+    auto Apply = [&](llvm::ArrayRef<uint8_t> Left,
+                     llvm::ArrayRef<uint8_t> Right) {
+      std::memcpy(Result.data(), Left.data(), Result.size());
+      switch (Form->LaneBytes) {
+      case sizeof(uint8_t):
+        return applyVMXLanes<uint8_t>(Result, Right, Form->Operation);
+      case sizeof(uint16_t):
+        return applyVMXLanes<uint16_t>(Result, Right, Form->Operation);
+      case sizeof(uint32_t):
+        return applyVMXLanes<uint32_t>(Result, Right, Form->Operation);
+      default:
+        llvm_unreachable("invalid VMX lane width");
+      }
+    };
+    const NdVar &Left = Op.Inputs[1], &Right = Op.Inputs[2];
+    // A known 16-byte register or temporary has a wide byte view. Compute the
+    // whole result before writing a destination that may name either input.
+    if (Left.isConst() || Right.isConst())
+      Apply(readOperandBytes(Left), readOperandBytes(Right));
+    else
+      Apply(WideRegisters.find(Left.Offset)->second,
+            WideRegisters.find(Right.Offset)->second);
+    writeOutputBytes(Op.Output, Result);
     return true;
   }
   if (Id == Intrinsic::X86AMXState) {
@@ -2680,35 +2710,57 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
 }
 
 bool NdOpEmulator::executeCopy(const LowOp &Op) {
-  if (Op.NumInputs < 1)
-    return false;
-  const NdVar &Source = Op.Inputs[0];
-  // An ordinary scalar register lookup proves availability and returns the
-  // truncated value. Exact byte views and partially known values need the
-  // byte-level checks below.
-  if ((Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT) &&
-      Op.NumInputs == 1 && Source.Size <= sizeof(uint64_t) &&
+  // A scalar lookup proves availability and returns the truncated value.
+  if (Op.NumInputs == 1 && Op.Inputs[0].Size <= sizeof(uint64_t) &&
       Op.Output.Size <= sizeof(uint64_t) && WideRegisters.empty() &&
       UnknownBits.empty()) {
-    if (auto Value = findScalarOperand(Source)) {
+    if (auto Value = findScalarOperand(Op.Inputs[0])) {
       writeOutput(Op.Output, *Value);
       return true;
     }
   }
-  if (Op.Opcode == NdOp::SUBBYTES) {
-    if (Op.NumInputs != 2 ||
-        !knownOperandBytes(Op.Inputs[1], 0, Op.Inputs[1].Size) ||
-        !knownOperandBytes(Op.Inputs[0], readOperand(Op.Inputs[1]),
-                           Op.Output.Size))
-      return false;
-  }
+  return executeReshape(Op);
+}
 
+bool NdOpEmulator::executeSubBytes(const LowOp &Op) {
+  if (Op.NumInputs != 2)
+    return false;
+  const NdVar &Source = Op.Inputs[0];
+  const NdVar &Offset = Op.Inputs[1];
+  if (Offset.isConst() && Offset.Offset == 0 &&
+      Source.Size <= sizeof(uint64_t) && Op.Output.Size <= Source.Size &&
+      WideRegisters.empty() && UnknownBits.empty()) {
+    auto Value = findScalarOperand(Source);
+    if (!Value)
+      return false;
+    writeOutput(Op.Output, *Value);
+    return true;
+  }
+  if (!knownOperandBytes(Offset, 0, Offset.Size))
+    return false;
+  const uint64_t Start = readOperand(Offset);
+  if (!knownOperandBytes(Source, Start, Op.Output.Size))
+    return false;
+  if (Source.Size <= sizeof(uint64_t)) {
+    if (Start >= sizeof(uint64_t))
+      return false;
+    writeOutput(Op.Output, readOperand(Source) >> (Start * 8));
+    return true;
+  }
+  const auto Bytes = readOperandBytes(Source);
+  writeOutputBytes(Op.Output,
+                   llvm::ArrayRef(Bytes).slice(Start, Op.Output.Size));
+  return true;
+}
+
+bool NdOpEmulator::executeReshape(const LowOp &Op) {
+  if (Op.NumInputs < 1)
+    return false;
   // Pure reshaping cannot establish missing source bytes. Propagate unknown
   // state so a later masked consumer can decide whether it observes the value.
   // In particular, packing a four-register source group must not invent zeros
   // for an unavailable member or retain a stale result from an earlier step.
-  // SUBBYTES keeps its stricter slice/offset proof above.
-  for (unsigned I = 0; Op.Opcode != NdOp::SUBBYTES && I < Op.NumInputs; ++I) {
+  for (unsigned I = 0; I < Op.NumInputs; ++I) {
     const auto &Input = Op.Inputs[I];
     uint64_t Needed = Input.Size;
     if (Op.Opcode == NdOp::CONCAT && Op.NumInputs >= 2)
@@ -2748,17 +2800,6 @@ bool NdOpEmulator::executeCopy(const LowOp &Op) {
       writeOutputBytes(Op.Output, Bytes);
       return true;
     }
-    case NdOp::SUBBYTES: {
-      if (Op.NumInputs < 2)
-        return false;
-      const uint64_t Off = readOperand(Op.Inputs[1]);
-      const std::vector<uint8_t> Input = readOperandBytes(Op.Inputs[0]);
-      if (Off > Input.size() || Op.Output.Size > Input.size() - Off)
-        return false;
-      writeOutputBytes(
-          Op.Output, llvm::ArrayRef<uint8_t>(Input).slice(Off, Op.Output.Size));
-      return true;
-    }
     case NdOp::CONCAT: {
       if (Op.NumInputs < 2)
         return false;
@@ -2793,13 +2834,6 @@ bool NdOpEmulator::executeCopy(const LowOp &Op) {
     } else {
       writeOutput(Op.Output, Val);
     }
-    return true;
-  }
-  case NdOp::SUBBYTES: {
-    uint64_t Off = Op.NumInputs >= 2 ? readOperand(Op.Inputs[1]) : 0;
-    if (Off >= 8)
-      return false;
-    writeOutput(Op.Output, Val >> (Off * 8));
     return true;
   }
   case NdOp::INT_NEGATE:

@@ -14,6 +14,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -285,7 +286,8 @@ struct IndexedReadBlock {
   };
   std::optional<IndexedRange>
   sourceRange(const Address &Read, unsigned BaseInput, uint16_t Bytes) const;
-  bool written(const Address &Read, uint16_t Bytes, int LastWrite) const;
+  bool written(const Address &Read, uint16_t Bytes, int LastWrite,
+               llvm::function_ref<bool(int)> PrivateStore = nullptr) const;
 
   // Identify a whole loaded value transported in the low bytes of the final
   // return operand or final store. Truncation can turn this proof into unknown.

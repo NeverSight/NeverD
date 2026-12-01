@@ -244,26 +244,75 @@ TEST_P(X86LegacyStringNativeTest, LockedStringsFaultBeforeAnyDataAccess) {
 }
 
 TEST_P(X86LegacyStringNativeTest, OverlappingMovesObserveEarlierElements) {
+  constexpr int Base = 0xc000, Start = 0x80;
+  constexpr unsigned Count = 8;
+  std::array<uint8_t, 256> Initial;
+  for (unsigned I = 0; I != Initial.size(); ++I)
+    Initial[I] = I * 37 + 11;
+  // Check the first 256 operand bytes against both independent images below.
+  // The shared fixture still compares the rest of the 512-byte operand range.
+  ExtraMemoryChecks.front() = {Base + 256, 256};
+  bool AllElementwise = true, AllGrouped = true;
+  unsigned ElementwiseCases = 0;
   for (bool Code32 : {false, true})
     for (bool Address32 : {false, true})
       for (unsigned Width : {1u, 2u, 4u})
         for (int Distance : {-4, -1, 0, 1, 4})
           for (bool Backward : {false, true}) {
+            SCOPED_TRACE(testing::Message()
+                         << "width=" << Width << " distance=" << Distance);
+            const auto Copied = [&](unsigned GroupBytes) {
+              auto Bytes = Initial;
+              int Source = Start;
+              for (unsigned N = 0; N < Count * Width; N += GroupBytes) {
+                std::memmove(Bytes.data() + Source + Distance,
+                             Bytes.data() + Source, GroupBytes);
+                Source += Backward ? -int(GroupBytes) : int(GroupBytes);
+              }
+              return Bytes;
+            };
+            const auto Scalar = Copied(Width);
+            // A KVM EPYC 9V45 copied eight bytes per group only for forward
+            // addr16 in this grid. Require one behavior across the whole grid.
+            const auto Grouped = !Address32 && !Backward ? Copied(8) : Scalar;
             const uint32_t High = Address32 ? 0 : 0xabcd0000;
             const std::array<uint32_t, 8> Inputs{
-                0x11111111,    High | 8,
-                0x87654321,    0xabcdef01,
-                0xf800,        0x23456789,
-                High | 0xc080, High | uint32_t(0xc080 + Distance)};
+                0x11111111,
+                High | Count,
+                0x87654321,
+                0xabcdef01,
+                0xf800,
+                0x23456789,
+                High | (Base + Start),
+                High | uint32_t(Base + Start + Distance)};
             ASSERT_NO_FATAL_FAILURE(compare(
                 form(0, Width, Code32, Address32), Code32, !Backward, 3, 0,
-                0x11111111, 8, 0xad7 | (Backward ? 0x400 : 0), 0x4000,
-                0x87654321, Code, Inputs, [&](kvm_sregs &, kvm_regs &) {
-                  for (unsigned I = 0; I != 256; ++I)
-                    RAM[0xc000 + I] = I * 37 + 11;
+                0x11111111, Count, 0xad7 | (Backward ? 0x400 : 0), 0x4000,
+                0x87654321, Code, Inputs,
+                [&](kvm_sregs &, kvm_regs &) {
+                  std::copy(Initial.begin(), Initial.end(), RAM + Base);
+                },
+                [&](X86PagedMemory &Memory) {
+                  for (unsigned I = 0; I != Scalar.size(); ++I) {
+                    const auto Byte = Memory.physicalMemory().loadScalar(
+                        Base + I, GuestScalarWidth::I8);
+                    ASSERT_EQ(Byte.Status, GuestMemoryAccessStatus::Completed);
+                    EXPECT_EQ(Byte.Value, Scalar[I]) << std::hex << Base + I;
+                  }
+                  const bool Elements =
+                      std::equal(Scalar.begin(), Scalar.end(), RAM + Base);
+                  const bool Groups =
+                      std::equal(Grouped.begin(), Grouped.end(), RAM + Base);
+                  EXPECT_TRUE(Elements || Groups);
+                  AllElementwise &= Elements;
+                  AllGrouped &= Groups;
+                  ElementwiseCases += Elements;
                 }));
           }
-  RecordProperty("cpu_comparisons", Comparisons);
+  ASSERT_TRUE(AllElementwise || AllGrouped);
+  EXPECT_TRUE(AllElementwise || !neverd::test::hostCpuIsIntel());
+  RecordProperty("cpu_comparisons", ElementwiseCases);
+  RecordProperty("grouped_overlap_cases", Comparisons - ElementwiseCases);
 }
 
 TEST_P(X86LegacyStringNativeTest, PendingIRQAndNMIKeepOriginalRestartFrames) {

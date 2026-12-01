@@ -1,0 +1,86 @@
+//===- AArch64SigningByteTransfers.def - Signing PC byte transfers --------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#ifdef ASYNC_FRAME_VALUE
+// LDR X10,[SP,#24] opens a repair; STR XZR,[SP,#24] clears the scratch cell.
+ASYNC_FRAME_VALUE(uint32_t, kSigningByteLoad, 0xf9400fea)
+ASYNC_FRAME_VALUE(uint32_t, kSigningByteClear, 0xf9000fff)
+#endif
+
+#ifdef ASYNC_FRAME_TEXT
+ASYNC_FRAME_TEXT(kSigningBytePrelude, R"asm(
+#define FRAGMENT_BYTE_TRANSFER
+ .macro flow_extract_source
+  {0}
+ .endm
+ .macro flow_transfer_exit
+  .if {1} == -1
+   mov x14, x10
+   flow_extract_source x14, w14
+   ubfx x10, x10, #16, #8
+  .elseif {1} == 3 || {1} == $0
+   flow_extract_source x10, w10
+  .else
+   ubfx x10, x10, #16, #8
+  .endif
+ .endm
+)asm")
+#endif
+
+#ifdef SIGNING_BYTE_CASE
+// Each original has two signing PCs and three authentication exits. Run the
+// transfer at each exit separately, then on scratch with UBFX at every exit.
+#define BYTE_CASE(Flag, Body, Exit, Exits, Terminal)                           \
+  SIGNING_BYTE_CASE(Flag, Body, Exit, Exits, Terminal, 2, 2, 2, 3, 3, 3)
+#define WIDE_CASE(Body, Exit, Exits, Terminal)                                 \
+  BYTE_CASE("-DFRAGMENT_SPARSE_WIDE", Body, Exit, Exits, Terminal)
+#define EACH_EXIT_AND_SCRATCH(Body)                                            \
+  WIDE_CASE(Body, 0, 7, 3)                                                     \
+  WIDE_CASE(Body, 1, 7, 3)                                                     \
+  WIDE_CASE(Body, 2, 7, 3)                                                     \
+  WIDE_CASE(Body, -1, 7, 3)
+
+EACH_EXIT_AND_SCRATCH("lsl $0, $0, #8\n ubfx $0, $0, #24, #8")
+EACH_EXIT_AND_SCRATCH("ror $0, $0, #16")
+EACH_EXIT_AND_SCRATCH("extr $0, x11, $0, #16")
+EACH_EXIT_AND_SCRATCH("ubfx x11, $0, #16, #8\n bfi $0, x11, #24, #8\n"
+                      " ubfx $0, $0, #24, #8")
+EACH_EXIT_AND_SCRATCH("bfxil x11, $0, #16, #8\n mov $0, x11")
+EACH_EXIT_AND_SCRATCH("rev16 $0, $0\n ubfx $0, $0, #24, #8")
+EACH_EXIT_AND_SCRATCH("rev32 $0, $0\n ubfx $0, $0, #8, #8")
+EACH_EXIT_AND_SCRATCH("rev $0, $0\n ubfx $0, $0, #40, #8")
+EACH_EXIT_AND_SCRATCH("mov w11, $1\n cmp x1, #0\n csel $1, $1, w11, eq\n"
+                      " ubfx $1, $1, #16, #8")
+
+WIDE_CASE("ubfx $0, $0, #16, #8", 3, 7, 3)
+WIDE_CASE("mov x11, $0\n cmp x1, #0\n csel $0, $0, x11, eq\n"
+          " ubfx $0, $0, #16, #8",
+          3, 7, 3)
+// The damaged byte and the equal-valued byte of a different signing PC each
+// invalidate only the affected exit. Physical AUT order is second, first,
+// third.
+WIDE_CASE("ubfx $0, $0, #8, #8", 0, 5, 3)
+WIDE_CASE("ubfx $0, $0, #8, #8", 1, 6, 3)
+WIDE_CASE("ubfx $0, $0, #8, #8", 2, 3, 0)
+BYTE_CASE("-DFRAGMENT_SPARSE_FOREIGN_SECOND", "ubfx $0, $0, #16, #8", 3, 6, 3)
+
+// The upper EXTR operand and the surviving byte of the old BFI destination.
+WIDE_CASE("extr $0, $0, x6, #48\n ubfx $0, $0, #32, #8", 3, 7, 3)
+WIDE_CASE("bfi $0, x6, #24, #8\n ubfx $0, $0, #16, #8", 3, 7, 3)
+// A partial bitfield, a non-byte rotate and the zero-filled half of W cannot
+// supply a signing byte. Both possible inputs to W CSEL must agree.
+WIDE_CASE("bfi $0, x6, #16, #1\n ubfx $0, $0, #16, #8", 0, 5, 3)
+WIDE_CASE("ror $0, $0, #15", 1, 6, 3)
+WIDE_CASE("rev $1, $1\n ubfx $0, $0, #32, #8", 2, 3, 0)
+WIDE_CASE("adr x11, Lleft\n cmp x1, #0\n csel $1, $1, w11, eq\n"
+          " ubfx $1, $1, #16, #8",
+          1, 6, 3)
+
+#undef EACH_EXIT_AND_SCRATCH
+#undef WIDE_CASE
+#undef BYTE_CASE
+#undef SIGNING_BYTE_CASE
+#endif

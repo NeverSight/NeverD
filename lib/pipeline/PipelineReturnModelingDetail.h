@@ -21,6 +21,9 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace neverd {
 
@@ -43,6 +46,16 @@ MedFunc *forwardingCallee(const BinaryImage &Img, const PipelineResult &Result,
 /// before aggregate remodeling. A native tail transfer still forwards them
 /// when call-effect recovery removes the default scalar result.
 bool forwardsRegisterResults(const MedOp &Call, const MedOp &Return);
+
+/// The call whose physical results the RETURN at op \p ReturnOp of block
+/// \p ReturnBlock of \p MF forwards (forwardsRegisterResults): the operation
+/// just before it, or a call an only-predecessor chain reaches with no other
+/// call and no write of a register of \p Fields between them, as the stack
+/// protector's check between the call and the return of `return g(x);`.  Its
+/// block and operation indices, or none.
+std::optional<std::pair<size_t, size_t>>
+forwardingCallBefore(const MedFunc &MF, size_t ReturnBlock, size_t ReturnOp,
+                     const std::vector<MedReturnReg> &Fields);
 
 /// Widen every callee that returns a 64-bit integer in a register pair to an
 /// i64 return, and remodel the call sites (including loop-carried i64

@@ -316,11 +316,7 @@ FrameOffset proveFrameOffset(SymContext &Ctx, SymRef Predicate, SymRef Value,
                              SymRef Root, const SpecializationOptions &Options,
                              uint64_t &Queries, FiniteQueryCache *Cache,
                              FrameOffsetNormalization *Normalization) {
-  solver::SolverOptions Settings;
-  Settings.Blast.MaxGates = Options.MaxSolverGates;
-  Settings.Sat.MaxConflicts = Options.MaxSolverConflicts;
-  Settings.Sat.MaxPropagations = Options.MaxSolverPropagations;
-  Settings.Sat.MaxWatchVisits = Options.MaxSolverWatchVisits;
+  solver::SolverOptions Settings = finiteProofSolverOptions(Options);
   return proveFrameOffset(Ctx, Predicate, Value, Root, Settings,
                           Options.MaxSolverQueries, Options.MaxSymbolicNodes,
                           Queries, Cache, Normalization);

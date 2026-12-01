@@ -201,6 +201,7 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   auto CallExpr = HighExpr::makeCall(Callee, Target, std::move(Args));
   CallExpr->CallSiteAddr = CurOp.Addr;
   CallExpr->SourceCallHint = CurOp.SourceCallHint;
+  CallExpr->VariadicVectorCount = CurOp.VariadicVectorCount;
   if (CurMed)
     if (const auto *Info = CurMed->findCall(CurBlock.Id, CallIdx)) {
       CallExpr->SourceCalleeType = Info->SourceCalleeType;

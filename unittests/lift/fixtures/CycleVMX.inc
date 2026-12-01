@@ -14,11 +14,17 @@ constexpr CounterWords Counters[] = {
     {riscv::Counter::Time, 0xc0102573, 0xc81025f3, 0xc0102073, 0xc8102673},
     {riscv::Counter::Instret, 0xc0202573, 0xc82025f3, 0xc0202073, 0xc8202673},
 };
+// Differences from CSRRS in assembled CSRRS, CSRRC, CSRRSI, CSRRCI.
+constexpr uint32_t ReadFormBits[] = {0, 0x1000, 0x4000, 0x5000};
 constexpr uint32_t Other[] = {
     0xc0302573, // csrr a0,hpmcounter3
     0xc0052573, // csrrs a0,cycle,a0 (attempted write)
     0xc0001573, // csrrw a0,cycle,zero (attempted write)
-    0xc0006573, // csrrsi a0,cycle,0
+    0xc0005073, // csrrwi zero,cycle,0 (attempted write)
+    0xc0053073, // csrrc zero,cycle,a0 (attempted write)
+    0xc000e573, // csrrsi a0,cycle,1 (attempted write)
+    0xc00ff073, // csrrci zero,cycle,31 (attempted write)
+    0xc0307573, // csrrci a0,hpmcounter3,0 (unmodelled counter)
 };
 constexpr uint32_t ReadFCSR = 0x00302673;    // frcsr a2
 constexpr uint32_t Retry = 0xfec59ae3;       // bne a1,a2,.-12
@@ -28,7 +34,7 @@ constexpr uint32_t ReplaceHigh = 0x00100593; // li a1,1
 } // namespace cycle_fixture
 
 namespace vmx_fixture {
-enum class Operation { Add, Sub, AddCarry, SubCarry };
+enum class Operation { Add, Sub, AddCarry, SubCarry, UMin, UMax, SMin, SMax };
 struct VectorBinary {
   uint32_t Word;
   unsigned Dst, A, B, LaneBytes;
@@ -60,6 +66,36 @@ constexpr VectorBinary Operations[] = {
     {0x10431580, 2, 3, 2, 4, Operation::SubCarry},    // vsubcuw v2,v3,v2
     {0x1000fd80, 0, 0, 31, 4, Operation::SubCarry},   // vsubcuw v0,v0,v31
     {0x13fffd80, 31, 31, 31, 4, Operation::SubCarry}, // vsubcuw v31,v31,v31
+    {0x10431202, 2, 3, 2, 1, Operation::UMin},        // vminub v2,v3,v2
+    {0x10431242, 2, 3, 2, 2, Operation::UMin},        // vminuh v2,v3,v2
+    {0x10431282, 2, 3, 2, 4, Operation::UMin},        // vminuw v2,v3,v2
+    {0x10431002, 2, 3, 2, 1, Operation::UMax},        // vmaxub v2,v3,v2
+    {0x10431042, 2, 3, 2, 2, Operation::UMax},        // vmaxuh v2,v3,v2
+    {0x10431082, 2, 3, 2, 4, Operation::UMax},        // vmaxuw v2,v3,v2
+    {0x10431302, 2, 3, 2, 1, Operation::SMin},        // vminsb v2,v3,v2
+    {0x10431342, 2, 3, 2, 2, Operation::SMin},        // vminsh v2,v3,v2
+    {0x10431382, 2, 3, 2, 4, Operation::SMin},        // vminsw v2,v3,v2
+    {0x10431102, 2, 3, 2, 1, Operation::SMax},        // vmaxsb v2,v3,v2
+    {0x10431142, 2, 3, 2, 2, Operation::SMax},        // vmaxsh v2,v3,v2
+    {0x10431182, 2, 3, 2, 4, Operation::SMax},        // vmaxsw v2,v3,v2
+    {0x13fffa82, 31, 31, 31, 4, Operation::UMin},     // vminuw v31,v31,v31
+};
+// Expected byte for v3=0xcc and v2=0xaa. All forms write v2.
+struct LogicalForm {
+  uint32_t Word;
+  uint8_t Expected;
+};
+constexpr LogicalForm Logical[] = {
+    {0x10431404, 0x88}, // vand
+    {0x10431444, 0x44}, // vandc
+    {0x10431484, 0xee}, // vor
+    {0x104314c4, 0x66}, // vxor
+    {0x10431504, 0x11}, // vnor
+    {0x10431c04, 0xcc}, // vand v2,v3,v3
+    {0x10431c44, 0x00}, // vandc v2,v3,v3
+    {0x10431c84, 0xcc}, // vmr v2,v3 (vor v2,v3,v3)
+    {0x10431cc4, 0x00}, // vxor v2,v3,v3
+    {0x10431d04, 0x33}, // vnot v2,v3 (vnor v2,v3,v3)
 };
 constexpr uint32_t Other[] = {
     0x10431001, // same register fields, different low bit
@@ -71,6 +107,11 @@ constexpr uint32_t Other[] = {
     0x10431640, // vsubuhs
     0x10431680, // vsubuws
     0x104314c0, // vsubudm (doubleword lanes)
+    0x104313c2, // vminsd (doubleword lanes)
+    0x104310c2, // vmaxud (doubleword lanes)
+    0x10431584, // vnand
+    0x10431544, // vorc
+    0x10431684, // veqv
     0x10431140, // vaddcuq (quadword carry)
     0x10431540, // vsubcuq (quadword carry)
 };

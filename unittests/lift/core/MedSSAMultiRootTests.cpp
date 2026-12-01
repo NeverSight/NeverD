@@ -868,6 +868,92 @@ TEST(MedSEHEstablisherFrame, ResumableBreakpointKeepsTheFollowingFramePath) {
   llvm::consumeError(Proof.takeError());
 }
 
+TEST(StackClashProbeLoop, TheExitReadsTheRegisterTheLoopLeavesRSPEqualTo) {
+  // A loop that subtracts a page from RSP and branches back to its start
+  // while RSP minus R11 is nonzero leaves RSP equal to R11, so the block
+  // only it enters reads R11 for RSP until either is written.  Each other
+  // shape keeps RSP: an exit another path enters too, a loop that branches
+  // back while the two are equal, a comparison without RSP, a write of R11
+  // after the comparison, a branch to another block, and a call first in
+  // the exit.
+  enum class Shape {
+    Probe,
+    SharedExit,
+    LoopsWhileEqual,
+    NoStackPointer,
+    WrittenAfterCompare,
+    BranchElsewhere,
+    CallFirst
+  };
+  for (Shape S : {Shape::Probe, Shape::SharedExit, Shape::LoopsWhileEqual,
+                  Shape::NoStackPointer, Shape::WrittenAfterCompare,
+                  Shape::BranchElsewhere, Shape::CallFirst}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    const NdVar SP = NdVar::reg(x86reg::RSP, 8);
+    const NdVar R11 = NdVar::reg(x86reg::R11, 8);
+    const NdVar R10 = NdVar::reg(x86reg::R10, 8);
+    const NdVar ZF = NdVar::reg(x86reg::ZF, 1);
+    const NdVar Difference = NdVar::tmp(0x10000, 8);
+    const NdVar Again = NdVar::tmp(0x10008, 1);
+    const auto Op = [](NdOp Code, NdVar Out, std::initializer_list<NdVar> In) {
+      LowOp O;
+      O.Opcode = Code;
+      O.Output = Out;
+      for (const NdVar &V : In)
+        O.addInput(V);
+      return O;
+    };
+    LowFunc Function;
+    Function.Entry = 0x1000;
+    Function.Blocks.resize(3);
+    for (int I = 0; I < 3; ++I) {
+      Function.Blocks[I].Id = I;
+      Function.Blocks[I].StartAddr = 0x1000 + 0x10 * I;
+      Function.Blocks[I].EndAddr = 0x1010 + 0x10 * I;
+    }
+    LowBlock &Entry = Function.Blocks[0], &Loop = Function.Blocks[1],
+             &Exit = Function.Blocks[2];
+    Entry.Succs = {1};
+    Loop.Preds = {0, 1};
+    Loop.Succs = {2, 1};
+    Exit.Preds = {1};
+    if (S == Shape::SharedExit) {
+      Entry.Succs = {1, 2};
+      Exit.Preds = {1, 0};
+    }
+    Loop.Ops.push_back(Op(NdOp::INT_SUB, SP, {SP, NdVar::cst(0x1000, 8)}));
+    Loop.Ops.push_back(Op(NdOp::INT_SUB, Difference,
+                          {S == Shape::NoStackPointer ? R10 : SP, R11}));
+    Loop.Ops.push_back(Op(NdOp::INT_EQUAL, ZF, {Difference, NdVar::cst(0, 8)}));
+    if (S == Shape::WrittenAfterCompare)
+      Loop.Ops.push_back(Op(NdOp::COPY, R11, {R10}));
+    if (S == Shape::LoopsWhileEqual)
+      Loop.Ops.push_back(Op(NdOp::COPY, Again, {ZF}));
+    else
+      Loop.Ops.push_back(Op(NdOp::BOOL_NOT, Again, {ZF}));
+    Loop.Ops.push_back(Op(
+        NdOp::COND_BR, NdVar{},
+        {NdVar::cst(
+             S == Shape::BranchElsewhere ? Entry.StartAddr : Loop.StartAddr, 8),
+         Again}));
+    if (S == Shape::CallFirst)
+      Exit.Ops.push_back(Op(NdOp::CALL, NdVar{}, {NdVar::cst(0x2000, 8)}));
+    Exit.Ops.push_back(Op(NdOp::INT_SUB, SP, {SP, NdVar::cst(0x20, 8)}));
+    Exit.Ops.push_back(Op(NdOp::COPY, R10, {SP}));
+
+    canonicalizeStackClashProbeLoops(Image, Function);
+
+    const LowOp &Allocate = Exit.Ops[S == Shape::CallFirst ? 1 : 0];
+    EXPECT_EQ(Allocate.Inputs[0], S == Shape::Probe ? R11 : SP);
+    // The register's value ends where the exit writes RSP.
+    EXPECT_EQ(Exit.Ops.back().Inputs[0], SP);
+  }
+}
+
 TEST(MedSEHEstablisherFrame, SourceIndependentEntriesKeepUnknownStackValues) {
   for (bool SharedHandler : {false, true}) {
     SCOPED_TRACE(SharedHandler);

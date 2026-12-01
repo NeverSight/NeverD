@@ -3121,6 +3121,50 @@ exit. Its 12 disabled-feature controls reported the expected mismatch.
 [Qualification record](evidence/arm64e-overlapping-spill-repairs-2026-11-30.json) ·
 [Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46287596730)
 
+#### Sparse signing bytes across wide frame transfers
+
+A wide reload can still supply a signing-PC byte when other bytes in the
+same register are unknown. At a branch or conditional select, each surviving
+byte must have the same position in the current path's signing PC. An
+unaligned store can finish the tail of one stack cell and the head of the
+next. The publisher traces a byte written into the requested cell to its
+address producer. The unwinder accepts a cell when all eight positions agree.
+Signed unscaled byte, halfword and word loads preserve the provenance of the
+bytes read from memory. The sign-extension bits carry no such provenance.
+
+The M4 Max regression checks all three exits for 16 variants under IA
+and IB. O0 and O2 published 40 images and refused 24 attempts with an
+unproved exit. The refused originals retained 18 provable exit rows.
+Native execution of the ordinary transfers checked both stack cells after
+49,152 repairs. Arm FVP executed 57,600 calls to the 80 added bodies and
+checked the original address returned or stored for the caller. The model
+guest matched the M4 Release export byte for byte.
+[Qualification record](evidence/arm64e-sparse-signing-spills-2026-11-30.json) ·
+[Arm model run](https://github.com/gmh5225/test_mac_intel/actions/runs/46390176598)
+
+#### Signing bytes in scalar register operations
+
+The unwind analysis and the Mach-O publisher use the same mapping from each
+destination byte to its source register and byte. This covers byte-aligned
+left shifts, rotates and extracts across a register pair, bitfield inserts,
+and reversal within 16-, 32- or 64-bit groups. A conditional W select carries
+a byte when both possible inputs have the same origin. A W write discards
+the high four bytes. A partial bitfield overwrite invalidates the affected
+byte and preserves untouched bytes of the old BFM destination.
+
+`AArch64LiftedImage.SigningByteTransfersReachEachExit` checks the three
+authentication exits independently under IA and IB. It compares the ordinary
+repair instructions before and after publication, including transfers to a
+scratch register. At each installed exit it checks the relocated signing
+PCs, key and unwind state. The rejected cases include a missing byte and an
+equal-valued byte from the other signing entry.
+
+On M4 Max with LLVM r6, independent O0 and O2 publication of 84 original
+images committed all 152 valid attempts and refused all 16 attempts with a
+damaged or foreign signing byte. Across the 252 original exit rows, the
+eight unproved rows belonged to the affected exits of the eight refused
+originals. [Qualification record](evidence/arm64e-register-byte-transfers-2026-11-30.json)
+
 ### Native x1 runner qualification
 
 - [ ] Run the r6 native checks for 128-bit LRCPC3, two-modifier PAuth_LR,

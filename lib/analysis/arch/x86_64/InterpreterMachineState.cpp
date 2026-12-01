@@ -18,6 +18,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowArchitecturalValue.h"
+#include "neverd/ir/low/LowRawCall.h"
 #include "neverd/ir/low/LowRawEnvironment.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/symbolic/SymExec.h"
@@ -58,16 +59,27 @@ constexpr auto &Flags = FlagProfile::Flags;
 
 struct MachineRegionSourcePlan {
   std::map<va_t, InterpreterMachineRegionExitX64V1> Exits;
+  std::map<va_t, va_t> ReturningCalls;
   std::map<va_t, va_t> NativeAddresses;
   std::map<va_t, va_t> PendingTraps;
+  std::set<va_t> OuterReturns;
   bool ArchitecturalChoices = false;
+  bool BoundOperations = false;
+  bool ReturningCallEffect = false;
   const SpecializationOptions *SegmentedMemory = nullptr;
   const SpecializationOptions *PageGlobal = nullptr;
-  const SpecializationOptions *EntryObjects = nullptr;
+  const SpecializationOptions *MXCSR = nullptr;
+  const SpecializationOptions *EntryDomain = nullptr;
   uint64_t MaxChoiceSourceOperations = 0;
 };
 
-enum class MachineRegionSourceVersion { Base, ChoiceV1, ChoiceV2, ChoiceV3 };
+enum class MachineRegionSourceVersion {
+  Base,
+  ChoiceV1,
+  ChoiceV2,
+  ChoiceV3,
+  ChoiceV4
+};
 
 llvm::Error invalid(const llvm::Twine &Message) {
   return llvm::createStringError(llvm::errc::invalid_argument, "%s",
@@ -173,12 +185,13 @@ struct InstructionWriter {
     return Packed;
   }
 
-  void entry(uint64_t ParameterRegister,
-             InterpreterMachineStateProfile Profile =
-                 InterpreterMachineStateProfile::UserX64NoFaultV1) {
-    if (!StateRegisters)
-      emit(NdOp::COPY, NdVar::reg(StatePointer, 8),
-           {NdVar::reg(ParameterRegister, 8)});
+  void loadState(InterpreterMachineStateProfile Profile,
+                 bool PreserveStatus = false) {
+    NdVar OldStatus;
+    if (PreserveStatus) {
+      OldStatus = temporary();
+      emit(NdOp::COPY, OldStatus, {NdVar::reg(ProfileStatus, 8)});
+    }
     for (uint64_t Index = 0; Index != 16; ++Index)
       load(NdVar::reg(GuestBase + Index * 8, 8), Index * 8);
     if (VectorState)
@@ -204,7 +217,12 @@ struct InstructionWriter {
     emit(NdOp::INT_EQUAL, MissingFixed, {FixedBit, scalar(0)});
     const NdVar Invalid = temporary(1);
     emit(NdOp::BOOL_OR, Invalid, {Unsupported, MissingFixed});
-    emit(NdOp::INT_ZEXT, NdVar::reg(ProfileStatus, 8), {Invalid});
+    const NdVar NewStatus = temporary();
+    emit(NdOp::INT_ZEXT, NewStatus, {Invalid});
+    if (PreserveStatus)
+      emit(NdOp::INT_OR, NdVar::reg(ProfileStatus, 8), {OldStatus, NewStatus});
+    else
+      emit(NdOp::COPY, NdVar::reg(ProfileStatus, 8), {NewStatus});
     emit(NdOp::INT_AND, NdVar::reg(SystemFlags, 8),
          {Packed, scalar(~FlagProfile::SplitMask)});
     for (const auto &[Offset, Bit] : Flags) {
@@ -217,7 +235,16 @@ struct InstructionWriter {
     }
   }
 
-  void leave(bool IncludeFlags = true) {
+  void entry(uint64_t ParameterRegister,
+             InterpreterMachineStateProfile Profile =
+                 InterpreterMachineStateProfile::UserX64NoFaultV1) {
+    if (!StateRegisters)
+      emit(NdOp::COPY, NdVar::reg(StatePointer, 8),
+           {NdVar::reg(ParameterRegister, 8)});
+    loadState(Profile);
+  }
+
+  void writeback(bool IncludeFlags = true) {
     for (uint64_t Index = 0; Index != 16; ++Index)
       store(Index * 8, NdVar::reg(GuestBase + Index * 8, 8));
     if (VectorState)
@@ -233,6 +260,10 @@ struct InstructionWriter {
         }
     if (IncludeFlags)
       store(offsetof(InterpreterMachineStateX64V1, RFlags), packedFlags());
+  }
+
+  void leave(bool IncludeFlags = true) {
+    writeback(IncludeFlags);
     if (StateRegisters) {
       emit(NdOp::RETURN, {}, {NdVar::reg(ProfileStatus, 8)});
       return;
@@ -422,7 +453,8 @@ std::optional<LowBlock> sharedReturnBlock(const LowFunc &Function,
 llvm::Error
 addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
                     std::optional<InterpreterEntryAlignment> Alignment,
-                    const SpecializationOptions *EntryObjects) {
+                    const SpecializationOptions *EntryDomain,
+                    const SpecializationOptions *MXCSR) {
   // Move the predecessor-free original anchor out of the entry address. Its
   // operations still execute only on the accepted edge. Do not insert a
   // sticky check in the body: an invalid root must never reach guest memory.
@@ -491,12 +523,21 @@ addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
     Check.emit(NdOp::BOOL_OR, Combined, {Rejected, Bad});
     Rejected = Combined;
   };
+  if (MXCSR) {
+    const auto Value = Check.temporary();
+    Check.load(Value,
+               offsetof(InterpreterMachineRegionChoiceStateX64V4, MXCSR));
+    const auto Reserved = Check.temporary();
+    Check.emit(NdOp::INT_AND, Reserved,
+               {Value, scalar(~uint64_t(*MXCSR->X64MXCSRMask))});
+    RejectIf(NdOp::INT_NOTEQUAL, Reserved, scalar(0));
+  }
   if (Alignment) {
     const auto Low = Check.temporary();
     Check.emit(NdOp::INT_AND, Low, {Root, scalar(Alignment->Alignment - 1)});
     RejectIf(NdOp::INT_NOTEQUAL, Low, scalar(Alignment->Residue));
   }
-  if (EntryObjects) {
+  if (EntryDomain) {
     const auto Range = [&](NdVar Base, int64_t Begin, int64_t End) {
       const auto [Minimum, Maximum] =
           detail::nonwrappingFrameRootBounds(Begin, End);
@@ -507,9 +548,17 @@ addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
       Check.emit(NdOp::INT_ADD, Last, {Base, scalar(uint64_t(End) - 1)});
       return std::pair{First, Last};
     };
-    const auto &Frame = *EntryObjects->EntryFrameBounds;
+    const auto &Frame = *EntryDomain->EntryFrameBounds;
     const auto [First, Last] = Range(Root, Frame.Begin, Frame.End);
-    for (const auto &Object : EntryObjects->EntryFrameExcludedObjects) {
+    for (const auto &Excluded : Frame.ExcludedAddressRanges) {
+      const auto BeforeEnd = Check.temporary(1);
+      const auto AfterBegin = Check.temporary(1);
+      Check.emit(NdOp::INT_LESS, BeforeEnd, {First, scalar(Excluded.End)});
+      Check.emit(NdOp::INT_LESSEQUAL, AfterBegin,
+                 {scalar(Excluded.Begin), Last});
+      RejectIf(NdOp::BOOL_AND, BeforeEnd, AfterBegin);
+    }
+    for (const auto &Object : EntryDomain->EntryFrameExcludedObjects) {
       const auto ObjectRoot = Check.temporary();
       Check.load(ObjectRoot, Object.Register.Offset);
       const auto [ObjectFirst, ObjectLast] =
@@ -520,7 +569,7 @@ addEntryDomainGuard(LowFunc &Function, uint64_t Parameter, bool StateRegisters,
       Check.emit(NdOp::INT_LESSEQUAL, ReachesObject, {ObjectFirst, Last});
       RejectIf(NdOp::BOOL_AND, ReachesFrame, ReachesObject);
     }
-    for (const auto &Object : EntryObjects->EntryFrameLoadedObjects) {
+    for (const auto &Object : EntryDomain->EntryFrameLoadedObjects) {
       const auto ObjectRoot = Check.temporary();
       Check.emit(NdOp::LOAD, ObjectRoot, {scalar(Object.PointerAddress)});
       const auto [ObjectFirst, ObjectLast] =
@@ -1214,6 +1263,33 @@ interpreterMachineSourceABIInfo(InterpreterMachineSourceABIKind Kind) {
   return std::nullopt;
 }
 
+llvm::Expected<SourceFunctionTypeHint>
+x64ReturningCallEffectSourceABI(BinaryFormat SourceFormat) {
+  if (SourceFormat != BinaryFormat::ELF && SourceFormat != BinaryFormat::COFF &&
+      SourceFormat != BinaryFormat::MachO)
+    return invalid("unsupported returning-call source ABI format");
+  SourceFunctionTypeHint ABI;
+  ABI.Origin = SourceFunctionTypeHint::OriginKind::ExplicitSource;
+  ABI.Architecture = Arch::X64;
+  ABI.HasExplicitABI = true;
+  ABI.ReturnType = NdType::makeVoid();
+  const uint64_t Registers[] = {
+      SourceFormat == BinaryFormat::COFF ? x86reg::RCX : x86reg::RDI,
+      SourceFormat == BinaryFormat::COFF ? x86reg::RDX : x86reg::RSI,
+      SourceFormat == BinaryFormat::COFF ? x86reg::R8 : x86reg::RDX};
+  const char *Names[] = {"machine_state", "target", "original_call_pc"};
+  for (unsigned I = 0; I != 3; ++I) {
+    SourceParameterTypeHint Parameter;
+    Parameter.Name = Names[I];
+    Parameter.Type =
+        I ? NdType::makeInt(8, false) : NdType::makePtr(NdType::makeVoid());
+    Parameter.Location = {SourceABICarrierKind::IntegerRegister, Registers[I],
+                          0, 8};
+    ABI.Parameters.push_back(std::move(Parameter));
+  }
+  return ABI;
+}
+
 llvm::Error validateInterpreterMachineStateX64V1(
     const InterpreterMachineStateX64V1 &State) {
   if (!FlagProfile::validEntry(State.RFlags))
@@ -1229,7 +1305,7 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
                    InterpreterMachineStateLayout Layout,
                    bool CPUQueryTape = false, bool VectorState = false,
                    const MachineRegionSourcePlan *Region = nullptr) {
-  const uint64_t OperationLimit = Region && Region->ArchitecturalChoices
+  const uint64_t OperationLimit = Region && Region->BoundOperations
                                       ? Region->MaxChoiceSourceOperations
                                       : UINT64_MAX;
   uint64_t RemainingOperations = OperationLimit;
@@ -1243,7 +1319,7 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
       Residual.Blocks.begin(), Residual.Blocks.end(), [](const auto &B) {
         return std::any_of(B.Ops.begin(), B.Ops.end(), isLowRawReturningCall);
       });
-  if (HasReturningCall ||
+  if ((HasReturningCall && (!Region || !Region->ReturningCallEffect)) ||
       (hasLowRawEnvironmentRequirement(Residual) && !Region))
     return invalid(
         "raw environment requirement has no machine-source contract");
@@ -1260,7 +1336,7 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
     return invalid("invalid machine source entry alignment");
   if (Profile != InterpreterMachineStateProfile::UserX64NoFaultV1 &&
       !(Profile == InterpreterMachineStateProfile::KernelX64NoFaultV1 &&
-        Region && Region->PageGlobal))
+        Region && (Region->PageGlobal || Region->MXCSR)))
     return invalid("unsupported interpreter machine-state profile");
   if (SourceFormat != BinaryFormat::ELF && SourceFormat != BinaryFormat::COFF &&
       SourceFormat != BinaryFormat::MachO)
@@ -1325,6 +1401,7 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
   bool HasReturn = false;
   bool Seeded = false;
   std::set<va_t> ConsumedRegionExits;
+  std::set<va_t> ConsumedReturningCalls;
   for (LowBlock &Block : Result.Function.Blocks) {
     if (!Block.ExceptionalSuccs.empty() || !Block.ExceptionalPreds.empty())
       return invalid("machine source cannot wrap exceptional edges");
@@ -1574,11 +1651,29 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
           break;
         }
         case NdOp::RETURN:
-          if (Region)
-            return invalid("machine region has an ordinary return boundary");
           if (Op.Output.Size || Op.NumInputs > 1 ||
               Index + 1 != Boundary.FirstOp + Boundary.OpCount)
             return invalid("machine source has a malformed return boundary");
+          if (Region) {
+            if (!Region->OuterReturns.contains(Boundary.Address) ||
+                Boundary.Control != LowInstructionControl::Return ||
+                Boundary.ControlFlags != LowInstructionControlFlag::Return ||
+                Boundary.Immediate.value_or(0) != 0 || !Block.Succs.empty())
+              return invalid(
+                  "machine region has an unauthenticated outer return");
+            const auto Target = Writer.temporary();
+            const auto Stack = NdVar::reg(GuestBase + x86reg::RSP, 8);
+            Writer.emit(NdOp::LOAD, Target, {Stack});
+            Writer.emit(NdOp::INT_ADD, Stack, {Stack, scalar(8)});
+            Writer.store(offsetof(InterpreterMachineRegionStateX64V1, PC),
+                         Target);
+            Writer.store(
+                offsetof(InterpreterMachineRegionStateX64V1, ExitKind),
+                scalar(uint64_t(InterpreterMachineRegionExitX64V1::Return)));
+            Writer.leave();
+            HasReturn = true;
+            break;
+          }
           if (SharedReturn) {
             // Preserve flag packing at each original return. Only the GPR
             // writeback is shared, so source cleanup need not expand a packed
@@ -1599,6 +1694,50 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
           HasReturn = true;
           break;
         case NdOp::INTRINSIC: {
+          if (Region && Region->ReturningCallEffect &&
+              isLowRawReturningCall(Op)) {
+            const auto Call = Region->ReturningCalls.find(Boundary.Address);
+            if (Call == Region->ReturningCalls.end() || Op.NumInputs != 6 ||
+                Op.Inputs[5].Size != 8 ||
+                Index + 1 != Boundary.FirstOp + Boundary.OpCount ||
+                Boundary.Control != LowInstructionControl::None ||
+                !ConsumedReturningCalls.insert(Boundary.Address).second)
+              return invalid("machine region has an unauthenticated returning "
+                             "call span");
+            // The original CALL has already pushed its real return word.
+            // Commit that exact pre-callee state, then let one explicit
+            // source callback supply the declared physical call effect.
+            const NdVar SavedPointer = Writer.temporary();
+            const NdVar SavedStatus = Writer.temporary();
+            Writer.emit(NdOp::COPY, SavedPointer,
+                        {NdVar::reg(StatePointer, 8)});
+            Writer.emit(NdOp::COPY, SavedStatus,
+                        {NdVar::reg(ProfileStatus, 8)});
+            Writer.writeback();
+            const uint64_t StateArgument =
+                SourceFormat == BinaryFormat::COFF ? x86reg::RCX : x86reg::RDI;
+            const uint64_t TargetArgument =
+                SourceFormat == BinaryFormat::COFF ? x86reg::RDX : x86reg::RSI;
+            const uint64_t SiteArgument =
+                SourceFormat == BinaryFormat::COFF ? x86reg::R8 : x86reg::RDX;
+            Writer.emit(NdOp::COPY, NdVar::reg(StateArgument, 8),
+                        {NdVar::reg(StatePointer, 8)});
+            Writer.emit(NdOp::COPY, NdVar::reg(TargetArgument, 8),
+                        {Op.Inputs[5]});
+            Writer.emit(NdOp::COPY, NdVar::reg(SiteArgument, 8),
+                        {scalar(Call->second)});
+            Writer.emit(NdOp::CALL, {},
+                        {scalar(kX64ReturningCallEffectSourceAddress)});
+            Writer.emit(NdOp::COPY, NdVar::reg(StatePointer, 8),
+                        {SavedPointer});
+            Writer.emit(NdOp::COPY, NdVar::reg(ProfileStatus, 8),
+                        {SavedStatus});
+            Writer.loadState(Profile, true);
+            Boundary.Control = LowInstructionControl::Call;
+            Boundary.ControlFlags = LowInstructionControlFlag::Call;
+            Boundary.Immediate = kX64ReturningCallEffectSourceAddress;
+            break;
+          }
           if (Region && (x64::streamstore::isOperation(Op) ||
                          x64::streamstore::isFence(Op))) {
             Block.Ops.push_back(Op);
@@ -1641,6 +1780,33 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
               Block.Ops.push_back(Op);
               break;
             }
+          }
+          if (Region && Region->MXCSR &&
+              x64::mxcsr::supportsOperation(Op, *Region->MXCSR)) {
+            const auto Slot = Writer.temporary(4);
+            Writer.load(Slot, offsetof(InterpreterMachineRegionChoiceStateX64V4,
+                                       MXCSR));
+            auto Control = x64::mxcsr::lowerScalarOperation(
+                Op, Slot, *Region->MXCSR->X64MXCSRMask,
+                [&](uint16_t Size) { return Writer.temporary(Size); });
+            if (!Control)
+              return invalid("invalid MXCSR source transition");
+            Block.Ops.insert(Block.Ops.end(), Control->Ops.begin(),
+                             Control->Ops.end());
+            if (Control->Rejected) {
+              // The authenticated raw graph proves this predicate false in
+              // its declared domain. Outside that domain, retain the old
+              // state and mark the source result invalid before writeback.
+              const auto Extended = Writer.temporary();
+              Writer.emit(NdOp::INT_ZEXT, Extended, {*Control->Rejected});
+              Writer.emit(NdOp::INT_OR, NdVar::reg(ProfileStatus, 8),
+                          {NdVar::reg(ProfileStatus, 8), Extended});
+            }
+            if (Control->OutputState)
+              Writer.store(
+                  offsetof(InterpreterMachineRegionChoiceStateX64V4, MXCSR),
+                  Control->OutputState->second);
+            break;
           }
           if (Region && Region->PageGlobal &&
               x64::pageglobal::supportsOperation(Op, *Region->PageGlobal)) {
@@ -1725,6 +1891,8 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
     return invalid("machine source has no ordinary return boundary");
   if (Region && ConsumedRegionExits.size() != Region->Exits.size())
     return invalid("machine region did not consume every authenticated exit");
+  if (Region && ConsumedReturningCalls.size() != Region->ReturningCalls.size())
+    return invalid("machine region did not consume every returning call");
   if (SharedReturn) {
     InstructionWriter Writer{SharedReturn->Ops, SharedReturn->StartAddr,
                              StateRegisters, VectorState};
@@ -1755,10 +1923,11 @@ buildMachineSource(const LowFunc &Residual, BinaryFormat SourceFormat,
   if (Region && Region->ArchitecturalChoices)
     if (auto Error = compactChoiceSource(Result.Function))
       return std::move(Error);
-  if (EntryAlignment || (Region && Region->EntryObjects))
-    if (auto Error = addEntryDomainGuard(
-            Result.Function, ParameterRegister, StateRegisters, EntryAlignment,
-            Region ? Region->EntryObjects : nullptr))
+  if (EntryAlignment || (Region && (Region->EntryDomain || Region->MXCSR)))
+    if (auto Error = addEntryDomainGuard(Result.Function, ParameterRegister,
+                                         StateRegisters, EntryAlignment,
+                                         Region ? Region->EntryDomain : nullptr,
+                                         Region ? Region->MXCSR : nullptr))
       return std::move(Error);
   // Include the entry domain wrapper and shared return epilogue.
   RemainingOperations = OperationLimit;
@@ -1806,25 +1975,33 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     const SpecializationResult &Result, const SpecializationOptions &Expected,
     const InterpreterMachineRegionSourceOptions &SourceOptions,
     BinaryFormat SourceFormat, MachineRegionSourceVersion Version) {
-  const bool ArchitecturalChoices = Version != MachineRegionSourceVersion::Base;
+  const bool SelectedV4 =
+      Version == MachineRegionSourceVersion::ChoiceV4 &&
+      Expected.UndefinedModel == SpecializationUndefinedModel::SelectedLowIR;
+  const bool ArchitecturalChoices =
+      Version != MachineRegionSourceVersion::Base && !SelectedV4;
   const bool PageGlobal = Version == MachineRegionSourceVersion::ChoiceV3;
+  const bool MXCSR = Version == MachineRegionSourceVersion::ChoiceV4;
   const bool SegmentedMemory =
-      Version == MachineRegionSourceVersion::ChoiceV2 || PageGlobal;
+      Version == MachineRegionSourceVersion::ChoiceV2 || PageGlobal || MXCSR;
   const auto Model = ArchitecturalChoices
                          ? SpecializationUndefinedModel::FreshScalarV1
                          : SpecializationUndefinedModel::SelectedLowIR;
   if (Expected.X64MachineExits.empty() || Expected.UndefinedModel != Model ||
       Expected.X64FlagsProfile !=
-          (PageGlobal ? InterpreterMachineStateProfile::KernelX64NoFaultV1
-                      : InterpreterMachineStateProfile::UserX64NoFaultV1) ||
+          ((PageGlobal || MXCSR)
+               ? InterpreterMachineStateProfile::KernelX64NoFaultV1
+               : InterpreterMachineStateProfile::UserX64NoFaultV1) ||
       (!SegmentedMemory &&
        (Expected.X64SegmentedReads || Expected.X64SegmentedWrites)) ||
       Expected.X64LegacyGSState || Expected.X64CR8State ||
-      Expected.X64CR4PGEState != PageGlobal || Expected.X64MXCSRMask ||
-      Expected.EntryReturnSlot || !Expected.X64CodeRegions.empty() ||
-      !Expected.X64ImportBindings.empty() ||
+      Expected.X64CR4PGEState != PageGlobal ||
+      Expected.X64MXCSRMask.has_value() != MXCSR ||
+      (Expected.EntryReturnSlot && !MXCSR) ||
       !Expected.X64TerminalImports.empty() ||
-      !Expected.X64ReturningCalls.empty() || !Result.ReturningCalls.empty())
+      (SourceOptions.ReturningCallEffectV1 && !MXCSR) ||
+      (!SourceOptions.ReturningCallEffectV1 &&
+       (!Expected.X64ReturningCalls.empty() || !Result.ReturningCalls.empty())))
     return invalid("unsupported machine-region source environment");
   for (const auto &Exit : Expected.X64MachineExits)
     if (Exit.Kind == SpecializationX64MachineExitKind::Trap &&
@@ -1832,23 +2009,47 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
       return invalid("machine-region source cannot supply trap continuation");
   if (auto Error = validateSpecializationRawEnvironment(Result, Expected))
     return std::move(Error);
-  if (!Result.RawEnvironment || Result.ExternalExits.empty())
+  if (!Result.RawEnvironment ||
+      (Result.ExternalExits.empty() && !Expected.EntryReturnSlot))
     return invalid("machine-region source requires authenticated exits");
   MachineRegionSourcePlan Plan;
   Plan.ArchitecturalChoices = ArchitecturalChoices;
+  Plan.BoundOperations = Version != MachineRegionSourceVersion::Base;
+  Plan.ReturningCallEffect = SourceOptions.ReturningCallEffectV1;
   if (!Expected.EntryFrameExcludedObjects.empty() ||
-      !Expected.EntryFrameLoadedObjects.empty())
-    Plan.EntryObjects = &Expected;
+      !Expected.EntryFrameLoadedObjects.empty() ||
+      (Expected.EntryFrameBounds &&
+       !Expected.EntryFrameBounds->ExcludedAddressRanges.empty()))
+    Plan.EntryDomain = &Expected;
   if (SegmentedMemory)
     Plan.SegmentedMemory = &Expected;
   if (PageGlobal)
     Plan.PageGlobal = &Expected;
+  if (MXCSR)
+    Plan.MXCSR = &Expected;
   Plan.MaxChoiceSourceOperations = SourceOptions.MaxChoiceSourceOperations;
   for (const auto &Origin : Result.Origins) {
     const auto [At, Inserted] = Plan.NativeAddresses.emplace(
         Origin.ResidualAddress, Origin.NativeInstruction.Address);
     if (!Inserted && At->second != Origin.NativeInstruction.Address)
       return invalid("machine region has conflicting original addresses");
+    if (Expected.EntryReturnSlot &&
+        Origin.NativeInstruction.Control == LowInstructionControl::Return &&
+        Origin.NativeInstruction.ControlFlags ==
+            LowInstructionControlFlag::Return &&
+        Origin.NativeInstruction.Immediate.value_or(0) == 0)
+      Plan.OuterReturns.insert(Origin.ResidualAddress);
+  }
+  if (SourceOptions.ReturningCallEffectV1) {
+    for (const auto &Block : Result.Residual.Blocks)
+      if (Block.StartAddr <= kX64ReturningCallEffectSourceAddress &&
+          kX64ReturningCallEffectSourceAddress < Block.EndAddr)
+        return invalid("returning-call source callee overlaps residual code");
+    for (const auto &Call : Result.ReturningCalls)
+      if (!Plan.ReturningCalls
+               .emplace(Call.ResidualAddress, Call.Original.Origin.Address)
+               .second)
+        return invalid("duplicate returning-call source occurrence");
   }
   for (const auto &Exit : Result.ExternalExits) {
     if (!Exit.MachineExit)
@@ -1883,7 +2084,17 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     return Source.takeError();
   InterpreterMachineRegionSource Wrapped{std::move(*Source),
                                          *Result.RawEnvironment};
-  if (PageGlobal) {
+  if (SourceOptions.ReturningCallEffectV1 && !Result.ReturningCalls.empty()) {
+    auto ABI = x64ReturningCallEffectSourceABI(SourceFormat);
+    if (!ABI)
+      return ABI.takeError();
+    Wrapped.ReturningCallEffectABI = std::move(*ABI);
+    Wrapped.ReturningCalls = Result.ReturningCalls;
+  }
+  if (MXCSR) {
+    Wrapped.StateABI = "x64-machine-region-choice-state-v4";
+    Wrapped.StateBytes = sizeof(InterpreterMachineRegionChoiceStateX64V4);
+  } else if (PageGlobal) {
     Wrapped.StateABI = "x64-machine-region-choice-state-v3";
     Wrapped.StateBytes = sizeof(InterpreterMachineRegionChoiceStateX64V3);
   } else if (SegmentedMemory) {
@@ -1893,6 +2104,10 @@ static llvm::Expected<InterpreterMachineRegionSource> wrapMachineRegionSource(
     Wrapped.StateABI = "x64-machine-region-choice-state-v1";
     Wrapped.StateBytes = sizeof(InterpreterMachineRegionChoiceStateX64V1);
   }
+  if (SelectedV4)
+    Wrapped.StateABI += "-selected-lowir";
+  if (Wrapped.ReturningCallEffectABI)
+    Wrapped.StateABI += "-returning-call-effect-v1";
   return Wrapped;
 }
 
@@ -1930,6 +2145,15 @@ wrapInterpreterMachineRegionChoiceSourceX64V3(
     BinaryFormat SourceFormat) {
   return wrapMachineRegionSource(Result, Expected, SourceOptions, SourceFormat,
                                  MachineRegionSourceVersion::ChoiceV3);
+}
+
+llvm::Expected<InterpreterMachineRegionSource>
+wrapInterpreterMachineRegionChoiceSourceX64V4(
+    const SpecializationResult &Result, const SpecializationOptions &Expected,
+    const InterpreterMachineRegionSourceOptions &SourceOptions,
+    BinaryFormat SourceFormat) {
+  return wrapMachineRegionSource(Result, Expected, SourceOptions, SourceFormat,
+                                 MachineRegionSourceVersion::ChoiceV4);
 }
 
 llvm::Expected<InterpreterMachineSource>

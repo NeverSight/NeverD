@@ -815,6 +815,27 @@ TEST(SymState, ForkedClobbersShareDeferredOverlappingScalarInputs) {
   }
 }
 
+TEST(SymState, RetainedPrefixAndSharedUnknownTailKeepTheirByteOrder) {
+  for (const auto Order : {llvm::endianness::little, llvm::endianness::big}) {
+    SymContext C;
+    SymState State(C, Order);
+    State.clobberRegistersExcept({});
+    auto Sibling = State;
+    // Only the sibling has read these bytes since both states were clobbered.
+    const auto Tail = Sibling.read(SymSpace::Register, 22, 2);
+    const auto Prefix = C.mkVar("prefix", 16);
+    State.write(SymSpace::Register, 16, Prefix);
+    const auto Word = State.read(SymSpace::Register, 16, 8);
+    const auto Gap = Sibling.read(SymSpace::Register, 18, 4);
+    ASSERT_TRUE(C.isVar(Gap));
+    const auto Expected = Order == llvm::endianness::little
+                              ? C.mkConcat({Tail, Gap, Prefix})
+                              : C.mkConcat({Prefix, Gap, Tail});
+    EXPECT_EQ(Word, Expected);
+    EXPECT_EQ(State.read(SymSpace::Register, 16, 8), Expected);
+  }
+}
+
 TEST(SymState, StateMergeComparesByteValuesAcrossDifferentScalarViews) {
   for (auto Order : {llvm::endianness::little, llvm::endianness::big}) {
     for (auto Space : {SymSpace::Register, SymSpace::Temporary}) {

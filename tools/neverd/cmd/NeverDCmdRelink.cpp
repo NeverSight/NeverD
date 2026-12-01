@@ -5,7 +5,9 @@
 //===----------------------------------------------------------------------===//
 
 #include "../NeverDCLI.h"
+#include "../ResourceLimits.h"
 
+#include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/support/AtomicOutput.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/FilePath.h"
@@ -15,15 +17,20 @@
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
+#include <cinttypes>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 using namespace llvm;
@@ -37,6 +44,7 @@ namespace fs = std::filesystem;
 struct LinkManifest {
   std::vector<std::string> Objects;
   std::string Original, Replacement, Function, Layout, SectionLayout, Section;
+  std::optional<uint64_t> LinuxPageSize;
 };
 
 Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
@@ -44,6 +52,55 @@ Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
   if (!Buffer)
     return createFileError(Path, Buffer.getError());
   return std::move(*Buffer);
+}
+
+struct InputELF {
+  std::unique_ptr<MemoryBuffer> Bytes;
+  fs::perms Permissions;
+};
+
+// A build can publish its next executable while LLD is running. Take the
+// bytes and permissions from the same open file before starting either link.
+Expected<InputELF> readInput(StringRef Path) {
+  auto File = sys::fs::openNativeFileForRead(Path);
+  if (!File)
+    return createFileError(Path, File.takeError());
+  scope_exit Close([&] { sys::fs::closeFile(*File); });
+  sys::fs::file_status Status;
+  if (auto EC = sys::fs::status(*File, Status))
+    return createFileError(Path, EC);
+  SmallString<sys::fs::DefaultReadChunkSize> Bytes;
+  if (Error E = sys::fs::readNativeFileToEOF(*File, Bytes))
+    return createFileError(Path, std::move(E));
+  // Release stream capacity before staging the objects and reading the product.
+  auto Buffer = MemoryBuffer::getMemBufferCopy(Bytes, Path);
+  if (!Buffer)
+    return createFileError(Path,
+                           std::make_error_code(std::errc::not_enough_memory));
+  return InputELF{std::move(Buffer),
+                  static_cast<fs::perms>(Status.permissions())};
+}
+
+Error verifyBaseline(StringRef Path, StringRef Remaining) {
+  auto File = sys::fs::openNativeFileForRead(Path);
+  if (!File)
+    return createFileError(Path, File.takeError());
+  scope_exit Close([&] { sys::fs::closeFile(*File); });
+  std::array<char, sys::fs::DefaultReadChunkSize> Chunk;
+  while (true) {
+    auto Count = sys::fs::readNativeFile(*File, Chunk);
+    if (!Count)
+      return createFileError(Path, Count.takeError());
+    if (!*Count) {
+      if (Remaining.empty())
+        return Error::success();
+      break;
+    }
+    if (!Remaining.consume_front(StringRef(Chunk.data(), *Count)))
+      break;
+  }
+  return createStringError(
+      "original objects and layout do not reproduce the input ELF");
 }
 
 Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
@@ -63,6 +120,16 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
       (!Inplace && (!Fields.map("sectionLayout", M.SectionLayout) ||
                     !Fields.map("section", M.Section))))
     return createFileError(Path, Root.getError());
+  if (const auto *Page = Value->getAsObject()->get("linuxPageSize")) {
+    // The MIPS Linux configurations include the R8000 and Octeon page sizes.
+    static constexpr uint64_t PageSizes[] = {4096, 8192, 16384, 32768, 65536};
+    M.LinuxPageSize = Page->getAsUINT64();
+    if (!M.LinuxPageSize || !llvm::is_contained(PageSizes, *M.LinuxPageSize))
+      return createFileError(
+          Path,
+          createStringError(
+              "linuxPageSize must be 4096, 8192, 16384, 32768 or 65536 bytes"));
+  }
   const auto ValidName = [](StringRef S) {
     return !S.empty() && !S.contains('\0');
   };
@@ -149,13 +216,26 @@ struct LoadSegment {
   }
 };
 
+struct LoadLayout {
+  std::vector<LoadSegment> Segments;
+  bool MapsLinuxProgramHeaders = false;
+};
+
 template <typename ELFT>
-Expected<std::vector<LoadSegment>>
-loadSegments(const ELFObjectFile<ELFT> &Obj) {
-  auto Headers = Obj.getELFFile().program_headers();
+Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
+                                std::optional<uint64_t> LinuxPageSize) {
+  const auto &File = Obj.getELFFile();
+  const auto &Header = File.getHeader();
+  // Linux uses the count in the ELF header, including non-PT_LOAD entries.
+  const uint64_t HeaderBytes = Header.e_phnum * sizeof(typename ELFT::Phdr);
+  if (LinuxPageSize && HeaderBytes > *LinuxPageSize)
+    return createStringError(
+        "ELF program header table exceeds linuxPageSize=%" PRIu64,
+        *LinuxPageSize);
+  auto Headers = File.program_headers();
   if (!Headers)
     return Headers.takeError();
-  std::vector<LoadSegment> Segments;
+  LoadLayout Layout;
   for (const auto &P : *Headers) {
     if (P.p_type == ELF::PT_INTERP || P.p_type == ELF::PT_DYNAMIC)
       return createStringError("relink requires a static ELF");
@@ -164,25 +244,73 @@ loadSegments(const ELFObjectFile<ELFT> &Obj) {
     if (P.p_filesz > P.p_memsz ||
         !rangeInBounds(P.p_offset, P.p_filesz, Obj.getData().size()))
       return createStringError("invalid ELF load segment");
-    Segments.push_back({P.p_offset, P.p_vaddr, P.p_paddr, P.p_filesz, P.p_memsz,
-                        P.p_align, P.p_flags});
+    if (LinuxPageSize && Header.e_phoff >= P.p_offset) {
+      const uint64_t Offset = Header.e_phoff - P.p_offset;
+      // Linux 6.1 and later use the last load covering AT_PHDR's first byte.
+      if (Offset < P.p_filesz)
+        Layout.MapsLinuxProgramHeaders =
+            (P.p_flags & ELF::PF_R) &&
+            rangeInBounds(Offset, HeaderBytes, P.p_filesz);
+    }
+    Layout.Segments.push_back({P.p_offset, P.p_vaddr, P.p_paddr, P.p_filesz,
+                               P.p_memsz, P.p_align, P.p_flags});
   }
-  return Segments;
+  return Layout;
 }
 
-Expected<std::vector<LoadSegment>> loadSegments(const ELFObjectFileBase &Obj) {
+Expected<LoadLayout> loadLayout(const ELFObjectFileBase &Obj,
+                                std::optional<uint64_t> LinuxPageSize) {
   if (const auto *O = dyn_cast<ELF32LEObjectFile>(&Obj))
-    return loadSegments(*O);
+    return loadLayout(*O, LinuxPageSize);
   if (const auto *O = dyn_cast<ELF32BEObjectFile>(&Obj))
-    return loadSegments(*O);
+    return loadLayout(*O, LinuxPageSize);
   if (const auto *O = dyn_cast<ELF64LEObjectFile>(&Obj))
-    return loadSegments(*O);
-  return loadSegments(cast<ELF64BEObjectFile>(Obj));
+    return loadLayout(*O, LinuxPageSize);
+  return loadLayout(cast<ELF64BEObjectFile>(Obj), LinuxPageSize);
+}
+
+Error verifyLinuxLoadPages(ArrayRef<LoadSegment> Loads, uint64_t PageSize,
+                           uint64_t MaxAddress) {
+  const uint64_t Mask = PageSize - 1;
+  const LoadSegment *Last = nullptr;
+  uint64_t PreviousLastByte = 0;
+  for (const LoadSegment &S : Loads) {
+    const uint64_t PageOffset = S.Address & Mask;
+    // Linux 4.19 and 6.1 include the leading page fragment in mmap even for
+    // pure BSS. The manifest specifies a page size across kernel versions.
+    if (!S.MemorySize && !PageOffset)
+      continue;
+    if ((S.FileSize || PageOffset) && (S.Offset & Mask) != PageOffset)
+      return createStringError("PT_LOAD at %#" PRIx64 " has incongruent file "
+                               "offset %#" PRIx64 " for linuxPageSize=%" PRIu64,
+                               S.Address, S.Offset, PageSize);
+    const uint64_t LastOffset = S.MemorySize ? S.MemorySize - 1 : 0;
+    if (!rangeInBounds(S.Address, LastOffset, MaxAddress))
+      return createStringError("PT_LOAD exceeds the ELF address width");
+    // Program headers for loadable segments are in virtual address order.
+    if (Last && (S.Address & ~Mask) <= PreviousLastByte)
+      return createStringError("PT_LOAD pages overlap or are out of address "
+                               "order at %#" PRIx64
+                               " for linuxPageSize=%" PRIu64,
+                               S.Address, PageSize);
+    PreviousLastByte = S.Address + LastOffset;
+    Last = &S;
+  }
+  // Linux 4.19 and 6.1 must clear the last partial file page when BSS
+  // follows it. LLD omits empty PT_LOADs from the reproduced image.
+  if (Last && Last->FileSize < Last->MemorySize && !(Last->Flags & ELF::PF_W)) {
+    const uint64_t FileEnd = Last->Address + Last->FileSize;
+    if (FileEnd & Mask)
+      return createStringError("read-only final PT_LOAD has a partial BSS page "
+                               "at %#" PRIx64 " for linuxPageSize=%" PRIu64,
+                               FileEnd, PageSize);
+  }
+  return Error::success();
 }
 
 struct LinkedImage {
   FunctionRange Function;
-  std::vector<LoadSegment> Loads;
+  LoadLayout Layout;
   std::optional<StringRef> ABIFlags;
   uint64_t Entry;
   SmallVector<StringRef> EntrySymbols;
@@ -191,18 +319,25 @@ struct LinkedImage {
   bool LittleEndian;
 };
 
-Expected<LinkedImage> inspect(MemoryBufferRef Buffer, StringRef Function) {
+Expected<LinkedImage> inspect(MemoryBufferRef Buffer, const LinkManifest &M) {
   auto Obj = mipsObject(Buffer, ELF::ET_EXEC);
   if (!Obj)
     return Obj.takeError();
   const auto &O = cast<ELFObjectFileBase>(**Obj);
-  auto F = findFunction(O, Function);
+  auto F = findFunction(O, M.Function);
   if (!F)
     return F.takeError();
-  auto Loads = loadSegments(O);
-  if (!Loads)
-    return Loads.takeError();
-  if (llvm::none_of(*Loads, [&](const LoadSegment &Seg) {
+  auto Layout = loadLayout(O, M.LinuxPageSize);
+  if (!Layout)
+    return Layout.takeError();
+  const auto &Loads = Layout->Segments;
+  if (M.LinuxPageSize) {
+    const uint64_t MaxAddress =
+        O.getBytesInAddress() == 4 ? UINT32_MAX : UINT64_MAX;
+    if (Error E = verifyLinuxLoadPages(Loads, *M.LinuxPageSize, MaxAddress))
+      return std::move(E);
+  }
+  if (llvm::none_of(Loads, [&](const LoadSegment &Seg) {
         return Seg.containsExecutableBytes(F->Address, F->Size) &&
                F->Address - Seg.Address + Seg.Offset == F->Offset;
       }))
@@ -221,7 +356,7 @@ Expected<LinkedImage> inspect(MemoryBufferRef Buffer, StringRef Function) {
     return Entry.takeError();
   // Bit zero selects the MIPS instruction mode and is not part of the VA.
   const uint64_t EntryAddress = *Entry & ~uint64_t{1};
-  if (llvm::none_of(*Loads, [&](const LoadSegment &Seg) {
+  if (llvm::none_of(Loads, [&](const LoadSegment &Seg) {
         return Seg.containsExecutableBytes(EntryAddress, 1);
       }))
     return createStringError(
@@ -250,7 +385,7 @@ Expected<LinkedImage> inspect(MemoryBufferRef Buffer, StringRef Function) {
       EntrySymbols.push_back(*Name);
   }
   return LinkedImage{std::move(*F),
-                     std::move(*Loads),
+                     std::move(*Layout),
                      ABIFlags,
                      *Entry,
                      std::move(EntrySymbols),
@@ -270,6 +405,9 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
       Old.ABIVersion != New.ABIVersion ||
       Old.Function.Other != New.Function.Other)
     return createStringError("relink changed the MIPS target or function ABI");
+  if (Old.Layout.MapsLinuxProgramHeaders && !New.Layout.MapsLinuxProgramHeaders)
+    return createStringError(
+        "relink removed the readable Linux AT_PHDR mapping");
   const auto &A = Old.Function;
   const auto &B = New.Function;
   if (!Inplace) {
@@ -295,9 +433,9 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
       B.Offset != A.Offset || B.Size > A.Size)
     return createStringError(
         "inplace function does not fit its original range");
-  if (Old.Entry != New.Entry || Old.Loads != New.Loads)
+  if (Old.Entry != New.Entry || Old.Layout.Segments != New.Layout.Segments)
     return createStringError("inplace relink changed the entry or load layout");
-  for (const auto &Seg : Old.Loads) {
+  for (const auto &Seg : Old.Layout.Segments) {
     // Compare both sides of the original function extent in every mapping.
     const uint64_t End = Seg.Offset + Seg.FileSize;
     const uint64_t Before = std::clamp(A.Offset, Seg.Offset, End);
@@ -315,7 +453,7 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
   return Error::success();
 }
 
-Error checkObject(StringRef Path, StringRef Function) {
+Expected<size_t> checkedObjectSize(StringRef Path, StringRef Function) {
   auto Buffer = readFile(Path);
   if (!Buffer)
     return Buffer.takeError();
@@ -327,20 +465,83 @@ Error checkObject(StringRef Path, StringRef Function) {
     if (!F)
       return createFileError(Path, F.takeError());
   }
-  return Error::success();
+  return (*Buffer)->getBufferSize();
+}
+
+Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
+  if (Option.empty())
+    return createStringError("--" + Option.ArgStr +
+                             " requires an ELF linker executable");
+  auto Path = sys::findProgramByName(Option);
+  if (!Path)
+    return createFileError(Option, Path.getError());
+  SmallString<128> Absolute(*Path);
+  if (auto EC = sys::fs::make_absolute(Absolute))
+    return createFileError(*Path, EC);
+  return std::string(Absolute);
 }
 
 Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
-                const std::vector<std::string> &Objects) {
+                const std::vector<std::string> &Objects, StringRef Directory,
+                size_t WorkBytes) {
   SmallVector<StringRef> Args{Driver, "-static", "-T", Layout, "-o", Output};
+  // On small native links, starting LLD's worker pool costs more than it saves.
+  // Keep the original argument contract for other driver names.
+  const StringRef Name = sys::path::filename(Driver);
+  if (Objects.size() <= limits::cli::kRelinkSerialObjects &&
+      WorkBytes <= limits::cli::kRelinkSerialBytes &&
+      (Name == "ld.lld" || Name.equals_insensitive("ld.lld.exe")))
+    Args.push_back("--threads=1");
   llvm::append_range(Args, Objects);
+  // This CLI command runs one linker synchronously. LLD matches script
+  // selectors against the spelling of each object argument.
+  SmallString<128> Previous;
+  if (auto EC = sys::fs::current_path(Previous))
+    return errorCodeToError(EC);
+  if (auto EC = sys::fs::set_current_path(Directory))
+    return createFileError(Directory, EC);
   std::string Detail;
   int Status =
       sys::ExecuteAndWait(Driver, Args, std::nullopt, {}, 0, 0, &Detail);
+  if (auto EC = sys::fs::set_current_path(Previous))
+    return createFileError(Previous, EC);
   if (Status)
     return createStringError("ELF linker exited with status %d: %s", Status,
                              Detail.c_str());
   return Error::success();
+}
+
+Expected<fs::path> linkDirectory(const fs::path &Work, const fs::path &Base,
+                                 const std::vector<std::string> &Objects) {
+  // A relative input may live above the manifest, for example ../lib/a.o.
+  // Give those paths enough parents inside the private copy of the inputs.
+  size_t Parents = 0;
+  for (const std::string &Name : Objects) {
+    if (!StringRef(Name).contains(".."))
+      continue;
+    const fs::path Path = fs::u8path(Name).lexically_normal();
+    if (!Path.has_root_path())
+      Parents = std::max(Parents, size_t(std::count(Path.begin(), Path.end(),
+                                                    fs::path(".."))));
+  }
+  fs::path Directory = Work / "inputs";
+  if (!Parents)
+    return Directory;
+  std::error_code EC;
+  fs::path Ancestor = fs::canonical(Base.empty() ? fs::path(".") : Base, EC);
+  if (EC)
+    return createFileError(pathToUTF8(Base), EC);
+  // Use the actual ancestor names so a sibling and the current directory
+  // still name different files when both contain a unit.o.
+  SmallVector<fs::path, 4> Components;
+  for (size_t I = 0; I != Parents; ++I) {
+    Components.push_back(Ancestor.has_relative_path() ? Ancestor.filename()
+                                                      : fs::path("_"));
+    Ancestor = Ancestor.parent_path();
+  }
+  for (const fs::path &Component : llvm::reverse(Components))
+    Directory /= Component;
+  return Directory;
 }
 
 Error publish(StringRef Bytes, StringRef Output, fs::perms Permissions) {
@@ -365,15 +566,24 @@ Error relink(StringRef Output) {
   auto M = readManifest(PatchRelink, Inplace);
   if (!M)
     return M.takeError();
-  if (PatchLinkerPath.empty())
-    return createStringError("--linker-path requires an ELF linker executable");
-  auto Driver = sys::findProgramByName(PatchLinkerPath);
+  auto Driver = resolveLinker(PatchLinkerPath);
   if (!Driver)
-    return createFileError(PatchLinkerPath, Driver.getError());
-  auto Input = readFile(InputFile);
-  if (!Input)
-    return Input.takeError();
-  auto Old = inspect(**Input, M->Function);
+    return Driver.takeError();
+  std::optional<std::string> OriginalDriver;
+  if (PatchOriginalLinkerPath.getNumOccurrences()) {
+    auto Path = resolveLinker(PatchOriginalLinkerPath);
+    if (!Path)
+      return Path.takeError();
+    OriginalDriver.emplace(std::move(*Path));
+  }
+  auto SourceELF = readInput(InputFile);
+  if (!SourceELF)
+    return SourceELF.takeError();
+  const MemoryBuffer &Input = *SourceELF->Bytes;
+  // Apply the same structural and ISA/ABI checks as an ordinary ELF load.
+  if (Error E = ELFLoader().validateBuffer(Input.getMemBufferRef()))
+    return createFileError(InputFile, std::move(E));
+  auto Old = inspect(Input, *M);
   if (!Old)
     return createFileError(InputFile, Old.takeError());
 
@@ -381,6 +591,8 @@ Error relink(StringRef Output) {
   if (auto EC = sys::fs::createUniqueDirectory("neverd-relink", Temp))
     return errorCodeToError(EC);
   scope_exit Cleanup([&] { sys::fs::remove_directories(Temp); });
+  if (auto EC = sys::fs::make_absolute(Temp))
+    return createFileError(Temp, EC);
   const fs::path Work = fs::u8path(Temp.str().str());
   const fs::path Base = fs::u8path(PatchRelink.getValue()).parent_path();
   const auto Source = [&](StringRef P) { return Base / fs::u8path(P.str()); };
@@ -388,71 +600,98 @@ Error relink(StringRef Output) {
   const std::string Candidate = pathToUTF8(Work / "image.elf");
   if (Error E = copyInput(Source(M->Layout), Work / "layout.ld"))
     return E;
+  auto Inputs = linkDirectory(Work, Base, M->Objects);
+  if (!Inputs)
+    return Inputs.takeError();
+  const fs::path &Directory = *Inputs;
+  std::error_code EC;
+  fs::create_directories(Directory, EC);
+  if (EC)
+    return createFileError(pathToUTF8(Directory), EC);
   std::vector<std::string> Objects;
   fs::path Selected;
+  size_t OtherBytes = 0, OriginalBytes = 0;
   for (const std::string &Name : M->Objects) {
-    // Preserve input basenames when a layout uses file-specific selectors.
-    const fs::path Dir = Work / std::to_string(Objects.size());
-    if (auto EC = sys::fs::create_directory(pathToUTF8(Dir)))
-      return errorCodeToError(EC);
-    const fs::path Staged = Dir / Source(Name).filename();
+    const fs::path Path = fs::u8path(Name);
+    fs::path Staged = Directory / Path;
+    std::string Argument = Name;
+    // Keep absolute inputs, option-like filenames and repeated aliases in
+    // distinct private slots. Substitution applies to one manifest entry.
+    if (Path.has_root_path() || Name.front() == '-' || Name.front() == '@' ||
+        sys::fs::exists(pathToUTF8(Staged))) {
+      Staged = Work / std::to_string(Objects.size()) / Path.filename();
+      Argument = pathToUTF8(Staged);
+    }
+    if (Staged.parent_path() != Directory) {
+      fs::create_directories(Staged.parent_path(), EC);
+      if (EC)
+        return createFileError(pathToUTF8(Staged.parent_path()), EC);
+    }
     if (Error E = copyInput(Source(Name), Staged))
       return E;
-    Objects.push_back(pathToUTF8(Staged));
+    Objects.push_back(std::move(Argument));
     const bool IsSelected = Name == M->Original;
-    if (Error E = checkObject(Objects.back(), IsSelected ? M->Function : ""))
-      return E;
-    if (IsSelected)
+    auto Size =
+        checkedObjectSize(pathToUTF8(Staged), IsSelected ? M->Function : "");
+    if (!Size)
+      return Size.takeError();
+    if (IsSelected) {
       Selected = Staged;
+      OriginalBytes = *Size;
+    } else {
+      OtherBytes = SaturatingAdd(OtherBytes, *Size);
+    }
   }
-  if (Error E = linkImage(*Driver, Layout, Candidate, Objects))
+  const auto Link = [&](StringRef Linker, size_t SelectedBytes) {
+    const size_t WorkBytes = std::max(Input.getBufferSize(),
+                                      SaturatingAdd(OtherBytes, SelectedBytes));
+    return linkImage(Linker, Layout, Candidate, Objects, pathToUTF8(Directory),
+                     WorkBytes);
+  };
+  if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;
-  auto Baseline = readFile(Candidate);
-  if (!Baseline)
-    return Baseline.takeError();
-  if ((*Baseline)->getBuffer() != (*Input)->getBuffer())
-    return createStringError(
-        "original objects and layout do not reproduce the input ELF");
-  Baseline->reset();
+  if (Error E = verifyBaseline(Candidate, Input.getBuffer()))
+    return E;
+  // A successful replacement link must create its own output at this path.
+  if (auto EC = sys::fs::remove(Candidate))
+    return createFileError(Candidate, EC);
 
   if (Error E = copyInput(Source(M->Replacement), Selected))
     return E;
-  if (Error E = checkObject(pathToUTF8(Selected), M->Function))
-    return E;
+  auto ReplacementBytes = checkedObjectSize(pathToUTF8(Selected), M->Function);
+  if (!ReplacementBytes)
+    return ReplacementBytes.takeError();
   if (!Inplace)
     if (Error E = copyInput(Source(M->SectionLayout), Work / "layout.ld"))
       return E;
-  if (Error E = linkImage(*Driver, Layout, Candidate, Objects))
+  if (Error E = Link(*Driver, *ReplacementBytes))
     return E;
   auto Product = readFile(Candidate);
   if (!Product)
     return Product.takeError();
-  auto New = inspect(**Product, M->Function);
+  auto New = inspect(**Product, *M);
   if (!New)
     return New.takeError();
-  if (Error E = verifyProduct(*Old, *New, (*Input)->getBuffer(),
+  if (Error E = verifyProduct(*Old, *New, Input.getBuffer(),
                               (*Product)->getBuffer(), *M, Inplace))
     return E;
-  std::error_code EC;
-  const auto Perms =
-      fs::status(fs::u8path(InputFile.getValue()), EC).permissions();
-  if (EC)
-    return createFileError(InputFile, EC);
-  return publish((*Product)->getBuffer(), Output, Perms);
+  return publish((*Product)->getBuffer(), Output, SourceELF->Permissions);
 }
 
 } // namespace
 
-int runRelinkPatch(StringRef Output) {
+int runRelinkPatch() {
   for (const auto &[Name, Opt] : cl::getRegisteredOptions(PatchCmd)) {
     if (Opt->getNumOccurrences() && Opt != &InputFile && Opt != &OutputFile &&
-        Opt != &PatchRelink && Opt != &PatchLinkerPath && Opt != &PatchStrat &&
+        Opt != &PatchRelink && Opt != &PatchLinkerPath &&
+        Opt != &PatchOriginalLinkerPath && Opt != &PatchStrat &&
         Opt != &Verbose) {
       WithColor::error() << "--relink cannot be combined with --" << Name
                          << "\n";
       return 1;
     }
   }
+  const std::string Output = patchOutputPath();
   if (Error E = relink(Output)) {
     WithColor::error() << toString(std::move(E)) << "\n";
     return 1;

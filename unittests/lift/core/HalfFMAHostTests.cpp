@@ -7,6 +7,7 @@
 /// The test-only host provider must match APFloat after exactly one rounding.
 //===----------------------------------------------------------------------===//
 
+#include "../../HostCompiler.h"
 #include "NeverDLiftFixture.h"
 
 #include "llvm/ADT/APFloat.h"
@@ -66,9 +67,11 @@ int main(void) {
   const auto Program = tmpFile("half-fma-host.exe");
   for (const char *Level : {"-O0", "-O2"}) {
     SCOPED_TRACE(Level);
-    const auto Built = exec(NEVERD_TEST_CLANG,
-                            {"-std=gnu11", Level, CFile.string(),
-                             Provider.string(), "-lm", "-o", Program.string()});
+    std::vector<std::string> LinkArgs{"-std=gnu11",   Level,
+                                      CFile.string(), Provider.string(),
+                                      "-o",           Program.string()};
+    neverd::test::appendHostCLinkFlags(LinkArgs, /*LinkMath=*/true);
+    const auto Built = exec(NEVERD_TEST_CLANG, LinkArgs);
     ASSERT_EQ(Built.exitCode, 0) << Built.err;
     const auto Executed = exec(Program.string(), {});
     EXPECT_EQ(Executed.exitCode, 0) << Executed.err;

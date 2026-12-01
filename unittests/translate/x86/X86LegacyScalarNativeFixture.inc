@@ -64,7 +64,8 @@ protected:
                uint32_t HighDividend = 0x22334455,
                uint32_t InstructionPC = Code,
                std::optional<std::array<uint32_t, 8>> InputRegisters = {},
-               std::function<void(kvm_sregs &, kvm_regs &)> Configure = {}) {
+               std::function<void(kvm_sregs &, kvm_regs &)> Configure = {},
+               const std::function<void(X86PagedMemory &)> &CheckMemory = {}) {
     using namespace neverd;
     SCOPED_TRACE(testing::Message()
                  << "code32=" << Code32 << " stack32=" << Stack32
@@ -547,6 +548,8 @@ protected:
         EXPECT_EQ(get(Begin + I, 1), Got.Value) << std::hex << Begin + I;
       }
     }
+    if (CheckMemory)
+      CheckMemory(*Memory);
     if (!KnownPortBatchRestart)
       ++Comparisons;
   }

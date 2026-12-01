@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: b7c405e65c30bcea36d093eedd43e2a855fc9e01a4e2ca89055a252a0ed3d523 -->
+<!-- i18n-source: 667e84d127aa07db15acd38278d66a7f80201e7ba9ec1ac592968237266dfffc -->
 
 <div align="center">
 
@@ -68,8 +68,8 @@ Les cibles ELF entières expérimentales prennent en charge la traduction strict
 
 | Cible | Profils ELF vérifiés |
 |---|---|
-| RISC-V | RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) petit-boutistes. Les informations ELF déterminent les extensions M, A et C entière ou les extensions individuelles Zmmul, Zaamo, Zalrsc et Zca. L’attribut ISA du fichier ELF active également Zba 1.0, Zbb 1.0, Zbs 1.0 et Zicond 1.0. Zicntr 2.0 prend en charge `rdcycle`, `rdtime` et `rdinstret`. RV32 permet aussi de lire les 32 bits de poids fort de chaque compteur. Zbkb 1.0 prend en charge `pack`, `packh` et, sur RV64, `packw`. Les deux largeurs prennent en charge `brev8`, et RV32 ajoute `zip` et `unzip`. |
-| PowerPC | PPC32 System V et PPC64 ELFv1/ELFv2 dans les deux ordres d’octets. PPC32 prend en charge les appels entre modules via la PLT sécurisée et la BSS-PLT classique. Les deux ABI PPC64 prennent en charge les appels entre modules via la PLT et les changements de TOC. ELFv1 utilise des descripteurs de fonction et ELFv2 prend en charge les points d’entrée globaux et locaux. Les opérations scalaires vérifiées couvrent la division signée et non signée, la multiplication qui renvoie le mot de poids fort du produit et la multiplication avec détection de dépassement, ainsi que leurs effets sur CR0 et XER. Sur PPC64, les instructions préfixées de POWER10 pour l’addition, le chargement et le stockage d’entiers sont également prises en charge. Les instructions VMX `vaddubm`, `vadduhm` et `vadduwm` additionnent des éléments non signés de 8, 16 et 32 bits respectivement, en ignorant la retenue finale de chaque élément. Les soustractions modulaires correspondantes sont `vsububm`, `vsubuhm` et `vsubuwm`. `vaddcuw` et `vsubcuw` renvoient la retenue de l’addition et de la soustraction pour chaque mot non signé. |
+| RISC-V | RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) petit-boutistes. Les informations ELF déterminent les extensions M, A et C entière ou les extensions individuelles Zmmul, Zaamo, Zalrsc et Zca. L’attribut ISA du fichier ELF active également Zba 1.0, Zbb 1.0, Zbs 1.0 et Zicond 1.0. Zicntr 2.0 prend en charge `rdcycle`, `rdtime` et `rdinstret`. RV32 permet aussi de lire les 32 bits de poids fort de chaque compteur. Zbkb 1.0 prend en charge `pack`, `packh` et, sur RV64, `packw`. Les deux largeurs prennent en charge `brev8`, et RV32 ajoute `zip` et `unzip`. Zbkb prend aussi en charge les opérations logiques et les rotations communes avec Zbb, dont `andn`, `orn`, `xnor`, `rev8` et les rotations de mots sur RV64. Zcb 1.0 ajoute des instructions compressées de chargement, de stockage et de calcul entier. |
+| PowerPC | PPC32 System V et PPC64 ELFv1/ELFv2 dans les deux ordres d’octets. PPC32 prend en charge les appels entre modules via la PLT sécurisée et la BSS-PLT classique. Les deux ABI PPC64 prennent en charge les appels entre modules via la PLT et les changements de TOC. ELFv1 utilise des descripteurs de fonction et ELFv2 prend en charge les points d’entrée globaux et locaux. Les opérations scalaires vérifiées couvrent la division signée et non signée, la multiplication qui renvoie le mot de poids fort du produit et la multiplication avec détection de dépassement, ainsi que leurs effets sur CR0 et XER. Sur PPC64, les instructions préfixées de POWER10 pour l’addition, le chargement et le stockage d’entiers sont également prises en charge. Les instructions VMX `vaddubm`, `vadduhm` et `vadduwm` additionnent des éléments non signés de 8, 16 et 32 bits respectivement, en ignorant la retenue finale de chaque élément. Les soustractions modulaires correspondantes sont `vsububm`, `vsubuhm` et `vsubuwm`. `vaddcuw` et `vsubcuw` renvoient la retenue de l’addition et de la soustraction pour chaque mot non signé. Les instructions logiques VMX comprennent `vand`, `vandc`, `vor`, `vxor`, `vnor`. VMX calcule aussi les minima et maxima élément par élément sur des octets, demi-mots et mots signés ou non signés. |
 
 La réécriture du code natif reste à implémenter pour ces profils. [Couverture de RISC-V et PowerPC (en anglais)](../riscv-powerpc.md)
 
@@ -211,7 +211,7 @@ La première configuration compile le fork LLVM localement (souvent 30–60 min)
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r12
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r24
 cmake --build build
 ```
 
@@ -227,19 +227,19 @@ Le paquet publié est choisi selon l'hôte qui exécute CMake :
 
 Chaque archive est vérifiée avec le condensat fixé dans `cmake/NeverDLLVMPrebuilt.cmake`, ou son fichier `.sha256` publié pour un tag non décrit par ces valeurs, avant extraction sous `~/.cache/neverd-llvm/<tag>/<arch>/` ou `NEVERD_LLVM_PREBUILT_CACHE_DIR`. Pour la version fixée par défaut, `BUILDINFO.txt` doit aussi nommer le commit exact du sous-module LLVM. Les builds de publication utilisent ccache sur macOS/Linux et sccache avec le cache GitHub Actions pour clang-cl sous Windows. Ces caches accélèrent seulement la reconstruction et ne sont jamais publiés comme artefacts.
 
-La révision par défaut est `neverd-llvm-v23.0.0-r12` : tag Git, cible de publication, commit source et trois condensats d’archives forment une référence source versionnée immuable. Les builds qui conservent l’ancien tag de base, `neverd-llvm-v23.0.0-r1`, `neverd-llvm-v23.0.0-r2`, `neverd-llvm-v23.0.0-r3`, `neverd-llvm-v23.0.0-r4`, `neverd-llvm-v23.0.0-r5`, `neverd-llvm-v23.0.0-r6`, `neverd-llvm-v23.0.0-r7`, `neverd-llvm-v23.0.0-r8`, `neverd-llvm-v23.0.0-r9`, `neverd-llvm-v23.0.0-r10` ou `neverd-llvm-v23.0.0-r11` migrent automatiquement vers `r12`, sauf surcharge explicite `NEVERD_LLVM_PREBUILT_SHA256`. Le workflow `Prebuilt LLVM Audit` se lance manuellement. Il appelle `scripts/audit_prebuilt_llvm_release.py` pour comparer cette référence à la publication GitHub actuelle et à chaque fichier de somme de contrôle.
+La révision par défaut est `neverd-llvm-v23.0.0-r24` : tag Git, cible de publication, commit source et trois condensats d’archives forment une référence source versionnée immuable. Les builds qui conservent l’ancien tag de base, `neverd-llvm-v23.0.0-r1`, `neverd-llvm-v23.0.0-r2`, `neverd-llvm-v23.0.0-r3`, `neverd-llvm-v23.0.0-r4`, `neverd-llvm-v23.0.0-r5`, `neverd-llvm-v23.0.0-r6`, `neverd-llvm-v23.0.0-r7`, `neverd-llvm-v23.0.0-r8`, `neverd-llvm-v23.0.0-r9`, `neverd-llvm-v23.0.0-r10`, `neverd-llvm-v23.0.0-r11`, `neverd-llvm-v23.0.0-r12`, `neverd-llvm-v23.0.0-r13`, `neverd-llvm-v23.0.0-r14`, `neverd-llvm-v23.0.0-r15`, `neverd-llvm-v23.0.0-r16`, `neverd-llvm-v23.0.0-r17`, `neverd-llvm-v23.0.0-r18`, `neverd-llvm-v23.0.0-r19`, `neverd-llvm-v23.0.0-r20`, `neverd-llvm-v23.0.0-r21`, `neverd-llvm-v23.0.0-r22` ou `neverd-llvm-v23.0.0-r23` migrent automatiquement vers `r24`, sauf surcharge explicite `NEVERD_LLVM_PREBUILT_SHA256`. Le workflow `Prebuilt LLVM Audit` se lance manuellement. Il appelle `scripts/audit_prebuilt_llvm_release.py` pour comparer cette référence à la publication GitHub actuelle et à chaque fichier de somme de contrôle.
 
-Si le fork LLVM change tout en annonçant `23.0.0`, publiez la révision de paquet suivante, `neverd-llvm-v23.0.0-r13`, puis `-r14`, sans écraser une publication existante ni inventer la version LLVM `23.0.1` :
+Si le fork LLVM change tout en annonçant `23.0.0`, publiez la révision de paquet suivante, `neverd-llvm-v23.0.0-r25`, puis `-r26`, sans écraser une publication existante ni inventer la version LLVM `23.0.1` :
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r13 \
+  -f release_tag=neverd-llvm-v23.0.0-r25 \
   -f overwrite_existing_assets=false
 ```
 
-Après réussite, mettez à jour ensemble le tag par défaut, le commit fixé et les trois condensats dans `cmake/NeverDLLVMPrebuilt.cmake`. Chaque révision du paquet utilise son propre répertoire de cache ; la révision par défaut actuelle se trouve sous `.cache/neverd-llvm/neverd-llvm-v23.0.0-r12`. Une archive périmée ou republiée échoue avant extraction. `overwrite_existing_assets` sert uniquement à la récupération historique et reste désactivé dans le workflow normal.
+Après réussite, mettez à jour ensemble le tag par défaut, le commit fixé et les trois condensats dans `cmake/NeverDLLVMPrebuilt.cmake`. Chaque révision du paquet utilise son propre répertoire de cache ; la révision par défaut actuelle se trouve sous `.cache/neverd-llvm/neverd-llvm-v23.0.0-r24`. Une archive périmée ou republiée échoue avant extraction. `overwrite_existing_assets` sert uniquement à la récupération historique et reste désactivé dans le workflow normal.
 
 **Artefacts**
 

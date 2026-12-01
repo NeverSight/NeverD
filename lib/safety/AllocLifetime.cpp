@@ -194,6 +194,11 @@ struct MemModel {
   llvm::DenseMap<int, llvm::DenseSet<int>> NormalPredecessors;
   llvm::DenseSet<int> BlocksWithDuplicateIncomingEdges;
   std::optional<PointerAliasFlow> AliasFlow;
+  // The reaching-read transfer visits operands in F's immutable ops and call
+  // arguments. Repeated visits can reuse a whole address query at that exact
+  // occurrence. The reaching writes still depend on the slot and read site.
+  mutable llvm::DenseMap<const MedVar *, std::optional<int64_t>> ReadOffsets;
+  mutable llvm::DenseMap<const MedVar *, bool> ReadFrameAliases;
   static constexpr unsigned MaxProofSteps =
       ::neverd::limits::safety::kAllocLifetimeMaxProofSteps;
 
@@ -786,18 +791,19 @@ struct MemModel {
   }
 
   detail::ReachingStackValues reachingRead(const MedBlock &B, int OpIdx,
-                                           const MedVar &Addr,
+                                           int64_t Offset,
                                            uint16_t Size) const {
-    if (Size == 0)
-      return {};
-    std::optional<int64_t> Off = stackOffsetThroughReloads(Addr);
-    if (!Off)
-      return {};
     auto Resolve = [&](const MedVar &V) {
-      return stackOffsetThroughReloads(V);
+      auto [It, New] = ReadOffsets.try_emplace(&V);
+      if (New)
+        It->second = stackOffsetThroughReloads(V);
+      return It->second;
     };
     auto MayBeFrame = [&](const MedVar &V) {
-      return mayBeStackAddressThroughReloads(V);
+      auto [It, New] = ReadFrameAliases.try_emplace(&V);
+      if (New)
+        It->second = mayBeStackAddressThroughReloads(V);
+      return It->second;
     };
     auto AliasesWholeFrame = [&](const MedVar &V) {
       if (!Have)
@@ -815,7 +821,7 @@ struct MemModel {
       };
       return detail::aliasesWholeFrame(V, SP, FP, FindOp, FindPhi);
     };
-    return detail::reachingStackValues(F, B.Id, OpIdx, *Off, Size, Resolve,
+    return detail::reachingStackValues(F, B.Id, OpIdx, Offset, Size, Resolve,
                                        MayBeFrame, AliasesWholeFrame,
                                        /*RequireMemoryRead=*/false,
                                        /*InvalidateEscapedAddresses=*/false);
@@ -2947,13 +2953,94 @@ private:
     }
   }
 
+  // A negative frame offset is private only while the caller has actually
+  // allocated that range. Use the reaching full SP write in this block.
+  std::optional<int64_t> callStackOffset(const IndexedReadBlock &Proof,
+                                         const MemModel &Mem, int At) const {
+    const auto &TRI = getTargetRegInfo(Proof.Target);
+    for (const auto &O :
+         llvm::reverse(llvm::ArrayRef(Proof.Block.Ops).take_front(At))) {
+      if (O.Opcode == NdOp::CALL || O.Opcode == NdOp::INDIR_CALL)
+        return std::nullopt;
+      const auto &V = O.Output;
+      if (V.Kind == MedVar::Reg &&
+          detail::stackRangesOverlap(V.RegOff, V.Size, TRI.StackPointer,
+                                     TRI.FullRegWidth))
+        return V.RegOff == TRI.StackPointer && V.Size == TRI.FullRegWidth
+                   ? Mem.stackOffsetThroughReloads(V)
+                   : std::nullopt;
+    }
+    return std::nullopt;
+  }
+
+  bool indexedCallReturnsStorage(const MedFunc &F, const MemModel &Mem,
+                                 const IndexedReadBlock &Proof, int At,
+                                 const MedVar &Dest,
+                                 bool CalleeReturnsDest) const {
+    const MedBlock &B = Proof.Block;
+    const MedOp &Call = B.Ops[At];
+    const ReturnContract Contract = returnContract(F);
+    if (Contract.Conflicting || Contract.hasNoValue() ||
+        (Contract.Kind != AuthenticatedReturnKind::Unknown &&
+         !Contract.isPointerKind()) ||
+        (Contract.Size && Contract.Size != detail::targetPointerBytes(In.Img) &&
+         Contract.Size != Dest.Size))
+      return false;
+    if (Call.IsTailCall) {
+      const auto &Ret = B.Ops.back();
+      return CalleeReturnsDest && !F.ReturnsNoValue && F.MultiReturn.empty() &&
+             size_t(At + 2) == B.Ops.size() && Ret.IsTailCall &&
+             Ret.Opcode == NdOp::RETURN && Ret.NumInputs == 1 &&
+             detail::sameReadValue(Call.Output, Ret.Inputs[0]);
+    }
+    const auto Preserves = [&](const MedOp &O) {
+      return preservesIndexedWrite(O, Proof.Target);
+    };
+    if (!B.ExceptionalSuccs.empty() ||
+        !llvm::all_of(llvm::ArrayRef(B.Ops).drop_front(At + 1), Preserves))
+      return false;
+    if (B.Succs.empty()) {
+      const auto V = indexedReturnValue(F, Mem, Proof, Contract);
+      return V && Proof.sameReturnedAddress(Dest, At, *V, B.Ops.size() - 1);
+    }
+    if (B.Succs.size() != 1)
+      return false;
+    const MedBlock *Exit = blockAt(F, B.Succs.front());
+    if (!Exit || Exit->Ops.empty() || Exit->Preds.size() != 1 ||
+        Exit->Preds.front() != B.Id ||
+        !Mem.hasCompleteNormalPredecessors(*Exit) || !Exit->Phis.empty() ||
+        !Exit->ExceptionalPreds.empty() || !llvm::all_of(Exit->Ops, Preserves))
+      return false;
+    IndexedReadBlock ReturnProof{
+        F, *Exit, Mem.OpDef, Mem.AmbiguousDefs, Proof.Target, N32UserAddresses};
+    const auto V = indexedReturnValue(F, Mem, ReturnProof, Contract);
+    if (!V)
+      return false;
+    const auto Returned = ReturnProof.address(*V, Exit->Ops.size() - 1);
+    return Returned && Returned->Exact && !Returned->Index &&
+           !Returned->Offset &&
+           Proof.sameReturnedAddress(Dest, At, Returned->Base, At);
+  }
+
   void auditIndexedCall(const MedFunc &F, const MemModel &Mem,
                         const IndexedReadBlock &Proof, const MedCallInfo &CI,
                         int LastWrite) {
     const int At = CI.OpIdx;
     const auto &Block = Proof.Block;
     const MedOp &Call = Block.Ops[At];
-    const MedVar &Dest = CI.Args[0], &Src = CI.Args[1];
+    const auto Physical = detail::indexedCallArguments(Block, At, Proof.Target);
+    // Keep the inventory when only a recovered signature is available. A
+    // positive result must specialize the values in the actual ABI registers.
+    const llvm::ArrayRef<MedVar> Args = N32UserAddresses || !Physical
+                                            ? llvm::ArrayRef(CI.Args)
+                                            : llvm::ArrayRef(*Physical);
+    if (Args.size() != 3)
+      return;
+    const auto Count = Proof.literal(Args[2], At);
+    if (!Count || !*Count || *Count > limits::safety::kIndexedCallMaxBytes)
+      return;
+    const unsigned Bytes = *Count;
+    const MedVar &Dest = Args[0], &Src = Args[1];
     const auto Read = Proof.address(Src, At, /*Inventory=*/true);
     if (!Read || !Read->Index)
       return;
@@ -2965,21 +3052,55 @@ private:
     const auto &TRI = getTargetRegInfo(Proof.Target);
     const LowFunc &Caller = *LowByEntry.lookup(F.Entry);
     const LowFunc *Callee = LowByEntry.lookup(CI.TargetAddr);
+    const auto PrivateStore = [&](int I) {
+      const MedOp &S = Block.Ops[I];
+      const auto *Addr = detail::memoryAddress(S), *V = detail::storedValue(S);
+      const auto Offset =
+          Addr ? Mem.stackOffsetThroughReloads(*Addr) : std::nullopt;
+      const auto SP = callStackOffset(Proof, Mem, I);
+      return V && Offset && SP && *Offset >= *SP &&
+             *Offset <= -int64_t(V->Size);
+    };
+    llvm::function_ref<bool(int)> IsPrivateStore = nullptr;
+    if (Proof.Target == Arch::PPC32)
+      IsPrivateStore = PrivateStore;
+    bool ReturnsDestination = false;
     std::optional<IndexedCallContext> Context;
-    if (!CI.IsIndirect && Call.Opcode == NdOp::CALL && Call.NumInputs &&
-        Call.Inputs[0].isConst() && Call.Inputs[0].ConstVal == CI.TargetAddr &&
-        Callee && internalCallee(CI) && Block.Id >= 0 &&
+    const bool ActualArgs =
+        Physical &&
+        (!N32UserAddresses ||
+         llvm::all_of(llvm::zip(*Physical, Args), [&](const auto &Pair) {
+           const auto &[V, A] = Pair;
+           if (detail::sameReadValue(V, A))
+             return true;
+           const auto C = detail::unsignedConstant(V);
+           return C && C == detail::unsignedConstant(A);
+         }));
+    if (ActualArgs && !CI.IsIndirect && Call.Opcode == NdOp::CALL &&
+        Call.NumInputs && Call.Inputs[0].isConst() &&
+        Call.Inputs[0].ConstVal == CI.TargetAddr && Callee &&
+        internalCallee(CI) && Block.Id >= 0 &&
         size_t(Block.Id) < Caller.Blocks.size() &&
-        detail::indexedCallHasLocalContinuation(Caller.Blocks[Block.Id],
-                                                Call.Addr, CI.TargetAddr) &&
+        (Call.IsTailCall
+             ? detail::indexedCallHasTailReturn(Caller, Caller.Blocks[Block.Id],
+                                                Call.Addr, CI.TargetAddr,
+                                                Proof.Target)
+             : detail::indexedCallHasLocalContinuation(Caller.Blocks[Block.Id],
+                                                       Call.Addr, CI.TargetAddr,
+                                                       Proof.Target)) &&
         Output && Output->Exact && !Output->Index &&
         detail::isAuthenticatedEntryRegisterLiveIn(F, Output->Base) &&
         llvm::is_contained(TRI.integerParamRegs(In.Img->abiFormat()),
                            Output->Base.RegOff) &&
-        detail::indexedCallArgumentsMatch(Block, CI, Proof.Target) &&
-        Proof.signExtendedWord(Src, At) && Proof.signExtendedWord(Dest, At) &&
-        Proof.written(*Read, 1, LastWrite)) {
+        (!N32UserAddresses || (Proof.signExtendedWord(Src, At) &&
+                               Proof.signExtendedWord(Dest, At))) &&
+        Proof.written(*Read, Bytes, LastWrite, IsPrivateStore)) {
+      const auto SP = Proof.Target == Arch::PPC32
+                          ? callStackOffset(Proof, Mem, At)
+                          : std::nullopt;
       for (unsigned J = 0; J != 2; ++J) {
+        // Enumerate source starts. The initialization check above covers
+        // the full width, including the last byte of the last start.
         const auto R = Proof.sourceRange(*Read, J, 1);
         if (!R || !detail::sameReadValue(R->Base, Output->Base))
           continue;
@@ -2988,9 +3109,10 @@ private:
         const auto Last =
             detail::checkedStackOffset(R->Offsets.Max, Output->Offset, true);
         if (First && Last) {
-          Context = detail::proveIndexedCallCopy(LowByEntry, *Callee,
-                                                 Proof.Target, {*First, *Last},
-                                                 Budgets, CallLoadCounts);
+          Context = detail::proveIndexedCallCopy(
+              LowByEntry, *Callee, Proof.Target, {*First, *Last}, Budgets,
+              CallLoadCounts, Bytes, SP && *SP <= -8,
+              Call.IsTailCall ? &ReturnsDestination : nullptr);
           if (Context)
             break;
         }
@@ -3000,37 +3122,35 @@ private:
       ++Inventory.WriteUnknown;
       return;
     }
-    Site.Context = std::move(*Context);
     Site.WrittenBeforeRead = true;
-    const ReturnContract Contract = returnContract(F);
-    const auto Value = indexedReturnValue(F, Mem, Proof, Contract);
-    const int End = static_cast<int>(Block.Ops.size()) - 1;
-    if (Value &&
-        (Contract.Kind == AuthenticatedReturnKind::Unknown ||
-         Contract.isPointerKind()) &&
-        (!Contract.Size || Contract.Size == 4 ||
-         Contract.Size == Value->Size) &&
-        llvm::all_of(llvm::ArrayRef(Block.Ops).drop_front(At + 1),
-                     [&](const MedOp &O) {
-                       return preservesIndexedWrite(O, Proof.Target);
-                     }) &&
-        Proof.sameReturnedAddress(Dest, At, *Value, End)) {
-      Site.ReturnedStorage = true;
+    Site.ReturnedStorage =
+        indexedCallReturnsStorage(F, Mem, Proof, At, Dest, ReturnsDestination);
+    Site.Context = std::move(*Context);
+    if (Site.ReturnedStorage)
       ++Inventory.ReturnedStorage;
-    } else {
+    else
       ++Inventory.OutputUnknown;
-    }
   }
 
   void auditUninitializedStackReads(const MedFunc &F, const MemModel &Mem,
                                     std::vector<Finding> &Out) {
     llvm::SmallDenseMap<std::pair<int, int>, const MedCallInfo *, 4> ByteCalls;
-    if (N32UserAddresses && !F.SkippedSSA && LowByEntry.contains(F.Entry)) {
-      for (const MedCallInfo &CI : F.CallInfos)
-        if (CI.Args.size() == 3 && CI.Args[0].Size == 8 &&
-            CI.Args[1].Size == 8 && CI.Args[2].Size == 8 &&
-            detail::unsignedConstant(CI.Args[2]) == 1)
-          ByteCalls.try_emplace({CI.BlockId, CI.OpIdx}, &CI);
+    if (In.Img && !F.SkippedSSA && LowByEntry.contains(F.Entry) &&
+        (N32UserAddresses ||
+         (In.Img->abiFormat() == BinaryFormat::ELF &&
+          (In.Img->Arch == Arch::PPC32 || hasRISCVDoubleABI(In.Img->Arch))))) {
+      for (const MedCallInfo &CI : F.CallInfos) {
+        if (N32UserAddresses) {
+          if (CI.Args.size() != 3 || CI.Args[0].Size != 8 ||
+              CI.Args[1].Size != 8 || CI.Args[2].Size != 8)
+            continue;
+          const auto Count = detail::unsignedConstant(CI.Args[2]);
+          if (!Count || !*Count ||
+              *Count > limits::safety::kIndexedCallMaxBytes)
+            continue;
+        }
+        ByteCalls.try_emplace({CI.BlockId, CI.OpIdx}, &CI);
+      }
     }
     // A dead source load may disappear from machine MedIR. Preserve the
     // native indexed occurrence as a coverage gap, using its exact origin.
@@ -3155,7 +3275,7 @@ private:
         }
         ++DirectReads->LocalStack;
         const detail::ReachingStackValues Reaching =
-            Mem.reachingRead(B, Oi, *Addr, Op.Output.Size);
+            Mem.reachingRead(B, Oi, *Offset, Op.Output.Size);
         if (!Reaching.Reachable ||
             (!Reaching.MayBeUninitialized && !Reaching.HasUnknownWrites))
           continue;
@@ -3244,7 +3364,7 @@ private:
       }
       const uint16_t ReadSize = static_cast<uint16_t>(*Bytes);
       const detail::ReachingStackValues Reaching =
-          Mem.reachingRead(*Block, CI.OpIdx, Source, ReadSize);
+          Mem.reachingRead(*Block, CI.OpIdx, *Offset, ReadSize);
       if (!Reaching.Reachable ||
           (!Reaching.MayBeUninitialized && !Reaching.HasUnknownWrites))
         return;

@@ -982,7 +982,8 @@ add_neverd_unittest(NeverDX86VirtualizationSourceTests
   x86_64/X86VirtualizationSourceTests.cpp
   LINK_COMPONENTS Pipeline BackendC CodeGen)
 target_compile_definitions(NeverDX86VirtualizationSourceTests PRIVATE
-  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_TEST_IR_CLANG="${NEVERD_IR_TEST_CLANG_EXECUTABLE}")
 
 add_neverd_unittest(NeverDX86BoundedLeafTests
   x86/X86BoundedLeafTests.cpp
@@ -1695,6 +1696,7 @@ target_compile_definitions(NeverDLiftTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
   NEVERD_RUNTIME_FIXTURE_COMPILER="${NEVERD_HOST_RUNTIME_FIXTURE_COMPILER_EXECUTABLE}"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_TEST_IR_CLANG="${NEVERD_IR_TEST_CLANG_EXECUTABLE}"
   TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   TEST_OBJ_DIR="${CMAKE_CURRENT_BINARY_DIR}"
   NEVERD_BINARY_CORPUS_ROOT="${NEVERD_BINARY_CORPUS_ROOT}"
@@ -1862,10 +1864,12 @@ target_compile_definitions(NeverDOwnInteriorCallTests PRIVATE
 
 add_neverd_unittest(NeverDSysVCallContractTests
   core/SysVCallContractTests.cpp
-  LINK_COMPONENTS BackendC BackendLLVM Pipeline
+  "${CMAKE_SOURCE_DIR}/lib/sdk/capi/LocalTypesDebugContext.cpp"
+  LINK_COMPONENTS BackendC BackendLLVM Pipeline Types
 )
 target_include_directories(NeverDSysVCallContractTests PRIVATE
-  ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS})
+  ${CMAKE_SOURCE_DIR}/include ${LLVM_INCLUDE_DIRS}
+  "${CMAKE_SOURCE_DIR}/lib/sdk/capi")
 target_compile_definitions(NeverDSysVCallContractTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 
@@ -2370,6 +2374,35 @@ target_compile_definitions(NeverDCPointerProjectionTests PRIVATE
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
 )
 add_dependencies(NeverDCPointerProjectionTests neverd)
+
+set(NEVERD_TEST_LINUX_X64_SYSROOT "" CACHE PATH
+  "x86_64 glibc sysroot for POSIX source fixture checks")
+if(WIN32 AND NOT NEVERD_TEST_LINUX_X64_SYSROOT)
+  set(NEVERD_TEST_LINUX_X64_SYSROOT "${CMAKE_CURRENT_BINARY_DIR}/linux-x64-headers")
+  set(prepare_headers "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/PrepareLinuxX64Headers.cmake")
+  add_custom_command(
+    OUTPUT "${NEVERD_TEST_LINUX_X64_SYSROOT}/headers.stamp"
+    COMMAND "${CMAKE_COMMAND}" "-DSYSROOT=${NEVERD_TEST_LINUX_X64_SYSROOT}"
+            -P "${prepare_headers}"
+    DEPENDS "${prepare_headers}"
+    COMMENT "Preparing x86_64 glibc headers for POSIX source fixtures"
+    VERBATIM)
+  add_custom_target(NeverDLinuxX64TestHeaders
+    DEPENDS "${NEVERD_TEST_LINUX_X64_SYSROOT}/headers.stamp")
+  add_dependencies(NeverDAAPCS64CallContractTests NeverDLinuxX64TestHeaders)
+  add_dependencies(NeverDCPointerProjectionTests NeverDLinuxX64TestHeaders)
+  add_dependencies(NeverDLiftTests NeverDLinuxX64TestHeaders)
+  add_dependencies(NeverDSysVCallContractTests NeverDLinuxX64TestHeaders)
+endif()
+if(NEVERD_TEST_LINUX_X64_SYSROOT)
+  set_property(SOURCE core/AAPCS64CallContractTests.cpp core/HighCPointerAddressTests.cpp
+                      core/SysVCallContractTests.cpp APPEND PROPERTY
+    COMPILE_DEFINITIONS NEVERD_TEST_LINUX_X64_SYSROOT="${NEVERD_TEST_LINUX_X64_SYSROOT}")
+endif()
+if(WIN32)
+  target_compile_definitions(NeverDAAPCS64CallContractTests PRIVATE
+    NEVERD_TEST_GETUID_INCLUDE="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/host-getuid")
+endif()
 
 # Keep SEH continuation and handler projection regressions independently runnable.
 add_neverd_unittest(NeverDCOFFExceptionIRTests
@@ -3030,7 +3063,7 @@ add_neverd_unittest(NeverDStateSourceRecoveryTests
 target_compile_definitions(NeverDStateSourceRecoveryTests PRIVATE
   TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
-  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}"
+  NEVERD_TEST_CLANG="${NEVERD_IR_TEST_CLANG_EXECUTABLE}"
 )
 
 add_neverd_unittest(NeverDByteCellScalarizationTests
@@ -3111,6 +3144,15 @@ target_include_directories(NeverDPipelineLLVMShardingTests PRIVATE
 )
 
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+if(WIN32 AND NOT CMAKE_CROSSCOMPILING AND NEVERD_HAVE_WINDOWS_EH_CORPUS
+   AND TARGET NeverDSEHRuntimeMemoryTests)
+  add_test(NAME RegistrationCRTFrame.OriginalPE32XCPT4RunsOnWindows
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/scripts/check_windows_xcpt4_original.py"
+      "${NEVERD_BINARY_CORPUS_ROOT}/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe")
+  set_tests_properties(RegistrationCRTFrame.OriginalPE32XCPT4RunsOnWindows
+    PROPERTIES LABELS NeverDSEHRuntimeMemoryTests TIMEOUT 150)
+endif()
 if(TARGET NeverDX87CapabilitiesPublicTests)
   add_test(NAME X87Capabilities.GeneratedDocumentationMatchesPublicReport
     COMMAND "${Python3_EXECUTABLE}"

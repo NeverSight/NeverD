@@ -4444,12 +4444,20 @@ void recoverCallAbi(
       // register, which a call passes in that order before its stack
       // arguments.  One the caller never set passes zero: the callee only
       // saves it, and va_arg reads no more arguments than a caller passes.
+      // A stack argument follows them all, so each keeps its place then.
+      // Otherwise the vector registers past the count the call loads in AL
+      // are none (the callee skips saving them), and with no vector argument
+      // after them the integer registers the call leaves unset are none
+      // either: nothing past them needs their places.
       if (!CI.IsIndirect && CalleeHasFP && VectorArgumentCallees &&
           VectorArgumentCallees->count(CI.TargetAddr)) {
-        while (static_cast<int>(IntPart.size()) < IntCap)
-          IntPart.push_back(
-              MedVar::makeConst(0, static_cast<uint16_t>(TRI.PointerSize)));
-        const int Vectors = CalleeFPArity->at(CI.TargetAddr);
+        int Vectors = CalleeFPArity->at(CI.TargetAddr);
+        if (Op.VariadicVectorCount >= 0 && StackPart.empty())
+          Vectors = std::min<int>(Vectors, Op.VariadicVectorCount);
+        if (Vectors > 0 || !FoundFP.empty() || !StackPart.empty())
+          while (static_cast<int>(IntPart.size()) < IntCap)
+            IntPart.push_back(
+                MedVar::makeConst(0, static_cast<uint16_t>(TRI.PointerSize)));
         const uint16_t VectorBytes =
             TRI.FPABIRegWidth ? TRI.FPABIRegWidth
                               : static_cast<uint16_t>(TRI.VecRegStride);

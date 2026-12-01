@@ -486,3 +486,9 @@ Les contrôles de choix partagent les blocs de restitution pour épuisement et d
 La surcharge recevant `InterpreterMachineRegionSourceOptions` permet de définir explicitement `StopBeforeTraps = true`. Elle conserve la disposition de 432 octets et renvoie `TrapPending` (4), avec l’adresse originale du trap dans `PC` et tout l’état pris en charge juste avant cette instruction. Les effets mémoire précédents sont conservés ; le trap, la création du cadre d’exception, le gestionnaire et la reprise ne sont pas exécutés. La surcharge par défaut refuse toujours les déclarations de trap, même inutilisées. L’identité exacte du trap et ses métadonnées d’audit restent authentifiées par le propriétaire de la région brute ; cette option n’apporte aucune nouvelle preuve architecturale. Les arrêts de requête et d’alignement conservent leurs codes et contrats d’état.
 
 Les régions validées conservent aussi les opérations dynamiques canoniques `RequireAligned`. Les deux backends C gardent leurs contrôles avec arrêt immédiat ; une violation d’alignement de l’instruction ne fournit ni état validé ni continuation d’exception. Les wrappers ordinaires d’état machine conservent leurs restrictions.
+
+<!-- i18n-section: machine-region-selected-lowir-v4 -->
+
+## Valeurs indéfinies sélectionnées dans la source régionale V4
+
+L’enveloppe V4 accepte aussi le modèle `SelectedLowIR` authentifié par le reçu brut. Le C produit n’utilise que les valeurs déjà choisies dans le graphe résiduel, sans consommer le registre des choix ; toute production restante de valeur architecturale est refusée. La limite d’opérations reste applicable et l’ABI d’état porte `-selected-lowir`. Le rappel facultatif d’un appel avec retour reste à implémenter par l’appelant selon la relation de retour normal déclarée. Cette source ne prouve ni les valeurs indéfinies d’une exécution native quelconque ni l’équivalence native. Les tests O0/O2 des deux backends C vérifient l’état et le curseur des choix.

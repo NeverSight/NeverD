@@ -1452,7 +1452,7 @@ int main(void) {
 )C";
     std::ofstream(tmpFile("immintrin.h")).close();
     for (const char *Optimization : {"-O0", "-O2"}) {
-      const auto Program = tmpFile("separation-runtime");
+      const auto Program = tmpExecutable("separation-runtime");
       const auto Built =
           exec(NEVERD_TEST_CLANG, {"-std=c11", Optimization, Harness.string(),
                                    "-o", Program.string()});
@@ -1525,7 +1525,7 @@ int main(void) {
 )C";
     std::ofstream(tmpFile("immintrin.h")).close();
     for (const char *Optimization : {"-O0", "-O2"}) {
-      const auto Program = tmpFile("cases-runtime");
+      const auto Program = tmpExecutable("cases-runtime");
       const auto Built =
           exec(NEVERD_TEST_CLANG, {"-std=c11", Optimization, Harness.string(),
                                    "-o", Program.string()});
@@ -1593,7 +1593,7 @@ int main(void) {
 )C";
     std::ofstream(tmpFile("immintrin.h")).close();
     for (const char *Optimization : {"-O0", "-O2"}) {
-      const auto Program = tmpFile("alignment-runtime");
+      const auto Program = tmpExecutable("alignment-runtime");
       const auto Built =
           exec(NEVERD_TEST_CLANG, {"-std=c11", Optimization, Harness.string(),
                                    "-o", Program.string()});

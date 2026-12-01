@@ -1,55 +1,17 @@
 # CLAUDE_TODO
 
-Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-29
-(dev at `9a3c03a644`). Items are ordered by what to do next.
+Open work left by the jump-table, DWARF and CI campaign, as of 2026-11-30.
+Items are ordered by what to do next.
 
 ## 1. Next action: CI on the current dev head
 
-- CI run `46210617644` was dispatched on `6a5e5b3ee8` and was still running
-  when this was written. It covers the DWARF-path fixes `a54c0b3c53` and
-  `8f1bb016a4`, the outlined caller-frame fix `218e0c9072` (section 4), the
-  interpreter return-word fix `86623fc348` and `6a40c168a7`, the LLVM C
-  verification fixes `14a742416c` and `779218e5e2`, and the LLVM C assembly
-  and vector series `f5b2936777`..`3073bf0bc3`; each commit message has the
-  details. Its source provenance check failed on CI runner paths in the
-  code64 prefix fault evidence, fixed since by `150b5436a3` and `e50521754b`.
-- When it ends, read its results and dispatch once more on the dev head, which
-  adds:
-  - `31f46a1af8` and `ad421d7e4a`: the LLVM emitter keeps one index view per
-    emitted function and returns a verified pointer run's mirror at once.
-    LLVM C CPU over the 543 corpus images with identical output fell from
-    2244 s to 1804 s, and Go 1.16's darwin-arm64 probe prints the same C in
-    824 s where it took 2983 s.
-  - `09a7a9f265`: an x64 C++ try ends where its catch continuation begins, so
-    the MSVC and clang-cl FH3 /O2 probes return the slot the catch wrote
-    instead of a temporary nothing sets.
-  - `041f598a34`: FH4 catch continuations run in their parent's frame (the FH4 /O2
-    probes had invented parameters and a store past the end of the frame),
-    and every continuation prints: no return is synthesized after a try that
-    never completes, a continuation away from its try keeps a label and its
-    code, and if/else structuring keeps the code after a throw.
-  - `665485f61d`: a try in a function built for synchronous exceptions ends at its
-    continuation when nothing after it calls, so the C++ probes' catch
-    funclets that rethrow print a structured try again.
-- The three `NeverDLiftTests` cases that failed on dev since `2f84583e1b`
-  (Win64 open-call spellings) pass again since `5fddca2186` (#2779); the
-  next run should show only `XCPT4` x3 and the native paging pair failing on
-  Linux.
-- The run before it, `46127034325` on `9132922fa5`, was the first to cover
-  the own-label table work (`f63f4f96f2`, `aa4e382e91`, `b8180a4371`,
-  `ccc4482612`, `bdb0414213`; section 5): Linux failed 5 of 56166
-  (`XCPT4` x3 and the native-CPU
-  `PagingModes/X86PagingNativeTest.OriginalInstructionsMatchPagingFaultsAndCommit/1`
-  and `/2`), macOS ran out of runner disk (`ld: write() failed, errno=28`)
-  again, and Windows hit the 6 h cap. `46089267845` on `e0f1a7d18a` was the
-  first whose Linux job finished within 6 h (11 of 56149 failed, since fixed
-  or known), and `46121670615` stopped in the repository checks.
-- `86623fc348`: #2662 proved the domain of a live native return word on every edge,
-  also after a write that may alias the word without a separation proof, and
-  carried the mixture to the RET as seven partially zeroed return addresses.
-  `InterpreterMachineRegionSourceTest.BoundedCopyDiscoversPointerAndCountContexts`
-  then dispatched to them instead of refining, and failed on the context
-  limit; it passes again, with #2662's own test.
+- CI run `46256630824` (on `9b4bfb53f0`) failed 8 Linux tests: the five
+  disabled-CET undefined-independence tests that `f8c81d4ce3` broke by
+  lifting INCSSP with no result (fixed by `b52c70a3d9`, which relifts the
+  bytes) and the documented `XCPT4` three. macOS failed linking with
+  `ld: write() failed, errno=28` (the runner's disk), and Windows was
+  cancelled. Run `46391527097` was dispatched on `8a6d392525`; when it ends,
+  read its results and dispatch once more on the dev head.
 - Dispatch with:
   `git push -f origin <head>:refs/heads/ci/return-contracts`, then
   `gh workflow run ci.yml --repo NeverSight/NeverD --ref ci/return-contracts -f use_prebuilt_llvm=true`.
@@ -186,22 +148,21 @@ typed call argument printed.
   `a4066f0a6f`, `019b495052`, `d076e202e8` (an undeclared `v27`: clang-cl's
   i386 self-linked fs:[0] frames), `0de4cde0b6` (void SEH filters),
   `fe4c4c0888` (D's `clone` stub), `7d6274026a` (MinGW's `(...)` FARPROC),
-  `3f80d4533e` (gawk's `re_syntax_options`) and `cac145665f`/`f893aa6595`
+  `3f80d4533e` (gawk's `re_syntax_options`) and `67f5dce04c`/`a2d8a69bc1`
   (gawk's sscanf stub) fixed; the DCE half of `0de4cde0b6` also corrected the
   returned value of 35 images' functions whose newest return-register write
   sat two blocks above the return (Ada's `return 3`, Rust's `write_fmt`
   error, Go's `internal/abi.Name.Name` pointer), and `9a3c03a644` keeps the
-  code after gawk's own `err` calls in HighC and LLVM C. Of the 608 images,
-  538 outputs compile; 63 of the 70 others are the check's environment.
+  code after gawk's own `err` calls in HighC and LLVM C. `cb57f42c32`
+  stopped casting arguments of the special members GCC's MinGW C++ probes
+  define (`CleanupCounter_ctor`) to the MSVC synthetic `this` record nothing
+  declared. Of the 608 images, 541 outputs compile; 63 of the 67 others are
+  the check's environment.
   Windows ARM outputs compile against the x86-64
   MinGW headers with `--target=aarch64-w64-windows-gnu` or
   `thumbv7-w64-windows-gnu` (`-isystem` the x86-64 include directory; select
   those targets only for ARM images). What still
   does not compile, by first error:
-  - A call casts its argument to the pointer type the callee's DWARF
-    parameter has, a C++ class (`(CxxEhSharedError*)`, `(CleanupCounter*)`),
-    while nothing declares the record (MinGW C++ probes and
-    `libcxx_eh_shared`, o0 and o2).
   - An Itanium try's body code still lands after its region (the region now
     prints empty there, with no jump; `019b495052`): the clang -O0 C++
     probes' `cxx_eh_probe_return_from_try`.
@@ -218,6 +179,126 @@ typed call argument printed.
   records compiled for Linux, 12 `_setjmp3` (MinGW declares it with two
   parameters, MSVC variadic) and 6 armv7 Linux units read against x86-64
   glibc headers (no armhf ones are installed).
+- A `double` function that returns, on one path, what an import call left
+  in XMM0 prints that return as unknown since `6113026ba9` (it printed the
+  double loaded before the call). The import
+  hands its XMM0 back as the function's result, so binding the call's result
+  as a double (as `promoteFloatCallResult` does for typed callees) would
+  print `return ext();`.
+- A caller that reads both fields of a `{RAX, XMM0}` record result (`cvttsd2si
+  edx, xmm0; add eax, edx` after the call) is not decompiled: "HighC cannot
+  read a slice across register return members", while the callee is declared
+  `int64_t`.
+- LLVM C passes an address to a defined function's integer parameter with no
+  conversion (`CleanupCounter_ctor(&var_m1C, 1)` in the MinGW C++ probes):
+  the compile check passes `-Wno-error=int-conversion`, so it is counted as
+  compiling.
+- Spurious parameters made most of bash's call-argument placeholders:
+  alignment pushes (`RegisterStep::SlotRead`) and masked AND inputs
+  (`maskedAndInputBytes`) took bash from 400 placeholders to 85; ANDs that
+  HighIR's demanded bits now see through (`maybeNonzeroBits`) remove more.
+  Survey what makes the rest (indirect-call arguments known on some paths
+  only, SELECT arms) before the next rule. Two causes seen in bash:
+  - an infeasible path: `sub_86360` (0x86360) enters its loop at 0x864fb
+    from 0x863e8 with RBX zeroed, so `sub $1,%rbx; jle` always leaves
+    before the `movsbl (%r9)` at 0x86504, but the entry-read summary has no
+    path-sensitive constants and makes R8 and R9 parameters; callers then
+    pass a trap (0x873E6, 0x8854B, 0x88167);
+  - a C library prototype taken by name: bash's own `glob_pattern_p`
+    (1 parameter) gets glibc's `(const char *, int)`, and its declared
+    reads make ESI an argument it never reads. Callers with nothing in ESI
+    now pass 0 for it instead of a trap, but the declaration still lists
+    the flag; decide whether a name-matched declaration may add parameters
+    a complete body never reads.
+- Register records (x86-64 struct returns in RAX:RDX), after the
+  forwarder, rewire and call-site work of 2026-11-30:
+  - a call whose 8-byte RAX output is read where the callee's record has a
+    4-byte EAX or 1-byte AL first field (D `(int, T*)` pairs, Rust
+    `(bool, T)`) is left unremodeled by `materializeRecordCallSites`, since
+    no field defines the wide read: its RDX read past the call's block stays
+    what the call clobbered. Give such a call the field's low bytes for
+    narrower views and leave only the wider read unknown;
+  - AArch64's `materializeKnownStructReturnCallSites` defines a field's
+    narrower clobber views after the field (the RETURN's high-register
+    search then finds the narrow view) and `isTailForwarder` still needs
+    the call and the RETURN adjacent; move it onto `registerRecordExtracts`
+    and `forwardingCallBefore`;
+  - a return that joins two calls' records before a stack protector's check
+    is only right where each call is remodeled at its site; a forwarder
+    whose callee has no record yet gets none from it.
+  - an indirect call's pair whose RDX a later block reads is never
+    remodeled (LowToMed collects fields in the call's block only, and
+    `materializeRecordCallSites` needs a callee with a record): LDC's
+    `TypeInfo.opEquals` compares two virtual `toString()` slices, and the
+    second slice's pointer is a trap (it was the first slice's, wrong code,
+    before the rewire fix). A scan of the blocks only the call enters (the
+    rewire's own bound) fixes it and removes 1,645 placeholders over the
+    corpus, but it exposed three things first fixed or decided: a vector
+    lane merge (`pinsrw xmm0, m, 0` after sqlite's
+    `sqlite3ResultSetOfSelect`) reads XMM0 as a field (scan integer
+    registers only past the block); Rust `Option<&[u8]>` callees
+    (gimli's `build_id`, rustc-demangle's `basic_type`) whose `None` path
+    leaves RDX as the caller had it become refused pairs (the return
+    lowering has no value for that high half; a struct whose member C
+    leaves indeterminate would say it exactly); and Darwin thread-local
+    calls (below) keep RCX/RDX in Rust's `catch_unwind::cleanup`.
+- GOT slots a RELATIVE relocation starts at a routine of the image now call
+  it (`elf_loader::recordConstantCodeSlots`), but only for `.rela.dyn`
+  RELATIVE entries: DT_RELR-packed relative relocations (`-z
+  pack-relative-relocs`) never reach `BinaryImage::Relocations`, so their
+  slots stay variables. A GLOB_DAT slot bound to a symbol the image defines
+  (an interposable export) stays a variable too.
+- bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
+  functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
+  compiler-runtime double-word list does not cover, and is refused.
+- Darwin thread-local reads call through the variable's descriptor
+  (`lea rdi, [desc]; call *(%rdi)`). The thunk field is bound to
+  `_tlv_bootstrap`, which dyld replaces with `tlv_get_addr`: it returns the
+  variable's address in RAX and keeps every other register (LLVM's
+  `TLSCall_64` defines RAX and EFLAGS only). NeverD takes the call for an
+  import declared `void _tlv_bootstrap(void)` that clobbers the caller-saved
+  registers, so the load through RAX is a trap (Rust darwin `default_hook`)
+  and values held in RCX/RDX across the call are lost (Rust's
+  `catch_unwind::cleanup` returns `__rust_panic_cleanup`'s pair across one).
+  Needs: the Mach-O loader names the descriptors' thunk slots (section type
+  `S_THREAD_LOCAL_VARIABLES`, 24-byte descriptors), the call keeps every
+  register but RAX (`MedOp::PreservesCallerSaved`, as the stack probes and
+  x86 cookie checks), and RAX stays its pointer result, rendered best as the
+  address of a `__thread` variable. Marking the call preserving alone would
+  make a later RAX read see its value before the call: wrong code.
+- Variadic calls with a real double still print the integer zeros before it
+  (`lua_pushfstring(L, "%f", 0, 0, 0, 0, d)`): call recovery pads the
+  integer registers so a vector argument keeps its position in the callee's
+  parameter list, and HighC's C call cannot tell the padding from an
+  argument zero. Record the number of integer registers the call sets, as
+  AL's count is (`HighExpr::VariadicVectorCount`).
+- An unread frame store of an argument register counts as a read unless it
+  is at the stack pointer (the alignment-push rule): an unoptimized spill of
+  an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps
+  that parameter, as do spills narrower than the register.
+- Guards without a failing test: `elf_loader::recordConstantCodeSlots`'
+  RELATIVE type check, its one-relocation-per-slot check and its function
+  entry check (a GLOB_DAT slot of a defined function would print as a
+  direct call either way); the rewire's single-predecessor bound in
+  `modelCallStructReturn`, which the cross-block scan above would share;
+  HighIR's structural equality of calls comparing their AL counts
+  (`HighExpr::VariadicVectorCount`), which keeps a merged call from passing
+  another's padding.
+- Guards of `31c8052928`/`6113026ba9` without a failing test:
+  `promoteFloatReturnsByCallers`' argument reads exclude variadic image
+  functions, unknown imports and indirect calls; `lowerReturn`'s clobber
+  checks in `agreedByPredecessors` and on the chain of single predecessors
+  (only the return block's own check is proved, by
+  `AReturnAfterAnImportCallHoldsNoEarlierFloat`).
+- Rust's AArch64 Darwin `Arc::drop_slow` returns `int64_t` and prints the
+  pointer it passed to `dispatch_release` (declared void) as its result: its
+  caller 0x10000515C returns its X0 on one path and `dispatch_semaphore_signal`'s
+  long on another, so the return contracts keep a value. `6113026ba9` made
+  that return a trap on a path every run takes, until "Keep the integer
+  return search walking past a void call" limited that check to floating
+  returns. The return contracts read no call's source
+  declaration (`MedOp::SourceCallHint`), so a Darwin SDK routine's declared
+  void return shows nothing there either.
 - MSVC's ARM32 `xframe_eh_dll` SEH filters (4 images) return a placeholder:
   the filter sets r0 to EXCEPTION_EXECUTE_HANDLER and calls a counter that
   leaves r0 alone, and only x64 summarizes which registers a callee writes
@@ -236,13 +317,18 @@ typed call argument printed.
   libc's return type and a function-pointer first parameter the same way;
   treat it as the second case. A restricted (`--func`) run that omits the
   program's `err` also declares the call's target as libc's `_Noreturn err`.
-- `f893aa6595`'s two restrictions, that a stub's routine name must be one C
+- `a2d8a69bc1`'s two restrictions, that a stub's routine name must be one C
   can call as it is (Darwin's `fdopendir$INODE64` is not) and that a listed
   routine (`calloc`) stays the header's to declare, have no failing test:
   the default-route A/B caught both regressions (Go 1.26.5 darwin-amd64,
   MinGW and Darwin C probes). A writer test needs the CLI's header-library
   debug context (`loadDebugInfo`'s `Context`) passed to `Pipeline().run` and
   `emit`; such a helper would serve the other writer tests too.
+- Cosmetic: a defined callee's `void *` parameter takes `(void*)(uintptr_t)(arg0)`
+  where `arg0` is declared `void *` already; a float result reaches its
+  reader through an `__int128` carrier (`v = (__int128)__builtin_bit_cast(
+  uint64_t, (double)(f())); g(__builtin_bit_cast(double, (uint64_t)v))`);
+  `lua_typename(0, 3)` prints the unread first parameter as 0.
 - Cosmetic: a label on a statement the writer hides prints a lone `;` after
   it even where another statement follows (two D probe images); a return
   whose value is a placeholder declares an unused `v0`; integer objects a

@@ -15,6 +15,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
@@ -22,6 +23,7 @@
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <iomanip>
@@ -262,6 +264,34 @@ TEST(RISCVPacking, OperandOrderAliasesAndExtensionSelection) {
         Check(Zip, Zbkb && !Wide, 0x43491b31);
         Check(ZipToA1, Zbkb && !Wide, 0x43491b31, 11);
         Check(Unzip, Zbkb && !Wide, 0x14a0465f);
+        using namespace rv_fixture;
+        const bool Shared = Zbb || Zbkb;
+        Check(AndN, Shared, X & ~Y);
+        Check(OrN, Shared, X | ~Y);
+        Check(Xnor, Shared, ~(X ^ Y));
+        Check(RolIntoRs2, Shared,
+              Wide ? std::rotl(X, int(Y & 63))
+                   : std::rotl(uint32_t(X), int(Y & 31)),
+              11);
+        Check(Ror, Shared,
+              Wide ? std::rotr(X, int(Y & 63))
+                   : std::rotr(uint32_t(X), int(Y & 31)));
+        Check(Wide ? Rori63 : Rori31, Shared,
+              Wide ? std::rotl(X, 1) : std::rotl(uint32_t(X), 1));
+        Check(Wide ? Rev8_64 : Rev8_32, Shared,
+              Wide ? UINT64_C(0x55993412ddccbbaa) : 0x55993412);
+        Check(RolW, Wide && Shared,
+              llvm::SignExtend64<32>(std::rotl(uint32_t(X), int(Y & 31))));
+        Check(RorW, Wide && Shared,
+              llvm::SignExtend64<32>(std::rotr(uint32_t(X), int(Y & 31))));
+        Check(RoriW31, Wide && Shared,
+              llvm::SignExtend64<32>(std::rotl(uint32_t(X), 1)));
+        Check(Wide ? Rev8_32 : Rev8_64, false, 0);
+        Check(ReservedRoriW, false, 0);
+        if (!Zbb)
+          for (uint32_t Word : {Clz, Ctz, Cpop, SextB, SextH, OrcB, Min, MinU,
+                                Max, MaxU, ClzW, CtzW, CpopW})
+            Check(Word, false, 0);
         Check(ReservedBrev, false, 0);
         Check(ReservedZip, false, 0);
         Check(ReservedUnzip, false, 0);
@@ -319,7 +349,12 @@ TEST(RISCVCounter, SamplesOncePerReadAcrossRV32Rollover) {
       for (size_t I = 0; I <= std::size(Samples); ++I) {
         const bool High = !Wide && I % 3 != 1;
         const bool Discard = I == std::size(Samples) || (Wide && I == 3);
-        const uint32_t Word = Discard ? C.Discard : High ? C.High : C.Low;
+        const uint32_t Word =
+            (Discard ? C.Discard
+             : High  ? C.High
+                     : C.Low) |
+            cycle_fixture::ReadFormBits[I %
+                                        std::size(cycle_fixture::ReadFormBits)];
         uint8_t Code[4];
         llvm::support::endian::write32le(Code, Word);
         DecodedInsn Insn;
@@ -403,7 +438,77 @@ TEST(RISCVCounter, FloatingStatusAndCountersHaveIndependentState) {
   }
 }
 
-TEST(PowerPCVMX, LanesWrapAndOverlappingOperandsReadTheirOldValues) {
+TEST(PowerPCVMX, LogicalFormsUseAllVectorBitsAndReadBeforeWriting) {
+  for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE,
+                 Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = isPowerPC64(A) ? Bitness::Bits64 : Bitness::Bits32;
+    const auto Order =
+        archLittleEndian(A) ? llvm::endianness::little : llvm::endianness::big;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    for (const auto &Form : vmx_fixture::Logical) {
+      SCOPED_TRACE(::testing::Message()
+                   << unsigned(A) << " " << std::hex << Form.Word);
+      uint8_t Code[4];
+      llvm::support::endian::write32(Code, Form.Word, Order);
+      DecodedInsn I;
+      ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, I), 4);
+      std::vector<LowOp> Ops;
+      ASSERT_NO_THROW(D.liftToLow(I, Ops));
+      NdOpEmulator Emu(Img);
+      Emu.setStrictMode(true);
+      std::vector<uint8_t> Left, Right, Expected;
+      for (unsigned N = 0; N < ppc::VectorBytes; ++N) {
+        // Cycle through the four input bit pairs at different positions.
+        int Shift = (N + N / 8) % 8;
+        Left.push_back(std::rotl(uint8_t(0xcc), Shift));
+        Right.push_back(std::rotl(uint8_t(0xaa), Shift));
+        Expected.push_back(std::rotl(Form.Expected, Shift));
+      }
+      Emu.setRegisterBytes(ppc::vr(3), Left);
+      Emu.setRegisterBytes(ppc::vr(2), Right);
+      for (const auto &Op : Ops)
+        ASSERT_TRUE(Emu.step(Op));
+      EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(2)), Expected);
+      EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(3)), Left);
+    }
+  }
+}
+
+TEST(PowerPCVMX, ConstantsAndWideViewsRespectTheOperandWidth) {
+  BinaryImage Img;
+  Img.Arch = Arch::PPC64LE;
+  Img.Bits = Bitness::Bits64;
+  NdOpEmulator Emu(Img);
+  Emu.setStrictMode(true);
+  const NdVar Reg = NdVar::reg(ppc::vr(2), ppc::VectorBytes);
+  const NdVar Temp = NdVar::tmp(0x8000, ppc::VectorBytes);
+  const auto Literal = NdVar::cst(UINT64_MAX, ppc::VectorBytes);
+  Emu.setRegisterBytes(Temp.Offset,
+                       std::vector<uint8_t>(2 * ppc::VectorBytes, 0xff));
+  const std::vector<uint8_t> Original(ppc::VectorBytes + 1, 0x35);
+  for (NdVar Other : {Literal, Temp}) {
+    auto Expected = Original;
+    const unsigned Inverted = Other.isConst() ? sizeof(uint64_t) : Other.Size;
+    for (unsigned I = 0; I != Inverted; ++I)
+      Expected[I] ^= 0xff;
+    for (bool Swap : {false, true}) {
+      Emu.setRegisterBytes(Reg.Offset, Original);
+      LowOp Op;
+      Op.Opcode = NdOp::INTRINSIC;
+      Op.Output = Reg;
+      Op.addInput(NdVar::cst(uint64_t(Intrinsic::PPCVxor), sizeof(Intrinsic)));
+      Op.addInput(Swap ? Other : Reg);
+      Op.addInput(Swap ? Reg : Other);
+      ASSERT_TRUE(Emu.step(Op));
+      EXPECT_EQ(Emu.getRegisterBytes(Reg.Offset), Expected);
+    }
+  }
+}
+
+TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
   for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE,
                  Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
     BinaryImage Img;
@@ -443,6 +548,20 @@ TEST(PowerPCVMX, LanesWrapAndOverlappingOperandsReadTheirOldValues) {
       const bool Subtract = Form.Op == Op::Sub || Form.Op == Op::SubCarry;
       const bool CarryOnly = Form.Op == Op::AddCarry || Form.Op == Op::SubCarry;
       for (unsigned Lane = 0; Lane < Left.size(); Lane += Form.LaneBytes) {
+        const bool Signed = Form.Op == Op::SMin || Form.Op == Op::SMax;
+        if (Signed || Form.Op == Op::UMin || Form.Op == Op::UMax) {
+          // The emulator stores wide registers least-significant byte first.
+          auto L = llvm::ArrayRef(Left).slice(Lane, Form.LaneBytes);
+          auto R = llvm::ArrayRef(Right).slice(Lane, Form.LaneBytes);
+          bool Less = std::lexicographical_compare(L.rbegin(), L.rend(),
+                                                   R.rbegin(), R.rend());
+          if (Signed && ((L.back() ^ R.back()) & 0x80))
+            Less = !Less;
+          const bool Minimum = Form.Op == Op::UMin || Form.Op == Op::SMin;
+          const auto Chosen = Less == Minimum ? L : R;
+          llvm::copy(Chosen, Expected.begin() + Lane);
+          continue;
+        }
         int Carry = 0;
         for (unsigned J = Lane; J < Lane + Form.LaneBytes; ++J) {
           int Result = Left[J] + Carry + (Subtract ? -Right[J] : Right[J]);

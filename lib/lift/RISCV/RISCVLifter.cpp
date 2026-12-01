@@ -150,8 +150,7 @@ NdVar permuteHalfwords(State &S, NdVar X, bool Zip) {
   return X;
 }
 
-bool liftBitPermutation(State &S, uint32_t W, unsigned Rd, NdVar X) {
-  const uint32_t Form = W & opcode::UnaryFormMask;
+bool liftBitPermutation(State &S, uint32_t Form, unsigned Rd, NdVar X) {
   switch (Form) {
   case opcode::Brev8:
     if (Rd)
@@ -169,33 +168,7 @@ bool liftBitPermutation(State &S, uint32_t W, unsigned Rd, NdVar X) {
   }
 }
 
-bool liftPack(State &S, uint32_t W, unsigned Rd, const NdVar &X,
-              const NdVar &Y) {
-  uint16_t PartBytes;
-  const unsigned Form = W & opcode::RegisterFormMask;
-  switch (Form) {
-  case opcode::Pack:
-    PartBytes = S.Width / 2;
-    break;
-  case opcode::PackH:
-    PartBytes = sizeof(uint8_t);
-    break;
-  case opcode::PackW:
-    PartBytes = sizeof(uint16_t);
-    break;
-  default:
-    return false;
-  }
-  NdVar Low = S.resize(X, PartBytes);
-  NdVar High = S.resize(Y, PartBytes);
-  S.write(Rd, S.op(NdOp::CONCAT, High, Low, 2 * PartBytes),
-          Form == opcode::PackW);
-  return true;
-}
-
-bool basicBitManipulation(State &S, uint32_t W, bool Imm, bool Word,
-                          unsigned Rd, NdVar X, NdVar Y) {
-  const unsigned Unary = W & opcode::UnaryFormMask;
+bool liftZbbUnary(State &S, unsigned Unary, bool Word, unsigned Rd, NdVar X) {
   switch (Unary) {
   case opcode::Ctz:
   case opcode::CtzW:
@@ -220,12 +193,6 @@ bool basicBitManipulation(State &S, uint32_t W, bool Imm, bool Word,
       return false;
     S.write(Rd, S.resize(X, 2));
     return true;
-  case opcode::Rev8RV32:
-  case opcode::Rev8RV64:
-    if ((Unary == opcode::Rev8RV64) != (S.Width == 8))
-      return false;
-    S.write(Rd, S.byteSwap(X));
-    return true;
   case opcode::OrcB: {
     // Adding 0x7f to the low seven bits marks each nonzero byte in bit 7.
     // No byte can carry into its neighbour. Broadcast each mark to its byte.
@@ -239,12 +206,45 @@ bool basicBitManipulation(State &S, uint32_t W, bool Imm, bool Word,
     S.write(Rd, S.op(NdOp::INT_MULT, Flags, S.imm(UINT8_MAX)));
     return true;
   }
+  default:
+    return false;
+  }
+}
+
+bool basicBitManipulation(State &S, const RISCVProfile &P, uint32_t W, bool Imm,
+                          bool Word, unsigned Rd, NdVar X, NdVar Y) {
+  const unsigned Unary = W & opcode::UnaryFormMask;
+  if (P.Zbb && liftZbbUnary(S, Unary, Word, Rd, X))
+    return true;
+  if (Imm) {
+    if (Unary == opcode::Rev8RV32 || Unary == opcode::Rev8RV64) {
+      if ((Unary == opcode::Rev8RV64) != (S.Width == 8))
+        return false;
+      S.write(Rd, S.byteSwap(X));
+      return true;
+    }
+    if (P.Zbkb && liftBitPermutation(S, Unary, Rd, X))
+      return true;
   }
 
   const unsigned Key =
       W & (Imm && !Word && S.Width == 8 ? opcode::WideImmediateFormMask
                                         : opcode::RegisterFormMask);
   switch (Key) {
+  case opcode::Pack:
+  case opcode::PackH:
+  case opcode::PackW: {
+    if (!P.Zbkb)
+      return false;
+    const uint16_t PartBytes = Key == opcode::Pack    ? S.Width / 2
+                               : Key == opcode::PackH ? sizeof(uint8_t)
+                                                      : sizeof(uint16_t);
+    NdVar Low = S.resize(X, PartBytes);
+    NdVar High = S.resize(Y, PartBytes);
+    S.write(Rd, S.op(NdOp::CONCAT, High, Low, 2 * PartBytes),
+            Key == opcode::PackW);
+    return true;
+  }
   case opcode::AndN:
   case opcode::OrN:
   case opcode::Xnor:
@@ -257,6 +257,8 @@ bool basicBitManipulation(State &S, uint32_t W, bool Imm, bool Word,
   case opcode::MinU:
   case opcode::Max:
   case opcode::MaxU: {
+    if (!P.Zbb)
+      return false;
     const bool Signed = Key == opcode::Min || Key == opcode::Max;
     const bool Min = Key == opcode::Min || Key == opcode::MinU;
     NdVar Less = S.op(Signed ? NdOp::INT_SLESS : NdOp::INT_LESS, X, Y, 1);
@@ -451,7 +453,7 @@ bool floating(State &S, const RISCVProfile &P, uint32_t W) {
 
 bool liftCounterRead(State &S, Arch A, uint32_t W, unsigned Rd) {
   Intrinsic Id;
-  switch (W & opcode::ExceptRdMask) {
+  switch (W & opcode::CounterReadMask) {
 #define NEVERD_RISCV_COUNTER(Name, Value, Word, Kind, High, Text)              \
   case Word:                                                                   \
     Id = Intrinsic::Name;                                                      \
@@ -579,10 +581,8 @@ LLVM_ATTRIBUTE_NOINLINE bool integer(State &S, Arch A, const RISCVProfile &P,
     return false;
   if (Word && S.Width != 8)
     return false;
-  if (F7 && P.Zbb && basicBitManipulation(S, W, Imm, Word, Rd, X, Y))
-    return true;
-  if (F7 && P.Zbkb &&
-      (Imm ? liftBitPermutation(S, W, Rd, X) : liftPack(S, W, Rd, X, Y)))
+  if (F7 && (P.Zbb || P.Zbkb) &&
+      basicBitManipulation(S, P, W, Imm, Word, Rd, X, Y))
     return true;
   if (F7 && (P.Zba || P.Zbs) && bitManipulation(S, P, W, Imm, Word, Rd, X, Y))
     return true;

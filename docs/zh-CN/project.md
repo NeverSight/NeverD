@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: b7c405e65c30bcea36d093eedd43e2a855fc9e01a4e2ca89055a252a0ed3d523 -->
+<!-- i18n-source: 667e84d127aa07db15acd38278d66a7f80201e7ba9ec1ac592968237266dfffc -->
 
 <div align="center">
 
@@ -68,8 +68,8 @@ CLI、集成方与 AI 智能体通过 **纯 C API** 使用同一个引擎 **`lib
 
 | 目标 | 已验证的 ELF 配置 |
 |---|---|
-| RISC-V | 小端 RV32（ILP32、ILP32D） 和 RV64（LP64、LP64D）。根据 ELF 中的标记选择 M、A、整数 C，或单独的 Zmmul、Zaamo、Zalrsc 和 Zca 扩展。ELF ISA 属性也可启用 Zba 1.0、Zbb 1.0、Zbs 1.0 和 Zicond 1.0。Zicntr 2.0 支持 `rdcycle`、`rdtime` 和 `rdinstret`，RV32 还可分别读取这三个计数器的高 32 位。 Zbkb 1.0 支持 `pack` 和 `packh`，RV64 还支持 `packw`。 两种位宽都支持 `brev8`，RV32 还支持 `zip` 和 `unzip`。 |
-| PowerPC | 大端和小端 PPC32 System V 及 PPC64 ELFv1/ELFv2。PPC32 支持通过 secure PLT 和传统 BSS-PLT 进行跨模块调用。两种 PPC64 ABI 均支持跨模块 PLT 调用和 TOC 切换。ELFv1 使用函数描述符，ELFv2 支持全局入口和本地入口。已验证有符号和无符号除法、返回乘积高字的乘法、报告溢出的乘法，以及这些指令对 CR0 和 XER 的影响。PPC64 还支持 POWER10 带前缀的整数加法、加载和存储指令。VMX 的 `vaddubm`、`vadduhm` 和 `vadduwm` 分别对 8、16 和 32 位无符号元素逐项相加，结果按元素位宽回绕。 对应的逐元素模减法为 `vsububm`、`vsubuhm` 和 `vsubuwm`。 `vaddcuw` 和 `vsubcuw` 分别返回各无符号字加法和减法的进位。 |
+| RISC-V | 小端 RV32（ILP32、ILP32D） 和 RV64（LP64、LP64D）。根据 ELF 中的标记选择 M、A、整数 C，或单独的 Zmmul、Zaamo、Zalrsc 和 Zca 扩展。ELF ISA 属性也可启用 Zba 1.0、Zbb 1.0、Zbs 1.0 和 Zicond 1.0。Zicntr 2.0 支持 `rdcycle`、`rdtime` 和 `rdinstret`，RV32 还可分别读取这三个计数器的高 32 位。 Zbkb 1.0 支持 `pack` 和 `packh`，RV64 还支持 `packw`。 两种位宽都支持 `brev8`，RV32 还支持 `zip` 和 `unzip`。 单独声明 Zbkb 也支持与 Zbb 共有的逻辑运算、循环移位和 `andn`、`orn`、`xnor`、`rev8`，包括 RV64 的字循环移位。 Zcb 1.0 支持压缩整数访存与算术指令。 |
+| PowerPC | 大端和小端 PPC32 System V 及 PPC64 ELFv1/ELFv2。PPC32 支持通过 secure PLT 和传统 BSS-PLT 进行跨模块调用。两种 PPC64 ABI 均支持跨模块 PLT 调用和 TOC 切换。ELFv1 使用函数描述符，ELFv2 支持全局入口和本地入口。已验证有符号和无符号除法、返回乘积高字的乘法、报告溢出的乘法，以及这些指令对 CR0 和 XER 的影响。PPC64 还支持 POWER10 带前缀的整数加法、加载和存储指令。VMX 的 `vaddubm`、`vadduhm` 和 `vadduwm` 分别对 8、16 和 32 位无符号元素逐项相加，结果按元素位宽回绕。 对应的逐元素模减法为 `vsububm`、`vsubuhm` 和 `vsubuwm`。 `vaddcuw` 和 `vsubcuw` 分别返回各无符号字加法和减法的进位。 VMX 支持逐位逻辑指令 `vand`、`vandc`、`vor`、`vxor`、`vnor`。 VMX 还支持对有符号或无符号的字节、半字和字逐元素取最小值和最大值。 |
 
 这些架构配置的原生代码重写仍待实现。 [RISC-V 和 PowerPC 支持范围（英文）](../riscv-powerpc.md)
 
@@ -210,7 +210,7 @@ cmake --build build
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r12
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r24
 cmake --build build
 ```
 
@@ -226,19 +226,19 @@ cmake --build build
 
 每个归档在解压到 `~/.cache/neverd-llvm/<tag>/<arch>/`（或 `NEVERD_LLVM_PREBUILT_CACHE_DIR` 指定的目录）前，都会核对 `cmake/NeverDLLVMPrebuilt.cmake` 中固定的摘要；未被这些固定值描述的 tag 则核对随包发布的 `.sha256`。默认固定版本的 `BUILDINFO.txt` 还必须记录完全一致的 LLVM 子模块提交。发布构建在 macOS 和 Linux 上使用 ccache，Windows clang-cl 使用 sccache 和 GitHub Actions 缓存后端；编译器缓存只加速重建，不作为发布产物上传。
 
-默认包修订版为 `neverd-llvm-v23.0.0-r12`。其 Git tag、发布目标、源码提交及三个归档摘要共同构成不可变的版本化源码固定值。已有构建目录若缓存旧基础 tag、`neverd-llvm-v23.0.0-r1`、`neverd-llvm-v23.0.0-r2`、`neverd-llvm-v23.0.0-r3`、`neverd-llvm-v23.0.0-r4`、`neverd-llvm-v23.0.0-r5`、`neverd-llvm-v23.0.0-r6`、`neverd-llvm-v23.0.0-r7`、`neverd-llvm-v23.0.0-r8`、`neverd-llvm-v23.0.0-r9`、`neverd-llvm-v23.0.0-r10` 或 `neverd-llvm-v23.0.0-r11`，会自动迁移到 `r12`，除非显式设置 `NEVERD_LLVM_PREBUILT_SHA256`。手动运行 `Prebuilt LLVM Audit` 工作流会调用 `scripts/audit_prebuilt_llvm_release.py`，对照 GitHub 当前发布和每个校验和附属文件核查源码固定值。
+默认包修订版为 `neverd-llvm-v23.0.0-r24`。其 Git tag、发布目标、源码提交及三个归档摘要共同构成不可变的版本化源码固定值。已有构建目录若缓存旧基础 tag、`neverd-llvm-v23.0.0-r1`、`neverd-llvm-v23.0.0-r2`、`neverd-llvm-v23.0.0-r3`、`neverd-llvm-v23.0.0-r4`、`neverd-llvm-v23.0.0-r5`、`neverd-llvm-v23.0.0-r6`、`neverd-llvm-v23.0.0-r7`、`neverd-llvm-v23.0.0-r8`、`neverd-llvm-v23.0.0-r9`、`neverd-llvm-v23.0.0-r10`、`neverd-llvm-v23.0.0-r11`、`neverd-llvm-v23.0.0-r12`、`neverd-llvm-v23.0.0-r13`、`neverd-llvm-v23.0.0-r14`、`neverd-llvm-v23.0.0-r15`、`neverd-llvm-v23.0.0-r16`、`neverd-llvm-v23.0.0-r17`、`neverd-llvm-v23.0.0-r18`、`neverd-llvm-v23.0.0-r19`、`neverd-llvm-v23.0.0-r20`、`neverd-llvm-v23.0.0-r21`、`neverd-llvm-v23.0.0-r22` 或 `neverd-llvm-v23.0.0-r23`，会自动迁移到 `r24`，除非显式设置 `NEVERD_LLVM_PREBUILT_SHA256`。手动运行 `Prebuilt LLVM Audit` 工作流会调用 `scripts/audit_prebuilt_llvm_release.py`，对照 GitHub 当前发布和每个校验和附属文件核查源码固定值。
 
-如果 LLVM fork 源码发生变化而 LLVM 仍报告 `23.0.0`，应发布下一个包修订版——`neverd-llvm-v23.0.0-r13`，之后是 `-r14`——不要覆盖已有发布，也不要虚构 LLVM 版本 `23.0.1`：
+如果 LLVM fork 源码发生变化而 LLVM 仍报告 `23.0.0`，应发布下一个包修订版——`neverd-llvm-v23.0.0-r25`，之后是 `-r26`——不要覆盖已有发布，也不要虚构 LLVM 版本 `23.0.1`：
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r13 \
+  -f release_tag=neverd-llvm-v23.0.0-r25 \
   -f overwrite_existing_assets=false
 ```
 
-工作流成功后，同时更新 `cmake/NeverDLLVMPrebuilt.cmake` 中的默认 tag、固定提交和三个摘要。每个包修订版使用独立的缓存目录；当前默认版本位于 `.cache/neverd-llvm/neverd-llvm-v23.0.0-r12` 下。过期或被重新发布的归档会在解压前失败。`overwrite_existing_assets` 仅用于旧版恢复，正常的修订版发布保持关闭。
+工作流成功后，同时更新 `cmake/NeverDLLVMPrebuilt.cmake` 中的默认 tag、固定提交和三个摘要。每个包修订版使用独立的缓存目录；当前默认版本位于 `.cache/neverd-llvm/neverd-llvm-v23.0.0-r24` 下。过期或被重新发布的归档会在解压前失败。`overwrite_existing_assets` 仅用于旧版恢复，正常的修订版发布保持关闭。
 
 **产物**
 

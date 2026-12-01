@@ -314,7 +314,7 @@ int main(void) {
       auto IR = tmpFile("guard.ll");
       std::ofstream(IR) << text(*M);
       for (const char *Level : {"-O0", "-O2"}) {
-        auto Program = tmpFile("guard-oracle");
+        auto Program = tmpExecutable("guard-oracle");
         auto Built =
             exec(NEVERD_TEST_CLANG,
                  {Level, "-fsanitize=undefined", "-fsanitize-trap=undefined",

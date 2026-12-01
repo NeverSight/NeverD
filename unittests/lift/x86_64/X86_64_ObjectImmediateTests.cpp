@@ -31,7 +31,7 @@ static const struct node n1 = {20, &n2};
 static const struct node n0 = {10, &n1};
 int gchain(int a) {
   unsigned s = (unsigned)a | 1u;
-  long acc = 0;
+  long long acc = 0;
   for (int i = 0; i < 128; i++) {
     s = s * 1103515245u + 12345u;
     const struct node *q = &n0;
@@ -65,7 +65,7 @@ static const struct node n1 = {20, &n2};
 static const struct node n0 = {10, &n1};
 int gchain(int a) {
   unsigned s = (unsigned)a | 1u;
-  long acc = 0;
+  long long acc = 0;
   for (int i = 0; i < 128; i++) {
     s = s * 1103515245u + 12345u;
     const struct node *q = &n0;

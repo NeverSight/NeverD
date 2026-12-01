@@ -436,6 +436,46 @@ ten SMI, SMM and RSM regressions are included in that count.
 The production LLVM pin is r12 pending native enclave execution and a
 return from active SMM with BTF enabled.
 
+## November 30 Intel Mac timeouts and SGX hardware entry
+
+GitHub recorded a five-minute job timeout on both Intel Macs. On macOS 15
+the build and signature completed and the comparison step started. On
+macOS 26 the last recorded step was the build and signature. Both individual
+job logs returned HTTP 404, the combined log archive was empty, and neither
+job uploaded a result. The original collector waited for all three children
+before writing its first result. It now saves each case before launch and
+after completion. The exact call that blocked in the original run is unknown.
+[Original jobs](https://github.com/gmh5225/test_mac_intel/actions/runs/46287820532) · [Collector change](https://github.com/gmh5225/test_mac_intel/commit/9f8dbce62e61a68d7295d1e760f5588f2ed09c17)
+
+On fresh macOS 15.7.9 and 26.6.1 runners, both builds of the original source
+passed signature verification. A separately signed diagnostic replaced the
+first `hv_vcpu_run_until` call with a register readback and teardown. All
+six configurations reached that point with about one second left on the
+deadline. Both systems reported a 24,937,500 Hz preemption timer. In the
+RSM case, RIP was `0x4006`, TF was set, and DEBUGCTL read back as `2`.
+The global and per-vCPU allowed-one masks were both `0xb3ff`, which clears
+SMM-entry bit 10. The original fixture explicitly requests ordinary long
+mode. Intel requires bit 10 to be clear on VM entry from outside SMM.
+The diagnostic made zero guest entries. The native user-mode control on
+both Macs recorded #UD at the original `0f aa` with a zero signal-frame
+error slot.
+[Mac results](https://github.com/gmh5225/test_mac_intel/actions/runs/46388434325) · [Apple deadline API](https://developer.apple.com/documentation/hypervisor/hv_vcpu_run_until%28_%3A_%3A%29) · [Intel SDM, volume 3C, Table 25-15](https://cdrdv2-public.intel.com/774497/326019-sdm-vol-3c.pdf)
+
+One hardware-mode x64 enclave was built and signed with Intel SDK 2.30.101.1.
+Ubuntu 22.04, 24.04, 26.04 and Slim verified the same bundle and loaded the
+same hardware runtime. Each runner exposed zero EPC bytes and no enclave
+device, including the Xeon 6975P-C runner. All four hardware jobs failed at
+`sgx_create_enclave` with `SGX_ERROR_NO_DEVICE` (`0x2006`) before any ECALL.
+A separate simulation build passed three divide ECALLs, including two
+retries at the original faulting instruction.
+[Hardware runs](https://github.com/gmh5225/test_mac_intel/actions/runs/46388345101) · [SDK simulation](https://github.com/gmh5225/test_mac_intel/actions/runs/46388351564) · [Linux SGX and EPC](https://docs.kernel.org/arch/x86/sgx.html)
+
+NeverC `e96cd55055` accepted six 64-bit targets and rejected all nine
+32-bit targets tested, as well as the `ilp32` and `x32` options. With that
+compiler, the November 29 NeverD test binaries passed all 117 selected cases
+on each of r12 and r17. The two native hardware checks remain open.
+[Machine-readable results and artifact hashes](evidence/x86-hosted-hardware-2026-11-30.json)
+
 ## Qualification at `6f81b8559b`
 
 | Build | Machine execution | Paging | C source regression | Python SDK integration |

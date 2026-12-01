@@ -35,8 +35,8 @@ namespace neverd::test {
 
 /// Clang needs its builtins for wide integers on Windows. The Windows CRT
 /// provides math functions that require libm on other hosts.
-inline void appendHostCLinkFlags(llvm::SmallVectorImpl<llvm::StringRef> &Args,
-                                 bool LinkMath = false) {
+template <typename ArgumentList>
+inline void appendHostCLinkFlags(ArgumentList &Args, bool LinkMath = false) {
   if (llvm::Triple(llvm::sys::getDefaultTargetTriple()).isOSWindows())
     Args.push_back("--rtlib=compiler-rt");
   else if (LinkMath)

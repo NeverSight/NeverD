@@ -1,0 +1,16 @@
+ENTRY(_start)
+PHDRS {
+  code PT_LOAD FILEHDR PHDRS FLAGS(5);
+  data PT_LOAD FLAGS(6);
+}
+SECTIONS {
+  . = 0x400000 + SIZEOF_HEADERS;
+  .text : { *(.text.start) ORIGINAL_CALC *(.text) } :code
+  REPLACEMENT_SECTION
+  .MIPS.abiflags : { *(.MIPS.abiflags) } :code
+  .MIPS.options : { *(.MIPS.options) } :code
+  .reginfo : { *(.reginfo) } :code
+  .got : { *(.got*) } :code
+  .copy 0x510000 : AT(table_lma) { KEEP(*(.data.image)) } :data
+  rom_words = LOADADDR(.copy);
+}

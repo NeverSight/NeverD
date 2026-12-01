@@ -1,0 +1,21 @@
+ENTRY(_start)
+PHDRS {
+  text PT_LOAD FILEHDR PHDRS FLAGS(5);
+  data PT_LOAD FLAGS(6);
+  zero PT_LOAD FLAGS(6);
+}
+SECTIONS {
+  . = BASE_ADDRESS + SIZEOF_HEADERS;
+  .text : { *(.text.start) ORIGINAL_CALC *(.text) } :text
+  REPLACEMENT_SECTION
+  .MIPS.abiflags : { *(.MIPS.abiflags) } :text
+  .MIPS.options : { *(.MIPS.options) }
+  .reginfo : { *(.reginfo) }
+  .rodata : { *(.rodata*) }
+  /* Keep the two file-backed loads congruent even with a 4 KiB maximum. */
+  .padding : { BYTE(0); . = ALIGN(0x10000); }
+  .data : { *(.data*) *(.sdata*) } :data
+  .got : { *(.got*) }
+  . = BSS_ADDRESS;
+  .bss (NOLOAD) : { *(.bss*) *(.sbss*) *(COMMON) } :zero
+}

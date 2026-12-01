@@ -421,6 +421,15 @@ llvm::Expected<BinaryImage> ELFLoader::load(const std::filesystem::path &Path) {
 
 llvm::Expected<BinaryImage>
 ELFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
+  return readBuffer(Buffer, /*ForAnalysis=*/true);
+}
+
+llvm::Error ELFLoader::validateBuffer(llvm::MemoryBufferRef Buffer) {
+  return readBuffer(Buffer, /*ForAnalysis=*/false).takeError();
+}
+
+llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
+                                                  bool ForAnalysis) {
   BinaryImage Img;
   initializeImage(Buffer, Img, BinaryFormat::ELF, true, Progress);
   Img.ReadsStaticSymbols = ReadsStaticSymbols;
@@ -491,6 +500,11 @@ ELFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   if (llvm::Error E = verifyARMFunctionModeHints(Img, ARMFunctionModes))
     return std::move(E);
 
+  // All MIPS format and ABI checks are complete. The remaining scans recover
+  // functions and language metadata for consumers of the analysis image.
+  if (!ForAnalysis && isMIPS(Img.Arch))
+    return Img;
+
   // Frame extents are function boundaries the discovery heuristics must not
   // guess inside, as PE .pdata ranges already are when they run.
   Progress.check();
@@ -501,6 +515,7 @@ ELFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
           pathToUTF8(std::filesystem::u8path(Buffer.getBufferIdentifier().str())
                          .filename()),
       Progress);
+  elf_loader::recordConstantCodeSlots(Img);
   // Classified before any table is read: a decoder that finds an Itanium LSDA
   // cannot tell from the table alone whether its cleanup pads are C++
   // destructors or Rust drop glue, and the evidence that settles it is the

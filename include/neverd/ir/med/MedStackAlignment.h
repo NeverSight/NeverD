@@ -54,8 +54,9 @@ entryStackOffsets(const MedFunc &Func, llvm::ArrayRef<MedVar> Values,
                   StackEntryKind Entry = StackEntryKind::Call);
 
 /// entryStackOffset of the values of \p Func, by one proof built at the first
-/// query. Adding, removing or moving its operations or PHIs requires a new
-/// one.
+/// query. It keeps what it proved and what it failed to prove: adding,
+/// removing, moving or changing an operation, an operand or a PHI requires a
+/// new one.
 class EntryStackOffsetProof {
 public:
   EntryStackOffsetProof(const MedFunc &Func, Arch Architecture,
