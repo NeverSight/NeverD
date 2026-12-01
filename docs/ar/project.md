@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: b7c405e65c30bcea36d093eedd43e2a855fc9e01a4e2ca89055a252a0ed3d523 -->
+<!-- i18n-source: 667e84d127aa07db15acd38278d66a7f80201e7ba9ec1ac592968237266dfffc -->
 
 <div align="center" dir="rtl">
 
@@ -68,8 +68,8 @@ CLI والمكاملون ووكلاء الذكاء الاصطناعي يستخد
 
 | الهدف | ملفات ELF التي جرى التحقق منها |
 |---|---|
-| RISC-V | يدعم RV32 (ILP32, ILP32D) وRV64 (LP64, LP64D) بترتيب البايتات من الأقل أهمية إلى الأعلى. تحدد معلومات ELF امتدادات M وA والجزء الصحيح من C أو الامتدادات المنفردة Zmmul وZaamo وZalrsc وZca. تفعّل سمة ISA في ملف ELF أيضًا امتدادات Zba 1.0 وZbb 1.0 وZbs 1.0 وZicond 1.0. يدعم Zicntr 2.0 التعليمات `rdcycle` و`rdtime` و`rdinstret`. ويمكن على RV32 قراءة البتات العليا الـ32 من كل عداد. يتيح Zbkb 1.0 التعليمتين `pack` و`packh`، ويتيح أيضًا `packw` على RV64. يدعم كلا العرضين `brev8`، ويدعم RV32 أيضًا `zip` و`unzip`. |
-| PowerPC | يدعم PPC32 System V وPPC64 ELFv1/ELFv2 بكلا ترتيبي البايتات. يدعم PPC32 الاستدعاءات بين الوحدات عبر PLT الآمن وBSS-PLT التقليدي. يدعم كلا الإصدارين من واجهة PPC64 الاستدعاءات بين الوحدات عبر PLT وتبديل جدول المحتويات TOC. يستخدم ELFv1 واصفات الدوال ويدعم ELFv2 نقاط الدخول العامة والمحلية. تشمل العمليات القياسية التي جرى التحقق منها القسمة بإشارة وبدون إشارة، والضرب الذي يعيد الكلمة العليا من الناتج، والضرب الذي يكشف تجاوز السعة، بما في ذلك آثار هذه العمليات على CR0 وXER. يدعم PPC64 أيضًا تعليمات POWER10 ذات البادئة لجمع الأعداد الصحيحة وتحميلها وتخزينها. تجمع تعليمات VMX ‏`vaddubm` و`vadduhm` و`vadduwm` العناصر غير الموقعة بعرض 8 و16 و32 بت على الترتيب، وتتجاهل الحمل الخارج من كل عنصر. تعليمات الطرح بترديد عرض العنصر المقابلة هي `vsububm` و`vsubuhm` و`vsubuwm`. تعيد `vaddcuw` و`vsubcuw` بت الحمل لجمع كل كلمتين غير موقّعتين وطرحهما على التوالي. |
+| RISC-V | يدعم RV32 (ILP32, ILP32D) وRV64 (LP64, LP64D) بترتيب البايتات من الأقل أهمية إلى الأعلى. تحدد معلومات ELF امتدادات M وA والجزء الصحيح من C أو الامتدادات المنفردة Zmmul وZaamo وZalrsc وZca. تفعّل سمة ISA في ملف ELF أيضًا امتدادات Zba 1.0 وZbb 1.0 وZbs 1.0 وZicond 1.0. يدعم Zicntr 2.0 التعليمات `rdcycle` و`rdtime` و`rdinstret`. ويمكن على RV32 قراءة البتات العليا الـ32 من كل عداد. يتيح Zbkb 1.0 التعليمتين `pack` و`packh`، ويتيح أيضًا `packw` على RV64. يدعم كلا العرضين `brev8`، ويدعم RV32 أيضًا `zip` و`unzip`. يتيح Zbkb أيضًا العمليات المنطقية والدوران المشتركة مع Zbb، بما فيها `andn`، `orn`، `xnor`، `rev8` ودوران الكلمة على RV64. يدعم Zcb 1.0 تعليمات التحميل والتخزين والحساب المضغوطة للأعداد الصحيحة. |
+| PowerPC | يدعم PPC32 System V وPPC64 ELFv1/ELFv2 بكلا ترتيبي البايتات. يدعم PPC32 الاستدعاءات بين الوحدات عبر PLT الآمن وBSS-PLT التقليدي. يدعم كلا الإصدارين من واجهة PPC64 الاستدعاءات بين الوحدات عبر PLT وتبديل جدول المحتويات TOC. يستخدم ELFv1 واصفات الدوال ويدعم ELFv2 نقاط الدخول العامة والمحلية. تشمل العمليات القياسية التي جرى التحقق منها القسمة بإشارة وبدون إشارة، والضرب الذي يعيد الكلمة العليا من الناتج، والضرب الذي يكشف تجاوز السعة، بما في ذلك آثار هذه العمليات على CR0 وXER. يدعم PPC64 أيضًا تعليمات POWER10 ذات البادئة لجمع الأعداد الصحيحة وتحميلها وتخزينها. تجمع تعليمات VMX ‏`vaddubm` و`vadduhm` و`vadduwm` العناصر غير الموقعة بعرض 8 و16 و32 بت على الترتيب، وتتجاهل الحمل الخارج من كل عنصر. تعليمات الطرح بترديد عرض العنصر المقابلة هي `vsububm` و`vsubuhm` و`vsubuwm`. تعيد `vaddcuw` و`vsubcuw` بت الحمل لجمع كل كلمتين غير موقّعتين وطرحهما على التوالي. تشمل تعليمات VMX المنطقية `vand`، `vandc`، `vor`، `vxor`، `vnor`. يدعم VMX أيضًا حساب القيمة الصغرى والكبرى لكل عنصر موقّع أو غير موقّع بعرض بايت أو نصف كلمة أو كلمة. |
 
 إعادة كتابة الشيفرة الأصلية لهذه الأنماط ما زالت قيد العمل. [نطاق دعم RISC-V وPowerPC (بالإنجليزية)](../riscv-powerpc.md)
 
@@ -210,7 +210,7 @@ cmake --build build
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r12
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r24
 cmake --build build
 ```
 
@@ -226,19 +226,19 @@ cmake --build build
 
 يُفحَص كل أرشيف مقابل البصمة المثبتة في `cmake/NeverDLLVMPrebuilt.cmake`، أو ملف `.sha256` المنشور للوسوم التي لا تصفها القيم المثبتة، قبل استخراجه تحت `~/.cache/neverd-llvm/<tag>/<arch>/` أو المسار المحدد بواسطة `NEVERD_LLVM_PREBUILT_CACHE_DIR`. ويجب أن يذكر `BUILDINFO.txt` في الحزمة الافتراضية التزام الوحدة الفرعية LLVM نفسه تمامًا. تستخدم إصدارات macOS/Linux أداة ccache، وتستخدم إصدارات Windows clang-cl أداة sccache مع مخبأ GitHub Actions. تسرّع هذه المخابئ إعادة البناء فقط ولا تُنشر كملفات إصدار.
 
-مراجعة الحزمة الافتراضية هي `neverd-llvm-v23.0.0-r12`. يشكّل وسم Git وهدف الإصدار والتزام المصدر وبصمات الأرشيفات الثلاثة مرجع مصدر ذا إصدار غير قابل للتغيير. تنتقل أدلة البناء التي تحتفظ بالوسم الأساسي القديم أو `neverd-llvm-v23.0.0-r1` أو `neverd-llvm-v23.0.0-r2` أو `neverd-llvm-v23.0.0-r3` أو `neverd-llvm-v23.0.0-r4` أو `neverd-llvm-v23.0.0-r5` أو `neverd-llvm-v23.0.0-r6` أو `neverd-llvm-v23.0.0-r7` أو `neverd-llvm-v23.0.0-r8` أو `neverd-llvm-v23.0.0-r9` أو `neverd-llvm-v23.0.0-r10` أو `neverd-llvm-v23.0.0-r11` تلقائيًا إلى `r12` ما لم تُحدّد قيمة `NEVERD_LLVM_PREBUILT_SHA256` صراحة. يعمل `Prebuilt LLVM Audit` عند تشغيله يدويًا، ويستدعي `scripts/audit_prebuilt_llvm_release.py` لمقارنة المرجع بإصدار GitHub الحالي وكل ملف تحقق منشور.
+مراجعة الحزمة الافتراضية هي `neverd-llvm-v23.0.0-r24`. يشكّل وسم Git وهدف الإصدار والتزام المصدر وبصمات الأرشيفات الثلاثة مرجع مصدر ذا إصدار غير قابل للتغيير. تنتقل أدلة البناء التي تحتفظ بالوسم الأساسي القديم أو `neverd-llvm-v23.0.0-r1` أو `neverd-llvm-v23.0.0-r2` أو `neverd-llvm-v23.0.0-r3` أو `neverd-llvm-v23.0.0-r4` أو `neverd-llvm-v23.0.0-r5` أو `neverd-llvm-v23.0.0-r6` أو `neverd-llvm-v23.0.0-r7` أو `neverd-llvm-v23.0.0-r8` أو `neverd-llvm-v23.0.0-r9` أو `neverd-llvm-v23.0.0-r10` أو `neverd-llvm-v23.0.0-r11` أو `neverd-llvm-v23.0.0-r12` أو `neverd-llvm-v23.0.0-r13` أو `neverd-llvm-v23.0.0-r14` أو `neverd-llvm-v23.0.0-r15` أو `neverd-llvm-v23.0.0-r16` أو `neverd-llvm-v23.0.0-r17` أو `neverd-llvm-v23.0.0-r18` أو `neverd-llvm-v23.0.0-r19` أو `neverd-llvm-v23.0.0-r20` أو `neverd-llvm-v23.0.0-r21` أو `neverd-llvm-v23.0.0-r22` أو `neverd-llvm-v23.0.0-r23` تلقائيًا إلى `r24` ما لم تُحدّد قيمة `NEVERD_LLVM_PREBUILT_SHA256` صراحة. يعمل `Prebuilt LLVM Audit` عند تشغيله يدويًا، ويستدعي `scripts/audit_prebuilt_llvm_release.py` لمقارنة المرجع بإصدار GitHub الحالي وكل ملف تحقق منشور.
 
-إذا تغيّر تفرع LLVM بينما لا يزال LLVM يعلن `23.0.0`، فانشر مراجعة الحزمة التالية `neverd-llvm-v23.0.0-r13` ثم `-r14`، بدل الكتابة فوق إصدار موجود أو اختراع إصدار LLVM باسم `23.0.1`:
+إذا تغيّر تفرع LLVM بينما لا يزال LLVM يعلن `23.0.0`، فانشر مراجعة الحزمة التالية `neverd-llvm-v23.0.0-r25` ثم `-r26`، بدل الكتابة فوق إصدار موجود أو اختراع إصدار LLVM باسم `23.0.1`:
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r13 \
+  -f release_tag=neverd-llvm-v23.0.0-r25 \
   -f overwrite_existing_assets=false
 ```
 
-بعد نجاح سير العمل، حدّث الوسم الافتراضي والالتزام المثبت والبصمات الثلاثة معًا في `cmake/NeverDLLVMPrebuilt.cmake`. تستخدم كل مراجعة للحزمة دليل تخزين مؤقت خاصًا بها؛ توجد المراجعة الافتراضية الحالية تحت `.cache/neverd-llvm/neverd-llvm-v23.0.0-r12`. ويفشل الأرشيف القديم أو المعاد نشره قبل الاستخراج. يقتصر `overwrite_existing_assets` على الاستعادة التاريخية ويبقى معطّلًا في سير المراجعات المعتاد.
+بعد نجاح سير العمل، حدّث الوسم الافتراضي والالتزام المثبت والبصمات الثلاثة معًا في `cmake/NeverDLLVMPrebuilt.cmake`. تستخدم كل مراجعة للحزمة دليل تخزين مؤقت خاصًا بها؛ توجد المراجعة الافتراضية الحالية تحت `.cache/neverd-llvm/neverd-llvm-v23.0.0-r24`. ويفشل الأرشيف القديم أو المعاد نشره قبل الاستخراج. يقتصر `overwrite_existing_assets` على الاستعادة التاريخية ويبقى معطّلًا في سير المراجعات المعتاد.
 
 **المخرجات**
 

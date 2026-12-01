@@ -72,6 +72,9 @@ protected:
 
   fs::path tmp() const { return TmpDir; }
   fs::path tmpFile(const std::string &Name) const { return TmpDir / Name; }
+  fs::path tmpExecutable(const std::string &Name) const {
+    return tmpFile(Name + neverd::test::executableSuffix());
+  }
 
   RunResult exec(const std::string &Program,
                  const std::vector<std::string> &Args) const {

@@ -73,8 +73,8 @@ structured C, LLVM IR and LLVM-derived C for these profiles.
 
 | Target | Qualified ELF profiles |
 |---|---|
-| RISC-V | Little-endian RV32 (ILP32, ILP32D) and RV64 (LP64, LP64D). ELF evidence selects M, A and integer C, or the individual Zmmul, Zaamo, Zalrsc and Zca extensions. The ELF ISA attribute also enables Zba 1.0, Zbb 1.0, Zbs 1.0 and Zicond 1.0. Zicntr 2.0 enables `rdcycle`, `rdtime` and `rdinstret`, plus their high-half reads on RV32. Zbkb 1.0 enables `pack`, `packh` and `brev8` on both widths, `packw` on RV64, and `zip` and `unzip` on RV32. |
-| PowerPC | Big- and little-endian PPC32 System V and PPC64 ELFv1/ELFv2. PPC32 supports cross-module calls through secure PLTs and the classic BSS-PLT. Both PPC64 ABIs support cross-module PLT calls and TOC switches. ELFv1 uses function descriptors and ELFv2 supports global and local entries. The scalar subset covers signed and unsigned division, high-word multiplication and overflow-reporting multiplication, including their CR0 and XER effects. PPC64 also lifts POWER10 prefixed integer addition, loads and stores. VMX `vaddubm`, `vadduhm` and `vadduwm` add unsigned byte, halfword and word lanes with wraparound. The corresponding modulo subtractions are `vsububm`, `vsubuhm` and `vsubuwm`. `vaddcuw` and `vsubcuw` return the carry-out of unsigned word addition and subtraction. |
+| RISC-V | Little-endian RV32 (ILP32, ILP32D) and RV64 (LP64, LP64D). ELF evidence selects M, A and integer C, or the individual Zmmul, Zaamo, Zalrsc and Zca extensions. The ELF ISA attribute also enables Zba 1.0, Zbb 1.0, Zbs 1.0 and Zicond 1.0. Zicntr 2.0 enables `rdcycle`, `rdtime` and `rdinstret`, plus their high-half reads on RV32. Zbkb 1.0 enables `pack`, `packh` and `brev8` on both widths, `packw` on RV64, and `zip` and `unzip` on RV32. Zbkb also enables `andn`, `orn`, `xnor`, `rev8` and the rotates shared with Zbb, including the RV64 word forms. Zcb 1.0 adds compressed integer loads, stores and arithmetic. |
+| PowerPC | Big- and little-endian PPC32 System V and PPC64 ELFv1/ELFv2. PPC32 supports cross-module calls through secure PLTs and the classic BSS-PLT. Both PPC64 ABIs support cross-module PLT calls and TOC switches. ELFv1 uses function descriptors and ELFv2 supports global and local entries. The scalar subset covers signed and unsigned division, high-word multiplication and overflow-reporting multiplication, including their CR0 and XER effects. PPC64 also lifts POWER10 prefixed integer addition, loads and stores. VMX `vaddubm`, `vadduhm` and `vadduwm` add unsigned byte, halfword and word lanes with wraparound. The corresponding modulo subtractions are `vsububm`, `vsubuhm` and `vsubuwm`. `vaddcuw` and `vsubcuw` return the carry-out of unsigned word addition and subtraction. The VMX logical instructions are `vand`, `vandc`, `vor`, `vxor` and `vnor`. VMX also supports signed and unsigned byte, halfword and word minima and maxima. |
 
 Native rewriting remains open for these profiles. See [RISC-V and PowerPC coverage](docs/riscv-powerpc.md).
 
@@ -213,7 +213,7 @@ The first configure builds the LLVM fork locally (often 30–60 minutes). Later 
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r12
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r24
 cmake --build build
 ```
 
@@ -238,33 +238,33 @@ build uses ccache on macOS and Linux. Windows clang-cl builds use sccache with
 the GitHub Actions cache backend; compiler caches only accelerate rebuilds and
 are never published as release assets.
 
-The default uses the package revision `neverd-llvm-v23.0.0-r12`; unlike the
+The default uses the package revision `neverd-llvm-v23.0.0-r24`; unlike the
 legacy mutable base tag, its Git tag, release target, source commit, and three
 archive digests form one revisioned source pin that NeverD treats as
 immutable. Existing build directories still caching the legacy base tag,
 `neverd-llvm-v23.0.0-r1`, `neverd-llvm-v23.0.0-r2`, `neverd-llvm-v23.0.0-r3`,
-`neverd-llvm-v23.0.0-r4`, `neverd-llvm-v23.0.0-r5`, `neverd-llvm-v23.0.0-r6`, `neverd-llvm-v23.0.0-r7`, `neverd-llvm-v23.0.0-r8`, `neverd-llvm-v23.0.0-r9`, `neverd-llvm-v23.0.0-r10`, or `neverd-llvm-v23.0.0-r11` move to `r12`
+`neverd-llvm-v23.0.0-r4`, `neverd-llvm-v23.0.0-r5`, `neverd-llvm-v23.0.0-r6`, `neverd-llvm-v23.0.0-r7`, `neverd-llvm-v23.0.0-r8`, `neverd-llvm-v23.0.0-r9`, `neverd-llvm-v23.0.0-r10`, `neverd-llvm-v23.0.0-r11`, `neverd-llvm-v23.0.0-r12`, `neverd-llvm-v23.0.0-r13`, `neverd-llvm-v23.0.0-r14`, `neverd-llvm-v23.0.0-r15`, `neverd-llvm-v23.0.0-r16`, `neverd-llvm-v23.0.0-r17`, `neverd-llvm-v23.0.0-r18`, `neverd-llvm-v23.0.0-r19`, `neverd-llvm-v23.0.0-r20`, `neverd-llvm-v23.0.0-r21`, `neverd-llvm-v23.0.0-r22`, or `neverd-llvm-v23.0.0-r23` move to `r24`
 automatically unless they also provide an explicit `NEVERD_LLVM_PREBUILT_SHA256` override. Run the `Prebuilt LLVM Audit` workflow manually
 to check a package revision. It invokes
 `scripts/audit_prebuilt_llvm_release.py` to compare that source pin with the
 live GitHub release and each published checksum sidecar.
 
 If the LLVM fork changes while LLVM still reports `23.0.0`, publish the next
-package revision—`neverd-llvm-v23.0.0-r13`, then `-r14`—rather than overwriting
+package revision—`neverd-llvm-v23.0.0-r25`, then `-r26`—rather than overwriting
 an existing release or inventing LLVM version `23.0.1`:
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r13 \
+  -f release_tag=neverd-llvm-v23.0.0-r25 \
   -f overwrite_existing_assets=false
 ```
 
 After the workflow succeeds, update the default tag, pinned commit, and all
 three digests in `cmake/NeverDLLVMPrebuilt.cmake` together. Each package revision
 uses its own cache directory; the current default lives below
-`.cache/neverd-llvm/neverd-llvm-v23.0.0-r12`. A stale or republished archive fails
+`.cache/neverd-llvm/neverd-llvm-v23.0.0-r24`. A stale or republished archive fails
 before extraction. `overwrite_existing_assets`
 exists only for legacy recovery; the normal revision workflow leaves it off.
 

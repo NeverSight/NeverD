@@ -3957,6 +3957,9 @@ declaredCallArguments(const FunctionSym &Function, const BinaryImage &Image,
 struct ImportPrototypeArguments {
   std::map<va_t, GPRReadWidths> Reads;
   std::map<va_t, int> StackArgs;
+  /// The variadic routines among them, whose StackArgs counts only the fixed
+  /// parameters: a call may pass any number of stack arguments after those.
+  std::set<va_t> VariadicStackArgs;
   /// The bytes of the scalar float each routine returns, where it does.
   std::map<va_t, uint16_t> FloatReturns;
   /// What the prototypes of the image's own exported routines that \p
@@ -4047,6 +4050,9 @@ ImportPrototypeArguments importPrototypeArguments(
     bool Slots = false;
     /// The routine pops its stack arguments (stdcall).
     bool CalleePops = false;
+    /// Integers counts a variadic routine's fixed parameters, which a call
+    /// may follow with any number of arguments.
+    bool Variadic = false;
   };
   // The prototype the program's types declare for a routine of another
   // module.  A positional convention passes a record by value in an integer
@@ -4195,6 +4201,7 @@ ImportPrototypeArguments importPrototypeArguments(
       Arguments Result;
       Result.Integers = static_cast<int>(Fixed);
       Result.Order.assign(Fixed, 0);
+      Result.Variadic = true;
       return Result;
     }
     Arguments Result;
@@ -4354,6 +4361,7 @@ ImportPrototypeArguments importPrototypeArguments(
             Result.Reads.emplace(Addr, Widths);
             if (StackArguments && Prefix->size() > Registers.size())
               Result.StackArgs.emplace(Addr, Prefix->size());
+            Result.VariadicStackArgs.insert(Addr);
             Result.VariadicArguments.emplace(Addr, std::move(*Prefix));
             if (isUserFunctionDeclaration(*Function)) {
               Result.PrototypeDeclared.insert(Addr);
@@ -4508,6 +4516,8 @@ ImportPrototypeArguments importPrototypeArguments(
     if (StackArguments)
       (Joins ? Result.DeclaredStackArgs : Result.StackArgs)[Addr] =
           *Count > InRegisters ? *Count : 0;
+    if (Routine->Variadic)
+      Result.VariadicStackArgs.insert(Addr);
     if (RegisterArguments && !Name.empty() && Convention &&
         Convention->ArgumentsFromCallSetup && Routine->Floats.empty())
       Result.Counts[Addr] = *Count;
@@ -5251,6 +5261,8 @@ bool computeCallRegisterEffects(
   std::set<va_t> DispatchThunks;
   std::map<va_t, GPRReadWidths> FixedEntryReads;
   std::map<va_t, int> FixedEntryStackArgs;
+  // Imports whose FixedEntryStackArgs count only a variadic prefix.
+  std::set<va_t> VariadicStackArgs;
   std::map<va_t, FixedIntegerCallArguments> FixedEntryIntegerArguments;
   if (Win64) {
     DispatchThunks = GuardForwarders;
@@ -5395,10 +5407,11 @@ bool computeCallRegisterEffects(
     Result.CallEntryIntegerArguments.mutate().merge(
         Prototyped.IntegerArguments);
     Result.CallEntryVariadicArguments = std::move(Prototyped.VariadicArguments);
+    VariadicStackArgs = std::move(Prototyped.VariadicStackArgs);
   }
-  CallRegisterSummaries Summaries =
-      solveCallRegisterEffects(Effects, Volatile, Arguments, DispatchThunks,
-                               FixedEntryReads, FixedEntryStackArgs);
+  CallRegisterSummaries Summaries = solveCallRegisterEffects(
+      Effects, Volatile, Arguments, DispatchThunks, FixedEntryReads,
+      FixedEntryStackArgs, VariadicStackArgs);
   Result.CallDispatchThunks = std::move(DispatchThunks);
   Result.CallMayWriteGPRs = std::move(Summaries.MayWrite);
   Result.CallBodyMayWriteGPRs = std::move(Summaries.BodyMayWrite);

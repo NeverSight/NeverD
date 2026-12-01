@@ -67,6 +67,16 @@ private:
   std::unique_ptr<solver::BitVectorSolver> Encoding;
 };
 
+inline solver::SolverOptions
+finiteProofSolverOptions(const SpecializationOptions &Options) {
+  solver::SolverOptions Settings;
+  Settings.Blast.MaxGates = Options.MaxSolverGates;
+  Settings.Sat.MaxConflicts = Options.MaxSolverConflicts;
+  Settings.Sat.MaxPropagations = Options.MaxSolverPropagations;
+  Settings.Sat.MaxWatchVisits = Options.MaxSolverWatchVisits;
+  return Settings;
+}
+
 /// True only when Value preserves enough independent variable bits to exceed
 /// Limit on every reachable path, and none of those bits influences Predicate
 /// or any RelatedValues expression. Whole-variable absence is the cheap path;

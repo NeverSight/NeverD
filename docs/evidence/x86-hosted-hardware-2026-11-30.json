@@ -1,0 +1,226 @@
+{
+  "date": "2026-11-30",
+  "runner_repository": "gmh5225/test_mac_intel",
+  "registered_self_hosted_runners": 0,
+  "historical_guest_timeout": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46287820532",
+    "commit": "42e803d66868a762705e8922449452227585c02f",
+    "attempt": 1,
+    "conclusion": "cancelled",
+    "timeout_minutes": 5,
+    "images": {
+      "macos-15-intel": {
+        "job_id": 141424382344,
+        "last_step_started": "Compare the two debug traps and the original RSM exception",
+        "start_utc": "2026-11-29T17:09:01Z",
+        "job_log_http_status": 404
+      },
+      "macos-26-intel": {
+        "job_id": 141424382635,
+        "last_step_started": "Build and sign the Intel Hypervisor.framework probe",
+        "start_utc": "2026-11-29T17:08:35Z",
+        "job_log_http_status": 404
+      }
+    },
+    "artifacts": 0,
+    "combined_log_zip_bytes": 22,
+    "combined_log_zip_members": 0,
+    "identified_blocking_call": null
+  },
+  "mac_guest_preparation": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46388434325",
+    "attempt": 1,
+    "commit": "161d9403b250a66c18285fce018bad38a8e2c807",
+    "conclusion": "success",
+    "guest_fixture_sha256": "1ed337f91b06a765f0177f6a6188bdd57468db9fe38ebf3a4b60e2fb86cdc043",
+    "cases": [
+      "step",
+      "branch",
+      "rsm"
+    ],
+    "guest_entries": 0,
+    "active_smm_returns": 0,
+    "images": {
+      "macos-15-intel": {
+        "job_id": 141744550419,
+        "macos": "15.7.9",
+        "build": "24G830",
+        "deadline_remaining_ns_in_case_order": [
+          999999880,
+          999999855,
+          999999862
+        ]
+      },
+      "macos-26-intel": {
+        "job_id": 141744550001,
+        "macos": "26.6.1",
+        "build": "25G76",
+        "deadline_remaining_ns_in_case_order": [
+          999999880,
+          999999932,
+          999999941
+        ]
+      }
+    },
+    "rip_in_case_order": [
+      "0x4000",
+      "0x4000",
+      "0x4006"
+    ],
+    "debugctl_in_case_order": [
+      0,
+      2,
+      2
+    ],
+    "rflags": "0x102",
+    "efer": "0x500",
+    "entry_controls": "0x8204",
+    "global_and_vcpu_allowed_one": "0xb3ff",
+    "smm_entry_allowed": false,
+    "preemption_timer_query_status": 0,
+    "preemption_timer_hz": 24937500,
+    "vcpu_destroy_status": 0,
+    "vm_destroy_status": 0,
+    "native_user_controls": {
+      "tf": true,
+      "btf_requested": false,
+      "after_nop_vector": 1,
+      "rsm_vector": 6,
+      "rsm_bytes_at_saved_rip": "0faa",
+      "rsm_signal_error_slot": 0
+    },
+    "artifact_sha256": {
+      "hvf-build-macos-15-intel": "20f86f9b668838af1421c199482d122639a1c3f653b213dfa7d5a45a320a9734",
+      "hvf-build-macos-26-intel": "e2c434ffe23686d291559ad5ee40a675f2fa738e3b9994335d0776bd4ffca200",
+      "hvf-prepared-macos-15-intel": "814281c630ffa57dab63060352572bc346bafb72861bc1731e7de8bc1bd8e94e",
+      "hvf-prepared-macos-26-intel": "ea7a605b5fa339dfda966b0e295172ade762d131428cc3c504f598764c5c9e8b",
+      "hvf-signed-macos-15-intel": "a2298596b6efeb1abb7968613aee005549d54530b1bce25705d3d24fd7ae3627",
+      "hvf-signed-macos-26-intel": "87eebc6ed10a2682ace703150317397479f38388b59931d79788ba8dd59dfdc3",
+      "macos-user-rsm-macos-15-intel": "9546395a6cc56d2b8a9fd63b84d0fe6204db17bf19cfb4b6318744f9b399877f",
+      "macos-user-rsm-macos-26-intel": "c3b5d8ab033d01fccc0a86e9ecfc02b117f594785e3bd03cff46aea7e5a23ad5"
+    }
+  },
+  "hardware_enclave": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46388345101",
+    "attempt": 1,
+    "commit": "36cc88a95a85601ba093fa01ef3aac42d6a9dd53",
+    "conclusion": "failure",
+    "sdk": "2.30.101.1",
+    "mode": "HW",
+    "bundle_sha256": "1cb09631a8000c65f4f6eaf61cdb1b8fd7cb772ebbbb920a8b9dd629d7cbf781",
+    "app_sha256": "f35aa0e86135cfcea7284a8df4b4f742cee127a2c6f74b48454cc3fb328092b5",
+    "signed_enclave_sha256": "08fbaae3cdcf70f65631f38c9eda67fbdbe065fcd433730ff3f5e0c031e095d8",
+    "images": {
+      "ubuntu-22.04": {
+        "job_id": 141744344667,
+        "cpu": "AMD EPYC 9V45 96-Core Processor",
+        "epc_bytes": 0,
+        "create_error": "0x2006",
+        "ecalls": 0
+      },
+      "ubuntu-24.04": {
+        "job_id": 141744344678,
+        "cpu": "Intel(R) Xeon(R) 6975P-C",
+        "epc_bytes": 0,
+        "create_error": "0x2006",
+        "ecalls": 0
+      },
+      "ubuntu-26.04": {
+        "job_id": 141744344669,
+        "cpu": "AMD EPYC 9V45 96-Core Processor",
+        "epc_bytes": 0,
+        "create_error": "0x2006",
+        "ecalls": 0
+      },
+      "ubuntu-slim": {
+        "job_id": 141744344603,
+        "cpu": "AMD EPYC 9V74 80-Core Processor",
+        "epc_bytes": 0,
+        "create_error": "0x2006",
+        "ecalls": 0
+      }
+    },
+    "runtime_sha256": {
+      "libsgx_urts.so.2": "f7678412d664b904d6b1664a4685fd2aeb8e942de82ba774349a1980315ab4b4",
+      "libsgx_enclave_common.so.1": "ace56b708b82b5fbc87d59233dfc4220daf232ffd31d0c2831d6a4d45eb8d9f9"
+    },
+    "cpuid_sgx1": false,
+    "sgx_device_present": false,
+    "intel_device_status": "SGX_DISABLED_UNSUPPORTED_CPU (7)",
+    "intel_is_capable": 0,
+    "create_error_symbol": "SGX_ERROR_NO_DEVICE",
+    "artifact_sha256": {
+      "intel-sgx-hardware-bundle": "a5ced81457d372f940a49b1f4acd046761d097148b517466c62410e5a91e14e7",
+      "intel-sgx-hardware-ubuntu-22.04": "43266b2cf7f3279d2e42b760e1cd028d2d09f341e866fa36a4b227cb1c4ea2f8",
+      "intel-sgx-hardware-ubuntu-24.04": "84dc251cd2d623c774ceb0eed905abac0cf08363a0fdb29f5f1ed83d98bff911",
+      "intel-sgx-hardware-ubuntu-26.04": "e478ba2b2544b8dc7eedc9ddb94f6a388ce05d3de72364ba3da8029a3d143936",
+      "intel-sgx-hardware-ubuntu-slim": "dea776bc50619313737f087811247ae1bf2763d35b7af102d53e7d0f03454838"
+    }
+  },
+  "sdk_simulation": {
+    "run": "https://github.com/gmh5225/test_mac_intel/actions/runs/46388351564",
+    "attempt": 1,
+    "commit": "36cc88a95a85601ba093fa01ef3aac42d6a9dd53",
+    "conclusion": "success",
+    "mode": "SIM",
+    "divide_ecalls": 3,
+    "original_instruction_retries": 2,
+    "hardware_ecalls": 0,
+    "artifact_sha256": {
+      "intel-sgx-simulation-reference": "58e22bd72d610f0b0262b7a2fd23634ad3641c869cf481a0b16744fb30d1c574"
+    }
+  },
+  "neverc": {
+    "commit": "e96cd550551efb14bfa4d3c01a597d83db160ba0",
+    "compiler_sha256": "cc525f382788239bd6d048fd30a66c3dfb7172ba9eea6a97566dbe60e500073d",
+    "native_pointer_bits": 64,
+    "accepted_targets": [
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-apple-macosx15.0.0",
+      "arm64-apple-macosx15.0.0",
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc"
+    ],
+    "rejected_targets": [
+      "i386-unknown-linux-gnu",
+      "i686-unknown-linux-gnu",
+      "i686-pc-windows-msvc",
+      "i386-apple-darwin",
+      "x86_64-unknown-linux-gnux32",
+      "x86_64-unknown-linux-muslx32",
+      "arm64_32-apple-watchos",
+      "aarch64-unknown-linux-gnu_ilp32",
+      "aarch64-unknown-linux-gnuilp32"
+    ],
+    "rejected_x64_abi_options": [
+      "ilp32",
+      "x32"
+    ]
+  },
+  "local_software_regression": {
+    "neverd_test_binary_revision": "321c2ffd3e1199ea4f87fbc6e0b24dd0bfa17476",
+    "capstone_gitlink": "63c95dea4674398d2a7382ba5914f7c7528f9c3c",
+    "neverc_revision": "e96cd550551efb14bfa4d3c01a597d83db160ba0",
+    "sdks": {
+      "r12": {
+        "passed": 117,
+        "skipped": 0,
+        "test_binary_sha256": "564c43071518a422d3eca221d47621958ef19fd960f08a54c882fd4fec10b301",
+        "result_xml_sha256": "c1a0aeefdb2ac23630c41f1e0205d02f2a482f7928a044d62dc7975dcbd9fa49"
+      },
+      "r17": {
+        "passed": 117,
+        "skipped": 0,
+        "test_binary_sha256": "60c8d747da725c2153b6c3d93c8c25b69dc938887cf521e237054bc2e68d95ea",
+        "result_xml_sha256": "3fb397a3b89d5a63798d1af7bf3a5490eb34fb4bfecc6468d34ab34724d822e2"
+      }
+    }
+  },
+  "release": {
+    "native_smm_rsm_with_btf_observed": false,
+    "native_sgx_ecall_observed": false,
+    "neverd_llvm_gitlink": "6947b7db63e913244e0aa6de087d1ad2e791e86f",
+    "neverd_package_tag": "neverd-llvm-v23.0.0-r12"
+  }
+}

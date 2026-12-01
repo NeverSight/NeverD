@@ -95,6 +95,115 @@ ASYNC_FRAME_TEXT(kFragmentPrelude, R"asm(
 #define BAD_EXITS 0
 #endif
 
+ // Load a damaged copy, then extract lane 2. Only the source of that
+ // particular byte matters, including after a register or stack relay.
+#if defined(FRAGMENT_SPARSE_HALF) || \
+    defined(FRAGMENT_SPARSE_WORD) || \
+    defined(FRAGMENT_SPARSE_WIDE) || \
+    defined(FRAGMENT_SPARSE_RELAY) || \
+    defined(FRAGMENT_SPARSE_JOIN) || \
+    defined(FRAGMENT_SPARSE_SELECT) || \
+    defined(FRAGMENT_SPARSE_MISS_FIRST) || \
+    defined(FRAGMENT_SPARSE_FOREIGN_SECOND) || \
+    defined(FRAGMENT_SPARSE_SPLIT_THIRD) || \
+    defined(FRAGMENT_SPARSE_BYTE_SX) || \
+    defined(FRAGMENT_SPARSE_WORD_SX) || \
+    defined(FRAGMENT_SPARSE_SIGN_FILL)
+#define SPARSE_EXTRACT
+ .macro flow_sparse_extract
+  str x13, [sp, #24]
+  strb w6, [sp, #25]
+  strb w6, [sp, #27]
+#ifdef FRAGMENT_SPARSE_MISS_FIRST
+  .if $0 == 0
+   strb w6, [sp, #26]
+  .endif
+#elif defined(FRAGMENT_SPARSE_FOREIGN_SECOND)
+  .if $0 == 1
+   adr x11, Lleft
+   lsr x11, x11, #16
+   strb w11, [sp, #26]
+  .endif
+#endif
+#if defined(FRAGMENT_SPARSE_BYTE_SX)
+  ldursb x10, [sp, #26]
+#elif defined(FRAGMENT_SPARSE_WORD_SX)
+  ldursw x10, [sp, #23]
+  lsr x10, x10, #24
+#elif defined(FRAGMENT_SPARSE_SIGN_FILL)
+  ldursh x10, [sp, #25]
+  lsr x10, x10, #16
+#elif defined(FRAGMENT_SPARSE_HALF)
+  ldursh w10, [sp, #25]
+  lsr w10, w10, #8
+#else
+#ifdef FRAGMENT_SPARSE_WORD
+  ldr w10, [sp, #24]
+  mov w10, w10
+#else
+  ldr x10, [sp, #24]
+#endif
+#if defined(FRAGMENT_SPARSE_JOIN) || \
+    defined(FRAGMENT_SPARSE_SELECT) || \
+    defined(FRAGMENT_SPARSE_SPLIT_THIRD)
+  str x13, [sp, #24]
+  strb w6, [sp, #24]
+#ifdef FRAGMENT_SPARSE_SPLIT_THIRD
+  .if $0 == 2
+   strb w6, [sp, #26]
+  .endif
+#endif
+  ldr x11, [sp, #24]
+#ifdef FRAGMENT_SPARSE_SELECT
+  cmp x1, #0
+  csel x10, x10, x11, eq
+#else
+  cbz x1, 83f
+  mov x10, x11
+83:
+#endif
+#elif defined(FRAGMENT_SPARSE_RELAY)
+  str xzr, [sp, #24]
+  str x10, [sp, #24]
+  mov x10, xzr
+  ldr w10, [sp, #24]
+#endif
+#ifdef FRAGMENT_BYTE_TRANSFER
+  flow_transfer_exit $0
+#else
+  ubfx x10, x10, #16, #8
+#endif
+#endif
+  str xzr, [sp, #24]
+ .endm
+#endif
+
+ // The unaligned transfer carries the tail of one signing cell and the head
+ // of its neighbour. A single store can finish both cells at different lanes.
+#if defined(FRAGMENT_SPARSE_CROSS) || \
+    defined(FRAGMENT_SPARSE_CROSS_PRIMARY) || \
+    defined(FRAGMENT_SPARSE_CROSS_BACKUP) || \
+    defined(FRAGMENT_SPARSE_CROSS_GAP)
+#define SPARSE_CROSS
+ .macro flow_sparse_cross
+  stp x13, x13, [sp, #8]
+#ifdef FRAGMENT_SPARSE_CROSS_PRIMARY
+  strb w6, [sp, #14]
+#elif defined(FRAGMENT_SPARSE_CROSS_BACKUP)
+  strb w6, [sp, #17]
+#elif defined(FRAGMENT_SPARSE_CROSS_GAP)
+  stur w6, [sp, #12]
+#endif
+  ldur x10, [sp, #12]
+  strb w6, [sp, #14]
+  strb w6, [sp, #17]
+  stur x10, [sp, #12]
+#ifdef FRAGMENT_SPARSE_CROSS_GAP
+  str x13, [sp, #8]
+#endif
+ .endm
+#endif
+
  .macro flow_exit_bytes
 #ifdef FRAGMENT_REBUILD
   strh w13, [sp, #$0]
@@ -123,7 +232,11 @@ ASYNC_FRAME_TEXT(kFragmentPrelude, R"asm(
   lsr x10, x13, #24
   strb w10, [sp, #($0 + 3)]
   .if !(BAD_EXITS & (1 << $1))
+#ifdef SPARSE_EXTRACT
+   flow_sparse_extract $1
+#else
    lsr x10, x13, #16
+#endif
 #ifdef FRAGMENT_RELOAD
    lsr x10, x13, #8
    sturh w10, [sp, #25]
@@ -163,11 +276,15 @@ ASYNC_FRAME_TEXT(kFragmentPrelude, R"asm(
 #endif
  .endm
  .macro flow_repair
+#ifdef SPARSE_CROSS
+  flow_sparse_cross
+#else
   .if $0 == 0
    flow_exit_bytes 8, $0
   .else
    flow_exit_bytes 16, $0
   .endif
+#endif
   flow_clear
  .endm
 )asm")
@@ -196,5 +313,21 @@ FRAGMENT_EXIT_CASE("-DFRAGMENT_SPLIT", 0, 0, 2, 2, 2, 3, 3, 3)
 FRAGMENT_EXIT_CASE("-DFRAGMENT_MISALIGNED", 0, 0, 2, 2, 2, 3, 3, 3)
 FRAGMENT_EXIT_CASE("-DFRAGMENT_SHORT", 0, 0, 2, 2, 2, 3, 3, 3)
 FRAGMENT_EXIT_CASE("-DFRAGMENT_SWAPPED", 0, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_BYTE_SX", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_WORD_SX", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_SIGN_FILL", 0, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_HALF", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_WORD", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_WIDE", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_RELAY", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_JOIN", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_SELECT", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_MISS_FIRST", 5, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_FOREIGN_SECOND", 6, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_SPLIT_THIRD", 3, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_CROSS", 7, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_CROSS_PRIMARY", 5, 3, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_CROSS_BACKUP", 2, 0, 2, 2, 2, 3, 3, 3)
+FRAGMENT_EXIT_CASE("-DFRAGMENT_SPARSE_CROSS_GAP", 7, 3, 2, 2, 2, 3, 3, 3)
 #undef FRAGMENT_EXIT_CASE
 #endif

@@ -451,6 +451,21 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       RetVal = medvarToExpr(CurOp.Inputs[0]);
   }
 
+  // A call after the vector register's last write leaves what its callee
+  // put there, which this function computed none of: no write before it,
+  // on this block or one before it, is the result.  A callee's float
+  // result the lift did not bind may be that value (an import of no known
+  // type), so it prints as unknown.  The integer register is a call's
+  // output wherever its callee returns a value; a call that leaves it
+  // otherwise returns nothing there, and any value is as good as what it
+  // left, so the integer search walks on.
+  const uint16_t ReturnBytes = Func.ReturnType && Func.ReturnType->Size
+                                   ? Func.ReturnType->Size
+                                   : TRI.FullRegWidth;
+  const auto Clobbers = [&](const MedOp &Op) {
+    return UsesFPReturnReg && !callKeepsRegister(Op, ReturnReg, ReturnBytes);
+  };
+  bool Clobbered = false;
   if (!RetVal) {
     for (auto RIt = CurBlock.Ops.rbegin(); RIt != CurBlock.Ops.rend(); ++RIt) {
       if (RIt->Opcode == NdOp::RETURN)
@@ -468,10 +483,12 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
         RetVal = ValueFromDefinition(*RIt);
         break;
       }
+      if ((Clobbered = Clobbers(*RIt)))
+        break;
     }
   }
 
-  if (!RetVal)
+  if (!RetVal && !Clobbered)
     if (const PhiNode *Phi = detail::registerPhi(Med, CurBlock, ReturnReg, TRI))
       RetVal = HighExpr::makeVar(Phi->Output);
 
@@ -490,12 +507,15 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
                                      });
       if (Pred == Med.Blocks.end())
         return false;
-      for (auto RIt = Pred->Ops.rbegin(); RIt != Pred->Ops.rend(); ++RIt)
+      for (auto RIt = Pred->Ops.rbegin(); RIt != Pred->Ops.rend(); ++RIt) {
         if (RIt->Output.Kind == MedVar::Reg && RIt->Output.Size > 0 &&
             RIt->Output.RegOff == ReturnReg && !isRegisterLowView(*RIt)) {
           Out = RIt->Output;
           return true;
         }
+        if (Clobbers(*RIt))
+          return false;
+      }
       if (!reachingRegAtBlockEntry(*Pred, ReturnReg, Out))
         return false;
       widenRegisterLowView(Med, Out);
@@ -519,10 +539,10 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
     return HighExpr::makeVar(*Common);
   };
 
-  if (!RetVal)
+  if (!RetVal && !Clobbered)
     RetVal = agreedByPredecessors(CurBlock);
 
-  if (!RetVal) {
+  if (!RetVal && !Clobbered) {
     // A bare RET block inherits the value on its only incoming edge: the last
     // definition on the chain of single predecessors, or the same agreement
     // at the join that chain runs into. A later branch that does not write
@@ -530,16 +550,20 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
     // when they disagree would invent semantics.
     std::set<const MedBlock *> Seen{&CurBlock};
     for (const MedBlock *Pred = onlyPredecessor(Med, CurBlock);
-         Pred && !RetVal && Seen.insert(Pred).second;
+         Pred && !RetVal && !Clobbered && Seen.insert(Pred).second;
          Pred = onlyPredecessor(Med, *Pred)) {
       for (auto RIt = Pred->Ops.rbegin(); RIt != Pred->Ops.rend(); ++RIt) {
-        if (RIt->Output.Kind != MedVar::Reg || RIt->Output.Size == 0 ||
-            RIt->Output.RegOff != ReturnReg || isRegisterLowView(*RIt) ||
-            isIncomingRegisterCopy(*RIt))
-          continue;
-        RetVal = ValueFromDefinition(*RIt);
-        break;
+        if (RIt->Output.Kind == MedVar::Reg && RIt->Output.Size > 0 &&
+            RIt->Output.RegOff == ReturnReg && !isRegisterLowView(*RIt) &&
+            !isIncomingRegisterCopy(*RIt)) {
+          RetVal = ValueFromDefinition(*RIt);
+          break;
+        }
+        if ((Clobbered = Clobbers(*RIt)))
+          break;
       }
+      if (Clobbered)
+        break;
       if (!RetVal)
         if (const PhiNode *Phi =
                 detail::registerPhi(Med, *Pred, ReturnReg, TRI))
@@ -558,14 +582,14 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       CurOp.Inputs[0].Id >= 0 && CurOp.Inputs[0].Kind == MedVar::Temp &&
       !ExplicitABI && !UsesFPReturnReg)
     RetVal = medvarToExpr(CurOp.Inputs[0]);
-  if (!RetVal)
+  if (!RetVal && !Clobbered)
     RetVal = unchangedDeclaredReturnParameter(Med, TRI, ReturnReg);
   // A RETURN that no path from the entry reaches with a write of the result
   // register returns what the caller passed there, as the bare `ret` beside
   // the tail call of `if (b) return g(b); return a;` does: the parameter that
   // arrives in it.  A register no parameter arrives in holds nothing the
   // function computed.
-  if (!RetVal) {
+  if (!RetVal && !Clobbered) {
     const auto Param = std::find_if(
         Med.Params.begin(), Med.Params.end(),
         [&](const MedVar &P) { return P.RegOff == ReturnReg && P.Size > 0; });

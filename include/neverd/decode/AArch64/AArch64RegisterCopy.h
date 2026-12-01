@@ -1,11 +1,11 @@
-//===- AArch64RegisterCopy.h - Register copies and extracts ----*- C++ -*-===//
+//===- AArch64RegisterCopy.h - Register and byte transfers -----*- C++ -*-===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Recognize complete GPR copies and consecutive low-byte extracts.
+/// Recognize complete GPR copies and the sources of individual result bytes.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -13,9 +13,9 @@
 #define NEVERD_DECODE_AARCH64_AARCH64REGISTERCOPY_H
 
 #include "neverd/decode/Decoder.h"
-#include "neverd/support/BinaryEncoding.h"
 
-#include <climits>
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <utility>
 
@@ -132,39 +132,20 @@ fullWidthRegisterTransfer(const DecodedInsn &I) {
   return std::nullopt;
 }
 
-/// Low destination bytes copied consecutively from a GPR. Higher result bits,
-/// including zero and sign extension, carry no signing-address provenance.
-struct RegisterByteExtract {
-  aarch64_reg Destination, Source;
-  unsigned First, Count;
+/// Each lane identifies the unchanged source byte in First or Second.
+/// A conditional select can demand the same byte from both operands.
+struct RegisterByteTransfer {
+  struct Lane {
+    enum Source : uint8_t { None, First, Second, Both } From = None;
+    uint8_t Index = 0;
+  };
+  aarch64_reg Destination, First, Second = AARCH64_REG_INVALID;
+  std::array<Lane, sizeof(uint64_t)> Lanes{};
 };
 
-inline std::optional<RegisterByteExtract>
-registerByteExtract(const DecodedInsn &I) {
-  const auto &D = I.Raw->detail->aarch64;
-  if (D.op_count < 2 || D.operands[0].type != AARCH64_OP_REG ||
-      D.operands[1].type != AARCH64_OP_REG)
-    return std::nullopt;
-  const auto Dest = D.operands[0].reg, Src = D.operands[1].reg;
-  if ((I.Raw->alias_id == AARCH64_INS_ALIAS_MOV || I.Id == AARCH64_INS_MOV) &&
-      D.op_count == 2 && Dest >= AARCH64_REG_W0 && Dest <= AARCH64_REG_W30 &&
-      Src >= AARCH64_REG_W0 && Src <= AARCH64_REG_W30 &&
-      !D.operands[1].shift.value && D.operands[1].ext == AARCH64_EXT_INVALID)
-    return RegisterByteExtract{Dest, Src, 0, sizeof(uint32_t)};
-  if (I.Id != AARCH64_INS_UBFM && I.Id != AARCH64_INS_SBFM)
-    return std::nullopt;
-  // Use the encoded interval for LSR/ASR, UBFX/SBFX and extension aliases.
-  // A wrapping bitfield inserts zeros below the selected bits.
-#define NEVERD_A64_BITFIELD_VALUE(Name, Value) constexpr unsigned Name = Value;
-#include "neverd/decode/AArch64/AArch64RegisterCopy.def"
-  const auto Word = readLE<uint32_t>(I.Raw->bytes);
-  const unsigned Lo = (Word >> kBitfieldRotateShift) & kBitfieldImmediateMask;
-  const unsigned Hi = (Word >> kBitfieldEndShift) & kBitfieldImmediateMask;
-  if (Hi < Lo || Lo % CHAR_BIT || Hi - Lo + 1 < CHAR_BIT)
-    return std::nullopt;
-  return RegisterByteExtract{Dest, Src, Lo / CHAR_BIT,
-                             (Hi - Lo + 1) / CHAR_BIT};
-}
+/// Describe only complete source bytes. Fill bits, partial bytes and the upper
+/// half of a W write have no source byte.
+std::optional<RegisterByteTransfer> registerByteTransfer(const DecodedInsn &I);
 
 /// Return the unique source for callers that cannot prove a two-input select.
 inline std::optional<std::pair<aarch64_reg, aarch64_reg>>

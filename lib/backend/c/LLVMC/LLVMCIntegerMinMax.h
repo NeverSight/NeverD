@@ -40,24 +40,32 @@ struct ScalarIntegerMinMax {
 /// Shared by helper declarations and every assigned/inline call projection.
 /// Vector calls must first pass the emitter's ordinary scalarization guards.
 inline std::optional<ScalarIntegerMinMax>
-scalarIntegerMinMax(const llvm::CallBase &Call) {
+scalarIntegerMinMax(const llvm::CallBase &Call,
+                    bool BeforeScalarization = false) {
   // getCalledFunction() hides a malformed direct call with a mismatched
   // callsite signature. Recognize it first so it cannot evade this guard.
   const auto *Callee = llvm::dyn_cast<llvm::Function>(
       Call.getCalledOperand()->stripPointerCasts());
   if (!Callee || !integerMinMaxSpelling(Callee->getIntrinsicID()))
     return std::nullopt;
-  const auto *Integer = llvm::dyn_cast<llvm::IntegerType>(Call.getType());
+  const auto *Vector =
+      BeforeScalarization
+          ? llvm::dyn_cast<llvm::FixedVectorType>(Call.getType())
+          : nullptr;
+  const auto *Integer = llvm::dyn_cast<llvm::IntegerType>(
+      Vector ? Vector->getElementType() : Call.getType());
   const unsigned Bits = Integer ? Integer->getBitWidth() : 0;
   if (Call.getCalledFunction() != Callee || !llvm::isa<llvm::CallInst>(Call) ||
       Call.arg_size() != 2 ||
       (Bits != 1 && Bits != 8 && Bits != 16 && Bits != 32 && Bits != 64 &&
        Bits != 128) ||
-      Call.getArgOperand(0)->getType() != Integer ||
-      Call.getArgOperand(1)->getType() != Integer ||
+      Call.getArgOperand(0)->getType() != Call.getType() ||
+      Call.getArgOperand(1)->getType() != Call.getType() ||
       Call.getFunctionType() != Callee->getFunctionType() ||
       Call.getFunctionType()->isVarArg())
     throw std::runtime_error("unsupported LLVM scalar integer min/max shape");
+  if (Vector)
+    return std::nullopt; // Scalarizer projects each lane before C emission.
   const auto Kind = Callee->getIntrinsicID();
   return ScalarIntegerMinMax{
       Bits, Kind == llvm::Intrinsic::smin || Kind == llvm::Intrinsic::smax,

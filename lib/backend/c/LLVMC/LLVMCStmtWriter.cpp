@@ -33,6 +33,7 @@
 #include "../render/X86/X86RepState.h"
 #include "../render/X86/X86Sgx.h"
 #include "../render/X86/X86SystemState.h"
+#include "../render/X86/X86UD0.h"
 #include "../render/X86/X86Virtualization.h"
 #include "../render/X86/X87NativeState.h"
 #include "LLVMCAtomicOrdering.h"
@@ -4302,6 +4303,11 @@ static const char *overflowArithmeticBuiltin(llvm::Intrinsic::ID Kind) {
 }
 
 bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
+  if (const auto UD0 = renderX86UD0Call(Opts.TheArch, Call)) {
+    emitIndent(Indent);
+    OS << *UD0 << ";\n";
+    return true;
+  }
   if (const auto BitTest = classifyX86BitTestNative(Call, Opts.TheArch)) {
     emitIndent(Indent);
     OS << renderX86BitTestCall(

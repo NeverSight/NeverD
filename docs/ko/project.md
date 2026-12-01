@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: b7c405e65c30bcea36d093eedd43e2a855fc9e01a4e2ca89055a252a0ed3d523 -->
+<!-- i18n-source: 667e84d127aa07db15acd38278d66a7f80201e7ba9ec1ac592968237266dfffc -->
 
 <div align="center">
 
@@ -68,8 +68,8 @@ CLI, 통합, AI 에이전트는 **순수 C API**로 동일한 엔진 **`libnever
 
 | 대상 | 검증된 ELF 프로필 |
 |---|---|
-| RISC-V | 리틀 엔디언 RV32 (ILP32, ILP32D) 및 RV64 (LP64, LP64D). ELF 정보에 따라 M, A, 정수 C 또는 개별 Zmmul, Zaamo, Zalrsc, Zca 확장을 선택합니다. ELF ISA 속성에 따라 Zba 1.0, Zbb 1.0, Zbs 1.0 및 Zicond 1.0도 활성화됩니다. Zicntr 2.0은 `rdcycle`, `rdtime`, `rdinstret`를 지원하며 RV32에서는 각 카운터의 상위 32비트도 읽을 수 있습니다. Zbkb 1.0은 `pack`과 `packh`를 지원하며 RV64에서는 `packw`도 지원합니다. 두 비트 폭 모두 `brev8`을 지원하며 RV32에서는 `zip`과 `unzip`도 지원합니다. |
-| PowerPC | 빅 엔디언 및 리틀 엔디언 PPC32 System V와 PPC64 ELFv1/ELFv2. PPC32는 secure PLT와 기존 BSS-PLT를 통한 모듈 간 호출을 지원합니다. 두 PPC64 ABI 모두 PLT를 통한 모듈 간 호출과 TOC 전환을 지원합니다. ELFv1은 함수 디스크립터를 사용하고 ELFv2는 전역 및 지역 진입점을 지원합니다. 검증된 스칼라 연산에는 부호 있는 나눗셈과 부호 없는 나눗셈, 곱의 상위 워드를 반환하는 곱셈, 오버플로를 표시하는 곱셈이 포함되며, 이 연산들이 CR0와 XER에 미치는 영향도 검증했습니다. PPC64는 접두사가 있는 POWER10 정수 덧셈, 로드, 스토어 명령도 지원합니다. VMX의 `vaddubm`, `vadduhm`, `vadduwm`은 각각 8, 16, 32비트 부호 없는 요소를 더하고 각 요소의 너비를 넘는 비트는 버립니다. 같은 요소 너비의 모듈러 뺄셈 명령은 `vsububm`, `vsubuhm`, `vsubuwm`입니다. `vaddcuw`와 `vsubcuw`는 각 부호 없는 워드의 덧셈과 뺄셈에서 발생하는 캐리를 반환합니다. |
+| RISC-V | 리틀 엔디언 RV32 (ILP32, ILP32D) 및 RV64 (LP64, LP64D). ELF 정보에 따라 M, A, 정수 C 또는 개별 Zmmul, Zaamo, Zalrsc, Zca 확장을 선택합니다. ELF ISA 속성에 따라 Zba 1.0, Zbb 1.0, Zbs 1.0 및 Zicond 1.0도 활성화됩니다. Zicntr 2.0은 `rdcycle`, `rdtime`, `rdinstret`를 지원하며 RV32에서는 각 카운터의 상위 32비트도 읽을 수 있습니다. Zbkb 1.0은 `pack`과 `packh`를 지원하며 RV64에서는 `packw`도 지원합니다. 두 비트 폭 모두 `brev8`을 지원하며 RV32에서는 `zip`과 `unzip`도 지원합니다. Zbkb만으로도 Zbb와 공유하는 논리 연산, 회전 명령과 `andn`, `orn`, `xnor`, `rev8`을 사용할 수 있으며 RV64에서는 워드 회전도 지원합니다. Zcb 1.0의 압축 정수 로드, 저장 및 산술 명령을 지원합니다. |
+| PowerPC | 빅 엔디언 및 리틀 엔디언 PPC32 System V와 PPC64 ELFv1/ELFv2. PPC32는 secure PLT와 기존 BSS-PLT를 통한 모듈 간 호출을 지원합니다. 두 PPC64 ABI 모두 PLT를 통한 모듈 간 호출과 TOC 전환을 지원합니다. ELFv1은 함수 디스크립터를 사용하고 ELFv2는 전역 및 지역 진입점을 지원합니다. 검증된 스칼라 연산에는 부호 있는 나눗셈과 부호 없는 나눗셈, 곱의 상위 워드를 반환하는 곱셈, 오버플로를 표시하는 곱셈이 포함되며, 이 연산들이 CR0와 XER에 미치는 영향도 검증했습니다. PPC64는 접두사가 있는 POWER10 정수 덧셈, 로드, 스토어 명령도 지원합니다. VMX의 `vaddubm`, `vadduhm`, `vadduwm`은 각각 8, 16, 32비트 부호 없는 요소를 더하고 각 요소의 너비를 넘는 비트는 버립니다. 같은 요소 너비의 모듈러 뺄셈 명령은 `vsububm`, `vsubuhm`, `vsubuwm`입니다. `vaddcuw`와 `vsubcuw`는 각 부호 없는 워드의 덧셈과 뺄셈에서 발생하는 캐리를 반환합니다. VMX 논리 명령으로 `vand`, `vandc`, `vor`, `vxor`, `vnor` 명령을 지원합니다. VMX는 부호 있는 바이트, 하프워드, 워드와 부호 없는 바이트, 하프워드, 워드의 원소별 최솟값과 최댓값도 지원합니다. |
 
 이 프로필의 네이티브 코드 재작성은 향후 과제입니다. [RISC-V 및 PowerPC 지원 범위(영문)](../riscv-powerpc.md)
 
@@ -210,7 +210,7 @@ cmake --build build
 ```bash
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DNEVERD_LLVM_PREBUILT=ON \
-  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r12
+  -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r24
 cmake --build build
 ```
 
@@ -226,19 +226,19 @@ cmake --build build
 
 각 아카이브는 `~/.cache/neverd-llvm/<tag>/<arch>/` 또는 `NEVERD_LLVM_PREBUILT_CACHE_DIR` 경로에 압축을 풀기 전에 `cmake/NeverDLLVMPrebuilt.cmake`에 고정된 다이제스트로 검증됩니다. 고정 정보에 없는 태그는 게시된 `.sha256`을 사용합니다. 기본 고정 버전은 `BUILDINFO.txt`의 LLVM 서브모듈 커밋도 정확히 일치해야 합니다. 릴리스 빌드는 macOS/Linux에서 ccache, Windows clang-cl에서 sccache와 GitHub Actions 캐시를 사용합니다. 컴파일러 캐시는 재빌드만 가속하며 릴리스 자산으로 게시하지 않습니다.
 
-기본 패키지 리비전은 `neverd-llvm-v23.0.0-r12`입니다. Git 태그, 릴리스 대상, 소스 커밋, 아카이브 세 개의 다이제스트를 하나의 변경 불가 소스 리비전으로 고정합니다. 이전 기본 태그, `neverd-llvm-v23.0.0-r1`, `neverd-llvm-v23.0.0-r2`, `neverd-llvm-v23.0.0-r3`, `neverd-llvm-v23.0.0-r4`, `neverd-llvm-v23.0.0-r5`, `neverd-llvm-v23.0.0-r6`, `neverd-llvm-v23.0.0-r7`, `neverd-llvm-v23.0.0-r8`, `neverd-llvm-v23.0.0-r9`, `neverd-llvm-v23.0.0-r10`, `neverd-llvm-v23.0.0-r11`를 캐시한 빌드 디렉터리는 명시적인 `NEVERD_LLVM_PREBUILT_SHA256`이 없으면 자동으로 `r12`로 이동합니다. `Prebuilt LLVM Audit`를 수동으로 실행하면 `scripts/audit_prebuilt_llvm_release.py`가 고정 정보와 현재 GitHub 릴리스 및 각 체크섬 파일을 비교합니다.
+기본 패키지 리비전은 `neverd-llvm-v23.0.0-r24`입니다. Git 태그, 릴리스 대상, 소스 커밋, 아카이브 세 개의 다이제스트를 하나의 변경 불가 소스 리비전으로 고정합니다. 이전 기본 태그, `neverd-llvm-v23.0.0-r1`, `neverd-llvm-v23.0.0-r2`, `neverd-llvm-v23.0.0-r3`, `neverd-llvm-v23.0.0-r4`, `neverd-llvm-v23.0.0-r5`, `neverd-llvm-v23.0.0-r6`, `neverd-llvm-v23.0.0-r7`, `neverd-llvm-v23.0.0-r8`, `neverd-llvm-v23.0.0-r9`, `neverd-llvm-v23.0.0-r10`, `neverd-llvm-v23.0.0-r11`, `neverd-llvm-v23.0.0-r12`, `neverd-llvm-v23.0.0-r13`, `neverd-llvm-v23.0.0-r14`, `neverd-llvm-v23.0.0-r15`, `neverd-llvm-v23.0.0-r16`, `neverd-llvm-v23.0.0-r17`, `neverd-llvm-v23.0.0-r18`, `neverd-llvm-v23.0.0-r19`, `neverd-llvm-v23.0.0-r20`, `neverd-llvm-v23.0.0-r21`, `neverd-llvm-v23.0.0-r22`, `neverd-llvm-v23.0.0-r23`를 캐시한 빌드 디렉터리는 명시적인 `NEVERD_LLVM_PREBUILT_SHA256`이 없으면 자동으로 `r24`로 이동합니다. `Prebuilt LLVM Audit`를 수동으로 실행하면 `scripts/audit_prebuilt_llvm_release.py`가 고정 정보와 현재 GitHub 릴리스 및 각 체크섬 파일을 비교합니다.
 
-LLVM fork가 변경되었지만 LLVM 버전이 여전히 `23.0.0`이면 다음 패키지 리비전인 `neverd-llvm-v23.0.0-r13`, 이후 `-r14`를 게시합니다. 기존 릴리스를 덮어쓰거나 LLVM 버전 `23.0.1`을 임의로 만들지 않습니다.
+LLVM fork가 변경되었지만 LLVM 버전이 여전히 `23.0.0`이면 다음 패키지 리비전인 `neverd-llvm-v23.0.0-r25`, 이후 `-r26`를 게시합니다. 기존 릴리스를 덮어쓰거나 LLVM 버전 `23.0.1`을 임의로 만들지 않습니다.
 
 ```bash
 gh workflow run neverd-release.yml \
   --repo NeverSight/llvm-project \
   --ref main \
-  -f release_tag=neverd-llvm-v23.0.0-r13 \
+  -f release_tag=neverd-llvm-v23.0.0-r25 \
   -f overwrite_existing_assets=false
 ```
 
-워크플로 성공 후 `cmake/NeverDLLVMPrebuilt.cmake`의 기본 태그, 고정 커밋, 다이제스트 세 개를 함께 갱신합니다. 각 패키지 리비전은 별도 캐시 디렉터리를 사용하며 현재 기본 리비전은 `.cache/neverd-llvm/neverd-llvm-v23.0.0-r12` 아래에 저장됩니다. 오래되거나 다시 게시된 아카이브는 압축 해제 전에 실패합니다. `overwrite_existing_assets`는 이전 릴리스 복구 전용이며 일반 리비전 게시에서는 끕니다.
+워크플로 성공 후 `cmake/NeverDLLVMPrebuilt.cmake`의 기본 태그, 고정 커밋, 다이제스트 세 개를 함께 갱신합니다. 각 패키지 리비전은 별도 캐시 디렉터리를 사용하며 현재 기본 리비전은 `.cache/neverd-llvm/neverd-llvm-v23.0.0-r24` 아래에 저장됩니다. 오래되거나 다시 게시된 아카이브는 압축 해제 전에 실패합니다. `overwrite_existing_assets`는 이전 릴리스 복구 전용이며 일반 리비전 게시에서는 끕니다.
 
 **산출물**
 

@@ -70,16 +70,19 @@ TEST(IndexedCallCopy, RecoveredArgumentsMustMatchThePhysicalIntegerRegisters) {
   }
   Call.OpIdx = 3;
   const Arch Target = Arch::MIPS64N32;
-  EXPECT_TRUE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
-  std::swap(Call.Args[0], Call.Args[1]);
-  EXPECT_FALSE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
-  std::swap(Call.Args[0], Call.Args[1]);
+  const auto Values =
+      safety::detail::indexedCallArguments(B, Call.OpIdx, Target);
+  ASSERT_TRUE(Values);
+  EXPECT_TRUE(safety::detail::sameReadValue((*Values)[0], Call.Args[0]));
+  EXPECT_TRUE(safety::detail::sameReadValue((*Values)[1], Call.Args[1]));
+  EXPECT_FALSE(safety::detail::sameReadValue((*Values)[0], Call.Args[1]));
+  EXPECT_EQ(safety::detail::unsignedConstant((*Values)[2]), 1u);
   MedOp Partial = B.Ops.front();
   Partial.Output = mkReg(mipsreg::A0 + 4, 2, 4);
   Partial.Inputs[0] = MedVar::makeConst(0, 4);
   B.Ops.push_back(Partial);
   ++Call.OpIdx;
-  EXPECT_FALSE(safety::detail::indexedCallArgumentsMatch(B, Call, Target));
+  EXPECT_FALSE(safety::detail::indexedCallArguments(B, Call.OpIdx, Target));
 }
 
 TEST(IndexedCallCopy, DelaySlotMustPreserveTheNormalContinuation) {
@@ -97,14 +100,17 @@ TEST(IndexedCallCopy, DelaySlotMustPreserveTheNormalContinuation) {
            lowOp(NdOp::COPY, NdVar::reg(mipsreg::A2, 8), {NdVar::cst(1, 8)},
                  Site + 4),
            lowOp(NdOp::CALL, {}, {NdVar::cst(Target, 8)}, Site)};
-  EXPECT_TRUE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
-  EXPECT_FALSE(
-      safety::detail::indexedCallHasLocalContinuation(B, Site, Target + 4));
+  EXPECT_TRUE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target,
+                                                              Arch::MIPS64N32));
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(
+      B, Site, Target + 4, Arch::MIPS64N32));
   B.Ops[1].Output = NdVar::reg(mipsreg::RA, 8);
-  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(
+      B, Site, Target, Arch::MIPS64N32));
   B.Ops[1].Output = NdVar::reg(mipsreg::RA + 4, 4);
   B.Ops[1].Inputs[0] = NdVar::cst(0, 4);
-  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(B, Site, Target));
+  EXPECT_FALSE(safety::detail::indexedCallHasLocalContinuation(
+      B, Site, Target, Arch::MIPS64N32));
 }
 
 void layOutCopyBlocks(LowFunc &F) {
@@ -207,6 +213,116 @@ TEST(IndexedCallCopy, CopyGuardMustHoldForEveryPossibleAddress) {
     Mask = NdVar::cst(7, 8);
     EXPECT_FALSE(safety::detail::proveIndexedCallCopy(Bodies, F, A, {-4, -1},
                                                       {}, Counts));
+  }
+}
+
+TEST(IndexedCallCopy, BothOriginalLanesMustReachTheirOwnOutputByte) {
+  const NdVar Dst = NdVar::reg(mipsreg::A0, 8);
+  const NdVar Src = NdVar::reg(mipsreg::A1, 8);
+  const NdVar Word = NdVar::tmp(0, 2), First = NdVar::tmp(8, 1);
+  const NdVar Second = NdVar::tmp(16, 1), Next = NdVar::tmp(24, 8);
+  const llvm::DenseMap<va_t, const LowFunc *> Bodies;
+  for (Arch A : {Arch::MIPS64N32, Arch::MIPS64N32EL}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const unsigned FirstLane = archLittleEndian(A) ? 0 : 1;
+    LowFunc F;
+    F.Entry = 0x1000;
+    F.Blocks.resize(1);
+    auto &Ops = F.Blocks.front().Ops;
+    Ops = {lowOp(NdOp::LOAD, Word, {Src}),
+           lowOp(NdOp::SUBBYTES, First, {Word, NdVar::cst(FirstLane, 1)}),
+           lowOp(NdOp::SUBBYTES, Second, {Word, NdVar::cst(1 - FirstLane, 1)}),
+           lowOp(NdOp::INT_ADD, Next, {Dst, NdVar::cst(1, 8)}),
+           lowOp(NdOp::STORE, {}, {Dst, First}),
+           lowOp(NdOp::STORE, {}, {Next, Second}),
+           lowOp(NdOp::RETURN, {}, {NdVar::reg(mipsreg::RA, 8)})};
+    layOutCopyBlocks(F);
+    Ops.front().Seq = 0;
+    safety::detail::IndexedCallLoadCounts Counts;
+    auto prove = [&] {
+      return safety::detail::proveIndexedCallCopy(Bodies, F, A, {-3, -2}, {},
+                                                  Counts, 2);
+    };
+    const auto Context = prove();
+    ASSERT_TRUE(Context);
+    EXPECT_EQ(Context->Cases, 8u);
+    ASSERT_EQ(Context->Bodies.size(), 1u);
+    ASSERT_EQ(Context->Bodies.front().SourceReads.size(), 1u);
+    EXPECT_EQ(Context->Bodies.front().SourceReads.front().SourceCases, 8u);
+    EXPECT_FALSE(safety::detail::proveIndexedCallCopy(Bodies, F, A, {-3, -1},
+                                                      {}, Counts, 2));
+    std::swap(Ops[4].Inputs[1], Ops[5].Inputs[1]);
+    EXPECT_FALSE(prove());
+    Ops[4].Inputs[1] = First;
+    EXPECT_FALSE(prove());
+  }
+}
+
+TEST(IndexedCallCopy, PPCLinkageReloadNeedsAFrameAndTheActualIncomingLink) {
+  const Arch A = Arch::PPC32;
+  const auto &TRI = getTargetRegInfo(A);
+  const auto Args = TRI.integerParamRegs(BinaryFormat::ELF);
+  const NdVar Stack = NdVar::reg(TRI.StackPointer, 4);
+  const NdVar Link = NdVar::reg(TRI.LinkRegister, 4);
+  const NdVar Slot = NdVar::tmp(0, 4), Byte = NdVar::tmp(8, 1);
+  LowFunc F;
+  F.Entry = 0x1000;
+  F.Blocks.resize(1);
+  auto &Ops = F.Blocks.front().Ops;
+  Ops = {lowOp(NdOp::INT_ADD, Slot, {Stack, NdVar::cst(4, 4)}),
+         lowOp(NdOp::STORE, {}, {Slot, Link}),
+         lowOp(NdOp::LOAD, Byte, {NdVar::reg(Args[1], 4)}),
+         lowOp(NdOp::STORE, {}, {NdVar::reg(Args[0], 4), Byte}),
+         lowOp(NdOp::LOAD, Link, {Slot}),
+         lowOp(NdOp::RETURN, {}, {Link})};
+  layOutCopyBlocks(F);
+  const llvm::DenseMap<va_t, const LowFunc *> Bodies;
+  safety::detail::IndexedCallLoadCounts Counts;
+  auto prove = [&](bool Frame) {
+    return safety::detail::proveIndexedCallCopy(Bodies, F, A, {-1, -1}, {},
+                                                Counts, 1, Frame);
+  };
+  EXPECT_TRUE(prove(true));
+  EXPECT_FALSE(prove(false));
+  Ops[1].Inputs[1] = NdVar::reg(Args[0], 4);
+  EXPECT_FALSE(prove(true));
+}
+
+TEST(IndexedCallCopy, TailTransferRequiresTheIncomingLinkAndStack) {
+  constexpr va_t Entry = 0x1000, CallVA = Entry + 4, Target = 0x2000;
+  for (Arch A : {Arch::RISCV32D, Arch::RISCV64D}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    const auto &TRI = getTargetRegInfo(A);
+    LowFunc F;
+    F.Entry = Entry;
+    F.Blocks.resize(1);
+    LowBlock &B = F.Blocks.front();
+    B.StartAddr = Entry;
+    const NdVar Ret = NdVar::reg(TRI.IntReturnReg, TRI.FullRegWidth);
+    B.Ops = {lowOp(NdOp::COPY, Ret, {NdVar::cst(3, Ret.Size)}, Entry),
+             lowOp(NdOp::CALL, Ret, {NdVar::cst(Target, Ret.Size)}, CallVA),
+             lowOp(NdOp::RETURN, {}, {Ret}, CallVA)};
+    LowInstructionBoundary U;
+    U.Address = Entry;
+    U.Size = 4;
+    U.OpCount = 1;
+    B.InstructionBoundaries.push_back(U);
+    U.Address = CallVA;
+    U.FirstOp = 1;
+    U.OpCount = 2;
+    U.Control = LowInstructionControl::TailCall;
+    B.InstructionBoundaries.push_back(U);
+    auto tail = [&] {
+      return safety::detail::indexedCallHasTailReturn(F, B, CallVA, Target, A);
+    };
+    EXPECT_TRUE(tail());
+    for (uint64_t R : {TRI.LinkRegister, TRI.StackPointer}) {
+      B.Ops[0].Output = NdVar::reg(R + 1, 1);
+      EXPECT_FALSE(tail());
+    }
+    B.Ops[0].Output = Ret;
+    B.Ops.back().Inputs[0] = NdVar::reg(TRI.StackPointer, Ret.Size);
+    EXPECT_FALSE(tail());
   }
 }
 
@@ -2870,6 +2986,48 @@ TEST(AllocLifetime, IndexedReadCombinesOnlyCoveredBytes) {
   }
 }
 
+TEST(AllocLifetime, IndexedCallWithoutACalleeStillHasAnUnknownObservation) {
+  for (Arch A : {Arch::PPC32, Arch::RISCV32D, Arch::RISCV64D}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Format = BinaryFormat::ELF;
+    const auto &TRI = getTargetRegInfo(A);
+    const auto Regs = TRI.integerParamRegs(BinaryFormat::ELF);
+    const auto W = TRI.FullRegWidth;
+    const auto Base = mkReg(Regs[0], 0, W), Index = mkReg(Regs[1], 0, W);
+    const auto Count = MedVar::makeConst(1, W);
+    FB B("wrapper", 0x100);
+    const int Entry = B.block();
+    B.op(Entry, NdOp::INT_AND, temp(20, W), {Index, MedVar::makeConst(3, W)});
+    B.op(Entry, NdOp::INT_ADD, temp(21, W), {Base, temp(20, W)});
+    B.op(Entry, NdOp::COPY, mkReg(Regs[0], 1, W), {Base});
+    B.op(Entry, NdOp::COPY, mkReg(Regs[1], 1, W), {temp(21, W)});
+    B.op(Entry, NdOp::COPY, mkReg(Regs[2], 1, W), {Count});
+    B.call(Entry, "external", temp(22, W), {Base, temp(21, W), Count}, 0x9000,
+           0x118);
+    B.ret(Entry, {temp(22, W)});
+    std::vector<MedFunc> Med{B.F};
+    std::vector<LowFunc> Low(1);
+    Low.front().Entry = B.F.Entry;
+    AnalysisInput In;
+    In.Img = &Img;
+    In.MedFuncs = &Med;
+    In.LowFuncs = &Low;
+    In.StackRegsKnown = true;
+    In.StackPointerReg = TRI.StackPointer;
+    DirectReadInitialization Reads;
+    auditMemory(In, SinkCatalog::defaults(), {}, nullptr, Reads);
+    ASSERT_EQ(Reads.Indexed.CallSites.size(), 1u);
+    const auto &Site = Reads.Indexed.CallSites.front();
+    EXPECT_EQ(Site.Call, 0x118u);
+    EXPECT_FALSE(Site.WrittenBeforeRead);
+    EXPECT_FALSE(Site.ReturnedStorage);
+    EXPECT_TRUE(Site.Context.Bodies.empty());
+    EXPECT_EQ(Reads.Indexed.WriteUnknown, 1u);
+  }
+}
+
 TEST(AllocLifetime, IndexedReturnRequiresAnEstablishedDataCarrier) {
   BinaryImage Img;
   Img.Arch = Arch::PPC32;
@@ -3564,6 +3722,31 @@ TEST(AllocLifetime, InitializedLocalStackLoadIsClean) {
   auto Fs = audit({B.F}, nullptr, /*StackRegs=*/true,
                   /*IncludeStackReads=*/true);
   EXPECT_FALSE(has(Fs, VulnClass::UninitializedRead));
+}
+
+TEST(AllocLifetime, RepeatedSlotReadsKeepDistinctStackRegisterViews) {
+  FB B("f", 0x100);
+  const int Block = B.block();
+  const MedVar Slot = temp(10);
+  const MedVar Value = MedVar::makeConst(0x1234, 8);
+  B.op(Block, NdOp::INT_SUB, mkReg(kSP, 1),
+       {mkReg(kSP, 0), MedVar::makeConst(0x20, 8)});
+  B.op(Block, NdOp::INT_ADD, Slot, {mkReg(kSP, 1), MedVar::makeConst(8, 8)});
+  B.op(Block, NdOp::STORE, {}, {Slot, Value});
+  B.op(Block, NdOp::STORE, {}, {mkReg(kSP, 1, 8), Value});
+  B.op(Block, NdOp::LOAD, temp(11), {Slot}, 0x410);
+  // This narrower occurrence has the same SSA identity. Its write cannot
+  // be proved disjoint from the slot, unlike the full-width write above.
+  B.op(Block, NdOp::STORE, {}, {mkReg(kSP, 1, 4), Value});
+  B.op(Block, NdOp::LOAD, temp(12), {Slot}, 0x418);
+  B.ret(Block, {temp(12)});
+
+  const auto Findings =
+      audit({B.F}, nullptr, /*StackRegs=*/true, /*IncludeStackReads=*/true);
+  ASSERT_EQ(Findings.size(), 1u);
+  EXPECT_EQ(Findings.front().Class, VulnClass::UninitializedRead);
+  EXPECT_EQ(Findings.front().CallVA, 0x418u);
+  EXPECT_EQ(Findings.front().TheVerdict, Verdict::Unknown);
 }
 
 TEST(AllocLifetime, CanonicalIncomingRegisterDoesNotEscapeInitializedStack) {

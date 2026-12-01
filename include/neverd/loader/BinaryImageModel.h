@@ -696,8 +696,11 @@ struct BinaryImage {
   /// Pointer slots the image initializes with one of its own functions and
   /// no instruction of it changes or lets escape, slot -> function: MinGW's
   /// `__imp_X` variables (__MINGW_IMP_SYMBOL), initialized to the function
-  /// its runtime supplies in place of an import.  A call through one calls
-  /// that function (coff_loader::recordConstantCodeSlots).
+  /// its runtime supplies in place of an import
+  /// (coff_loader::recordConstantCodeSlots), and an ELF image's GOT slots
+  /// that a RELATIVE relocation starts at one and relocation-read-only
+  /// protection keeps (elf_loader::recordConstantCodeSlots).  A call through
+  /// one calls that function.
   std::map<va_t, va_t> ConstantCodeSlots;
   /// Concrete Mach-O pointer bindings decoded from LC_DYLD_INFO bind bytecode
   /// or LC_DYLD_CHAINED_FIXUPS chains.  Kept separate from ImportPtrSlots so

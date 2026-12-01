@@ -27,6 +27,7 @@
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/IR/Function.h"
@@ -556,6 +557,39 @@ int main(void) {
   }
 }
 
+TEST(AAPCS64CallContract, AReturnAddressStaysAnArgumentItsCalleeNeverReads) {
+  // callee reads X0, X1 and X3, so X2 is a parameter its code never reads,
+  // and caller passes it the return address it was entered with.  No
+  // statement assigns that either, but C prints it as the return address it
+  // is, which stays where an unknown value would pass as zero.
+  constexpr va_t Callee = Text, Caller = Text + 0x20;
+  const BinaryImage Img =
+      makeImage({{Callee,
+                  {
+                      0x8B010000, // add x0, x0, x1
+                      0x8B030000, // add x0, x0, x3
+                      0xD65F03C0, // ret
+                  }},
+                 {Caller,
+                  {
+                      0xA9BF7BFD, // stp x29, x30, [sp, #-16]!
+                      0x910003FD, // mov x29, sp
+                      0xAA1E03E2, // mov x2, x30
+                      0xD2800020, // mov x0, #1
+                      0xD2800041, // mov x1, #2
+                      0xD2800063, // mov x3, #3
+                      0x97FFFFF2, // bl callee
+                      0xA8C17BFD, // ldp x29, x30, [sp], #16
+                      0xD65F03C0, // ret
+                  }}},
+                {{Callee, "callee"}, {Caller, "caller"}}, {});
+  const std::string Source = highC(Img, {Callee, Caller});
+  const std::string Call = body(Source, "caller");
+  ASSERT_FALSE(Call.empty()) << Source;
+  EXPECT_NE(Call.find("__builtin_return_address(0)"), std::string::npos)
+      << Source;
+}
+
 TEST(AAPCS64CallContract, AConstantFormatSelectsIntegerAndVectorArguments) {
   constexpr va_t Format = 0x21000;
   const uint32_t Call = 0x94000000u | ((Plt - (Text + 20)) / 4);
@@ -874,6 +908,38 @@ int main(void) {
     }
 }
 
+void runCleanupFrameSource(const std::string &Source) {
+  const std::string Providers = R"C(
+#include <stdio.h>
+static bool should_throw;
+static int cleaned;
+static int fixture_getchar(void) {
+  if (should_throw) throw 42;
+  return 0;
+}
+static int fixture_putchar(int value) { cleaned = value; return value; }
+#undef getchar
+#undef putchar
+#define getchar fixture_getchar
+#define putchar fixture_putchar
+)C";
+  source_call_execution_test::compileAndRun(
+      Providers + Source + R"C(
+int main(void) {
+  for (int branch = 0; branch != 2; ++branch) {
+    should_throw = false;
+    cleaned = 0;
+    if (protected_value(7, branch) != 7 || cleaned) return 1;
+    should_throw = true;
+    try { protected_value(7, branch); return 2; }
+    catch (int value) { if (value != 42 || cleaned != 7) return 3; }
+  }
+  return 0;
+}
+)C",
+      {"--driver-mode=g++", "-x", "c++", "-std=c++20"});
+}
+
 TEST(AAPCS64CallContract, CxxCleanupUsesTheFrameAtTheThrowingCall) {
   const auto Call = [](va_t At, va_t Target) {
     return 0x94000000u |
@@ -908,28 +974,7 @@ TEST(AAPCS64CallContract, CxxCleanupUsesTheFrameAtTheThrowingCall) {
   const std::string Source = highC(Image, {Text});
   ASSERT_NE(Source.find("catch (...)"), std::string::npos) << Source;
   ASSERT_EQ(Source.find("unknown value"), std::string::npos) << Source;
-  source_call_execution_test::compileAndRun(
-      Source + R"C(
-static bool should_throw;
-static int cleaned;
-extern "C" int getchar(void) {
-  if (should_throw) throw 42;
-  return 0;
-}
-extern "C" int putchar(int value) { cleaned = value; return value; }
-int main(void) {
-  for (int branch = 0; branch != 2; ++branch) {
-    should_throw = false;
-    cleaned = 0;
-    if (protected_value(7, branch) != 7 || cleaned) return 1;
-    should_throw = true;
-    try { protected_value(7, branch); return 2; }
-    catch (int value) { if (value != 42 || cleaned != 7) return 3; }
-  }
-  return 0;
-}
-)C",
-      {"--driver-mode=g++", "-x", "c++", "-std=c++20"});
+  runCleanupFrameSource(Source);
 }
 
 TEST(AAPCS64CallContract, CleanupFrameAddressesAlsoSurviveInSavedRegisters) {
@@ -975,28 +1020,7 @@ TEST(AAPCS64CallContract, CleanupFrameAddressesAlsoSurviveInSavedRegisters) {
       continue;
     }
     ASSERT_EQ(Source.find("unknown value"), std::string::npos) << Source;
-    source_call_execution_test::compileAndRun(
-        Source + R"C(
-static bool should_throw;
-static int cleaned;
-extern "C" int getchar(void) {
-  if (should_throw) throw 42;
-  return 0;
-}
-extern "C" int putchar(int value) { cleaned = value; return value; }
-int main(void) {
-  for (int branch = 0; branch != 2; ++branch) {
-    should_throw = false;
-    cleaned = 0;
-    if (protected_value(7, branch) != 7 || cleaned) return 1;
-    should_throw = true;
-    try { protected_value(7, branch); return 2; }
-    catch (int value) { if (value != 42 || cleaned != 7) return 3; }
-  }
-  return 0;
-}
-)C",
-        {"--driver-mode=g++", "-x", "c++", "-std=c++20"});
+    runCleanupFrameSource(Source);
   }
 }
 
@@ -2212,8 +2236,15 @@ int main(void) {
   return 2;
 }
 )c";
-        for (const char *Level : {"-O0", "-O2"})
-          source_call_execution_test::compileAndRun(Source, {Level});
+        llvm::SmallVector<llvm::StringRef, 2> Arguments{"-O0"};
+#ifdef NEVERD_TEST_GETUID_INCLUDE
+        source_call_execution_test::checkPosixSyntax(Source);
+        Arguments.push_back("-I" NEVERD_TEST_GETUID_INCLUDE);
+#endif
+        for (const char *Level : {"-O0", "-O2"}) {
+          Arguments.front() = Level;
+          source_call_execution_test::compileAndRun(Source, Arguments);
+        }
       }
     }
   }
@@ -2617,7 +2648,7 @@ TEST(AAPCS64CallContract, OpaqueVariadicVectorKeepsItsWholeRegister) {
       const std::string Oracle = R"oracle(
   #include <stdarg.h>
   typedef uint8_t payload __attribute__((vector_size(16)));
-  int fixture_printf(const char *format, ...) {
+  static int fixture_printf(const char *format, ...) {
     va_list args;
     va_start(args, format);
     const void *expected = (const void *)(uintptr_t)va_arg(args, expected_carrier);
@@ -2634,7 +2665,10 @@ TEST(AAPCS64CallContract, OpaqueVariadicVectorKeepsItsWholeRegister) {
   )oracle";
       for (const char *Optimization : {"-O0", "-O2"})
         source_call_execution_test::compileAndRun(
-            "#define printf fixture_printf\n#include <string.h>\n" + Source +
+            "#include <stdio.h>\n#include <string.h>\n"
+            "static int fixture_printf(const char *, ...);\n"
+            "#undef printf\n#define printf fixture_printf\n" +
+                Source +
                 (LLVM ? "typedef uint64_t expected_carrier;\n"
                       : "typedef uintptr_t expected_carrier;\n") +
                 Oracle,
@@ -2907,7 +2941,7 @@ TEST(AAPCS64CallContract, LinuxSyscallUnusedClobbersDoNotTrap) {
       } else {
         ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Options));
       }
-      source_call_execution_test::checkSyntax(Source);
+      source_call_execution_test::checkPosixSyntax(Source);
       const std::string Caller = body(Source, "conditional_syscall");
       ASSERT_FALSE(Caller.empty()) << Source;
       EXPECT_EQ(Caller.find("__builtin_trap()") != std::string::npos,
@@ -3742,7 +3776,8 @@ int main(void) {
   call((void *)&kept);
   return kept != (uintptr_t)__builtin_frame_address(0);
 }
-)C");
+)C",
+                                            {}, /*NeedsCallerFrame=*/true);
 }
 
 TEST(AAPCS64CallContract, AContextSaveReadsTheVectorRegistersItStores) {

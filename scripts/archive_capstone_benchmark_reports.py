@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Archive report directories from completed Capstone benchmarks and verify every file before removal.
+"""Archive report directories from reviewed Capstone benchmarks and verify every file before removal.
 
 Run from any directory with a benchmark round path and one or more report names.
 The recovery index next to each .tar.zst records how to restore it from the round.
@@ -10,6 +10,8 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -91,11 +93,36 @@ def install_once(temporary, published):
         pass
 
 
+def reviewed_run(directory, review_name, run_name, conclusions):
+    review_path = directory / review_name
+    run_path = directory / run_name
+    if not review_path.is_file() or not run_path.is_file():
+        return False
+    review = json.loads(review_path.read_text())
+    run = json.loads(run_path.read_text())
+    return (
+        review.get("complete") is True
+        and review.get("run") == run
+        and run.get("status") == "completed"
+        and run.get("conclusion") in conclusions
+    )
+
+
 def archive_reports(directory, category):
     directory = directory.resolve()
-    if category not in {"native", "profiles", "evidence", "grid", "product", "compiler", "public"}:
+    if category not in {"native", "profile", "profiles", "evidence", "grid", "product", "compiler", "public"}:
         raise ValueError(f"unknown report directory {category}")
-    if json.loads((directory / "decision.json").read_text())["complete"] is not True:
+    decision = directory / "decision.json"
+    if category == "profile":
+        # Historical profiles ran separately from the round's main benchmark.
+        finished = reviewed_run(directory, "profile-review.json", "profile-run.json", {"success"})
+    elif decision.is_file():
+        finished = json.loads(decision.read_text())["complete"] is True
+    else:
+        finished = reviewed_run(
+            directory, "failure-assessment.json", "native-run.json", {"failure", "cancelled", "timed_out"}
+        )
+    if not finished:
         raise ValueError(f"benchmark has not finished in {directory}")
     source = directory / category
     storage = directory / "archive"
@@ -148,16 +175,84 @@ def archive_reports(directory, category):
     return receipt
 
 
+def share_identical_reviews(directory):
+    """Keep separate writable files but share storage for equal completed JSON reviews."""
+    directory = directory.resolve()
+    decision = directory / "decision.json"
+    if decision.is_symlink() or not decision.is_file() or json.loads(decision.read_bytes()).get("complete") is not True:
+        raise ValueError(f"missing completed review in {directory}")
+    if sys.platform == "darwin":
+        # clonefile fails on filesystems without clone support.
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        clone = libc.clonefile
+        clone.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+        clone.restype = ctypes.c_int
+        def copy(source, target):
+            if clone(os.fsencode(source), os.fsencode(target), 0) != 0:
+                err = ctypes.get_errno()
+                raise OSError(err, os.strerror(err), target)
+    elif sys.platform.startswith("linux"):
+        def copy(source, target):
+            subprocess.run(["cp", "--reflink=always", "--", source, target], check=True)
+    else:
+        raise ValueError(f"filesystem cloning is unavailable on {sys.platform}")
+
+    reference = decision.stat()
+    sha = file_digest(decision)
+    storage = directory / "archive"
+    index = storage / "shared-reviews.json"
+    if storage.is_symlink() or index.is_symlink():
+        raise ValueError(f"unexpected symlink in the review index path {index}")
+    identity = [sha, reference.st_dev, reference.st_ino, reference.st_size, reference.st_mtime_ns]
+    receipt = json.loads(index.read_bytes()) if index.is_file() else {}
+    shared = receipt.get("files", {}) if receipt.get("source") == identity else {}
+    results = {}
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        temporary = Path(work) / "review"
+        for path in sorted(directory.glob("*.json")):
+            before = path.lstat()
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                    or before.st_ino == reference.st_ino or before.st_size != reference.st_size):
+                continue
+            if shared.get(path.name) == [before.st_ino, before.st_ctime_ns]:
+                continue
+            if (before.st_uid, before.st_gid) != (reference.st_uid, reference.st_gid) or file_digest(path) != sha:
+                continue
+            copy(decision, temporary)
+            shutil.copystat(path, temporary)
+            if file_digest(temporary) != sha or file_digest(path) != sha:
+                raise ValueError(f"review changed while cloning {path}")
+            now = path.lstat()
+            if (before.st_ino, before.st_ctime_ns) != (now.st_ino, now.st_ctime_ns):
+                raise ValueError(f"review changed while cloning {path}")
+            temporary.replace(path)
+            installed = path.stat()
+            shared[path.name] = [installed.st_ino, installed.st_ctime_ns]
+            results[path.name] = before.st_size
+        if results:
+            storage.mkdir(exist_ok=True)
+            temporary.write_text(json.dumps({"source": identity, "files": shared}, indent=2) + "\n")
+            temporary.replace(index)
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="benchmark round containing decision.json")
-    parser.add_argument("categories", nargs="+", help="report directories, for example native or profiles")
+    parser.add_argument("directory", type=Path, help="benchmark round with a decision or a completed failure assessment")
+    parser.add_argument("--share-identical-reviews", action="store_true", help="clone byte-identical completed JSON summaries on a copy-on-write filesystem")
+    parser.add_argument("categories", nargs="*", help="report directories, for example native or profiles")
     args = parser.parse_args()
+    if not args.categories and not args.share_identical_reviews:
+        parser.error("provide report categories or --share-identical-reviews")
     try:
         for category in args.categories:
             receipt = archive_reports(args.directory, category)
             print(f"{category}: {receipt['original_bytes']} bytes in {receipt['archive_bytes']} archived bytes")
-    except (OSError, KeyError, ValueError, tarfile.TarError) as exc:
+        if args.share_identical_reviews:
+            shared = share_identical_reviews(args.directory)
+            print(f"Shared {sum(shared.values())} bytes across {len(shared)} independent review files")
+    except (OSError, KeyError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as exc:
         print(exc, file=sys.stderr)
         return 1
     return 0

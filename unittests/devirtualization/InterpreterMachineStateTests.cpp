@@ -21,6 +21,7 @@
 #include "neverd/ir/low/LowArchitecturalValue.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -117,7 +118,9 @@ protected:
       const BinaryImage *ConversionImage = nullptr, bool CPUQueryTape = false,
       bool VectorState = false, BinaryFormat SourceFormat = BinaryFormat::ELF,
       llvm::StringRef ExpectedAtomic = {},
-      llvm::function_ref<void(llvm::StringRef, bool)> InspectSource = {}) {
+      llvm::function_ref<void(llvm::StringRef, bool)> InspectSource = {},
+      const std::map<va_t, SourceFunctionTypeHint> *SourceCallees = nullptr,
+      const std::map<va_t, std::string> *SourceCalleeNames = nullptr) {
     const auto *Wrapped = &Source;
     const auto &Function = Source.Function;
     for (bool LLVM : {false, true}) {
@@ -128,9 +131,27 @@ protected:
           {Function.Entry, Wrapped->SourceABI}};
       Converter.setSourceCallHintsEnabled(true);
       Converter.setSourceEntryTypeHints(&Hints);
+      if (SourceCallees)
+        Converter.setSourceCalleeTypeHints(SourceCallees);
       auto Med = Converter.convert(Wrapped->Function, Arch::X64);
+      if (SourceCalleeNames) {
+        for (auto &Block : Med.Blocks)
+          for (auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::CALL && Op.SourceCallHint) {
+              const auto Name =
+                  SourceCalleeNames->find(Op.SourceCallHint->TargetAddress);
+              if (Name == SourceCalleeNames->end())
+                continue;
+              auto Hint =
+                  std::make_shared<SourceCallTypeHint>(*Op.SourceCallHint);
+              Hint->TargetName = Name->second;
+              Op.SourceCallHint = std::move(Hint);
+            }
+      }
       Med.SourceTypeHint = Wrapped->SourceABI;
       inferMedTypes(Med, Arch::X64);
+      if (SourceCalleeNames)
+        recoverCallAbi(Med, Arch::X64, *SourceCalleeNames);
       ASSERT_TRUE(verifyMedFunc(Med, "machine-source-test"));
       ASSERT_EQ(Med.Params.size(), 1u);
       EXPECT_EQ(Med.FrameSize, 0);
@@ -145,13 +166,45 @@ protected:
       if (LLVM) {
         llvm::LLVMContext Context;
         MedLLVMEmitter Emitter;
-        auto Module = Emitter.emit({Med}, Context);
+        std::vector<MedFunc> Functions{Med};
+        std::vector<char> Bodies{1};
+        if (SourceCallees) {
+          ASSERT_TRUE(SourceCalleeNames);
+          for (const auto &[Address, ABI] : *SourceCallees) {
+            const auto Name = SourceCalleeNames->find(Address);
+            ASSERT_NE(Name, SourceCalleeNames->end());
+            MedFunc Import;
+            Import.Entry = Address;
+            Import.Name = Name->second;
+            Import.ReturnType = ABI.ReturnType;
+            Import.SourceTypeHint = ABI;
+            for (const auto &Parameter : ABI.Parameters) {
+              MedVar Value;
+              Value.Kind = MedVar::Param;
+              Value.TheArch = Arch::X64;
+              Value.Id = Import.Params.size();
+              Value.Size = Parameter.Location.ValueBytes;
+              Value.RegOff = Parameter.Location.RegisterOffset;
+              Import.Params.push_back(Value);
+              Import.TypedParams.push_back({Parameter.Name, Parameter.Type});
+            }
+            Functions.push_back(std::move(Import));
+            Bodies.push_back(0);
+          }
+        }
+        auto Module =
+            SourceCallees
+                ? Emitter.emit(Functions, Context, "machine", Arch::X64, {},
+                               nullptr, SourceFormat, false, &Bodies)
+                : Emitter.emit(Functions, Context);
         ASSERT_NE(Module, nullptr);
         ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
         ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
       } else {
         MedToHighConverter HighConverter;
         HighConverter.setBinaryImage(ConversionImage);
+        if (SourceCalleeNames)
+          HighConverter.setFuncNames(SourceCalleeNames);
         auto High = HighConverter.convert(Med, Arch::X64);
         ASSERT_TRUE(HighCEmitter().emit({High}, OS, Options));
       }
@@ -1597,6 +1650,10 @@ int main(void) {
 #include "InterpreterMachineRegionChoiceSourceTests.inc"
 #include "InterpreterMachineRegionSegmentedSourceTests.inc"
 #include "InterpreterMachineRegionKernelSourceTests.inc"
+#include "InterpreterMachineRegionMXCSRSourceTests.inc"
+#include "InterpreterMachineRegionEntryReturnSourceTests.inc"
+#include "InterpreterMachineRegionCodeEnvironmentSourceTests.inc"
+#include "InterpreterMachineRegionFrameExclusionSourceTests.inc"
 #include "InterpreterMachineRegionEntryObjectTests.inc"
 #include "InterpreterMachineRegionTrapTests.inc"
 // clang-format on

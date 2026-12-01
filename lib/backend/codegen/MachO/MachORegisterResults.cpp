@@ -140,7 +140,7 @@ bool independent(const DecodedInsn &I) {
     return D.op_count == unsigned(PCSigning->Authenticate) &&
            (!D.op_count || D.operands[0].type == AARCH64_OP_IMM ||
             D.operands[0].type == AARCH64_OP_REG);
-  if (aarch64::fullWidthRegisterTransfer(I))
+  if (aarch64::fullWidthRegisterTransfer(I) || aarch64::registerByteTransfer(I))
     return true;
   switch (I.Id) {
 #define MACHO_REGISTER_ALU(Name) case AARCH64_INS_##Name:
@@ -932,7 +932,8 @@ registerBody(Decoder &Decode, const BinaryImage &Image,
                                 Op.ext != AARCH64_EXT_INVALID);
                       })) &&
         (I.Id == AARCH64_INS_UBFM || I.Id == AARCH64_INS_SBFM ||
-         aarch64::fullWidthRegisterTransfer(I));
+         aarch64::fullWidthRegisterTransfer(I) ||
+         aarch64::registerByteTransfer(I));
     const bool KeepEncoding = EncodedOperands || (OutsideCFG && !PCSigning &&
                                                   !PACM && independent(I));
     const bool RecoveredCode = OutsideCFG && !Body.RecoveredData.empty();

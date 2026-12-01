@@ -15,7 +15,21 @@
 #include <optional>
 
 namespace neverd::ppc {
-enum class VMXOperation : uint8_t { Add, Sub, AddCarry, SubCarry };
+enum class VMXOperation : uint8_t {
+  Add,
+  Sub,
+  AddCarry,
+  SubCarry,
+  And,
+  AndComplement,
+  Or,
+  Xor,
+  Nor,
+  UMin,
+  UMax,
+  SMin,
+  SMax
+};
 
 struct VMXBinaryForm {
   uint8_t LaneBytes;
@@ -33,8 +47,8 @@ inline std::optional<VMXBinaryForm> vmxBinaryForm(Intrinsic Id) {
   }
 }
 
-inline TypeRef vmxVectorType(unsigned LaneBytes) {
-  return NdType::makeVector(NdType::makeInt(LaneBytes, false),
+inline TypeRef vmxVectorType(unsigned LaneBytes, bool Signed = false) {
+  return NdType::makeVector(NdType::makeInt(LaneBytes, Signed),
                             VectorBytes / LaneBytes, VectorBytes);
 }
 

@@ -714,6 +714,11 @@ struct MedFunc {
   /// register (settleFloatReturnsByCallers): a floating value its body
   /// holds at a return is no result.
   bool CallersReadIntegerResult = false;
+  /// Callers of this image certainly read what calls to this function leave
+  /// in the floating-point return register, and none the integer result
+  /// (settleFloatReturnsByCallers): a scalar the body leaves there at every
+  /// return is the result, though a load or a move puts it there.
+  bool CallersReadFloatResult = false;
   /// Some return of this function holds in the floating-point return
   /// register what a callee that returns no float left there
   /// (bindFloatCallResults): the function returns none either, whatever

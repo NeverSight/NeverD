@@ -253,7 +253,7 @@ int main(void) {
   return 0;
 })";
   for (const char *Level : {"-O0", "-O2"}) {
-    auto Program = tmpFile("input-oracle");
+    auto Program = tmpExecutable("input-oracle");
     auto Built =
         exec(NEVERD_TEST_CLANG,
              {Level, "-fsanitize=undefined", "-fsanitize-trap=undefined",

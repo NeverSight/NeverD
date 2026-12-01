@@ -31,20 +31,25 @@ def trailing(x, bits):
     return (x & -x).bit_length() - 1 if x else bits
 
 
+def shared_bit_results(x, y, bits):
+    result = [x & ~y, x | ~y, ~(x ^ y), rotate(x, y, bits), rotate(x, -y, bits),
+              rotate(x, 1, bits), int.from_bytes(x.to_bytes(bits // 8, "little"), "big")]
+    if bits == 64:
+        result.extend(signed(rotate(x, n, 32), 32) for n in (y, -y, 1))
+    return result
+
+
 def zbb_results(x, y, bits):
     xb = x.to_bytes(bits // 8, "little")
     sx, sy = signed(x, bits), signed(y, bits)
-    result = [x & ~y, x | ~y, ~(x ^ y), min(sx, sy), min(x, y), max(sx, sy),
-              max(x, y), rotate(x, y, bits), rotate(x, -y, bits), rotate(x, 1, bits),
+    result = [min(sx, sy), min(x, y), max(sx, sy), max(x, y),
               bits - x.bit_length(), trailing(x, bits), x.bit_count(),
               signed(x, 8), signed(x, 16), x & 0xffff,
-              int.from_bytes(bytes(255 if b else 0 for b in xb), "little"),
-              int.from_bytes(xb, "big")]
+              int.from_bytes(bytes(255 if b else 0 for b in xb), "little")]
     if bits == 64:
         word = x & 0xffffffff
-        result.extend([signed(rotate(word, n, 32), 32) for n in (y, -y, 1)])
         result.extend([32 - word.bit_length(), trailing(word, 32), word.bit_count()])
-    return result
+    return result + shared_bit_results(x, y, bits)
 
 
 def zbkb_results(x, y, bits):
@@ -60,7 +65,23 @@ def zbkb_results(x, y, bits):
     if bits == 32:
         result.append(sum(((x >> i) & 1) << (2 * (i % half) + i // half) for i in range(bits)))
         result.append(sum(((x >> i) & 1) << (i // 2 + (i % 2) * half) for i in range(bits)))
-    return result
+    return result + shared_bit_results(x, y, bits)
+
+
+def zcb_results(x, y, bits):
+    memory = bytearray(x.to_bytes(bits // 8, "little"))
+    half = [int.from_bytes(memory[i:i + 2], "little") for i in (0, 2)]
+    results = [*memory[:4], *half, *(signed(h, 16) for h in half)]
+    for offset in range(4):
+        memory[offset] = (y >> (8 * offset)) & 0xff
+        results.append(int.from_bytes(memory, "little"))
+    for offset in (0, 2):
+        memory[offset:offset + 2] = (x & 0xffff).to_bytes(2, "little")
+        results.append(int.from_bytes(memory, "little"))
+    results.extend((x & 0xff, signed(x, 8), x & 0xffff, signed(x, 16)))
+    if bits == 64:
+        results.append(x & 0xffffffff)
+    return [int.from_bytes(memory, "little"), *results, ~x, x * y, x * x]
 
 
 def riscv_oracle(bits, operation):
@@ -150,6 +171,10 @@ def execute(args, profile, path, riscv_extension):
     else:
         qemu = profile.replace("powerpc", "ppc")
         cpu = "power10" if "ppc64" in qemu else "rv" + profile[-2:] + f",{riscv_extension}=true"
+        if riscv_extension == "zcb":
+            cpu += ",zca=true,zba=true,zbb=true"
+        if profile.startswith("riscv"):
+            cpu += ",zbb=false" if riscv_extension == "zbkb" else ",zbkb=false"
         subprocess.run([args.qemu_dir / ("qemu-" + qemu), "-cpu", cpu, path], check=True)
 
 
@@ -161,11 +186,14 @@ def check(args, work, profile, ppc64_abi="elfv2", riscv_extension="zbb", double_
     rv_base = f"rv{bits}ifd" if double_abi else f"rv{bits}i"
     if double_abi:
         abi = ["-mabi=ilp32d" if bits == 32 else "-mabi=lp64d"]
-    flags = [f"-march={rv_base}_{riscv_extension}", *abi] if rv else abi
-    fixture = "riscv-pack.S" if riscv_extension == "zbkb" else "riscv-zbb.S"
+    extensions, fixture, operation = {
+        "zbb": ("zbb", "riscv-zbb.S", zbb_results),
+        "zbkb": ("zbkb", "riscv-pack.S", zbkb_results),
+        "zcb": ("zca_zcb_zba_zbb_zmmul", "riscv-zcb.S", zcb_results),
+    }[riscv_extension]
+    flags = [f"-march={rv_base}_{extensions}", *abi] if rv else abi
     source = HERE / (fixture if rv else "powerpc-byte-reversed.S")
     oracle = work / "check.c"
-    operation = zbkb_results if riscv_extension == "zbkb" else zbb_results
     oracle.write_text(riscv_oracle(bits, operation) if rv else ppc_oracle(bits, profile.endswith("le")))
     # Compile the oracle without the tested extension and retain four-byte IALIGN.
     caller_flags = compiler_flags(profile) + ([f"-march={rv_base}", *abi] if rv else abi)
@@ -227,7 +255,8 @@ def main():
             check(args, work, profile, args.ppc64_abi)
             if profile.startswith("riscv"):
                 for double_abi in (False, True):
-                    check(args, work, profile, riscv_extension="zbkb", double_abi=double_abi)
+                    for extension in ("zbkb", "zcb"):
+                        check(args, work, profile, riscv_extension=extension, double_abi=double_abi)
 
 
 if __name__ == "__main__":

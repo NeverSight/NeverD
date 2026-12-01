@@ -62,7 +62,7 @@ protected:
                                   const std::string &Callee) {
     if (!hasCrossTargetClang())
       GTEST_SKIP() << "cross-target compilation requires Clang";
-    if (!neverd::test::compilerReadsCurrentIR(NEVERD_TEST_CLANG))
+    if (!neverd::test::compilerReadsCurrentIR(NEVERD_TEST_IR_CLANG))
       GTEST_SKIP() << "this Clang cannot read the linked LLVM's IR";
     const auto SourceFile = tmpFile(Entry + ".c");
     const auto Object = tmpFile(Entry + ".o");
@@ -95,7 +95,7 @@ protected:
     HostArgs.insert(HostArgs.end(),
                     {"-O1", "-w", IR.string(), Reference.string(),
                      Driver.string(), "-o", Program.string()});
-    const auto Built = exec(NEVERD_TEST_CLANG, HostArgs);
+    const auto Built = exec(NEVERD_TEST_IR_CLANG, HostArgs);
     ASSERT_EQ(Built.exitCode, 0) << Built.err;
     EXPECT_EQ(exec(Program.string(), {}).exitCode, 0);
   }
@@ -1009,6 +1009,10 @@ int forward(int x) {
 // count, though another call passes two on the stack: those of a call that
 // passes fewer were only padding.  `sum(6, ..., 0)` passes its zero.
 TEST_F(X86_64_CallAbi, AVariadicForwarderPassesItsVaListOn) {
+#if defined(_WIN32) || !defined(__x86_64__)
+  LinuxX64Entry = fs::path(TEST_SOURCE_DIR).parent_path() /
+                  "emulation/fixtures/linux_process.S";
+#endif
   expectHighCRunsLikeSource(
       {"-target", "x86_64-linux-gnu"}, VariadicForwarders, "forward",
       {"forward", "sum", "vsum", "dsum", "vdsum"}, {0, 1, -1, 7, 1000});

@@ -24,6 +24,7 @@
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/support/Diagnostic.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
@@ -327,11 +328,96 @@ void foldStructuredContinuations(HighFunc &Func, const MedFunc *Med) {
   ContinuationFolder(Med).run(Func);
 }
 
+namespace {
+/// How many statements of a function read each variable, as stmtReadsVar
+/// reads it.  dropDuplicateSkipGotos asks whether a statement outside those
+/// a fold erases reads a value; one walk of the function, taken when the
+/// first fold asks, counts for all of them, and each fold takes what it
+/// erases out of the counts and counts again the guard it rewrites.
+class VariableReaders {
+public:
+  using Key = std::tuple<int, int, int>;
+  using Counts = llvm::SmallDenseMap<Key, unsigned, 8>;
+
+  /// \p Function is the body the statements being folded belong to.
+  explicit VariableReaders(const std::vector<HighStmt> &Function)
+      : Function(Function) {}
+
+  /// Counts \p S once for each variable it reads.
+  static void count(const HighStmt &S, Counts &Into) {
+    for (const Key &Read : reads(S))
+      ++Into[Read];
+  }
+
+  /// How many statements of the function read \p V.
+  unsigned of(const MedVar &V) {
+    if (!Counted) {
+      walkStmts(Function, [&](const HighStmt &S) {
+        for (const Key &Read : reads(S))
+          ++Statements[Read];
+      });
+      Counted = true;
+    }
+    return Statements.lookup(Key(V.Kind, V.Id, V.SSAVer));
+  }
+
+  /// The function loses statements that read what \p Erased counts.
+  void forget(const Counts &Erased) {
+    if (Counted)
+      for (const auto &[Read, Readers] : Erased)
+        Statements[Read] -= Readers;
+  }
+
+  /// \p S, a statement of the function, is about to change what it reads.
+  void forget(const HighStmt &S) {
+    if (Counted)
+      for (const Key &Read : reads(S))
+        --Statements[Read];
+  }
+
+  /// \p S, a statement of the function, reads what it now holds.
+  void count(const HighStmt &S) {
+    if (Counted)
+      for (const Key &Read : reads(S))
+        ++Statements[Read];
+  }
+
+private:
+  static llvm::SmallVector<Key, 8> reads(const HighStmt &S) {
+    llvm::SmallVector<Key, 8> Read;
+    HighExprSet Seen;
+    llvm::SmallVector<const HighExpr *, 32> Work;
+    for (const ExprPtr *Slot : {&S.Val, &S.Cond, &S.CallExpr, &S.RetVal,
+                                &S.StoreAddr, &S.StoreVal, &S.SwitchExpr})
+      Work.push_back(Slot->get());
+    if (S.Dst && S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
+      Work.push_back(S.Dst.get());
+    while (!Work.empty()) {
+      const HighExpr *E = Work.pop_back_val();
+      if (!E || !Seen.insert(E).second)
+        continue;
+      if (E->Kind == ExprKind::Var)
+        Read.emplace_back(E->Var.Kind, E->Var.Id, E->Var.SSAVer);
+      E->forEachChildExpr(
+          [&](const ExprPtr &Child) { Work.push_back(Child.get()); });
+    }
+    llvm::sort(Read);
+    Read.erase(std::unique(Read.begin(), Read.end()), Read.end());
+    return Read;
+  }
+
+  const std::vector<HighStmt> &Function;
+  llvm::DenseMap<Key, unsigned> Statements;
+  bool Counted = false;
+};
+} // namespace
+
 static bool bodyIsSkipGoto(const std::vector<HighStmt> &Body);
 static bool isValueAssign(const HighStmt &S, MedVar &Dest, ExprPtr &Val);
 static bool sameMedVar(const MedVar &A, const MedVar &B);
 static void dropDuplicateSkipGotosNested(std::vector<HighStmt> &Body,
-                                         const std::set<va_t> &Targets);
+                                         const std::set<va_t> &Targets,
+                                         VariableReaders &Readers);
 static void foldJoinValueGotoChainNested(std::vector<HighStmt> &Body);
 static void invertExternalSkipGotoNested(std::vector<HighStmt> &Body);
 static void foldSameTargetSkipGotoNested(std::vector<HighStmt> &Body);
@@ -585,7 +671,8 @@ void invertSkipGotos(HighFunc &Func) {
   } Restore{SavedBody, SavedStarts};
   // Exception wrap builds try bodies after structureIfElse. Drop sibling
   // skip-gotos first; invert would nest the second skip into the first.
-  dropDuplicateSkipGotosNested(Func.Body, gotoTargets(Func.Body));
+  VariableReaders Readers(Func.Body);
+  dropDuplicateSkipGotosNested(Func.Body, gotoTargets(Func.Body), Readers);
   foldJoinValueGotoChainNested(Func.Body);
   invertExternalSkipGotoNested(Func.Body);
   foldSameTargetSkipGotoNested(Func.Body);
@@ -4203,50 +4290,12 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
                                 bool ChildrenStructured = false);
 
 /// \p IsTarget tells whether a goto may enter an address; it is asked only
-/// once a pair of guards could fold, which is rare.
+/// once a pair of guards could fold, which is rare.  \p Readers counts the
+/// function \p Body is a list of, and follows the folds made here.
 static bool dropDuplicateSkipGotos(std::vector<HighStmt> &Body,
-                                   llvm::function_ref<bool(va_t)> IsTarget) {
+                                   llvm::function_ref<bool(va_t)> IsTarget,
+                                   VariableReaders &Readers) {
   bool Changed = false;
-  // Which statements of the function read each variable, as stmtReadsVar
-  // reads it, for the prefix checks below.  One walk serves every check
-  // until a fold rewrites the body.
-  using VarKey = std::tuple<int, int, int>;
-  std::optional<std::map<VarKey, std::vector<const HighStmt *>>> Readers;
-  const auto readOutside = [&](const MedVar &V,
-                               const std::set<const HighStmt *> &Skip) {
-    if (!Readers) {
-      Readers.emplace();
-      walkStmts(IfElseFunctionBody ? *IfElseFunctionBody : Body,
-                [&](const HighStmt &S) {
-                  std::set<VarKey> Read;
-                  HighExprSet Seen;
-                  llvm::SmallVector<const HighExpr *, 32> Work;
-                  for (const ExprPtr *Slot :
-                       {&S.Val, &S.Cond, &S.CallExpr, &S.RetVal, &S.StoreAddr,
-                        &S.StoreVal, &S.SwitchExpr})
-                    Work.push_back(Slot->get());
-                  if (S.Dst && S.Dst->Kind != ExprKind::Var &&
-                      S.Dst->Kind != ExprKind::Phi)
-                    Work.push_back(S.Dst.get());
-                  while (!Work.empty()) {
-                    const HighExpr *E = Work.pop_back_val();
-                    if (!E || !Seen.insert(E).second)
-                      continue;
-                    if (E->Kind == ExprKind::Var)
-                      Read.emplace(E->Var.Kind, E->Var.Id, E->Var.SSAVer);
-                    E->forEachChildExpr([&](const ExprPtr &Child) {
-                      Work.push_back(Child.get());
-                    });
-                  }
-                  for (const VarKey &Key : Read)
-                    (*Readers)[Key].push_back(&S);
-                });
-    }
-    const auto It = Readers->find({V.Kind, V.Id, V.SSAVer});
-    return It != Readers->end() &&
-           llvm::any_of(It->second,
-                        [&](const HighStmt *S) { return !Skip.count(S); });
-  };
   for (int I = 0; I < static_cast<int>(Body.size()); ++I) {
     HighStmt &Stmt = Body[I];
     if (Stmt.Kind != StmtKind::If || !Stmt.Cond || !bodyIsSkipGoto(Stmt.Body))
@@ -4277,11 +4326,25 @@ static bool dropDuplicateSkipGotos(std::vector<HighStmt> &Body,
     bool PrefixSafe = true;
     // The fold erases the prefix and the second guard. A jump out of this
     // list can reach a reader elsewhere, so no statement outside that range
-    // may read a prefix value.
-    std::set<const HighStmt *> FoldedRange;
-    for (size_t K = static_cast<size_t>(I) + 1; K <= J; ++K)
-      walkStatementTree(Body[K],
-                        [&](const HighStmt &N) { FoldedRange.insert(&N); });
+    // may read a prefix value: the function must have no more readers of it
+    // than the range holds.
+    std::optional<VariableReaders::Counts> Erased;
+    const auto erased = [&]() -> const VariableReaders::Counts & {
+      if (!Erased) {
+        Erased.emplace();
+        for (size_t K = static_cast<size_t>(I) + 1; K <= J; ++K)
+          walkStatementTree(Body[K], [&](const HighStmt &N) {
+            VariableReaders::count(N, *Erased);
+          });
+      }
+      return *Erased;
+    };
+    const auto readOutside = [&](const MedVar &V) {
+      const unsigned Function = Readers.of(V);
+      return Function &&
+             Function >
+                 erased().lookup(VariableReaders::Key(V.Kind, V.Id, V.SSAVer));
+    };
     for (size_t K = static_cast<size_t>(I) + 1; K < J; ++K) {
       const HighStmt &Prefix = Body[K];
       if (isEmptyLabel(Prefix))
@@ -4289,7 +4352,7 @@ static bool dropDuplicateSkipGotos(std::vector<HighStmt> &Body,
       if (Prefix.Kind != StmtKind::Assign || !Prefix.Dst ||
           Prefix.Dst->Kind != ExprKind::Var ||
           exprHasObservableEffect(Prefix.Val.get()) ||
-          readOutside(Prefix.Dst->Var, FoldedRange)) {
+          readOutside(Prefix.Dst->Var)) {
         PrefixSafe = false;
         break;
       }
@@ -4309,39 +4372,42 @@ static bool dropDuplicateSkipGotos(std::vector<HighStmt> &Body,
     const bool Same =
         NextCond && condStructEq(Stmt.Cond.get(), NextCond->get());
     if (Same) {
+      Readers.forget(erased());
       Body.erase(Body.begin() + static_cast<long>(I) + 1,
                  Body.begin() + static_cast<long>(J) + 1);
       Changed = true;
-      Readers.reset();
       --I;
       continue;
     }
     if (!NextCond)
       continue;
+    Readers.forget(erased());
+    Readers.forget(Stmt);
     Stmt.Cond =
         HighExpr::makeBinop(NdOp::BOOL_OR, Stmt.Cond, std::move(*NextCond));
+    Readers.count(Stmt);
     Body.erase(Body.begin() + static_cast<long>(I) + 1,
                Body.begin() + static_cast<long>(J) + 1);
     Changed = true;
-    Readers.reset();
     --I;
   }
   return Changed;
 }
 
 static void dropDuplicateSkipGotosNested(std::vector<HighStmt> &Body,
-                                         const std::set<va_t> &Targets) {
+                                         const std::set<va_t> &Targets,
+                                         VariableReaders &Readers) {
   for (HighStmt &S : Body) {
-    dropDuplicateSkipGotosNested(S.Body, Targets);
-    dropDuplicateSkipGotosNested(S.ElseBody, Targets);
-    dropDuplicateSkipGotosNested(S.DefaultBody, Targets);
+    dropDuplicateSkipGotosNested(S.Body, Targets, Readers);
+    dropDuplicateSkipGotosNested(S.ElseBody, Targets, Readers);
+    dropDuplicateSkipGotosNested(S.DefaultBody, Targets, Readers);
     for (auto &C : S.Cases)
-      dropDuplicateSkipGotosNested(C.Body, Targets);
+      dropDuplicateSkipGotosNested(C.Body, Targets, Readers);
     for (auto &Clause : S.EHClauseBodies)
-      dropDuplicateSkipGotosNested(Clause, Targets);
+      dropDuplicateSkipGotosNested(Clause, Targets, Readers);
   }
-  dropDuplicateSkipGotos(Body,
-                         [&](va_t Address) { return Targets.count(Address); });
+  dropDuplicateSkipGotos(
+      Body, [&](va_t Address) { return Targets.count(Address); }, Readers);
 }
 
 static void foldJoinValueGotoChainNested(std::vector<HighStmt> &Body) {
@@ -6323,12 +6389,17 @@ static bool structureIfElseList(std::vector<HighStmt> &Body, int MaxPasses,
     // The list's own targets are collected only when a pair could fold, and
     // the function's are not copied: this runs for every list on every visit.
     std::optional<std::set<va_t>> Targets;
-    NestedChanged |= dropDuplicateSkipGotos(Body, [&](va_t Address) {
-      if (!Targets)
-        Targets = gotoTargets(Body);
-      return Targets->count(Address) ||
-             (IfElseFunctionTargets && IfElseFunctionTargets->count(Address));
-    });
+    VariableReaders Readers(IfElseFunctionBody ? *IfElseFunctionBody : Body);
+    NestedChanged |= dropDuplicateSkipGotos(
+        Body,
+        [&](va_t Address) {
+          if (!Targets)
+            Targets = gotoTargets(Body);
+          return Targets->count(Address) ||
+                 (IfElseFunctionTargets &&
+                  IfElseFunctionTargets->count(Address));
+        },
+        Readers);
   }
   for (size_t I = 0; dropsPredicateCopies(Med) && I < Body.size(); ++I) {
     HighStmt &S = Body[I];

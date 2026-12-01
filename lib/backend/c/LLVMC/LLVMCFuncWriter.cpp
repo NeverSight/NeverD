@@ -20,6 +20,7 @@
 #include "../X86/X86GetPcThunk.h"
 #include "../render/X86/Win64CallStackInput.h"
 #include "../render/X86/X86NativeFeatures.h"
+#include "../render/X86/X86UD0.h"
 #include "LLVMCStackAllocation.h"
 #include "LLVMCStorage.h"
 #include "LLVMCVariableEdits.h"
@@ -10872,14 +10873,18 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       DefinitionDeclarations[&Fn] = RecordEntry->Declaration;
       OS << RecordEntry->Declaration << ";\nstatic ";
     }
+    auto NativeBody = x86UD0EntryBody(Opts.TheArch, Fn);
+    if (NativeBody)
+      OS << "__attribute__((naked)) ";
     OS << Signature << " {\n";
     if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
-      std::string Body;
-      llvm::raw_string_ostream Stream(Body);
+      llvm::raw_string_ostream Stream(NativeBody.emplace());
       c_stub::writeDispatchFrameBody(
           Stream,
           Fn.getFnAttribute("neverd.x64_dispatch_frame").getValueAsString());
-      OS << Body;
+    }
+    if (NativeBody) {
+      OS << *NativeBody;
       BufOS.flush();
       Guard.Armed = false;
       OS.retarget(Guard.Primary);

@@ -487,6 +487,11 @@ forms against original KVM instructions under legacy paging and PAE. It covers
 code/address/operand widths, all CPLs, direction, upper-word preservation,
 index wrap, segment overrides, zero counts, conditional termination, exact
 segment/page/alignment faults, retained progress and original PTE repair/IRET.
+The overlapping MOVS test checks all 256 operand bytes against an independent
+element-by-element copy. It also checks the complete KVM memory image across
+the grid. An EPYC 9V45 produced eight-byte groups for forward 16-bit addresses
+in this fixture. The test records cases with this result separately from
+elementwise CPU comparisons.
 Bind `NEVERD_TEST_LEGACY_ALIGNMENT=before` for its competing-alignment matrix
 on the qualified P/E cores; other processors need their own measured profile.
 IRQ/NMI tests use real injection windows and replay only the observed count
@@ -835,6 +840,10 @@ NeverC's `verify_kvm_hypercalls.py`. Unavailable KVM fails explicitly. The full
 LLVM fork qualifies code32/code64; NeverC and the continuation remain x64.
 Shared continuation/shape changes also run complete x64 continuation, VMX/SVM
 source and MPX context/encoding targets.
+
+`InterpreterMachineRegionSourceTest.ReturningCallEffectCommitsAndReloadsPhysicalState` checks the opt-in V4 callback through HighC and LLVMC at O0/O2. The independent callback oracle checks the captured target, original call PC and physical return-word push, then changes volatile GPR/XMM state before the original RET. Default refusal and raw receipt authentication remain separate gates. It validates source transport under an explicit callback relation, not an actual kernel callee. Run `NeverDInterpreterMachineStateTests` and `NeverDPEFixedImageTests` when changing this boundary.
+
+The same callback oracle runs under both fresh scalar and selected LowIR undefined-value models. The selected V4 route checks the distinct state ABI tag, unchanged operation budget, raw receipt authentication, COFF argument locations and complete physical state after the callback. `SelectedV4KeepsFixedUndefinedBranchWithoutChoiceTape` independently checks a branch on a selected undefined flag and an unused choice tape in both C backends at O0/O2. These tests do not prove that selected undefined values match arbitrary native execution.
 
 `InterpreterMachineRegionSourceTest.EntryObjects*` executes all four region state interfaces through HighC and LLVMC at O0/O2 with ASan/UBSan. Complete state, guest writes and query tapes cover optional alignment, object aliases, equal roots with disjoint relative ranges, one-byte overlaps and rejected inputs before any effects. An independent 128-bit arithmetic oracle covers signed displacement extremes, address wraparound and UINT64_MAX endpoints. Exact/short source budgets and changed authenticated declarations remain checked; ordinary source consumers still refuse the raw domain.
 
@@ -3056,6 +3065,11 @@ the continuation's label.
 `CSymbolNames.AStubOfALibraryDeclaredRoutineCallsTheRoutine` checks that a
 call to a stub stepping aside from `__isoc23_sscanf` calls the routine with
 every argument, the unit declaring it first.
+`CSymbolNames.ASpecialMemberTheUnitDefinesTakesItsOwnParameters` checks that
+a PE unit calling a `Counter_dtor` it defines with an integer parameter
+passes the integer, with no cast to the synthetic `Counter *this` and no
+local of that type, while a unit that only calls it declares the record and
+keeps the synthetic prototype.
 `SysVCallContract.AProgramsOwnErrReturnsToTheCodeAfterItsCall`,
 `FloatingCallLeftovers.AProgramsOwnErrCallStaysAReturningCall`,
 `MachineInstructionText.ACallToAProgramsOwnErrKeepsTheCodeAfterIt` and
@@ -6197,6 +6211,15 @@ prints the same C. A profile recorded before a source change still optimizes
 the functions it saw. Train on inputs other than those a benchmark measures.
 
 ## Configure a test build
+
+The HighC pointer projection, AAPCS64 and System V call tests compile C that
+uses POSIX library declarations. On Windows, building `NeverDCPointerProjectionTests`,
+`NeverDLiftTests`, `NeverDAAPCS64CallContractTests` or `NeverDSysVCallContractTests`
+prepares the x86_64 glibc headers and the Linux UAPI headers these declarations
+use. The two pinned Debian packages total about 4 MiB. The AAPCS64 floating-record
+test also runs its generated program on Windows with a local `getuid` provider.
+Set `NEVERD_TEST_LINUX_X64_SYSROOT` to an existing x86_64 glibc sysroot for
+an offline build or to run the same target checks on another host.
 
 `NeverDInstructionFetchTests` checks warm code reuse, operand-byte changes,
 page tails, execute-only code, guest/host alias writes and bounded working-set
@@ -9728,6 +9751,83 @@ double into XMM0: the function must not be typed as returning the double.
 `AFloatReadThroughAWrapperKeepsItsFunctionFloat` keeps a function's double
 where the only read of it follows a call to a wrapper that jumps to the
 function, beside another caller that tests its integer.
+`ADoubleOnlyAMathImportReadsIsTheResult` runs both routes with the Linux
+header library as the debug context: a wrapper's double whose only reader
+is `sin` must be its result, with no trap and no zero for the call.
+`AnAlignmentPushReadsNoArgumentItsSlotHides` requires a GCC alignment push
+of R8 to leave R8 no parameter, beside pushes that must keep it: popped back;
+addressed through a call operand, a store, an exchange, R10 or a return; read
+by a callee as its first stack argument, also on a longer path that a single
+pass over the blocks meets after the call; made at either of two depths; and
+seen by a call made at either of two depths.
+`APushedArgumentReachesOnlyAnImportThatMayReadIt` drops a push before `kill`,
+whose prototype takes no stack argument, and keeps one that `printf` may read
+as its eighth argument. `CallRegisterUnread.APushedArgumentIsReadWhereACallMayReadItsSlot`
+checks the solve's rule for a routine that reads short of the slot and past
+it, one without a count, a variadic import and an unknown call.
+`AnAndReadsNoByteItsOtherOperandMasks` runs both routes: an AND of EDX
+into a 0-or-1 EAX after `sete dl`, or of EDX with 1, leaves RDX no parameter,
+with no trace in the body, and a caller that jumps there passes none; RDX
+stays one where EAX holds EDI over an earlier zero, for an OR, and for a mask
+that keeps DH. On the HighC route a caller of a function that masks EDI as it
+came still passes its whole 0x1234, and one of a function that keeps DH,
+which `sete dl` did not write, its whole 0x12345678.
+`AnAndOfAComparisonReadsNoUnsetByteOfItsOtherOperand` stores the AND of a
+0-or-1 EDX with an ECX whose upper bytes a call left: the body has no trap,
+while an OR, and an AND with the 0 or 1 ORed with a parameter, keep one.
+`HighCDemandedBytes.AnAndWithAComparisonReadsNoUnsetByte` runs such an AND,
+multiplied so every bit of it is read, against its source on the host.
+`AnUnknownArgumentItsCalleeNeverReadsPassesZero` declares a function as
+glibc's `glob_pattern_p` while its code reads only the pattern: a caller with
+nothing known in ESI passes zero for the flag, as does one that passes the RBP
+nothing defined, and one that leaves `fnmatch`'s flags unknown, which
+`fnmatch` reads, keeps the unknown value.
+`AAPCS64CallContract.AReturnAddressStaysAnArgumentItsCalleeNeverReads` passes
+the entry X30 as a parameter the callee never reads: it stays
+`__builtin_return_address(0)`.
+`AByteWrittenAfterACallIsAllAFunctionReturns` writes AL after a call, by a
+load, a `sete` and a load after two paths' calls join: each function returns
+a byte, and a callee that tail-calls a void function on one path returns
+nothing, as nothing reads its result.
+`AProbeLoopAllocatesTheFrameItsExitProves` passes a local below a 16 KiB
+probe loop's pages to a callee and returns it.
+`StackClashProbeLoop.TheExitReadsTheRegisterTheLoopLeavesRSPEqualTo` builds
+the loop's LowIR and checks that only its own exit reads R11 for RSP, until
+RSP is written, and not past an exit another path enters, a loop that
+branches back while equal, a comparison without RSP, a write of R11 after
+it, a branch elsewhere, or a call.
+`ACallAfterAPairEndsTheReadsOfWhatItClobbers` passes a pair to a second call
+whose RAX a later block returns, which returns that call's result, and reads
+RDX in a later block after a call of `malloc`, which reads what `malloc` left.
+`AStackProtectedForwarderReturnsItsCalleesPair` returns a callee's pair from
+below a canary check, while a function that zeroes RDX after the check gives
+its callee no pair. `AForwarderReadsItsCalleesPairBeforeReturningIt` stores
+through the result before returning it, and tail-calls after reading RDX and
+then EDX, so the call clobbers a narrower view of RDX: neither reads a trap.
+`APairReadOnlyPastItsCallsBlockIsItsCallees` reads a callee's pair only after
+a join; `ACallReadWiderThanItsRecordsFieldKeepsItsResult` stores all of RAX
+where the record's first field is EAX, which keeps the call's result defined.
+`body` finds a function's definition, not its declaration, and
+`AProgramsOwnErrReturnsToTheCodeAfterItsCall` gives its `err` a store, so no
+consumer may drop the call as one that does nothing.
+`AVariadicCallPassesTheRegistersItLoads` lifts callers of a GCC `va_start`
+routine: two integers with AL zero, a double with AL one, and five integers
+with two stack arguments and AL zero, beside an indirect call that makes the
+image's calls recover their arguments module-wide. Each call passes what it
+sets and no `0.0`, the one with stack arguments as HighC prints it too.
+`AnIntegerAJoinHandsBackKeepsItsFunctionNoFloat` keeps a load no result
+where a wrapper returns its integer through a join with a zero and a caller
+tests the wrapper's integer.
+`AReturnAfterAnImportCallHoldsNoEarlierFloat` checks that a `double`
+function's return after an import call is no copy of the double it loaded
+before the call.
+`AFloatALoadOrAMoveLeavesIsTheResultItsCallersRead` runs callers that read
+the doubles a load and a `movq` leave in XMM0, one of them through a
+wrapper that hands it back and one negated by a mask, while each body
+sets EAX after its double; `AFloatLoadStaysNoResultWhereCallersShowOtherwise`
+keeps such loads no result where another caller tests the integer, where
+the integer reaches a tester through a wrapper that jumps to the function,
+and where a return holds what an import left.
 `WhatAStackProtectorCheckLeavesIsNoResult` types a protected function by
 the double it returns and another as returning nothing, where each loads
 its guard copy into RAX and subtracts `%fs:0x28` before `ret`.
@@ -9975,6 +10075,15 @@ shared library whose first segment, at VA 0, spans 0x403E, with a `long` to
 `long double` conversion. Both C routes keep the FILD lowering's exponent
 bias a number, and the rebuilt function converts 0, -5 and 2^40 exactly in a
 native harness.
+
+`DataSymbolBindingTest.ACallThroughARelocatedReadOnlySlotCallsItsTarget`
+links, without relaxation, a library whose `caller` calls its hidden `pairfn`
+through its GOT slot and takes both halves of its result, whose `passes`
+calls `readsrsi`, which reads RSI, without setting RSI, and whose `nests`
+keeps a value in R8 across a call of `wraps`, which calls `pairfn` through
+the slot. Both routes' C call `pairfn` and `readsrsi`, read no unknown value
+and run like the library in a native harness; linked with `-z norelro`, the
+calls stay calls through the writable slot.
 
 `NeverDX86X87IntegerLoadTests` compares original `FILD m16/m32/m64`
 with Codegen, HighC and LLVMC at default/NoOpt and C O0/O2. Raw binary80
@@ -10234,6 +10343,10 @@ screen sends a callee to the proof only when each of its returns follows such
 a call, so one that calls the function on an error path costs no proof. A
 tail jump into a function that is stated, named or proved never to return
 ends its path, and a statement that the target returns decides over both.
+`InternalNoReturn.CalleeWhoseReturnsFollowANamedNoReturnChainIsProved`
+chains `caller`, `b1`, `b2` and `abort`, each b keeping its `ret` after its
+call: with nothing stated, the call to b1 ends its block, as a call of
+DMD's `_d_arraybounds_indexp` does.
 `InternalNoReturn.UniversalCRTTerminateNeverReturns` checks that `terminate`
 imported from the Universal CRT ends its caller's block, and that the same name
 imported from another module does not.
@@ -14539,7 +14652,7 @@ Explicit native-overlap tests check actual x64 branches into immediate operands,
 
 Opt-in audit-boundary tests cover dead RCL, LOCK memory XADD and REP MOVS, symbolic path contradictions, arbitrary-controlled branches and exact refusals on entry, indirect, CALL and RET arrivals. They check independent access to a reachable suffix, candidate/native address collisions, malformed or partial evidence, resource exhaustion, static/loop API rejection and all three refinement digest layers. Changing an unreachable instruction or enabling the option with no retained boundaries changes the certificate digests. These tests establish the declared finite proof scope, not semantics for the unaudited instructions.
 
-Packed-flags tests cover all scalar entry-flag combinations, privilege masks, both-execution TF/AC guards, distinct undefined producers, correlated copies, native calls, sibling state, mandatory final system-state observation, malformed evidence and charged resource limits. Finite loops must exhaust every feasible input path; a safe sibling cannot hide an infinite or truncated path. RDSSPD/RDSSPQ checks cover all 16 general-purpose registers and both widths, unchanged high bits, retained `Missing` evidence and rejection of forged projections. Machine-state tests compare both C routes at O0/O2 with undefined-behavior traps against an independent user-mode flags oracle and check sticky profile failure. INCSSPD/INCSSPQ tests cover both widths and every general-purpose register, unreachable-boundary retention, feasible traps after a completed sibling, zero operands and forged trap evidence.
+Packed-flags tests cover all scalar entry-flag combinations, privilege masks, both-execution TF/AC guards, distinct undefined producers, correlated copies, native calls, sibling state, mandatory final system-state observation, malformed evidence and charged resource limits. Finite loops must exhaust every feasible input path; a safe sibling cannot hide an infinite or truncated path. RDSSPD/RDSSPQ checks cover all 16 general-purpose registers and both widths, unchanged high bits, retained `Missing` evidence and rejection of forged projections. Machine-state tests compare both C routes at O0/O2 with undefined-behavior traps against an independent user-mode flags oracle and check sticky profile failure. INCSSPD/INCSSPQ tests cover both widths and every general-purpose register, unreachable-boundary retention, feasible traps after a completed sibling, zero operands and forged trap evidence, including a count register or width the bytes do not encode.
 
 `NeverDX86DecodeDetailTests` covers all three decode routes, both x64 address widths, signed displacement boundaries, mandatory prefixes, genuine i386 disp16, moffs, truncation and detail-free reuse. Exact relocation occurrences bind; wrong widths, offsets and values do not. Native independence and refinement tests additionally retain full frame writes, reject observed arbitrary flags and reject an altered shift candidate.
 The decode detail suite also checks prefixed fence boundaries at the 15-byte limit, retains the mandatory 66 prefix that selects TPAUSE instead of MFENCE, rejects longer prefix runs, and verifies decoder reuse after rejection in both x86 modes with text and detail enabled or disabled.
@@ -15825,6 +15938,11 @@ Legacy cancellation tests retain the API continuation across cancellation, neste
 
 ## Test layout
 
+Set `NEVERD_IR_TEST_CLANG_EXECUTABLE` to select the Clang driver for the x86
+lifted variadic-call, virtualization IR and continuation export fixtures. It
+defaults to the detected test Clang. Windows CI uses Clang 23.1.6 to read
+the LLVM 23 `target_mem` memory effects emitted by the SDK.
+
 `NeverDX86LegacySourceTests` compiles the protected original-byte C dispatcher
 with Clang and the compiler selected by `NEVERD_TEST_NEVERC`, at O0/O2. The x64
 host matrix checks 16/32-bit selection, nonflat and wrapping linear aliases, exact
@@ -15955,6 +16073,9 @@ usable and explicit unavailable-backend requests are rejected.
 
 `add_neverd_unittest` creates one GoogleTest executable and assigns every
 discovered case a CTest label equal to that executable's target name.
+On macOS, Release builds link these executables with `-dead_strip` to remove
+unused code and data from their static dependencies.
+
 On Windows the executable reserves the decompiler's 128 MiB main stack
 (`kDecompilerMainStackSize`): its cases run on GoogleTest's main thread,
 which would otherwise get 1 MiB there against 8 MiB on Linux and macOS.
@@ -16873,6 +16994,14 @@ intrinsic reject. `DivideFaultCannotCertifyLaterImportBindings` adds 72 physical
 variants of direct slot calls, fresh cached loads, retained register targets and
 reloads. A potential divide fault withdraws later bindings while a target held
 before the divide remains a separate positive control.
+`RegistrationCRTFrame.XCPT4CPUInitializerRestoresTheCallerStack` follows
+the original PE32 CPU initializer through its feature query, CPUID and XGETBV
+in full and selected-function loads. Both graphs restore the caller's stack.
+The feature result stays unknown. A processor instruction can fault, so the
+returning stack proof drops fresh import bindings. The CPUID check requires a
+private EBX save and restore in the same block. The register controls in
+`RegistrationImportABI.CPUQueriesDiscardOverwrittenStackCoordinates` exercise
+each CPU result register and an unaffected stack coordinate.
 `CRTMemoryImportsProveOnlyReturningStackCleanup` checks eleven legacy CRT
 imports through both IAT calls and jump veneers. Provider, name, delayed-import,
 conflicting-slot, addend, backing-byte, metadata, architecture and caller-cleanup
@@ -16888,6 +17017,10 @@ zero callee cleanup, while private object/initializer borrows and exception
 dispatch remain unproved. `StackCleanupCannotAuthorizeDispatchOrObservation`
 also checks that these table, lock and exit-registration imports cannot acquire
 the separate RaiseException caller-frame contract from their stack fact.
+The two PE32 startup-mode tests check the UCRT provider and caller cleanup,
+then decode the actual arguments to `_set_app_type`, `_set_fmode` and
+`_set_new_mode` in the MSVC `xcpt4` fixture. They exercise whole-image and
+selected-function loading, including a changed getter and a split call sequence.
 Managed-name variants, partial or missing caller cleanup, and stale provider or
 slot bindings receive no normal-return stack contract.
 `CxxCookieSourceProofReachesTheParentAndMedCallABI` also checks an independent
@@ -16985,10 +17118,12 @@ consumers and rejects malformed effect contracts. Frame transfer tests also
 ensure preservation cannot revive a lost binding or invent a pointer result.
 `ReturningHelperMayReplaceRuntimeSlot` proves from machine bytes that a balanced
 returning helper can overwrite an IAT slot. `CallsNeedIndependentRuntimeBindingEffects`
-checks the later EH3/EH4 output call across opaque calls, imports and veneers,
+checks the later EH3/EH4 output call across ordinary helpers, imports and veneers
+with and without a proved normal-return binding effect,
 while `ImageEffectsGateLaterCapture` covers checked callee image writes.
 `OpaqueCallsRevokeExceptionalRuntimeBindings` rejects stale filter/finally
-resumptions after an opaque terminating call. `LaterIterationsRevokeEarlierRuntimeReceipts`
+resumptions after a terminating call, including one with a normal-return
+binding effect. `LaterIterationsRevokeEarlierRuntimeReceipts`
 keeps an explicit stack restoration while revoking a prior loop iteration's
 runtime receipt after its binding becomes unproved.
 `CachedImportsRespectCumulativeWork` checks the exact work boundary and refusal
@@ -21342,6 +21477,61 @@ an incoming-object conditional finally separately from its returning-stack
 contract. Far returns, unknown stack restoration, malformed metadata, writable
 code, changed frame registers and nested calls that only have a pop summary
 refuse. This regression does not certify the helper's object-memory effects.
+The PE32 stdio tests cover the direct and veneer calls for the one-DWORD
+stream lookup and six-DWORD formatted output. They check the original xcpt4
+imports, caller cleanup and refusals for a changed provider, delayed binding
+or conflicting slot.
+
+The PE32 startup ABI test covers the argument, environment, on-exit, math and
+locale routines used by the original MSVC program. It checks direct imports
+and their jump veneers against the owning API set and both UCRT DLLs. A
+different API set, a delayed import or conflicting storage withdraws the
+stack contract. Both loader selections check the two exit-registration veneers
+in the original executable against their individual eager import slots.
+The original exit-registration wrappers forward a DWORD from their caller.
+The tests check both wrappers with the real push and a same-relocation
+register move. Separate cases cover a 16-bit push, a read crossing the
+argument boundary, a write, and an earlier change to the required import.
+
+The CRT data tests check which import bindings survive a full-width
+store through an eager `_fmode`, `_commode` or `__p__commode` address.
+They check both the direct return and the later call to `Sleep`.
+The original startup sequence also exercises the store between its pushed
+mode argument and the call that consumes it.
+
+The PE32 startup fixture also checks both UCRT initializer walkers and the
+three relocated callbacks in their read-only tables.
+`InitializerCallsKeepOnlyProvenCallbackEffects` covers a callback that
+uses an eager import, an earlier store that replaces its slot, and a
+delay-loaded callback dependency. The stdio initializer uses one framed and
+one frameless getter for its two option records. Whole-image and selected
+loading check each store with the real instructions. Missing relocations,
+a changed destination register or an overlapping import withdraw the effect.
+The original on-exit table initializer takes mode 1 after the store through
+the UCRT commode pointer. Whole-image and selected loading check its two
+possible image reads, seven possible writes, and returned AL. The tests vary
+the mode, incoming EAX, physical call ownership, relocations and nested leaf
+effects. A caller with two distinct return cleanups also checks that the
+actual argument survives the CRT store and selects the correct return.
+The type-info initializer calls `KERNEL32.dll!InitializeSListHead` with an
+eight-byte header. Both loader selections check the original call and reject
+a changed DLL, delay binding, missing relocation, unaligned address, an
+overlapping import on the final byte, and shared, discardable or read-only
+storage.
+The original startup `FNCLEX` also checks the integer and floating-state
+boundary. Its stack pointer, private stack word and integer result survive.
+The test seeds a known x87 status word and checks that the frame analysis
+withdraws it after the instruction in both loader selections.
+The heap ABI tests cover caller cleanup through both PE32 import call forms,
+including the heap API set in the original xcpt4 deallocation path. They check
+provider mismatches, delay imports and conflicting slot evidence.
+The outer stdio wrapper
+restores ESP from EBP after its nested calls. The inner wrapper depends on
+the UCRT calling convention. On Windows,
+`RegistrationCRTFrame.OriginalPE32XCPT4RunsOnWindows` executes the original
+file and checks all 90 outcomes in order. The x86 source enables 85 cases
+and explicitly skips 29, 58, 61, 87 and 89.
+
 The public xcpt4 PE32 and PE64 issue tests remain separate required acceptance
 checks; passing these focused tests does not close either issue.
 
@@ -21692,7 +21882,10 @@ offset loss and preferred-VA overflow refuse. `PointerArgumentIdentityUsesTheSha
 checks the same bounded declaration owner and an absent argument index. These
 tests grant no mapped-object extent or atomic-call permission.
 `RegistrationOriginalImageCaller` in `NeverDSEHRuntimeMemoryTests` binds an
-authored parent's actual PUSH to a header-reading SEH helper at two bases.
+authored parent's actual PUSH to a header-reading SEH helper at two bases. Its
+byte-return case checks the same input with CMP AL and CMP EAX. Only the byte
+comparison can consume the partial result. In the original xcpt4 executable,
+both TLS guards return AL equal to zero for their writable slot addresses.
 A changed header result exposes the private frame and makes the caller
 incomplete. Fresh caller edits cover a different image word, equal scalar bits,
 a missing PUSH, an unknown input and partial initialization. A loop revisits
@@ -24027,6 +24220,18 @@ finite tuple domain is exhausted. It replays both original paths, including
 an absolute address wrap, and refuses a predecessor that can write the live
 native return cell. Run `NeverDInterpreterSpecializationTests` when changing
 frame-relative range projection or the return-cell separation shortcut.
+`NativeStackSpecialization.BoundedFrameRelativeStorePreservesInternalReturn`
+checks an eight-byte write through a frame-derived address with 512 possible
+offsets. A producer demand must retain a solver-proved modular range across a
+node boundary before the physical internal RET is accepted. It replays
+several inputs through the residual and verifies the caller stack is restored.
+`NativeStackSpecialization.BackwardAbsoluteStoreRangePreservesNativeReturn`
+checks a high-address pointer moving downward across a loop join. The original
+widening loses the enclosing address region and cannot preserve the physical
+return word; common-prefix widening recovers the complete residual and replays
+several inputs. `ForwardAbsoluteStoreRangePreservesNativeReturn` exercises an
+increasing endpoint, while `HighAbsoluteStoreRangePreservesNativeReturn`
+refuses a declared exclusion that is too narrow for the write.
 `InterpreterSpecialization.NativeReturnCandidateCoveragePrecedesFiniteWordEnumeration`
 checks that a proved candidate set can pass the physical RET gate before
 iterative word enumeration. A missing candidate requires the ordinary finite
@@ -26487,11 +26692,30 @@ source but do not qualify privileged execution.
 
 `KernelPageGlobalSource*` in `NeverDInterpreterMachineStateTests` checks complete state, return stacks, CR4 read/write relations, every short or mismatched instruction reservation, and supervisor POPFQ/CLI/STI flag rules in HighC and LLVMC at O0/O2 with ASan/UBSan. Domain, earlier-layout and budget refusals remain explicit. Tests execute generated scalar C, not privileged instructions.
 
+`KernelMXCSRSourcePreservesStateAndRejectsInvalidEntry` in the same target executes a raw region with an exact frame write, LDMXCSR and physical RET. An independent byte/state oracle checks the 480-byte V4 allocation, MXCSR update, stack and memory effects, full register/vector preservation, and entry rejection before guest writes across HighC and LLVMC at O0/O2 with ASan/UBSan. The V3 and changed-mask controls must refuse. This source contract does not certify opaque calls or native floating-point behavior.
+
+`KernelEntryReturnSlotPreservesPhysicalTargetAndStack` checks a raw graph with a declared but unreachable machine exit and a proved outer physical RET. Its independent complete-state oracle checks the runtime return word, RSP pop, PC/exit kind, untouched memory and invalid MXCSR entry across both C routes at O0/O2 with ASan/UBSan. `KernelEntryReturnSlotDistinguishesInternalAndOuterRet` executes the same native RET first as an internal call return and then as the outer return, checking its physical push/pop and complete state. A mismatched entry-return declaration must refuse source wrapping.
+
+`SupplementalCodeCallRetainsPhysicalReturnAndFullState` executes a declared external code helper through physical CALL and both RETs, checking the 480-byte V4 state, stack word, return PC and invalid-entry rejection against an independent oracle in both C routes at O0/O2 with ASan/UBSan. `MachineRegionSourceKeepsStableImportBinding` reaches the same kind of code through a complete PE import slot, requires the returned environment to retain both declarations and rejects stale binding evidence. Run `NeverDInterpreterMachineStateTests` and `NeverDPEFixedImageTests`; these tests verify source behavior under the caller-owned stable code and binding premises, not their validity in a live process.
+
+`AbsoluteFrameExclusionRejectsOverlapsBeforeGuestReads` checks the complete half-open frame/range comparison in V4 source. An independent full-state oracle uses an ordinary valid stack and inaccessible pointers whose eight-byte frame overlaps only the first or last excluded byte, plus a wrapping frame root. Both C routes run at O0/O2 with ASan/UBSan; rejected inputs must return status 2 without reading guest memory or changing state. A changed exclusion must fail receipt validation. Run `NeverDInterpreterMachineStateTests` and adjacent entry-object tests when changing this guard. This check does not establish accessibility for accepted guest memory.
+
 `AtomicSourceRequiresAnUnmodifiedSupportedReceipt` rejects missing or modified atomic receipts and unsupported CMPXCHG. `ScalarAtomicsRetainTransactionsAndPhysicalState` checks 1/2/4/8-byte XCHG and LOCK XADD with independent full-state, flag and byte oracles, unaligned memory and return-word aliases. Both C routes run at O0/O2 with ASan/UBSan under user and kernel state profiles. Run `NeverDInterpreterMachineStateTests` plus the raw-environment, specialization, continuation-source and source-backend suites. These completion tests do not certify contention or fault behavior.
 
 `NativeStateAudit.LockedCompareExchange*` and `LockedAdd*` authenticate scalar widths, high-byte/extended registers, addressing, prefixes and exact decoder details. They require one ordered memory transaction, all six defined arithmetic flags and no opaque-bank certificate. `X64ContinuationSourceTest.LockedScalars*` compares original x64 CMPXCHG/ADD against both C routes at O0/O2 with ASan/UBSan, including success/failure, width boundaries, unaligned addresses, live GS bases and complete state/RAM. V1 and unaudited CMPXCHG8B/16B remain closed. This does not certify concurrency, MMIO or faulting execution.
 
 `InterpreterSpecialization.AlignmentProducersPrecedeWideGuardContexts` / `RuntimeValidityStillRefinesAnEnclosingGuard`: The alignment regressions compare an independent arithmetic oracle across both alignment paths, every low-bit residue, wide counts, threshold outcomes and unsigned wraparound. They also require refusal of a misaligned loop, continued enclosing-guard refinement when producers stall, and exact/one-short operation and query budgets. These checks establish neither ordinary source ABI recovery nor native fault behavior.
+
+`InterpreterSpecialization.AlignmentNarrowDemandSurvivesFullAddressDemand`
+checks that a full address request does not erase a proved low-bit alignment
+demand. It runs the residual against concrete inputs and requires complete
+specialization with both producer hints present.
+`AlignmentRetainsInvariantBitsWhenMarginalDomainWidens` joins two eight-value
+address domains beyond an eight-tuple cap, requires their common low alignment
+bits to survive, replays both branches, and rejects a changed unaligned branch.
+`OverflowingMarginalCannotSupplyTargetWitnesses` confirms the retained bits
+cannot publish a partial indirect-target set.
+Run `NeverDInterpreterSpecializationTests` when changing this marginal join.
 
 ReadPrefetch regressions check exact bytes and operand metadata, separate
 undefined-output and opaque-bank receipts, malformed scalar contracts and

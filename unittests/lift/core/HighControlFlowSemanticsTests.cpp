@@ -6294,6 +6294,156 @@ TEST(HighControlFlowSemantics, SiblingSkipsKeepSharedReadersOutsideThePrefix) {
   }
 }
 
+namespace {
+// `if (Condition) goto Target;` and `local(Id) = Value;`, the statements a
+// run of sibling skips is made of.
+HighStmt skipIf(va_t Address, ExprPtr Condition, va_t Target) {
+  HighStmt S = conditional(Address, Target);
+  S.Cond = std::move(Condition);
+  return S;
+}
+HighStmt setLocal(va_t Address, int Id, ExprPtr Value) {
+  HighStmt S = assign(Address, Id, 0);
+  S.Val = std::move(Value);
+  return S;
+}
+ExprPtr plusConstant(ExprPtr Value, uint64_t Addend) {
+  return HighExpr::makeBinop(NdOp::INT_ADD, std::move(Value),
+                             HighExpr::makeConst(Addend, 8));
+}
+ExprPtr equalsConstant(ExprPtr Value, uint64_t Constant) {
+  return HighExpr::makeBinop(NdOp::INT_EQUAL, std::move(Value),
+                             HighExpr::makeConst(Constant, 8));
+}
+bool hasStatementAt(const HighFunc &F, va_t Address) {
+  bool Found = false;
+  walkStmts(F.Body, [&](const HighStmt &S) { Found |= S.Addr == Address; });
+  return Found;
+}
+} // namespace
+
+TEST(HighControlFlowSemantics, SiblingSkipsForgetAReaderAnEarlierFoldErased) {
+  // `w = 3; if (x == 1) goto T; d = w + 1; if (x == 2) goto T; w = x + 9;
+  // if (w == 12) goto T; return 1; T: return 2;` Folding the first two
+  // guards erases `d = w + 1`, the one reader of w outside the last guard and
+  // its prefix, so those fold into the same test as well.
+  for (bool Nested : {false, true})
+    // A second guard that repeats the first is erased without a merged test.
+    for (bool Repeated : {false, true}) {
+      SCOPED_TRACE(Nested);
+      SCOPED_TRACE(Repeated);
+      // Nested, the first two guards stand in a block of their own, which is
+      // folded before the list around it.
+      std::vector<HighStmt> First = {
+          skipIf(0x1000, equalsConstant(local(0), 1), 0x1100),
+          setLocal(0x1004, 3, plusConstant(local(2), 1)),
+          skipIf(0x1008, equalsConstant(local(0), Repeated ? 1 : 2), 0x1100)};
+      HighFunc F;
+      F.Body = {assign(0x0ff0, 2, 3)};
+      if (Nested) {
+        HighStmt Block;
+        Block.Kind = StmtKind::Block;
+        Block.Body = First;
+        F.Body.push_back(Block);
+        F.Body.push_back(skipIf(0x100a, equalsConstant(local(0), 4), 0x1100));
+      } else {
+        F.Body.insert(F.Body.end(), First.begin(), First.end());
+      }
+      F.Body.push_back(setLocal(0x100c, 2, plusConstant(local(0), 9)));
+      F.Body.push_back(skipIf(0x1010, equalsConstant(local(2), 12), 0x1100));
+      F.Body.push_back(result(0x1014, HighExpr::makeConst(1, 8)));
+      F.Body.push_back(result(0x1100, HighExpr::makeConst(2, 8)));
+      auto Expected = [&](uint64_t X) -> uint64_t {
+        return X == 1 || (!Repeated && X == 2) || X == 3 || (Nested && X == 4)
+                   ? 2
+                   : 1;
+      };
+      for (uint64_t X = 0; X != 8; ++X)
+        ASSERT_EQ(execute(F, X), Expected(X));
+      invertSkipGotos(F);
+      for (uint64_t X = 0; X != 8; ++X) {
+        SCOPED_TRACE(X);
+        EXPECT_EQ(execute(F, X), Expected(X));
+      }
+      EXPECT_FALSE(hasStatementAt(F, 0x1004));
+      EXPECT_FALSE(hasStatementAt(F, 0x100c))
+          << "the erased reader of w still kept its last assignment";
+    }
+}
+
+TEST(HighControlFlowSemantics, SiblingSkipsCountWhatAMergedGuardReads) {
+  // `w = 4; if (x == 1) goto T; v = w + 1; if (v == 9) goto T; w = x + 3;
+  // if (w == 6) goto T; return 1; T: return 2;` The first two guards fold
+  // into `x == 1 || w + 1 == 9`, which reads w outside the last guard and
+  // its prefix: `w = x + 3` stays an assignment.
+  for (bool Nested : {false, true}) {
+    SCOPED_TRACE(Nested);
+    std::vector<HighStmt> First = {
+        skipIf(0x1000, equalsConstant(local(0), 1), 0x1100),
+        setLocal(0x1004, 1, plusConstant(local(2), 1)),
+        skipIf(0x1008, equalsConstant(local(1), 9), 0x1100)};
+    HighFunc F;
+    F.Body = {assign(0x0ff0, 2, 4)};
+    if (Nested) {
+      HighStmt Block;
+      Block.Kind = StmtKind::Block;
+      Block.Body = First;
+      F.Body.push_back(Block);
+      F.Body.push_back(skipIf(0x100a, equalsConstant(local(0), 5), 0x1100));
+    } else {
+      F.Body.insert(F.Body.end(), First.begin(), First.end());
+    }
+    F.Body.push_back(setLocal(0x100c, 2, plusConstant(local(0), 3)));
+    F.Body.push_back(skipIf(0x1010, equalsConstant(local(2), 6), 0x1100));
+    F.Body.push_back(result(0x1014, HighExpr::makeConst(1, 8)));
+    F.Body.push_back(result(0x1100, HighExpr::makeConst(2, 8)));
+    auto Expected = [&](uint64_t X) -> uint64_t {
+      return X == 1 || X == 3 || (Nested && X == 5) ? 2 : 1;
+    };
+    for (uint64_t X = 0; X != 8; ++X)
+      ASSERT_EQ(execute(F, X), Expected(X));
+    invertSkipGotos(F);
+    for (uint64_t X = 0; X != 8; ++X) {
+      SCOPED_TRACE(X);
+      EXPECT_EQ(execute(F, X), Expected(X));
+    }
+    EXPECT_FALSE(hasStatementAt(F, 0x1004));
+    EXPECT_TRUE(hasStatementAt(F, 0x100c))
+        << "the merged guard's read of w was not counted";
+  }
+}
+
+TEST(HighControlFlowSemantics, NestedSiblingSkipsKeepAReaderInTheListAround) {
+  // `w = 0; { if (x == 1) goto T; w = x + 5; if (w == 7) goto T; }
+  // return w + 100; T: return 2;` The return reads w from the list around
+  // the block: folding the guards would erase the assignment it reads.
+  for (bool Late : {false, true}) {
+    SCOPED_TRACE(Late);
+    HighStmt Block;
+    Block.Kind = StmtKind::Block;
+    Block.Body = {skipIf(0x1000, equalsConstant(local(0), 1), 0x1100),
+                  setLocal(0x1004, 2, plusConstant(local(0), 5)),
+                  skipIf(0x1008, equalsConstant(local(2), 7), 0x1100)};
+    HighFunc F;
+    F.Body = {assign(0x0ff0, 2, 0), Block,
+              result(0x1020, plusConstant(local(2), 100)),
+              result(0x1100, HighExpr::makeConst(2, 8))};
+    auto Expected = [](uint64_t X) -> uint64_t {
+      return X == 1 || X == 2 ? 2 : X + 105;
+    };
+    for (uint64_t X = 0; X != 6; ++X)
+      ASSERT_EQ(execute(F, X), Expected(X));
+    if (Late)
+      invertSkipGotos(F);
+    else
+      structureIfElse(F, 10);
+    for (uint64_t X = 0; X != 6; ++X) {
+      SCOPED_TRACE(X);
+      EXPECT_EQ(execute(F, X), Expected(X));
+    }
+  }
+}
+
 TEST(HighControlFlowSemantics, EnteredNopStillFallsIntoTheNextBlock) {
   // `if (x == 1) goto Y; goto X; return 7; Y: ; X: v = 1; return v + 10;`
   // The jump to Y runs into X, so X is not reached by jumps alone.

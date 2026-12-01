@@ -12,11 +12,21 @@ int check(void) {
       _Alignas(8) byte actual[24], expected[24];
       for (unsigned i = 0; i < sizeof actual; ++i)
         actual[i] = expected[i] = (byte)((i * 13 + index * 23) ^ 0xe3);
-#ifndef CALLER_INITIALIZES
+#if defined(PARTIAL_INIT)
+      expected[offset + 1] = 0x23;
+      expected[offset + 2] = 0x45;
+#elif !defined(CALLER_INITIALIZES)
       for (unsigned i = 0; i < sizeof literal; ++i)
         expected[offset + i] = literal.bytes[i];
 #endif
-#ifdef CONSTANT_WRITER
+#if defined(COPY_WIDTH)
+      unsigned source = offset + 4 - (2 + (index & 1));
+      for (unsigned j = 0; j < COPY_WIDTH; ++j)
+        expected[offset + 4 + j] = expected[source + j];
+#ifdef KEEP_FIRST
+      expected[offset + 5] = 0x5a;
+#endif
+#elif defined(CONSTANT_WRITER)
       expected[offset + 4] = 0x5a;
 #else
       expected[offset + 4] = expected[offset + 4 - (1 + (index & 3))];
@@ -24,6 +34,9 @@ int check(void) {
       byte *result = sample(actual + offset, index);
 #ifdef RETURN_BASE
       if (result != actual + offset)
+        return 2;
+#elif defined(RETURN_NEXT)
+      if (result != actual + offset + 5)
         return 2;
 #else
       if (result != actual + offset + 4)

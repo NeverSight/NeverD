@@ -291,7 +291,9 @@ bool isTerminatingHighCall(const ExprPtr &Expression) {
     return Address && Address->Type && Address->Type->Kind == NdTypeKind::Int &&
            Address->Type->Size == 4;
   }
-  if (Expression->Operands.empty())
+  // The optional UD0 encoding operands describe instruction fetch. Both
+  // supported fetch profiles leave the function through a fault.
+  if (Expression->Operands.empty() || Id == Intrinsic::Ud0)
     return isUnconditionalTrapIntrinsic(Id) ||
            intrinsicNeverReturns(Id, std::nullopt);
   // An exception-generating instruction keeps the code it carries as its one

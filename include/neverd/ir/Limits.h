@@ -162,6 +162,15 @@ inline constexpr size_t kHighDeadStoreElimFrameStoreObserversBudget = 200000;
 inline constexpr size_t kHighDemandedBytesVisitBudget = 2000000;
 /// How deep a constant mask's concatenations and copies may nest.
 inline constexpr unsigned kHighDemandedBytesMaxConstantMaskDepth = 16;
+/// Expression nodes one look at which bits of an AND operand may be nonzero
+/// may visit; past it every bit may be.
+inline constexpr unsigned kHighDemandedBytesMaybeNonzeroWork = 256;
+
+// lib/ir/med/pass/MedTypePass.cpp
+/// Values a return-width query visits from a merged register's kept bytes
+/// back to the calls that left them (DefinedLowBytes::callResult): copies,
+/// views and PHI arguments.  Past it the bytes count as the function's own.
+inline constexpr unsigned kMedTypeCallResultValues = 64;
 
 // lib/ir/high/pass/HighExprSimplify.cpp
 inline constexpr size_t kHighExprSimplifyIsEffectFreeBudget = 128;
@@ -419,6 +428,12 @@ inline constexpr size_t kMedMutableSourceMaxPropagationWords = 16 * 1024 * 1024;
 
 // lib/ir/med/pass/MedStackAlignment.cpp
 inline constexpr size_t kMedStackAlignmentMaxProofSteps = 1 << 16;
+// The failed proofs of joins that one proof object keeps for its later
+// queries: for a join, one for each set of a query's own definitions that the
+// failed proof looked at; and in all, the definitions those proofs looked at,
+// which each of them keeps (four bytes apiece).
+inline constexpr size_t kMedStackAlignmentMaxFailedRootProofs = 8;
+inline constexpr size_t kMedStackAlignmentMaxFailedRootDefinitions = 1 << 22;
 // Bound leaf admission before building a scalar definition index.
 inline constexpr size_t kMedIntegerReturnRangeMaxOps = 4096;
 
@@ -935,6 +950,7 @@ inline constexpr int kMedTypePassX87ReturnElemSizeDepthLimit = 16;
 inline constexpr int kMedTypePassIsReturnRegRestoreDepthLimit = 8;
 inline constexpr int kMedTypePassIntRetEffWidthRecDepthLimit = 8;
 inline constexpr int kMedTypePassInferReturnTypeStepsLimit = 16;
+inline constexpr int kMedTypePassScalarLeftDepthLimit = 16;
 
 // include/neverd/ir/med/MedSwitchNorm.h
 inline constexpr int kMedSwitchNormPeelAffineSwitchVarHopLimit = 64;

@@ -418,6 +418,8 @@ private:
   bool executeLoad(const LowOp &Op);
   bool executeStore(const LowOp &Op);
   bool executeCopy(const LowOp &Op);
+  bool executeSubBytes(const LowOp &Op);
+  bool executeReshape(const LowOp &Op);
   bool executeCompare(const LowOp &Op);
   bool executeBool(const LowOp &Op);
   bool executeMisc(const LowOp &Op);

@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Fixed instruction fields from the RISC-V basic bit-manipulation extension.
+/// Fixed instruction fields from Zbb. Zbkb shares the complemented logical
+/// operations, rotates and rev8 encodings.
 /// Unary forms retain all twelve bits above rs1, including the zero rs2 of
 /// zext.h. Register and rotate-immediate forms use the shared bit-op masks.
 ///

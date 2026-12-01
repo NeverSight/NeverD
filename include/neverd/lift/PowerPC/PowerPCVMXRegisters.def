@@ -15,7 +15,8 @@
 #endif
 
 #ifdef NEVERD_PPC_VMX_FEATURE
-NEVERD_PPC_VMX_FEATURE("+altivec")
+// The lifted classic VMX profile also runs on processors without VSX.
+NEVERD_PPC_VMX_FEATURE("+altivec,-vsx")
 #undef NEVERD_PPC_VMX_FEATURE
 #endif
 

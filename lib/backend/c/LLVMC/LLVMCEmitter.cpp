@@ -3922,7 +3922,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
               Target && Target->hasFnAttribute("neverd.x87-import-adapter"))
             throw std::runtime_error(
                 "C source output requires a native x87 import call adapter");
-          (void)scalarIntegerMinMax(*Call);
+          (void)scalarIntegerMinMax(*Call, /*BeforeScalarization=*/true);
           (void)scalarIntegerSaturation(*Call);
           (void)scalarIntegerThreeWay(*Call);
           (void)scalarUnary(*Call);

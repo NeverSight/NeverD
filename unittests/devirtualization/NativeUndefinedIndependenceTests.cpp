@@ -195,9 +195,10 @@ public:
   void untakenProfileTrap() {
     untakenTrap();
     auto &Insn = Instructions.at(0x200);
+    // The strict lift of INCSSPQ RAX: no result, the count register read.
     Insn.Ops[0].Inputs[0] =
-        NdVar::scalar(static_cast<uint64_t>(Intrinsic::CetIncSsp), 2);
-    Insn.Ops[0].addInput(NdVar::reg(0, 8));
+        NdVar::cst(static_cast<uint64_t>(Intrinsic::CetIncSsp), 2);
+    Insn.Ops[0].addInput(NdVar::reg(x86reg::RAX, 8));
     Insn.Origin.Size = 5;
     Insn.Origin.ControlFlags = LowInstructionControlFlag::Terminator;
     Insn.Fallthrough.Address = 0x205;
@@ -889,7 +890,7 @@ TEST(NativeUndefinedIndependence,
   const auto Valid = Check();
   ASSERT_TRUE(Valid.Proof.proved()) << Valid.Proof.Diagnostic;
   const auto Original = Provider.Instructions.at(0x200);
-  for (unsigned Mutation = 0; Mutation != 18; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 20; ++Mutation) {
     SCOPED_TRACE(Mutation);
     auto &Insn = Provider.Instructions.at(0x200);
     Insn = Original;
@@ -939,17 +940,26 @@ TEST(NativeUndefinedIndependence,
       Insn.Ops[0].NumInputs = 0;
       break;
     case 14:
-      Insn.NativeBytes[4] = 0xe9; // RCX instead of RAX.
+      // A count register the bytes do not encode.
+      Insn.Ops[0].Inputs[1] = NdVar::reg(x86reg::RCX, 8);
       break;
     case 15:
-      Insn.NativeBytes[1] = 0x49; // R8 instead of RAX.
+      // INCSSPD's count width under INCSSPQ's bytes.
+      Insn.Ops[0].Inputs[1] = NdVar::reg(x86reg::RAX, 4);
       break;
     case 16:
-      Insn.NativeBytes[1] = 0x40; // EAX instead of RAX.
+      Insn.NativeBytes[4] = 0xe9; // RCX instead of RAX.
       break;
     case 17:
+      Insn.NativeBytes[1] = 0x49; // R8 instead of RAX.
+      break;
+    case 18:
+      Insn.NativeBytes[1] = 0x40; // EAX instead of RAX.
+      break;
+    case 19:
+      // The obsolete shape claims an output and drops the count operand.
       Insn.Ops[0].NumInputs = 1;
-      Insn.Ops[0].Output = NdVar::reg(0, 8);
+      Insn.Ops[0].Output = NdVar::reg(x86reg::RAX, 8);
       break;
     }
     if (Mutation != 11)

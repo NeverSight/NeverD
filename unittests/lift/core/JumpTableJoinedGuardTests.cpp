@@ -737,7 +737,7 @@ int main(void) {
       Out.close();
       for (const char *Optimization : {"-O0", "-O2"}) {
         SCOPED_TRACE(Optimization);
-        const auto Exe = tmpFile("branch-joined-run");
+        const auto Exe = tmpExecutable("branch-joined-run");
         const auto Built = exec(
             NEVERD_TEST_CLANG,
             {"-std=c11", Optimization, "-fsanitize=undefined",
@@ -790,7 +790,7 @@ int main(void) {
       Out.close();
       for (const char *Optimization : {"-O0", "-O2"}) {
         SCOPED_TRACE(Optimization);
-        const auto Exe = tmpFile("joined-run");
+        const auto Exe = tmpExecutable("joined-run");
         const auto Built = exec(
             NEVERD_TEST_CLANG,
             {"-std=c11", Optimization, "-fsanitize=undefined",
@@ -889,7 +889,7 @@ int main(void) {
     Out.close();
     for (const char *Optimization : {"-O0", "-O2"}) {
       SCOPED_TRACE(Optimization);
-      const auto Exe = tmpFile("wide-joined-run");
+      const auto Exe = tmpExecutable("wide-joined-run");
       const auto Built = exec(NEVERD_TEST_CLANG,
                               {"-std=c11", Optimization, "-fsanitize=undefined",
                                "-fsanitize-trap=undefined", Source.string(),
