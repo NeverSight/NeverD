@@ -4351,7 +4351,11 @@ emits only where a test has ruled that out: `test rdx, rdx; je; cmp rbx, 1;
 jne; bsf rcx, rdx` in `runtime.(*pageCache).alloc` selected RCX's old value,
 which no argument set, and printed it as unknown two blocks below the test.
 The C routes' own if/else simplification caught only a selection directly
-under its test.
+under its test. A comparison with zero of a value an OR with a constant sets
+a bit of decides its selection with no branch: Rust's stable sort computes a
+logarithm with `or rax, 1; bsr r8, rax; xor r8d, 0x3f`, and the old R8 that
+`bsr` keeps where its source is zero was an unknown value in every Rust
+image's sort.
 
 ## Manual PDB presentation boundary
 

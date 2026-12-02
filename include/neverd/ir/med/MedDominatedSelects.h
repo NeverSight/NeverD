@@ -4,7 +4,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Fold a selection whose condition a dominating conditional branch decides.
+/// Fold a selection whose condition a dominating conditional branch, or its
+/// own operands, decide.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_IR_MED_MEDDOMINATEDSELECTS_H
@@ -20,8 +21,10 @@ struct MedFunc;
 /// dominates.  A selection's condition is decided where it is the branch's
 /// value, or the same comparison of the same values, or the negation of
 /// either.  `test rdx, rdx; je skip; ...; bsf rcx, rdx` selects RCX's old
-/// value where RDX is zero, which the branch has ruled out.  Requires SSA;
-/// returns whether any selection was folded.
+/// value where RDX is zero, which the branch has ruled out.  A comparison
+/// with zero of a value an OR with a constant sets a bit of is decided
+/// anywhere: `or rax, 1; bsr r8, rax`, as Rust's sort computes a logarithm.
+/// Requires SSA; returns whether any selection was folded.
 bool foldDominatedSelects(MedFunc &Func);
 } // namespace neverd
 

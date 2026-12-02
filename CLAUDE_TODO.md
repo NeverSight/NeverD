@@ -269,7 +269,10 @@ typed call argument printed.
   1,787 with extras). Done: a direct call whose ways leave a call result
   or a load in AL ends its arguments at a register some way leaves unset
   (`MedOp::NoVectorCount`, 810 to 652, no fewer). Open: run module recovery
-  always (a separate change, with the oracle); one count per callee across
+  always (with that rule, fewer 133 to 39 but calls with an unknown value
+  652 to 826: the calls of select, resolve, pragma and json whose ways do
+  not all leave a call result or a load in AL; counting entry values as
+  unset changed nothing); one count per callee across
   its sites (one misread site would truncate every site); a computed AL
   value (sqlite: 730 of 6,771 sites) still counts as maybe a constant.
   Guards without a failing test: the exceptional entry, `AcrossBlocks`

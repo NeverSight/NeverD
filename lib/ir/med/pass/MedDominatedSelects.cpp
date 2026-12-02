@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Fold a selection whose condition a dominating conditional branch decides.
+/// Fold a selection whose condition a dominating conditional branch, or its
+/// own operands, decide.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -72,6 +73,47 @@ public:
           Defs.try_emplace({Op.Output.Id, Op.Output.SSAVer}, &Op);
   }
 
+  /// Replace each selection whose condition its operands decide: a value an
+  /// OR sets a bit of is never zero (`or rax, 1; bsr r8, rax` keeps R8's old
+  /// value only where RAX is zero).
+  bool foldDecided() {
+    bool Changed = false;
+    for (MedBlock &Block : Func.Blocks)
+      for (MedOp &Op : Block.Ops) {
+        if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
+            Op.Inputs[0].isConst())
+          continue;
+        bool Negated = false;
+        const MedOp *Test = definition(Op.Inputs[0]);
+        for (unsigned Depth = 0; Test && Depth < 8; ++Depth) {
+          if (Test->Opcode == NdOp::BOOL_NOT && Test->NumInputs == 1)
+            Negated = !Negated;
+          else if (!(Test->Opcode == NdOp::COPY && Test->NumInputs == 1 &&
+                     Test->Inputs[0].Size == Test->Output.Size))
+            break;
+          Test = definition(Test->Inputs[0]);
+        }
+        if (!Test || Test->NumInputs != 2 ||
+            (Test->Opcode != NdOp::INT_EQUAL &&
+             Test->Opcode != NdOp::INT_NOTEQUAL))
+          continue;
+        bool Zero = false;
+        for (unsigned I = 0; I != 2 && !Zero; ++I)
+          Zero = Test->Inputs[1 - I].isConst() &&
+                 Test->Inputs[1 - I].ConstVal == 0 && setsABit(Test->Inputs[I]);
+        if (!Zero)
+          continue;
+        // `x == 0` is false, `x != 0` true.
+        const bool Holds = (Test->Opcode == NdOp::INT_NOTEQUAL) != Negated;
+        const MedVar Taken = Op.Inputs[Holds ? 1 : 2];
+        Op.Opcode = NdOp::COPY;
+        Op.Inputs[0] = Taken;
+        Op.NumInputs = 1;
+        Changed = true;
+      }
+    return Changed;
+  }
+
   bool run() {
     if (!buildDominators())
       return false;
@@ -131,6 +173,30 @@ private:
       return nullptr;
     const auto Found = Defs.find({V.Id, V.SSAVer});
     return Found == Defs.end() ? nullptr : Found->second;
+  }
+
+  /// Whether \p V, past its copies, is an OR with a constant that sets one
+  /// of \p V's bits.
+  bool setsABit(MedVar V) const {
+    for (unsigned Depth = 0; Depth < 8; ++Depth) {
+      const MedOp *Def = definition(V);
+      if (!Def || Def->NumInputs < 1 || Def->Output.Size != V.Size)
+        return false;
+      if (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+          Def->Inputs[0].Size == V.Size) {
+        V = Def->Inputs[0];
+        continue;
+      }
+      if (Def->Opcode != NdOp::INT_OR || Def->NumInputs != 2 || !V.Size)
+        return false;
+      const uint64_t Mask =
+          V.Size >= 8 ? ~uint64_t{0} : (uint64_t{1} << (8 * V.Size)) - 1;
+      return llvm::any_of(llvm::ArrayRef<MedVar>(Def->Inputs.data(), 2),
+                          [&](const MedVar &In) {
+                            return In.isConst() && (In.ConstVal & Mask);
+                          });
+    }
+    return false;
   }
 
   /// \p V past the copies and the idempotent operations that only pass it
@@ -339,9 +405,13 @@ bool foldDominatedSelects(MedFunc &Func) {
       HasSelect |= Op.Opcode == NdOp::SELECT;
     HasBranch |= !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::COND_BR;
   }
-  if (!HasSelect || !HasBranch)
+  if (!HasSelect)
     return false;
-  return Folder(Func).run();
+  Folder Fold(Func);
+  bool Changed = Fold.foldDecided();
+  if (HasBranch)
+    Changed |= Fold.run();
+  return Changed;
 }
 
 } // namespace neverd
