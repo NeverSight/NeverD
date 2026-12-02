@@ -16069,11 +16069,30 @@ the thread's register, an arithmetic shift by a count of the instruction, a
 call of an import through linkage code that reads the caller's table
 register, and a path that ends at such a call of something that never
 returns although what follows it is no instruction, beside the same function
-left out where the call comes back.
+left out where the call comes back. `FastX86Tests.cpp` covers an image of
+32-bit x86 code: the words a function takes on the stack in its heading and
+in a call of it, without the stores that put them there, and such a store
+kept where the word is read back, where the call only shows the word and a
+frame address is passed, and where a word the callee takes lies at or
+above an address passed; a return that takes arguments off the
+stack and the caller's stack pointer after it, also through a jump to such
+a function; a function read again once that is known, in time for its
+callers to pass it a register; the two refusals for a stack pointer that
+cannot be followed; an argument in whichever of `eax`, `edx` and `ecx` a
+function reads, and none passed to a pointer; a register pushed for the
+room; the stack protector found by the thread's segment and reported
+through a routine of the image; the image's own address taken by a call of
+the next instruction and by a call of a routine that gives it back; a
+function that takes the address of an argument; and calls of imports
+through stubs the loader knows: of a routine the catalog counts the
+arguments of, of one a call shows more words for than it has arguments, and
+of one with floating arguments; a jump table found by the register that
+holds the image's table of addresses; and x87 code that only a jump table
+leads to, left out for it.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|PowerPC|RISCV)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|PowerPC|RISCV|X86)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
@@ -16147,14 +16166,21 @@ tools/neverd-bench/fast_text_check.py image image.c
 tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
 ```
 
-The machine code of an x86-64 image runs on the processor. That of an
-AArch64, ARM, little-endian MIPS, little-endian PowerPC or RISC-V image runs
-in the Unicorn emulator
+The machine code of an x86-64 image runs on the processor. That of a 32-bit
+x86, AArch64, ARM, little-endian MIPS, little-endian PowerPC or RISC-V image
+runs in the Unicorn emulator
 (the text of a big-endian image is compiled but not run: it would read the
 host's memory in the wrong byte order),
 where a function of Thumb code is entered as such when the image has a symbol
 for it, a MIPS function is entered with its address in `t9` and a 64-bit
 PowerPC function with its address in `r12` and its module's table in `r2`.
+A 32-bit x86 function is entered with pseudo-random words above its return
+address beside the registers its heading names, and the text is handed the
+same words; the thread's segment gets its base from a descriptor table the
+harness sets up, since the emulator takes none directly in 32-bit mode.
+An executable linked for fixed addresses has them in its code, so the
+emulated run maps it where it was linked instead of at the image's usual
+place.
 The run of little-endian PowerPC sets the emulated processor's byte order
 after it opens; where the emulator does not give the 64-bit processor the
 harness names, which keeps the mode from being set, the harness says so and
@@ -16197,9 +16223,9 @@ The summary gives the functions run, those with at least one trial completed
 on both sides, and those disagreeing. A trial in which both sides fault
 compares nothing, so read coverage from the second number. Functions the
 rewrite does not cover are counted by reason and not run: floating-point and
-vector code, strings, arguments on the stack, intrinsics other than the check
-of an alignment, variadic functions and callers of functions the text leaves
-out. The text's frame starts as far off the stack's alignment as a call of
+vector code, strings, arguments on the stack where the text does not list
+them, intrinsics other than the check of an alignment, variadic functions
+and callers of functions the text leaves out. The text's frame starts as far off the stack's alignment as a call of
 the machine leaves it, so a check of a frame address's alignment holds or
 fails as it does in the machine code.
 

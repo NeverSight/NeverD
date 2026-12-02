@@ -15327,8 +15327,8 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked AArch64, 32-bit ARM, MIPS,
-PowerPC or RISC-V ELF image, for reading; other architectures, other formats and relocatable
+linked x86-64 ELF or PE image, or of a linked 32-bit x86, AArch64, 32-bit
+ARM, MIPS, PowerPC or RISC-V ELF image, for reading; other architectures, other formats and relocatable
 objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
 selects it. Its text is not recompilable and no patch can be made from it.
@@ -15354,8 +15354,9 @@ widths. `lib/fast` owns everything after LowIR, and
 
 Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
-file cut into cells as wide as its registers, four bytes on 32-bit ARM,
-32-bit MIPS, 32-bit PowerPC and 32-bit RISC-V and eight elsewhere, bound to the convention of `TargetRegInfo`, with the
+file cut into cells as wide as its registers, four bytes on 32-bit x86,
+32-bit ARM, 32-bit MIPS, 32-bit PowerPC and 32-bit RISC-V and eight
+elsewhere, bound to the convention of `TargetRegInfo`, with the
 link register where a call leaves its return address in one and the register
 that carries the address of a result where the convention keeps one for that
 (AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
@@ -15366,7 +15367,7 @@ stripping of a pointer, which is written as the pointer and noted once in the
 heading. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses. And where the
-stack protector's value is: an address of a memory address space on x86-64,
+stack protector's value is: an address of a memory address space on x86,
 a variable of another image on AArch64, ARM, MIPS and RISC-V, a fixed place
 below what the thread's register holds on PowerPC. A RISC-V jump
 through a register goes to the address without its lowest bit, and so does an
@@ -15448,6 +15449,82 @@ that reaches one stops there. The stack guard lies at a fixed place below
 what the thread's register holds, `r13` or with 32-bit registers `r2`, which
 no function changes.
 
+32-bit x86 passes arguments on the stack, and its model says so
+(`ArgumentsOnStack`). A function reads them above the address its call
+returns to, and its heading names each word it reads by its place there,
+`stack_4` first. A call lists the words it passes after any registers, the
+one at the stack pointer first: as many as the function called takes where
+that is known, at least those where it takes a variable number, and
+otherwise the words the block stored from the stack pointer up, without a
+gap, since its last call. A jump to another function passes on what that
+function takes of the words this one was passed. A function that takes the
+address of one of its words may reach any number of them and is written
+taking a variable number. The catalog of the C library counts arguments
+and not words: an integer one is at least a word and one of 64 bits is
+two, so a routine of the catalog is passed at least as many words as it has
+arguments, and more where the call shows more (`CalleeFacts::Counted`). How
+many words a floating argument takes the catalog does not say, so a routine
+with one is passed what the call shows.
+
+A return may take the function's arguments off the stack with it, which
+only the instruction's bytes say (`ReturnPops`). The first pass keeps for
+each function what its returns take off, and what the functions it leaves
+for by a jump take off, since they return for it. The stack pointer after a
+call is where the call found it plus that; a callee nothing is known of is
+taken to take nothing off. Returns that disagree leave the caller's stack
+pointer unknown, and the caller is left out. Every return has to find the
+stack pointer where the function started, so a count that was wrong leaves
+the function out instead of moving its frame under the text. That holds of
+a function that keeps its stack pointer by counting. One that restores it
+from a frame register before it returns passes the test whatever its
+callees took off: there a callee nothing is known of that does take words
+off, as a function of another image that returns a structure in memory
+takes the address of the result off, leaves the slots named by the stack
+pointer after that call four bytes low until the stack pointer is restored.
+A function that aligns its stack pointer, as a compiler's `main` does, is
+left out: its return restores the stack pointer from a slot of the aligned
+frame, which the route does not follow. A function is first read before
+what its callees take off is known; it is read again when that changes.
+
+Compilers pass the arguments of a function whose every call they see in
+`eax`, `edx` and `ecx`, and not all in the same order: a function takes
+whichever of them its code reads (`TakesAnyArgumentRegister`), and a call
+says which register an argument is in where an earlier one is not passed. A
+register carries an argument only to a function of the image whose facts say
+so. A call of anything else, an import or a pointer, passes none, whatever
+its block left in a register.
+
+Position-independent code takes its own address with a call. A call of the
+next instruction pushes that address for the code there to take
+(`TakesNextAddress`): the walk marks it an address of the image, which the
+lifter wrote as a number. A call of a routine that only loads the address
+it was called from into a register and returns (`ReturnsCallAddress`) is,
+in the walk, that register written with the address of the next
+instruction, also where a call would keep the register; the routine itself
+is left out with that reason. Linkage code for an import jumps through a
+slot it finds by the caller's `ebx`, which does not show the slot: the
+loader knows the stub of each import by where it stands, and a function
+that is such a stub is that import. The stack guard lies at a fixed place
+past the base of the thread's segment, and position-independent code
+reports an overwritten one through `__stack_chk_fail_local`, a routine of
+the image (`ProtectorFailureOwn`).
+
+Three kinds of store into the frame are not written where nothing reads the
+slot again and its address goes nowhere else: a word a call lists, stored
+by the block before the call, since the text passes the value there; the
+address a call of the next instruction pushes; and, as on ARM, an argument
+register pushed as it was passed, which is no read of the argument. The
+last two hold nothing the program computed. A word a call lists does, so
+more is asked before its store is left out. Where the function called is
+known to take the word, no frame address at or below it may be a value of
+its own, since an address reaches up from where it points. A word the call
+only shows, past what a variadic or counted callee is known to take or for
+a callee nothing is known of, may be a variable of the frame that lies
+right above the words passed: its store stays wherever the function uses
+any frame address as a value. A read of memory before a store that is left
+out sees what one after it sees, so it needs no name for standing before
+it.
+
 A shift by a count that is not known to be less than the width C computes in
 is written with a test of the count first, on every architecture: C leaves
 such a shift undefined, while the operation leaves nothing of the value, or
@@ -15456,7 +15533,12 @@ only its sign. Only ARM shifts by a count its instruction does not mask.
 The first pass reads a function again when its walk failed and another
 function was found never to return: a walk runs on past a call that is not
 yet known to end its path, into whatever follows it, which on ARM is often
-the constants of the function. Where the walk cannot read what a call comes
+the constants of the function. A function that was walked and is left out
+for what it does keeps the functions its walk shows it to call, and is read
+again when one of them is found never to return or to take something else
+off the stack: the path it was left out for may end at that call, or find
+its stack pointer in place after it. Its callers are then told what it takes
+like those of any other function. Where the walk cannot read what a call comes
 back to, it stops that path and keeps the reason: the values of the function
 may show the call to go to something that never returns, through a register
 or through linkage code that reads one, which the walk itself cannot see.

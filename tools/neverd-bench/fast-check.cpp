@@ -623,6 +623,8 @@ int run() {
   const libc::NoReturnTargetIndex NoReturn(Image);
   const RegisterModel Registers = registerModel(Image);
   FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
+  Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
+                         Registers.ReturnsCallAddress);
   Explorer.setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
                        Registers.StackRegisterAt, Registers.ModuleSaveOffset,
                        Registers.ModuleSave != UINT32_MAX

@@ -448,8 +448,8 @@ TEST(FastPowerPC, ReadsItsCodeInELFImagesOnly) {
   Descriptors.Arch = Arch::PPC64ELFv1;
   EXPECT_EQ(fast::fastDecompileRefusal(Descriptors),
             std::optional<std::string>(
-                "fast decompile reads x86-64, AArch64, ARM, MIPS, PowerPC and "
-                "RISC-V code only"));
+                "fast decompile reads x86-64, x86, AArch64, ARM, MIPS, PowerPC "
+                "and RISC-V code only"));
 }
 
 } // namespace

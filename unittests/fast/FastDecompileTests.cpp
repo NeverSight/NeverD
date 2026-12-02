@@ -418,8 +418,8 @@ TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   Other.Arch = Arch::EVM;
   EXPECT_EQ(fast::fastDecompileRefusal(Other),
             std::optional<std::string>(
-                "fast decompile reads x86-64, AArch64, ARM, MIPS, PowerPC and "
-                "RISC-V code only"));
+                "fast decompile reads x86-64, x86, AArch64, ARM, MIPS, PowerPC "
+                "and RISC-V code only"));
   BinaryImage Object = fixtureImage();
   Object.IsRelocatable = true;
   EXPECT_EQ(fast::fastDecompileRefusal(Object),

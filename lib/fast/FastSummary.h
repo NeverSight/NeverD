@@ -36,6 +36,10 @@ struct ArgumentShape {
   /// padding a convention leaves before an argument of two registers. Bit
   /// N is the cell at position N.
   uint8_t Skipped = 0;
+  /// Where the convention passes arguments on the stack: the words of them
+  /// it is passed there, each as wide as an address, the first right above
+  /// the address the call returns to.
+  uint8_t Stack = 0;
 };
 
 struct CalleeFacts {
@@ -49,6 +53,10 @@ struct CalleeFacts {
   bool ResultAddressKnown = false;
   /// Further arguments may follow the ones counted.
   bool Variadic = false;
+  /// Where the convention passes arguments on the stack: Arguments.Stack
+  /// counts its arguments, as a catalog does, and one of them may take
+  /// more than a word, so a call passes at least that many words.
+  bool Counted = false;
   /// Whether Writes is known, and then the register cells below 64 the
   /// callee, or anything it calls, may write. A caller's value in any other
   /// cell is still there when the call returns, whatever the convention
@@ -62,6 +70,13 @@ struct CallFacts {
   /// By function entry, and by the address of a slot an import is bound to.
   llvm::DenseMap<va_t, CalleeFacts> Functions;
   llvm::DenseMap<va_t, CalleeFacts> Slots;
+  /// Where the convention passes arguments on the stack: by function
+  /// entry, the bytes a function takes off the stack as it returns, beside
+  /// the address it returns to, for the functions that take any; UnknownPops
+  /// for one of which that is not known. A function that is not here
+  /// takes nothing off.
+  static constexpr int UnknownPops = -1;
+  llvm::DenseMap<va_t, int> Pops;
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.

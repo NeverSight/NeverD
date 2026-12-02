@@ -473,6 +473,33 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           Op.Opcode = Op.Opcode == NdOp::INDIR_CALL ? NdOp::CALL : NdOp::BRANCH;
           Op.Inputs[0] = NdVar::cst(Slot->second, Op.Inputs[0].Size);
         }
+      // The address of the next instruction, taken by this one, is an
+      // address of the image, which the lifter wrote as a number.
+      if (TakesNextAddress && TakesNextAddress(CodeBytes + (Cur - CodeBase),
+                                               static_cast<unsigned>(Size)))
+        for (uint32_t I = Insn.First; I != Ops.size(); ++I)
+          for (uint8_t K = 0; K < Ops[I].NumInputs; ++K)
+            if (NdVar &Read = Ops[I].Inputs[K];
+                Read.isConst() && Read.Offset == Next)
+              Read = NdVar::codeAddress(Next, Read.Size);
+      // A call of code that only gives back the address it was called
+      // from is the register written with the address of the next
+      // instruction, and no call.
+      if (ReturnsCallAddress)
+        for (uint32_t I = Insn.First; I != Ops.size(); ++I) {
+          LowOp &Op = Ops[I];
+          uint64_t Register = 0;
+          if (Op.Opcode != NdOp::CALL || Op.NumInputs < 1 ||
+              !Op.Inputs[0].isConst() ||
+              !ReturnsCallAddress(Image, Op.Inputs[0].Offset, Register))
+            continue;
+          const uint16_t Bytes = Op.Inputs[0].Size;
+          Op = LowOp();
+          Op.Opcode = NdOp::COPY;
+          Op.Output = NdVar::reg(Register, Bytes);
+          Op.addInput(NdVar::codeAddress(Next, Bytes));
+          Op.Addr = Cur;
+        }
       // A direct call or jump goes where the machine's linkage says.
       if (ResolveTarget)
         for (uint32_t I = Insn.First; I != Ops.size(); ++I) {
@@ -582,6 +609,9 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;
+            if (ReturnPops)
+              Part.Pops = static_cast<uint16_t>(ReturnPops(
+                  CodeBytes + (Cur - CodeBase), static_cast<unsigned>(Size)));
             break;
           default:
             break;

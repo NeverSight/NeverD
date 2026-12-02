@@ -55,6 +55,11 @@ inline constexpr unsigned kMaxUnreachedRounds = 4;
 /// written at the outer level under a label instead.
 inline constexpr unsigned kMaxNesting = 64;
 
+/// Words of stack arguments a call lists, where the convention passes
+/// arguments on the stack. A callee that reads further up its caller's
+/// frame than that is written as taking a variable number.
+inline constexpr unsigned kMaxStackArguments = 32;
+
 /// Bytes of a string in read-only memory that the text quotes where its
 /// address is used; a longer one is cut there.
 inline constexpr size_t kMaxQuotedString = 48;

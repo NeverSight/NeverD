@@ -176,6 +176,10 @@ private:
   /// return, written with the value the block computed for it.
   bool blockBody(uint32_t Id, uint32_t Tail = NoBlock);
   void reference(Value V, uint32_t Order);
+  /// The memory order that reads under \p Order see the memory of: the
+  /// one before the stores the text leaves out, in the block being
+  /// written, that lie between.
+  uint32_t sameOrder(uint32_t Order) const;
   void revisit(Value V, uint32_t Order);
   /// Names every value inside \p V that needs a name and has none yet.
   void prepare(Value V);
@@ -328,6 +332,9 @@ private:
   std::vector<std::pair<int64_t, uint8_t>> Declared;
   /// The block's reads that are used after memory changes, by order.
   std::vector<std::pair<uint32_t, Value>> Stale;
+  /// The memory orders of the block being written that follow a store the
+  /// text leaves out, each with what sameOrder() answers for it.
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 8> SameOrder;
   /// Results of the block's statements that its text refers to.
   std::vector<std::pair<uint32_t, Value>> ResultsUsed;
   std::vector<Value> Work;

@@ -84,6 +84,17 @@ struct Statement {
   /// The memory address space of a store.
   uint8_t Space = 0;
   bool ThroughSlot = false;
+  /// A call where the convention passes arguments on the stack: how many
+  /// words of them the call lists. Their values follow the stack pointer
+  /// among the statement's operands, the one at the stack pointer first.
+  uint8_t StackArguments = 0;
+  /// How many of those words, from the first, the function called is
+  /// known to take: the rest are what the call shows.
+  uint8_t StackArgumentsTaken = 0;
+  /// A store of the address of the instruction after its own, by an
+  /// instruction that only takes that address: a call of the next
+  /// instruction pushes it for the code there to pick up.
+  bool PushesNextAddress = false;
   /// A call that does not come back.
   bool NeverReturns = false;
   /// Whether running it changes memory, which ends its memory order.
@@ -313,6 +324,8 @@ private:
   void markUnseen(uint32_t Id);
 
   Value read(const NdVar &Var);
+  /// The address \p V is of the machine's width, where a lifter widened it.
+  Value address(Value V) const;
   bool write(const NdVar &Var, Value V);
   /// The whole of \p Cell, as a value of the cell's width.
   Value cell(uint32_t Cell);
@@ -327,6 +340,10 @@ private:
   uint32_t addStatement(StatementKind Kind, va_t At);
   void snapshotArguments(Statement &S);
   void snapshotResults(Statement &S);
+  /// Where the convention passes arguments on the stack: appends to the
+  /// transfer statement \p Id the words of them it lists. \p Leaves says
+  /// that it is a jump that leaves the function, not a call.
+  void listStackArguments(uint32_t Id, bool Leaves);
   bool fail(std::string Reason);
   /// The cells below 64, as a mask, that the blocks of the loop \p Head
   /// heads write: the blocks that reach an edge back to it.

@@ -14,6 +14,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <optional>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -58,6 +59,11 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
       return Shape;
   }
   Shape.ResultAddress = Address;
+  // Where the convention passes arguments on the stack, a register
+  // carries one only to a function of the image whose own code reads it:
+  // nothing else is passed one, whatever the block left in a register.
+  if (Registers.ArgumentsOnStack && !Later)
+    return Shape;
   // Otherwise the cells set for it. The leading cells the block wrote
   // are. So is a value the block wrote to an argument cell and nothing
   // read before the call: no other path leaves the block between the two,
@@ -158,6 +164,12 @@ ArgumentShape FunctionFlow::parameters(const FunctionGraph &Graph) const {
       if (!liveIn(Graph.Entry, Registers.IntegerArguments[I]) &&
           liveIn(Graph.Entry, Registers.IntegerArguments[I + 1]))
         Shape.Skipped |= uint8_t(1) << I;
+  // Where the registers are not filled in order, every one below the
+  // last it reads that it does not read is one it is not passed.
+  if (Registers.TakesAnyArgumentRegister)
+    for (unsigned I = 0; I + 1 < Shape.Integers && I < 8; ++I)
+      if (!liveIn(Graph.Entry, Registers.IntegerArguments[I]))
+        Shape.Skipped |= uint8_t(1) << I;
   for (unsigned I = 0; I < Registers.FloatArguments.size(); ++I)
     if (liveIn(Graph.Entry, Registers.FloatArguments[I]))
       Shape.Floats = I + 1;
@@ -205,30 +217,93 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
 bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
                                     const FunctionBody &Body) {
   // The stores of an argument cell's incoming value into the frame: where
-  // each goes and which statement it is.
+  // each goes and which statement it is. What is stored says how far a
+  // frame address that is a value of its own reaches against it.
+  enum class Holds : uint8_t {
+    // Nothing the program computed: an argument register pushed for the
+    // room, or the address a call of the next instruction pushes. Only a
+    // read of the slot itself, or its own address, is against it.
+    Nothing,
+    // A word the function called is known to take. An address reaches
+    // up from where it points, so one at or below the word is against it.
+    TakenWord,
+    // A word the call only shows, which may be a variable of the frame
+    // that lies right above the words passed: any frame address at all
+    // is against it.
+    ShownWord,
+  };
   struct Candidate {
     int64_t Offset;
     unsigned Size;
     uint32_t Statement;
+    Holds What;
   };
   llvm::SmallVector<Candidate, 8> Candidates;
   const auto IsArgument = [&](uint32_t Cell) {
     return llvm::is_contained(Registers.IntegerArguments, Cell) ||
            llvm::is_contained(Registers.FloatArguments, Cell);
   };
+  // Where arguments are passed on the stack, the stores of the words a
+  // transfer lists as well: the block's last store of each word before
+  // the transfer, of the value listed. The text passes the value there.
+  const unsigned Word = Registers.AddressBytes;
+  struct Stored {
+    int64_t Offset;
+    uint32_t Statement;
+  };
+  llvm::SmallVector<Stored, 16> Latest;
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
+    Latest.clear();
     for (uint32_t I = B.FirstStatement;
          I != B.FirstStatement + B.StatementCount; ++I) {
       const Statement &S = Body.Statements[I];
-      if (S.Kind != StatementKind::Store || S.Space != 0 ||
-          !Values.isStack(S.A))
+      if (S.StackArguments != 0) {
+        const llvm::ArrayRef<Value> Operands = Body.operands(S);
+        const unsigned First = Operands.size() - S.StackArguments;
+        // The words start at the stack pointer, or past the address the
+        // function's own caller is returned to where the transfer leaves.
+        if (const Value Top = Operands[First - 1]; Values.isStack(Top)) {
+          const int64_t Base = Values.stackOffset(Top) +
+                               (S.Kind == StatementKind::Call ? 0 : Word);
+          for (unsigned K = 0; K < S.StackArguments; ++K)
+            for (const Stored &Slot : Latest)
+              if (Slot.Offset == Base + int64_t(K) * Word &&
+                  Body.Statements[Slot.Statement].B == Operands[First + K])
+                Candidates.push_back({Slot.Offset, Word, Slot.Statement,
+                                      K < S.StackArgumentsTaken
+                                          ? Holds::TakenWord
+                                          : Holds::ShownWord});
+        }
+      }
+      if (S.Kind != StatementKind::Store) {
+        // Past a call the words are the callee's to change.
+        if (S.Kind == StatementKind::Call)
+          Latest.clear();
+        continue;
+      }
+      if (S.Space != 0 || !Values.isStack(S.A))
+        continue;
+      const int64_t At = Values.stackOffset(S.A);
+      if (Registers.ArgumentsOnStack) {
+        llvm::erase_if(Latest, [&](const Stored &Slot) {
+          return Slot.Offset < At + int64_t(S.Size) &&
+                 At < Slot.Offset + int64_t(Word);
+        });
+        if (S.Size == Word)
+          Latest.push_back({At, I});
+      }
+      // The address a call of the next instruction pushes for the code
+      // there to take: the text has the address where that code uses it.
+      if (S.PushesNextAddress)
+        Candidates.push_back({At, S.Size, I, Holds::Nothing});
+      if (!Registers.PushesUnreadArguments)
         continue;
       const ValueNode &Stored = Values.node(S.B);
       if (Stored.Kind == ValueKind::Entry && Stored.B == Id &&
           S.Size == Registers.cellBytes(Stored.A) && IsArgument(Stored.A) &&
           !writtenOnEntry(Id, Stored.A))
-        Candidates.push_back({Values.stackOffset(S.A), S.Size, I});
+        Candidates.push_back({At, S.Size, I, Holds::Nothing});
     }
   }
   if (Candidates.empty())
@@ -284,15 +359,26 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
              C.Offset < Offset + int64_t(Size);
     });
   };
+  // The lowest frame address that is a value of its own, where any is.
+  std::optional<int64_t> Lowest;
   for (Value V = 1; V < Nodes && !Candidates.empty(); ++V) {
     if (!Used[V])
       continue;
     const ValueNode &N = Values.node(V);
     if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A))
       Spoil(Values.stackOffset(N.A), N.Size);
-    if ((Used[V] & 1) && Values.isStack(V))
-      Spoil(Values.stackOffset(V), 1);
+    if ((Used[V] & 1) && Values.isStack(V)) {
+      const int64_t At = Values.stackOffset(V);
+      Spoil(At, 1);
+      Lowest = Lowest ? std::min(*Lowest, At) : At;
+    }
   }
+  if (Lowest)
+    llvm::erase_if(Candidates, [&](const Candidate &C) {
+      return C.What == Holds::ShownWord ||
+             (C.What == Holds::TakenWord &&
+              C.Offset + int64_t(C.Size) > *Lowest);
+    });
   if (Candidates.empty())
     return false;
   UnreadStore.assign(Body.Statements.size(), 0);
@@ -511,8 +597,8 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
         }
       }
     }
-    Again = Registers.PushesUnreadArguments && UnreadStore.empty() &&
-            findUnreadStores(Graph, Body);
+    Again = (Registers.PushesUnreadArguments || Registers.ArgumentsOnStack) &&
+            UnreadStore.empty() && findUnreadStores(Graph, Body);
   }
   Analyzed = true;
 }

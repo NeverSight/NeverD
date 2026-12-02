@@ -181,7 +181,7 @@ struct RegisterModel {
   uint32_t IntegerResultHigh = UINT32_MAX;
   uint32_t FloatResult = UINT32_MAX;
   /// A run of the register file the route does not follow, with what it
-  /// holds; empty when it follows all of it. On x86-64 the x87 register
+  /// holds; empty when it follows all of it. On x86 the x87 register
   /// stack: the lifter numbers its registers in the order instructions are
   /// lifted, which is not the order they run in.
   uint64_t UnfollowedBegin = 0;
@@ -218,6 +218,30 @@ struct RegisterModel {
   /// or null where the architecture has none to read so.
   IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
                                     const IntrinsicUse &Use) = nullptr;
+  /// The registers that carry arguments are not filled in order: a
+  /// function of the image takes the ones its own code reads, as
+  /// compilers pass the arguments of a function they see every call of.
+  bool TakesAnyArgumentRegister = false;
+  /// The convention passes arguments on the stack, and a callee may take
+  /// them off it as it returns: ReturnPops gives, from the bytes of a
+  /// return instruction, how many bytes it takes off beside the address it
+  /// returns to. The stack pointer after a call is where the call found
+  /// it plus what the callee takes off, which has to be known.
+  bool ArgumentsOnStack = false;
+  unsigned (*ReturnPops)(const uint8_t *Bytes, unsigned Size) = nullptr;
+  /// Whether the instruction at \p Bytes only takes the address of the
+  /// instruction after it, as a call of that instruction does, which
+  /// position-independent code makes its own address with: the lifter
+  /// writes that address as a plain number, and the walk marks it as the
+  /// address it is. Null where the machine has no such instruction.
+  bool (*TakesNextAddress)(const uint8_t *Bytes, unsigned Size) = nullptr;
+  /// Whether the code at \p Target does nothing but load the address it
+  /// was called from into a register and return, as the routines do that
+  /// position-independent code calls for its own address: a call of it
+  /// is that register written with the address of the next instruction.
+  /// \p Register is the register's place in the register file.
+  bool (*ReturnsCallAddress)(const BinaryImage &Image, va_t Target,
+                             uint64_t &Register) = nullptr;
   /// The convention has each frame start with the address of the frame
   /// of the caller, which a function stores as it makes its own: the
   /// convention's own bookkeeping, as a saved register is.
@@ -236,6 +260,9 @@ struct RegisterModel {
   uint32_t ProtectorRegister = UINT32_MAX;
   const char *ProtectorVariable = nullptr;
   const char *ProtectorFailure = nullptr;
+  /// A routine of the image itself that position-independent code calls
+  /// in place of ProtectorFailure, by its name; null where there is none.
+  const char *ProtectorFailureOwn = nullptr;
   /// By cell: whether a call leaves it as it was, and whether it holds a
   /// truth value, as a flag does.
   std::vector<uint8_t> CallPreserved;

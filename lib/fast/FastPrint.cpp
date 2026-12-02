@@ -950,6 +950,13 @@ void FunctionPrinter::prepare(Value Root) {
       define(V);
 }
 
+uint32_t FunctionPrinter::sameOrder(uint32_t Order) const {
+  for (const auto &[After, Before] : SameOrder)
+    if (After == Order)
+      return Before;
+  return Order;
+}
+
 void FunctionPrinter::reference(Value Root, uint32_t Order) {
   // Entries carry a flag for a visit that only looks for reads made stale:
   // it does not count as a use.
@@ -979,9 +986,10 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
     const ValueNode &N = Values.node(V);
     switch (N.Kind) {
     case ValueKind::Load:
-      if (N.B != Order && !(Needs[V] & StaleRead)) {
+      if (const uint32_t Read = sameOrder(N.B);
+          Read != Order && !(Needs[V] & StaleRead)) {
         Needs[V] |= StaleRead | NeedsName;
-        Stale.emplace_back(N.B, V);
+        Stale.emplace_back(Read, V);
       }
       Queue.push_back(N.A | Flag);
       break;
@@ -1076,6 +1084,9 @@ void FunctionPrinter::arguments(const Statement &S) {
   }
   for (unsigned I = 0; I < Shape.Floats; ++I)
     Argument(Operands[Registers.IntegerArguments.size() + I]);
+  // The words passed on the stack, the one at the stack pointer first.
+  for (unsigned K = 0; K < S.StackArguments; ++K)
+    Argument(Operands[Operands.size() - S.StackArguments + K]);
   Out->push_back(')');
 }
 
@@ -1228,6 +1239,18 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   Marked.clear();
   Pending.clear();
   Assigned.clear();
+  // A store the text leaves out, into a slot nothing reads, changes no
+  // memory that anything reads: what is read under the order after it is
+  // what was there under the order before it. Every change of memory is
+  // a statement, so the order after one is the next statement's.
+  SameOrder.clear();
+  for (uint32_t I = 0; I < Statements.size(); ++I)
+    if (Flow->storesUnread(B.FirstStatement + I)) {
+      const uint32_t After =
+          I + 1 < Statements.size() ? Statements[I + 1].Order : B.OrderOut;
+      if (After != Statements[I].Order)
+        SameOrder.emplace_back(After, sameOrder(Statements[I].Order));
+    }
 
   if (NeedsLabel[Id] == 1) {
     label(Id);
@@ -1269,12 +1292,12 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     const Statement &S = Statements[I];
     if (!Saves[B.FirstStatement + I])
       Flow->forEachUse(
-          *Body, S, [&](Value V) { reference(V, S.Order); },
+          *Body, S, [&](Value V) { reference(V, sameOrder(S.Order)); },
           /*Written=*/true);
   }
   for (const Assignment &A : Pending)
     if (A.V != NoValue)
-      reference(A.V, B.OrderOut);
+      reference(A.V, sameOrder(B.OrderOut));
 
   // Name what is used more than once and what nests too deep. Operands
   // come before their users, so one pass in order sees each depth.
@@ -1320,9 +1343,10 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     if (Saves[B.FirstStatement + I])
       continue;
     Flow->forEachUse(*Body, S, [&](Value V) { prepare(V); }, /*Written=*/true);
-    if (S.ChangesMemory)
+    if (S.ChangesMemory && !Flow->storesUnread(B.FirstStatement + I))
       // Reads of the memory this statement changes, used after it.
-      for (; NextStale < Stale.size() && Stale[NextStale].first <= S.Order;
+      for (; NextStale < Stale.size() &&
+             Stale[NextStale].first <= sameOrder(S.Order);
            ++NextStale)
         prepare(Stale[NextStale].second);
     statement(S, B.FirstStatement + I);
@@ -2212,8 +2236,12 @@ void FunctionPrinter::findProtector() {
         !Statements.front().NeverReturns || Statements.front().A != NoValue)
       return false;
     const auto Name = Names.Imports.find(Statements.front().Target);
-    return Name != Names.Imports.end() &&
-           Name->second == Registers.ProtectorFailure;
+    if (Name != Names.Imports.end())
+      return Name->second == Registers.ProtectorFailure;
+    // Or the routine of the image itself that stands in for it.
+    const auto Own = Names.Functions.find(Statements.front().Target);
+    return Registers.ProtectorFailureOwn && Own != Names.Functions.end() &&
+           Own->second == Registers.ProtectorFailureOwn;
   };
   // Every other statement and every register carried out of a block must
   // leave the slot alone.
@@ -2531,13 +2559,32 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     const CalleeFacts *Known = Fl.facts()->find(F.Entry, false);
     for (unsigned I = 0; I < Known->Arguments.Integers; ++I)
       Parameter(Registers.IntegerArguments[I]);
-    Text.append(First ? "..." : ", ...");
+    // Where words on the stack are named too, they come first.
+    if (Known->Arguments.Stack == 0)
+      Text.append(First ? "..." : ", ...");
   } else {
     for (unsigned I = 0; I < Takes.Integers; ++I)
       if (!((Takes.Skipped >> I) & 1))
         Parameter(Registers.IntegerArguments[I]);
     for (unsigned I = 0; I < Takes.Floats; ++I)
       Parameter(Registers.FloatArguments[I]);
+  }
+  // The words it is passed on the stack, each named as the slot it is
+  // read from: the first lies right above the address the call returns
+  // to.
+  if (const CalleeFacts *Known =
+          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
+    const unsigned Word = Registers.AddressBytes;
+    for (unsigned K = 0; K < Known->Arguments.Stack; ++K) {
+      if (!First)
+        Text.append(", ");
+      First = false;
+      type(Word);
+      Text.push_back(' ');
+      slot(int64_t(K + 1) * Word);
+    }
+    if (Variadic && Known->Arguments.Stack != 0)
+      Text.append(", ...");
   }
   Text.append(")\n{\n");
   const size_t BodyStart = Text.size();

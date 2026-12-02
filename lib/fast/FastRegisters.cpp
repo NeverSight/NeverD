@@ -73,6 +73,7 @@ void RegisterModel::bindConvention() {
 RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
   switch (Image.Arch) {
   case Arch::X64:
+  case Arch::X86:
     return x86RegisterModel(Image);
   case Arch::AArch64:
     return aarch64RegisterModel(Image);

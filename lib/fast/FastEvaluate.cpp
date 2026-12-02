@@ -14,6 +14,7 @@
 
 #include "FastImageBytes.h"
 
+#include "neverd/fast/Limits.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
@@ -304,6 +305,18 @@ bool BlockEvaluator::write(const NdVar &Var, Value V) {
   return true;
 }
 
+Value BlockEvaluator::address(Value V) const {
+  // A lifter may widen an address past the machine's own width with
+  // zeros before it reads through it: the address is the one widened.
+  if (V == NoValue || Values.node(V).Size <= Registers.AddressBytes)
+    return V;
+  const ValueNode &N = Values.node(V);
+  if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+      Values.node(N.A).Size == Registers.AddressBytes)
+    return N.A;
+  return V;
+}
+
 void BlockEvaluator::memoryChanged(bool StackOnly) {
   if (!StackOnly)
     Frame.clear();
@@ -427,6 +440,72 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
     Body->Operands.push_back(cell(Cell));
   }
   Body->Operands.push_back(cell(Registers.StackPointer));
+  S.OperandCount =
+      static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
+}
+
+void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
+  const unsigned Word = Registers.AddressBytes;
+  // A call's words start at the stack pointer. A jump that leaves the
+  // function has given its frame back: the words lie above the address
+  // the function's own caller is returned to, as they did for it.
+  const Value Top = Leaves ? Values.operation(NdOp::INT_ADD, Word,
+                                              cell(Registers.StackPointer),
+                                              Values.constant(Word, Word))
+                           : cell(Registers.StackPointer);
+  // What the call shows: the words from the stack pointer up that the
+  // block stored since its last call, as far as they go without a gap. A
+  // register a call must give back, stored as the function found it, is a
+  // saved register and no argument.
+  unsigned Shown = 0;
+  if (!Leaves && Values.isStack(Top))
+    for (int64_t At = Values.stackOffset(Top);
+         Shown < fast::limits::kMaxStackArguments;) {
+      const auto Stored = llvm::find_if(
+          Frame, [&](const FrameSlot &Slot) { return Slot.Offset == At; });
+      if (Stored == Frame.end())
+        break;
+      const ValueNode &N = Values.node(Stored->V);
+      if (N.Size % Word != 0 ||
+          (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A]))
+        break;
+      Shown += N.Size / Word;
+      At += N.Size;
+    }
+  // A callee whose parameters are known takes those; a variadic one at
+  // least those, and so does one whose arguments were only counted, since
+  // an argument may take more than a word. One whose facts are still to
+  // come is read later. A jump to something nothing is known of passes on
+  // what the function itself was passed.
+  unsigned Count = Shown;
+  unsigned Taken = 0;
+  if (Leaves && Facts)
+    if (const CalleeFacts *Own = Facts->find(Function->Entry, false))
+      Count = Own->Arguments.Stack;
+  {
+    const Statement &S = Body->Statements[Id];
+    if (Facts && S.A == NoValue) {
+      if (const CalleeFacts *Callee = Facts->find(S.Target, S.ThroughSlot);
+          Callee && Callee->ArgumentsKnown) {
+        Taken = Callee->Arguments.Stack;
+        Count = Callee->Variadic || Callee->Counted
+                    ? std::max<unsigned>(Taken, Shown)
+                    : Taken;
+      } else if (!Callee && !S.ThroughSlot && Facts->Later &&
+                 Facts->Later->count(S.Target)) {
+        Count = 0;
+      }
+    }
+  }
+  Count = std::min(Count, fast::limits::kMaxStackArguments);
+  for (unsigned K = 0; K < Count; ++K)
+    Body->Operands.push_back(
+        loadAt(Values.operation(NdOp::INT_ADD, Word, Top,
+                                Values.constant(uint64_t(K) * Word, Word)),
+               Word, 0));
+  Statement &S = Body->Statements[Id];
+  S.StackArguments = static_cast<uint8_t>(Count);
+  S.StackArgumentsTaken = static_cast<uint8_t>(std::min(Taken, Count));
   S.OperandCount =
       static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
 }
@@ -578,7 +657,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Op.NumInputs != 1)
         return fail("a memory read at " + hex(Insn.Address) +
                     " has an unexpected shape");
-      const Value Address = read(Op.Inputs[0]);
+      const Value Address = address(read(Op.Inputs[0]));
       if (Address == NoValue ||
           !write(Op.Output,
                  loadAt(Address, Op.Output.Size,
@@ -590,12 +669,21 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Op.NumInputs != 2)
         return fail("a memory write at " + hex(Insn.Address) +
                     " has an unexpected shape");
-      const Value Address = read(Op.Inputs[0]);
+      const Value Address = address(read(Op.Inputs[0]));
       const Value V = read(Op.Inputs[1]);
       if (Address == NoValue || V == NoValue)
         return false;
+      const size_t Before = Body->Statements.size();
       storeAt(Address, V, static_cast<uint8_t>(Op.MemoryAddressSpace),
               Insn.Address);
+      // The address of the next instruction, which the walk marked an
+      // address of the image where the instruction only takes it.
+      if (const ValueNode &Stored = Values.node(V);
+          Body->Statements.size() == Before + 1 &&
+          Stored.Kind == ValueKind::Constant &&
+          Stored.Aux == ValueGraph::IsAddress &&
+          Values.asConstant(V) == Insn.Address + Insn.Size)
+        Body->Statements.back().PushesNextAddress = true;
       break;
     }
     case NdOp::ATOMIC_XCHG:
@@ -707,6 +795,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         const uint32_t Id = addStatement(StatementKind::TailCall, Insn.Address);
         Body->Statements[Id].Target = Insn.Target;
         snapshotArguments(Body->Statements[Id]);
+        if (Registers.ArgumentsOnStack)
+          listStackArguments(Id, /*Leaves=*/true);
       }
       break;
     case NdOp::INDIR_BR:
@@ -764,6 +854,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (Leaves) {
         Body->Statements[Id].Target = *Named;
         snapshotArguments(Body->Statements[Id]);
+        if (Registers.ArgumentsOnStack)
+          listStackArguments(Id, /*Leaves=*/true);
         break;
       }
       {
@@ -798,6 +890,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             static_cast<uint8_t>(Registers.cellBytes(Registers.IntegerResult));
         snapshotArguments(S);
       }
+      if (Calls && Registers.ArgumentsOnStack)
+        listStackArguments(Id, /*Leaves=*/false);
       if (Calls) {
         Body->Statements[Id].ChangesMemory = true;
         LastCall = Id;
@@ -831,10 +925,34 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                 (ResultUses[K] & ResultReadFirst) | ResultLeftByCall;
         }
         memoryChanged(false);
+        // The callee took its own arguments off the stack, where it does.
+        if (Registers.ArgumentsOnStack && Facts && Named &&
+            Op.Opcode == NdOp::CALL)
+          if (const auto Takes = Facts->Pops.find(*Named);
+              Takes != Facts->Pops.end()) {
+            if (Takes->second == CallFacts::UnknownPops)
+              return fail("the call at " + hex(Insn.Address) +
+                          ": what the function called takes off the stack "
+                          "is not known");
+            const Value Top = cell(Registers.StackPointer);
+            setCell(Registers.StackPointer,
+                    Values.operation(
+                        NdOp::INT_ADD, Registers.AddressBytes, Top,
+                        Values.constant(static_cast<uint64_t>(Takes->second),
+                                        Registers.AddressBytes)),
+                    0);
+          }
       }
       break;
     }
     case NdOp::RETURN: {
+      // Every return finds the stack pointer where the function started:
+      // what a call was taken to take off the stack was right so far.
+      if (Registers.ArgumentsOnStack)
+        if (const Value Top = cell(Registers.StackPointer);
+            !Values.isStack(Top) || Values.stackOffset(Top) != 0)
+          return fail("the stack pointer at the return at " +
+                      hex(Insn.Address) + " is not where the function started");
       const uint32_t Id = addStatement(StatementKind::Return, Insn.Address);
       snapshotResults(Body->Statements[Id]);
       break;
@@ -850,6 +968,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
     const uint32_t Id = addStatement(StatementKind::RunsInto, Insn.Address);
     Body->Statements[Id].Target = Insn.Address + Insn.Size;
     snapshotArguments(Body->Statements[Id]);
+    if (Registers.ArgumentsOnStack)
+      listStackArguments(Id, /*Leaves=*/true);
   } else if (Insn.Leaves == Transfer::Stop) {
     addStatement(StatementKind::Stop, Insn.Address);
   }
@@ -956,8 +1076,12 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Out.FirstStatement = static_cast<uint32_t>(Body->Statements.size());
   for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
     Instruction = I + 1;
-    if (!evaluateInstruction(Function->Instructions[I]))
+    if (!evaluateInstruction(Function->Instructions[I])) {
+      // A reason that names no place gets the instruction's.
+      if (!Refusal.empty() && Refusal.find("0x") == std::string::npos)
+        Refusal += " at " + hex(Function->Instructions[I].Address);
       return false;
+    }
   }
   Out.StatementCount =
       static_cast<uint32_t>(Body->Statements.size()) - Out.FirstStatement;

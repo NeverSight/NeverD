@@ -92,6 +92,9 @@ struct ExploredInstruction {
   bool Threaded = false;
   /// What it calls returns with the module register as it found it.
   bool KeepsModule = false;
+  /// A return: the bytes it takes off the stack beside the address it
+  /// returns to.
+  uint16_t Pops = 0;
 };
 
 /// What a walk from one entry found.
@@ -170,6 +173,21 @@ public:
     InstructionFollowers = Followers;
     FlagBegin = Flags;
     FlagEnd = FlagsEnd;
+  }
+
+  /// Says what a return instruction takes off the stack beside the address
+  /// it returns to, from its bytes; null where returns take nothing.
+  /// \p Next says whether an instruction only takes the address of the
+  /// one after it, and \p Gives whether the code at an address only
+  /// gives its caller the address it was called from, in a register;
+  /// null where nothing does.
+  void setReturnPops(unsigned (*Pops)(const uint8_t *Bytes, unsigned Size),
+                     bool (*Next)(const uint8_t *Bytes, unsigned Size),
+                     bool (*Gives)(const BinaryImage &Image, va_t Target,
+                                   uint64_t &Register)) {
+    ReturnPops = Pops;
+    TakesNextAddress = Next;
+    ReturnsCallAddress = Gives;
   }
 
   /// Says where a direct call or jump to an address goes, for a machine
@@ -260,6 +278,10 @@ private:
   uint16_t ModuleBytes = 0;
   unsigned (*IllegalInstruction)(const uint8_t *Bytes,
                                  size_t Available) = nullptr;
+  unsigned (*ReturnPops)(const uint8_t *Bytes, unsigned Size) = nullptr;
+  bool (*TakesNextAddress)(const uint8_t *Bytes, unsigned Size) = nullptr;
+  bool (*ReturnsCallAddress)(const BinaryImage &Image, va_t Target,
+                             uint64_t &Register) = nullptr;
   unsigned (*InstructionFollowers)(InstructionMode Mode, const uint8_t *Bytes,
                                    unsigned Size) = nullptr;
   uint64_t FlagBegin = 0;

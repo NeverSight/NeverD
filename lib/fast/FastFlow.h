@@ -91,10 +91,17 @@ public:
   /// The tracked index of \p Cell, or a value of 64 or more.
   unsigned indexOf(uint32_t Cell) const { return CellIndex[Cell]; }
 
-  /// Whether statement \p Index of the body stores an argument, as the
-  /// function was passed it, into a slot of the frame that nothing reads
-  /// and whose address goes nowhere: where the register model says
-  /// compilers do that for the room, the store reads nothing.
+  /// Whether statement \p Index of the body stores into a slot of the
+  /// frame that nothing reads and whose address goes nowhere, and is not
+  /// written: an argument as the function was passed it, where the
+  /// register model says compilers store one for the room, which then
+  /// reads nothing; where arguments are passed on the stack, a word a
+  /// call lists, which the text passes there; or the address of the next
+  /// instruction that a call of that instruction pushes. A word a call
+  /// lists is a value of the program, so more is asked of it: no frame
+  /// address at or below it is a value of its own where the function
+  /// called is known to take the word, and none at all where the call
+  /// only shows it.
   bool storesUnread(size_t Index) const {
     return Index < UnreadStore.size() && UnreadStore[Index];
   }
@@ -169,6 +176,10 @@ public:
         Visit(S.A);
       for (uint16_t Mask = Passed(); Mask; Mask &= Mask - 1)
         Visit(Operands[llvm::countr_zero(Mask)]);
+      // The words passed on the stack follow the registers' values and
+      // the stack pointer.
+      for (unsigned K = 0; K < S.StackArguments; ++K)
+        Visit(Operands[Operands.size() - S.StackArguments + K]);
       break;
     }
     case StatementKind::Return:

@@ -70,8 +70,12 @@ class Machine:
 
     def __init__(self, name, arguments, flags=(), vector=None, wide=False,
                  relocations=None, emulator=None, result_address=None,
-                 bits=64, pushed=0, temporary="v", thread=None):
+                 bits=64, pushed=0, temporary="v", thread=None, stack=0):
         self.name = name
+        # The words of arguments a call may pass on the stack, where the
+        # convention passes arguments there; the registers before them
+        # carry arguments only to a function whose heading names them.
+        self.stack = stack
         # The register the convention gives to the thread, where the text
         # names it as any other register.
         self.thread = thread
@@ -120,6 +124,58 @@ static const int arguments_[] = {UC_X86_REG_RDI, UC_X86_REG_RSI,
 #define THREAD_REGISTER UC_X86_REG_FS_BASE
 /* A call leaves the address it returns to on the stack. */
 static void machine_setup_(void) {}
+"""
+X86_32_EMULATOR = r"""
+#define MACHINE_ARCH UC_ARCH_X86
+#define MACHINE_MODE UC_MODE_32
+static const int arguments_[] = {UC_X86_REG_EAX, UC_X86_REG_EDX,
+                                 UC_X86_REG_ECX};
+#define RESULT_REGISTER UC_X86_REG_EAX
+#define SECOND_REGISTER UC_X86_REG_EDX
+#define FLOAT_REGISTER UC_X86_REG_XMM0
+#define STACK_REGISTER UC_X86_REG_ESP
+#define RESULT_IN_FIRST_ARGUMENT 1
+#define COUNTER_REGISTER UC_X86_REG_EIP
+/* The table of segments, where nothing else is mapped. */
+#define SEGMENTS_AT 0x65000000ULL
+/* One entry of it: a flat segment of the whole address space at base. */
+static uint64_t segment_(uint32_t base, int code) {
+  return 0xffffULL | (uint64_t)(base & 0xffffff) << 16 |
+         (uint64_t)(code ? 0x9b : 0x93) << 40 | 0xfULL << 48 | 0xcULL << 52 |
+         (uint64_t)(base >> 24) << 56;
+}
+static void machine_setup_(void) {
+  /* The thread's block is reached through gs, whose base is an entry of
+     the table of segments: code, data, the thread's and the stack's. */
+  const uint64_t table[5] = {0, segment_(0, 1), segment_(0, 0),
+                             segment_((uint32_t)thread_block_(), 0),
+                             segment_(0, 0)};
+  const int code = 1 << 3, data = 2 << 3, thread = 3 << 3, stack = 4 << 3;
+  uc_x86_mmr where;
+  uint64_t control = 0;
+  memset(&where, 0, sizeof where);
+  where.base = SEGMENTS_AT;
+  where.limit = sizeof table - 1;
+  if (uc_mem_map(uc_, SEGMENTS_AT, 0x1000, UC_PROT_READ | UC_PROT_WRITE) !=
+          UC_ERR_OK ||
+      uc_mem_write(uc_, SEGMENTS_AT, table, sizeof table) != UC_ERR_OK ||
+      uc_reg_write(uc_, UC_X86_REG_GDTR, &where) != UC_ERR_OK ||
+      uc_reg_write(uc_, UC_X86_REG_SS, &stack) != UC_ERR_OK ||
+      uc_reg_write(uc_, UC_X86_REG_CS, &code) != UC_ERR_OK ||
+      uc_reg_write(uc_, UC_X86_REG_DS, &data) != UC_ERR_OK ||
+      uc_reg_write(uc_, UC_X86_REG_ES, &data) != UC_ERR_OK ||
+      uc_reg_write(uc_, UC_X86_REG_GS, &thread) != UC_ERR_OK) {
+    fprintf(stderr, "the emulator does not set up its segments\n");
+    exit(2);
+  }
+  /* Vector instructions run rather than trap. */
+  uc_reg_read(uc_, UC_X86_REG_CR0, &control);
+  control = (control | 2) & ~4ULL;
+  uc_reg_write(uc_, UC_X86_REG_CR0, &control);
+  uc_reg_read(uc_, UC_X86_REG_CR4, &control);
+  control |= 3ULL << 9;
+  uc_reg_write(uc_, UC_X86_REG_CR4, &control);
+}
 """
 AARCH64_EMULATOR = r"""
 #define MACHINE_ARCH UC_ARCH_ARM64
@@ -331,6 +387,12 @@ X86_64 = Machine(
 # The same machine under the convention of a PE image, which is not run.
 X86_64_PE = Machine("x86-64", ["rcx", "rdx", "r8", "r9"], X86_FLAGS,
                     X86_VECTOR, wide=True, pushed=8)
+# Arguments go on the stack; three registers carry some to a function of
+# the image whose heading names them. Relocations carry no addend.
+X86_32 = Machine(
+    "32-bit x86", ["eax", "edx", "ecx"], X86_FLAGS, X86_VECTOR, wide=True,
+    relocations=(8, 6, 7, 1), emulator=X86_32_EMULATOR, bits=32, pushed=4,
+    stack=12)
 AARCH64 = Machine(
     "AArch64", ["x%d" % n for n in range(8)], (), r"q\d+(_\d+)?",
     relocations=(1027, 1025, 1026, 257), emulator=AARCH64_EMULATOR,
@@ -392,7 +454,8 @@ MACHINES = {(62, 64): X86_64, (183, 64): AARCH64, (243, 64): RISCV64,
             (8, 64): MIPS64EL, (8, 32, "big-endian"): MIPS32,
             (8, 64, "big-endian"): MIPS64, (21, 64): POWERPC64LE,
             (21, 64, "big-endian"): POWERPC64,
-            (20, 32, "big-endian"): POWERPC32, (20, 32): POWERPC32LE}
+            (20, 32, "big-endian"): POWERPC32, (20, 32): POWERPC32LE,
+            (3, 32): X86_32}
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9$.@]*")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 SLOT = r"(?:local_[0-9a-f]+|stack_[0-9a-f]+|return_address)"
@@ -522,13 +585,16 @@ def argument_check(funcs):
     return short
 
 
-def place_arguments(body, takes, machine):
+def place_arguments(body, takes, machine, registers=None):
     """Puts the arguments of each call in the registers the text says they
     are passed in. The argument after a mark is in the register the mark
     names and the ones after it in the registers that follow. The address
     of a result, passed first, is marked so or the callee's heading names
     its register first; the arguments after it start at the first
-    register."""
+    register. Where arguments also go on the stack, registers says by
+    entry how many registers each function's heading names: a call lists
+    that many first and then the words on the stack, which come after
+    every register in the array the call passes."""
     result = (machine.arguments.index(machine.result_address)
               if machine.result_address else None)
     starts = [m.start() for m in re.finditer(r"CALL[NP]_\(", body)]
@@ -543,6 +609,20 @@ def place_arguments(body, takes, machine):
                          body.startswith("CALLN_", start) and
                          int(callee.group(1), 16) in takes)
         placed, changed, restart = [parts[0]], False, False
+        if machine.stack:
+            # The registers the callee's heading names, in its order, then
+            # the words on the stack.
+            named = (registers or {}).get(
+                int(callee.group(1), 16), []) if callee is not None and \
+                body.startswith("CALLN_", start) else []
+            for index, part in enumerate(parts[1:]):
+                text = re.sub("^\x02\\d+\x02", "", part.strip())
+                if text:
+                    placed.append(" [%d] = (%s)" % (
+                        named[index] if index < len(named) else
+                        len(machine.arguments) + index - len(named), text))
+            body = body[:opened + 1] + ",".join(placed) + body[closed:]
+            continue
         for index, part in enumerate(parts[1:]):
             text = part.strip()
             mark = re.match("\x02(\\d+)\x02", text)
@@ -564,9 +644,13 @@ def place_arguments(body, takes, machine):
     return body
 
 
-def transform(f, names, imports, machine, slots, takes):
+def transform(f, names, imports, machine, slots, takes, registers=None):
     """The function as C, with f.facts and f.called filled in."""
     argregs = machine.arguments
+    # The slots a word passed on the stack is read from: right above the
+    # bytes a call leaves there.
+    passed = {"stack_%x" % (machine.pushed + n * machine.bits // 8)
+              for n in range(machine.stack)}
     strings = []
 
     def stash(m):
@@ -596,8 +680,9 @@ def transform(f, names, imports, machine, slots, takes):
 
     body = re.sub(r"^    (u?int\d+_t) (local_[0-9a-f]+);$", declared, body,
                   flags=re.M)
+    # A word passed on the stack is as wide as a register.
     for name in re.findall(r"\b%s\b" % SLOT, body):
-        slots.setdefault(name, "uint8_t")
+        slots.setdefault(name, "word_t" if name in passed else "uint8_t")
     body = re.sub(r"&(%s)\b" % SLOT, r"((word_t)(uintptr_t)&\1)", body)
     body = re.sub(r"&g_([0-9a-f]+)\b", r"AT_(0x\1ULL)", body)
     body = rewrite_calls_through_pointers(body)
@@ -636,7 +721,7 @@ def transform(f, names, imports, machine, slots, takes):
             pieces.append(tok)
             continue
         if tok in slots:
-            if not tok.startswith("local_"):
+            if not tok.startswith("local_") and tok not in passed:
                 facts["incoming"] += 1
             pieces.append(tok)
             continue
@@ -680,7 +765,7 @@ def transform(f, names, imports, machine, slots, takes):
                 clean = "IMPORT_"
             pieces.append(clean)
             continue
-        if clean == "__fs_base":
+        if clean in ("__fs_base", "__gs_base"):
             pass
         elif clean.startswith("__"):
             facts["special"] += 1
@@ -696,7 +781,7 @@ def transform(f, names, imports, machine, slots, takes):
 
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(\)", r"CALLN_(\1)", body)
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(", r"CALLN_(\1, ", body)
-    body = place_arguments(body, takes, machine)
+    body = place_arguments(body, takes, machine, registers)
     # A call that is not run passes nothing.
     body = re.sub("\x02\\d+\x02", "", body)
     # A jump to another function leaves with the registers as they are.
@@ -713,12 +798,15 @@ def transform(f, names, imports, machine, slots, takes):
                   body)
 
     head = ["uint64_t def_%x(%s)" % (
-        f.addr, ", ".join("word_t " + r for r in argregs)), "{"]
+        f.addr, ", ".join(["word_t " + r for r in argregs] +
+                          (["const word_t *stack_"] if machine.stack
+                           else []))), "{"]
     if "..." in f.params:
         facts["variadic"] += 1
     for param in f.params.split(","):
         name = param.strip().split(" ")[-1]
-        if name and name != "..." and name not in argregs:
+        if name and name != "..." and name not in argregs and \
+                name not in passed:
             facts["odd_parameter"] += 1
     for reg in sorted(regs - set(argregs)):
         kind = "word_t"
@@ -741,13 +829,17 @@ def transform(f, names, imports, machine, slots, takes):
             else:
                 where = "ESP_ + 0x%x" % offset
         head.append("#define %s (*(%s *)(%s))" % (name, kind, where))
-    if slots:
+    if slots or machine.stack:
         # The frame, with the stack pointer the function starts with as far
-        # off the stack's alignment as a call of the machine leaves it.
+        # off the stack's alignment as a call of the machine leaves it; the
+        # words passed on the stack lie right above it.
         head.insert(2, "    uint8_t frame_[0x2000] __attribute__((aligned(64)));"
                        " uint8_t *ESP_ = frame_ + 0x%x; "
                        "__builtin_memset(frame_, 0, sizeof frame_);"
-                    % (0x1c00 - machine.pushed))
+                    % (0x1c00 - machine.pushed) +
+                    (" __builtin_memcpy(ESP_ + %d, stack_, %d);" % (
+                        machine.pushed, machine.stack * machine.bits // 8)
+                     if machine.stack else ""))
         if deepest > 0x1b00:
             facts["deep_frame"] += 1
     tail = ["    return 0;", "}"] + ["#undef " + n for n in sorted(slots)]
@@ -797,6 +889,7 @@ uint64_t thread_block_(void);
 #define __second_result second_result_
 #define __float_result float_result_
 #define __fs_base thread_block_()
+#define __gs_base thread_block_()
 """
 
 HARNESS = r"""
@@ -826,7 +919,12 @@ uint64_t BASE_;
 int has_result_;
 #define ARENA_SIZE 0x4000
 #define RESULT_FD 3
-#define ARGUMENTS @ARGUMENTS@
+/* The registers that carry arguments, the words passed on the stack after
+   them where the convention passes any there, and both together: the
+   arguments of a call are an array of that many, registers first. */
+#define REGISTERS @REGISTERS@
+#define STACK_WORDS @STACK_WORDS@
+#define ARGUMENTS (REGISTERS + STACK_WORDS)
 static uint8_t *arena_, *pristine_;
 static sigjmp_buf env_;
 /* Why a run ended early: a fault, the end of its time, the routine that
@@ -964,14 +1062,20 @@ static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
   sigaddset(&timer, SIGALRM);
   sigprocmask(SIG_BLOCK, &timer, &before);
   uc_context_restore(uc_, fresh_);
-  for (int i = 0; i < ARGUMENTS; i++)
+  for (int i = 0; i < REGISTERS; i++)
     uc_reg_write(uc_, arguments_[i], &args[i]);
   used_from_ = stack_before_ = sp;
 #ifdef LINK_REGISTER
   uc_reg_write(uc_, LINK_REGISTER, &value);
 #else
-  sp -= 8;
-  memcpy((void *)sp, &value, 8);
+  /* The words passed on the stack lie above the address the code returns
+     to, which a call leaves at the stack pointer. */
+  for (int i = 0; i < STACK_WORDS; i++) {
+    const word_t passed = (word_t)args[REGISTERS + i];
+    memcpy((void *)(sp + i * sizeof passed), &passed, sizeof passed);
+  }
+  sp -= sizeof(word_t);
+  memcpy((void *)sp, &value, sizeof(word_t));
 #endif
   uc_reg_write(uc_, STACK_REGISTER, &sp);
   blocks_ = 0;
@@ -1050,6 +1154,9 @@ static void share_(uint64_t at, uint64_t size, uint32_t access) {
     exit(2);
   }
 }
+/* Where the image's first byte lies past BASE_: its link address where it
+   is mapped as linked, and zero otherwise. */
+static uint64_t IMAGE_LOW_;
 static void open_emulator(uint64_t image_size) {
   const uint32_t data = UC_PROT_READ | UC_PROT_WRITE;
   uc_hook hook;
@@ -1065,7 +1172,7 @@ static void open_emulator(uint64_t image_size) {
   place_(RETURN_AT, 0x1000);
   place_(CODE_STACK_AT, CODE_STACK_SIZE);
   place_(TEXT_STACK_AT, TEXT_STACK_SIZE);
-  share_(BASE_, image_size, UC_PROT_ALL);
+  share_(BASE_ + IMAGE_LOW_, image_size - IMAGE_LOW_, UC_PROT_ALL);
   share_(ARENA_AT, ARENA_SIZE, data);
   share_(THREAD_AT, THREAD_SIZE, data);
   share_(RETURN_AT, 0x1000, UC_PROT_READ | UC_PROT_EXEC);
@@ -1078,7 +1185,11 @@ static void open_emulator(uint64_t image_size) {
   }
   machine_setup_();
   thread = thread_block_();
+#ifdef THREAD_REGISTER
   uc_reg_write(uc_, THREAD_REGISTER, &thread);
+#else
+  (void)thread;
+#endif
   uc_context_save(uc_, fresh_);
 }
 
@@ -1197,13 +1308,24 @@ static uint64_t map_image(const char *path) {
   }
   Ehdr *eh = (Ehdr *)file;
   Phdr *ph = (Phdr *)(file + eh->e_phoff);
-  uint64_t top = 0;
-  for (int i = 0; i < eh->e_phnum; i++)
-    if (ph[i].p_type == PT_LOAD && ph[i].p_vaddr + ph[i].p_memsz > top)
+  uint64_t top = 0, low = ~0ULL;
+  for (int i = 0; i < eh->e_phnum; i++) {
+    if (ph[i].p_type != PT_LOAD) continue;
+    if (ph[i].p_vaddr + ph[i].p_memsz > top)
       top = ph[i].p_vaddr + ph[i].p_memsz;
+    if ((ph[i].p_vaddr & ~0xfffULL) < low) low = ph[i].p_vaddr & ~0xfffULL;
+  }
   top = (top + 0xfff) & ~0xfffULL;
 #ifdef EMULATED
-  uint8_t *base = place_(IMAGE_AT, top);
+  /* An executable linked for fixed addresses has them in its code: it is
+     mapped where it was linked. Anything else goes to the image's place. */
+  uint8_t *base = 0;
+  if (eh->e_type == ET_EXEC) {
+    place_(low, top - low);
+    IMAGE_LOW_ = low;
+  } else {
+    base = place_(IMAGE_AT, top);
+  }
 #else
   uint8_t *base = mmap(0, top, PROT_READ | PROT_WRITE | PROT_EXEC,
                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -1914,10 +2036,17 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
     count = len(machine.arguments)
     harness = HARNESS
     for key, value in (
-            ("ARGUMENTS", str(count)),
-            ("TEXT_PARAMETERS", ", ".join(["word_t"] * count)),
-            ("TEXT_ARGUMENTS", ", ".join("args[%d]" % n
-                                         for n in range(count))),
+            ("REGISTERS", str(count)),
+            ("STACK_WORDS", str(machine.stack)),
+            ("TEXT_PARAMETERS", ", ".join(
+                ["word_t"] * count +
+                (["const word_t *"] if machine.stack else []))),
+            ("TEXT_ARGUMENTS", ", ".join(
+                ["args[%d]" % n for n in range(count)] +
+                (["(const word_t[]){%s}" % ", ".join(
+                    "(word_t)args[%d]" % (count + n)
+                    for n in range(machine.stack))]
+                 if machine.stack else []))),
             ("MACHINE", machine.emulator or ""),
             ("RELATIVE", str(machine.relocations[0])),
             ("DATA_SLOT", str(machine.relocations[1])),
@@ -2032,7 +2161,14 @@ def main():
     takes = {f.addr for f in funcs if machine.result_address and
              f.params.split(",")[0].strip().split(" ")[-1] ==
              machine.result_address}
-    texts = [transform(f, names, imports, machine, slots, takes)
+    # The argument registers each function's heading names, by their
+    # place among the machine's.
+    registers = {f.addr: [machine.arguments.index(name) for name in
+                          (param.strip().split(" ")[-1]
+                           for param in f.params.split(","))
+                          if name in machine.arguments]
+                 for f in funcs}
+    texts = [transform(f, names, imports, machine, slots, takes, registers)
              for f in funcs]
     print("functions in the text: %d (%s)" % (len(funcs), machine.name))
 
