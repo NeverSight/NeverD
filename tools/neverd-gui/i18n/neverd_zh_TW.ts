@@ -2407,8 +2407,8 @@ Double-click to go to the declaration.</source>
         <translation>快速虛擬碼略去了此函式：%1。正在顯示完整反編譯。</translation>
     </message>
     <message>
-        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
-        <translation>供閱讀的快速虛擬碼，所有函式一次即可就緒。關閉後顯示完整反編譯，可復原型別和名稱並支援編輯。</translation>
+        <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>供閱讀的快速虛擬碼，所有函式一次即可就緒，但不如完整反編譯準確；完整反編譯可復原型別和名稱並支援編輯。</translation>
     </message>
     <message>
         <source>Fast pseudocode does not read this program: %1</source>

@@ -65,4 +65,6 @@ NeverD additions from the pseudocode window's Fast toggle on 2026-12-01: a
 mode that makes a view another way is a toggle beside the view's selector,
 one for every window, and says what made the content, why an item fell back
 and why an input cannot have it. The profile's "Workbench chrome" section
-records NeverD's values for that toggle.
+records NeverD's values for that toggle. The rule that a control holding a view, such as a padlock, stands at the
+end of the view's row, and that a less exact mode starts off, came the same
+night from the user's look at that window.

@@ -73,9 +73,6 @@ class AnalysisSectionTests final : public QObject {
   Q_OBJECT
 private slots:
   void initTestCase() {
-    // The workbench starts with fast pseudocode; these tests read the full
-    // decompilation.
-    SourceDefaults::instance().setFast(false);
     QStandardPaths::setTestModeEnabled(true);
     QCoreApplication::setOrganizationName(QStringLiteral("NeverDTests"));
     QCoreApplication::setApplicationName(QStringLiteral("AnalysisSections"));

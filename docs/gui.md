@@ -622,20 +622,21 @@ global's `neverd.image` line names the symbol as the listing does
 double-clicking it goes to the function. A name an image spells with control
 characters, and that no scheme reads, is never copied into a comment.
 
-The pseudocode window starts with **Fast** on, beside its representation
-selector: the fast decompile route's text, which the engine writes for every
-function of the program in one run when the first function is shown, so each
-function after that opens at once. It is for reading: it reads no analysis of
-the function, and its names, types and edits are the full decompilation's, as
-are the window's transformations, which stay hidden while Fast is on; an edit
-of a local name or a number taken from the fast text is refused, and Ctrl+F5
-still writes the full decompilation. The line of each statement leads to its
-instruction, and the status line says that the text is fast pseudocode.
-Renaming a function renames it in the fast text too. Turn **Fast** off for
-the full decompilation of the function shown; the mode is one for every
-pseudocode window and lasts until the workbench closes. What each start
-begins with is **Options > General > Start in fast pseudocode**, on unless
-turned off there.
+Beside its representation selector the pseudocode window has a **Fast**
+toggle, off when the workbench starts: on, the window shows the fast
+decompile route's text, which the engine writes for every function of the
+program in one run when the first function is shown, so each function after
+that opens at once. It is for reading and less exact than the full
+decompilation: it reads no analysis of the function, and its names, types
+and edits are the full decompilation's, as are the window's transformations,
+which stay hidden while Fast is on; an edit of a local name or a number taken
+from the fast text is refused, and Ctrl+F5 still writes the full
+decompilation. The line of each statement leads to its instruction, and the
+status line says that the text is fast pseudocode. Renaming a function
+renames it in the fast text too. The mode is one for every pseudocode window
+and lasts until the workbench closes; **Options > General > Start in fast
+pseudocode** makes every start begin with it on. The padlock that keeps the
+window on its function stands at the end of the row.
 A function the fast route leaves out shows its full decompilation, and the
 status line says why the fast route left it out. For a program the fast
 route does not read, the toggle cannot act and its tooltip says why; the

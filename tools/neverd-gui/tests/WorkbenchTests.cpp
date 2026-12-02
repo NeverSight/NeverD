@@ -5267,10 +5267,11 @@ private slots:
     QTRY_VERIFY(!dialog);
   }
 
-  void pseudocodeStartsFastAndItsToggleShowsTheFullDecompilation() {
-    // Every start of the workbench begins with fast pseudocode.
-    QVERIFY(startedFast_);
-    SourceDefaults::instance().setFast(true);
+  void pseudocodeStartsFullAndItsFastToggleShowsFastPseudocode() {
+    // Every start of the workbench begins with the full decompilation: the
+    // fast text is less exact, so it waits for the toggle or for Options.
+    QVERIFY(!startedFast_);
+    QVERIFY(!SourceDefaults::instance().fast());
     const QScopeGuard full([] { SourceDefaults::instance().setFast(false); });
     QTemporaryDir directory;
     Workbench bench;
@@ -5285,22 +5286,42 @@ private slots:
     QVERIFY(view);
     auto *fast = view->findChild<QToolButton *>(QStringLiteral("codeFastMode"));
     QVERIFY(fast);
-    QTRY_VERIFY(view->text()->complete());
-    // The window is still the pseudocode window; what it shows is the fast
-    // text, said so on its status line, with its toggle on.
-    QCOMPARE(view->representation(), QStringLiteral("source"));
-    QCOMPARE(view->shownRepresentation(), QStringLiteral("fast"));
-    QCOMPARE(view->text()->representation(), QStringLiteral("fast"));
-    QVERIFY(view->text()->allText().contains(QStringLiteral("return 7;")));
-    QVERIFY(view->text()->status().startsWith(
-        QStringLiteral("Fast pseudocode, for reading")));
-    QVERIFY(fast->isVisible());
-    QVERIFY(fast->isChecked());
-    QVERIFY(fast->isEnabled());
     auto *optimization =
         view->findChild<QToolButton *>(QStringLiteral("sourceOptimization"));
     QVERIFY(optimization);
-    QVERIFY(!optimization->isVisible());
+    auto *lock = view->findChild<QToolButton *>(QStringLiteral("codeLock"));
+    QVERIFY(lock);
+    QTRY_VERIFY(view->text()->complete());
+    QCOMPARE(view->text()->representation(), QStringLiteral("source"));
+    QCOMPARE(view->shownRepresentation(), QStringLiteral("source"));
+    QVERIFY(!view->text()->allText().contains(QStringLiteral("return 7;")));
+    QVERIFY(fast->isVisible());
+    QVERIFY(fast->isEnabled());
+    QVERIFY(!fast->isChecked());
+    QTRY_VERIFY(optimization->isVisible());
+    // The padlock stands apart at the row's end, after the toggle and the
+    // transformations.
+    QTRY_VERIFY(lock->geometry().left() > optimization->geometry().right() &&
+                lock->geometry().left() > fast->geometry().right());
+    QVERIFY(lock->parentWidget()->width() - lock->geometry().right() < 16);
+    // The toggle's fill keeps clear of the selector's field.
+    auto *selector = view->findChild<QComboBox *>();
+    QVERIFY(selector);
+    QVERIFY(fast->geometry().left() - selector->geometry().right() >
+            ::neverd::limits::gui_config::kCodeViewSelectorGap);
+    // On, the window is still the pseudocode window; what it shows is the
+    // fast text, said so on its status line, with its toggle on.
+    fast->click();
+    QVERIFY(SourceDefaults::instance().fast());
+    QTRY_VERIFY(view->text()->complete() &&
+                view->text()->representation() == QLatin1String("fast"));
+    QCOMPARE(view->representation(), QStringLiteral("source"));
+    QCOMPARE(view->shownRepresentation(), QStringLiteral("fast"));
+    QVERIFY(view->text()->allText().contains(QStringLiteral("return 7;")));
+    QVERIFY(view->text()->status().startsWith(
+        QStringLiteral("Fast pseudocode, for reading")));
+    QVERIFY(fast->isChecked());
+    QTRY_VERIFY(!optimization->isVisible());
     // The line of a statement leads to its instruction.
     view->text()->setCursorLine(3);
     QCOMPARE(view->text()->currentAddress(), std::optional<Address>(Base + 3));
@@ -5310,16 +5331,15 @@ private slots:
     const auto target = view->text()->renameTarget();
     QVERIFY(target);
     QCOMPARE(target->value("query").toString(), QStringLiteral("function_0"));
-    // Off, the window shows the full decompilation of the same function,
-    // and its transformations.
+    // Off again, the full decompilation of the same function comes back,
+    // with its transformations.
     fast->click();
     QVERIFY(!SourceDefaults::instance().fast());
     QTRY_VERIFY(view->text()->complete() &&
                 view->text()->representation() == QLatin1String("source"));
     QVERIFY(!view->text()->allText().contains(QStringLiteral("return 7;")));
-    QCOMPARE(view->shownRepresentation(), QStringLiteral("source"));
     QTRY_VERIFY(optimization->isVisible());
-    // On again, the fast text comes back; an IR is no place for the toggle.
+    // An IR is no place for the toggle.
     fast->click();
     QTRY_VERIFY(view->text()->complete() &&
                 view->text()->representation() == QLatin1String("fast"));
@@ -5329,14 +5349,14 @@ private slots:
   }
 
   void optionsSayWhetherEachStartIsFast() {
-    // Each start begins as Options > General says, fast unless it says
-    // otherwise; a window's toggle changes the mode for the session alone.
-    QVERIFY(SourceDefaults::startsFast());
+    // Each start begins as Options > General says, with the full
+    // decompilation unless it says otherwise; a window's toggle changes the
+    // mode for the session alone.
+    QVERIFY(!SourceDefaults::startsFast());
     const QScopeGuard forget([] {
       QSettings().remove(settings::FastPseudocode);
       SourceDefaults::instance().setFast(false);
     });
-    SourceDefaults::instance().setFast(true);
     Workbench bench;
     bool shownOn = false;
     QTimer dialogProbe;
@@ -5360,21 +5380,21 @@ private slots:
       dialogProbe.start(10);
       bench.action(ActionId::OptionsGeneral)->trigger();
     };
-    answer(false);
-    QVERIFY(shownOn);
-    QVERIFY(!QSettings().value(settings::FastPseudocode).toBool());
-    QVERIFY(!SourceDefaults::startsFast());
-    QVERIFY(!SourceDefaults::instance().fast());
-    // The toggle leaves the starts to come as they were.
-    SourceDefaults::instance().setFast(true);
-    QVERIFY(!SourceDefaults::startsFast());
-    // An answer that changes nothing leaves the session's mode alone.
-    answer(false);
-    QVERIFY(!shownOn);
-    QVERIFY(SourceDefaults::instance().fast());
     answer(true);
+    QVERIFY(!shownOn);
+    QVERIFY(QSettings().value(settings::FastPseudocode).toBool());
     QVERIFY(SourceDefaults::startsFast());
     QVERIFY(SourceDefaults::instance().fast());
+    // The toggle leaves the starts to come as they were.
+    SourceDefaults::instance().setFast(false);
+    QVERIFY(SourceDefaults::startsFast());
+    // An answer that changes nothing leaves the session's mode alone.
+    answer(true);
+    QVERIFY(shownOn);
+    QVERIFY(!SourceDefaults::instance().fast());
+    answer(false);
+    QVERIFY(!SourceDefaults::startsFast());
+    QVERIFY(!SourceDefaults::instance().fast());
   }
 
   void fastPseudocodeGivesWayWhereItHasNoText() {
@@ -14195,11 +14215,8 @@ private slots:
     // A test binary is no workbench to start again: what replaces a program
     // does so here, and the test of the new instance turns this back on.
     QSettings().setValue(settings::OpenInNewInstance, false);
-    // The workbench starts with fast pseudocode, which these tests see as it
-    // starts; the rest read the full decompilation, whose names, types and
-    // edits they test, and the tests of fast pseudocode turn it on.
+    // How the workbench starts, before a test of fast pseudocode turns it on.
     startedFast_ = SourceDefaults::instance().fast();
-    SourceDefaults::instance().setFast(false);
     configureDocking();
     WindowFrame::frameDialogs(*qApp);
     if (privateWayland()) {

@@ -487,7 +487,7 @@ void SourceDefaults::setSymbolic(bool enabled) {
 SourceDefaults::SourceDefaults() : fast_(startsFast()) {}
 
 bool SourceDefaults::startsFast() {
-  return QSettings().value(settings::FastPseudocode, true).toBool();
+  return QSettings().value(settings::FastPseudocode, false).toBool();
 }
 
 void SourceDefaults::setStartsFast(bool enabled) {
@@ -3827,9 +3827,11 @@ CodeView::CodeView(Session &session, const QString &representation,
   selector_->addItem(QString(), representation);
   updateRepresentations();
   bar->addWidget(selector_);
-  // Fast pseudocode in place of Pseudocode and C: each start begins as
-  // Options > General says, the toggle's quiet fill marks it while it is
-  // on, and a representation it does not apply to hides the toggle.
+  bar->addSpacing(::neverd::limits::gui_config::kCodeViewSelectorGap);
+  // Fast pseudocode in place of Pseudocode and C, off unless Options >
+  // General starts with it: the fast text is less exact than the full
+  // decompilation. The toggle's quiet fill marks it while it is on, and a
+  // representation it does not apply to hides the toggle.
   fast_->setObjectName(QStringLiteral("codeFastMode"));
   fast_->setCheckable(true);
   fast_->setAutoRaise(true);
@@ -3858,7 +3860,7 @@ CodeView::CodeView(Session &session, const QString &representation,
         icon(locked ? QStringLiteral("lock") : QStringLiteral("lock_open")));
   });
   lock_->setToolTip(tr("Keep this function while the disassembly moves on"));
-  bar->addWidget(lock_);
+  lock_->setObjectName(QStringLiteral("codeLock"));
   optimize_->setObjectName(QStringLiteral("sourceOptimization"));
   optimize_->setAutoRaise(true);
   optimize_->setIcon(icon(QStringLiteral("source_optimize")));
@@ -3875,6 +3877,9 @@ CodeView::CodeView(Session &session, const QString &representation,
           });
   bar->addWidget(optimize_);
   bar->addStretch(1);
+  // The padlock holds the window on its function; it stands apart at the
+  // row's end, after the controls that change what the window shows.
+  bar->addWidget(lock_);
   makeRowShrinkable(*barRow);
   layout->addWidget(barRow);
   layout->addWidget(text_, 1);
@@ -4165,7 +4170,7 @@ void CodeView::updateStatus() {
   fast_->setToolTip(
       fastReads_
           ? tr("Fast pseudocode for reading, ready for every function at "
-               "once. Turn it off for the full decompilation, which "
+               "once but less exact than the full decompilation, which "
                "recovers types and names and takes edits.")
           : tr("Fast pseudocode does not read this program: %1")
                 .arg(fastRefusal_));

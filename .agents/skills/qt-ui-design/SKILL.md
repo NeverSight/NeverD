@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.17"
+  version: "1.18"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Section 1.10: a mode that makes a view another way is a toggle beside the view's selector, one for every window of that kind and lasting for the session, with the start's default in the settings; an item the mode cannot make falls back with its reason on the status line, an input it cannot read disables the toggle with the reason in its tooltip, and an edit carries the text shown"
+  changelog: "Section 1.10: a control that holds a view on its subject, such as a padlock, stands at the end of the view's row, apart from the toggles and menus that change what the view shows; a mode whose result is less exact starts off and says its cost where it is turned on"
 ---
 # Qt UI Design
 
@@ -365,6 +365,9 @@ A mode that makes the same view another way, such as a quick rough version of a 
 - Where the mode has no result for one item, show the full form and say why on the status line, and leave the toggle as it was set: the mode is the person's choice, the gap is the item's. The next item that has a result shows it in the mode again.
 - Where the mode cannot apply to the whole input, keep the toggle in place, disabled, with its tooltip saying why. Hiding it would move the row's controls between inputs.
 - Hide by mode the commands that only the full form takes (transformations, options of its maker), so the row shows what can act on what is shown.
+- Start a mode whose result is less exact than the full form off, and say the cost where it is turned on (the toggle's tooltip, the setting's line). A quick result people mistake for the exact one costs more than the wait it saves.
+
+**Keep a control that holds the view apart from the ones that change it.** A control that keeps the view on its subject while the rest of the window moves on, such as a padlock, stands at the end of the row, after the stretch, as a window's own controls stand at the end of its title bar. Between a mode toggle and a menu of transformations it reads as one more of them, and three small controls side by side crowd the row.
 
 **Let edits follow the text on screen.** An edit taken from a line or a word of the view (a rename, a comment, a patch) carries the kind of text it was taken from, not the window's identity, so a target found in one text is never applied to a line of the other. Where only the full form takes the edit, the edit is refused by name rather than guessed.
 
@@ -508,7 +511,7 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Conversation windows: is the window two columns parted by fill, without a title band or an idle status bar; do rows, cards and the composer step up in corner size; is there a type scale with one large line on an empty page; is the conversation one centered column that shows who spoke by position; and does the open row take a quiet fill so the accent stays on the main button?
 - [ ] Kept lists: can every project or recent entry be removed from its own menu; does the confirmation say what stays and how it comes back; and does an entry whose folder is gone stay listed with its reason, a retry and the same removal, instead of an error at every start?
 - [ ] Foreign text: is every label that shows a name, a path, a symbol or generated text in the plain format, is that checked in CI, and does a window that needs no network have an engine without one?
-- [ ] Modes: is a mode that makes a view another way a toggle beside the view's selector, one for every window of that kind; does the status line say what made the content and why an item fell back; is the toggle disabled with its reason where the input cannot have the mode; and does every edit carry the kind of text it was taken from?
+- [ ] Modes: is a mode that makes a view another way a toggle beside the view's selector, one for every window of that kind, off at start where its result is less exact; does the status line say what made the content and why an item fell back; is the toggle disabled with its reason where the input cannot have the mode; does every edit carry the kind of text it was taken from; and does a padlock or other control that holds the view stand at the row's end, apart from the toggles?
 - [ ] AI features: are latency patterns, uncertainty, and consent handled per section 3?
 ---
 

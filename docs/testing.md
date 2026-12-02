@@ -16055,9 +16055,11 @@ representation of `neverd_ir_view_json` (`*FastView*`): a statement's line
 anchored to its instruction, a function left out paged as its note with the
 reason, the text kept through the default pipeline's analysis and selection
 of a function, and read again after a rename and a byte patch. The
-workbench's `pseudocodeStartsFastAndItsToggleShowsTheFullDecompilation` and
+workbench's `pseudocodeStartsFullAndItsFastToggleShowsFastPseudocode`,
+`optionsSayWhetherEachStartIsFast` and
 `fastPseudocodeGivesWayWhereItHasNoText` check the pseudocode window's Fast
-toggle against the fixture engine's `fast-*.bin` programs. On the AArch64 image it
+toggle, its start setting and the padlock at the row's end against the
+fixture engine's `fast-*.bin` programs. On the AArch64 image it
 asserts what differs there: a return through the link register, a signed and
 saved link register that is left out, a load and a store addressed by two
 registers, the address of a result passed in its own register, a stack

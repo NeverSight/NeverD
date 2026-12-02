@@ -2412,8 +2412,8 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>El pseudocódigo rápido omite esta función: %1. Se muestra la descompilación completa.</translation>
     </message>
     <message>
-        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
-        <translation>Pseudocódigo rápido para leer, listo para todas las funciones a la vez. Desactívelo para la descompilación completa, que recupera tipos y nombres y admite ediciones.</translation>
+        <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>Pseudocódigo rápido para leer, listo para todas las funciones a la vez pero menos exacto que la descompilación completa, que recupera tipos y nombres y admite ediciones.</translation>
     </message>
     <message>
         <source>Fast pseudocode does not read this program: %1</source>

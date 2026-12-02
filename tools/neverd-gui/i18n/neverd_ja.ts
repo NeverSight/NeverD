@@ -2407,8 +2407,8 @@ Double-click to go to the declaration.</source>
         <translation>高速疑似コードはこの関数を除外しています: %1。完全な逆コンパイル結果を表示しています。</translation>
     </message>
     <message>
-        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
-        <translation>読むための高速疑似コードで、すべての関数が一度に用意されます。オフにすると完全な逆コンパイルになり、型と名前を復元し、編集できます。</translation>
+        <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>読むための高速疑似コードで、すべての関数が一度に用意されますが、完全な逆コンパイルほど正確ではありません。完全な逆コンパイルは型と名前を復元し、編集できます。</translation>
     </message>
     <message>
         <source>Fast pseudocode does not read this program: %1</source>

@@ -127,6 +127,10 @@ inline constexpr QMargins kChooserViewFilterMargins{6, 4, 6, 0};
 
 // tools/neverd-gui/app/CodeView.cpp
 inline constexpr int kCodeViewMargin = 6;
+/// Between the representation selector and the Fast toggle: the toggle's
+/// checked fill keeps clear of the selector's field, a step of the 4-pixel
+/// scale.
+inline constexpr int kCodeViewSelectorGap = 4;
 
 // tools/neverd-gui/app/Docking.cpp
 // Docked windows are one hairline apart.  A separator's grab area spreads

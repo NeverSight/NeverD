@@ -2417,8 +2417,8 @@ Double-click to go to the declaration.</source>
         <translation>Быстрый псевдокод пропускает эту функцию: %1. Показана полная декомпиляция.</translation>
     </message>
     <message>
-        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
-        <translation>Быстрый псевдокод для чтения, готовый сразу для всех функций. Выключите его, чтобы получить полную декомпиляцию, которая восстанавливает типы и имена и допускает правку.</translation>
+        <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>Быстрый псевдокод для чтения, готовый сразу для всех функций, но менее точный, чем полная декомпиляция, которая восстанавливает типы и имена и допускает правку.</translation>
     </message>
     <message>
         <source>Fast pseudocode does not read this program: %1</source>
