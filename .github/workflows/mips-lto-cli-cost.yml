@@ -1,0 +1,125 @@
+name: MIPS whole-file CLI release comparison
+on:
+  push:
+    branches: [codex/mips-native-archive-worker-cost]
+    paths:
+      - .github/scripts/mips-lto-cli-cost/**
+      - .github/workflows/mips-lto-cli-cost.yml
+permissions:
+  contents: read
+env:
+  LLVM_REV: 57cbd6a13f0d5a926416ad79ba38318bc2498637
+  LLVM_CANDIDATE: 76f4fac4781bfba671631ffabcb21ccd9bd58125
+  NEVERD_SOURCE: 42f94afc4778c2e483d2ef34b4fc0127e1ca5d18
+  SCCACHE_GHA_ENABLED: 'true'
+jobs:
+  compare:
+    name: Compare both public relink modes on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/mips-archive-cost
+            .github/scripts/mips-lto-phases
+            .github/scripts/mips-lto-cli-cost
+            .github/scripts/mips-lto-cost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/llvm-project
+          ref: ${{ env.LLVM_CANDIDATE }}
+          fetch-depth: 2
+          path: fork
+          persist-credentials: false
+          sparse-checkout: |
+            cmake
+            llvm
+            lld
+            libunwind/include
+            third-party
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: ${{ env.NEVERD_SOURCE }}
+          path: consumer
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Install Linux build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build clang-18 lld-18 g++-14 qemu-user
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+      - name: Build the native Release LLD from the published fork revision
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: |
+          set -euo pipefail
+          test "$(git -C fork rev-parse HEAD)" = "$LLVM_CANDIDATE"
+          test "$(git -C fork rev-parse HEAD^)" = "$LLVM_REV"
+          git -C fork checkout --detach "$LLVM_REV"
+          git -C fork remote set-url origin https://github.com/NeverSight/llvm-project
+          cmake -S fork/llvm -B linker -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=Mips -DLLVM_FORCE_VC_REVISION="$LLVM_REV" \
+            -DLLVM_FORCE_VC_REPOSITORY=https://github.com/NeverSight/llvm-project \
+            -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ASSERTIONS=ON \
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+            -DLLVM_PARALLEL_LINK_JOBS=1 -DLLVM_USE_LINKER=lld
+          cmake --build linker --parallel 4 --target lld
+          mkdir old
+          cp -L "linker/bin/ld.lld" "old/ld.lld"
+          "old/ld.lld" --version | tee old/version.txt
+          grep -F "$LLVM_REV" old/version.txt
+      - name: Rebuild just the affected sources at the corrected fork revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C fork checkout --detach "$LLVM_CANDIDATE"
+          test "$(git -C fork rev-parse HEAD)" = "$LLVM_CANDIDATE"
+          cmake -S fork/llvm -B linker -DLLVM_FORCE_VC_REVISION="$LLVM_CANDIDATE"
+          cmake --build linker --parallel 4 --target lld
+          "linker/bin/ld.lld" --version | tee linker/version.txt
+          grep -F "$LLVM_CANDIDATE" linker/version.txt
+      - name: Build the pinned NeverD Release CLI using the published SDK
+        working-directory: consumer
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$NEVERD_SOURCE"
+          test "$(git rev-parse HEAD:third_party/llvm-project)" = "$LLVM_REV"
+          git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
+          cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_CPU_EMULATION=OFF \
+            -DNEVERD_ENABLE_WEB_ANALYSIS=OFF '-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14' \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+          python scripts/build.py build-check --config Release --parallel 4 --target neverd
+          test -x build-check/bin/neverd
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          cache=Path("build-check/CMakeCache.txt").read_text().splitlines()
+          llvm=Path(next(row.split("=",1)[1] for row in cache if row.startswith("LLVM_DIR:PATH=")))
+          assert "llvm_commit: "+os.environ["LLVM_REV"] in (llvm.parents[2]/"BUILDINFO.txt").read_text()
+          PY
+      - name: Compare retained and rebuilt producer inputs through section and inplace
+        run: |
+          python .github/scripts/mips-lto-cli-cost/compare.py --cli consumer/build-check/bin/neverd \
+            --baseline old/ld.lld --candidate linker/bin/ld.lld --output results
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mips-whole-cli-cost-linux
+          path: results/*.json
+          if-no-files-found: error
