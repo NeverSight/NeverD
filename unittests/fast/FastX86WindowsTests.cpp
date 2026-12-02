@@ -22,6 +22,9 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/loader/ExceptionFunction.h"
+#include "neverd/loader/LanguageEHRegistration.h"
+
 #include <cstdint>
 #include <iterator>
 #include <string>
@@ -399,6 +402,69 @@ TEST(FastX86Windows, FollowsWhatAJumpThroughAnImportsSlotTakesOff) {
   EXPECT_NE(
       functionText(Text, "calls_stub_mystery").find("v1 = nd_mystery(9);"),
       std::string::npos)
+      << Text;
+}
+
+// A function of 32-bit structured exception handling, at 0x401000, whose
+// __finally body the function calls itself on its way out, as MSVC writes
+// it, and which the scope table names too, beside a filter of another scope
+// whose __except body lies past the function:
+//
+//   f_finally: push ebp; mov ebp, esp; push 1; call g; add esp, 4;
+//              call fin; mov esp, ebp; pop ebp; ret
+//   fin:       mov eax, 7; ret
+//   flt:       mov eax, 1; ret
+//   g:         ret
+constexpr uint8_t FinallyCode[] = {
+    0x55, 0x89, 0xe5, 0x6a, 0x01, 0xe8, 0x18, 0x00, 0x00, 0x00, 0x83, 0xc4,
+    0x04, 0xe8, 0x04, 0x00, 0x00, 0x00, 0x89, 0xec, 0x5d, 0xc3, 0xb8, 0x07,
+    0x00, 0x00, 0x00, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0xc3,
+};
+constexpr va_t FinallyFunction = 0x401000, FinallyBody = 0x401016,
+               FinallyFilter = 0x40101c, FinallyCallee = 0x401022;
+
+std::string decompileFinally() {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.Entry = FinallyFunction;
+  fasttest::mapBytes(Image, ".text", FinallyFunction,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(FinallyCode), std::end(FinallyCode));
+  ExceptionFunction Unwind;
+  Unwind.CodeRange = {FinallyFunction, FinallyCallee};
+  RegistrationChainInfo Chain;
+  RegistrationScopeRecord Scope;
+  Scope.EnclosingLevel = -2;
+  Scope.HandlerVA = FinallyBody;
+  Scope.IsFinally = true;
+  Chain.Scopes.push_back(Scope);
+  RegistrationScopeRecord Filtered;
+  Filtered.EnclosingLevel = -2;
+  Filtered.FilterVA = FinallyFilter;
+  Filtered.HandlerVA = FinallyCallee;
+  Chain.Scopes.push_back(Filtered);
+  Unwind.Registration = Chain;
+  Image.ExceptionMetadata.Functions.push_back(Unwind);
+  Image.ExceptionMetadata.rebuildIndex();
+  return fasttest::decompile(Image, {{FinallyFunction, "f_finally"},
+                                     {FinallyBody, "fin"},
+                                     {FinallyCallee, "g"}});
+}
+
+// A __finally body, and a filter, are routines the runtime calls, and the
+// function itself for a __finally, that return to their caller: no path of
+// the function's own goes through them, though they lie among its code.
+TEST(FastX86Windows, ReadsA32BitFinallyBodyAsARoutineOfItsOwn) {
+  const std::string Text = decompileFinally();
+  EXPECT_FALSE(leftOut(Text, "f_finally")) << Text;
+  const std::string Function = functionText(Text, "f_finally");
+  EXPECT_NE(Function.find("uint32_t v1 = fin();\n    return v1;"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(functionText(Text, "fin").find("return 7;"), std::string::npos)
       << Text;
 }
 

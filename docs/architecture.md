@@ -15871,7 +15871,12 @@ function never returns when no path of it reaches a return, a jump to
 something that may return, or a computed jump it does not know; nor when
 every such path runs through a call of the function itself, since each
 return would then need an earlier one. A path that unwinding enters counts
-from where it enters. The second pass reads each function with those facts
+from where it enters: each place the loader's exception tables name inside
+the function, but a 32-bit SEH scope's filter and `__finally` body, which
+lie among the function's code but are routines the runtime, and for a
+`__finally` the function itself, calls and that return to their caller. An
+`__except` body puts back its stack pointer from the frame, which the route
+does not follow, so a function with one is left out for that. The second pass reads each function with those facts
 and writes its text.
 
 The route refuses instead of guessing. A function with an instruction that

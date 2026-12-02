@@ -16187,7 +16187,10 @@ that meet and from a loop, through an import's slot, a stub and a pointer;
 and the functions left out where nothing places the stack pointer after
 such a call, as a jump or a run into another function's entry does not,
 where the calls would have to take off less than nothing, and where a call
-reaches a routine that returns with the stack pointer moved.
+reaches a routine that returns with the stack pointer moved; and a function
+of 32-bit structured exception handling whose `__finally` body, which it
+calls itself, and a filter lie among its code, read without walking either
+as a path of its own.
 `FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add and a conversion that rounds toward zero read as C's

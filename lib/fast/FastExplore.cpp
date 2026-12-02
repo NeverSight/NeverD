@@ -19,8 +19,10 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
+#include "neverd/loader/LanguageEHRegistration.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
@@ -296,8 +298,23 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   if (!Unwind || Unwind->Kind != RuntimeFunctionKind::Primary)
     Unwind = Image.ExceptionMetadata.findFunction(Entry);
   if (Unwind) {
+    // A 32-bit SEH scope's filter and its __finally body lie among the
+    // function's code but are routines the runtime, and for a __finally the
+    // function itself, calls and that return to it: no path of the
+    // function's goes through them. An __except body takes the function's
+    // own paths on once unwinding has put back its stack pointer.
+    llvm::SmallVector<va_t, 4> Routines;
+    if (Unwind->Registration)
+      for (const RegistrationScopeRecord &Scope :
+           Unwind->Registration->Scopes) {
+        if (Scope.FilterVA)
+          Routines.push_back(Scope.FilterVA);
+        if (Scope.IsFinally)
+          Routines.push_back(Scope.HandlerVA);
+      }
     visitExceptionEntryPoints(*Unwind, [&](va_t Address, ExceptionEntryKind) {
-      Function.ExceptionEntries.push_back(Address);
+      if (!llvm::is_contained(Routines, Address))
+        Function.ExceptionEntries.push_back(Address);
     });
     llvm::sort(Function.ExceptionEntries);
     Function.ExceptionEntries.erase(
