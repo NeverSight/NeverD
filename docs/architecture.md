@@ -14135,7 +14135,12 @@ and every argument register below it, parameters of `termsig_handler`,
 `sh_chkwrite` and their callers, which then passed unknown registers.
 `summarizeIncomingStackReads` records each such store whose slot is the same
 whenever its block runs, then, once the stack offsets are final, runs every
-block again to gather what may read the slot: a load that overlaps it, a call
+block again to gather what may read the slot: a load that overlaps it, unless
+nothing reads what it loads before the block returns (GCC pops the alignment
+slot into a dead register just before it returns, `pop %rdx` or `pop %rax`
+where it returns no value: lua's `save` pushed RDX and popped it into RAX,
+which made RDX its parameter and the lexer's whole call chain pass RDX and
+RCX), a call
 made while the stack pointer is inexact, and each call made while the slot lies
 at or above the stack pointer, with the routine whose stack-argument count
 bounds that call's reads (`stackArgumentReader`: the callee, an import's stub

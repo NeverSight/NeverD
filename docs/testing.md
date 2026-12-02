@@ -9769,11 +9769,15 @@ function, beside another caller that tests its integer.
 header library as the debug context: a wrapper's double whose only reader
 is `sin` must be its result, with no trap and no zero for the call.
 `AnAlignmentPushReadsNoArgumentItsSlotHides` requires a GCC alignment push
-of R8 to leave R8 no parameter, beside pushes that must keep it: popped back;
-addressed through a call operand, a store, an exchange, R10 or a return; read
+of R8 to leave R8 no parameter, also where the slot is popped back into R8
+just before the return, beside pushes that must keep it: addressed through
+a call operand, a store, an exchange, R10 or a return; read
 by a callee as its first stack argument, also on a longer path that a single
 pass over the blocks meets after the call; made at either of two depths; and
 seen by a call made at either of two depths.
+`AnAlignmentSlotPoppedBeforeReturningReadsNothing` pushes RDX for alignment
+and pops the slot into RAX before returning, then calls that from a function
+that pushes RCX and pops it into RDX: neither takes the pushed register.
 `APushedArgumentReachesOnlyAnImportThatMayReadIt` drops a push before `kill`,
 whose prototype takes no stack argument, and keeps one that `printf` may read
 as its eighth argument. `CallRegisterUnread.APushedArgumentIsReadWhereACallMayReadItsSlot`

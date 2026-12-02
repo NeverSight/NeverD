@@ -3685,8 +3685,10 @@ TEST(SysVCallContract, AnAlignmentPushReadsNoArgumentItsSlotHides) {
   // aligned pushes R8 to keep its stack aligned for the call and drops the
   // slot after it, as GCC does: nothing reads the slot, so R8 is no
   // parameter, and neither are RSI..RCX, which only R8's position made ones.
-  // Each other function's slot may be read, so R8 stays its parameter:
-  // popped pops it back; escaped hands its address to sink, stored writes
+  // popped pops it back into R8 just before it returns, where nothing reads
+  // it, so R8 is none of its parameters either.  Each other function's slot
+  // may be read, so R8 stays its parameter: escaped hands its address to
+  // sink, stored writes
   // it through RDI, xchged swaps it into memory, chained passes it to viar10
   // in R10 and returned returns it; stacked and ordered call seven, which
   // reads the slot as its first stack argument.  ordered pushes on its
@@ -3826,7 +3828,7 @@ TEST(SysVCallContract, AnAlignmentPushReadsNoArgumentItsSlotHides) {
             ViaR10, Chained, Ordered, Merged, Joined, Returned, Xchged});
   // A function that reads only R8 declares just it.
   EXPECT_EQ(declaredParameters(Source, "aligned"), 1u) << Source;
-  EXPECT_EQ(declaredParameters(Source, "popped"), 5u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "popped"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "escaped"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "stacked"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "stored"), 5u) << Source;
@@ -3836,6 +3838,34 @@ TEST(SysVCallContract, AnAlignmentPushReadsNoArgumentItsSlotHides) {
   EXPECT_EQ(declaredParameters(Source, "joined"), 5u) << Source;
   EXPECT_EQ(declaredParameters(Source, "returned"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "xchged"), 5u) << Source;
+}
+
+TEST(SysVCallContract, AnAlignmentSlotPoppedBeforeReturningReadsNothing) {
+  // save(ls, c) pushes RDX to align its call to helper and pops the slot
+  // into RAX before it returns, as GCC does where it returns no value (lua's
+  // `save`): the popped value goes nowhere, so save neither returns RDX nor
+  // takes it.  outer(ls, c) calls save between a push of RCX and a pop of
+  // that slot into RDX, and takes only what it passes on.
+  constexpr va_t Helper = Text, Save = Text + 0x10, Outer = Text + 0x20;
+  std::vector<uint8_t> Code(0x30, 0xCC);
+  put(Code, Helper, {0x89, 0xF8, 0xC3}); // mov eax, edi; ret
+  // push rdx; mov [rdi], esi; call helper; pop rax; ret.
+  std::vector<uint8_t> S = {0x52, 0x89, 0x37, 0xE8};
+  for (uint8_t B : rel32(Save + 0x08, Helper))
+    S.push_back(B);
+  S.insert(S.end(), {0x58, 0xC3});
+  put(Code, Save, S);
+  // push rcx; call save; pop rdx; ret.
+  std::vector<uint8_t> O = {0x51, 0xE8};
+  for (uint8_t B : rel32(Outer + 0x06, Save))
+    O.push_back(B);
+  O.insert(O.end(), {0x5A, 0xC3});
+  put(Code, Outer, O);
+  const BinaryImage Img = makeImportImage(
+      Code, {{Helper, "helper"}, {Save, "save"}, {Outer, "outer"}}, {});
+  const std::string Source = liftEntries(Img, {Helper, Save, Outer});
+  EXPECT_EQ(declaredParameters(Source, "save"), 2u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "outer"), 2u) << Source;
 }
 
 TEST(SysVCallContract, APushedArgumentReachesOnlyAnImportThatMayReadIt) {

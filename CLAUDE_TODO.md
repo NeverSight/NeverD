@@ -328,13 +328,16 @@ typed call argument printed.
   for a cycle on ordinary paths; the assumption would have to be limited to
   exceptional edges, which `NoReturnCalleeProver::neverReturns` cannot see,
   and the CFG builder asks no proof past the depth limit at all.
-- lua's parser helpers take four registers where they take one or two
-  (`checknext`, `luaX_next`: about 150 placeholders in liblua): `llex` keeps
-  its entry RDX and RCX in loop-carried values that reach `lexerror`'s
-  argument registers on the ways a cross-jumped call leaves them unset, so
-  its summary reads both, and each caller forwards them through its tail
-  call. A read that reaches only such a call's partially set argument
-  should not make the caller's own parameter.
+- Done (12-02): lua's parser helpers took four registers where they take
+  one or two. The cause was not `lexerror`: `save` pushes RDX to align its
+  call and pops the slot into RAX just before it returns, and `skip_sep`
+  pushes RCX and pops it into RDX, so the pop counted as a read of the
+  pushed register (`summarizeIncomingStackReads`) and the lexer's chain
+  passed both on. A load nothing reads before the block returns no longer
+  counts (`loadReadOnlyByReturn`); liblua 232 placeholders to 31, no other
+  image changed. Guards without a failing test: a read of the popped value
+  before the return, and a call or intrinsic between the pop and the
+  return.
 - Go's `runtime.asmcgocall` passes the C function it calls RDX (the old
   stack pointer) and R8 (`g.m`) besides its one argument (CX on Win64, DI
   on System V): call recovery keeps registers its stack switch set. The

@@ -694,6 +694,53 @@ bool wholeWord(const NdVar &V) {
   return V.Size == 8 && (!V.isReg() || V.Offset % 8 == 0);
 }
 
+/// Whether two register or temporary values share a byte.
+bool sharesBytes(const NdVar &A, const NdVar &B) {
+  return A.Space == B.Space && (A.isReg() || A.isTemp()) && A.Size && B.Size &&
+         A.Offset < B.Offset + B.Size && B.Offset < A.Offset + A.Size;
+}
+
+/// Whether what the load at Ops[\p Load] of \p Block reads, or the one
+/// register it is copied into whole, is read by nothing before the block's
+/// RETURN, which hands back only the return register and reads no argument:
+/// GCC pops the slot it pushed a dead register into for alignment (`push
+/// %rcx` ... `pop %rdx`, or `pop %rax` where it returns no value) just
+/// before it returns.  A value a call, an intrinsic or any other operation
+/// reads goes somewhere.
+bool loadReadOnlyByReturn(const LowBlock &Block, size_t Load) {
+  const std::vector<LowOp> &Ops = Block.Ops;
+  if (Ops.empty() || Ops.back().Opcode != NdOp::RETURN ||
+      Load + 1 >= Ops.size())
+    return false;
+  NdVar Holder = Ops[Load].Output;
+  if (!Holder.isTemp() && !Holder.isReg())
+    return false;
+  bool Copied = Holder.isReg();
+  for (size_t K = Load + 1; K + 1 < Ops.size(); ++K) {
+    const LowOp &Op = Ops[K];
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        Op.Opcode == NdOp::INTRINSIC)
+      return false;
+    if (llvm::any_of(
+            llvm::ArrayRef(Op.Inputs, Op.NumInputs),
+            [&](const NdVar &In) { return sharesBytes(In, Holder); })) {
+      // The pop's one whole copy into its register.
+      if (!Copied && Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0] == Holder && Op.Output.isReg() &&
+          Op.Output.Size == Holder.Size) {
+        Holder = Op.Output;
+        Copied = true;
+        continue;
+      }
+      return false;
+    }
+    // Written over before anything reads it: the value goes nowhere.
+    if (sharesBytes(Op.Output, Holder))
+      return true;
+  }
+  return true;
+}
+
 StackValue stackValueOf(const StackState &S, const NdVar &V) {
   auto Key = stackKeyOf(V);
   if (!Key || !wholeWord(V))
@@ -981,9 +1028,20 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       case NdOp::LOAD:
       case NdOp::ATOMIC_XCHG:
       case NdOp::ATOMIC_ADD:
-      case NdOp::ATOMIC_CMPXCHG:
-        if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
-          ReadRange(In(0), Op.Output.Size);
+      case NdOp::ATOMIC_CMPXCHG: {
+        // A pop of an alignment slot that nothing reads before the function
+        // returns reads none of the slots below the entry stack pointer: the
+        // register pushed there is read only where a call may read the slot
+        // (the pushes below).
+        const StackValue Address = In(0);
+        const bool HandedBack =
+            Op.Opcode == NdOp::LOAD && Address.K == StackValue::Range &&
+            Address.Lo == Address.Hi &&
+            Address.Hi + static_cast<int64_t>(Op.Output.Size) <= 0 &&
+            loadReadOnlyByReturn(Block, I);
+        if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            !HandedBack)
+          ReadRange(Address, Op.Output.Size);
         // An atomic also stores its value operands.
         for (unsigned K = 1; K < Op.NumInputs; ++K) {
           Unknown |= Escapes(In(K));
@@ -991,6 +1049,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         }
         Set(Op.Output, {});
         continue;
+      }
       case NdOp::STORE: {
         // Writing the slots reads none; storing a pointer to them lets
         // other code read them.
