@@ -800,35 +800,54 @@ TEST(RegistrationCRTFrame, XCPT4MainArgumentCallsBindTheirRuntimeSlots) {
   ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
   Decoder Dec;
   ASSERT_TRUE(Dec.init(*Image));
-  const auto Startup =
-      CFGBuilder().buildIntegerFrameProof(*Image, Dec, 0x406c57, "CRT startup");
-  const std::map<va_t, const char *> Expected = {
-      {0x406d35, "_get_initial_narrow_environment"},
-      {0x406d3c, "__p___argv"},
-      {0x406d43, "__p___argc"}};
-  size_t Work = 0;
-  std::set<va_t> Seen;
-  for (const auto &Block : Startup.Blocks) {
-    for (const auto &Op : Block.Ops) {
-      auto It = Expected.find(Op.Addr);
-      if (Op.Opcode != NdOp::CALL || It == Expected.end())
-        continue;
-      SCOPED_TRACE(Op.Addr);
-      ASSERT_TRUE(Seen.insert(Op.Addr).second);
-      const auto Slot = checkedCRTCallSlot(*Image, Op, Work);
-      ASSERT_TRUE(Slot);
-      const auto *Import = Image->findImportAt(*Slot);
-      ASSERT_TRUE(Import);
-      EXPECT_EQ(Import->Name, It->second);
-      EXPECT_EQ(
-          registration_abi::checkedRegistrationImportStackPop(*Image, *Slot),
-          0u);
-      EXPECT_EQ(
-          registration_abi::preservesRegistrationImportBindings(*Image, *Slot),
-          Op.Addr != 0x406d35);
+  // The original image calls main both inline in CRT startup and from a
+  // separate argument-forwarding function. Each uses the same three imports.
+  struct Caller {
+    va_t Entry, Environment, Argv, Argc, MainCall;
+  };
+  for (const Caller &C :
+       {Caller{0x406c57, 0x406d35, 0x406d3c, 0x406d43, 0x406d4c},
+        Caller{0x406deb, 0x406ded, 0x406df4, 0x406dfb, 0x406e04}}) {
+    SCOPED_TRACE(C.Entry);
+    const auto Function =
+        CFGBuilder().buildIntegerFrameProof(*Image, Dec, C.Entry, "CRT caller");
+    const std::map<va_t, const char *> Expected = {
+        {C.Environment, "_get_initial_narrow_environment"},
+        {C.Argv, "__p___argv"},
+        {C.Argc, "__p___argc"}};
+    size_t Work = 0;
+    std::set<va_t> Seen;
+    unsigned MainCalls = 0;
+    for (const auto &Block : Function.Blocks) {
+      for (const auto &Op : Block.Ops) {
+        if (Op.Opcode != NdOp::CALL)
+          continue;
+        if (Op.Addr == C.MainCall) {
+          ++MainCalls;
+          ASSERT_GE(Op.NumInputs, 1u);
+          EXPECT_EQ(Op.Inputs[0], NdVar::cst(0x401580, 4));
+        }
+        auto It = Expected.find(Op.Addr);
+        if (It == Expected.end())
+          continue;
+        SCOPED_TRACE(Op.Addr);
+        ASSERT_TRUE(Seen.insert(Op.Addr).second);
+        const auto Slot = checkedCRTCallSlot(*Image, Op, Work);
+        ASSERT_TRUE(Slot);
+        const auto *Import = Image->findImportAt(*Slot);
+        ASSERT_TRUE(Import);
+        EXPECT_EQ(Import->Name, It->second);
+        EXPECT_EQ(
+            registration_abi::checkedRegistrationImportStackPop(*Image, *Slot),
+            0u);
+        EXPECT_EQ(registration_abi::preservesRegistrationImportBindings(*Image,
+                                                                        *Slot),
+                  Op.Addr != C.Environment);
+      }
     }
+    EXPECT_EQ(Seen.size(), Expected.size());
+    EXPECT_EQ(MainCalls, 1u);
   }
-  EXPECT_EQ(Seen.size(), Expected.size());
 }
 
 TEST(RegistrationCRTFrame, XCPT4PrintfObtainsTheStandardOutputStream) {
