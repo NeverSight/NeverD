@@ -54,7 +54,56 @@ def prepare(fixture, build):
             "locales": list(LOCALES), "option_masks": 64, "values": list(SAMPLES)}
 
 
-def observe(build, facts):
+def run_with_pipe(command, closed):
+    options = dict(stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=90)
+    if not closed:
+        return subprocess.run(command, stdout=subprocess.PIPE, **options)
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    with os.fdopen(write_fd, "wb", buffering=0) as sink:
+        return subprocess.run(command, stdout=sink, **options)
+
+
+def observe_pipes(fixture, executable, module):
+    expected = b"Start of exception test\n"
+    records = {}
+    for buffered in (False, True):
+        mode = "buffered" if buffered else "unbuffered"
+        for closed in (False, True):
+            child = run_with_pipe([str(executable), mode], closed)
+            diagnostics = child.stderr.decode("mbcs").splitlines()
+            if child.returncode or len(diagnostics) != 2 or Path(diagnostics[0]) != module:
+                raise ValueError(f"{mode} closed={closed}: {child.returncode}, {diagnostics}")
+            words = diagnostics[1].split()
+            if len(words) != 7 or words[0] != "stream":
+                raise ValueError(f"Unexpected UCRT observations {diagnostics}")
+            count, print_error, print_errno, flushed, flush_error, flush_errno = map(int, words[1:])
+            if not closed:
+                if child.stdout != expected or (count, print_error, flushed, flush_error) != (len(expected), 0, 0, 0):
+                    raise ValueError(f"{mode} live pipe: {diagnostics} {child.stdout!r}")
+            elif buffered:
+                if count != len(expected) or print_error or flushed == 0 or not flush_error:
+                    raise ValueError(f"{mode} closed pipe: {diagnostics}")
+            elif count >= 0 or not print_error:
+                raise ValueError(f"{mode} closed pipe: {diagnostics}")
+            records[mode + ("-closed" if closed else "-live")] = dict(
+                printed=count, format_error=bool(print_error), format_errno=print_errno,
+                flushed=flushed, flush_error=bool(flush_error), flush_errno=flush_errno)
+    whole = {}
+    for closed in (False, True):
+        child = run_with_pipe([str(fixture.resolve())], closed)
+        whole["closed" if closed else "live"] = dict(
+            exit=child.returncode, stderr_bytes=len(child.stderr), stderr_sha256=hashlib.sha256(child.stderr).hexdigest())
+        if not closed:
+            if not child.stdout.startswith(expected[:-1]) or len(child.stdout) <= len(expected):
+                raise ValueError("The original PE32 test did not reach its ordinary output")
+            whole["live"].update(stdout_bytes=len(child.stdout), stdout_sha256=hashlib.sha256(child.stdout).hexdigest())
+    if whole["closed"]["exit"] != whole["live"]["exit"]:
+        raise ValueError(f"The original xcpt4 process exited differently on a closed pipe: {whole}")
+    return {"formatter": records, "original_process": whole}
+
+
+def observe(fixture, build, facts):
     executable = build / "exercise.exe"
     PE32(executable.read_bytes())
     with tempfile.TemporaryFile() as output:
@@ -69,6 +118,7 @@ def observe(build, facts):
         raise ValueError(f"Unexpected system UCRT module {module}, process exit {result.returncode}")
     dll = (system / "SysWOW64/ucrtbase.dll").read_bytes()
     PE32(dll)
+    facts["pipe_observations"] = observe_pipes(fixture, executable, module)
     facts.update(exit=result.returncode, stdout_bytes=length, stdout_sha256=digest,
                  executable_sha256=hashlib.sha256(executable.read_bytes()).hexdigest(),
                  provider=str(module), provider_sha256=hashlib.sha256(dll).hexdigest(),
@@ -86,6 +136,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     report = prepare(args.fixture, args.build)
     if args.execute:
-        observe(args.build, report)
+        observe(args.fixture, args.build, report)
     else:
         print(json.dumps(report))

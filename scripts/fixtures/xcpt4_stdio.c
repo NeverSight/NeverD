@@ -1,4 +1,5 @@
 /* Exercise the ordinary narrow UCRT formatter on the original xcpt4 formats. */
+#include <errno.h>
 #include <fcntl.h>
 #include <io.h>
 #include <limits.h>
@@ -6,6 +7,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <windows.h>
 
 struct Shape {
@@ -23,7 +25,25 @@ static int print_with_options(unsigned long long options, const char *format, ..
     return written;
 }
 
-int main(void) {
+static int exercise_stream(int buffered) {
+    static char storage[512];
+    if (setvbuf(stdout, buffered ? storage : NULL, buffered ? _IOFBF : _IONBF,
+                buffered ? sizeof(storage) : 0) != 0)
+        return 111;
+    errno = 0;
+    int count = print_with_options(0, shapes[0].format);
+    int print_error = ferror(stdout) != 0;
+    int print_errno = errno;
+    errno = 0;
+    int flushed = fflush(stdout);
+    int flush_error = ferror(stdout) != 0;
+    int flush_errno = errno;
+    fprintf(stderr, "stream %d %d %d %d %d %d\n", count, print_error, print_errno,
+            flushed, flush_error, flush_errno);
+    return 0;
+}
+
+int main(int argc, char **argv) {
     static const int samples[] = {0, -17, INT_MAX, INT_MIN};
     static const char *const locales[] = {"C", ".1252", ".932", ".936", ".949", ".950", ".UTF-8"};
     char provider[MAX_PATH];
@@ -32,6 +52,14 @@ int main(void) {
     if (!size || size >= sizeof(provider) || _setmode(_fileno(stdout), _O_BINARY) < 0)
         return 60;
     fprintf(stderr, "%s\n", provider);
+    if (argc == 2) {
+        if (strcmp(argv[1], "buffered") == 0)
+            return exercise_stream(1);
+        if (strcmp(argv[1], "unbuffered") == 0)
+            return exercise_stream(0);
+        return 112;
+    }
+
     for (size_t loc = 0; loc < _countof(locales); ++loc) {
         if (!setlocale(LC_ALL, locales[loc]))
             return 70 + (int)loc;
