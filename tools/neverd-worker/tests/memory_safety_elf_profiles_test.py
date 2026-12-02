@@ -65,14 +65,18 @@ def verify_arithmetic(cli, host, directory, name, temporary):
         audit = report["analyzers"]["audit"]
         assert report["coverage_complete"] and audit["state"] == "completed", (name, report)
         assert report["verdict"] == "SAFE" and not report["findings"], (name, report)
-        assert audit["direct_read_initialization"]["local_stack"] >= 2, (name, report)
-        assert audit["indexed_read_output"]["verdict"] == "UNKNOWN", (name, report)
+        assert audit["direct_read_initialization"] == {
+            "local_stack": 1, "outside_or_unresolved": int(name == "powerpc"),
+            "preceding_constant_store": 0,
+        }, (name, report)
+        indexed = audit["indexed_read_output"]
+        assert indexed["reads"] == 0 and indexed["verdict"] == "UNKNOWN", (name, report)
 
     original = image.read_bytes()
     endian = "little" if name.endswith("el") else "big"
     if name == "powerpc":
         # The record form additionally writes CR1.
-        changes = [(0xfc21082a, 0xfc21082b, "unsupported instruction")]
+        changes = [(0xfc21082a, 0xfc21082b, "rejected-incomplete")]
     else:
         # Restore from the RA slot, restore only a word, omit the restore, or
         # let the callee read an unqualified incoming double.
