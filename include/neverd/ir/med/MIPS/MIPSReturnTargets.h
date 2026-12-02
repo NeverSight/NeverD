@@ -26,6 +26,9 @@ struct MedFunc;
 /// argument definition. Frame escapes (even before the save), partial links,
 /// unknown SP and opaque effects fail closed. A bound source entry carries
 /// its result operands before the captured jump target until this check.
+/// Each register in SavedFPRs has a physical eight-byte witness appended
+/// after the captured link. Check its private spill and all original returns
+/// before removing these temporary proof operands.
 bool hasMIPSSourceReturnTargets(
     const LowFunc &Low, const MedFunc &Function, Arch Target,
     BinaryFormat Format, unsigned SourceResultOperands = 0,

@@ -5,8 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Lift integer operations directly from the original target-endian word,
-/// including CR, XER, LR, CTR and update-form effective addresses.
+/// Lift scalar operations directly from the original target-endian word,
+/// including integer status, control transfers and the classic floating bank.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -362,7 +362,7 @@ NdVar populationCount(State &S, NdVar V, unsigned LaneBytes) {
   return S.op(NdOp::CONCAT, High, Low, V.Size);
 }
 
-bool integer(State &S, Arch A, uint32_t W) {
+bool scalar(State &S, Arch A, uint32_t W) {
   const unsigned Op = W >> 26, T = W >> 21 & 31, RA = W >> 16 & 31,
                  RB = W >> 11 & 31;
   const unsigned XO = W >> 1 & 1023;
@@ -372,26 +372,27 @@ bool integer(State &S, Arch A, uint32_t W) {
   const uint64_t SI = llvm::SignExtend64<16>(W & 0xffff);
   NdVar X = S.reg(RA), Y = S.reg(RB), Src = S.reg(T);
   NdVar Base = RA ? X : S.imm(0);
-  if (!Wide && Op == 63 && !Rc) {
+  if (!Wide && Op == opcode::FloatDouble && !Rc) {
     const NdVar Dest = NdVar::reg(fpr(T), 8);
     const NdVar Left = NdVar::reg(fpr(RA), 8);
     const NdVar Right = NdVar::reg(fpr(RB), 8);
     const unsigned FRC = (W >> 6) & 31;
-    if (XO == 21) // fadd uses FRB and reserves FRC.
+    if (XO == opcode::FADD) // fadd uses FRB and reserves FRC.
       S.emitIntrinsic(Intrinsic::PPCFAdd, Dest, {Left, Right});
-    else if ((XO & 31) == 25 && !RB) // fmul uses FRC and reserves FRB.
+    else if ((XO & 31) == opcode::FMUL &&
+             !RB) // fmul uses FRC and reserves FRB.
       S.emitIntrinsic(Intrinsic::PPCFMul, Dest,
                       {Left, NdVar::reg(fpr(FRC), 8)});
-    else if (XO == 72 && !RA)
+    else if (XO == opcode::FMR && !RA)
       S.emit(NdOp::COPY, Dest, {Right});
     else
       return false;
     return true;
   }
-  if (!Wide && (Op == 50 || Op == 54)) { // lfd, stfd
+  if (!Wide && (Op == opcode::LFD || Op == opcode::STFD)) {
     const auto EA = SI ? S.op(NdOp::INT_ADD, Base, S.imm(SI)) : Base;
     const NdVar FPR = NdVar::reg(fpr(T), 8);
-    if (Op == 50)
+    if (Op == opcode::LFD)
       S.emit(NdOp::LOAD, FPR, {EA});
     else
       S.emit(NdOp::STORE, {}, {EA, FPR});
@@ -857,7 +858,7 @@ IntegerControl control(Arch A, const cs_insn &I) {
 void lift(Arch A, const cs_insn &I, std::vector<LowOp> &Ops) {
   State S(I.address, I.size, Ops, isPowerPC64(A) ? 8 : 4);
   if (I.size == 4 &&
-      integer(S, A, readTargetEndian<uint32_t>(I.bytes, archLittleEndian(A))))
+      scalar(S, A, readTargetEndian<uint32_t>(I.bytes, archLittleEndian(A))))
     return;
   if (I.size == prefix::InstructionBytes && isPowerPC64(A)) {
     const bool Little = archLittleEndian(A);

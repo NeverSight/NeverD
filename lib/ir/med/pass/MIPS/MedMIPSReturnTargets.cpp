@@ -321,7 +321,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
       }
     }
   if (Required.empty() && TailReturns.empty())
-    return true;
+    return SavedFPRs.empty();
   std::set<Site> QualifiedTails;
   using Key = std::tuple<int, int, int, uint64_t, uint16_t>;
   const auto key = [](const MedVar &V) -> Key {

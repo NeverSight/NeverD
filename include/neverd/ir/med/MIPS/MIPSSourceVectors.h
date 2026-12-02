@@ -20,6 +20,7 @@
 
 #include <map>
 #include <optional>
+#include <vector>
 
 namespace neverd {
 struct BinaryImage;
@@ -32,6 +33,8 @@ struct MedVar;
 /// their incoming machine state or a clobbered callee-preserved FPR view.
 /// ConstantTargets, when supplied, is this function's initially empty cache;
 /// the converter reuses the exact occurrence proof for later call binding.
+/// SavedFPRsToProve collects n32 scalar lanes whose restoration still needs
+/// an SSA witness at each return. Without that second stage, refuse the write.
 void requireMIPSSourceVectors(
     const LowFunc &Function, Arch Target, const BinaryImage *Image,
     const std::map<va_t, FloatingCallArguments> *Calls = nullptr,

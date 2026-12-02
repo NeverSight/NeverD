@@ -205,13 +205,18 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
       return refuseUnhandled();
     auto *Double = Builder.getDoubleTy();
     auto *Type = llvm::FunctionType::get(Double, {Double, Double}, false);
+    auto *Left = getVar(Op.Inputs[1], Builder);
+    auto *Right = getVar(Op.Inputs[2], Builder);
+    if (!llvm::CastInst::isBitCastable(Left->getType(), Double) ||
+        !llvm::CastInst::isBitCastable(Right->getType(), Double))
+      return refuseUnhandled();
     auto *Asm = llvm::InlineAsm::get(Type, ppc::doubleAssembly(Mnemonic),
                                      "=d,d,d", true);
     // The native operation reads FPSCR rounding and updates its exception and
     // result fields even if the FPR destination is dead.
-    auto *Call = Builder.CreateCall(
-        Asm, {Builder.CreateBitCast(getVar(Op.Inputs[1], Builder), Double),
-              Builder.CreateBitCast(getVar(Op.Inputs[2], Builder), Double)});
+    auto *Call =
+        Builder.CreateCall(Asm, {Builder.CreateBitCast(Left, Double),
+                                 Builder.CreateBitCast(Right, Double)});
     return Builder.CreateBitCast(Call, Builder.getInt64Ty());
   }
   if (IC == I::RISCVFloating || IC == I::RISCVFPControl) {
