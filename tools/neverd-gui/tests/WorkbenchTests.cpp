@@ -15158,8 +15158,13 @@ private slots:
             QStringLiteral("typeLibraryChoices"));
         premature = choices && choices->topLevelItemCount() == 0;
         if (choices)
-          for (int row = 0; row < choices->topLevelItemCount(); ++row)
+          for (int row = 0; row < choices->topLevelItemCount(); ++row) {
             offered.push_back(choices->topLevelItem(row)->text(0));
+            // A library on offer shows the same icon as a library joined.
+            if (choices->topLevelItem(row)->icon(0).cacheKey() !=
+                icon(QStringLiteral("type_libraries")).cacheKey())
+              offered.push_back(QStringLiteral("without its icon"));
+          }
         dialog->reject();
       }
     });
@@ -15206,6 +15211,13 @@ private slots:
         OpenTimeoutMs);
     QCOMPARE(table->topLevelItem(0)->text(1), QStringLiteral("The program"));
     QCOMPARE(table->topLevelItem(0)->text(4), QStringLiteral("2"));
+    // Each library shows its icon before its name, and the other columns
+    // none.
+    for (int row = 0; row < table->topLevelItemCount(); ++row) {
+      QCOMPARE(table->topLevelItem(row)->icon(0).cacheKey(),
+               icon(QStringLiteral("type_libraries")).cacheKey());
+      QVERIFY(table->topLevelItem(row)->icon(1).isNull());
+    }
     auto *status =
         view->findChild<QLabel *>(QStringLiteral("typeLibrariesStatus"));
     QVERIFY(status);
@@ -18886,14 +18898,13 @@ private slots:
                                  list->model().addressAt(0).has_value(),
                              OpenTimeoutMs);
     QVERIFY(!list->model().index(0, 0).data().toString().isEmpty());
-    // A list of the program's objects shows each row's icon in its first
-    // column, as the Functions list does; a list of references does not.
-    QCOMPARE(!list->model()
-                  .index(0, 0)
-                  .data(Qt::DecorationRole)
-                  .value<QIcon>()
-                  .isNull(),
-             ChooserKind(kind) != ChooserKind::StringReferences);
+    // Each of these lists shows each row's icon in its first column, as the
+    // Functions list does.
+    QVERIFY(!list->model()
+                 .index(0, 0)
+                 .data(Qt::DecorationRole)
+                 .value<QIcon>()
+                 .isNull());
     // A first column of addresses starts wide enough for its icon and its
     // whole text.
     if (ChooserKind(kind) == ChooserKind::Strings ||
@@ -18917,8 +18928,8 @@ private slots:
   }
 
   void aListRowShowsTheIconOfWhatItIs() {
-    // Each row of a list of the program's objects shows, in its first
-    // column, the icon of what the row says it is.
+    // Each row of every list shows, in its first column, the icon of what
+    // the row says it is, or its list's where it has none of its own.
     Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
     const auto shown = [&](ChooserKind kind, const QJsonArray &rows) {
       ChooserModel model(bench.session, bench.window->addressSpace(), kind);
@@ -18959,6 +18970,19 @@ private slots:
              keysOf({"imports"}));
     QCOMPARE(shown(ChooserKind::Exports, {named("export"), named("entry")}),
              keysOf({"exports", "entry"}));
+    QCOMPARE(shown(ChooserKind::ComputedStrings, {QJsonObject{{"text", "s"}}}),
+             keysOf({"string_item"}));
+    // A row with no icon of its own shows its list's.
+    QCOMPARE(shown(ChooserKind::StringReferences, {QJsonObject{{"text", "s"}}}),
+             keysOf({"string_references"}));
+    QCOMPARE(shown(ChooserKind::CrossReferences, {QJsonObject{{"text", "x"}}}),
+             keysOf({"xrefs"}));
+    QCOMPARE(shown(ChooserKind::SearchResults, {QJsonObject{{"context", "x"}}}),
+             keysOf({"search_text"}));
+    QCOMPARE(shown(ChooserKind::Bookmarks, {QJsonObject{{"text", "b"}}}),
+             keysOf({"bookmark"}));
+    QCOMPARE(shown(ChooserKind::PatchedBytes, {QJsonObject{{"kind", "bytes"}}}),
+             keysOf({"patched_bytes"}));
   }
 
   void jumpMatchesRetireWhenTheExpressionChanges() {

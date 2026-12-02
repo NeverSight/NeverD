@@ -727,10 +727,10 @@ QString ChooserModel::display(const QJsonObject &row,
 }
 
 namespace {
-/// The icon a row of a list of the program's objects shows in its first
-/// column: the object's own, by what the row says it is, as a function's
-/// row shows its library or thunk. Empty for a list of references, results
-/// or marks, whose rows are no objects of their own.
+/// The icon of what a row is, which it shows in its first column, as a
+/// function's row shows its library or thunk; empty where the row has none
+/// of its own and shows its list's icon instead (string references, cross
+/// references, search results, bookmarks and patched bytes).
 QString rowIconName(ChooserKind kind, const QJsonObject &row) {
   switch (kind) {
   case ChooserKind::Functions:
@@ -750,6 +750,7 @@ QString rowIconName(ChooserKind kind, const QJsonObject &row) {
   case ChooserKind::Segments:
     return QStringLiteral("segment");
   case ChooserKind::Strings:
+  case ChooserKind::ComputedStrings:
     return QStringLiteral("string_item");
   case ChooserKind::Imports:
     return QStringLiteral("imports");
@@ -763,10 +764,6 @@ QString rowIconName(ChooserKind kind, const QJsonObject &row) {
   }
 }
 } // namespace
-
-bool ChooserModel::showsRowIcons() const {
-  return !rowIconName(kind_, {}).isEmpty();
-}
 
 QString ChooserModel::cachedDisplayText(int row, int column) const {
   if (!localRows_ &&
@@ -802,9 +799,11 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
     }
     return {};
   case Qt::DecorationRole:
-    if (index.column() == 0)
-      if (const QString name = rowIconName(kind_, object); !name.isEmpty())
-        return icon(name);
+    // Every list shows each row's icon in its first column.
+    if (index.column() == 0) {
+      const QString name = rowIconName(kind_, object);
+      return icon(name.isEmpty() ? iconName() : name);
+    }
     return {};
   case Qt::ForegroundRole:
     if (kind_ == ChooserKind::Functions && isLibrary(object))
@@ -1007,18 +1006,15 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
           });
   // Each column but the last, which stretches, starts as wide as its
   // format needs in the font it prints in, and the first also as wide as
-  // the icon its rows show before the text.
+  // the icon every row shows before its text.
   const int textDigit =
       table_->fontMetrics().horizontalAdvance(QLatin1Char('0'));
   const int codeDigit =
       QFontMetrics(codeColumnFont()).horizontalAdvance(QLatin1Char('0'));
   const int iconRoom =
-      model_->showsRowIcons()
-          ? style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, table_) +
-                2 * (style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr,
-                                          table_) +
-                     1)
-          : 0;
+      style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, table_) +
+      2 * (style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, table_) +
+           1);
   auto *header = table_->header();
   // Titles measure with the style sheet's padding.
   header->ensurePolished();

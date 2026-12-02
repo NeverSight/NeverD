@@ -131,9 +131,10 @@ In logical pixels, which Qt scales for the screen.
 - Icons: original SVGs on a 16-pixel grid, outlined in `#3B4250` with white
   highlights and an accent for each group of commands, most of them with a
   lighter tint for body areas: files and transformations `#D9902F`,
-  navigation `#2F7FD9`, search `#C2662D`, views `#7A55C8`, lists and windows
-  `#2E9E8F`, edit `#4F9A3A`, analysis `#C8455A` (no tint), settings
-  `#4E5FD6`; the library function icon takes `#1FA7C9`. `IconSet.def`
+  navigation, views and settings `#2F7FD9` (Visual Studio Code's blue, tint
+  `#B6D2F2`), search `#C2662D`, lists and windows `#2E9E8F`, edit `#4F9A3A`,
+  analysis `#C8455A` (no tint); the library function icon takes `#1FA7C9`.
+  No accent is violet or lavender ("Icon family"). `IconSet.def`
   records every icon and color. A command that varies another keeps its icon
   and marks the difference; judge a draft on the dark menu first ("Icon
   family").
@@ -198,15 +199,18 @@ judge each change in the real window.
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
   while Alt is held or a menu opened from the keyboard is showing
   (`WorkbenchStyle`), as on Windows and GNOME.
-- The lists of the program's objects show each row's icon in the first
-  column (`rowIconName` in `ChooserView.cpp`): Functions and Names by kind
-  (`functions`, `function_library`, `imports` for an import or thunk,
-  `data_item`, `string_item`), Segments `segment`, Strings `string_item`,
-  Imports `imports`, Exports `exports` or `entry` for an entry the loader
-  names. Cross references, search results, string references, computed
-  strings, bookmarks and patched bytes show none. On 2026-12-02 the user
-  found that Segments, Names and Strings looked poor without the icons
-  Functions has; Imports and Exports took them too, as the same kind of list.
+- Every list shows each row's icon in the first column (`rowIconName` in
+  `ChooserView.cpp`, else the list's own icon from `Choosers.def`):
+  Functions and Names by kind (`functions`, `function_library`, `imports` for
+  an import or thunk, `data_item`, `string_item`), Segments `segment`,
+  Strings and Computed strings `string_item`, Imports `imports`, Exports
+  `exports` or `entry` for an entry the loader names; String references,
+  Cross references, Search results, Bookmarks and Patched bytes their list's
+  icon. Type libraries, a window of its own, shows `type_libraries` on each
+  library, in its Add dialog too. On 2026-12-02 the user found that
+  Segments, Names and Strings looked poor without the icons Functions has,
+  then named Type libraries, String references and Computed strings in turn;
+  the lists left after those took the same rule.
 - The code views fold the includes and declarations (`PreludeRegion`) and an
   LLVM view's attributes and metadata (`EpilogueRegion`) from the gutter's
   triangle on their first line, as brace blocks fold (`CodeText::rebuildLines`
@@ -904,6 +908,17 @@ be read. Inspect the whole window before adjusting individual colors.
   Give related title/description pairs less space than separate action groups.
 
 ## Icon family
+
+On 2026-12-02 the user found the violet icons (the views' `#7A55C8` with its
+lavender tint, beginning with the pseudocode window's braces) ugly, out of
+keeping with the Visual Studio Code style and generic, as AI products look,
+and asked for every icon of that style to go. The views and the settings,
+whose indigo `#4E5FD6` showed a periwinkle tint that read the same way on the
+dark menu, now take the navigation blue `#2F7FD9` with `#B6D2F2`, Visual
+Studio Code's own blue; the union tile among the type kinds took the edit
+green `#4F9A3A`, apart from struct's blue, enum's orange and typedef's teal.
+Candidates compared on both menus: the teal of lists and windows folded the
+code views into the lists.
 
 Use NeverD's original SVGs and the icon registry. Match the icon family across
 both columns: stroke weight, corner treatment, apparent size, and color roles.

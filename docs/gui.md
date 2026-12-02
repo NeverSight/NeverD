@@ -203,9 +203,12 @@ The workbench opens with the default desktop:
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows; import thunks and recognized library functions are
   tinted. Each row shows the icon of what it is in the first column, as the
-  rows of Names (a function, a library function, an import or thunk, data or
-  a string), Segments, Strings, Imports and Exports (an export, or an entry
-  point the loader names) do;
+  rows of every list do: Names by kind (a function, a library function, an
+  import or thunk, data or a string), Strings and Computed strings the string
+  icon, Segments, Imports, Exports (an export, or an entry point the loader
+  names) and Type libraries theirs, and a list whose rows have no icon of
+  their own, such as String references, Cross references, Search results,
+  Bookmarks and Patched bytes, its own icon on each row;
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
