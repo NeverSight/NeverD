@@ -49,6 +49,8 @@ struct AnalyzeOptions {
   /// Notifications borrow immutable stage state for this call only. Persist
   /// completed snapshots outside the analysis process to survive fatal faults.
   AnalysisObserver Observer;
+  /// Optionally tighten the host scratch-flow cap for a bounded request.
+  size_t ScratchFlowByteLimit = kScratchFlowRetainedByteBudget;
 };
 
 llvm::Expected<SBFProgram> analyze(const BinaryImage &Image,

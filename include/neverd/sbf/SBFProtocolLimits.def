@@ -28,6 +28,14 @@ SBF_PROTOCOL_LIMIT(LegacyProgramInstructionCount, 65'536, SBPFMain)
 // program-data account, so this is a conservative hostile-input ceiling.
 SBF_PROTOCOL_LIMIT(MaxProgramAccountDataSize, 10'485'760, SolanaSDKMaster)
 
+// agave/transaction-context/src/lib.rs bounds serialized instruction inputs;
+// program-runtime/src/serialization.rs reserves 255 as NON_DUP_MARKER and
+// uses the SBF u128 alignment (eight bytes) for ABIv1 account data.
+SBF_PROTOCOL_LIMIT(MaxInstructionAccountCount, 255, AgaveMaster)
+SBF_PROTOCOL_LIMIT(MaxInstructionDataSize, 10'240, AgaveMaster)
+SBF_PROTOCOL_LIMIT(MaxAccountDataIncrease, 10'240, AgaveMaster)
+SBF_PROTOCOL_LIMIT(SerializedInputAlignment, 8, AgaveMaster)
+
 // anza-xyz/sbpf/src/elf_parser/mod.rs bounds every section name while parsing
 // the execution-relevant legacy ELF inventory. The NUL terminator must occur
 // inside this many bytes.

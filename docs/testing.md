@@ -19672,6 +19672,17 @@ two-element choice must not become a singleton callback proof.
 `FallthroughComparisonDoesNotSelectAnOutcome` checks that a conditional jump
 to its next instruction cannot exclude either input value, using immediate
 and register comparisons and independent raw returns.
+`SBFSerializedInputTests.cpp` checks both contiguous account ABIs, every
+alignment residue, repeated accounts, empty and protocol-boundary buffers,
+every truncated prefix, trailing bytes, invalid flags and forward duplicate
+indices. Hostile lengths include `UINT64_MAX` and the lifinity cursor-wrap
+witness `0xfffffffe00000731`, which must fail before producing layout facts.
+`SerializedInputContractIsExplicitMutableAndEntryScoped` compares default and
+conditional CALLX queries, checks the report's required input precondition,
+and executes raw programs whose full-word or byte stores change a previously
+valid account count. Ordinary calls to the loader address do not reapply its
+entry assumption. Reversed CFG order must give the same result; adjusted/direct
+memory layouts and account-pointer trailers refuse the contiguous contract.
 
 ## One-shot targets
 

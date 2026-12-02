@@ -22,6 +22,7 @@
 #include "neverd/sbf/runtime/SBFSemantics.h"
 #include "neverd/sbf/runtime/SBFSyscalls.h"
 #include "neverd/sbf/runtime/SBFVMConfig.h"
+#include "neverd/sbf/solana/SBFSerializedInput.h"
 
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/Endian.h"
@@ -180,6 +181,345 @@ void checkSummaryReferences(const CallXContextReport &Report) {
   for (const auto &Expression : Report.InputExpressions)
     if (Expression.MemoryGuard)
       EXPECT_LT(*Expression.MemoryGuard, Report.InputMemoryGuards.size());
+}
+
+void checkEntryWordContract(bool Heap) {
+  SCOPED_TRACE(Heap);
+  const auto Address = Heap ? kHeapStart : kInputStart;
+  for (unsigned Mutation : {0u, 1u, 2u})
+    for (bool ReverseEdges : {false, true}) {
+      SCOPED_TRACE(Mutation);
+      SCOPED_TRACE(ReverseEdges);
+      std::vector<test::EncodedInstruction> Text;
+      const auto Literal = [&](unsigned Register, uint64_t Value) {
+        const size_t Slot = Text.size();
+        const auto Encoded = test::loadImm64(Register, Value);
+        Text.insert(Text.end(), Encoded.begin(), Encoded.end());
+        return Slot;
+      };
+      Literal(1, Address);
+      Text.push_back(encode(Opcode::ST_DW_IMM, 1, 0, 0, 256));
+      const size_t EntryCall = Text.size();
+      Text.push_back({});
+      Text.push_back(encode(Opcode::EXIT));
+      const size_t Entry = Text.size();
+      if (Heap)
+        Literal(1, Address);
+      if (Mutation)
+        Text.push_back(Mutation == 1 ? encode(Opcode::ST_DW_IMM, 1, 0, 0, 256)
+                                     : encode(Opcode::ST_B_IMM, 1, 0, 1, 1));
+      Text.push_back(encode(Opcode::LD_DW_REG, 2, 1));
+      const size_t Branch = Text.size();
+      Text.push_back({});
+      const size_t GoodLiteral = Literal(3, 0);
+      const size_t Jump = Text.size();
+      Text.push_back({});
+      const size_t BadLiteral = Literal(3, 0);
+      const size_t CallX = Text.size();
+      Text.push_back(encode(Opcode::CALL_REG, 3));
+      Text.push_back(encode(Opcode::EXIT));
+      const size_t Good = Text.size();
+      Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 42));
+      Text.push_back(encode(Opcode::EXIT));
+      const size_t Bad = Text.size();
+      Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 43));
+      Text.push_back(encode(Opcode::EXIT));
+      Text[EntryCall] =
+          encode(Opcode::CALL_IMM, 0, 1, 0, Entry - EntryCall - 1);
+      Text[Branch] = encode(Opcode::JGT64_IMM, 2, 0, BadLiteral - Branch - 1,
+                            Heap ? 0 : 255);
+      Text[Jump] = encode(Opcode::JA, 0, 0, CallX - Jump - 1);
+      for (auto [Slot, Target] :
+           {std::pair{GoodLiteral, Good}, std::pair{BadLiteral, Bad}}) {
+        const auto Encoded = test::loadImm64(3, kBytecodeStart + Target * 8);
+        std::copy(Encoded.begin(), Encoded.end(), Text.begin() + Slot);
+      }
+      auto Image = test::makeImage(Text, {});
+      Image.Entry = kBytecodeStart + Entry * kInstructionSize;
+      Image.addSymbol("ordinary_caller", kBytecodeStart,
+                      Entry * kInstructionSize, true);
+      auto Program = analyze(Image);
+      ASSERT_TRUE(static_cast<bool>(Program))
+          << llvm::toString(Program.takeError());
+      if (ReverseEdges)
+        std::reverse(Program->Low.Edges.begin(), Program->Low.Edges.end());
+      for (const CallXContextOptions Options :
+           {CallXContextOptions{}, CallXContextOptions{true, false},
+            CallXContextOptions{false, true},
+            CallXContextOptions{true, true}}) {
+        const bool Assume = Heap ? Options.AssumeZeroHeapWord
+                                 : Options.AssumeValidContiguousInput;
+        auto Report = recoverCallXContexts(*Program, Options);
+        ASSERT_TRUE(static_cast<bool>(Report))
+            << llvm::toString(Report.takeError());
+        EXPECT_FALSE(Report->SpecializationBudgetExhausted);
+        EXPECT_EQ(Report->AssumesValidContiguousInput,
+                  Options.AssumeValidContiguousInput);
+        EXPECT_EQ(Report->AssumesZeroHeapWord, Options.AssumeZeroHeapWord);
+        bool HasGoodRoot = false, SawOrdinaryCall = false;
+        for (const auto &Site : Report->Contexts) {
+          if (Site.CallXSlot != CallX || Site.EntryPrefixOnly)
+            continue;
+          if (Site.IsRootContext)
+            HasGoodRoot |= Site.TargetSlot == Good;
+          if (Site.CallerSlot == EntryCall && !Site.IsRootContext) {
+            EXPECT_NE(Site.TargetSlot, Good);
+            SawOrdinaryCall = true;
+          }
+        }
+        EXPECT_EQ(HasGoodRoot, Assume && !Mutation);
+        EXPECT_TRUE(SawOrdinaryCall);
+        const auto JSON = callXContextReportJSON(*Program, *Report);
+        EXPECT_EQ(JSON.getString("specialization_root_order").value_or(""),
+                  Options.AssumeValidContiguousInput
+                      ? "program_entry_then_ascending_entry_slot"
+                      : "ascending_entry_slot");
+        EXPECT_EQ(JSON.getInteger("schema"),
+                  Options.AssumeZeroHeapWord
+                      ? 18
+                      : (Options.AssumeValidContiguousInput ? 17 : 16));
+        const auto *Replay = JSON.getObject("checked_prefix_replay");
+        EXPECT_EQ(Replay != nullptr, Options.AssumeValidContiguousInput &&
+                                         Options.AssumeZeroHeapWord);
+        if (Replay) {
+          EXPECT_EQ(Replay->getInteger("instruction_visits"), 0);
+          EXPECT_EQ(Replay->getInteger("deferred_attempts"), 0);
+          EXPECT_EQ(Replay->getInteger("start_limit"),
+                    kCallXContextCheckedReplayStartLimit);
+        }
+        EXPECT_EQ(JSON.getObject("heap_precondition") != nullptr,
+                  Options.AssumeZeroHeapWord);
+        EXPECT_EQ(JSON.getObject("input_precondition") != nullptr,
+                  Options.AssumeValidContiguousInput);
+        EXPECT_EQ(JSON.getBoolean("dynamic_fallback_required"), true);
+      }
+      // The original zero-account buffer satisfies the contract. Both later
+      // guest mutation and an ordinary call to the loader address can reach
+      // the other target, without invalidating that initial precondition.
+      for (bool OrdinaryCall : {false, true}) {
+        auto Executable = Image;
+        if (OrdinaryCall)
+          Executable.Entry = kBytecodeStart;
+        auto Selected = analyze(Executable);
+        ASSERT_TRUE(static_cast<bool>(Selected))
+            << llvm::toString(Selected.takeError());
+        std::vector<uint8_t> Input(48);
+        auto Layout = validateSerializedInput(Input, AccountABI::V1);
+        ASSERT_TRUE(static_cast<bool>(Layout))
+            << llvm::toString(Layout.takeError());
+        ExecutionEnvironment Environment;
+        Environment.Memory.push_back({kInputStart, Input, true, "input"});
+        std::vector<uint8_t> HeapBytes(sizeof(uint64_t), 0);
+        ASSERT_FALSE(
+            static_cast<bool>(validateZeroHeapWord(kHeapStart, HeapBytes)));
+        Environment.Memory.push_back({kHeapStart, HeapBytes, true, "heap"});
+        auto Raw = executeRaw(*Selected, std::move(Environment));
+        ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+        EXPECT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+        EXPECT_EQ(Raw->ReturnValue, OrdinaryCall || Mutation ? 43u : 42u);
+      }
+      for (auto Feature : {RuntimeFeature::VirtualAddressSpaceAdjustments,
+                           RuntimeFeature::AccountDataDirectMapping,
+                           RuntimeFeature::DirectAccountPointers}) {
+        Program->ActiveRuntimeFeatures = Feature;
+        auto Rejected = recoverCallXContexts(*Program, {true});
+        ASSERT_FALSE(static_cast<bool>(Rejected));
+        EXPECT_NE(llvm::toString(Rejected.takeError()).find("does not support"),
+                  std::string::npos);
+      }
+    }
+}
+
+TEST(SBFCallXContexts, SerializedInputContractIsExplicitMutableAndEntryScoped) {
+  checkEntryWordContract(false);
+}
+
+TEST(SBFCallXContexts, HeapWordContractIsIndependentMutableAndEntryScoped) {
+  checkEntryWordContract(true);
+}
+
+TEST(SBFCallXContexts, ZeroHeapWordKeepsAllocatorWritesOutsideInput) {
+  constexpr uint64_t HeapEnd = kHeapStart + 32 * 1024;
+  std::vector<test::EncodedInstruction> Text;
+  const auto Literal = [&](unsigned Register, uint64_t Value) {
+    const size_t Slot = Text.size();
+    const auto Encoded = test::loadImm64(Register, Value);
+    Text.insert(Text.end(), Encoded.begin(), Encoded.end());
+    return Slot;
+  };
+  Literal(1, kHeapStart);
+  Text.push_back(encode(Opcode::LD_DW_REG, 2, 1));
+  const size_t Nonzero = Text.size();
+  Text.push_back({});
+  Literal(2, HeapEnd);
+  const size_t Allocate = Text.size();
+  Text.push_back(encode(Opcode::SUB64_IMM, 2, 0, 0, 8));
+  Text.push_back(encode(Opcode::ST_DW_REG, 1, 2));
+  Literal(3, UINT64_MAX);
+  Text.push_back(encode(Opcode::ST_DW_REG, 2, 3));
+  Literal(4, kInputStart);
+  Text.push_back(encode(Opcode::LD_DW_REG, 5, 4));
+  const size_t CountBranch = Text.size();
+  Text.push_back({});
+  const size_t GoodLiteral = Literal(3, 0);
+  const size_t ToCallX = Text.size();
+  Text.push_back({});
+  const size_t BadLiteral = Literal(3, 0);
+  const size_t CallX = Text.size();
+  Text.push_back(encode(Opcode::CALL_REG, 3));
+  Text.push_back(encode(Opcode::EXIT));
+  const size_t Good = Text.size();
+  Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 42));
+  Text.push_back(encode(Opcode::EXIT));
+  const size_t Bad = Text.size();
+  Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 43));
+  Text.push_back(encode(Opcode::EXIT));
+  Text[Nonzero] = encode(Opcode::JNE64_IMM, 2, 0, Allocate - Nonzero - 1, 0);
+  Text[CountBranch] =
+      encode(Opcode::JGT64_IMM, 5, 0, BadLiteral - CountBranch - 1, 255);
+  Text[ToCallX] = encode(Opcode::JA, 0, 0, CallX - ToCallX - 1);
+  for (auto [Slot, Target] :
+       {std::pair{GoodLiteral, Good}, std::pair{BadLiteral, Bad}}) {
+    const auto Encoded =
+        test::loadImm64(3, kBytecodeStart + Target * kInstructionSize);
+    std::copy(Encoded.begin(), Encoded.end(), Text.begin() + Slot);
+  }
+  auto Program = analyze(test::makeImage(Text, {}));
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+
+  std::vector<uint8_t> Input(48);
+  auto Layout = validateSerializedInput(Input, AccountABI::V1);
+  ASSERT_TRUE(static_cast<bool>(Layout)) << llvm::toString(Layout.takeError());
+  for (uint64_t Cursor : {uint64_t{0}, kInputStart + sizeof(uint64_t)}) {
+    std::vector<uint8_t> Heap(32 * 1024);
+    llvm::support::endian::write64le(Heap.data(), Cursor);
+    auto Checked = validateZeroHeapWord(kHeapStart, Heap);
+    if (Cursor == 0)
+      EXPECT_FALSE(static_cast<bool>(Checked))
+          << llvm::toString(std::move(Checked));
+    else {
+      ASSERT_TRUE(static_cast<bool>(Checked));
+      llvm::consumeError(std::move(Checked));
+    }
+    ExecutionEnvironment Environment;
+    Environment.Memory.push_back({kInputStart, Input, true, "input"});
+    Environment.Memory.push_back({kHeapStart, Heap, true, "heap"});
+    auto Raw = executeRaw(*Program, std::move(Environment));
+    ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+    EXPECT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+    EXPECT_EQ(Raw->ReturnValue, Cursor == 0 ? 42u : 43u);
+  }
+
+  for (bool ZeroHeapWord : {false, true}) {
+    auto Proof = recoverCallXContexts(*Program, {true, ZeroHeapWord});
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    const bool HasGoodRoot = std::any_of(
+        Proof->Contexts.begin(), Proof->Contexts.end(), [&](const auto &Site) {
+          return Site.CallXSlot == CallX && Site.IsRootContext &&
+                 Site.TargetSlot == Good;
+        });
+    EXPECT_EQ(HasGoodRoot, ZeroHeapWord);
+  }
+}
+
+TEST(SBFCallXContexts, CheckedHeapCursorJoinRetainsZeroAndBoundedWrites) {
+  std::vector<test::EncodedInstruction> Text;
+  const auto Literal = [&](unsigned Register, uint64_t Value) {
+    const size_t Slot = Text.size();
+    const auto Encoded = test::loadImm64(Register, Value);
+    Text.insert(Text.end(), Encoded.begin(), Encoded.end());
+    return Slot;
+  };
+  Literal(4, kInputStart);
+  Text.push_back(encode(Opcode::LD_B_REG, 5, 4));
+  std::array<size_t, 5> Branches;
+  for (auto &Branch : Branches) {
+    Branch = Text.size();
+    Text.push_back({});
+  }
+  std::array<size_t, 6> Labels, Joins, CursorLiterals{};
+  for (size_t I = 0; I < Labels.size(); ++I) {
+    Labels[I] = Text.size();
+    if (I) {
+      Literal(6, kHeapStart);
+      CursorLiterals[I] = Literal(7, kHeapStart + 8 * I);
+      Text.push_back(encode(Opcode::ST_DW_REG, 6, 7));
+    }
+    Joins[I] = Text.size();
+    Text.push_back({});
+  }
+  const size_t Join = Literal(6, kHeapStart);
+  Text.push_back(encode(Opcode::LD_DW_REG, 0, 6));
+  Literal(7, kInputStart);
+  const size_t BoundBranch = Text.size();
+  Text.push_back({});
+  const size_t GoodLiteral = Literal(5, 0);
+  const size_t ToCallX = Text.size();
+  Text.push_back({});
+  const size_t BadLiteral = Literal(5, 0);
+  const size_t CallX = Text.size();
+  Text.push_back(encode(Opcode::CALL_REG, 5));
+  Text.push_back(encode(Opcode::EXIT));
+  const size_t Good = Text.size();
+  Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 42));
+  Text.push_back(encode(Opcode::EXIT));
+  const size_t Bad = Text.size();
+  Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 73));
+  Text.push_back(encode(Opcode::EXIT));
+  for (size_t I = 0; I < Branches.size(); ++I)
+    Text[Branches[I]] =
+        encode(Opcode::JEQ64_IMM, 5, 0, Labels[I + 1] - Branches[I] - 1, I + 1);
+  for (size_t I = 0; I < Joins.size(); ++I)
+    Text[Joins[I]] = encode(Opcode::JA, 0, 0, Join - Joins[I] - 1);
+  Text[BoundBranch] =
+      encode(Opcode::JGE64_REG, 0, 7, BadLiteral - BoundBranch - 1);
+  Text[ToCallX] = encode(Opcode::JA, 0, 0, CallX - ToCallX - 1);
+  for (auto [Slot, Target] :
+       {std::pair{GoodLiteral, Good}, std::pair{BadLiteral, Bad}}) {
+    const auto Encoded =
+        test::loadImm64(5, kBytecodeStart + Target * kInstructionSize);
+    std::copy(Encoded.begin(), Encoded.end(), Text.begin() + Slot);
+  }
+  auto Program = analyze(test::makeImage(Text, {}));
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+  for (bool Checked : {false, true}) {
+    auto Report = recoverCallXContexts(*Program, {false, Checked});
+    ASSERT_TRUE(static_cast<bool>(Report))
+        << llvm::toString(Report.takeError());
+    const bool GoodRoot = llvm::any_of(Report->Contexts, [&](const auto &Site) {
+      return Site.CallXSlot == CallX && Site.IsRootContext &&
+             Site.TargetSlot == Good;
+    });
+    EXPECT_EQ(GoodRoot, Checked);
+  }
+  auto EscapingText = Text;
+  const auto Escaping = test::loadImm64(7, kInputStart);
+  std::copy(Escaping.begin(), Escaping.end(),
+            EscapingText.begin() + CursorLiterals.back());
+  auto EscapingProgram = analyze(test::makeImage(EscapingText, {}));
+  ASSERT_TRUE(static_cast<bool>(EscapingProgram))
+      << llvm::toString(EscapingProgram.takeError());
+  auto EscapingReport = recoverCallXContexts(*EscapingProgram, {false, true});
+  ASSERT_TRUE(static_cast<bool>(EscapingReport))
+      << llvm::toString(EscapingReport.takeError());
+  EXPECT_FALSE(llvm::any_of(EscapingReport->Contexts, [&](const auto &Site) {
+    return Site.CallXSlot == CallX && Site.IsRootContext &&
+           Site.TargetSlot == Good;
+  }));
+  for (unsigned Selector = 0; Selector <= 5; ++Selector) {
+    std::vector<uint8_t> Input(8);
+    Input[0] = Selector;
+    ExecutionEnvironment Environment;
+    Environment.Memory.push_back({kInputStart, Input, false, "selector"});
+    Environment.Memory.push_back(
+        {kHeapStart, std::vector<uint8_t>(32 * 1024), true, "heap"});
+    auto Raw = executeRaw(*Program, std::move(Environment));
+    ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+    ASSERT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+    EXPECT_EQ(Raw->ReturnValue, 42u);
+  }
 }
 
 TEST(SBFCallXContexts, JoinsEveryFiniteCalleeReturnAndMemoryOutcome) {
@@ -3389,6 +3729,71 @@ TEST(SBFStoredRegisterMemory, NonwrappingShiftBoundsPreserveScalarResults) {
   RecordProperty("raw_executions", static_cast<int>(RawExecutions));
 }
 
+TEST(SBFStoredRegisterMemory, NonwrappingProductBoundsPreserveScalarResults) {
+  auto Image = analyze(test::makeImage({encode(Opcode::EXIT)}, {}));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  size_t RawExecutions = 0;
+  for (bool Immediate : {false, true})
+    for (uint64_t Factor : {uint64_t{0}, uint64_t{1}, uint64_t{48}}) {
+      const auto &Info =
+          *getOpcodeInfo(Immediate ? Opcode::MUL64_IMM : Opcode::MUL64_REG);
+      MedInstruction I;
+      I.Op = Info.Op;
+      I.Form = Info.Form;
+      I.Width = Info.Width;
+      I.Src = 1;
+      I.Immediate = Factor;
+      I.Semantics = semanticTraits(Info, Version::V0);
+      RegisterState State{};
+      State[0] = unsignedRangeValue({10, 255});
+      State[1] = {RegisterValue::Kind::Constant, Factor, 0};
+      applyRegisterTransfer(I, State, Image->ExecutableImage);
+      if (Factor == 0)
+        EXPECT_EQ(State[0],
+                  (RegisterValue{RegisterValue::Kind::Constant, 0, 0}));
+      else
+        EXPECT_EQ(State[0], unsignedRangeValue({10 * Factor, 255 * Factor}));
+      const auto Bounds = unsignedValueRange(State[0]);
+      for (uint64_t Input : {uint64_t{10}, uint64_t{127}, uint64_t{255}}) {
+        std::vector<test::EncodedInstruction> Text{
+            encode(Opcode::MOV64_IMM, 0, 0, 0, Input),
+            encode(Opcode::MOV64_IMM, 1, 0, 0, Factor),
+            encode(Immediate ? Opcode::MUL64_IMM : Opcode::MUL64_REG, 0, 1, 0,
+                   Factor),
+            encode(Opcode::EXIT)};
+        auto Program = analyze(test::makeImage(Text, {}));
+        ASSERT_TRUE(static_cast<bool>(Program))
+            << llvm::toString(Program.takeError());
+        auto Raw = executeRaw(*Program);
+        ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+        ASSERT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+        if (Bounds) {
+          EXPECT_LE(Bounds->Lower, Raw->ReturnValue);
+          EXPECT_GE(Bounds->Upper, Raw->ReturnValue);
+        }
+        ++RawExecutions;
+      }
+      State[0] = unsignedRangeValue({UINT64_MAX - 1, UINT64_MAX});
+      applyRegisterTransfer(I, State, Image->ExecutableImage);
+      if (Factor > 1)
+        EXPECT_EQ(State[0].ValueKind, RegisterValue::Kind::Unknown);
+      else if (Factor == 0)
+        EXPECT_EQ(State[0],
+                  (RegisterValue{RegisterValue::Kind::Constant, 0, 0}));
+      else
+        EXPECT_EQ(State[0], unsignedRangeValue({UINT64_MAX - 1, UINT64_MAX}));
+      State[0] = unsignedRangeValue({UINT64_MAX - 1, 1});
+      applyRegisterTransfer(I, State, Image->ExecutableImage);
+      if (Factor == 0)
+        EXPECT_EQ(State[0],
+                  (RegisterValue{RegisterValue::Kind::Constant, 0, 0}));
+      else
+        EXPECT_EQ(State[0].ValueKind, RegisterValue::Kind::Unknown);
+    }
+  EXPECT_EQ(RawExecutions, 18u);
+  RecordProperty("raw_executions", static_cast<int>(RawExecutions));
+}
+
 TEST(SBFCallXContexts, FollowsLengthArithmeticIntoWordCopyOrMemcpy) {
   // The length calculation mirrors a compiler-emitted copy dispatcher. Both
   // its shifted/multiplied length and its register-indexed word addresses
@@ -4159,7 +4564,7 @@ TEST(SBFStoredRegisterMemory, GuardedCaptureBoundsStayOnTheirOwnPaths) {
   EXPECT_EQ(Overlay.valueRange(Pointer), Before.valueRange(Pointer));
   auto Rebound = Success;
   Rebound.transformSymbols([](RegisterValue V) { return V; });
-  EXPECT_EQ(Rebound.valueRange(Pointer), Before.valueRange(Pointer));
+  EXPECT_EQ(Rebound.valueRange(Pointer), Success.valueRange(Pointer));
   auto Reconfigured = Success;
   auto OtherAddresses = std::make_shared<SymbolicAddressSpace>(*Addresses);
   Reconfigured.setCoordinates(std::make_shared<StoredMemoryCoordinates>(
@@ -4177,6 +4582,26 @@ TEST(SBFStoredRegisterMemory, GuardedCaptureBoundsStayOnTheirOwnPaths) {
   EXPECT_FALSE(Before.valueRange(Wrapped));
   EXPECT_EQ(Before.valueRange(Wrapped, true),
             (UnsignedValueRange{UINT64_MAX - 15, 104}));
+}
+
+TEST(SBFStoredRegisterMemory, WideningReadsPathBoundBeforeDiscardingIt) {
+  auto Addresses = std::make_shared<SymbolicAddressSpace>(
+      SymbolicAddressSpace{{kHeapStart + 8, UINT64_MAX}});
+  StoredRegisterMemory Memory;
+  Memory.setSymbolicAddresses(Addresses);
+  const RegisterValue Capture{RegisterValue::Kind::SymbolicAddress, 0, 0};
+  const RegisterValue Cell{RegisterValue::Kind::StackAddress, kStackStart + 64,
+                           0};
+  const UnsignedValueRange Narrow{kHeapStart + 8, kHeapStart + 256};
+  Memory.refineCapturedRange(Capture, Narrow);
+  Memory.writeValues(Cell, Capture);
+  Memory.transformSymbols([&](RegisterValue Value) {
+    const auto Bound = Memory.valueRange(Value);
+    return Bound ? unsignedRangeValue(*Bound) : RegisterValue{};
+  });
+  EXPECT_EQ(Memory.readValues(Cell).singleton(), unsignedRangeValue(Narrow));
+  EXPECT_EQ(Memory.valueRange(Capture),
+            (UnsignedValueRange{kHeapStart + 8, UINT64_MAX}));
 }
 
 TEST(SBFCallXMemoryPostconditions,
@@ -4523,6 +4948,18 @@ TEST(SBFCallXContexts, CatalogNeverReturnDoesNotOverrideTheHostOutcome) {
   ASSERT_TRUE(static_cast<bool>(Report)) << llvm::toString(Report.takeError());
   EXPECT_EQ(Report->UnresolvedCallXSlots.size(), 1u);
   EXPECT_FALSE(Report->Contexts.empty());
+  auto Conditional =
+      recoverCallXContexts(*Program, CallXContextOptions{false, false, true});
+  ASSERT_TRUE(static_cast<bool>(Conditional))
+      << llvm::toString(Conditional.takeError());
+  EXPECT_TRUE(Conditional->AssumesNeverReturningSyscalls);
+  EXPECT_TRUE(Conditional->Contexts.empty());
+  const auto JSON = callXContextReportJSON(*Program, *Conditional);
+  EXPECT_EQ(JSON.getInteger("schema"), 19);
+  ASSERT_NE(JSON.getObject("runtime_precondition"), nullptr);
+  EXPECT_EQ(JSON.getObject("runtime_precondition")
+                ->getBoolean("host_runtime_validated_by_query"),
+            false);
   ExecutionEnvironment Environment;
   Environment.HostSyscall = [](uint32_t, const SyscallArguments &) {
     return SyscallOutcome::returned(0);
@@ -5032,6 +5469,44 @@ TEST(SBFStoredRegisterMemory, CopiesKnownWordsWithoutInventingOtherBytes) {
                 RegisterValue{});
       EXPECT_TRUE(State.Scratch.Memory.read(Destination, 1).empty());
     }
+}
+
+TEST(SBFStoredRegisterMemory, FullBudgetMemcpyKeepsInteriorCopiedPointer) {
+  constexpr size_t Capacity = kMaxModeledScratchBytes / sizeof(uint64_t);
+  const va_t Source = kStackStart + 4096 - 127;
+  const va_t Destination = kStackStart + 12288 - 295;
+  const RegisterValue Pointer{RegisterValue::Kind::SymbolicAddress, 0, 0};
+  auto Addresses = std::make_shared<SymbolicAddressSpace>(
+      SymbolicAddressSpace{{kHeapStart + 8, kHeapStart + 1024}});
+  MachineState State;
+  State.Scratch.Values.setSymbolicAddresses(Addresses);
+  State.Scratch.Values.setFrameTranslationLimit(4096);
+  for (size_t I = 0; I < Capacity - 2; ++I)
+    State.Scratch.Values.writeValues(
+        {RegisterValue::Kind::StackAddress, kStackStart + 16384 + I * 8, 0},
+        RegisterValue{RegisterValue::Kind::Constant, I + 1, 0});
+  State.Scratch.Values.writeValues(
+      *memoryAddress(Pointer, 8),
+      RegisterValue{RegisterValue::Kind::Constant, 42, 0});
+  State.Scratch.Values.writeValues(
+      {RegisterValue::Kind::StackAddress, Source + 55, 0}, Pointer);
+  ASSERT_EQ(State.Scratch.Values.size(), Capacity);
+  State.Registers[1] = {RegisterValue::Kind::StackAddress, Destination, 0};
+  State.Registers[2] = {RegisterValue::Kind::StackAddress, Source, 0};
+  State.Registers[3] = {RegisterValue::Kind::Constant, 127, 0};
+  MedInstruction Copy;
+  Copy.Call = CallKind::Syscall;
+  Copy.Syscall = getSyscallInfo(Syscall::Memcpy);
+  applyTransfer(Copy, State, ProgramImage{}, ScratchLoadPolicy::ProvenValues);
+  EXPECT_EQ(
+      State.Scratch.Values
+          .readValues({RegisterValue::Kind::StackAddress, Destination + 55, 0})
+          .singleton(),
+      Pointer);
+  EXPECT_EQ(
+      State.Scratch.Values.readValues(*memoryAddress(Pointer, 8)).singleton(),
+      (RegisterValue{RegisterValue::Kind::Constant, 42, 0}));
+  EXPECT_LE(State.Scratch.Values.size(), Capacity);
 }
 
 TEST(SBFStoredRegisterMemory, WrappingFrameStoreCoordinatesCannotProveAWord) {
@@ -7578,6 +8053,100 @@ TEST(SBFCallXMemoryPostconditions, RebasesWritesThroughCapturedPointers) {
       Value);
 }
 
+TEST(SBFCallXMemoryEffects, AutomaticChildFramesHaveBoundedFootprints) {
+  using namespace callx_detail;
+  auto Image = test::makeImage({encode(Opcode::EXIT)}, {});
+  Image.SBF->Version = Version::V0;
+  Image.SBF->ELFFlags = 0;
+  Image.SBF->StrictLayout = false;
+  auto Program = analyze(Image);
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+  const auto Translation =
+      frameTranslationLimit(Program->Low.TheVersion, Program->Config);
+  ASSERT_TRUE(Translation);
+  const va_t FP = initialFramePointer(Program->Low.TheVersion, Program->Config);
+  const RegisterValue Number{RegisterValue::Kind::Constant, 42, 0};
+  std::array<ProvenValueSet, kRegisterCount> Entry{};
+  Entry[kFramePointerRegister] =
+      RegisterValue{RegisterValue::Kind::StackAddress, FP, 0};
+  ScratchState Scratch;
+  Scratch.Values.setFrameTranslationLimit(Translation);
+  Scratch.Values.write(kHeapStart, Number);
+  Scratch.Values.write(FP - 8, Number, MemoryCoordinate::FrameRelative);
+  const va_t DeepChild =
+      FP + 2 * *Translation + Program->Config.StackFrameSize - 8;
+  Scratch.Values.write(DeepChild, Number, MemoryCoordinate::FrameRelative);
+  MemoryEffects FrameWrite;
+  FrameWrite.addWrite(
+      {RegisterValue::Kind::StackAddress, kFramePointerRegister + 1, -8}, 8,
+      *Program);
+  ASSERT_TRUE(FrameWrite.WritesFrames);
+  EXPECT_TRUE(FrameWrite.Writes.empty());
+  EXPECT_TRUE(FrameWrite.invalidate(Scratch, Entry, *Program));
+  EXPECT_EQ(Scratch.Values.read(kHeapStart), Number);
+  EXPECT_EQ(Scratch.Values.read(FP - 8, MemoryCoordinate::FrameRelative),
+            RegisterValue{});
+  EXPECT_EQ(Scratch.Values.read(DeepChild, MemoryCoordinate::FrameRelative),
+            RegisterValue{});
+
+  // The same transitive footprint applies to entry guards and returned
+  // cells. A word crossing either boundary can lose a single byte.
+  const int64_t Begin = -static_cast<int64_t>(Program->Config.StackFrameSize);
+  const int64_t End = static_cast<int64_t>(DeepChild - FP + 8);
+  for (const auto [Offset, Overlaps] : {std::pair{Begin - 8, false},
+                                        {Begin - 7, true},
+                                        {End - 8, true},
+                                        {End - 1, true},
+                                        {End, false}}) {
+    SCOPED_TRACE(Offset);
+    const RegisterValue Cell{RegisterValue::Kind::StackAddress, kRegisterCount,
+                             Offset};
+    EXPECT_EQ(FrameWrite.invalidatesEntryFrame(Cell, 8, *Program), Overlaps);
+    MemoryPostconditions Post;
+    Post.store(Cell, 8, Number);
+    Post.invalidate(FrameWrite, symbolicInputs(), *Program);
+    EXPECT_EQ(Post.read(Cell).singleton(), Overlaps ? RegisterValue{} : Number);
+  }
+
+  MemoryEffects ReachesHeap;
+  ReachesHeap.addWrite({RegisterValue::Kind::StackAddress,
+                        kFramePointerRegister + 1,
+                        static_cast<int64_t>(kMemoryRegionSize -
+                                             Program->Config.StackFrameSize)},
+                       8, *Program);
+  EXPECT_FALSE(ReachesHeap.WritesFrames);
+  ASSERT_EQ(ReachesHeap.Writes.size(), 1u);
+  EXPECT_TRUE(ReachesHeap.invalidate(Scratch, Entry, *Program));
+  EXPECT_EQ(Scratch.Values.read(kHeapStart), RegisterValue{});
+}
+
+TEST(SBFCallXMemoryEffects, DisjointAbsoluteRegionsKeepCallerFrameFields) {
+  using namespace callx_detail;
+  auto Program = analyze(test::makeImage({encode(Opcode::EXIT)}, {}));
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+
+  const RegisterValue Field{RegisterValue::Kind::StackAddress, kRegisterCount,
+                            -104};
+  const RegisterValue Value{RegisterValue::Kind::Constant, 42, 0};
+  MemoryPostconditions Post;
+  Post.store(Field, 8, Value);
+  MemoryEffects Effects;
+  Effects.addWrite({RegisterValue::Kind::Constant, 12, 0}, 8, *Program);
+  Effects.addWrite({RegisterValue::Kind::Constant, kHeapStart + 8, 0}, 8,
+                   *Program);
+  ASSERT_FALSE(Effects.Unknown);
+  ASSERT_EQ(Effects.Writes.size(), 2u);
+  Post.invalidate(Effects, symbolicInputs(), *Program);
+  EXPECT_EQ(Post.read(Field).singleton(), Value);
+
+  Effects.addWrite({RegisterValue::Kind::Constant, kStackStart + 16, 0}, 8,
+                   *Program);
+  Post.invalidate(Effects, symbolicInputs(), *Program);
+  EXPECT_TRUE(Post.read(Field).unknown());
+}
+
 TEST(SBFCallXMemoryPostconditions, FrameWritesKeepOnlyDisjointFormalFields) {
   using namespace callx_detail;
   auto Image = test::makeImage({encode(Opcode::EXIT)}, {});
@@ -7623,6 +8192,99 @@ TEST(SBFCallXMemoryPostconditions, FrameWritesKeepOnlyDisjointFormalFields) {
               Mode == 0 ? std::optional<size_t>(7) : std::nullopt);
     EXPECT_EQ(Post.copyCount(), Mode == 0 || Mode == 4 ? 1u : 0u);
   }
+}
+
+TEST(SBFCallXMemoryPostconditions,
+     HeapWritePreservesOnlyVerifiedCurrentFrameCells) {
+  using namespace callx_detail;
+  auto Image = test::makeImage({encode(Opcode::EXIT)}, {});
+  Image.SBF->Version = Version::V0;
+  Image.SBF->ELFFlags = 0;
+  Image.SBF->StrictLayout = false;
+  auto Program = analyze(Image);
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+
+  const RegisterValue Value{RegisterValue::Kind::Constant, 42, 0};
+  const RegisterValue CurrentFrame{RegisterValue::Kind::StackAddress,
+                                   kRegisterCount, -104};
+  const RegisterValue OtherPointer{RegisterValue::Kind::StackAddress, 2, -104};
+  const RegisterValue EscapedFrame{RegisterValue::Kind::StackAddress,
+                                   kRegisterCount, -8192};
+  const RegisterValue CrossesFrameEnd{RegisterValue::Kind::StackAddress,
+                                      kRegisterCount, -4};
+  const RegisterValue HeapCell{RegisterValue::Kind::Constant, kHeapStart, 0};
+  auto Entry = symbolicInputs();
+  MemoryEffects HeapWrite;
+  HeapWrite.addWrite(HeapCell, 8, *Program);
+
+  for (const auto &[Cell, Keep] :
+       {std::pair{CurrentFrame, true}, std::pair{OtherPointer, false},
+        std::pair{EscapedFrame, false}, std::pair{CrossesFrameEnd, false},
+        std::pair{HeapCell, false}}) {
+    MemoryPostconditions Post;
+    Post.store(Cell, 8, Value);
+    Post.invalidate(HeapWrite, Entry, *Program);
+    EXPECT_EQ(Post.read(Cell).singleton(), Keep ? Value : RegisterValue{});
+  }
+
+  MemoryPostconditions Direct;
+  Direct.store(CurrentFrame, 8, Value);
+  Direct.store(HeapCell, 8, Value, &*Program);
+  EXPECT_EQ(Direct.read(CurrentFrame).singleton(), Value);
+  EXPECT_EQ(Direct.read(HeapCell).singleton(), Value);
+
+  const RegisterValue CapturedHeap{RegisterValue::Kind::SymbolicAddress, 0, 16};
+  const SymbolicAddressSpace HeapBounds{
+      {kHeapStart + 8, kHeapStart + 32'768 - 32}};
+  MemoryPostconditions Captured;
+  Captured.store(CurrentFrame, 8, Value);
+  Captured.store(CapturedHeap, 8, Value, &*Program, &HeapBounds);
+  EXPECT_EQ(Captured.read(CurrentFrame).singleton(), Value);
+  EXPECT_EQ(Captured.read(CapturedHeap).singleton(), Value);
+  Captured.store({RegisterValue::Kind::SymbolicAddress, 0, 24}, 8, Value,
+                 &*Program);
+  EXPECT_TRUE(Captured.read(CurrentFrame).unknown());
+
+  MemoryPostconditions Range;
+  Range.store(CurrentFrame, 8, Value);
+  Range.store(unsignedRangeValue({kHeapStart + 8, kHeapStart + 256}), 8, Value,
+              &*Program);
+  EXPECT_EQ(Range.read(CurrentFrame).singleton(), Value);
+  Range.store(unsignedRangeValue({UINT64_MAX - 4, kStackStart + 8}), 8, Value,
+              &*Program);
+  EXPECT_TRUE(Range.read(CurrentFrame).unknown());
+
+  MemoryPostconditions PossibleStack;
+  PossibleStack.store(CurrentFrame, 8, Value);
+  const SymbolicAddressSpace StackBounds{{kStackStart - 4, kStackStart + 4}};
+  PossibleStack.store(CapturedHeap, 8, Value, &*Program, &StackBounds);
+  EXPECT_TRUE(PossibleStack.read(CurrentFrame).unknown());
+
+  std::array<ProvenValueSet, kRegisterCount> Actual{};
+  const auto Formal = symbolicInputs();
+  for (unsigned R = 0; R < kRegisterCount; ++R)
+    Actual[R] = Formal[R];
+  MemoryPostconditions Post;
+  Post.store(CurrentFrame, 8, Value);
+  MemoryPostconditions Callee;
+  Callee.store(HeapCell, 8, Value);
+  Post.include(Callee, Actual, *Program);
+  EXPECT_EQ(Post.read(CurrentFrame).singleton(), Value);
+  EXPECT_EQ(Post.read(HeapCell).singleton(), Value);
+
+  Post.storeExpression(CurrentFrame, 7);
+  MemoryPostconditions Expression;
+  Expression.storeExpression(HeapCell, 11);
+  Post.include(Expression, Actual, *Program);
+  EXPECT_EQ(Post.readExpression(CurrentFrame), std::optional<size_t>(7));
+  EXPECT_EQ(Post.readExpression(HeapCell), std::optional<size_t>(11));
+
+  MemoryEffects StackWrite;
+  StackWrite.addWrite({RegisterValue::Kind::Constant, kStackStart + 16, 0}, 8,
+                      *Program);
+  Post.invalidate(StackWrite, Entry, *Program);
+  EXPECT_FALSE(Post.readExpression(CurrentFrame).has_value());
 }
 
 TEST(SBFCallXContexts,
@@ -12071,6 +12733,157 @@ TEST(SBFCallXContexts, OverflowingCapturedWritesPreserveDisjointStackFields) {
         }
 }
 
+TEST(SBFStoredRegisterMemory, FullCellBudgetKeepsNearbyRecentFields) {
+  using namespace callx_detail;
+  StoredRegisterMemory Facts;
+  constexpr size_t Capacity = kMaxModeledScratchBytes / sizeof(uint64_t);
+  const uint64_t Base = kStackStart + 8192;
+  const RegisterValue Tag{RegisterValue::Kind::StackAddress, Base + 613, 0};
+  const RegisterValue Payload{RegisterValue::Kind::StackAddress, Base, 0};
+  const RegisterValue Two{RegisterValue::Kind::Constant, 2, 0};
+  for (size_t I = 0; I + 1 < Capacity; ++I)
+    Facts.writeValues(
+        {RegisterValue::Kind::StackAddress, Base + 16384 + I * 8, 0},
+        RegisterValue{RegisterValue::Kind::Constant, I + 1, 0});
+  Facts.writeValues(Tag, Two, 1);
+  ASSERT_EQ(Facts.size(), Capacity);
+
+  Facts.writeValues(Payload,
+                    RegisterValue{RegisterValue::Kind::Constant, 9, 0});
+  EXPECT_EQ(Facts.size(), Capacity);
+  EXPECT_EQ(Facts.readValues(Tag, 1).singleton(), Two);
+  Facts.writeValues(Tag, RegisterValue{RegisterValue::Kind::Constant, 7, 0});
+  EXPECT_TRUE(Facts.readValues(Tag, 1).unknown());
+}
+
+TEST(SBFStoredRegisterMemory, FullCellBudgetKeepsDistinctCapturedField) {
+  using namespace callx_detail;
+  constexpr size_t Capacity = kMaxModeledScratchBytes / sizeof(uint64_t);
+  auto Addresses = std::make_shared<SymbolicAddressSpace>(
+      SymbolicAddressSpace{{kHeapStart + 32, kHeapStart + 128}});
+  StoredRegisterMemory Facts;
+  Facts.setSymbolicAddresses(Addresses);
+  Facts.setFrameTranslationLimit(4096);
+  const RegisterValue Field{RegisterValue::Kind::SymbolicAddress, 0, 8};
+  const RegisterValue Value{RegisterValue::Kind::Constant, 42, 0};
+  Facts.writeValues(Field, Value);
+  for (size_t I = 0; I + 1 < Capacity; ++I)
+    Facts.writeValues(
+        {RegisterValue::Kind::StackAddress, kStackStart + 8192 + I * 8, 0},
+        RegisterValue{RegisterValue::Kind::Constant, I + 1, 0});
+  ASSERT_EQ(Facts.size(), Capacity);
+
+  Facts.writeValues({RegisterValue::Kind::StackAddress, kStackStart + 65536, 0},
+                    RegisterValue{RegisterValue::Kind::Constant, 9, 0});
+  EXPECT_EQ(Facts.size(), Capacity);
+  EXPECT_EQ(Facts.readValues(Field).singleton(), Value);
+}
+
+TEST(SBFStoredRegisterMemory,
+     FullCellBudgetRetainsAdjacentFieldsWithAliasCertificate) {
+  using namespace callx_detail;
+  constexpr size_t Capacity = kMaxModeledScratchBytes / sizeof(uint64_t);
+  StoredRegisterMemory Facts;
+  Facts.setSymbolicAddresses(std::make_shared<SymbolicAddressSpace>(
+      SymbolicAddressSpace{{kHeapStart + 128, kHeapStart + 192},
+                           {kHeapStart + 32, kHeapStart + 96}}));
+  Facts.setFrameTranslationLimit(4096);
+  const RegisterValue Saved{RegisterValue::Kind::SymbolicAddress, 0, 0};
+  const RegisterValue Current{RegisterValue::Kind::SymbolicAddress, 1, 0};
+  const RegisterValue SavedValue{RegisterValue::Kind::Constant, 91, 0};
+  Facts.writeValues(Saved, SavedValue);
+  for (size_t I = 0; I + 1 < Capacity; ++I)
+    Facts.writeValues({RegisterValue::Kind::StackAddress,
+                       kStackStart + (I < Capacity / 2 ? 8192 : 16384) + I * 8,
+                       0},
+                      RegisterValue{RegisterValue::Kind::Constant, I + 1, 0});
+  ASSERT_EQ(Facts.size(), Capacity);
+
+  const auto Disjoint = [&](const StoredRegisterMemory &,
+                            const RegisterValue &Cell, unsigned) {
+    return Cell.ValueKind == RegisterValue::Kind::StackAddress || Cell == Saved;
+  };
+  const auto Tag = memoryAddress(Current, 8);
+  ASSERT_TRUE(Tag);
+  Facts.writeValues(*Tag, RegisterValue{RegisterValue::Kind::Constant, 42, 0},
+                    8, Disjoint);
+  Facts.writeValues(Current,
+                    RegisterValue{RegisterValue::Kind::Constant, 24, 0}, 8,
+                    Disjoint);
+  EXPECT_EQ(Facts.size(), Capacity);
+  EXPECT_EQ(Facts.readValues(Saved).singleton(), SavedValue);
+  EXPECT_EQ(Facts.readValues(*Tag).singleton(),
+            (RegisterValue{RegisterValue::Kind::Constant, 42, 0}));
+  EXPECT_EQ(Facts.readValues(Current).singleton(),
+            (RegisterValue{RegisterValue::Kind::Constant, 24, 0}));
+}
+
+TEST(SBFStoredRegisterMemory,
+     PreferredReplayCellSurvivesEvictionButNotAliasingWrite) {
+  using namespace callx_detail;
+  constexpr size_t Capacity = kMaxModeledScratchBytes / sizeof(uint64_t);
+  StoredRegisterMemory Facts;
+  Facts.setSymbolicAddresses(std::make_shared<SymbolicAddressSpace>(
+      SymbolicAddressSpace{{kHeapStart + 32, kHeapStart + 96}}));
+  Facts.setFrameTranslationLimit(4096);
+  const RegisterValue Field{RegisterValue::Kind::SymbolicAddress, 0, 8};
+  const RegisterValue Answer{RegisterValue::Kind::Constant, 42, 0};
+  Facts.writeValues(Field, Answer);
+  for (size_t I = 0; I + 1 < Capacity; ++I)
+    Facts.writeValues(
+        {RegisterValue::Kind::StackAddress, kStackStart + 8192 + I * 8, 0},
+        RegisterValue{RegisterValue::Kind::Constant, I + 1, 0});
+  ASSERT_EQ(Facts.size(), Capacity);
+  llvm::SmallVector<RegisterValue, 32> OlderPreferences;
+  for (size_t I = 0; I < 32; ++I)
+    OlderPreferences.push_back(
+        {RegisterValue::Kind::StackAddress, kStackStart + 8192 + I * 8, 0});
+  Facts.preferCells(OlderPreferences);
+  Facts.preferCells({Field});
+  Facts.writeValues({RegisterValue::Kind::StackAddress, kStackStart + 65536, 0},
+                    RegisterValue{RegisterValue::Kind::Constant, 9, 0});
+  EXPECT_EQ(Facts.readValues(Field).singleton(), Answer);
+
+  Facts.writeValues(Field, RegisterValue{RegisterValue::Kind::Constant, 7, 0});
+  EXPECT_EQ(Facts.readValues(Field).singleton(),
+            (RegisterValue{RegisterValue::Kind::Constant, 7, 0}));
+}
+
+TEST(SBFStoredRegisterMemory,
+     FullNarrowReturnTableAdmitsOnlyExactPreferredPointer) {
+  constexpr size_t Capacity = kMaxModeledScratchBytes / sizeof(uint64_t);
+  StoredRegisterMemory Full;
+  for (size_t I = 0; I < Capacity; ++I)
+    Full.writeValues({RegisterValue::Kind::Constant, kInputStart + I},
+                     RegisterValue{RegisterValue::Kind::Constant, I + 1}, 1);
+  ASSERT_EQ(Full.size(), Capacity);
+
+  const RegisterValue Field{RegisterValue::Kind::StackAddress,
+                            kStackStart + 4096};
+  const RegisterValue OtherField{RegisterValue::Kind::StackAddress,
+                                 kStackStart + 8192};
+  auto ForWide = Full;
+  StoredRegisterMemory Widened;
+  Widened.writeValues(OtherField,
+                      unsignedRangeValue({kHeapStart + 8, kHeapStart + 128}));
+  ForWide.includeCells(
+      Widened, [](const RegisterValue &) { return true; }, true);
+  EXPECT_TRUE(ForWide.readValues(OtherField).unknown());
+
+  for (size_t I = 0; I < 8; ++I) {
+    StoredRegisterMemory Exact;
+    Exact.writeValues(
+        *memoryAddress(Field, I * sizeof(uint64_t)),
+        RegisterValue{RegisterValue::Kind::SymbolicAddress, 7 + I});
+    Full.includeCells(Exact, [](const RegisterValue &) { return true; }, true);
+  }
+  EXPECT_EQ(Full.size(), Capacity);
+  for (size_t I = 0; I < 8; ++I)
+    EXPECT_EQ(Full.readValues(*memoryAddress(Field, I * sizeof(uint64_t)))
+                  .singleton(),
+              (RegisterValue{RegisterValue::Kind::SymbolicAddress, 7 + I}));
+}
+
 TEST(SBFStoredRegisterMemory, OffsetStoreRangesKeepModularFootprints) {
   using namespace callx_detail;
   auto Program = analyze(test::makeImage({encode(Opcode::EXIT)}, {}));
@@ -13242,6 +14055,38 @@ TEST(SBFCallXContexts, ReplayedRangeReturnKeepsObjectIdentity) {
       }
   EXPECT_EQ(RawExecutions, 32u);
   RecordProperty("raw_executions", static_cast<int>(RawExecutions));
+}
+
+TEST(SBFCallXContexts, InputRegionWriteFootprintRequiresCompleteBounds) {
+  StoredRegisterMemory Facts;
+  const auto MayWrite = [&](RegisterValue Base, int64_t Offset, uint64_t Size) {
+    return callx_detail::mayWriteInputRegion(ProvenValueSet(Base), Offset, Size,
+                                             Facts);
+  };
+  EXPECT_FALSE(MayWrite({RegisterValue::Kind::Constant, kInputStart - 8}, 0,
+                        sizeof(uint64_t)));
+  EXPECT_TRUE(MayWrite({RegisterValue::Kind::Constant, kInputStart - 8}, 0,
+                       sizeof(uint64_t) + 1));
+  EXPECT_TRUE(MayWrite({RegisterValue::Kind::Constant, kInputStart + 8}, 0, 4));
+  EXPECT_FALSE(MayWrite(
+      {RegisterValue::Kind::Constant, kInputStart + kMemoryRegionSize}, 0, 8));
+  EXPECT_FALSE(MayWrite(
+      unsignedRangeValue({kHeapStart + 8, kHeapStart + 32768 - 8}), 0, 8));
+  EXPECT_TRUE(
+      MayWrite(unsignedRangeValue({kInputStart - 8, kInputStart + 8}), 0, 8));
+  EXPECT_TRUE(MayWrite(unsignedRangeValue({UINT64_MAX - 3, UINT64_MAX}), 8, 8));
+  EXPECT_TRUE(MayWrite({}, 0, 8));
+  EXPECT_TRUE(MayWrite({RegisterValue::Kind::StackAddress, 1}, 0, 8));
+  EXPECT_FALSE(
+      MayWrite({RegisterValue::Kind::StackAddress, kStackStart + 32}, -8, 8));
+  // The caller's frame translation can put this nominal coordinate below
+  // kStackStart, but no stack frame translation can reach the input region.
+  EXPECT_FALSE(MayWrite({RegisterValue::Kind::StackAddress,
+                         kStackStart + kDefaultStackFrameSize, -8272},
+                        24, 8));
+  EXPECT_TRUE(MayWrite({RegisterValue::Kind::StackAddress, kStackStart + 32},
+                       2 * static_cast<int64_t>(kMemoryRegionSize) - 32, 8));
+  EXPECT_FALSE(MayWrite({}, 0, 0));
 }
 
 TEST(SBFStoredRegisterMemory, MaskBoundsDoNotAssumeMonotoneEndpoints) {

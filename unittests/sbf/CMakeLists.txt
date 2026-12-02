@@ -78,6 +78,7 @@ target_include_directories(NeverDSBFMetadataTests PRIVATE
 )
 
 add_neverd_unittest(NeverDSBFSolanaModelTests
+  SBFSerializedInputTests.cpp
   SBFSolanaModelTests.cpp
   SBFSolanaCPITests.cpp
   SBFSolanaPDATests.cpp
@@ -100,6 +101,7 @@ add_neverd_unittest(NeverDSBFAnalyzerTests
   SBFAnalyzerTests.cpp
   SBFAnalysisReportTests.cpp
   SBFCallXContextTests.cpp
+  SBFCheckedInputContextTests.cpp
   SBFImmutableLoadTests.cpp
 
   LINK_COMPONENTS

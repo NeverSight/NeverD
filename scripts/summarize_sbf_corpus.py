@@ -6,12 +6,18 @@ import json
 from pathlib import Path
 
 try:
-    from .run_sbf_corpus import STAGES
+    from .run_sbf_corpus import STAGES, callx_site_coverage
 except ImportError:
-    from run_sbf_corpus import STAGES
+    from run_sbf_corpus import STAGES, callx_site_coverage
 
 
-def comparable(before, after):
+def callx_conditions(report):
+    return tuple(report["identity"].get(key) for key in
+                 ("callx_input_precondition", "callx_heap_precondition",
+                  "callx_runtime_precondition"))
+
+
+def comparable(before, after, *, callx_contracts=False):
     for key in ("manifest_sha256", "expected_artifacts", "budgets"):
         if before["identity"][key] != after["identity"][key]:
             raise ValueError("comparison inputs differ: " + key)
@@ -20,12 +26,24 @@ def comparable(before, after):
                       for r in report["artifacts"])
     if inventory(before) != inventory(after):
         raise ValueError("artifact identities or runtime profiles differ")
-    if [(r["file"], sorted(r["requests"])) for r in before["artifacts"]] != [
+    if callx_contracts:
+        if before["identity"]["worker_sha256"] != after["identity"]["worker_sha256"]:
+            raise ValueError("CALLX contract comparison requires the same worker")
+        if callx_conditions(before) == callx_conditions(after):
+            raise ValueError("CALLX analysis conditions are identical")
+        if any("callx-contexts" not in row["requests"] for report in (before, after)
+               for row in report["artifacts"] if row["integrity"] == "passed"):
+            raise ValueError("missing CALLX request in contract comparison")
+    elif callx_conditions(before) != callx_conditions(after):
+        raise ValueError("CALLX analysis conditions differ; use --callx-contracts")
+    elif [(r["file"], sorted(r["requests"])) for r in before["artifacts"]] != [
             (r["file"], sorted(r["requests"])) for r in after["artifacts"]]:
         raise ValueError("request scopes differ")
     expected = before["identity"]["expected_artifacts"]
     if len(before["artifacts"]) != expected or len(after["artifacts"]) != expected:
         raise ValueError("incomplete comparison inventory")
+    if len({r["file"] for r in before["artifacts"]}) != expected:
+        raise ValueError("duplicate artifacts in comparison inventory")
 
 
 def state(row, kind, stage):
@@ -97,15 +115,71 @@ def make_report(before, after, before_path, after_path):
     return "\n".join(lines), failed
 
 
+def make_contract_report(before, after, before_path, after_path):
+    comparable(before, after, callx_contracts=True)
+    reports = (before, after)
+    labels = [" + ".join(filter(None, callx_conditions(r))) or "默认" for r in reports]
+    measurements = [
+        {r["file"]: counts for r in report["artifacts"]
+         if (counts := callx_site_coverage(r)) is not None} for report in reports]
+    paired = measurements[0].keys() & measurements[1].keys()
+    if any(measurements[0][f]["sites"] != measurements[1][f]["sites"] for f in paired):
+        raise ValueError("same worker reported different CALLX site denominators for a sample")
+
+    def ratio(rows):
+        if not rows:
+            return "缺少测量"
+        return f"{sum(r['with_target'] for r in rows)}/{sum(r['sites'] for r in rows)}"
+
+    identity = before["identity"]
+    budgets = identity["budgets"]
+    lines = ["# CALLX 条件覆盖", "",
+             f"固定样本 {identity['expected_artifacts']} 个，worker SHA-256 为 `{identity['worker_sha256']}`。",
+             f"并发 {budgets['jobs']}，每请求 {budgets['timeout_seconds_per_request']} 秒，"
+             f"RSS 上限 {budgets['sampled_rss_bytes_per_request']} 字节，输出上限 {budgets['output_bytes']} 字节。", "",
+             "分子为至少一个调用上下文具有目标证据的站点数，单值与有限集合取并集。"
+             "分母为取得计数的样本中待分析的间接调用站点数。", "",
+             "| 入口条件 | 取得计数的样本 | 有目标证据 / 站点 | 共同取得计数的样本 | 共同样本上的证据 / 站点 |",
+             "| --- | ---: | ---: | ---: | ---: |"]
+    for label, measured in zip(labels, measurements):
+        lines.append(f"| {label} | {len(measured)} | {ratio(measured.values())} | {len(paired)} | "
+                     f"{ratio([measured[f] for f in paired])} |")
+    lines += ["", "动态调用保留回退。使用条件结果前须验证实际输入、堆映射及宿主运行时契约。", "",
+              f"| 样本 | {labels[0]} | {labels[1]} |", "| --- | ---: | ---: |"]
+    after_rows = {row["file"]: row for row in after["artifacts"]}
+    failed = []
+    for first in before["artifacts"]:
+        cells = [first["name"]]
+        for label, measured, row in zip(labels, measurements, (first, after_rows[first["file"]])):
+            if row["file"] in measured:
+                cells.append(ratio([measured[row["file"]]]))
+                continue
+            request = row["requests"].get("callx-contexts", {})
+            missing = request.get("process_state", row["integrity"])
+            if missing == "passed":
+                missing = state(row, "callx-contexts", "callx-contexts")
+                if missing == "passed":
+                    missing = "missing_site_counts"
+            cells.append(missing)
+            failed.append((first["name"], label, "callx-contexts", missing,
+                           request.get("stop_reason") or row.get("error") or missing))
+        lines.append("| " + " | ".join(cells) + " |")
+    lines += ["", f"第一组原始报告 `{before_path}`", "", f"第二组原始报告 `{after_path}`", ""]
+    return "\n".join(lines), failed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--after", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--callx-contracts", action="store_true",
+                        help="compare CALLX site evidence under different analysis conditions on the same worker")
     args = parser.parse_args()
     before = json.loads(args.before.read_text())
     after = json.loads(args.after.read_text())
-    text, failed = make_report(before, after, args.before.resolve(), args.after.resolve())
+    render = make_contract_report if args.callx_contracts else make_report
+    text, failed = render(before, after, args.before.resolve(), args.after.resolve())
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(text)
     with args.output.with_suffix(".failures.csv").open("w", newline="") as stream:

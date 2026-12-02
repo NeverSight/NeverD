@@ -26,6 +26,7 @@ except ImportError:
 STAGES = ("load", *analysis_stages())
 KINDS = ("analysis", "llvm", "c", "rust")
 OPTIONAL_KINDS = ("callx-contexts",)
+CALLX_SITE_COUNTS = ("sites", "with_target", "with_singleton", "with_target_set")
 
 
 def git(root, *args):
@@ -159,7 +160,9 @@ def execute(command, directory, timeout, memory_bytes, cancellation=None):
 
 
 def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
-            retain_sources=False, compile_sources=False, cancellation=None):
+            retain_sources=False, compile_sources=False, cancellation=None, *,
+            assume_valid_contiguous_input=False, assume_zero_heap_word=False,
+            assume_never_returning_syscalls=False, scratch_flow_bytes=None):
     directory = output / row["name"]
     directory.mkdir(parents=True, exist_ok=True)
     result = {"name": row["name"], "file": row["file"], "sha256": row["sha256"],
@@ -184,8 +187,17 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
                    "--loader=" + row["loader"], "--cluster=" + manifest["profile"]["cluster"],
                    "--max-input-bytes=" + str(LIMITS.max_file_bytes),
                    "--max-output-bytes=" + str(LIMITS.max_output_bytes)]
+        if scratch_flow_bytes is not None:
+            command.append("--scratch-flow-bytes=" + str(scratch_flow_bytes))
         if manifest["profile"]["slot"] is not None:
             command.append("--slot=" + str(manifest["profile"]["slot"]))
+        if kind == "callx-contexts":
+            if assume_valid_contiguous_input:
+                command.append("--assume-valid-contiguous-input")
+            if assume_zero_heap_word:
+                command.append("--assume-zero-heap-word")
+            if assume_never_returning_syscalls:
+                command.append("--assume-never-returning-syscalls")
         if kind != "analysis":
             command.append("--output=" + str(destination))
         object_path = directory / (kind + ".native.o")
@@ -252,6 +264,14 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
     return result
 
 
+def callx_site_coverage(row):
+    request = row["requests"].get("callx-contexts", {})
+    stage = request.get("stages", {}).get("callx-contexts", {})
+    if request.get("process_state") == "passed" and stage.get("state") == "passed":
+        return stage.get("details", {}).get("site_coverage")
+    return None
+
+
 def summarize(rows):
     summary = {"artifacts": len(rows), "integrity_passed": sum(r["integrity"] == "passed" for r in rows), "requests": {}}
     for kind in (*KINDS, *(kind for kind in OPTIONAL_KINDS
@@ -276,6 +296,11 @@ def summarize(rows):
             state = row["requests"].get(kind, {}).get("compilation", {}).get("state", "not_run")
             counts[state] = counts.get(state, 0) + 1
         summary["native_compilation"][kind] = counts
+    if "callx-contexts" in summary["requests"]:
+        measured = [counts for row in rows if (counts := callx_site_coverage(row)) is not None]
+        summary["callx_site_coverage"] = {
+            "measured_queries": len(measured),
+            **{key: sum(counts[key] for counts in measured) for key in CALLX_SITE_COUNTS}}
     return summary
 
 
@@ -288,8 +313,16 @@ def main():
                         help="build receipts for a content-addressed frozen worker")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--kinds", nargs="+", choices=KINDS + OPTIONAL_KINDS, default=KINDS)
+    parser.add_argument("--assume-valid-contiguous-input", action="store_true",
+                        help="condition CALLX queries on successful entry input validation")
+    parser.add_argument("--assume-zero-heap-word", action="store_true",
+                        help="condition CALLX queries on a separately verified initial heap word")
+    parser.add_argument("--assume-never-returning-syscalls", action="store_true",
+                        help="condition CALLX queries on the selected host honoring catalogued Never syscalls")
     parser.add_argument("--timeout", type=float, default=LIMITS.stage_timeout_seconds)
     parser.add_argument("--memory-bytes", type=int, default=LIMITS.worker_address_space_bytes)
+    parser.add_argument("--scratch-flow-bytes", type=int,
+                        help="lower the worker's retained scratch-flow byte limit")
     parser.add_argument("--jobs", type=int, default=LIMITS.default_jobs)
     parser.add_argument("--retain-sources", action="store_true")
     parser.add_argument("--artifact-workspace", type=Path,
@@ -304,6 +337,12 @@ def main():
         parser.error("jobs, timeout and memory budget must be positive")
     if args.pending_reader and not args.artifact_workspace:
         parser.error("--pending-reader requires --artifact-workspace")
+    if args.scratch_flow_bytes is not None and args.scratch_flow_bytes < 0:
+        parser.error("--scratch-flow-bytes must be nonnegative")
+    callx_contract = (args.assume_valid_contiguous_input or args.assume_zero_heap_word
+                      or args.assume_never_returning_syscalls)
+    if callx_contract and "callx-contexts" not in args.kinds:
+        parser.error("CALLX contracts require --kinds to include callx-contexts")
     worker, cache, output = args.worker.resolve(), args.cache.resolve(), args.output.resolve()
     manifest = load_manifest(args.manifest)
     previous_term = None
@@ -333,7 +372,15 @@ def run_manifest(args, manifest, worker, cache, output, artifacts):
                            "sampled_rss_bytes_per_request": args.memory_bytes,
                            "rss_scope": "owned_process_group_sum",
                            "jobs": args.jobs, "output_bytes": LIMITS.max_output_bytes}
+    if args.scratch_flow_bytes is not None:
+        identity["budgets"]["scratch_flow_bytes"] = args.scratch_flow_bytes
     identity["expected_artifacts"] = len(manifest["artifacts"])
+    if args.assume_valid_contiguous_input:
+        identity["callx_input_precondition"] = "validated_contiguous_solana_input"
+    if args.assume_zero_heap_word:
+        identity["callx_heap_precondition"] = "zero_initial_heap_word"
+    if args.assume_never_returning_syscalls:
+        identity["callx_runtime_precondition"] = "catalogued_never_syscalls_do_not_return"
     identity["process_observer"] = {
         "selection": "macOS process group" if sys.platform == "darwin" else "all processes with group filter",
         "scope": "owned process group only; same RSS charge and numerical budgets"}
@@ -345,7 +392,11 @@ def run_manifest(args, manifest, worker, cache, output, artifacts):
     cancellation = threading.Event()
     def run(row):
         return qualify(row, manifest, worker, cache, output, args.kinds, args.timeout,
-                       args.memory_bytes, args.retain_sources, args.compile_sources, cancellation)
+                       args.memory_bytes, args.retain_sources, args.compile_sources, cancellation,
+                       assume_valid_contiguous_input=args.assume_valid_contiguous_input,
+                       assume_zero_heap_word=args.assume_zero_heap_word,
+                       assume_never_returning_syscalls=args.assume_never_returning_syscalls,
+                       scratch_flow_bytes=args.scratch_flow_bytes)
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         futures = [pool.submit(run, row) for row in manifest["artifacts"]]
         try:
