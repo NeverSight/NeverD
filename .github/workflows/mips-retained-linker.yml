@@ -1,0 +1,126 @@
+name: Retained MIPS bitcode with the published LLVM core
+on:
+  push:
+    branches: [codex/mips-native-archive-worker-cost]
+    paths:
+      - .github/scripts/mips-retained-linker/**
+      - .github/workflows/mips-retained-linker.yml
+permissions:
+  contents: read
+env:
+  SCCACHE_GHA_ENABLED: 'true'
+jobs:
+  build:
+    name: Build the retained linker and relink all MIPS ABIs (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
+          - {os: macos-15, cc: clang, cxx: clang++}
+          - {os: windows-latest, cc: clang-cl, cxx: clang-cl}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 220
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/mips-retained-linker
+            .github/scripts/mips-lto-cost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/NeverD
+          ref: 174bc91c43beb3cb485280119188b9c27df8eab3
+          persist-credentials: false
+          path: consumer
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NeverSight/llvm-project
+          ref: 35acfd29fb2f0486ddbafc5986eeb470557f7591
+          fetch-depth: 3
+          persist-credentials: false
+          path: fork
+          sparse-checkout: |
+            cmake
+            lld
+            llvm
+            libunwind/include
+            third-party
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build clang-18 lld-18 g++-14
+      - if: runner.os == 'macOS'
+        run: brew install ninja
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./consumer/scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Build the public Release CLI against the pinned r24 SDK
+        working-directory: consumer
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
+          args=()
+          if [[ "$RUNNER_OS" == Linux ]]; then args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14'); fi
+          cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_CPU_EMULATION=OFF \
+            -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache "${args[@]}"
+          python scripts/build.py build-check --config Release --parallel 4 --target neverd
+      - name: Build and identify the standalone linkers against the published core
+        run: python .github/scripts/mips-retained-linker/qualify.py build
+      - name: Compare section and inplace updates to independent links
+        run: python .github/scripts/mips-retained-linker/qualify.py link
+      - name: Measure complete public updates against the same published SDK
+        run: python .github/scripts/mips-retained-linker/measure.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: products-${{ runner.os }}
+          path: products/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ld-lld-r24-core-${{ runner.os }}
+          path: drivers/retained/
+          if-no-files-found: error
+  execute:
+    name: Run and compare the Linux executables from all three producers
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-retained-linker
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: products-*
+          path: artifacts
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y qemu-user
+          python3 .github/scripts/mips-retained-linker/qualify.py execute
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: verified-mips-retained-runtime
+          path: artifacts/execution.json
+          if-no-files-found: error
