@@ -318,9 +318,6 @@ raise SystemExit(run(handler))
   }
 
   void initTestCase() {
-    // The workbench starts with fast pseudocode; these tests read the full
-    // decompilation.
-    SourceDefaults::instance().setFast(false);
     QCoreApplication::setOrganizationName(QStringLiteral("NeverDPluginTests"));
     QCoreApplication::setApplicationName(QStringLiteral("GuiPlugins"));
     QSettings::setDefaultFormat(QSettings::IniFormat);

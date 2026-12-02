@@ -45,6 +45,7 @@ states").
 | `ListSelection`, `MenuSelection` | `#04395E` | `#0060C0` | Selected rows and highlighted menu items, under white text |
 | `ButtonPrimary`, hover `ButtonPrimaryHover` | `#0E639C`, `#1177BB` | `#007ACC`, `#0062A3` | The one main button of a window; a checked box (`CheckboxChecked`) has the same blue |
 | `Button`, hover `ButtonHover` | `#3A3D41`, `#45494E` | `#E7E7E7`, `#CCCCCC` | Every other push button |
+| `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
 | `Input`, `InputBorder` | `#3C3C3C`, `#3C3C3C` | `#FFFFFF`, `#CECECE` | Fields |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Controls that cannot act ("Control states") |
 
@@ -78,6 +79,9 @@ In logical pixels, which Qt scales for the screen.
 | Between two panes of controls | 13, with a hairline in the middle | `kPaneGutter` in `ResourceLimits.h` |
 | Between panes that are surfaces | A 1-pixel line that the pointer grabs over 5 | `QSplitter::handle` in `theme.qss`; `kDockingSeparatorLineWidth`, `kDockingSeparatorGrabWidth` |
 | Binary comparison's command rows | 2 within a group, 12 between groups | `kComparisonCommandSpacing`, `kComparisonCommandGroupSpacing` |
+| A view's row of commands | 6 on every side, 12 between groups | `kChooserViewCommandRowMargins`, `kChooserViewCommandGroupSpacing` in `Config.h` |
+| A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
+| A list's status line action | Flat, with an icon, no taller than the status text, 6 from the right edge | `kChooserViewStatusLineMargins` in `Config.h`; `QToolButton[statusAction="true"]` in `theme.qss` |
 | Corners | 2 for fields and push buttons; 3 for tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
 | Push button | Padding 4 by 14; a dialog's buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
@@ -130,9 +134,10 @@ In logical pixels, which Qt scales for the screen.
 - Icons: original SVGs on a 16-pixel grid, outlined in `#3B4250` with white
   highlights and an accent for each group of commands, most of them with a
   lighter tint for body areas: files and transformations `#D9902F`,
-  navigation `#2F7FD9`, search `#C2662D`, views `#7A55C8`, lists and windows
-  `#2E9E8F`, edit `#4F9A3A`, analysis `#C8455A` (no tint), settings
-  `#4E5FD6`; the library function icon takes `#1FA7C9`. `IconSet.def`
+  navigation, views and settings `#2F7FD9` (Visual Studio Code's blue, tint
+  `#B6D2F2`), search `#C2662D`, lists and windows `#2E9E8F`, edit `#4F9A3A`,
+  analysis `#C8455A` (no tint); the library function icon takes `#1FA7C9`.
+  No accent is violet or lavender ("Icon family"). `IconSet.def`
   records every icon and color. A command that varies another keeps its icon
   and marks the difference; judge a draft on the dark menu first ("Icon
   family").
@@ -197,18 +202,53 @@ judge each change in the real window.
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
   while Alt is held or a menu opened from the keyboard is showing
   (`WorkbenchStyle`), as on Windows and GNOME.
+- Every list shows each row's icon in the first column (`rowIconName` in
+  `ChooserView.cpp`, else the list's own icon from `Choosers.def`):
+  Functions and Names by kind (`functions`, `function_library`, `imports` for
+  an import or thunk, `data_item`, `string_item`), Segments `segment`,
+  Strings and Computed strings `string_item`, Imports `imports`, Exports
+  `exports` or `entry` for an entry the loader names; String references,
+  Cross references, Search results, Bookmarks and Patched bytes their list's
+  icon. Type libraries, a window of its own, shows `type_libraries` on each
+  library, in its Add dialog too. On 2026-12-02 the user found that
+  Segments, Names and Strings looked poor without the icons Functions has,
+  then named Type libraries, String references and Computed strings in turn;
+  the lists left after those took the same rule.
+- The code views fold the includes and declarations (`PreludeRegion`) and an
+  LLVM view's attributes and metadata (`EpilogueRegion`) from the gutter's
+  triangle on their first line, as brace blocks fold (`CodeText::rebuildLines`
+  marks them; a click goes through `setRegionFolded`). On 2026-12-02 the user
+  showed that after opening the declarations by clicking their summary there
+  was no way to fold them back with the mouse, and asked for the triangle.
+- Computed strings' row of commands is the view's toolbar
+  (`computedStringsBar`): Scan all functions first, in the accent
+  (`showAsMainAction`), as the command the view is for; the scan's report
+  beside it in `SecondaryText` (the `statusLine` property); Conditions… at
+  the row's end, faint until a row is chosen, since it describes the chosen
+  row. A finished scan's button reads Scan all functions again, faint, until
+  the analysis changes, where it had read a faint Continue. The row keeps
+  `kChooserViewCommandRowMargins` and `kChooserViewCommandGroupSpacing`. On
+  2026-12-02 the user found the colors of Continue and Conditions… ugly and
+  the scan's report too close to them, with no room to breathe ("Judging a
+  look"). `WorkbenchUnitTests::computedStringsRowStandsApartAndActsWhereItCan`
+  holds the spacing and the states.
 - The pseudocode window's Fast toggle (`codeFastMode`, icon `source_fast`, a
   lightning bolt in the transformation accent) sits right after the
-  representation selector, before the padlock. On 2026-12-01 the user asked
-  for a button in the pseudocode window that starts the workbench in fast
-  mode, with its design worked out, and then whether the mode belongs in a
-  startup setting or in the window: the answer was both and not the
-  open-file dialog. Each start begins as Options > General's "Start in fast
-  pseudocode" says (`settings::FastPseudocode`, on by default,
-  `SourceDefaults::startsFast()`); the toggle changes the mode for the
-  session (`SourceDefaults::fast()`) and is one mode for every pseudocode
-  window; it applies to Pseudocode and C and hides for LLVM C and the IR
-  views, which have no fast form. While the fast text shows, Optimization
+  representation selector, and the padlock (`codeLock`) stands at the row's
+  end, after the stretch. On 2026-12-01 the user asked for a button in the
+  pseudocode window that starts the workbench in fast mode, with its design
+  worked out, and then whether the mode belongs in a startup setting or in
+  the window: the answer was both and not the open-file dialog. The same
+  night, looking at the window, the user found the padlock between Fast and
+  Optimization in the way and asked for it at the far right, and decided
+  that fast mode starts off, because the fast text's accuracy falls short.
+  So each start begins as Options > General's "Start in fast pseudocode"
+  says (`settings::FastPseudocode`, off by default,
+  `SourceDefaults::startsFast()`), and the toggle's tooltip says the fast
+  text is less exact than the full decompilation. The toggle changes the
+  mode for the session (`SourceDefaults::fast()`) and is one mode for every
+  pseudocode window; it applies to Pseudocode and C and hides for LLVM C and
+  the IR views, which have no fast form. While the fast text shows, Optimization
   hides, the status line reads "Fast pseudocode, for reading", and edits
   carry `fast`, which the worker refuses for source edits by name. A function
   the fast route leaves out shows its full decompilation, the status line
@@ -434,6 +474,18 @@ rules below do, not from taste.
   behind gray text read as an enabled button that had broken.
 - A checked tool button that cannot act keeps that plate in place of its
   fill; a toggle whose glyph shows its state keeps neither.
+- A tool button that is on, pressed or holding its menu open fills with a
+  neutral gray a step beyond the hover gray (`ToolButtonChecked`: `#45494E`
+  under white in Dark+, 1.69:1 on the window beside the hover gray's 1.39:1,
+  label 9.1:1; `#D4D4D4` under `#3B3B3B` in Light+, 1.34:1 beside 1.18:1,
+  label 7.6:1). On 2026-12-02 the user found the selection blue it had
+  (`#04395E`, `#0060C0`, under white) too ugly behind the pseudocode window's
+  Fast toggle and under the open Optimization menu, and asked for the best.
+  Candidates rendered in the window in both themes: the hover gray itself is
+  the selector's gray, so an active Fast read as a second drop-down; a 20%
+  accent tint was still blue; `#C8C8C8` in Light+ looked dull. The high
+  contrast themes keep Visual Studio Code's `actionBar.toggledBackground`.
+  `AppearanceTests::aToolButtonThatIsOnTakesAQuietGray` holds the rule.
 - Do not show commands that cannot apply yet as a block of disabled buttons.
   Hide by mode, disable by selection, as the Windows guidelines put it:
   Binary comparison's eleven commands on a pair appear with the first
@@ -524,6 +576,7 @@ count; start from these before reaching for taste.
 | Lifeless (2026-11-09) | Disabled buttons as full gray blocks | The enabled fill (1.40:1 on the dark window) kept behind a gray label | The fill must fade with the label |
 | Unattractive (2026-11-12) | Disabled buttons as hollow outlines | An outline of 1.39:1 around nothing, as loud as an enabled fill; seventeen at once | A faint plate (1.14:1), and commands that cannot apply yet stay away |
 | Too far left (2026-11-12) | A pane flush against the combo box beside it | A 6-pixel splitter handle painted whole in the fields' gray | A hairline in a 13-pixel gutter, first rows on one line |
+| Ugly colors, no room to breathe (2026-12-02) | Computed strings' Continue and Conditions… face to face, the scan's report against them | The row's layout, nested in the view's stack, inherited its spacing of 0 and had no margins: the faint plate (`#2D2E31`) met the button gray (`#3A3D41`), and both met the tabs and the headings. The loudest button, Conditions…, could not act with nothing chosen, while the scan, the view's purpose, was a faint gray | A row of its own, 6 on every side and 12 between groups: the scan first in the accent, its report beside it as a status line, Conditions… at the end, faint until a row is chosen |
 
 How loud a button that cannot act is, as the contrast of each part against
 what lies behind it, composited over each system's own surface (fetched
@@ -806,6 +859,25 @@ The user's condition for the audit: what works here must not break there.
   Compare each platform's failures with the last run before the change,
   per job, and count a cancelled job as no verdict.
 
+### Touching controls, measured (2026-12-02)
+
+After the user found Computed strings' buttons ugly and its report too close
+to them, the same question went to every other window: a survey captured the
+panes, views and every command's windows at 11 points with their widget
+dumps, and a measurement listed faces within a pixel of each other or of tabs,
+headings and bare hairlines. What it found and how each was settled:
+
+| Window | What touched | Settled by |
+| --- | --- | --- |
+| Every list's status line | Cancel and Retry, a push button's face, stood in the corner against the filter above and made the line 6 pixels taller while it showed | A flat tool button with the `cancel` or `refresh` icon, no taller than the text (`statusAction`), 6 from the edge |
+| Binary comparison, sources | The two sources met on a bare hairline, one's Show instruction 1 pixel from the other's anchors; the View row stood on the page's tabs | `kPaneGutter` between the sources; `kTabPageControlsTop` above the row |
+| Binary comparison, Regions | Inspect primary function, Inspect secondary function and Call context… stood on the instructions' headings | `kPaneGutter` between spans and instructions |
+| Binary comparison, Call paths | Inspect original function stood on the call sites' kind, two grays on one hairline | `kPaneGutter` between functions and call sites |
+
+Set aside as designs, not defects: Output's command line spans its pane as
+IDA's does, a scrolled form's last field is clipped by its scroll area, and
+the pseudocode window's bar keeps the spacing the user settled on 12-01.
+
 ### Seen and left alone
 
 Each of these needs the user's word, a change to every window, or new
@@ -871,6 +943,17 @@ be read. Inspect the whole window before adjusting individual colors.
   Give related title/description pairs less space than separate action groups.
 
 ## Icon family
+
+On 2026-12-02 the user found the violet icons (the views' `#7A55C8` with its
+lavender tint, beginning with the pseudocode window's braces) ugly, out of
+keeping with the Visual Studio Code style and generic, as AI products look,
+and asked for every icon of that style to go. The views and the settings,
+whose indigo `#4E5FD6` showed a periwinkle tint that read the same way on the
+dark menu, now take the navigation blue `#2F7FD9` with `#B6D2F2`, Visual
+Studio Code's own blue; the union tile among the type kinds took the edit
+green `#4F9A3A`, apart from struct's blue, enum's orange and typedef's teal.
+Candidates compared on both menus: the teal of lists and windows folded the
+code views into the lists.
 
 Use NeverD's original SVGs and the icon registry. Match the icon family across
 both columns: stroke weight, corner treatment, apparent size, and color roles.

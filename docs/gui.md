@@ -202,7 +202,13 @@ The workbench opens with the default desktop:
   and external symbols, with the current position; click or drag to navigate;
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows; import thunks and recognized library functions are
-  tinted;
+  tinted. Each row shows the icon of what it is in the first column, as the
+  rows of every list do: Names by kind (a function, a library function, an
+  import or thunk, data or a string), Strings and Computed strings the string
+  icon, Segments, Imports, Exports (an export, or an entry point the loader
+  names) and Type libraries theirs, and a list whose rows have no icon of
+  their own, such as String references, Cross references, Search results,
+  Bookmarks and Patched bytes, its own icon on each row;
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and
@@ -478,7 +484,10 @@ navigate using explicit instruction mappings. C opens at the function: the inclu
 declarations before its definition fold into one line. Recognized library
 operations in C can fold into one-line summaries too. Click a summary or press
 Keypad + on it to expand it; Keypad - folds the declarations again, and the
-context menu expands or collapses either kind. Hovering a type or macro the code
+context menu expands or collapses either kind. The declarations, and an LLVM
+view's attributes and metadata, also carry the gutter's fold triangle on
+their first line, as a brace block does: a click there opens them or folds
+them back. Hovering a type or macro the code
 declares, such as an unaligned access type, shows its declaration, and
 double-clicking it goes there. Hovering the name of an import a call names
 shows its type, as Hex-Rays' hint does, without the name the code already
@@ -524,9 +533,11 @@ The worker retains the complete catalogue and filters/sorts its pages. Failed
 or incomplete functions remain diagnostic rows, and newly discovered function
 entries are included until the inventory stops growing. Finishing the scan
 means every known function was attempted, not that every string or semantic
-effect was recovered.
+effect was recovered; the button then reads **Scan all functions** again and
+stays unavailable until the analysis changes.
 
-**Conditions…** shows the full text and bytes, required block-entry memory and
+**Conditions…**, at the end of the row, is available once a row is chosen. It
+shows that row's full text and bytes, required block-entry memory and
 register values, and links to initializers, the block, observation and data.
 “Observed after” can follow the last store in the supported instruction suffix.
 These observations do not modify the image's literal strings or turn into
@@ -622,20 +633,21 @@ global's `neverd.image` line names the symbol as the listing does
 double-clicking it goes to the function. A name an image spells with control
 characters, and that no scheme reads, is never copied into a comment.
 
-The pseudocode window starts with **Fast** on, beside its representation
-selector: the fast decompile route's text, which the engine writes for every
-function of the program in one run when the first function is shown, so each
-function after that opens at once. It is for reading: it reads no analysis of
-the function, and its names, types and edits are the full decompilation's, as
-are the window's transformations, which stay hidden while Fast is on; an edit
-of a local name or a number taken from the fast text is refused, and Ctrl+F5
-still writes the full decompilation. The line of each statement leads to its
-instruction, and the status line says that the text is fast pseudocode.
-Renaming a function renames it in the fast text too. Turn **Fast** off for
-the full decompilation of the function shown; the mode is one for every
-pseudocode window and lasts until the workbench closes. What each start
-begins with is **Options > General > Start in fast pseudocode**, on unless
-turned off there.
+Beside its representation selector the pseudocode window has a **Fast**
+toggle, off when the workbench starts: on, the window shows the fast
+decompile route's text, which the engine writes for every function of the
+program in one run when the first function is shown, so each function after
+that opens at once. It is for reading and less exact than the full
+decompilation: it reads no analysis of the function, and its names, types
+and edits are the full decompilation's, as are the window's transformations,
+which stay hidden while Fast is on; an edit of a local name or a number taken
+from the fast text is refused, and Ctrl+F5 still writes the full
+decompilation. The line of each statement leads to its instruction, and the
+status line says that the text is fast pseudocode. Renaming a function
+renames it in the fast text too. The mode is one for every pseudocode window
+and lasts until the workbench closes; **Options > General > Start in fast
+pseudocode** makes every start begin with it on. The padlock that keeps the
+window on its function stands at the end of the row.
 A function the fast route leaves out shows its full decompilation, and the
 status line says why the fast route left it out. For a program the fast
 route does not read, the toggle cannot act and its tooltip says why; the

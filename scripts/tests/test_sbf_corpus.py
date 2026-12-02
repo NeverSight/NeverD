@@ -15,7 +15,7 @@ from unittest.mock import patch
 from scripts.prepare_sbf_corpus import prepare
 from scripts.run_sbf_corpus import execute, qualify, read_events, sample_process_group_usage, summarize
 from scripts.sbf_corpus_common import load_manifest, verify_artifact
-from scripts.summarize_sbf_corpus import comparable
+from scripts.summarize_sbf_corpus import comparable, make_contract_report
 
 
 class SbfCorpusTests(unittest.TestCase):
@@ -185,6 +185,23 @@ class SbfCorpusTests(unittest.TestCase):
             events = read_events(path)
         self.assertEqual(events, [{"stage": "decode", "state": "passed"}])
 
+    def test_entry_closure_uses_only_the_host_syscall_contract(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        (cache / self.row["file"]).write_bytes(self.payload)
+        with patch("scripts.run_sbf_corpus.execute",
+                   side_effect=lambda *args: {"process_state": "timeout", "stages": {}}) as run:
+            result = qualify(self.row, self.manifest, Path("worker"), cache,
+                             self.root / "results", ["callx-contexts", "callx-entry-closure"],
+                             60, 8 * 1024 ** 3, assume_valid_contiguous_input=True,
+                             assume_zero_heap_word=True, assume_never_returning_syscalls=True)
+        context, entry = [c.args[0] for c in run.call_args_list]
+        for flag in ("--assume-valid-contiguous-input", "--assume-zero-heap-word"):
+            self.assertIn(flag, context)
+            self.assertNotIn(flag, entry)
+        self.assertIn("--assume-never-returning-syscalls", entry)
+        self.assertEqual(result["requests"]["callx-entry-closure"]["process_state"], "timeout")
+
     def test_wrong_hash_never_starts_worker(self):
         cache = self.root / "cache"
         cache.mkdir()
@@ -226,6 +243,61 @@ class SbfCorpusTests(unittest.TestCase):
         changed["artifacts"] = []
         with self.assertRaises(ValueError):
             comparable(report, changed)
+
+    def test_contract_comparison_counts_only_measured_sites_and_matches_samples(self):
+        counts = {"sites": 7, "with_target": 3, "with_singleton": 2, "with_target_set": 2}
+        request = {"process_state": "passed", "stages": {
+            "callx-contexts": {"state": "passed", "details": {"site_coverage": counts}}}}
+        rows = [{"name": name, "file": name + ".so", "sha256": name,
+                 "profile": {"loader": "loader-v3"}, "integrity": "passed",
+                 "requests": {"callx-contexts": copy.deepcopy(request)}} for name in ("a", "b", "c")]
+        budgets = {"jobs": 2, "timeout_seconds_per_request": 60,
+                   "sampled_rss_bytes_per_request": 8 << 30, "output_bytes": 512 << 20}
+        before = {"identity": {"manifest_sha256": "manifest", "worker_sha256": "worker",
+                               "expected_artifacts": 3, "budgets": budgets}, "artifacts": rows}
+        # MedIR finishes for one sample even if neither contextual query does.
+        extra = copy.deepcopy(rows[0])
+        extra.update(name="d", file="d.so", sha256="d")
+        extra["requests"]["callx-contexts"] = {"process_state": "timeout", "stages": {
+            "cfg_medir": {"state": "passed", "details": {"coverage": {
+                "unresolved_indirect_calls": 5, "callx_sites_proven_unreachable_from_program_entry": 5}}}}}
+        rows.append(extra)
+        before["identity"]["expected_artifacts"] = len(rows)
+        after = copy.deepcopy(before)
+        after["identity"]["callx_heap_precondition"] = "zero_initial_heap_word"
+        after["identity"]["callx_runtime_precondition"] = "catalogued_never_syscalls_do_not_return"
+        after["artifacts"][0]["requests"]["callx-contexts"]["process_state"] = "timeout"
+        del rows[1]["requests"]["callx-contexts"]["stages"]["callx-contexts"]["details"]
+        after["artifacts"].reverse()
+        self.assertEqual(summarize(rows)["callx_site_coverage"],
+                         {"measured_queries": 2, "sites": 14, "with_target": 6,
+                          "with_singleton": 4, "with_target_set": 4})
+        report, missing = make_contract_report(before, after, "default.json", "conditional.json")
+        self.assertIn("| 默认 | 2 | 6/14 | 1 | 3/7 |", report)
+        self.assertIn("| zero_initial_heap_word + catalogued_never_syscalls_do_not_return | 2 | 6/14 | 1 | 3/7 |", report)
+        self.assertIn("已核实 4/4 个样本的静态清单，共 26 个待分析位点", report)
+        self.assertIn("已证明 5 个位点从程序入口不可达", report)
+        self.assertIn("8 个尚无目标证据，已核实清单中另有 12 个位点缺少查询结果", report)
+        self.assertEqual([(row[0], row[3]) for row in missing],
+                         [("a", "timeout"), ("b", "missing_site_counts"), ("d", "timeout"), ("d", "timeout")])
+        mismatched = copy.deepcopy(after)
+        coverage = mismatched["artifacts"][0]["requests"]["callx-contexts"]["stages"]["cfg_medir"]["details"]["coverage"]
+        coverage["unresolved_indirect_calls"] = 6
+        with self.assertRaisesRegex(ValueError, "different CALLX site denominators"):
+            make_contract_report(before, mismatched, "default.json", "conditional.json")
+        with self.assertRaisesRegex(ValueError, "analysis conditions differ"):
+            comparable(before, after)
+        runtime_only = copy.deepcopy(before)
+        runtime_only["identity"]["callx_runtime_precondition"] = (
+            "catalogued_never_syscalls_do_not_return")
+        with self.assertRaisesRegex(ValueError, "analysis conditions differ"):
+            comparable(before, runtime_only)
+        runtime_report, _ = make_contract_report(
+            before, runtime_only, "default.json", "runtime.json")
+        self.assertIn("catalogued_never_syscalls_do_not_return", runtime_report)
+        after["identity"]["worker_sha256"] = "other"
+        with self.assertRaisesRegex(ValueError, "same worker"):
+            make_contract_report(before, after, "default.json", "conditional.json")
 
 
 if __name__ == "__main__":

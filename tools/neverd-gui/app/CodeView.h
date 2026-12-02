@@ -49,8 +49,9 @@ public:
   /// workbench closes.
   bool fast() const { return fast_; }
   void setFast(bool enabled);
-  /// Whether each start of the workbench begins with fast pseudocode: yes
-  /// unless Options > General said otherwise.
+  /// Whether each start of the workbench begins with fast pseudocode: no
+  /// unless Options > General turned it on, since the fast text is less
+  /// exact than the full decompilation.
   static bool startsFast();
   /// Sets that for the starts to come, and the mode now where it changes.
   void setStartsFast(bool enabled);

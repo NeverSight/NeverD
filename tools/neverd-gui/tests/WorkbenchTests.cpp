@@ -23,6 +23,7 @@
 #include "FunctionEditDialog.h"
 #include "GraphView.h"
 #include "HexView.h"
+#include "Icons.h"
 #include "InstanceServer.h"
 #include "InteractionMetrics.h"
 #include "InterpreterRecoveryDialog.h"
@@ -730,9 +731,21 @@ private slots:
     QTRY_VERIFY(ownerAnswered);
     scan->click();
     QTRY_VERIFY_WITH_TIMEOUT(!scan->isEnabled(), NativeOpenTimeoutMs);
+    // A finished scan has nothing to continue; the faint button names it.
+    QCOMPARE(scan->text(), QStringLiteral("Scan all functions"));
     view.model().setFilter({});
     QTRY_COMPARE(view.model().total(), 4);
     QTRY_VERIFY(!view.model().loading());
+    // Conditions… waits for a row of the worker's catalogue, then opens it.
+    auto *details = view.findChild<QPushButton *>("computedStringsDetails");
+    QVERIFY(details);
+    QVERIFY(!details->isEnabled());
+    view.table()->setCurrentIndex(view.model().index(0, 0));
+    QVERIFY(details->isEnabled());
+    details->click();
+    auto *conditions = view.findChild<QDialog *>("computedStringDetails");
+    QVERIFY(conditions);
+    conditions->close();
     session.cancelReads();
     QCOMPARE(scan->isEnabled(), true);
     QCOMPARE(scan->text(), QStringLiteral("Scan all functions"));
@@ -5267,10 +5280,11 @@ private slots:
     QTRY_VERIFY(!dialog);
   }
 
-  void pseudocodeStartsFastAndItsToggleShowsTheFullDecompilation() {
-    // Every start of the workbench begins with fast pseudocode.
-    QVERIFY(startedFast_);
-    SourceDefaults::instance().setFast(true);
+  void pseudocodeStartsFullAndItsFastToggleShowsFastPseudocode() {
+    // Every start of the workbench begins with the full decompilation: the
+    // fast text is less exact, so it waits for the toggle or for Options.
+    QVERIFY(!startedFast_);
+    QVERIFY(!SourceDefaults::instance().fast());
     const QScopeGuard full([] { SourceDefaults::instance().setFast(false); });
     QTemporaryDir directory;
     Workbench bench;
@@ -5285,22 +5299,42 @@ private slots:
     QVERIFY(view);
     auto *fast = view->findChild<QToolButton *>(QStringLiteral("codeFastMode"));
     QVERIFY(fast);
-    QTRY_VERIFY(view->text()->complete());
-    // The window is still the pseudocode window; what it shows is the fast
-    // text, said so on its status line, with its toggle on.
-    QCOMPARE(view->representation(), QStringLiteral("source"));
-    QCOMPARE(view->shownRepresentation(), QStringLiteral("fast"));
-    QCOMPARE(view->text()->representation(), QStringLiteral("fast"));
-    QVERIFY(view->text()->allText().contains(QStringLiteral("return 7;")));
-    QVERIFY(view->text()->status().startsWith(
-        QStringLiteral("Fast pseudocode, for reading")));
-    QVERIFY(fast->isVisible());
-    QVERIFY(fast->isChecked());
-    QVERIFY(fast->isEnabled());
     auto *optimization =
         view->findChild<QToolButton *>(QStringLiteral("sourceOptimization"));
     QVERIFY(optimization);
-    QVERIFY(!optimization->isVisible());
+    auto *lock = view->findChild<QToolButton *>(QStringLiteral("codeLock"));
+    QVERIFY(lock);
+    QTRY_VERIFY(view->text()->complete());
+    QCOMPARE(view->text()->representation(), QStringLiteral("source"));
+    QCOMPARE(view->shownRepresentation(), QStringLiteral("source"));
+    QVERIFY(!view->text()->allText().contains(QStringLiteral("return 7;")));
+    QVERIFY(fast->isVisible());
+    QVERIFY(fast->isEnabled());
+    QVERIFY(!fast->isChecked());
+    QTRY_VERIFY(optimization->isVisible());
+    // The padlock stands apart at the row's end, after the toggle and the
+    // transformations.
+    QTRY_VERIFY(lock->geometry().left() > optimization->geometry().right() &&
+                lock->geometry().left() > fast->geometry().right());
+    QVERIFY(lock->parentWidget()->width() - lock->geometry().right() < 16);
+    // The toggle's fill keeps clear of the selector's field.
+    auto *selector = view->findChild<QComboBox *>();
+    QVERIFY(selector);
+    QVERIFY(fast->geometry().left() - selector->geometry().right() >
+            ::neverd::limits::gui_config::kCodeViewSelectorGap);
+    // On, the window is still the pseudocode window; what it shows is the
+    // fast text, said so on its status line, with its toggle on.
+    fast->click();
+    QVERIFY(SourceDefaults::instance().fast());
+    QTRY_VERIFY(view->text()->complete() &&
+                view->text()->representation() == QLatin1String("fast"));
+    QCOMPARE(view->representation(), QStringLiteral("source"));
+    QCOMPARE(view->shownRepresentation(), QStringLiteral("fast"));
+    QVERIFY(view->text()->allText().contains(QStringLiteral("return 7;")));
+    QVERIFY(view->text()->status().startsWith(
+        QStringLiteral("Fast pseudocode, for reading")));
+    QVERIFY(fast->isChecked());
+    QTRY_VERIFY(!optimization->isVisible());
     // The line of a statement leads to its instruction.
     view->text()->setCursorLine(3);
     QCOMPARE(view->text()->currentAddress(), std::optional<Address>(Base + 3));
@@ -5310,16 +5344,15 @@ private slots:
     const auto target = view->text()->renameTarget();
     QVERIFY(target);
     QCOMPARE(target->value("query").toString(), QStringLiteral("function_0"));
-    // Off, the window shows the full decompilation of the same function,
-    // and its transformations.
+    // Off again, the full decompilation of the same function comes back,
+    // with its transformations.
     fast->click();
     QVERIFY(!SourceDefaults::instance().fast());
     QTRY_VERIFY(view->text()->complete() &&
                 view->text()->representation() == QLatin1String("source"));
     QVERIFY(!view->text()->allText().contains(QStringLiteral("return 7;")));
-    QCOMPARE(view->shownRepresentation(), QStringLiteral("source"));
     QTRY_VERIFY(optimization->isVisible());
-    // On again, the fast text comes back; an IR is no place for the toggle.
+    // An IR is no place for the toggle.
     fast->click();
     QTRY_VERIFY(view->text()->complete() &&
                 view->text()->representation() == QLatin1String("fast"));
@@ -5329,14 +5362,14 @@ private slots:
   }
 
   void optionsSayWhetherEachStartIsFast() {
-    // Each start begins as Options > General says, fast unless it says
-    // otherwise; a window's toggle changes the mode for the session alone.
-    QVERIFY(SourceDefaults::startsFast());
+    // Each start begins as Options > General says, with the full
+    // decompilation unless it says otherwise; a window's toggle changes the
+    // mode for the session alone.
+    QVERIFY(!SourceDefaults::startsFast());
     const QScopeGuard forget([] {
       QSettings().remove(settings::FastPseudocode);
       SourceDefaults::instance().setFast(false);
     });
-    SourceDefaults::instance().setFast(true);
     Workbench bench;
     bool shownOn = false;
     QTimer dialogProbe;
@@ -5360,21 +5393,56 @@ private slots:
       dialogProbe.start(10);
       bench.action(ActionId::OptionsGeneral)->trigger();
     };
-    answer(false);
-    QVERIFY(shownOn);
-    QVERIFY(!QSettings().value(settings::FastPseudocode).toBool());
-    QVERIFY(!SourceDefaults::startsFast());
-    QVERIFY(!SourceDefaults::instance().fast());
-    // The toggle leaves the starts to come as they were.
-    SourceDefaults::instance().setFast(true);
-    QVERIFY(!SourceDefaults::startsFast());
-    // An answer that changes nothing leaves the session's mode alone.
-    answer(false);
-    QVERIFY(!shownOn);
-    QVERIFY(SourceDefaults::instance().fast());
     answer(true);
+    QVERIFY(!shownOn);
+    QVERIFY(QSettings().value(settings::FastPseudocode).toBool());
     QVERIFY(SourceDefaults::startsFast());
     QVERIFY(SourceDefaults::instance().fast());
+    // The toggle leaves the starts to come as they were.
+    SourceDefaults::instance().setFast(false);
+    QVERIFY(SourceDefaults::startsFast());
+    // An answer that changes nothing leaves the session's mode alone.
+    answer(true);
+    QVERIFY(shownOn);
+    QVERIFY(!SourceDefaults::instance().fast());
+    answer(false);
+    QVERIFY(!SourceDefaults::startsFast());
+    QVERIFY(!SourceDefaults::instance().fast());
+  }
+
+  void theDeclarationsFoldFromTheGutterBothWays() {
+    // The includes and declarations above the definition open from the
+    // gutter's triangle on their summary, and fold back from the triangle on
+    // their first line, as a block does.
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "code-numbers.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.window->disassembly()->navigate(Base + 0x140);
+    QTRY_COMPARE(bench.window->disassembly()->currentFunction(),
+                 std::optional<Address>(Base + 0x140));
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    auto *view = bench.codeView(QStringLiteral("source"));
+    QVERIFY(view);
+    auto *code = view->text();
+    QTRY_VERIFY(settled(code) && code->complete());
+    QVERIFY(code->hasPrelude());
+    QVERIFY(code->preludeFolded());
+    QCOMPARE(CodeTextTestAccess::foldOf(*code, 0), QStringLiteral("prelude"));
+    QVERIFY(CodeTextTestAccess::shownLines(*code).front().contains(
+        QStringLiteral("includes and declarations")));
+    QTest::mouseClick(code->viewport(), Qt::LeftButton, {},
+                      CodeTextTestAccess::foldTriangle(*code, 0));
+    QVERIFY(!code->preludeFolded());
+    QVERIFY(CodeTextTestAccess::shownLines(*code).front().startsWith(
+        QStringLiteral("#include")));
+    QCOMPARE(CodeTextTestAccess::foldOf(*code, 0), QStringLiteral("prelude"));
+    QTest::mouseClick(code->viewport(), Qt::LeftButton, {},
+                      CodeTextTestAccess::foldTriangle(*code, 0));
+    QVERIFY(code->preludeFolded());
+    QVERIFY(CodeTextTestAccess::shownLines(*code).front().contains(
+        QStringLiteral("includes and declarations")));
   }
 
   void fastPseudocodeGivesWayWhereItHasNoText() {
@@ -14195,11 +14263,8 @@ private slots:
     // A test binary is no workbench to start again: what replaces a program
     // does so here, and the test of the new instance turns this back on.
     QSettings().setValue(settings::OpenInNewInstance, false);
-    // The workbench starts with fast pseudocode, which these tests see as it
-    // starts; the rest read the full decompilation, whose names, types and
-    // edits they test, and the tests of fast pseudocode turn it on.
+    // How the workbench starts, before a test of fast pseudocode turns it on.
     startedFast_ = SourceDefaults::instance().fast();
-    SourceDefaults::instance().setFast(false);
     configureDocking();
     WindowFrame::frameDialogs(*qApp);
     if (privateWayland()) {
@@ -15105,8 +15170,13 @@ private slots:
             QStringLiteral("typeLibraryChoices"));
         premature = choices && choices->topLevelItemCount() == 0;
         if (choices)
-          for (int row = 0; row < choices->topLevelItemCount(); ++row)
+          for (int row = 0; row < choices->topLevelItemCount(); ++row) {
             offered.push_back(choices->topLevelItem(row)->text(0));
+            // A library on offer shows the same icon as a library joined.
+            if (choices->topLevelItem(row)->icon(0).cacheKey() !=
+                icon(QStringLiteral("type_libraries")).cacheKey())
+              offered.push_back(QStringLiteral("without its icon"));
+          }
         dialog->reject();
       }
     });
@@ -15153,6 +15223,13 @@ private slots:
         OpenTimeoutMs);
     QCOMPARE(table->topLevelItem(0)->text(1), QStringLiteral("The program"));
     QCOMPARE(table->topLevelItem(0)->text(4), QStringLiteral("2"));
+    // Each library shows its icon before its name, and the other columns
+    // none.
+    for (int row = 0; row < table->topLevelItemCount(); ++row) {
+      QCOMPARE(table->topLevelItem(row)->icon(0).cacheKey(),
+               icon(QStringLiteral("type_libraries")).cacheKey());
+      QVERIFY(table->topLevelItem(row)->icon(1).isNull());
+    }
     auto *status =
         view->findChild<QLabel *>(QStringLiteral("typeLibrariesStatus"));
     QVERIFY(status);
@@ -16846,7 +16923,7 @@ private slots:
     view.show();
     auto *status = view.findChild<QLabel *>("chooserStatus");
     auto *progress = view.findChild<QWidget *>("chooserProgress");
-    auto *cancel = view.findChild<QPushButton *>("chooserCancel");
+    auto *cancel = view.findChild<QAbstractButton *>("chooserCancel");
     QVERIFY(status && progress && cancel);
     view.model().reload();
     QVERIFY(progress->isVisible());
@@ -16985,7 +17062,7 @@ private slots:
     view.show();
     auto &model = view.model();
     auto *table = view.table();
-    auto *cancel = view.findChild<QPushButton *>("chooserCancel");
+    auto *cancel = view.findChild<QAbstractButton *>("chooserCancel");
     auto *status = view.findChild<QLabel *>("chooserStatus");
     QVERIFY(cancel && status);
     model.reload();
@@ -17051,7 +17128,7 @@ private slots:
     view.model().reload();
     QTRY_COMPARE(view.model().total(), 600);
     QTRY_VERIFY(!view.model().loading());
-    auto *cancel = view.findChild<QPushButton *>("chooserCancel");
+    auto *cancel = view.findChild<QAbstractButton *>("chooserCancel");
     QVERIFY(cancel);
     view.setFilterText("function_599");
     cancel->click();
@@ -18833,6 +18910,23 @@ private slots:
                                  list->model().addressAt(0).has_value(),
                              OpenTimeoutMs);
     QVERIFY(!list->model().index(0, 0).data().toString().isEmpty());
+    // Each of these lists shows each row's icon in its first column, as the
+    // Functions list does.
+    QVERIFY(!list->model()
+                 .index(0, 0)
+                 .data(Qt::DecorationRole)
+                 .value<QIcon>()
+                 .isNull());
+    // A first column of addresses starts wide enough for its icon and its
+    // whole text.
+    if (ChooserKind(kind) == ChooserKind::Strings ||
+        ChooserKind(kind) == ChooserKind::Imports) {
+      const QAbstractItemView *rows = list->table();
+      const int width = list->table()->header()->sectionSize(0);
+      QVERIFY2(width >= rows->sizeHintForColumn(0),
+               qPrintable(QStringLiteral("%1 < %2").arg(width).arg(
+                   rows->sizeHintForColumn(0))));
+    }
     QVERIFY(list->model().filter().isEmpty());
     bench.action(ActionId::FileClose)->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(!bench.session.loaded(), OpenTimeoutMs);
@@ -18843,6 +18937,64 @@ private slots:
                                  list->model().addressAt(0).has_value(),
                              OpenTimeoutMs);
     QVERIFY(list->model().filter().isEmpty());
+  }
+
+  void aListRowShowsTheIconOfWhatItIs() {
+    // Each row of every list shows, in its first column, the icon of what
+    // the row says it is, or its list's where it has none of its own.
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    const auto shown = [&](ChooserKind kind, const QJsonArray &rows) {
+      ChooserModel model(bench.session, bench.window->addressSpace(), kind);
+      model.setLocalRows(rows);
+      QStringList keys;
+      for (int row = 0; row < model.rowCount(); ++row) {
+        keys.append(QString::number(model.index(row, 0)
+                                        .data(Qt::DecorationRole)
+                                        .value<QIcon>()
+                                        .cacheKey()));
+        // Only the first column shows an icon.
+        if (!model.index(row, 1).data(Qt::DecorationRole).isNull())
+          keys.append(QStringLiteral("an icon in the second column"));
+      }
+      return keys;
+    };
+    const auto keysOf = [](std::initializer_list<const char *> names) {
+      QStringList keys;
+      for (const char *name : names)
+        keys.append(QString::number(icon(QLatin1String(name)).cacheKey()));
+      return keys;
+    };
+    const auto named = [](const char *kind) {
+      return QJsonObject{{"name", QStringLiteral("x")},
+                         {"address", QStringLiteral("0x1000")},
+                         {"kind", QLatin1String(kind)}};
+    };
+    QCOMPARE(shown(ChooserKind::Names,
+                   {named("function"), named("library"), named("thunk"),
+                    named("import"), named("data"), named("string")}),
+             keysOf({"functions", "function_library", "imports", "imports",
+                     "data_item", "string_item"}));
+    QCOMPARE(shown(ChooserKind::Segments, {QJsonObject{{"name", ".text"}}}),
+             keysOf({"segment"}));
+    QCOMPARE(shown(ChooserKind::Strings, {QJsonObject{{"text", "s"}}}),
+             keysOf({"string_item"}));
+    QCOMPARE(shown(ChooserKind::Imports, {QJsonObject{{"name", "puts"}}}),
+             keysOf({"imports"}));
+    QCOMPARE(shown(ChooserKind::Exports, {named("export"), named("entry")}),
+             keysOf({"exports", "entry"}));
+    QCOMPARE(shown(ChooserKind::ComputedStrings, {QJsonObject{{"text", "s"}}}),
+             keysOf({"string_item"}));
+    // A row with no icon of its own shows its list's.
+    QCOMPARE(shown(ChooserKind::StringReferences, {QJsonObject{{"text", "s"}}}),
+             keysOf({"string_references"}));
+    QCOMPARE(shown(ChooserKind::CrossReferences, {QJsonObject{{"text", "x"}}}),
+             keysOf({"xrefs"}));
+    QCOMPARE(shown(ChooserKind::SearchResults, {QJsonObject{{"context", "x"}}}),
+             keysOf({"search_text"}));
+    QCOMPARE(shown(ChooserKind::Bookmarks, {QJsonObject{{"text", "b"}}}),
+             keysOf({"bookmark"}));
+    QCOMPARE(shown(ChooserKind::PatchedBytes, {QJsonObject{{"kind", "bytes"}}}),
+             keysOf({"patched_bytes"}));
   }
 
   void jumpMatchesRetireWhenTheExpressionChanges() {

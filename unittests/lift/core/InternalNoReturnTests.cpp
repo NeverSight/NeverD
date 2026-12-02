@@ -724,6 +724,32 @@ TEST(InternalNoReturn, ScreenPreservesReachabilityThroughPaddingAndTraps) {
   EXPECT_FALSE(screen({0x90, 0x0f}));
 }
 
+TEST(InternalNoReturn, ZeroPaddingBeforeTheNextFunctionReturnsNothing) {
+  // handle: push rbp; mov rbp, rsp; call stop, then zero bytes up to the
+  // next function, the last of which begins no instruction that fits, as
+  // ld64 pads Rust's handle_rt_panic.  stop never returns, so neither does
+  // handle, and the call of it ends its caller's block.
+  std::vector<uint8_t> Code(0x30, 0xcc);
+  putCall(Code, Base, Base + 0x10);
+  Code[5] = 0xc3;
+  const uint8_t Frame[] = {0x55, 0x48, 0x89, 0xe5};
+  std::copy(std::begin(Frame), std::end(Frame), Code.begin() + 0x10);
+  putCall(Code, Base + 0x14, Base + 0x20);
+  std::fill(Code.begin() + 0x19, Code.begin() + 0x20, 0x00);
+  Code[0x20] = 0xc3;
+  auto Image = imageWith(
+      Code, {{Base, "caller"}, {Base + 0x10, "handle"}, {Base + 0x20, "stop"}});
+  for (Symbol &Sym : Image.Symbols)
+    Sym.Size = Sym.Name == "stop" ? 1 : 0x10;
+  Image.UserNoReturn[Base + 0x20] = true;
+  EXPECT_TRUE(callAtBaseEndsItsBlock(Image));
+  // A Mach-O image states no size: the next function's start ends handle.
+  for (Symbol &Sym : Image.Symbols)
+    Sym.Size = 0;
+  Image.Format = BinaryFormat::MachO;
+  EXPECT_TRUE(callAtBaseEndsItsBlock(Image));
+}
+
 TEST(InternalNoReturn, ScreenTreatsAnUnliftableByteAsUnknown) {
   // b: call c; getsec; ret, with c stated never to return. GETSEC remains
   // pending without a register proof, so the screen cannot know b's

@@ -1270,6 +1270,143 @@ static uint16_t scalarLeftAtEveryReturn(
   return Result == AnyWidth ? uint16_t{sizeof(double)} : Result;
 }
 
+using ValueKey = std::pair<int, int>;
+
+// A declared floating call can reach a shared return through register
+// views and several PHIs. Index those transparent uses once: looking only
+// in the return block loses strtof/strtod results selected against zero.
+static std::map<ValueKey, uint16_t>
+forwardedFloatWidths(const MedFunc &Func, const TargetRegInfo &TRI,
+                     const std::map<va_t, uint16_t> *CalleeFloatReturns) {
+  std::map<ValueKey, uint16_t> ForwardedFloat;
+  std::map<ValueKey, std::vector<std::pair<ValueKey, uint16_t>>> FloatUsers;
+  std::vector<ValueKey> FloatWork;
+  auto FloatUse = [&](const MedVar &Output, const MedVar &Input) {
+    if (!Output.Size || Input.isConst() || Input.Kind == MedVar::Unspecified)
+      return;
+    FloatUsers[{Input.Id, Input.SSAVer}].push_back(
+        {{Output.Id, Output.SSAVer}, std::min(Output.Size, Input.Size)});
+  };
+  for (const auto &Block : Func.Blocks) {
+    for (const auto &Phi : Block.Phis)
+      for (const auto &[Pred, Input] : Phi.Args)
+        FloatUse(Phi.Output, Input);
+    for (const auto &Op : Block.Ops) {
+      const uint16_t Produced = floatProducerBytes(Op);
+      const uint16_t Width =
+          Produced ? Produced
+                   : declaredFloatCallBytes(Op, TRI, CalleeFloatReturns);
+      if (Width && Width <= Op.Output.Size) {
+        const ValueKey Key{Op.Output.Id, Op.Output.SSAVer};
+        ForwardedFloat[Key] = Width;
+        FloatWork.push_back(Key);
+      }
+      if ((Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT) &&
+          Op.NumInputs == 1)
+        FloatUse(Op.Output, Op.Inputs[0]);
+      else if (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+               Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 0)
+        FloatUse(Op.Output, Op.Inputs[0]);
+      else if (Op.Opcode == NdOp::CONCAT && Op.NumInputs == 2)
+        FloatUse(Op.Output, Op.Inputs[1]);
+      else if (Op.Opcode == NdOp::SELECT && Op.NumInputs == 3) {
+        FloatUse(Op.Output, Op.Inputs[1]);
+        FloatUse(Op.Output, Op.Inputs[2]);
+      }
+    }
+  }
+  for (size_t I = 0; I != FloatWork.size(); ++I) {
+    const ValueKey Key = FloatWork[I];
+    const uint16_t Width = ForwardedFloat.at(Key);
+    if (const auto Readers = FloatUsers.find(Key); Readers != FloatUsers.end())
+      for (const auto &[User, Bytes] : Readers->second)
+        if (Width <= Bytes && ForwardedFloat[User] < Width) {
+          ForwardedFloat[User] = Width;
+          FloatWork.push_back(User);
+        }
+  }
+  return ForwardedFloat;
+}
+
+// The value \p V is a view of: through copies, extensions and the low
+// slice of a wider register.
+static ValueKey viewRoot(MedVar V,
+                         const std::map<ValueKey, const MedOp *> &Defs) {
+  for (int D = 0;
+       D < ::neverd::limits::ir::kMedTypePassViewRootDLimit && !V.isConst();
+       ++D) {
+    const auto It = Defs.find({V.Id, V.SSAVer});
+    if (It == Defs.end())
+      break;
+    const MedOp &Op = *It->second;
+    const bool View = (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
+                       Op.Opcode == NdOp::INT_SEXT) &&
+                      Op.NumInputs == 1;
+    const bool LowSlice = Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+                          Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 0;
+    if (!View && !LowSlice)
+      break;
+    V = Op.Inputs[0];
+  }
+  return std::pair{V.Id, V.SSAVer};
+}
+
+// The values a conditional branch decides on: the operands of the
+// comparisons its condition combines.  A loop's counter is one; it is
+// rarely the result when the function also computes a floating value.
+static std::set<ValueKey>
+branchTestedValues(const MedFunc &Func,
+                   const std::map<ValueKey, const MedOp *> &Defs) {
+  std::set<ValueKey> BranchTested;
+  for (const auto &Blk : Func.Blocks)
+    for (const auto &Op : Blk.Ops) {
+      if (Op.Opcode != NdOp::COND_BR || Op.NumInputs < 2)
+        continue;
+      std::vector<MedVar> Pending{Op.Inputs[1]};
+      for (int Steps = 0;
+           !Pending.empty() &&
+           Steps < ::neverd::limits::ir::kMedTypePassInferReturnTypeStepsLimit;
+           ++Steps) {
+        const MedVar V = Pending.back();
+        Pending.pop_back();
+        if (V.isConst())
+          continue;
+        const auto It = Defs.find({V.Id, V.SSAVer});
+        if (It == Defs.end())
+          continue;
+        const MedOp &Def = *It->second;
+        switch (Def.Opcode) {
+        case NdOp::BOOL_NOT:
+        case NdOp::BOOL_AND:
+        case NdOp::BOOL_OR:
+        case NdOp::BOOL_XOR:
+        case NdOp::COPY:
+        case NdOp::INT_ZEXT:
+          for (uint8_t I = 0; I < Def.NumInputs; ++I)
+            Pending.push_back(Def.Inputs[I]);
+          break;
+        case NdOp::INT_EQUAL:
+        case NdOp::INT_NOTEQUAL:
+        case NdOp::INT_LESS:
+        case NdOp::INT_SLESS:
+        case NdOp::INT_LESSEQUAL:
+        case NdOp::INT_SLESSEQUAL:
+        case NdOp::FLOAT_EQUAL:
+        case NdOp::FLOAT_NOTEQUAL:
+        case NdOp::FLOAT_LESS:
+        case NdOp::FLOAT_LESSEQUAL:
+          for (uint8_t I = 0; I < Def.NumInputs; ++I)
+            if (!Def.Inputs[I].isConst())
+              BranchTested.insert(viewRoot(Def.Inputs[I], Defs));
+          break;
+        default:
+          break;
+        }
+      }
+    }
+  return BranchTested;
+}
+
 static TypeRef
 inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
                 bool &ReturnViaX87, uint16_t &DefinedReturnBytes,
@@ -1318,63 +1455,16 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
     return (*Defined)(V);
   };
 
-  // A declared floating call can reach a shared return through register
-  // views and several PHIs. Index those transparent uses once: looking only
-  // in the return block loses strtof/strtod results selected against zero.
-  using ValueKey = std::pair<int, int>;
-  std::map<ValueKey, uint16_t> ForwardedFloat;
-  std::map<ValueKey, std::vector<std::pair<ValueKey, uint16_t>>> FloatUsers;
-  std::vector<ValueKey> FloatWork;
-  auto FloatUse = [&](const MedVar &Output, const MedVar &Input) {
-    if (!Output.Size || Input.isConst() || Input.Kind == MedVar::Unspecified)
-      return;
-    FloatUsers[{Input.Id, Input.SSAVer}].push_back(
-        {{Output.Id, Output.SSAVer}, std::min(Output.Size, Input.Size)});
-  };
-  for (const auto &Block : Func.Blocks) {
-    for (const auto &Phi : Block.Phis)
-      for (const auto &[Pred, Input] : Phi.Args)
-        FloatUse(Phi.Output, Input);
-    for (const auto &Op : Block.Ops) {
-      const uint16_t Produced = floatProducerBytes(Op);
-      const uint16_t Width =
-          Produced ? Produced
-                   : declaredFloatCallBytes(Op, TRI, CalleeFloatReturns);
-      if (Width && Width <= Op.Output.Size) {
-        const ValueKey Key{Op.Output.Id, Op.Output.SSAVer};
-        ForwardedFloat[Key] = Width;
-        FloatWork.push_back(Key);
-      }
-      if ((Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT) &&
-          Op.NumInputs == 1)
-        FloatUse(Op.Output, Op.Inputs[0]);
-      else if (Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
-               Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == 0)
-        FloatUse(Op.Output, Op.Inputs[0]);
-      else if (Op.Opcode == NdOp::CONCAT && Op.NumInputs == 2)
-        FloatUse(Op.Output, Op.Inputs[1]);
-      else if (Op.Opcode == NdOp::SELECT && Op.NumInputs == 3) {
-        FloatUse(Op.Output, Op.Inputs[1]);
-        FloatUse(Op.Output, Op.Inputs[2]);
-      }
-    }
-  }
-  for (size_t I = 0; I != FloatWork.size(); ++I) {
-    const ValueKey Key = FloatWork[I];
-    const uint16_t Width = ForwardedFloat.at(Key);
-    if (const auto Readers = FloatUsers.find(Key); Readers != FloatUsers.end())
-      for (const auto &[User, Bytes] : Readers->second)
-        if (Width <= Bytes && ForwardedFloat[User] < Width) {
-          ForwardedFloat[User] = Width;
-          FloatWork.push_back(User);
-        }
-  }
+  std::optional<std::map<ValueKey, uint16_t>> ForwardedFloat;
   auto FloatWidth = [&](const MedVar &Value) {
     uint16_t Width = fpReturnElemSize(Defs, Value, 0);
-    if (!Value.isConst())
-      if (const auto Known = ForwardedFloat.find({Value.Id, Value.SSAVer});
-          Known != ForwardedFloat.end() && Known->second <= Value.Size)
+    if (!Value.isConst()) {
+      if (!ForwardedFloat)
+        ForwardedFloat = forwardedFloatWidths(Func, TRI, CalleeFloatReturns);
+      if (const auto Known = ForwardedFloat->find({Value.Id, Value.SSAVer});
+          Known != ForwardedFloat->end() && Known->second <= Value.Size)
         Width = std::max(Width, Known->second);
+    }
     return Width && DefinedBytes(Value) >= Width ? Width : uint16_t{0};
   };
 
@@ -1419,81 +1509,11 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   // value was written.
   uint16_t WidestReturnedBytes = 0;
 
-  // The value \p V is a view of: through copies, extensions and the low
-  // slice of a wider register.
-  auto ViewRoot = [&](MedVar V) {
-    for (int D = 0;
-         D < ::neverd::limits::ir::kMedTypePassViewRootDLimit && !V.isConst();
-         ++D) {
-      const auto It = Defs.find({V.Id, V.SSAVer});
-      if (It == Defs.end())
-        break;
-      const MedOp &Op = *It->second;
-      const bool View =
-          (Op.Opcode == NdOp::COPY || Op.Opcode == NdOp::INT_ZEXT ||
-           Op.Opcode == NdOp::INT_SEXT) &&
-          Op.NumInputs == 1;
-      const bool LowSlice = Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
-                            Op.Inputs[1].isConst() &&
-                            Op.Inputs[1].ConstVal == 0;
-      if (!View && !LowSlice)
-        break;
-      V = Op.Inputs[0];
-    }
-    return std::pair{V.Id, V.SSAVer};
-  };
-  // The values a conditional branch decides on: the operands of the
-  // comparisons its condition combines.  A loop's counter is one; it is
-  // rarely the result when the function also computes a floating value.
-  std::set<std::pair<int, int>> BranchTested;
-  for (const auto &Blk : Func.Blocks)
-    for (const auto &Op : Blk.Ops) {
-      if (Op.Opcode != NdOp::COND_BR || Op.NumInputs < 2)
-        continue;
-      std::vector<MedVar> Pending{Op.Inputs[1]};
-      for (int Steps = 0;
-           !Pending.empty() &&
-           Steps < ::neverd::limits::ir::kMedTypePassInferReturnTypeStepsLimit;
-           ++Steps) {
-        const MedVar V = Pending.back();
-        Pending.pop_back();
-        if (V.isConst())
-          continue;
-        const auto It = Defs.find({V.Id, V.SSAVer});
-        if (It == Defs.end())
-          continue;
-        const MedOp &Def = *It->second;
-        switch (Def.Opcode) {
-        case NdOp::BOOL_NOT:
-        case NdOp::BOOL_AND:
-        case NdOp::BOOL_OR:
-        case NdOp::BOOL_XOR:
-        case NdOp::COPY:
-        case NdOp::INT_ZEXT:
-          for (uint8_t I = 0; I < Def.NumInputs; ++I)
-            Pending.push_back(Def.Inputs[I]);
-          break;
-        case NdOp::INT_EQUAL:
-        case NdOp::INT_NOTEQUAL:
-        case NdOp::INT_LESS:
-        case NdOp::INT_SLESS:
-        case NdOp::INT_LESSEQUAL:
-        case NdOp::INT_SLESSEQUAL:
-        case NdOp::FLOAT_EQUAL:
-        case NdOp::FLOAT_NOTEQUAL:
-        case NdOp::FLOAT_LESS:
-        case NdOp::FLOAT_LESSEQUAL:
-          for (uint8_t I = 0; I < Def.NumInputs; ++I)
-            if (!Def.Inputs[I].isConst())
-              BranchTested.insert(ViewRoot(Def.Inputs[I]));
-          break;
-        default:
-          break;
-        }
-      }
-    }
-  auto TestedByBranch = [&](const MedOp *Write) {
-    return Write && BranchTested.count(ViewRoot(Write->Output));
+  std::optional<std::set<ValueKey>> BranchTested;
+  auto TestedByBranch = [&](const MedOp &Write) {
+    if (!BranchTested)
+      BranchTested = branchTestedValues(Func, Defs);
+    return BranchTested->contains(viewRoot(Write.Output, Defs));
   };
   std::optional<ReturnStackWrites> ReturnWrites;
   const auto HasComputedStackWrite = [&](const MedOp &Load) {
@@ -1505,15 +1525,18 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
   };
   // The values an operation other than a merge or a return reads.  A result
   // the function computes is read by nothing else before it returns.
-  std::set<std::pair<int, int>> ReadInBody;
-  for (const auto &Blk : Func.Blocks)
-    for (const auto &Op : Blk.Ops)
-      if (Op.Opcode != NdOp::RETURN)
-        for (uint8_t I = 0; I < Op.NumInputs; ++I)
-          if (!Op.Inputs[I].isConst())
-            ReadInBody.insert({Op.Inputs[I].Id, Op.Inputs[I].SSAVer});
-  auto OnlyReturned = [&](const MedOp *Write) {
-    return Write && !ReadInBody.count({Write->Output.Id, Write->Output.SSAVer});
+  std::optional<std::set<ValueKey>> BodyInputs;
+  auto ReadInBody = [&](const MedVar &Value) {
+    if (!BodyInputs) {
+      BodyInputs.emplace();
+      for (const auto &Blk : Func.Blocks)
+        for (const auto &Op : Blk.Ops)
+          if (Op.Opcode != NdOp::RETURN)
+            for (uint8_t I = 0; I < Op.NumInputs; ++I)
+              if (!Op.Inputs[I].isConst())
+                BodyInputs->insert({Op.Inputs[I].Id, Op.Inputs[I].SSAVer});
+    }
+    return BodyInputs->contains({Value.Id, Value.SSAVer});
   };
   // Whether a merged epilogue's integer-return PHI takes, on every edge, the
   // predecessor's last integer-return write, made after the value the
@@ -1533,8 +1556,7 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
     for (const auto &Phi : Join.Phis) {
       if (Phi.Output.Kind != MedVar::Reg ||
           Phi.Output.RegOff != TRI.IntReturnReg || Phi.ExceptionalEntry ||
-          Phi.Args.size() != Float.Args.size() ||
-          ReadInBody.count({Phi.Output.Id, Phi.Output.SSAVer}))
+          Phi.Args.size() != Float.Args.size() || ReadInBody(Phi.Output))
         continue;
       bool Later = true;
       for (const auto &[Pred, Value] : Phi.Args) {
@@ -1567,7 +1589,7 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
                                        Last.Inputs[0].isConst() &&
                                        Last.Inputs[0].ConstVal == Value.ConstVal
                                  : Last.Output == Value;
-        if (!Arrives || TestedByBranch(&Last) ||
+        if (!Arrives || TestedByBranch(Last) ||
             (FilterRestore && isReturnRegRestore(Defs, Source, Last, TRI,
                                                  HasComputedStackWrite)) ||
             (FloatAt && *FloatAt > *IntAt)) {
@@ -1913,11 +1935,11 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       // read by nothing but the loop's merge.
       const MedOp *IntWrite = WidestInt ? WidestInt : EarlierInt;
       if (FirstFloat && IntWrite) {
-        const bool IntTested = TestedByBranch(IntWrite);
-        const bool FloatTested = TestedByBranch(FirstFloat);
-        if (IntTested && !FloatTested && OnlyReturned(FirstFloat))
+        const bool IntTested = TestedByBranch(*IntWrite);
+        const bool FloatTested = TestedByBranch(*FirstFloat);
+        if (IntTested && !FloatTested && !ReadInBody(FirstFloat->Output))
           UseFloat = true;
-        else if (FloatTested && !IntTested && OnlyReturned(IntWrite))
+        else if (FloatTested && !IntTested && !ReadInBody(IntWrite->Output))
           UseFloat = false;
       }
       // What the callers read settles it over anything the body shows, and

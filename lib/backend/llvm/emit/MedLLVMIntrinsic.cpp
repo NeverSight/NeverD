@@ -17,6 +17,7 @@
 #include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/IntegerMemorySource.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
+#include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/LLVMSyscallAsm.h"
@@ -27,7 +28,6 @@
 #include "neverd/ir/X86/X87Constant.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
-#include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/intrinsics/X86/X86CompressExpand.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/intrinsics/X86/X86Sgx.h"
@@ -236,6 +236,21 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
             {llvm::ConstantAsMetadata::get(Builder.getInt32(unsigned(IC))),
              llvm::ConstantAsMetadata::get(Builder.getInt32(Selector))}));
     return Builder.CreateBitCast(Call, Builder.getIntNTy(Op.Output.Size * 8));
+  }
+  if (IC == I::RISCVHPMRead) {
+    const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;
+    if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
+        Op.Inputs[1].Size != sizeof(uint16_t) ||
+        !riscv::hpmCounter(Op.Inputs[1].ConstVal, TargetArch) ||
+        Op.Output.Size != Bytes)
+      return refuseUnhandled();
+    auto *CSR = Builder.getInt16(Op.Inputs[1].ConstVal);
+    auto *Ty = llvm::FunctionType::get(Builder.getIntNTy(Bytes * 8),
+                                       {CSR->getType()}, false);
+    return Builder.CreateCall(llvm::InlineAsm::get(Ty, riscv::HPMReadAsm,
+                                                   riscv::HPMReadConstraints,
+                                                   true),
+                              {CSR});
   }
   if (const auto *Read = riscv::counterRead(IC)) {
     const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;

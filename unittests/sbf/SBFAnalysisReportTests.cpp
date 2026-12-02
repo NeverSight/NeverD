@@ -76,6 +76,31 @@ TEST(SBFAnalysisReport, HighIRStopDoesNotRunOptionalSolanaRecovery) {
   EXPECT_FALSE(Full->High.Solana.Discriminators.empty());
 }
 
+TEST(SBFAnalysisReport, DeadIndirectSitesRequireAClosedProgramEntryCFG) {
+  for (bool ExposeIndirect : {false, true}) {
+    SCOPED_TRACE(ExposeIndirect);
+    // The entry calls a helper. Its return continues at slot 1. Slot 4
+    // remains a possible raw target if the helper can execute its CALLX.
+    std::vector<test::EncodedInstruction> Text{
+        test::encode(Opcode::CALL_IMM, 0, 1, 0, 1),
+        test::encode(Opcode::EXIT),
+        ExposeIndirect ? test::encode(Opcode::CALL_REG, 2)
+                       : test::encode(Opcode::MOV64_IMM, 0),
+        test::encode(Opcode::EXIT),
+        test::encode(Opcode::CALL_REG, 2),
+        test::encode(Opcode::EXIT)};
+    auto Program = analyze(test::makeImage(Text, {}));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    const auto Counts = analysisCoverage(*Program);
+    EXPECT_EQ(Counts.getInteger("unresolved_indirect_calls"),
+              ExposeIndirect ? 2 : 1);
+    EXPECT_EQ(
+        Counts.getInteger("callx_sites_proven_unreachable_from_program_entry"),
+        ExposeIndirect ? 0 : 1);
+  }
+}
+
 TEST(SBFAnalysisReport,
      CountsContinuationAndUnreachableSlotsWithoutDroppingThem) {
   std::vector<test::EncodedInstruction> Text =

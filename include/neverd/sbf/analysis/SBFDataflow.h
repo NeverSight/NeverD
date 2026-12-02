@@ -44,6 +44,9 @@ using RegisterState = std::array<RegisterValue, kRegisterCount>;
 /// Calls to that same entry use their caller's registers instead.
 RegisterState programEntryRegisterFacts(const SBFProgram &Program);
 
+/// Advance the frame coordinate at a guest call, according to the VM version.
+void pushAbstractFrame(RegisterState &State, const SBFProgram &Program);
+
 /// The address a base register and a displacement designate, when the base is
 /// known well enough to name one.
 std::optional<va_t> effectiveAddress(const RegisterValue &Base,
@@ -191,8 +194,10 @@ class StoredRegisterMemory {
 public:
   void setCoordinates(std::shared_ptr<const StoredMemoryCoordinates> Context) {
     if (!Coordinates || !Context ||
-        Coordinates->Addresses != Context->Addresses)
+        Coordinates->Addresses != Context->Addresses) {
       discardCapturedRanges();
+      PreferredCells.reset();
+    }
     Coordinates = std::move(Context);
   }
   void setSymbolicAddresses(std::shared_ptr<const SymbolicAddressSpace> Space);
@@ -226,13 +231,22 @@ public:
   /// separation of a runtime address.
   bool canModelRange(const RegisterValue &Address, uint64_t Size) const;
   void writeValues(const RegisterValue &Address, ProvenValueSet Value,
-                   unsigned ByteWidth = sizeof(uint64_t));
+                   unsigned ByteWidth = sizeof(uint64_t),
+                   llvm::function_ref<bool(const StoredRegisterMemory &,
+                                           const RegisterValue &, unsigned)>
+                       CertifiedDisjoint = nullptr);
   const ProvenValueSet &readValues(const RegisterValue &Address,
                                    unsigned ByteWidth = sizeof(uint64_t)) const;
-  void invalidate(const RegisterValue &Address, uint64_t Size);
+  void invalidate(const RegisterValue &Address, uint64_t Size,
+                  llvm::function_ref<bool(const StoredRegisterMemory &,
+                                          const RegisterValue &, unsigned)>
+                      CertifiedDisjoint = nullptr);
   void copyFrom(const StoredRegisterMemory &Source,
                 const RegisterValue &SourceAddress,
-                const RegisterValue &Destination, uint64_t Size);
+                const RegisterValue &Destination, uint64_t Size,
+                llvm::function_ref<bool(const StoredRegisterMemory &,
+                                        const RegisterValue &, unsigned)>
+                    CertifiedDisjoint = nullptr);
   /// Rebase captured values at a call boundary, or widen them to ranges at a
   /// loop boundary. Dropping an address identity also drops its keyed cells.
   void transformSymbols(llvm::function_ref<RegisterValue(RegisterValue)> Map);
@@ -247,7 +261,11 @@ public:
                             Visit) const;
   /// Overlay simultaneous must-facts after the caller has applied may-writes.
   void includeCells(const StoredRegisterMemory &Other,
-                    llvm::function_ref<bool(const RegisterValue &)> Include);
+                    llvm::function_ref<bool(const RegisterValue &)> Include,
+                    bool PreferIncluded = false);
+  /// Bias finite-cell eviction toward unrelated facts during exact replay.
+  /// This never prevents a possibly aliasing write from invalidating a cell.
+  void preferCells(llvm::ArrayRef<RegisterValue> Addresses);
   /// Frame coordinates denote the same addresses translated by an unknown
   /// delta in [0, Limit]. Only an established automatic-frame invariant may
   /// supply this limit; unset coordinates retain conservative aliasing.
@@ -273,6 +291,7 @@ public:
   void clear() {
     Values.clear();
     discardCapturedRanges();
+    PreferredCells.reset();
   }
   bool empty() const { return Values.empty() && CapturedFacts.empty(); }
   uint64_t retainedByteEstimate() const;
@@ -318,7 +337,10 @@ private:
   // Both constraints share the capture key. Ordinary scratch snapshots do not
   // carry captures and must not pay for another empty container per block.
   std::map<uint64_t, CapturedFact> CapturedFacts;
+  std::shared_ptr<const std::vector<RegisterValue>> PreferredCells;
   std::shared_ptr<const StoredMemoryCoordinates> Coordinates;
+  bool preferredCell(const RegisterValue &Address) const;
+  void mergePreferredCells(const StoredRegisterMemory &Other);
   void joinCapturedRanges(const StoredRegisterMemory &Other);
 };
 
@@ -380,9 +402,12 @@ constexpr unsigned callClobberedRegisterCount(CallKind Kind) {
 /// context, only data-visible image loads can produce constants. A contextual
 /// analysis can additionally supply proven full-width stored register values;
 /// pointer provenance is retained and descriptor bytes never authorize a fold.
+/// Pairwise range arithmetic is opt-in for bounded acyclic replays: retaining
+/// it in the whole-function fixed point can multiply its state space.
 void applyRegisterTransfer(const MedInstruction &Instruction,
                            RegisterState &State, const ProgramImage &Image,
-                           const StoredRegisterMemory *Scratch = nullptr);
+                           const StoredRegisterMemory *Scratch = nullptr,
+                           bool PairwiseRanges = false);
 
 enum class ScratchLoadPolicy : uint8_t { Ignore, ProvenValues };
 
@@ -397,7 +422,10 @@ enum class ScratchLoadPolicy : uint8_t { Ignore, ProvenValues };
 /// data becomes readable at the invocation that sends it.
 void applyTransfer(const MedInstruction &Instruction, MachineState &State,
                    const ProgramImage &Image,
-                   ScratchLoadPolicy Loads = ScratchLoadPolicy::Ignore);
+                   ScratchLoadPolicy Loads = ScratchLoadPolicy::Ignore,
+                   llvm::function_ref<bool(const StoredRegisterMemory &,
+                                           const RegisterValue &, unsigned)>
+                       CertifiedDisjoint = nullptr);
 
 /// Whether Solana recovery reads scratch bytes at this runtime call. CPI and
 /// PDA decoding dereference program-built descriptors; other recovery

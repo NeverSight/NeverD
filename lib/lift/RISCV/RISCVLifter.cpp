@@ -481,7 +481,15 @@ bool liftSystem(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
       S.emitIntrinsic(Intrinsic::RISCVFPControl, Out, {Code});
     return true;
   }
-  return P.Zicntr && liftCounterRead(S, A, W, Rd);
+  if (P.Zicntr && liftCounterRead(S, A, W, Rd))
+    return true;
+  const unsigned CSR = W >> 20;
+  if (!P.Zihpm || R1 != 0 || !(F & opcode::CSRSetClearBit) ||
+      !hpmCounter(CSR, A))
+    return false;
+  S.emitIntrinsic(Intrinsic::RISCVHPMRead, Rd ? S.reg(Rd) : S.makeTemp(S.Width),
+                  {NdVar::scalar(CSR, sizeof(uint16_t))});
+  return true;
 }
 
 // CSR instructions do not need the stack frame used by general integer lifting.

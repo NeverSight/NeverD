@@ -5925,6 +5925,11 @@ operand storage counts against the memo's byte budget, including retained
 allocations after the active operand list shrinks.
 `CalleeSignatureMemo.NoReturnNamesFollowTheAdoptedImage` checks name-index reuse
 and replacement across image and symbol inventories.
+`InternalNoReturn.ZeroPaddingBeforeTheNextFunctionReturnsNothing` screens a
+callee that ends in a call of a routine stated never to return and zero
+bytes up to the next function, the last of which begins no instruction that
+fits, with sized symbols and as a Mach-O image with none: the call of it
+ends its caller's block.
 `InternalNoReturn.RegisterPreservationReusesOnlyImageNames` compares cached and
 live lookup on PE/ELF call chains and keeps resolver/declaration callbacks out
 of nested register proofs. Both tests analyze synthetic bytes without executing
@@ -8087,6 +8092,11 @@ memory, which sizes the omitted-callee memo.
 the table's maps through: copies share one instance until one changes, a
 shared instance is never changed through a holder, and equality compares
 contents.
+`NeverDSupportWideIntegerTests` checks that the portable 128-bit integers
+(`neverd/support/WideInteger.h`), which a build without the compiler's own
+(MSVC) uses for the SBF analyzer's exact bounds, agree with the native type
+on the sums, differences, orders and unsigned views of 64-bit values, and
+hold bounds past 64 bits.
 `SessionCAPITest.PrefilledCalleesLeaveEachAnalysisAsItWas` checks that
 `neverd_prefill_callees_json` has nothing to read before the summaries, pages
 through the callee order once they are held, and leaves the caller's C as a
@@ -16055,9 +16065,11 @@ representation of `neverd_ir_view_json` (`*FastView*`): a statement's line
 anchored to its instruction, a function left out paged as its note with the
 reason, the text kept through the default pipeline's analysis and selection
 of a function, and read again after a rename and a byte patch. The
-workbench's `pseudocodeStartsFastAndItsToggleShowsTheFullDecompilation` and
+workbench's `pseudocodeStartsFullAndItsFastToggleShowsFastPseudocode`,
+`optionsSayWhetherEachStartIsFast` and
 `fastPseudocodeGivesWayWhereItHasNoText` check the pseudocode window's Fast
-toggle against the fixture engine's `fast-*.bin` programs. On the AArch64 image it
+toggle, its start setting and the padlock at the row's end against the
+fixture engine's `fast-*.bin` programs. On the AArch64 image it
 asserts what differs there: a return through the link register, a signed and
 saved link register that is left out, a load and a store addressed by two
 registers, the address of a result passed in its own register, a stack
@@ -16342,6 +16354,13 @@ row identities, paused background notifications and recovery through Retry,
 scrolling and keyboard navigation. `chooserRetryAppliesTheCancelledDebouncedFilter`
 checks cancellation before debounce and retrying the text still visible in the
 filter. These cases use the independent paged fixture worker.
+`WorkbenchUnitTests.listStatusActionStandsClearAndKeepsTheLine` checks that a
+list's Cancel is a flat button with an icon, the views' inset from the right
+edge, and that showing it leaves the status line's height unchanged.
+`WorkbenchUnitTests.comparisonPanesOfControlsStandAGutterApart` checks the pane
+gutter between Call paths' functions and call sites, between Regions' spans
+and instructions, and between the comparison's two sources, and the source
+view's first row below its tabs, without a worker.
 
 `NeverDSessionEmbeddedObjectTests` uses independent ELF layouts through the
 public SDK: unaligned and nested payloads, ELF32/64 in both byte orders,
@@ -17018,7 +17037,11 @@ selection two blocks below the test that decides it, take the other arm for
 the negated comparison, and keep it where the other edge joins in or the
 comparison is another; a zero test of `x | 1` takes the other arm with no
 branch, and one of an OR whose constant sets no bit of the value, or of an
-AND, stays. `GoInternalABI.ABranchDecidesTheSelectionBelowIt`
+AND, stays. `MedDominatedSelects.ABranchOnAFlagRulesOutItsPartnersUnsetArm`
+zeroes the arm of a PHI that brings R12 as it entered where its partner PHI
+brings zero and the only read lies below a branch on that partner being
+nonzero; a read at the join, a partner arm that is no constant, or R12 being
+a parameter keeps it. `GoInternalABI.ABranchDecidesTheSelectionBelowIt`
 runs the pipeline over a Go function shaped as `(*pageCache).alloc`: no
 selection is left, and its C traps nowhere.
 `GoInternalABI.TheFramePointerAFunctionEntersWithIsItsCallersFrame` runs it
@@ -19672,6 +19695,17 @@ two-element choice must not become a singleton callback proof.
 `FallthroughComparisonDoesNotSelectAnOutcome` checks that a conditional jump
 to its next instruction cannot exclude either input value, using immediate
 and register comparisons and independent raw returns.
+`SBFSerializedInputTests.cpp` checks both contiguous account ABIs, every
+alignment residue, repeated accounts, empty and protocol-boundary buffers,
+every truncated prefix, trailing bytes, invalid flags and forward duplicate
+indices. Hostile lengths include `UINT64_MAX` and the lifinity cursor-wrap
+witness `0xfffffffe00000731`, which must fail before producing layout facts.
+`SerializedInputContractIsExplicitMutableAndEntryScoped` compares default and
+conditional CALLX queries, checks the report's required input precondition,
+and executes raw programs whose full-word or byte stores change a previously
+valid account count. Ordinary calls to the loader address do not reapply its
+entry assumption. Reversed CFG order must give the same result; adjusted/direct
+memory layouts and account-pointer trailers refuse the contiguous contract.
 
 ## One-shot targets
 
@@ -24731,8 +24765,12 @@ The replacement catalogue starts its rows, counters and ordering anew while
 rejecting the previous generation's page token.
 `WorkbenchUnitTests.computedStringDetailsRetainConditionsAndNavigate` checks
 full escaped text and the initializer link, including addresses above 2^53.
+`WorkbenchUnitTests.computedStringsRowStandsApartAndActsWhereItCan` checks the
+command row's inset and group spacing, the scan's accent, the report's status
+color, and that Conditions… waits for a chosen row and again after new rows.
 `WorkbenchTests.computedStringsScanPausesAndFiltersInReplica` checks pause,
-resume, filtered pages, independent owner-worker reads and global cancellation.
+resume, filtered pages, independent owner-worker reads, the finished scan's
+button and global cancellation.
 `NeverDWorkerUnsizedListing` uses a legacy disassembly provider with 65665
 instructions to verify that listing decoding reaches the terminal return and
 retains its unsized function owner beyond the former 65536-instruction cutoff.

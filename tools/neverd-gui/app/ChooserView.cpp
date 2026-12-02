@@ -4,6 +4,7 @@
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
 #include "AnalysisProgress.h"
+#include "DialogReturnKey.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "KeepTranslated.h"
@@ -26,7 +27,9 @@
 #include <QLocale>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QStyle>
 #include <QTextBrowser>
+#include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -725,6 +728,45 @@ QString ChooserModel::display(const QJsonObject &row,
   return {};
 }
 
+namespace {
+/// The icon of what a row is, which it shows in its first column, as a
+/// function's row shows its library or thunk; empty where the row has none
+/// of its own and shows its list's icon instead (string references, cross
+/// references, search results, bookmarks and patched bytes).
+QString rowIconName(ChooserKind kind, const QJsonObject &row) {
+  switch (kind) {
+  case ChooserKind::Functions:
+    return isLibrary(row)                ? QStringLiteral("function_library")
+           : row.value("thunk").toBool() ? QStringLiteral("imports")
+                                         : QStringLiteral("functions");
+  case ChooserKind::Names: {
+    const QString what = row.value("kind").toString();
+    return what == QLatin1String("library") ? QStringLiteral("function_library")
+           : what == QLatin1String("thunk") || what == QLatin1String("import")
+               ? QStringLiteral("imports")
+           : what == QLatin1String("function") ? QStringLiteral("functions")
+           : what == QLatin1String("string")   ? QStringLiteral("string_item")
+           : what == QLatin1String("data")     ? QStringLiteral("data_item")
+                                               : QStringLiteral("names");
+  }
+  case ChooserKind::Segments:
+    return QStringLiteral("segment");
+  case ChooserKind::Strings:
+  case ChooserKind::ComputedStrings:
+    return QStringLiteral("string_item");
+  case ChooserKind::Imports:
+    return QStringLiteral("imports");
+  case ChooserKind::Exports:
+    // An entry the loader names, such as the program's own, is no export.
+    return row.value("kind").toString() == QLatin1String("export")
+               ? QStringLiteral("exports")
+               : QStringLiteral("entry");
+  default:
+    return {};
+  }
+}
+} // namespace
+
 QString ChooserModel::cachedDisplayText(int row, int column) const {
   if (!localRows_ &&
       !pages_.contains(row / ::neverd::limits::gui::kChooserViewPageSize))
@@ -759,11 +801,11 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
     }
     return {};
   case Qt::DecorationRole:
-    if (index.column() == 0 && kind_ == ChooserKind::Functions)
-      return icon(isLibrary(object) ? QStringLiteral("function_library")
-                  : object.value("thunk").toBool()
-                      ? QStringLiteral("imports")
-                      : QStringLiteral("functions"));
+    // Every list shows each row's icon in its first column.
+    if (index.column() == 0) {
+      const QString name = rowIconName(kind_, object);
+      return icon(name.isEmpty() ? iconName() : name);
+    }
     return {};
   case Qt::ForegroundRole:
     if (kind_ == ChooserKind::Functions && isLibrary(object))
@@ -818,24 +860,38 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
       model_(new ChooserModel(session, space, kind, this)),
       table_(new QTreeView(this)), filterRow_(new QWidget(this)),
       filter_(new QLineEdit(filterRow_)), status_(new QLabel(this)),
-      progress_(new ProgressStrip(this)),
-      cancel_(new QPushButton(tr("Cancel"), this)) {
+      progress_(new ProgressStrip(this)), cancel_(new QToolButton(this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
   if (kind == ChooserKind::ComputedStrings) {
-    auto *controls = new QHBoxLayout;
-    scanButton_ = new QPushButton(tr("Scan all functions"), this);
+    // The scan is what the view is for: it leads the row in the accent, and
+    // what it has done stands beside it in the status lines' quieter color.
+    // Conditions…, which acts on the chosen row, stands apart at the end.
+    // The row keeps the views' inset and its groups a step apart, so no
+    // button touches the tabs, the headings or another button.
+    auto *bar = new QWidget(this);
+    bar->setObjectName(QStringLiteral("computedStringsBar"));
+    auto *controls = new QHBoxLayout(bar);
+    controls->setContentsMargins(
+        ::neverd::limits::gui_config::kChooserViewCommandRowMargins);
+    controls->setSpacing(
+        ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing);
+    scanButton_ = new QPushButton(tr("Scan all functions"), bar);
     scanButton_->setObjectName(QStringLiteral("computedStringsScan"));
-    auto *details = new QPushButton(tr("Conditions…"), this);
-    details->setObjectName(QStringLiteral("computedStringsDetails"));
+    showAsMainAction(*scanButton_);
     scanStatus_ =
-        new QLabel(tr("Conditional text computed by instructions"), this);
+        new QLabel(tr("Conditional text computed by instructions"), bar);
+    scanStatus_->setObjectName(QStringLiteral("computedStringsStatus"));
+    scanStatus_->setProperty("statusLine", true);
     scanStatus_->setWordWrap(true);
+    detailsButton_ = new QPushButton(tr("Conditions…"), bar);
+    detailsButton_->setObjectName(QStringLiteral("computedStringsDetails"));
+    detailsButton_->setEnabled(false);
     controls->addWidget(scanButton_);
-    controls->addWidget(details);
     controls->addWidget(scanStatus_, 1);
-    layout->addLayout(controls);
+    controls->addWidget(detailsButton_);
+    layout->addWidget(bar);
     connect(scanButton_, &QPushButton::clicked, this, [this] {
       scanning_ = !scanning_;
       scanButton_->setText(scanning_ ? tr("Pause") : tr("Continue"));
@@ -844,7 +900,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
       else if (scanInFlight_)
         scanStatus_->setText(tr("Pausing after the current function…"));
     });
-    connect(details, &QPushButton::clicked, this,
+    connect(detailsButton_, &QPushButton::clicked, this,
             &ChooserView::showComputedStringDetails);
     const auto resetScan = [this] {
       ++scanSerial_;
@@ -870,6 +926,17 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     });
   }
   table_->setModel(model_);
+  if (detailsButton_) {
+    // Conditions… describes the chosen row: faint until one is chosen, and
+    // again when new rows replace it (a reset chooses none and says nothing).
+    const auto chosen = [this] {
+      detailsButton_->setEnabled(table_->currentIndex().isValid());
+    };
+    connect(table_->selectionModel(), &QItemSelectionModel::currentRowChanged,
+            this, chosen);
+    connect(model_, &QAbstractItemModel::modelReset, this, chosen);
+    connect(model_, &QAbstractItemModel::rowsRemoved, this, chosen);
+  }
   activateOnReturn(*table_);
   table_->setRootIsDecorated(false);
   table_->setUniformRowHeights(true);
@@ -902,14 +969,27 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   layout->addWidget(progress_);
   makeStatusLine(*status_);
   status_->setObjectName(QStringLiteral("chooserStatus"));
+  // Cancel or Retry acts from a flat button at the status line's end, the
+  // views' inset from the edge and no taller than the text. A push button's
+  // face stood in the corner against the filter above, and moved the list as
+  // it came and went; the line now keeps margins and spacing of its own.
   auto *statusLine = new QHBoxLayout;
+  statusLine->setContentsMargins(
+      ::neverd::limits::gui_config::kChooserViewStatusLineMargins);
+  statusLine->setSpacing(
+      ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing);
   statusLine->addWidget(status_, 1);
   cancel_->setObjectName(QStringLiteral("chooserCancel"));
+  cancel_->setAutoRaise(true);
+  cancel_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  cancel_->setProperty("statusAction", true);
+  cancel_->setText(tr("Cancel"));
+  cancel_->setIcon(icon(QStringLiteral("cancel")));
   statusLine->addWidget(cancel_);
   layout->addLayout(statusLine);
   statusTimer_.setInterval(::neverd::limits::gui::kChooserViewStatusIntervalMs);
   connect(&statusTimer_, &QTimer::timeout, this, &ChooserView::updateStatus);
-  connect(cancel_, &QPushButton::clicked, this, [this] {
+  connect(cancel_, &QToolButton::clicked, this, [this] {
     if (model_->cancelled()) {
       resumeLoading();
       return;
@@ -965,11 +1045,16 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
             updateStatus();
           });
   // Each column but the last, which stretches, starts as wide as its
-  // format needs in the font it prints in.
+  // format needs in the font it prints in, and the first also as wide as
+  // the icon every row shows before its text.
   const int textDigit =
       table_->fontMetrics().horizontalAdvance(QLatin1Char('0'));
   const int codeDigit =
       QFontMetrics(codeColumnFont()).horizontalAdvance(QLatin1Char('0'));
+  const int iconRoom =
+      style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, table_) +
+      2 * (style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, table_) +
+           1);
   auto *header = table_->header();
   // Titles measure with the style sheet's padding.
   header->ensurePolished();
@@ -979,7 +1064,8 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     header->resizeSection(
         i, std::max(header->sectionSizeHint(i),
                     columnChars(format) *
-                        (codeFormat(format) ? codeDigit : textDigit)));
+                            (codeFormat(format) ? codeDigit : textDigit) +
+                        (i == 0 ? iconRoom : 0)));
   }
   keepTranslated(*this, [this] {
     filter_->setPlaceholderText(tr("Quick filter"));
@@ -1037,7 +1123,11 @@ void ChooserView::advanceComputedStrings() {
           scanStatus_->setText(scanStatus_->text() +
                                tr(" · Discovery failed: ") +
                                result.value("discovery_error").toString());
-        scanButton_->setText(scanning_ ? tr("Pause") : tr("Continue"));
+        // A finished scan leaves nothing to continue: the button names the
+        // scan again, faint, until the analysis changes.
+        scanButton_->setText(complete    ? tr("Scan all functions")
+                             : scanning_ ? tr("Pause")
+                                         : tr("Continue"));
         scanButton_->setEnabled(!complete);
         if (scanning_)
           QTimer::singleShot(0, this, &ChooserView::advanceComputedStrings);
@@ -1208,7 +1298,12 @@ void ChooserView::updateStatus() {
   busy_ = busy;
   progress_->setVisible(busy);
   cancel_->setVisible(busy || model_->cancelled());
-  cancel_->setText(model_->cancelled() ? tr("Retry") : tr("Cancel"));
+  if (const QString action = model_->cancelled() ? tr("Retry") : tr("Cancel");
+      cancel_->text() != action) {
+    cancel_->setText(action);
+    cancel_->setIcon(icon(model_->cancelled() ? QStringLiteral("refresh")
+                                              : QStringLiteral("cancel")));
+  }
   if (busy) {
     const auto total = progressPayload_.value("total").toInteger();
     const auto done = progressPayload_.value("done").toInteger();

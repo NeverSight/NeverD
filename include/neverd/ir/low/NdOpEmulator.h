@@ -44,7 +44,8 @@
 namespace neverd {
 namespace ppc {
 struct FixedPoint;
-}
+struct VMXBinaryForm;
+} // namespace ppc
 
 /// Effective scalar CPA checks at the instruction's exception level. Arm
 /// makes the multiply check ineffective whenever the addition check is off.
@@ -107,6 +108,11 @@ public:
   void setRISCVCounterReader(riscv::Counter Kind,
                              std::function<std::optional<uint64_t>()> Read) {
     RISCVCounterReaders.at(static_cast<unsigned>(Kind)) = std::move(Read);
+  }
+  /// Supply hardware performance counter 3..31 by its architectural index.
+  void
+  setRISCVHPMReader(std::function<std::optional<uint64_t>(unsigned)> Read) {
+    RISCVHPMReader = std::move(Read);
   }
   void setRISCVCycleReader(std::function<std::optional<uint64_t>()> Read) {
     setRISCVCounterReader(riscv::Counter::Cycle, std::move(Read));
@@ -331,6 +337,7 @@ private:
   std::optional<std::pair<uint64_t, uint16_t>> IntegerReservation;
   bool executePowerPCFixedPoint(const LowOp &Op, const ppc::FixedPoint &D,
                                 llvm::ArrayRef<LowOp> Following);
+  bool executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form);
   bool executeIntegerMemory(const LowOp &Op, Intrinsic Id);
   void forgetReservations();
   std::optional<uint32_t> MIPSReservationGranule;
@@ -358,6 +365,7 @@ private:
   std::array<std::function<std::optional<uint64_t>()>,
              static_cast<unsigned>(riscv::Counter::Count)>
       RISCVCounterReaders;
+  std::function<std::optional<uint64_t>(unsigned)> RISCVHPMReader;
   std::optional<uint8_t> RISCVFCSR;
 
   std::optional<uint64_t> findScalarOperand(const NdVar &Operand) const;
@@ -424,6 +432,7 @@ private:
   bool executeBool(const LowOp &Op);
   bool executeMisc(const LowOp &Op);
   bool executeRISCVCounter(const LowOp &Op, const riscv::CounterRead &Read);
+  bool executeRISCVHPMCounter(const LowOp &Op);
   bool executeIntrinsic(const LowOp &Op);
   bool executeRISCVFloating(const LowOp &Op);
   bool executeX86Crypto(const LowOp &Op);

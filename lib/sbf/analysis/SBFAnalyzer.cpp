@@ -37,7 +37,12 @@ llvm::Expected<SBFProgram> analyze(const BinaryImage &Image,
   if (analysisStageName(Options.StopAfter) == "unknown")
     return llvm::make_error<llvm::StringError>(
         "sbf: invalid analysis stop stage", llvm::inconvertibleErrorCode());
+  if (Options.ScratchFlowByteLimit > kScratchFlowRetainedByteBudget)
+    return llvm::make_error<llvm::StringError>(
+        "sbf: scratch-flow byte limit exceeds the host analysis limit",
+        llvm::inconvertibleErrorCode());
   SBFProgram Program;
+  Program.ScratchFlowByteLimit = Options.ScratchFlowByteLimit;
   const auto RunStage = [&](AnalysisStage Stage, auto &&Body) -> llvm::Error {
     if (Options.Observer)
       Options.Observer(Stage, AnalysisStageState::Started, Program);

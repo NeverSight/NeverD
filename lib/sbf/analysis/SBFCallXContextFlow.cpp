@@ -11,16 +11,20 @@
 //===----------------------------------------------------------------------===//
 
 #include "SBFCallXMemoryEffects.h"
+#include "SBFCompletedAccountArray.h"
 
 #include "neverd/sbf/analysis/SBFAnalysisLimits.h"
 #include "neverd/sbf/analysis/SBFCallXContexts.h"
 #include "neverd/sbf/runtime/SBFSemantics.h"
 #include "neverd/sbf/runtime/SBFSyscalls.h"
 #include "neverd/sbf/runtime/SBFVMConfig.h"
+#include "neverd/sbf/solana/SBFAccountLayout.h"
+#include "neverd/support/WideInteger.h"
 
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -45,11 +49,195 @@ using namespace callx_detail;
 
 using MissingRegisters = std::array<CallXMissingFact, kRegisterCount>;
 
-constexpr uint16_t registerBit(unsigned Register) {
-  return uint16_t{1} << Register;
+constexpr uint16_t AllRegisters = (uint16_t{1} << kRegisterCount) - 1;
+constexpr uint8_t AllRecordBooleanFields = 0x7;
+constexpr uint64_t CheckedHeapBytes = 32768;
+constexpr uint64_t CheckedHeapTop = kHeapStart + CheckedHeapBytes;
+
+// The array consumes 48*n bytes and each of at most n original records
+// consumes two boxes (32+40). Duplicates reuse earlier boxes.
+constexpr uint64_t CheckedBoxFloor =
+    CheckedHeapTop - (48 + 32 + 40) * kMaxInstructionAccountCount;
+static_assert(CheckedBoxFloor >= kHeapStart + sizeof(uint64_t));
+
+bool isCheckedBoundedHeapRange(RegisterValue Pointer) {
+  if (Pointer.ValueKind != RegisterValue::Kind::UnsignedRange)
+    return false;
+  const auto Range = unsignedValueRange(Pointer);
+  return Range && Range->Lower >= kHeapStart + sizeof(uint64_t) &&
+         Range->Lower <= Range->Upper &&
+         Range->Upper <= CheckedHeapTop - kBoundedAllocationBytes;
 }
 
-constexpr uint16_t AllRegisters = (uint16_t{1} << kRegisterCount) - 1;
+bool mayWriteCheckedBoxFields(const ProvenValueSet &Bases, int64_t Offset,
+                              uint64_t Size,
+                              const StoredRegisterMemory &Facts) {
+  return mayWriteWindow(Bases, Offset, Size, Facts, CheckedBoxFloor + 16,
+                        CheckedHeapTop);
+}
+
+// Recognize the complete guest bump allocator before using a relational heap
+// fact. Its success path subtracts the request, aligns down to eight, rejects
+// addresses below the first heap word, stores the result there, and returns
+// that same result. Matching every raw instruction also covers the failure
+// branches and prevents an unrelated callee summary from claiming this rule.
+bool isCheckedHeapBumpAllocator(const SBFProgram &Program, size_t Wrapper) {
+  const auto &Text = Program.Low.Instructions;
+  if (Wrapper >= Text.size() || Text.size() - Wrapper < 2)
+    return false;
+  const auto &Call = Text[Wrapper];
+  const auto &Exit = Text[Wrapper + 1];
+  if (Call.Slot != Wrapper || Call.RawOpcode != 0x85 || Call.Dst != 0 ||
+      Call.Src != 1 || Call.Offset != 0 || !Call.CallTarget ||
+      (dispatchesRuntimeSyscall(Call.Call, Call.Dispatch) &&
+       Program.isSyscallRegistered(static_cast<uint32_t>(Call.Immediate))) ||
+      Exit.Slot != Wrapper + 1 || Exit.RawOpcode != 0x95 || Exit.Dst != 0 ||
+      Exit.Src != 0 || Exit.Offset != 0 || Exit.RawImmediate != 0)
+    return false;
+  const size_t Core = *Call.CallTarget;
+  struct RawInstruction {
+    uint8_t Opcode, Dst, Src;
+    int16_t Offset;
+    int32_t Immediate;
+  };
+  static constexpr std::array<RawInstruction, 26> Shape{{
+      {0x18, 3, 0, 0, 0},
+      {0, 0, 0, 0, 3},
+      {0x79, 3, 3, 0, 0},
+      {0x18, 4, 0, 0, static_cast<int32_t>(CheckedHeapBytes)},
+      {0, 0, 0, 0, 3},
+      {0x15, 3, 0, 1, 0},
+      {0xbf, 4, 3, 0, 0},
+      {0xbf, 3, 4, 0, 0},
+      {0x1f, 3, 1, 0, 0},
+      {0xb7, 0, 0, 0, 0},
+      {0xb7, 5, 0, 0, 1},
+      {0x2d, 3, 4, 1, 0},
+      {0xb7, 5, 0, 0, 0},
+      {0xb7, 1, 0, 0, 0},
+      {0x55, 5, 0, 1, 0},
+      {0xbf, 1, 3, 0, 0},
+      {0x87, 2, 0, 0, 0},
+      {0x5f, 1, 2, 0, 0},
+      {0x18, 2, 0, 0, 8},
+      {0, 0, 0, 0, 3},
+      {0x2d, 2, 1, 4, 0},
+      {0x18, 2, 0, 0, 0},
+      {0, 0, 0, 0, 3},
+      {0x7b, 2, 1, 0, 0},
+      {0xbf, 0, 1, 0, 0},
+      {0x95, 0, 0, 0, 0},
+  }};
+  if (Core >= Text.size() || Text.size() - Core < Shape.size())
+    return false;
+  for (size_t I = 0; I < Shape.size(); ++I) {
+    const auto &Actual = Text[Core + I];
+    const auto &Expected = Shape[I];
+    // The decoded continuation of LDDW intentionally clears its operand
+    // fields, so compare the preserved bytes for every slot in the shape.
+    const auto &Bytes = Actual.Encoding;
+    const uint16_t Offset = uint16_t(Bytes[2]) | uint16_t(Bytes[3]) << 8;
+    const uint32_t Immediate = uint32_t(Bytes[4]) | uint32_t(Bytes[5]) << 8 |
+                               uint32_t(Bytes[6]) << 16 |
+                               uint32_t(Bytes[7]) << 24;
+    if (Actual.Slot != Core + I || Bytes[0] != Expected.Opcode ||
+        (Bytes[1] & 15) != Expected.Dst || Bytes[1] >> 4 != Expected.Src ||
+        Offset != static_cast<uint16_t>(Expected.Offset) ||
+        Immediate != static_cast<uint32_t>(Expected.Immediate))
+      return false;
+  }
+  return true;
+}
+
+// This guest copy helper writes exactly [r1,r1+r3) on every returning path.
+// For r3 < 128 it copies floor(r3/8) words and the remaining bytes; the
+// other arm calls the registered memcpy syscall with the original arguments.
+// Match its complete raw body so no unexamined store or call inherits that
+// footprint. The caller must separately prove the destination and length.
+bool isBoundedGuestMemcpy(const SBFProgram &Program, size_t Entry) {
+  const auto &Text = Program.Low.Instructions;
+  struct RawInstruction {
+    uint8_t Opcode, Dst, Src;
+    int16_t Offset;
+    int32_t Immediate;
+  };
+  static constexpr std::array<RawInstruction, 35> Shape{{
+      {0xbf, 6, 1, 0, 0},   {0xbf, 4, 3, 0, 0},  {0x77, 4, 0, 0, 3},
+      {0xbf, 1, 4, 0, 0},   {0x27, 1, 0, 0, -7}, {0x0f, 1, 3, 0, 0},
+      {0x25, 1, 0, 24, 15}, {0xb7, 1, 0, 0, 0},  {0xb7, 5, 0, 0, 8},
+      {0x2d, 5, 3, 11, 0},  {0xb7, 1, 0, 0, 0},  {0xb7, 5, 0, 0, 0},
+      {0xbf, 0, 6, 0, 0},   {0x0f, 0, 1, 0, 0},  {0xbf, 7, 2, 0, 0},
+      {0x0f, 7, 1, 0, 0},   {0x79, 7, 7, 0, 0},  {0x7b, 0, 7, 0, 0},
+      {0x07, 1, 0, 0, 8},   {0x07, 5, 0, 0, 1},  {0x2d, 4, 5, -9, 0},
+      {0x7d, 1, 3, 11, 0},  {0xbf, 4, 6, 0, 0},  {0x0f, 4, 1, 0, 0},
+      {0xbf, 5, 2, 0, 0},   {0x0f, 5, 1, 0, 0},  {0x71, 5, 5, 0, 0},
+      {0x73, 4, 5, 0, 0},   {0x07, 1, 0, 0, 1},  {0x6d, 3, 1, -8, 0},
+      {0x05, 0, 0, 2, 0},   {0xbf, 1, 6, 0, 0},  {0x85, 0, 1, 0, -1},
+      {0xbf, 0, 6, 0, 0},   {0x95, 0, 0, 0, 0},
+  }};
+  if (Entry >= Text.size() || Text.size() - Entry < Shape.size())
+    return false;
+  for (size_t I = 0; I < Shape.size(); ++I) {
+    const auto &Actual = Text[Entry + I];
+    const auto &Expected = Shape[I];
+    const auto &Bytes = Actual.Encoding;
+    const uint16_t Offset = uint16_t(Bytes[2]) | uint16_t(Bytes[3]) << 8;
+    const uint32_t Immediate = uint32_t(Bytes[4]) | uint32_t(Bytes[5]) << 8 |
+                               uint32_t(Bytes[6]) << 16 |
+                               uint32_t(Bytes[7]) << 24;
+    if (Actual.Slot != Entry + I || Bytes[0] != Expected.Opcode ||
+        (Bytes[1] & 15) != Expected.Dst || Bytes[1] >> 4 != Expected.Src ||
+        Offset != static_cast<uint16_t>(Expected.Offset) ||
+        (I != 32 && Immediate != static_cast<uint32_t>(Expected.Immediate)))
+      return false;
+  }
+  const auto &Transfer = Text[Entry + 32];
+  return Transfer.Call == CallKind::Syscall && Transfer.Syscall &&
+         Transfer.Syscall->ID == Syscall::Memcpy &&
+         Program.isSyscallRegistered(Transfer.SyscallHash);
+}
+
+void relateBumpToEarlierCursor(StoredRegisterMemory &Memory,
+                               const RegisterValue &Earlier,
+                               const ProvenValueSet &Returned,
+                               uint64_t MinimumRequest) {
+  if (MinimumRequest == 0 || MinimumRequest >= CheckedHeapBytes)
+    return;
+  const auto EarlierRange = Memory.valueRange(Earlier);
+  if (Earlier.ValueKind != RegisterValue::Kind::SymbolicAddress ||
+      !EarlierRange || EarlierRange->Lower < kHeapStart + sizeof(uint64_t) ||
+      EarlierRange->Upper > CheckedHeapTop || Returned.unknown())
+    return;
+  for (const auto &Value : Returned.values()) {
+    const auto Range = Memory.valueRange(Value);
+    if (Value.ValueKind != RegisterValue::Kind::SymbolicAddress ||
+        Value.Value == Earlier.Value || !Range || Range->Lower == 0 ||
+        Range->Upper < kHeapStart + sizeof(uint64_t) ||
+        Range->Lower > CheckedHeapTop - MinimumRequest)
+      continue;
+    // The authenticated bump returns B=align_down(H-N) on success. Since
+    // H<=Earlier and N>=MinimumRequest, B-Earlier is in
+    // [-(heap_size-8), -MinimumRequest]. Its checked success guard also
+    // bounds B within the heap, even if a scalar subtraction widened the
+    // captured return's numeric upper bound through modular wraparound.
+    Memory.refineCapturedRange(
+        Value, {std::max(Range->Lower, kHeapStart + sizeof(uint64_t)),
+                std::min(Range->Upper, CheckedHeapTop - MinimumRequest)});
+    Memory.refineCapturedDifference(
+        Value, Earlier,
+        {uint64_t{0} - (CheckedHeapBytes - sizeof(uint64_t)),
+         uint64_t{0} - MinimumRequest});
+  }
+}
+
+void relateBumpToHeapFence(StoredRegisterMemory &Memory,
+                           const CompletedArrayPrefix &Before,
+                           const ProvenValueSet &Returned,
+                           uint64_t MinimumRequest) {
+  if (Before.HeapBelowArray && Before.HeapFence)
+    relateBumpToEarlierCursor(Memory, *Before.HeapFence, Returned,
+                              MinimumRequest);
+}
 
 struct CallInputs {
   uint16_t Registers = AllRegisters;
@@ -114,24 +302,23 @@ InstructionDependencies instructionDependencies(const MedInstruction &I,
   return Result;
 }
 
-void pushAbstractFrame(RegisterState &State, const SBFProgram &Program) {
-  if (versionHasFeature(Program.Low.TheVersion,
-                        VersionFeature::ManualStackFrames))
-    return;
-  RegisterValue &Frame = State[kFramePointerRegister];
-  const uint64_t Stride =
-      automaticFrameStride(Program.Low.TheVersion, Program.Config);
-  if (Frame.ValueKind == RegisterValue::Kind::Constant) {
-    Frame.Value += Stride;
-  } else if (Frame.ValueKind == RegisterValue::Kind::StackAddress) {
-    int64_t Offset;
-    if (llvm::AddOverflow(Frame.Offset, static_cast<int64_t>(Stride), Offset))
-      Frame = {};
-    else
-      Frame.Offset = Offset;
-  } else {
-    Frame = {};
-  }
+using ::neverd::sbf::pushAbstractFrame;
+
+bool savedOuterFramePointerCell(const StoredRegisterMemory &Memory,
+                                const RegisterValue &FrameTop,
+                                uint64_t FrameStride,
+                                const RegisterValue &Cell) {
+  if (FrameTop.ValueKind != RegisterValue::Kind::StackAddress ||
+      Cell.ValueKind != RegisterValue::Kind::StackAddress ||
+      FrameTop.Value < FrameStride || Cell.Value >= FrameTop.Value ||
+      FrameTop.Value - Cell.Value > FrameStride)
+    return false;
+  const auto Saved = Memory.readValues(Cell).singleton();
+  if (Saved.ValueKind != RegisterValue::Kind::StackAddress)
+    return false;
+  const auto Pointer = memoryAddress(Saved);
+  return Pointer && Pointer->ValueKind == RegisterValue::Kind::StackAddress &&
+         Pointer->Value < FrameTop.Value - FrameStride;
 }
 
 struct CaptureDefinition {
@@ -143,12 +330,84 @@ struct TaggedMemoryCase {
   ProvenValueSet Tags;
   StoredRegisterMemory Values;
   MemoryPostconditions Postconditions;
+  // A tag may distinguish checked pointer cells from an error arm that leaves
+  // the same output cell unwritten. Carry those markers only for the same
+  // completed array as the caller's live prefix.
+  std::optional<RegisterValue> BorrowArraySource;
+  StoredRegisterMemory BorrowCells;
   // May-definition history, independent of whether an object's fields remain
   // known. Summary names are rebound only when they escape into the caller.
   std::vector<uint64_t> DefinedCaptures;
 
   bool operator==(const TaggedMemoryCase &) const = default;
 };
+
+void collectTaggedBorrowCells(
+    TaggedMemoryCase &Case, const std::optional<CompletedArrayPrefix> &Prefix,
+    const StoredRegisterMemory &Values, const RegisterValue &OutputBase,
+    const std::shared_ptr<const StoredMemoryCoordinates> &Coordinates) {
+  if (!Prefix)
+    return;
+  Case.BorrowArraySource = Prefix->ArraySource;
+  Case.BorrowCells.setCoordinates(Coordinates);
+  Case.BorrowCells.refineCapturedRanges(Prefix->Cells);
+  // These markers held simultaneously in the completed prefix. Copying them
+  // as individual strong stores would erase earlier captured cells whose
+  // numeric ranges overlap even though the checked allocation order keeps
+  // the actual cells disjoint. Box markers also need the selected tag: an
+  // error arm may leave the same output word unwritten.
+  Case.BorrowCells.includeCells(Prefix->Cells, [&](const RegisterValue &Cell) {
+    const auto &Markers = Prefix->Cells.readValues(Cell);
+    const auto Marker = Markers.singleton();
+    return isRecordHeadPointerWitness(Marker) ||
+           isRecordFieldPointerWitnessSet(Markers) ||
+           (Marker.ValueKind == RegisterValue::Kind::Constant &&
+            (Marker.Value == 7 || Marker.Value == 8 || Marker.Value == 9 ||
+             Marker.Value == 10 || Marker.Value == 11));
+  });
+  if (const auto Output = memoryAddress(OutputBase);
+      Output && Output->ValueKind == RegisterValue::Kind::StackAddress)
+    Values.visitScalarCells([&](const RegisterValue &Cell, unsigned Width,
+                                const ProvenValueSet &Stored) {
+      const auto Marker = Prefix->Cells.readValues(Cell).singleton();
+      if (Width != sizeof(uint64_t) ||
+          Cell.ValueKind != RegisterValue::Kind::StackAddress ||
+          Cell.Value < Output->Value ||
+          Cell.Value - Output->Value > kMaxModeledScratchBytes - Width ||
+          Marker.ValueKind != RegisterValue::Kind::Constant ||
+          Marker.Value != 8 || Marker.Offset < 0)
+        return;
+      const auto Field = Prefix->recordObjectField(Stored);
+      if (!Field ||
+          !Prefix->writeInsideAllocation(Stored, 0, kBoundedAllocationBytes))
+        return;
+      // The tag selects this exact output pointer. Keep its field address
+      // as a witness while the ordinary scalar value may widen at return.
+      Case.BorrowCells.writeValues(Cell, *Field);
+    });
+  if (OutputBase.ValueKind == RegisterValue::Kind::StackAddress)
+    if (const auto Payload = memoryAddress(OutputBase, sizeof(uint64_t));
+        Payload &&
+        Prefix->writeInsideAllocation(Values.readValues(*Payload), 0,
+                                      kBoundedAllocationBytes) &&
+        !isRecordHeadPointerWitness(
+            Case.BorrowCells.readValues(*Payload).singleton()) &&
+        !isRecordFieldPointerWitnessSet(
+            Case.BorrowCells.readValues(*Payload)) &&
+        Case.BorrowCells.readValues(*Payload).singleton().Value != 8)
+      Case.BorrowCells.writeValues(
+          *Payload, RegisterValue{RegisterValue::Kind::Constant, 8, 0});
+}
+
+void meetTaggedBorrowCells(TaggedMemoryCase &Left,
+                           const TaggedMemoryCase &Right) {
+  if (Left.BorrowArraySource != Right.BorrowArraySource) {
+    Left.BorrowArraySource.reset();
+    Left.BorrowCells.clear();
+  } else {
+    meetBoundedAllocationMarkers(Left.BorrowCells, Right.BorrowCells);
+  }
+}
 
 // A complete, bounded collection of returned tag cases. The summary address is
 // entry-relative; a caller substitutes it before retaining any conditional
@@ -168,6 +427,7 @@ struct TaggedMemory {
     for (const auto &Case : Cases)
       Bytes += Case.Tags.allocatedBytes() + Case.Values.retainedByteEstimate() +
                Case.Postconditions.retainedByteEstimate() +
+               Case.BorrowCells.retainedByteEstimate() +
                Case.DefinedCaptures.capacity() * sizeof(uint64_t);
     return Bytes;
   }
@@ -276,9 +536,372 @@ struct ScalarPredicate {
   }
 };
 
+// Path-local relation to the validated ABIv1 count n. Every current carrier
+// equals some i<n; every next carrier equals i+1, and every earlier carrier
+// is less than that i. The represented i may differ across CFG predecessors,
+// so joining retains only carriers present on both.
+// This is function-local: a callee never inherits the caller's index names.
+struct CheckedCountIndex {
+  uint16_t Current = 0;
+  uint16_t Next = 0;
+  uint16_t Earlier = 0;
+  bool First = true;
+  StoredRegisterMemory CurrentSpills;
+  StoredRegisterMemory NextSpills;
+  StoredRegisterMemory EarlierSpills;
+  // A validated ABIv1 header for the same current index. The next-offset
+  // stages follow the serializer's original and duplicate recurrences.
+  uint16_t HeaderOffset = 0;
+  uint16_t HeaderAddress = 0;
+  uint16_t Marker = 0;
+  uint16_t DataLength = 0;
+  uint16_t DataAddress = 0;
+  uint16_t OffsetPlusLength = 0;
+  uint16_t OffsetBeforeAlign = 0;
+  uint16_t OffsetAligned = 0;
+  uint16_t BeforeNextEight = 0;
+  uint16_t NextHeaderOffset = 0;
+  bool Original = false;
+  bool Duplicate = false;
+  // Once the committed next index equals the checked account count, its
+  // next-header cursor is the serialized instruction-data length word.
+  bool Terminal = false;
+  uint16_t TailOffset = 0;
+  uint16_t TailAddress = 0;
+  uint16_t TailLength = 0;
+  uint16_t InstructionDataOffset = 0;
+  uint16_t InstructionDataAddress = 0;
+  uint16_t ProgramIDOffset = 0;
+  uint16_t ProgramIDAddress = 0;
+  // One fixed array base and a must-fact for both pointer fields in every
+  // record before the current checked index. A newly committed record joins
+  // the prefix only after both fields have been proved below this base.
+  std::optional<RegisterValue> ArrayBase;
+  uint16_t ArrayBaseRegisters = 0;
+  StoredRegisterMemory ArrayBaseSpills;
+  bool InitializedPrefix = false;
+  // Every committed record's +0 word is a key pointer into a checked ABIv1
+  // header. This fact is independent of the paired box and data fields.
+  bool KeyPointerPrefix = false;
+  bool PendingKeyPointer = false;
+  uint16_t KeyPointer = 0;
+  uint8_t PrefixBooleanFields = 0;
+  uint8_t PendingBooleanFields = 0;
+  uint8_t PrefixBoxFields = 0;
+  uint8_t PendingBoxFields = 0;
+  uint8_t FreshBoxFields = 0;
+  // Every committed record also stores at +24 a pointer into the validated
+  // input region. Originals derive it from their checked header; duplicates
+  // copy it from a strictly earlier committed record.
+  bool PendingInputPointer = false;
+  uint16_t InputPointer = 0;
+  StoredRegisterMemory InputPointerSpills;
+  // At the current index, the heap word is aligned and lies in
+  // [A-72*i,A]. Stage 32/72 records the first/second successful box
+  // allocation before i is incremented; a duplicate stays at stage zero.
+  // Ready is the common envelope after either branch committed both fields.
+  bool HeapCursorEnvelope = false;
+  uint8_t HeapCursorStage = 0;
+  static constexpr uint8_t ReadyStage = 255;
+  bool RecordCommittedForNext = false;
+  std::optional<RegisterValue> FreshFirst;
+  std::optional<RegisterValue> FreshSecond;
+  // The allocation identity is existential across loop iterations. Keep
+  // path-local carrier roles when distinct captures meet at an acyclic
+  // branch; only the current iteration's boxes can carry these roles.
+  uint16_t FreshFirstRegisters = 0;
+  uint16_t FreshSecondRegisters = 0;
+  StoredRegisterMemory FreshFirstSpills;
+  bool FreshFirstCount : 1 = false;
+  bool FreshSecondCount : 1 = false;
+  bool PendingFirst : 1 = false;
+  bool PendingSecond : 1 = false;
+  uint16_t ScaledCurrent = 0;
+  uint16_t ScaledEarlier = 0;
+  uint16_t CurrentRecord = 0;
+  uint16_t EarlierRecord = 0;
+  std::array<uint16_t, kRegisterCount> EarlierRecordSources{};
+  uint16_t FirstEarlierScale = 0;
+  bool PairedEarlier : 1 = false;
+  bool BorrowFirstUpdated : 1 = false;
+  bool BorrowSecondUpdated : 1 = false;
+  uint16_t FirstBox = 0;
+  uint16_t SecondBox = 0;
+  uint16_t FirstCount = 0;
+  uint16_t SecondCount = 0;
+  uint16_t FirstNextCount = 0;
+  uint16_t SecondNextCount = 0;
+
+  void clearPrefix() {
+    ArrayBase.reset();
+    ArrayBaseRegisters = 0;
+    ArrayBaseSpills.clear();
+    InitializedPrefix = PendingFirst = PendingSecond = false;
+    KeyPointerPrefix = PendingKeyPointer = false;
+    KeyPointer = 0;
+    PrefixBooleanFields = PendingBooleanFields = 0;
+    PrefixBoxFields = PendingBoxFields = FreshBoxFields = 0;
+    PendingInputPointer = false;
+    InputPointer = 0;
+    InputPointerSpills.clear();
+    HeapCursorEnvelope = false;
+    HeapCursorStage = 0;
+    RecordCommittedForNext = false;
+    FreshFirst.reset();
+    FreshSecond.reset();
+    FreshFirstRegisters = FreshSecondRegisters = 0;
+    FreshFirstSpills.clear();
+    FreshFirstCount = FreshSecondCount = false;
+    ScaledCurrent = ScaledEarlier = CurrentRecord = EarlierRecord = 0;
+    FirstBox = SecondBox = 0;
+    EarlierRecordSources.fill(0);
+    FirstEarlierScale = 0;
+    PairedEarlier = BorrowFirstUpdated = BorrowSecondUpdated = false;
+    FirstCount = SecondCount = FirstNextCount = SecondNextCount = 0;
+  }
+
+  void clearTerminal() {
+    Terminal = false;
+    TailOffset = TailAddress = TailLength = 0;
+    InstructionDataOffset = InstructionDataAddress = 0;
+    ProgramIDOffset = ProgramIDAddress = 0;
+  }
+
+  void clearCursor() {
+    HeaderOffset = HeaderAddress = Marker = DataLength = DataAddress = 0;
+    OffsetPlusLength = OffsetBeforeAlign = OffsetAligned = 0;
+    BeforeNextEight = 0;
+    NextHeaderOffset = 0;
+    Original = Duplicate = false;
+    clearTerminal();
+  }
+
+  void meet(const CheckedCountIndex &Other) {
+    const auto Ready = [](const CheckedCountIndex &Index) {
+      if (!Index.PendingFirst || !Index.PendingSecond)
+        return false;
+      return Index.HeapCursorStage == ReadyStage ||
+             (Index.HeapCursorStage == 72 && Index.FreshFirstCount &&
+              Index.FreshSecondCount) ||
+             (Index.HeapCursorStage == 0 && Index.PairedEarlier &&
+              Index.BorrowFirstUpdated && Index.BorrowSecondUpdated);
+    };
+    const bool BothReady = Ready(*this) && Ready(Other);
+    Current &= Other.Current;
+    Next &= Other.Next;
+    Earlier &= Other.Earlier;
+    First &= Other.First;
+    CurrentSpills.meet(Other.CurrentSpills);
+    NextSpills.meet(Other.NextSpills);
+    EarlierSpills.meet(Other.EarlierSpills);
+    HeaderOffset &= Other.HeaderOffset;
+    HeaderAddress &= Other.HeaderAddress;
+    Marker &= Other.Marker;
+    DataLength &= Other.DataLength;
+    DataAddress &= Other.DataAddress;
+    OffsetPlusLength &= Other.OffsetPlusLength;
+    OffsetBeforeAlign &= Other.OffsetBeforeAlign;
+    OffsetAligned &= Other.OffsetAligned;
+    BeforeNextEight &= Other.BeforeNextEight;
+    NextHeaderOffset &= Other.NextHeaderOffset;
+    Original &= Other.Original;
+    Duplicate &= Other.Duplicate;
+    Terminal &= Other.Terminal;
+    TailOffset &= Other.TailOffset;
+    TailAddress &= Other.TailAddress;
+    TailLength &= Other.TailLength;
+    InstructionDataOffset &= Other.InstructionDataOffset;
+    InstructionDataAddress &= Other.InstructionDataAddress;
+    ProgramIDOffset &= Other.ProgramIDOffset;
+    ProgramIDAddress &= Other.ProgramIDAddress;
+    if (!Terminal)
+      clearTerminal();
+    if (ArrayBase != Other.ArrayBase)
+      clearPrefix();
+    else {
+      InitializedPrefix &= Other.InitializedPrefix;
+      KeyPointerPrefix &= Other.KeyPointerPrefix;
+      PendingKeyPointer &= Other.PendingKeyPointer;
+      KeyPointer &= Other.KeyPointer;
+      PrefixBooleanFields &= Other.PrefixBooleanFields;
+      PendingBooleanFields &= Other.PendingBooleanFields;
+      PrefixBoxFields &= Other.PrefixBoxFields;
+      PendingBoxFields &= Other.PendingBoxFields;
+      FreshBoxFields &= Other.FreshBoxFields;
+      PendingInputPointer &= Other.PendingInputPointer;
+      InputPointer &= Other.InputPointer;
+      InputPointerSpills.meet(Other.InputPointerSpills);
+      ArrayBaseRegisters &= Other.ArrayBaseRegisters;
+      ArrayBaseSpills.meet(Other.ArrayBaseSpills);
+      HeapCursorEnvelope &= Other.HeapCursorEnvelope;
+      if (RecordCommittedForNext != Other.RecordCommittedForNext)
+        clearPrefix();
+      if (HeapCursorStage != Other.HeapCursorStage) {
+        if (BothReady && HeapCursorEnvelope)
+          HeapCursorStage = ReadyStage;
+        else
+          HeapCursorEnvelope = false;
+      }
+      FreshFirst = FreshFirst == Other.FreshFirst ? FreshFirst : std::nullopt;
+      FreshSecond =
+          FreshSecond == Other.FreshSecond ? FreshSecond : std::nullopt;
+      FreshFirstRegisters &= Other.FreshFirstRegisters;
+      FreshSecondRegisters &= Other.FreshSecondRegisters;
+      FreshFirstSpills.meet(Other.FreshFirstSpills);
+      FreshFirstCount &= Other.FreshFirstCount;
+      FreshSecondCount &= Other.FreshSecondCount;
+      PendingFirst &= Other.PendingFirst;
+      PendingSecond &= Other.PendingSecond;
+      ScaledCurrent &= Other.ScaledCurrent;
+      ScaledEarlier &= Other.ScaledEarlier;
+      CurrentRecord &= Other.CurrentRecord;
+      EarlierRecord &= Other.EarlierRecord;
+      for (unsigned R = 0; R < kRegisterCount; ++R)
+        EarlierRecordSources[R] &= Other.EarlierRecordSources[R];
+      FirstEarlierScale &= Other.FirstEarlierScale;
+      PairedEarlier &= Other.PairedEarlier;
+      BorrowFirstUpdated &= Other.BorrowFirstUpdated;
+      BorrowSecondUpdated &= Other.BorrowSecondUpdated;
+      FirstBox &= Other.FirstBox;
+      SecondBox &= Other.SecondBox;
+      FirstCount &= Other.FirstCount;
+      SecondCount &= Other.SecondCount;
+      FirstNextCount &= Other.FirstNextCount;
+      SecondNextCount &= Other.SecondNextCount;
+    }
+  }
+
+  void afterCall(const MemoryEffects &Effects,
+                 const std::array<ProvenValueSet, kRegisterCount> &Registers,
+                 const SBFProgram &Program, unsigned ClobberedRegisters,
+                 bool ExactHeapBump = false) {
+    const uint16_t Clobbered = (uint16_t{1} << ClobberedRegisters) - 1;
+    Current &= ~Clobbered;
+    Next &= ~Clobbered;
+    Earlier &= ~Clobbered;
+    HeaderOffset &= ~Clobbered;
+    HeaderAddress &= ~Clobbered;
+    Marker &= ~Clobbered;
+    DataLength &= ~Clobbered;
+    DataAddress &= ~Clobbered;
+    OffsetPlusLength &= ~Clobbered;
+    OffsetBeforeAlign &= ~Clobbered;
+    OffsetAligned &= ~Clobbered;
+    BeforeNextEight &= ~Clobbered;
+    NextHeaderOffset &= ~Clobbered;
+    TailOffset &= ~Clobbered;
+    TailAddress &= ~Clobbered;
+    TailLength &= ~Clobbered;
+    InstructionDataOffset &= ~Clobbered;
+    InstructionDataAddress &= ~Clobbered;
+    ProgramIDOffset &= ~Clobbered;
+    ProgramIDAddress &= ~Clobbered;
+    ScaledCurrent &= ~Clobbered;
+    ScaledEarlier &= ~Clobbered;
+    CurrentRecord &= ~Clobbered;
+    EarlierRecord &= ~Clobbered;
+    ArrayBaseRegisters &= ~Clobbered;
+    FirstBox &= ~Clobbered;
+    SecondBox &= ~Clobbered;
+    FirstCount &= ~Clobbered;
+    SecondCount &= ~Clobbered;
+    FirstNextCount &= ~Clobbered;
+    SecondNextCount &= ~Clobbered;
+    FreshFirstRegisters &= ~Clobbered;
+    FreshSecondRegisters &= ~Clobbered;
+    InputPointer &= ~Clobbered;
+    KeyPointer &= ~Clobbered;
+    FirstEarlierScale &= ~Clobbered;
+    for (auto &Sources : EarlierRecordSources)
+      Sources &= ~Clobbered;
+    if (!FirstBox || !SecondBox)
+      PairedEarlier = false;
+    const auto Invalidate = [&](StoredRegisterMemory &Spills) {
+      if (ExactHeapBump) {
+        // These markers were created only after the array base was certified.
+        // Any store that could reach the heap cursor word cleared that
+        // certification; all surviving markers are outside that word. The
+        // authenticated allocator has no other guest write.
+        return;
+      }
+      ScratchState Scratch;
+      Scratch.Values = std::move(Spills);
+      Effects.invalidate(Scratch, Registers, Program);
+      Spills = std::move(Scratch.Values);
+    };
+    Invalidate(CurrentSpills);
+    Invalidate(NextSpills);
+    Invalidate(EarlierSpills);
+    Invalidate(ArrayBaseSpills);
+    Invalidate(FreshFirstSpills);
+    Invalidate(InputPointerSpills);
+  }
+
+  bool operator==(const CheckedCountIndex &) const = default;
+};
+
+// Only the checked account walk constructs this cursor. Most CFG states and
+// summaries have none. Engaged copies own independent spill maps so meeting or
+// invalidating one predecessor cannot change another.
+class CheckedCursor {
+public:
+  CheckedCursor() = default;
+  CheckedCursor(const CheckedCursor &Other)
+      : Value(Other ? std::make_unique<CheckedCountIndex>(*Other) : nullptr) {}
+  CheckedCursor(CheckedCursor &&) noexcept = default;
+  CheckedCursor &operator=(CheckedCursor Other) noexcept {
+    Value = std::move(Other.Value);
+    return *this;
+  }
+
+  explicit operator bool() const { return static_cast<bool>(Value); }
+  CheckedCountIndex *operator->() { return Value.get(); }
+  const CheckedCountIndex *operator->() const { return Value.get(); }
+  CheckedCountIndex &operator*() { return *Value; }
+  const CheckedCountIndex &operator*() const { return *Value; }
+  void emplace() { Value = std::make_unique<CheckedCountIndex>(); }
+  void reset() { Value.reset(); }
+  bool operator==(const CheckedCursor &Other) const {
+    return Value && Other.Value ? *Value == *Other.Value
+                                : !Value && !Other.Value;
+  }
+
+private:
+  std::unique_ptr<CheckedCountIndex> Value;
+};
+
 struct ContextState {
   std::array<ProvenValueSet, kRegisterCount> Registers{};
   ScratchState Scratch;
+  // Seeded only at the checked program entry. This must-fact says the input
+  // bytes still equal their validated entry values at the current point.
+  // A possibly overlapping write clears it; a complete callee summary may
+  // retain it after proving no net change to those bytes.
+  bool ValidatedInputBytesIntact : 1 = false;
+  // The account header walk needs markers and data_len fields, but an
+  // original-length store to the current header does not change that layout.
+  bool ValidatedInputLayoutIntact : 1 = false;
+  // The count word has a narrower epoch than the whole serialization. A
+  // program may update account contents or original_data_len while keeping
+  // this validated word unchanged.
+  bool ValidatedInputCountWordIntact : 1 = false;
+  bool ValidatedInputHasAccount : 1 = false;
+  bool ValidatedInputEmpty : 1 = false;
+  // Function-local provenance for the validated account-count load. A branch
+  // excluding zero establishes that the first checked account header exists.
+  // The relation never crosses a summary input boundary.
+  uint16_t ValidatedAccountCountCarriers = 0;
+  // Full-width copies of 48 times this same, still validated account count.
+  // The allocation extent is needed before giving every record a heap bound.
+  uint16_t ValidatedArraySizeCarriers = 0;
+  StoredRegisterMemory ValidatedAccountCountSpills;
+  // A non-null result of the exact checked bump helper, called while the
+  // validated count and fresh heap word are intact. This is function-local:
+  // the later zero-index initialization still has to identify its stored
+  // array base with the returned value and the current heap word.
+  std::optional<RegisterValue> CertifiedArrayAllocation;
+  CheckedCursor CheckedIndex;
+  std::optional<CompletedArrayPrefix> CompletedPrefix;
   std::array<ProvenValueSet, kRegisterCount> Origins{};
   ScratchState OriginScratch;
   MemoryPostconditions Postconditions;
@@ -338,17 +961,55 @@ struct ContextState {
       Registers[R] = State.Registers[R];
   }
 
-  MachineState scalar() const {
-    MachineState State;
+  bool operator==(const ContextState &) const = default;
+
+  RegisterState scalarRegisters() const {
+    RegisterState Scalar;
     for (unsigned R = 0; R < kRegisterCount; ++R)
-      State.Registers[R] = Registers[R].singleton();
-    State.Scratch = Scratch;
-    return State;
+      Scalar[R] = Registers[R].singleton();
+    return Scalar;
   }
 
   void join(const ContextState &Other, const SBFProgram &Program,
             const std::shared_ptr<const StoredMemoryCoordinates> &Coordinates,
             MemoryPostconditions::ExpressionJoin MergeExpression = nullptr) {
+    ValidatedInputBytesIntact &= Other.ValidatedInputBytesIntact;
+    ValidatedInputLayoutIntact &= Other.ValidatedInputLayoutIntact;
+    ValidatedInputCountWordIntact &= Other.ValidatedInputCountWordIntact;
+    ValidatedAccountCountCarriers &= Other.ValidatedAccountCountCarriers;
+    ValidatedArraySizeCarriers &= Other.ValidatedArraySizeCarriers;
+    ValidatedInputHasAccount &= Other.ValidatedInputHasAccount;
+    ValidatedInputEmpty &= Other.ValidatedInputEmpty;
+    ValidatedAccountCountSpills.meet(Other.ValidatedAccountCountSpills);
+    if (CertifiedArrayAllocation != Other.CertifiedArrayAllocation)
+      CertifiedArrayAllocation.reset();
+    if (CheckedIndex && Other.CheckedIndex)
+      CheckedIndex->meet(*Other.CheckedIndex);
+    else
+      CheckedIndex.reset();
+    if (CompletedPrefix && Other.CompletedPrefix &&
+        CompletedPrefix->ArraySource == Other.CompletedPrefix->ArraySource)
+      CompletedPrefix->meet(*Other.CompletedPrefix, DefinedCaptures,
+                            Other.DefinedCaptures);
+    else
+      CompletedPrefix.reset();
+    if (!ValidatedInputCountWordIntact) {
+      ValidatedAccountCountCarriers = 0;
+      ValidatedArraySizeCarriers = 0;
+      ValidatedInputHasAccount = false;
+      ValidatedInputEmpty = false;
+      ValidatedAccountCountSpills.clear();
+      CheckedIndex.reset();
+    }
+    if (CheckedIndex && !ValidatedInputLayoutIntact)
+      CheckedIndex->clearCursor();
+    if (!ValidatedInputLayoutIntact)
+      ValidatedInputEmpty = false;
+    if (!ValidatedInputCountWordIntact || !ValidatedInputLayoutIntact) {
+      CertifiedArrayAllocation.reset();
+      if (CheckedIndex)
+        CheckedIndex->clearPrefix();
+    }
     NonzeroRegisters &= Other.NonzeroRegisters;
     NonzeroSpills.meet(Other.NonzeroSpills);
     if (Predicate && Other.Predicate &&
@@ -389,7 +1050,8 @@ struct ContextState {
       State.Postconditions.visitValues(
           [&](const auto &Address, const auto &Stored, auto) {
             if (Stored.singleton() == Value)
-              Facts.Postconditions.store(Address, sizeof(uint64_t), Stored);
+              Facts.Postconditions.store(Address, sizeof(uint64_t), Stored,
+                                         &Program);
           });
       return Facts;
     };
@@ -483,6 +1145,7 @@ struct ContextState {
           Tagged->Cases[I].Values.joinValues(Other.Tagged->Cases[I].Values);
         Tagged->Cases[I].Postconditions.meet(
             Other.Tagged->Cases[I].Postconditions, MergeExpression);
+        meetTaggedBorrowCells(Tagged->Cases[I], Other.Tagged->Cases[I]);
         auto &Captures = Tagged->Cases[I].DefinedCaptures;
         if (SameDefinitions) {
           for (uint64_t Capture : Other.Tagged->Cases[I].DefinedCaptures) {
@@ -531,6 +1194,18 @@ bool translateFrameInput(ContextState &State, int64_t Delta) {
     }
   if (!State.Scratch.Values.translateFrameCoordinates(Delta))
     return false;
+  if (State.CompletedPrefix &&
+      !State.CompletedPrefix->Cells.translateFrameCoordinates(Delta))
+    State.CompletedPrefix.reset();
+  if (State.CompletedPrefix) {
+    const auto Array =
+        translateFrameValues(State.CompletedPrefix->ArraySource, Delta)
+            .singleton();
+    if (Array.ValueKind == RegisterValue::Kind::Unknown)
+      State.CompletedPrefix.reset();
+    else
+      State.CompletedPrefix->ArraySource = Array;
+  }
   for (auto &Register : State.Registers)
     Register = translateFrameValues(Register, Delta);
   return true;
@@ -583,6 +1258,78 @@ void renameCapturedValue(ContextState &State, uint64_t From, uint64_t To) {
   State.Scratch.Values.renameCapture(From, To);
   State.OriginScratch.Values.renameCapture(From, To);
   State.InputSpills.renameCapture(From, To);
+  State.ValidatedAccountCountSpills.renameCapture(From, To);
+  if (State.CertifiedArrayAllocation)
+    *State.CertifiedArrayAllocation = Rename(*State.CertifiedArrayAllocation);
+  if (State.CheckedIndex) {
+    if (State.CheckedIndex->ArrayBase)
+      *State.CheckedIndex->ArrayBase = Rename(*State.CheckedIndex->ArrayBase);
+    if (State.CheckedIndex->FreshFirst)
+      *State.CheckedIndex->FreshFirst = Rename(*State.CheckedIndex->FreshFirst);
+    if (State.CheckedIndex->FreshSecond)
+      *State.CheckedIndex->FreshSecond =
+          Rename(*State.CheckedIndex->FreshSecond);
+    State.CheckedIndex->CurrentSpills.renameCapture(From, To);
+    State.CheckedIndex->NextSpills.renameCapture(From, To);
+    State.CheckedIndex->EarlierSpills.renameCapture(From, To);
+    State.CheckedIndex->ArrayBaseSpills.renameCapture(From, To);
+    State.CheckedIndex->FreshFirstSpills.renameCapture(From, To);
+    State.CheckedIndex->InputPointerSpills.renameCapture(From, To);
+  }
+  if (State.CompletedPrefix) {
+    State.CompletedPrefix->Cells.renameCapture(From, To);
+    State.CompletedPrefix->ArraySource =
+        Rename(State.CompletedPrefix->ArraySource);
+    auto &ArrayBases = State.CompletedPrefix->NonemptyArrayBases;
+    for (auto &Capture : ArrayBases)
+      if (Capture == From)
+        Capture = To;
+    llvm::sort(ArrayBases);
+    ArrayBases.erase(std::unique(ArrayBases.begin(), ArrayBases.end()),
+                     ArrayBases.end());
+    if (State.CompletedPrefix->HeapFence)
+      *State.CompletedPrefix->HeapFence =
+          Rename(*State.CompletedPrefix->HeapFence);
+    if (State.CompletedPrefix->Allocation) {
+      auto &Captures = State.CompletedPrefix->Allocation->Captures;
+      for (auto &Capture : Captures)
+        if (Capture == From)
+          Capture = To;
+      llvm::sort(Captures);
+      Captures.erase(std::unique(Captures.begin(), Captures.end()),
+                     Captures.end());
+    }
+    auto &Saved = State.CompletedPrefix->SavedAllocations;
+    for (auto &Entry : Saved)
+      if (Entry.Capture == From)
+        Entry.Capture = To;
+    llvm::sort(Saved, [](const auto &Left, const auto &Right) {
+      return std::tie(Left.Capture, Left.BaseOffset) <
+             std::tie(Right.Capture, Right.BaseOffset);
+    });
+    auto Out = Saved.begin();
+    for (auto It = Saved.begin(); It != Saved.end(); ++It)
+      if (Out != Saved.begin() && (Out - 1)->Capture == It->Capture &&
+          (Out - 1)->BaseOffset == It->BaseOffset)
+        (Out - 1)->MinimumBytes =
+            std::max((Out - 1)->MinimumBytes, It->MinimumBytes);
+      else
+        *Out++ = *It;
+    Saved.erase(Out, Saved.end());
+    auto &Orders = State.CompletedPrefix->AllocationOrders;
+    for (auto &Fact : Orders) {
+      if (Fact.NewCapture == From)
+        Fact.NewCapture = To;
+      if (Fact.EarlierCapture == From)
+        Fact.EarlierCapture = To;
+    }
+    std::erase_if(Orders, [](const auto &Fact) {
+      return Fact.NewCapture == Fact.EarlierCapture;
+    });
+    llvm::sort(Orders);
+    Orders.erase(std::unique(Orders.begin(), Orders.end()), Orders.end());
+    State.CompletedPrefix->pruneAllocationOrders();
+  }
   State.NonzeroSpills.renameCapture(From, To);
   State.Postconditions.transformSymbols(Rename);
   RenameDefinitions(State.DefinedCaptures);
@@ -597,6 +1344,10 @@ void renameCapturedValue(ContextState &State, uint64_t From, uint64_t To) {
     for (auto &Case : State.Tagged->Cases) {
       Case.Tags = mapSymbolicValues(Case.Tags, Rename);
       Case.Values.renameCapture(From, To);
+      Case.BorrowCells.renameCapture(From, To);
+      if (Case.BorrowArraySource && Case.BorrowArraySource->ValueKind ==
+                                        RegisterValue::Kind::SymbolicAddress)
+        Case.BorrowArraySource = Rename(*Case.BorrowArraySource);
       Case.Postconditions.transformSymbols(Rename);
       RenameDefinitions(Case.DefinedCaptures);
     }
@@ -620,12 +1371,25 @@ void widenCapturedValues(ContextState &State,
     // Incoming names stay fixed throughout this invocation. Keeping either
     // identity does not preserve fields erased by may-alias writes.
     const auto &Definition = Definitions[Value.Value];
+
+    const bool CheckedArrayBase =
+        State.CheckedIndex && State.CheckedIndex->ArrayBase &&
+        State.CheckedIndex->ArrayBase->ValueKind ==
+            RegisterValue::Kind::SymbolicAddress &&
+        State.CheckedIndex->ArrayBase->Value == Value.Value;
+
     if (Definition.Owner != Owner ||
         (Definition.BlockOrder < NextOrder &&
-         std::binary_search(WordObjects.begin(), WordObjects.end(),
-                            Value.Value)))
+         (CheckedArrayBase ||
+          std::binary_search(WordObjects.begin(), WordObjects.end(),
+                             Value.Value))))
       return Value;
-    const auto Range = unsignedValueRange(Value, &Addresses);
+    // The same capture can have a narrower path-local bound than its shared
+    // immutable enclosure, for example a checked allocation before a loop.
+    // Widen its identity using that proved bound before dropping the local
+    // capture relation at this backedge.
+    const auto Local = State.Scratch.Values.valueRange(Value);
+    const auto Range = Local ? Local : unsignedValueRange(Value, &Addresses);
     return Range ? unsignedRangeValue(*Range) : RegisterValue{};
   };
   for (unsigned R = 0; R < kRegisterCount; ++R) {
@@ -634,9 +1398,78 @@ void widenCapturedValues(ContextState &State,
   }
   State.OriginScratch.Values.transformSymbols(Widen);
   State.InputSpills.transformSymbols(Widen);
+  State.ValidatedAccountCountSpills.transformSymbols(Widen);
+  if (State.CertifiedArrayAllocation) {
+    *State.CertifiedArrayAllocation = Widen(*State.CertifiedArrayAllocation);
+    if (State.CertifiedArrayAllocation->ValueKind !=
+        RegisterValue::Kind::SymbolicAddress)
+      State.CertifiedArrayAllocation.reset();
+  }
+  if (State.CheckedIndex) {
+    if (State.CheckedIndex->ArrayBase) {
+      const auto Base = *State.CheckedIndex->ArrayBase;
+      // This sidecar names the allocator result itself, not a surviving word
+      // cell. Its immutable identity may cross an inner backedge even when a
+      // conservative heap store erased every copied array cell. A definition
+      // on that backedge can be re-executed and must still be dropped.
+      if (Base.ValueKind != RegisterValue::Kind::SymbolicAddress ||
+          (Definitions[Base.Value].Owner == Owner &&
+           Definitions[Base.Value].BlockOrder >= NextOrder))
+        State.CheckedIndex->clearPrefix();
+    }
+    for (auto *Value :
+         {&State.CheckedIndex->FreshFirst, &State.CheckedIndex->FreshSecond})
+      if (*Value) {
+        **Value = Widen(**Value);
+        if ((**Value).ValueKind != RegisterValue::Kind::SymbolicAddress)
+          Value->reset();
+      }
+    State.CheckedIndex->CurrentSpills.transformSymbols(Widen);
+    State.CheckedIndex->NextSpills.transformSymbols(Widen);
+    State.CheckedIndex->EarlierSpills.transformSymbols(Widen);
+    State.CheckedIndex->ArrayBaseSpills.transformSymbols(Widen);
+    State.CheckedIndex->FreshFirstSpills.transformSymbols(Widen);
+    State.CheckedIndex->InputPointerSpills.transformSymbols(Widen);
+  }
+  if (State.CompletedPrefix) {
+    State.CompletedPrefix->Cells.transformSymbols(Widen);
+    const auto Changed = [&](RegisterValue Value) {
+      return Value.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+             Widen(Value) != Value;
+    };
+    if (Changed(State.CompletedPrefix->ArraySource))
+      State.CompletedPrefix.reset();
+    else {
+      std::erase_if(
+          State.CompletedPrefix->NonemptyArrayBases, [&](uint64_t Capture) {
+            return Changed({RegisterValue::Kind::SymbolicAddress, Capture, 0});
+          });
+      if (State.CompletedPrefix->Allocation) {
+        auto &Captures = State.CompletedPrefix->Allocation->Captures;
+        std::erase_if(Captures, [&](uint64_t Capture) {
+          return Changed({RegisterValue::Kind::SymbolicAddress, Capture, 0});
+        });
+        if (Captures.empty())
+          State.CompletedPrefix->Allocation.reset();
+      }
+      std::erase_if(State.CompletedPrefix->SavedAllocations,
+                    [&](const auto &Saved) {
+                      return Changed({RegisterValue::Kind::SymbolicAddress,
+                                      Saved.Capture, 0});
+                    });
+      State.CompletedPrefix->pruneAllocationOrders();
+    }
+  }
   State.NonzeroSpills.transformSymbols(Widen);
   State.Postconditions.transformSymbols(Widen);
   State.Scratch.Values.transformSymbols(Widen);
+  // A numeric replacement no longer has a captured object identity. Its
+  // definition must not make a later join treat a path without that identity
+  // as another definition of the same object.
+  std::erase_if(State.DefinedCaptures, [&](uint64_t ID) {
+    return Widen({RegisterValue::Kind::SymbolicAddress, ID, 0}) !=
+           RegisterValue{RegisterValue::Kind::SymbolicAddress, ID, 0};
+  });
 }
 
 // Formal entry-relative origins and immutable captures name one value.
@@ -729,6 +1562,134 @@ bool refinePredicateBranch(const MedInstruction &Branch, size_t Successor,
   if (*Branch.BranchTarget == Branch.Slot + Branch.SlotWidth)
     return true;
   const bool Taken = Successor == *Branch.BranchTarget;
+  if (State.ValidatedInputCountWordIntact &&
+      (State.ValidatedAccountCountCarriers & registerBit(Branch.Dst)) &&
+      Branch.Width == kDoubleWordBitWidth &&
+      Branch.Semantics.Source == OperandSourceKind::Immediate &&
+      Branch.Immediate == 0 &&
+      (Branch.Op == Operation::Eq || Branch.Op == Operation::Ne)) {
+    const bool Nonzero = Taken == (Branch.Op == Operation::Ne);
+    if (!Nonzero && State.ValidatedInputHasAccount)
+      return false;
+    State.ValidatedInputHasAccount = Nonzero;
+    State.ValidatedInputEmpty = !Nonzero && State.ValidatedInputLayoutIntact;
+  }
+  if (State.ValidatedInputCountWordIntact && State.CheckedIndex &&
+      Branch.Width == kDoubleWordBitWidth &&
+      Branch.Semantics.Source == OperandSourceKind::SourceRegister) {
+    const auto &Index = *State.CheckedIndex;
+    const bool ComparesCurrentToCount =
+        ((Index.Current & registerBit(Branch.Dst)) &&
+         (State.ValidatedAccountCountCarriers & registerBit(Branch.Src))) ||
+        ((State.ValidatedAccountCountCarriers & registerBit(Branch.Dst)) &&
+         (Index.Current & registerBit(Branch.Src)));
+    const bool ComparesEarlierToCount =
+        ((Index.Earlier & registerBit(Branch.Dst)) &&
+         (State.ValidatedAccountCountCarriers & registerBit(Branch.Src))) ||
+        ((State.ValidatedAccountCountCarriers & registerBit(Branch.Dst)) &&
+         (Index.Earlier & registerBit(Branch.Src)));
+    if (State.ValidatedInputLayoutIntact && Index.Duplicate &&
+        Branch.Op == Operation::UGt &&
+        (Index.Current & registerBit(Branch.Dst)) &&
+        (Index.Marker & registerBit(Branch.Src)) && !Taken)
+      // The checked serializer rejects a repeated marker unless it names an
+      // earlier record. This edge is unreachable for the current header.
+      return false;
+    if ((ComparesCurrentToCount || ComparesEarlierToCount) &&
+        (Branch.Op == Operation::Eq || Branch.Op == Operation::Ne) &&
+        Taken != (Branch.Op == Operation::Ne))
+      return false;
+    if (Taken && Branch.Op == Operation::UGt &&
+        (Index.Current & registerBit(Branch.Dst))) {
+      // The selected edge proves j<i<n. A comparison of i against its own
+      // carrier has no taken edge.
+      if (Index.Current & registerBit(Branch.Src))
+        return false;
+      State.CheckedIndex->Earlier |= registerBit(Branch.Src);
+    }
+    if (Taken && Branch.Op == Operation::UGt &&
+        (State.ValidatedAccountCountCarriers & registerBit(Branch.Dst)) &&
+        (Index.Next & registerBit(Branch.Src))) {
+      auto &Promoted = *State.CheckedIndex;
+      const uint16_t NextHeader = Promoted.NextHeaderOffset;
+      Promoted.Current = Promoted.Next;
+      Promoted.Next = 0;
+      Promoted.Earlier = 0;
+      Promoted.CurrentSpills = std::move(Promoted.NextSpills);
+      Promoted.NextSpills.clear();
+      Promoted.EarlierSpills.clear();
+      Promoted.clearCursor();
+      Promoted.HeaderOffset = NextHeader;
+      Promoted.First = false;
+      Promoted.RecordCommittedForNext = false;
+    } else if (!Taken && Branch.Op == Operation::UGt &&
+               State.ValidatedInputLayoutIntact && Index.ArrayBase &&
+               Index.InitializedPrefix && Index.HeapCursorEnvelope &&
+               Index.RecordCommittedForNext && Index.NextHeaderOffset &&
+               (State.ValidatedAccountCountCarriers &
+                registerBit(Branch.Dst)) &&
+               (Index.Next & registerBit(Branch.Src))) {
+      // The checked current index was below n before the nonwrapping +1.
+      // Thus next<=n; the false n>next edge establishes next=n. Its cursor
+      // is exactly the checked serializer's instruction-data length word.
+      auto &Terminal = *State.CheckedIndex;
+      Terminal.Terminal = true;
+      Terminal.TailOffset = Terminal.NextHeaderOffset;
+      const auto Frame = State.Registers[kFramePointerRegister].singleton();
+      const auto ArrayCell = memoryAddress(Frame, -24);
+      const auto CountCell = memoryAddress(Frame, -16);
+      const RegisterValue Marker{RegisterValue::Kind::Constant, 1, 0};
+      if (ArrayCell && CountCell &&
+          Terminal.ArrayBaseSpills.readValues(*ArrayCell).singleton() ==
+              Marker &&
+          Terminal.NextSpills.readValues(*CountCell).singleton() == Marker) {
+        CompletedArrayPrefix Complete;
+        Complete.BoxFields = Terminal.PrefixBoxFields;
+        Complete.KeyPointerFields = Terminal.KeyPointerPrefix;
+        Complete.BooleanFields = Terminal.PrefixBooleanFields;
+        Complete.HeapBelowArray = Terminal.HeapCursorEnvelope;
+        Complete.Cells = Terminal.NextSpills;
+        Complete.Cells.clear();
+        Complete.ArraySource = *ArrayCell;
+        if (Terminal.ArrayBase->ValueKind ==
+                RegisterValue::Kind::SymbolicAddress &&
+            Terminal.ArrayBase->Offset == 0)
+          Complete.NonemptyArrayBases.push_back(Terminal.ArrayBase->Value);
+        Complete.Cells.writeValues(*ArrayCell, Marker);
+        Complete.Cells.writeValues(
+            *CountCell, RegisterValue{RegisterValue::Kind::Constant, 2, 0});
+        State.CompletedPrefix = std::move(Complete);
+      }
+      for (unsigned R = 0; R < kRegisterCount; ++R) {
+        const uint16_t Bit = registerBit(R);
+        std::optional<UnsignedValueRange> Bound;
+        if (Terminal.Next & Bit)
+          Bound = UnsignedValueRange{1, kMaxInstructionAccountCount};
+        else if (Terminal.TailOffset & Bit)
+          Bound = UnsignedValueRange{firstAccountOffset(),
+                                     kMemoryRegionSize - sizeof(uint64_t) -
+                                         kPubkeyByteCount};
+        if (Bound && State.Registers[R].unknown()) {
+          State.Registers[R] = unsignedRangeValue(*Bound);
+          if (State.Origins[R].unknown())
+            State.Origins[R] = State.Registers[R];
+        }
+      }
+    }
+  }
+  if (State.ValidatedInputLayoutIntact && State.CheckedIndex &&
+      Branch.Width == kDoubleWordBitWidth &&
+      Branch.Semantics.Source == OperandSourceKind::Immediate &&
+      normalizeImmediate(Branch.Immediate, Branch.Semantics.Immediate) ==
+          kMaxInstructionAccountCount &&
+      (State.CheckedIndex->Marker & registerBit(Branch.Dst)) &&
+      (Branch.Op == Operation::Eq || Branch.Op == Operation::Ne)) {
+    auto &Cursor = *State.CheckedIndex;
+    Cursor.Original = Taken == (Branch.Op == Operation::Eq);
+    Cursor.Duplicate = !Cursor.Original;
+    if (Cursor.Duplicate)
+      Cursor.BeforeNextEight |= Cursor.HeaderOffset;
+  }
   if (State.Predicate && State.Predicate->sameCondition(Branch)) {
     if (State.Predicate->Taken && *State.Predicate->Taken != Taken)
       return false;
@@ -769,9 +1730,9 @@ bool refinePredicateBranch(const MedInstruction &Branch, size_t Successor,
 }
 
 /// Narrow only scalar, unsigned comparisons. Unknown scalars acquire bounds
-/// here only when the comparison constrains a potential heap address, or in
-/// an acyclic fixed-cell replay. No ordinary integer-range fixed point is
-/// added.
+/// here when the comparison constrains a potential heap address, a validated
+/// ABIv1 count, or an acyclic fixed-cell replay. No ordinary integer-range
+/// fixed point is added.
 bool refineAddressBranch(const MedBlock &Block,
                          const MedInstructionIndex &Index, size_t Successor,
                          ContextState &State, const SBFProgram &Program,
@@ -788,10 +1749,56 @@ bool refineAddressBranch(const MedBlock &Block,
     return false;
   if (Last->Width != kDoubleWordBitWidth)
     return true;
+  // Signed and unsigned ordering agree when both complete operands are
+  // nonnegative. Keep the ordinary unsigned refinement on those edges so a
+  // positive length guard also bounds an incrementing byte cursor.
+  Operation Comparison = Last->Op;
+  if (Comparison == Operation::SGt || Comparison == Operation::SGe ||
+      Comparison == Operation::SLt || Comparison == Operation::SLe) {
+    const auto Nonnegative = [&](unsigned Register) {
+      const auto &Values = State.Registers[Register];
+      return !Values.unknown() && !Values.values().empty() &&
+             llvm::all_of(Values.values(), [&](RegisterValue Value) {
+               const auto Range = State.Scratch.Values.valueRange(Value);
+               return Range && Range->Upper <= INT64_MAX;
+             });
+    };
+    const bool RightNonnegative =
+        Last->Semantics.Source == OperandSourceKind::SourceRegister
+            ? Nonnegative(Last->Src)
+            : normalizeImmediate(Last->Immediate, Last->Semantics.Immediate) <=
+                  INT64_MAX;
+    if (Nonnegative(Last->Dst) && RightNonnegative) {
+      switch (Comparison) {
+      case Operation::SGt:
+        Comparison = Operation::UGt;
+        break;
+      case Operation::SGe:
+        Comparison = Operation::UGe;
+        break;
+      case Operation::SLt:
+        Comparison = Operation::ULt;
+        break;
+      case Operation::SLe:
+        Comparison = Operation::ULe;
+        break;
+      default:
+        llvm_unreachable("checked signed comparison");
+      }
+    }
+  }
+  const bool RefineCheckedCount =
+      State.ValidatedInputCountWordIntact &&
+      Last->Semantics.Source == OperandSourceKind::SourceRegister &&
+      (Comparison == Operation::UGt || Comparison == Operation::UGe ||
+       Comparison == Operation::ULt || Comparison == Operation::ULe) &&
+      (State.ValidatedAccountCountCarriers &
+       (registerBit(Last->Dst) | registerBit(Last->Src)));
+  const bool RefineScalarBounds = RefineUnknownScalars || RefineCheckedCount;
   const bool Taken = Successor == *Last->BranchTarget;
   const auto Refine = [&](unsigned Register, Operation Predicate,
                           uint64_t Constant) {
-    if (!RefineUnknownScalars && State.Registers[Register].unknown() &&
+    if (!RefineScalarBounds && State.Registers[Register].unknown() &&
         (!(ReturnCarriers & registerBit(Register)) ||
          !hasHeapAddressLowerBound(Constant)))
       return true;
@@ -867,7 +1874,7 @@ bool refineAddressBranch(const MedBlock &Block,
           State.Scratch.Values.refineCapturedRange(Value, Part);
         RegisterValue Narrowed =
             Part == Before || KeepIdentity ? Value : unsignedRangeValue(Part);
-        if (!RefineUnknownScalars &&
+        if (!RefineScalarBounds &&
             Value.ValueKind == RegisterValue::Kind::Unknown &&
             Part.Lower < kHeapStart)
           Narrowed = {};
@@ -954,7 +1961,8 @@ bool refineAddressBranch(const MedBlock &Block,
             {RegisterValue::Kind::StackAddress, 1, Stored->Offset}, Entry,
             Program);
         if (Origin.ValueKind != RegisterValue::Kind::Unknown)
-          State.Postconditions.store(Origin, sizeof(uint64_t), *Refined);
+          State.Postconditions.store(Origin, sizeof(uint64_t), *Refined,
+                                     &Program, &Addresses);
       }
     }
     return Reachable;
@@ -963,8 +1971,9 @@ bool refineAddressBranch(const MedBlock &Block,
   // Use the least restrictive endpoint of the opposite operand. For example,
   // x < {0, 1} implies x < 1; x > [4, 8] implies x > 4. Equality and inequality
   // still need a singleton: excluding every possible RHS would be unsound.
-  const auto Bound = [&](const ProvenValueSet &Values,
+  const auto Bound = [&](unsigned Register,
                          Operation Predicate) -> std::optional<uint64_t> {
+    const auto &Values = State.Registers[Register];
     const auto Single = Values.singleton();
     if (Single.ValueKind == RegisterValue::Kind::Constant)
       return Single.Value;
@@ -981,17 +1990,23 @@ bool refineAddressBranch(const MedBlock &Block,
     default:
       return std::nullopt;
     }
+    const std::optional<uint64_t> CheckedCountBound =
+        State.ValidatedInputCountWordIntact &&
+                (State.ValidatedAccountCountCarriers & registerBit(Register))
+            ? std::optional<uint64_t>(Lower ? 0 : kMaxInstructionAccountCount)
+            : std::nullopt;
     uint64_t Endpoint = Lower ? UINT64_MAX : 0;
     for (const auto &Value : possibleValues(Values)) {
       const auto Range = State.Scratch.Values.valueRange(Value);
       if (!Range)
-        return std::nullopt;
+        return CheckedCountBound;
       Endpoint = Lower ? std::min(Endpoint, Range->Lower)
                        : std::max(Endpoint, Range->Upper);
     }
-    return Endpoint;
+    return CheckedCountBound && !Lower ? std::min(Endpoint, *CheckedCountBound)
+                                       : Endpoint;
   };
-  Operation Reverse = Last->Op;
+  Operation Reverse = Comparison;
   switch (Reverse) {
   case Operation::UGt:
     Reverse = Operation::ULt;
@@ -1012,18 +2027,148 @@ bool refineAddressBranch(const MedBlock &Block,
       Last->Semantics.Source == OperandSourceKind::SourceRegister;
   const auto LeftBound =
       RegisterSource
-          ? Bound(State.Registers[Last->Src], Last->Op)
+          ? Bound(Last->Src, Comparison)
           : normalizeImmediate(Last->Immediate, Last->Semantics.Immediate);
   // Snapshot both endpoints before either refinement updates affine aliases.
   const auto RightBound = RegisterSource && Last->Src != Last->Dst
-                              ? Bound(State.Registers[Last->Dst], Reverse)
+                              ? Bound(Last->Dst, Reverse)
                               : std::nullopt;
-  return (!LeftBound || Refine(Last->Dst, Last->Op, *LeftBound)) &&
-         (!RightBound || Refine(Last->Src, Reverse, *RightBound));
+  if ((LeftBound && !Refine(Last->Dst, Comparison, *LeftBound)) ||
+      (RightBound && !Refine(Last->Src, Reverse, *RightBound)))
+    return false;
+  // A completed parser output pairs its array base and account count. A copy
+  // of the count still names that original count while its marker survives.
+  // On its nonzero edge the empty-array sentinel is impossible in every
+  // marked copy of the array base, including an iterator descriptor.
+  const bool SelectedNonzero = !RegisterSource && LeftBound &&
+                               *LeftBound == 0 &&
+                               ((Last->Op == Operation::Ne && Taken) ||
+                                (Last->Op == Operation::Eq && !Taken));
+
+  if (State.CompletedPrefix && State.CompletedPrefix->HeapBelowArray &&
+      State.CompletedPrefix->Allocation && SelectedNonzero) {
+    const auto &Allocation = *State.CompletedPrefix->Allocation;
+    const auto Result = State.Registers[Last->Dst].singleton();
+    const auto Range = State.Scratch.Values.valueRange(Result);
+    if (Result.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+        Result.Offset == Allocation.BaseOffset && Range &&
+        Range->Lower >= kHeapStart + sizeof(uint64_t) &&
+        Range->Upper <= CheckedHeapTop &&
+        std::binary_search(Allocation.Captures.begin(),
+                           Allocation.Captures.end(), Result.Value))
+      State.CompletedPrefix->HeapFence = Result;
+  }
+  if (State.CompletedPrefix && SelectedNonzero)
+    State.CompletedPrefix->selectIteratorNonempty(Last->Dst);
+  if (State.CompletedPrefix && State.CompletedPrefix->HeapBelowArray &&
+      SelectedNonzero) {
+    const auto &P = *State.CompletedPrefix;
+    const bool OriginalCount = P.CountRegisters & registerBit(Last->Dst);
+    const bool CoherentRemaining =
+        P.Iterator && P.Iterator->Nonempty &&
+        (P.Iterator->RemainingRegisters & registerBit(Last->Dst)) &&
+        !P.Iterator->CursorStored && !P.Iterator->RemainingStored;
+    if (OriginalCount || CoherentRemaining) {
+      // The empty parser result could have any heap word. This guard proves
+      // n>0. Each matched bump's success only decreases H, and its failure
+      // leaves H untouched. Other writes to the cursor kill HeapBelowArray.
+      constexpr UnsignedValueRange Bound{kHeapStart + sizeof(uint64_t),
+                                         CheckedHeapTop - 48};
+      auto &Memory = State.Scratch.Values;
+      const auto &Old = Memory.readValues(kHeapStart);
+      if (Old.unknown() || !llvm::all_of(Old.values(), [&](RegisterValue V) {
+            const auto R = Memory.valueRange(V);
+            return R && Bound.Lower <= R->Lower && R->Upper <= Bound.Upper;
+          }))
+        Memory.writeValues(kHeapStart, unsignedRangeValue(Bound));
+    }
+  }
+  if (State.CompletedPrefix && SelectedNonzero &&
+      ((State.CompletedPrefix->CountRegisters & registerBit(Last->Dst)) ||
+       (State.CompletedPrefix->Iterator &&
+        State.CompletedPrefix->Iterator->Nonempty &&
+        (State.CompletedPrefix->Iterator->RemainingRegisters &
+         registerBit(Last->Dst)) &&
+        !State.CompletedPrefix->Iterator->CursorStored &&
+        !State.CompletedPrefix->Iterator->RemainingStored))) {
+    const auto &Complete = *State.CompletedPrefix;
+    const RegisterValue ArrayMarker{RegisterValue::Kind::Constant, 1, 0};
+    const RegisterValue CountMarker{RegisterValue::Kind::Constant, 2, 0};
+    if (Complete.Cells.readValues(Complete.ArraySource).singleton() ==
+            ArrayMarker &&
+        Complete.Cells.readValues(Complete.countCell()).singleton() ==
+            CountMarker) {
+      const auto RemoveEmpty = [](const ProvenValueSet &Values,
+                                  bool Array) -> std::optional<ProvenValueSet> {
+        if (Values.unknown())
+          return std::nullopt;
+        std::optional<ProvenValueSet> Narrowed;
+        for (auto Value : Values.values()) {
+          if (Value.ValueKind == RegisterValue::Kind::Constant &&
+              Value.Value == (Array ? firstAccountOffset() : 0))
+            continue;
+          if (!Array && Value.ValueKind == RegisterValue::Kind::UnsignedRange) {
+            auto Range = *unsignedValueRange(Value);
+            if (Range.Lower == 0) {
+              if (Range.Upper == 0)
+                continue;
+              Value = unsignedRangeValue({1, Range.Upper});
+            }
+          }
+          if (!Narrowed)
+            Narrowed = Value;
+          else
+            Narrowed->join(Value);
+        }
+        return Narrowed && !Narrowed->unknown() ? Narrowed : std::nullopt;
+      };
+      for (unsigned R = 0; R < kRegisterCount; ++R) {
+        const bool Array = Complete.ArrayRegisters & registerBit(R);
+        const bool Count = Complete.CountRegisters & registerBit(R);
+        if ((Array || Count) && State.Registers[R].unknown())
+          continue;
+        if (Array)
+          if (auto Narrowed = RemoveEmpty(State.Registers[R], true))
+            if (*Narrowed != State.Registers[R])
+              State.Registers[R] = std::move(*Narrowed);
+        if (Count)
+          if (auto Narrowed = RemoveEmpty(State.Registers[R], false))
+            if (*Narrowed != State.Registers[R])
+              State.Registers[R] = std::move(*Narrowed);
+      }
+      State.CompletedPrefix->NonemptyOriginalCount = true;
+      Complete.Cells.visitCells(
+          [&](const RegisterValue &Address, const ProvenValueSet &Marker) {
+            const auto Kind = Marker.singleton();
+            const bool InitialIterator =
+                Complete.Iterator && Complete.Iterator->AtStart;
+            const bool Array =
+                Kind == ArrayMarker ||
+                Kind == RegisterValue{RegisterValue::Kind::Constant, 3, 0} ||
+                (InitialIterator && !Complete.Iterator->CursorStored &&
+                 Complete.iteratorCell() == memoryAddress(Address) &&
+                 Kind == RegisterValue{RegisterValue::Kind::Constant, 5, 0});
+            const bool Count =
+                Kind == CountMarker ||
+                Kind == RegisterValue{RegisterValue::Kind::Constant, 4, 0} ||
+                (InitialIterator && !Complete.Iterator->RemainingStored &&
+                 Complete.iteratorCell(8) == memoryAddress(Address) &&
+                 Kind == RegisterValue{RegisterValue::Kind::Constant, 6, 0});
+            if (!Array && !Count)
+              return;
+            const auto &Before = State.Scratch.Values.readValues(Address);
+            if (auto Narrowed = RemoveEmpty(Before, Array))
+              if (*Narrowed != Before)
+                State.Scratch.Values.writeValues(Address, std::move(*Narrowed));
+          });
+    }
+  }
+  return true;
 }
 
 std::optional<size_t> knownBranchSuccessor(const MedInstruction *Last,
-                                           const ContextState &State) {
+                                           const ContextState &State,
+                                           bool AllowSignedRanges = false) {
   if (!Last || Last->Semantics.Terminator != TerminatorKind::ConditionalJump)
     return std::nullopt;
   const ProvenValueSet Immediate(RegisterValue{
@@ -1046,6 +2191,7 @@ std::optional<size_t> knownBranchSuccessor(const MedInstruction *Last,
         RHS.ValueKind == RegisterValue::Kind::Constant)
       return evaluateBranchCondition(Last->Op, Last->Width, Left.Value,
                                      RHS.Value);
+    bool SignedOrder = false;
     switch (Last->Op) {
     case Operation::Eq:
     case Operation::Ne:
@@ -1054,9 +2200,17 @@ std::optional<size_t> knownBranchSuccessor(const MedInstruction *Last,
     case Operation::ULt:
     case Operation::ULe:
       break;
+    case Operation::SGt:
+    case Operation::SGe:
+    case Operation::SLt:
+    case Operation::SLe:
+      if (!AllowSignedRanges)
+        return std::nullopt;
+      SignedOrder = true;
+      break;
     default:
-      // Unsigned interval endpoints do not bound a signed comparison or a
-      // bit-test. The exact scalar transfer above still handles those.
+      // A bit-test has no monotone interval ordering. Exact scalar transfer
+      // above still handles it.
       return std::nullopt;
     }
     if (Last->Width == kDoubleWordBitWidth &&
@@ -1097,6 +2251,16 @@ std::optional<size_t> knownBranchSuccessor(const MedInstruction *Last,
       *L = Truncate(*L);
       *R = Truncate(*R);
     }
+    if (SignedOrder) {
+      if (Last->Width != kWordBitWidth && Last->Width != kDoubleWordBitWidth)
+        return std::nullopt;
+      const uint64_t SignBit = uint64_t{1} << (Last->Width - 1);
+      // Signed ordering is monotone within each sign half. An unsigned
+      // interval crossing the sign bit cannot use its endpoints as bounds.
+      if (((L->Lower ^ L->Upper) & SignBit) ||
+          ((R->Lower ^ R->Upper) & SignBit))
+        return std::nullopt;
+    }
     const bool Result =
         evaluateBranchCondition(Last->Op, Last->Width, L->Lower, R->Lower);
     if (Last->Op == Operation::Eq || Last->Op == Operation::Ne) {
@@ -1105,8 +2269,8 @@ std::optional<size_t> knownBranchSuccessor(const MedInstruction *Last,
         return std::nullopt;
       return Result;
     }
-    // Ordered unsigned comparisons are monotone in both operands. Keep a
-    // successor only when every corner agrees, using the ISA scalar owner.
+    // The accepted intervals are monotone in both operands. Keep a successor
+    // only when every corner agrees, using the ISA scalar owner.
     for (uint64_t LV : {L->Lower, L->Upper})
       for (uint64_t RV : {R->Lower, R->Upper})
         if (evaluateBranchCondition(Last->Op, Last->Width, LV, RV) != Result)
@@ -1199,9 +2363,30 @@ uint64_t stateBytes(const ContextState &State) {
                    State.OriginScratch.retainedByteEstimate() +
                    State.Postconditions.retainedByteEstimate() +
                    State.InputSpills.retainedByteEstimate() +
+                   State.ValidatedAccountCountSpills.retainedByteEstimate() +
                    State.NonzeroSpills.retainedByteEstimate() +
                    State.InputWrites.Writes.capacity() * sizeof(MemoryWrite) +
                    State.DefinedCaptures.capacity() * sizeof(uint64_t);
+  if (State.CheckedIndex)
+    Bytes += sizeof(CheckedCountIndex) +
+             State.CheckedIndex->CurrentSpills.retainedByteEstimate() +
+             State.CheckedIndex->NextSpills.retainedByteEstimate() +
+             State.CheckedIndex->EarlierSpills.retainedByteEstimate() +
+             State.CheckedIndex->ArrayBaseSpills.retainedByteEstimate() +
+             State.CheckedIndex->FreshFirstSpills.retainedByteEstimate() +
+             State.CheckedIndex->InputPointerSpills.retainedByteEstimate();
+  if (State.CompletedPrefix) {
+    Bytes += State.CompletedPrefix->Cells.retainedByteEstimate();
+    Bytes +=
+        State.CompletedPrefix->NonemptyArrayBases.capacity() * sizeof(uint64_t);
+    if (State.CompletedPrefix->Allocation)
+      Bytes += State.CompletedPrefix->Allocation->Captures.capacity() *
+               sizeof(uint64_t);
+    Bytes += State.CompletedPrefix->SavedAllocations.capacity() *
+             sizeof(CompletedArrayPrefix::SavedAllocation);
+    Bytes += State.CompletedPrefix->AllocationOrders.capacity() *
+             sizeof(CompletedArrayPrefix::AllocationOrder);
+  }
   if (State.Tagged)
     Bytes += State.Tagged->retainedByteEstimate();
   if (State.Nullable)
@@ -1242,6 +2427,80 @@ void profileInput(llvm::FoldingSetNodeID &ID, size_t Block, bool Generic,
                   const ContextState &Input) {
   ID.AddInteger(Block);
   ID.AddBoolean(Generic);
+  ID.AddBoolean(Input.ValidatedInputBytesIntact);
+  ID.AddBoolean(Input.ValidatedInputLayoutIntact);
+  ID.AddBoolean(Input.ValidatedInputCountWordIntact);
+  ID.AddBoolean(Input.CompletedPrefix.has_value());
+  if (Input.CompletedPrefix) {
+    const auto ProfileSource = [&](const RegisterValue &Source) {
+      ID.AddInteger(static_cast<uint8_t>(Source.ValueKind));
+      ID.AddInteger(Source.Value);
+      ID.AddInteger(Source.Offset);
+    };
+    ProfileSource(Input.CompletedPrefix->ArraySource);
+    ID.AddInteger(Input.CompletedPrefix->NonemptyArrayBases.size());
+    for (uint64_t Capture : Input.CompletedPrefix->NonemptyArrayBases)
+      ID.AddInteger(Capture);
+    ID.AddInteger(Input.CompletedPrefix->ArrayRegisters);
+    ID.AddInteger(Input.CompletedPrefix->CountRegisters);
+    ID.AddInteger(Input.CompletedPrefix->NextRecordRegisters);
+    ID.AddInteger(Input.CompletedPrefix->InitializedRecordRegisters);
+    ID.AddBoolean(Input.CompletedPrefix->NonemptyOriginalCount);
+    ID.AddInteger(Input.CompletedPrefix->BoxFields);
+    ID.AddBoolean(Input.CompletedPrefix->KeyPointerFields);
+    ID.AddInteger(Input.CompletedPrefix->BooleanFields);
+    ID.AddBoolean(Input.CompletedPrefix->HeapBelowArray);
+    ID.AddBoolean(Input.CompletedPrefix->HeapFence.has_value());
+    if (Input.CompletedPrefix->HeapFence)
+      ProfileSource(*Input.CompletedPrefix->HeapFence);
+    ID.AddInteger(Input.CompletedPrefix->FirstBoxRegisters);
+    ID.AddInteger(Input.CompletedPrefix->FirstBoxTailRegisters);
+    ID.AddInteger(Input.CompletedPrefix->SecondBoxRegisters);
+    ID.AddInteger(Input.CompletedPrefix->SecondBoxBorrowRegisters);
+    ID.AddInteger(Input.CompletedPrefix->BoundedAllocationRegisters);
+    ID.AddInteger(Input.CompletedPrefix->BoundedBelowSavedRegisters);
+    ID.AddInteger(Input.CompletedPrefix->BoundedBelowSavedCapture);
+    ID.AddBoolean(Input.CompletedPrefix->Allocation.has_value());
+    if (Input.CompletedPrefix->Allocation) {
+      ID.AddInteger(Input.CompletedPrefix->Allocation->Captures.size());
+      for (const auto Capture : Input.CompletedPrefix->Allocation->Captures)
+        ID.AddInteger(Capture);
+      ID.AddInteger(Input.CompletedPrefix->Allocation->BaseOffset);
+      ID.AddInteger(Input.CompletedPrefix->Allocation->MinimumBytes);
+      ID.AddInteger(Input.CompletedPrefix->Allocation->RequestStride);
+      ID.AddInteger(Input.CompletedPrefix->Allocation->RequestCarriers);
+    }
+    ID.AddInteger(Input.CompletedPrefix->SavedAllocations.size());
+    for (const auto &Saved : Input.CompletedPrefix->SavedAllocations) {
+      ID.AddInteger(Saved.Capture);
+      ID.AddInteger(Saved.BaseOffset);
+      ID.AddInteger(Saved.MinimumBytes);
+    }
+    ID.AddInteger(Input.CompletedPrefix->AllocationOrders.size());
+    for (const auto &Fact : Input.CompletedPrefix->AllocationOrders) {
+      ID.AddInteger(Fact.NewCapture);
+      ID.AddInteger(Fact.NewBaseOffset);
+      ID.AddInteger(Fact.EarlierCapture);
+      ID.AddInteger(Fact.EarlierBaseOffset);
+    }
+    ID.AddBoolean(Input.CompletedPrefix->Iterator.has_value());
+    if (const auto &Iterator = Input.CompletedPrefix->Iterator) {
+      ID.AddInteger(Iterator->CursorOffset);
+      ID.AddInteger(Iterator->CursorRegisters);
+      ID.AddInteger(Iterator->RemainingRegisters);
+      ID.AddInteger(Iterator->AdvancedCursorRegisters);
+      ID.AddInteger(Iterator->DecrementedRemainingRegisters);
+      ID.AddInteger(Iterator->CurrentRecordRegisters);
+      ID.AddInteger(Iterator->PreviousRecordRegisters);
+      ID.AddInteger(Iterator->PreviousRemainingRegisters);
+      ID.AddBoolean(Iterator->Nonempty);
+      ID.AddBoolean(Iterator->CursorStored);
+      ID.AddBoolean(Iterator->RemainingStored);
+      ID.AddBoolean(Iterator->AtStart);
+      ID.AddBoolean(Iterator->CanSkipNext);
+    }
+    Input.CompletedPrefix->Cells.profile(ID);
+  }
   for (const auto &Value : Input.Registers)
     Value.profile(ID);
   Input.Scratch.Memory.profile(ID);
@@ -1260,6 +2519,9 @@ struct FunctionContext : llvm::FoldingSetNode {
   size_t EntryBlock;
   ContextState Input;
   std::optional<ContextState> Return;
+  // A completed summary writes a related array pointer and count at +16/+24
+  // of this return object on every returning path.
+  std::optional<RegisterValue> CompletedArrayOutput;
   std::optional<TaggedMemory> TaggedReturn;
   std::vector<CallXContextEvidence> Sites;
   std::vector<ContextCall> Calls;
@@ -1269,6 +2531,9 @@ struct FunctionContext : llvm::FoldingSetNode {
   bool Complete = false;
   bool PreservesMemory = true;
   bool WritesOnlyOwnAndChildFrames = true;
+  // CPI account writes have no ordinary syscall write window. Propagate that
+  // possible input mutation separately from the ordinary mod/ref windows.
+  bool MayHaveUnwindowedInputWrite = false;
   // The symbolic lane can express an argument using its relation to the entry
   // frame even when the body never reads r10. Preserve that anchor on reuse.
   uint16_t ReuseInputRegisters = registerBit(kFramePointerRegister);
@@ -1316,8 +2581,8 @@ struct RecursionRetry {
 
 class ContextFlow {
 public:
-  explicit ContextFlow(const SBFProgram &Program)
-      : Program(Program), Index(Program.Med),
+  ContextFlow(const SBFProgram &Program, const CallXContextOptions &Options)
+      : Program(Program), Options(Options), Index(Program.Med),
         Offsets(Program.Med.Blocks.size() + 1) {
     for (const MedBlock &Block : Program.Med.Blocks)
       ByEntry.emplace(Block.StartSlot, Block.ID);
@@ -1403,6 +2668,9 @@ private:
                                   const MedInstruction &Instruction,
                                   ContextState &State,
                                   CaptureBinding Bind = nullptr);
+  llvm::Error bindCheckedBoxFields(const FunctionContext &Owner,
+                                   const MedInstruction &Instruction,
+                                   ContextState &State);
   llvm::Error transferCaptured(const FunctionContext &Owner,
                                const MedInstruction &Instruction,
                                ContextState &State, MissingRegisters *Missing,
@@ -1435,13 +2703,35 @@ private:
     MemoryEffects Reads;
     std::optional<size_t> CopySlot;
     uint64_t CopySize = 0;
+    bool MayCopy = false;
     size_t Instructions = 0;
     size_t Stores = 0;
   };
-  llvm::Expected<std::optional<MemoryPathInstantiation>>
-  instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
-                        const ContextState &Input, bool FixedMemory,
-                        CaptureBinding Bind);
+  llvm::Expected<bool>
+  foldGuestCopyIterations(size_t EntrySlot, const MedBlock &Block,
+                          RegisterValue Length, ContextState &State,
+                          MemoryPathInstantiation &Result,
+                          llvm::function_ref<llvm::Error()> RetainState);
+  struct CachedMemoryPath {
+    size_t Entry;
+    size_t BindSlot;
+    bool FixedMemory;
+    bool PreserveOlderCallerCells;
+    std::optional<RegisterValue> WatchedTag;
+    unsigned WatchedTagWidth;
+    ContextState Input;
+    MemoryPathInstantiation Result;
+    uint64_t ChargedBytes;
+  };
+  llvm::Expected<std::optional<MemoryPathInstantiation>> instantiateMemoryPath(
+      const FunctionContext &Owner, size_t Entry, const ContextState &Input,
+      bool FixedMemory, CaptureBinding Bind, size_t BindSlot,
+      std::optional<RegisterValue> WatchedTag = std::nullopt,
+      unsigned WatchedTagWidth = 1, bool PreserveOlderCallerCells = false);
+  std::optional<RegisterValue> immediatePostCallTag(const MedInstruction &Call,
+                                                    const ContextState &State,
+                                                    bool AllowWord,
+                                                    unsigned &TagWidth) const;
   llvm::Expected<bool> callTarget(FunctionContext &Context,
                                   const MedInstruction &Instruction,
                                   ContextState &State, bool Collect);
@@ -1452,23 +2742,37 @@ private:
                static_cast<uint32_t>(Instruction.Immediate));
   }
   std::optional<size_t> rawTargetSlot(va_t Address) const {
-    // Raw CALLX subtracts in uint64_t and floors to a slot. An unaligned
-    // address or an LDDW continuation is not rejected by address resolution.
-    const uint64_t Slot =
-        (Address - Program.Low.TextAddress) / kInstructionSize;
-    if (Slot < Program.Low.Instructions.size())
-      return static_cast<size_t>(Slot);
-    return std::nullopt;
+    return rawCallXTargetSlot(Address, Program.Low.TextAddress,
+                              Program.Low.Instructions.size());
+  }
+  bool checkedHeapBumpAllocator(size_t Entry) {
+    const auto [It, Inserted] = CheckedHeapBumpAllocators.try_emplace(Entry);
+    if (Inserted)
+      It->second = isCheckedHeapBumpAllocator(Program, Entry);
+    return It->second;
+  }
+  bool boundedGuestMemcpy(size_t Entry) {
+    const auto [It, Inserted] = BoundedGuestMemcpys.try_emplace(Entry);
+    if (Inserted)
+      It->second = isBoundedGuestMemcpy(Program, Entry);
+    return It->second;
   }
   void transfer(const MedInstruction &Instruction, ContextState &State,
-                MissingRegisters *Missing);
-  void transferValues(const MedInstruction &Instruction, ContextState &State);
+                MissingRegisters *Missing, bool PairwiseRanges = false);
+  void transferValues(const MedInstruction &Instruction, ContextState &State,
+                      bool PairwiseRanges = false,
+                      const CompletedArrayPrefix *CopyCertificate = nullptr);
   void transferTaggedMemory(const MedInstruction &Instruction,
                             ContextState &State);
-  llvm::Expected<bool> refineTaggedBranch(const FunctionContext &Context,
-                                          const MedBlock &Block,
-                                          size_t Successor,
-                                          ContextState &State);
+  llvm::Expected<bool>
+  refineTaggedBranch(const FunctionContext &Context, const MedBlock &Block,
+                     size_t Successor, ContextState &State,
+                     std::optional<RegisterValue> WatchedTag = std::nullopt,
+                     unsigned WatchedWidth = 0);
+  llvm::Expected<std::optional<std::pair<RegisterValue, unsigned>>>
+  forwardedTagLoad(size_t Successor, const ContextState &State,
+                   llvm::ArrayRef<std::pair<RegisterValue, unsigned>> Loads,
+                   const RegisterValue &Tag, unsigned Width);
   void refineOrigins(const FunctionContext &Context, ContextState &State);
   llvm::Expected<size_t> inputExpression(CallXInputExpression Expression);
   llvm::Expected<std::optional<size_t>>
@@ -1533,6 +2837,11 @@ private:
                                 bool BeyondEntry) const;
   llvm::Error retain(uint64_t Bytes) {
     if (Bytes > kCallXContextRetainedByteBudget - RetainedBytes) {
+      for (const auto &Entry : CompletedMemoryPaths)
+        RetainedBytes -= Entry.second.ChargedBytes;
+      CompletedMemoryPaths.clear();
+    }
+    if (Bytes > kCallXContextRetainedByteBudget - RetainedBytes) {
       SpecializationBudgetExhausted = true;
       return llvm::make_error<llvm::StringError>(
           kCallXContextMemoryBudgetDiagnostic, llvm::inconvertibleErrorCode());
@@ -1552,6 +2861,7 @@ private:
   }
 
   const SBFProgram &Program;
+  const CallXContextOptions &Options;
   std::shared_ptr<SymbolicAddressSpace> CapturedAddresses =
       std::make_shared<SymbolicAddressSpace>();
   std::shared_ptr<const StoredMemoryCoordinates> Coordinates =
@@ -1568,6 +2878,13 @@ private:
   std::map<uint64_t, std::vector<uint64_t>> JoinedCaptureMembers;
   MedInstructionIndex Index;
   std::map<size_t, size_t> ByEntry;
+  // A wrapper is scanned at most once even when many specialized callers
+  // revisit the same allocator during fixed-point solving.
+  std::map<size_t, bool> CheckedHeapBumpAllocators;
+  std::map<size_t, bool> BoundedGuestMemcpys;
+  // A caller-bound transfer can join scalar tails only when every local CFG
+  // edge is forward. Counted-copy loops keep their progressing path solver.
+  std::map<size_t, bool> ForwardOnlyMemoryPaths;
   std::vector<size_t> Offsets;
   std::vector<size_t> Successors;
   std::vector<size_t> BlockOrder;
@@ -1610,8 +2927,9 @@ private:
   std::vector<uint16_t> InputExpressionRegisters;
   std::vector<uint8_t> InputExpressionPaths;
   using MemoryGuardKey =
-      std::tuple<bool, std::vector<std::tuple<RegisterValue::Kind, uint64_t,
-                                              int64_t, uint64_t>>>;
+      std::tuple<bool, bool,
+                 std::vector<std::tuple<RegisterValue::Kind, uint64_t, int64_t,
+                                        uint64_t>>>;
   std::map<MemoryGuardKey, size_t> MemoryGuardIndex;
   std::vector<MemoryEffects> InputMemoryGuards;
   size_t InstantiatedTargetInputExpressions = 0;
@@ -1620,8 +2938,12 @@ private:
   std::vector<uint8_t> MayReturnFromBlock;
   size_t ReturnReachabilityVisits = 0;
   bool SpecializationBudgetExhausted = false;
+  size_t CheckedReplayInstructionVisits = 0;
+  size_t DeferredCheckedReplays = 0;
   size_t Visits = 0;
   size_t CacheHits = 0;
+  std::multimap<std::pair<size_t, unsigned>, CachedMemoryPath>
+      CompletedMemoryPaths;
   uint64_t RetainedBytes = 0;
   uint64_t PeakRetainedBytes = 0;
 };
@@ -1629,8 +2951,9 @@ private:
 llvm::Error ContextFlow::computeReturnReachability() {
   // Least fixed point of matched guest returns. A call requires its callee
   // AND continuation to return; a branch needs any successor. Host and unknown
-  // indirect calls may return, including catalogued terminal syscalls. A
-  // mandatory recursion cycle cannot bootstrap itself from an EXIT after it.
+  // indirect calls may return. Under the explicit host-runtime contract,
+  // catalogued Never syscalls have no returning continuation. A mandatory
+  // recursion cycle cannot bootstrap itself from an EXIT after it.
   const size_t Count = Program.Med.Blocks.size();
   const size_t Before = Visits;
   uint64_t TemporaryBytes =
@@ -1666,6 +2989,12 @@ llvm::Error ContextFlow::computeReturnReachability() {
       if (const auto Entry = DirectCallee(*Instruction)) {
         ++RemainingCalls[Block.ID];
         ++ReverseOffsets[*Entry + 1];
+      } else if (Options.AssumeNeverReturningSyscalls &&
+                 Instruction->Call == CallKind::Syscall &&
+                 Instruction->Syscall &&
+                 Instruction->Syscall->ReturnKind == SyscallReturnKind::Never) {
+        // This unsatisfiable dependency has no reverse edge.
+        ++RemainingCalls[Block.ID];
       }
     }
     for (size_t E = Offsets[Block.ID]; E < Offsets[Block.ID + 1]; ++E) {
@@ -1766,7 +3095,14 @@ void ContextFlow::publishRoot(FunctionContext &Context) {
   // inline register/origin value storage.
   if (!Context.Generic && Context.Return) {
     auto &Generic = *GenericContexts.at(Context.EntryBlock);
-    if (Generic.Return && Context.Input.Registers == Generic.Input.Registers &&
+    if (Generic.Return &&
+        Context.Input.ValidatedInputBytesIntact ==
+            Generic.Input.ValidatedInputBytesIntact &&
+        Context.Input.ValidatedInputLayoutIntact ==
+            Generic.Input.ValidatedInputLayoutIntact &&
+        Context.Input.ValidatedInputCountWordIntact ==
+            Generic.Input.ValidatedInputCountWordIntact &&
+        Context.Input.Registers == Generic.Input.Registers &&
         Context.Input.Scratch == Generic.Input.Scratch)
       refineLiteralReturn(*Generic.Return, *Context.Return);
   }
@@ -1870,7 +3206,14 @@ llvm::Expected<std::optional<CallXCompletedResultBinding>>
 ContextFlow::completedObjectBinding(const FunctionContext &Original,
                                     const FunctionContext &Replacement) {
   const auto NoBinding = std::optional<CallXCompletedResultBinding>{};
-  if (!hasCompletedObjectResult(Replacement))
+  if (Original.Input.ValidatedInputBytesIntact !=
+          Replacement.Input.ValidatedInputBytesIntact ||
+      Original.Input.ValidatedInputLayoutIntact !=
+          Replacement.Input.ValidatedInputLayoutIntact ||
+      Original.Input.ValidatedInputCountWordIntact !=
+          Replacement.Input.ValidatedInputCountWordIntact ||
+      Original.Input.CompletedPrefix != Replacement.Input.CompletedPrefix ||
+      !hasCompletedObjectResult(Replacement))
     return NoBinding;
   // The old calls have both completed. Compare their actual results under a
   // single changed frame argument, not a guessed dependency of a new input.
@@ -1962,6 +3305,7 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
                                         bool RootRequest) {
   if (ActiveEntries.contains(Program.Med.Blocks[Entry].StartSlot))
     return false;
+  const auto &Variants = Specializations.at(Entry);
   // Favor a changed image argument when the retained variants repeat one.
   // For forwarding wrappers, also explore an image binding absent from every
   // variant, once per entry register. Wrappers have no sites of their own;
@@ -1970,11 +3314,17 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
   // select work only; image addresses supply no target or alias proof. A first
   // captured binding can likewise demand one exploration per entry register,
   // after all retained variants used literal, frame or unknown values.
-  const auto &Variants = Specializations.at(Entry);
   auto &Generic = *GenericContexts.at(Entry);
   const auto UnknownRoot = [&](const FunctionContext &Candidate) {
     return !Retry && Candidate.IsRoot && Candidate.Complete &&
            Candidate.Published && Candidate.RootGeneration < RootGeneration &&
+           Candidate.Input.ValidatedInputBytesIntact ==
+               Generic.Input.ValidatedInputBytesIntact &&
+           Candidate.Input.ValidatedInputLayoutIntact ==
+               Generic.Input.ValidatedInputLayoutIntact &&
+           Candidate.Input.ValidatedInputCountWordIntact ==
+               Generic.Input.ValidatedInputCountWordIntact &&
+           Candidate.Input.CompletedPrefix == Generic.Input.CompletedPrefix &&
            Candidate.Input.Registers == Generic.Input.Registers &&
            Candidate.Input.Scratch == Generic.Input.Scratch;
   };
@@ -1983,9 +3333,17 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
   // A standalone unknown-input root still follows locally known call inputs,
   // unlike generic mode. It can demand its one ordinary exploration by
   // coalescing equal completed callers under the same preservation checks.
-  const bool NewUnknownRoot = RootRequest &&
-                              Input.Registers == Generic.Input.Registers &&
-                              Input.Scratch == Generic.Input.Scratch;
+  const bool NewUnknownRoot =
+      RootRequest &&
+      Input.ValidatedInputBytesIntact ==
+          Generic.Input.ValidatedInputBytesIntact &&
+      Input.ValidatedInputLayoutIntact ==
+          Generic.Input.ValidatedInputLayoutIntact &&
+      Input.ValidatedInputCountWordIntact ==
+          Generic.Input.ValidatedInputCountWordIntact &&
+      Input.CompletedPrefix == Generic.Input.CompletedPrefix &&
+      Input.Registers == Generic.Input.Registers &&
+      Input.Scratch == Generic.Input.Scratch;
   bool NewImageArgument = false;
   bool UnrepresentedImageBinding = false;
   uint16_t NewImageRegisters = 0;
@@ -2063,9 +3421,17 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
         !(Generic.ExploredImageRegisters & registerBit(R)))
       NewImageRegisters |= registerBit(R);
   }
+  // A first completed array relation may distinguish a caller even when its
+  // scalar inputs resemble retained opaque variants. Offer an old variant to
+  // the ordinary replacement checks without increasing the per-entry cap.
+  const bool NewCompletedPrefix =
+      !Retry && Input.CompletedPrefix &&
+      llvm::none_of(Variants, [&](const auto *Variant) {
+        return Variant->Input.CompletedPrefix == Input.CompletedPrefix;
+      });
   const bool OnlyPreciseSiblingResult =
       !Retry && !NewImageArgument && !NewImageRegisters &&
-      !NewCapturedRegisters && !NewFrameRegisters;
+      !NewCapturedRegisters && !NewFrameRegisters && !NewCompletedPrefix;
   const bool OnlyRootDemand = OnlyPreciseSiblingResult &&
                               !UnrepresentedImageBinding && !NewScalarRegisters;
   if (OnlyRootDemand && !RootDemand && !NewUnknownRoot)
@@ -2091,7 +3457,11 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
                         });
   };
   const bool GenericOpaque = OpaqueReturn(Generic);
-  if (!GenericOpaque && !NewScalarRegisters)
+  const bool TaggedSiblingDemand =
+      NewCompletedPrefix && llvm::any_of(Variants, [](const auto *Variant) {
+        return Variant->Complete && Variant->Return && Variant->TaggedReturn;
+      });
+  if (!GenericOpaque && !NewScalarRegisters && !TaggedSiblingDemand)
     return false;
   if (Retry && Generic.Return->InputExpressions[kReturnRegister])
     return false;
@@ -2287,6 +3657,34 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
   for (size_t Selection = 0; Selection < 2 * Variants.size(); ++Selection) {
     const bool ProjectOpaqueMemory = Selection >= Variants.size();
     auto *Candidate = Variants[Selection % Variants.size()];
+    // This path can only retarget a completed edge to an equal, already
+    // published specialized sibling. The generic input epoch is irrelevant
+    // to that graph rewrite; sibling epochs are checked below.
+    const bool TaggedSiblingResult =
+        NewCompletedPrefix && Candidate->Complete && Candidate->Return &&
+        Candidate->TaggedReturn && !Candidate->Return->Nullable &&
+        Candidate->Return->DefinedCaptures.empty() &&
+        Candidate->TaggedReturn->ConditionalCaptures.empty() &&
+        llvm::all_of(Candidate->TaggedReturn->Cases, [](const auto &Case) {
+          return Case.DefinedCaptures.empty();
+        });
+    // Generic summaries have no checked-entry epoch. A completed edge may be
+    // retargeted only to a summary with the same input condition. The callee's
+    // unwindowed-write effect was already consumed by each completed caller;
+    // this graph rewrite does not replay its memory transfer.
+    if (!TaggedSiblingResult && Candidate->Input.ValidatedInputBytesIntact !=
+                                    Generic.Input.ValidatedInputBytesIntact)
+      continue;
+    if (!TaggedSiblingResult && Candidate->Input.ValidatedInputLayoutIntact !=
+                                    Generic.Input.ValidatedInputLayoutIntact)
+      continue;
+    if (!TaggedSiblingResult &&
+        Candidate->Input.ValidatedInputCountWordIntact !=
+            Generic.Input.ValidatedInputCountWordIntact)
+      continue;
+    if (!TaggedSiblingResult &&
+        Candidate->Input.CompletedPrefix != Generic.Input.CompletedPrefix)
+      continue;
     const bool ReplaceRoot = UnknownRoot(*Candidate);
     if ((Retry && Candidate != Retry->Summary) ||
         (!Retry && (!Candidate->Published ||
@@ -2297,9 +3695,13 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
     const bool ObjectResult =
         NewScalarRegisters && hasCompletedObjectResult(*Candidate);
     const bool OpaqueResult = GenericOpaque && OpaqueReturn(*Candidate);
-    if (!ObjectResult && (!OpaqueResult || (OnlyPreciseSiblingResult &&
-                                            !UnrepresentedImageBinding &&
-                                            !ReplaceRoot && !NewUnknownRoot)))
+    // A tagged result can release space only to an independently published
+    // sibling with the same complete partition and no context-owned capture.
+    // A generic result does not own those conditional output cells.
+    if (!ObjectResult && !TaggedSiblingResult &&
+        (!OpaqueResult ||
+         (OnlyPreciseSiblingResult && !UnrepresentedImageBinding &&
+          !ReplaceRoot && !NewUnknownRoot)))
       continue;
     const bool GenericKeepsResult =
         OpaqueResult &&
@@ -2364,7 +3766,14 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
     for (auto *Sibling : Specializations.at(Entry)) {
       if (Redundant)
         break;
-      if (Sibling == Candidate || !Sibling->Complete || !Sibling->Published)
+      if (Sibling == Candidate || !Sibling->Complete || !Sibling->Published ||
+          Sibling->Input.ValidatedInputBytesIntact !=
+              Candidate->Input.ValidatedInputBytesIntact ||
+          Sibling->Input.ValidatedInputLayoutIntact !=
+              Candidate->Input.ValidatedInputLayoutIntact ||
+          Sibling->Input.ValidatedInputCountWordIntact !=
+              Candidate->Input.ValidatedInputCountWordIntact ||
+          Sibling->Input.CompletedPrefix != Candidate->Input.CompletedPrefix)
         continue;
       std::optional<CallXCompletedResultBinding> Binding;
       if (ObjectResult) {
@@ -2376,6 +3785,28 @@ ContextFlow::generalizeRedundantContext(size_t Entry, const ContextState &Input,
         if (!*Matched)
           continue;
         Binding = **Matched;
+      } else if (TaggedSiblingResult) {
+        // Completed callers already consumed their own returned scratch.
+        // Retarget only the proof edge; the sibling's input key is unchanged
+        // and cannot replay its scratch for a different incoming state.
+        if (!Sibling->TaggedReturn ||
+            *Sibling->TaggedReturn != *Candidate->TaggedReturn ||
+            !Sibling->Return || Sibling->Return->Nullable ||
+            !Sibling->Return->DefinedCaptures.empty() ||
+            Sibling->Return->Registers[0] != Candidate->Return->Registers[0] ||
+            Sibling->Return->Origins[0] != Candidate->Return->Origins[0] ||
+            Sibling->Return->InputExpressions[0] !=
+                Candidate->Return->InputExpressions[0] ||
+            Sibling->Return->Postconditions !=
+                Candidate->Return->Postconditions ||
+            Sibling->Effects.Unknown != Candidate->Effects.Unknown ||
+            Sibling->Effects.WritesFrames != Candidate->Effects.WritesFrames ||
+            Sibling->Effects.Writes != Candidate->Effects.Writes ||
+            Sibling->ReadEffects != Candidate->ReadEffects ||
+            Sibling->MayHaveUnwindowedInputWrite !=
+                Candidate->MayHaveUnwindowedInputWrite ||
+            !SameSites(*Sibling))
+          continue;
       } else if (!GenericEquivalent &&
                  (!Sibling->Return || Sibling->TaggedReturn ||
                   ProjectOpaqueMemory == OpaqueReturn(*Sibling) ||
@@ -2754,11 +4185,69 @@ llvm::ArrayRef<RegisterValue> possibleValues(const ProvenValueSet &Values) {
                           : Values.values();
 }
 
+// Each store alternative starts from the same memory. Its last consumer can
+// take ownership, including the common singleton transfer. Keep the descriptor
+// bytes and complete typed values in their respective join domains.
+void applyStoreAlternatives(
+    const MedInstruction &Store, const RegisterState &Registers,
+    const ProvenValueSet &BaseValues, const ProvenValueSet &StoredValues,
+    ScratchState &Scratch, const ProgramImage &Image,
+    llvm::function_ref<bool(const StoredRegisterMemory &, const RegisterValue &,
+                            unsigned)>
+        CertifiedDisjoint = nullptr) {
+  const auto Bases = possibleValues(BaseValues);
+  const auto Values = possibleValues(StoredValues);
+  std::optional<ScratchState> Output;
+  for (const auto &Base : Bases)
+    for (const auto &Value : Values) {
+      const bool Last = &Base == &Bases.back() && &Value == &Values.back();
+      MachineState Variant{Registers, Last ? std::move(Scratch) : Scratch};
+      Variant.Registers[Store.Dst] = Base;
+      if (Store.Form == OperandForm::StoreReg)
+        Variant.Registers[Store.Src] = Value;
+      applyTransfer(Store, Variant, Image, ScratchLoadPolicy::ProvenValues,
+                    CertifiedDisjoint);
+      if (Output) {
+        Output->Memory.meet(Variant.Scratch.Memory);
+        Output->Values.joinValues(Variant.Scratch.Values);
+      } else {
+        Output = std::move(Variant.Scratch);
+      }
+    }
+  Scratch = std::move(*Output);
+  Scratch.Memory.clear();
+}
+
+// Spill markers carry one must-fact, including a report-local expression ID.
+// A missing marker performs the same alias invalidation as an unknown store.
+void storeSpillMarker(MedInstruction Store, const ProvenValueSet &BaseValues,
+                      std::optional<uint64_t> Marker,
+                      StoredRegisterMemory &Spills, const ProgramImage &Image) {
+  Store.Form = OperandForm::StoreReg;
+  Store.Src = Store.Dst == 0 ? 1 : 0;
+  const auto Bases = possibleValues(BaseValues);
+  std::optional<StoredRegisterMemory> Output;
+  for (const auto &Base : Bases) {
+    MachineState Spill;
+    Spill.Registers[Store.Dst] = Base;
+    if (Marker)
+      Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, *Marker, 0};
+    Spill.Scratch.Values = &Base == &Bases.back() ? std::move(Spills) : Spills;
+    applyTransfer(Store, Spill, Image, ScratchLoadPolicy::ProvenValues);
+    if (Output)
+      Output->meet(Spill.Scratch.Values);
+    else
+      Output = std::move(Spill.Scratch.Values);
+  }
+  Spills = std::move(*Output);
+}
+
 ProvenValueSet
 registerResult(const MedInstruction &Instruction,
                const std::array<ProvenValueSet, kRegisterCount> &Input,
                const ProgramImage &Image, const SymbolicAddressSpace &Addresses,
-               const StoredRegisterMemory *Memory = nullptr) {
+               const StoredRegisterMemory *Memory = nullptr,
+               bool PairwiseRanges = false) {
   std::optional<ProvenValueSet> Output;
   bool LiteralSum = Instruction.Op == Operation::Add &&
                     Instruction.Form == OperandForm::DstSrc &&
@@ -2769,7 +4258,8 @@ registerResult(const MedInstruction &Instruction,
       RegisterState Registers{};
       Registers[Instruction.Dst] = Destination;
       Registers[Instruction.Src] = Source;
-      applyRegisterTransfer(Instruction, Registers, Image, Memory);
+      applyRegisterTransfer(Instruction, Registers, Image, Memory,
+                            PairwiseRanges);
       const ProvenValueSet Value(Registers[Instruction.Dst]);
       if (LiteralSum) {
         const auto Result = Value.singleton();
@@ -2808,6 +4298,21 @@ void ContextFlow::addMemoryAccessEffects(MemoryEffects &Effects,
                                          const MedInstruction &Instruction,
                                          const ContextState &State,
                                          unsigned AddressRegister) const {
+  if (Instruction.Op == Operation::Store && State.CheckedIndex &&
+      State.CheckedIndex->ArrayBase && State.CheckedIndex->InitializedPrefix &&
+      State.CheckedIndex->HeapCursorEnvelope &&
+      (State.CheckedIndex->CurrentRecord & registerBit(AddressRegister)) &&
+      Instruction.Offset >= 0 && Instruction.Offset <= 48 &&
+      Instruction.Width / kBitsPerByte <= 48 - uint64_t(Instruction.Offset)) {
+    // The current record is A+48*i, where i<n and the checked allocation
+    // covers all n records. The entire store lies inside that heap array;
+    // the scalar lane may have widened its address before this effect pass.
+    const uint64_t Width = Instruction.Width / kBitsPerByte;
+    Effects.addWrite(unsignedRangeValue({kHeapStart + sizeof(uint64_t),
+                                         CheckedHeapTop - Width}),
+                     Width, Program);
+    return;
+  }
   auto Origins = State.Origins[AddressRegister];
   // Literal addresses and captures can replace lost origins, but an actual
   // frame coordinate must never be reinterpreted as a formal entry register.
@@ -2830,10 +4335,16 @@ void ContextFlow::addMemoryAccessEffects(MemoryEffects &Effects,
 
 llvm::Expected<std::optional<size_t>>
 ContextFlow::inputMemoryGuard(MemoryEffects Effects) {
-  if (!Effects.WritesFrames && Effects.Writes.empty())
+  if (!Effects.Unknown && !Effects.WritesFrames && Effects.Writes.empty())
     return std::optional<size_t>{};
-  MemoryGuardKey Key{Effects.WritesFrames, {}};
-  auto &Writes = std::get<1>(Key);
+  // An unbounded write invalidates every runtime cell. All such guards
+  // share one representation, independent of previously accumulated writes.
+  if (Effects.Unknown) {
+    Effects.WritesFrames = false;
+    Effects.Writes.clear();
+  }
+  MemoryGuardKey Key{Effects.Unknown, Effects.WritesFrames, {}};
+  auto &Writes = std::get<2>(Key);
   for (const auto &Write : Effects.Writes)
     Writes.emplace_back(Write.Address.ValueKind, Write.Address.Value,
                         Write.Address.Offset, Write.Size);
@@ -2970,8 +4481,36 @@ ContextFlow::inputUnionExpression(llvm::ArrayRef<size_t> Alternatives) {
 llvm::Error ContextFlow::joinCapturedStates(const FunctionContext &Owner,
                                             size_t Block, ContextState &State,
                                             const ContextState &Other) {
+  const auto Join = [&](ContextState &Left,
+                        const ContextState &Right) -> llvm::Error {
+    // A capture defined on only one incoming path has no value on the other.
+    // Keep its path-local numeric enclosure with the identity, as for its
+    // conditional object fields. Incoming names from another owner do not
+    // have this guarantee.
+    std::vector<std::pair<RegisterValue, UnsignedValueRange>> Conditional;
+    const auto Save = [&](const ContextState &Present,
+                          const ContextState &Absent) {
+      for (uint64_t ID : Present.DefinedCaptures) {
+        if (std::binary_search(Absent.DefinedCaptures.begin(),
+                               Absent.DefinedCaptures.end(), ID) ||
+            CaptureDefinitions[ID].Owner != Owner.ID)
+          continue;
+        const RegisterValue Capture{RegisterValue::Kind::SymbolicAddress, ID,
+                                    0};
+        if (const auto Range = Present.Scratch.Values.valueRange(Capture))
+          Conditional.emplace_back(Capture, *Range);
+      }
+    };
+    Save(Left, Right);
+    Save(Right, Left);
+    if (auto Error = joinStates(Left, Right))
+      return Error;
+    for (const auto &[Capture, Range] : Conditional)
+      Left.Scratch.Values.refineCapturedRange(Capture, Range);
+    return llvm::Error::success();
+  };
   if (Owner.Generic)
-    return joinStates(State, Other);
+    return Join(State, Other);
   const auto Identity = [](const ContextState &Input, unsigned R) {
     const auto Value = Input.Registers[R].singleton();
     if (Value.ValueKind == RegisterValue::Kind::SymbolicAddress)
@@ -2997,7 +4536,7 @@ llvm::Error ContextFlow::joinCapturedStates(const FunctionContext &Owner,
   for (unsigned R = 0; R < kRegisterCount; ++R)
     Needed |= CanRename(State, Other, R);
   if (!Needed)
-    return joinStates(State, Other);
+    return Join(State, Other);
   // Charge the right-hand copy and the temporary typed-cell maps used during
   // identity renaming. The ordinary join charges its own conditional fields.
   const uint64_t Temporary =
@@ -3056,11 +4595,86 @@ llvm::Error ContextFlow::joinCapturedStates(const FunctionContext &Owner,
     renameCapturedValue(State, A.Value, Joined);
     renameCapturedValue(Right, B.Value, Joined);
   }
-  return joinStates(State, Right);
+  // The ordinary heap-cursor join widens to a numeric enclosure so parser
+  // loops converge. When both incoming words are the same freshly joined
+  // allocation B, retain H<=B separately from that numeric enclosure.
+  const auto LeftCursor =
+      State.Scratch.Values.readValues(kHeapStart).singleton();
+  const auto RightCursor =
+      Right.Scratch.Values.readValues(kHeapStart).singleton();
+  const bool SharedCursor =
+      Options.AssumeZeroHeapWord &&
+      LeftCursor.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+      LeftCursor == RightCursor;
+  if (auto Error = Join(State, Right))
+    return Error;
+  if (SharedCursor && State.CompletedPrefix &&
+      State.CompletedPrefix->HeapBelowArray)
+    State.CompletedPrefix->HeapFence = LeftCursor;
+  return llvm::Error::success();
 }
 
 llvm::Error ContextFlow::joinStates(ContextState &State,
                                     const ContextState &Other) {
+  // A fresh checked heap starts with a zero cursor. Successful bump-allocator
+  // paths replace that word with a cursor inside the fixed heap. Repeated
+  // paths can exceed the small exact-value disjunction, but their enclosing
+  // interval remains a must-fact if every incoming word has that bound.
+  struct HeapCursorBounds {
+    bool Zero = false;
+    std::optional<UnsignedValueRange> Nonzero;
+  };
+  const auto HeapCursor =
+      [&](const ContextState &Input) -> std::optional<HeapCursorBounds> {
+    const auto &Stored = Input.Scratch.Values.readValues(kHeapStart);
+    if (Stored.unknown())
+      return std::nullopt;
+    HeapCursorBounds Result;
+    for (const auto &Value : Stored.values()) {
+      const auto Range = Input.Scratch.Values.valueRange(Value);
+      if (!Range || Range->Lower > Range->Upper)
+        return std::nullopt;
+      if (Range->Lower == 0 && Range->Upper == 0) {
+        Result.Zero = true;
+      } else if (Range->Lower >= kHeapStart + sizeof(uint64_t) &&
+                 Range->Upper <=
+                     kHeapStart + kMemoryRegionSize - sizeof(uint64_t)) {
+        if (Result.Nonzero) {
+          Result.Nonzero->Lower = std::min(Result.Nonzero->Lower, Range->Lower);
+          Result.Nonzero->Upper = std::max(Result.Nonzero->Upper, Range->Upper);
+        } else {
+          Result.Nonzero = *Range;
+        }
+      } else {
+        return std::nullopt;
+      }
+    }
+    return Result;
+  };
+  std::optional<ProvenValueSet> Cursor;
+  if (Options.AssumeZeroHeapWord) {
+    const auto Left = HeapCursor(State);
+    const auto Right = HeapCursor(Other);
+    if (Left && Right) {
+      std::optional<UnsignedValueRange> Nonzero = Left->Nonzero;
+      if (Right->Nonzero) {
+        if (Nonzero) {
+          Nonzero->Lower = std::min(Nonzero->Lower, Right->Nonzero->Lower);
+          Nonzero->Upper = std::max(Nonzero->Upper, Right->Nonzero->Upper);
+        } else {
+          Nonzero = Right->Nonzero;
+        }
+      }
+      if (Nonzero)
+        Cursor = unsignedRangeValue(*Nonzero);
+      if (Left->Zero || Right->Zero) {
+        if (Cursor)
+          Cursor->join(RegisterValue{RegisterValue::Kind::Constant, 0});
+        else
+          Cursor = RegisterValue{RegisterValue::Kind::Constant, 0};
+      }
+    }
+  }
   uint64_t Temporary =
       State.DefinedCaptures.empty() && Other.DefinedCaptures.empty()
           ? 0
@@ -3076,6 +4690,7 @@ llvm::Error ContextFlow::joinStates(ContextState &State,
       for (const auto &Case : Input->Tagged->Cases)
         Temporary += sizeof(StoredRegisterMemory) +
                      Case.Values.retainedByteEstimate() +
+                     Case.BorrowCells.retainedByteEstimate() +
                      2 * Case.DefinedCaptures.size() * sizeof(uint64_t);
   if (State.Nullable || Other.Nullable ||
       State.Registers[0].singleton() ==
@@ -3126,6 +4741,8 @@ llvm::Error ContextFlow::joinStates(ContextState &State,
                }
                return *Union;
              });
+  if (Cursor)
+    State.Scratch.Values.writeValues(kHeapStart, *Cursor);
   return Failure;
 }
 
@@ -3237,8 +4854,6 @@ llvm::Expected<std::optional<size_t>> ContextFlow::composeReturnExpression(
             Entry[R] = OriginEntry[R].singleton();
           Effects.include(InputMemoryGuards[*Node.MemoryGuard], Entry, Program);
         }
-        if (Effects.Unknown)
-          return std::optional<size_t>{};
         auto Guard = inputMemoryGuard(std::move(Effects));
         if (!Guard)
           return Guard.takeError();
@@ -3260,34 +4875,17 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
   if (Instruction.Op == Operation::Store) {
     addMemoryAccessEffects(State.InputWrites, Instruction, State,
                            Instruction.Dst);
-    MedInstruction Store = Instruction;
-    Store.Form = OperandForm::StoreReg;
-    Store.Src = Store.Dst == 0 ? 1 : 0;
-    RegisterValue Value;
+    std::optional<uint64_t> Marker;
     if (Instruction.Form == OperandForm::StoreReg &&
         Instruction.Width == kDoubleWordBitWidth &&
         State.Registers[Instruction.Src].unknown() &&
         State.Origins[Instruction.Src].unknown() &&
         State.InputExpressions[Instruction.Src])
-      Value = {RegisterValue::Kind::Constant,
-               *State.InputExpressions[Instruction.Src], 0};
-    if (State.InputSpills.empty() &&
-        Value.ValueKind == RegisterValue::Kind::Unknown)
+      Marker = *State.InputExpressions[Instruction.Src];
+    if (!Marker && State.InputSpills.empty())
       return llvm::Error::success();
-    std::optional<StoredRegisterMemory> Output;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst])) {
-      MachineState Spill;
-      Spill.Registers[Store.Dst] = Base;
-      Spill.Registers[Store.Src] = Value;
-      Spill.Scratch.Values = State.InputSpills;
-      applyTransfer(Store, Spill, Program.ExecutableImage,
-                    ScratchLoadPolicy::ProvenValues);
-      if (!Output)
-        Output = std::move(Spill.Scratch.Values);
-      else
-        Output->meet(Spill.Scratch.Values);
-    }
-    State.InputSpills = std::move(*Output);
+    storeSpillMarker(Instruction, State.Registers[Instruction.Dst], Marker,
+                     State.InputSpills, Program.ExecutableImage);
   }
   if (!Instruction.Semantics.WritesDestination)
     return llvm::Error::success();
@@ -3337,8 +4935,7 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
                     Instruction.Form == OperandForm::DstSrc &&
                     Instruction.Width == kDoubleWordBitWidth;
   const bool Load = Instruction.Op == Operation::Load &&
-                    Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
-                    !State.InputWrites.Unknown;
+                    Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth;
   const bool Affine =
       (Instruction.Op == Operation::Add || Instruction.Op == Operation::Sub) &&
       Instruction.Form == OperandForm::DstImm &&
@@ -3360,6 +4957,13 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
       !loadOrigin(Instruction, State).unknown())
     return llvm::Error::success();
   if (Load) {
+    // Only an immutable image read can be recovered after an unknown write.
+    // An established frame address cannot later bind to the image.
+    if (State.InputWrites.Unknown && !State.Registers[Source].unknown() &&
+        llvm::all_of(State.Registers[Source].values(), [](RegisterValue Base) {
+          return Base.ValueKind == RegisterValue::Kind::StackAddress;
+        }))
+      return llvm::Error::success();
     const auto Address =
         substituteOrigins(RegisterValue{RegisterValue::Kind::StackAddress,
                                         Source + 1, Instruction.Offset},
@@ -3367,7 +4971,8 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
     // A guard that discards this very entry-frame cell cannot recover its
     // value from an actual caller. Local stored facts were handled above.
     if (llvm::any_of(Address.values(), [&](const auto &Value) {
-          return State.InputWrites.invalidatesEntryFrame(Value, Program);
+          return State.InputWrites.invalidatesEntryFrame(
+              Value, sizeof(uint64_t), Program);
         }))
       return llvm::Error::success();
   }
@@ -3481,6 +5086,8 @@ void ContextFlow::transferTaggedMemory(const MedInstruction &Instruction,
       }
       for (auto &Case : Tagged.Cases)
         Case.Values.invalidate(*Address, Instruction.Width / kBitsPerByte);
+      for (auto &Case : Tagged.Cases)
+        Case.BorrowCells.invalidate(*Address, Instruction.Width / kBitsPerByte);
     }
     RegisterState Entry{};
     Entry[0] = State.Origins[Instruction.Dst].singleton();
@@ -3488,7 +5095,8 @@ void ContextFlow::transferTaggedMemory(const MedInstruction &Instruction,
         {RegisterValue::Kind::StackAddress, 1, Instruction.Offset}, Entry,
         Program);
     for (auto &Case : Tagged.Cases)
-      Case.Postconditions.store(Origin, Instruction.Width / kBitsPerByte, {});
+      Case.Postconditions.store(Origin, Instruction.Width / kBitsPerByte, {},
+                                &Program, CapturedAddresses.get());
   }
   if (!Instruction.Semantics.WritesDestination)
     return;
@@ -3505,10 +5113,55 @@ void ContextFlow::transferTaggedMemory(const MedInstruction &Instruction,
     Tagged.Registers |= registerBit(Instruction.Dst);
 }
 
-llvm::Expected<bool>
-ContextFlow::refineTaggedBranch(const FunctionContext &Context,
-                                const MedBlock &Block, size_t Successor,
-                                ContextState &State) {
+// Follow the immediately guarded stack loads while their values are copied
+// to a caller-observed tag. A changed address base, an intervening call or a
+// second conditional edge ends this local use-def proof.
+llvm::Expected<std::optional<std::pair<RegisterValue, unsigned>>>
+ContextFlow::forwardedTagLoad(
+    size_t Successor, const ContextState &State,
+    llvm::ArrayRef<std::pair<RegisterValue, unsigned>> Loads,
+    const RegisterValue &Tag, unsigned Width) {
+  std::array<std::optional<RegisterValue>, kRegisterCount> Sources;
+  uint16_t Changed = 0;
+  for (size_t Slot = Successor; const auto *I = Index.find(Slot);) {
+    if (auto Error = visit())
+      return std::move(Error);
+    if (I->Call != CallKind::None)
+      break;
+    if (I->Form == OperandForm::StoreReg && I->Width / kBitsPerByte == Width &&
+        Sources[I->Src] && !(Changed & registerBit(I->Dst)) &&
+        memoryAddress(State.Registers[I->Dst].singleton(), I->Offset) == Tag)
+      return std::optional(std::pair{*Sources[I->Src], Width});
+    if (I->Semantics.WritesDestination) {
+      std::optional<RegisterValue> Source;
+      if (Slot - Successor < Loads.size() &&
+          Loads[Slot - Successor].second == Width)
+        Source = Loads[Slot - Successor].first;
+      else if (I->Op == Operation::Mov && I->Form == OperandForm::DstSrc &&
+               I->Width == kDoubleWordBitWidth)
+        Source = Sources[I->Src];
+      Sources[I->Dst] = Source;
+      Changed |= registerBit(I->Dst);
+    }
+    if (I->Semantics.Terminator == TerminatorKind::Jump && I->BranchTarget &&
+        *I->BranchTarget > Slot)
+      Slot = *I->BranchTarget;
+    else if (I->Semantics.Terminator == TerminatorKind::None)
+      Slot += I->SlotWidth;
+    else
+      break;
+    if (Slot - Successor >= Loads.size() &&
+        llvm::none_of(Sources,
+                      [](const auto &Cell) { return Cell.has_value(); }))
+      break;
+  }
+  return std::optional<std::pair<RegisterValue, unsigned>>{};
+}
+
+llvm::Expected<bool> ContextFlow::refineTaggedBranch(
+    const FunctionContext &Context, const MedBlock &Block, size_t Successor,
+    ContextState &State, std::optional<RegisterValue> WatchedTag,
+    unsigned WatchedWidth) {
   const auto *Last = Index.find(Block.EndSlot - 1);
   if (!Last || !State.Tagged ||
       Last->Semantics.Terminator != TerminatorKind::ConditionalJump)
@@ -3548,19 +5201,70 @@ ContextFlow::refineTaggedBranch(const FunctionContext &Context,
   if (auto Error = retain(Temporary))
     return std::move(Error);
   const auto Release = llvm::scope_exit([&] { RetainedBytes -= Temporary; });
-  TaggedMemoryCase Facts{First.Tags, First.Values, First.Postconditions, {}};
+  TaggedMemoryCase Facts{First.Tags,           First.Values,
+                         First.Postconditions, First.BorrowArraySource,
+                         First.BorrowCells,    {}};
   ProvenValueSet Tags = Facts.Tags;
   for (const auto &Case : llvm::drop_begin(Tagged.Cases)) {
     Facts.Values.joinValues(Case.Values);
     Facts.Postconditions.meet(Case.Postconditions);
+    meetTaggedBorrowCells(Facts, Case);
     Tags.join(Case.Tags);
   }
-  // A selected tag also selects the relative-address constraints of its
-  // immutable captures. Restoring fields without those constraints can turn
-  // a disjoint write into a may-alias write against the original cursor.
-  State.Scratch.Values.refineCapturedRanges(Facts.Values);
-  State.Scratch.Values.includeCells(Facts.Values,
-                                    [](const RegisterValue &) { return true; });
+  llvm::SmallVector<std::pair<RegisterValue, unsigned>, 4> GuardedLoads;
+  if (State.CompletedPrefix && Tagged.Cases.size() == 1) {
+    for (size_t Slot = Successor; Slot < Successor + 4; ++Slot) {
+      const auto *Load = Index.find(Slot);
+      if (!Load || Load->Op != Operation::Load ||
+          Load->Src != kFramePointerRegister)
+        break;
+      const auto Address = memoryAddress(
+          State.Registers[kFramePointerRegister].singleton(), Load->Offset);
+      if (!Address)
+        break;
+      GuardedLoads.emplace_back(*Address, Load->Width / kBitsPerByte);
+    }
+  }
+  std::optional<std::pair<RegisterValue, unsigned>> ForwardedLoad;
+  if (WatchedTag && !GuardedLoads.empty()) {
+    auto Source = forwardedTagLoad(Successor, State, GuardedLoads, *WatchedTag,
+                                   WatchedWidth);
+    if (!Source)
+      return Source.takeError();
+    ForwardedLoad = *Source;
+  }
+  restoreTaggedValues(Facts.Values, GuardedLoads, State.Scratch.Values,
+                      State.OriginScratch.Values, ForwardedLoad);
+  uint16_t UnknownLoaded = 0;
+  for (unsigned R = 0; R < kFramePointerRegister; ++R)
+    if (State.Registers[R].unknown())
+      UnknownLoaded |= registerBit(R);
+  if (UnknownLoaded) {
+    auto Cells = unchangedLoadedCells(Block, UnknownLoaded, State);
+    if (!Cells)
+      return Cells.takeError();
+    for (unsigned R = 0; R < kFramePointerRegister; ++R)
+      if ((*Cells)[R]) {
+        const auto Values = State.Scratch.Values.readValues(*(*Cells)[R]);
+        if (!Values.unknown())
+          State.Registers[R] = Values;
+      }
+  }
+  if (State.CompletedPrefix &&
+      Facts.BorrowArraySource == State.CompletedPrefix->ArraySource) {
+    State.CompletedPrefix->Cells.refineCapturedRanges(Facts.BorrowCells);
+    State.CompletedPrefix->Cells.includeCells(
+        Facts.BorrowCells, [](const RegisterValue &) { return true; });
+  }
+  if (State.CompletedPrefix && State.CompletedPrefix->HeapBelowArray &&
+      !State.CompletedPrefix->HeapFence) {
+    const auto Cursor = State.Scratch.Values.readValues(kHeapStart).singleton();
+    const auto Range = State.Scratch.Values.valueRange(Cursor);
+    if (Cursor.ValueKind == RegisterValue::Kind::SymbolicAddress && Range &&
+        Range->Lower >= kHeapStart + sizeof(uint64_t) &&
+        Range->Upper <= CheckedHeapTop)
+      State.CompletedPrefix->HeapFence = Cursor;
+  }
   std::array<ProvenValueSet, kRegisterCount> Identity;
   const auto Inputs = symbolicInputs();
   for (unsigned R = 0; R < kRegisterCount; ++R) {
@@ -3573,8 +5277,8 @@ ContextFlow::refineTaggedBranch(const FunctionContext &Context,
   State.Postconditions.include(Facts.Postconditions, Identity, Program);
   uint16_t LoadedRegisters = 0;
   for (unsigned R = 0; R < kRegisterCount; ++R)
-    if (State.Registers[R].singleton().ValueKind ==
-        RegisterValue::Kind::Unknown)
+    if (State.CompletedPrefix || State.Registers[R].unknown() ||
+        State.Registers[R].values().size() > 1)
       LoadedRegisters |= registerBit(R);
   if (LoadedRegisters) {
     auto Cells = unchangedLoadedCells(Block, LoadedRegisters, State);
@@ -3583,7 +5287,40 @@ ContextFlow::refineTaggedBranch(const FunctionContext &Context,
     for (unsigned R = 0; R < kRegisterCount; ++R) {
       if (!(*Cells)[R])
         continue;
+      // The load happened before the tag comparison. The selected case may
+      // restore a typed pointer marker for its unchanged source cell;
+      // carry that property to the already loaded register as well.
+      if (State.CompletedPrefix) {
+        const auto Marker =
+            State.CompletedPrefix->Cells.readValues(*(*Cells)[R]).singleton();
+        if (isInitializedRecordMarker(Marker))
+          State.CompletedPrefix->InitializedRecordRegisters |= registerBit(R);
+        if (Marker.ValueKind == RegisterValue::Kind::Constant &&
+            Marker.Value == 8) {
+          State.CompletedPrefix->BoundedAllocationRegisters |= registerBit(R);
+          if (Marker.Offset > 0) {
+            const auto Capture = static_cast<uint64_t>(Marker.Offset);
+            if (State.CompletedPrefix->BoundedBelowSavedCapture != Capture) {
+              State.CompletedPrefix->BoundedBelowSavedRegisters = 0;
+              State.CompletedPrefix->BoundedBelowSavedCapture = Capture;
+            }
+            State.CompletedPrefix->BoundedBelowSavedRegisters |= registerBit(R);
+          }
+        }
+      }
       const auto &Value = State.Scratch.Values.readValues(*(*Cells)[R]);
+      if (State.CompletedPrefix &&
+          (Value.unknown() ||
+           Value.singleton().ValueKind == RegisterValue::Kind::UnsignedRange)) {
+        if (auto Bases =
+                State.CompletedPrefix->recordObjectBasesAt(*(*Cells)[R])) {
+          State.CompletedPrefix->BoundedAllocationRegisters |= registerBit(R);
+          State.Registers[R] = *Bases;
+          State.Origins[R] = *Bases;
+          State.InputExpressions[R].reset();
+          continue;
+        }
+      }
       if (!Value.unknown() && Value != State.Registers[R]) {
         State.Registers[R] = Value;
         // The old origin joined the unselected payloads as well. Rebuild its
@@ -3622,7 +5359,1624 @@ ContextFlow::refineTaggedBranch(const FunctionContext &Context,
 }
 
 void ContextFlow::transferValues(const MedInstruction &Instruction,
-                                 ContextState &State) {
+                                 ContextState &State, bool PairwiseRanges,
+                                 const CompletedArrayPrefix *CopyCertificate) {
+  std::optional<UnsignedValueRange> CompletedRecordFieldBound;
+  RegisterValue CompletedLoadMarker;
+  std::optional<ProvenValueSet> RecordPointerWitnesses;
+  bool LoadsCompletedFirstBox = false;
+  bool LoadsCompletedSecondBox = false;
+  if (State.CompletedPrefix && Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth) {
+    const auto &Prefix = *State.CompletedPrefix;
+    CompletedLoadMarker = commonCompletedCellMarker(
+        State.Registers[Instruction.Src], Instruction.Offset, Prefix.Cells);
+    if (const auto Address = memoryAddress(
+            State.Registers[Instruction.Src].singleton(), Instruction.Offset))
+      RecordPointerWitnesses = Prefix.recordObjectBasesAt(*Address);
+    const bool CurrentRecord =
+        Prefix.isNonemptyArrayBase(
+            State.Registers[Instruction.Src].singleton()) ||
+        (Prefix.NonemptyOriginalCount &&
+         (Prefix.ArrayRegisters & registerBit(Instruction.Src))) ||
+        (Prefix.NextRecordRegisters & registerBit(Instruction.Src)) ||
+        (Prefix.InitializedRecordRegisters & registerBit(Instruction.Src)) ||
+        (Prefix.Iterator && (Prefix.Iterator->CurrentRecordRegisters &
+                             registerBit(Instruction.Src)));
+    const bool NextRecord =
+        Prefix.NextRecordRegisters & registerBit(Instruction.Src);
+    // The guarded old cursor can also read the following record at +48.
+    // Its role is independent of the descriptor, which code may overwrite.
+    if (CompletedLoadMarker ==
+        RegisterValue{RegisterValue::Kind::Constant, 9, 0}) {
+      LoadsCompletedFirstBox = true;
+      CompletedRecordFieldBound = UnsignedValueRange{
+          kHeapStart + sizeof(uint64_t), CheckedHeapTop - 32};
+    } else if (CompletedLoadMarker ==
+               RegisterValue{RegisterValue::Kind::Constant, 10, 0}) {
+      LoadsCompletedSecondBox = true;
+      CompletedRecordFieldBound = UnsignedValueRange{
+          kHeapStart + sizeof(uint64_t), CheckedHeapTop - 72};
+    } else if (CurrentRecord && Instruction.Offset == 0 &&
+               Prefix.KeyPointerFields) {
+      CompletedRecordFieldBound = UnsignedValueRange{
+          kInputStart + firstAccountOffset() +
+              getAccountFieldInfo(AccountABI::V1, AccountField::Key)->Offset,
+          kInputStart + kMemoryRegionSize - kPubkeyByteCount};
+    } else if ((CurrentRecord && Instruction.Offset == 8) ||
+               (NextRecord && Instruction.Offset == 56)) {
+      LoadsCompletedFirstBox = true;
+      CompletedRecordFieldBound = UnsignedValueRange{
+          kHeapStart + sizeof(uint64_t), CheckedHeapTop - 32};
+    } else if ((CurrentRecord && Instruction.Offset == 16) ||
+               (NextRecord && Instruction.Offset == 64)) {
+      LoadsCompletedSecondBox = true;
+      CompletedRecordFieldBound = UnsignedValueRange{
+          kHeapStart + sizeof(uint64_t), CheckedHeapTop - 72};
+    } else if ((CurrentRecord && Instruction.Offset == 24) ||
+               (NextRecord && Instruction.Offset == 72))
+      CompletedRecordFieldBound = UnsignedValueRange{
+          kInputStart, kInputStart + kMemoryRegionSize - sizeof(uint64_t)};
+  }
+  if (State.CompletedPrefix && Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kBitsPerByte) {
+    const auto &Prefix = *State.CompletedPrefix;
+    const bool CurrentRecord =
+        Prefix.isNonemptyArrayBase(
+            State.Registers[Instruction.Src].singleton()) ||
+        (Prefix.NonemptyOriginalCount &&
+         (Prefix.ArrayRegisters & registerBit(Instruction.Src))) ||
+        (Prefix.NextRecordRegisters & registerBit(Instruction.Src)) ||
+        (Prefix.InitializedRecordRegisters & registerBit(Instruction.Src)) ||
+        (Prefix.Iterator && (Prefix.Iterator->CurrentRecordRegisters &
+                             registerBit(Instruction.Src)));
+    const int64_t RecordOffset =
+        (Prefix.NextRecordRegisters & registerBit(Instruction.Src)) &&
+                Instruction.Offset >= 88
+            ? Instruction.Offset - 48
+            : Instruction.Offset;
+    if (CurrentRecord && RecordOffset >= 40 && RecordOffset <= 42 &&
+        (Prefix.BooleanFields & (uint16_t{1} << (RecordOffset - 40))))
+      CompletedRecordFieldBound = UnsignedValueRange{0, 1};
+  }
+  const auto SeedEmptyPrefix = [&] {
+    if (!State.ValidatedInputEmpty || !State.ValidatedInputLayoutIntact ||
+        !State.ValidatedInputCountWordIntact || State.CompletedPrefix ||
+        Program.RuntimeAccountABI != AccountABI::V1)
+      return;
+    const auto Frame = State.Registers[kFramePointerRegister].singleton();
+    const auto ArrayCell = memoryAddress(Frame, -24);
+    const auto CountCell = memoryAddress(Frame, -16);
+    if (!ArrayCell || !CountCell ||
+        State.Scratch.Values.readValues(*ArrayCell).singleton() !=
+            RegisterValue{RegisterValue::Kind::Constant, firstAccountOffset(),
+                          0} ||
+        State.Scratch.Values.readValues(*CountCell).singleton() !=
+            RegisterValue{RegisterValue::Kind::Constant, 0, 0})
+      return;
+    CompletedArrayPrefix Complete;
+    Complete.Cells.setCoordinates(Coordinates);
+    Complete.ArraySource = *ArrayCell;
+    Complete.BoxFields = AllBoxFields; // Empty prefix.
+    Complete.KeyPointerFields = true;
+    Complete.BooleanFields = AllRecordBooleanFields;
+    Complete.HeapBelowArray = true; // Conditional on n>0.
+    Complete.Cells.writeValues(
+        *ArrayCell, RegisterValue{RegisterValue::Kind::Constant, 1, 0});
+    Complete.Cells.writeValues(
+        *CountCell, RegisterValue{RegisterValue::Kind::Constant, 2, 0});
+    State.CompletedPrefix = std::move(Complete);
+  };
+  if (Instruction.Call != CallKind::None && State.CompletedPrefix) {
+    if (Instruction.Call == CallKind::Syscall && Instruction.Syscall &&
+        preservesCallerMemory(Instruction.Syscall->ID)) {
+      const uint16_t Clobbered =
+          (uint16_t{1} << callClobberedRegisterCount(Instruction.Call)) - 1;
+      State.CompletedPrefix->forgetRegisters(Clobbered);
+    } else {
+      State.CompletedPrefix.reset();
+    }
+  }
+  if (State.CompletedPrefix) {
+    auto &Complete = *State.CompletedPrefix;
+    const uint16_t Dst = registerBit(Instruction.Dst);
+    const uint16_t Src = registerBit(Instruction.Src);
+    if (Complete.Allocation && Instruction.Semantics.WritesDestination) {
+      const uint16_t RequestBefore = Complete.Allocation->RequestCarriers;
+      Complete.Allocation->RequestCarriers &= ~Dst;
+      if (Instruction.Op == Operation::Mov &&
+          Instruction.Form == OperandForm::DstSrc &&
+          Instruction.Width == kDoubleWordBitWidth && (RequestBefore & Src))
+        Complete.Allocation->RequestCarriers |= Dst;
+    }
+    const bool StoresArray = Instruction.Op == Operation::Store &&
+                             Instruction.Form == OperandForm::StoreReg &&
+                             Instruction.Width == kDoubleWordBitWidth &&
+                             (Complete.ArrayRegisters & Src);
+    const bool StoresCount = Instruction.Op == Operation::Store &&
+                             Instruction.Form == OperandForm::StoreReg &&
+                             Instruction.Width == kDoubleWordBitWidth &&
+                             (Complete.CountRegisters & Src);
+    const bool StoresSecondBoxBorrow =
+        Instruction.Op == Operation::Store &&
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (Complete.SecondBoxBorrowRegisters & Src);
+    const bool StoresFirstBox = Instruction.Op == Operation::Store &&
+                                Instruction.Form == OperandForm::StoreReg &&
+                                Instruction.Width == kDoubleWordBitWidth &&
+                                (Complete.FirstBoxRegisters & Src);
+    const bool StoresSecondBox = Instruction.Op == Operation::Store &&
+                                 Instruction.Form == OperandForm::StoreReg &&
+                                 Instruction.Width == kDoubleWordBitWidth &&
+                                 (Complete.SecondBoxRegisters & Src);
+    const bool StoresInitializedRecord =
+        Instruction.Op == Operation::Store &&
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (Complete.isNonemptyArrayBase(
+             State.Registers[Instruction.Src].singleton()) ||
+         (Complete.NonemptyOriginalCount && (Complete.ArrayRegisters & Src)) ||
+         (Complete.NextRecordRegisters & Src) ||
+         (Complete.InitializedRecordRegisters & Src) ||
+         (Complete.Iterator &&
+          (Complete.Iterator->CurrentRecordRegisters & Src)));
+    const bool StoresBoundedAllocation =
+        Instruction.Op == Operation::Store &&
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        ((Complete.BoundedAllocationRegisters & Src) ||
+         Complete.writeInsideAllocation(State.Registers[Instruction.Src], 0,
+                                        kBoundedAllocationBytes));
+    const auto HeadPointer = State.Registers[Instruction.Src].singleton();
+    const bool StoresRecordHeadPointer =
+        StoresBoundedAllocation && isRecordHeadPointerWitness(HeadPointer) &&
+        Complete.Cells.readValues(HeadPointer).singleton() ==
+            RegisterValue{RegisterValue::Kind::Constant, 11, 1};
+    const auto StoredRecordField =
+        StoresBoundedAllocation && !StoresRecordHeadPointer
+            ? Complete.forwardedRecordField(State.Registers[Instruction.Src])
+            : std::nullopt;
+    std::optional<uint64_t> BoundedBelowSaved;
+    if (StoresBoundedAllocation && (Complete.BoundedBelowSavedRegisters & Src))
+      BoundedBelowSaved = Complete.BoundedBelowSavedCapture;
+    if (StoresBoundedAllocation && !BoundedBelowSaved &&
+        Complete.writeInsideCurrentAllocation(State.Registers[Instruction.Src],
+                                              0, kBoundedAllocationBytes))
+      for (const auto &Saved : Complete.SavedAllocations) {
+        const RegisterValue Old{RegisterValue::Kind::SymbolicAddress,
+                                Saved.Capture, Saved.BaseOffset};
+        if (Saved.Capture <= INT64_MAX &&
+            Complete.savedCellAboveCurrentAllocation(Old, sizeof(uint64_t))) {
+          BoundedBelowSaved = Saved.Capture;
+          break;
+        }
+      }
+    const bool CurrentBump = Complete.writeInsideCurrentAllocation(
+        State.Registers[Instruction.Src], 0, kBoundedAllocationBytes);
+    if (StoresBoundedAllocation && !BoundedBelowSaved &&
+        State.Registers[Instruction.Src].values().size() > 1 &&
+        Complete.SavedAllocations.size() > 1)
+      BoundedBelowSaved = Complete.savedBoundAboveWrite(
+          State.Registers[Instruction.Src], kBoundedAllocationBytes);
+    if (StoresBoundedAllocation && BoundedBelowSaved &&
+        Complete.SavedAllocations.size() > 1 &&
+        Complete.writeInsideAllocation(State.Registers[Instruction.Src], 0,
+                                       kBoundedAllocationBytes)) {
+      const auto Bearing =
+          Complete.pointerBearingAllocations(State.Scratch.Values);
+      std::vector<uint64_t> Candidates;
+      uint64_t BestBytes = 0;
+      for (size_t I = 0; I < Complete.SavedAllocations.size(); ++I) {
+        const auto &Saved = Complete.SavedAllocations[I];
+        const RegisterValue Old{RegisterValue::Kind::SymbolicAddress,
+                                Saved.Capture, Saved.BaseOffset};
+        if (!std::binary_search(Bearing.begin(), Bearing.end(),
+                                std::pair{Saved.Capture, Saved.BaseOffset}) ||
+            !(CurrentBump && Complete.savedCellAboveCurrentAllocation(
+                                 Old, sizeof(uint64_t))) &&
+                !Complete.writeInLaterAllocation(
+                    State.Registers[Instruction.Src], 0,
+                    kBoundedAllocationBytes, Old, sizeof(uint64_t)))
+          continue;
+        if ((I == 0 ||
+             Complete.SavedAllocations[I - 1].Capture != Saved.Capture) &&
+            (I + 1 == Complete.SavedAllocations.size() ||
+             Complete.SavedAllocations[I + 1].Capture != Saved.Capture))
+          Candidates.push_back(Saved.Capture);
+        if (Saved.MinimumBytes > BestBytes) {
+          BestBytes = Saved.MinimumBytes;
+          BoundedBelowSaved = Saved.Capture;
+        }
+      }
+      // The new bump is below every earlier saved allocation. Encode the
+      // lowest pointer-bearing saved allocation when the recorded ordering
+      // proves that single bound also separates writes from all the others.
+      for (uint64_t Candidate : Candidates)
+        if (llvm::all_of(Candidates, [&](uint64_t Other) {
+              return Other == Candidate ||
+                     Complete.savedAllocationBelow(Candidate, Other);
+            })) {
+          BoundedBelowSaved = Candidate;
+          break;
+        }
+      // A single current pointer may have several valid older bounds. When
+      // unrelated branch-local objects prevent one bound from dominating all
+      // pointer-bearing allocations, prefer the bound whose checked order
+      // protects the most initialized-record cells that are still live.
+      llvm::SmallVector<uint64_t, 8> RecordCaptures;
+      Complete.Cells.visitScalarCells([&](const RegisterValue &Cell,
+                                          unsigned CellWidth,
+                                          const ProvenValueSet &Value) {
+        if (CellWidth == sizeof(uint64_t) &&
+            Cell.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+            isInitializedRecordMarker(Value.singleton()) &&
+            Complete.cellInSavedAllocation(Cell.Value, Cell, CellWidth))
+          RecordCaptures.push_back(Cell.Value);
+      });
+      llvm::sort(RecordCaptures);
+      RecordCaptures.erase(
+          std::unique(RecordCaptures.begin(), RecordCaptures.end()),
+          RecordCaptures.end());
+      const auto ProtectedRecords = [&](uint64_t Bound) {
+        return llvm::count_if(RecordCaptures, [&](uint64_t Record) {
+          return Record == Bound ||
+                 Complete.savedAllocationBelow(Bound, Record);
+        });
+      };
+      size_t BestProtected = ProtectedRecords(*BoundedBelowSaved);
+      for (uint64_t Candidate : Candidates) {
+        const size_t Protected = ProtectedRecords(Candidate);
+        if (Protected > BestProtected ||
+            (!RecordCaptures.empty() && Candidate == RecordCaptures.back() &&
+             Protected != 0)) {
+          BoundedBelowSaved = Candidate;
+          BestProtected = Protected;
+        }
+      }
+    }
+    const auto Width = Instruction.Width / kBitsPerByte;
+    const bool BorrowWordWrite = Instruction.Op == Operation::Store &&
+                                 Instruction.Offset >= 0 &&
+                                 (Complete.SecondBoxBorrowRegisters & Dst) &&
+                                 uint64_t(Instruction.Offset) <= 24 &&
+                                 Width <= 24 - uint64_t(Instruction.Offset);
+    const bool BoxWrite =
+        Instruction.Op == Operation::Store && Instruction.Offset >= 0 &&
+        (Complete.writeInsideCheckedFirstBox(Instruction.Dst,
+                                             Instruction.Offset, Width) ||
+         ((Complete.SecondBoxRegisters & Dst) &&
+          uint64_t(Instruction.Offset) <= 40 &&
+          Width <= 40 - uint64_t(Instruction.Offset)) ||
+         BorrowWordWrite);
+    if (Instruction.Op == Operation::Store) {
+      const bool BoundedAllocationWrite =
+          (Complete.BoundedAllocationRegisters & Dst) &&
+          Instruction.Offset >= 0 &&
+          uint64_t(Instruction.Offset) <= kBoundedAllocationBytes &&
+          Width <= kBoundedAllocationBytes - uint64_t(Instruction.Offset);
+      const bool InsideAllocation =
+          Complete.writeInsideAllocation(State.Registers[Instruction.Dst],
+                                         Instruction.Offset, Width) ||
+          BoundedAllocationWrite;
+      const bool BeforeArray = Complete.writeBeforeArray(
+          State.Registers[Instruction.Dst], Instruction.Offset, Width,
+          State.Scratch.Values, CheckedHeapTop);
+
+      // The checked nonempty array starts at or above heap_start+8. A store
+      // confined to the heap cursor word cannot overwrite its records. The
+      // store may change the cursor, so the separate HeapBelowArray relation
+      // is still invalidated below unless the write is a matched allocation.
+      const auto &Bases = State.Registers[Instruction.Dst];
+      const bool HeapWordBeforeArray =
+          Complete.HeapBelowArray && !Bases.unknown() &&
+          !Bases.values().empty() && Width != 0 &&
+          llvm::all_of(Bases.values(), [&](const RegisterValue &Base) {
+            if (Base.ValueKind != RegisterValue::Kind::Constant)
+              return false;
+            const WideInt Start = static_cast<WideInt>(Base.Value) +
+                                  Base.Offset + Instruction.Offset;
+            return Start >= kHeapStart &&
+                   Start + Width <= kHeapStart + sizeof(uint64_t);
+          });
+      if (InsideAllocation || BeforeArray || HeapWordBeforeArray)
+        // The safety proof used the caller's path-local capture ranges. Give
+        // the separate marker memory those same bounds before invalidating
+        // its cells, so a fresh heap write does not erase stack markers.
+        Complete.Cells.refineCapturedRanges(State.Scratch.Values);
+      if (Complete.HeapBelowArray && !BoxWrite && !InsideAllocation &&
+          mayWriteWindow(State.Registers[Instruction.Dst], Instruction.Offset,
+                         Width, State.Scratch.Values, kHeapStart,
+                         kHeapStart + sizeof(uint64_t))) {
+        Complete.HeapBelowArray = false;
+        Complete.HeapFence.reset();
+      }
+      if (Complete.BoxFields) {
+        if (BoxWrite) {
+          if (Complete.SecondBoxRegisters & Dst)
+            Complete.BoxFields &= ~touchedBoxFields(Instruction.Offset, Width);
+          if (BorrowWordWrite)
+            Complete.BoxFields &=
+                ~touchedBoxFields(16 + Instruction.Offset, Width);
+        } else if (mayWriteCheckedBoxFields(State.Registers[Instruction.Dst],
+                                            Instruction.Offset, Width,
+                                            State.Scratch.Values)) {
+          Complete.BoxFields = 0;
+        }
+      }
+      if (mayWriteHeapRegion(
+              State.Registers[Instruction.Dst], Instruction.Offset,
+              Instruction.Width / kBitsPerByte, State.Scratch.Values) &&
+          !BoxWrite && !InsideAllocation &&
+          mayWriteCompletedAccountArray(
+              State.Registers[Instruction.Dst], Instruction.Offset,
+              Instruction.Width / kBitsPerByte,
+              State.Scratch.Values.readValues(Complete.ArraySource),
+              State.Scratch.Values.readValues(Complete.countCell()),
+              State.Scratch.Values) &&
+          !BeforeArray && !HeapWordBeforeArray) {
+        State.CompletedPrefix.reset();
+      } else {
+        const bool WordStore = Instruction.Form == OperandForm::StoreReg &&
+                               Width == sizeof(uint64_t);
+        const auto Destination =
+            WordStore && Complete.Iterator
+                ? memoryAddress(State.Registers[Instruction.Dst].singleton(),
+                                Instruction.Offset)
+                : std::nullopt;
+        const auto Update = Complete.iteratorStore(Destination, Src);
+        std::optional<StoredRegisterMemory> Updated;
+        for (const auto &Base :
+             possibleValues(State.Registers[Instruction.Dst])) {
+          auto Cells = Complete.Cells;
+          if (BoxWrite) {
+            Complete.invalidateCheckedBoxWrite(Cells, Width, CheckedHeapTop);
+          } else if (const auto Address =
+                         memoryAddress(Base, Instruction.Offset)) {
+            const ProvenValueSet DestinationBase(Base);
+            const bool WritesNewAllocation =
+                Complete.writeInsideCurrentAllocation(
+                    DestinationBase, Instruction.Offset, Width);
+            const bool WritesLaterAllocation = Complete.writeInsideAllocation(
+                DestinationBase, Instruction.Offset, Width);
+            const bool WritesBelowSaved =
+                Complete.HeapBelowArray &&
+                Complete.BoundedBelowSavedCapture != 0 &&
+                (Complete.BoundedBelowSavedRegisters & Dst) &&
+                Instruction.Offset >= 0 &&
+                uint64_t(Instruction.Offset) <= kBoundedAllocationBytes &&
+                Width <= kBoundedAllocationBytes - uint64_t(Instruction.Offset);
+            const auto DisjointFromOlderRecord =
+                [&](const StoredRegisterMemory &Facts,
+                    const RegisterValue &Cell, unsigned CellWidth) {
+                  if (CellWidth != sizeof(uint64_t) ||
+                      !isInitializedRecordMarker(
+                          Facts.readValues(Cell).singleton()))
+                    return false;
+                  return (WritesNewAllocation &&
+                          Complete.savedCellAboveCurrentAllocation(
+                              Cell, CellWidth)) ||
+                         (WritesBelowSaved &&
+                          Complete.writeBelowSavedAllocationCell(
+                              Complete.BoundedBelowSavedCapture, Cell,
+                              CellWidth)) ||
+                         (WritesLaterAllocation &&
+                          Complete.writeInLaterAllocation(
+                              DestinationBase, Instruction.Offset, Width, Cell,
+                              CellWidth));
+                };
+            Cells.invalidate(*Address, Width, DisjointFromOlderRecord);
+            if (StoresArray)
+              Cells.writeValues(
+                  *Address, RegisterValue{RegisterValue::Kind::Constant, 3, 0},
+                  sizeof(uint64_t), DisjointFromOlderRecord);
+            if (StoresCount)
+              Cells.writeValues(
+                  *Address, RegisterValue{RegisterValue::Kind::Constant, 4, 0},
+                  sizeof(uint64_t), DisjointFromOlderRecord);
+            if (StoresSecondBoxBorrow)
+              Cells.writeValues(
+                  *Address, RegisterValue{RegisterValue::Kind::Constant, 7, 0},
+                  sizeof(uint64_t), DisjointFromOlderRecord);
+            if (StoresFirstBox)
+              Cells.writeValues(
+                  *Address, RegisterValue{RegisterValue::Kind::Constant, 9, 0},
+                  sizeof(uint64_t), DisjointFromOlderRecord);
+            if (StoresSecondBox)
+              Cells.writeValues(
+                  *Address, RegisterValue{RegisterValue::Kind::Constant, 10, 0},
+                  sizeof(uint64_t), DisjointFromOlderRecord);
+            if (StoresInitializedRecord)
+              Cells.writeValues(*Address,
+                                RegisterValue{RegisterValue::Kind::Constant, 11,
+                                              WritesLaterAllocation ? 1 : 0},
+                                sizeof(uint64_t), DisjointFromOlderRecord);
+            if (StoresRecordHeadPointer)
+              Cells.writeValues(*Address, HeadPointer, sizeof(uint64_t),
+                                DisjointFromOlderRecord);
+            else if (StoredRecordField &&
+                     Address->ValueKind == RegisterValue::Kind::StackAddress)
+              Cells.writeValues(*Address, *StoredRecordField, sizeof(uint64_t),
+                                DisjointFromOlderRecord);
+            else if (StoresBoundedAllocation)
+              Cells.writeValues(
+                  *Address,
+                  RegisterValue{RegisterValue::Kind::Constant, 8,
+                                BoundedBelowSaved
+                                    ? static_cast<int64_t>(*BoundedBelowSaved)
+                                    : 0},
+                  sizeof(uint64_t), DisjointFromOlderRecord);
+            if (Update)
+              Cells.writeValues(*Address, *Update, sizeof(uint64_t),
+                                DisjointFromOlderRecord);
+          } else {
+            // A widened pointer cannot name a cell, but its bounded memory
+            // footprint can still leave disjoint stack markers intact.
+            const bool WritesBelowSaved =
+                Complete.HeapBelowArray &&
+                Complete.BoundedBelowSavedCapture != 0 &&
+                (Complete.BoundedBelowSavedRegisters & Dst) &&
+                Instruction.Offset >= 0 &&
+                uint64_t(Instruction.Offset) <= kBoundedAllocationBytes &&
+                Width <= kBoundedAllocationBytes - uint64_t(Instruction.Offset);
+            const auto DisjointFromOlderRecord =
+                [&](const StoredRegisterMemory &Facts,
+                    const RegisterValue &Cell, unsigned CellWidth) {
+                  const bool Proven =
+                      WritesBelowSaved && CellWidth == sizeof(uint64_t) &&
+                      isInitializedRecordMarker(
+                          Facts.readValues(Cell).singleton()) &&
+                      Complete.writeBelowSavedAllocationCell(
+                          Complete.BoundedBelowSavedCapture, Cell, CellWidth);
+                  return Proven;
+                };
+            Cells.invalidate(offsetMemoryAccess(Base, Instruction.Offset),
+                             Width, DisjointFromOlderRecord);
+          }
+          if (!Updated)
+            Updated = std::move(Cells);
+          else
+            Updated->meet(Cells);
+        }
+        Complete.Cells = std::move(*Updated);
+        Complete.pruneIterator();
+        Complete.finishIteratorStore(Update);
+        if (Complete.Cells.readValues(Complete.ArraySource).singleton() !=
+                RegisterValue{RegisterValue::Kind::Constant, 1, 0} ||
+            Complete.Cells.readValues(Complete.countCell()).singleton() !=
+                RegisterValue{RegisterValue::Kind::Constant, 2, 0}) {
+          State.CompletedPrefix.reset();
+        }
+      }
+    } else if (Instruction.Semantics.WritesDestination) {
+      const bool Copies = Instruction.Op == Operation::Mov &&
+                          Instruction.Form == OperandForm::DstSrc &&
+                          Instruction.Width == kDoubleWordBitWidth;
+      const bool Loads =
+          Instruction.Op == Operation::Load &&
+          Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth;
+      const bool Array = Copies && (Complete.ArrayRegisters & Src);
+      const bool Count = Copies && (Complete.CountRegisters & Src);
+      const bool NextRecord = Copies && (Complete.NextRecordRegisters & Src);
+      const bool InitializedRecord =
+          Copies && (Complete.isNonemptyArrayBase(
+                         State.Registers[Instruction.Src].singleton()) ||
+                     (Complete.NonemptyOriginalCount &&
+                      (Complete.ArrayRegisters & Src)) ||
+                     (Complete.NextRecordRegisters & Src) ||
+                     (Complete.InitializedRecordRegisters & Src) ||
+                     (Complete.Iterator &&
+                      (Complete.Iterator->CurrentRecordRegisters & Src)));
+      const bool FirstBox = Copies && (Complete.FirstBoxRegisters & Src);
+      const bool FirstBoxTail =
+          (Copies && (Complete.FirstBoxTailRegisters & Src)) ||
+          (Instruction.Op == Operation::Add &&
+           Instruction.Form == OperandForm::DstImm &&
+           Instruction.Width == kDoubleWordBitWidth &&
+           normalizeImmediate(Instruction.Immediate,
+                              Instruction.Semantics.Immediate) == 16 &&
+           (Complete.FirstBoxRegisters & Dst));
+      const bool SecondBox = Copies && (Complete.SecondBoxRegisters & Src);
+      const bool SecondBoxBorrow =
+          (Copies && (Complete.SecondBoxBorrowRegisters & Src)) ||
+          (Instruction.Op == Operation::Add &&
+           Instruction.Form == OperandForm::DstImm &&
+           Instruction.Width == kDoubleWordBitWidth &&
+           normalizeImmediate(Instruction.Immediate,
+                              Instruction.Semantics.Immediate) == 16 &&
+           (Complete.SecondBoxRegisters & Dst));
+      const bool BoundedAllocation =
+          Copies && (Complete.BoundedAllocationRegisters & Src);
+      const bool BoundedBelowSaved =
+          Copies && (Complete.BoundedBelowSavedRegisters & Src);
+      const uint64_t BelowSavedCapture = Complete.BoundedBelowSavedCapture;
+      const auto Address =
+          Loads ? memoryAddress(State.Registers[Instruction.Src].singleton(),
+                                Instruction.Offset)
+                : std::nullopt;
+      const auto Loaded =
+          Address ? Complete.Cells.readValues(*Address).singleton()
+          : (CompletedLoadMarker.ValueKind == RegisterValue::Kind::Constant &&
+             (CompletedLoadMarker.Value == 9 ||
+              CompletedLoadMarker.Value == 10 ||
+              CompletedLoadMarker.Value == 11))
+              ? CompletedLoadMarker
+              : RegisterValue{};
+      if (Loaded == RegisterValue{RegisterValue::Kind::Constant, 4, 0})
+        Complete.trackIteratorCount(*Address);
+      bool InitialCursor = false, InitialRemaining = false;
+      if (auto &Iterator = Complete.Iterator) {
+        const bool LoadsCursor = Address && Address == Complete.iteratorCell();
+        const bool LoadsRemaining =
+            Address && Address == Complete.iteratorCell(8);
+        InitialCursor =
+            LoadsCursor && Iterator->AtStart && !Iterator->CursorStored;
+        InitialRemaining =
+            LoadsRemaining && Iterator->AtStart && !Iterator->RemainingStored;
+        Iterator->transferRegister(Instruction, LoadsCursor, LoadsRemaining);
+      }
+      Complete.ArrayRegisters &= ~Dst;
+      Complete.CountRegisters &= ~Dst;
+      Complete.NextRecordRegisters &= ~Dst;
+      Complete.InitializedRecordRegisters &= ~Dst;
+      Complete.FirstBoxRegisters &= ~Dst;
+      Complete.FirstBoxTailRegisters &= ~Dst;
+      Complete.SecondBoxRegisters &= ~Dst;
+      Complete.SecondBoxBorrowRegisters &= ~Dst;
+      Complete.BoundedAllocationRegisters &= ~Dst;
+      Complete.BoundedBelowSavedRegisters &= ~Dst;
+      if (!Complete.BoundedBelowSavedRegisters)
+        Complete.BoundedBelowSavedCapture = 0;
+      if (Array || InitialCursor ||
+          Loaded == RegisterValue{RegisterValue::Kind::Constant, 1, 0} ||
+          Loaded == RegisterValue{RegisterValue::Kind::Constant, 3, 0})
+        Complete.ArrayRegisters |= Dst;
+      if (Count || InitialRemaining ||
+          Loaded == RegisterValue{RegisterValue::Kind::Constant, 2, 0} ||
+          Loaded == RegisterValue{RegisterValue::Kind::Constant, 4, 0})
+        Complete.CountRegisters |= Dst;
+      if (NextRecord)
+        Complete.NextRecordRegisters |= Dst;
+      if (InitializedRecord || isInitializedRecordMarker(Loaded))
+        Complete.InitializedRecordRegisters |= Dst;
+      if (FirstBox || LoadsCompletedFirstBox ||
+          Loaded == RegisterValue{RegisterValue::Kind::Constant, 9, 0})
+        Complete.FirstBoxRegisters |= Dst;
+      if (FirstBoxTail)
+        Complete.FirstBoxTailRegisters |= Dst;
+      if (SecondBox || LoadsCompletedSecondBox ||
+          Loaded == RegisterValue{RegisterValue::Kind::Constant, 10, 0})
+        Complete.SecondBoxRegisters |= Dst;
+      if (SecondBoxBorrow ||
+          Loaded == RegisterValue{RegisterValue::Kind::Constant, 7, 0})
+        Complete.SecondBoxBorrowRegisters |= Dst;
+      if (BoundedAllocation || RecordPointerWitnesses ||
+          (Loaded.ValueKind == RegisterValue::Kind::Constant &&
+           Loaded.Value == 8))
+        Complete.BoundedAllocationRegisters |= Dst;
+      if (BoundedBelowSaved ||
+          (Loaded.ValueKind == RegisterValue::Kind::Constant &&
+           Loaded.Value == 8 && Loaded.Offset > 0)) {
+        const uint64_t Capture = BoundedBelowSaved
+                                     ? BelowSavedCapture
+                                     : static_cast<uint64_t>(Loaded.Offset);
+        if (Complete.BoundedBelowSavedCapture != Capture) {
+          Complete.BoundedBelowSavedRegisters = 0;
+          Complete.BoundedBelowSavedCapture = Capture;
+        }
+        Complete.BoundedBelowSavedRegisters |= Dst;
+      }
+    }
+  }
+  if (State.CheckedIndex && State.CheckedIndex->ArrayBase) {
+    const auto &Index = *State.CheckedIndex;
+    constexpr uint64_t HeapTop = CheckedHeapTop;
+    for (unsigned R = 0; R < kRegisterCount; ++R) {
+      const uint16_t Bit = registerBit(R);
+      uint64_t Capacity = 0;
+      if (Index.FreshFirstRegisters & Bit || Index.FirstBox & Bit)
+        Capacity = 32;
+      if (Index.FreshSecondRegisters & Bit || Index.SecondBox & Bit)
+        Capacity = Capacity ? std::min<uint64_t>(Capacity, 40) : 40;
+      if (Index.CurrentRecord & Bit)
+        Capacity = Capacity ? std::min<uint64_t>(Capacity, 48) : 48;
+      if (Index.ArrayBaseRegisters & Bit)
+        Capacity = Capacity ? std::min<uint64_t>(Capacity, 48) : 48;
+      if (!Capacity)
+        continue;
+      // The role carries exact object identity. Reconstruct only its common
+      // numeric heap envelope when an acyclic join dropped loop-local
+      // captures, so ordinary memory effects still separate heap and stack.
+      const RegisterValue Bounds = unsignedRangeValue(
+          {kHeapStart + sizeof(uint64_t), HeapTop - Capacity});
+      if (State.Registers[R].unknown())
+        State.Registers[R] = Bounds;
+      if (State.Origins[R].unknown())
+        State.Origins[R] = Bounds;
+    }
+  }
+  bool CertifiedHeapObjectWrite = false;
+  const uint16_t CountCarriersBefore = State.ValidatedAccountCountCarriers;
+  if (State.CheckedIndex && State.CheckedIndex->ArrayBase &&
+      Instruction.Op == Operation::Store &&
+      mayWriteHeapRegion(State.Registers[Instruction.Dst], Instruction.Offset,
+                         Instruction.Width / kBitsPerByte,
+                         State.Scratch.Values)) {
+    auto &Index = *State.CheckedIndex;
+    const uint64_t Width = Instruction.Width / kBitsPerByte;
+    const bool First =
+        (Index.FreshFirstRegisters & registerBit(Instruction.Dst)) &&
+        Instruction.Offset >= 0 && Instruction.Offset <= 32 &&
+        Width <= 32 - uint64_t(Instruction.Offset);
+    const bool Second =
+        (Index.FreshSecondRegisters & registerBit(Instruction.Dst)) &&
+        Instruction.Offset >= 0 && Instruction.Offset <= 40 &&
+        Width <= 40 - uint64_t(Instruction.Offset);
+    const bool BorrowFirst = (Index.FirstBox & registerBit(Instruction.Dst)) &&
+                             Instruction.Offset >= 0 &&
+                             Instruction.Offset <= 32 &&
+                             Width <= 32 - uint64_t(Instruction.Offset);
+    const bool BorrowSecond =
+        (Index.SecondBox & registerBit(Instruction.Dst)) &&
+        Instruction.Offset >= 0 && Instruction.Offset <= 40 &&
+        Width <= 40 - uint64_t(Instruction.Offset);
+    const bool CurrentRecord =
+        (Index.CurrentRecord & registerBit(Instruction.Dst)) &&
+        Instruction.Offset >= 0 && Instruction.Offset <= 48 &&
+        Width <= 48 - uint64_t(Instruction.Offset);
+    CertifiedHeapObjectWrite =
+        First || Second || BorrowFirst || BorrowSecond || CurrentRecord;
+    if (!First && !Second && !BorrowFirst && !BorrowSecond && !CurrentRecord) {
+      Index.clearPrefix();
+    } else {
+      if (BorrowSecond || Second) {
+        const uint8_t Touched = touchedBoxFields(Instruction.Offset, Width);
+        // A pre-existing box may be shared by any duplicate record.
+        if (BorrowSecond)
+          Index.PrefixBoxFields &= ~Touched;
+        Index.PendingBoxFields &= ~Touched;
+        if (Second) {
+          Index.FreshBoxFields &= ~Touched;
+          if (Instruction.Form == OperandForm::StoreReg &&
+              Width == sizeof(uint64_t)) {
+            const uint16_t Source = registerBit(Instruction.Src);
+            const auto Value = State.Registers[Instruction.Src].singleton();
+            if (Instruction.Offset == 16 &&
+                Value == RegisterValue{RegisterValue::Kind::Constant, 0, 0})
+              Index.FreshBoxFields |= BorrowZero;
+            if (Instruction.Offset == 24 && (Index.DataAddress & Source))
+              Index.FreshBoxFields |= DataInInput;
+            if (Instruction.Offset == 32 && (Index.DataLength & Source))
+              Index.FreshBoxFields |= LengthBounded;
+          }
+        }
+      }
+      if ((BorrowFirst || BorrowSecond) &&
+          Instruction.Offset < int64_t(sizeof(uint64_t))) {
+        const uint16_t Source = registerBit(Instruction.Src);
+        const bool UpdatesFirst = BorrowFirst &&
+                                  Instruction.Form == OperandForm::StoreReg &&
+                                  Instruction.Offset == 0 &&
+                                  Instruction.Width == kDoubleWordBitWidth &&
+                                  (Index.FirstNextCount & Source);
+        const bool UpdatesSecond = BorrowSecond &&
+                                   Instruction.Form == OperandForm::StoreReg &&
+                                   Instruction.Offset == 0 &&
+                                   Instruction.Width == kDoubleWordBitWidth &&
+                                   (Index.SecondNextCount & Source);
+        if ((!BorrowFirst || UpdatesFirst) &&
+            (!BorrowSecond || UpdatesSecond)) {
+          Index.BorrowFirstUpdated |= UpdatesFirst;
+          Index.BorrowSecondUpdated |= UpdatesSecond;
+        } else {
+          Index.clearPrefix();
+        }
+      }
+      if ((First || Second) && Instruction.Offset < int64_t(sizeof(uint64_t)) &&
+          Index.ArrayBase) {
+        const bool One = Instruction.Form == OperandForm::StoreReg &&
+                         Instruction.Offset == 0 &&
+                         Instruction.Width == kDoubleWordBitWidth &&
+                         State.Registers[Instruction.Src].singleton() ==
+                             RegisterValue{RegisterValue::Kind::Constant, 1, 0};
+        if (First)
+          Index.FreshFirstCount = One;
+        if (Second)
+          Index.FreshSecondCount = One;
+      }
+      if (CurrentRecord && Index.ArrayBase) {
+        const uint64_t Offset = uint64_t(Instruction.Offset);
+        const auto Overlaps = [&](uint64_t Field) {
+          return Offset < Field + sizeof(uint64_t) && Field < Offset + Width;
+        };
+        const uint16_t Source = registerBit(Instruction.Src);
+        for (unsigned Field = 0; Field < 3; ++Field) {
+          const uint64_t Position = 40 + Field;
+          if (Instruction.Offset < 0 || Offset >= Position + 1 ||
+              Position >= Offset + Width)
+            continue;
+          const uint8_t Bit = uint8_t{1} << Field;
+          const bool BooleanStore =
+              Instruction.Form == OperandForm::StoreReg && Offset == Position &&
+              Width == 1 && !State.Registers[Instruction.Src].unknown() &&
+              llvm::all_of(State.Registers[Instruction.Src].values(),
+                           [&](const RegisterValue &Value) {
+                             const auto Bounds =
+                                 State.Scratch.Values.valueRange(Value);
+                             return Bounds && Bounds->Upper <= 1;
+                           });
+          if (BooleanStore)
+            Index.PendingBooleanFields |= Bit;
+          else
+            Index.PendingBooleanFields &= ~Bit;
+        }
+        if (Overlaps(0))
+          Index.PendingKeyPointer = Instruction.Form == OperandForm::StoreReg &&
+                                    Offset == 0 && Width == sizeof(uint64_t) &&
+                                    (Index.KeyPointer & Source);
+        const bool OriginalFirst = Index.HeapCursorStage == 72 &&
+                                   Index.FreshFirstCount &&
+                                   (Index.FreshFirstRegisters & Source);
+        const bool OriginalSecond = Index.HeapCursorStage == 72 &&
+                                    Index.FreshSecondCount &&
+                                    (Index.FreshSecondRegisters & Source);
+        const bool DuplicateFirst =
+            Index.HeapCursorStage == 0 && Index.PairedEarlier &&
+            Index.BorrowFirstUpdated && Index.BorrowSecondUpdated &&
+            (Index.FirstBox & Source);
+        const bool DuplicateSecond =
+            Index.HeapCursorStage == 0 && Index.PairedEarlier &&
+            Index.BorrowFirstUpdated && Index.BorrowSecondUpdated &&
+            (Index.SecondBox & Source);
+        if (Overlaps(8))
+          Index.PendingFirst = Instruction.Form == OperandForm::StoreReg &&
+                               Offset == 8 && Width == sizeof(uint64_t) &&
+                               (OriginalFirst || DuplicateFirst);
+        if (Overlaps(16)) {
+          Index.PendingSecond = Instruction.Form == OperandForm::StoreReg &&
+                                Offset == 16 && Width == sizeof(uint64_t) &&
+                                (OriginalSecond || DuplicateSecond);
+          Index.PendingBoxFields = !Index.PendingSecond ? 0
+                                   : OriginalSecond     ? Index.FreshBoxFields
+                                                        : Index.PrefixBoxFields;
+        }
+        if (Overlaps(24))
+          Index.PendingInputPointer =
+              Instruction.Form == OperandForm::StoreReg && Offset == 24 &&
+              Width == sizeof(uint64_t) && (Index.InputPointer & Source);
+      }
+    }
+  }
+  // A validated current header starts at least eight bytes after the count
+  // word. Its original-length field occupies +4..+7; the serializer's next
+  // header and data_len fields cannot overlap that four-byte store.
+  const bool StoresCurrentOriginalLength =
+      State.ValidatedInputLayoutIntact && State.CheckedIndex &&
+      Instruction.Op == Operation::Store &&
+      Instruction.Width == kWordBitWidth && Instruction.Offset == 4 &&
+      (State.CheckedIndex->HeaderAddress & registerBit(Instruction.Dst));
+  const uint16_t CurrentIndexBefore =
+      State.CheckedIndex ? State.CheckedIndex->Current : 0;
+  const uint16_t NextIndexBefore =
+      State.CheckedIndex ? State.CheckedIndex->Next : 0;
+  const uint16_t EarlierIndexBefore =
+      State.CheckedIndex ? State.CheckedIndex->Earlier : 0;
+  const uint16_t ScaledCurrentBefore =
+      State.CheckedIndex ? State.CheckedIndex->ScaledCurrent : 0;
+  const uint16_t ScaledEarlierBefore =
+      State.CheckedIndex ? State.CheckedIndex->ScaledEarlier : 0;
+  const uint16_t CurrentRecordBefore =
+      State.CheckedIndex ? State.CheckedIndex->CurrentRecord : 0;
+  const uint16_t EarlierRecordBefore =
+      State.CheckedIndex ? State.CheckedIndex->EarlierRecord : 0;
+  const auto EarlierRecordSourcesBefore =
+      State.CheckedIndex ? State.CheckedIndex->EarlierRecordSources
+                         : std::array<uint16_t, kRegisterCount>{};
+  const uint16_t FirstBoxBefore =
+      State.CheckedIndex ? State.CheckedIndex->FirstBox : 0;
+  const uint16_t SecondBoxBefore =
+      State.CheckedIndex ? State.CheckedIndex->SecondBox : 0;
+  const uint16_t FirstCountBefore =
+      State.CheckedIndex ? State.CheckedIndex->FirstCount : 0;
+  const uint16_t SecondCountBefore =
+      State.CheckedIndex ? State.CheckedIndex->SecondCount : 0;
+  const uint16_t FirstNextCountBefore =
+      State.CheckedIndex ? State.CheckedIndex->FirstNextCount : 0;
+  const uint16_t SecondNextCountBefore =
+      State.CheckedIndex ? State.CheckedIndex->SecondNextCount : 0;
+  const uint16_t FreshFirstBefore =
+      State.CheckedIndex ? State.CheckedIndex->FreshFirstRegisters : 0;
+  const uint16_t FreshSecondBefore =
+      State.CheckedIndex ? State.CheckedIndex->FreshSecondRegisters : 0;
+  const uint16_t ArrayBaseBefore =
+      State.CheckedIndex ? State.CheckedIndex->ArrayBaseRegisters : 0;
+  const bool PrefixAtCurrentIndex = State.CheckedIndex &&
+                                    State.CheckedIndex->InitializedPrefix &&
+                                    !State.CheckedIndex->RecordCommittedForNext;
+  const bool LoadsEarlierFirst =
+      PrefixAtCurrentIndex && Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      Instruction.Offset == 8 &&
+      (EarlierRecordBefore & registerBit(Instruction.Src)) &&
+      State.CheckedIndex->EarlierRecordSources[Instruction.Src];
+  const bool LoadsEarlierSecond =
+      PrefixAtCurrentIndex && Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      Instruction.Offset == 16 &&
+      (EarlierRecordBefore & registerBit(Instruction.Src)) &&
+      (State.CheckedIndex->FirstEarlierScale &
+       State.CheckedIndex->EarlierRecordSources[Instruction.Src]) &&
+      FirstBoxBefore;
+  const bool LoadsEarlierInputPointer =
+      PrefixAtCurrentIndex && Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      Instruction.Offset == 24 &&
+      (EarlierRecordBefore & registerBit(Instruction.Src));
+  const bool LoadsEarlierKeyPointer =
+      PrefixAtCurrentIndex && State.CheckedIndex->KeyPointerPrefix &&
+      Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      Instruction.Offset == 0 &&
+      (EarlierRecordBefore & registerBit(Instruction.Src));
+  const uint8_t RecordBooleanField =
+      Instruction.Offset >= 40 && Instruction.Offset <= 42
+          ? uint8_t{1} << (Instruction.Offset - 40)
+          : 0;
+  const bool LoadsEarlierBoolean =
+      PrefixAtCurrentIndex && Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kBitsPerByte &&
+      (EarlierRecordBefore & registerBit(Instruction.Src)) &&
+      (State.CheckedIndex->PrefixBooleanFields & RecordBooleanField);
+  const bool LoadsFirstCount =
+      PrefixAtCurrentIndex && Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      Instruction.Offset == 0 &&
+      (FirstBoxBefore & registerBit(Instruction.Src));
+  const bool LoadsSecondCount =
+      PrefixAtCurrentIndex && Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      Instruction.Offset == 0 &&
+      (SecondBoxBefore & registerBit(Instruction.Src));
+  const uint16_t HeaderOffsetBefore =
+      State.CheckedIndex ? State.CheckedIndex->HeaderOffset : 0;
+  const uint16_t HeaderAddressBefore =
+      State.CheckedIndex ? State.CheckedIndex->HeaderAddress : 0;
+  const uint16_t MarkerBefore =
+      State.CheckedIndex ? State.CheckedIndex->Marker : 0;
+  const uint16_t DataLengthBefore =
+      State.CheckedIndex ? State.CheckedIndex->DataLength : 0;
+  const uint16_t OffsetPlusLengthBefore =
+      State.CheckedIndex ? State.CheckedIndex->OffsetPlusLength : 0;
+  const uint16_t OffsetBeforeAlignBefore =
+      State.CheckedIndex ? State.CheckedIndex->OffsetBeforeAlign : 0;
+  const uint16_t OffsetAlignedBefore =
+      State.CheckedIndex ? State.CheckedIndex->OffsetAligned : 0;
+  const uint16_t BeforeNextEightBefore =
+      State.CheckedIndex ? State.CheckedIndex->BeforeNextEight : 0;
+  const uint16_t NextHeaderOffsetBefore =
+      State.CheckedIndex ? State.CheckedIndex->NextHeaderOffset : 0;
+  const bool TerminalBefore =
+      State.CheckedIndex && State.CheckedIndex->Terminal;
+  const uint16_t TailOffsetBefore =
+      TerminalBefore ? State.CheckedIndex->TailOffset : 0;
+  const uint16_t TailAddressBefore =
+      TerminalBefore ? State.CheckedIndex->TailAddress : 0;
+  const uint16_t TailLengthBefore =
+      TerminalBefore ? State.CheckedIndex->TailLength : 0;
+  const uint16_t InstructionDataOffsetBefore =
+      TerminalBefore ? State.CheckedIndex->InstructionDataOffset : 0;
+  const uint16_t ProgramIDOffsetBefore =
+      TerminalBefore ? State.CheckedIndex->ProgramIDOffset : 0;
+  const bool InputBaseDstBefore =
+      State.Registers[Instruction.Dst].singleton() ==
+      RegisterValue{RegisterValue::Kind::Constant, kInputStart, 0};
+  const bool InputBaseSrcBefore =
+      State.Registers[Instruction.Src].singleton() ==
+      RegisterValue{RegisterValue::Kind::Constant, kInputStart, 0};
+  const bool LoadsTailLength =
+      TerminalBefore && State.ValidatedInputLayoutIntact &&
+      Instruction.Op == Operation::Load && Instruction.Offset == 0 &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      (TailAddressBefore & registerBit(Instruction.Src));
+  const bool LoadsEmptyTailLength =
+      State.ValidatedInputEmpty && State.ValidatedInputLayoutIntact &&
+      Instruction.Op == Operation::Load && Instruction.Offset == 0 &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      effectiveAddress(State.Registers[Instruction.Src].singleton(), 0) ==
+          kInputStart + firstAccountOffset();
+  const bool OriginalBefore =
+      State.CheckedIndex && State.CheckedIndex->Original;
+  const bool LoadsValidatedMarker =
+      State.ValidatedInputLayoutIntact && State.CheckedIndex &&
+      Instruction.Op == Operation::Load && Instruction.Offset == 0 &&
+      Instruction.Semantics.MemoryWidth == kBitsPerByte &&
+      (HeaderAddressBefore & registerBit(Instruction.Src));
+  const bool LoadsValidatedDataLength =
+      State.ValidatedInputLayoutIntact && OriginalBefore &&
+      Instruction.Op == Operation::Load &&
+      Instruction.Offset ==
+          getAccountFieldInfo(AccountABI::V1, AccountField::DataLen)->Offset &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      (HeaderAddressBefore & registerBit(Instruction.Src));
+  const bool LoadsValidatedBoolean =
+      State.ValidatedInputLayoutIntact && OriginalBefore &&
+      Program.RuntimeAccountABI == AccountABI::V1 &&
+      Instruction.Op == Operation::Load &&
+      Instruction.Semantics.MemoryWidth == kBitsPerByte &&
+      (HeaderAddressBefore & registerBit(Instruction.Src)) &&
+      (Instruction.Offset ==
+           getAccountFieldInfo(AccountABI::V1, AccountField::IsSigner)
+               ->Offset ||
+       Instruction.Offset ==
+           getAccountFieldInfo(AccountABI::V1, AccountField::IsWritable)
+               ->Offset ||
+       Instruction.Offset ==
+           getAccountFieldInfo(AccountABI::V1, AccountField::Executable)
+               ->Offset);
+  const auto LoadsIndexSpill = [&](const StoredRegisterMemory &Spills) {
+    return Instruction.Op == Operation::Load &&
+           Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+           !Spills.empty() &&
+           llvm::all_of(
+               possibleValues(State.Registers[Instruction.Src]),
+               [&](const auto &Base) {
+                 const auto Address = memoryAddress(Base, Instruction.Offset);
+                 return Address &&
+                        Spills.readValues(*Address).singleton() ==
+                            RegisterValue{RegisterValue::Kind::Constant, 1, 0};
+               });
+  };
+  const bool LoadsCurrentIndex =
+      State.CheckedIndex && LoadsIndexSpill(State.CheckedIndex->CurrentSpills);
+  const bool LoadsNextIndex =
+      State.CheckedIndex && LoadsIndexSpill(State.CheckedIndex->NextSpills);
+  const bool LoadsEarlierIndex =
+      State.CheckedIndex && LoadsIndexSpill(State.CheckedIndex->EarlierSpills);
+  const bool LoadsFreshFirstSpill =
+      State.CheckedIndex &&
+      LoadsIndexSpill(State.CheckedIndex->FreshFirstSpills);
+  const bool LoadsArrayBaseSpill =
+      State.CheckedIndex &&
+      LoadsIndexSpill(State.CheckedIndex->ArrayBaseSpills);
+  const bool LoadsInputPointerSpill =
+      State.CheckedIndex &&
+      LoadsIndexSpill(State.CheckedIndex->InputPointerSpills);
+  const uint16_t InputPointerBefore =
+      State.CheckedIndex ? State.CheckedIndex->InputPointer : 0;
+  const uint16_t KeyPointerBefore =
+      State.CheckedIndex ? State.CheckedIndex->KeyPointer : 0;
+  const auto CountLoadAddress =
+      Instruction.Op == Operation::Load && State.ValidatedInputCountWordIntact
+          ? effectiveAddress(State.Registers[Instruction.Src].singleton(),
+                             Instruction.Offset)
+          : std::nullopt;
+  const bool LoadsCountSpill =
+      Instruction.Op == Operation::Load &&
+      State.ValidatedInputCountWordIntact &&
+      Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+      !State.ValidatedAccountCountSpills.empty() &&
+      llvm::all_of(
+          possibleValues(State.Registers[Instruction.Src]),
+          [&](const auto &Base) {
+            const auto Address = memoryAddress(Base, Instruction.Offset);
+            return Address &&
+                   State.ValidatedAccountCountSpills.readValues(*Address)
+                           .singleton() ==
+                       RegisterValue{RegisterValue::Kind::Constant, 1, 0};
+          });
+  const auto LoadAddress =
+      Instruction.Op == Operation::Load && State.ValidatedInputBytesIntact
+          ? effectiveAddress(State.Registers[Instruction.Src].singleton(),
+                             Instruction.Offset)
+          : std::nullopt;
+  if (State.ValidatedInputBytesIntact) {
+    if (Instruction.Op == Operation::Store) {
+      if (!CertifiedHeapObjectWrite &&
+          mayWriteInputRegion(
+              State.Registers[Instruction.Dst], Instruction.Offset,
+              Instruction.Width / kBitsPerByte, State.Scratch.Values))
+        State.ValidatedInputBytesIntact = false;
+    } else if (Instruction.Call == CallKind::Syscall) {
+      if (!Instruction.Syscall ||
+          hasEffect(Instruction.Syscall->Effects, SyscallEffect::CPI)) {
+        State.ValidatedInputBytesIntact = false;
+      } else {
+        for (const auto &Window : getSyscallMemory(Instruction.Syscall->ID)) {
+          if (Window.Access != SyscallMemoryAccess::Write)
+            continue;
+          std::optional<uint64_t> Bytes = Window.fixedBytes();
+          if (!Bytes)
+            if (const auto Length = Window.lengthArgument()) {
+              const auto Value =
+                  State.Registers[argumentRegister(*Length)].singleton();
+              if (Value.ValueKind == RegisterValue::Kind::Constant)
+                Bytes = Value.Value;
+            }
+          if (!Bytes || mayWriteInputRegion(
+                            State.Registers[argumentRegister(Window.Argument)],
+                            0, *Bytes, State.Scratch.Values)) {
+            State.ValidatedInputBytesIntact = false;
+            break;
+          }
+        }
+      }
+    } else if (Instruction.Call != CallKind::None) {
+      // The interprocedural call owner restores this fact only after applying
+      // a complete callee effect footprint to its actual input registers.
+      State.ValidatedInputBytesIntact = false;
+    }
+  }
+  if (State.ValidatedInputLayoutIntact) {
+    if (Instruction.Op == Operation::Store) {
+      if (!CertifiedHeapObjectWrite && !StoresCurrentOriginalLength &&
+          mayWriteInputRegion(
+              State.Registers[Instruction.Dst], Instruction.Offset,
+              Instruction.Width / kBitsPerByte, State.Scratch.Values))
+        State.ValidatedInputLayoutIntact = false;
+    } else if (Instruction.Call == CallKind::Syscall) {
+      if (!Instruction.Syscall ||
+          hasEffect(Instruction.Syscall->Effects, SyscallEffect::CPI)) {
+        State.ValidatedInputLayoutIntact = false;
+      } else {
+        for (const auto &Window : getSyscallMemory(Instruction.Syscall->ID)) {
+          if (Window.Access != SyscallMemoryAccess::Write)
+            continue;
+          std::optional<uint64_t> Bytes = Window.fixedBytes();
+          if (!Bytes)
+            if (const auto Length = Window.lengthArgument()) {
+              const auto Value =
+                  State.Registers[argumentRegister(*Length)].singleton();
+              if (Value.ValueKind == RegisterValue::Kind::Constant)
+                Bytes = Value.Value;
+            }
+          if (!Bytes || mayWriteInputRegion(
+                            State.Registers[argumentRegister(Window.Argument)],
+                            0, *Bytes, State.Scratch.Values)) {
+            State.ValidatedInputLayoutIntact = false;
+            break;
+          }
+        }
+      }
+    } else if (Instruction.Call != CallKind::None) {
+      State.ValidatedInputLayoutIntact = false;
+    }
+  }
+  if (State.ValidatedInputCountWordIntact) {
+    if (Instruction.Op == Operation::Store) {
+      if (!CertifiedHeapObjectWrite && !StoresCurrentOriginalLength &&
+          mayWriteInputCountWord(
+              State.Registers[Instruction.Dst], Instruction.Offset,
+              Instruction.Width / kBitsPerByte, State.Scratch.Values))
+        State.ValidatedInputCountWordIntact = false;
+    } else if (Instruction.Call == CallKind::Syscall) {
+      if (!Instruction.Syscall ||
+          hasEffect(Instruction.Syscall->Effects, SyscallEffect::CPI)) {
+        State.ValidatedInputCountWordIntact = false;
+      } else {
+        for (const auto &Window : getSyscallMemory(Instruction.Syscall->ID)) {
+          if (Window.Access != SyscallMemoryAccess::Write)
+            continue;
+          std::optional<uint64_t> Bytes = Window.fixedBytes();
+          if (!Bytes)
+            if (const auto Length = Window.lengthArgument()) {
+              const auto Value =
+                  State.Registers[argumentRegister(*Length)].singleton();
+              if (Value.ValueKind == RegisterValue::Kind::Constant)
+                Bytes = Value.Value;
+            }
+          if (!Bytes || mayWriteInputCountWord(
+                            State.Registers[argumentRegister(Window.Argument)],
+                            0, *Bytes, State.Scratch.Values)) {
+            State.ValidatedInputCountWordIntact = false;
+            break;
+          }
+        }
+      }
+    } else if (Instruction.Call != CallKind::None) {
+      State.ValidatedInputCountWordIntact = false;
+    }
+  }
+  if (!State.ValidatedInputCountWordIntact) {
+    State.ValidatedAccountCountCarriers = 0;
+    State.ValidatedInputHasAccount = false;
+    State.ValidatedInputEmpty = false;
+    State.ValidatedAccountCountSpills.clear();
+    State.CheckedIndex.reset();
+  } else if (State.CheckedIndex && !State.ValidatedInputLayoutIntact) {
+    State.CheckedIndex->clearCursor();
+    State.CheckedIndex->clearPrefix();
+  } else if (!State.ValidatedInputLayoutIntact) {
+    State.ValidatedInputEmpty = false;
+  } else if (Instruction.Call != CallKind::None) {
+    State.ValidatedAccountCountCarriers &=
+        ~((uint16_t{1} << callClobberedRegisterCount(Instruction.Call)) - 1);
+  } else if (Instruction.Semantics.WritesDestination) {
+    State.ValidatedAccountCountCarriers &= ~registerBit(Instruction.Dst);
+    if (Instruction.Op == Operation::Mov &&
+        Instruction.Form == OperandForm::DstSrc &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (CountCarriersBefore & registerBit(Instruction.Src)))
+      State.ValidatedAccountCountCarriers |= registerBit(Instruction.Dst);
+    if (Instruction.Op == Operation::Load &&
+        ((CountLoadAddress && *CountLoadAddress == kInputStart) ||
+         LoadsCountSpill) &&
+        Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
+        Program.RuntimeAccountABI == AccountABI::V1)
+      State.ValidatedAccountCountCarriers |= registerBit(Instruction.Dst);
+  }
+  State.ValidatedArraySizeCarriers =
+      State.ValidatedInputCountWordIntact
+          ? updatedArraySizeCarriers(State.ValidatedArraySizeCarriers,
+                                     CountCarriersBefore, Instruction)
+          : 0;
+  if (Instruction.Call != CallKind::None || !State.ValidatedInputLayoutIntact ||
+      !State.ValidatedInputCountWordIntact)
+    State.CertifiedArrayAllocation.reset();
+  if ((!State.ValidatedInputHasAccount &&
+       (!State.CheckedIndex || !State.CheckedIndex->Terminal)) ||
+      Instruction.Call == CallKind::Syscall) {
+    State.CheckedIndex.reset();
+  } else if (Instruction.Op == Operation::Mov &&
+             Instruction.Form == OperandForm::DstImm &&
+             Instruction.Width == kDoubleWordBitWidth &&
+             Instruction.Immediate == 0 &&
+             (!State.CheckedIndex || State.CheckedIndex->First)) {
+    if (!State.CheckedIndex) {
+      State.CheckedIndex.emplace();
+      State.CheckedIndex->CurrentSpills.setCoordinates(Coordinates);
+      State.CheckedIndex->NextSpills.setCoordinates(Coordinates);
+      State.CheckedIndex->EarlierSpills.setCoordinates(Coordinates);
+      State.CheckedIndex->ArrayBaseSpills.setCoordinates(Coordinates);
+      State.CheckedIndex->FreshFirstSpills.setCoordinates(Coordinates);
+      State.CheckedIndex->InputPointerSpills.setCoordinates(Coordinates);
+    }
+    State.CheckedIndex->Current |= registerBit(Instruction.Dst);
+    State.CheckedIndex->Next &= ~registerBit(Instruction.Dst);
+    State.CheckedIndex->Earlier &= ~registerBit(Instruction.Dst);
+    if (State.CertifiedArrayAllocation && State.ValidatedInputLayoutIntact &&
+        State.Scratch.Values.readValues(kHeapStart).singleton() ==
+            *State.CertifiedArrayAllocation) {
+      // i=0 has an empty initialized prefix. The matched allocator's returned
+      // value equals the heap cursor at this point; later array accesses must
+      // separately prove that they use this exact base.
+      State.CheckedIndex->ArrayBase = *State.CertifiedArrayAllocation;
+      for (unsigned R = 0; R < kRegisterCount; ++R)
+        if (State.Registers[R].singleton() == *State.CertifiedArrayAllocation)
+          State.CheckedIndex->ArrayBaseRegisters |= registerBit(R);
+      State.Scratch.Values.visitScalarCells([&](const RegisterValue &Address,
+                                                unsigned Width,
+                                                const ProvenValueSet &Value) {
+        if (Address.ValueKind == RegisterValue::Kind::StackAddress &&
+            Width == sizeof(uint64_t) &&
+            Value.singleton() == *State.CertifiedArrayAllocation)
+          State.CheckedIndex->ArrayBaseSpills.writeValues(
+              Address, RegisterValue{RegisterValue::Kind::Constant, 1, 0});
+      });
+      State.CheckedIndex->InitializedPrefix = true;
+      State.CheckedIndex->KeyPointerPrefix = true;
+      State.CheckedIndex->PrefixBoxFields = AllBoxFields;
+      State.CheckedIndex->PrefixBooleanFields = AllRecordBooleanFields;
+      State.CheckedIndex->HeapCursorEnvelope = true;
+      State.CheckedIndex->HeapCursorStage = 0;
+      State.CheckedIndex->RecordCommittedForNext = false;
+      State.CertifiedArrayAllocation.reset();
+    }
+    if (State.ValidatedInputLayoutIntact &&
+        Program.RuntimeAccountABI == AccountABI::V1)
+      for (unsigned R = 0; R < kRegisterCount; ++R)
+        if (R != Instruction.Dst &&
+            State.Registers[R].singleton() ==
+                RegisterValue{RegisterValue::Kind::Constant,
+                              firstAccountOffset(), 0})
+          State.CheckedIndex->HeaderOffset |= registerBit(R);
+  } else if (State.CheckedIndex && Instruction.Call != CallKind::None) {
+    const uint16_t Clobbered =
+        (uint16_t{1} << callClobberedRegisterCount(Instruction.Call)) - 1;
+    State.CheckedIndex->Current &= ~Clobbered;
+    State.CheckedIndex->Next &= ~Clobbered;
+    State.CheckedIndex->Earlier &= ~Clobbered;
+  } else if (State.CheckedIndex && Instruction.Semantics.WritesDestination) {
+    const uint16_t Dst = registerBit(Instruction.Dst);
+    State.CheckedIndex->Current &= ~Dst;
+    State.CheckedIndex->Next &= ~Dst;
+    State.CheckedIndex->Earlier &= ~Dst;
+    if (Instruction.Op == Operation::Mov &&
+        Instruction.Form == OperandForm::DstSrc &&
+        Instruction.Width == kDoubleWordBitWidth) {
+      if (CurrentIndexBefore & registerBit(Instruction.Src))
+        State.CheckedIndex->Current |= Dst;
+      if (NextIndexBefore & registerBit(Instruction.Src))
+        State.CheckedIndex->Next |= Dst;
+      if (EarlierIndexBefore & registerBit(Instruction.Src))
+        State.CheckedIndex->Earlier |= Dst;
+    } else if (Instruction.Op == Operation::Add &&
+               Instruction.Form == OperandForm::DstImm &&
+               Instruction.Width == kDoubleWordBitWidth &&
+               normalizeImmediate(Instruction.Immediate,
+                                  Instruction.Semantics.Immediate) == 1 &&
+               (CurrentIndexBefore & Dst)) {
+      // i<n<=255, so the machine addition cannot wrap.
+      State.CheckedIndex->Next |= Dst;
+      auto &Index = *State.CheckedIndex;
+      const bool CompletedOriginal = Index.HeapCursorStage == 72;
+      const bool CompletedDuplicate =
+          Index.HeapCursorStage == 0 && Index.PairedEarlier &&
+          Index.BorrowFirstUpdated && Index.BorrowSecondUpdated;
+      const bool CompletedBothBranches =
+          Index.HeapCursorStage == CheckedCountIndex::ReadyStage;
+      if (Index.RecordCommittedForNext) {
+        // The same checked i is incremented in another carrier. The first
+        // increment already committed record i; this one only names i+1.
+      } else if (!Index.InitializedPrefix || !Index.HeapCursorEnvelope ||
+                 !Index.PendingFirst || !Index.PendingSecond ||
+                 !Index.PendingInputPointer ||
+                 (!CompletedOriginal && !CompletedDuplicate &&
+                  !CompletedBothBranches)) {
+        Index.clearPrefix();
+      } else {
+        // Both paired box fields and the input pointer of record i are now
+        // present. The original pair consumed 72 aligned bytes; a duplicate
+        // retained the cursor.
+        // Either way its lower bound weakens with the checked i+1.
+        Index.HeapCursorStage = 0;
+        Index.RecordCommittedForNext = true;
+        Index.PrefixBoxFields &= Index.PendingBoxFields;
+        Index.KeyPointerPrefix &= Index.PendingKeyPointer;
+        Index.PrefixBooleanFields &= Index.PendingBooleanFields;
+        Index.PendingBoxFields = Index.FreshBoxFields = 0;
+        Index.PendingBooleanFields = 0;
+        Index.FreshFirst.reset();
+        Index.FreshSecond.reset();
+        Index.FreshFirstRegisters = Index.FreshSecondRegisters = 0;
+        Index.FreshFirstSpills.clear();
+        Index.FreshFirstCount = Index.FreshSecondCount = false;
+        Index.PendingFirst = Index.PendingSecond = false;
+        Index.PendingInputPointer = false;
+        Index.PendingKeyPointer = false;
+        Index.ScaledCurrent = Index.ScaledEarlier = 0;
+        Index.CurrentRecord = Index.EarlierRecord = 0;
+        Index.EarlierRecordSources.fill(0);
+        Index.FirstEarlierScale = 0;
+        Index.PairedEarlier = false;
+        Index.BorrowFirstUpdated = Index.BorrowSecondUpdated = false;
+        Index.FirstBox = Index.SecondBox = 0;
+        Index.FirstCount = Index.SecondCount = 0;
+        Index.FirstNextCount = Index.SecondNextCount = 0;
+      }
+    } else if (Instruction.Op == Operation::Load) {
+      if (LoadsCurrentIndex)
+        State.CheckedIndex->Current |= Dst;
+      if (LoadsNextIndex)
+        State.CheckedIndex->Next |= Dst;
+      if (LoadsEarlierIndex)
+        State.CheckedIndex->Earlier |= Dst;
+    }
+  }
+  if (State.CheckedIndex && State.CheckedIndex->ArrayBase &&
+      Instruction.Semantics.WritesDestination) {
+    auto &Index = *State.CheckedIndex;
+    const uint16_t Dst = registerBit(Instruction.Dst);
+    const uint16_t Src = registerBit(Instruction.Src);
+    const bool Copy = Instruction.Op == Operation::Mov &&
+                      Instruction.Form == OperandForm::DstSrc &&
+                      Instruction.Width == kDoubleWordBitWidth;
+    const bool Scales =
+        Instruction.Op == Operation::Mul &&
+        Instruction.Form == OperandForm::DstImm &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        normalizeImmediate(Instruction.Immediate,
+                           Instruction.Semantics.Immediate) == 48;
+    const bool Adds = Instruction.Op == Operation::Add &&
+                      Instruction.Form == OperandForm::DstSrc &&
+                      Instruction.Width == kDoubleWordBitWidth;
+    const bool BaseInDst =
+        (ArrayBaseBefore & Dst) ||
+        State.Registers[Instruction.Dst].singleton() == *Index.ArrayBase;
+    const bool BaseInSrc =
+        (ArrayBaseBefore & Src) ||
+        State.Registers[Instruction.Src].singleton() == *Index.ArrayBase;
+    Index.ScaledCurrent &= ~Dst;
+    Index.ScaledEarlier &= ~Dst;
+    Index.CurrentRecord &= ~Dst;
+    Index.EarlierRecord &= ~Dst;
+    Index.EarlierRecordSources[Instruction.Dst] = 0;
+    for (auto &Sources : Index.EarlierRecordSources)
+      Sources &= ~Dst;
+    Index.FirstEarlierScale &= ~Dst;
+    Index.FirstBox &= ~Dst;
+    Index.SecondBox &= ~Dst;
+    Index.FirstCount &= ~Dst;
+    Index.SecondCount &= ~Dst;
+    Index.FirstNextCount &= ~Dst;
+    Index.SecondNextCount &= ~Dst;
+    Index.FreshFirstRegisters &= ~Dst;
+    Index.FreshSecondRegisters &= ~Dst;
+    Index.ArrayBaseRegisters &= ~Dst;
+    if (Copy) {
+      if (ScaledCurrentBefore & Src)
+        Index.ScaledCurrent |= Dst;
+      if (ScaledEarlierBefore & Src)
+        Index.ScaledEarlier |= Dst;
+      if (CurrentRecordBefore & Src)
+        Index.CurrentRecord |= Dst;
+      if (EarlierRecordBefore & Src)
+        Index.EarlierRecord |= Dst;
+      Index.EarlierRecordSources[Instruction.Dst] =
+          EarlierRecordSourcesBefore[Instruction.Src] & ~Dst;
+      if (FirstBoxBefore & Src)
+        Index.FirstBox |= Dst;
+      if (SecondBoxBefore & Src)
+        Index.SecondBox |= Dst;
+      if (FirstCountBefore & Src)
+        Index.FirstCount |= Dst;
+      if (SecondCountBefore & Src)
+        Index.SecondCount |= Dst;
+      if (FirstNextCountBefore & Src)
+        Index.FirstNextCount |= Dst;
+      if (SecondNextCountBefore & Src)
+        Index.SecondNextCount |= Dst;
+      if (FreshFirstBefore & Src)
+        Index.FreshFirstRegisters |= Dst;
+      if (FreshSecondBefore & Src)
+        Index.FreshSecondRegisters |= Dst;
+      if (ArrayBaseBefore & Src)
+        Index.ArrayBaseRegisters |= Dst;
+    } else if (Scales) {
+      if (CurrentIndexBefore & Dst)
+        Index.ScaledCurrent |= Dst;
+      if (EarlierIndexBefore & Dst)
+        Index.ScaledEarlier |= Dst;
+    } else if (Adds) {
+      if ((BaseInDst && (ScaledCurrentBefore & Src)) ||
+          (BaseInSrc && (ScaledCurrentBefore & Dst)))
+        Index.CurrentRecord |= Dst;
+      if ((BaseInDst && (ScaledEarlierBefore & Src)) ||
+          (BaseInSrc && (ScaledEarlierBefore & Dst))) {
+        Index.EarlierRecord |= Dst;
+        Index.EarlierRecordSources[Instruction.Dst] =
+            BaseInDst ? ScaledEarlierBefore & Src : ScaledEarlierBefore & Dst;
+      }
+    } else if (Instruction.Op == Operation::Load) {
+      if (LoadsArrayBaseSpill)
+        Index.ArrayBaseRegisters |= Dst;
+      if (LoadsFreshFirstSpill)
+        Index.FreshFirstRegisters |= Dst;
+      if (LoadsEarlierFirst) {
+        Index.FirstBox |= Dst;
+        Index.FirstEarlierScale =
+            EarlierRecordSourcesBefore[Instruction.Src] & ~Dst;
+        Index.SecondBox = 0;
+        Index.PairedEarlier = false;
+        Index.BorrowFirstUpdated = Index.BorrowSecondUpdated = false;
+      }
+      if (LoadsEarlierSecond) {
+        Index.SecondBox |= Dst;
+        Index.PairedEarlier = Index.FirstBox != 0;
+      }
+      if (LoadsFirstCount)
+        Index.FirstCount |= Dst;
+      if (LoadsSecondCount)
+        Index.SecondCount |= Dst;
+    } else if (Instruction.Op == Operation::Add &&
+               Instruction.Form == OperandForm::DstImm &&
+               Instruction.Width == kDoubleWordBitWidth &&
+               normalizeImmediate(Instruction.Immediate,
+                                  Instruction.Semantics.Immediate) == 1) {
+      if (FirstCountBefore & Dst)
+        Index.FirstNextCount |= Dst;
+      if (SecondCountBefore & Dst)
+        Index.SecondNextCount |= Dst;
+    }
+    if (!Index.FirstBox || !Index.SecondBox)
+      Index.PairedEarlier = false;
+  }
+  if (State.CheckedIndex && State.CheckedIndex->ArrayBase &&
+      State.ValidatedInputLayoutIntact &&
+      Instruction.Semantics.WritesDestination) {
+    auto &Index = *State.CheckedIndex;
+    const uint16_t Dst = registerBit(Instruction.Dst);
+    const uint16_t Src = registerBit(Instruction.Src);
+    Index.KeyPointer &= ~Dst;
+    if (Instruction.Op == Operation::Mov &&
+        Instruction.Form == OperandForm::DstSrc &&
+        Instruction.Width == kDoubleWordBitWidth && (KeyPointerBefore & Src)) {
+      Index.KeyPointer |= Dst;
+    } else if (LoadsEarlierKeyPointer) {
+      Index.KeyPointer |= Dst;
+    } else if (Instruction.Op == Operation::Add &&
+               Instruction.Form == OperandForm::DstImm &&
+               Instruction.Width == kDoubleWordBitWidth && OriginalBefore &&
+               (HeaderAddressBefore & Dst) &&
+               normalizeImmediate(Instruction.Immediate,
+                                  Instruction.Semantics.Immediate) ==
+                   getAccountFieldInfo(AccountABI::V1, AccountField::Key)
+                       ->Offset) {
+      Index.KeyPointer |= Dst;
+    }
+    Index.InputPointer &= ~Dst;
+    if (Instruction.Op == Operation::Mov &&
+        Instruction.Form == OperandForm::DstSrc &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (InputPointerBefore & Src)) {
+      Index.InputPointer |= Dst;
+    } else if (Instruction.Op == Operation::Load &&
+               (LoadsEarlierInputPointer || LoadsInputPointerSpill)) {
+      Index.InputPointer |= Dst;
+    } else if (Instruction.Op == Operation::Add &&
+               Instruction.Form == OperandForm::DstImm &&
+               Instruction.Width == kDoubleWordBitWidth && OriginalBefore &&
+               (HeaderAddressBefore & Dst) &&
+               normalizeImmediate(Instruction.Immediate,
+                                  Instruction.Semantics.Immediate) == 40 &&
+               accountFixedSize(AccountABI::V1) >= 48) {
+      // +40..+47 lies within every checked original account header.
+      Index.InputPointer |= Dst;
+    }
+  }
+  if (State.CheckedIndex && Instruction.Op == Operation::Store) {
+    const bool StoresCurrent =
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (CurrentIndexBefore & registerBit(Instruction.Src));
+    const bool StoresNext = Instruction.Form == OperandForm::StoreReg &&
+                            Instruction.Width == kDoubleWordBitWidth &&
+                            (NextIndexBefore & registerBit(Instruction.Src));
+    const bool StoresEarlier =
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (EarlierIndexBefore & registerBit(Instruction.Src));
+    const bool StoresFreshFirst =
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (FreshFirstBefore & registerBit(Instruction.Src));
+    const bool StoresArrayBase =
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (ArrayBaseBefore & registerBit(Instruction.Src));
+    const bool StoresInputPointer =
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (InputPointerBefore & registerBit(Instruction.Src));
+    const auto UpdateSpills = [&](StoredRegisterMemory &Spills, bool Stores) {
+      if (!Stores && Spills.empty())
+        return;
+      if ((CertifiedHeapObjectWrite || StoresCurrentOriginalLength) &&
+          Spills.wordCount() != 0) {
+        bool AllStackCells = true;
+        Spills.visitScalarCells([&](const RegisterValue &Address,
+                                    unsigned Width, const ProvenValueSet &) {
+          AllStackCells &=
+              Address.ValueKind == RegisterValue::Kind::StackAddress &&
+              Address.Value >= kStackStart &&
+              Address.Value <= kStackStart + kMemoryRegionSize - Width;
+        });
+        if (AllStackCells) {
+          // The checked box/record write stays in the heap; the checked
+          // original-length write stays in the input region. Concrete stack
+          // cells survive either write even when manual frames lack a numeric
+          // translation bound for the generic scratch invalidator.
+          return;
+        }
+      }
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       Stores ? std::optional<uint64_t>(1) : std::nullopt,
+                       Spills, Program.ExecutableImage);
+    };
+    UpdateSpills(State.CheckedIndex->CurrentSpills, StoresCurrent);
+    UpdateSpills(State.CheckedIndex->NextSpills, StoresNext);
+    UpdateSpills(State.CheckedIndex->EarlierSpills, StoresEarlier);
+    UpdateSpills(State.CheckedIndex->ArrayBaseSpills, StoresArrayBase);
+    UpdateSpills(State.CheckedIndex->FreshFirstSpills, StoresFreshFirst);
+    UpdateSpills(State.CheckedIndex->InputPointerSpills, StoresInputPointer);
+  }
+  if (State.CheckedIndex && State.ValidatedInputLayoutIntact &&
+      Instruction.Semantics.WritesDestination) {
+    auto &Cursor = *State.CheckedIndex;
+    const uint16_t Dst = registerBit(Instruction.Dst);
+    const uint16_t Src = registerBit(Instruction.Src);
+    const bool Copy = Instruction.Op == Operation::Mov &&
+                      Instruction.Form == OperandForm::DstSrc &&
+                      Instruction.Width == kDoubleWordBitWidth;
+    const bool AddRegister = Instruction.Op == Operation::Add &&
+                             Instruction.Form == OperandForm::DstSrc &&
+                             Instruction.Width == kDoubleWordBitWidth;
+    const bool AddImmediate = Instruction.Op == Operation::Add &&
+                              Instruction.Form == OperandForm::DstImm &&
+                              Instruction.Width == kDoubleWordBitWidth;
+    const bool AndImmediate = Instruction.Op == Operation::And &&
+                              Instruction.Form == OperandForm::DstImm &&
+                              Instruction.Width == kDoubleWordBitWidth;
+    const auto IsInputBase = [&](unsigned R) {
+      return State.Registers[R].singleton() ==
+             RegisterValue{RegisterValue::Kind::Constant, kInputStart, 0};
+    };
+    Cursor.HeaderOffset &= ~Dst;
+    Cursor.HeaderAddress &= ~Dst;
+    Cursor.Marker &= ~Dst;
+    const uint16_t PreviousDataAddress = Cursor.DataAddress;
+    Cursor.DataAddress &= ~Dst;
+    Cursor.DataLength &= ~Dst;
+    Cursor.OffsetPlusLength &= ~Dst;
+    Cursor.OffsetBeforeAlign &= ~Dst;
+    Cursor.OffsetAligned &= ~Dst;
+    Cursor.BeforeNextEight &= ~Dst;
+    Cursor.NextHeaderOffset &= ~Dst;
+    if (Copy) {
+      if (HeaderOffsetBefore & Src)
+        Cursor.HeaderOffset |= Dst;
+      if (HeaderAddressBefore & Src)
+        Cursor.HeaderAddress |= Dst;
+      if (MarkerBefore & Src)
+        Cursor.Marker |= Dst;
+      if (DataLengthBefore & Src)
+        Cursor.DataLength |= Dst;
+      if (PreviousDataAddress & Src)
+        Cursor.DataAddress |= Dst;
+      if (OffsetPlusLengthBefore & Src)
+        Cursor.OffsetPlusLength |= Dst;
+      if (OffsetBeforeAlignBefore & Src)
+        Cursor.OffsetBeforeAlign |= Dst;
+      if (OffsetAlignedBefore & Src)
+        Cursor.OffsetAligned |= Dst;
+      if (BeforeNextEightBefore & Src)
+        Cursor.BeforeNextEight |= Dst;
+      if (NextHeaderOffsetBefore & Src)
+        Cursor.NextHeaderOffset |= Dst;
+    } else if (Instruction.Op == Operation::Mov &&
+               Instruction.Form == OperandForm::DstImm &&
+               Instruction.Width == kDoubleWordBitWidth && Cursor.First &&
+               normalizeImmediate(Instruction.Immediate,
+                                  Instruction.Semantics.Immediate) ==
+                   firstAccountOffset()) {
+      Cursor.HeaderOffset |= Dst;
+    } else if (AddRegister) {
+      if (((HeaderOffsetBefore & Dst) && IsInputBase(Instruction.Src)) ||
+          ((HeaderOffsetBefore & Src) && IsInputBase(Instruction.Dst)))
+        Cursor.HeaderAddress |= Dst;
+      if (Cursor.Original && (HeaderOffsetBefore & Dst) &&
+          (DataLengthBefore & Src))
+        Cursor.OffsetPlusLength |= Dst;
+    } else if (AddImmediate) {
+      const uint64_t Amount = normalizeImmediate(
+          Instruction.Immediate, Instruction.Semantics.Immediate);
+      if (Cursor.Original && (HeaderAddressBefore & Dst) &&
+          Amount == accountFixedSize(AccountABI::V1))
+        Cursor.DataAddress |= Dst;
+      if ((OffsetPlusLengthBefore & Dst) &&
+          Amount == accountFixedSize(AccountABI::V1) + kMaxAccountDataIncrease +
+                        kSerializedInputAlignment - 1)
+        Cursor.OffsetBeforeAlign |= Dst;
+      if ((BeforeNextEightBefore & Dst) && Amount == kSerializedInputAlignment)
+        Cursor.NextHeaderOffset |= Dst;
+    } else if (AndImmediate && Cursor.Original &&
+               (OffsetBeforeAlignBefore & Dst) &&
+               normalizeImmediate(Instruction.Immediate,
+                                  Instruction.Semantics.Immediate) ==
+                   ~uint64_t{kSerializedInputAlignment - 1}) {
+      Cursor.OffsetAligned |= Dst;
+      Cursor.BeforeNextEight |= Dst;
+    } else if (Instruction.Op == Operation::Load) {
+      if (LoadsValidatedMarker) {
+        Cursor.Marker |= Dst;
+        Cursor.Original = Cursor.Duplicate = false;
+      }
+      if (LoadsValidatedDataLength)
+        Cursor.DataLength |= Dst;
+    }
+  }
+  if (Instruction.Op == Operation::Store &&
+      State.ValidatedInputCountWordIntact) {
+    const bool StoresCount =
+        Instruction.Form == OperandForm::StoreReg &&
+        Instruction.Width == kDoubleWordBitWidth &&
+        (CountCarriersBefore & registerBit(Instruction.Src));
+    if (StoresCount || !State.ValidatedAccountCountSpills.empty()) {
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       StoresCount ? std::optional<uint64_t>(1) : std::nullopt,
+                       State.ValidatedAccountCountSpills,
+                       Program.ExecutableImage);
+    }
+  }
   const bool Copy = Instruction.Op == Operation::Mov &&
                     Instruction.Form == OperandForm::DstSrc &&
                     Instruction.Width == kDoubleWordBitWidth;
@@ -3646,24 +7000,10 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
         Instruction.Width == kDoubleWordBitWidth &&
         (State.NonzeroRegisters & registerBit(Instruction.Src));
     if (StoresNonzero || !State.NonzeroSpills.empty()) {
-      MedInstruction Store = Instruction;
-      Store.Form = OperandForm::StoreReg;
-      Store.Src = Store.Dst == 0 ? 1 : 0;
-      std::optional<StoredRegisterMemory> Output;
-      for (const auto &Base : possibleValues(State.Registers[Store.Dst])) {
-        MachineState Spill;
-        Spill.Registers[Store.Dst] = Base;
-        if (StoresNonzero)
-          Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, 1, 0};
-        Spill.Scratch.Values = State.NonzeroSpills;
-        applyTransfer(Store, Spill, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!Output)
-          Output = std::move(Spill.Scratch.Values);
-        else
-          Output->meet(Spill.Scratch.Values);
-      }
-      State.NonzeroSpills = std::move(*Output);
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       StoresNonzero ? std::optional<uint64_t>(1)
+                                     : std::nullopt,
+                       State.NonzeroSpills, Program.ExecutableImage);
     }
   }
   const bool Positive =
@@ -3695,8 +7035,10 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
     State.Predicate.reset();
     if (Instruction.Call == CallKind::Syscall &&
         (!Instruction.Syscall ||
-         !preservesCallerMemory(Instruction.Syscall->ID)))
+         !preservesCallerMemory(Instruction.Syscall->ID))) {
       State.NonzeroSpills.clear();
+      State.ValidatedAccountCountSpills.clear();
+    }
   }
   const auto OriginAddress = [&](unsigned Register) {
     RegisterState Entry{};
@@ -3710,7 +7052,7 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
       ScalarLoad ? State.Postconditions.read(OriginAddress(Instruction.Src),
                                              Instruction.Width / kBitsPerByte)
                  : ProvenValueSet{};
-  MachineState Scalar = State.scalar();
+  const RegisterState Registers = State.scalarRegisters();
   if (Instruction.Op == Operation::Store) {
     ProvenValueSet StoredOrigin =
         Instruction.Form == OperandForm::StoreReg
@@ -3738,33 +7080,18 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
         State.InputExpressions[Instruction.Src])
       State.Postconditions.storeExpression(
           OriginAddress(Instruction.Dst),
-          *State.InputExpressions[Instruction.Src]);
+          *State.InputExpressions[Instruction.Src], &Program,
+          CapturedAddresses.get());
     else
       State.Postconditions.store(OriginAddress(Instruction.Dst),
-                                 Instruction.Width / kBitsPerByte,
-                                 StoredOrigin);
+                                 Instruction.Width / kBitsPerByte, StoredOrigin,
+                                 &Program, CapturedAddresses.get());
     MedInstruction Store = Instruction;
     if (Store.Form == OperandForm::StoreReg)
       Store.Src = Store.Dst == 0 ? 1 : 0;
-    std::optional<ScratchState> OriginOutput;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst]))
-      for (const auto &Origin : possibleValues(StoredOrigin)) {
-        MachineState Variant = Scalar;
-        Variant.Scratch = State.OriginScratch;
-        Variant.Registers[Store.Dst] = Base;
-        if (Store.Form == OperandForm::StoreReg)
-          Variant.Registers[Store.Src] = Origin;
-        applyTransfer(Store, Variant, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!OriginOutput)
-          OriginOutput = std::move(Variant.Scratch);
-        else {
-          OriginOutput->Memory.meet(Variant.Scratch.Memory);
-          OriginOutput->Values.joinValues(Variant.Scratch.Values);
-        }
-      }
-    State.OriginScratch = std::move(*OriginOutput);
-    State.OriginScratch.Memory.clear();
+    applyStoreAlternatives(Store, Registers, State.Registers[Instruction.Dst],
+                           StoredOrigin, State.OriginScratch,
+                           Program.ExecutableImage);
   } else if (Instruction.Call != CallKind::None) {
     const bool Mutates = Instruction.Call != CallKind::Syscall ||
                          !Instruction.Syscall ||
@@ -3784,14 +7111,13 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
                                     DestinationOrigin, Length.Value, Program);
     else if (Mutates)
       State.Postconditions.clear();
-    MachineState OriginMemory = Scalar;
-    OriginMemory.Scratch = State.OriginScratch;
+    MachineState OriginMemory{Registers, std::move(State.OriginScratch)};
     applyTransfer(Instruction, OriginMemory, Program.ExecutableImage,
                   ScratchLoadPolicy::ProvenValues);
     State.OriginScratch = std::move(OriginMemory.Scratch);
     State.OriginScratch.Memory.clear();
     if (KnownTransfer) {
-      const auto Destination = memoryAddress(Scalar.Registers[1]);
+      const auto Destination = memoryAddress(Registers[1]);
       State.OriginScratch.Values.visitScalarCells(
           [&](const RegisterValue &Address, unsigned Width,
               const ProvenValueSet &Value) {
@@ -3812,7 +7138,7 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
                 substituteOrigin({RegisterValue::Kind::StackAddress, 1,
                                   static_cast<int64_t>(Delta)},
                                  Entry, Program),
-                Width, Value);
+                Width, Value, &Program, CapturedAddresses.get());
           });
     }
   }
@@ -3836,30 +7162,138 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
   if (Instruction.Op == Operation::Store) {
     // Both lanes use the canonical store owner over complete alternatives.
     // Alias invalidation and full-width pointer tags are not reimplemented.
-    std::optional<ScratchState> Output;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst]))
-      for (const auto &Value :
-           possibleValues(State.Registers[Instruction.Src])) {
-        MachineState Variant = Scalar;
-        Variant.Registers[Instruction.Dst] = Base;
-        if (Instruction.Form == OperandForm::StoreReg)
-          Variant.Registers[Instruction.Src] = Value;
-        applyTransfer(Instruction, Variant, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!Output)
-          Output = std::move(Variant.Scratch);
-        else {
-          Output->Memory.meet(Variant.Scratch.Memory);
-          Output->Values.joinValues(Variant.Scratch.Values);
-        }
+    const auto *Prefix =
+        State.CompletedPrefix ? &*State.CompletedPrefix : nullptr;
+    const bool WritesNewAllocation =
+        Prefix && Prefix->writeInsideCurrentAllocation(
+                      State.Registers[Instruction.Dst], Instruction.Offset,
+                      Instruction.Width / kBitsPerByte);
+    const bool WritesCompletedBox =
+        Prefix && Prefix->HeapBelowArray && Instruction.Offset >= 0 &&
+        (Prefix->writeInsideCheckedFirstBox(Instruction.Dst, Instruction.Offset,
+                                            Instruction.Width / kBitsPerByte) ||
+         (Prefix->SecondBoxRegisters & registerBit(Instruction.Dst) &&
+          uint64_t(Instruction.Offset) <= 40 &&
+          Instruction.Width / kBitsPerByte <=
+              40 - uint64_t(Instruction.Offset)) ||
+         (Prefix->SecondBoxBorrowRegisters & registerBit(Instruction.Dst) &&
+          uint64_t(Instruction.Offset) <= 24 &&
+          Instruction.Width / kBitsPerByte <=
+              24 - uint64_t(Instruction.Offset)));
+    const bool WritesBelowSaved =
+        Prefix && Prefix->HeapBelowArray &&
+        Prefix->BoundedBelowSavedCapture != 0 &&
+        (Prefix->BoundedBelowSavedRegisters & registerBit(Instruction.Dst)) &&
+        Instruction.Offset >= 0 &&
+        uint64_t(Instruction.Offset) <= kBoundedAllocationBytes &&
+        Instruction.Width / kBitsPerByte <=
+            kBoundedAllocationBytes - uint64_t(Instruction.Offset);
+    const bool WritesLaterAllocation =
+        Prefix && !Prefix->AllocationOrders.empty() &&
+        Prefix->writeInsideAllocation(State.Registers[Instruction.Dst],
+                                      Instruction.Offset,
+                                      Instruction.Width / kBitsPerByte);
+    const bool WritesBoundedStack =
+        Prefix && Prefix->writeWithinBoundedStack(
+                      State.Registers[Instruction.Dst], Instruction.Offset,
+                      Instruction.Width / kBitsPerByte, State.Scratch.Values);
+    const auto CertifiedDisjoint = [&](const StoredRegisterMemory &Facts,
+                                       const RegisterValue &Cell,
+                                       unsigned Width) {
+      const bool PreservesExistingCells =
+          WritesNewAllocation || WritesCompletedBox || WritesBelowSaved ||
+          WritesLaterAllocation;
+      if (!PreservesExistingCells && !WritesBoundedStack)
+        return false;
+      if (PreservesExistingCells &&
+          Cell.ValueKind == RegisterValue::Kind::StackAddress &&
+          Cell.Value >= kStackStart &&
+          Cell.Value <= kStackStart + kMemoryRegionSize - Width)
+        if (const auto Translation = Facts.frameTranslationBound())
+          if (*Translation <=
+              kStackStart + kMemoryRegionSize - Width - Cell.Value)
+            return true;
+      // Every initialized box was allocated before the completed parser
+      // output. Every later checked downward bump is below those boxes,
+      // including an allocation saved before another fresh bump.
+      const bool StackCandidate =
+          WritesBoundedStack && Width == sizeof(uint64_t) &&
+          Facts.readValues(Cell, Width).singleton().ValueKind ==
+              RegisterValue::Kind::SymbolicAddress &&
+          llvm::any_of(Prefix->AllocationOrders,
+                       [&](const auto &Fact) {
+                         return Fact.EarlierCapture == Cell.Value;
+                       }) &&
+          Prefix->cellInSavedAllocation(Cell.Value, Cell, Width);
+      uint64_t StackSavedMinimumBytes = 0;
+      if (StackCandidate) {
+        for (const auto &Saved : Prefix->SavedAllocations)
+          if (Saved.Capture == Cell.Value)
+            StackSavedMinimumBytes =
+                std::max(StackSavedMinimumBytes, Saved.MinimumBytes);
       }
-    State.Scratch = std::move(*Output);
-    State.Scratch.Memory.clear();
+      const bool StackSeparated =
+          StackCandidate && StackSavedMinimumBytes >= kBoundedAllocationBytes;
+      return (WritesNewAllocation &&
+              Prefix->savedCellAboveCurrentAllocation(Cell, Width)) ||
+             (WritesBelowSaved &&
+              Prefix->writeBelowSavedAllocationCell(
+                  Prefix->BoundedBelowSavedCapture, Cell, Width)) ||
+             (WritesLaterAllocation &&
+              Prefix->writeInLaterAllocation(
+                  State.Registers[Instruction.Dst], Instruction.Offset,
+                  Instruction.Width / kBitsPerByte, Cell, Width)) ||
+             StackSeparated ||
+             (WritesCompletedBox &&
+              Prefix->writeInsideAllocation(ProvenValueSet(Cell), 0, Width));
+    };
+    applyStoreAlternatives(Instruction, Registers,
+                           State.Registers[Instruction.Dst],
+                           State.Registers[Instruction.Src], State.Scratch,
+                           Program.ExecutableImage, CertifiedDisjoint);
+
+    SeedEmptyPrefix();
     return;
   }
   if (Instruction.Call != CallKind::None) {
+    const auto *Prefix = CopyCertificate         ? CopyCertificate
+                         : State.CompletedPrefix ? &*State.CompletedPrefix
+                                                 : nullptr;
+    const auto Length = State.Registers[3].singleton();
+    const bool CheckedTransfer =
+        Prefix && Instruction.Call == CallKind::Syscall &&
+        Instruction.Syscall &&
+        (Instruction.Syscall->ID == Syscall::Memcpy ||
+         Instruction.Syscall->ID == Syscall::Memmove ||
+         Instruction.Syscall->ID == Syscall::Memset) &&
+        Length.ValueKind == RegisterValue::Kind::Constant &&
+        Length.Value != 0 && Length.Value <= kMaxModeledScratchBytes;
+    const bool WritesNewAllocation =
+        CheckedTransfer && Prefix->writeInsideCurrentAllocation(
+                               State.Registers[1], 0, Length.Value);
+    const bool WritesBelowSaved =
+        CheckedTransfer && Prefix->HeapBelowArray &&
+        Prefix->BoundedBelowSavedCapture != 0 &&
+        (Prefix->BoundedBelowSavedRegisters & registerBit(1)) &&
+        Length.Value <= kBoundedAllocationBytes;
+    const bool WritesLaterAllocation =
+        CheckedTransfer && !Prefix->AllocationOrders.empty() &&
+        Prefix->writeInsideAllocation(State.Registers[1], 0, Length.Value);
+    const auto CertifiedDisjoint = [&](const StoredRegisterMemory &,
+                                       const RegisterValue &Cell,
+                                       unsigned Width) {
+      return (WritesNewAllocation &&
+              Prefix->savedCellAboveCurrentAllocation(Cell, Width)) ||
+             (WritesBelowSaved &&
+              Prefix->writeBelowSavedAllocationCell(
+                  Prefix->BoundedBelowSavedCapture, Cell, Width)) ||
+             (WritesLaterAllocation &&
+              Prefix->writeInLaterAllocation(State.Registers[1], 0,
+                                             Length.Value, Cell, Width));
+    };
+    MachineState Scalar{Registers, std::move(State.Scratch)};
     applyTransfer(Instruction, Scalar, Program.ExecutableImage,
-                  ScratchLoadPolicy::ProvenValues);
+                  ScratchLoadPolicy::ProvenValues, CertifiedDisjoint);
     State.Scratch = std::move(Scalar.Scratch);
     State.Scratch.Memory.clear();
     for (unsigned R = 0; R < callClobberedRegisterCount(Instruction.Call); ++R)
@@ -3871,6 +7305,13 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
   if (ScalarLoad) {
     State.Registers[Instruction.Dst] = loadTypedValue(
         Instruction, State.Registers[Instruction.Src], State.Scratch.Values);
+    if (RecordPointerWitnesses &&
+        (State.Registers[Instruction.Dst].unknown() ||
+         State.Registers[Instruction.Dst].singleton().ValueKind ==
+             RegisterValue::Kind::UnsignedRange)) {
+      State.Registers[Instruction.Dst] = *RecordPointerWitnesses;
+      State.Origins[Instruction.Dst] = *RecordPointerWitnesses;
+    }
     if (State.Registers[Instruction.Dst].unknown() &&
         std::all_of(LoadedOrigin.values().begin(), LoadedOrigin.values().end(),
                     [](const auto &Value) {
@@ -3888,11 +7329,328 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
         Instruction.Semantics.MemoryWidth < kDoubleWordBitWidth)
       State.Registers[Instruction.Dst] = unsignedRangeValue(
           {0, (uint64_t{1} << Instruction.Semantics.MemoryWidth) - 1});
+    if (State.ValidatedInputBytesIntact && State.ValidatedInputHasAccount &&
+        Program.RuntimeAccountABI == AccountABI::V1 && LoadAddress) {
+      const uint64_t Header = kInputStart + firstAccountOffset();
+      bool Refined = false;
+      if (*LoadAddress == Header &&
+          Instruction.Semantics.MemoryWidth == kBitsPerByte) {
+        State.Registers[Instruction.Dst] = RegisterValue{
+            RegisterValue::Kind::Constant, kMaxInstructionAccountCount, 0};
+        Refined = true;
+      } else if (*LoadAddress ==
+                     Header + getAccountFieldInfo(AccountABI::V1,
+                                                  AccountField::DataLen)
+                                  ->Offset &&
+                 Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth) {
+        const bool AlreadyWithinLimit = llvm::all_of(
+            possibleValues(State.Registers[Instruction.Dst]),
+            [&](const RegisterValue &Value) {
+              const auto Bounds = State.Scratch.Values.valueRange(Value);
+              return Bounds && Bounds->Upper <= kMaxProgramAccountDataSize;
+            });
+        if (!AlreadyWithinLimit) {
+          State.Registers[Instruction.Dst] =
+              unsignedRangeValue({0, kMaxProgramAccountDataSize});
+          Refined = true;
+        }
+      }
+      if (Refined) {
+        State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+        State.InputExpressions[Instruction.Dst].reset();
+      }
+    }
+    if (LoadsValidatedBoolean || LoadsEarlierBoolean) {
+      const bool AlreadyBoolean =
+          llvm::all_of(possibleValues(State.Registers[Instruction.Dst]),
+                       [&](const RegisterValue &Value) {
+                         const auto Bounds =
+                             State.Scratch.Values.valueRange(Value);
+                         return Bounds && Bounds->Upper <= 1;
+                       });
+      if (!AlreadyBoolean) {
+        State.Registers[Instruction.Dst] = unsignedRangeValue({0, 1});
+        State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+        State.InputExpressions[Instruction.Dst].reset();
+      }
+    }
+    if (LoadsValidatedDataLength) {
+      const bool AlreadyWithinLimit = llvm::all_of(
+          possibleValues(State.Registers[Instruction.Dst]),
+          [&](const RegisterValue &Value) {
+            const auto Bounds = State.Scratch.Values.valueRange(Value);
+            return Bounds && Bounds->Upper <= kMaxProgramAccountDataSize;
+          });
+      if (!AlreadyWithinLimit) {
+        State.Registers[Instruction.Dst] =
+            unsignedRangeValue({0, kMaxProgramAccountDataSize});
+        State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+        State.InputExpressions[Instruction.Dst].reset();
+      }
+    }
+    if (LoadsEmptyTailLength) {
+      State.Registers[Instruction.Dst] =
+          unsignedRangeValue({0, kMaxInstructionDataSize});
+      State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+      State.InputExpressions[Instruction.Dst].reset();
+    }
   } else {
-    State.Registers[Instruction.Dst] =
-        registerResult(Instruction, State.Registers, Program.ExecutableImage,
-                       *CapturedAddresses, &Scalar.Scratch.Values);
+    State.Registers[Instruction.Dst] = registerResult(
+        Instruction, State.Registers, Program.ExecutableImage,
+        *CapturedAddresses, &State.Scratch.Values, PairwiseRanges);
   }
+  if (CompletedRecordFieldBound) {
+    const bool AlreadyBounded = llvm::all_of(
+        possibleValues(State.Registers[Instruction.Dst]),
+        [&](const RegisterValue &Value) {
+          const auto Bounds = State.Scratch.Values.valueRange(Value);
+          return Bounds && Bounds->Lower >= CompletedRecordFieldBound->Lower &&
+                 Bounds->Upper <= CompletedRecordFieldBound->Upper;
+        });
+    if (!AlreadyBounded) {
+      State.Registers[Instruction.Dst] =
+          unsignedRangeValue(*CompletedRecordFieldBound);
+      State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+      State.InputExpressions[Instruction.Dst].reset();
+    }
+  }
+  if (State.CheckedIndex && State.ValidatedInputCountWordIntact &&
+      Instruction.Op == Operation::Mul &&
+      Instruction.Form == OperandForm::DstImm &&
+      Instruction.Width == kDoubleWordBitWidth &&
+      ((CurrentIndexBefore | EarlierIndexBefore) &
+       registerBit(Instruction.Dst))) {
+    // A checked current or earlier account index is at most 254. The
+    // immediate product therefore has a finite nonwrapping bound even when
+    // the ordinary scalar result is unknown at a loop join.
+    constexpr uint64_t MaxIndex = kMaxInstructionAccountCount - 1;
+    const uint64_t Scale = normalizeImmediate(Instruction.Immediate,
+                                              Instruction.Semantics.Immediate);
+    if (Scale <= UINT64_MAX / MaxIndex) {
+      const uint64_t Upper = MaxIndex * Scale;
+      const bool AlreadyWithinLimit =
+          llvm::all_of(possibleValues(State.Registers[Instruction.Dst]),
+                       [&](const RegisterValue &Value) {
+                         const auto Bounds =
+                             State.Scratch.Values.valueRange(Value);
+                         return Bounds && Bounds->Upper <= Upper;
+                       });
+      if (!AlreadyWithinLimit) {
+        State.Registers[Instruction.Dst] = unsignedRangeValue({0, Upper});
+        State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+        State.InputExpressions[Instruction.Dst].reset();
+      }
+    }
+  }
+  if (State.CheckedIndex && State.ValidatedInputLayoutIntact &&
+      State.Registers[Instruction.Dst].unknown()) {
+    const uint16_t Dst = registerBit(Instruction.Dst);
+    if (State.CheckedIndex->HeaderOffset & Dst)
+      State.Registers[Instruction.Dst] = unsignedRangeValue(
+          {firstAccountOffset(), kMemoryRegionSize - sizeof(uint64_t)});
+    else if (State.CheckedIndex->HeaderAddress & Dst)
+      State.Registers[Instruction.Dst] = unsignedRangeValue(
+          {kInputStart + firstAccountOffset(),
+           kInputStart + kMemoryRegionSize - sizeof(uint64_t)});
+  }
+  if (LoadsEarlierFirst || LoadsEarlierSecond || LoadsFirstCount ||
+      LoadsSecondCount) {
+    constexpr uint64_t HeapTop = CheckedHeapTop;
+    const UnsignedValueRange Certified =
+        LoadsEarlierFirst
+            ? UnsignedValueRange{kHeapStart + sizeof(uint64_t), HeapTop - 32}
+        : LoadsEarlierSecond
+            ? UnsignedValueRange{kHeapStart + sizeof(uint64_t), HeapTop - 72}
+            : UnsignedValueRange{1, kMaxInstructionAccountCount - 1};
+    const bool AlreadyBounded =
+        llvm::all_of(possibleValues(State.Registers[Instruction.Dst]),
+                     [&](const RegisterValue &Value) {
+                       const auto Bounds =
+                           State.Scratch.Values.valueRange(Value);
+                       return Bounds && Bounds->Lower >= Certified.Lower &&
+                              Bounds->Upper <= Certified.Upper;
+                     });
+    if (!AlreadyBounded) {
+      State.Registers[Instruction.Dst] = unsignedRangeValue(Certified);
+      State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+      State.InputExpressions[Instruction.Dst].reset();
+    }
+  }
+  if (State.CheckedIndex && State.CheckedIndex->Terminal &&
+      State.ValidatedInputLayoutIntact &&
+      Instruction.Semantics.WritesDestination) {
+    auto &Tail = *State.CheckedIndex;
+    const uint16_t Dst = registerBit(Instruction.Dst);
+    const uint16_t Src = registerBit(Instruction.Src);
+    const bool Copy = Instruction.Op == Operation::Mov &&
+                      Instruction.Form == OperandForm::DstSrc &&
+                      Instruction.Width == kDoubleWordBitWidth;
+    const bool AddRegister = Instruction.Op == Operation::Add &&
+                             Instruction.Form == OperandForm::DstSrc &&
+                             Instruction.Width == kDoubleWordBitWidth;
+    Tail.TailOffset &= ~Dst;
+    Tail.TailAddress &= ~Dst;
+    Tail.TailLength &= ~Dst;
+    Tail.InstructionDataOffset &= ~Dst;
+    Tail.InstructionDataAddress &= ~Dst;
+    Tail.ProgramIDOffset &= ~Dst;
+    Tail.ProgramIDAddress &= ~Dst;
+    if (Copy) {
+      if (TailOffsetBefore & Src)
+        Tail.TailOffset |= Dst;
+      if (TailAddressBefore & Src)
+        Tail.TailAddress |= Dst;
+      if (TailLengthBefore & Src)
+        Tail.TailLength |= Dst;
+      if (InstructionDataOffsetBefore & Src)
+        Tail.InstructionDataOffset |= Dst;
+      if (ProgramIDOffsetBefore & Src)
+        Tail.ProgramIDOffset |= Dst;
+    } else if (AddRegister) {
+      if ((InputBaseDstBefore && (TailOffsetBefore & Src)) ||
+          (InputBaseSrcBefore && (TailOffsetBefore & Dst)))
+        Tail.TailAddress |= Dst;
+      if ((InputBaseDstBefore && (InstructionDataOffsetBefore & Src)) ||
+          (InputBaseSrcBefore && (InstructionDataOffsetBefore & Dst)))
+        Tail.InstructionDataAddress |= Dst;
+      if ((TailLengthBefore & Dst) && (InstructionDataOffsetBefore & Src))
+        Tail.ProgramIDOffset |= Dst;
+      if ((InputBaseDstBefore && (ProgramIDOffsetBefore & Src)) ||
+          (InputBaseSrcBefore && (ProgramIDOffsetBefore & Dst)))
+        Tail.ProgramIDAddress |= Dst;
+    } else if (Instruction.Op == Operation::Add &&
+               Instruction.Form == OperandForm::DstImm &&
+               Instruction.Width == kDoubleWordBitWidth &&
+               normalizeImmediate(Instruction.Immediate,
+                                  Instruction.Semantics.Immediate) ==
+                   sizeof(uint64_t) &&
+               (TailOffsetBefore & Dst)) {
+      Tail.InstructionDataOffset |= Dst;
+    } else if (LoadsTailLength) {
+      Tail.TailLength |= Dst;
+    }
+    std::optional<UnsignedValueRange> Certified;
+    if (LoadsNextIndex)
+      Certified = UnsignedValueRange{0, kMaxInstructionAccountCount};
+    else if (Tail.TailAddress & Dst)
+      Certified = UnsignedValueRange{kInputStart + firstAccountOffset(),
+                                     kInputStart + kMemoryRegionSize -
+                                         sizeof(uint64_t) - kPubkeyByteCount};
+    else if (Tail.TailLength & Dst)
+      Certified = UnsignedValueRange{0, kMaxInstructionDataSize};
+    else if (Tail.InstructionDataOffset & Dst)
+      Certified = UnsignedValueRange{firstAccountOffset() + sizeof(uint64_t),
+                                     kMemoryRegionSize - kPubkeyByteCount};
+    else if ((Tail.InstructionDataAddress | Tail.ProgramIDAddress) & Dst)
+      Certified = UnsignedValueRange{
+          kInputStart + firstAccountOffset() + sizeof(uint64_t),
+          kInputStart + kMemoryRegionSize - kPubkeyByteCount};
+    else if (Tail.ProgramIDOffset & Dst)
+      Certified = UnsignedValueRange{firstAccountOffset() + sizeof(uint64_t),
+                                     kMemoryRegionSize - kPubkeyByteCount};
+    if (Certified) {
+      State.Registers[Instruction.Dst] = unsignedRangeValue(*Certified);
+      State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+      State.InputExpressions[Instruction.Dst].reset();
+    }
+  }
+  if (State.ValidatedInputEmpty && State.ValidatedInputLayoutIntact &&
+      State.ValidatedInputCountWordIntact && !State.CheckedIndex &&
+      Instruction.Op == Operation::Mov &&
+      Instruction.Form == OperandForm::DstImm &&
+      Instruction.Width == kDoubleWordBitWidth &&
+      normalizeImmediate(Instruction.Immediate,
+                         Instruction.Semantics.Immediate) ==
+          firstAccountOffset()) {
+    const auto CountCell =
+        memoryAddress(State.Registers[kFramePointerRegister].singleton(), -16);
+    if (CountCell && State.Scratch.Values.readValues(*CountCell).singleton() ==
+                         RegisterValue{RegisterValue::Kind::Constant, 0, 0}) {
+      State.CheckedIndex.emplace();
+      State.CheckedIndex->NextSpills.setCoordinates(Coordinates);
+      State.CheckedIndex->NextSpills.writeValues(
+          *CountCell, RegisterValue{RegisterValue::Kind::Constant, 1, 0});
+      State.CheckedIndex->Terminal = true;
+      State.CheckedIndex->TailOffset = registerBit(Instruction.Dst);
+    }
+  }
+  if (State.CheckedIndex && Instruction.Semantics.WritesDestination &&
+      (State.CheckedIndex->InputPointer & registerBit(Instruction.Dst))) {
+    const auto Value = State.Registers[Instruction.Dst].singleton();
+    if (Value.ValueKind == RegisterValue::Kind::Unknown ||
+        Value.ValueKind == RegisterValue::Kind::UnsignedRange) {
+      const RegisterValue Bound = unsignedRangeValue(
+          {kInputStart, kInputStart + kMemoryRegionSize - sizeof(uint64_t)});
+      State.Registers[Instruction.Dst] = Bound;
+      State.Origins[Instruction.Dst] = Bound;
+      State.InputExpressions[Instruction.Dst].reset();
+    }
+  }
+  if (State.CheckedIndex && Instruction.Semantics.WritesDestination &&
+      (State.CheckedIndex->KeyPointer & registerBit(Instruction.Dst))) {
+    const UnsignedValueRange Bound{
+        kInputStart + firstAccountOffset() +
+            getAccountFieldInfo(AccountABI::V1, AccountField::Key)->Offset,
+        kInputStart + kMemoryRegionSize - kPubkeyByteCount};
+    const bool AlreadyBounded =
+        llvm::all_of(possibleValues(State.Registers[Instruction.Dst]),
+                     [&](const RegisterValue &Value) {
+                       const auto Range =
+                           State.Scratch.Values.valueRange(Value);
+                       return Range && Range->Lower >= Bound.Lower &&
+                              Range->Upper <= Bound.Upper;
+                     });
+    if (!AlreadyBounded) {
+      State.Registers[Instruction.Dst] = unsignedRangeValue(Bound);
+      State.Origins[Instruction.Dst] = State.Registers[Instruction.Dst];
+      State.InputExpressions[Instruction.Dst].reset();
+    }
+  }
+  SeedEmptyPrefix();
+}
+
+// Give a loaded, checked second box an identity so its independently
+// established scalar fields use the ordinary typed memory owner. A later
+// write, tag join or call can invalidate them individually.
+llvm::Error ContextFlow::bindCheckedBoxFields(const FunctionContext &Owner,
+                                              const MedInstruction &I,
+                                              ContextState &State) {
+  if (!State.CompletedPrefix || !State.CompletedPrefix->BoxFields ||
+      !(State.CompletedPrefix->SecondBoxRegisters & registerBit(I.Dst)) ||
+      I.Op != Operation::Load || I.Semantics.MemoryWidth != kDoubleWordBitWidth)
+    return llvm::Error::success();
+  auto Box = State.Registers[I.Dst].singleton();
+  if (Box.ValueKind == RegisterValue::Kind::UnsignedRange) {
+    auto Capture =
+        captureAddress(Owner.ID, I.Slot, I.Src, *unsignedValueRange(Box));
+    if (!Capture)
+      return Capture.takeError();
+    if (State.definesCapture(Capture->Value))
+      return llvm::Error::success();
+    Box = *Capture;
+    State.defineCapture(Box.Value);
+    State.Registers[I.Dst] = Box;
+    State.Origins[I.Dst] = Box;
+  }
+  for (const auto &[Offset, Field, Bounds] :
+       {std::tuple<unsigned, CheckedBoxField, UnsignedValueRange>{
+            16, BorrowZero, {0, 0}},
+        {24, DataInInput, {kInputStart, kInputStart + kMemoryRegionSize - 1}},
+        {32, LengthBounded, {0, kMaxProgramAccountDataSize}}}) {
+    const auto Address = memoryAddress(Box, Offset);
+    if (!Address || !(State.CompletedPrefix->BoxFields & Field))
+      continue;
+    const auto &Stored = State.Scratch.Values.readValues(*Address);
+    if (!Stored.unknown() &&
+        llvm::all_of(Stored.values(), [&](RegisterValue Value) {
+          const auto Range = State.Scratch.Values.valueRange(Value);
+          return Range && Bounds.Lower <= Range->Lower &&
+                 Range->Upper <= Bounds.Upper;
+        }))
+      continue;
+    State.Scratch.Values.writeValues(*Address, unsignedRangeValue(Bounds));
+  }
+  return llvm::Error::success();
 }
 
 llvm::Error ContextFlow::transferCaptured(const FunctionContext &Owner,
@@ -3931,7 +7689,7 @@ llvm::Error ContextFlow::transferCaptured(const FunctionContext &Owner,
       Aligned = *Capture;
     }
   }
-  transfer(Instruction, State, Missing);
+  transfer(Instruction, State, Missing, true);
   if (Aligned) {
     // Clearing k low bits subtracts a value in [0, 2^k-1]. Keep this modular
     // relation, not an assumed alignment/freshness of the incoming pointer.
@@ -4061,15 +7819,45 @@ llvm::Error ContextFlow::refineLoadedEquality(const MedBlock &Block,
   if (!Cells)
     return Cells.takeError();
   if (const auto &Address = (*Cells)[Register]) {
-    // This edge proves the value of an unchanged cell, not a guest write.
-    State.Scratch.Values.writeValues(*Address, Equal);
+    // This branch only observes the cell. The write-style update below
+    // records its equality but conservatively invalidates possible aliases.
+    // A prior pointer fact in a checked saved allocation still holds after
+    // the observation, so retain that bounded fact without widening every
+    // other memory path.
+    const auto *Prefix =
+        State.CompletedPrefix ? &*State.CompletedPrefix : nullptr;
+    const bool PreserveSaved = Prefix && Prefix->HeapBelowArray &&
+                               !Prefix->SavedAllocations.empty() &&
+                               Equal.Value == 0;
+    if (PreserveSaved) {
+      const StoredRegisterMemory Before = State.Scratch.Values;
+      State.Scratch.Values.writeValues(*Address, Equal);
+      State.Scratch.Values.includeCells(
+          Before,
+          [&](const RegisterValue &Cell) {
+            if (Cell == *Address ||
+                !llvm::any_of(Prefix->SavedAllocations, [&](const auto &Saved) {
+                  return Prefix->cellInSavedAllocation(Saved.Capture, Cell,
+                                                       sizeof(uint64_t));
+                }))
+              return false;
+            const auto Value = Before.readValues(Cell);
+            return llvm::any_of(Value.values(), [](const RegisterValue &Part) {
+              return Part.ValueKind == RegisterValue::Kind::SymbolicAddress;
+            });
+          },
+          true);
+    } else {
+      State.Scratch.Values.writeValues(*Address, Equal);
+    }
     State.Registers[Register] = Equal;
   }
   return llvm::Error::success();
 }
 
 void ContextFlow::transfer(const MedInstruction &Instruction,
-                           ContextState &State, MissingRegisters *Missing) {
+                           ContextState &State, MissingRegisters *Missing,
+                           bool PairwiseRanges) {
   transferTaggedMemory(Instruction, State);
   if (State.Nullable && Instruction.Op == Operation::Store) {
     for (const auto &Base : possibleValues(State.Registers[Instruction.Dst])) {
@@ -4086,7 +7874,8 @@ void ContextFlow::transfer(const MedInstruction &Instruction,
         substituteOrigin(
             {RegisterValue::Kind::StackAddress, 1, Instruction.Offset}, Entry,
             Program),
-        Instruction.Width / kBitsPerByte, {});
+        Instruction.Width / kBitsPerByte, {}, &Program,
+        CapturedAddresses.get());
   }
   if (State.Nullable && Instruction.Semantics.WritesDestination) {
     const bool Copy =
@@ -4108,7 +7897,7 @@ void ContextFlow::transfer(const MedInstruction &Instruction,
       Missing ? (*Missing)[Instruction.Src] : CallXMissingFact{};
   const CallXMissingFact Destination =
       Missing ? (*Missing)[Instruction.Dst] : CallXMissingFact{};
-  transferValues(Instruction, State);
+  transferValues(Instruction, State, PairwiseRanges);
   if (!Missing || !Instruction.Semantics.WritesDestination)
     return;
   CallXMissingFact &Why = (*Missing)[Instruction.Dst];
@@ -4288,7 +8077,10 @@ llvm::Expected<ProvenValueSet> ContextFlow::evaluateInputExpression(
       Witness.Inputs = Values;
       const auto &Instruction = *Index.find(Node.InstructionSlot);
       if (Instruction.Op == Operation::Load) {
-        if (Node.MemoryGuard) {
+        if (Node.MemoryGuard && InputMemoryGuards[*Node.MemoryGuard].Unknown) {
+          // The loaded bytes must come from the immutable program image.
+          Values = loadTypedValue(Instruction, Values, {});
+        } else if (Node.MemoryGuard) {
           const auto &Effects = InputMemoryGuards[*Node.MemoryGuard];
           const uint64_t Bytes = EntryMemory.Values.retainedByteEstimate();
           if (auto Error = retain(Bytes))
@@ -4501,13 +8293,13 @@ llvm::Error ContextFlow::instantiateTargetInputs(FunctionContext &Caller,
         Template.Result == CallXContextResult::ProvenTargetSet)
       continue;
     if (!Template.InputExpression) {
-      // At the variant limit, this actual caller can still select a complete
-      // call-free CFG path. The generic join may have lost its spill across
-      // other paths containing unknown calls. Publish only the first call's
-      // target; do not specialize the generic return or memory transfer.
-      if (!Callee.Generic || Caller.Generic ||
-          Edge.InputGeneralization !=
-              CallXInputGeneralization::SpecializationLimit)
+      // The caller can establish registers and spills locally even with
+      // unknown entry inputs. Follow the selected path to its first call
+      // when the generic callee lost the carrier at a join.
+      if (!Callee.Generic ||
+          (!Caller.Generic &&
+           Edge.InputGeneralization !=
+               CallXInputGeneralization::SpecializationLimit))
         continue;
       if (!CheckedPath) {
         auto Selected = SelectFirstCall();
@@ -4641,21 +8433,211 @@ llvm::Expected<bool> ContextFlow::call(FunctionContext &Context,
   return true;
 }
 
+std::optional<RegisterValue>
+ContextFlow::immediatePostCallTag(const MedInstruction &Call,
+                                  const ContextState &State, bool AllowWord,
+                                  unsigned &TagWidth) const {
+  // A tag loaded immediately after a call and compared before any memory
+  // write is a caller-observed return discriminator. Keep the exact loaded
+  // cell with the replay, so its payload can be selected by that guard.
+  std::array<std::optional<RegisterValue>, kRegisterCount> TagLoads{};
+  std::array<unsigned, kRegisterCount> LoadWidths{};
+  const auto Output = memoryAddress(State.Registers[1].singleton());
+  const size_t End =
+      std::min(Call.Slot + Call.SlotWidth + 4, Program.Low.Instructions.size());
+  for (size_t Slot = Call.Slot + Call.SlotWidth; Slot < End; ++Slot) {
+    const auto *I = Index.find(Slot);
+    if (!I)
+      continue;
+    if (I->Call != CallKind::None || I->Op == Operation::Store)
+      break;
+    if (I->Semantics.Terminator == TerminatorKind::ConditionalJump) {
+      if ((I->Op == Operation::Eq || I->Op == Operation::Ne) &&
+          I->Semantics.Source == OperandSourceKind::Immediate &&
+          TagLoads[I->Dst]) {
+        TagWidth = LoadWidths[I->Dst];
+        return TagLoads[I->Dst];
+      }
+      break;
+    }
+    if (I->Semantics.Terminator != TerminatorKind::None)
+      break;
+    if (!I->Semantics.WritesDestination)
+      continue;
+    TagLoads[I->Dst].reset();
+    LoadWidths[I->Dst] = 0;
+    if (I->Op != Operation::Load || I->Src < kFirstCalleeSavedRegister)
+      continue;
+    const auto Address =
+        memoryAddress(State.Registers[I->Src].singleton(), I->Offset);
+    if (I->Semantics.MemoryWidth == kBitsPerByte) {
+      TagLoads[I->Dst] = Address;
+      LoadWidths[I->Dst] = 1;
+    } else if (AllowWord &&
+               (I->Semantics.MemoryWidth == kWordBitWidth ||
+                I->Semantics.MemoryWidth == kDoubleWordBitWidth) &&
+               Output && Address &&
+               Output->ValueKind == RegisterValue::Kind::StackAddress &&
+               Address->ValueKind == Output->ValueKind &&
+               Address->Offset == Output->Offset &&
+               Address->Value >= Output->Value &&
+               Address->Value - Output->Value <=
+                   kMaxModeledScratchBytes -
+                       I->Semantics.MemoryWidth / kBitsPerByte) {
+      TagLoads[I->Dst] = Address;
+      LoadWidths[I->Dst] = I->Semantics.MemoryWidth / kBitsPerByte;
+    }
+  }
+  return std::nullopt;
+}
+
+// For the complete matched helper, the short arm runs a forward word loop
+// followed by a forward byte loop. Fold only the induction and effective
+// address arithmetic of all but the last iteration. Each actual load and
+// store still uses the ordinary transfer, in guest order even on overlap.
+// The last iteration establishes the original exit registers and branch.
+llvm::Expected<bool> ContextFlow::foldGuestCopyIterations(
+    size_t EntrySlot, const MedBlock &Block, RegisterValue Length,
+    ContextState &State, MemoryPathInstantiation &Result,
+    llvm::function_ref<llvm::Error()> RetainState) {
+  if (Length.ValueKind != RegisterValue::Kind::Constant ||
+      Length.Value >= 128 ||
+      (Program.Low.TheVersion != Version::V0 &&
+       Program.Low.TheVersion != Version::V1))
+    return false;
+  const bool Words = Block.StartSlot == EntrySlot + 12;
+  if (!Words && Block.StartSlot != EntrySlot + 22)
+    return false;
+  const unsigned Step = Words ? sizeof(uint64_t) : 1;
+  const unsigned WordCount = Length.Value / sizeof(uint64_t);
+  const unsigned First = Words ? 0 : WordCount * sizeof(uint64_t);
+  const unsigned Count = Words ? WordCount : Length.Value - First;
+  const auto Literal = [](uint64_t V) {
+    return RegisterValue{RegisterValue::Kind::Constant, V, 0};
+  };
+  if (Count < 2 || State.Registers[1].singleton() != Literal(First) ||
+      (Words && (State.Registers[4].singleton() != Literal(WordCount) ||
+                 State.Registers[5].singleton() != Literal(0))) ||
+      !boundedGuestMemcpy(EntrySlot))
+    return false;
+  const auto Dest = memoryAddress(State.Registers[6].singleton());
+  const auto Source = memoryAddress(State.Registers[2].singleton());
+  if (!Dest || !Source ||
+      !State.Scratch.Values.canModelRange(*Dest, Length.Value) ||
+      (!State.Scratch.Values.canModelRange(*Source, Length.Value) &&
+       !(Source->ValueKind == RegisterValue::Kind::Constant &&
+         Program.ExecutableImage.findRegion(Source->Value, Length.Value,
+                                            true))))
+    return false;
+
+  auto Load = *Index.find(EntrySlot + (Words ? 16 : 26));
+  auto Store = *Index.find(EntrySlot + (Words ? 17 : 27));
+  Load.Src = 2;
+  Store.Dst = 6;
+  const unsigned FinalOffset = First + (Count - 1) * Step;
+  for (unsigned Offset = First; Offset < FinalOffset; Offset += Step) {
+    Load.Offset = Store.Offset = static_cast<int16_t>(Offset);
+    if (auto Error = visit())
+      return std::move(Error);
+    addMemoryReadEffects(Result.Reads, Load, State);
+    transferTaggedMemory(Load, State);
+    transferValues(Load, State);
+    if (auto Error = RetainState())
+      return std::move(Error);
+    if (auto Error = visit())
+      return std::move(Error);
+    addMemoryAccessEffects(Result.Effects, Store, State, Store.Dst);
+    State.InputWrites.include(Result.Effects, symbolicInputs(), Program);
+    State.InputSpills.clear();
+    transferTaggedMemory(Store, State);
+    transferValues(Store, State);
+    if (auto Error = RetainState())
+      return std::move(Error);
+  }
+  const auto SetCounter = [&](unsigned R, unsigned Value) -> llvm::Error {
+    if (auto Error = visit())
+      return Error;
+    auto Move = *Index.find(EntrySlot + 10);
+    Move.Dst = R;
+    Move.Immediate = Value;
+    transferTaggedMemory(Move, State);
+    transferValues(Move, State);
+    return RetainState();
+  };
+  if (auto Error = SetCounter(1, FinalOffset))
+    return std::move(Error);
+  if (Words)
+    if (auto Error = SetCounter(5, Count - 1))
+      return std::move(Error);
+  Result.Stores += Count - 1;
+  Result.Instructions += (Count - 1) * (Words ? 9 : 8);
+  return true;
+}
+
 /// Replay a caller-selected memory path using the canonical load/store owner.
-/// Fixed scalar-cell graphs are acyclic and reject syscalls; transfer paths
-/// may complete counted copy loops. This creates no cached specialization.
+/// Fixed scalar-cell replay rejects returning syscalls and unproved cycles;
+/// checked completed-array paths can traverse bounded cursor and count loops.
+/// Transfer paths may complete counted copy loops. This creates no published
+/// specialization.
 /// Scalar branches join every reachable return; transfer paths still require
 /// known successors. Opaque calls and unproven cycles establish no result.
 llvm::Expected<std::optional<ContextFlow::MemoryPathInstantiation>>
 ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
                                    const ContextState &Input, bool FixedMemory,
-                                   CaptureBinding Bind) {
+                                   CaptureBinding Bind, size_t BindSlot,
+                                   std::optional<RegisterValue> WatchedTag,
+                                   unsigned WatchedTagWidth,
+                                   bool PreserveOlderCallerCells) {
   const size_t EntrySlot = Program.Med.Blocks[Entry].StartSlot;
   if (ActiveEntries.contains(EntrySlot) ||
-      ActiveEntries.size() >= Program.Config.MaxCallDepth - 1)
+      ActiveEntries.size() >= Program.Config.MaxCallDepth - 1) {
     return std::optional<MemoryPathInstantiation>{};
-  if (!FixedMemory && !maximumCopyLength(Input.Registers[3]))
+  }
+  if (!FixedMemory && !maximumCopyLength(Input.Registers[3])) {
     return std::optional<MemoryPathInstantiation>{};
+  }
+  llvm::FoldingSetNodeID ReplayKey;
+  profileInput(ReplayKey, Entry, false, Input);
+  ReplayKey.AddInteger(BindSlot);
+  ReplayKey.AddBoolean(FixedMemory);
+  ReplayKey.AddBoolean(PreserveOlderCallerCells);
+  ReplayKey.AddBoolean(WatchedTag.has_value());
+  if (WatchedTag) {
+    ReplayKey.AddInteger(static_cast<unsigned>(WatchedTag->ValueKind));
+    ReplayKey.AddInteger(WatchedTag->Value);
+    ReplayKey.AddInteger(WatchedTag->Offset);
+  }
+  ReplayKey.AddInteger(WatchedTagWidth);
+  const auto CacheKey = std::pair(Owner.ID, ReplayKey.ComputeHash());
+  const auto [FirstCached, LastCached] =
+      CompletedMemoryPaths.equal_range(CacheKey);
+  for (auto It = FirstCached; It != LastCached; ++It) {
+    const auto &Cached = It->second;
+    if (Cached.Entry == Entry && Cached.BindSlot == BindSlot &&
+        Cached.FixedMemory == FixedMemory && Cached.WatchedTag == WatchedTag &&
+        Cached.PreserveOlderCallerCells == PreserveOlderCallerCells &&
+        Cached.WatchedTagWidth == WatchedTagWidth && Cached.Input == Input) {
+      return std::optional<MemoryPathInstantiation>(Cached.Result);
+    }
+  }
+  const auto RememberPath = [&](const MemoryPathInstantiation &Path) {
+    if (PreserveOlderCallerCells)
+      return;
+    const uint64_t Bytes =
+        stateBytes(Input) + stateBytes(Path.Output) +
+        sizeof(decltype(CompletedMemoryPaths)::value_type) +
+        4 * sizeof(void *) +
+        (Path.Effects.Writes.capacity() + Path.Reads.Writes.capacity()) *
+            sizeof(MemoryWrite);
+    if (Bytes > kCallXContextRetainedByteBudget - RetainedBytes)
+      return;
+    CompletedMemoryPaths.emplace(
+        CacheKey,
+        CachedMemoryPath{Entry, BindSlot, FixedMemory, PreserveOlderCallerCells,
+                         WatchedTag, WatchedTagWidth, Input, Path, Bytes});
+    RetainedBytes += Bytes;
+    PeakRetainedBytes = std::max(PeakRetainedBytes, RetainedBytes);
+  };
   const ProvenValueSet *Alternatives = nullptr;
   std::optional<unsigned> AlternativeRegister;
   std::optional<MemoryWrite> AlternativeCell;
@@ -4710,8 +8692,9 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
             AlternativeCell->Address, Value,
             static_cast<unsigned>(AlternativeCell->Size));
       }
-      auto Path =
-          instantiateMemoryPath(Owner, Entry, Alternative, FixedMemory, Bind);
+      auto Path = instantiateMemoryPath(
+          Owner, Entry, Alternative, FixedMemory, Bind, BindSlot, WatchedTag,
+          WatchedTagWidth, PreserveOlderCallerCells);
       if (!Path)
         return Path.takeError();
       if (!*Path)
@@ -4724,11 +8707,15 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
       const auto ReleasePath =
           llvm::scope_exit([&] { RetainedBytes -= PathBytes; });
       if (Joined) {
-        // The syscall witness describes one actual copy size and location.
-        // Do not invent one when the proven cases execute different syscalls.
+        // Publish an exact witness only when every input alternative executes
+        // the same copy. The joined state and effects still cover alternatives
+        // with different copies or no copy.
         if (Joined->CopySlot != (**Path).CopySlot ||
-            Joined->CopySize != (**Path).CopySize)
-          return std::optional<MemoryPathInstantiation>{};
+            Joined->CopySize != (**Path).CopySize) {
+          Joined->CopySlot.reset();
+          Joined->CopySize = 0;
+        }
+        Joined->MayCopy |= (**Path).MayCopy;
         if (auto Error = joinStates(Joined->Output, (**Path).Output))
           return std::move(Error);
         Joined->Effects.include((**Path).Effects, symbolicInputs(), Program);
@@ -4749,6 +8736,8 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
       }
       JoinedBytes = Bytes;
     }
+    if (Joined)
+      RememberPath(*Joined);
     return Joined;
   }
   const auto HasRange = [](const ProvenValueSet &Values) {
@@ -4758,7 +8747,57 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
     });
   };
   bool UnknownRead = false;
-  bool MergeScalarBranches = false;
+  // A completed-array proof must cover every reachable returning arm even
+  // when a stack load used by a branch has no tracked scalar cell. A transfer
+  // path can use the same join only if its local CFG is acyclic. A copy on
+  // any path remains visible to later nested-call and syscall checks.
+  bool MergeScalarBranches = FixedMemory && Input.CompletedPrefix.has_value();
+  const bool MergeTransferBranches = [&] {
+    if (FixedMemory || !Input.CompletedPrefix)
+      return false;
+    if (const auto Found = ForwardOnlyMemoryPaths.find(Entry);
+        Found != ForwardOnlyMemoryPaths.end()) {
+      return Found->second;
+    }
+    bool ForwardOnly = true;
+    std::set<size_t> SeenBlocks;
+    std::vector<size_t> PendingBlocks{Entry};
+    while (!PendingBlocks.empty() && ForwardOnly) {
+      const size_t Current = PendingBlocks.back();
+      PendingBlocks.pop_back();
+      if (!SeenBlocks.insert(Current).second)
+        continue;
+      for (size_t E = Offsets[Current]; E < Offsets[Current + 1]; ++E) {
+        const size_t Next = Successors[E];
+        if (BlockOrder[Next] <= BlockOrder[Current]) {
+          ForwardOnly = false;
+          break;
+        }
+        PendingBlocks.push_back(Next);
+      }
+    }
+    ForwardOnlyMemoryPaths.emplace(Entry, ForwardOnly);
+    return ForwardOnly;
+  }();
+  MergeScalarBranches |= MergeTransferBranches;
+  std::optional<RegisterValue> ReplayTagAddress;
+  unsigned ReplayTagWidth = 0;
+  if (MergeTransferBranches ||
+      (FixedMemory && Input.CompletedPrefix && MergeScalarBranches)) {
+    const auto &Generic = *GenericContexts.at(Entry);
+    if (Generic.TaggedReturn && Generic.TaggedReturn->Address.ValueKind !=
+                                    RegisterValue::Kind::SymbolicAddress) {
+      ReplayTagAddress =
+          memoryAddress(substituteOrigins(Generic.TaggedReturn->Address,
+                                          Input.Registers, Program)
+                            .singleton());
+      ReplayTagWidth = Generic.TaggedReturn->Width;
+    }
+  }
+  if (WatchedTag && Input.CompletedPrefix && MergeScalarBranches) {
+    ReplayTagAddress = WatchedTag;
+    ReplayTagWidth = WatchedTagWidth;
+  }
   if (FixedMemory) {
     for (unsigned R = 0; R < kRegisterCount; ++R)
       MergeScalarBranches |= (InputRegisters[Entry] & registerBit(R)) &&
@@ -4781,16 +8820,61 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
   if (auto Error = retain(StateBytes))
     return std::move(Error);
   uint64_t SeenBytes = 0, PendingBytes = 0, ReturnBytes = 0;
+  uint64_t ReplayTaggedBytes = 0;
   const auto Release = llvm::scope_exit([&] {
-    RetainedBytes -= StateBytes + SeenBytes + PendingBytes + ReturnBytes;
+    RetainedBytes -=
+        StateBytes + SeenBytes + PendingBytes + ReturnBytes + ReplayTaggedBytes;
   });
   ActiveEntries.insert(EntrySlot);
   const auto Leave = llvm::scope_exit([&] { ActiveEntries.erase(EntrySlot); });
   MemoryPathInstantiation Result;
   Result.Output = Input;
   auto &State = Result.Output;
+  if (Options.AssumeZeroHeapWord && State.CompletedPrefix &&
+      State.Scratch.Values.size() >=
+          3 * kMaxModeledScratchBytes / (4 * sizeof(uint64_t))) {
+    llvm::SmallVector<RegisterValue, 16> HeldPointers;
+    for (unsigned R = 0; R < kFramePointerRegister; ++R)
+      for (const auto &Value : Input.Registers[R].values())
+        if (Value.ValueKind == RegisterValue::Kind::SymbolicAddress)
+          HeldPointers.push_back(Value);
+    llvm::SmallVector<RegisterValue, 16> NearbyCells;
+    State.Scratch.Values.visitScalarCells(
+        [&](const RegisterValue &Cell, unsigned, const ProvenValueSet &) {
+          if (Cell.ValueKind != RegisterValue::Kind::SymbolicAddress)
+            return;
+          for (const auto &Pointer : HeldPointers) {
+            int64_t Delta;
+            if (Cell.Value == Pointer.Value &&
+                !llvm::SubOverflow(Cell.Offset, Pointer.Offset, Delta) &&
+                Delta >= -static_cast<int64_t>(sizeof(uint64_t)) &&
+                Delta <= 4 * static_cast<int64_t>(sizeof(uint64_t))) {
+              NearbyCells.push_back(Cell);
+              break;
+            }
+          }
+        });
+    State.Scratch.Values.preferCells(NearbyCells);
+  }
+  if (State.CompletedPrefix && State.CompletedPrefix->HeapBelowArray) {
+    // A completed nonempty array keeps the live cursor between the heap
+    // header and the array. Re-establish that relational fact as a scalar
+    // bound when a caller join retained the prefix but widened the word.
+    constexpr UnsignedValueRange Bound{kHeapStart + sizeof(uint64_t),
+                                       CheckedHeapTop - 48};
+    auto &Memory = State.Scratch.Values;
+    const auto &Old = Memory.readValues(kHeapStart);
+    if (Old.unknown() || !llvm::all_of(Old.values(), [&](RegisterValue V) {
+          const auto R = Memory.valueRange(V);
+          return R && Bound.Lower <= R->Lower && R->Upper <= Bound.Upper;
+        }))
+      Memory.writeValues(kHeapStart, unsignedRangeValue(Bound));
+  }
   State.Predicate.reset();
   State.NonzeroRegisters = 0;
+  State.Tagged.reset();
+  State.CertifiedArrayAllocation.reset();
+  State.CheckedIndex.reset();
   // This matched replay uses the caller's current memory. Its canonical stores
   // update nonzero cells just like concrete cells, including across nested
   // calls.
@@ -4811,7 +8895,6 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
   State.InputExpressions = {};
   if (FixedMemory) {
     State.Nullable.reset();
-    State.Tagged.reset();
   }
   pushAbstractFrame(State, Program);
   pushAbstractFrame(State.Origins, Program);
@@ -4842,13 +8925,182 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
   // paths separate until return: joining a saved borrow flag before testing
   // it would discard the result bound proved on the corresponding edge.
   // This is uncached work charged to the existing visit and memory budgets.
-  using PendingKey = std::tuple<size_t, size_t, size_t>;
+  // A transfer witness belongs to one path until every returning path has
+  // reached the join. Keeping it in the pending key also prevents a path
+  // without the copy from merging into a path that executed it.
+  using CountedPathCounters =
+      std::array<uint16_t, kCallXContextValueAlternatives>;
+  using PendingPathKey = std::pair<size_t, CountedPathCounters>;
+  using PendingKey =
+      std::tuple<size_t, size_t, PendingPathKey, std::optional<size_t>,
+                 uint64_t, bool, bool, size_t, std::optional<uint64_t>>;
   std::map<PendingKey, ContextState> Pending;
   size_t NextPath = 0;
+  size_t CapturedObjectPath = 0;
+  std::optional<size_t> PathCopySlot;
+  uint64_t PathCopySize = 0;
+  bool PathMayCopy = false;
+  bool PathHasStore = false;
+  using CopyWitness = std::pair<std::optional<size_t>, uint64_t>;
+  std::optional<CopyWitness> ReturnedCopy;
+  bool UniformReturnedCopy = true;
+  bool ReturnedMayCopy = false;
   constexpr uint64_t PendingOverhead = sizeof(decltype(Pending)::value_type) -
                                        sizeof(ContextState) +
                                        4 * sizeof(void *);
   std::optional<ContextState> Returned;
+  std::optional<TaggedMemory> ReplayTagged;
+  const auto AddInheritedTagCase = [&](TaggedMemoryCase Case) -> llvm::Error {
+    if (!ReplayTagged)
+      ReplayTagged = TaggedMemory{*ReplayTagAddress, ReplayTagWidth, 0, {}, {}};
+    auto Existing = llvm::find_if(ReplayTagged->Cases, [&](const auto &Other) {
+      return Other.Tags == Case.Tags;
+    });
+    if (Existing != ReplayTagged->Cases.end()) {
+      joinDefinedObjectFields(Existing->Values, Existing->DefinedCaptures,
+                              Case.Values, Case.DefinedCaptures);
+      Existing->Postconditions.meet(Case.Postconditions);
+      meetTaggedBorrowCells(*Existing, Case);
+      for (uint64_t Capture : Case.DefinedCaptures) {
+        auto &Captures = Existing->DefinedCaptures;
+        const auto Position =
+            std::lower_bound(Captures.begin(), Captures.end(), Capture);
+        if (Position == Captures.end() || *Position != Capture)
+          Captures.insert(Position, Capture);
+      }
+    } else if (ReplayTagged->Cases.size() < kCallXContextValueAlternatives) {
+      ReplayTagged->Cases.push_back(std::move(Case));
+    } else {
+      ReplayTagAddress.reset();
+      ReplayTagged.reset();
+      RetainedBytes -= ReplayTaggedBytes;
+      ReplayTaggedBytes = 0;
+      return llvm::Error::success();
+    }
+    const uint64_t Bytes = ReplayTagged->retainedByteEstimate();
+    if (Bytes > ReplayTaggedBytes) {
+      if (auto Error = retain(Bytes - ReplayTaggedBytes))
+        return Error;
+    } else {
+      RetainedBytes -= ReplayTaggedBytes - Bytes;
+    }
+    ReplayTaggedBytes = Bytes;
+    return llvm::Error::success();
+  };
+  const auto CollectReplayTag = [&](const ContextState &Path) -> llvm::Error {
+    if (!ReplayTagAddress)
+      return llvm::Error::success();
+
+    const auto Tags =
+        Path.Scratch.Values.readValues(*ReplayTagAddress, ReplayTagWidth);
+    // An exact tag at this exit selects the current scalar state. Stores made
+    // after an inherited tagged call invalidate its saved payload cases, while
+    // the scalar state already contains their final values on this path.
+    if (Tags.singleton().ValueKind != RegisterValue::Kind::Constant &&
+        Path.Tagged && Path.Tagged->Address == *ReplayTagAddress &&
+        Path.Tagged->Width == ReplayTagWidth) {
+      const auto MayShareTag = [&](const ProvenValueSet &Candidate) {
+        if (Tags.unknown() || Candidate.unknown())
+          return true;
+        return llvm::any_of(Candidate.values(), [&](const RegisterValue &Left) {
+          return llvm::any_of(Tags.values(), [&](const RegisterValue &Right) {
+            const auto A = unsignedValueRange(Left);
+            const auto B = unsignedValueRange(Right);
+            return !A || !B || (A->Lower <= B->Upper && B->Lower <= A->Upper);
+          });
+        });
+      };
+      bool Inherited = false;
+      for (const auto &Case : Path.Tagged->Cases) {
+        if (!MayShareTag(Case.Tags))
+          continue;
+        if (auto Error = AddInheritedTagCase(Case))
+          return Error;
+        Inherited = true;
+        if (!ReplayTagAddress)
+          break;
+      }
+      if (Inherited)
+        return llvm::Error::success();
+    }
+    if (Tags.unknown() || Tags.values().empty() ||
+        llvm::any_of(Tags.values(), [](const RegisterValue &Value) {
+          const auto Range = unsignedValueRange(Value);
+          return !Range || Range->Lower > Range->Upper;
+        })) {
+      ReplayTagAddress.reset();
+      ReplayTagged.reset();
+      RetainedBytes -= ReplayTaggedBytes;
+      ReplayTaggedBytes = 0;
+      return llvm::Error::success();
+    }
+    if (!ReplayTagged)
+      ReplayTagged = TaggedMemory{*ReplayTagAddress, ReplayTagWidth, 0, {}, {}};
+    TaggedMemoryCase Case;
+    Case.Tags = Tags;
+    Case.Values = Path.Scratch.Values;
+    collectTaggedBorrowCells(Case, Path.CompletedPrefix, Path.Scratch.Values,
+                             Input.Registers[1].singleton(), Coordinates);
+    Case.DefinedCaptures = Path.DefinedCaptures;
+    auto Existing = llvm::find_if(ReplayTagged->Cases, [&](const auto &Other) {
+      return Other.Tags == Case.Tags;
+    });
+    if (Existing != ReplayTagged->Cases.end()) {
+      joinDefinedObjectFields(Existing->Values, Existing->DefinedCaptures,
+                              Case.Values, Case.DefinedCaptures);
+      meetTaggedBorrowCells(*Existing, Case);
+      for (uint64_t Capture : Case.DefinedCaptures) {
+        auto &Captures = Existing->DefinedCaptures;
+        const auto Position =
+            std::lower_bound(Captures.begin(), Captures.end(), Capture);
+        if (Position == Captures.end() || *Position != Capture)
+          Captures.insert(Position, Capture);
+      }
+    } else if (ReplayTagged->Cases.size() < kCallXContextValueAlternatives) {
+      ReplayTagged->Cases.push_back(std::move(Case));
+    } else {
+      ReplayTagAddress.reset();
+      ReplayTagged.reset();
+      RetainedBytes -= ReplayTaggedBytes;
+      ReplayTaggedBytes = 0;
+      return llvm::Error::success();
+    }
+    const uint64_t Bytes = ReplayTagged->retainedByteEstimate();
+    if (Bytes > ReplayTaggedBytes) {
+      if (auto Error = retain(Bytes - ReplayTaggedBytes))
+        return Error;
+    } else {
+      RetainedBytes -= ReplayTaggedBytes - Bytes;
+    }
+    ReplayTaggedBytes = Bytes;
+    return llvm::Error::success();
+  };
+  struct BoundedProduct {
+    size_t Slot;
+    unsigned Register;
+    uint64_t Step;
+    UnsignedValueRange Count;
+  };
+  struct StridedEnd {
+    uint64_t Capture;
+    int64_t EndOffset;
+    RegisterValue Base;
+    uint64_t Step;
+    uint64_t Maximum;
+  };
+  std::array<StridedEnd, kCallXContextValueAlternatives> StridedEnds{};
+  size_t StridedEndCount = 0;
+  struct CountedLoop {
+    size_t HeaderSlot;
+    size_t LatchSlot;
+    unsigned CounterRegister;
+  };
+  std::array<CountedLoop, kCallXContextValueAlternatives> CountedLoops{};
+  size_t CountedLoopCount = 0;
+  const uint64_t ReplayStartVisits = Visits;
+  constexpr uint64_t LoopReplayVisitBudget =
+      kCallXContextInstructionVisitBudget / 64;
+  bool ReplayedBackedge = false;
   size_t BlockID = Entry;
   while (true) {
     if (!MergeScalarBranches) {
@@ -4868,23 +9120,105 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
         return std::optional<MemoryPathInstantiation>{};
     }
     const auto &Block = Program.Med.Blocks[BlockID];
+    if (!FixedMemory) {
+      auto Folded = foldGuestCopyIterations(EntrySlot, Block, Requested, State,
+                                            Result, RetainState);
+      if (!Folded)
+        return Folded.takeError();
+      PathHasStore |= *Folded;
+    }
     const MedInstruction *Last = nullptr;
     bool ReturnedThisBlock = false;
+    std::optional<BoundedProduct> Product;
     for (size_t Slot = Block.StartSlot; Slot < Block.EndSlot; ++Slot) {
       const auto *Instruction = Index.find(Slot);
       if (!Instruction)
         continue;
+      // A loop replay remains an all-path proof. If its worklist does not
+      // drain promptly, discard it without publishing a partial result.
+      if (ReplayedBackedge &&
+          Visits - ReplayStartVisits >= LoopReplayVisitBudget)
+        return std::optional<MemoryPathInstantiation>{};
       if (auto Error = visit())
         return std::move(Error);
       // Every nested state keeps origins in the original caller's frame.
       // Recover a loaded frame pointer using the same owner as normal replay.
       refineOrigins(Owner, State);
+      if (FixedMemory && State.CompletedPrefix && BlockID == Entry &&
+          Instruction->Op == Operation::Store &&
+          Instruction->Form == OperandForm::StoreReg &&
+          Instruction->Width == kDoubleWordBitWidth &&
+          Instruction->Dst == kFramePointerRegister &&
+          Instruction->Src >= kFirstArgumentRegister &&
+          Instruction->Src < kFirstArgumentRegister + kArgumentRegisterCount &&
+          !State.Registers[Instruction->Src].unknown() &&
+          llvm::all_of(
+              State.Registers[Instruction->Src].values(),
+              [](const RegisterValue &Value) {
+                return Value.ValueKind == RegisterValue::Kind::StackAddress ||
+                       Value.ValueKind == RegisterValue::Kind::SymbolicAddress;
+              })) {
+        const auto Cell =
+            memoryAddress(State.Registers[kFramePointerRegister].singleton(),
+                          Instruction->Offset);
+        if (Cell && State.Scratch.Values.canModelRange(*Cell, sizeof(uint64_t)))
+          // Preserve a proved caller pointer spilled in the entry prologue
+          // across a later counted loop's finite scalar-cell eviction.
+          State.Scratch.Values.preferCells({*Cell});
+      }
+      if (FixedMemory && State.CompletedPrefix && MergeScalarBranches &&
+          Instruction->Op == Operation::Mul &&
+          Instruction->Form == OperandForm::DstImm &&
+          Instruction->Width == kDoubleWordBitWidth) {
+        const uint64_t Step = normalizeImmediate(
+            Instruction->Immediate, Instruction->Semantics.Immediate);
+        const auto Count = State.Scratch.Values.valueRange(
+            State.Registers[Instruction->Dst].singleton());
+        // An exact count also needs the relational end when the base is a
+        // bounded capture: its numeric interval alone cannot rank the loop.
+        if (Step && Count && Count->Upper != 0 &&
+            Count->Lower <= Count->Upper &&
+            Count->Upper <= kMaxInstructionAccountCount &&
+            Count->Upper <= UINT64_MAX / Step)
+          Product = BoundedProduct{Slot, Instruction->Dst, Step, *Count};
+        else
+          Product.reset();
+      }
+      std::optional<std::pair<RegisterValue, BoundedProduct>> Sum;
+      if (Product && Product->Slot + 2 == Slot &&
+          Instruction->Op == Operation::Add &&
+          Instruction->Form == OperandForm::DstSrc &&
+          Instruction->Width == kDoubleWordBitWidth &&
+          Instruction->Src == Product->Register) {
+        const auto *Copy = Index.find(Slot - 1);
+        if (Copy && Copy->Op == Operation::Mov &&
+            Copy->Form == OperandForm::DstSrc &&
+            Copy->Width == kDoubleWordBitWidth &&
+            Copy->Dst == Instruction->Dst && Copy->Src != Product->Register) {
+          const auto Base = State.Registers[Instruction->Dst].singleton();
+          // Keep the exact signed base displacement. The value-range and
+          // captured-difference proofs below both account for it.
+          if (Base.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+              State.Registers[Copy->Src].singleton() == Base)
+            Sum = std::pair{Base, *Product};
+        }
+      }
       ++Result.Instructions;
       Last = Instruction;
+      if (Options.AssumeNeverReturningSyscalls &&
+          Instruction->Call == CallKind::Syscall && Instruction->Syscall &&
+          Instruction->Syscall->ReturnKind == SyscallReturnKind::Never) {
+        if (!MergeScalarBranches)
+          return std::optional<MemoryPathInstantiation>{};
+        ReturnedThisBlock = true;
+        break;
+      }
+
       if (Instruction->Op == Operation::Exit) {
+
         // An empty path is useful for a zero-length nested copy, but still
         // needs an actual matched return; a zero argument alone proves nothing.
-        if (!FixedMemory && !Result.CopySlot && !Result.Stores &&
+        if (!FixedMemory && !PathMayCopy && !PathHasStore &&
             Requested.Value != 0)
           return std::optional<MemoryPathInstantiation>{};
         for (unsigned R = kFirstCalleeSavedRegister; R < kRegisterCount; ++R) {
@@ -4892,14 +9226,30 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
           State.Origins[R] = Input.Origins[R];
           State.InputExpressions[R] = Input.InputExpressions[R];
         }
+        if (State.CompletedPrefix)
+          State.CompletedPrefix->forgetRegisters(AllRegisters);
+        State.CheckedIndex.reset();
+        State.CertifiedArrayAllocation.reset();
+        State.ValidatedAccountCountCarriers = 0;
+        State.ValidatedArraySizeCarriers = 0;
         State.Predicate.reset();
         State.NonzeroRegisters = 0;
+        if (ReplayTagAddress)
+          if (auto Error = CollectReplayTag(State))
+            return std::move(Error);
         if (auto Error = RetainState())
           return std::move(Error);
         if (MergeScalarBranches) {
+          const CopyWitness Witness{PathCopySlot, PathCopySize};
+          if (ReturnedCopy && *ReturnedCopy != Witness)
+            UniformReturnedCopy = false;
+          else if (!ReturnedCopy)
+            ReturnedCopy = Witness;
+          ReturnedMayCopy |= PathMayCopy;
           if (Returned) {
             if (auto Error = joinStates(*Returned, State))
               return std::move(Error);
+
           } else {
             if (auto Error = retain(stateBytes(State)))
               return std::move(Error);
@@ -4917,20 +9267,40 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
           ReturnedThisBlock = true;
           break;
         }
+        Result.CopySlot = PathCopySlot;
+        Result.CopySize = PathCopySize;
+        Result.MayCopy = PathMayCopy;
+        RememberPath(Result);
         return std::optional<MemoryPathInstantiation>(std::move(Result));
       }
-      if (Instruction->Call == CallKind::Internal) {
-        if (!Instruction->CallTarget ||
-            hasRegisteredLegacyRuntime(*Instruction))
+      std::optional<size_t> ResolvedTarget = Instruction->CallTarget;
+      if (Instruction->Call == CallKind::Indirect) {
+        ResolvedTarget.reset();
+        const auto Target =
+            State.Registers[Instruction->CallRegister].singleton();
+        if (Target.ValueKind == RegisterValue::Kind::Constant)
+          ResolvedTarget = rawTargetSlot(Target.Value);
+      }
+      if (Instruction->Call == CallKind::Internal ||
+          (Instruction->Call == CallKind::Indirect && ResolvedTarget)) {
+        if (!ResolvedTarget || hasRegisteredLegacyRuntime(*Instruction))
           return std::optional<MemoryPathInstantiation>{};
-        const auto ChildEntry = ByEntry.find(*Instruction->CallTarget);
-        if (ChildEntry == ByEntry.end() ||
-            !Index.find(*Instruction->CallTarget))
+        const auto ChildEntry = ByEntry.find(*ResolvedTarget);
+        if (ChildEntry == ByEntry.end() || !Index.find(*ResolvedTarget))
           return std::optional<MemoryPathInstantiation>{};
         const auto Generic = GenericContexts.find(ChildEntry->second);
-        if (Generic == GenericContexts.end() || !Generic->second->Complete ||
-            (!FixedMemory && !Generic->second->HasMemoryTransfer))
+        if (Generic == GenericContexts.end() || !Generic->second->Complete) {
           return std::optional<MemoryPathInstantiation>{};
+        }
+        // This call cannot reach a guest return on any path. A scalar replay
+        // may have other pending branches that do return, so discard only the
+        // current path rather than rejecting the entire joined replay.
+        if (!MayReturnFromBlock[ChildEntry->second]) {
+          if (!MergeScalarBranches)
+            return std::optional<MemoryPathInstantiation>{};
+          ReturnedThisBlock = true;
+          break;
+        }
         const auto BindChild =
             [&](RegisterValue Value) -> llvm::Expected<RegisterValue> {
           auto Local =
@@ -4938,28 +9308,616 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
                              Value.Value, (*CapturedAddresses)[Value.Value]);
           if (!Local)
             return Local.takeError();
-          return Bind(*Local);
+          auto Bound = Bind(*Local);
+          return Bound;
         };
-        auto Child = instantiateMemoryPath(Owner, ChildEntry->second, State,
-                                           FixedMemory, BindChild);
+        // An already bounded copy can be replayed by the transfer owner,
+        // even when the outer path also joins scalar memory branches.
+        const bool ChildFixedMemory = !Generic->second->HasMemoryTransfer ||
+                                      !maximumCopyLength(State.Registers[3]);
+        const bool MatchedBump = Options.AssumeZeroHeapWord &&
+                                 checkedHeapBumpAllocator(*ResolvedTarget) &&
+                                 State.CompletedPrefix &&
+                                 State.CompletedPrefix->HeapBelowArray;
+        const auto CountedRequest =
+            [&]() -> std::optional<std::pair<unsigned, uint64_t>> {
+          const size_t CallSlot = Instruction->Slot;
+          if (!MatchedBump || CallSlot < 5 || BlockID == 0 ||
+              BlockID == Entry || Block.StartSlot != CallSlot - 2 ||
+              PredecessorCounts[BlockID] != 1)
+            return std::nullopt;
+          const auto &Predecessor = Program.Med.Blocks[BlockID - 1];
+          if (Predecessor.EndSlot != Block.StartSlot ||
+              Predecessor.StartSlot > CallSlot - 5 ||
+              !llvm::is_contained(
+                  llvm::ArrayRef<size_t>(Successors)
+                      .slice(Offsets[BlockID - 1],
+                             Offsets[BlockID] - Offsets[BlockID - 1]),
+                  BlockID))
+            return std::nullopt;
+          const auto *CountCopy = Index.find(CallSlot - 5);
+          const auto *Scale = Index.find(CallSlot - 4);
+          const auto *ZeroGuard = Index.find(CallSlot - 3);
+          const auto *RequestCopy = Index.find(CallSlot - 2);
+          const auto *OtherArgument = Index.find(CallSlot - 1);
+          if (!CountCopy || !Scale || !ZeroGuard || !RequestCopy ||
+              !OtherArgument || CountCopy->Op != Operation::Mov ||
+              CountCopy->Form != OperandForm::DstSrc ||
+              CountCopy->Width != kDoubleWordBitWidth ||
+              Scale->Op != Operation::Mul ||
+              Scale->Form != OperandForm::DstImm ||
+              Scale->Width != kDoubleWordBitWidth ||
+              Scale->Dst != CountCopy->Dst || ZeroGuard->Op != Operation::Eq ||
+              ZeroGuard->Width != kDoubleWordBitWidth ||
+              ZeroGuard->Semantics.Source != OperandSourceKind::Immediate ||
+              ZeroGuard->Dst != CountCopy->Dst ||
+              normalizeImmediate(ZeroGuard->Immediate,
+                                 ZeroGuard->Semantics.Immediate) != 0 ||
+              !ZeroGuard->BranchTarget ||
+              *ZeroGuard->BranchTarget == Block.StartSlot ||
+              RequestCopy->Op != Operation::Mov ||
+              RequestCopy->Form != OperandForm::DstSrc ||
+              RequestCopy->Width != kDoubleWordBitWidth ||
+              RequestCopy->Dst != 1 || RequestCopy->Src != CountCopy->Dst ||
+              OtherArgument->Op != Operation::Mov ||
+              OtherArgument->Width != kDoubleWordBitWidth ||
+              (OtherArgument->Form != OperandForm::DstSrc &&
+               OtherArgument->Form != OperandForm::DstImm) ||
+              OtherArgument->Dst != 2)
+            return std::nullopt;
+          const unsigned Carrier = CountCopy->Dst;
+          const unsigned CountRegister = CountCopy->Src;
+          if (Carrier < kFirstCalleeSavedRegister ||
+              Carrier >= kFramePointerRegister ||
+              CountRegister < kFirstCalleeSavedRegister ||
+              CountRegister >= kFramePointerRegister ||
+              CountRegister == Carrier ||
+              State.Registers[1] != State.Registers[Carrier])
+            return std::nullopt;
+          const uint64_t Stride =
+              normalizeImmediate(Scale->Immediate, Scale->Semantics.Immediate);
+          const auto Count = State.Scratch.Values.valueRange(
+              State.Registers[CountRegister].singleton());
+          if (!Stride || !Count || Count->Lower == 0 ||
+              Count->Upper > kMaxInstructionAccountCount ||
+              Count->Upper > CheckedHeapBytes / Stride)
+            return std::nullopt;
+          return std::pair{Carrier, Stride};
+        }();
+        if (MatchedBump)
+          State.CompletedPrefix->rememberMarkedRecordCells();
+        std::optional<uint64_t> MinimumRequest;
+        if (MatchedBump && !State.Registers[1].unknown()) {
+          for (const auto &Request : State.Registers[1].values()) {
+            const auto Range = State.Scratch.Values.valueRange(Request);
+            if (!Range || Range->Lower == 0) {
+              MinimumRequest.reset();
+              break;
+            }
+            MinimumRequest =
+                std::min(MinimumRequest.value_or(Range->Lower), Range->Lower);
+          }
+        }
+        unsigned ChildWatchWidth = 1;
+        const bool CertifiedRecordResult =
+            State.CompletedPrefix && State.CompletedPrefix->Iterator &&
+            State.CompletedPrefix->Iterator->CurrentRecordRegisters;
+        const bool CheckedHeapArray =
+            State.CompletedPrefix && State.CompletedPrefix->HeapBelowArray &&
+            State.CompletedPrefix->NonemptyOriginalCount &&
+            State.CompletedPrefix->Cells
+                    .readValues(State.CompletedPrefix->ArraySource)
+                    .singleton() ==
+                RegisterValue{RegisterValue::Kind::Constant, 1, 0} &&
+            State.CompletedPrefix->Cells
+                    .readValues(State.CompletedPrefix->countCell())
+                    .singleton() ==
+                RegisterValue{RegisterValue::Kind::Constant, 2, 0};
+        auto ChildWatch = immediatePostCallTag(
+            *Instruction, State, CertifiedRecordResult || CheckedHeapArray,
+            ChildWatchWidth);
+        if (!ChildWatch && WatchedTag) {
+          const auto First = memoryAddress(State.Registers[1].singleton(), 0);
+          const auto Watch = memoryAddress(*WatchedTag, 0);
+          const bool SameObject =
+              First && Watch && First->ValueKind == Watch->ValueKind &&
+              ((First->ValueKind == RegisterValue::Kind::SymbolicAddress &&
+                First->Value == Watch->Value &&
+                static_cast<uint64_t>(Watch->Offset) -
+                        static_cast<uint64_t>(First->Offset) <=
+                    kMaxModeledScratchBytes) ||
+               (First->ValueKind != RegisterValue::Kind::SymbolicAddress &&
+                First->Offset == 0 && Watch->Offset == 0 &&
+                Watch->Value - First->Value <= kMaxModeledScratchBytes));
+          if (SameObject) {
+            ChildWatch = WatchedTag;
+            ChildWatchWidth = WatchedTagWidth;
+          }
+        }
+        const auto EarlierPointerAllocations =
+            MatchedBump && State.CompletedPrefix
+                ? State.CompletedPrefix->pointerBearingAllocations(
+                      State.Scratch.Values)
+                : std::vector<std::pair<uint64_t, int64_t>>{};
+        const auto HeapCursorBeforeChild =
+            State.Scratch.Values.readValues(kHeapStart).singleton();
+        auto Child = instantiateMemoryPath(
+            Owner, ChildEntry->second, State, ChildFixedMemory, BindChild,
+            Instruction->Slot, ChildWatch, ChildWatchWidth,
+            PreserveOlderCallerCells);
+
+        const auto CheckedAllocatedCopy = [&] {
+          const size_t CallSlot = Instruction->Slot;
+          if (!Options.AssumeZeroHeapWord || !State.CompletedPrefix ||
+              !State.CompletedPrefix->HeapBelowArray || CallSlot < 23 ||
+              !boundedGuestMemcpy(*ResolvedTarget) ||
+              Block.StartSlot != CallSlot - 2)
+            return false;
+          const auto *RequestCopy = Index.find(CallSlot - 12);
+          const auto *OtherArgument = Index.find(CallSlot - 11);
+          const auto *Bump = Index.find(CallSlot - 10);
+          const auto *ResultCopy = Index.find(CallSlot - 9);
+          const auto *SourceLoad = Index.find(CallSlot - 8);
+          const auto *Guard = Index.find(CallSlot - 7);
+          const auto *ZeroGuard = Index.find(CallSlot - 19);
+          const auto *DestinationCopy = Index.find(CallSlot - 2);
+          const auto *LengthCopy = Index.find(CallSlot - 1);
+          if (!RequestCopy || !OtherArgument || !Bump || !ResultCopy ||
+              !SourceLoad || !Guard || !ZeroGuard || !DestinationCopy ||
+              !LengthCopy || RequestCopy->Op != Operation::Mov ||
+              RequestCopy->Form != OperandForm::DstSrc ||
+              RequestCopy->Width != kDoubleWordBitWidth ||
+              RequestCopy->Dst != 1 ||
+              RequestCopy->Src < kFirstCalleeSavedRegister ||
+              RequestCopy->Src >= kFramePointerRegister ||
+              OtherArgument->Op != Operation::Mov || OtherArgument->Dst != 2 ||
+              OtherArgument->Width != kDoubleWordBitWidth ||
+              Bump->Call != CallKind::Internal || !Bump->CallTarget ||
+              !checkedHeapBumpAllocator(*Bump->CallTarget) ||
+              ResultCopy->Op != Operation::Mov ||
+              ResultCopy->Form != OperandForm::DstSrc ||
+              ResultCopy->Width != kDoubleWordBitWidth ||
+              ResultCopy->Src != 0 ||
+              ResultCopy->Dst < kFirstCalleeSavedRegister ||
+              ResultCopy->Dst >= kFramePointerRegister ||
+              ResultCopy->Dst == RequestCopy->Src ||
+              SourceLoad->Op != Operation::Load ||
+              SourceLoad->Width != kDoubleWordBitWidth ||
+              SourceLoad->Dst != 2 || Guard->Op != Operation::Ne ||
+              Guard->Width != kDoubleWordBitWidth ||
+              Guard->Semantics.Source != OperandSourceKind::Immediate ||
+              Guard->Dst != ResultCopy->Dst || !Guard->BranchTarget ||
+              *Guard->BranchTarget != CallSlot - 2 ||
+              normalizeImmediate(Guard->Immediate,
+                                 Guard->Semantics.Immediate) != 0 ||
+              ZeroGuard->Op != Operation::Eq ||
+              ZeroGuard->Width != kDoubleWordBitWidth ||
+              ZeroGuard->Semantics.Source != OperandSourceKind::Immediate ||
+              ZeroGuard->Dst != RequestCopy->Src || !ZeroGuard->BranchTarget ||
+              *ZeroGuard->BranchTarget != CallSlot - 2 ||
+              normalizeImmediate(ZeroGuard->Immediate,
+                                 ZeroGuard->Semantics.Immediate) != 0 ||
+              DestinationCopy->Op != Operation::Mov ||
+              DestinationCopy->Form != OperandForm::DstSrc ||
+              DestinationCopy->Width != kDoubleWordBitWidth ||
+              DestinationCopy->Dst != 1 ||
+              DestinationCopy->Src != ResultCopy->Dst ||
+              LengthCopy->Op != Operation::Mov ||
+              LengthCopy->Form != OperandForm::DstSrc ||
+              LengthCopy->Width != kDoubleWordBitWidth ||
+              LengthCopy->Dst != 3 || LengthCopy->Src != RequestCopy->Src)
+            return false;
+          const auto ReturningPredecessors = [&](size_t NextBlock) {
+            llvm::SmallVector<size_t, 2> Incoming;
+            for (size_t Earlier = 0; Earlier < Program.Med.Blocks.size();
+                 ++Earlier)
+              for (size_t E = Offsets[Earlier]; E < Offsets[Earlier + 1]; ++E)
+                if (Successors[E] == NextBlock && MayReturnFromBlock[Earlier] &&
+                    !llvm::is_contained(Incoming, Earlier))
+                  Incoming.push_back(Earlier);
+            return Incoming;
+          };
+          const auto Incoming = ReturningPredecessors(BlockID);
+          if (Incoming.size() != 2)
+            return false;
+          std::optional<size_t> GuardBlock, ZeroBlock;
+          for (size_t Previous : Incoming) {
+            const auto &Predecessor = Program.Med.Blocks[Previous];
+            if (Predecessor.StartSlot == CallSlot - 9 &&
+                Predecessor.EndSlot == CallSlot - 6)
+              GuardBlock = Previous;
+            else if (Predecessor.StartSlot <= CallSlot - 19 &&
+                     Predecessor.EndSlot == CallSlot - 18)
+              ZeroBlock = Previous;
+          }
+          if (!GuardBlock || !ZeroBlock)
+            return false;
+          const auto BumpIncoming = ReturningPredecessors(*GuardBlock);
+          return BumpIncoming.size() == 1 &&
+                 Program.Med.Blocks[BumpIncoming.front()].StartSlot <=
+                     CallSlot - 12 &&
+                 Program.Med.Blocks[BumpIncoming.front()].EndSlot ==
+                     CallSlot - 9;
+        }();
+
+        if (Child && !*Child && CheckedAllocatedCopy) {
+          // The zero-length arm writes nothing. On the other returning arm,
+          // the checked bump's nonzero result B has B+R<=the preceding heap
+          // cursor, which the current prefix puts below the array. The exact
+          // helper writes only R bytes from B. Model its ordinary
+          // may-write as the whole heap below the top, while retaining the
+          // array's separate relational certificate on this replay path.
+          MemoryPathInstantiation Copy;
+          Copy.Output = State;
+          Copy.Effects.addWrite(
+              {RegisterValue::Kind::Constant, kHeapStart + sizeof(uint64_t), 0},
+              CheckedHeapBytes - sizeof(uint64_t), Program);
+          Copy.Reads = Generic->second->ReadEffects;
+          Copy.Stores = 1;
+          Copy.Effects.invalidate(Copy.Output.Scratch, State.Registers,
+                                  Program);
+          Copy.Effects.invalidate(Copy.Output.OriginScratch, State.Registers,
+                                  Program);
+          const RegisterValue HeapPayload{RegisterValue::Kind::Constant,
+                                          kHeapStart + sizeof(uint64_t), 0};
+          Copy.Output.InputSpills.invalidate(HeapPayload, CheckedHeapBytes -
+                                                              sizeof(uint64_t));
+          Copy.Output.NonzeroSpills.invalidate(
+              HeapPayload, CheckedHeapBytes - sizeof(uint64_t));
+          Copy.Output.ValidatedAccountCountSpills.invalidate(
+              HeapPayload, CheckedHeapBytes - sizeof(uint64_t));
+          Copy.Output.Postconditions.invalidate(Copy.Effects, symbolicInputs(),
+                                                Program);
+          Copy.Output.InputWrites.include(Copy.Effects, symbolicInputs(),
+                                          Program);
+          const unsigned Clobbered =
+              callClobberedRegisterCount(Instruction->Call);
+          const uint16_t Mask = (uint16_t{1} << Clobbered) - 1;
+          for (unsigned R = 0; R < Clobbered; ++R) {
+            Copy.Output.Registers[R] = {};
+            Copy.Output.Origins[R] = {};
+            Copy.Output.InputExpressions[R] = {};
+          }
+          Copy.Output.CompletedPrefix->forgetRegisters(Mask);
+          Copy.Output.Tagged.reset();
+          Copy.Output.Nullable.reset();
+          Copy.Output.Predicate.reset();
+          Copy.Output.NonzeroRegisters &= ~Mask;
+          Copy.Output.ValidatedAccountCountCarriers &= ~Mask;
+          Copy.Output.ValidatedArraySizeCarriers = 0;
+          Copy.Output.CertifiedArrayAllocation.reset();
+          *Child = std::move(Copy);
+        }
+
+        if (Child && !*Child && Generic->second->WritesOnlyOwnAndChildFrames &&
+            !Generic->second->MayHaveUnwindowedInputWrite) {
+          // A complete child with no externally visible writes may have
+          // control flow that the scalar replayer cannot follow. Its local
+          // frame stores cannot touch this caller's checked array or stack
+          // cells. Keep those cells and forget every call-clobbered value.
+          MemoryPathInstantiation FrameOnly;
+          FrameOnly.Output = State;
+          FrameOnly.Effects = Generic->second->Effects;
+          FrameOnly.Reads = Generic->second->ReadEffects;
+          const unsigned Clobbered =
+              callClobberedRegisterCount(Instruction->Call);
+          const uint16_t Mask = (uint16_t{1} << Clobbered) - 1;
+          for (unsigned R = 0; R < Clobbered; ++R) {
+            FrameOnly.Output.Registers[R] = {};
+            FrameOnly.Output.Origins[R] = {};
+            FrameOnly.Output.InputExpressions[R] = {};
+          }
+          if (FrameOnly.Output.CompletedPrefix)
+            FrameOnly.Output.CompletedPrefix->forgetRegisters(Mask);
+          FrameOnly.Output.Tagged.reset();
+          FrameOnly.Output.Nullable.reset();
+          FrameOnly.Output.Predicate.reset();
+          FrameOnly.Output.NonzeroRegisters &= ~Mask;
+          FrameOnly.Output.ValidatedAccountCountCarriers &= ~Mask;
+          FrameOnly.Output.ValidatedArraySizeCarriers = 0;
+          FrameOnly.Output.CertifiedArrayAllocation.reset();
+          *Child = std::move(FrameOnly);
+        }
         if (!Child)
           return Child.takeError();
-        if (!*Child ||
-            ((**Child).CopySlot && (Result.CopySlot || Result.Stores)))
+        if (!*Child)
           return std::optional<MemoryPathInstantiation>{};
+        if (State.CompletedPrefix && !(**Child).Effects.Unknown) {
+          std::vector<RegisterValue> CallerHeld;
+          for (unsigned R = kFirstCalleeSavedRegister;
+               R < kFramePointerRegister; ++R)
+            for (const auto &Value : Input.Registers[R].values())
+              if (Value.ValueKind == RegisterValue::Kind::SymbolicAddress)
+                CallerHeld.push_back(Value);
+          const auto NearCallerHeld = [&](const RegisterValue &Cell) {
+            if (Cell.ValueKind != RegisterValue::Kind::SymbolicAddress)
+              return false;
+            for (const auto &Pointer : CallerHeld) {
+              int64_t Delta;
+              if (Cell.Value == Pointer.Value &&
+                  !llvm::SubOverflow(Cell.Offset, Pointer.Offset, Delta) &&
+                  Delta >= -static_cast<int64_t>(sizeof(uint64_t)) &&
+                  Delta <= 4 * static_cast<int64_t>(sizeof(uint64_t)))
+                return true;
+            }
+            return false;
+          };
+          const auto FrameTop =
+              memoryAddress(State.Registers[kFramePointerRegister].singleton());
+          const uint64_t FrameStride =
+              automaticFrameStride(Program.Low.TheVersion, Program.Config);
+          const auto SavedOuterFramePointer = [&](const RegisterValue &Cell) {
+            return FrameTop &&
+                   savedOuterFramePointerCell(State.Scratch.Values, *FrameTop,
+                                              FrameStride, Cell);
+          };
+          const auto OlderCallerHeldStackCell = [&](const RegisterValue &Cell) {
+            if (!PreserveOlderCallerCells || !FrameTop ||
+                FrameTop->ValueKind != RegisterValue::Kind::StackAddress ||
+                Cell.ValueKind != RegisterValue::Kind::StackAddress ||
+                FrameTop->Value < FrameStride ||
+                Cell.Value > FrameTop->Value - FrameStride)
+              return false;
+            for (unsigned R = kFirstCalleeSavedRegister;
+                 R < kFramePointerRegister; ++R)
+              for (const auto &RawPointer : State.Registers[R].values()) {
+                const auto Pointer = memoryAddress(RawPointer);
+                if (Pointer &&
+                    Pointer->ValueKind == RegisterValue::Kind::StackAddress &&
+                    Pointer->Value <= Cell.Value &&
+                    Cell.Value - Pointer->Value < Program.Config.StackFrameSize)
+                  return true;
+              }
+            return false;
+          };
+          const auto RestoreInputCell = [&](const RegisterValue &Cell) {
+            return NearCallerHeld(Cell) || SavedOuterFramePointer(Cell) ||
+                   OlderCallerHeldStackCell(Cell);
+          };
+          bool Missing = false;
+          if (!CallerHeld.empty() || FrameTop)
+            State.Scratch.Values.visitScalarCells([&](const RegisterValue &Cell,
+                                                      unsigned Width,
+                                                      const ProvenValueSet &) {
+              Missing |= RestoreInputCell(Cell) &&
+                         (**Child)
+                             .Output.Scratch.Values.readValues(Cell, Width)
+                             .unknown();
+            });
+          if (Missing) {
+            ScratchState Surviving = State.Scratch;
+            // Frame writes in the child effect start at the child's r10.
+            auto ChildEntryRegisters = State.Registers;
+            pushAbstractFrame(ChildEntryRegisters, Program);
+            (**Child).Effects.invalidate(Surviving, ChildEntryRegisters,
+                                         Program);
+            // A complete replay can evict a saved caller pointer from its
+            // finite scalar table. Reimport it only if the replay's writes
+            // prove the original stack word unchanged.
+            (**Child).Output.Scratch.Values.includeCells(
+                Surviving.Values, RestoreInputCell, true);
+          }
+        }
+        if (MatchedBump && (**Child).Output.CompletedPrefix &&
+            (**Child).Output.CompletedPrefix->ArraySource ==
+                State.CompletedPrefix->ArraySource) {
+          auto &Prefix = *(**Child).Output.CompletedPrefix;
+          if (Prefix.Cells.readValues(Prefix.ArraySource).singleton() ==
+                  RegisterValue{RegisterValue::Kind::Constant, 1, 0} &&
+              Prefix.Cells.readValues(Prefix.countCell()).singleton() ==
+                  RegisterValue{RegisterValue::Kind::Constant, 2, 0}) {
+            // The matched allocator either leaves H unchanged or returns its
+            // new cursor B=align_down(H-R). In the latter case B+R<=H<=A.
+            Prefix.HeapBelowArray = true;
+            Prefix.HeapFence = State.CompletedPrefix->HeapFence;
+            Prefix.saveAllocation();
+            Prefix.inheritAllocations(*State.CompletedPrefix);
+            if (MinimumRequest && !(**Child).Output.Registers[0].unknown()) {
+              // A first bump from a zero heap word can return an exact
+              // literal, while another returning arm has a captured result.
+              // Name the literal at this call site before the caller advances
+              // it. An exact numeric match alone would not prove that a later
+              // pointer still came from this allocation.
+              auto &Returned = (**Child).Output.Registers[0];
+              std::optional<ProvenValueSet> NamedReturns;
+              std::vector<std::pair<uint64_t, RegisterValue>> NamedLiterals;
+              for (auto Value : Returned.values()) {
+                if (Value.ValueKind == RegisterValue::Kind::Constant &&
+                    Value.Value != 0 && Value.Offset == 0 &&
+                    Value.Value >= kHeapStart + sizeof(uint64_t) &&
+                    Value.Value <= CheckedHeapTop &&
+                    *MinimumRequest <= CheckedHeapTop - Value.Value) {
+                  auto Capture =
+                      captureAddress(Owner.ID, Instruction->Slot, Value.Value,
+                                     {Value.Value, Value.Value});
+                  if (!Capture)
+                    return Capture.takeError();
+                  NamedLiterals.emplace_back(Value.Value, *Capture);
+                  Value = *Capture;
+                }
+                if (!NamedReturns)
+                  NamedReturns = Value;
+                else
+                  NamedReturns->join(Value);
+              }
+              if (!NamedLiterals.empty() && NamedReturns) {
+                Returned = std::move(*NamedReturns);
+                // The old nullable case was attached to one of the former
+                // alternatives. It cannot describe both named returns.
+                if ((**Child).Output.Nullable &&
+                    ((**Child).Output.Nullable->Registers & registerBit(0)))
+                  (**Child).Output.Nullable.reset();
+                if ((**Child).Output.Tagged &&
+                    ((**Child).Output.Tagged->Registers & registerBit(0)))
+                  (**Child).Output.Tagged.reset();
+                auto &Origins = (**Child).Output.Origins[0];
+                if (!Origins.unknown()) {
+                  std::optional<ProvenValueSet> NamedOrigins;
+                  for (auto Value : Origins.values()) {
+                    if (Value.ValueKind == RegisterValue::Kind::Constant &&
+                        Value.Offset == 0)
+                      for (const auto &[Literal, Capture] : NamedLiterals)
+                        if (Value.Value == Literal) {
+                          Value = Capture;
+                          break;
+                        }
+                    if (!NamedOrigins)
+                      NamedOrigins = Value;
+                    else
+                      NamedOrigins->join(Value);
+                  }
+                  if (NamedOrigins)
+                    Origins = std::move(*NamedOrigins);
+                }
+              }
+              relateBumpToEarlierCursor(
+                  (**Child).Output.Scratch.Values, HeapCursorBeforeChild,
+                  (**Child).Output.Registers[0], *MinimumRequest);
+              relateBumpToHeapFence(
+                  (**Child).Output.Scratch.Values, *State.CompletedPrefix,
+                  (**Child).Output.Registers[0], *MinimumRequest);
+              std::vector<uint64_t> Captures;
+              std::optional<int64_t> BaseOffset;
+              bool MixedOffsets = false;
+              for (const auto &Value : (**Child).Output.Registers[0].values()) {
+                if (Value.ValueKind == RegisterValue::Kind::Constant &&
+                    Value.Value == 0)
+                  continue;
+                const auto Range =
+                    (**Child).Output.Scratch.Values.valueRange(Value);
+                if (Value.ValueKind != RegisterValue::Kind::SymbolicAddress ||
+                    !Range || Range->Lower == 0)
+                  continue;
+                if (BaseOffset && *BaseOffset != Value.Offset) {
+                  MixedOffsets = true;
+                  break;
+                }
+                BaseOffset = Value.Offset;
+                Captures.push_back(Value.Value);
+              }
+              llvm::sort(Captures);
+              Captures.erase(std::unique(Captures.begin(), Captures.end()),
+                             Captures.end());
+              if (!MixedOffsets && !Captures.empty()) {
+                Prefix.Allocation = CompletedArrayPrefix::AllocationBelowArray{
+                    std::move(Captures), *BaseOffset, *MinimumRequest};
+                if (CountedRequest &&
+                    (**Child).Output.Registers[CountedRequest->first] ==
+                        State.Registers[CountedRequest->first]) {
+                  Prefix.Allocation->RequestStride = CountedRequest->second;
+                  Prefix.Allocation->RequestCarriers =
+                      registerBit(CountedRequest->first);
+                }
+                for (uint64_t Capture : Prefix.Allocation->Captures)
+                  Prefix.rememberAllocationOrder(Capture, *BaseOffset,
+                                                 EarlierPointerAllocations);
+              }
+            }
+          }
+        }
         Result.Effects.include((**Child).Effects, symbolicInputs(), Program);
         Result.Reads.include((**Child).Reads, symbolicInputs(), Program);
         Result.Instructions += (**Child).Instructions;
         Result.Stores += (**Child).Stores;
-        if ((**Child).CopySlot) {
-          Result.CopySlot = (**Child).CopySlot;
-          Result.CopySize = (**Child).CopySize;
+        PathHasStore |= (**Child).Stores != 0;
+        if ((**Child).MayCopy) {
+          if (PathMayCopy) {
+            PathCopySlot.reset();
+            PathCopySize = 0;
+          } else {
+            PathCopySlot = (**Child).CopySlot;
+            PathCopySize = (**Child).CopySize;
+          }
+          PathMayCopy = true;
+        }
+        if (State.CompletedPrefix && (**Child).Output.CompletedPrefix &&
+            State.CompletedPrefix->ArraySource ==
+                (**Child).Output.CompletedPrefix->ArraySource) {
+          const auto &Before = *State.CompletedPrefix;
+          auto &After = *(**Child).Output.CompletedPrefix;
+          const RegisterValue ArrayMarker{RegisterValue::Kind::Constant, 1, 0};
+          const RegisterValue CountMarker{RegisterValue::Kind::Constant, 2, 0};
+          if (After.Cells.readValues(After.ArraySource).singleton() ==
+                  ArrayMarker &&
+              After.Cells.readValues(After.countCell()).singleton() ==
+                  CountMarker) {
+            uint16_t Saved = 0;
+            for (unsigned R = kFirstCalleeSavedRegister;
+                 R < kFramePointerRegister; ++R)
+              if ((**Child).Output.Registers[R] == State.Registers[R])
+                Saved |= registerBit(R);
+            // The nested exit restores r6..r9 to its input values. Its
+            // callee-local role masks cannot be imported, but the caller's
+            // roles on these unchanged registers still denote the same
+            // initialized array and boxes.
+            After.restoreUnchangedSavedRegisters(Before, Saved);
+          }
+        }
+        if (MergeScalarBranches && State.CompletedPrefix &&
+            !CapturedObjectPath) {
+          const auto Returned = (**Child).Output.Registers[0].singleton();
+          if (Returned.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+              (**Child).Output.definesCapture(Returned.Value)) {
+            bool HasObjectField = false;
+            (**Child).Output.Scratch.Values.visitCells(
+                [&](const RegisterValue &Address, const ProvenValueSet &) {
+                  HasObjectField |= Address.ValueKind ==
+                                        RegisterValue::Kind::SymbolicAddress &&
+                                    Address.Value == Returned.Value;
+                });
+            if (HasObjectField)
+              CapturedObjectPath = ++NextPath;
+          }
         }
         State = std::move((**Child).Output);
+        if (MatchedBump && State.CompletedPrefix &&
+            State.CompletedPrefix->Allocation) {
+          const auto *Spill = Index.find(Instruction->Slot + 1);
+          if (Spill && Spill->Op == Operation::Store &&
+              Spill->Form == OperandForm::StoreReg &&
+              Spill->Width == kDoubleWordBitWidth &&
+              Spill->Dst == kFramePointerRegister && Spill->Src == 0) {
+            const auto Address = memoryAddress(
+                State.Registers[kFramePointerRegister].singleton(),
+                Spill->Offset);
+            if (Address &&
+                State.Scratch.Values.canModelRange(*Address, sizeof(uint64_t)))
+              // The allocator result is reloaded through this cell in
+              // counted copies. Keep the proved pointer when the finite
+              // scalar table evicts unrelated copied fields.
+              State.Scratch.Values.preferCells({*Address});
+          }
+        }
+        // The indirect call has consumed this path's object-specific target.
+        // Its successor may conservatively join different returned objects;
+        // keeping their discriminator would replay the shared tail for each.
+        if (Instruction->Call == CallKind::Indirect)
+          CapturedObjectPath = 0;
+      } else if (Instruction->Call == CallKind::Syscall &&
+                 Instruction->Syscall &&
+                 Instruction->Syscall->ReturnKind != SyscallReturnKind::Never &&
+                 Program.isSyscallRegistered(Instruction->SyscallHash) &&
+                 preservesCallerMemory(Instruction->Syscall->ID)) {
+        // Read-only caller-memory syscalls leave the checked heap and frame
+        // intact. CPI may still update serialized account data, so expose a
+        // conservative input-region effect and let the canonical transfer
+        // clear validated-input facts before any later use.
+        if (hasEffect(Instruction->Syscall->Effects, SyscallEffect::CPI)) {
+          MemoryEffects InputEffect;
+          InputEffect.addWrite({RegisterValue::Kind::Constant, kInputStart, 0},
+                               kMemoryRegionSize, Program);
+          Result.Effects.include(InputEffect, symbolicInputs(), Program);
+          State.InputWrites.include(InputEffect, symbolicInputs(), Program);
+          State.InputSpills.clear();
+          PathHasStore = true;
+        }
+        Result.Reads.Unknown = true;
+        transferTaggedMemory(*Instruction, State);
+        transferValues(*Instruction, State);
       } else if (Instruction->Call != CallKind::None) {
         const auto Length = State.Registers[3].singleton();
-        if (FixedMemory || Result.CopySlot || Result.Stores ||
-            Instruction->Call != CallKind::Syscall || !Instruction->Syscall ||
+        if (FixedMemory || Instruction->Call != CallKind::Syscall ||
+            !Instruction->Syscall ||
             (Instruction->Syscall->ID != Syscall::Memcpy &&
              Instruction->Syscall->ID != Syscall::Memmove) ||
             Length.ValueKind != RegisterValue::Kind::Constant ||
@@ -4967,6 +9925,54 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
           return std::optional<MemoryPathInstantiation>{};
         const auto Source = State.Origins[2].singleton();
         const auto Destination = State.Origins[1].singleton();
+        std::optional<CompletedArrayPrefix> CopyPrefix;
+        const bool StackDestination =
+            State.CompletedPrefix && !State.Registers[1].unknown() &&
+            llvm::all_of(State.Registers[1].values(),
+                         [](const RegisterValue &Value) {
+                           return Value.ValueKind ==
+                                      RegisterValue::Kind::StackAddress &&
+                                  Value.Value > kRegisterCount;
+                         }) &&
+            !mayWriteHeapRegion(State.Registers[1], 0, Length.Value,
+                                State.Scratch.Values) &&
+            !mayWriteInputRegion(State.Registers[1], 0, Length.Value,
+                                 State.Scratch.Values);
+        if (State.CompletedPrefix &&
+            (StackDestination || State.CompletedPrefix->writeInsideAllocation(
+                                     State.Registers[1], 0, Length.Value))) {
+          CopyPrefix = std::move(*State.CompletedPrefix);
+          State.CompletedPrefix.reset();
+          if (CopyPrefix->BoxFields &&
+              mayWriteCheckedBoxFields(State.Registers[1], 0, Length.Value,
+                                       State.Scratch.Values))
+            CopyPrefix->BoxFields = 0;
+          CopyPrefix->Cells.refineCapturedRanges(State.Scratch.Values);
+          const auto CopySource = memoryAddress(State.Registers[2].singleton());
+          const auto CopyDestination =
+              memoryAddress(State.Registers[1].singleton());
+          if (CopySource && CopyDestination &&
+              CopySource->ValueKind == RegisterValue::Kind::StackAddress &&
+              (CopyDestination->ValueKind ==
+                   RegisterValue::Kind::StackAddress ||
+               CopyDestination->ValueKind ==
+                   RegisterValue::Kind::SymbolicAddress) &&
+              State.Scratch.Values.canModelRange(*CopySource, Length.Value) &&
+              State.Scratch.Values.canModelRange(*CopyDestination,
+                                                 Length.Value))
+            CopyPrefix->copyPointerMarkers(*CopySource, *CopyDestination,
+                                           Length.Value);
+          else
+            for (const auto &Address : possibleValues(State.Registers[1]))
+              CopyPrefix->Cells.invalidate(Address, Length.Value);
+          if (CopyPrefix->Cells.readValues(CopyPrefix->ArraySource)
+                      .singleton() !=
+                  RegisterValue{RegisterValue::Kind::Constant, 1, 0} ||
+              CopyPrefix->Cells.readValues(CopyPrefix->countCell())
+                      .singleton() !=
+                  RegisterValue{RegisterValue::Kind::Constant, 2, 0})
+            CopyPrefix.reset();
+        }
         const uint64_t BeforeBytes =
             sizeof(MemoryEffects) +
             State.InputWrites.Writes.capacity() * sizeof(MemoryWrite);
@@ -4986,20 +9992,78 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
                                   CapturedAddresses.get());
         State.InputWrites.include(Result.Effects, symbolicInputs(), Program);
         State.InputSpills.clear();
-        transferValues(*Instruction, State);
+        transferTaggedMemory(*Instruction, State);
+        transferValues(*Instruction, State, false,
+                       CopyPrefix ? &*CopyPrefix : nullptr);
+        if (CopyPrefix) {
+          const uint16_t Clobbered =
+              (uint16_t{1} << callClobberedRegisterCount(Instruction->Call)) -
+              1;
+          CopyPrefix->forgetRegisters(Clobbered);
+          State.CompletedPrefix = std::move(CopyPrefix);
+        }
         State.Postconditions.recordInputCopy(Source, Destination, Length.Value,
                                              Before);
-        Result.CopySlot = Slot;
-        Result.CopySize = Length.Value;
+        if (PathMayCopy) {
+          PathCopySlot.reset();
+          PathCopySize = 0;
+        } else {
+          PathCopySlot = Slot;
+          PathCopySize = Length.Value;
+        }
+        PathMayCopy = true;
       } else {
         if (Instruction->Op == Operation::Load)
           addMemoryReadEffects(Result.Reads, *Instruction, State);
         if (Instruction->Op == Operation::Store) {
+          if (State.CompletedPrefix && Instruction->Offset == 0 &&
+              llvm::any_of(State.Registers[Instruction->Dst].values(),
+                           [](const RegisterValue &Value) {
+                             return Value.ValueKind ==
+                                        RegisterValue::Kind::Constant &&
+                                    Value.Value < kBytecodeStart;
+                           })) {
+            std::optional<ProvenValueSet> ReturningDestinations;
+            for (const auto &Value :
+                 State.Registers[Instruction->Dst].values()) {
+              // The low VM region is bytecode or read-only data. A store
+              // through it faults before this path can return to the caller.
+              if (Value.ValueKind == RegisterValue::Kind::Constant &&
+                  Value.Value < kBytecodeStart)
+                continue;
+              if (!ReturningDestinations)
+                ReturningDestinations = Value;
+              else
+                ReturningDestinations->join(Value);
+            }
+            if (!ReturningDestinations) {
+              if (!MergeScalarBranches)
+                return std::optional<MemoryPathInstantiation>{};
+              ReturnedThisBlock = true;
+              break;
+            }
+            State.Registers[Instruction->Dst] =
+                std::move(*ReturningDestinations);
+          }
           addMemoryAccessEffects(Result.Effects, *Instruction, State,
                                  Instruction->Dst);
           State.InputWrites.include(Result.Effects, symbolicInputs(), Program);
           State.InputSpills.clear();
           ++Result.Stores;
+          PathHasStore = true;
+        }
+        if (Instruction->Op == Operation::Store && State.CompletedPrefix &&
+            State.Registers[Instruction->Src].unknown()) {
+          const auto &Prefix = *State.CompletedPrefix;
+          const auto Bit = registerBit(Instruction->Src);
+          const bool Record =
+              (Prefix.NonemptyOriginalCount && (Prefix.ArrayRegisters & Bit)) ||
+              (Prefix.NextRecordRegisters & Bit) ||
+              (Prefix.Iterator &&
+               (Prefix.Iterator->CurrentRecordRegisters & Bit));
+          if (Record)
+            State.Registers[Instruction->Src] = unsignedRangeValue(
+                {kHeapStart + sizeof(uint64_t), CheckedHeapTop - 48});
         }
         if (FixedMemory) {
           if (auto Error = captureStoredReturn(*GenericContexts.at(Entry),
@@ -5009,29 +10073,89 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
                                             *Instruction, State, nullptr, Bind))
             return std::move(Error);
         } else {
+          transferTaggedMemory(*Instruction, State);
           transferValues(*Instruction, State);
         }
       }
+
+      if (Sum && StridedEndCount < StridedEnds.size()) {
+        const auto &[Base, Bound] = *Sum;
+        const auto BaseRange = State.Scratch.Values.valueRange(Base);
+        const uint64_t Minimum = Bound.Count.Lower * Bound.Step;
+        const uint64_t Maximum = Bound.Count.Upper * Bound.Step;
+        if (BaseRange && BaseRange->Lower <= BaseRange->Upper &&
+            BaseRange->Upper <= UINT64_MAX - Maximum) {
+          if (Minimum == Maximum) {
+            // The ordinary scalar transfer keeps an exact product as an
+            // offset of the original allocation. Replacing it with a fresh
+            // capture would discard that allocation's alias and extent facts.
+            const auto End = State.Registers[Instruction->Dst].singleton();
+            const auto Difference =
+                State.Scratch.Values.capturedDifference(End, Base);
+            if (End.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+                End.Value == Base.Value && Difference &&
+                Difference->Lower == Maximum && Difference->Upper == Maximum &&
+                llvm::none_of(
+                    llvm::ArrayRef(StridedEnds).take_front(StridedEndCount),
+                    [&](const StridedEnd &Known) {
+                      return Known.Capture == End.Value &&
+                             Known.EndOffset == End.Offset;
+                    }))
+              StridedEnds[StridedEndCount++] = {End.Value, End.Offset, Base,
+                                                Bound.Step, Maximum};
+          } else {
+            auto End = captureAddress(
+                Owner.ID, Instruction->Slot, Base.Value,
+                {BaseRange->Lower + Minimum, BaseRange->Upper + Maximum});
+            if (!End)
+              return End.takeError();
+            State.Registers[Instruction->Dst] = *End;
+            State.Origins[Instruction->Dst] = *End;
+            State.Scratch.Values.refineCapturedDifference(*End, Base,
+                                                          {Minimum, Maximum});
+            State.defineCapture(End->Value);
+            if (llvm::none_of(
+                    llvm::ArrayRef(StridedEnds).take_front(StridedEndCount),
+                    [&](const StridedEnd &Known) {
+                      return Known.Capture == End->Value &&
+                             Known.EndOffset == End->Offset;
+                    }))
+              StridedEnds[StridedEndCount++] = {End->Value, End->Offset, Base,
+                                                Bound.Step, Maximum};
+          }
+        }
+      }
+
       if (auto Error = RetainState())
         return std::move(Error);
     }
-    const auto Selected = knownBranchSuccessor(Last, State);
+    auto Selected = knownBranchSuccessor(
+        Last, State, MergeScalarBranches && Input.CompletedPrefix.has_value());
     if (MergeScalarBranches) {
       bool HasSuccessor = false;
+      bool SkippedNonReturning = false;
       if (!ReturnedThisBlock)
         for (size_t E = Offsets[BlockID]; E < Offsets[BlockID + 1]; ++E) {
-          const size_t Next = Successors[E];
-          const size_t NextSlot = Program.Med.Blocks[Next].StartSlot;
+          size_t Next = Successors[E];
+          size_t NextSlot = Program.Med.Blocks[Next].StartSlot;
           if (Selected && NextSlot != *Selected)
             continue;
+          // A path with no matched guest return cannot contribute memory
+          // effects to this return-only replay. The global reachability pass
+          // already includes every direct call and the selected runtime's
+          // Never syscalls in that proof.
+          if (!MayReturnFromBlock[Next]) {
+            SkippedNonReturning = true;
+            continue;
+          }
           uint64_t Temporary = stateBytes(State);
           if (auto Error = retain(Temporary))
             return std::move(Error);
           const auto ReleaseTemporary =
               llvm::scope_exit([&] { RetainedBytes -= Temporary; });
           ContextState Successor = State;
-          auto Reachable =
-              refineTaggedBranch(Owner, Block, NextSlot, Successor);
+          auto Reachable = refineTaggedBranch(Owner, Block, NextSlot, Successor,
+                                              ReplayTagAddress, ReplayTagWidth);
           if (!Reachable)
             return Reachable.takeError();
           if (!*Reachable)
@@ -5050,10 +10174,295 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
                                    *CapturedAddresses, ReturnCarriers[Next],
                                    FixedMemory, UnknownRead))
             continue;
-          // Every CFG cycle crosses a reverse-postorder backedge. Reject it
-          // rather than starting a second loop solver at the summary limit.
-          if (BlockOrder[Next] <= BlockOrder[BlockID])
-            return std::optional<MemoryPathInstantiation>{};
+          if (Last && Last->Width == kDoubleWordBitWidth &&
+              Last->Semantics.Source == OperandSourceKind::SourceRegister &&
+              (Last->Op == Operation::Eq || Last->Op == Operation::Ne) &&
+              Last->BranchTarget &&
+              (NextSlot == *Last->BranchTarget) !=
+                  (Last->Op == Operation::Eq) &&
+              Successor.CompletedPrefix &&
+              Successor.CompletedPrefix->Allocation) {
+            auto &Allocation = *Successor.CompletedPrefix->Allocation;
+            const auto RefineRequestMinimum = [&](unsigned Request,
+                                                  unsigned Compared) {
+              if (!(Allocation.RequestCarriers & registerBit(Request)) ||
+                  !Allocation.RequestStride)
+                return;
+              const auto Offset = Successor.Registers[Compared].singleton();
+              if (Offset.ValueKind != RegisterValue::Kind::Constant ||
+                  Offset.Value % Allocation.RequestStride ||
+                  Offset.Value > Allocation.MinimumBytes ||
+                  Offset.Value > CheckedHeapBytes ||
+                  Allocation.RequestStride > CheckedHeapBytes - Offset.Value)
+                return;
+              // The checked allocation has R bytes and R is a multiple of
+              // Stride. R >= Offset was already proved. On this unequal edge,
+              // the next possible R is at least Offset + Stride.
+              Allocation.MinimumBytes =
+                  std::max(Allocation.MinimumBytes,
+                           Offset.Value + Allocation.RequestStride);
+            };
+            RefineRequestMinimum(Last->Dst, Last->Src);
+            RefineRequestMinimum(Last->Src, Last->Dst);
+          }
+          if (Last && Last->Width == kDoubleWordBitWidth &&
+              Last->Semantics.Source == OperandSourceKind::SourceRegister &&
+              (Last->Op == Operation::Eq || Last->Op == Operation::Ne)) {
+            const bool Equal = (NextSlot == *Last->BranchTarget) ==
+                               (Last->Op == Operation::Eq);
+            const auto NarrowStridedEnd = [&](unsigned CursorRegister,
+                                              unsigned EndRegister) -> bool {
+              const auto Cursor =
+                  Successor.Registers[CursorRegister].singleton();
+              const auto End = Successor.Registers[EndRegister].singleton();
+              if (Cursor.ValueKind != RegisterValue::Kind::SymbolicAddress ||
+                  End.ValueKind != RegisterValue::Kind::SymbolicAddress)
+                return true;
+              const auto Known =
+                  llvm::find_if(llvm::ArrayRef<StridedEnd>(StridedEnds.data(),
+                                                           StridedEndCount),
+                                [&](const StridedEnd &Candidate) {
+                                  return Candidate.Capture == End.Value &&
+                                         Candidate.EndOffset == End.Offset &&
+                                         Candidate.Base.Value == Cursor.Value;
+                                });
+              if (Known == StridedEnds.data() + StridedEndCount)
+                return true;
+              int64_t Displacement;
+              if (llvm::SubOverflow(Cursor.Offset, Known->Base.Offset,
+                                    Displacement) ||
+                  Displacement < 0 || uint64_t(Displacement) % Known->Step)
+                return true;
+              const auto Difference =
+                  Successor.Scratch.Values.capturedDifference(End, Known->Base);
+              if (!Difference || Difference->Lower > Difference->Upper ||
+                  Difference->Upper > Known->Maximum)
+                return true;
+              const uint64_t Offset = uint64_t(Displacement);
+              if (Equal) {
+                if (Offset < Difference->Lower || Offset > Difference->Upper)
+                  return false;
+                Successor.Scratch.Values.refineCapturedDifference(
+                    End, Known->Base, {Offset, Offset});
+              } else if (Offset == Difference->Lower) {
+                if (Difference->Lower == Difference->Upper ||
+                    Known->Step > Difference->Upper - Offset)
+                  return false;
+                // The matched multiplication made every end displacement a
+                // multiple of Step. Equality failed at the least remaining
+                // offset, so the next possible end is one stride later.
+                Successor.Scratch.Values.refineCapturedDifference(
+                    End, Known->Base,
+                    {Offset + Known->Step, Difference->Upper});
+              }
+              return true;
+            };
+            if (!NarrowStridedEnd(Last->Dst, Last->Src) ||
+                !NarrowStridedEnd(Last->Src, Last->Dst))
+              continue;
+          }
+          // A proven decrement latch can have forward exits that reverse
+          // postorder ranks as backedges of an enclosing loop. Explore only
+          // exits to the instruction immediately after that latch. Every
+          // backward bytecode edge encountered after the counted loop still
+          // needs its own proof, so an enclosing retry cannot be skipped.
+          const bool CountedExit =
+              Last && Last->Width == kDoubleWordBitWidth &&
+              (Last->Op == Operation::Eq || Last->Op == Operation::Ne) &&
+              llvm::any_of(llvm::ArrayRef<CountedLoop>(CountedLoops.data(),
+                                                       CountedLoopCount),
+                           [&](const CountedLoop &Loop) {
+                             return Block.StartSlot >= Loop.HeaderSlot &&
+                                    Block.StartSlot <= Loop.LatchSlot &&
+                                    NextSlot == Loop.LatchSlot + 1;
+                           });
+          // The signed guard immediately after a proved equality-loop header
+          // can have a forward fallthrough with an earlier postorder rank.
+          // Continue only while its complete nonnegative counter remains
+          // strictly below every possible bound. The equality latch still
+          // proves each actual backward edge separately.
+          const bool CountedGuardContinuation =
+              Last && Last->Op == Operation::SGe &&
+              Last->Width == kDoubleWordBitWidth &&
+              Last->Semantics.Source == OperandSourceKind::SourceRegister &&
+              Last->BranchTarget && NextSlot == Last->Slot + 1 &&
+              llvm::any_of(
+                  llvm::ArrayRef<CountedLoop>(CountedLoops.data(),
+                                              CountedLoopCount),
+                  [&](const CountedLoop &Loop) {
+                    if (Last->Slot != Loop.HeaderSlot + 1 ||
+                        NextSlot >= Loop.LatchSlot ||
+                        *Last->BranchTarget <= Loop.LatchSlot)
+                      return false;
+                    const auto *Latch = Index.find(Loop.LatchSlot);
+                    if (!Latch || Latch->Op != Operation::Eq ||
+                        !Latch->BranchTarget ||
+                        *Latch->BranchTarget != Loop.HeaderSlot)
+                      return false;
+                    const auto Counter =
+                        Successor.Registers[Last->Dst].singleton();
+                    const auto Bound =
+                        Successor.Registers[Last->Src].singleton();
+                    const auto CounterRange =
+                        Successor.Scratch.Values.valueRange(Counter);
+                    const auto BoundRange =
+                        Successor.Scratch.Values.valueRange(Bound);
+                    return (Counter.ValueKind ==
+                                RegisterValue::Kind::Constant ||
+                            Counter.ValueKind ==
+                                RegisterValue::Kind::UnsignedRange) &&
+                           (Bound.ValueKind == RegisterValue::Kind::Constant ||
+                            Bound.ValueKind ==
+                                RegisterValue::Kind::UnsignedRange) &&
+                           CounterRange && BoundRange &&
+                           CounterRange->Lower <= CounterRange->Upper &&
+                           BoundRange->Lower >= 1 &&
+                           BoundRange->Lower <= BoundRange->Upper &&
+                           CounterRange->Upper < BoundRange->Lower &&
+                           BoundRange->Upper <= kMaxInstructionAccountCount;
+                  });
+          if ((BlockOrder[Next] <= BlockOrder[BlockID] && !CountedExit &&
+               !CountedGuardContinuation) ||
+              (CountedLoopCount && NextSlot <= Block.StartSlot)) {
+            bool CountedBackedge = false;
+            unsigned CountedBackedgeRegister = 0;
+            if (Last && Last->Slot > Block.StartSlot &&
+                Last->Op == Operation::Ne &&
+                Last->Width == kDoubleWordBitWidth &&
+                Last->Semantics.Source == OperandSourceKind::Immediate &&
+                normalizeImmediate(Last->Immediate,
+                                   Last->Semantics.Immediate) == 0 &&
+                NextSlot == *Last->BranchTarget) {
+              const auto *Previous = Index.find(Last->Slot - 1);
+              const auto Counter = Successor.Registers[Last->Dst].singleton();
+              const auto Range = Successor.Scratch.Values.valueRange(Counter);
+              CountedBackedge =
+                  Previous && Previous->Width == kDoubleWordBitWidth &&
+                  Previous->Form == OperandForm::DstImm &&
+                  Previous->Dst == Last->Dst &&
+                  ((Previous->Op == Operation::Add &&
+                    normalizeImmediate(Previous->Immediate,
+                                       Previous->Semantics.Immediate) ==
+                        UINT64_MAX) ||
+                   (Previous->Op == Operation::Sub &&
+                    normalizeImmediate(Previous->Immediate,
+                                       Previous->Semantics.Immediate) == 1)) &&
+                  (Counter.ValueKind == RegisterValue::Kind::Constant ||
+                   Counter.ValueKind == RegisterValue::Kind::UnsignedRange) &&
+                  Range && Range->Lower >= 1 && Range->Lower <= Range->Upper &&
+                  Range->Upper <= kMaxInstructionAccountCount;
+              if (CountedBackedge)
+                CountedBackedgeRegister = Last->Dst;
+            }
+            if (!CountedBackedge && Last && Last->Slot > Block.StartSlot &&
+                Last->Op == Operation::UGt &&
+                Last->Width == kDoubleWordBitWidth &&
+                Last->Semantics.Source == OperandSourceKind::SourceRegister &&
+                Last->Dst != Last->Src && Last->BranchTarget &&
+                NextSlot == *Last->BranchTarget) {
+              const auto *Previous = Index.find(Last->Slot - 1);
+              const auto Counter = Successor.Registers[Last->Src].singleton();
+              const auto Bound = Successor.Registers[Last->Dst].singleton();
+              const auto CounterRange =
+                  Successor.Scratch.Values.valueRange(Counter);
+              const auto BoundRange =
+                  Successor.Scratch.Values.valueRange(Bound);
+              bool StableBody = NextSlot <= Last->Slot - 1;
+              for (size_t BodySlot = NextSlot;
+                   StableBody && BodySlot < Last->Slot - 1; ++BodySlot) {
+                const auto *Body = Index.find(BodySlot);
+                StableBody &=
+                    !Body ||
+                    (Body->Call == CallKind::None &&
+                     (!Body->Semantics.WritesDestination ||
+                      (Body->Dst != Last->Src && Body->Dst != Last->Dst)));
+              }
+              CountedBackedge =
+                  StableBody && Previous &&
+                  Previous->Width == kDoubleWordBitWidth &&
+                  Previous->Form == OperandForm::DstImm &&
+                  Previous->Dst == Last->Src &&
+                  Previous->Op == Operation::Add &&
+                  normalizeImmediate(Previous->Immediate,
+                                     Previous->Semantics.Immediate) == 1 &&
+                  (Counter.ValueKind == RegisterValue::Kind::Constant ||
+                   Counter.ValueKind == RegisterValue::Kind::UnsignedRange) &&
+                  (Bound.ValueKind == RegisterValue::Kind::Constant ||
+                   Bound.ValueKind == RegisterValue::Kind::UnsignedRange) &&
+                  CounterRange && BoundRange && CounterRange->Lower >= 1 &&
+                  CounterRange->Upper < BoundRange->Lower &&
+                  BoundRange->Upper <= kMaxInstructionAccountCount;
+              if (CountedBackedge)
+                CountedBackedgeRegister = Last->Src;
+            }
+            // A bytewise equality latch can return to an increment at the
+            // loop header. Its immediately following signed guard exits at
+            // the positive length bound; the straight body preserves both
+            // registers. The selected latch state must already be below
+            // every possible bound, so the next increment cannot wrap.
+            if (!CountedBackedge && Last && Last->Op == Operation::Eq &&
+                Last->Width == kDoubleWordBitWidth && Last->BranchTarget &&
+                NextSlot == *Last->BranchTarget && NextSlot + 2 < Last->Slot) {
+              const auto *Increment = Index.find(NextSlot);
+              const auto *Guard = Index.find(NextSlot + 1);
+              if (Increment && Guard && Increment->Op == Operation::Add &&
+                  Increment->Form == OperandForm::DstImm &&
+                  Increment->Width == kDoubleWordBitWidth &&
+                  Increment->SlotWidth == 1 &&
+                  normalizeImmediate(Increment->Immediate,
+                                     Increment->Semantics.Immediate) == 1 &&
+                  Guard->Op == Operation::SGe &&
+                  Guard->Width == kDoubleWordBitWidth &&
+                  Guard->Semantics.Source ==
+                      OperandSourceKind::SourceRegister &&
+                  Guard->Dst == Increment->Dst && Guard->Src != Guard->Dst &&
+                  Guard->BranchTarget && *Guard->BranchTarget > Last->Slot) {
+                const auto Counter =
+                    Successor.Registers[Increment->Dst].singleton();
+                const auto Bound = Successor.Registers[Guard->Src].singleton();
+                const auto CounterRange =
+                    Successor.Scratch.Values.valueRange(Counter);
+                const auto BoundRange =
+                    Successor.Scratch.Values.valueRange(Bound);
+                bool StableBody = true;
+                for (size_t BodySlot = NextSlot + 2;
+                     StableBody && BodySlot < Last->Slot; ++BodySlot) {
+                  const auto *Body = Index.find(BodySlot);
+                  StableBody =
+                      Body && Body->Call == CallKind::None &&
+                      Body->Semantics.Terminator == TerminatorKind::None &&
+                      (!Body->Semantics.WritesDestination ||
+                       (Body->Dst != Increment->Dst &&
+                        Body->Dst != Guard->Src));
+                }
+                CountedBackedge =
+                    StableBody &&
+                    (Counter.ValueKind == RegisterValue::Kind::Constant ||
+                     Counter.ValueKind == RegisterValue::Kind::UnsignedRange) &&
+                    (Bound.ValueKind == RegisterValue::Kind::Constant ||
+                     Bound.ValueKind == RegisterValue::Kind::UnsignedRange) &&
+                    CounterRange && BoundRange && BoundRange->Lower >= 1 &&
+                    CounterRange->Upper < BoundRange->Lower &&
+                    BoundRange->Upper <= kMaxInstructionAccountCount;
+                if (CountedBackedge)
+                  CountedBackedgeRegister = Increment->Dst;
+              }
+            }
+            if (!FixedMemory || !Input.CompletedPrefix ||
+                (!StridedEndCount && !CountedBackedge))
+              return std::optional<MemoryPathInstantiation>{};
+            if (CountedBackedge && CountedLoopCount < CountedLoops.size() &&
+                llvm::none_of(
+                    llvm::ArrayRef<CountedLoop>(CountedLoops.data(),
+                                                CountedLoopCount),
+                    [&](const CountedLoop &Loop) {
+                      return Loop.HeaderSlot == NextSlot &&
+                             Loop.LatchSlot == Last->Slot;
+                    }))
+              CountedLoops[CountedLoopCount++] = {NextSlot, Last->Slot,
+                                                  CountedBackedgeRegister};
+            ReplayedBackedge = true;
+          }
           HasSuccessor = true;
           const uint64_t SuccessorBytes = stateBytes(Successor);
           if (SuccessorBytes > Temporary) {
@@ -5063,8 +10472,60 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
             RetainedBytes -= Temporary - SuccessorBytes;
           }
           Temporary = SuccessorBytes;
-          const PendingKey Key{BlockOrder[Next], Next,
-                               UnknownRead ? ++NextPath : 0};
+          // Keep tag-producing arms separate through a common return tail.
+          // Joining their payload cells before collecting cases would erase
+          // the relation between a status word and its pointer/length.
+          std::optional<uint64_t> KnownTag;
+          if (ReplayTagAddress) {
+            const auto Tag = Successor.Scratch.Values
+                                 .readValues(*ReplayTagAddress, ReplayTagWidth)
+                                 .singleton();
+            if (Tag.ValueKind == RegisterValue::Kind::Constant)
+              KnownTag = Tag.Value;
+          }
+          // A known identical tag can share a conservative state join. An
+          // object-bearing path is already partitioned by its object identity,
+          // so branches of that same object can join before its tag is set.
+          // Keep different tags and other unknown-tag paths apart until
+          // their returning payloads can be assigned to cases.
+          // Joining distinct iterations can exceed the four-value limit and
+          // erase a ranking witness. Within a proved loop, paths with the
+          // same exact active counters can conservatively join. A missing
+          // counter or a path beyond the loop keeps its own identity.
+          CountedPathCounters CountedCounters{};
+          bool HasActiveCountedLoop = false;
+          bool ExactCountedPath = true;
+          for (size_t I = 0; I < CountedLoopCount; ++I) {
+            const auto &Loop = CountedLoops[I];
+            if (NextSlot < Loop.HeaderSlot || NextSlot > Loop.LatchSlot)
+              continue;
+            HasActiveCountedLoop = true;
+            const auto Counter =
+                Successor.Registers[Loop.CounterRegister].singleton();
+            if (Counter.ValueKind != RegisterValue::Kind::Constant ||
+                Counter.Value > kMaxInstructionAccountCount) {
+              ExactCountedPath = false;
+              break;
+            }
+            CountedCounters[I] = uint16_t(Counter.Value + 1);
+          }
+          const size_t PathDiscriminator =
+              HasActiveCountedLoop && ExactCountedPath ? 0
+              : CountedLoopCount                       ? ++NextPath
+              : ReplayTagAddress && !KnownTag && !CapturedObjectPath
+                  ? (size_t{1} << (std::numeric_limits<size_t>::digits - 1)) |
+                        (Last ? Last->Slot : EntrySlot)
+              : UnknownRead && !CapturedObjectPath ? ++NextPath
+                                                   : 0;
+          const PendingKey Key{BlockOrder[Next],
+                               Next,
+                               {PathDiscriminator, CountedCounters},
+                               PathCopySlot,
+                               PathCopySize,
+                               PathMayCopy,
+                               PathHasStore,
+                               CapturedObjectPath,
+                               KnownTag};
           const auto It = Pending.find(Key);
           if (It == Pending.end()) {
             if (auto Error = retain(PendingOverhead))
@@ -5087,18 +10548,61 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
             }
           }
         }
-      if (!ReturnedThisBlock && !HasSuccessor)
-        return std::optional<MemoryPathInstantiation>{};
+      if (!ReturnedThisBlock && !HasSuccessor) {
+        if (!SkippedNonReturning)
+          return std::optional<MemoryPathInstantiation>{};
+        ReturnedThisBlock = true;
+      }
       if (Pending.empty()) {
         if (!Returned)
           return std::optional<MemoryPathInstantiation>{};
+
+        // A caller-observed tag is useful even when every returning path has
+        // the same tag. The scalar join can forget its output cell while the
+        // per-path cases still prove that value and its associated payload.
+        if (ReplayTagged && (ReplayTagged->Cases.size() > 1 || WatchedTag)) {
+          for (const auto &Case : ReplayTagged->Cases)
+            for (uint64_t Capture : Case.DefinedCaptures)
+              if (!std::binary_search(Input.DefinedCaptures.begin(),
+                                      Input.DefinedCaptures.end(), Capture)) {
+                const auto Position = std::lower_bound(
+                    ReplayTagged->ConditionalCaptures.begin(),
+                    ReplayTagged->ConditionalCaptures.end(), Capture);
+                if (Position == ReplayTagged->ConditionalCaptures.end() ||
+                    *Position != Capture)
+                  ReplayTagged->ConditionalCaptures.insert(Position, Capture);
+              }
+          Returned->Tagged = std::move(ReplayTagged);
+          const uint64_t Bytes = stateBytes(*Returned);
+          if (Bytes > ReturnBytes) {
+            if (auto Error = retain(Bytes - ReturnBytes))
+              return std::move(Error);
+          } else {
+            RetainedBytes -= ReturnBytes - Bytes;
+          }
+          ReturnBytes = Bytes;
+          RetainedBytes -= ReplayTaggedBytes;
+          ReplayTaggedBytes = 0;
+        }
         State = std::move(*Returned);
+
+        if (UniformReturnedCopy) {
+          Result.CopySlot = ReturnedCopy->first;
+          Result.CopySize = ReturnedCopy->second;
+        }
+        Result.MayCopy = ReturnedMayCopy;
         if (auto Error = RetainState())
           return std::move(Error);
+        RememberPath(Result);
         return std::optional<MemoryPathInstantiation>(std::move(Result));
       }
       const auto Next = Pending.begin();
       BlockID = std::get<1>(Next->first);
+      PathCopySlot = std::get<3>(Next->first);
+      PathCopySize = std::get<4>(Next->first);
+      PathMayCopy = std::get<5>(Next->first);
+      PathHasStore = std::get<6>(Next->first);
+      CapturedObjectPath = std::get<7>(Next->first);
       const uint64_t Bytes = stateBytes(Next->second) + PendingOverhead;
       State = std::move(Next->second);
       Pending.erase(Next);
@@ -5108,9 +10612,24 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
         return std::move(Error);
       continue;
     }
+    bool SelectedReturning = false;
     if (!Selected && Last &&
-        Last->Semantics.Terminator == TerminatorKind::ConditionalJump)
-      return std::optional<MemoryPathInstantiation>{};
+        Last->Semantics.Terminator == TerminatorKind::ConditionalJump) {
+      // A failed allocation may terminate instead of returning to this
+      // caller. Its writes cannot affect a returning path. Select the sole
+      // structurally returning successor, then refine its branch predicate.
+      for (size_t E = Offsets[BlockID]; E < Offsets[BlockID + 1]; ++E) {
+        const size_t Candidate = Successors[E];
+        if (!MayReturnFromBlock[Candidate])
+          continue;
+        if (Selected)
+          return std::optional<MemoryPathInstantiation>{};
+        Selected = Program.Med.Blocks[Candidate].StartSlot;
+        SelectedReturning = true;
+      }
+      if (!Selected)
+        return std::optional<MemoryPathInstantiation>{};
+    }
     std::optional<size_t> Next;
     for (size_t E = Offsets[BlockID]; E < Offsets[BlockID + 1]; ++E) {
       const size_t Candidate = Successors[E];
@@ -5122,6 +10641,21 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
     }
     if (!Next)
       return std::optional<MemoryPathInstantiation>{};
+    if (SelectedReturning) {
+      const size_t NextSlot = Program.Med.Blocks[*Next].StartSlot;
+      auto Reachable = refineTaggedBranch(Owner, Block, NextSlot, State,
+                                          ReplayTagAddress, ReplayTagWidth);
+      if (!Reachable)
+        return Reachable.takeError();
+      if (!*Reachable)
+        return std::optional<MemoryPathInstantiation>{};
+      if (auto Error = refineLoadedEquality(Block, NextSlot, State))
+        return std::move(Error);
+      if (!refineAddressBranch(Block, Index, NextSlot, State, Program,
+                               *CapturedAddresses, ReturnCarriers[*Next],
+                               FixedMemory, false))
+        return std::optional<MemoryPathInstantiation>{};
+    }
     BlockID = *Next;
   }
 }
@@ -5130,9 +10664,61 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
                                              const MedInstruction &Instruction,
                                              ContextState &State,
                                              bool Collect) {
+  const bool InputBytesIntactBefore = State.ValidatedInputBytesIntact;
+  const bool InputLayoutIntactBefore = State.ValidatedInputLayoutIntact;
+  const bool CountWordIntactBefore = State.ValidatedInputCountWordIntact;
+  const bool InputHasAccountBefore = State.ValidatedInputHasAccount;
+  const bool InputEmptyBefore = State.ValidatedInputEmpty;
+  const uint16_t AccountCountCarriersBefore =
+      State.ValidatedAccountCountCarriers;
+  const auto CheckedIndexBefore = State.CheckedIndex;
+
+  auto CompletedBefore = State.CompletedPrefix;
+  const auto HeapCursorBefore =
+      State.Scratch.Values.readValues(kHeapStart).singleton();
+  constexpr uint64_t MaxArrayRequest = 48 * kMaxInstructionAccountCount;
+  const auto ArrayRequest =
+      State.Scratch.Values.valueRange(State.Registers[1].singleton());
+  const bool FreshBoundedAllocation =
+      Options.AssumeZeroHeapWord && InputLayoutIntactBefore &&
+      CountWordIntactBefore && InputHasAccountBefore &&
+      (State.ValidatedArraySizeCarriers & registerBit(1)) &&
+      State.Scratch.Values.readValues(kHeapStart).singleton() ==
+          RegisterValue{RegisterValue::Kind::Constant, 0, 0} &&
+      ArrayRequest && ArrayRequest->Lower >= 1 &&
+      ArrayRequest->Upper <= MaxArrayRequest &&
+      State.Registers[2].singleton() ==
+          RegisterValue{RegisterValue::Kind::Constant, 8, 0};
+  State.ValidatedArraySizeCarriers = 0;
+  const auto BoxRequest = State.Registers[1].singleton();
+  const bool FirstBoxRequest =
+      CheckedIndexBefore && CheckedIndexBefore->ArrayBase &&
+      CheckedIndexBefore->InitializedPrefix &&
+      CheckedIndexBefore->HeapCursorEnvelope &&
+      !CheckedIndexBefore->RecordCommittedForNext &&
+      CheckedIndexBefore->HeapCursorStage == 0 &&
+      BoxRequest == RegisterValue{RegisterValue::Kind::Constant, 32, 0};
+  const bool SecondBoxRequest =
+      CheckedIndexBefore && CheckedIndexBefore->ArrayBase &&
+      CheckedIndexBefore->InitializedPrefix &&
+      CheckedIndexBefore->HeapCursorEnvelope &&
+      !CheckedIndexBefore->RecordCommittedForNext &&
+      CheckedIndexBefore->HeapCursorStage == 32 &&
+      CheckedIndexBefore->FreshFirst &&
+      BoxRequest == RegisterValue{RegisterValue::Kind::Constant, 40, 0};
+  const bool BoxAlignment = State.Registers[2].singleton() ==
+                            RegisterValue{RegisterValue::Kind::Constant, 8, 0};
   State.Nullable.reset();
   // Resolved runtime calls keep the one canonical memory-effect owner.
   if (Instruction.Call == CallKind::Syscall) {
+    if (Options.AssumeNeverReturningSyscalls && Instruction.Syscall &&
+        Instruction.Syscall->ReturnKind == SyscallReturnKind::Never)
+      return false;
+
+    if (Collect)
+      Context.MayHaveUnwindowedInputWrite |=
+          !Instruction.Syscall ||
+          hasEffect(Instruction.Syscall->Effects, SyscallEffect::CPI);
     Context.HasMemoryTransfer |=
         Instruction.Syscall && (Instruction.Syscall->ID == Syscall::Memcpy ||
                                 Instruction.Syscall->ID == Syscall::Memmove);
@@ -5208,6 +10794,67 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
     }
   }
   Edge.LegacyRuntime = hasRegisteredLegacyRuntime(Instruction);
+
+  const bool ExactHeapBump = Options.AssumeZeroHeapWord &&
+                             !Edge.LegacyRuntime && Edge.CalleeEntrySlot &&
+                             checkedHeapBumpAllocator(*Edge.CalleeEntrySlot);
+  const auto EarlierPointerAllocations =
+      ExactHeapBump && CompletedBefore && CompletedBefore->HeapBelowArray
+          ? CompletedBefore->pointerBearingAllocations(State.Scratch.Values)
+          : std::vector<std::pair<uint64_t, int64_t>>{};
+  const auto CertifyHeapAllocation = [&] {
+    if (ExactHeapBump && CompletedBefore && CompletedBefore->HeapBelowArray &&
+        State.CompletedPrefix && State.CompletedPrefix->HeapBelowArray &&
+        State.CompletedPrefix->ArraySource == CompletedBefore->ArraySource) {
+      State.CompletedPrefix->HeapFence = CompletedBefore->HeapFence;
+      State.CompletedPrefix->inheritAllocations(*CompletedBefore);
+      if (ArrayRequest && ArrayRequest->Lower) {
+        // An exact pre-call cursor is the latest successful downward bump.
+        // Link the new result to it before the older heap fence so later
+        // allocations can follow the full non-overlap chain.
+        relateBumpToEarlierCursor(State.Scratch.Values, HeapCursorBefore,
+                                  State.Registers[0], ArrayRequest->Lower);
+        relateBumpToHeapFence(State.Scratch.Values, *CompletedBefore,
+                              State.Registers[0], ArrayRequest->Lower);
+      }
+    }
+    if (!ExactHeapBump || !CompletedBefore ||
+        !CompletedBefore->HeapBelowArray || !ArrayRequest ||
+        ArrayRequest->Lower == 0 || !State.CompletedPrefix ||
+        !State.CompletedPrefix->HeapBelowArray ||
+        State.CompletedPrefix->ArraySource != CompletedBefore->ArraySource ||
+        State.Registers[0].unknown())
+      return;
+    std::vector<uint64_t> Captures;
+    std::optional<int64_t> BaseOffset;
+    bool MixedOffsets = false;
+    for (const auto &Value : State.Registers[0].values()) {
+      if (Value.ValueKind == RegisterValue::Kind::Constant && Value.Value == 0)
+        continue;
+      const auto Range = State.Scratch.Values.valueRange(Value);
+      if (Value.ValueKind != RegisterValue::Kind::SymbolicAddress || !Range ||
+          Range->Lower == 0)
+        continue;
+      if (BaseOffset && *BaseOffset != Value.Offset) {
+        MixedOffsets = true;
+        break;
+      }
+      BaseOffset = Value.Offset;
+      Captures.push_back(Value.Value);
+    }
+    llvm::sort(Captures);
+    Captures.erase(std::unique(Captures.begin(), Captures.end()),
+                   Captures.end());
+    if (!MixedOffsets && !Captures.empty()) {
+      State.CompletedPrefix->saveAllocation();
+      State.CompletedPrefix->Allocation =
+          CompletedArrayPrefix::AllocationBelowArray{
+              std::move(Captures), *BaseOffset, ArrayRequest->Lower};
+      for (uint64_t Capture : State.CompletedPrefix->Allocation->Captures)
+        State.CompletedPrefix->rememberAllocationOrder(
+            Capture, *BaseOffset, EarlierPointerAllocations);
+    }
+  };
   if (!Edge.CalleeEntrySlot)
     Edge.Barrier = CallXSummaryBarrier::UnknownTarget;
   else if (!ByEntry.contains(*Edge.CalleeEntrySlot) ||
@@ -5255,6 +10902,11 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
     if (Edge.LegacyRuntime) {
       // Legacy runtime dispatch precedes the function. Its effects cannot be
       // bypassed using the file-local target or the original arguments.
+      Input.ValidatedInputBytesIntact = false;
+      Input.ValidatedInputLayoutIntact = false;
+      Input.ValidatedInputCountWordIntact = false;
+      Input.ValidatedAccountCountSpills.clear();
+      Input.CompletedPrefix.reset();
       Input.Scratch.clear();
       for (unsigned R = 0; R < callClobberedRegisterCount(Instruction.Call);
            ++R)
@@ -5263,8 +10915,8 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
     pushAbstractFrame(Input, Program);
     const size_t EntryBlock = ByEntry.at(*Edge.CalleeEntrySlot);
     CallXInputGeneralization Generalization = CallXInputGeneralization::None;
-    auto Result = summarize(EntryBlock, Input, Context.Generic, &Generalization,
-                            &Edge.ReadProjectedInput);
+    auto Result = summarize(EntryBlock, Input, Context.Generic || ExactHeapBump,
+                            &Generalization, &Edge.ReadProjectedInput);
     if (!Result) {
       if (Context.Generic || !SpecializationBudgetExhausted)
         return Result.takeError();
@@ -5306,6 +10958,124 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
   const bool ObservableCalleeReads =
       Callee && needsSummaryInputGuards(*Callee, Edge);
 
+  const auto CertifyFreshArray = [&] {
+    if (!FreshBoundedAllocation || !Callee || !Callee->Complete ||
+        Edge.LegacyRuntime || !Edge.CalleeEntrySlot || !ExactHeapBump ||
+        !State.ValidatedInputLayoutIntact ||
+        !State.ValidatedInputCountWordIntact)
+      return;
+    std::optional<RegisterValue> Candidate;
+    for (const auto &Value : State.Registers[0].values()) {
+      if (Value.ValueKind == RegisterValue::Kind::Constant && !Value.Value)
+        continue;
+      if (Value.ValueKind != RegisterValue::Kind::SymbolicAddress || Candidate)
+        return;
+      Candidate = Value;
+    }
+    if (!Candidate)
+      return;
+    constexpr uint64_t HeapTop = CheckedHeapTop;
+    constexpr UnsignedValueRange Certified{HeapTop - MaxArrayRequest,
+                                           HeapTop - 48};
+    static_assert(Certified.Lower >= kHeapStart + sizeof(uint64_t));
+    const auto Bounds = State.Scratch.Values.valueRange(*Candidate);
+    if (!Bounds)
+      return;
+    const UnsignedValueRange Common{std::max(Bounds->Lower, Certified.Lower),
+                                    std::min(Bounds->Upper, Certified.Upper)};
+    if (Common.Lower > Common.Upper)
+      return;
+    // The authenticated bump helper starts at the heap top and its aligned
+    // request fits above the first word. Its null branch cannot execute.
+    State.Registers[0] = *Candidate;
+    State.Origins[0] = *Candidate;
+    State.Scratch.Values.writeValues(kHeapStart, *Candidate);
+    State.Scratch.Values.refineCapturedRange(*Candidate, Common);
+    State.CertifiedArrayAllocation = *Candidate;
+  };
+  const auto CertifyBoxStep = [&] {
+    const bool Qualified =
+        (FirstBoxRequest || SecondBoxRequest) && BoxAlignment && Callee &&
+        Callee->Complete && !Edge.LegacyRuntime && Edge.CalleeEntrySlot &&
+        ExactHeapBump && State.ValidatedInputLayoutIntact &&
+        State.ValidatedInputCountWordIntact && State.CheckedIndex &&
+        State.CheckedIndex->ArrayBase == CheckedIndexBefore->ArrayBase;
+    if (!Qualified) {
+      if (State.CheckedIndex && State.CheckedIndex->ArrayBase)
+        State.CheckedIndex->clearPrefix();
+      return;
+    }
+    std::optional<RegisterValue> Returned;
+    for (const auto &Value : State.Registers[0].values()) {
+      if (Value.ValueKind == RegisterValue::Kind::Constant && !Value.Value)
+        continue;
+      if (Value.ValueKind != RegisterValue::Kind::SymbolicAddress || Returned) {
+        State.CheckedIndex->clearPrefix();
+        return;
+      }
+      Returned = Value;
+    }
+    if (!Returned) {
+      State.CheckedIndex->clearPrefix();
+      return;
+    }
+    // With i<255 and A>=heap_top-48*255, even 255 original pairs leave
+    // more than the first eight heap bytes. The matched helper therefore
+    // takes its success branch; its aligned cursor is the return value.
+    constexpr uint64_t HeapTop = CheckedHeapTop;
+    constexpr uint64_t LowestBase = HeapTop - MaxArrayRequest;
+    static_assert(LowestBase - 72 * (kMaxInstructionAccountCount - 1) - 72 >=
+                  kHeapStart + sizeof(uint64_t));
+    State.Registers[0] = *Returned;
+    State.Origins[0] = *Returned;
+    State.Scratch.Values.writeValues(kHeapStart, *Returned);
+    const auto Narrow = [&](UnsignedValueRange Certified) {
+      const auto Existing = State.Scratch.Values.valueRange(*Returned);
+      if (!Existing)
+        return false;
+      Certified.Lower = std::max(Certified.Lower, Existing->Lower);
+      Certified.Upper = std::min(Certified.Upper, Existing->Upper);
+      if (Certified.Lower > Certified.Upper)
+        return false;
+      State.Scratch.Values.refineCapturedRange(*Returned, Certified);
+      return true;
+    };
+    if (FirstBoxRequest) {
+      if (!Narrow({LowestBase - 72 * (kMaxInstructionAccountCount - 1) - 32,
+                   HeapTop - 33})) {
+        State.CheckedIndex->clearPrefix();
+        return;
+      }
+      State.Scratch.Values.refineCapturedDifference(
+          *Returned, *State.CheckedIndex->ArrayBase,
+          {uint64_t{0} - (72 * (kMaxInstructionAccountCount - 1) + 32),
+           uint64_t{0} - 32});
+      State.CheckedIndex->FreshFirst = *Returned;
+      State.CheckedIndex->FreshSecond.reset();
+      State.CheckedIndex->FreshFirstRegisters = registerBit(0);
+      State.CheckedIndex->FreshSecondRegisters = 0;
+      State.CheckedIndex->FreshFirstSpills.clear();
+      State.CheckedIndex->FreshFirstCount = false;
+      State.CheckedIndex->FreshSecondCount = false;
+      State.CheckedIndex->FreshBoxFields = 0;
+      State.CheckedIndex->HeapCursorStage = 32;
+    } else {
+      if (!Narrow({LowestBase - 72 * (kMaxInstructionAccountCount - 1) - 72,
+                   HeapTop - 73})) {
+        State.CheckedIndex->clearPrefix();
+        return;
+      }
+      State.Scratch.Values.refineCapturedDifference(
+          *Returned, *State.CheckedIndex->FreshFirst,
+          {uint64_t{0} - 40, uint64_t{0} - 40});
+      State.CheckedIndex->FreshSecond = *Returned;
+      State.CheckedIndex->FreshSecondRegisters = registerBit(0);
+      State.CheckedIndex->FreshSecondCount = false;
+      State.CheckedIndex->FreshBoxFields = 0;
+      State.CheckedIndex->HeapCursorStage = 72;
+    }
+  };
+
   const auto IncludeCalleeReads = [&] {
     if (!Collect || !ObservableCalleeReads || Edge.LegacyRuntime)
       return;
@@ -5342,6 +11112,7 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
   const auto CopyLength = maximumCopyLength(State.Registers[3]);
   bool CopiesCapturedValue = false;
   bool CopiesKnownFrameRange = false;
+  bool CopiesAddressOnly = false;
   bool UpdatesKnownDescriptor = false;
   // A specialized loop can also widen its destination to unknown. The
   // generic body identifies the transfer wrapper even when the specialized
@@ -5373,6 +11144,29 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
         State.Scratch.Values.canModelRange(*Source, *CopyLength) &&
         State.Scratch.Values.canModelRange(*Destination, *CopyLength) &&
         (!State.Scratch.Values.empty() || !State.OriginScratch.Values.empty());
+    const auto &DestinationOrigins = State.Origins[1];
+    const bool FormalDestination = [&] {
+      if (DestinationOrigins.unknown() || DestinationOrigins.values().empty())
+        return false;
+      const auto &First = DestinationOrigins.values().front();
+      return First.ValueKind == RegisterValue::Kind::StackAddress &&
+             First.Value >= 1 && First.Value <= kRegisterCount &&
+             llvm::all_of(DestinationOrigins.values(), [&](const auto &Value) {
+               return Value.ValueKind == First.ValueKind &&
+                      Value.Value == First.Value;
+             });
+    }();
+    // A transfer can have a precise write window even when its source bytes
+    // are incomplete. The formal destination origin and a modeled source
+    // address admit path replay, including multiple offsets of the same
+    // formal parameter. The replay checks every branch and store. Only
+    // effects, not a copied input-value claim, survive this path.
+    CopiesAddressOnly =
+        Callee->HasInlineStores && Source &&
+        Source->ValueKind == RegisterValue::Kind::StackAddress &&
+        State.Scratch.Values.canModelRange(*Source, *CopyLength) &&
+        FormalDestination && State.Scratch.Values.empty() &&
+        State.OriginScratch.Values.empty();
     if (Source && !CopiesCapturedValue)
       State.Scratch.Values.visitCells([&](const RegisterValue &Address,
                                           const ProvenValueSet &Value) {
@@ -5429,19 +11223,208 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
           !NumericInputs(State.Registers[R]))
         FixedMemory = false;
   }
-  if ((CopiesCapturedValue || CopiesKnownFrameRange || UpdatesKnownDescriptor ||
-       FixedMemory) &&
+  // An aggregate write envelope can lose the relation between a completed
+  // array and later heap allocations. Revisit complete returning paths under
+  // the actual checked caller state when the callee contains a memory
+  // transfer or has an opaque or unwindowed effect.
+  const bool NeedsPrefixReplay =
+      Options.AssumeZeroHeapWord && Callee && Callee->Complete &&
+      State.CompletedPrefix && !Edge.LegacyRuntime && !ExactHeapBump &&
+      (Callee->Effects.Unknown || Callee->MayHaveUnwindowedInputWrite ||
+       (Callee->Generic && !Callee->Effects.Writes.empty()) ||
+       (Callee->HasMemoryTransfer && !Callee->Effects.Writes.empty()));
+
+  // The completed callee transfer already covers every return. Budget this
+  // optional refinement separately so callers can converge and publish sites.
+  const bool CompletedPrefixReplay =
+      NeedsPrefixReplay &&
+      CheckedReplayInstructionVisits < kCallXContextCheckedReplayStartLimit;
+  DeferredCheckedReplays += NeedsPrefixReplay && !CompletedPrefixReplay;
+
+  if (CompletedPrefixReplay) {
+    // A checked record word can outlive the full allocation extent. Give a
+    // nested matched bump its proved older eight-byte extent before replay.
+    State.CompletedPrefix->rememberMarkedRecordCells();
+    CompletedBefore = State.CompletedPrefix;
+  }
+
+  FixedMemory |= CompletedPrefixReplay;
+  // A bounded transfer loop uses the copy path's progressing-register proof.
+  // The scalar path rejects all backedges, including a fully selected copy.
+  const bool ReplayFixedMemory =
+      FixedMemory && !(Callee && Callee->HasMemoryTransfer && CopyLength);
+  if ((CopiesCapturedValue || CopiesKnownFrameRange || CopiesAddressOnly ||
+       UpdatesKnownDescriptor || FixedMemory) &&
       !Edge.LegacyRuntime && !SpecializationBudgetExhausted) {
     const auto Bind = [&](RegisterValue Value) {
       return captureAddress(Context.ID, Instruction.Slot, Value.Value,
                             (*CapturedAddresses)[Value.Value]);
     };
-    auto Copy = instantiateMemoryPath(Context, Callee->EntryBlock, State,
-                                      FixedMemory, Bind);
+    unsigned WatchWidth = 1;
+    const bool CertifiedRecordResult =
+        State.CompletedPrefix && State.CompletedPrefix->Iterator &&
+        State.CompletedPrefix->Iterator->CurrentRecordRegisters;
+    const bool CheckedHeapArray =
+        State.CompletedPrefix && State.CompletedPrefix->HeapBelowArray &&
+        State.CompletedPrefix->NonemptyOriginalCount &&
+        State.CompletedPrefix->Cells
+                .readValues(State.CompletedPrefix->ArraySource)
+                .singleton() ==
+            RegisterValue{RegisterValue::Kind::Constant, 1, 0} &&
+        State.CompletedPrefix->Cells
+                .readValues(State.CompletedPrefix->countCell())
+                .singleton() ==
+            RegisterValue{RegisterValue::Kind::Constant, 2, 0};
+    auto Watch =
+        State.CompletedPrefix
+            ? immediatePostCallTag(Instruction, State,
+                                   CertifiedRecordResult || CheckedHeapArray,
+                                   WatchWidth)
+            : std::nullopt;
+
+    auto Copy =
+        [&]() -> llvm::Expected<std::optional<MemoryPathInstantiation>> {
+      const size_t Before = Visits;
+      const auto Charge = llvm::scope_exit([&] {
+        if (CompletedPrefixReplay)
+          CheckedReplayInstructionVisits += Visits - Before;
+      });
+      auto Path = instantiateMemoryPath(Context, Callee->EntryBlock, State,
+                                        ReplayFixedMemory, Bind,
+                                        Instruction.Slot, Watch, WatchWidth);
+      if (!Path || *Path || !CompletedPrefixReplay || !ReplayFixedMemory ||
+          State.Scratch.Values.size() <
+              3 * kMaxModeledScratchBytes / (4 * sizeof(uint64_t)))
+        return Path;
+      // A full scalar table can lose caller-owned words in a nested callee.
+      // Retry the failed proof with the existing preference for older cells.
+      return instantiateMemoryPath(Context, Callee->EntryBlock, State,
+                                   ReplayFixedMemory, Bind, Instruction.Slot,
+                                   Watch, WatchWidth, true);
+    }();
     if (!Copy)
       return Copy.takeError();
     if (*Copy) {
-      if (FixedMemory) {
+      if (CopiesAddressOnly && !CopiesCapturedValue && !CopiesKnownFrameRange)
+        (**Copy).Output.Postconditions.discardInputCopies();
+      if (CompletedPrefixReplay && !(**Copy).Effects.Unknown) {
+        const auto FrameTop =
+            memoryAddress(State.Registers[kFramePointerRegister].singleton());
+        const uint64_t FrameStride =
+            automaticFrameStride(Program.Low.TheVersion, Program.Config);
+        if (FrameTop) {
+          const auto SavedOuterFramePointer = [&](const RegisterValue &Cell) {
+            return savedOuterFramePointerCell(State.Scratch.Values, *FrameTop,
+                                              FrameStride, Cell);
+          };
+          const auto SavedCallerImagePointer = [&](const RegisterValue &Cell) {
+            if (FrameTop->ValueKind != RegisterValue::Kind::StackAddress ||
+                Cell.ValueKind != RegisterValue::Kind::StackAddress ||
+                FrameTop->Value < Program.Config.StackFrameSize ||
+                Cell.Value < FrameTop->Value - Program.Config.StackFrameSize ||
+                Cell.Value > FrameTop->Value - sizeof(uint64_t))
+              return false;
+            const auto Values = State.Scratch.Values.readValues(Cell);
+            return !Values.unknown() && !Values.values().empty() &&
+                   llvm::all_of(Values.values(), [&](RegisterValue Value) {
+                     return Value.ValueKind == RegisterValue::Kind::Constant &&
+                            Value.Offset == 0 &&
+                            Program.ExecutableImage.findRegion(
+                                Value.Value, sizeof(uint64_t), true);
+                   });
+          };
+          const auto CallerRecordPointerCell = [&](const RegisterValue &Cell) {
+            if (FrameTop->ValueKind != RegisterValue::Kind::StackAddress ||
+                Cell.ValueKind != RegisterValue::Kind::StackAddress ||
+                FrameTop->Value < Program.Config.StackFrameSize ||
+                Cell.Value < FrameTop->Value - Program.Config.StackFrameSize ||
+                Cell.Value > FrameTop->Value - sizeof(uint64_t))
+              return false;
+            const auto Pointer =
+                State.Scratch.Values.readValues(Cell).singleton();
+            if (Pointer.ValueKind != RegisterValue::Kind::SymbolicAddress)
+              return false;
+            const auto Record =
+                memoryAddress(Pointer, kRecordPointerFieldOffset);
+            return Record &&
+                   isInitializedRecordMarker(
+                       State.CompletedPrefix->Cells.readValues(*Record)
+                           .singleton());
+          };
+          std::vector<std::pair<uint64_t, uint64_t>> SavedOlderFrames;
+          State.Scratch.Values.visitScalarCells([&](const RegisterValue &Cell,
+                                                    unsigned Width,
+                                                    const ProvenValueSet &) {
+            if (Width != sizeof(uint64_t) || !SavedOuterFramePointer(Cell))
+              return;
+            const auto Pointer = memoryAddress(
+                State.Scratch.Values.readValues(Cell).singleton());
+            if (!Pointer)
+              return;
+            const uint64_t Distance = FrameTop->Value - Pointer->Value;
+            const uint64_t Frame = (Distance - 1) / FrameStride;
+            const uint64_t Top = FrameTop->Value - Frame * FrameStride;
+            if (Top < Program.Config.StackFrameSize ||
+                Pointer->Value < Top - Program.Config.StackFrameSize ||
+                Pointer->Value >= Top)
+              return;
+            const auto Bounds =
+                std::pair{Top - Program.Config.StackFrameSize, Top};
+            if (llvm::find(SavedOlderFrames, Bounds) == SavedOlderFrames.end())
+              SavedOlderFrames.push_back(Bounds);
+          });
+          const auto SavedOlderFramePointerField =
+              [&](const RegisterValue &Cell) {
+                if (Cell.ValueKind != RegisterValue::Kind::StackAddress)
+                  return false;
+                const auto Value =
+                    State.Scratch.Values.readValues(Cell).singleton();
+                if (Value.ValueKind != RegisterValue::Kind::StackAddress &&
+                    Value.ValueKind != RegisterValue::Kind::SymbolicAddress)
+                  return false;
+                return llvm::any_of(SavedOlderFrames, [&](const auto &Bounds) {
+                  return Cell.Value >= Bounds.first &&
+                         Cell.Value < Bounds.second &&
+                         sizeof(uint64_t) <= Bounds.second - Cell.Value;
+                });
+              };
+          const auto RestoreInputCell = [&](const RegisterValue &Cell) {
+            const auto Marker =
+                State.CompletedPrefix->Cells.readValues(Cell).singleton();
+            const bool MarkedHeapRange =
+                Cell.ValueKind == RegisterValue::Kind::StackAddress &&
+                Marker.ValueKind == RegisterValue::Kind::Constant &&
+                Marker.Value == 8 && Marker.Offset >= 0 &&
+                isCheckedBoundedHeapRange(
+                    State.Scratch.Values.readValues(Cell).singleton());
+            return SavedOuterFramePointer(Cell) ||
+                   SavedOlderFramePointerField(Cell) ||
+                   SavedCallerImagePointer(Cell) ||
+                   CallerRecordPointerCell(Cell) || MarkedHeapRange;
+          };
+          bool Missing = false;
+          State.Scratch.Values.visitScalarCells([&](const RegisterValue &Cell,
+                                                    unsigned Width,
+                                                    const ProvenValueSet &) {
+            Missing |= Width == sizeof(uint64_t) && RestoreInputCell(Cell) &&
+                       (**Copy)
+                           .Output.Scratch.Values.readValues(Cell, Width)
+                           .unknown();
+          });
+          if (Missing) {
+            ScratchState Surviving = State.Scratch;
+            auto CalleeEntryRegisters = State.Registers;
+            pushAbstractFrame(CalleeEntryRegisters, Program);
+            (**Copy).Effects.invalidate(Surviving, CalleeEntryRegisters,
+                                        Program);
+            // Reimport caller-owned pointer words only when every aggregate
+            // replay write proved the original cell untouched.
+            (**Copy).Output.Scratch.Values.includeCells(Surviving.Values,
+                                                        RestoreInputCell, true);
+          }
+        }
+      }
+      if (ReplayFixedMemory) {
         auto &Output = (**Copy).Output;
         const auto &Values = Output.Registers[kReturnRegister];
         std::optional<UnsignedValueRange> Bounds;
@@ -5536,20 +11519,265 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
       Edge.AppliedMemoryEffects = true;
       Edge.InstantiatedCopySlot = (**Copy).CopySlot;
       Edge.InstantiatedCopyBytes = (**Copy).CopySize;
-      if ((**Copy).Stores || FixedMemory) {
+      if ((**Copy).Stores || ReplayFixedMemory) {
         Edge.InstantiatedMemoryPathInstructions = (**Copy).Instructions;
         Edge.InstantiatedMemoryPathStores = (**Copy).Stores;
       }
       if (Collect) {
         Context.ReadEffects.include((**Copy).Reads, symbolicInputs(), Program);
         Context.Effects.include((**Copy).Effects, symbolicInputs(), Program);
+        // A complete replay admits only guest calls and the modeled
+        // memcpy/memmove syscalls. It has excluded every unwindowed CPI path
+        // represented conservatively by the generic summary.
+        Context.MayHaveUnwindowedInputWrite |= Edge.LegacyRuntime;
         if (auto Error = retain(sizeof(Edge)))
           return std::move(Error);
         Context.RetainedBytes += sizeof(Edge);
         Context.Calls.push_back(Edge);
         ++Callee->IncomingReferences;
       }
+      ScratchState CallerCountSpills;
+      CallerCountSpills.Values = std::move(State.ValidatedAccountCountSpills);
+      if (ExactHeapBump)
+        CallerCountSpills.Values.invalidate(kHeapStart, sizeof(uint64_t));
+      else
+        (**Copy).Effects.invalidate(CallerCountSpills, State.Registers,
+                                    Program);
+      auto CheckedIndexAfter = CheckedIndexBefore;
+      if (CheckedIndexAfter)
+        CheckedIndexAfter->afterCall(
+            (**Copy).Effects, State.Registers, Program,
+            callClobberedRegisterCount(Instruction.Call),
+            ExactHeapBump && CheckedIndexBefore &&
+                CheckedIndexBefore->ArrayBase.has_value());
+      // A completed caller-bound replay has its own exact write footprint.
+      // Retain the checked array relation only when that footprint preserves
+      // the array and both source markers. The replayed scalar state alone
+      // cannot certify those bytes after a nested call or memory copy.
+      auto CompletedAfterReplay = CompletedBefore;
+      if (CompletedPrefixReplay) {
+        // This replay visited each returning instruction and applied its
+        // exact stores to the caller state. The aggregate numeric write
+        // envelope discards the allocation/array ordering proved there. Its
+        // Unknown bit can describe a box write whose separation from the
+        // array was checked by transferValues on every returning path.
+        CompletedAfterReplay = (**Copy).Output.CompletedPrefix;
+        if (!CompletedAfterReplay || !CompletedBefore ||
+            CompletedAfterReplay->ArraySource != CompletedBefore->ArraySource ||
+            Edge.LegacyRuntime ||
+            CompletedAfterReplay->Cells
+                    .readValues(CompletedAfterReplay->ArraySource)
+                    .singleton() !=
+                RegisterValue{RegisterValue::Kind::Constant, 1, 0} ||
+            CompletedAfterReplay->Cells
+                    .readValues(CompletedAfterReplay->countCell())
+                    .singleton() !=
+                RegisterValue{RegisterValue::Kind::Constant, 2, 0}) {
+          CompletedAfterReplay.reset();
+        } else {
+          const uint16_t Clobbered =
+              (uint16_t{1} << callClobberedRegisterCount(Instruction.Call)) - 1;
+          CompletedAfterReplay->pruneIterator();
+          CompletedAfterReplay->forgetRegisters(Clobbered);
+          uint16_t Saved = 0;
+          for (unsigned R = kFirstCalleeSavedRegister;
+               R < kFramePointerRegister; ++R)
+            if ((**Copy).Output.Registers[R] == State.Registers[R])
+              Saved |= registerBit(R);
+          CompletedAfterReplay->restoreUnchangedSavedRegisters(*CompletedBefore,
+                                                               Saved);
+          // A sole modeled copy inside the same certified allocation cannot
+          // change its identity or the earlier allocation order. Other
+          // replayed paths discard this path-local certificate.
+          const bool RetainsAllocation =
+              !(**Copy).Stores && (**Copy).CopySlot &&
+              CompletedBefore->Allocation &&
+              CompletedBefore->writeInsideCurrentAllocation(
+                  State.Registers[1], 0, (**Copy).CopySize) &&
+              CompletedAfterReplay->Allocation == CompletedBefore->Allocation &&
+              CompletedAfterReplay->SavedAllocations ==
+                  CompletedBefore->SavedAllocations;
+          if (!RetainsAllocation) {
+            // A checked allocation can escape through a complete pointer
+            // word in the caller's frame. Keep only its proven extent and
+            // order; callee-local allocations cannot justify later writes.
+            std::vector<RegisterValue> EscapedCheckedPointers;
+            const auto CallerTop = memoryAddress(
+                State.Registers[kFramePointerRegister].singleton());
+            if (CallerTop &&
+                CallerTop->ValueKind == RegisterValue::Kind::StackAddress &&
+                CallerTop->Value >= Program.Config.StackFrameSize)
+              (**Copy).Output.Scratch.Values.visitScalarCells(
+                  [&](const RegisterValue &Cell, unsigned Width,
+                      const ProvenValueSet &Values) {
+                    if (Width != sizeof(uint64_t) ||
+                        Cell.ValueKind != RegisterValue::Kind::StackAddress ||
+                        Values.unknown())
+                      return;
+                    const auto Address = memoryAddress(Cell);
+                    if (!Address ||
+                        Address->Value <
+                            CallerTop->Value - Program.Config.StackFrameSize ||
+                        Address->Value > CallerTop->Value - sizeof(uint64_t))
+                      return;
+                    for (const auto &Value : Values.values())
+                      if (Value.ValueKind ==
+                          RegisterValue::Kind::SymbolicAddress)
+                        EscapedCheckedPointers.push_back(Value);
+                  });
+            llvm::sort(EscapedCheckedPointers, [](const RegisterValue &Left,
+                                                  const RegisterValue &Right) {
+              return std::tie(Left.Value, Left.Offset) <
+                     std::tie(Right.Value, Right.Offset);
+            });
+            EscapedCheckedPointers.erase(
+                std::unique(EscapedCheckedPointers.begin(),
+                            EscapedCheckedPointers.end()),
+                EscapedCheckedPointers.end());
+            std::vector<CompletedArrayPrefix::SavedAllocation> Inherited;
+            for (auto Saved : CompletedAfterReplay->SavedAllocations) {
+              if (!CompletedAfterReplay->HeapBelowArray)
+                break;
+              std::optional<uint64_t> EarlierBytes;
+              if (CompletedBefore->Allocation &&
+                  Saved.BaseOffset == CompletedBefore->Allocation->BaseOffset &&
+                  std::binary_search(
+                      CompletedBefore->Allocation->Captures.begin(),
+                      CompletedBefore->Allocation->Captures.end(),
+                      Saved.Capture))
+                EarlierBytes = CompletedBefore->Allocation->MinimumBytes;
+              else if (const auto *Earlier =
+                           CompletedBefore->findSavedAllocation(
+                               Saved.Capture, Saved.BaseOffset))
+                EarlierBytes = Earlier->MinimumBytes;
+              if (!EarlierBytes) {
+                const bool Escaped = llvm::any_of(
+                    EscapedCheckedPointers, [&](const RegisterValue &Pointer) {
+                      if (Pointer.Value != Saved.Capture ||
+                          Saved.MinimumBytes < kBoundedAllocationBytes)
+                        return false;
+                      const WideInt Position =
+                          static_cast<WideInt>(Pointer.Offset) -
+                          Saved.BaseOffset;
+                      return Position >= 0 &&
+                             static_cast<WideUInt>(Position) <=
+                                 Saved.MinimumBytes - kBoundedAllocationBytes;
+                    });
+                if (!Escaped)
+                  continue;
+              } else {
+                Saved.MinimumBytes =
+                    std::min(Saved.MinimumBytes, *EarlierBytes);
+              }
+              Inherited.push_back(Saved);
+            }
+            CompletedAfterReplay->Allocation.reset();
+            CompletedAfterReplay->SavedAllocations = std::move(Inherited);
+            CompletedAfterReplay->pruneAllocationOrders();
+          }
+        }
+      } else if (CompletedAfterReplay) {
+        if ((**Copy).Effects.Unknown || Edge.LegacyRuntime ||
+            Callee->MayHaveUnwindowedInputWrite) {
+          CompletedAfterReplay.reset();
+        } else {
+          for (const auto &Write : (**Copy).Effects.Writes) {
+            // A replay can still describe a write through an entry formal.
+            // Its raw address is not a concrete caller address and cannot be
+            // compared with A until that formal is rebound.
+            if (Write.Address.ValueKind == RegisterValue::Kind::StackAddress &&
+                Write.Address.Value >= 1 &&
+                Write.Address.Value <= kRegisterCount) {
+              CompletedAfterReplay.reset();
+              break;
+            }
+            const ProvenValueSet Address(Write.Address);
+            if (CompletedAfterReplay->HeapBelowArray && !ExactHeapBump &&
+                mayWriteWindow(Address, 0, Write.Size, State.Scratch.Values,
+                               kHeapStart, kHeapStart + sizeof(uint64_t))) {
+              CompletedAfterReplay->HeapBelowArray = false;
+              CompletedAfterReplay->HeapFence.reset();
+            }
+            if (CompletedAfterReplay->BoxFields &&
+                mayWriteCheckedBoxFields(Address, 0, Write.Size,
+                                         State.Scratch.Values))
+              CompletedAfterReplay->BoxFields = 0;
+            if (mayWriteHeapRegion(Address, 0, Write.Size,
+                                   State.Scratch.Values) &&
+                mayWriteCompletedAccountArray(
+                    Address, 0, Write.Size,
+                    State.Scratch.Values.readValues(
+                        CompletedAfterReplay->ArraySource),
+                    State.Scratch.Values.readValues(
+                        CompletedAfterReplay->countCell()),
+                    State.Scratch.Values)) {
+              CompletedAfterReplay.reset();
+              break;
+            }
+          }
+          if (CompletedAfterReplay) {
+            ScratchState Markers;
+            Markers.Values = std::move(CompletedAfterReplay->Cells);
+            (**Copy).Effects.invalidate(Markers, State.Registers, Program);
+            CompletedAfterReplay->Cells = std::move(Markers.Values);
+            if (CompletedAfterReplay->Cells
+                        .readValues(CompletedAfterReplay->ArraySource)
+                        .singleton() !=
+                    RegisterValue{RegisterValue::Kind::Constant, 1, 0} ||
+                CompletedAfterReplay->Cells
+                        .readValues(CompletedAfterReplay->countCell())
+                        .singleton() !=
+                    RegisterValue{RegisterValue::Kind::Constant, 2, 0}) {
+              CompletedAfterReplay.reset();
+            } else {
+              const uint16_t Clobbered =
+                  (uint16_t{1}
+                   << callClobberedRegisterCount(Instruction.Call)) -
+                  1;
+              CompletedAfterReplay->pruneIterator();
+              CompletedAfterReplay->forgetRegisters(Clobbered);
+            }
+          }
+        }
+      }
       State = std::move((**Copy).Output);
+      State.CompletedPrefix = std::move(CompletedAfterReplay);
+
+      CertifyHeapAllocation();
+      State.ValidatedAccountCountSpills = std::move(CallerCountSpills.Values);
+      if (Edge.LegacyRuntime)
+        State.ValidatedInputBytesIntact = false;
+      if (Edge.LegacyRuntime)
+        State.ValidatedInputLayoutIntact = false;
+      if (Edge.LegacyRuntime)
+        State.ValidatedInputCountWordIntact = false;
+      // Every returning replay path has applied its stores to this state.
+      // Keep only the caller's entry fact, surviving count spills and
+      // callee-saved count carriers; callee-local loads are not caller facts.
+      State.ValidatedInputHasAccount =
+          State.ValidatedInputCountWordIntact && InputHasAccountBefore;
+      State.ValidatedInputEmpty = State.ValidatedInputLayoutIntact &&
+                                  State.ValidatedInputCountWordIntact &&
+                                  InputEmptyBefore;
+      State.ValidatedAccountCountCarriers =
+          State.ValidatedInputCountWordIntact
+              ? AccountCountCarriersBefore &
+                    ~((uint16_t{1}
+                       << callClobberedRegisterCount(Instruction.Call)) -
+                      1)
+              : 0;
+      if (!State.ValidatedInputCountWordIntact)
+        State.ValidatedAccountCountSpills.clear();
+      State.CheckedIndex =
+          State.ValidatedInputCountWordIntact && State.ValidatedInputHasAccount
+              ? std::move(CheckedIndexAfter)
+              : CheckedCursor{};
+      if (State.CheckedIndex && !State.ValidatedInputLayoutIntact) {
+        State.CheckedIndex->clearCursor();
+        State.CheckedIndex->clearPrefix();
+      }
+      CertifyFreshArray();
+      CertifyBoxStep();
       if (!Context.Generic)
         State.Postconditions.discardInputCopies();
       return true;
@@ -5566,6 +11794,110 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
   ContextState ValueEntry;
   ValueEntry.Registers = State.Registers;
   pushAbstractFrame(ValueEntry, Program);
+  auto CompletedAfter = CompletedBefore;
+
+  if (CompletedAfter) {
+    if (!Callee || !Callee->Complete || Edge.LegacyRuntime ||
+        Callee->Effects.Unknown || Callee->MayHaveUnwindowedInputWrite) {
+      CompletedAfter.reset();
+    } else {
+      for (const auto &Write : Callee->Effects.Writes) {
+        const bool Formal =
+            Write.Address.ValueKind == RegisterValue::Kind::StackAddress &&
+            Write.Address.Value >= 1 && Write.Address.Value <= kRegisterCount;
+        const auto Actual =
+            Formal ? substituteOrigins(ProvenValueSet(Write.Address),
+                                       ValueEntry.Registers, Program)
+                   : ProvenValueSet(Write.Address);
+
+        if (CompletedAfter->HeapBelowArray && !ExactHeapBump &&
+            mayWriteWindow(Actual, 0, Write.Size, State.Scratch.Values,
+                           kHeapStart, kHeapStart + sizeof(uint64_t))) {
+          CompletedAfter->HeapBelowArray = false;
+          CompletedAfter->HeapFence.reset();
+        }
+        if (CompletedAfter->BoxFields &&
+            mayWriteCheckedBoxFields(Actual, 0, Write.Size,
+                                     State.Scratch.Values))
+          CompletedAfter->BoxFields = 0;
+        // The exact checked bump writes only the heap cursor word. The
+        // completed array's heap fence places that word below every record,
+        // even when generic scalar widening has forgotten the array count.
+        const bool CheckedCursorWrite =
+            ExactHeapBump && CompletedAfter->HeapBelowArray && !Formal &&
+            Write.Address.ValueKind == RegisterValue::Kind::Constant &&
+            Write.Address.Value == kHeapStart && Write.Address.Offset == 0 &&
+            Write.Size == sizeof(uint64_t);
+        if (!CheckedCursorWrite &&
+            mayWriteHeapRegion(Actual, 0, Write.Size, State.Scratch.Values) &&
+            mayWriteCompletedAccountArray(
+                Actual, 0, Write.Size,
+                State.Scratch.Values.readValues(CompletedAfter->ArraySource),
+                State.Scratch.Values.readValues(CompletedAfter->countCell()),
+                State.Scratch.Values)) {
+          CompletedAfter.reset();
+          break;
+        }
+      }
+      if (CompletedAfter) {
+        ScratchState Markers;
+        Markers.Values = std::move(CompletedAfter->Cells);
+        Callee->Effects.invalidate(Markers, ValueEntry.Registers, Program);
+        CompletedAfter->Cells = std::move(Markers.Values);
+        if (CompletedAfter->Cells.readValues(CompletedAfter->ArraySource)
+                    .singleton() !=
+                RegisterValue{RegisterValue::Kind::Constant, 1, 0} ||
+            CompletedAfter->Cells.readValues(CompletedAfter->countCell())
+                    .singleton() !=
+                RegisterValue{RegisterValue::Kind::Constant, 2, 0}) {
+          CompletedAfter.reset();
+        } else {
+          const uint16_t Clobbered =
+              (uint16_t{1} << callClobberedRegisterCount(Instruction.Call)) - 1;
+          CompletedAfter->pruneIterator();
+          CompletedAfter->forgetRegisters(Clobbered);
+        }
+      }
+    }
+  }
+
+  bool InputBytesIntactAfter = InputBytesIntactBefore && Callee &&
+                               Callee->Complete && !Edge.LegacyRuntime &&
+                               !Callee->Effects.Unknown &&
+                               !Callee->MayHaveUnwindowedInputWrite;
+  bool InputLayoutIntactAfter = InputLayoutIntactBefore && Callee &&
+                                Callee->Complete && !Edge.LegacyRuntime &&
+                                !Callee->Effects.Unknown &&
+                                !Callee->MayHaveUnwindowedInputWrite;
+  bool CountWordIntactAfter = CountWordIntactBefore && Callee &&
+                              Callee->Complete && !Edge.LegacyRuntime &&
+                              !Callee->Effects.Unknown &&
+                              !Callee->MayHaveUnwindowedInputWrite;
+  if (Collect)
+    Context.MayHaveUnwindowedInputWrite |=
+        !Callee || Edge.LegacyRuntime || Callee->MayHaveUnwindowedInputWrite;
+  if (InputBytesIntactAfter || InputLayoutIntactAfter || CountWordIntactAfter)
+    for (const auto &Write : Callee->Effects.Writes) {
+      const bool Formal =
+          Write.Address.ValueKind == RegisterValue::Kind::StackAddress &&
+          Write.Address.Value >= 1 && Write.Address.Value <= kRegisterCount;
+      const auto Actual = Formal
+                              ? substituteOrigins(ProvenValueSet(Write.Address),
+                                                  ValueEntry.Registers, Program)
+                              : ProvenValueSet(Write.Address);
+      if (InputBytesIntactAfter &&
+          mayWriteInputRegion(Actual, 0, Write.Size, State.Scratch.Values))
+        InputBytesIntactAfter = false;
+      if (InputLayoutIntactAfter &&
+          mayWriteInputRegion(Actual, 0, Write.Size, State.Scratch.Values))
+        InputLayoutIntactAfter = false;
+      if (CountWordIntactAfter &&
+          mayWriteInputCountWord(Actual, 0, Write.Size, State.Scratch.Values))
+        CountWordIntactAfter = false;
+      if (!InputBytesIntactAfter && !InputLayoutIntactAfter &&
+          !CountWordIntactAfter)
+        break;
+    }
   std::optional<int64_t> ReturnFrameDelta = int64_t{0};
   if (Callee && Callee->Return) {
     const auto Formal =
@@ -5579,6 +11911,100 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
         ReturnFrameDelta.reset();
       else
         ReturnFrameDelta = Delta;
+    }
+  }
+  // A complete specialized return may prove that the original descriptor
+  // survived even when its aggregate numeric write envelope overlaps A.
+  // Import only the returned must-fact, dropping caller-only copied markers.
+  if (CompletedBefore && Callee && Callee->Return &&
+      Callee->Return->CompletedPrefix && Callee->Input.CompletedPrefix &&
+      !Callee->Generic && !Edge.LegacyRuntime &&
+      Edge.InputGeneralization == CallXInputGeneralization::None &&
+      ReturnFrameDelta) {
+    auto ReturnedComplete = *Callee->Return->CompletedPrefix;
+    bool UnboundCalleeCell = false;
+    ReturnedComplete.Cells.visitCells(
+        [&](const RegisterValue &Address, const ProvenValueSet &Value) {
+          const auto NewlyDefined = [&](const RegisterValue &Part) {
+            return Part.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+                   CaptureDefinitions[Part.Value].Owner == Callee->ID;
+          };
+          UnboundCalleeCell |= NewlyDefined(Address) ||
+                               llvm::any_of(Value.values(), NewlyDefined);
+        });
+    // Incoming captures have the caller's identity in this exact
+    // specialization. Only captures made by the callee need rebinding before
+    // their returned cells can be imported into the caller's coordinates.
+    if (!UnboundCalleeCell &&
+        ReturnedComplete.Cells.translateFrameCoordinates(*ReturnFrameDelta)) {
+      const auto Array =
+          translateFrameValues(ReturnedComplete.ArraySource, ReturnFrameDelta)
+              .singleton();
+      const auto Count = memoryAddress(Array, sizeof(uint64_t));
+      const RegisterValue ArrayMarker{RegisterValue::Kind::Constant, 1, 0};
+      const RegisterValue CountMarker{RegisterValue::Kind::Constant, 2, 0};
+      if (Array == CompletedBefore->ArraySource && Count &&
+          ReturnedComplete.Cells.readValues(Array).singleton() == ArrayMarker &&
+          ReturnedComplete.Cells.readValues(*Count).singleton() ==
+              CountMarker) {
+        ReturnedComplete.ArraySource = Array;
+        ReturnedComplete.pruneIterator();
+        // r6..r9 and r10 resume with their caller values. Callee-local
+        // roles on these registers do not describe the restored values.
+        ReturnedComplete.forgetRegisters(AllRegisters);
+        ReturnedComplete.HeapFence.reset();
+        if (CompletedAfter) {
+          ReturnedComplete.HeapFence = CompletedAfter->HeapBelowArray
+                                           ? CompletedAfter->HeapFence
+                                           : std::nullopt;
+          ReturnedComplete.HeapBelowArray |= CompletedAfter->HeapBelowArray;
+          ReturnedComplete.ArrayRegisters = CompletedAfter->ArrayRegisters;
+          ReturnedComplete.CountRegisters = CompletedAfter->CountRegisters;
+          ReturnedComplete.NextRecordRegisters =
+              CompletedAfter->NextRecordRegisters;
+          ReturnedComplete.FirstBoxRegisters =
+              CompletedAfter->FirstBoxRegisters;
+          ReturnedComplete.FirstBoxTailRegisters =
+              CompletedAfter->FirstBoxTailRegisters;
+          ReturnedComplete.SecondBoxRegisters =
+              CompletedAfter->SecondBoxRegisters;
+          ReturnedComplete.SecondBoxBorrowRegisters =
+              CompletedAfter->SecondBoxBorrowRegisters;
+          ReturnedComplete.BoundedAllocationRegisters =
+              CompletedAfter->BoundedAllocationRegisters;
+          ReturnedComplete.BoundedBelowSavedRegisters =
+              CompletedAfter->BoundedBelowSavedRegisters;
+          ReturnedComplete.BoundedBelowSavedCapture =
+              CompletedAfter->BoundedBelowSavedCapture;
+          if (ReturnedComplete.Iterator && CompletedAfter->Iterator &&
+              ReturnedComplete.Iterator->CursorOffset ==
+                  CompletedAfter->Iterator->CursorOffset)
+            ReturnedComplete.Iterator = CompletedAfter->Iterator;
+        } else if (CompletedBefore->HeapBelowArray &&
+                   ReturnedComplete.HeapBelowArray &&
+                   !CompletedBefore->NonemptyArrayBases.empty() &&
+                   ReturnedComplete.NonemptyArrayBases ==
+                       CompletedBefore->NonemptyArrayBases) {
+          // A call cannot change r6..r9's addresses. If its returned prefix
+          // proves the same array but its aggregate write envelope discarded
+          // the caller prefix, those registers still name the original parser
+          // boxes. Restore only their spatial roles; record contents and the
+          // iterator must come from the callee's returning paths.
+          uint16_t Saved = 0;
+          for (unsigned R = kFirstCalleeSavedRegister;
+               R < kFramePointerRegister; ++R)
+            Saved |= registerBit(R);
+          ReturnedComplete.FirstBoxRegisters =
+              CompletedBefore->FirstBoxRegisters & Saved;
+          ReturnedComplete.FirstBoxTailRegisters =
+              CompletedBefore->FirstBoxTailRegisters & Saved;
+          ReturnedComplete.SecondBoxRegisters =
+              CompletedBefore->SecondBoxRegisters & Saved;
+          ReturnedComplete.SecondBoxBorrowRegisters =
+              CompletedBefore->SecondBoxBorrowRegisters & Saved;
+        }
+        CompletedAfter = std::move(ReturnedComplete);
+      }
     }
   }
   ProvenValueSet ReturnOrigins;
@@ -5730,6 +12156,21 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
         TaggedMemoryCase Case;
         Case.Tags = Original.Tags;
         Case.Values = std::move(Values.Values);
+        if (CompletedBefore && Original.BorrowArraySource) {
+          const auto Source =
+              translateFrameValues(
+                  mapSymbolicValues(ProvenValueSet(*Original.BorrowArraySource),
+                                    BindCapture),
+                  ReturnFrameDelta)
+                  .singleton();
+          if (Source == CompletedBefore->ArraySource) {
+            auto BorrowCells = Original.BorrowCells;
+            rebaseReturnedFrame(BorrowCells, ReturnFrameDelta);
+            BorrowCells.transformSymbols(BindCapture);
+            Case.BorrowArraySource = Source;
+            Case.BorrowCells = std::move(BorrowCells);
+          }
+        }
         std::vector<std::pair<RegisterValue, size_t>> Composed;
         const uint64_t ComposedBytes =
             Context.Generic && Fields.expressionCount()
@@ -5847,6 +12288,58 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
       Callee &&
       ((Callee->Generic && !EquivalentLeaf) || Edge.ReadProjectedInput) &&
       !Callee->Effects.Unknown && !Edge.LegacyRuntime;
+  ScratchState PreservedRecordPointers;
+  uint64_t PreservedRecordPointerBytes = 0;
+  const auto ReleaseRecordPointers =
+      llvm::scope_exit([&] { RetainedBytes -= PreservedRecordPointerBytes; });
+  if (!PreserveInput && !ApplyEffects && Callee && Callee->Return &&
+      !Callee->Effects.Unknown && !Callee->MayHaveUnwindowedInputWrite &&
+      !Edge.LegacyRuntime && CompletedBefore) {
+    // The specialized return projects unread caller words away. Retain
+    // checked stack pointer words when the complete callee effects prove them
+    // untouched. A live later-record marker selects symbolic identities; a
+    // bounded-allocation marker also selects a numeric heap interval without
+    // inventing an identity for its unknown concrete address.
+    std::vector<uint64_t> RecordBearingCaptures;
+    CompletedBefore->Cells.visitCells(
+        [&](const RegisterValue &Cell, const ProvenValueSet &Value) {
+          if (Cell.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+              isLaterRecordMarker(Value.singleton()))
+            RecordBearingCaptures.push_back(Cell.Value);
+        });
+    llvm::sort(RecordBearingCaptures);
+    RecordBearingCaptures.erase(
+        std::unique(RecordBearingCaptures.begin(), RecordBearingCaptures.end()),
+        RecordBearingCaptures.end());
+    PreservedRecordPointers.Values.setCoordinates(Coordinates);
+    CompletedBefore->Cells.visitCells([&](const RegisterValue &Cell,
+                                          const ProvenValueSet &Value) {
+      const auto Marker = Value.singleton();
+      if (Cell.ValueKind != RegisterValue::Kind::StackAddress ||
+          Cell.Value <= kRegisterCount ||
+          Marker.ValueKind != RegisterValue::Kind::Constant ||
+          Marker.Value != 8 || Marker.Offset < 0)
+        return;
+      const auto Pointer = State.Scratch.Values.readValues(Cell).singleton();
+      const bool LiveRecord =
+          Pointer.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+          std::binary_search(RecordBearingCaptures.begin(),
+                             RecordBearingCaptures.end(), Pointer.Value);
+      const bool CheckedHeapRange = isCheckedBoundedHeapRange(Pointer);
+      if (LiveRecord || CheckedHeapRange)
+        PreservedRecordPointers.Values.writeValues(Cell, Pointer);
+    });
+    if (!PreservedRecordPointers.Values.empty()) {
+      Callee->Effects.invalidate(PreservedRecordPointers, ValueEntry.Registers,
+                                 Program);
+      PreservedRecordPointerBytes =
+          PreservedRecordPointers.retainedByteEstimate();
+      if (auto Error = retain(PreservedRecordPointerBytes)) {
+        PreservedRecordPointerBytes = 0;
+        return std::move(Error);
+      }
+    }
+  }
   if (PreserveInput || ApplyEffects)
     Preserved = State.Scratch;
   else if (Callee && !Edge.LegacyRuntime) {
@@ -5863,6 +12356,15 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
         Callee->Effects.WritesFrames;
   }
   if (!PreserveInput) {
+    ScratchState CountSpills;
+    CountSpills.Values = std::move(State.ValidatedAccountCountSpills);
+    if (Callee && ExactHeapBump)
+      CountSpills.Values.invalidate(kHeapStart, sizeof(uint64_t));
+    else if (Callee && !Edge.LegacyRuntime)
+      Callee->Effects.invalidate(CountSpills, ValueEntry.Registers, Program);
+    else
+      CountSpills.clear();
+    State.ValidatedAccountCountSpills = std::move(CountSpills.Values);
     ScratchState NonzeroSpills;
     NonzeroSpills.Values = std::move(State.NonzeroSpills);
     if (Callee && !Edge.LegacyRuntime)
@@ -5897,6 +12399,9 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
       if (!Edge.ReadProjectedInput)
         ReturnScratch.Values.refineCapturedRanges(
             Callee->Return->Scratch.Values, BindCapture);
+      ReturnScratch.Values.includeCells(
+          PreservedRecordPointers.Values,
+          [](const RegisterValue &) { return true; }, true);
       ReturnScratch.Values.includeCells(
           Preserved.Values, [](const RegisterValue &) { return true; });
     }
@@ -5933,7 +12438,8 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
       // entry snapshot, then keep only explicitly composed caller IDs.
       ReturnedPostconditions.discardExpressions();
       for (const auto &[Address, Expression] : ComposedFields)
-        ReturnedPostconditions.storeExpression(Address, Expression);
+        ReturnedPostconditions.storeExpression(Address, Expression, &Program,
+                                               CapturedAddresses.get());
       // Only generic mode tracks the complete entry-relative write history.
       // A specialized caller can consume this copy against its current memory,
       // but must not later replay it against its own earlier entry snapshot.
@@ -5968,12 +12474,83 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
     if (Edge.CalleeSummaryID)
       ++Callee->IncomingReferences;
   }
+  auto CountSpillsAfter = std::move(State.ValidatedAccountCountSpills);
+  auto CheckedIndexAfter = CheckedIndexBefore;
+  if (CheckedIndexAfter && Callee && !Edge.LegacyRuntime)
+    CheckedIndexAfter->afterCall(Callee->Effects, ValueEntry.Registers, Program,
+                                 callClobberedRegisterCount(Instruction.Call),
+                                 ExactHeapBump && CheckedIndexBefore &&
+                                     CheckedIndexBefore->ArrayBase.has_value());
+  else
+    CheckedIndexAfter.reset();
   transfer(Instruction, State, nullptr);
+  State.CompletedPrefix = std::move(CompletedAfter);
+  State.ValidatedInputBytesIntact = InputBytesIntactAfter;
+  State.ValidatedInputLayoutIntact = InputLayoutIntactAfter;
+  State.ValidatedInputCountWordIntact = CountWordIntactAfter;
+  State.ValidatedInputHasAccount =
+      CountWordIntactAfter && InputHasAccountBefore;
+  State.ValidatedInputEmpty =
+      InputLayoutIntactAfter && CountWordIntactAfter && InputEmptyBefore;
+  State.ValidatedAccountCountCarriers =
+      CountWordIntactAfter
+          ? AccountCountCarriersBefore &
+                ~((uint16_t{1}
+                   << callClobberedRegisterCount(Instruction.Call)) -
+                  1)
+          : 0;
+  if (CountWordIntactAfter)
+    State.ValidatedAccountCountSpills = std::move(CountSpillsAfter);
+  State.CheckedIndex = CountWordIntactAfter && InputHasAccountBefore
+                           ? std::move(CheckedIndexAfter)
+                           : CheckedCursor{};
+  if (State.CheckedIndex && !InputLayoutIntactAfter) {
+    State.CheckedIndex->clearCursor();
+    State.CheckedIndex->clearPrefix();
+  }
   if (Callee) {
     State.Registers[0] =
         translateFrameValues(Callee->Return->Registers[0], ReturnFrameDelta);
     State.Scratch = std::move(ReturnScratch);
     State.Scratch.Memory.clear();
+    if (Callee->Complete && !Edge.LegacyRuntime && !Edge.ReadProjectedInput &&
+        Callee->CompletedArrayOutput) {
+      const auto Output =
+          translateFrameValues(ProvenValueSet(*Callee->CompletedArrayOutput),
+                               ReturnFrameDelta)
+              .singleton();
+      const auto ArrayCell = memoryAddress(Output, 16);
+      const auto CountCell = memoryAddress(Output, 24);
+      if (ArrayCell && CountCell) {
+        CompletedArrayPrefix Complete;
+        Complete.BoxFields = Callee->Return->CompletedPrefix->BoxFields;
+        Complete.KeyPointerFields =
+            Callee->Return->CompletedPrefix->KeyPointerFields;
+        Complete.BooleanFields = Callee->Return->CompletedPrefix->BooleanFields;
+        Complete.HeapBelowArray =
+            Callee->Return->CompletedPrefix->HeapBelowArray;
+        Complete.Cells.setCoordinates(Coordinates);
+        Complete.ArraySource = *ArrayCell;
+        for (uint64_t Capture :
+             Callee->Return->CompletedPrefix->NonemptyArrayBases) {
+          const auto Bound =
+              BindCapture({RegisterValue::Kind::SymbolicAddress, Capture, 0});
+          if (Bound.ValueKind == RegisterValue::Kind::SymbolicAddress &&
+              Bound.Offset == 0)
+            Complete.NonemptyArrayBases.push_back(Bound.Value);
+        }
+        llvm::sort(Complete.NonemptyArrayBases);
+        Complete.NonemptyArrayBases.erase(
+            std::unique(Complete.NonemptyArrayBases.begin(),
+                        Complete.NonemptyArrayBases.end()),
+            Complete.NonemptyArrayBases.end());
+        Complete.Cells.writeValues(
+            *ArrayCell, RegisterValue{RegisterValue::Kind::Constant, 1, 0});
+        Complete.Cells.writeValues(
+            *CountCell, RegisterValue{RegisterValue::Kind::Constant, 2, 0});
+        State.CompletedPrefix = std::move(Complete);
+      }
+    }
     if (Callee->Generic && !EquivalentLeaf) {
       const auto Instantiated =
           Edge.LegacyRuntime ? ProvenValueSet{}
@@ -6085,6 +12662,12 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
     }
     State.InputExpressions[kReturnRegister] = ReturnExpression;
   }
+  // The generic summary binds the callee's return capture only above. A
+  // checked allocation cannot be certified from the clobbered pre-return r0.
+  CertifyHeapAllocation();
+
+  CertifyFreshArray();
+  CertifyBoxStep();
   return true;
 }
 
@@ -6318,6 +12901,9 @@ llvm::Expected<bool> ContextFlow::replay(FunctionContext &Context,
         if (auto Error = transferInputExpression(*Instruction, State))
           return std::move(Error);
       transfer(*Instruction, State, Collect ? &Missing : nullptr);
+      if (Instruction->Op == Operation::Load && State.CompletedPrefix)
+        if (auto Error = bindCheckedBoxFields(Context, *Instruction, State))
+          return std::move(Error);
       if (RestoredOrigin)
         State.Origins[Instruction->Dst] = *RestoredOrigin;
     }
@@ -6403,6 +12989,14 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
   Input.Tagged.reset();
   Input.Predicate.reset();
   Input.NonzeroRegisters = 0;
+  Input.ValidatedAccountCountCarriers = 0;
+  Input.ValidatedArraySizeCarriers = 0;
+  Input.ValidatedInputHasAccount = false;
+  Input.ValidatedInputEmpty = false;
+  Input.ValidatedAccountCountSpills.clear();
+  Input.ValidatedAccountCountSpills.setCoordinates(Coordinates);
+  Input.CertifiedArrayAllocation.reset();
+  Input.CheckedIndex.reset();
   Input.NonzeroSpills.clear();
   Input.NonzeroSpills.setCoordinates(Coordinates);
   // Incoming names belong to callers, not to the invocation being summarized.
@@ -6449,6 +13043,13 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
     // body; its scalar/syscall transfers are identical in both modes.
     if (It != GenericContexts.end() && It->second->Complete &&
         It->second->Calls.empty() &&
+        Input.ValidatedInputBytesIntact ==
+            It->second->Input.ValidatedInputBytesIntact &&
+        Input.ValidatedInputLayoutIntact ==
+            It->second->Input.ValidatedInputLayoutIntact &&
+        Input.ValidatedInputCountWordIntact ==
+            It->second->Input.ValidatedInputCountWordIntact &&
+        Input.CompletedPrefix == It->second->Input.CompletedPrefix &&
         Input.Registers == It->second->Input.Registers &&
         Input.Scratch == It->second->Input.Scratch) {
       ++EquivalentGenericReuses;
@@ -6486,6 +13087,17 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
                             kCallXContextSpecializationsPerEntry;
     for (auto *Candidate : Specializations.at(Entry)) {
       if (!Candidate->Complete)
+        continue;
+      if (Candidate->Input.ValidatedInputBytesIntact !=
+          Input.ValidatedInputBytesIntact)
+        continue;
+      if (Candidate->Input.ValidatedInputLayoutIntact !=
+          Input.ValidatedInputLayoutIntact)
+        continue;
+      if (Candidate->Input.ValidatedInputCountWordIntact !=
+          Input.ValidatedInputCountWordIntact)
+        continue;
+      if (Candidate->Input.CompletedPrefix != Input.CompletedPrefix)
         continue;
       bool Same = true;
       bool CoveringInputs = false;
@@ -6586,7 +13198,14 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
           return Candidate;
         ContextState Widened = Candidate->Input;
         Widened.join(Input, Program, Coordinates);
-        if (Widened.Registers == Input.Registers &&
+        if (Widened.ValidatedInputBytesIntact ==
+                Input.ValidatedInputBytesIntact &&
+            Widened.ValidatedInputLayoutIntact ==
+                Input.ValidatedInputLayoutIntact &&
+            Widened.ValidatedInputCountWordIntact ==
+                Input.ValidatedInputCountWordIntact &&
+            Widened.CompletedPrefix == Input.CompletedPrefix &&
+            Widened.Registers == Input.Registers &&
             Widened.Scratch == Input.Scratch)
           return Candidate;
       }
@@ -6637,6 +13256,14 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
   const size_t EntrySlot = Program.Med.Blocks[Entry].StartSlot;
   ActiveEntries.insert(EntrySlot);
   const auto Leave = llvm::scope_exit([&] { ActiveEntries.erase(EntrySlot); });
+  const auto ReleaseMemoryPaths = llvm::scope_exit([&] {
+    const auto First = CompletedMemoryPaths.lower_bound({Context.ID, 0});
+    const auto Last = CompletedMemoryPaths.upper_bound(
+        {Context.ID, std::numeric_limits<unsigned>::max()});
+    for (auto It = First; It != Last; ++It)
+      RetainedBytes -= It->second.ChargedBytes;
+    CompletedMemoryPaths.erase(First, Last);
+  });
 
   std::map<size_t, BlockState> States;
   std::deque<size_t> Worklist;
@@ -6644,7 +13271,11 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
   // Concrete indirect sites also converge before requesting their callees
   // again. Other callers keep FIFO order so their early demands do not
   // displace later bounded callee specializations.
-  const bool Ordered = !ContainsCalls[Entry] ||
+  // Checked callers can carry a completed parser object through a join.
+  // Merge incoming paths before replaying its callees with the joined object.
+  const bool CheckedCaller =
+      !Generic && (Input.CompletedPrefix || Input.ValidatedInputLayoutIntact);
+  const bool Ordered = !ContainsCalls[Entry] || CheckedCaller ||
                        (!Generic && !GenericContexts.at(Entry)->Sites.empty());
   const auto Later = [&](size_t Left, size_t Right) {
     return BlockOrder[Left] > BlockOrder[Right];
@@ -6675,6 +13306,8 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
                   RegisterValue::Kind::Constant)
             Inputs |= registerBit(R);
       State.forgetScalarRegisters(AllRegisters & ~Inputs);
+      State.ValidatedAccountCountCarriers &= Inputs;
+      State.ValidatedArraySizeCarriers &= Inputs;
       for (unsigned R = 0; R < kRegisterCount; ++R)
         if (!(Inputs & registerBit(R))) {
           State.Registers[R] = {};
@@ -6683,6 +13316,9 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
         }
       if (State.Tagged)
         State.Tagged->Registers &= Inputs;
+      if (State.CompletedPrefix) {
+        State.CompletedPrefix->forgetRegisters(AllRegisters & ~Inputs);
+      }
       if (State.Nullable) {
         State.Nullable->Registers &= Inputs;
         if (!State.Nullable->Registers)
@@ -6713,9 +13349,29 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
       if (auto Error = joinCapturedStates(Context, BlockID, Merged, Incoming))
         return Error;
     ProjectInputs(Merged);
+
     const uint16_t MergedDefinitions =
         Replace ? Defined : It->second.DefinitelyWritten & Defined;
-    if (Merged.Registers == It->second.Entry.Registers &&
+    if (Merged.ValidatedInputBytesIntact ==
+            It->second.Entry.ValidatedInputBytesIntact &&
+        Merged.ValidatedInputLayoutIntact ==
+            It->second.Entry.ValidatedInputLayoutIntact &&
+        Merged.ValidatedInputCountWordIntact ==
+            It->second.Entry.ValidatedInputCountWordIntact &&
+        Merged.CompletedPrefix == It->second.Entry.CompletedPrefix &&
+        Merged.ValidatedAccountCountCarriers ==
+            It->second.Entry.ValidatedAccountCountCarriers &&
+        Merged.ValidatedArraySizeCarriers ==
+            It->second.Entry.ValidatedArraySizeCarriers &&
+        Merged.ValidatedInputHasAccount ==
+            It->second.Entry.ValidatedInputHasAccount &&
+        Merged.ValidatedInputEmpty == It->second.Entry.ValidatedInputEmpty &&
+        Merged.ValidatedAccountCountSpills ==
+            It->second.Entry.ValidatedAccountCountSpills &&
+        Merged.CertifiedArrayAllocation ==
+            It->second.Entry.CertifiedArrayAllocation &&
+        Merged.CheckedIndex == It->second.Entry.CheckedIndex &&
+        Merged.Registers == It->second.Entry.Registers &&
         Merged.Scratch == It->second.Entry.Scratch &&
         Merged.Origins == It->second.Entry.Origins &&
         Merged.OriginScratch == It->second.Entry.OriginScratch &&
@@ -6918,7 +13574,8 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
     Case.Tags = Tag;
     Case.Postconditions = std::move(Path.Postconditions);
     Case.Postconditions.discardInputCopies();
-    Case.Postconditions.store(Address, Width, Tag);
+    Case.Postconditions.store(Address, Width, Tag, &Program,
+                              CapturedAddresses.get());
     Case.Values.setCoordinates(Coordinates);
     // A specialized path can separate an absolute cell from an actual output
     // pointer even when formal postconditions cannot. Keep that fact with its
@@ -6929,6 +13586,9 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
               CaptureDefinitions[Cell.Value].Owner == Context.ID);
     });
     Case.Values.refineCapturedRanges(Path.Scratch.Values);
+    collectTaggedBorrowCells(Case, Path.CompletedPrefix, Path.Scratch.Values,
+                             Context.Input.Registers[1].singleton(),
+                             Coordinates);
     Case.DefinedCaptures = std::move(Path.DefinedCaptures);
     std::erase_if(Case.DefinedCaptures, [&](uint64_t Capture) {
       return CaptureDefinitions[Capture].Owner != Context.ID;
@@ -6943,15 +13603,19 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
       }
       TaggedReturn->Cases.push_back(std::move(Case));
     } else {
-      const uint64_t JoinTemporary = sizeof(StoredRegisterMemory) +
-                                     Existing->Values.retainedByteEstimate() +
-                                     Case.Values.retainedByteEstimate();
+      const uint64_t JoinTemporary =
+          sizeof(StoredRegisterMemory) +
+          Existing->Values.retainedByteEstimate() +
+          Case.Values.retainedByteEstimate() +
+          Existing->BorrowCells.retainedByteEstimate() +
+          Case.BorrowCells.retainedByteEstimate();
       if (auto Error = retain(JoinTemporary))
         return Error;
       const auto ReleaseJoin =
           llvm::scope_exit([&] { RetainedBytes -= JoinTemporary; });
       joinDefinedObjectFields(Existing->Values, Existing->DefinedCaptures,
                               Case.Values, Case.DefinedCaptures);
+      meetTaggedBorrowCells(*Existing, Case);
       Existing->Postconditions.meet(Case.Postconditions);
       for (uint64_t Capture : Case.DefinedCaptures) {
         auto &Captures = Existing->DefinedCaptures;
@@ -7079,6 +13743,30 @@ ContextFlow::summarize(size_t Entry, const ContextState &Incoming, bool Generic,
     }
   }
   if (Context.Return) {
+    if (const auto &Complete = Context.Return->CompletedPrefix) {
+      std::optional<RegisterValue> Output;
+      bool Ambiguous = false;
+      Complete->Cells.visitScalarCells([&](const RegisterValue &CountCell,
+                                           unsigned Width,
+                                           const ProvenValueSet &Value) {
+        if (Width != sizeof(uint64_t) ||
+            Value.singleton() !=
+                RegisterValue{RegisterValue::Kind::Constant, 4, 0})
+          return;
+        const auto ArrayCell = memoryAddress(CountCell, -8);
+        const auto Base = memoryAddress(CountCell, -24);
+        if (!ArrayCell || !Base ||
+            Complete->Cells.readValues(*ArrayCell).singleton() !=
+                RegisterValue{RegisterValue::Kind::Constant, 3, 0})
+          return;
+        if (Output && *Output != *Base)
+          Ambiguous = true;
+        else
+          Output = *Base;
+      });
+      if (!Ambiguous)
+        Context.CompletedArrayOutput = Output;
+    }
     if (auto Error = retain(stateBytes(*Context.Return)))
       return std::move(Error);
     Context.RetainedBytes += stateBytes(*Context.Return);
@@ -7184,6 +13872,9 @@ llvm::Error ContextFlow::collectEntryPrefixes(CallXContextReport &Report) {
 
 llvm::Expected<CallXContextReport> ContextFlow::run() {
   CallXContextReport Report;
+  Report.AssumesValidContiguousInput = Options.AssumeValidContiguousInput;
+  Report.AssumesZeroHeapWord = Options.AssumeZeroHeapWord;
+  Report.AssumesNeverReturningSyscalls = Options.AssumeNeverReturningSyscalls;
   if (auto Error = retain(sizeof(StoredMemoryCoordinates) +
                           sizeof(SymbolicAddressSpace) + 4 * sizeof(void *) +
                           BlockOrder.capacity() * sizeof(size_t) +
@@ -7232,9 +13923,18 @@ llvm::Expected<CallXContextReport> ContextFlow::run() {
       return Root.takeError();
     publishRoot(**Root);
   }
-  // Preserve entry order: eagerly specializing small unknown-input wrappers
-  // can pin all variants before their concrete callers are analyzed.
-  for (size_t Slot : Roots) {
+  // A checked program entry is the source of the conditional parser facts.
+  // Analyze it before unrelated roots can consume the global work budget;
+  // generic summaries above remain available for every entry.
+  std::vector<size_t> RootOrder;
+  RootOrder.reserve(Roots.size());
+  if (Options.AssumeValidContiguousInput &&
+      Roots.contains(Program.Low.EntrySlot))
+    RootOrder.push_back(Program.Low.EntrySlot);
+  for (size_t Slot : Roots)
+    if (RootOrder.empty() || Slot != RootOrder.front())
+      RootOrder.push_back(Slot);
+  for (size_t Slot : RootOrder) {
     const auto It = ByEntry.find(Slot);
     if (It == ByEntry.end())
       continue;
@@ -7256,6 +13956,17 @@ llvm::Expected<CallXContextReport> ContextFlow::run() {
                               : Program.Med.Blocks[It->second].Inputs;
     for (unsigned R = 0; R < kRegisterCount; ++R)
       Input.Registers[R] = Boundary[R];
+    if (Slot == Program.Low.EntrySlot) {
+      if (Options.AssumeValidContiguousInput)
+        Input.Scratch.Values.writeValues(
+            kInputStart, unsignedRangeValue({0, kMaxInstructionAccountCount}));
+      Input.ValidatedInputBytesIntact = Options.AssumeValidContiguousInput;
+      Input.ValidatedInputLayoutIntact = Options.AssumeValidContiguousInput;
+      Input.ValidatedInputCountWordIntact = Options.AssumeValidContiguousInput;
+      if (Options.AssumeZeroHeapWord)
+        Input.Scratch.Values.write(kHeapStart,
+                                   {RegisterValue::Kind::Constant, 0});
+    }
     auto Root = summarize(It->second, Input);
     if (!Root) {
       if (!SpecializationBudgetExhausted)
@@ -7429,6 +14140,8 @@ llvm::Expected<CallXContextReport> ContextFlow::run() {
           kCallXContextOutputBudgetDiagnostic, llvm::inconvertibleErrorCode());
   }
   Report.InstructionVisits = Visits;
+  Report.CheckedReplayInstructionVisits = CheckedReplayInstructionVisits;
+  Report.DeferredCheckedReplays = DeferredCheckedReplays;
   Report.SummaryCacheHits = CacheHits;
   Report.PeakRetainedBytes = PeakRetainedBytes;
   Report.SpecializationBudgetExhausted = SpecializationBudgetExhausted;
@@ -7449,6 +14162,7 @@ llvm::Expected<CallXContextReport> ContextFlow::run() {
   for (const auto &Guard : InputMemoryGuards) {
     CallXInputMemoryGuard Output;
     Output.WritesCalleeFrames = Guard.WritesFrames;
+    Output.WritesUnknownMemory = Guard.Unknown;
     for (const auto &Write : Guard.Writes) {
       CallXMemoryWrite Effect;
       Effect.Size = Write.Size;
@@ -7481,8 +14195,20 @@ llvm::Expected<CallXContextReport> ContextFlow::run() {
 } // namespace
 
 llvm::Expected<CallXContextReport>
-recoverCallXContexts(const SBFProgram &Program) {
-  return ContextFlow(Program).run();
+recoverCallXContexts(const SBFProgram &Program,
+                     const CallXContextOptions &Options) {
+  if (Options.AssumeValidContiguousInput &&
+      (hasFeature(Program.ActiveRuntimeFeatures,
+                  RuntimeFeature::VirtualAddressSpaceAdjustments) ||
+       hasFeature(Program.ActiveRuntimeFeatures,
+                  RuntimeFeature::AccountDataDirectMapping) ||
+       hasFeature(Program.ActiveRuntimeFeatures,
+                  RuntimeFeature::DirectAccountPointers)))
+    return llvm::make_error<llvm::StringError>(
+        "contiguous serialized input contract does not support adjusted "
+        "mappings or the account pointer trailer",
+        llvm::inconvertibleErrorCode());
+  return ContextFlow(Program, Options).run();
 }
 
 } // namespace neverd::sbf

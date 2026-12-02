@@ -181,4 +181,79 @@ TEST(MedDominatedSelects, AnOrWithAConstantDecidesAZeroTest) {
     }
   }
 }
+
+TEST(MedDominatedSelects, ABranchOnAFlagRulesOutItsPartnersUnsetArm) {
+  // block 0: z = x == 0; branch to block 2 where z
+  // block 1: (data = rsi, vtable = rdx); jump to block 3
+  // block 2: (data = 0, vtable left as R12 entered); fall into block 3
+  // block 3: g = phi(rsi, 0); p = phi(rdx, r12); t = g == 0; branch to 5
+  // block 4: r = p + 8; ret r
+  // block 5: ret 0
+  // Only where g is nonzero is p read, which comes from RDX there, so the
+  // arm of R12, which no parameter set, reads nothing.  It stays where p is
+  // also read in block 3, where g's arm is no constant, or where R12 is a
+  // parameter.
+  enum class Variant { Guarded, ReadAtJoin, NoConstant, Parameter };
+  for (const Variant V : {Variant::Guarded, Variant::ReadAtJoin,
+                          Variant::NoConstant, Variant::Parameter}) {
+    SCOPED_TRACE(static_cast<int>(V));
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(6);
+    for (int I = 0; I < 6; ++I) {
+      Func.Blocks[I].Id = I;
+      Func.Blocks[I].StartAddr = 0x1000 + 0x10 * static_cast<va_t>(I);
+    }
+    const MedVar X = entry(1), Data = entry(2), Table = entry(3);
+    MedVar R12 = entry(12);
+    const MedVar Z = value(10, 1), T = value(11, 1), Sum = value(13, 8);
+    const MedVar G = value(14, 8), P = value(15, 8), Other = value(16, 8);
+    auto &B0 = Func.Blocks[0], &B1 = Func.Blocks[1], &B2 = Func.Blocks[2],
+         &B3 = Func.Blocks[3], &B4 = Func.Blocks[4], &B5 = Func.Blocks[5];
+    B0.Succs = {1, 2};
+    B0.Ops.push_back(
+        operation(NdOp::INT_EQUAL, Z, {X, MedVar::makeConst(0, 8)}));
+    B0.Ops.push_back(branch(0x1020, Z));
+    B1.Preds = {0};
+    B1.Succs = {3};
+    MedOp Jump;
+    Jump.Opcode = NdOp::BRANCH;
+    Jump.addInput(MedVar::makeConst(0x1030, 8));
+    B1.Ops.push_back(Jump);
+    B2.Preds = {0};
+    B2.Succs = {3};
+    if (V == Variant::NoConstant)
+      B2.Ops.push_back(
+          operation(NdOp::INT_ADD, Other, {Data, MedVar::makeConst(1, 8)}));
+    B3.Preds = {1, 2};
+    B3.Succs = {4, 5};
+    PhiNode GPhi, PPhi;
+    GPhi.Output = G;
+    GPhi.Args = {
+        {1, Data},
+        {2, V == Variant::NoConstant ? Other : MedVar::makeConst(0, 8)}};
+    PPhi.Output = P;
+    PPhi.Args = {{1, Table}, {2, R12}};
+    B3.Phis = {GPhi, PPhi};
+    if (V == Variant::ReadAtJoin)
+      B3.Ops.push_back(
+          operation(NdOp::INT_ADD, Other, {P, MedVar::makeConst(1, 8)}));
+    B3.Ops.push_back(
+        operation(NdOp::INT_EQUAL, T, {G, MedVar::makeConst(0, 8)}));
+    B3.Ops.push_back(branch(0x1050, T));
+    B4.Preds = {3};
+    B4.Ops.push_back(
+        operation(NdOp::INT_ADD, Sum, {P, MedVar::makeConst(8, 8)}));
+    B4.Ops.push_back(ret(Sum));
+    B5.Preds = {3};
+    B5.Ops.push_back(ret(MedVar::makeConst(0, 8)));
+    Func.Params = {X, Data, Table};
+    if (V == Variant::Parameter)
+      Func.Params.push_back(R12);
+    const bool Folds = V == Variant::Guarded;
+    EXPECT_EQ(foldGuardedUndefinedArms(Func, Arch::X64), Folds);
+    const MedVar &Arm = Func.Blocks[3].Phis[1].Args[1].second;
+    EXPECT_EQ(Arm.isConst(), Folds);
+  }
+}
 } // namespace

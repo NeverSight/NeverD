@@ -4,8 +4,8 @@
 
 | ELF machine | Class and byte order | ABI used for integer arguments and returns | Encoding |
 | --- | --- | --- | --- |
-| RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr cycle, time and instret reads |
-| RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr cycle, time and instret reads |
+| RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr base counters and Zihpm hardware performance counter reads |
+| RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr base counters and Zihpm hardware performance counter reads |
 | RISC-V | ELF32 or ELF64, little-endian | ILP32D or LP64D, eight floating argument registers and two floating result registers | Integer profile plus scalar F/D arithmetic, conversions, comparisons, sign injection, register and memory transfers, compressed floating memory forms and floating-point control/status registers |
 | PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max |
 | PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max |
@@ -80,6 +80,14 @@ high reads from the same counter agree. Native C and LLVM read the guest CSR.
 LowIR emulation calls the source installed for that counter with
 `setRISCVCounterReader` once per instruction and stops if the selected counter is unavailable.
 [RISC-V counter extensions](https://docs.riscv.org/reference/isa/unpriv/counters.html).
+
+With the Zihpm 2.0 ELF attribute, the same four CSR forms can read
+`hpmcounter3` through `hpmcounter31`. RV32 additionally exposes
+`hpmcounter3h` through `hpmcounter31h`. Each platform defines the events,
+availability and access privileges for these counters. Native code reads the
+selected guest CSR. LowIR emulation requests an observation from
+`setRISCVHPMReader` with the architectural counter index. An absent source
+or an unavailable observation stops emulation at the read.
 
 Linked RV32 and RV64 executables and shared libraries support the default
 psABI PLT. The loader reads `R_RISCV_JUMP_SLOT` from the program's dynamic
@@ -198,11 +206,14 @@ The VMX instructions `vminub`, `vminuh`, `vminuw` and `vmaxub`,
 `vmaxuh`, `vmaxuw` compare unsigned byte, halfword and word lanes in
 corresponding positions. The signed forms `vminsb`, `vminsh`, `vminsw`,
 `vmaxsb`, `vmaxsh` and `vmaxsw` compare two’s-complement elements of
-the same widths. Each result lane comes from one source lane.
+the same widths. POWER8 VMX adds `vminud`, `vmaxud`, `vminsd` and `vmaxsd`
+for two 64-bit lanes. Each result lane comes from one source lane.
 
 PowerPC VMX `vaddubm`, `vadduhm` and `vadduwm` add unsigned elements
 of 8, 16 and 32 bits respectively. `vsububm`, `vsubuhm` and `vsubuwm`
-subtract the second source from the first at those widths. Each lane wraps independently in
+subtract the second source from the first at those widths. POWER8 VMX
+supports the corresponding doubleword operations `vaddudm` and `vsubudm`.
+Each lane wraps independently in
 both byte orders. `vaddcuw` writes the unsigned addition carry into each
 32-bit result lane. `vsubcuw` writes 1 when the first unsigned word is at
 least the second (no borrow) and 0 otherwise. Both C projections use the
@@ -211,7 +222,7 @@ so recompiling either carry requires only VMX. The logical instructions
 `vand`, `vandc`, `vor`, `vxor` and `vnor` operate on all 128 bits.
 `vandc` complements its second input. `vnor` complements the OR result.
 Native LLVM output selects AltiVec with VSX disabled so these operations also
-run on classic VMX processors. The AltiVec ABI passes vectors in v2 through
+execute with VSX disabled. The AltiVec ABI passes vectors in v2 through
 v13 and returns a vector in v2. [AltiVec Programming Environments Manual](https://www.nxp.com/docs/en/reference-manual/ALTIVECPOWERISAPEM.pdf).
 
 ## Analysis coverage
@@ -219,7 +230,7 @@ v13 and returns a vector in v2. [AltiVec Programming Environments Manual](https:
 | Stage | RISC-V | PowerPC |
 | --- | --- | --- |
 | Identify and load | ELF class, machine, flags and attributes | ELF class, machine, ABI flag and byte order |
-| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, Zca and Zcb integer compressed forms, fences, atomics, register packing and bit permutations, base counter reads, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX modulo byte, halfword and word addition and subtraction, signed and unsigned lane min/max, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
+| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, Zca and Zcb integer compressed forms, fences, atomics, register packing and bit permutations, base and hardware performance counter reads, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX modulo byte, halfword, word and doubleword addition and subtraction, signed and unsigned lane min/max, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
 | CFG and calling convention | Direct and indirect jumps/calls, return through ra, integer and double-float ABI argument registers | Direct and conditional branches, CTR loops, conditional direct and indirect calls, CTR jumps and guarded LR returns, integer register arguments |
 | Source and LLVM | HighC, LLVM IR and LLVM-derived C for the qualified integer subset and scalar F/D operations, including RISC-V rounding and FCSR | Same stages in target byte order for the qualified PowerPC subset |
 | Native rewrite | Unsupported | Unsupported |
@@ -429,12 +440,24 @@ rollover and check which counter each instruction observes. PPC32 and PPC64
 callers test all 65,536 byte pairs, carries, borrows and wraparound at halfword and
 word boundaries, and a chain that changes element width. They run in both
 byte orders. The logical operations and unsigned byte extrema cover every pair of input bytes.
-The halfword and word extrema include values on both sides of the sign bit. The word-carry C outputs also run under Clang’s XL and GCC
+The halfword, word and doubleword extrema include values on both sides of the sign bit. The word-carry C outputs also run under Clang’s XL and GCC
 AltiVec source compatibility modes. Pass `--elfv1-ld /path/to/powerpc64-linux-gnu-ld`
 to exercise ELFv1 function descriptors as well.
 
 ```sh
 python3 unittests/lift/elf-integer/counter_vmx.py \
+  --neverd build-release/bin/neverd --clang /path/to/clang --ld /path/to/ld.lld \
+  --qemu-dir /usr/bin
+```
+
+The Zihpm fixture uses QEMU system emulation with 29 independently seeded
+counters. It checks all four read forms in user mode, both halves on RV32,
+the RV32 register-pair result and the illegal-instruction trap after revoking
+counter access for a read into x0. It runs each rebuilt output at `-O0` and
+`-O2` with soft- and double-float ABIs.
+
+```sh
+python3 unittests/lift/elf-integer/hpm_counters.py \
   --neverd build-release/bin/neverd --clang /path/to/clang --ld /path/to/ld.lld \
   --qemu-dir /usr/bin
 ```

@@ -2432,8 +2432,8 @@ Double-click to go to the declaration.</source>
         <translation>تتجاهل الشيفرة الزائفة السريعة هذه الدالة: %1. يُعرض فك الترجمة الكامل.</translation>
     </message>
     <message>
-        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
-        <translation>شيفرة زائفة سريعة للقراءة، جاهزة لكل الدوال دفعة واحدة. أوقفها للحصول على فك الترجمة الكامل الذي يستعيد الأنواع والأسماء ويقبل التعديلات.</translation>
+        <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>شيفرة زائفة سريعة للقراءة، جاهزة لكل الدوال دفعة واحدة لكنها أقل دقة من فك الترجمة الكامل الذي يستعيد الأنواع والأسماء ويقبل التعديلات.</translation>
     </message>
     <message>
         <source>Fast pseudocode does not read this program: %1</source>

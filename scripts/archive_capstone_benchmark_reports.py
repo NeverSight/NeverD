@@ -116,12 +116,17 @@ def archive_reports(directory, category):
     if category == "profile":
         # Historical profiles ran separately from the round's main benchmark.
         finished = reviewed_run(directory, "profile-review.json", "profile-run.json", {"success"})
-    elif decision.is_file():
-        finished = json.loads(decision.read_text())["complete"] is True
     else:
-        finished = reviewed_run(
-            directory, "failure-assessment.json", "native-run.json", {"failure", "cancelled", "timed_out"}
-        )
+        has_decision = decision.is_file()
+        data = json.loads(decision.read_text()) if has_decision else {}
+        finished = data.get("complete") is True
+        if category == "native" and "complete" not in data:
+            # Early rounds recorded native completion separately from publication.
+            finished = reviewed_run(directory, "native-review.json", "native-run.json", {"success"})
+        if not has_decision and not finished:
+            finished = reviewed_run(
+                directory, "failure-assessment.json", "native-run.json", {"failure", "cancelled", "timed_out"}
+            )
     if not finished:
         raise ValueError(f"benchmark has not finished in {directory}")
     source = directory / category

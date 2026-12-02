@@ -7,6 +7,7 @@ add_neverd_component_library(NeverDSBF
   analysis/SBFAnalyzerRegions.cpp
   analysis/SBFCallXContexts.cpp
   analysis/SBFCallXContextFlow.cpp
+  analysis/SBFCallXEntryClosure.cpp
   analysis/SBFCallXMemoryEffects.cpp
   analysis/SBFDataflow.cpp
   analysis/SBFDataflowScratch.cpp
@@ -42,6 +43,7 @@ add_neverd_component_library(NeverDSBF
   solana/SBFCPI.cpp
   solana/SBFKnownAddresses.cpp
   solana/SBFPubkey.cpp
+  solana/SBFSerializedInput.cpp
   solana/SBFSolanaModel.cpp
   solana/SBFSolanaRecovery.cpp
   solana/SBFSolanaRecoveryPrinter.cpp

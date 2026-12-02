@@ -1221,6 +1221,18 @@ a bounds check in DMD's code went on past the call and every variable it
 joined carried a `_known` flag and a trap. Over the corpus 722 placeholders
 went and none came, most in DMD's demangler and Go's runtime, at the same
 CPU time.
+The screen decodes the range unwind or symbol metadata gives the callee, and
+declined where no metadata gave one or a byte did not decode. A Mach-O image
+states no function's size, so the next function's start ends the range
+there (`InternalNoReturnIndex::screenedEnd`): one that runs into data only
+declines more proofs, one cut short only asks for a proof the lift decides.
+ld64 pads a function to the next one's alignment with zero bytes, the last
+of which no x86 instruction fits in before the next function: every
+instruction a zero byte begins adds, so the screen stops there. Rust's
+`handle_rt_panic` ends `call std::process::abort` and one zero byte, its
+callers' paths went on into the jump tables behind them, and
+`lang_start_internal` was refused for a decode failure in each Darwin
+x86-64 Rust image.
 For a call whose callee nothing describes (an indirect call through a value
 no summary, prototype or import names), call recovery takes no incoming
 register above the highest argument register the call's setup writes and
@@ -4356,6 +4368,16 @@ a bit of decides its selection with no branch: Rust's stable sort computes a
 logarithm with `or rax, 1; bsr r8, rax; xor r8d, 0x3f`, and the old R8 that
 `bsr` keeps where its source is zero was an unknown value in every Rust
 image's sort.
+Once the parameters are known, a PHI arm that brings what an earlier call
+left in a register, or what a register no parameter arrives in held on
+entry, takes zero where another PHI of the same block brings a constant C on
+that edge and every read of the first lies below a branch that rules out
+the second being C (`foldGuardedUndefinedArms`, on both C routes): no read
+sees the arm. A Rust `Option` of a boxed trait object leaves its vtable
+register unset where its data pointer is null (`xor ebx, ebx` on one way,
+`mov rbx, rsi; mov r12, rdx` on the other, then `test rbx, rbx; je; call
+[r12]`), and the call printed R12 as a known-flag value that trapped where
+it was unset.
 
 ## Manual PDB presentation boundary
 

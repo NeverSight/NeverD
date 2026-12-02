@@ -46,6 +46,26 @@ RegisterState programEntryRegisterFacts(const SBFProgram &Program) {
   return State;
 }
 
+void pushAbstractFrame(RegisterState &State, const SBFProgram &Program) {
+  if (versionHasFeature(Program.Low.TheVersion,
+                        VersionFeature::ManualStackFrames))
+    return;
+  RegisterValue &Frame = State[kFramePointerRegister];
+  const uint64_t Stride =
+      automaticFrameStride(Program.Low.TheVersion, Program.Config);
+  if (Frame.ValueKind == RegisterValue::Kind::Constant) {
+    Frame.Value += Stride;
+  } else if (Frame.ValueKind == RegisterValue::Kind::StackAddress) {
+    int64_t Offset;
+    if (llvm::AddOverflow(Frame.Offset, static_cast<int64_t>(Stride), Offset))
+      Frame = {};
+    else
+      Frame.Offset = Offset;
+  } else {
+    Frame = {};
+  }
+}
+
 std::optional<va_t> effectiveAddress(const RegisterValue &Base,
                                      int64_t Displacement) {
   switch (Base.ValueKind) {
@@ -671,14 +691,53 @@ void StoredRegisterMemory::setSymbolicAddresses(
   if (Space == symbolicAddresses())
     return;
   discardCapturedRanges();
+  PreferredCells.reset();
   Coordinates = std::make_shared<StoredMemoryCoordinates>(
       StoredMemoryCoordinates{frameTranslationBound(), std::move(Space)});
 }
 
 bool StoredRegisterMemory::operator==(const StoredRegisterMemory &Other) const {
   return Values == Other.Values && CapturedFacts == Other.CapturedFacts &&
+         (!PreferredCells ? !Other.PreferredCells
+                          : Other.PreferredCells &&
+                                *PreferredCells == *Other.PreferredCells) &&
          frameTranslationBound() == Other.frameTranslationBound() &&
          symbolicAddresses() == Other.symbolicAddresses();
+}
+
+bool StoredRegisterMemory::preferredCell(const RegisterValue &Address) const {
+  return PreferredCells &&
+         std::find(PreferredCells->begin(), PreferredCells->end(), Address) !=
+             PreferredCells->end();
+}
+
+void StoredRegisterMemory::preferCells(
+    llvm::ArrayRef<RegisterValue> Addresses) {
+  if (Addresses.empty())
+    return;
+  std::vector<RegisterValue> Preferred;
+  Preferred.reserve(32);
+  const auto Include = [&](const RegisterValue &Address) {
+    if (memoryAddress(Address) && std::find(Preferred.begin(), Preferred.end(),
+                                            Address) == Preferred.end())
+      Preferred.push_back(Address);
+  };
+  for (const auto &Address : Addresses)
+    Include(Address);
+  if (PreferredCells)
+    for (const auto &Address : *PreferredCells)
+      Include(Address);
+  constexpr size_t MaxPreferredCells = 32;
+  if (Preferred.size() > MaxPreferredCells)
+    Preferred.resize(MaxPreferredCells);
+  PreferredCells =
+      std::make_shared<const std::vector<RegisterValue>>(std::move(Preferred));
+}
+
+void StoredRegisterMemory::mergePreferredCells(
+    const StoredRegisterMemory &Other) {
+  if (Other.PreferredCells)
+    preferCells(*Other.PreferredCells);
 }
 
 void StoredRegisterMemory::discardNarrowCells() {
@@ -703,15 +762,57 @@ void StoredRegisterMemory::writeValues(va_t Address, ProvenValueSet Value,
   writeValues(coordinateAddress(Address, Coordinate), std::move(Value));
 }
 
-void StoredRegisterMemory::writeValues(const RegisterValue &Address,
-                                       ProvenValueSet Value,
-                                       unsigned ByteWidth) {
+void StoredRegisterMemory::writeValues(
+    const RegisterValue &Address, ProvenValueSet Value, unsigned ByteWidth,
+    llvm::function_ref<bool(const StoredRegisterMemory &, const RegisterValue &,
+                            unsigned)>
+        CertifiedDisjoint) {
   const auto Key = memoryAddress(Address);
-  invalidate(Address, ByteWidth);
+  invalidate(Address, ByteWidth, CertifiedDisjoint);
   Value = truncateStoredValue(Value, ByteWidth);
-  if (Key && !Value.unknown() &&
-      Values.size() < kMaxModeledScratchBytes / sizeof(uint64_t))
-    Values.emplace(memoryKey(*Key, ByteWidth), std::move(Value));
+  if (Key && !Value.unknown()) {
+    // The finite fact budget should not let a dense earlier aggregate copy
+    // prevent a later definite store from being recorded. Removing an older
+    // cell only loses precision; the new store still invalidates aliases.
+    const auto NewKey = memoryKey(*Key, ByteWidth);
+    if (Values.size() >= kMaxModeledScratchBytes / sizeof(uint64_t)) {
+      // Keep a nearby field in the same modeled scratch window, such as a
+      // byte tag beside a payload word. If the first cell is farther away,
+      // discard it instead of an unrelated captured object's field. This
+      // only drops facts; alias invalidation above remains unconditional.
+      auto Victim = Values.begin();
+      const auto Coordinate = std::get<0>(NewKey);
+      if (std::get<0>(Victim->first) == Coordinate) {
+        const auto Last = std::prev(Values.end());
+        const auto Position = std::get<1>(NewKey);
+        const auto FirstPosition = std::get<1>(Victim->first);
+        const auto FirstDistance = Position > FirstPosition
+                                       ? Position - FirstPosition
+                                       : FirstPosition - Position;
+        if (FirstDistance <= kMaxModeledScratchBytes) {
+          if (std::get<0>(Last->first) != Coordinate)
+            Victim = Last;
+          else {
+            const auto LastPosition = std::get<1>(Last->first);
+            const auto LastDistance = Position > LastPosition
+                                          ? Position - LastPosition
+                                          : LastPosition - Position;
+            if (LastDistance > FirstDistance)
+              Victim = Last;
+          }
+        }
+      }
+      if (preferredCell(cellAddress(Victim->first)))
+        Victim =
+            std::find_if(Values.begin(), Values.end(), [&](const auto &Cell) {
+              return !preferredCell(cellAddress(Cell.first));
+            });
+      if (Victim == Values.end())
+        return;
+      Values.erase(Victim);
+    }
+    Values.emplace(NewKey, std::move(Value));
+  }
 }
 
 void StoredRegisterMemory::invalidate(va_t Address, uint64_t Size,
@@ -723,8 +824,11 @@ void StoredRegisterMemory::invalidate(va_t Address, uint64_t Size,
   invalidate(coordinateAddress(Address, Coordinate), Size);
 }
 
-void StoredRegisterMemory::invalidate(const RegisterValue &Address,
-                                      uint64_t Size) {
+void StoredRegisterMemory::invalidate(
+    const RegisterValue &Address, uint64_t Size,
+    llvm::function_ref<bool(const StoredRegisterMemory &, const RegisterValue &,
+                            unsigned)>
+        CertifiedDisjoint) {
   if (Size == 0)
     return;
   const auto Key = memoryAddress(Address);
@@ -750,6 +854,11 @@ void StoredRegisterMemory::invalidate(const RegisterValue &Address,
   const auto Written = Footprint(Key.value_or(Address), Size);
   for (auto It = Values.begin(); It != Values.end();) {
     const auto Other = cellAddress(It->first);
+    if (CertifiedDisjoint &&
+        CertifiedDisjoint(*this, Other, std::get<2>(It->first))) {
+      ++It;
+      continue;
+    }
     const bool SameAnchor =
         Key && Key->ValueKind == Other.ValueKind &&
         (Other.ValueKind != RegisterValue::Kind::SymbolicAddress ||
@@ -885,13 +994,18 @@ uint64_t StoredRegisterMemory::retainedByteEstimate() const {
   uint64_t Allocated = 0;
   for (const auto &[Key, Value] : Values)
     Allocated += Value.allocatedBytes();
-  return empty() ? 0
-                 : sizeof(*this) + Allocated +
-                       CapturedFacts.size() *
-                           (sizeof(decltype(CapturedFacts)::value_type) +
-                            NodeOverhead) +
-                       Values.size() * (sizeof(decltype(Values)::value_type) +
-                                        NodeOverhead);
+  return empty()
+             ? 0
+             : sizeof(*this) + Allocated +
+                   (PreferredCells
+                        ? sizeof(std::vector<RegisterValue>) +
+                              PreferredCells->capacity() * sizeof(RegisterValue)
+                        : 0) +
+                   CapturedFacts.size() *
+                       (sizeof(decltype(CapturedFacts)::value_type) +
+                        NodeOverhead) +
+                   Values.size() *
+                       (sizeof(decltype(Values)::value_type) + NodeOverhead);
 }
 
 RegisterValue StoredRegisterMemory::read(va_t Address,
@@ -941,6 +1055,7 @@ StoredRegisterMemory::readValues(const RegisterValue &Address,
 }
 
 void StoredRegisterMemory::meet(const StoredRegisterMemory &Other) {
+  mergePreferredCells(Other);
   joinCapturedRanges(Other);
   const auto Bound = frameTranslationBound();
   const auto OtherBound = Other.frameTranslationBound();
@@ -954,6 +1069,7 @@ void StoredRegisterMemory::meet(const StoredRegisterMemory &Other) {
 }
 
 void StoredRegisterMemory::joinValues(const StoredRegisterMemory &Other) {
+  mergePreferredCells(Other);
   joinCapturedRanges(Other);
   const auto Bound = frameTranslationBound();
   const auto OtherBound = Other.frameTranslationBound();
@@ -981,6 +1097,13 @@ void MemoryModel::profile(llvm::FoldingSetNodeID &ID) const {
 }
 
 void StoredRegisterMemory::profile(llvm::FoldingSetNodeID &ID) const {
+  ID.AddInteger(PreferredCells ? PreferredCells->size() : 0);
+  if (PreferredCells)
+    for (const auto &Address : *PreferredCells) {
+      ID.AddInteger(static_cast<unsigned>(Address.ValueKind));
+      ID.AddInteger(Address.Value);
+      ID.AddInteger(static_cast<uint64_t>(Address.Offset));
+    }
   const auto Bound = frameTranslationBound();
   ID.AddBoolean(Bound.has_value());
   if (Bound)
@@ -1018,10 +1141,12 @@ void StoredRegisterMemory::copyFrom(const StoredRegisterMemory &Source,
            coordinateAddress(Destination, DestinationCoordinate), Size);
 }
 
-void StoredRegisterMemory::copyFrom(const StoredRegisterMemory &Source,
-                                    const RegisterValue &SourceAddress,
-                                    const RegisterValue &Destination,
-                                    uint64_t Size) {
+void StoredRegisterMemory::copyFrom(
+    const StoredRegisterMemory &Source, const RegisterValue &SourceAddress,
+    const RegisterValue &Destination, uint64_t Size,
+    llvm::function_ref<bool(const StoredRegisterMemory &, const RegisterValue &,
+                            unsigned)>
+        CertifiedDisjoint) {
   const auto From = memoryAddress(SourceAddress);
   const auto To = memoryAddress(Destination);
   std::vector<std::tuple<RegisterValue, unsigned, ProvenValueSet>> Copied;
@@ -1043,19 +1168,55 @@ void StoredRegisterMemory::copyFrom(const StoredRegisterMemory &Source,
       if (auto Address = memoryAddress(*To, static_cast<int64_t>(Offset)))
         Copied.emplace_back(*Address, std::get<2>(Key), Value);
     }
-  invalidate(Destination, Size);
+  invalidate(Destination, Size, CertifiedDisjoint);
   // Invalidate the complete destination once. Repeated strong stores through
   // possibly aliasing anchors must not erase other snapshotted copy fields.
-  for (const auto &[Address, Width, Value] : Copied)
-    if (Values.size() < kMaxModeledScratchBytes / sizeof(uint64_t))
-      Values[memoryKey(Address, Width)] = Value;
+  // A full fact table must still admit the copied destination. Prefer
+  // replacing old stack cells; copied words are a complete snapshot taken
+  // before the destination was invalidated, and forgetting old facts is safe.
+  constexpr size_t Capacity = kMaxModeledScratchBytes / sizeof(uint64_t);
+  const size_t KeepExisting =
+      Copied.size() < Capacity ? Capacity - Copied.size() : 0;
+  while (Values.size() > KeepExisting) {
+    auto Victim =
+        std::find_if(Values.rbegin(), Values.rend(), [&](const auto &Cell) {
+          return std::get<0>(Cell.first) == 1 &&
+                 !preferredCell(cellAddress(Cell.first));
+        });
+    if (Victim == Values.rend())
+      Victim =
+          std::find_if(Values.rbegin(), Values.rend(), [&](const auto &Cell) {
+            return !preferredCell(cellAddress(Cell.first));
+          });
+    if (Victim == Values.rend())
+      break;
+    Values.erase(std::prev(Victim.base()));
+  }
+  for (const auto &[Address, Width, Value] : Copied) {
+    if (Values.size() >= Capacity &&
+        !Values.contains(memoryKey(Address, Width)))
+      continue;
+    Values[memoryKey(Address, Width)] = Value;
+  }
 }
 
 void StoredRegisterMemory::transformSymbols(
     llvm::function_ref<RegisterValue(RegisterValue)> Map) {
-  // A mapping can widen a name or change its displacement. The transformed
-  // cells remain facts, but need a fresh proof before retaining local bounds.
-  discardCapturedRanges();
+  // A mapping can widen a name or change its displacement. Keep local bounds
+  // only for identities it leaves unchanged. Map may need the source bounds
+  // while converting the other identities to numeric values.
+  if (PreferredCells) {
+    const auto Preferred = *PreferredCells;
+    PreferredCells.reset();
+    llvm::SmallVector<RegisterValue, 16> TransformedPreferred;
+    for (auto Address : Preferred) {
+      if (Address.ValueKind == RegisterValue::Kind::SymbolicAddress)
+        Address = Map(Address);
+      if (memoryAddress(Address))
+        TransformedPreferred.push_back(Address);
+    }
+    preferCells(TransformedPreferred);
+  }
   decltype(Values) Transformed;
   for (const auto &[Key, Value] : Values) {
     auto Address = cellAddress(Key);
@@ -1078,6 +1239,22 @@ void StoredRegisterMemory::transformSymbols(
                           std::move(*Stored));
   }
   Values = std::move(Transformed);
+  decltype(CapturedFacts) RetainedFacts;
+  for (const auto &[ID, Fact] : CapturedFacts) {
+    const RegisterValue Capture{RegisterValue::Kind::SymbolicAddress, ID, 0};
+    if (Map(Capture) != Capture)
+      continue;
+    auto Retained = Fact;
+    if (Retained.Difference) {
+      const RegisterValue Base{RegisterValue::Kind::SymbolicAddress,
+                               Retained.Difference->Base, 0};
+      if (Map(Base) != Base)
+        Retained.Difference.reset();
+    }
+    if (Retained.Range || Retained.Difference)
+      RetainedFacts.emplace(ID, std::move(Retained));
+  }
+  CapturedFacts = std::move(RetainedFacts);
 }
 
 void StoredRegisterMemory::renameCapture(uint64_t From, uint64_t To) {
@@ -1128,12 +1305,38 @@ size_t StoredRegisterMemory::wordCount() const {
 
 void StoredRegisterMemory::includeCells(
     const StoredRegisterMemory &Other,
-    llvm::function_ref<bool(const RegisterValue &)> Include) {
+    llvm::function_ref<bool(const RegisterValue &)> Include,
+    bool PreferIncluded) {
   Other.visitScalarCells([&](const RegisterValue &Address, unsigned Width,
                              const ProvenValueSet &Value) {
-    if (Include(Address) &&
-        Values.size() < kMaxModeledScratchBytes / sizeof(uint64_t))
-      Values[memoryKey(Address, Width)] = Value;
+    if (!Include(Address))
+      return;
+    const auto Key = memoryKey(Address, Width);
+    if (PreferIncluded && Values.contains(Key))
+      return;
+    if (Values.size() >= kMaxModeledScratchBytes / sizeof(uint64_t)) {
+      if (!PreferIncluded)
+        return;
+      // A complete may-write proof can recover a caller-owned field that a
+      // nested replay dropped solely because its finite cell table filled.
+      // An exact symbolic pointer first replaces a narrow cell so several
+      // proved caller pointers can coexist. A widened heap range cannot
+      // claim that priority or multiply downstream replay paths.
+      auto Victim = Values.end();
+      if (Width == sizeof(uint64_t) &&
+          Value.singleton().ValueKind == RegisterValue::Kind::SymbolicAddress)
+        Victim =
+            std::find_if(Values.begin(), Values.end(), [](const auto &Cell) {
+              return std::get<2>(Cell.first) < sizeof(uint64_t);
+            });
+      if (Victim == Values.end()) {
+        Victim = Values.lower_bound({1, 0, 0});
+        if (Victim == Values.end() || std::get<0>(Victim->first) != 1)
+          return;
+      }
+      Values.erase(Victim);
+    }
+    Values[Key] = Value;
   });
 }
 

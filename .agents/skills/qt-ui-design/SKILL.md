@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.17"
+  version: "1.24"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Section 1.10: a mode that makes a view another way is a toggle beside the view's selector, one for every window of that kind and lasting for the session, with the start's default in the settings; an item the mode cannot make falls back with its reason on the status line, an input it cannot read disables the toggle with the reason in its tooltip, and an edit carries the text shown"
+  changelog: "Section 1.7: a tab page that opens with controls keeps them a step below the tabs; a status line acts from a flat button with an icon, no taller than its text. Section 1.8: measure touching controls in every window's widget dump"
 ---
 # Qt UI Design
 
@@ -258,6 +258,8 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - In a row of many commands, let each take its natural width and let the row wrap, a group whole. A grid that stretches a row of commands to its columns scatters them and hides the grouping; a row that cannot wrap is clipped by a long translation or a narrow window.
 - One command, or a small block of them, at the foot of a list may span the list. It reads as the list's foot, as a footer button does; cut down to its label it leaves the pane looking empty. Leave such a layout as its window has it.
 - Keyboard order follows the visual order.
+- A row of commands at the top of a view, such as a docked list, is that view's toolbar. Inset it as the view's other rows are inset. Put the main action first, in the accent, with what it reports beside it as a status line in the quieter text color, and put the commands that act on the selection at the row's end, faint until something is chosen. A button whose task has finished names that task again, faint; it does not offer to continue what has ended.
+- Give such a row a widget and a layout of its own, with margins and spacing set explicitly. A layout added inside another inherits that layout's spacing and has no margins: in a view that stacks its parts with no spacing, the row's buttons meet face to face, its text touches them, and they touch the tabs above and the headings below. Two plates of nearly one gray that meet read as one two-toned block, and the user calls the colors ugly.
 - Flat (borderless) commands suit a row that has icons or stands on a band of its own. Text-only flat commands read as labels; keep their faces until they have icons.
 
 **Gutters, dividers and alignment.**
@@ -265,6 +267,12 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - A divider is a hairline in the middle of its room. Its grab area may be wider than the line, but is never painted whole: a band beside a field, in the field's own gray, merges with the field.
 - Neighbors of one color merge. Check every seam for two shapes of the same color meeting.
 - Line up what adjacent panes show first: their first rows share a text line, and the rows below start level. Rows that miss each other by a few pixels read as clutter even when every control is drawn well.
+- A page of tabs that opens with controls keeps them a layout step below the tabs. A tab bar is a divider too: a combo box standing on it reads as part of the bar. A page that opens with a list or a text needs no such step, since those are surfaces.
+- Put a status line's action (Cancel, Retry) in a flat button with an icon, no taller than the status text and inset from the edge. A push button's face there stands in the corner against whatever lies above it, and makes the line taller, so the list jumps each time the action comes and goes.
+- Fill a tool button that is on, pressed, or holding its menu open with a neutral gray a step beyond the hover gray, under its label at full strength, and keep the selection color for what is selected in lists and menus. A solid selection blue behind a toggle in a row of quiet controls reads as one more selected item and outshouts the content; the step beyond hover still tells on from merely pointed at. Do not take the gray of a neighboring field: a toggle that is on would read as a second drop-down.
+- Give every list the same first column: each row's icon before its text, the icon of what the row is (a function, a library function, an import, data, a string, a segment, an export, an entry, a library) or, where the rows have none of their own (references, search results, bookmarks), the list's own icon on each row. When one list has it and its neighbors do not, the bare lists read as unfinished; asked for icons on three lists, the user went on to name each remaining one.
+- Keep icon accents out of violet and lavender. In a desktop tool styled after Visual Studio Code, a violet group (and a periwinkle tint beside indigo) reads as another product's style, as the generic look of AI products, rather than as the editor's; carry views and settings in the editor's blue.
+- Let everything that folds fold back where it opened. A text whose blocks show a triangle in the gutter gives the same triangle to every other region that folds (a header of declarations, a trailer of metadata), on the region's first line, folded or open. A summary that opens on a click but leaves no marker behind traps the person in the open state, with only a key or a menu to know about.
 
 **Judge on the user's screen.**
 - Render the real UI with the user's font size, scale and window size before judging spacing or wrapping. A headless platform's default font can be two points smaller than the desktop's, and everything then looks roomier than it is.
@@ -291,6 +299,7 @@ A polished main screen says little about the rest. Defects collect in the window
 
 **Measure, then look.**
 - Save each window's widget tree beside its picture: class, name, rectangle, text, enabled, default, font, alignment, layout margins. A question about every window is then a query: which button is the default as each window opens, which buttons are wider than their labels need, which headings are centered, which windows set a font of their own, which controls on one row differ in height, whose margins are the outliers.
+- Find touching controls in the widget dumps: two faces (push buttons, fields, combo boxes, spin boxes, tool buttons that are on) side by side or stacked with at most a pixel between, a face within a pixel of a tab bar, a list's headings or a bare hairline, and a label within a few pixels of a face. Discard faces beside a splitter that already has a gutter and content a scroll area clips. States that appear only while something runs (a list's Cancel during a search) need a capture of their own.
 - Numbers find candidates and the picture decides. A measured outlier can be deliberate, so read the code, its comments and the tests that pin a layout before changing it.
 - Group findings by cause. Where one cause explains many windows (a toolkit default, a style rule), fix it once in the shared layer and name the windows it changes.
 
@@ -365,6 +374,9 @@ A mode that makes the same view another way, such as a quick rough version of a 
 - Where the mode has no result for one item, show the full form and say why on the status line, and leave the toggle as it was set: the mode is the person's choice, the gap is the item's. The next item that has a result shows it in the mode again.
 - Where the mode cannot apply to the whole input, keep the toggle in place, disabled, with its tooltip saying why. Hiding it would move the row's controls between inputs.
 - Hide by mode the commands that only the full form takes (transformations, options of its maker), so the row shows what can act on what is shown.
+- Start a mode whose result is less exact than the full form off, and say the cost where it is turned on (the toggle's tooltip, the setting's line). A quick result people mistake for the exact one costs more than the wait it saves.
+
+**Keep a control that holds the view apart from the ones that change it.** A control that keeps the view on its subject while the rest of the window moves on, such as a padlock, stands at the end of the row, after the stretch, as a window's own controls stand at the end of its title bar. Between a mode toggle and a menu of transformations it reads as one more of them, and three small controls side by side crowd the row.
 
 **Let edits follow the text on screen.** An edit taken from a line or a word of the view (a rename, a comment, a patch) carries the kind of text it was taken from, not the window's identity, so a target found in one text is never applied to a line of the other. Where only the full form takes the edit, the edit is refused by name rather than guessed.
 
@@ -495,6 +507,8 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Command load: does the window show only the commands that can apply in its current mode, one accent on its main action, and its commands in groups by what they act on, a group wrapping whole?
 - [ ] Return key: does Return press the focused button, run the main action only from that action's own inputs, and start nothing from a filter, a table or a child window's default?
 - [ ] Seams: does any control touch a divider or the next pane, is any divider wider than a hairline painted whole, and do adjacent panes' first rows share a line?
+- [ ] View rows: does every row of commands inside a view have margins and spacing of its own, not a zero inherited from the view's stack; does its main action wear the accent with its report beside it; and do the commands on the selection stand at the end, faint until something is chosen?
+- [ ] Touching controls: does a measurement of every window's widget dump, including states that only show while something runs, find two faces within a pixel of each other, a face on tabs, headings or a bare hairline, or a status line whose action makes it taller?
 - [ ] Every window: is each window, pane, menu and prompt of the application in an inventory taken from its code, captured at the user's font and theme, and looked at; which were not?
 - [ ] Default at open: for each window, which button is the default as it first shows, and should Return press it from a field or a list? Does Return in every field and list of a window without a default start nothing?
 - [ ] One accent per window: does every window with buttons show exactly one in the accent, chosen where the window is built, and is each exception on a list with its reason?
@@ -508,7 +522,11 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Conversation windows: is the window two columns parted by fill, without a title band or an idle status bar; do rows, cards and the composer step up in corner size; is there a type scale with one large line on an empty page; is the conversation one centered column that shows who spoke by position; and does the open row take a quiet fill so the accent stays on the main button?
 - [ ] Kept lists: can every project or recent entry be removed from its own menu; does the confirmation say what stays and how it comes back; and does an entry whose folder is gone stay listed with its reason, a retry and the same removal, instead of an error at every start?
 - [ ] Foreign text: is every label that shows a name, a path, a symbol or generated text in the plain format, is that checked in CI, and does a window that needs no network have an engine without one?
-- [ ] Modes: is a mode that makes a view another way a toggle beside the view's selector, one for every window of that kind; does the status line say what made the content and why an item fell back; is the toggle disabled with its reason where the input cannot have the mode; and does every edit carry the kind of text it was taken from?
+- [ ] List icons: does every list show each row's icon in its first column, the icon of what the row is or else the list's own, and does a first column of addresses still fit its text beside the icon?
+- [ ] Icon palette: is every icon accent and tint outside violet and lavender, with no two groups in nearly the same hue?
+- [ ] Tool button states: does a toggle that is on, or a button whose menu is open, take a neutral gray a step beyond the hover gray, unlike any neighboring field's gray, with its label at 7:1, and is the selection color left to selected items?
+- [ ] Folds: does every region that folds, not only the code's own blocks, show the gutter's triangle on its first line in both states, so a click folds back what a click opened?
+- [ ] Modes: is a mode that makes a view another way a toggle beside the view's selector, one for every window of that kind, off at start where its result is less exact; does the status line say what made the content and why an item fell back; is the toggle disabled with its reason where the input cannot have the mode; does every edit carry the kind of text it was taken from; and does a padlock or other control that holds the view stand at the row's end, apart from the toggles?
 - [ ] AI features: are latency patterns, uncertainty, and consent handled per section 3?
 ---
 

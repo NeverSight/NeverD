@@ -7,12 +7,18 @@
 /// Workbench building blocks that need no worker.
 //===----------------------------------------------------------------------===//
 
+#include "../Config.h"
+#include "../ResourceLimits.h"
 #include "ActionRegistry.h"
 #include "Address.h"
 #include "AddressSpace.h"
 #include "AnalysisProgress.h"
 #include "AnalysisService.h"
 #include "ChooserView.h"
+#include "ComparisonImpactDialog.h"
+#include "ComparisonRegionsDialog.h"
+#include "ComparisonSession.h"
+#include "ComparisonSourceView.h"
 #include "DeepLink.h"
 #include "DialogReturnKey.h"
 #include "Docking.h"
@@ -81,6 +87,7 @@
 #include <QStyleOptionComboBox>
 #include <QStyleOptionSlider>
 #include <QTabBar>
+#include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -321,6 +328,149 @@ private slots:
     QCOMPARE(navigation.takeFirst().front().toULongLong(),
              0xffff800012340004ULL);
     dialog->close();
+  }
+
+  void computedStringsRowStandsApartAndActsWhereItCan() {
+    Session session(QString{});
+    AddressSpace space;
+    ChooserView view(session, space, ChooserKind::ComputedStrings);
+    view.resize(900, 360);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *scan = view.findChild<QPushButton *>("computedStringsScan");
+    auto *status = view.findChild<QLabel *>("computedStringsStatus");
+    auto *details = view.findChild<QPushButton *>("computedStringsDetails");
+    QVERIFY(scan && status && details);
+    // The scan is what the view is for and wears the accent; what it reports
+    // is a status line, quieter than the commands.
+    QVERIFY(scan->property("mainAction").toBool());
+    QVERIFY(status->property("statusLine").toBool());
+    // No face touches the tabs above, the headings below, another face or
+    // the text beside it; Conditions… closes the row.
+    const auto margins =
+        ::neverd::limits::gui_config::kChooserViewCommandRowMargins;
+    const int gap =
+        ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing;
+    const auto inView = [&view](const QWidget *widget) {
+      return QRect(widget->mapTo(&view, QPoint()), widget->size());
+    };
+    const QRect scanRect = inView(scan), statusRect = inView(status),
+                detailsRect = inView(details);
+    QCOMPARE(scanRect.left(), margins.left());
+    QVERIFY(scanRect.top() >= margins.top());
+    QCOMPARE(statusRect.left() - scanRect.right() - 1, gap);
+    QCOMPARE(detailsRect.left() - statusRect.right() - 1, gap);
+    QCOMPARE(view.width() - detailsRect.right() - 1, margins.right());
+    QVERIFY(inView(view.table()).top() - scanRect.bottom() - 1 >=
+            margins.bottom());
+    // Conditions… describes the chosen row: faint until one is chosen, and
+    // again once new rows replace it.
+    QVERIFY(!details->isEnabled());
+    view.model().setLocalRows({QJsonObject{{"address", "0x401000"},
+                                           {"instruction", "0x401000"},
+                                           {"status", "conditional"},
+                                           {"text", "foo"}}});
+    QVERIFY(!details->isEnabled());
+    view.table()->setCurrentIndex(view.model().index(0, 0));
+    QVERIFY(details->isEnabled());
+    view.model().setLocalRows({});
+    QVERIFY(!details->isEnabled());
+  }
+
+  void listStatusActionStandsClearAndKeepsTheLine() {
+    Session session(QString{});
+    AddressSpace space;
+    ChooserView view(session, space, ChooserKind::Strings);
+    QJsonArray rows;
+    for (int i = 0; i < 4; ++i)
+      rows.append(QJsonObject{
+          {"address", QStringLiteral("0x%1").arg(0x401000 + i * 16, 0, 16)},
+          {"text", QStringLiteral("string %1").arg(i)}});
+    view.model().setLocalRows(rows);
+    view.resize(640, 320);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *filter = view.findChild<QLineEdit *>("chooserFilter");
+    auto *status = view.findChild<QLabel *>("chooserStatus");
+    auto *cancel = view.findChild<QToolButton *>("chooserCancel");
+    QVERIFY(filter && status && cancel);
+    // A flat action with its icon at the line's end, as the views' tool
+    // buttons, where a push button's face stood in the corner.
+    QVERIFY(cancel->autoRaise());
+    QVERIFY(!cancel->icon().isNull());
+    view.focusFilter();
+    view.layout()->activate();
+    QVERIFY(!cancel->isVisible());
+    const int restHeight = status->height();
+    // Typing waits to search: Cancel shows without making the line taller,
+    // the views' inset from the right edge.
+    filter->setText(QStringLiteral("string 1"));
+    view.layout()->activate();
+    QVERIFY(cancel->isVisible());
+    QCOMPARE(status->height(), restHeight);
+    QVERIFY(cancel->height() <= status->height());
+    const QRect at(cancel->mapTo(&view, QPoint()), cancel->size());
+    QCOMPARE(
+        view.width() - at.right() - 1,
+        ::neverd::limits::gui_config::kChooserViewStatusLineMargins.right());
+    QCOMPARE(cancel->text(), QStringLiteral("Cancel"));
+  }
+
+  void comparisonPanesOfControlsStandAGutterApart() {
+    // The windows' layouts alone; no comparison runs.
+    ComparisonSession session(QString{});
+    const int gutter = ::neverd::limits::gui::kPaneGutter;
+    const auto at = [](const QWidget *root, const QWidget *widget) {
+      return QRect(widget->mapTo(root, QPoint()), widget->size());
+    };
+    {
+      // Call paths: the functions end in Inspect original function and the
+      // call sites start with their kind; the faces met on a hairline.
+      ComparisonImpactDialog dialog(session, nullptr);
+      dialog.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+      auto *inspect = dialog.findChild<QPushButton *>("impactInspect");
+      auto *kind = dialog.findChild<QComboBox *>("impactSiteKind");
+      QVERIFY(inspect && kind);
+      QCOMPARE(at(&dialog, kind).top() - at(&dialog, inspect).bottom() - 1,
+               gutter);
+    }
+    {
+      // Regions: the spans end in their commands and the instructions start
+      // with their headings; the buttons stood on the headings.
+      ComparisonRegionsDialog dialog(session, nullptr);
+      dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+      dialog.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+      auto *inspect = dialog.findChild<QPushButton *>("regionInspectPrimary");
+      auto *instructions = dialog.findChild<QTableView *>("regionInstructions");
+      QVERIFY(inspect && instructions);
+      QCOMPARE(at(&dialog, instructions).top() - at(&dialog, inspect).bottom() -
+                   1,
+               gutter);
+    }
+    {
+      // The sources: each ends in its own controls, and the row above them
+      // starts the views' inset below the page's tabs.
+      ComparisonSourceView view(session);
+      view.resize(1000, 600);
+      view.show();
+      QVERIFY(QTest::qWaitForWindowExposed(&view));
+      auto *primary =
+          view.findChild<QPushButton *>("comparisonPrimarySourceInstruction");
+      auto *secondary =
+          view.findChild<QPlainTextEdit *>("comparisonSecondarySource");
+      auto *first = view.findChild<QPlainTextEdit *>("comparisonPrimarySource");
+      auto *representation =
+          view.findChild<QComboBox *>("comparisonSourceRepresentation");
+      QVERIFY(primary && secondary && first && representation);
+      QCOMPARE(at(&view, secondary).left() - at(&view, first).right() - 1,
+               gutter);
+      QVERIFY(at(&view, secondary).left() - at(&view, primary).right() - 1 >=
+              gutter);
+      QCOMPARE(at(&view, representation).top(),
+               ::neverd::limits::gui::kTabPageControlsTop);
+    }
   }
 
   void modelessBrowsersDetachBeforeTheirNativeOwnerChanges_data() {

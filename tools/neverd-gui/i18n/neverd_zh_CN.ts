@@ -2407,8 +2407,8 @@ Double-click to go to the declaration.</source>
         <translation>快速伪代码略去了此函数：%1。正在显示完整反编译。</translation>
     </message>
     <message>
-        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
-        <translation>供阅读的快速伪代码，所有函数一次即可就绪。关闭后显示完整反编译，可恢复类型和名称并支持编辑。</translation>
+        <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>供阅读的快速伪代码，所有函数一次即可就绪，但不如完整反编译准确；完整反编译可恢复类型和名称并支持编辑。</translation>
     </message>
     <message>
         <source>Fast pseudocode does not read this program: %1</source>

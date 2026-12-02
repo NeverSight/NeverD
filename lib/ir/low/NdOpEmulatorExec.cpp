@@ -709,15 +709,18 @@ bool NdOpEmulator::executePowerPCFixedPoint(const LowOp &Op,
   return true;
 }
 
+static bool hasCounterOutput(const LowOp &Op, const BinaryImage &Img) {
+  return Op.Inputs[0].Size == sizeof(Intrinsic) &&
+         Op.Inputs[0].Offset < unsigned(Intrinsic::_Count) &&
+         Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Op.MemoryOrdering == NdMemoryOrdering::None &&
+         (Op.Output.isReg() || Op.Output.isTemp()) &&
+         Op.Output.Size == Img.getPointerSize();
+}
+
 bool NdOpEmulator::executeRISCVCounter(const LowOp &Op,
                                        const riscv::CounterRead &Read) {
-  if (!Read.admits(Img.Arch) || Op.NumInputs != 1 ||
-      Op.Inputs[0].Size != sizeof(Intrinsic) ||
-      Op.Inputs[0].Offset >= unsigned(Intrinsic::_Count) ||
-      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
-      Op.MemoryOrdering != NdMemoryOrdering::None ||
-      (!Op.Output.isReg() && !Op.Output.isTemp()) ||
-      Op.Output.Size != Img.getPointerSize())
+  if (!Read.admits(Img.Arch) || Op.NumInputs != 1 || !hasCounterOutput(Op, Img))
     return false;
   const auto &Reader = RISCVCounterReaders[static_cast<unsigned>(Read.Kind)];
   if (!Reader)
@@ -726,6 +729,64 @@ bool NdOpEmulator::executeRISCVCounter(const LowOp &Op,
   if (!Sample)
     return false;
   writeOutput(Op.Output, Read.HighHalf ? *Sample >> 32 : *Sample);
+  return true;
+}
+
+bool NdOpEmulator::executeRISCVHPMCounter(const LowOp &Op) {
+  if (Op.NumInputs != 2 || !hasCounterOutput(Op, Img))
+    return false;
+  const auto &CSR = Op.Inputs[1];
+  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) || !RISCVHPMReader)
+    return false;
+  const auto Read = riscv::hpmCounter(CSR.Offset, Img.Arch);
+  if (!Read)
+    return false;
+  const auto Sample = RISCVHPMReader(Read->Index);
+  if (!Sample)
+    return false;
+  writeOutput(Op.Output, Read->HighHalf ? *Sample >> 32 : *Sample);
+  return true;
+}
+
+bool NdOpEmulator::executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form) {
+  if (!isPowerPC(Img.Arch) || MIPSReservationGranule || Op.NumInputs != 3 ||
+      Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Op.Inputs[0].Size != sizeof(Intrinsic) ||
+      Op.Inputs[0].Offset >= unsigned(Intrinsic::_Count) ||
+      Op.MemoryOrdering != NdMemoryOrdering::None ||
+      (!Op.Output.isReg() && !Op.Output.isTemp()) ||
+      Op.Output.Size != ppc::VectorBytes ||
+      Op.Inputs[1].Size != ppc::VectorBytes ||
+      Op.Inputs[2].Size != ppc::VectorBytes ||
+      !knownOperandBytes(Op.Inputs[1], 0, ppc::VectorBytes) ||
+      !knownOperandBytes(Op.Inputs[2], 0, ppc::VectorBytes))
+    return false;
+  std::array<uint8_t, ppc::VectorBytes> Result;
+  auto Apply = [&](llvm::ArrayRef<uint8_t> Left,
+                   llvm::ArrayRef<uint8_t> Right) {
+    std::memcpy(Result.data(), Left.data(), Result.size());
+    switch (Form.LaneBytes) {
+    case sizeof(uint8_t):
+      return applyVMXLanes<uint8_t>(Result, Right, Form.Operation);
+    case sizeof(uint16_t):
+      return applyVMXLanes<uint16_t>(Result, Right, Form.Operation);
+    case sizeof(uint32_t):
+      return applyVMXLanes<uint32_t>(Result, Right, Form.Operation);
+    case sizeof(uint64_t):
+      return applyVMXLanes<uint64_t>(Result, Right, Form.Operation);
+    default:
+      llvm_unreachable("invalid VMX lane width");
+    }
+  };
+  const NdVar &Left = Op.Inputs[1], &Right = Op.Inputs[2];
+  // A known 16-byte register or temporary has a wide byte view. Compute the
+  // whole result before writing a destination that may name either input.
+  if (Left.isConst() || Right.isConst())
+    Apply(readOperandBytes(Left), readOperandBytes(Right));
+  else
+    Apply(WideRegisters.find(Left.Offset)->second,
+          WideRegisters.find(Right.Offset)->second);
+  writeOutputBytes(Op.Output, Result);
   return true;
 }
 
@@ -740,44 +801,6 @@ bool NdOpEmulator::executeIntrinsic(const LowOp &Op) {
     return false;
   if (Id == Intrinsic::RISCVFloating || Id == Intrinsic::RISCVFPControl)
     return executeRISCVFloating(Op);
-  if (auto Form = ppc::vmxBinaryForm(Id)) {
-    if (!isPowerPC(Img.Arch) || Op.NumInputs != 3 ||
-        Op.Inputs[0].Size != sizeof(Intrinsic) ||
-        Op.Inputs[0].Offset >= unsigned(Intrinsic::_Count) ||
-        Op.MemoryOrdering != NdMemoryOrdering::None ||
-        (!Op.Output.isReg() && !Op.Output.isTemp()) ||
-        Op.Output.Size != ppc::VectorBytes ||
-        Op.Inputs[1].Size != ppc::VectorBytes ||
-        Op.Inputs[2].Size != ppc::VectorBytes ||
-        !knownOperandBytes(Op.Inputs[1], 0, ppc::VectorBytes) ||
-        !knownOperandBytes(Op.Inputs[2], 0, ppc::VectorBytes))
-      return false;
-    std::array<uint8_t, ppc::VectorBytes> Result;
-    auto Apply = [&](llvm::ArrayRef<uint8_t> Left,
-                     llvm::ArrayRef<uint8_t> Right) {
-      std::memcpy(Result.data(), Left.data(), Result.size());
-      switch (Form->LaneBytes) {
-      case sizeof(uint8_t):
-        return applyVMXLanes<uint8_t>(Result, Right, Form->Operation);
-      case sizeof(uint16_t):
-        return applyVMXLanes<uint16_t>(Result, Right, Form->Operation);
-      case sizeof(uint32_t):
-        return applyVMXLanes<uint32_t>(Result, Right, Form->Operation);
-      default:
-        llvm_unreachable("invalid VMX lane width");
-      }
-    };
-    const NdVar &Left = Op.Inputs[1], &Right = Op.Inputs[2];
-    // A known 16-byte register or temporary has a wide byte view. Compute the
-    // whole result before writing a destination that may name either input.
-    if (Left.isConst() || Right.isConst())
-      Apply(readOperandBytes(Left), readOperandBytes(Right));
-    else
-      Apply(WideRegisters.find(Left.Offset)->second,
-            WideRegisters.find(Right.Offset)->second);
-    writeOutputBytes(Op.Output, Result);
-    return true;
-  }
   if (Id == Intrinsic::X86AMXState) {
     const auto Shape = x86AmxLowShape(Op, Img.Arch);
     if (Img.Arch != Arch::X64 || !x86AmxShapeIsValid(Shape))

@@ -65,4 +65,24 @@ NeverD additions from the pseudocode window's Fast toggle on 2026-12-01: a
 mode that makes a view another way is a toggle beside the view's selector,
 one for every window, and says what made the content, why an item fell back
 and why an input cannot have it. The profile's "Workbench chrome" section
-records NeverD's values for that toggle.
+records NeverD's values for that toggle. The rule that a control holding a view, such as a padlock, stands at the
+end of the view's row, and that a less exact mode starts off, came the same
+night from the user's look at that window. The rule in section 1.7 that every region that folds folds back from
+the same gutter marker as the code's blocks, and its checklist item, came on
+2026-12-02 from the declarations of the pseudocode window, which opened on a
+click and had no way back with the mouse. The rule in section 1.7 that a tool button that is on, pressed or holding
+its menu open takes a neutral gray a step beyond the hover gray, and its
+checklist item, came on 2026-12-02 from the user's look at the pseudocode
+window's Fast toggle and Optimization menu in the selection blue. The rule in section 1.7 that every list of the program's objects shows
+each row's icon in its first column, and its checklist item, came on
+2026-12-02 from the user's look at Segments, Names and Strings beside
+Functions. The rule that no icon accent is violet or lavender, and the extension of
+row icons to every list, came the same day from the user's looks at the
+pseudocode tab's braces and at the remaining lists. The rules in section 1.7
+that a row of commands inside a view is that view's toolbar and keeps
+margins and spacing of its own, and their checklist item, came the same day
+from the user's look at Computed strings' row, whose buttons met face to
+face. The rules in section 1.7 on a tab page that opens with controls and on
+a status line's action, the measurement of touching controls in section 1.8
+and its checklist item came the same day, when the user asked for every
+other window with the same fault.

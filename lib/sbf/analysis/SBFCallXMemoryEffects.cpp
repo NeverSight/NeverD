@@ -13,7 +13,9 @@
 
 #include "SBFCallXMemoryEffects.h"
 
+#include "neverd/sbf/SBFConstants.h"
 #include "neverd/sbf/runtime/SBFVMConfig.h"
+#include "neverd/support/WideInteger.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/ConstantRange.h"
@@ -28,13 +30,32 @@
 namespace neverd::sbf::callx_detail {
 namespace {
 
-bool isOwnOrChildFrame(const RegisterValue &Address,
-                       const SBFProgram &Program) {
-  return Address.ValueKind == RegisterValue::Kind::StackAddress &&
-         Address.Value == kRegisterCount &&
-         !versionHasFeature(Program.Low.TheVersion,
-                            VersionFeature::ManualStackFrames) &&
-         Address.Offset >= -static_cast<int64_t>(Program.Config.StackFrameSize);
+struct AutomaticFrameWrites {
+  int64_t Begin;
+  int64_t DirectEnd;
+  int64_t TransitiveEnd;
+
+  // Half-open intervals. A relative endpoint that cannot be represented
+  // gives no disjointness proof.
+  bool mayOverlap(int64_t Offset, uint64_t Size) const {
+    int64_t End;
+    return Size > static_cast<uint64_t>(INT64_MAX) ||
+           llvm::AddOverflow(Offset, static_cast<int64_t>(Size), End) ||
+           (Offset < TransitiveEnd && Begin < End);
+  }
+};
+
+std::optional<AutomaticFrameWrites>
+automaticFrameWrites(const SBFProgram &Program) {
+  const auto Translation =
+      frameTranslationLimit(Program.Low.TheVersion, Program.Config);
+  if (!Translation)
+    return std::nullopt;
+  const auto Frame = static_cast<int64_t>(Program.Config.StackFrameSize);
+  const auto Depth = static_cast<int64_t>(*Translation);
+  // A collapsed local write lies within [-Frame, Depth+Frame). Its owner
+  // can itself be a descendant at any displacement up to Depth.
+  return AutomaticFrameWrites{-Frame, Depth + Frame, 2 * Depth + Frame};
 }
 
 bool admitsPostconditionValue(const RegisterValue &Address, uint64_t Size) {
@@ -57,6 +78,42 @@ RegisterValue substituteMemoryAddress(const RegisterValue &Origin,
 }
 
 } // namespace
+
+void restoreTaggedValues(
+    const StoredRegisterMemory &Selected,
+    llvm::ArrayRef<std::pair<RegisterValue, unsigned>> GuardedLoads,
+    StoredRegisterMemory &Values, StoredRegisterMemory &Origins,
+    std::optional<std::pair<RegisterValue, unsigned>> ForwardedLoad) {
+  Values.refineCapturedRanges(Selected);
+  for (const auto &[Address, Width] : GuardedLoads)
+    if (!Selected.readValues(Address, Width).unknown())
+      Values.includeCells(
+          Selected, [&](const RegisterValue &Cell) { return Cell == Address; },
+          true);
+  Values.includeCells(Selected, [](const RegisterValue &) { return true; });
+  // A later sibling in the same overlay can evict an earlier word. Check
+  // after the complete overlay and retain only caller-independent literals.
+  if (!ForwardedLoad)
+    return;
+  const auto &[Address, Width] = *ForwardedLoad;
+  if (!Values.readValues(Address, Width).unknown())
+    return;
+  const auto &Word = Selected.readValues(Address, Width);
+  const auto Literals = Word.values();
+  if (Literals.empty() || !llvm::all_of(Literals, [](RegisterValue V) {
+        return V.ValueKind == RegisterValue::Kind::Constant && V.Offset == 0;
+      }))
+    return;
+  // The finite set is sorted and unique. A dense set and its interval
+  // describe exactly the same word; the interval needs only one replay
+  // input. Keep holes in a sparse set and keep a singleton literal exact.
+  const uint64_t First = Literals.front().Value;
+  const uint64_t Last = Literals.back().Value;
+  if (Literals.size() > 1 && Last - First == Literals.size() - 1)
+    Origins.writeValues(Address, unsignedRangeValue({First, Last}), Width);
+  else
+    Origins.writeValues(Address, Word, Width);
+}
 
 RegisterState symbolicInputs() {
   RegisterState Origins{};
@@ -115,6 +172,117 @@ substituteOrigins(const ProvenValueSet &Origins,
       Result->join(Substituted.value_or(ProvenValueSet{}));
   }
   return Result.value_or(ProvenValueSet{});
+}
+
+bool mayWriteWindow(const ProvenValueSet &Bases, int64_t Offset, uint64_t Size,
+                    const StoredRegisterMemory &Facts, uint64_t WindowStart,
+                    uint64_t WindowEnd) {
+  if (!Size)
+    return false;
+  if (Bases.unknown())
+    return true;
+  for (const auto &Base : Bases.values()) {
+    // Formal StackAddress names 1..11 are entry registers, not VM frame
+    // addresses. A bound frame coordinate can be translated when the caller
+    // has a different stack depth, especially with manual frames. Bound its
+    // anchor by the entire stack VM region before testing disjointness; the
+    // nominal coordinate alone can lie below the region after a call.
+    if (Base.ValueKind == RegisterValue::Kind::StackAddress) {
+      if (Base.Value <= kRegisterCount)
+        return true;
+      using Wide = WideInt;
+      const Wide Delta = Wide(Base.Offset) + Wide(Offset);
+      // The same automatic-frame translation used by typed scratch applies
+      // to a bound frame coordinate, even after caller rebasing moves the
+      // nominal address below the stack region. A formal name has no anchor.
+      Wide Lower, Upper;
+      if (const auto Bound = Facts.frameTranslationBound()) {
+        Lower = Wide(Base.Value) + Delta;
+        Upper = Lower + Wide(*Bound) + Wide(Size - 1);
+      } else {
+        if (Base.Value < kStackStart ||
+            Base.Value >= kStackStart + kMemoryRegionSize)
+          return true;
+        Lower = Wide(kStackStart) + Delta;
+        Upper =
+            Wide(kStackStart + kMemoryRegionSize - 1) + Delta + Wide(Size - 1);
+      }
+      if (Lower < 0 || Upper > Wide(UINT64_MAX))
+        return true;
+      if (Lower < Wide(WindowEnd) && Upper >= Wide(WindowStart))
+        return true;
+      continue;
+    }
+    auto Range = Facts.valueRange(Base);
+    if (!Range || Range->Lower > Range->Upper)
+      return true;
+    const uint64_t Delta = static_cast<uint64_t>(Offset);
+    if (Offset >= 0) {
+      if (Range->Upper > UINT64_MAX - Delta)
+        return true;
+    } else if (Range->Lower < uint64_t{0} - Delta) {
+      return true;
+    }
+    const uint64_t Lower = Range->Lower + Delta;
+    const uint64_t Upper = Range->Upper + Delta;
+    if (Size - 1 > UINT64_MAX - Upper)
+      return true;
+    if (Lower < WindowEnd && Upper + Size - 1 >= WindowStart)
+      return true;
+  }
+  return false;
+}
+
+bool mayWriteInputRegion(const ProvenValueSet &Bases, int64_t Offset,
+                         uint64_t Size, const StoredRegisterMemory &Facts) {
+  return mayWriteWindow(Bases, Offset, Size, Facts, kInputStart,
+                        kInputStart + kMemoryRegionSize);
+}
+
+bool mayWriteInputCountWord(const ProvenValueSet &Bases, int64_t Offset,
+                            uint64_t Size, const StoredRegisterMemory &Facts) {
+  return mayWriteWindow(Bases, Offset, Size, Facts, kInputStart,
+                        kInputStart + sizeof(uint64_t));
+}
+
+bool mayWriteHeapRegion(const ProvenValueSet &Bases, int64_t Offset,
+                        uint64_t Size, const StoredRegisterMemory &Facts) {
+  return mayWriteWindow(Bases, Offset, Size, Facts, kHeapStart,
+                        kHeapStart + kMemoryRegionSize);
+}
+
+bool mayWriteCompletedAccountArray(const ProvenValueSet &Bases, int64_t Offset,
+                                   uint64_t Size,
+                                   const ProvenValueSet &ArrayBases,
+                                   const ProvenValueSet &Counts,
+                                   const StoredRegisterMemory &Facts) {
+  if (!Size)
+    return false;
+  if (Counts.unknown())
+    return true;
+  uint64_t MaxCount = 0;
+  for (const auto &Count : Counts.values()) {
+    const auto Range = Facts.valueRange(Count);
+    if (!Range || Range->Lower > Range->Upper ||
+        Range->Upper > kMaxInstructionAccountCount)
+      return true;
+    MaxCount = std::max(MaxCount, Range->Upper);
+  }
+  if (!MaxCount)
+    return false;
+  if (ArrayBases.unknown())
+    return true;
+  constexpr uint64_t RecordBytes = 48;
+  const uint64_t Extent = RecordBytes * MaxCount;
+  for (const auto &Base : ArrayBases.values()) {
+    const auto Range = Facts.valueRange(Base);
+    if (!Range || Range->Lower > Range->Upper ||
+        Range->Upper > UINT64_MAX - Extent ||
+        mayWriteWindow(Bases, Offset, Size, Facts, Range->Lower,
+                       Range->Upper + Extent))
+      return true;
+  }
+  return false;
 }
 
 void MemoryEffects::addWrite(RegisterValue Address, uint64_t Size,
@@ -176,38 +344,73 @@ void MemoryEffects::addWrite(RegisterValue Address, uint64_t Size,
     Writes.clear();
     return;
   }
-  if (isOwnOrChildFrame(Address, Program)) {
-    // The current automatic frame and every higher coordinate belong to this
-    // callee or descendants. All such cells are invalidated together at use.
-    WritesFrames = true;
+  if (Address.ValueKind == RegisterValue::Kind::StackAddress &&
+      Address.Value == kRegisterCount) {
+    const auto Frame = automaticFrameWrites(Program);
+    if (Frame && Frame->Begin <= Address.Offset && End <= Frame->DirectEnd) {
+      WritesFrames = true;
+      return;
+    }
+  }
+  if (Absolute) {
+    const auto Region = [](uint64_t Begin,
+                           uint64_t Last) -> std::optional<uint64_t> {
+      const uint64_t Number = Begin / kMemoryRegionSize;
+      if (Number > kInputStart / kMemoryRegionSize ||
+          (Last - 1) / kMemoryRegionSize != Number)
+        return std::nullopt;
+      return Number;
+    };
+    const auto Number = Region(Address.Value, Address.Value + Size);
+    const bool Global = !Number || llvm::any_of(Writes, [&](const auto &Write) {
+      return Write.Address.ValueKind == RegisterValue::Kind::Constant &&
+             !Region(Write.Address.Value, Write.Address.Value + Write.Size);
+    });
+    uint64_t Begin = Address.Value;
+    uint64_t Last = Address.Value + Size;
+    std::optional<size_t> First;
+    for (size_t I = 0; I < Writes.size();) {
+      const auto &Write = Writes[I];
+      if (Write.Address.ValueKind != RegisterValue::Kind::Constant ||
+          (!Global && Region(Write.Address.Value,
+                             Write.Address.Value + Write.Size) != Number)) {
+        ++I;
+        continue;
+      }
+      Begin = std::min(Begin, Write.Address.Value);
+      Last = std::max(Last, Write.Address.Value + Write.Size);
+      if (!First) {
+        First = I++;
+      } else {
+        Writes.erase(Writes.begin() + I);
+      }
+    }
+    if (Last - Begin >
+        static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+      Unknown = true;
+      Writes.clear();
+    } else if (First) {
+      Writes[*First] = {{RegisterValue::Kind::Constant, Begin, 0},
+                        Last - Begin};
+    } else {
+      Writes.push_back({Address, Size});
+    }
     return;
   }
   for (auto &Write : Writes) {
     if (Write.Address.ValueKind != Address.ValueKind ||
-        (!Absolute && Write.Address.Value != Address.Value))
+        Write.Address.Value != Address.Value)
       continue;
-    if (Absolute) {
-      const uint64_t Last =
-          std::max(Write.Address.Value + Write.Size, Address.Value + Size);
-      Write.Address.Value = std::min(Write.Address.Value, Address.Value);
-      Write.Size = Last - Write.Address.Value;
-      if (Write.Size >
-          static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-        Unknown = true;
-        Writes.clear();
-      }
-    } else {
-      const int64_t Last = std::max(
-          Write.Address.Offset + static_cast<int64_t>(Write.Size), End);
-      Write.Address.Offset = std::min(Write.Address.Offset, Address.Offset);
-      // Use unsigned subtraction: a conservative interval can span zero.
-      Write.Size = static_cast<uint64_t>(Last) -
-                   static_cast<uint64_t>(Write.Address.Offset);
-      if (Write.Size >
-          static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-        Unknown = true;
-        Writes.clear();
-      }
+    const int64_t Last =
+        std::max(Write.Address.Offset + static_cast<int64_t>(Write.Size), End);
+    Write.Address.Offset = std::min(Write.Address.Offset, Address.Offset);
+    // Use unsigned subtraction: a conservative interval can span zero.
+    Write.Size = static_cast<uint64_t>(Last) -
+                 static_cast<uint64_t>(Write.Address.Offset);
+    if (Write.Size >
+        static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+      Unknown = true;
+      Writes.clear();
     }
     return;
   }
@@ -230,8 +433,13 @@ void MemoryEffects::include(const MemoryEffects &Callee,
 }
 
 bool MemoryEffects::invalidatesEntryFrame(const RegisterValue &Address,
+                                          uint64_t Size,
                                           const SBFProgram &Program) const {
-  return WritesFrames && isOwnOrChildFrame(Address, Program);
+  if (!WritesFrames || Address.ValueKind != RegisterValue::Kind::StackAddress ||
+      Address.Value != kRegisterCount)
+    return false;
+  const auto Frame = automaticFrameWrites(Program);
+  return !Frame || Frame->mayOverlap(Address.Offset, Size);
 }
 
 bool MemoryEffects::invalidate(
@@ -253,8 +461,14 @@ bool MemoryEffects::invalidate(
       Scratch.clear();
       return false;
     }
-    Scratch.Values.invalidateFrom(*FP - Program.Config.StackFrameSize,
-                                  MemoryCoordinate::FrameRelative);
+    const auto Bounds = automaticFrameWrites(Program);
+    if (!Bounds) {
+      Scratch.clear();
+      return false;
+    }
+    Scratch.Values.invalidate(*FP - Program.Config.StackFrameSize,
+                              Bounds->TransitiveEnd - Bounds->Begin,
+                              MemoryCoordinate::FrameRelative);
   }
   RegisterState Actual{};
   for (unsigned R = 0; R < kRegisterCount; ++R)
@@ -295,23 +509,46 @@ bool MemoryEffects::invalidate(
 }
 
 void MemoryPostconditions::invalidate(const RegisterValue &Address,
-                                      uint64_t Size) {
+                                      uint64_t Size, const SBFProgram *Program,
+                                      const SymbolicAddressSpace *Addresses) {
   if (Size == 0)
     return;
   const bool Absolute = Address.ValueKind == RegisterValue::Kind::Constant;
+  const bool Affine = Address.ValueKind == RegisterValue::Kind::StackAddress ||
+                      Address.ValueKind == RegisterValue::Kind::SymbolicAddress;
   int64_t End = 0;
   if ((Absolute &&
        Size > std::numeric_limits<uint64_t>::max() - Address.Value) ||
-      (!Absolute &&
-       ((Address.ValueKind != RegisterValue::Kind::StackAddress &&
-         Address.ValueKind != RegisterValue::Kind::SymbolicAddress) ||
-        Size > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ||
+      (!Absolute && !Affine &&
+       Address.ValueKind != RegisterValue::Kind::UnsignedRange) ||
+      (Affine &&
+       (Size > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ||
         llvm::AddOverflow(Address.Offset, static_cast<int64_t>(Size), End)))) {
     clear();
     return;
   }
+  const auto WriteRange = unsignedValueRange(Address, Addresses);
+  const auto OutsideCurrentFrame = [&](const RegisterValue &Cell,
+                                       uint64_t Width) {
+    // The verifier keeps a fixed-frame function's own frame in the stack VM
+    // region. Other formal pointers have no such guarantee, and even an r10
+    // displacement outside that frame can reach another region.
+    if (!Program || !WriteRange || WriteRange->Lower > WriteRange->Upper ||
+        Size - 1 > UINT64_MAX - WriteRange->Upper ||
+        versionHasFeature(Program->Low.TheVersion,
+                          VersionFeature::ManualStackFrames) ||
+        Cell.ValueKind != RegisterValue::Kind::StackAddress ||
+        Cell.Value != kRegisterCount || Cell.Offset >= 0 ||
+        Cell.Offset < -static_cast<int64_t>(Program->Config.StackFrameSize) ||
+        Width > static_cast<uint64_t>(-Cell.Offset))
+      return false;
+    return WriteRange->Lower >= kStackStart + kMemoryRegionSize ||
+           WriteRange->Upper + Size - 1 < kStackStart;
+  };
   llvm::erase_if(Copies, [&](const InputCopy &Copy) {
     const auto &Other = Copy.Destination;
+    if (OutsideCurrentFrame(Other, Copy.Size))
+      return false;
     if (Other.ValueKind != Address.ValueKind)
       return true;
     if (Absolute)
@@ -323,6 +560,8 @@ void MemoryPostconditions::invalidate(const RegisterValue &Address,
   });
   std::erase_if(Values, [&](const auto &Cell) {
     const auto &[Kind, Base, Offset, Width] = Cell.first;
+    if (OutsideCurrentFrame({Kind, Base, Offset}, Width))
+      return false;
     // Independent formal names prove no separation of the actual pointers.
     if (Kind != Address.ValueKind)
       return true;
@@ -335,8 +574,10 @@ void MemoryPostconditions::invalidate(const RegisterValue &Address,
 }
 
 void MemoryPostconditions::store(const RegisterValue &Address, uint64_t Size,
-                                 const ProvenValueSet &Value) {
-  invalidate(Address, Size);
+                                 const ProvenValueSet &Value,
+                                 const SBFProgram *Program,
+                                 const SymbolicAddressSpace *Addresses) {
+  invalidate(Address, Size, Program, Addresses);
   const auto Stored = truncateStoredValue(Value, Size);
   if (!Stored.unknown() && admitsPostconditionValue(Address, Size) &&
       std::all_of(Stored.values().begin(), Stored.values().end(),
@@ -363,9 +604,10 @@ ProvenValueSet MemoryPostconditions::read(const RegisterValue &Address,
   return Origins ? *Origins : ProvenValueSet{};
 }
 
-void MemoryPostconditions::storeExpression(const RegisterValue &Address,
-                                           size_t Expression) {
-  invalidate(Address, sizeof(uint64_t));
+void MemoryPostconditions::storeExpression(
+    const RegisterValue &Address, size_t Expression, const SBFProgram *Program,
+    const SymbolicAddressSpace *Addresses) {
+  invalidate(Address, sizeof(uint64_t), Program, Addresses);
   if (admitsPostconditionValue(Address, sizeof(uint64_t)))
     Values[{Address.ValueKind, Address.Value, Address.Offset,
             sizeof(uint64_t)}] = Expression;
@@ -442,7 +684,7 @@ void MemoryPostconditions::copyFrom(const RegisterValue &Source,
                                          Registers, Program),
                         Width, Value);
   }
-  invalidate(Destination, Size);
+  invalidate(Destination, Size, &Program);
   for (const auto &[Address, Width, Value] : Copied)
     if (Address.ValueKind == RegisterValue::Kind::Constant ||
         Address.ValueKind == RegisterValue::Kind::StackAddress ||
@@ -521,32 +763,26 @@ void MemoryPostconditions::invalidate(const MemoryEffects &Effects,
   }
   if (Effects.WritesFrames) {
     const auto &Frame = Entry[kFramePointerRegister];
-    const auto BeforeFrame = [&](const RegisterValue &Address, uint64_t Size) {
-      if (Frame.ValueKind != RegisterValue::Kind::StackAddress ||
+    const auto Bounds = automaticFrameWrites(Program);
+    const auto MayOverlap = [&](const RegisterValue &Address, uint64_t Size) {
+      if (!Bounds || Frame.ValueKind != RegisterValue::Kind::StackAddress ||
           Address.ValueKind != Frame.ValueKind || Address.Value != Frame.Value)
-        return false;
-      // Stored fields and input copies already have checked, nonempty extents.
-      // Compare their last byte in the callee's own frame coordinates, using
-      // the same frame boundary as the ordinary memory-effect owner.
-      const int64_t Last = Address.Offset + static_cast<int64_t>(Size - 1);
+        return true;
       int64_t Relative;
-      if (llvm::SubOverflow(Last, Frame.Offset, Relative))
-        return false;
-      return !isOwnOrChildFrame(
-          {RegisterValue::Kind::StackAddress, kRegisterCount, Relative},
-          Program);
+      return llvm::SubOverflow(Address.Offset, Frame.Offset, Relative) ||
+             Bounds->mayOverlap(Relative, Size);
     };
     llvm::erase_if(Copies, [&](const InputCopy &Copy) {
-      return !BeforeFrame(Copy.Destination, Copy.Size);
+      return MayOverlap(Copy.Destination, Copy.Size);
     });
     std::erase_if(Values, [&](const auto &Cell) {
       const auto &[Kind, Base, Offset, Width] = Cell.first;
-      return !BeforeFrame({Kind, Base, Offset}, Width);
+      return MayOverlap({Kind, Base, Offset}, Width);
     });
   }
   for (const auto &Write : Effects.Writes)
     invalidate(substituteMemoryAddress(Write.Address, Entry, Program),
-               Write.Size);
+               Write.Size, &Program);
 }
 
 void MemoryPostconditions::include(
@@ -571,9 +807,11 @@ void MemoryPostconditions::include(
     const auto Destination =
         substituteOrigins(Address, Entry, Program).singleton();
     if (const auto *Origins = std::get_if<ProvenValueSet>(&Value))
-      store(Destination, Width, substituteOrigins(*Origins, Entry, Program));
+      store(Destination, Width, substituteOrigins(*Origins, Entry, Program),
+            &Program, Addresses);
     else
-      storeExpression(Destination, std::get<size_t>(Value));
+      storeExpression(Destination, std::get<size_t>(Value), &Program,
+                      Addresses);
   }
 }
 
@@ -630,8 +868,9 @@ size_t MemoryPostconditions::apply(
         const auto Destination = memoryAddress(To);
         if (Scratch.Values.canModelRange(*Destination, Copy.Size))
           Scratch.Values.copyFrom(Source.Values, From, To, Copy.Size);
-        else
+        else {
           Scratch.clear();
+        }
       }
     }
   size_t Applied = 0;
@@ -641,10 +880,11 @@ size_t MemoryPostconditions::apply(
         substituteOrigins(RegisterValue{Kind, Base, Offset}, Entry, Program)
             .singleton();
     const auto *Origins = std::get_if<ProvenValueSet>(&Value);
-    if (Origins)
+    if (Origins) {
       Applied += applyStoredScalar(Scratch, Address,
                                    substituteOrigins(*Origins, Entry, Program),
                                    Program, Width);
+    }
   }
   return Applied;
 }

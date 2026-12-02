@@ -56,6 +56,47 @@ class ArchiveReportsTest(unittest.TestCase):
         self.assertTrue(receipt["sha256_verified_after_decompression"])
         self.assertFalse(self.source.exists())
 
+    def test_legacy_native_decision_uses_the_reviewed_successful_attempt(self):
+        decision = self.root / "decision.json"
+        legacy = '{"publish":false}\n'
+        decision.write_text(legacy)
+        run = {"id": 83, "run_attempt": 2, "status": "completed", "conclusion": "success"}
+        (self.root / "native-run.json").write_text(json.dumps(run))
+        review = self.root / "native-review.json"
+        for previous in (None, dict(run, run_attempt=1)):
+            if previous:
+                review.write_text(json.dumps({"complete": True, "run": previous}))
+            with self.assertRaisesRegex(ValueError, "has not finished"):
+                archive_reports(self.root, "native")
+            self.assertTrue(self.source.exists())
+        review.write_text(json.dumps({"complete": True, "run": run}))
+        decision.write_text('{"complete":false}\n')
+        with self.assertRaisesRegex(ValueError, "has not finished"):
+            archive_reports(self.root, "native")
+        decision.write_text(legacy)
+        receipt = archive_reports(self.root, "native")
+        self.assertTrue(receipt["sha256_verified_after_decompression"])
+        self.assertEqual(decision.read_text(), legacy)
+        self.assertEqual(archive_reports(self.root, "native"), receipt)
+
+    def test_native_success_without_a_publication_decision(self):
+        decision = self.root / "decision.json"
+        decision.unlink()
+        run = {"id": 84, "run_attempt": 2, "status": "completed", "conclusion": "success"}
+        (self.root / "native-run.json").write_text(json.dumps(run))
+        review = self.root / "native-review.json"
+        for attempt in (dict(run, run_attempt=1), dict(run, status="in_progress")):
+            review.write_text(json.dumps({"complete": True, "run": attempt}))
+            with self.assertRaisesRegex(ValueError, "has not finished"):
+                archive_reports(self.root, "native")
+        review.write_text(json.dumps({"complete": True, "run": run}))
+        with self.assertRaisesRegex(ValueError, "has not finished"):
+            archive_reports(self.root, "product")
+        receipt = archive_reports(self.root, "native")
+        self.assertTrue(receipt["sha256_verified_after_decompression"])
+        self.assertEqual(archive_reports(self.root, "native"), receipt)
+        self.assertFalse(decision.exists())
+
     def test_verified_roundtrip_and_partial_cleanup_retry(self):
         receipt = archive_reports(self.root, "native")
         packed = self.root / "archive" / receipt["archive"]

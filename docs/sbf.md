@@ -340,6 +340,11 @@ windows and nested callees share the footprint's address/alias rules. Unknown
 reads require matching the complete snapshot. Register and memory reads in a
 structurally nonreturning subtree guard reuse only when that subtree retains
 proven target evidence, including a target instantiated on its incoming edge.
+A query with validated contiguous input visits the program entry first, then
+the remaining roots in ascending slot order. Other queries visit all roots
+in ascending order. The report records the schedule in
+`specialization_root_order`. With four variants per entry, this order can
+change which callers receive specialized evidence.
 A returning child always keeps its input guards; reusing unknown evidence never
 creates a proof for different inputs. Register guards are relaxed only at the
 four-variant limit and for a stronger return or field result, preserving the
@@ -722,6 +727,15 @@ to the same basic block and stops at stores or calls. Redefined carriers,
 changed load bases and narrow loads cannot acquire a full-word fact from later
 memory. A refined value rebuilds its origin instead of retaining payload
 alternatives from the unselected cases.
+When a guarded block loads a literal stack word and forwards it to the tag
+tested by its caller, its origin can retain that word at the scalar-table
+limit. The proof follows register copies and forward jumps to the store.
+Consecutive literals form an exact interval. Sparse alternatives keep their
+individual values. An overlapping write invalidates the origin.
+The matched legacy short-copy helper processes words and trailing bytes in
+ascending address order. For an exact length and modeled addresses, the solver
+folds the loop counters and sends each ordered load and store through normal
+memory transfer. The final iteration supplies the exit registers.
 Each tag case also retains its capture definition history, even when writes
 have made an object's fields unknown. Selecting a tag can remove a newly
 imported name from caller history only when no selected case introduced it.
@@ -793,10 +807,10 @@ A deferred load after a representable write retains an entry-relative may-write
 footprint. Instantiation substitutes the caller's actual arguments and frame,
 then uses the canonical memory-effect invalidation before reading its scratch
 facts. Overlap, an unbound write address and cross-coordinate uncertainty still
-remove the affected facts. Unknown effects prevent a new deferred load; no
-pointer is declared disjoint because it came from a heap or account type. A
-value captured before a write remains available in a carrier that survives the
-canonical ABI.
+remove the affected facts. After an unbounded write, a deferred load requires
+a binding to immutable, data-visible image bytes. Heap and account types alone
+provide no disjointness proof. A value captured before a write remains available
+in a carrier that survives the canonical ABI.
 
 Full-width spills also retain that captured expression at a proven scratch
 cell, using the shared typed-cell store and invalidation rules. A matching
@@ -855,21 +869,231 @@ The replay uses the canonical value and branch transfers and charges its
 instructions and temporary state to the existing query budgets. It neither
 allocates another specialization nor changes the generic return/memory result.
 
-Schema 16 reports `caller_seeded_first_call_path` when a concrete caller
-reaches the four-variant limit and the generic summary has lost its target
-expression. The same bounded replay can recover the selected first call's
-address directly from caller registers and typed scratch cells. It stops at
-unknown branches, repeated blocks and every earlier call; possible aliasing
-writes still invalidate spilled values. This proves only that address under
-the caller's selected path. It does not add candidate-callee summaries or
-change the generic callee's return value, memory effects or cache key. Replay
-instructions and temporary values use the existing query budgets.
+The `caller_seeded_first_call_path` scope, introduced in schema 16, records
+the selected first call's address when a generic callee has lost its target
+expression. The replay uses locally established registers and typed scratch
+cells from a generic caller or from a concrete caller at the four-variant limit.
+Replay stops at an unknown branch, a repeated block or an earlier call.
+A possibly aliasing write invalidates the affected spill. The resulting
+address is conditional on reaching the indicated caller and its selected
+path. Instructions and temporary values consume the existing query budgets.
+
+`CallXContextOptions::AssumeValidContiguousInput` is an explicit, optional
+precondition. It requires each concrete loader-entry buffer to pass
+`validateSerializedInput` under the program's resolved account ABI before the
+conditional results are used. The corpus worker exposes this as
+`--assume-valid-contiguous-input` for `--kind=callx-contexts` only. These queries
+emit `input_precondition` (introduced in schema 17), including
+`concrete_input_validated_by_query=false`; a static query has no concrete input
+to validate. Default queries use arbitrary-input semantics.
+The analyzer imports the checked account-count interval at the loader's
+virtual predecessor. Ordinary calls to that same slot do not reseed it. A
+nonzero guard on a load of that count establishes that the first ABIv1 account
+exists; while the validated bytes remain intact, its marker is 255 and its
+`data_len` is at most the protocol account-data limit. The analyzer tracks the
+count word's first eight bytes separately, so a disjoint input write does not
+erase count-register or stack-spill provenance. A possible write to that word
+erases both. An unsigned guard against that count can bound its other scalar
+operand on the selected edge. Count provenance and the first-account fact are
+local to the current function and are not inherited by generic or cached
+callee summaries. After a checked nonzero count, the analyzer can also retain
+a path-local `i < count` relation across a loop backedge, direct register
+copies, complete internal calls, and full-width stack spills. A selected
+unsigned `i > j` edge also establishes `j < i < count`. A write that may
+change the count word clears these relations. They exclude a count-equality
+edge only while the operands still carry their proven identities. A 64-bit
+immediate product of a checked current or earlier index retains its finite,
+nonwrapping bound when the ordinary scalar join loses the exact index. These
+facts alone do not establish initialized dynamically indexed record fields.
+The analysis carries a must-fact that input bytes still equal their
+validated entry values. Direct stores and runtime write windows clear it when
+they may overlap the input region. Complete callee summaries retain it only
+when they prove no net input change; CPI account writes have no ordinary write
+window and clear it. The all-bytes fact is lost when the account parser writes
+an original-length field in that region. A separate mutable layout fact tracks
+the checked ABIv1 header cursor with `i < count`: original entries advance by
+the validated `data_len` and alignment, while duplicates advance by eight
+bytes. A four-byte write to the current header's original-length field can
+preserve that layout fact because it cannot change the marker, `data_len`, or
+any future header. Other possible input writes and unbounded call effects
+clear it. This relation can bound a later original entry's `data_len`; it
+does not establish allocation freshness or initialized record-array fields.
+Input memory remains mutable.
+Every result in a contract query remains conditional on both the input contract
+and its recorded caller facts, with dynamic fallback required. Adjusted virtual
+mappings, direct account-data mappings and the account-pointer trailer are
+currently rejected for this contract.
+
+`--assume-zero-heap-word` sets an independent loader-entry condition.
+Before applying this evidence, use `validateZeroHeapWord` on the concrete
+mapping at `kHeapStart`. It checks that the first eight bytes are present and
+zero. The abstract interpreter seeds that word once. Guest writes, calls and
+control-flow joins use the usual mutable-memory rules. Allocator bounds and
+the contents of returned objects still require proof from guest instructions.
+Heap-conditioned reports record `heap_precondition` (introduced in schema 18)
+alongside
+any requested `input_precondition`.
+`--assume-never-returning-syscalls` is a separate host-runtime condition.
+Under it, a registered syscall catalogued with return kind `Never` has no
+returning continuation. The default analysis still allows a host callback to
+return, even for `abort`. Apply this condition only after confirming that the
+selected runtime actually terminates those calls. The query does not validate
+the host callback. Reports using this condition include
+`runtime_precondition` (introduced in schema 19) alongside any input and heap preconditions.
+Known absolute or nonwrapping bounded heap writes preserve entry-relative
+fields whose full extent is inside the current fixed stack frame. Captured
+addresses use their proven range; a wrapped or unbounded range retains
+conservative aliasing. This applies to direct stores, returned fields, and
+callee may-write effects; formal pointer fields, out-of-frame offsets, and
+manual stack frames still use conservative aliasing. The separate entry heap
+condition does not by itself establish an upper bound on allocator returns.
+The bounded allocator replay derives that bound only from its actual input
+word, request, arithmetic and guards, under the existing query budgets.
+For automatic stack frames, a callee's own and child-frame write summary is
+limited by the configured call depth and frame stride. Applying that summary
+invalidates only the bounded frame envelope, so a proven heap cursor survives
+stack-only calls. A displacement beyond that envelope remains an ordinary
+write effect and can invalidate the heap. Manual frames retain conservative
+aliasing. Constant-address callee write summaries retain a bounded interval
+in each VM region. A write spanning regions or outside the VM regions
+collapses those intervals conservatively. This keeps a low-address write and
+a heap write from inventing a stack write between them.
+In the checked-heap mode, a join can retain a zero cursor and a nonwrapping
+heap-address interval when every incoming heap word has one of those proven
+values. An unknown word or a value outside the heap discards that fact. The
+interval does not establish allocation freshness or initialized array fields.
+
+For a nonempty array the analyzer requires the allocation size to be a
+full-width product of the validated account count and 48. The parser proves
+the header cursor and commits each record's two box pointers and input
+pointer. A returning parser exports the paired array base and count only
+after all records have been initialized.
+The parser separately certifies each record's three Boolean bytes at offsets
+40 through 42. An original record must store values proved to be `0` or `1`
+from the validated header or from guest normalization. A duplicate may copy
+the bytes only from an earlier committed record with the same proofs. Every
+record must pass before the completed array carries a field bit; control-flow
+joins keep only bits proved on every path. A possible write to the completed
+array clears this certificate. A checked iterator or initialized-record
+pointer can then bound a load of one of these bytes to `0..1`, even if its
+scalar memory cell was evicted.
+For that completed nonempty array, the live heap cursor is between the first
+eight heap bytes and the array base. The proof survives a matched bump
+allocator call because its successful return moves the cursor downward and
+its failure leaves the cursor untouched. A possible write to the heap cursor
+word clears the relation. A guard that selects a nonempty original count or
+a coherent iterator remaining count can recover the corresponding numeric
+heap-cursor bounds. An empty array alone does not constrain that cursor.
+
+The 40-byte box reached through the record's second pointer has three
+independent field proofs. A full-word store can establish a zero borrow
+count at offset 16, a validated account-data pointer at 24, or a bounded
+data length at 32. Duplicate records share the previously checked box.
+A write drops each field it overlaps. For example, updating the borrow
+count keeps the pointer and length available to a caller that loads them.
+The data pointer and length carry separate bounds.
+A load from several possible saved box-pointer cells recovers the box range
+only when every cell still carries the same checked marker. A missing or
+different marker leaves that load unproven.
+A pointer advanced 16 bytes from a checked 32-byte first box retains only the
+remaining 16-byte write footprint. Stores outside that footprint lose the
+box disjointness proof.
+An initialized-record pointer copied into a checked allocation carries a
+marker for its exact word. When a later matched downward heap allocation is
+made, that marked word can remain protected even if a call join forgot the
+older allocation's full size: the record marker proves only the word's
+position in an earlier checked allocation. A write is kept disjoint from it
+only after the write is proved inside the new allocation. A separate stored
+pointer witness identifies the record head across copies; loading through it
+requires the same live head marker, so a surviving pointer alone cannot
+recreate an overwritten record.
+When a caller loads a result pointer before testing its tag, selecting the
+tag can refine that register to the captured object. The original stack
+load must still describe the same word. Every selected object's record
+field must retain its initialization marker. Spilling the pointer to another
+stack word carries its field witness and later loads recheck the field.
+
+A copied pair of adjacent stack words can then describe an iterator. For
+some index `i` between zero and the original count `n`, its cursor equals
+`base + 48*i` and its remaining count equals `n-i`. Testing the remaining
+count for nonzero proves that the old cursor points to an initialized record.
+The full-word stores of the advanced cursor and decremented count may occur
+in either order. Both must finish in the same descriptor before the analysis
+can certify another step. A partial overwrite or an incompatible store
+phase at a control-flow join discards the iterator. A saved old cursor can
+still name the popped record after both stores. If a guard proves the new
+remaining count is nonzero, the saved old cursor also has an initialized
+successor at offset 48. That independent register role survives later
+overwrites of the iterator descriptor and is cleared by register writes and
+incompatible control-flow joins.
+
+The array fact survives a call only when the returning state or the complete
+write footprint preserves the records and their source words. A bounded
+transfer replay can establish that footprint across several possible
+destination offsets even when the source bytes are unknown. Unresolved
+write effects clear the fact. Register roles follow the caller's ABI on
+return.
+
+To compare entry conditions, run `scripts/run_sbf_corpus.py` with
+`--kinds callx-contexts` using the same worker, manifest and budgets and a
+separate output directory for each run. Add either or both entry flags to a
+conditional run. Each report records its conditions and counts sites with
+target evidence in successful queries. A site with both singleton and finite
+set evidence contributes once to `with_target`. Timeouts and older workers
+without site counts reduce `measured_queries`. Use
+`scripts/summarize_sbf_corpus.py --callx-contracts --before DEFAULT/report.json
+--after CONDITIONAL/report.json --output comparison.md` to see the totals
+and compare both modes on the samples measured in common. For a historical
+run with a smaller scratch-flow budget, pass `--scratch-flow-bytes` to both
+corpus runs. The runner records this limit in the report identity, and the
+worker applies it to every scratch-flow pass in the request.
+
+The comparison also reports the static inventory established by MedIR or a
+successful contextual query in either run. For each mode it reports measured
+sites without target evidence and sites whose query result is missing.
+`callx_sites_proven_unreachable_from_program_entry` counts unresolved indirect
+sites outside the loader-entry closure when every reachable guest transfer has
+a known destination or exits. A reachable unresolved edge leaves this count
+at zero. These sites remain in the site denominator. Independent function
+roots can carry separate caller evidence.
+
+The optional corpus request `--kinds callx-entry-closure` checks the original
+unresolved CALLX inventory from the ELF loader entry. Use
+`--assume-never-returning-syscalls` when the selected host honors that
+contract. The check accepts arbitrary serialized input and initial heap
+contents in both modes. Each reached call enters its callee, and each return
+resumes only callers of that invocation. The scalar analysis joins all inputs
+assigned to the same invocation, including overflow at the four-variant limit.
+A callee can return exact scalar stores to older VM stack frames. At a widened
+indirect call, a backward register query can also establish a finite bound
+when every reaching definition supplies a literal. All candidate callees
+participate in return propagation.
+
+A successful closed result partitions the inventory into `unreachable_slots`
+and `target_upper_bounds`. Each bound applies whenever that instruction
+executes. Concrete transactions can select a subset. A successful open result
+lists `open_transfers`. In either result, `invocation_literal_bounds` records
+the function entry required for a bound established by reaching definitions.
+Failure to complete within the instruction, retained state or process budget
+preserves the failed request. The context query
+continues to report caller-specific bindings and its original denominator.
 
 All generic roots remain available, but standalone specialization is skipped
 when the static CFG/direct-call graph cannot reach an unresolved CALLX; actual
-callers can still demand return/memory specializations. Remaining roots retain
-ascending entry-slot order: eagerly specializing small unknown-input wrappers
-can consume all four cached variants before their concrete callers are analyzed.
+callers can still demand return and memory specializations. Default analysis
+visits the remaining roots in ascending entry-slot order. Under the validated
+input contract, the program entry runs first and the other roots follow in
+ascending order. Earlier callers can occupy all four cached variants for an
+entry before later callers reach it.
+
+With a validated input and zero initial heap word, an optional replay can
+refine the memory state returned by a callee. Once these replays have used half
+the query's instruction visits, further requests for this refinement use the
+completed callee transfer. A replay already under way may finish within the
+overall budget. The report records the start threshold, visits and deferred
+attempts under `checked_prefix_replay`. Cursor state is allocated when a
+validated account walk starts. A copied CFG state has its own cursor and spill
+facts, charged to the query's retained-state budget.
 Completed cache hits remain usable after specialization work is exhausted.
 `specialization_budget_exhausted` reports exhaustion of the query-wide work,
 retained-state or output budget. It does not summarize the per-entry variant
@@ -881,6 +1105,13 @@ memory footprints,
 `input_memory_guards` referenced by deferred loads, summary dependencies,
 barriers, cache reclamation and instruction work. Prior
 independent entry-prefix proofs keep a distinct `evidence_scope`.
+
+Schema 20 applies when a deferred load follows an unbounded memory write.
+Its `input_memory_guards` entry records `may_write_unknown_memory: true`.
+Evaluating that load discards the entire caller memory snapshot. A caller
+that supplies an address in the relocated, data-visible program image can
+still establish the loaded bytes. The guard composes through returned
+expressions, and each report retains its applicable runtime preconditions.
 
 `proven_target_set` evidence records complete sets of two to four literal
 in-range raw addresses separately from `proven_target`. Existing singleton
@@ -1096,12 +1327,13 @@ the wrapper's descriptor loads and stores still execute through the canonical
 memory owner. A zero argument alone does not establish preservation or erase
 an unknown branch or write.
 
-When all four specializations are occupied, a caller can also replay an acyclic
+When all four specializations are occupied, a caller can also replay a
 scalar graph that reads and writes fixed scratch cells. Every required input
 register must contain complete literal, nonwrapping unsigned range, or bounded
 captured-value alternatives. A fixed read cell can also be unknown, representing
-all possible scalar bits rather than an assumed initial value. The replay partitions these inputs independently and proves
-every combination; a failed case rejects the complete joined result. Literal
+all possible scalar bits rather than an assumed initial value. The replay
+partitions these inputs independently and proves every combination; a failed
+case rejects the complete joined result. Literal
 inputs keep the existing path with known branch successors. Range inputs use
 the canonical branch refinements, join forward CFG edges, and join every
 reachable return. For an unknown fixed cell, forward paths remain separate until
@@ -1110,22 +1342,52 @@ Full-width unsigned ordering comparisons also narrow both bounded operands,
 using the least restrictive endpoint of every alternative on the opposite side.
 For example, `index < {0, 1}` permits only index zero. The endpoints are captured
 before either operand's aliases change. This introduces no range for an
-otherwise unknown ordinary scalar and no new loop state or budget. Equality and
+otherwise unknown ordinary scalar. Equality and
 inequality still require a literal opposite operand; a jump to its own
 fallthrough establishes neither outcome. Signed and truncated comparisons do
-not inherit these unsigned bounds.
-Within these acyclic paths, an unsigned subtraction followed by its borrow
+not inherit these unsigned bounds. Within a checked completed-array replay, a
+signed branch can still select a known successor when each operand's complete
+interval stays on one side of its sign bit after the instruction's width
+projection. An interval crossing that bit does not decide the branch or gain
+a new bound.
+Within these paths, an unsigned subtraction followed by its borrow
 comparison bounds the result using the known subtrahend. The local instruction
 chain must prove that neither comparison operand nor the subtrahend was
 redefined; equal unknown register values are not such a proof.
-Any reachable reverse-postorder backedge rejects the graph
-instead of starting another loop solver. These cases share the existing
-work and retained-state budgets and do not add cached specializations. The
-completed generic summary must bound every read and write to a fixed
-1/2/4/8-byte cell; unknown or
-frame-relative footprints do not qualify. Nested direct calls share the same
-path proof, work budget, memory budget and call-depth limits. Syscalls, opaque
-calls and unproven cycles reject the proof. Pending states and joined returns
+An ordinary fixed-cell replay rejects a reachable reverse-postorder backedge.
+A checked completed-array replay can traverse a strided cursor loop whose end
+is a nonconstant bounded count times a literal stride, or a full-width
+decrement-to-zero loop whose taken edge carries a complete count in `[1,255]`.
+It can also traverse an increment-to-bound loop when the selected unsigned
+latch edge proves the counter remains below a stable positive bound, and a
+bytewise equality loop when a positive signed length guard precedes a body
+that preserves both the counter and bound. Each counted edge must prove a
+finite, nonwrapping counter range. An equality exit to the instruction just
+after a proved latch may be explored when reverse postorder ranks it as a
+backedge of an enclosing loop. The signed guard immediately after that loop's
+header may likewise take its forward fallthrough while the complete counter
+is strictly below every positive bound; the actual backward bytecode edge
+still needs its own counted proof. A positive singleton count can define a
+strided end when its bounded base and scaled offset do not wrap. When the
+ordinary transfer retains the same captured base with the exact scaled offset,
+the end keeps that capture and its checked allocation extent. Within a proved
+counted loop, pending paths with the same exact active counters may join
+conservatively; paths with an unknown counter or outside the loop stay
+separate. Other reverse-postorder backedges still need their own proof. The
+local visit cap
+rejects a loop that does not converge,
+without publishing a partial result. These cases share the existing work and
+retained-state budgets and do not add cached specializations.
+The replay excludes a successor only when the whole-program return-reachability
+proof shows that it cannot reach a matched guest return under the selected
+host-runtime contract. Its writes do not affect the memory state of a returning
+path.
+The completed generic summary must bound every read and write to a fixed
+1/2/4/8-byte cell; unknown or frame-relative footprints do not qualify.
+Nested direct calls share the same
+path proof, work budget, memory budget and call-depth limits. A returning
+syscall without a supported transfer, an opaque call or an unproven cycle
+rejects the proof. Pending states and joined returns
 consume the existing retained-state budget. This adds no cached
 specialization and infers no initial heap contents or allocator contract.
 
@@ -1248,12 +1510,17 @@ exact memory binding: reuse with changed unread inputs applies rebound
 postconditions and captured object fields, without restoring old absolute
 cells. Subsequent writes invalidate the conditional facts through the same
 typed-memory rules.
+A completed replay can also lose an exact record pointer from a caller stack
+cell when its finite scalar table fills. The caller restores that word only
+when the record's initialized marker is live and the replay's complete write
+effects prove the original stack cell untouched.
 
 Within one invocation, ordinary CFG joins and equal-tag return joins retain a
 captured object's fields when its capture was introduced on only one incoming
-path. The pointer and its fields
-remain conditional on that path. A capture already introduced on both paths
-still loses a field if either path forgets it. Possible-alias writes
+path. The pointer, its fields, and checked record markers keyed by that capture
+remain conditional on that path. Saved allocation extents use the same rule.
+A capture already introduced on both paths still loses a field or marker if
+either path forgets it. Possible-alias writes
 continue to invalidate every overlapping capture. Backedges widen local
 identities when they can repeat their definition; an earlier definition with
 full-word fields keeps its identity through an inner loop. Incoming captures name
@@ -1283,7 +1550,9 @@ retained-state budget, with no allocation-success or non-overlap assumption.
 Functions without calls process CFG joins in reverse postorder, so acyclic
 predecessors merge before naming a stored return value. Concrete functions whose
 completed generic summary contains CALLX sites also use reverse postorder.
-Other generic summaries and concrete forwarding wrappers retain FIFO scheduling,
+Concrete contexts carrying a validated input layout or a completed account
+array also use reverse postorder to join checked payloads before replaying
+their callees. Other generic summaries and concrete forwarding wrappers retain FIFO scheduling,
 including the order in which they request the four cached specializations.
 The scalar value lattice and resource limits remain unchanged.
 A concrete summary's proven target can also retain an independently instantiated
@@ -1320,6 +1589,16 @@ input region, so constant propagation from that entry state gives named account
 fields rather than raw offsets. `SBFAccountLayout.def` holds the official
 serialization; its fixed fields are checked to tile their span exactly, so an
 offset cannot silently drift.
+
+`validateSerializedInput` checks an entire contiguous pre-execution ABIv0 or
+ABIv1 buffer before returning a `SerializedInputLayout`. It validates account
+count, backward duplicate indices, Boolean flags, initial original-length slots,
+duplicate padding, account data lengths, the ABIv1 realloc window and alignment,
+instruction data and the final program id. Every variable-length advance uses
+the remaining buffer size before adding; truncated, oversized and trailing data
+fail explicitly. The pinned Agave limits are in `SBFProtocolLimits.def`.
+The returned offsets do not retain account contents or grant immutability,
+transaction authority or no-alias facts after guest/runtime mutation.
 
 ### Scratch memory and syscall windows
 

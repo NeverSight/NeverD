@@ -71,11 +71,14 @@ NEVERD_CHROME_COLOR(ToolBarHover, "#E1E1E1", "#3C3C3C", "#00000000",
                     "#00000000")
 NEVERD_CHROME_COLOR(ToolBarHoverBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
-// A pressed or checked tool button; the high contrast themes take Visual
-// Studio Code's actionBar.toggledBackground.
-NEVERD_CHROME_COLOR(ToolButtonChecked, "#0060C0", "#04395E", "#DDDDDD",
+// A pressed or checked tool button, and one whose menu is open: a neutral
+// gray a step beyond the hover gray, under a label at full strength. The
+// selection blue it had was too loud on a toggle and on an open menu's
+// button. The high contrast themes take Visual Studio Code's
+// actionBar.toggledBackground.
+NEVERD_CHROME_COLOR(ToolButtonChecked, "#D4D4D4", "#45494E", "#DDDDDD",
                     "#383A49")
-NEVERD_CHROME_COLOR(ToolButtonCheckedText, "#FFFFFF", "#FFFFFF", "#292929",
+NEVERD_CHROME_COLOR(ToolButtonCheckedText, "#3B3B3B", "#FFFFFF", "#292929",
                     "#FFFFFF")
 // The status bar shares the windows' surface with a hairline above it, as in
 // Visual Studio Code's Modern themes; the accent marks states, not chrome.

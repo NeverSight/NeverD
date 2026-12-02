@@ -725,6 +725,33 @@ private slots:
              Theme::Choice::Dark);
   }
 
+  void aToolButtonThatIsOnTakesAQuietGray_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("dark") << true;
+    QTest::newRow("light") << false;
+  }
+
+  void aToolButtonThatIsOnTakesAQuietGray() {
+    // A toggle that is on, and a button whose menu is open, fill with a
+    // neutral gray a step beyond the hover gray, under a label at 7:1: the
+    // selection blue was too loud there.
+    QFETCH(bool, dark);
+    Theme &theme = Theme::instance();
+    const auto restore = qScopeGuard([&] { theme.setMode(Theme::Mode::Dark); });
+    theme.setMode(dark ? Theme::Mode::Dark : Theme::Mode::Light);
+    const QColor fill = theme.chrome(QStringLiteral("ToolButtonChecked"));
+    const QColor hover = theme.chrome(QStringLiteral("ToolBarHover"));
+    const QColor window = theme.chrome(QStringLiteral("Window"));
+    const int spread = std::max({fill.red(), fill.green(), fill.blue()}) -
+                       std::min({fill.red(), fill.green(), fill.blue()});
+    QVERIFY2(spread <= 12, qPrintable(fill.name()));
+    QVERIFY2(contrast(fill, window) > contrast(hover, window),
+             qPrintable(QStringLiteral("%1 against %2 on %3")
+                            .arg(fill.name(), hover.name(), window.name())));
+    QVERIFY(contrast(theme.chrome(QStringLiteral("ToolButtonCheckedText")),
+                     fill) >= 7.0);
+  }
+
   void highContrastThemesReadClearly_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;

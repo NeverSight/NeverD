@@ -15,6 +15,7 @@
 #include "neverd/sbf/analysis/SBFAnalysisReport.h"
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
 #include "neverd/sbf/analysis/SBFCallXContexts.h"
+#include "neverd/sbf/analysis/SBFCallXEntryClosure.h"
 #include "neverd/sbf/analysis/SBFStructuredCFG.h"
 #include "neverd/sbf/emit/SBFCEmitter.h"
 #include "neverd/sbf/emit/SBFLLVMEmitter.h"
@@ -45,14 +46,31 @@ llvm::cl::opt<std::string> Input(llvm::cl::Positional, llvm::cl::Required,
                                  llvm::cl::desc("input SBF ELF"));
 llvm::cl::opt<std::string>
     Kind("kind", llvm::cl::Required,
-         llvm::cl::desc("analysis, llvm, c, rust or callx-contexts"));
+         llvm::cl::desc(
+             "analysis, llvm, c, rust, callx-contexts or callx-entry-closure"));
 llvm::cl::opt<std::string> Owner("loader", llvm::cl::Required);
 llvm::cl::opt<std::string> Chain("cluster", llvm::cl::Required);
 llvm::cl::opt<std::string> Stop("stop-after", llvm::cl::init("solana"));
 llvm::cl::opt<std::string> Output("output");
+llvm::cl::opt<uint64_t> ScratchFlowBytes(
+    "scratch-flow-bytes", llvm::cl::init(kScratchFlowRetainedByteBudget),
+    llvm::cl::desc("Retained byte limit for scratch dataflow"));
 llvm::cl::opt<uint64_t> MaxInput("max-input-bytes", llvm::cl::Required);
 llvm::cl::opt<uint64_t> MaxOutput("max-output-bytes", llvm::cl::Required);
 llvm::cl::opt<uint64_t> Slot("slot");
+llvm::cl::opt<bool> ValidContiguousInput(
+    "assume-valid-contiguous-input", llvm::cl::init(false),
+    llvm::cl::desc("condition CALLX evidence on validateSerializedInput at "
+                   "loader entry; concrete inputs must be checked separately"));
+
+llvm::cl::opt<bool>
+    ZeroHeapWord("assume-zero-heap-word", llvm::cl::init(false),
+                 llvm::cl::desc("condition CALLX evidence on a separately "
+                                "verified zero word at heap start"));
+llvm::cl::opt<bool> NeverReturningSyscalls(
+    "assume-never-returning-syscalls", llvm::cl::init(false),
+    llvm::cl::desc("condition CALLX evidence on catalogued Never syscalls "
+                   "not returning in the selected host runtime"));
 
 const auto Started = std::chrono::steady_clock::now();
 
@@ -81,8 +99,14 @@ int fail(llvm::StringRef Stage, llvm::Error Error) {
 
 int run() {
   if (Kind != "analysis" && Kind != "llvm" && Kind != "c" && Kind != "rust" &&
-      Kind != "callx-contexts") {
+      Kind != "callx-contexts" && Kind != "callx-entry-closure") {
     llvm::errs() << "unknown output kind\n";
+    return 1;
+  }
+  if (((ValidContiguousInput || ZeroHeapWord) && Kind != "callx-contexts") ||
+      (NeverReturningSyscalls && Kind != "callx-contexts" &&
+       Kind != "callx-entry-closure")) {
+    llvm::errs() << "unsupported CALLX contract for this request kind\n";
     return 1;
   }
   const auto LoaderID = parseLoader(Owner);
@@ -124,6 +148,7 @@ int run() {
 
   AnalyzeOptions Options;
   Options.StopAfter = *LastStage;
+  Options.ScratchFlowByteLimit = ScratchFlowBytes;
   Options.Profile.OwningLoader = *LoaderID;
   Options.Profile.OnCluster = *ClusterID;
   if (Slot.getNumOccurrences())
@@ -157,14 +182,76 @@ int run() {
     return 0;
 
   event(Kind, "started");
+  llvm::json::Object OutputDetails;
   auto Text = [&]() -> llvm::Expected<std::string> {
+    if (Kind == "callx-entry-closure") {
+      auto Proof = proveCallXEntryClosure(*Program, NeverReturningSyscalls);
+      if (!Proof)
+        return Proof.takeError();
+      const auto Slots = [](const auto &Values) {
+        llvm::json::Array Array;
+        for (size_t Slot : Values)
+          Array.push_back(static_cast<int64_t>(Slot));
+        return Array;
+      };
+      const bool Closed = Proof->OpenTransfers.empty();
+      OutputDetails["closed"] = Closed;
+      OutputDetails["proven_unreachable"] =
+          static_cast<int64_t>(Proof->UnreachableSlots.size());
+      llvm::json::Object JSON{
+          {"schema", 1},
+          {"closed", Closed},
+          {"loader_entry_slot", static_cast<int64_t>(Program->Low.EntrySlot)},
+          {"assume_never_returning_syscalls",
+           NeverReturningSyscalls.getValue()},
+          {"instruction_visits",
+           static_cast<int64_t>(Proof->InstructionVisits)},
+          {"block_states", static_cast<int64_t>(Proof->BlockStates)},
+          {"open_transfers", Slots(Proof->OpenTransfers)}};
+      llvm::json::Array LiteralTargets;
+      for (const auto &[Use, Bound] : Proof->EntryLiteralTargets)
+        LiteralTargets.push_back(llvm::json::Object{
+            {"invocation_entry_slot", static_cast<int64_t>(Use.first)},
+            {"callx_slot", static_cast<int64_t>(Use.second)},
+            {"target_slots", Slots(Bound)}});
+      JSON["invocation_literal_bounds"] = std::move(LiteralTargets);
+      if (Closed) {
+        JSON["unreachable_slots"] = Slots(Proof->UnreachableSlots);
+        llvm::json::Array Targets;
+        for (const auto &[Site, Bound] : Proof->TargetSlots)
+          Targets.push_back(
+              llvm::json::Object{{"callx_slot", static_cast<int64_t>(Site)},
+                                 {"target_slots", Slots(Bound)}});
+        JSON["target_upper_bounds"] = std::move(Targets);
+      }
+      return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();
+    }
     if (Kind == "callx-contexts") {
-      auto Report = recoverCallXContexts(*Program);
+      CallXContextOptions ContextOptions;
+      ContextOptions.AssumeValidContiguousInput = ValidContiguousInput;
+      ContextOptions.AssumeZeroHeapWord = ZeroHeapWord;
+      ContextOptions.AssumeNeverReturningSyscalls = NeverReturningSyscalls;
+      auto Report = recoverCallXContexts(*Program, ContextOptions);
       if (!Report)
         return Report.takeError();
-      return llvm::formatv("{0:2}\n", llvm::json::Value(callXContextReportJSON(
-                                          *Program, *Report)))
-          .str();
+      auto JSON = callXContextReportJSON(*Program, *Report);
+      const auto &Sites = *JSON.getArray("callx_sites");
+      int64_t WithTarget = 0;
+      for (const auto &Site : Sites) {
+        const auto &Row = *Site.getAsObject();
+        WithTarget += !Row.getArray("conditional_target_slots")->empty() ||
+                      !Row.getArray("conditional_target_sets")->empty();
+      }
+      OutputDetails["site_coverage"] = llvm::json::Object{
+          {"sites", static_cast<int64_t>(Sites.size())},
+          {"with_target", WithTarget},
+          {"with_singleton",
+           *JSON.getInteger("callx_sites_with_proven_context")},
+          {"with_target_set",
+           *JSON.getInteger("callx_sites_with_proven_target_set_context")}};
+      OutputDetails["specialization_budget_exhausted"] =
+          Report->SpecializationBudgetExhausted;
+      return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();
     }
     if (Kind == "c")
       return emitC(*Program);
@@ -198,9 +285,9 @@ int run() {
     if (Stream.has_error())
       return fail(Kind, llvm::errorCodeToError(Stream.error()));
   }
-  event(Kind, "passed",
-        {{"output_bytes", static_cast<int64_t>(Text->size())},
-         {"module_verified", Kind == "llvm"}});
+  OutputDetails["output_bytes"] = static_cast<int64_t>(Text->size());
+  OutputDetails["module_verified"] = Kind == "llvm";
+  event(Kind, "passed", std::move(OutputDetails));
   return 0;
 }
 } // namespace

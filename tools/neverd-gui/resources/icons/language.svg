@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <circle cx="8" cy="8" r="6.5" fill="#4E5FD6" stroke="#3B4250"/>
-  <ellipse cx="8" cy="8" rx="2.5" ry="6" fill="none" stroke="#C7CDF5"/>
-  <path d="M2.5 5.5h11M2.5 10.5h11" fill="none" stroke="#C7CDF5"/>
+  <circle cx="8" cy="8" r="6.5" fill="#2F7FD9" stroke="#3B4250"/>
+  <ellipse cx="8" cy="8" rx="2.5" ry="6" fill="none" stroke="#B6D2F2"/>
+  <path d="M2.5 5.5h11M2.5 10.5h11" fill="none" stroke="#B6D2F2"/>
 </svg>

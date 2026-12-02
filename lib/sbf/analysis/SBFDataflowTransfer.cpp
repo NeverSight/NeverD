@@ -117,7 +117,10 @@ storedBytes(const RegisterValue &Value, unsigned ByteWidth) {
 }
 
 void applyStore(const MedInstruction &Instruction, MachineState &State,
-                bool TrackValues) {
+                bool TrackValues,
+                llvm::function_ref<bool(const StoredRegisterMemory &,
+                                        const RegisterValue &, unsigned)>
+                    CertifiedDisjoint) {
   const auto &Base = State.Registers[Instruction.Dst];
   const auto Address = memoryAddress(Base, Instruction.Offset);
   const RegisterValue Value = storedValue(Instruction, State.Registers);
@@ -126,13 +129,15 @@ void applyStore(const MedInstruction &Instruction, MachineState &State,
     // A range can constrain invalidation, but it cannot name the value that
     // a later load dereferences. Unknown writes still invalidate everything.
     State.Scratch.Values.invalidate(
-        offsetMemoryAccess(Base, Instruction.Offset), ByteWidth);
+        offsetMemoryAccess(Base, Instruction.Offset), ByteWidth,
+        CertifiedDisjoint);
     State.Scratch.Memory.clear();
     return;
   }
-  State.Scratch.Values.invalidate(*Address, ByteWidth);
+  State.Scratch.Values.invalidate(*Address, ByteWidth, CertifiedDisjoint);
   if (TrackValues && State.Scratch.Values.canModelRange(*Address, ByteWidth))
-    State.Scratch.Values.writeValues(*Address, Value, ByteWidth);
+    State.Scratch.Values.writeValues(*Address, Value, ByteWidth,
+                                     CertifiedDisjoint);
   if (Address->ValueKind == RegisterValue::Kind::SymbolicAddress) {
     State.Scratch.Memory.clear();
     return;
@@ -185,11 +190,15 @@ std::optional<uint64_t> constantArgument(const MachineState &State,
 }
 
 /// Forget everything one declared window of a syscall can overwrite.
-void applySyscallWindow(const SyscallMemoryInfo &Window, MachineState &State) {
+void applySyscallWindow(
+    const SyscallMemoryInfo &Window, MachineState &State,
+    llvm::function_ref<bool(const StoredRegisterMemory &, const RegisterValue &,
+                            unsigned)>
+        CertifiedDisjoint) {
   const auto &Base = State.Registers[argumentRegister(Window.Argument)];
   const auto Number = effectiveAddress(Base, 0);
   const auto InvalidateKnownRange = [&](uint64_t Bytes) {
-    State.Scratch.Values.invalidate(Base, Bytes);
+    State.Scratch.Values.invalidate(Base, Bytes, CertifiedDisjoint);
     if (!Number) {
       State.Scratch.Memory.clear();
     } else if (isScratchAddress(*Number)) {
@@ -304,7 +313,10 @@ modelMemoryTransfer(const MedInstruction &Instruction,
 }
 
 void applyCall(const MedInstruction &Instruction, MachineState &State,
-               const ProgramImage &Image, bool TrackValues) {
+               const ProgramImage &Image, bool TrackValues,
+               llvm::function_ref<bool(const StoredRegisterMemory &,
+                                       const RegisterValue &, unsigned)>
+                   CertifiedDisjoint) {
   if (Instruction.Call != CallKind::Syscall || !Instruction.Syscall) {
     // Anything other than a resolved syscall is a function this analysis has
     // no proven mod/ref summary for. SBF heap addresses are process-global and
@@ -321,12 +333,13 @@ void applyCall(const MedInstruction &Instruction, MachineState &State,
   for (const SyscallMemoryInfo &Window :
        getSyscallMemory(Instruction.Syscall->ID))
     if (Window.Access == SyscallMemoryAccess::Write)
-      applySyscallWindow(Window, State);
+      applySyscallWindow(Window, State, CertifiedDisjoint);
   if (Transfer) {
     if (!Transfer->Bytes.empty())
       State.Scratch.Memory.write(Transfer->Destination.Value, Transfer->Bytes);
     State.Scratch.Values.copyFrom(Transfer->Values, Transfer->Destination,
-                                  Transfer->Destination, Transfer->Size);
+                                  Transfer->Destination, Transfer->Size,
+                                  CertifiedDisjoint);
   }
 }
 
@@ -373,7 +386,8 @@ bool consumesScratchFacts(const MedInstruction &Instruction) {
 
 void applyRegisterTransfer(const MedInstruction &Instruction,
                            RegisterState &State, const ProgramImage &Image,
-                           const StoredRegisterMemory *Scratch) {
+                           const StoredRegisterMemory *Scratch,
+                           bool PairwiseRanges) {
   auto SetConstant = [&](uint64_t Value) {
     State[Instruction.Dst] = {RegisterValue::Kind::Constant, Value, 0};
   };
@@ -446,6 +460,29 @@ void applyRegisterTransfer(const MedInstruction &Instruction,
     if (Commute)
       State[Instruction.Dst] = State[Instruction.Src];
     applyAddSubImmediate(Immediate, State[Instruction.Dst]);
+  } else if ((Instruction.Op == Operation::Add ||
+              Instruction.Op == Operation::Sub) &&
+             PairwiseRanges && Instruction.Form == OperandForm::DstSrc &&
+             Instruction.Width == kDoubleWordBitWidth &&
+             !Instruction.Semantics.SwapOperands &&
+             State[Instruction.Src].ValueKind ==
+                 RegisterValue::Kind::UnsignedRange &&
+             (State[Instruction.Dst].ValueKind ==
+                  RegisterValue::Kind::Constant ||
+              State[Instruction.Dst].ValueKind ==
+                  RegisterValue::Kind::UnsignedRange)) {
+    const auto Left = *unsignedValueRange(State[Instruction.Dst]);
+    const auto Right = *unsignedValueRange(State[Instruction.Src]);
+    State[Instruction.Dst] = {};
+    if (Left.Lower <= Left.Upper && Right.Lower <= Right.Upper) {
+      if (Instruction.Op == Operation::Add &&
+          Right.Upper <= UINT64_MAX - Left.Upper)
+        State[Instruction.Dst] = unsignedRangeValue(
+            {Left.Lower + Right.Lower, Left.Upper + Right.Upper});
+      else if (Instruction.Op == Operation::Sub && Left.Lower >= Right.Upper)
+        State[Instruction.Dst] = unsignedRangeValue(
+            {Left.Lower - Right.Upper, Left.Upper - Right.Lower});
+    }
   } else if (Instruction.Op == Operation::HighOr &&
              State[Instruction.Dst].ValueKind ==
                  RegisterValue::Kind::Constant) {
@@ -513,6 +550,15 @@ void applyRegisterTransfer(const MedInstruction &Instruction,
         if (Bounds.Lower <= Bounds.Upper && Bounds.Upper <= UINT64_MAX / Scale)
           State[Instruction.Dst] =
               unsignedRangeValue({Bounds.Lower * Scale, Bounds.Upper * Scale});
+      } else if (Instruction.Op == Operation::Mul &&
+                 Left.ValueKind == RegisterValue::Kind::UnsignedRange) {
+        const auto Bounds = *unsignedValueRange(Left);
+        if (Right.Value == 0)
+          SetConstant(0);
+        else if (Bounds.Lower <= Bounds.Upper &&
+                 Bounds.Upper <= UINT64_MAX / Right.Value)
+          State[Instruction.Dst] = unsignedRangeValue(
+              {Bounds.Lower * Right.Value, Bounds.Upper * Right.Value});
       }
     }
   }
@@ -524,12 +570,16 @@ void applyRegisterTransfer(const MedInstruction &Instruction,
 }
 
 void applyTransfer(const MedInstruction &Instruction, MachineState &State,
-                   const ProgramImage &Image, ScratchLoadPolicy Loads) {
+                   const ProgramImage &Image, ScratchLoadPolicy Loads,
+                   llvm::function_ref<bool(const StoredRegisterMemory &,
+                                           const RegisterValue &, unsigned)>
+                       CertifiedDisjoint) {
   if (Instruction.Op == Operation::Store)
-    applyStore(Instruction, State, Loads == ScratchLoadPolicy::ProvenValues);
+    applyStore(Instruction, State, Loads == ScratchLoadPolicy::ProvenValues,
+               CertifiedDisjoint);
   if (Instruction.Call != CallKind::None)
     applyCall(Instruction, State, Image,
-              Loads == ScratchLoadPolicy::ProvenValues);
+              Loads == ScratchLoadPolicy::ProvenValues, CertifiedDisjoint);
   applyRegisterTransfer(Instruction, State.Registers, Image,
                         Loads == ScratchLoadPolicy::ProvenValues
                             ? &State.Scratch.Values

@@ -12,14 +12,18 @@
 
 #include "neverd/ir/med/MedDominatedSelects.h"
 
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedIR.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -73,6 +77,9 @@ public:
           Defs.try_emplace({Op.Output.Id, Op.Output.SSAVer}, &Op);
   }
 
+  /// The operation that defines \p V, where one does.
+  const MedOp *definitionOf(const MedVar &V) const { return definition(V); }
+
   /// Replace each selection whose condition its operands decide: a value an
   /// OR sets a bit of is never zero (`or rax, 1; bsr r8, rax` keeps R8's old
   /// value only where RAX is zero).
@@ -111,6 +118,82 @@ public:
         Op.NumInputs = 1;
         Changed = true;
       }
+    return Changed;
+  }
+
+  /// Replace with zero each PHI arm that \p Undefined says brings no value
+  /// where another PHI of the block brings a constant C on the same edge and
+  /// every use of the first is where a branch has ruled out the second being
+  /// C: no use sees what that edge brings.  `xor ebx, ebx` on one way and
+  /// `mov rbx, rsi; mov r12, rdx` on the other, then `test rbx, rbx; je;
+  /// call [r12]`, reads R12 only where it came from RDX (a Rust `Option` of
+  /// a boxed trait object, whose data pointer is null where its vtable is
+  /// unset).
+  bool foldGuardedArms(llvm::function_ref<bool(const MedVar &)> Undefined) {
+    if (!buildDominators())
+      return false;
+    collectFacts();
+    if (Facts.empty())
+      return false;
+    // Where each value is read: the block of an operation that reads it,
+    // or the predecessor a PHI takes it from.
+    llvm::DenseMap<ValueKey, llvm::SmallVector<int, 4>> Uses;
+    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+      const MedBlock &Block = Func.Blocks[I];
+      for (const PhiNode &Phi : Block.Phis)
+        for (const auto &[Pred, Arg] : Phi.Args)
+          if (!Arg.isConst()) {
+            const auto From = IndexOfId.find(Pred);
+            Uses[{Arg.Id, Arg.SSAVer}].push_back(
+                From == IndexOfId.end() ? -1 : static_cast<int>(From->second));
+          }
+      for (const MedOp &Op : Block.Ops)
+        for (unsigned K = 0; K < Op.NumInputs; ++K)
+          if (!Op.Inputs[K].isConst())
+            Uses[{Op.Inputs[K].Id, Op.Inputs[K].SSAVer}].push_back(
+                static_cast<int>(I));
+    }
+    bool Changed = false;
+    for (size_t I = 0; I < Func.Blocks.size(); ++I) {
+      MedBlock &Block = Func.Blocks[I];
+      if (Order[I] < 0 || Block.Phis.size() < 2)
+        continue;
+      for (PhiNode &P : Block.Phis) {
+        const auto Read = Uses.find({P.Output.Id, P.Output.SSAVer});
+        if (Read == Uses.end())
+          continue;
+        for (auto &[Pred, Arg] : P.Args) {
+          if (Arg.isConst() || !Undefined(Arg))
+            continue;
+          for (const PhiNode &G : Block.Phis) {
+            if (&G == &P || G.Output.isConst())
+              continue;
+            const auto Arm = llvm::find_if(
+                G.Args, [&](const auto &A) { return A.first == Pred; });
+            if (Arm == G.Args.end())
+              continue;
+            const std::optional<uint64_t> C = constantOf(Arm->second);
+            if (!C)
+              continue;
+            Condition Test;
+            Test.Opcode = NdOp::INT_EQUAL;
+            Test.Left = operand(G.Output);
+            Test.Right.Constant = true;
+            Test.Right.Value = *C;
+            Test.Right.Size = G.Output.Size;
+            if (Test.Right < Test.Left)
+              std::swap(Test.Left, Test.Right);
+            if (!llvm::all_of(Read->second, [&](int At) {
+                  return ruledOutAt(At, Test, static_cast<int>(I));
+                }))
+              continue;
+            Arg = MedVar::makeConst(0, P.Output.Size);
+            Changed = true;
+            break;
+          }
+        }
+      }
+    }
     return Changed;
   }
 
@@ -173,6 +256,46 @@ private:
       return nullptr;
     const auto Found = Defs.find({V.Id, V.SSAVer});
     return Found == Defs.end() ? nullptr : Found->second;
+  }
+
+  /// The constant \p V holds: itself, or a copy of one.
+  std::optional<uint64_t> constantOf(const MedVar &V) const {
+    if (V.isConst())
+      return V.ConstVal;
+    const MedOp *Def = definition(V);
+    if (Def && Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+        Def->Inputs[0].isConst() && Def->Inputs[0].Size == V.Size)
+      return Def->Inputs[0].ConstVal;
+    return std::nullopt;
+  }
+
+  /// Whether a branch above the block at \p At has ruled \p Test out, from
+  /// a block that does not dominate the block at \p Join, which defines
+  /// the tested value: a way back through \p Join would test another
+  /// instance of it.
+  bool ruledOutAt(int At, const Condition &Test, int Join) const {
+    if (At < 0 || Order[At] < 0)
+      return false;
+    for (int Up = At;;) {
+      if (const auto Found = Facts.find(Up); Found != Facts.end())
+        for (const Fact &F : Found->second)
+          if (Test.sameTest(F.Cond) && F.Value == F.Cond.Negated &&
+              !dominates(Up, Join))
+            return true;
+      if (Idom[Up] == Up)
+        return false;
+      Up = Idom[Up];
+    }
+  }
+
+  /// Whether the block at \p A dominates the block at \p B.
+  bool dominates(int A, int B) const {
+    for (int Up = B;; Up = Idom[Up]) {
+      if (Up == A)
+        return true;
+      if (Idom[Up] == Up)
+        return false;
+    }
   }
 
   /// Whether \p V, past its copies, is an OR with a constant that sets one
@@ -395,6 +518,36 @@ private:
 };
 
 } // namespace
+
+bool foldGuardedUndefinedArms(MedFunc &Func, Arch Architecture) {
+  if (Func.SkippedSSA || Func.Blocks.size() < 3)
+    return false;
+  const TargetRegInfo &TRI = getTargetRegInfo(Architecture);
+  llvm::DenseSet<ValueKey> Clobbers;
+  for (const MedCallClobber &Clobber : Func.CallClobbers)
+    Clobbers.insert({Clobber.Value.Id, Clobber.Value.SSAVer});
+  Folder Fold(Func);
+  // What an earlier call left in a register, or what a register no
+  // parameter arrives in held on entry: neither the function nor its caller
+  // set it.  The stack, frame and link registers hold an address on entry.
+  const auto Undefined = [&](const MedVar &V) {
+    if (V.Kind != MedVar::Reg)
+      return false;
+    if (Clobbers.contains({V.Id, V.SSAVer}))
+      return true;
+    if (V.SSAVer != 0 || V.RegOff == TRI.StackPointer ||
+        V.RegOff == TRI.FramePointer ||
+        (TRI.LinkRegister && V.RegOff == TRI.LinkRegister) ||
+        llvm::any_of(Func.Params,
+                     [&](const MedVar &P) { return P.RegOff == V.RegOff; }))
+      return false;
+    // Version zero can also name the first real write.
+    const MedOp *Def = Fold.definitionOf(V);
+    return !Def || (Def->Opcode == NdOp::COPY && Def->NumInputs == 1 &&
+                    Def->Inputs[0] == Def->Output);
+  };
+  return Fold.foldGuardedArms(Undefined);
+}
 
 bool foldDominatedSelects(MedFunc &Func) {
   if (Func.SkippedSSA)

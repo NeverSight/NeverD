@@ -124,9 +124,24 @@ inline constexpr int kSetTypeDialogCompletedWidthMaxArgument1 = 320;
 /// A list's filter keeps clear of the scroll bar above it, whose slider is
 /// nearly the field's gray, and lines up with the status line below.
 inline constexpr QMargins kChooserViewFilterMargins{6, 4, 6, 0};
+/// A row of commands above a list, as Computed strings' scan, keeps the
+/// views' inset on every side: no button touches the tabs above or the
+/// headings below, and the first one starts where the headings' text does.
+inline constexpr QMargins kChooserViewCommandRowMargins{6, 6, 6, 6};
+/// Between that row's groups, which act on different things (the scan and
+/// what it reports, the chosen row's conditions): a step apart, so neither
+/// two button faces nor a face and the text beside it meet.
+inline constexpr int kChooserViewCommandGroupSpacing = 12;
+/// A list's status line keeps its action (Cancel, Retry) the views' inset
+/// from the right edge; the status text keeps its own margins.
+inline constexpr QMargins kChooserViewStatusLineMargins{0, 0, 6, 0};
 
 // tools/neverd-gui/app/CodeView.cpp
 inline constexpr int kCodeViewMargin = 6;
+/// Between the representation selector and the Fast toggle: the toggle's
+/// checked fill keeps clear of the selector's field, a step of the 4-pixel
+/// scale.
+inline constexpr int kCodeViewSelectorGap = 4;
 
 // tools/neverd-gui/app/Docking.cpp
 // Docked windows are one hairline apart.  A separator's grab area spreads

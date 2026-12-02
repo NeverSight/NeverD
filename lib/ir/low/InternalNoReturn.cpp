@@ -45,7 +45,18 @@ InternalNoReturnIndex::InternalNoReturnIndex(
     const detail::AbsoluteRelocationRootIndex *Roots,
     const ExecutableCodeOwnerIndex *CodeOwners)
     : Img(Img), KnownFuncEntries(KnownFuncEntries),
-      NoReturnTargets(NoReturnTargets), Roots(Roots), CodeOwners(CodeOwners) {}
+      NoReturnTargets(NoReturnTargets), Roots(Roots), CodeOwners(CodeOwners) {
+  if (Img.Format != BinaryFormat::MachO)
+    return;
+  for (const Symbol &Sym : Img.Symbols)
+    if (Sym.IsFunc)
+      MachOFunctionStarts.push_back(
+          normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode));
+  llvm::sort(MachOFunctionStarts);
+  MachOFunctionStarts.erase(
+      std::unique(MachOFunctionStarts.begin(), MachOFunctionStarts.end()),
+      MachOFunctionStarts.end());
+}
 
 void InternalNoReturnIndex::clearMemoizedProofs() {
   std::lock_guard<std::mutex> Lock(Mutex);
@@ -113,6 +124,10 @@ va_t InternalNoReturnIndex::screenedEnd(va_t Target) const {
       Unwind && Unwind->Kind == RuntimeFunctionKind::Primary &&
       Unwind->CodeRange.isValid())
     End = Unwind->CodeRange.End;
+  if (End == InvalidVA && !MachOFunctionStarts.empty())
+    if (const auto Next = llvm::upper_bound(MachOFunctionStarts, Target);
+        Next != MachOFunctionStarts.end())
+      End = *Next;
   const Segment *Seg = Img.getSegmentFor(Target);
   if (End == InvalidVA || End <= Target ||
       End - Target > limits::kMaxNoReturnScreenBytes || !Seg ||
@@ -137,8 +152,18 @@ bool InternalNoReturnIndex::decodeScreenedRange(
             ? Dec.decodeUnitForLift(Seg->Data.data() + (At - Seg->VA),
                                     static_cast<size_t>(End - At), At, Unit)
             : 0;
-    if (Size <= 0)
+    if (Size <= 0) {
+      // A linker pads a function to the next one's alignment with zero
+      // bytes, the last of which no x86 instruction fits in before the next
+      // function starts (ld64 after a call that never returns).  Every
+      // instruction those bytes begin adds, so none returns.
+      const uint8_t *Rest = Seg->Data.data() + (At - Seg->VA);
+      if ((Img.Arch == Arch::X64 || Img.Arch == Arch::X86) &&
+          std::all_of(Rest, Rest + (End - At),
+                      [](uint8_t Byte) { return Byte == 0; }))
+        break;
       return false;
+    }
     if (isMIPS(Img.Arch)) {
       std::vector<LowOp> Ops;
       try {

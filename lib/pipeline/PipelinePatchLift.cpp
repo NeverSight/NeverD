@@ -27,6 +27,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MIPS/MIPSSourceVectors.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedNoReturn.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/loader/BinaryImage.h"
@@ -308,6 +309,8 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   recoverModuleCallAbi(Img, Result, AllFuncNames,
                        Opts.SourceProjection && !Opts.PatchMode,
                        Opts.SourceProjection && !Opts.PatchMode);
+  for (MedFunc &MF : Result.MedFuncs)
+    foldGuardedUndefinedArms(MF, Img.Arch);
 
   if (Opts.SourceProjection && !Opts.PatchMode)
     refineSourcePointerParameters(Img, Result, Dbg);

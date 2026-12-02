@@ -14,6 +14,7 @@
 #include "neverd/sbf/emit/SBFCEmitter.h"
 #include "neverd/sbf/emit/SBFRustEmitter.h"
 #include "neverd/sbf/image/SBFRelocations.h"
+#include "neverd/sbf/runtime/SBFSemantics.h"
 #include "neverd/sbf/solana/SBFSolanaRecovery.h"
 
 #include "llvm/ADT/BitVector.h"
@@ -1902,6 +1903,31 @@ TEST(SBFAnalyzer, PropagatesScratchFactsAcrossTwentyThousandBlocks) {
   EXPECT_EQ(Bytes.front(), static_cast<uint8_t>(StoredByte));
 }
 
+TEST(SBFAnalyzer, PerRequestScratchLimitBoundsDownstreamFlow) {
+  const auto Image = makeImage(
+      Version::V3, {encode(Opcode::ST_B_IMM, kFramePointerRegister, 0, -1, 42),
+                    encode(Opcode::JA), encode(Opcode::EXIT)});
+  AnalyzeOptions Options;
+  Options.ScratchFlowByteLimit = 1;
+  auto Program = analyze(Image, Options);
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+  const MedInstructionIndex Index(Program->Med);
+  for (auto Loads :
+       {ScratchLoadPolicy::Ignore, ScratchLoadPolicy::ProvenValues}) {
+    const ScratchFlow Flow(*Program, Index, Loads);
+    EXPECT_EQ(Flow.statistics().Precision,
+              ScratchFlowPrecision::WidenedToUnknown);
+    EXPECT_LE(Flow.statistics().PeakRetainedByteEstimate,
+              Options.ScratchFlowByteLimit);
+  }
+  Options.ScratchFlowByteLimit = kScratchFlowRetainedByteBudget + 1;
+  auto Invalid = analyze(Image, Options);
+  ASSERT_FALSE(static_cast<bool>(Invalid));
+  EXPECT_NE(llvm::toString(Invalid.takeError()).find("scratch-flow byte limit"),
+            std::string::npos);
+}
+
 TEST(SBFAnalyzer, ScratchFactDemandIsLimitedToRuntimeCPIAndPDAConsumers) {
   MedInstruction MemorySyscall;
   MemorySyscall.Call = CallKind::Syscall;
@@ -2386,6 +2412,56 @@ TEST(SBFAnalyzer, HighOrUpdatesThePreviousDataflowValue) {
             RegisterValue::Kind::Constant);
   EXPECT_EQ(Program->Med.Blocks.front().Outputs[1].Value,
             UINT64_C(0x100000007));
+}
+
+TEST(SBFAnalyzer, NonwrappingRegisterRangesPreserveScalarBounds) {
+  auto Image = analyze(makeImage(Version::V0, {encode(Opcode::EXIT)}));
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const auto Apply = [&](Opcode OpcodeID, RegisterValue Left,
+                         RegisterValue Right, bool PairwiseRanges = true) {
+    const auto &Info = *getOpcodeInfo(OpcodeID);
+    MedInstruction Instruction;
+    Instruction.Op = Info.Op;
+    Instruction.Form = Info.Form;
+    Instruction.Width = Info.Width;
+    Instruction.Src = 1;
+    Instruction.Semantics = semanticTraits(Info, Version::V0);
+    RegisterState State{};
+    State[0] = Left;
+    State[1] = Right;
+    applyRegisterTransfer(Instruction, State, Image->ExecutableImage, nullptr,
+                          PairwiseRanges);
+    return State[0];
+  };
+  constexpr uint64_t HeapEnd = kHeapStart + 32'768;
+  EXPECT_EQ(Apply(Opcode::SUB64_REG,
+                  {RegisterValue::Kind::Constant, HeapEnd, 0},
+                  unsignedRangeValue({0, 12'240})),
+            unsignedRangeValue({HeapEnd - 12'240, HeapEnd}));
+  EXPECT_EQ(Apply(Opcode::SUB64_REG,
+                  {RegisterValue::Kind::Constant, HeapEnd, 0},
+                  unsignedRangeValue({0, 12'240}), false)
+                .ValueKind,
+            RegisterValue::Kind::Unknown);
+  EXPECT_EQ(Apply(Opcode::SUB64_REG, unsignedRangeValue({100, 200}),
+                  unsignedRangeValue({8, 16})),
+            unsignedRangeValue({84, 192}));
+  EXPECT_EQ(Apply(Opcode::ADD64_REG, unsignedRangeValue({100, 200}),
+                  unsignedRangeValue({8, 16})),
+            unsignedRangeValue({108, 216}));
+  EXPECT_EQ(Apply(Opcode::SUB64_REG, unsignedRangeValue({0, 100}),
+                  unsignedRangeValue({50, 200}))
+                .ValueKind,
+            RegisterValue::Kind::Unknown);
+  EXPECT_EQ(Apply(Opcode::ADD64_REG,
+                  unsignedRangeValue({UINT64_MAX - 16, UINT64_MAX - 8}),
+                  unsignedRangeValue({8, 16}))
+                .ValueKind,
+            RegisterValue::Kind::Unknown);
+  EXPECT_EQ(Apply(Opcode::SUB64_REG, unsignedRangeValue({UINT64_MAX - 1, 1}),
+                  unsignedRangeValue({1, 2}))
+                .ValueKind,
+            RegisterValue::Kind::Unknown);
 }
 
 TEST(SBFAnalyzer, DataflowUsesNormalizedWidthAndVersionSemantics) {

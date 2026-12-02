@@ -10,6 +10,7 @@
 #include "neverd/Common.h"
 #include "neverd/sbf/SBFConstants.h"
 #include "neverd/sbf/SBFMetadata.h"
+#include "neverd/sbf/analysis/SBFAnalysisLimits.h"
 #include "neverd/sbf/image/SBFProgramImage.h"
 #include "neverd/sbf/runtime/SBFOpcodes.h"
 #include "neverd/sbf/runtime/SBFRuntimeEnvironment.h"
@@ -500,6 +501,8 @@ struct SBFProgram {
   LowIR Low;
   MedIR Med;
   HighIR High;
+  /// Host budget shared by scratch analyses of this program.
+  size_t ScratchFlowByteLimit = kScratchFlowRetainedByteBudget;
 
   llvm::ArrayRef<uint8_t> text() const { return ExecutableImage.text(); }
   bool isSyscallRegistered(uint32_t Hash) const {

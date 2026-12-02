@@ -2412,8 +2412,8 @@ Double-click to go to the declaration.</translation>
         <translation>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</translation>
     </message>
     <message>
-        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
-        <translation>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</translation>
+        <source>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>Fast pseudocode for reading, ready for every function at once but less exact than the full decompilation, which recovers types and names and takes edits.</translation>
     </message>
     <message>
         <source>Fast pseudocode does not read this program: %1</source>

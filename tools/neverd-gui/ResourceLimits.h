@@ -86,10 +86,15 @@ inline constexpr int kComparisonMinimumWidth = 760;
 inline constexpr int kComparisonCommandSpacing = 2;
 inline constexpr int kComparisonCommandGroupSpacing = 12;
 /// The room between two panes that hold controls, as Binary comparison's
-/// inventory and details, the version graph's snapshots and pages, and MCP
-/// connections' catalog and result: the hairline that parts them with a
-/// layout's spacing on either side, so the controls of neither pane touch it.
+/// inventory and details, its two sources, its regions' spans and
+/// instructions, its call paths' functions and call sites, the version
+/// graph's snapshots and pages, and MCP connections' catalog and result: the
+/// hairline that parts them with a layout's spacing on either side, so the
+/// controls of neither pane touch it.
 inline constexpr int kPaneGutter = 13;
+/// A page of tabs whose first row holds controls, as the comparison's source
+/// view, keeps them this far below the tabs; the views' inset.
+inline constexpr int kTabPageControlsTop = 6;
 /// Keep source code readable below the comparison and paging controls.
 inline constexpr int kComparisonMinimumHeight = 640;
 /// Digest display prefix; full identities remain in row evidence and tooltips.

@@ -131,6 +131,9 @@ ComparisonRegionsDialog::ComparisonRegionsDialog(ComparisonSession &S,
   LeftLayout->addWidget(HypothesisTable, 1);
   auto *Right = new QSplitter(Qt::Vertical, Split);
   Right->setChildrenCollapsible(false);
+  // The spans end in their commands and the instructions start with their
+  // headings: a gutter keeps the buttons off the headings below.
+  Right->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   auto *AnchorPane = new QWidget(Right);
   auto *AnchorLayout = new QVBoxLayout(AnchorPane);
   AnchorLayout->setContentsMargins(0, 0, 0, 0);

@@ -13,7 +13,10 @@
 #ifndef NEVERD_TOOLS_NEVERD_GUI_TESTS_CODETEXTTESTACCESS_H
 #define NEVERD_TOOLS_NEVERD_GUI_TESTS_CODETEXTTESTACCESS_H
 
+#include "../Config.h"
 #include "CodeView.h"
+
+#include <QScrollBar>
 
 namespace neverd::gui {
 // The workbench never includes this test header.
@@ -63,6 +66,23 @@ struct CodeTextTestAccess {
   /// Says that what the view shows changed, as the view's own code does
   /// after it changed something.
   static void changed(CodeText &view) { view.updateView(); }
+  /// The middle of the gutter's fold triangle on line \p line, in the
+  /// viewport, where a click folds or opens what the line starts; the line
+  /// is scrolled into view first.
+  static QPoint foldTriangle(CodeText &view, int line) {
+    view.verticalScrollBar()->setValue(line);
+    return QPoint(::neverd::limits::gui_config::kCodeViewMargin +
+                      int((view.gutterChars_ + 1.25) * view.charWidth_),
+                  (line - view.verticalScrollBar()->value()) *
+                          view.lineHeight_ +
+                      view.lineHeight_ / 2);
+  }
+  /// What the gutter's triangle on line \p line folds: a block's or a
+  /// region's id, or nothing where the line has none.
+  static QString foldOf(const CodeText &view, int line) {
+    return line >= 0 && line < view.lines_.size() ? view.lines_[line].block
+                                                  : QString();
+  }
   /// Whether the view reads ahead of a rename's answer where its pages say
   /// what the rename makes of them.  Without that it makes the lines ready
   /// and shows nothing before the answer.
