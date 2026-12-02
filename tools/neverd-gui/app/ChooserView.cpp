@@ -972,10 +972,11 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   // Cancel or Retry acts from a flat button at the status line's end, the
   // views' inset from the edge and no taller than the text. A push button's
   // face stood in the corner against the filter above, and moved the list as
-  // it came and went; the line now keeps margins and spacing of its own.
+  // it came and went; the line now keeps margins and spacing of its own. The
+  // inset is a trailing space, not a right margin, so it follows the button
+  // to the left edge right to left.
   auto *statusLine = new QHBoxLayout;
-  statusLine->setContentsMargins(
-      ::neverd::limits::gui_config::kChooserViewStatusLineMargins);
+  statusLine->setContentsMargins(0, 0, 0, 0);
   statusLine->setSpacing(
       ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing);
   statusLine->addWidget(status_, 1);
@@ -986,6 +987,8 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   cancel_->setText(tr("Cancel"));
   cancel_->setIcon(icon(QStringLiteral("cancel")));
   statusLine->addWidget(cancel_);
+  statusLine->addSpacing(
+      ::neverd::limits::gui_config::kChooserViewStatusActionInset);
   layout->addLayout(statusLine);
   statusTimer_.setInterval(::neverd::limits::gui::kChooserViewStatusIntervalMs);
   connect(&statusTimer_, &QTimer::timeout, this, &ChooserView::updateStatus);

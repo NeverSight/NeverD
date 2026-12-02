@@ -81,7 +81,7 @@ In logical pixels, which Qt scales for the screen.
 | Binary comparison's command rows | 2 within a group, 12 between groups | `kComparisonCommandSpacing`, `kComparisonCommandGroupSpacing` |
 | A view's row of commands | 6 on every side, 12 between groups | `kChooserViewCommandRowMargins`, `kChooserViewCommandGroupSpacing` in `Config.h` |
 | A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
-| A list's status line action | Flat, with an icon, no taller than the status text, 6 from the right edge | `kChooserViewStatusLineMargins` in `Config.h`; `QToolButton[statusAction="true"]` in `theme.qss` |
+| A list's status line action | Flat, with an icon, no taller than the status text, 6 from the line's end | `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left; `QToolButton[statusAction="true"]` in `theme.qss` |
 | Corners | 2 for fields and push buttons; 3 for tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
 | Push button | Padding 4 by 14; a dialog's buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |

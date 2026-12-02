@@ -377,10 +377,19 @@ private slots:
     QVERIFY(!details->isEnabled());
   }
 
+  void listStatusActionStandsClearAndKeepsTheLine_data() {
+    QTest::addColumn<bool>("rightToLeft");
+    QTest::newRow("left-to-right") << false;
+    QTest::newRow("right-to-left") << true;
+  }
+
   void listStatusActionStandsClearAndKeepsTheLine() {
+    QFETCH(bool, rightToLeft);
     Session session(QString{});
     AddressSpace space;
     ChooserView view(session, space, ChooserKind::Strings);
+    if (rightToLeft)
+      view.setLayoutDirection(Qt::RightToLeft);
     QJsonArray rows;
     for (int i = 0; i < 4; ++i)
       rows.append(QJsonObject{
@@ -403,16 +412,15 @@ private slots:
     QVERIFY(!cancel->isVisible());
     const int restHeight = status->height();
     // Typing waits to search: Cancel shows without making the line taller,
-    // the views' inset from the right edge.
+    // the views' inset from the line's end on either side.
     filter->setText(QStringLiteral("string 1"));
     view.layout()->activate();
     QVERIFY(cancel->isVisible());
     QCOMPARE(status->height(), restHeight);
     QVERIFY(cancel->height() <= status->height());
     const QRect at(cancel->mapTo(&view, QPoint()), cancel->size());
-    QCOMPARE(
-        view.width() - at.right() - 1,
-        ::neverd::limits::gui_config::kChooserViewStatusLineMargins.right());
+    QCOMPARE(rightToLeft ? at.left() : view.width() - at.right() - 1,
+             ::neverd::limits::gui_config::kChooserViewStatusActionInset);
     QCOMPARE(cancel->text(), QStringLiteral("Cancel"));
   }
 
