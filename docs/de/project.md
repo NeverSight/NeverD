@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 2591b69abb20883c12a2a04da7b7b60fde2272c58d522f9c6fdd171381cc56d2 -->
+<!-- i18n-source: 6fc49d6de38ec89657b80feaa29edd8c20f19fed78266a09bf62870be820f1f2 -->
 
 <div align="center">
 
@@ -27,6 +27,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 ---
 
 > GitHub zeigt auf der Repository-Startseite immer die englische `README.md`. Nutzen Sie die Sprachlinks oben für lokalisierte Versionen.
+
+<!-- i18n-section: acceptable-use -->
+
+## Zulässige Nutzung
+
+KI-gestütztes Reverse Engineering kann Client-Schutzmaßnahmen inzwischen so genau rekonstruieren, dass ein Bruch veröffentlicht und nachvollzogen werden kann. Ist dieses Material öffentlich, wird die Verteidigung für diejenigen schwieriger, die diese Clients noch betreuen. Im Interesse des Ökosystems der clientseitigen Sicherheit dürfen Sie NeverD nicht verwenden, um Verfahren, Code oder Beschreibungen zu veröffentlichen, die Client-Schutzmaßnahmen brechen, außer Kraft setzen oder zerstören.
+
+Soweit die Arbeit die Sicherheit betrifft, verwenden Sie NeverD nur zur Analyse von Schadsoftware. Verwenden Sie es nicht, um in ein System einzudringen, einen Dienst zu stören oder zu zerstören, Daten oder Zugangsdaten zu stehlen oder die Netzwerksicherheit auf andere Weise zu beeinträchtigen. Sie müssen das geltende Recht einhalten und die Folgen eines Missbrauchs selbst tragen. Autoren und Beitragende tragen diese Folgen nicht.
+
+NeverD steht unter der [GNU AGPL Version 3](../../LICENSE). Diese Lizenz schließt die Gewährleistung aus und beschränkt die Haftung. Dieser Hinweis ändert sie nicht.
 
 <!-- i18n-section: overview -->
 

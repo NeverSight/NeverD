@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 2591b69abb20883c12a2a04da7b7b60fde2272c58d522f9c6fdd171381cc56d2 -->
+<!-- i18n-source: 6fc49d6de38ec89657b80feaa29edd8c20f19fed78266a09bf62870be820f1f2 -->
 
 <div align="center">
 
@@ -27,6 +27,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 ---
 
 > GitHub affiche toujours le `README.md` anglais sur la page du dépôt. Utilisez les liens de langue ci-dessus pour les versions localisées.
+
+<!-- i18n-section: acceptable-use -->
+
+## Usage acceptable
+
+L'ingénierie inverse assistée par IA peut désormais reconstituer les protections d'un client avec assez de détail pour qu'un contournement soit publié et reproduit. Une fois ce matériel public, ceux qui maintiennent encore ces clients ont plus de mal à les défendre. Dans l'intérêt de l'écosystème de la sécurité côté client, n'utilisez pas NeverD pour publier des méthodes, du code ou des explications qui cassent, désactivent ou détruisent ces protections.
+
+Lorsque le travail concerne la sécurité, utilisez NeverD uniquement pour l'analyse de logiciels malveillants. Ne l'utilisez pas pour pénétrer dans un système, interrompre ou détruire un service, voler des données ou des identifiants, ni pour porter autrement atteinte à la sécurité des réseaux. Vous devez respecter les lois applicables et assumer les conséquences d'un usage abusif. Les auteurs et les contributeurs ne les assument pas.
+
+NeverD est publié sous la [GNU AGPL version 3](../../LICENSE). Cette licence exclut la garantie et limite la responsabilité. Cet avertissement ne la modifie pas.
 
 <!-- i18n-section: overview -->
 

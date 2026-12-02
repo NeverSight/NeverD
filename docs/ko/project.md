@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 2591b69abb20883c12a2a04da7b7b60fde2272c58d522f9c6fdd171381cc56d2 -->
+<!-- i18n-source: 6fc49d6de38ec89657b80feaa29edd8c20f19fed78266a09bf62870be820f1f2 -->
 
 <div align="center">
 
@@ -27,6 +27,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 ---
 
 > GitHub 저장소 홈은 항상 영어 `README.md`를 표시합니다. 위 언어 링크로 지역화 버전을 보세요.
+
+<!-- i18n-section: acceptable-use -->
+
+## 허용되는 사용
+
+AI 보조 역공학은 이제 클라이언트 보호를 공개된 상태에서 재현할 수 있을 만큼 복원해 냅니다. 그런 결과가 공개되면, 클라이언트를 계속 지키는 쪽은 방어하기가 더 어려워집니다. 클라이언트 보안 생태계를 위해, 클라이언트 보호를 돌파하거나 무력화하거나 파괴하는 방법, 코드, 설명을 NeverD로 공개하지 마세요.
+
+보안과 관련된 작업에서는 NeverD를 악성코드 분석에만 사용하세요. 시스템 침입, 서비스 방해나 파괴, 데이터나 자격 증명 탈취, 그 밖에 네트워크 보안을 해치는 행위에 사용하지 마세요. 사용자는 적용되는 법을 지키고 오용의 결과를 스스로 집니다. 작성자와 기여자는 그 결과를 지지 않습니다.
+
+NeverD는 [GNU AGPL 버전 3](../../LICENSE)으로 공개됩니다. 그 라이선스는 보증을 부인하고 책임을 제한합니다. 이 고지는 그 라이선스를 바꾸지 않습니다.
 
 <!-- i18n-section: overview -->
 

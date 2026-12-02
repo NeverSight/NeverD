@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 2591b69abb20883c12a2a04da7b7b60fde2272c58d522f9c6fdd171381cc56d2 -->
+<!-- i18n-source: 6fc49d6de38ec89657b80feaa29edd8c20f19fed78266a09bf62870be820f1f2 -->
 
 <div align="center">
 
@@ -27,6 +27,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 ---
 
 > GitHub のリポジトリトップは常に英語の `README.md` を表示します。上の言語リンクから各言語版を参照してください。
+
+<!-- i18n-section: acceptable-use -->
+
+## 許容される使用
+
+AI 支援のリバースエンジニアリングは、クライアント保護を公開して再現できるほど詳しく復元できるようになりました。その内容が公開されると、なおクライアントを守っている側の防御は一段と難しくなります。クライアント側セキュリティの生態系のために、クライアント保護を突破、無効化、または破壊する方法、コード、解説を NeverD で公開してはなりません。
+
+セキュリティに関する作業では、NeverD をマルウェア解析にのみ使ってください。システムへの侵入、サービスの妨害や破壊、データや認証情報の窃取、その他ネットワークセキュリティを害する行為に使ってはなりません。適用される法令を守り、誤用の結果は自ら負ってください。作者と貢献者はその結果を負いません。
+
+NeverD は [GNU AGPL バージョン 3](../../LICENSE) で公開されています。同ライセンスは保証を放棄し、責任を制限します。この注意書きはそのライセンスを変更しません。
 
 <!-- i18n-section: overview -->
 
