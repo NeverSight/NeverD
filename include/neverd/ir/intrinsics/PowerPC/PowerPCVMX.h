@@ -11,6 +11,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -28,7 +29,9 @@ enum class VMXOperation : uint8_t {
   UMin,
   UMax,
   SMin,
-  SMax
+  SMax,
+  UAvg,
+  SAvg
 };
 
 struct VMXBinaryForm {
@@ -37,14 +40,20 @@ struct VMXBinaryForm {
 };
 
 inline std::optional<VMXBinaryForm> vmxBinaryForm(Intrinsic Id) {
-  switch (Id) {
+  constexpr unsigned First = static_cast<unsigned>(Intrinsic::PPCVaddubm);
+  constexpr unsigned Last = static_cast<unsigned>(Intrinsic::PPCVavgsw);
+  static constexpr auto Forms = [] {
+    std::array<VMXBinaryForm, Last - First + 1> Table{};
 #define NEVERD_PPC_VMX(Name, Value, Word, Text, Bytes, Operation)              \
-  case Intrinsic::Name:                                                        \
-    return VMXBinaryForm{Bytes, VMXOperation::Operation};
+  Table[Value - First] = {Bytes, VMXOperation::Operation};
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
-  default:
+    return Table;
+  }();
+  // The intervening intrinsic IDs belong to other instruction families.
+  const unsigned Slot = static_cast<unsigned>(Id) - First;
+  if (Slot >= Forms.size() || !Forms[Slot].LaneBytes)
     return std::nullopt;
-  }
+  return Forms[Slot];
 }
 
 inline TypeRef vmxVectorType(unsigned LaneBytes, bool Signed = false) {

@@ -4767,15 +4767,26 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
   if (const auto Native = nativeVectorCall(Call, Opts.TheArch)) {
     emitIndent(Indent);
     if (Native->Operands.empty()) {
-      // AltiVec C dialects treat explicit vector casts differently. A builtin
-      // with the LLVM signature already accepts these values as they are.
+      // LLVM integer lanes are signless. A bit cast preserves their bits in
+      // both GCC and XL AltiVec dialects when the builtin needs signed lanes.
+      const auto SignedType =
+          Native->SignedLaneBytes
+              ? typeToC(ppc::vmxVectorType(Native->SignedLaneBytes, true))
+              : std::string{};
+      const bool CastResult = !SignedType.empty() && !Call.use_empty();
       if (!Call.use_empty())
         OS << getName(&Call) << " = ";
+      if (CastResult)
+        OS << "__builtin_bit_cast(" << typeToCLLVM(Call.getType()) << ", ";
       OS << Native->Name << "(";
       llvm::interleaveComma(Call.args(), OS, [&](const llvm::Use &Arg) {
-        OS << valueStr(Arg.get());
+        if (SignedType.empty())
+          OS << valueStr(Arg.get());
+        else
+          OS << "__builtin_bit_cast(" << SignedType << ", "
+             << bitCastSourceStr(Arg.get()) << ")";
       });
-      OS << ");\n";
+      OS << (CastResult ? "));\n" : ");\n");
       return true;
     }
     if (!Call.use_empty())
@@ -5143,26 +5154,29 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
          << ";\n";
       return true;
     }
-    if (IA->getAsmString() == riscv::HPMReadAsm &&
-        IA->getConstraintString() == riscv::HPMReadConstraints &&
+    if (IA->getAsmString() == riscv::CSRReadAsm &&
+        IA->getConstraintString() == riscv::CSRReadConstraints &&
         Call.arg_size() == 1) {
       const auto *CSR =
           llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(0));
-      const auto Read =
-          CSR && CSR->getType()->isIntegerTy(16)
-              ? riscv::hpmCounter(CSR->getZExtValue(), Opts.TheArch)
-              : std::nullopt;
-      if (Read) {
-        if (!IA->hasSideEffects() ||
-            !Call.getType()->isIntegerTy(
-                getTargetRegInfo(Opts.TheArch).PointerSize * 8))
-          throw std::invalid_argument(
-              "invalid RISC-V HPM counter read assembly");
-        emitIndent(Indent);
-        if (!Call.use_empty())
-          OS << Name << " = ";
-        OS << riscv::hpmSource(*Read, !Call.use_empty()) << ";\n";
-        return true;
+      if (CSR && CSR->getType()->isIntegerTy(16)) {
+        const uint64_t Number = CSR->getZExtValue();
+        const auto Read = riscv::hpmCounter(Number, Opts.TheArch);
+        const auto *MachineID = riscv::machineID(Number, Opts.TheArch);
+        if (Read || MachineID) {
+          if (!IA->hasSideEffects() ||
+              !Call.getType()->isIntegerTy(
+                  getTargetRegInfo(Opts.TheArch).PointerSize * 8))
+            throw std::invalid_argument("invalid RISC-V CSR read assembly");
+          emitIndent(Indent);
+          if (!Call.use_empty())
+            OS << Name << " = ";
+          OS << (Read ? riscv::hpmSource(*Read, !Call.use_empty())
+                      : riscv::csrSource(MachineID->Name, !Call.use_empty(),
+                                         "__nd_csr"))
+             << ";\n";
+          return true;
+        }
       }
     }
     const riscv::CounterRead *Read = nullptr;

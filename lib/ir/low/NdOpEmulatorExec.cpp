@@ -22,6 +22,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 #include "neverd/ir/low/NdOpEmulator.h"
@@ -68,8 +69,9 @@ llvm::APInt shiftInteger(NdOp Opcode, const llvm::APInt &Value,
 // LOAD and STORE convert target byte order at the memory boundary. Byte zero
 // of a wide LowIR register is always the least significant byte.
 template <typename T>
-void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
-                   llvm::ArrayRef<uint8_t> Right, ppc::VMXOperation Operation) {
+void applyVMXLanes(std::array<uint8_t, ppc::VectorBytes> &Output,
+                   llvm::ArrayRef<uint8_t> Left, llvm::ArrayRef<uint8_t> Right,
+                   ppc::VMXOperation Operation) {
   using namespace llvm::support::endian;
   using SignedT = std::make_signed_t<T>;
   auto Apply = [&](auto Combine) {
@@ -81,7 +83,7 @@ void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
       const T B = read<T, llvm::endianness::little>(Right.data() + I);
       write<T, llvm::endianness::little>(Result.data() + I, Combine(A, B));
     }
-    std::memcpy(Left.data(), Result.data(), Result.size());
+    Output = Result;
   };
   switch (Operation) {
   case ppc::VMXOperation::Add:
@@ -96,6 +98,11 @@ void applyVMXLanes(llvm::MutableArrayRef<uint8_t> Left,
     return Apply([](SignedT A, SignedT B) { return std::min(A, B); });
   case ppc::VMXOperation::SMax:
     return Apply([](SignedT A, SignedT B) { return std::max(A, B); });
+  // (A | B) - floor((A ^ B) / 2) rounds up without overflowing the lane.
+  case ppc::VMXOperation::UAvg:
+    return Apply([](T A, T B) { return (A | B) - ((A ^ B) >> 1); });
+  case ppc::VMXOperation::SAvg:
+    return Apply([](SignedT A, SignedT B) { return (A | B) - ((A ^ B) >> 1); });
   case ppc::VMXOperation::UMin:
     return Apply([](T A, T B) { return std::min(A, B); });
   case ppc::VMXOperation::UMax:
@@ -217,20 +224,14 @@ bool NdOpEmulator::executeX86Crypto(const LowOp &Op) {
   return true;
 }
 
-bool NdOpEmulator::executeArith(const LowOp &Op) {
-  if (Op.NumInputs < 2)
-    return false;
-  const bool IsWide = Op.Output.Size > sizeof(uint64_t) ||
-                      Op.Inputs[0].Size > sizeof(uint64_t) ||
-                      Op.Inputs[1].Size > sizeof(uint64_t);
-  if (IsWide && StrictMode &&
-      (!knownOperandBytes(Op.Inputs[0], 0, Op.Inputs[0].Size) ||
-       !knownOperandBytes(Op.Inputs[1], 0, Op.Inputs[1].Size)))
+bool NdOpEmulator::executeWideArith(const LowOp &Op) {
+  if (StrictMode && (!knownOperandBytes(Op.Inputs[0], 0, Op.Inputs[0].Size) ||
+                     !knownOperandBytes(Op.Inputs[1], 0, Op.Inputs[1].Size)))
     return false;
   const bool IsBitwise = Op.Opcode == NdOp::INT_AND ||
                          Op.Opcode == NdOp::INT_OR ||
                          Op.Opcode == NdOp::INT_XOR;
-  if (IsBitwise && IsWide) {
+  if (IsBitwise) {
     if (Op.Output.Size == 0 || Op.Inputs[0].Size != Op.Output.Size ||
         Op.Inputs[1].Size != Op.Output.Size ||
         !knownOperandBytes(Op.Inputs[0], 0, Op.Inputs[0].Size) ||
@@ -251,78 +252,96 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
     return true;
   }
 
-  if (IsWide) {
-    // Do not silently truncate an unimplemented wide arithmetic opcode to its
-    // low host word.  These operations are required by the x86 double-width
-    // MUL/IMUL and RDX:RAX DIV/IDIV families.  Every operand and the result
-    // must have the same width: accepting a narrower divisor or output here
-    // would make the operation look successful after silently truncating it.
-    const bool IsSupportedWide =
-        Op.Opcode == NdOp::INT_MULT || Op.Opcode == NdOp::INT_DIV ||
-        Op.Opcode == NdOp::INT_SDIV || Op.Opcode == NdOp::INT_REM ||
-        Op.Opcode == NdOp::INT_SREM || Op.Opcode == NdOp::INT_LEFT ||
-        Op.Opcode == NdOp::INT_RIGHT || Op.Opcode == NdOp::INT_ASHR;
-    if (!IsSupportedWide || Op.Output.Size == 0 ||
-        Op.Inputs[0].Size != Op.Output.Size ||
-        Op.Inputs[1].Size != Op.Output.Size)
-      return false;
+  // Do not silently truncate an unimplemented wide arithmetic opcode to its
+  // low host word.  These operations are required by the x86 double-width
+  // MUL/IMUL and RDX:RAX DIV/IDIV families.  Every operand and the result
+  // must have the same width: accepting a narrower divisor or output here
+  // would make the operation look successful after silently truncating it.
+  const bool IsSupportedWide =
+      Op.Opcode == NdOp::INT_MULT || Op.Opcode == NdOp::INT_DIV ||
+      Op.Opcode == NdOp::INT_SDIV || Op.Opcode == NdOp::INT_REM ||
+      Op.Opcode == NdOp::INT_SREM || Op.Opcode == NdOp::INT_LEFT ||
+      Op.Opcode == NdOp::INT_RIGHT || Op.Opcode == NdOp::INT_ASHR;
+  if (!IsSupportedWide || Op.Output.Size == 0 ||
+      Op.Inputs[0].Size != Op.Output.Size ||
+      Op.Inputs[1].Size != Op.Output.Size)
+    return false;
 
-    const unsigned BitWidth = static_cast<unsigned>(Op.Output.Size) * 8;
-    const auto ToAPInt = [BitWidth](const std::vector<uint8_t> &Bytes) {
-      std::vector<uint64_t> Words(llvm::APInt::getNumWords(BitWidth), 0);
-      for (size_t Index = 0; Index != Bytes.size(); ++Index)
-        Words[Index / sizeof(uint64_t)] |= static_cast<uint64_t>(Bytes[Index])
-                                           << ((Index % sizeof(uint64_t)) * 8);
-      return llvm::APInt(BitWidth, Words);
-    };
+  const unsigned BitWidth = static_cast<unsigned>(Op.Output.Size) * 8;
+  const auto ToAPInt = [BitWidth](const std::vector<uint8_t> &Bytes) {
+    std::vector<uint64_t> Words(llvm::APInt::getNumWords(BitWidth), 0);
+    for (size_t Index = 0; Index != Bytes.size(); ++Index)
+      Words[Index / sizeof(uint64_t)] |= static_cast<uint64_t>(Bytes[Index])
+                                         << ((Index % sizeof(uint64_t)) * 8);
+    return llvm::APInt(BitWidth, Words);
+  };
 
-    const llvm::APInt A = ToAPInt(readOperandBytes(Op.Inputs[0]));
-    const llvm::APInt B = ToAPInt(readOperandBytes(Op.Inputs[1]));
-    if ((Op.Opcode == NdOp::INT_DIV || Op.Opcode == NdOp::INT_SDIV ||
-         Op.Opcode == NdOp::INT_REM || Op.Opcode == NdOp::INT_SREM) &&
-        B.isZero())
-      return false;
-    if ((Op.Opcode == NdOp::INT_SDIV || Op.Opcode == NdOp::INT_SREM) &&
-        A.isMinSignedValue() && B.isAllOnes())
-      return false;
+  const llvm::APInt A = ToAPInt(readOperandBytes(Op.Inputs[0]));
+  const llvm::APInt B = ToAPInt(readOperandBytes(Op.Inputs[1]));
+  if ((Op.Opcode == NdOp::INT_DIV || Op.Opcode == NdOp::INT_SDIV ||
+       Op.Opcode == NdOp::INT_REM || Op.Opcode == NdOp::INT_SREM) &&
+      B.isZero())
+    return false;
+  if ((Op.Opcode == NdOp::INT_SDIV || Op.Opcode == NdOp::INT_SREM) &&
+      A.isMinSignedValue() && B.isAllOnes())
+    return false;
 
-    llvm::APInt WideResult(BitWidth, 0);
-    switch (Op.Opcode) {
-    case NdOp::INT_MULT:
-      WideResult = A * B;
-      break;
-    case NdOp::INT_DIV:
-      WideResult = A.udiv(B);
-      break;
-    case NdOp::INT_SDIV:
-      WideResult = A.sdiv(B);
-      break;
-    case NdOp::INT_REM:
-      WideResult = A.urem(B);
-      break;
-    case NdOp::INT_SREM:
-      WideResult = A.srem(B);
-      break;
-    case NdOp::INT_LEFT:
-    case NdOp::INT_RIGHT:
-    case NdOp::INT_ASHR:
-      WideResult = shiftInteger(Op.Opcode, A, B);
-      break;
-    default:
-      return false;
-    }
-
-    std::vector<uint8_t> Result(Op.Output.Size);
-    for (size_t Index = 0; Index != Result.size(); ++Index)
-      Result[Index] =
-          static_cast<uint8_t>(WideResult.extractBitsAsZExtValue(8, Index * 8));
-    writeOutputBytes(Op.Output, Result);
-    return true;
+  llvm::APInt WideResult(BitWidth, 0);
+  switch (Op.Opcode) {
+  case NdOp::INT_MULT:
+    WideResult = A * B;
+    break;
+  case NdOp::INT_DIV:
+    WideResult = A.udiv(B);
+    break;
+  case NdOp::INT_SDIV:
+    WideResult = A.sdiv(B);
+    break;
+  case NdOp::INT_REM:
+    WideResult = A.urem(B);
+    break;
+  case NdOp::INT_SREM:
+    WideResult = A.srem(B);
+    break;
+  case NdOp::INT_LEFT:
+  case NdOp::INT_RIGHT:
+  case NdOp::INT_ASHR:
+    WideResult = shiftInteger(Op.Opcode, A, B);
+    break;
+  default:
+    return false;
   }
 
-  uint64_t A, B;
-  if (!readScalarOperands(Op, A, B))
+  std::vector<uint8_t> Result(Op.Output.Size);
+  for (size_t Index = 0; Index != Result.size(); ++Index)
+    Result[Index] =
+        static_cast<uint8_t>(WideResult.extractBitsAsZExtValue(8, Index * 8));
+  writeOutputBytes(Op.Output, Result);
+  return true;
+}
+
+bool NdOpEmulator::executeArith(const LowOp &Op) {
+  if (Op.NumInputs < 2)
     return false;
+  const bool IsWide = Op.Output.Size > sizeof(uint64_t) ||
+                      Op.Inputs[0].Size > sizeof(uint64_t) ||
+                      Op.Inputs[1].Size > sizeof(uint64_t);
+  if (IsWide)
+    return executeWideArith(Op);
+
+  const auto &LHS = Op.Inputs[0], &RHS = Op.Inputs[1];
+  // A scalar lookup proves presence and returns the value in one traversal.
+  // An exact byte view or a partially known register also needs a width and
+  // defined-bits check before strict arithmetic may consume it.
+  if (StrictMode && (!WideRegisters.empty() || !UnknownBits.empty()) &&
+      (!knownOperandBytes(LHS, 0, LHS.Size) ||
+       !knownOperandBytes(RHS, 0, RHS.Size)))
+    return false;
+  const auto Left = findScalarOperand(LHS);
+  const auto Right = findScalarOperand(RHS);
+  if (StrictMode && (!Left || !Right))
+    return false;
+  const uint64_t A = Left.value_or(0), B = Right.value_or(0);
   uint64_t Result = 0;
 
   switch (Op.Opcode) {
@@ -709,7 +728,7 @@ bool NdOpEmulator::executePowerPCFixedPoint(const LowOp &Op,
   return true;
 }
 
-static bool hasCounterOutput(const LowOp &Op, const BinaryImage &Img) {
+static bool hasRISCVObservationOutput(const LowOp &Op, const BinaryImage &Img) {
   return Op.Inputs[0].Size == sizeof(Intrinsic) &&
          Op.Inputs[0].Offset < unsigned(Intrinsic::_Count) &&
          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
@@ -720,7 +739,8 @@ static bool hasCounterOutput(const LowOp &Op, const BinaryImage &Img) {
 
 bool NdOpEmulator::executeRISCVCounter(const LowOp &Op,
                                        const riscv::CounterRead &Read) {
-  if (!Read.admits(Img.Arch) || Op.NumInputs != 1 || !hasCounterOutput(Op, Img))
+  if (!Read.admits(Img.Arch) || Op.NumInputs != 1 ||
+      !hasRISCVObservationOutput(Op, Img))
     return false;
   const auto &Reader = RISCVCounterReaders[static_cast<unsigned>(Read.Kind)];
   if (!Reader)
@@ -733,7 +753,7 @@ bool NdOpEmulator::executeRISCVCounter(const LowOp &Op,
 }
 
 bool NdOpEmulator::executeRISCVHPMCounter(const LowOp &Op) {
-  if (Op.NumInputs != 2 || !hasCounterOutput(Op, Img))
+  if (Op.NumInputs != 2 || !hasRISCVObservationOutput(Op, Img))
     return false;
   const auto &CSR = Op.Inputs[1];
   if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) || !RISCVHPMReader)
@@ -745,6 +765,22 @@ bool NdOpEmulator::executeRISCVHPMCounter(const LowOp &Op) {
   if (!Sample)
     return false;
   writeOutput(Op.Output, Read->HighHalf ? *Sample >> 32 : *Sample);
+  return true;
+}
+
+bool NdOpEmulator::executeRISCVMachineID(const LowOp &Op) {
+  if (Op.NumInputs != 2 || !hasRISCVObservationOutput(Op, Img))
+    return false;
+  const auto &CSR = Op.Inputs[1];
+  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) || !RISCVMachineIDReader)
+    return false;
+  const auto *Info = riscv::machineID(CSR.Offset, Img.Arch);
+  if (!Info)
+    return false;
+  const auto Value = RISCVMachineIDReader(static_cast<unsigned>(CSR.Offset));
+  if (!Value)
+    return false;
+  writeOutput(Op.Output, Info->IsWord ? uint32_t(*Value) : *Value);
   return true;
 }
 
@@ -764,16 +800,15 @@ bool NdOpEmulator::executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form) {
   std::array<uint8_t, ppc::VectorBytes> Result;
   auto Apply = [&](llvm::ArrayRef<uint8_t> Left,
                    llvm::ArrayRef<uint8_t> Right) {
-    std::memcpy(Result.data(), Left.data(), Result.size());
     switch (Form.LaneBytes) {
     case sizeof(uint8_t):
-      return applyVMXLanes<uint8_t>(Result, Right, Form.Operation);
+      return applyVMXLanes<uint8_t>(Result, Left, Right, Form.Operation);
     case sizeof(uint16_t):
-      return applyVMXLanes<uint16_t>(Result, Right, Form.Operation);
+      return applyVMXLanes<uint16_t>(Result, Left, Right, Form.Operation);
     case sizeof(uint32_t):
-      return applyVMXLanes<uint32_t>(Result, Right, Form.Operation);
+      return applyVMXLanes<uint32_t>(Result, Left, Right, Form.Operation);
     case sizeof(uint64_t):
-      return applyVMXLanes<uint64_t>(Result, Right, Form.Operation);
+      return applyVMXLanes<uint64_t>(Result, Left, Right, Form.Operation);
     default:
       llvm_unreachable("invalid VMX lane width");
     }

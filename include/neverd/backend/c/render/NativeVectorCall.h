@@ -18,6 +18,7 @@
 #define NEVERD_BACKEND_C_RENDER_NATIVEVECTORCALL_H
 
 #include "neverd/Common.h"
+#include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -57,6 +58,8 @@ struct NativeVectorCall {
   const char *ResultThrough = nullptr;
   /// The x86 target feature the header declares the intrinsic with.
   const char *Feature = nullptr;
+  /// AltiVec builtin parameters with signed lanes in signless LLVM vectors.
+  unsigned SignedLaneBytes = 0;
 };
 
 namespace native_vector {
@@ -260,18 +263,24 @@ nativeVectorCall(const llvm::CallBase &Call, Arch TheArch) {
   const auto Id = Callee->getIntrinsicID();
   if (isPowerPC(TheArch)) {
     const char *Name;
+    unsigned SignedLaneBytes;
     switch (Id) {
-#define NEVERD_PPC_VMX_CARRY(Op, Stem)                                         \
+#define NEVERD_PPC_VMX(...)
+#define NEVERD_PPC_VMX_NATIVE(Id, Value, Word, Stem, Bytes, Op)                \
   case I::ppc_altivec_##Stem:                                                  \
     Name = "__builtin_altivec_" #Stem;                                         \
+    SignedLaneBytes =                                                          \
+        ppc::VMXOperation::Op == ppc::VMXOperation::SAvg ? Bytes : 0;          \
     break;
-#include "neverd/backend/PowerPC/PowerPCVMXCarry.def"
+#include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
     default:
       return std::nullopt;
     }
     if (Call.getFunctionType() != I::getType(Call.getContext(), Id))
       return std::nullopt;
-    return NativeVectorCall{Name, {}};
+    NativeVectorCall Native{Name, {}};
+    Native.SignedLaneBytes = SignedLaneBytes;
+    return Native;
   }
   const bool IsA64 = TheArch == Arch::AArch64;
   const bool IsARM = TheArch == Arch::ARM;

@@ -40,12 +40,14 @@
 #include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/Compiler.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstring>
+#include <map>
 #include <utility>
 
 namespace neverd {
@@ -291,44 +293,8 @@ bool NdOpEmulator::setX86EnqueueContext(uint8_t CurrentPrivilegeLevel,
   return true;
 }
 
-std::optional<uint64_t> NdOpEmulator::findScalarOperand(const NdVar &Op) const {
-  auto Truncate = [&](uint64_t Value) {
-    if (Op.Size == 0 || Op.Size >= sizeof(Value))
-      return Value;
-    const unsigned Bits = Op.Size * 8;
-    return Value & ((UINT64_C(1) << Bits) - 1);
-  };
-  if (Op.isConst())
-    return Truncate(Op.Offset);
-  if (Op.isReg() || Op.isTemp()) {
-    auto It = Registers.find(Op.Offset);
-    if (It != Registers.end())
-      return Truncate(It->second);
-  }
-  return std::nullopt;
-}
-
 uint64_t NdOpEmulator::readOperand(const NdVar &Op) const {
   return findScalarOperand(Op).value_or(0);
-}
-
-bool NdOpEmulator::readScalarOperands(const LowOp &Op, uint64_t &A,
-                                      uint64_t &B) const {
-  const auto &LHS = Op.Inputs[0], &RHS = Op.Inputs[1];
-  // A scalar lookup proves presence and returns the value in one traversal.
-  // An exact byte view or a partially known register also needs a width and
-  // defined-bits check before strict arithmetic may consume it.
-  if (StrictMode && (!WideRegisters.empty() || !UnknownBits.empty()) &&
-      (!knownOperandBytes(LHS, 0, LHS.Size) ||
-       !knownOperandBytes(RHS, 0, RHS.Size)))
-    return false;
-  const auto Left = findScalarOperand(LHS);
-  const auto Right = findScalarOperand(RHS);
-  if (StrictMode && (!Left || !Right))
-    return false;
-  A = Left.value_or(0);
-  B = Right.value_or(0);
-  return true;
 }
 
 bool NdOpEmulator::availableOperandBytes(const NdVar &Operand, uint64_t Offset,
@@ -398,18 +364,51 @@ NdOpEmulator::resolveMemoryAddress(const LowOp &Op, uint64_t Offset) const {
   return It->second + Offset;
 }
 
+namespace {
+
+uint64_t mergedScalarValue(const NdVar &Output, uint64_t Value, uint64_t Old) {
+  if (Output.Size >= sizeof(Value))
+    return Value;
+  const uint64_t Mask = llvm::maskTrailingOnes<uint64_t>(Output.Size * 8);
+  return (Value & Mask) | (Output.isReg() ? Old & ~Mask : 0);
+}
+
+using ScalarRegisterMap = std::map<uint64_t, uint64_t>;
+
+LLVM_ATTRIBUTE_NOINLINE void
+insertScalarRegister(ScalarRegisterMap &Registers,
+                     ScalarRegisterMap::iterator Position, uint64_t Offset,
+                     uint64_t Value) {
+  Registers.emplace_hint(Position, Offset, Value);
+}
+} // namespace
+
 void NdOpEmulator::writeOutput(const NdVar &Output, uint64_t Value,
                                uint64_t Unknown) {
   if (!Output.isReg() && !Output.isTemp())
     return;
+  if (Unknown || !UnknownBits.empty() || Output.Size > sizeof(Value) ||
+      !WideRegisters.empty())
+    return writeOutputWithState(Output, Value, Unknown);
+
+  // Repeated scalar writes use the existing register slot. A first write can
+  // insert at the position established by the same tree search.
+  auto Position = Registers.lower_bound(Output.Offset);
+  if (Position == Registers.end() || Position->first != Output.Offset) {
+    insertScalarRegister(Registers, Position, Output.Offset,
+                         mergedScalarValue(Output, Value, 0));
+    return;
+  }
+  Position->second = mergedScalarValue(Output, Value, Position->second);
+}
+
+LLVM_ATTRIBUTE_NOINLINE void
+NdOpEmulator::writeOutputWithState(const NdVar &Output, uint64_t Value,
+                                   uint64_t Unknown) {
   if (!UnknownBits.empty() || Unknown)
     setOutputUnknownBits(Output, Unknown);
-  const uint64_t Mask =
-      Output.Size < sizeof(Value) ? (1ULL << (Output.Size * 8)) - 1 : ~0ULL;
   uint64_t &Stored = Registers[Output.Offset];
-  uint64_t Result = Value & Mask;
-  if (Output.isReg() && Output.Size < sizeof(Value))
-    Result |= Stored & ~Mask;
+  const uint64_t Result = mergedScalarValue(Output, Value, Stored);
   Stored = Result;
   if (Output.Size > sizeof(Value)) {
     std::vector<uint8_t> Bytes(Output.Size, 0);
@@ -668,25 +667,24 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
         return executeRISCVHPMCounter(Op);
       if (const auto Form = ppc::vmxBinaryForm(Id))
         return executePowerPCVMX(Op, *Form);
+      if (Id == Intrinsic::RISCVMachineIDRead)
+        return executeRISCVMachineID(Op);
     }
     if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
       return false;
-  }
-  // Consumer-side validation is mandatory because callers may construct a
-  // LowOp directly without first running the instruction-boundary verifier.
-  // Never approximate an invalid address-space tag as ordinary memory.
-  if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
-    return false;
-  // Ordinary scalar operations can bypass the architectural-state frame.
-  if (Op.Opcode != NdOp::INTRINSIC &&
-      Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-      !MIPSReservationGranule && UnknownBits.empty()) {
+  } else if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+             !MIPSReservationGranule && UnknownBits.empty()) {
+    // Ordinary scalar operations can bypass the architectural-state frame.
     switch (Op.Opcode) {
 #include "NdOpEmulatorScalarCases.inc"
     default:
       break;
     }
   }
+  // Callers can construct LowOps directly. Reject unknown address spaces
+  // before handing the remaining operations to the stateful path.
+  if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
+    return false;
   return stepWithState(Op, Following, Alignment, CPAChecks);
 }
 

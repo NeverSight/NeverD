@@ -43,5 +43,7 @@ NEVERD_RISCV_EXTENSION(Zcb, "zcb", 1, 0, P.Zcb)
 
 NEVERD_RISCV_EXTENSION(Zihpm, "zihpm", 2, 0, P.Zihpm)
 
+NEVERD_RISCV_EXTENSION(Zicsr, "zicsr", 2, 0, P.Zicsr && !P.impliesZicsr())
+
 #undef NEVERD_RISCV_BASE
 #undef NEVERD_RISCV_EXTENSION

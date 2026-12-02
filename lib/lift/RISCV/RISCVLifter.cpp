@@ -18,6 +18,7 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/IntegerMemory.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVFloating.h"
 
@@ -453,17 +454,19 @@ bool floating(State &S, const RISCVProfile &P, uint32_t W) {
 
 bool liftCounterRead(State &S, Arch A, uint32_t W, unsigned Rd) {
   Intrinsic Id;
+  // Each matched opcode has a fixed XLEN rule. Keep its intrinsic ID constant
+  // when checking the metadata so the runtime lookup folds away.
   switch (W & opcode::CounterReadMask) {
 #define NEVERD_RISCV_COUNTER(Name, Value, Word, Kind, High, Text)              \
   case Word:                                                                   \
+    if (!counterRead(Intrinsic::Name)->admits(A))                              \
+      return false;                                                            \
     Id = Intrinsic::Name;                                                      \
     break;
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
   default:
     return false;
   }
-  if (!counterRead(Id)->admits(A))
-    return false;
   S.emitIntrinsic(Id, Rd ? S.reg(Rd) : S.makeTemp(S.Width), {});
   return true;
 }
@@ -483,11 +486,17 @@ bool liftSystem(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
   }
   if (P.Zicntr && liftCounterRead(S, A, W, Rd))
     return true;
-  const unsigned CSR = W >> 20;
-  if (!P.Zihpm || R1 != 0 || !(F & opcode::CSRSetClearBit) ||
-      !hpmCounter(CSR, A))
+  const unsigned CSR = W >> opcode::CSRShift;
+  if (R1 != 0 || !(F & opcode::CSRSetClearBit))
     return false;
-  S.emitIntrinsic(Intrinsic::RISCVHPMRead, Rd ? S.reg(Rd) : S.makeTemp(S.Width),
+  Intrinsic Id;
+  if (P.Zihpm && hpmCounter(CSR, A))
+    Id = Intrinsic::RISCVHPMRead;
+  else if (P.hasZicsr() && machineID(CSR, A))
+    Id = Intrinsic::RISCVMachineIDRead;
+  else
+    return false;
+  S.emitIntrinsic(Id, Rd ? S.reg(Rd) : S.makeTemp(S.Width),
                   {NdVar::scalar(CSR, sizeof(uint16_t))});
   return true;
 }

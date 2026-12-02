@@ -18,6 +18,7 @@
 #include "neverd/backend/IntegerMemorySource.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
 #include "neverd/backend/PowerPC/PowerPCFloatingSource.h"
+#include "neverd/backend/PowerPC/PowerPCVMXBuiltin.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
@@ -187,14 +188,13 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     case ppc::VMXOperation::Nor:
       Result = Builder.CreateNot(Builder.CreateOr(Left, Right));
       break;
-      // A generic vector compare can select VSX on a POWER8 compilation target.
-      // These VMX operations also run when only AltiVec is enabled.
-#define NEVERD_PPC_VMX_CARRY(Op, Name)                                         \
-  case ppc::VMXOperation::Op:                                                  \
-    Result = Builder.CreateIntrinsic(                                          \
-        Lanes, llvm::Intrinsic::ppc_altivec_##Name, {Left, Right});            \
-    break;
-#include "neverd/backend/PowerPC/PowerPCVMXCarry.def"
+    case ppc::VMXOperation::UAvg:
+    case ppc::VMXOperation::SAvg:
+    case ppc::VMXOperation::AddCarry:
+    case ppc::VMXOperation::SubCarry:
+      Result = Builder.CreateIntrinsic(Lanes, ppc::vmxBuiltin(IC).LLVMId,
+                                       {Left, Right});
+      break;
     }
     return Builder.CreateBitCast(Result, sizeToType(Op.Output.Size));
   }
@@ -259,18 +259,20 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
              llvm::ConstantAsMetadata::get(Builder.getInt32(Selector))}));
     return Builder.CreateBitCast(Call, Builder.getIntNTy(Op.Output.Size * 8));
   }
-  if (IC == I::RISCVHPMRead) {
+  if (IC == I::RISCVHPMRead || IC == I::RISCVMachineIDRead) {
     const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;
     if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
-        Op.Inputs[1].Size != sizeof(uint16_t) ||
-        !riscv::hpmCounter(Op.Inputs[1].ConstVal, TargetArch) ||
-        Op.Output.Size != Bytes)
+        Op.Inputs[1].Size != sizeof(uint16_t) || Op.Output.Size != Bytes)
       return refuseUnhandled();
-    auto *CSR = Builder.getInt16(Op.Inputs[1].ConstVal);
+    const uint64_t Number = Op.Inputs[1].ConstVal;
+    if (IC == I::RISCVHPMRead ? !riscv::hpmCounter(Number, TargetArch)
+                              : !riscv::machineID(Number, TargetArch))
+      return refuseUnhandled();
+    auto *CSR = Builder.getInt16(Number);
     auto *Ty = llvm::FunctionType::get(Builder.getIntNTy(Bytes * 8),
                                        {CSR->getType()}, false);
-    return Builder.CreateCall(llvm::InlineAsm::get(Ty, riscv::HPMReadAsm,
-                                                   riscv::HPMReadConstraints,
+    return Builder.CreateCall(llvm::InlineAsm::get(Ty, riscv::CSRReadAsm,
+                                                   riscv::CSRReadConstraints,
                                                    true),
                               {CSR});
   }

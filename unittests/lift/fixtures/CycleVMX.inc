@@ -21,6 +21,19 @@ constexpr uint32_t FirstHPMHigh = 0xc83025f3;  // csrr a1,hpmcounter3h
 constexpr uint32_t LastHPM = 0xc1f02573;       // csrr a0,hpmcounter31
 constexpr uint32_t LastHPMHigh = 0xc9f02673;   // csrr a2,hpmcounter31h
 constexpr uint32_t FirstHPMAgain = 0xc8302673; // csrr a2,hpmcounter3h
+// csrr a0,CSR and csrr zero,CSR from the assembler.
+struct MachineID {
+  uint32_t Word, Discard;
+  unsigned CSR;
+  bool IsWord = false;
+};
+constexpr MachineID MachineIDs[] = {
+    {0xf1102573, 0xf1102073, 0xf11, true}, // mvendorid
+    {0xf1202573, 0xf1202073, 0xf12},       // marchid
+    {0xf1302573, 0xf1302073, 0xf13},       // mimpid
+    {0xf1402573, 0xf1402073, 0xf14},       // mhartid
+    {0xf1502573, 0xf1502073, 0xf15},       // mconfigptr
+};
 constexpr unsigned CSRBit = 20;
 constexpr uint32_t HPMDiscard = 0xc0302073; // csrr zero,hpmcounter3
 constexpr uint32_t Other[] = {
@@ -30,6 +43,12 @@ constexpr uint32_t Other[] = {
     0xc0053073, // csrrc zero,cycle,a0 (attempted write)
     0xc000e573, // csrrsi a0,cycle,1 (attempted write)
     0xc00ff073, // csrrci zero,cycle,31 (attempted write)
+    0xf1101573, // csrrw a0,mvendorid,zero (attempted write)
+    0xf1205073, // csrrwi zero,marchid,0
+    0xf1312073, // csrrs zero,mimpid,sp
+    0xf140f573, // csrrci a0,mhartid,1
+    0x30102573, // csrr a0,misa (separate, writable machine CSR)
+    0xf1602573, // next CSR is outside the machine information group
     0xc2002573, // adjacent unassigned CSR
     0xca002573, // adjacent unassigned upper-half CSR
     0xc0301573, // csrrw a0,hpmcounter3,zero
@@ -45,7 +64,18 @@ constexpr uint32_t ReplaceHigh = 0x00100593; // li a1,1
 } // namespace cycle_fixture
 
 namespace vmx_fixture {
-enum class Operation { Add, Sub, AddCarry, SubCarry, UMin, UMax, SMin, SMax };
+enum class Operation {
+  Add,
+  Sub,
+  AddCarry,
+  SubCarry,
+  UMin,
+  UMax,
+  SMin,
+  SMax,
+  UAvg,
+  SAvg
+};
 struct VectorBinary {
   uint32_t Word;
   unsigned Dst, A, B, LaneBytes;
@@ -95,6 +125,12 @@ constexpr VectorBinary Operations[] = {
     {0x104310c2, 2, 3, 2, 8, Operation::UMax},        // vmaxud v2,v3,v2
     {0x104313c2, 2, 3, 2, 8, Operation::SMin},        // vminsd v2,v3,v2
     {0x104311c2, 2, 3, 2, 8, Operation::SMax},        // vmaxsd v2,v3,v2
+    {0x10431402, 2, 3, 2, 1, Operation::UAvg},        // vavgub v2,v3,v2
+    {0x10431442, 2, 3, 2, 2, Operation::UAvg},        // vavguh v2,v3,v2
+    {0x10431482, 2, 3, 2, 4, Operation::UAvg},        // vavguw v2,v3,v2
+    {0x10431502, 2, 3, 2, 1, Operation::SAvg},        // vavgsb v2,v3,v2
+    {0x10431542, 2, 3, 2, 2, Operation::SAvg},        // vavgsh v2,v3,v2
+    {0x10431582, 2, 3, 2, 4, Operation::SAvg},        // vavgsw v2,v3,v2
     {0x13fffa82, 31, 31, 31, 4, Operation::UMin},     // vminuw v31,v31,v31
 };
 // Expected byte for v3=0xcc and v2=0xaa. All forms write v2.

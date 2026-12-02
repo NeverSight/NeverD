@@ -26,9 +26,13 @@ def counter_instruction(name, rd, form=None):
     return f"{form} {rd},{name.removeprefix('rd')},{CSR_READ_SOURCES[form]}"
 
 
-def signed_extreme(select, bits):
+def signed_lanes(operation, bits):
     sign = 1 << (bits - 1)
-    return lambda a, b: select((a ^ sign) - sign, (b ^ sign) - sign)
+    return lambda a, b: operation((a ^ sign) - sign, (b ^ sign) - sign)
+
+
+def rounded_average(a, b):
+    return (a + b + 1) // 2
 
 
 VMX_TYPES = {
@@ -43,12 +47,12 @@ VMX_TYPES = {
     "vmaxub": ("unsigned char", 1, "__builtin_elementwise_max(a, b)", max),
     "vmaxuh": ("unsigned short", 2, "__builtin_elementwise_max(a, b)", max),
     "vmaxuw": ("unsigned int", 4, "__builtin_elementwise_max(a, b)", max),
-    "vminsb": ("signed char", 1, "__builtin_elementwise_min(a, b)", signed_extreme(min, 8)),
-    "vminsh": ("short", 2, "__builtin_elementwise_min(a, b)", signed_extreme(min, 16)),
-    "vminsw": ("int", 4, "__builtin_elementwise_min(a, b)", signed_extreme(min, 32)),
-    "vmaxsb": ("signed char", 1, "__builtin_elementwise_max(a, b)", signed_extreme(max, 8)),
-    "vmaxsh": ("short", 2, "__builtin_elementwise_max(a, b)", signed_extreme(max, 16)),
-    "vmaxsw": ("int", 4, "__builtin_elementwise_max(a, b)", signed_extreme(max, 32)),
+    "vminsb": ("signed char", 1, "__builtin_elementwise_min(a, b)", signed_lanes(min, 8)),
+    "vminsh": ("short", 2, "__builtin_elementwise_min(a, b)", signed_lanes(min, 16)),
+    "vminsw": ("int", 4, "__builtin_elementwise_min(a, b)", signed_lanes(min, 32)),
+    "vmaxsb": ("signed char", 1, "__builtin_elementwise_max(a, b)", signed_lanes(max, 8)),
+    "vmaxsh": ("short", 2, "__builtin_elementwise_max(a, b)", signed_lanes(max, 16)),
+    "vmaxsw": ("int", 4, "__builtin_elementwise_max(a, b)", signed_lanes(max, 32)),
     "vaddubm": ("unsigned char", 1, "a + b", operator.add),
     "vadduhm": ("unsigned short", 2, "a + b", operator.add),
     "vadduwm": ("unsigned int", 4, "a + b", operator.add),
@@ -59,8 +63,14 @@ VMX_TYPES = {
     "vsubudm": ("unsigned long long", 8, "a - b", operator.sub),
     "vminud": ("unsigned long long", 8, None, min),
     "vmaxud": ("unsigned long long", 8, None, max),
-    "vminsd": ("long long", 8, None, signed_extreme(min, 64)),
-    "vmaxsd": ("long long", 8, None, signed_extreme(max, 64)),
+    "vminsd": ("long long", 8, None, signed_lanes(min, 64)),
+    "vmaxsd": ("long long", 8, None, signed_lanes(max, 64)),
+    "vavgub": ("unsigned char", 1, "__builtin_altivec_vavgub(a, b)", rounded_average),
+    "vavgsb": ("signed char", 1, "__builtin_altivec_vavgsb(a, b)", signed_lanes(rounded_average, 8)),
+    "vavguh": ("unsigned short", 2, "__builtin_altivec_vavguh(a, b)", rounded_average),
+    "vavgsh": ("short", 2, "__builtin_altivec_vavgsh(a, b)", signed_lanes(rounded_average, 16)),
+    "vavguw": ("unsigned int", 4, "__builtin_altivec_vavguw(a, b)", rounded_average),
+    "vavgsw": ("int", 4, "__builtin_altivec_vavgsw(a, b)", signed_lanes(rounded_average, 32)),
     "vaddcuw": ("unsigned int", 4, "__builtin_altivec_vaddcuw(a, b)", lambda a, b: (a + b) >> 32),
     "vsubcuw": ("unsigned int", 4, "__builtin_altivec_vsubcuw(a, b)", operator.ge),
 }
@@ -348,14 +358,14 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
     print(f"{target} original executed", flush=True)
     for route in ("highc", "llvmc", "llvm"):
         output = project(args, work, original, route)
-        # XL and GCC compatibility modes disagree on the C type of a vector
-        # comparison. A word carry must remain a vector in both dialects.
-        carry_c = name in ("vaddcuw", "vsubcuw") and route != "llvm"
+        # The native C builtins must accept the emitted lane types in both
+        # AltiVec dialects, including when implicit vector conversions are off.
+        native_c = route != "llvm" and (name.startswith("vavg") or name in ("vaddcuw", "vsubcuw"))
         for optimization in ("-O0", "-O2"):
             rebuild_flags = flags
-            if carry_c:
+            if native_c:
                 dialect = "xl" if optimization == "-O0" else "gcc"
-                rebuild_flags = [*flags, "-faltivec-src-compat=" + dialect]
+                rebuild_flags = [*flags, "-faltivec-src-compat=" + dialect, "-flax-vector-conversions=none"]
             rebuilt = work / f"{route}{optimization}.elf"
             compile_elf(args, work, profile, output, rebuilt, "check", optimization, [obj], rebuild_flags)
             execute(rebuilt)

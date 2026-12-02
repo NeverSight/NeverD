@@ -20,6 +20,8 @@ struct RISCVProfile {
 #define NEVERD_RISCV_EXTENSION(Member, ...) bool Member = false;
 #include "neverd/lift/RISCV/RISCVExtensions.def"
 
+  bool impliesZicsr() const { return SingleFloat || Zicntr || Zihpm; }
+  bool hasZicsr() const { return Zicsr || impliesZicsr(); }
   bool hasCompressed() const { return Compressed || Zca; }
 };
 

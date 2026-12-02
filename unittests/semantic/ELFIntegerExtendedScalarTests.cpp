@@ -492,6 +492,63 @@ TEST(RISCVCounter, HPMUsesTheSelectedPlatformSourceOncePerRead) {
   }
 }
 
+TEST(RISCVCSR, MachineIDsObserveOneAccessibleValueAtXLEN) {
+  for (Arch A :
+       {Arch::RISCV32, Arch::RISCV64, Arch::RISCV32D, Arch::RISCV64D}) {
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = isRISCV64(A) ? Bitness::Bits64 : Bitness::Bits32;
+    Img.RISCV.Zicsr = true;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    NdOpEmulator Emu(Img);
+    unsigned Reads = 0;
+    for (const auto &ID : cycle_fixture::MachineIDs) {
+      for (uint32_t Word : {ID.Word, ID.Discard}) {
+        uint8_t Code[4];
+        llvm::support::endian::write32le(Code, Word);
+        DecodedInsn Insn;
+        ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, Insn), 4);
+        std::vector<LowOp> Ops;
+        ASSERT_NO_THROW(D.liftToLow(Insn, Ops));
+        ASSERT_EQ(Ops.size(), 1u);
+        const LowOp &Op = Ops.front();
+        const uint64_t Value = UINT64_C(0xabcdef0183450000) + ID.CSR;
+        bool Accessible = true;
+        Emu.setRISCVMachineIDReader(
+            [&](unsigned CSR) -> std::optional<uint64_t> {
+              EXPECT_EQ(CSR, ID.CSR);
+              ++Reads;
+              return Accessible ? std::optional(Value) : std::nullopt;
+            });
+        const unsigned Before = Reads;
+        LowOp Bad = Op;
+        Bad.Inputs[1].Offset |= UINT64_C(1) << 32;
+        EXPECT_FALSE(Emu.step(Bad));
+        Bad = Op;
+        Bad.Inputs[1].Offset = cycle_fixture::FirstHPM >> cycle_fixture::CSRBit;
+        EXPECT_FALSE(Emu.step(Bad));
+        EXPECT_EQ(Reads, Before);
+        ASSERT_TRUE(Emu.step(Op));
+        EXPECT_EQ(Reads, Before + 1);
+        if (Word == ID.Word) {
+          const bool WordResult = isRISCV32(A) || ID.IsWord;
+          EXPECT_EQ(Emu.getRegister(integerreg::gpr(10)),
+                    WordResult ? uint32_t(Value) : Value);
+        }
+        Accessible = false;
+        Emu.setRegister(integerreg::gpr(10), 7);
+        EXPECT_FALSE(Emu.step(Op));
+        EXPECT_EQ(Reads, Before + 2);
+        EXPECT_EQ(Emu.getRegister(integerreg::gpr(10)), 7u);
+        EXPECT_EQ(Emu.getRegister(integerreg::gpr(0)).value_or(0), 0u);
+        Emu.setRISCVMachineIDReader({});
+        EXPECT_FALSE(Emu.step(Op));
+      }
+    }
+  }
+}
+
 TEST(RISCVCounter, FloatingStatusAndCountersHaveIndependentState) {
   for (Arch A : {Arch::RISCV32D, Arch::RISCV64D}) {
     BinaryImage Img;
@@ -635,6 +692,20 @@ TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
       const bool Subtract = Form.Op == Op::Sub || Form.Op == Op::SubCarry;
       const bool CarryOnly = Form.Op == Op::AddCarry || Form.Op == Op::SubCarry;
       for (unsigned Lane = 0; Lane < Left.size(); Lane += Form.LaneBytes) {
+        if (Form.Op == Op::SAvg || Form.Op == Op::UAvg) {
+          auto Value = [&](const std::vector<uint8_t> &V) -> int64_t {
+            uint64_t Bits = 0;
+            for (unsigned I = 0; I != Form.LaneBytes; ++I)
+              Bits |= uint64_t(V[Lane + I]) << (8 * I);
+            return Form.Op == Op::SAvg
+                       ? llvm::SignExtend64(Bits, 8 * Form.LaneBytes)
+                       : static_cast<int64_t>(Bits);
+          };
+          const uint64_t Average = (Value(Left) + Value(Right) + 1) >> 1;
+          for (unsigned I = 0; I != Form.LaneBytes; ++I)
+            Expected[Lane + I] = Average >> (8 * I);
+          continue;
+        }
         const bool Signed = Form.Op == Op::SMin || Form.Op == Op::SMax;
         if (Signed || Form.Op == Op::UMin || Form.Op == Op::UMax) {
           // The emulator stores wide registers least-significant byte first.
