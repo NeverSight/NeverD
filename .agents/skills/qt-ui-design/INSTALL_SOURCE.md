@@ -70,4 +70,7 @@ end of the view's row, and that a less exact mode starts off, came the same
 night from the user's look at that window. The rule in section 1.7 that every region that folds folds back from
 the same gutter marker as the code's blocks, and its checklist item, came on
 2026-12-02 from the declarations of the pseudocode window, which opened on a
-click and had no way back with the mouse.
+click and had no way back with the mouse. The rule in section 1.7 that a tool button that is on, pressed or holding
+its menu open takes a neutral gray a step beyond the hover gray, and its
+checklist item, came on 2026-12-02 from the user's look at the pseudocode
+window's Fast toggle and Optimization menu in the selection blue.
