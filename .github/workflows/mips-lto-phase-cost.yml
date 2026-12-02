@@ -83,12 +83,12 @@ jobs:
           cmake --build linker --parallel 4 --target lld
           "linker/bin/ld.lld" --version | tee linker/version.txt
           grep -F "$LLVM_CANDIDATE" linker/version.txt
-      - name: Compare stable and exchanged physical paths with separate LLVM traces
+      - name: Compare both LLDs with bitcode from their native fork frontends
         run: |
-          python .github/scripts/mips-lto-phases/trace.py --baseline old/ld.lld \
+          python .github/scripts/mips-lto-phases/producers.py --baseline old/ld.lld \
             --candidate linker/bin/ld.lld --output results
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: mips-lto-phases-linux
+          name: mips-lto-producers-linux
           path: results/*.json
           if-no-files-found: error
