@@ -7,6 +7,7 @@
 /// Workbench building blocks that need no worker.
 //===----------------------------------------------------------------------===//
 
+#include "../Config.h"
 #include "ActionRegistry.h"
 #include "Address.h"
 #include "AddressSpace.h"
@@ -321,6 +322,53 @@ private slots:
     QCOMPARE(navigation.takeFirst().front().toULongLong(),
              0xffff800012340004ULL);
     dialog->close();
+  }
+
+  void computedStringsRowStandsApartAndActsWhereItCan() {
+    Session session(QString{});
+    AddressSpace space;
+    ChooserView view(session, space, ChooserKind::ComputedStrings);
+    view.resize(900, 360);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *scan = view.findChild<QPushButton *>("computedStringsScan");
+    auto *status = view.findChild<QLabel *>("computedStringsStatus");
+    auto *details = view.findChild<QPushButton *>("computedStringsDetails");
+    QVERIFY(scan && status && details);
+    // The scan is what the view is for and wears the accent; what it reports
+    // is a status line, quieter than the commands.
+    QVERIFY(scan->property("mainAction").toBool());
+    QVERIFY(status->property("statusLine").toBool());
+    // No face touches the tabs above, the headings below, another face or
+    // the text beside it; Conditions… closes the row.
+    const auto margins =
+        ::neverd::limits::gui_config::kChooserViewCommandRowMargins;
+    const int gap =
+        ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing;
+    const auto inView = [&view](const QWidget *widget) {
+      return QRect(widget->mapTo(&view, QPoint()), widget->size());
+    };
+    const QRect scanRect = inView(scan), statusRect = inView(status),
+                detailsRect = inView(details);
+    QCOMPARE(scanRect.left(), margins.left());
+    QVERIFY(scanRect.top() >= margins.top());
+    QCOMPARE(statusRect.left() - scanRect.right() - 1, gap);
+    QCOMPARE(detailsRect.left() - statusRect.right() - 1, gap);
+    QCOMPARE(view.width() - detailsRect.right() - 1, margins.right());
+    QVERIFY(inView(view.table()).top() - scanRect.bottom() - 1 >=
+            margins.bottom());
+    // Conditions… describes the chosen row: faint until one is chosen, and
+    // again once new rows replace it.
+    QVERIFY(!details->isEnabled());
+    view.model().setLocalRows({QJsonObject{{"address", "0x401000"},
+                                           {"instruction", "0x401000"},
+                                           {"status", "conditional"},
+                                           {"text", "foo"}}});
+    QVERIFY(!details->isEnabled());
+    view.table()->setCurrentIndex(view.model().index(0, 0));
+    QVERIFY(details->isEnabled());
+    view.model().setLocalRows({});
+    QVERIFY(!details->isEnabled());
   }
 
   void modelessBrowsersDetachBeforeTheirNativeOwnerChanges_data() {

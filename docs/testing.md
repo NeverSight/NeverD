@@ -24758,8 +24758,12 @@ The replacement catalogue starts its rows, counters and ordering anew while
 rejecting the previous generation's page token.
 `WorkbenchUnitTests.computedStringDetailsRetainConditionsAndNavigate` checks
 full escaped text and the initializer link, including addresses above 2^53.
+`WorkbenchUnitTests.computedStringsRowStandsApartAndActsWhereItCan` checks the
+command row's inset and group spacing, the scan's accent, the report's status
+color, and that Conditions… waits for a chosen row and again after new rows.
 `WorkbenchTests.computedStringsScanPausesAndFiltersInReplica` checks pause,
-resume, filtered pages, independent owner-worker reads and global cancellation.
+resume, filtered pages, independent owner-worker reads, the finished scan's
+button and global cancellation.
 `NeverDWorkerUnsizedListing` uses a legacy disassembly provider with 65665
 instructions to verify that listing decoding reaches the terminal return and
 retains its unsized function owner beyond the former 65536-instruction cutoff.

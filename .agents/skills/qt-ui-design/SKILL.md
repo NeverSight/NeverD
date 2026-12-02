@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.22"
+  version: "1.23"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Section 1.7: every list shows each row's icon in its first column, the icon of what the row is or else the list's own; keep icon accents out of violet and lavender; a tool button that is on, pressed or holding its menu open takes a neutral gray a step beyond the hover gray"
+  changelog: "Section 1.7: a row of commands inside a view is that view's toolbar, with margins and spacing of its own (a nested layout inherits a zero spacing and has no margins): the main action first in the accent with its report beside it, commands on the selection at the end, faint until something is chosen"
 ---
 # Qt UI Design
 
@@ -258,6 +258,8 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - In a row of many commands, let each take its natural width and let the row wrap, a group whole. A grid that stretches a row of commands to its columns scatters them and hides the grouping; a row that cannot wrap is clipped by a long translation or a narrow window.
 - One command, or a small block of them, at the foot of a list may span the list. It reads as the list's foot, as a footer button does; cut down to its label it leaves the pane looking empty. Leave such a layout as its window has it.
 - Keyboard order follows the visual order.
+- A row of commands at the top of a view, such as a docked list, is that view's toolbar. Inset it as the view's other rows are inset. Put the main action first, in the accent, with what it reports beside it as a status line in the quieter text color, and put the commands that act on the selection at the row's end, faint until something is chosen. A button whose task has finished names that task again, faint; it does not offer to continue what has ended.
+- Give such a row a widget and a layout of its own, with margins and spacing set explicitly. A layout added inside another inherits that layout's spacing and has no margins: in a view that stacks its parts with no spacing, the row's buttons meet face to face, its text touches them, and they touch the tabs above and the headings below. Two plates of nearly one gray that meet read as one two-toned block, and the user calls the colors ugly.
 - Flat (borderless) commands suit a row that has icons or stands on a band of its own. Text-only flat commands read as labels; keep their faces until they have icons.
 
 **Gutters, dividers and alignment.**
@@ -502,6 +504,7 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Command load: does the window show only the commands that can apply in its current mode, one accent on its main action, and its commands in groups by what they act on, a group wrapping whole?
 - [ ] Return key: does Return press the focused button, run the main action only from that action's own inputs, and start nothing from a filter, a table or a child window's default?
 - [ ] Seams: does any control touch a divider or the next pane, is any divider wider than a hairline painted whole, and do adjacent panes' first rows share a line?
+- [ ] View rows: does every row of commands inside a view have margins and spacing of its own, not a zero inherited from the view's stack; does its main action wear the accent with its report beside it; and do the commands on the selection stand at the end, faint until something is chosen?
 - [ ] Every window: is each window, pane, menu and prompt of the application in an inventory taken from its code, captured at the user's font and theme, and looked at; which were not?
 - [ ] Default at open: for each window, which button is the default as it first shows, and should Return press it from a field or a list? Does Return in every field and list of a window without a default start nothing?
 - [ ] One accent per window: does every window with buttons show exactly one in the accent, chosen where the window is built, and is each exception on a list with its reason?

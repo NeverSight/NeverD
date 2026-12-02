@@ -533,9 +533,11 @@ The worker retains the complete catalogue and filters/sorts its pages. Failed
 or incomplete functions remain diagnostic rows, and newly discovered function
 entries are included until the inventory stops growing. Finishing the scan
 means every known function was attempted, not that every string or semantic
-effect was recovered.
+effect was recovered; the button then reads **Scan all functions** again and
+stays unavailable until the analysis changes.
 
-**Conditions…** shows the full text and bytes, required block-entry memory and
+**Conditions…**, at the end of the row, is available once a row is chosen. It
+shows that row's full text and bytes, required block-entry memory and
 register values, and links to initializers, the block, observation and data.
 “Observed after” can follow the last store in the supported instruction suffix.
 These observations do not modify the image's literal strings or turn into

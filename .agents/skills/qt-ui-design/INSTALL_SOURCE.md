@@ -78,4 +78,8 @@ each row's icon in its first column, and its checklist item, came on
 2026-12-02 from the user's look at Segments, Names and Strings beside
 Functions. The rule that no icon accent is violet or lavender, and the extension of
 row icons to every list, came the same day from the user's looks at the
-pseudocode tab's braces and at the remaining lists.
+pseudocode tab's braces and at the remaining lists. The rules in section 1.7
+that a row of commands inside a view is that view's toolbar and keeps
+margins and spacing of its own, and their checklist item, came the same day
+from the user's look at Computed strings' row, whose buttons met face to
+face.

@@ -124,6 +124,14 @@ inline constexpr int kSetTypeDialogCompletedWidthMaxArgument1 = 320;
 /// A list's filter keeps clear of the scroll bar above it, whose slider is
 /// nearly the field's gray, and lines up with the status line below.
 inline constexpr QMargins kChooserViewFilterMargins{6, 4, 6, 0};
+/// A row of commands above a list, as Computed strings' scan, keeps the
+/// views' inset on every side: no button touches the tabs above or the
+/// headings below, and the first one starts where the headings' text does.
+inline constexpr QMargins kChooserViewCommandRowMargins{6, 6, 6, 6};
+/// Between that row's groups, which act on different things (the scan and
+/// what it reports, the chosen row's conditions): a step apart, so neither
+/// two button faces nor a face and the text beside it meet.
+inline constexpr int kChooserViewCommandGroupSpacing = 12;
 
 // tools/neverd-gui/app/CodeView.cpp
 inline constexpr int kCodeViewMargin = 6;

@@ -731,6 +731,8 @@ private slots:
     QTRY_VERIFY(ownerAnswered);
     scan->click();
     QTRY_VERIFY_WITH_TIMEOUT(!scan->isEnabled(), NativeOpenTimeoutMs);
+    // A finished scan has nothing to continue; the faint button names it.
+    QCOMPARE(scan->text(), QStringLiteral("Scan all functions"));
     view.model().setFilter({});
     QTRY_COMPARE(view.model().total(), 4);
     QTRY_VERIFY(!view.model().loading());

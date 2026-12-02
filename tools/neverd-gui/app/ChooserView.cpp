@@ -4,6 +4,7 @@
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
 #include "AnalysisProgress.h"
+#include "DialogReturnKey.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "KeepTranslated.h"
@@ -864,18 +865,33 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
   if (kind == ChooserKind::ComputedStrings) {
-    auto *controls = new QHBoxLayout;
-    scanButton_ = new QPushButton(tr("Scan all functions"), this);
+    // The scan is what the view is for: it leads the row in the accent, and
+    // what it has done stands beside it in the status lines' quieter color.
+    // Conditions…, which acts on the chosen row, stands apart at the end.
+    // The row keeps the views' inset and its groups a step apart, so no
+    // button touches the tabs, the headings or another button.
+    auto *bar = new QWidget(this);
+    bar->setObjectName(QStringLiteral("computedStringsBar"));
+    auto *controls = new QHBoxLayout(bar);
+    controls->setContentsMargins(
+        ::neverd::limits::gui_config::kChooserViewCommandRowMargins);
+    controls->setSpacing(
+        ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing);
+    scanButton_ = new QPushButton(tr("Scan all functions"), bar);
     scanButton_->setObjectName(QStringLiteral("computedStringsScan"));
-    auto *details = new QPushButton(tr("Conditions…"), this);
-    details->setObjectName(QStringLiteral("computedStringsDetails"));
+    showAsMainAction(*scanButton_);
     scanStatus_ =
-        new QLabel(tr("Conditional text computed by instructions"), this);
+        new QLabel(tr("Conditional text computed by instructions"), bar);
+    scanStatus_->setObjectName(QStringLiteral("computedStringsStatus"));
+    scanStatus_->setProperty("statusLine", true);
     scanStatus_->setWordWrap(true);
+    detailsButton_ = new QPushButton(tr("Conditions…"), bar);
+    detailsButton_->setObjectName(QStringLiteral("computedStringsDetails"));
+    detailsButton_->setEnabled(false);
     controls->addWidget(scanButton_);
-    controls->addWidget(details);
     controls->addWidget(scanStatus_, 1);
-    layout->addLayout(controls);
+    controls->addWidget(detailsButton_);
+    layout->addWidget(bar);
     connect(scanButton_, &QPushButton::clicked, this, [this] {
       scanning_ = !scanning_;
       scanButton_->setText(scanning_ ? tr("Pause") : tr("Continue"));
@@ -884,7 +900,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
       else if (scanInFlight_)
         scanStatus_->setText(tr("Pausing after the current function…"));
     });
-    connect(details, &QPushButton::clicked, this,
+    connect(detailsButton_, &QPushButton::clicked, this,
             &ChooserView::showComputedStringDetails);
     const auto resetScan = [this] {
       ++scanSerial_;
@@ -910,6 +926,17 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     });
   }
   table_->setModel(model_);
+  if (detailsButton_) {
+    // Conditions… describes the chosen row: faint until one is chosen, and
+    // again when new rows replace it (a reset chooses none and says nothing).
+    const auto chosen = [this] {
+      detailsButton_->setEnabled(table_->currentIndex().isValid());
+    };
+    connect(table_->selectionModel(), &QItemSelectionModel::currentRowChanged,
+            this, chosen);
+    connect(model_, &QAbstractItemModel::modelReset, this, chosen);
+    connect(model_, &QAbstractItemModel::rowsRemoved, this, chosen);
+  }
   activateOnReturn(*table_);
   table_->setRootIsDecorated(false);
   table_->setUniformRowHeights(true);
@@ -1083,7 +1110,11 @@ void ChooserView::advanceComputedStrings() {
           scanStatus_->setText(scanStatus_->text() +
                                tr(" · Discovery failed: ") +
                                result.value("discovery_error").toString());
-        scanButton_->setText(scanning_ ? tr("Pause") : tr("Continue"));
+        // A finished scan leaves nothing to continue: the button names the
+        // scan again, faint, until the analysis changes.
+        scanButton_->setText(complete    ? tr("Scan all functions")
+                             : scanning_ ? tr("Pause")
+                                         : tr("Continue"));
         scanButton_->setEnabled(!complete);
         if (scanning_)
           QTimer::singleShot(0, this, &ChooserView::advanceComputedStrings);

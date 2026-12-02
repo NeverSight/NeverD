@@ -196,6 +196,7 @@ private:
   void showComputedStringDetails();
   Session &session_;
   QPushButton *scanButton_ = nullptr;
+  QPushButton *detailsButton_ = nullptr;
   QLabel *scanStatus_ = nullptr;
   QJsonObject computedScan_;
   quint64 scanSerial_ = 0;

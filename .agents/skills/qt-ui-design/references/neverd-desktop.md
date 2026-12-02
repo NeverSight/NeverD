@@ -79,6 +79,7 @@ In logical pixels, which Qt scales for the screen.
 | Between two panes of controls | 13, with a hairline in the middle | `kPaneGutter` in `ResourceLimits.h` |
 | Between panes that are surfaces | A 1-pixel line that the pointer grabs over 5 | `QSplitter::handle` in `theme.qss`; `kDockingSeparatorLineWidth`, `kDockingSeparatorGrabWidth` |
 | Binary comparison's command rows | 2 within a group, 12 between groups | `kComparisonCommandSpacing`, `kComparisonCommandGroupSpacing` |
+| A view's row of commands | 6 on every side, 12 between groups | `kChooserViewCommandRowMargins`, `kChooserViewCommandGroupSpacing` in `Config.h` |
 | Corners | 2 for fields and push buttons; 3 for tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
 | Push button | Padding 4 by 14; a dialog's buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
@@ -217,6 +218,18 @@ judge each change in the real window.
   marks them; a click goes through `setRegionFolded`). On 2026-12-02 the user
   showed that after opening the declarations by clicking their summary there
   was no way to fold them back with the mouse, and asked for the triangle.
+- Computed strings' row of commands is the view's toolbar
+  (`computedStringsBar`): Scan all functions first, in the accent
+  (`showAsMainAction`), as the command the view is for; the scan's report
+  beside it in `SecondaryText` (the `statusLine` property); Conditions… at
+  the row's end, faint until a row is chosen, since it describes the chosen
+  row. A finished scan's button reads Scan all functions again, faint, until
+  the analysis changes, where it had read a faint Continue. The row keeps
+  `kChooserViewCommandRowMargins` and `kChooserViewCommandGroupSpacing`. On
+  2026-12-02 the user found the colors of Continue and Conditions… ugly and
+  the scan's report too close to them, with no room to breathe ("Judging a
+  look"). `WorkbenchUnitTests::computedStringsRowStandsApartAndActsWhereItCan`
+  holds the spacing and the states.
 - The pseudocode window's Fast toggle (`codeFastMode`, icon `source_fast`, a
   lightning bolt in the transformation accent) sits right after the
   representation selector, and the padlock (`codeLock`) stands at the row's
@@ -561,6 +574,7 @@ count; start from these before reaching for taste.
 | Lifeless (2026-11-09) | Disabled buttons as full gray blocks | The enabled fill (1.40:1 on the dark window) kept behind a gray label | The fill must fade with the label |
 | Unattractive (2026-11-12) | Disabled buttons as hollow outlines | An outline of 1.39:1 around nothing, as loud as an enabled fill; seventeen at once | A faint plate (1.14:1), and commands that cannot apply yet stay away |
 | Too far left (2026-11-12) | A pane flush against the combo box beside it | A 6-pixel splitter handle painted whole in the fields' gray | A hairline in a 13-pixel gutter, first rows on one line |
+| Ugly colors, no room to breathe (2026-12-02) | Computed strings' Continue and Conditions… face to face, the scan's report against them | The row's layout, nested in the view's stack, inherited its spacing of 0 and had no margins: the faint plate (`#2D2E31`) met the button gray (`#3A3D41`), and both met the tabs and the headings. The loudest button, Conditions…, could not act with nothing chosen, while the scan, the view's purpose, was a faint gray | A row of its own, 6 on every side and 12 between groups: the scan first in the accent, its report beside it as a status line, Conditions… at the end, faint until a row is chosen |
 
 How loud a button that cannot act is, as the contrast of each part against
 what lies behind it, composited over each system's own surface (fetched
