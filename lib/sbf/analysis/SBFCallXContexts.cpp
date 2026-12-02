@@ -536,8 +536,12 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
   }
   const auto Translation =
       frameTranslationLimit(Program.Low.TheVersion, Program.Config);
-  return llvm::json::Object{
-      {"schema", 16},
+  llvm::json::Object Result{
+      {"schema", Report.AssumesNeverReturningSyscalls
+                     ? 19
+                     : (Report.AssumesZeroHeapWord
+                            ? 18
+                            : (Report.AssumesValidContiguousInput ? 17 : 16))},
       {"captured_addresses", std::move(Captures)},
       {"distinct_captures_prove_no_alias", false},
       {"frame_coordinates",
@@ -557,6 +561,8 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
       {"unknown_indirect_entries_are_not_closed", true},
       {"unresolved_callx_count",
        static_cast<int64_t>(Report.UnresolvedCallXSlots.size())},
+      {"scratch_flow_byte_limit",
+       static_cast<int64_t>(Program.ScratchFlowByteLimit)},
       {"entry_prefix_scratch_precision",
        Report.PrefixScratchPrecision == ScratchFlowPrecision::Exact
            ? "exact_must_facts"
@@ -622,7 +628,10 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
        static_cast<int64_t>(Report.InputDependencyVisits)},
       {"value_alternatives_limit",
        static_cast<int64_t>(kCallXContextValueAlternatives)},
-      {"specialization_root_order", "ascending_entry_slot"},
+      {"specialization_root_order",
+       Report.AssumesValidContiguousInput
+           ? "program_entry_then_ascending_entry_slot"
+           : "ascending_entry_slot"},
       {"specialization_budget_exhausted", Report.SpecializationBudgetExhausted},
       {"peak_retained_state_bytes",
        static_cast<int64_t>(Report.PeakRetainedBytes)},
@@ -630,6 +639,43 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
       {"summary_edges", std::move(Edges)},
       {"callx_sites", std::move(Sites)},
       {"contexts", std::move(Contexts)}};
+  if (Report.AssumesValidContiguousInput)
+    Result["input_precondition"] = llvm::json::Object{
+        {"kind", "validated_contiguous_solana_input"},
+        {"abi", accountABIName(Program.RuntimeAccountABI)},
+        {"entry_slot", static_cast<int64_t>(Program.Low.EntrySlot)},
+        {"input_address", addressText(kInputStart)},
+        {"validator", "validateSerializedInput"},
+        {"concrete_input_validated_by_query", false},
+        {"validation_required_before_execution", true},
+        {"ordinary_entry_calls_reseed_input", false},
+        {"input_memory_immutable", false}};
+  if (Report.AssumesValidContiguousInput && Report.AssumesZeroHeapWord)
+    Result["checked_prefix_replay"] = llvm::json::Object{
+        {"instruction_visits",
+         static_cast<int64_t>(Report.CheckedReplayInstructionVisits)},
+        {"start_limit",
+         static_cast<int64_t>(kCallXContextCheckedReplayStartLimit)},
+        {"deferred_attempts",
+         static_cast<int64_t>(Report.DeferredCheckedReplays)}};
+  if (Report.AssumesZeroHeapWord)
+    Result["heap_precondition"] = llvm::json::Object{
+        {"kind", "zero_initial_heap_word"},
+        {"entry_slot", static_cast<int64_t>(Program.Low.EntrySlot)},
+        {"address", addressText(kHeapStart)},
+        {"size_bytes", sizeof(uint64_t)},
+        {"validator", "validateZeroHeapWord"},
+        {"concrete_heap_validated_by_query", false},
+        {"validation_required_before_execution", true},
+        {"ordinary_entry_calls_reseed_heap", false},
+        {"heap_memory_immutable", false}};
+  if (Report.AssumesNeverReturningSyscalls)
+    Result["runtime_precondition"] =
+        llvm::json::Object{{"kind", "catalogued_never_syscalls_do_not_return"},
+                           {"catalogue", "SBFSyscalls.def"},
+                           {"host_runtime_validated_by_query", false},
+                           {"required_for_all_analyzed_calls", true}};
+  return Result;
 }
 
 } // namespace neverd::sbf

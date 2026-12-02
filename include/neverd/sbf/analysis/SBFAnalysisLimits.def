@@ -60,6 +60,10 @@ SBF_ANALYSIS_LIMIT(CallGraphOutputByteBudget, 67'108'864)
 // back to completed generic summaries. Generic/output exhaustion fails the
 // query atomically. These do not alter execution/export budgets.
 SBF_ANALYSIS_LIMIT(CallXContextInstructionVisitBudget, 8'388'608)
+// Stop starting optional completed-array replays after half the shared work.
+// A replay already in progress remains subject to the full query limit.
+SBF_ANALYSIS_LIMIT(CallXContextCheckedReplayStartLimit,
+                   kCallXContextInstructionVisitBudget / 2)
 SBF_ANALYSIS_LIMIT(CallXContextOutputElementBudget, 524'288)
 // Includes live solver states and cached inputs/returns/evidence. Incomplete
 // specializations are discarded on exhaustion; generic analysis must complete.

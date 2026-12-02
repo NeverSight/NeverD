@@ -79,7 +79,9 @@ else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
                                timeout=5, memory_bytes=1024**3, jobs=1,
                                retain_sources=True, compile_sources=True,
                                artifact_role='corpus-current', pending_reader='source-audit',
-                               build_metadata=None)
+                               build_metadata=None, assume_valid_contiguous_input=False,
+                               assume_zero_heap_word=False, assume_never_returning_syscalls=False,
+                               scratch_flow_bytes=None)
         workspace = self.root / 'workspace'
         counts = []
         sizes = []
@@ -136,11 +138,43 @@ else: Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(b'object'*1024)
         self.assertIn('unfinished artifact reader',second.stderr)
         self.assertEqual(report,json.loads((output/'report.json').read_text()))
 
+    def test_input_contract_applies_only_to_requested_callx_queries(self):
+        cmd, output = self.cli_command()
+        flag = '--assume-valid-contiguous-input'
+        failed = subprocess.run([*cmd, flag], capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn('include callx-contexts', failed.stderr)
+        self.assertFalse(output.exists())
+
+        cmd.insert(cmd.index('--kinds') + 1, 'callx-contexts')
+        runtime_flag = "--assume-never-returning-syscalls"
+        subprocess.run([*cmd, flag, "--assume-zero-heap-word", runtime_flag,
+                        "--scratch-flow-bytes", "8192"],
+                       check=True, capture_output=True)
+        report = json.loads((output / 'report.json').read_text())
+        self.assertEqual(report['identity']['callx_input_precondition'], 'validated_contiguous_solana_input')
+        requests = report['artifacts'][0]['requests']
+        self.assertEqual(report['identity']['callx_heap_precondition'], 'zero_initial_heap_word')
+        self.assertEqual(report['identity']['callx_runtime_precondition'],
+                         'catalogued_never_syscalls_do_not_return')
+        self.assertEqual(report['identity']['budgets']['scratch_flow_bytes'], 8192)
+        for request in requests.values():
+            self.assertIn('--scratch-flow-bytes=8192', request['command'])
+        self.assertIn('--assume-zero-heap-word', requests['callx-contexts']['command'])
+        self.assertNotIn('--assume-zero-heap-word', requests['c']['command'])
+        self.assertIn(runtime_flag, requests['callx-contexts']['command'])
+        self.assertNotIn(runtime_flag, requests['c']['command'])
+        self.assertIn(flag, requests['callx-contexts']['command'])
+        self.assertNotIn(flag, requests['c']['command'])
+
     def start_slow_cli(self, seconds):
         cmd, output = self.cli_command()
         ready = self.root/'worker-ready'
         self.worker.write_text(self.worker.read_text()+
-            f"\nimport os,time\nPath({str(ready)!r}).write_text(str(os.getpid()))\ntime.sleep({seconds})\n")
+            f"\nimport os,time\nready = Path({str(ready)!r})\n"
+            "pending = ready.with_suffix('.tmp')\n"
+            "pending.write_text(str(os.getpid()))\npending.replace(ready)\n"
+            f"time.sleep({seconds})\n")
         process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         deadline = time.monotonic()+5
         while not ready.exists():

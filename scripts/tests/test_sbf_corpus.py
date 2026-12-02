@@ -15,7 +15,7 @@ from unittest.mock import patch
 from scripts.prepare_sbf_corpus import prepare
 from scripts.run_sbf_corpus import execute, qualify, read_events, sample_process_group_usage, summarize
 from scripts.sbf_corpus_common import load_manifest, verify_artifact
-from scripts.summarize_sbf_corpus import comparable
+from scripts.summarize_sbf_corpus import comparable, make_contract_report
 
 
 class SbfCorpusTests(unittest.TestCase):
@@ -226,6 +226,45 @@ class SbfCorpusTests(unittest.TestCase):
         changed["artifacts"] = []
         with self.assertRaises(ValueError):
             comparable(report, changed)
+
+    def test_contract_comparison_counts_only_measured_sites_and_matches_samples(self):
+        counts = {"sites": 7, "with_target": 3, "with_singleton": 2, "with_target_set": 2}
+        request = {"process_state": "passed", "stages": {
+            "callx-contexts": {"state": "passed", "details": {"site_coverage": counts}}}}
+        rows = [{"name": name, "file": name + ".so", "sha256": name,
+                 "profile": {"loader": "loader-v3"}, "integrity": "passed",
+                 "requests": {"callx-contexts": copy.deepcopy(request)}} for name in ("a", "b", "c")]
+        budgets = {"jobs": 2, "timeout_seconds_per_request": 60,
+                   "sampled_rss_bytes_per_request": 8 << 30, "output_bytes": 512 << 20}
+        before = {"identity": {"manifest_sha256": "manifest", "worker_sha256": "worker",
+                               "expected_artifacts": 3, "budgets": budgets}, "artifacts": rows}
+        after = copy.deepcopy(before)
+        after["identity"]["callx_heap_precondition"] = "zero_initial_heap_word"
+        after["identity"]["callx_runtime_precondition"] = "catalogued_never_syscalls_do_not_return"
+        after["artifacts"][0]["requests"]["callx-contexts"]["process_state"] = "timeout"
+        del rows[1]["requests"]["callx-contexts"]["stages"]["callx-contexts"]["details"]
+        after["artifacts"].reverse()
+        self.assertEqual(summarize(rows)["callx_site_coverage"],
+                         {"measured_queries": 2, "sites": 14, "with_target": 6,
+                          "with_singleton": 4, "with_target_set": 4})
+        report, missing = make_contract_report(before, after, "default.json", "conditional.json")
+        self.assertIn("| 默认 | 2 | 6/14 | 1 | 3/7 |", report)
+        self.assertIn("| zero_initial_heap_word + catalogued_never_syscalls_do_not_return | 2 | 6/14 | 1 | 3/7 |", report)
+        self.assertEqual([(row[0], row[3]) for row in missing],
+                         [("a", "timeout"), ("b", "missing_site_counts")])
+        with self.assertRaisesRegex(ValueError, "analysis conditions differ"):
+            comparable(before, after)
+        runtime_only = copy.deepcopy(before)
+        runtime_only["identity"]["callx_runtime_precondition"] = (
+            "catalogued_never_syscalls_do_not_return")
+        with self.assertRaisesRegex(ValueError, "analysis conditions differ"):
+            comparable(before, runtime_only)
+        runtime_report, _ = make_contract_report(
+            before, runtime_only, "default.json", "runtime.json")
+        self.assertIn("catalogued_never_syscalls_do_not_return", runtime_report)
+        after["identity"]["worker_sha256"] = "other"
+        with self.assertRaisesRegex(ValueError, "same worker"):
+            make_contract_report(before, after, "default.json", "conditional.json")
 
 
 if __name__ == "__main__":

@@ -99,8 +99,8 @@ ScratchFlow::ScratchFlow(const SBFProgram &Program,
     if (OldCharge > Stats.RetainedByteEstimate)
       return false;
     const uint64_t WithoutOld = Stats.RetainedByteEstimate - OldCharge;
-    if (WithoutOld > kScratchFlowRetainedByteBudget ||
-        NewCharge > kScratchFlowRetainedByteBudget - WithoutOld)
+    if (WithoutOld > Program.ScratchFlowByteLimit ||
+        NewCharge > Program.ScratchFlowByteLimit - WithoutOld)
       return false;
     Stats.RetainedByteEstimate = WithoutOld + NewCharge;
     Stats.PeakRetainedByteEstimate =

@@ -237,6 +237,14 @@ struct CallXFunctionSummary {
 };
 
 struct CallXContextReport {
+  /// Every result in this report additionally requires the explicit validated
+  /// contiguous input contract at the loader entry. This never applies to an
+  /// ordinary call to that address and never makes input memory immutable.
+  bool AssumesValidContiguousInput = false;
+  bool AssumesZeroHeapWord = false;
+  /// The selected host runtime honors catalogued Never-returning syscalls.
+  /// Ordinary reports allow a user-supplied host callback to return instead.
+  bool AssumesNeverReturningSyscalls = false;
   std::vector<size_t> UnresolvedCallXSlots;
   size_t EntryPrefixCallXCount = 0;
   ScratchFlowPrecision PrefixScratchPrecision = ScratchFlowPrecision::Exact;
@@ -244,6 +252,8 @@ struct CallXContextReport {
   std::vector<CallXFunctionSummary> Summaries;
   std::vector<CallXSummaryEdge> SummaryEdges;
   size_t InstructionVisits = 0;
+  size_t CheckedReplayInstructionVisits = 0;
+  size_t DeferredCheckedReplays = 0;
   size_t SummaryCacheHits = 0;
   uint64_t PeakRetainedBytes = 0;
   bool SpecializationBudgetExhausted = false;
@@ -268,6 +278,22 @@ struct CallXContextReport {
   size_t ReturnReachabilityVisits = 0;
 };
 
+struct CallXContextOptions {
+  /// Condition the query on an entry buffer accepted by
+  /// validateSerializedInput for Program.RuntimeAccountABI. The query has no
+  /// runtime bytes to validate: callers must check each concrete input before
+  /// applying its conditional evidence. Default analysis accepts arbitrary
+  /// input bytes and makes no such assumption.
+  bool AssumeValidContiguousInput = false;
+  /// Condition only the initial word at kHeapStart on validateZeroHeapWord.
+  /// Allocator behavior and subsequent values follow ordinary guest transfers.
+  bool AssumeZeroHeapWord = false;
+  /// Condition the query on the selected host runtime never returning from
+  /// catalogued syscalls whose audited return kind is Never. A custom host
+  /// callback may violate this contract; default analysis permits that.
+  bool AssumeNeverReturningSyscalls = false;
+};
+
 /// Analyze complete recognized function CFGs with context-keyed summaries.
 /// Pre-call parameters and typed memory enter the callee; converged returns
 /// provide r0 and memory, while the canonical ABI clobbers r1-r5 and restores
@@ -277,7 +303,8 @@ struct CallXContextReport {
 /// precision loss. Generic-analysis/output exhaustion fails the whole query;
 /// no provisional target or unfinished summary is published.
 llvm::Expected<CallXContextReport>
-recoverCallXContexts(const SBFProgram &Program);
+recoverCallXContexts(const SBFProgram &Program,
+                     const CallXContextOptions &Options = {});
 
 llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
                                           const CallXContextReport &Report);
