@@ -390,7 +390,8 @@ static void machine_setup_(void) {
 """
 X86_64 = Machine(
     "x86-64", ["rdi", "rsi", "rdx", "rcx", "r8", "r9"], X86_FLAGS, X86_VECTOR,
-    wide=True, relocations=(8, 6, 7, 1), emulator=X86_EMULATOR, pushed=8)
+    wide=True, relocations=(8, 6, 7, 1), emulator=X86_EMULATOR, pushed=8,
+    floats=[("xmm%d_0" % n, "UC_X86_REG_XMM%d" % n) for n in range(8)])
 # The same machine under the convention of a PE image, which is not run.
 X86_64_PE = Machine("x86-64", ["rcx", "rdx", "r8", "r9"], X86_FLAGS,
                     X86_VECTOR, wide=True, pushed=8)
@@ -799,7 +800,7 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
                            "__neverd_require_aligned") or \
                     re.fullmatch(r"__builtin_(bit_cast|(fabs|copysign|"
                                  r"floor|ceil|round|roundeven|trunc|sqrt|fma|"
-                                 r"fmin|fmax)[fl]?|isnan)", clean) or \
+                                 r"fmin|fmax|inf|nan)[fl]?|isnan)", clean) or \
                     re.fullmatch(r"__float_(min|max)(32|64)", clean):
                 # The compiler's own functions, and those of the prelude.
                 pass
@@ -1082,25 +1083,31 @@ static uint64_t guard_ = 0x5bd1e995a3c59ac3ULL;
 uint64_t thread_block_(void) { return (uint64_t)__builtin_thread_pointer(); }
 static void reset_thread_block_(void) {}
 
-/* Calls fn(args[0..5]) with every other register the text may name set to
-   zero, as the text's own variables start; out gets rax, rdx and xmm0. */
-void native_call(void *fn, uint64_t *args, uint64_t *out);
+/* Calls fn(args[0..5]) with xmm0 to xmm7 from floats[0..7] and every other
+   register the text may name set to zero, as the text's own variables
+   start; out gets rax, rdx and xmm0. */
+void native_call(void *fn, uint64_t *args, uint64_t *out,
+                 const uint64_t *floats);
 __asm__(".text\n.globl native_call\nnative_call:\n"
         " push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n"
         " push %r15\n push %rdx\n"
+        " movq 0(%rcx),%xmm0\n movq 8(%rcx),%xmm1\n movq 16(%rcx),%xmm2\n"
+        " movq 24(%rcx),%xmm3\n movq 32(%rcx),%xmm4\n movq 40(%rcx),%xmm5\n"
+        " movq 48(%rcx),%xmm6\n movq 56(%rcx),%xmm7\n"
         " mov %rdi,%r11\n mov %rsi,%r10\n"
         " mov 0(%r10),%rdi\n mov 8(%r10),%rsi\n mov 16(%r10),%rdx\n"
         " mov 24(%r10),%rcx\n mov 32(%r10),%r8\n mov 40(%r10),%r9\n"
         " xor %eax,%eax\n xor %r10d,%r10d\n xor %ebx,%ebx\n xor %ebp,%ebp\n"
         " xor %r12d,%r12d\n xor %r13d,%r13d\n xor %r14d,%r14d\n"
-        " xor %r15d,%r15d\n pxor %xmm0,%xmm0\n pxor %xmm1,%xmm1\n"
+        " xor %r15d,%r15d\n"
         " call *%r11\n"
         " mov (%rsp),%rcx\n mov %rax,0(%rcx)\n mov %rdx,8(%rcx)\n"
         " movq %xmm0,16(%rcx)\n"
         " pop %rdx\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n"
         " pop %rbx\n ret\n");
 static void machine_call(uint64_t target, uint64_t *args, uint64_t *out) {
-  native_call((void *)target, args, out);
+  static const uint64_t none[8];
+  native_call((void *)target, args, out, passes_floats_ ? float_args_ : none);
 }
 #else
 /* What the image's code and the text both use lies at the same addresses
@@ -1191,8 +1198,11 @@ static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
 #if FLOAT_REGISTERS
   {
     static const int float_arguments_[] = {@FLOAT_ARGUMENTS@};
-    for (int i = 0; i < FLOAT_REGISTERS && passes_floats_; i++)
-      uc_reg_write(uc_, float_arguments_[i], &float_args_[i]);
+    /* As wide as a vector register: a narrower one takes the low word. */
+    for (int i = 0; i < FLOAT_REGISTERS && passes_floats_; i++) {
+      const uint64_t lanes[2] = {float_args_[i], 0};
+      uc_reg_write(uc_, float_arguments_[i], lanes);
+    }
   }
 #endif
   used_from_ = stack_before_ = sp;
@@ -1712,7 +1722,9 @@ static void run_side(void *given) {
           siglongjmp(env_, 1);
         }
 #else
+        passes_floats_ = 1;
         machine_call(BASE_ + table_[fn].addr, args, out);
+        passes_floats_ = 0;
 #endif
         rec.result = out[0];
         rec.other = out[2];
@@ -2228,7 +2240,7 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
                     for n in range(machine.stack))]
                  if machine.stack else []) +
                 (["float_args_"] if machine.floats else []))),
-            ("FLOATS", str(len(machine.floats) if emulator else 0)),
+            ("FLOATS", str(len(machine.floats))),
             ("FLOAT_ARGUMENTS", ", ".join(machine.float_registers) or "0"),
             ("MACHINE", machine.emulator or ""),
             ("RELATIVE", str(machine.relocations[0])),

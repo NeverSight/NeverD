@@ -16344,9 +16344,10 @@ rewrite does not cover are counted by reason and not run: vector code, and
 floating code on a machine whose floating arguments the run does not pass,
 strings, arguments on the stack where the text does not list them,
 intrinsics other than the check of an alignment, variadic functions and
-callers of functions the text leaves out. On AArch64, ARM and RISC-V the
-floating registers the text types are run: both sides are passed the same
-pseudo-random doubles in the first eight floating argument registers, small
+callers of functions the text leaves out. On x86-64, AArch64, ARM and
+RISC-V the floating registers the text types are run: both sides are passed
+the same pseudo-random doubles in the first eight floating argument
+registers, natively in `xmm0` to `xmm7`, small
 numbers and halves, zeros of both signs, numbers too large for an integer,
 infinities and NaNs; the text reads each as its heading types it, a RISC-V
 float that is not boxed as a NaN as the machine does; and a floating result
