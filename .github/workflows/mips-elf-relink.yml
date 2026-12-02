@@ -164,6 +164,11 @@ jobs:
           python scripts/check_mips_relink_board.py build --root products/board-copy \
             --neverd build-check/bin/neverd$suffix --clang build-tools/bin/clang$suffix \
             --lld build-tools/bin/ld.lld$suffix
+          for lto in full thin; do
+            python scripts/check_mips_relink_board.py build --lto "$lto" --gp64-o32 --root "products/board-$lto" \
+              --neverd build-check/bin/neverd$suffix --clang build-tools/bin/clang$suffix \
+              --lld build-tools/bin/ld.lld$suffix
+          done
           python scripts/check_mips_relink_static_pie.py build --second-updates --root products/static-pie \
             --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
           python scripts/check_mips_relink_static_pie.py build --second-updates --root products/static-pie-archive \
@@ -316,6 +321,9 @@ jobs:
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
             /usr/bin/python3 scripts/check_mips_relink_board.py execute --root "$dir/board-copy"
+            for lto in full thin; do
+              /usr/bin/python3 scripts/check_mips_relink_board.py execute --gp64-o32 --root "$dir/board-$lto"
+            done
             /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/static-pie"
             /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/static-pie-archive"
             for release in r23 r24; do
@@ -363,6 +371,8 @@ jobs:
             products/*/from-r*-cxx/typed-cxx/*/second-execution.json
             products/*/entry-stack-execution.json
             products/*/board-copy/execution.json
+            products/*/board-full/execution.json
+            products/*/board-thin/execution.json
             products/*/static-pie/execution.json
             products/*/static-pie-archive/execution.json
             products/*/lto-archives/execution.json

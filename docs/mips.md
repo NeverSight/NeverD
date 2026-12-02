@@ -270,6 +270,12 @@ When the selected function itself uses Full LTO or ThinLTO, run the fork's
 ELF object and generate the replacement the same way. Use the corrected
 fork linker for this step on n32 as well.
 
+For freestanding n32, Clang writes the same `mips64-unknown-none-elf`
+or `mips64el-unknown-none-elf` triple used for n64. Its IR data layout
+records 32-bit pointers. The fork uses that layout when linking native
+objects with bitcode or producing the standalone function object. The
+n32 result has ELF class 32 and the `EF_MIPS_ABI2` flag in both byte orders.
+
 Write file-specific selectors with the same relative
 path as the object argument, for example `"../objects/unit.o"(.text.calc)`.
 Objects from different directories can share a basename. A selector such
@@ -405,6 +411,13 @@ all six ABI and byte-order combinations. Omitting the copy produces a
 distinct exit status. With the same RAM address, `section` also supports a
 replacement that moves the physical load address. `inplace` requires the
 original `PT_LOAD` layout, including `p_paddr`.
+
+The Full LTO and ThinLTO variants retain the board driver as bitcode in
+a static archive. They link the original and rebuilt functions into
+relocatable ELF objects before applying each update. Both board models
+also run o32 on a MIPS64R2 CPU. The driver passes a 64-bit argument and
+checks a result that carries into the high word, exercising the o32
+register pair in each byte order.
 
 DWARF 4 and 5 fixtures exercise all three ABIs in both byte orders. The
 runner checks the function's debug address range against its linked symbol

@@ -5,7 +5,7 @@ PHDRS {
 }
 SECTIONS {
   . = 0x400000 + SIZEOF_HEADERS;
-  .text : { *(.text.start) ORIGINAL_CALC *(.text) } :code
+  .text : { *(.text.start) ORIGINAL_CALC *(.text .text.board_verify) } :code
   REPLACEMENT_SECTION
   .MIPS.abiflags : { *(.MIPS.abiflags) } :code
   .MIPS.options : { *(.MIPS.options) } :code
