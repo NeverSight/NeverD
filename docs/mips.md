@@ -253,6 +253,11 @@ with an undefined symbol in the archive.
 Both modes have run with r24 bitcode members in indexed and unindexed GNU
 archives and in BSD and Darwin archives, on all six ABI and byte-order
 combinations. The archive stays in the same position for both links.
+The linker checks the floating-point calling convention of each selected
+archive member. A replacement can introduce a reference to a member the
+original program never used. If its hard-float caller and soft-float callee
+disagree on how to pass a `double`, both patch modes preserve the previous
+output and report the ABI conflict.
 For o32 and n64 in both byte orders, the cross-version test starts with
 the complete ELF produced by r24. It keeps the r24 startup object, original
 function object and mixed archive. The old linker reproduces that ELF, then
