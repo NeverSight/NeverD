@@ -1893,6 +1893,8 @@ TEST(RegistrationConditionalFrame,
   llvm::LLVMContext Context;
   PipelineOptions Options;
   Options.EmitDumpOutput = false;
+  // Request the native registration proof in both LowIR and MedIR.
+  Options.MedAnalysisOnly = true;
   Options.OnlyFunctionEntries.insert(0x401580);
   const auto Result = Pipeline().run(*Image, Context, Options);
   ASSERT_TRUE(Result.Success) << Result.Error;
