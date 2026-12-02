@@ -246,6 +246,9 @@ The r23 and r24 fork linkers also accept GNU archives without a symbol index
 and the BSD and Darwin archive formats. Both modes preserve the linker's
 member selection, including when two members share the same name.
 Regular archives can also contain Clang Full LTO and ThinLTO bitcode.
+Both modes have run with r24 bitcode members in indexed and unindexed GNU
+archives and in BSD and Darwin archives, on all six ABI and byte-order
+combinations. The archive stays in the same position for both links.
 For n32, the linker must recognize the 32-bit ELF class of MIPS64 bitcode.
 The r23 and r24 compilers produce n32 bitcode that the corrected linker can
 consume in either byte order. Their own linkers reject that bitcode when
@@ -575,6 +578,13 @@ QEMU Malta boots all 352 distinct ELF files ran, with 862 expected
 process exits. Each boot read the page size from the guest auxiliary vector.
 [Retained r23 inputs](../scripts/fixtures/mips_relink/r23-originals.sha256)
 and [per-file hashes and kernel results](evidence/mips-elf-relink-r23-to-r24-linux.json).
+
+The r24-to-candidate C++ suite reproduces 52 original executables from
+26 configurations with the GNU and fork unwinders. It runs the originals,
+first updates and consecutive updates on both byte orders. All 520 process
+exits matched their expected values in 14 Linux 6.1.128 boots.
+[Published r24 build](https://github.com/NeverSight/NeverD/actions/runs/46610261494)
+and [original ELF hashes](../scripts/fixtures/mips_relink/r24-originals.sha256).
 
 The scalar arithmetic suite also reproduces the two first updates published
 by r23 and checks their file hashes. For each ABI and byte order, r24 updates

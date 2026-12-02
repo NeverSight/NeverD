@@ -18,13 +18,13 @@ def compile_bitcode(compiler, lto, source, output, work):
             raise ValueError(f"{output} is not LLVM bitcode")
 
 
-def build_profile(profile, tools, neverd, work, root, lto_function):
+def build_profile(profile, tools, archive_tools, args, work, root):
     # The final exit code checks both the bitcode callee and the three native calls.
     total = "    addu $4, $16, $2"
     start = startup_with_pc(profile).replace(total, total + "\n    bal add_nine\n    nop\n    addiu $4, $2, -9")
     run([tools.mc, "-filetype=obj", f"-triple={profile.triple}", f"-mcpu={profile.cpu}",
          f"-target-abi={profile.abi}", "-o", "start.o", "-"], source=start, cwd=work)
-    if not lto_function:
+    if not args.lto_function:
         for name, updated in (("calc.o", False), ("changed.o", True)):
             compile_arithmetic_object(tools, work, profile, name, calculator(profile, updated), pic=True)
     (work / "base.ld").write_text("ENTRY(_start)\n")
@@ -35,20 +35,24 @@ def build_profile(profile, tools, neverd, work, root, lto_function):
                 "section": ".calc.update", "linuxPageSize": 65536}
     encode(work / "build.json", manifest)
     compiler = [tools.clang, *c_target_flags(replace(profile, c_pic=True))]
-    ar = tools.clang.with_name("llvm-ar" + tools.clang.suffix)
+    archive_compiler = [archive_tools.clang, *compiler[1:]]
+    ar = archive_tools.clang.with_name("llvm-ar" + archive_tools.clang.suffix)
+    fmt = "gnu" if args.archive_format == "gnu-no-index" else args.archive_format
+    operation = "rcSD" if args.archive_format == "gnu-no-index" else "rcsD"
+    member = "add.o" if args.archive_format == "gnu" else "retained arithmetic member.o"
     results = {}
     for lto in ("full", "thin"):
-        if lto_function:
+        if args.lto_function:
             for output, adjustment in (("calc.o", 3), ("changed.o", 7)):
                 source = ('__attribute__((noinline,section(".text.calc"))) unsigned calc(unsigned x) '
                           f'{{ return x * 2u + {adjustment}u; }} const unsigned neighbor = 12345;')
                 compile_bitcode(compiler, lto, source, "function.bc", work)
                 run([tools.lld, "-r", "-o", output, "function.bc"], cwd=work)
-        for member, source in (("add.o", "unsigned add_nine(unsigned x) { return x + 9; }"),
+        for filename, source in ((member, "unsigned add_nine(unsigned x) { return x + 9; }"),
                                ("unused.o", "extern void missing(void); void unused(void) { missing(); }")):
-            compile_bitcode(compiler, lto, source, member, work)
+            compile_bitcode(archive_compiler, lto, source, filename, work)
         (work / "library.a").unlink(missing_ok=True)
-        run([ar, "rcsD", "library.a", "add.o", "unused.o"], cwd=work)
+        run([ar, "--format=" + fmt, operation, "library.a", member, "unused.o"], cwd=work)
 
         for shape, flags in (("fixed", ["-static"]), ("pie", STATIC_PIE_LINK_FLAGS)):
             variant = f"{lto}-{shape}"
@@ -58,7 +62,7 @@ def build_profile(profile, tools, neverd, work, root, lto_function):
             run([tools.lld, *flags, "-T", "base.ld", "--why-extract=members.tsv",
                  "-o", original, *manifest["objects"]], cwd=work)
             selected = [line.split("\t")[1:] for line in (work / "members.tsv").read_text().splitlines()[1:]]
-            if selected != [["library.a(add.o)", "add_nine"]]:
+            if selected != [[f"library.a({member})", "add_nine"]]:
                 raise ValueError(f"{profile.name}: {variant} selected {selected}")
             hashes = {"original": digest(original)}
             for mode in MODES:
@@ -66,7 +70,7 @@ def build_profile(profile, tools, neverd, work, root, lto_function):
                 direct = work / "direct.elf"
                 run([tools.lld, *flags, "-T", layout, "-o", direct, "start.o", "changed.o", "library.a"], cwd=work)
                 output = out / (mode + ".elf")
-                run([neverd, "patch", original, "--relink=build.json", f"--mode={mode}",
+                run([args.neverd, "patch", original, "--relink=build.json", f"--mode={mode}",
                      f"--linker-path={tools.lld}", "-o", output], cwd=work)
                 hashes[mode] = digest(output)
                 if hashes[mode] != digest(direct):
@@ -83,6 +87,9 @@ def main():
     for command in (build, execute):
         command.add_argument("--root", type=Path, required=True)
     build.add_argument("--tools", type=Path, required=True)
+    build.add_argument("--archive-tools", type=Path,
+                       help="Use this fork's Clang and llvm-ar to build the retained bitcode library")
+    build.add_argument("--archive-format", choices=("gnu", "gnu-no-index", "bsd", "darwin"), default="gnu")
     build.add_argument("--neverd", type=Path, required=True)
     build.add_argument("--lto-function", action="store_true",
                        help="Compile the selected function with LTO and retain its ld.lld -r object")
@@ -92,11 +99,12 @@ def main():
     profiles = [Profile(abi, little) for abi in ABIS for little in (False, True)]
     if args.operation == "build":
         tools = tools_in(args.tools.resolve())
+        archive_tools = tools_in(args.archive_tools.resolve()) if args.archive_tools else tools
+        args.neverd = args.neverd.absolute()
         records = {}
         for profile in profiles:
             with tempfile.TemporaryDirectory() as tmp:
-                records[profile.name] = build_profile(profile, tools, args.neverd.absolute(), Path(tmp), root,
-                                                      args.lto_function)
+                records[profile.name] = build_profile(profile, tools, archive_tools, args, Path(tmp), root)
         encode(programs, records)
     else:
         hashes = json.loads(programs.read_bytes())
