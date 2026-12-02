@@ -205,6 +205,19 @@ struct RegisterModel {
   uint32_t IntegerResult = UINT32_MAX;
   uint32_t IntegerResultHigh = UINT32_MAX;
   uint32_t FloatResult = UINT32_MAX;
+  /// Whether the machine keeps the low byte of a value first in memory.
+  /// Where the convention returns a value of two registers, the integer
+  /// result cell then holds its low half and IntegerResultHigh its high
+  /// half; a big-endian machine returns them the other way round.
+  bool LittleEndian = true;
+  /// Whether a function may return one value in the integer result cell
+  /// and IntegerResultHigh together: a value of 64 bits where registers
+  /// have four bytes.
+  bool returnsPairs() const {
+    return IntegerResult != UINT32_MAX && IntegerResultHigh != UINT32_MAX &&
+           AddressBytes == 4 && cellBytes(IntegerResult) == 4 &&
+           cellBytes(IntegerResultHigh) == 4;
+  }
   /// A run of the register file the route does not follow, with what it
   /// holds; empty when it follows all of it. On x86 the x87 register
   /// stack: the lifter numbers its registers in the order instructions are

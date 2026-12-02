@@ -72,6 +72,10 @@ inline constexpr unsigned kMaxStackEffectRounds = 8;
 /// the value within a few blocks of the call; a path still unread past
 /// these tells nothing.
 inline constexpr unsigned kMaxStackResultBlocks = 64;
+/// Values looked through to find the second integer results an argument of
+/// a call carries. A compiler passes such a result on as it is, or a few
+/// operations from it; an argument made of more says nothing of one.
+inline constexpr unsigned kMaxPassedResultNodes = 64;
 
 /// Operations looked through to find which truth value one bit of a word
 /// is: a flag shifted into a word of flags, and back out of it.

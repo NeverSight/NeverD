@@ -11,6 +11,7 @@
 
 #include "FastRegisters.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -79,7 +80,10 @@ void RegisterModel::bindConvention() {
       TruthValued[Cell] = 1;
 }
 
-RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
+namespace {
+
+/// The model of the image's machine, as each machine's file makes it.
+RegisterModel machineModel(const BinaryImage &Image) {
   switch (Image.Arch) {
   case Arch::X64:
   case Arch::X86:
@@ -108,4 +112,12 @@ RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
   }
   // fastDecompileRefusal() turns every other image away first.
   return RegisterModel();
+}
+
+} // namespace
+
+RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
+  RegisterModel Model = machineModel(Image);
+  Model.LittleEndian = archLittleEndian(Image.Arch);
+  return Model;
 }

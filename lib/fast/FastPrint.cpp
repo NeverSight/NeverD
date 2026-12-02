@@ -2241,7 +2241,14 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     Out->append("return");
     if (Flow->returnsInteger(S)) {
       Out->push_back(' ');
-      value(Body->operands(S)[0], PrecLowest);
+      // A value of two registers is given back as wide as it is, though
+      // its text be of a narrower type that C would widen as it should.
+      const Value Returned = Body->operands(S)[0];
+      const unsigned Size = Values.node(Returned).Size;
+      const size_t At = Out->size();
+      const Shown T = value(Returned, PrecLowest);
+      if (Size > Registers.AddressBytes && T.Bytes < Size)
+        cast(At, Out->size(), Size, T.Ext == Extension::Sign, T);
     } else if (Flow->returnsFloat(S)) {
       Out->push_back(' ');
       floatResult(Body->operands(S)[2]);

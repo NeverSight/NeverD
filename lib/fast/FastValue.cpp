@@ -371,7 +371,22 @@ Value ValueGraph::joined(Value High, Value Low) {
     return H.A;
   if (isConstant(High) && constantBits(High) == 0)
     return operation(NdOp::INT_ZEXT, Size, Low);
-  (void)L;
+  // The sign of the low half spread over the high half, as cdq makes it,
+  // is the low half widened by its sign.
+  if (H.Kind == ValueKind::Operation && H.Opcode == NdOp::INT_ASHR &&
+      H.A == Low && H.Size == LowSize && isConstant(H.B) &&
+      constantBits(H.B) == LowSize * 8 - 1)
+    return operation(NdOp::INT_SEXT, Size, Low);
+  // Two halves read from memory in one state of it, side by side in the
+  // order the machine keeps a value's bytes, are one read of both.
+  if (H.Kind == ValueKind::Load && L.Kind == ValueKind::Load &&
+      H.Size == L.Size && H.B == L.B && H.Aux == L.Aux && Size <= 8) {
+    const ValueNode &First = LittleEndian ? L : H;
+    const ValueNode &Second = LittleEndian ? H : L;
+    if (operation(NdOp::INT_ADD, AddressBytes, First.A,
+                  constant(LowSize, AddressBytes)) == Second.A)
+      return load(First.A, H.B, Size, H.Aux);
+  }
   return make(ValueKind::Operation, NdOp::CONCAT, Size, 0, High, Low, 0);
 }
 

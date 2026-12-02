@@ -807,7 +807,8 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
             if clean == "__left_by_call":
                 facts["left_by_call"] += 1
             elif clean in ("__second_result", "__float_result",
-                           "__neverd_require_aligned") or \
+                           "__neverd_require_aligned", "__int_carry8",
+                           "__int_sovf8", "__int_sbor8") or \
                     re.fullmatch(r"__builtin_(bit_cast|(fabs|copysign|"
                                  r"floor|ceil|round|roundeven|trunc|sqrt|fma|"
                                  r"fmin|fmax|inf|nan)[fl]?|isnan)", clean) or \
@@ -840,6 +841,11 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(\)", r"CALLN_(\1)", body)
     body = re.sub(r"CALL_\((0x[0-9a-f]+ULL)\)\(", r"CALLN_(\1, ", body)
     body = place_arguments(body, takes, machine, registers)
+    # A call whose result the text gives two words on a machine of words
+    # of four bytes returns a value of two registers.
+    if machine.bits == 32:
+        body = re.sub(r"\buint64_t (\w+) = CALLN_\(",
+                      r"uint64_t \1 = CALLW_(", body)
     # A call that is not run passes nothing.
     body = re.sub("\x02\\d+\x02", "", body)
     # A jump to another function leaves with the registers as they are.
@@ -938,7 +944,9 @@ typedef __int128 int24_t, int40_t, int48_t, int56_t, int80_t, int96_t,
     int256_t;
 extern uint64_t BASE_;
 extern int has_result_;
+extern int wide_result_;
 uint64_t call_machine_(uint64_t target, uint64_t *args);
+uint64_t call_machine_pair_(uint64_t target, uint64_t *args);
 uint64_t second_result_();
 uint64_t float_result_();
 uint64_t import_(void);
@@ -954,11 +962,19 @@ uint64_t thread_block_(void);
            float: float_bits_((float)(x)),                                     \
            default: (sizeof(x) > sizeof(word_t) ? (uint64_t)(x)                \
                                                 : (uint64_t)(word_t)(x)))
-#define RETV(x) (has_result_ = 1, RESULT_(x))
+/* An integer of two words a machine of words of four bytes returns in two
+   registers. */
+#define WIDE_(x)                                                               \
+  _Generic((x), double: 0, long double: 0, float: 0,                           \
+           default: sizeof(word_t) == 4 && sizeof(x) == 8)
+#define RETV(x) (has_result_ = 1, wide_result_ = WIDE_(x), RESULT_(x))
 /* The result of the function another was left through. */
-#define RETC(x) (has_result_ = 2, RESULT_(x))
+#define RETC(x) (has_result_ = 2, wide_result_ = 0, RESULT_(x))
 #define CALLN_(addr, ...) \
   call_machine_(BASE_ + (addr), (uint64_t[16]){__VA_ARGS__})
+/* A call of what returns a value of two registers. */
+#define CALLW_(addr, ...) \
+  call_machine_pair_(BASE_ + (addr), (uint64_t[16]){__VA_ARGS__})
 #define CALLP_(x, ...) \
   call_machine_((uint64_t)(x), (uint64_t[16]){__VA_ARGS__})
 #define IMPORT_(...) import_()
@@ -970,6 +986,36 @@ uint64_t thread_block_(void);
   ((void)((uint64_t)(x) % (uint64_t)(a) ? *(volatile char *)(uintptr_t)1 : 0))
 #define __second_result second_result_
 #define __float_result float_result_
+/* A sum's carry, a sum's signed overflow and a difference's signed
+   overflow, at the width of the first operand. */
+static inline uint64_t width_mask_(unsigned size) {
+  return size >= 8 ? ~0ULL : (1ULL << (8 * size)) - 1;
+}
+static inline int64_t signed_of_(uint64_t x, unsigned size) {
+  return size >= 8 ? (int64_t)x
+                   : (int64_t)(x << (64 - 8 * size)) >> (64 - 8 * size);
+}
+static inline uint8_t carry_of_(uint64_t a, uint64_t b, unsigned size) {
+  const uint64_t m = width_mask_(size);
+  a &= m;
+  b &= m;
+  return ((a + b) & m) < a;
+}
+static inline uint8_t overflow_of_(uint64_t a, uint64_t b, unsigned size,
+                                   int sub) {
+  const int64_t x = signed_of_(a, size), y = signed_of_(b, size);
+  int64_t r;
+  if (size >= 8)
+    return sub ? __builtin_sub_overflow(x, y, &r)
+               : __builtin_add_overflow(x, y, &r);
+  r = sub ? x - y : x + y;
+  return r != signed_of_((uint64_t)r, size);
+}
+#define __int_carry8(a, b) carry_of_((uint64_t)(a), (uint64_t)(b), sizeof(a))
+#define __int_sovf8(a, b)                                                      \
+  overflow_of_((uint64_t)(a), (uint64_t)(b), sizeof(a), 0)
+#define __int_sbor8(a, b)                                                      \
+  overflow_of_((uint64_t)(a), (uint64_t)(b), sizeof(a), 1)
 /* The bits of a floating value and back; a value of four bytes as the
    machine's register holds it, boxed where the machine boxes it. */
 #define FLOAT_BOX_ @FLOAT_BOX@ULL
@@ -1051,6 +1097,11 @@ HARNESS = r"""
 
 uint64_t BASE_;
 int has_result_;
+int wide_result_;
+/* The value of two registers the first and second result registers hold:
+   the first holds the low half on the little-endian machines run. */
+#define PAIR_(first, second)                                                   \
+  ((uint64_t)(uint32_t)(second) << 32 | (uint32_t)(first))
 #define ARENA_SIZE 0x4000
 #define RESULT_FD 3
 /* The registers that carry arguments, the words passed on the stack after
@@ -1377,6 +1428,10 @@ uint64_t call_machine_(uint64_t target, uint64_t *args) {
   machine_call(target, args, last_out_);
   return last_out_[0];
 }
+uint64_t call_machine_pair_(uint64_t target, uint64_t *args) {
+  machine_call(target, args, last_out_);
+  return PAIR_(last_out_[0], last_out_[1]);
+}
 uint64_t second_result_(void) { return last_out_[1]; }
 uint64_t float_result_(void) { return last_out_[2]; }
 /* An import is not resolved in the mapped image: a call of one faults there,
@@ -1607,6 +1662,10 @@ static uint64_t map_image(const char *path) {
 struct record {
   uint32_t status, has_result;
   uint64_t result, other, hash;
+  /* The machine's second result register; whether the text returned a
+     value of two registers. */
+  uint64_t second;
+  uint32_t wide, unused;
 };
 
 static uint64_t hash_arena(void) {
@@ -1733,9 +1792,10 @@ static void run_side(void *given) {
     make_state(fn, t, args);
     memcpy(arena_, pristine_, ARENA_SIZE);
     reset_thread_block_();
-    struct record rec = {0, 0, 0, 0, 0};
+    struct record rec = {0, 0, 0, 0, 0, 0, 0, 0};
     static uint64_t out[3];
     has_result_ = 0;
+    wide_result_ = 0;
     why_ = 0;
     struct itimerval tv = {{0, 0}, {0, 30000}}, off = {{0, 0}, {0, 0}};
     if (sigsetjmp(env_, 1) == 0) {
@@ -1756,8 +1816,10 @@ static void run_side(void *given) {
 #endif
         rec.result = out[0];
         rec.other = out[2];
+        rec.second = out[1];
       } else {
         rec.result = table_[fn].text(@TEXT_ARGUMENTS@);
+        rec.wide = wide_result_;
       }
       setitimer(ITIMER_REAL, &off, 0);
       rec.has_result = machine ? 1 : has_result_;
@@ -1916,9 +1978,12 @@ int main(int argc, char **argv) {
                            : "the text faults, the machine code does not";
       else if (a->status == 0 && a->hash != b->hash)
         what = "memory differs";
-      else if (a->status == 0 && b->has_result && a->result != b->result &&
-               a->other != b->result && !both_nan_(a->other, b->result)) {
-        if (both_on_a_stack(a->result, b->result)) {
+      else if (a->status == 0 && b->has_result &&
+               (b->wide ? PAIR_(a->result, a->second) : a->result) !=
+                   b->result &&
+               (b->wide || (a->other != b->result &&
+                            !both_nan_(a->other, b->result)))) {
+        if (!b->wide && both_on_a_stack(a->result, b->result)) {
           stack_only++;
           continue;
         }
@@ -1945,7 +2010,9 @@ int main(int argc, char **argv) {
         make_state(fn, t, args);
         printf("MISMATCH 0x%lx trial %u: %s; machine code status %u result "
                "0x%lx float 0x%lx, text status %u result 0x%lx%s; arguments",
-               at, t, what, a->status, (unsigned long)a->result,
+               at, t, what, a->status,
+               (unsigned long)(b->wide ? PAIR_(a->result, a->second)
+                                       : a->result),
                (unsigned long)a->other, b->status, (unsigned long)b->result,
                b->has_result ? "" : " (none)");
         for (int i = 0; i < ARGUMENTS; i++) {
@@ -2231,7 +2298,7 @@ def choose(funcs, texts, names, broken, only, machine):
     chosen, tally = [], collections.Counter()
     for index, f in enumerate(funcs):
         calls = set(int(m, 16) for m in
-                    re.findall(r"CALLN_\(0x([0-9a-f]+)ULL", texts[index]))
+                    re.findall(r"CALL[NW]_\(0x([0-9a-f]+)ULL", texts[index]))
         if calls & apart:
             f.facts["stack_arguments"] += 1
         if calls & left_out:

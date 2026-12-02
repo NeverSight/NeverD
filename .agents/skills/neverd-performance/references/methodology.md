@@ -328,6 +328,38 @@ same-base A/B and a sampler found these causes.
   The top changes only when an instruction lifts, so the walk carries it
   and reads it once after each lift.
 
+### A whole-function analysis in the first pass
+
+The fast route's two-register results (2026-12-02) first cost 32-bit images
+7 to 16% and 64-bit ones nothing. The first pass ran a new analysis, which
+bytes of each value something reads, over every value and every tracked
+register of every function. Four changes brought it to 1.5 to 3%, with the
+same text:
+
+- **Taint first, from what the question starts at.** Only values made from
+  a call's second result, and the registers that carry one between blocks,
+  can answer. A forward taint pass over the values and the blocks comes
+  first; the demand loops then run over that list and those registers
+  only.
+- **Ask whether there is anything to find before allocating.** A second
+  result read in its own block is recorded by the evaluator as it makes
+  one; one carried out of its block matters only where the register is
+  live there. Without either the function returns at once.
+- **Count the reads a decision adds.** Telling the second pass a function
+  returns a pair grew one function's parameters, and its 21 callers were
+  read again. A first-pass walk from what each return leaves back to the
+  registers the function was passed grows the facts before the second pass,
+  so nothing is read again. Count reads per pass and per round with a
+  temporary counter before guessing at a profile's spread.
+- **A hook on every register access is a hot path.** Widening a loop over
+  the result cells from two to three in the evaluator's read and write
+  hooks showed; a per-cell table of places makes it one load.
+
+The SIGPROF sampler loses its output, or its process, when `taskset` itself
+runs under `LD_PRELOAD`: the profiling timer of `taskset` survives the
+exec and may fire before the program installs its handler. Run
+`taskset -c N env LD_PRELOAD=... program`, never the preload in front.
+
 ## 6. Prove the fast path exact
 
 - **Bound a non-monotone solve by the step that breaks it.** The module

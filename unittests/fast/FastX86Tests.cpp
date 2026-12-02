@@ -865,6 +865,141 @@ TEST(FastX86, PassesARegisterTheCallMustGiveBackWhereALoopPushesIt) {
   EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
 }
 
+// Code of 32-bit x86 at 0x40000 that returns values of two registers, and
+// code that keeps edx, writes a byte of it or pushes it only for room
+// after calls of functions that return an integer, which set edx to what
+// nothing reads, or to what they read again:
+//
+//   widen:   mov eax, [esp+4]; cdq; ret
+//   keeps:   push [esp+4]; call widen; add esp, 4;
+//            mov [0x30000], eax; mov [0x30004], edx; ret
+//   narrow:  mov eax, [esp+4]; mov edx, 7; inc eax; ret
+//   part:    push [esp+4]; call narrow; add esp, 4; mov dl, 0x30;
+//            test eax, eax; je 1f; mov dl, 0x31; 1: movzx eax, dl; ret
+//   narrow2: mov eax, [esp+4]; mov edx, 9; add eax, 2; ret
+//   take1:   mov eax, [esp+4]; ret
+//   pads:    push [esp+4]; call narrow2; add esp, 4; push edx; push edx;
+//            push eax; call take1; add esp, 12; ret
+//   widen2:  mov eax, [esp+4]; cdq; ret
+//   take2:   mov eax, [esp+4]; xor eax, [esp+8]; ret
+//   passes:  push [esp+4]; call widen2; add esp, 4; push edx; push eax;
+//            call take2; add esp, 8; ret
+//   doubler: mov eax, [esp+4]; mov edx, eax; add eax, edx; ret
+//   keeps3:  push [esp+4]; call doubler; add esp, 4; mov [0x30000], edx;
+//            ret
+//
+// each at a multiple of 16 bytes.
+constexpr uint8_t PairCode[] = {
+    0x8b, 0x44, 0x24, 0x04, 0x99, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0xff, 0x74, 0x24, 0x04, 0xe8, 0xe7, 0xff, 0xff,
+    0xff, 0x83, 0xc4, 0x04, 0xa3, 0x00, 0x00, 0x03, 0x00, 0x89, 0x15, 0x04,
+    0x00, 0x03, 0x00, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x8b, 0x44, 0x24, 0x04, 0xba, 0x07, 0x00, 0x00, 0x00, 0x40, 0xc3, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0xff, 0x74, 0x24, 0x04, 0xe8, 0xe7, 0xff, 0xff,
+    0xff, 0x83, 0xc4, 0x04, 0xb2, 0x30, 0x85, 0xc0, 0x74, 0x02, 0xb2, 0x31,
+    0x0f, 0xb6, 0xc2, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0x8b, 0x44, 0x24, 0x04, 0xba, 0x09, 0x00, 0x00, 0x00, 0x83, 0xc0, 0x02,
+    0xc3, 0x90, 0x90, 0x90, 0x8b, 0x44, 0x24, 0x04, 0xc3, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xff, 0x74, 0x24, 0x04,
+    0xe8, 0xd7, 0xff, 0xff, 0xff, 0x83, 0xc4, 0x04, 0x52, 0x52, 0x50, 0xe8,
+    0xdc, 0xff, 0xff, 0xff, 0x83, 0xc4, 0x0c, 0xc3, 0x90, 0x90, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x8b, 0x44, 0x24, 0x04, 0x99, 0xc3, 0x90, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x8b, 0x44, 0x24, 0x04,
+    0x33, 0x44, 0x24, 0x08, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0xff, 0x74, 0x24, 0x04, 0xe8, 0xd7, 0xff, 0xff, 0xff, 0x83, 0xc4, 0x04,
+    0x52, 0x50, 0xe8, 0xdd, 0xff, 0xff, 0xff, 0x83, 0xc4, 0x08, 0xc3, 0x90,
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x8b, 0x44, 0x24, 0x04,
+    0x89, 0xc2, 0x01, 0xd0, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+    0xff, 0x74, 0x24, 0x04, 0xe8, 0xe7, 0xff, 0xff, 0xff, 0x83, 0xc4, 0x04,
+    0x89, 0x15, 0x00, 0x00, 0x03, 0x00, 0xc3,
+};
+constexpr uint8_t PairData[8] = {};
+constexpr va_t PairText = 0x40000, PairDataAt = 0x30000;
+
+std::string decompilePairs() {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = PairText;
+  Image.Entry = PairText;
+  fasttest::mapBytes(Image, ".text", PairText,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(PairCode), std::end(PairCode));
+  fasttest::mapBytes(Image, ".data", PairDataAt,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(PairData), std::end(PairData));
+  return fasttest::decompile(Image, {{PairText, "widen"},
+                                     {PairText + 0x10, "keeps"},
+                                     {PairText + 0x30, "narrow"},
+                                     {PairText + 0x40, "part"},
+                                     {PairText + 0x60, "narrow2"},
+                                     {PairText + 0x70, "take1"},
+                                     {PairText + 0x80, "pads"},
+                                     {PairText + 0xa0, "widen2"},
+                                     {PairText + 0xb0, "take2"},
+                                     {PairText + 0xc0, "passes"},
+                                     {PairText + 0xe0, "doubler"},
+                                     {PairText + 0xf0, "keeps3"}});
+}
+
+// A caller that keeps edx after a call reads a result the callee left
+// there: the callee returns one value in edx and eax, which a call gives
+// whole, and which the callee returns as wide as it is.
+TEST(FastX86, ReturnsAValueOfTwoRegistersACallerKeeps) {
+  const std::string Text = decompilePairs();
+  const std::string Callee = functionText(Text, "widen");
+  EXPECT_NE(Callee.find("return (int64_t)(int32_t)stack_4;"), std::string::npos)
+      << Callee;
+  const std::string Caller = functionText(Text, "keeps");
+  EXPECT_NE(Caller.find("uint64_t v1 = widen(stack_4);"), std::string::npos)
+      << Caller;
+  EXPECT_NE(Caller.find("*(uint32_t *)&g_30004 = (uint32_t)(v1 >> 32);"),
+            std::string::npos)
+      << Caller;
+  EXPECT_EQ(Caller.find("__second_result"), std::string::npos) << Caller;
+}
+
+// Words a caller passes on to a callee that takes them are read: what a
+// call passes is known once the callee's arguments are.
+TEST(FastX86, ReturnsAValueOfTwoRegistersACallerPassesOn) {
+  const std::string Text = decompilePairs();
+  EXPECT_NE(
+      functionText(Text, "widen2").find("return (int64_t)(int32_t)stack_4;"),
+      std::string::npos)
+      << Text;
+  const std::string Caller = functionText(Text, "passes");
+  EXPECT_NE(Caller.find("uint64_t v1 = widen2(stack_4);"), std::string::npos)
+      << Caller;
+  EXPECT_NE(Caller.find("take2((uint32_t)v1, (uint32_t)(v1 >> 32))"),
+            std::string::npos)
+      << Caller;
+}
+
+// What a byte written into edx keeps of the rest, and words pushed past
+// those a callee takes, only to keep the stack aligned, are not read; nor
+// is a callee's edx a result where it read edx again before returning.
+TEST(FastX86, TakesNoValueOfTwoRegistersFromWhatIsNotRead) {
+  const std::string Text = decompilePairs();
+  EXPECT_NE(functionText(Text, "narrow").find("return stack_4 + 1;"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(functionText(Text, "part").find("uint64_t"), std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "narrow2").find("return stack_4 + 2;"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "pads").find("uint32_t v2 = narrow2(stack_4);"),
+            std::string::npos)
+      << Text;
+  const std::string Doubler = functionText(Text, "doubler");
+  EXPECT_EQ(Doubler.find("<< 32"), std::string::npos) << Doubler;
+  EXPECT_EQ(Doubler.find("int64_t"), std::string::npos) << Doubler;
+  EXPECT_NE(functionText(Text, "keeps3").find("__second_result()"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(FastX86, ReadsItsCodeInELFAndPEImagesOnly) {
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
   BinaryImage Other = fixtureImage();

@@ -16136,7 +16136,15 @@ condition and one that always links, and the alignment traps left out with
 their note; and an image of 64-bit code whose switches go through tables of
 offsets from `gp`, each bounded by its guard: of an argument's low word, of
 a word a 32-bit addition makes, and of a masked byte's low word widened
-with its sign. `FastPowerPCTests.cpp` covers an image of 64-bit little-endian
+with its sign. `FastX86Tests.cpp` also covers code of 32-bit x86 that returns values of two
+registers: a callee whose result a caller keeps whole, given by the call as
+one value and returned as wide as it is, one whose halves a caller passes on
+as the two words another function takes, and callees that set edx to what
+nothing reads, after whose calls a byte written into edx, words pushed past
+those a callee takes only to keep the stack aligned, and a callee's edx read
+again before it returns show no such value.
+
+`FastPowerPCTests.cpp` covers an image of 64-bit little-endian
 PowerPC code, whose loader facts the test fills in as the loader would, and
 one of 32-bit code in both byte orders: data read by the module register, a
 call through linkage code that keeps that register and the load that brings

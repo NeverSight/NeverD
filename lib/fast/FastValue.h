@@ -127,6 +127,8 @@ public:
   /// Bytes of an address of the image the values are computed for: a
   /// constant keeps what it is to the image only at this width.
   void setAddressBytes(unsigned Bytes) { AddressBytes = Bytes; }
+  /// Whether the machine keeps the low byte of a value first in memory.
+  void setLittleEndian(bool Little) { LittleEndian = Little; }
 
   /// A constant of at most eight bytes read as a signed number of its own
   /// width.
@@ -172,6 +174,7 @@ private:
   void grow();
 
   unsigned AddressBytes = 8;
+  bool LittleEndian = true;
   std::vector<ValueNode> Nodes;
   /// Open-addressed index of the pure nodes, by content.
   std::vector<Value> Index;

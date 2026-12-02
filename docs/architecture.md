@@ -15965,6 +15965,36 @@ read since, and no path left the like in the integer one: a register written
 to be read again, such as one holding the address a number is loaded from,
 was a place to work in.
 
+Where registers have four bytes, a function may return a value of 64 bits in
+the integer result register and the second one, as `edx:eax`, `r1:r0`,
+`v1:v0` or `a1:a0`: the first holds the low half on a little-endian machine
+and the high half on a big-endian one. Such a function is one whose second
+register a caller reads after calling it, and whose every way out leaves that
+register set: by an instruction whose value nothing in the function reads
+before it returns, since optimized code keeps such a write only for the
+result, or by a call of or a jump to a function that returns such a value
+too, which each caller's read then shows of that one as well. A read is of
+bytes, followed through the blocks and through each value's operands: a
+write of part of the register keeps the rest of what the call left, which is
+read only where the value it makes is read; a choice reads only its
+condition, since code that runs under a condition, as ARM's does, chooses a
+register a call left only where the other choice is taken; and a store to a
+frame slot no load reads, below every address of the frame the function lets
+out, stores nothing anything reads, as a register pushed only to keep the
+stack aligned. What a call passes on is read only where the callee takes it,
+as the facts of every function say once the first pass is done. An import
+returns such a value where the C library catalog lists it as a compiler
+runtime routine returning a double word, or where a caller reads its second
+register and the catalog does not declare it to return a pointer or nothing;
+a function that only jumps through an import's slot returns as the import
+does, or as the image's own function of the import's name where that fills
+the slot. A call of such a function gives one value of 8 bytes, of which the
+two registers are the halves, and each of its returns gives back both halves,
+written as wide as they are; where a returned half is a register the function
+was passed, it takes that register too, and its callers are told so before
+they are written. Nothing shows a function that no caller in the image reads
+the second register of to return one: it is written returning the first.
+
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the
 text needs it, `&__imp_name`.

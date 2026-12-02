@@ -16,6 +16,7 @@
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 using namespace neverd;
@@ -264,6 +265,455 @@ void FunctionFlow::markUses(const FunctionGraph &Graph,
       break;
     }
   }
+}
+
+namespace {
+
+/// The bytes of a value of \p Size bytes, as a mask with one bit a byte.
+uint64_t byteMask(unsigned Size) {
+  return Size >= 64 ? ~uint64_t(0) : (uint64_t(1) << Size) - 1;
+}
+
+/// Calls \p Take with each operand of \p N and the bytes of it that the
+/// bytes \p Read of N's value take. A write of part of a value keeps the
+/// rest of it; a choice takes only its condition.
+template <typename Fn>
+void takenBytes(const ValueGraph &Values, const ValueNode &N, uint64_t Read,
+                Fn Take) {
+  switch (N.Kind) {
+  case ValueKind::Load:
+    Take(N.A, ~uint64_t(0));
+    break;
+  case ValueKind::Piece: {
+    const uint64_t Part = byteMask(Values.node(N.B).Size) << N.C;
+    Take(N.B, (Read & Part) >> N.C);
+    Take(N.A, Read & ~Part);
+    break;
+  }
+  case ValueKind::Operation:
+    switch (N.Opcode) {
+    case NdOp::SUBBYTES:
+      Take(N.A, Read << Values.constantBits(N.B));
+      break;
+    case NdOp::INT_ZEXT:
+      Take(N.A, Read);
+      break;
+    case NdOp::INT_SEXT: {
+      // The bytes past the operand repeat its top byte.
+      const unsigned Size = Values.node(N.A).Size;
+      Take(N.A,
+           Read | ((Read & ~byteMask(Size)) && Size ? uint64_t(1) << (Size - 1)
+                                                    : 0));
+      break;
+    }
+    case NdOp::SELECT:
+      // Only the condition says which choice is read: code that runs
+      // under a condition, as ARM's does, chooses a register a call left
+      // only where the other choice is taken.
+      Take(N.A, ~uint64_t(0));
+      break;
+    case NdOp::CONCAT: {
+      const unsigned Low = Values.node(N.B).Size;
+      Take(N.B, Read);
+      Take(N.A, Low >= 64 ? 0 : Read >> Low);
+      break;
+    }
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR: {
+      // Byte by byte; an and with a constant takes none of the other
+      // operand's bytes where the constant's are zero.
+      uint64_t Kept = Read;
+      for (Value Side : {N.A, N.B})
+        if (N.Opcode == NdOp::INT_AND && Values.isConstant(Side) &&
+            Values.node(Side).Size <= 8) {
+          const uint64_t Bits = Values.constantBits(Side);
+          uint64_t Mask = 0;
+          for (unsigned K = 0; K < 8; ++K)
+            if ((Bits >> (8 * K)) & 0xff)
+              Mask |= uint64_t(1) << K;
+          Kept &= Mask;
+        }
+      Take(N.A, Kept);
+      Take(N.B, Kept);
+      break;
+    }
+    default:
+      Take(N.A, ~uint64_t(0));
+      Take(N.B, ~uint64_t(0));
+      Take(N.C, ~uint64_t(0));
+      break;
+    }
+    break;
+  default:
+    break;
+  }
+}
+
+} // namespace
+
+void FunctionFlow::secondResultsRead(
+    const FunctionGraph &Graph, const FunctionBody &Body,
+    llvm::SmallVectorImpl<uint32_t> &Calls,
+    llvm::SmallVectorImpl<PassedResult> &Passed) const {
+  Calls.clear();
+  Passed.clear();
+  const uint32_t High = Registers.IntegerResultHigh;
+  if (High == UINT32_MAX || CellIndex[High] >= Tracked.size())
+    return;
+  const size_t Nodes = Values.size();
+  const size_t Blocks = Graph.Blocks.size();
+  const uint64_t HighBit = uint64_t(1) << CellIndex[High];
+  // A second result the block that made it reads, or one a later block
+  // may read: without either, there is nothing to find.
+  const auto Leaves = [&](uint32_t Id) {
+    return Body.Blocks[Id].ResultOf[1] != NoStatement &&
+           (LiveOut[Id] & HighBit);
+  };
+  if (!Body.ReadSecondResults && llvm::none_of(Graph.Order, Leaves))
+    return;
+
+  // What a second result can reach: the values made from one, and the
+  // tracked registers that carry such a value out of a block or into one.
+  // Nothing else is read for one.
+  std::vector<uint8_t> Taint(Nodes, 0);
+  std::vector<uint64_t> TaintIn(Blocks, 0), TaintOut(Blocks, 0);
+  for (;;) {
+    for (Value V = 1; V < Nodes; ++V) {
+      const ValueNode &N = Values.node(V);
+      uint8_t Now = 0;
+      switch (N.Kind) {
+      case ValueKind::Result:
+        Now = N.B == 1;
+        break;
+      case ValueKind::Entry:
+        Now = N.B < Blocks && CellIndex[N.A] < 64 &&
+              ((TaintIn[N.B] >> CellIndex[N.A]) & 1);
+        break;
+      case ValueKind::Load:
+        Now = Taint[N.A];
+        break;
+      case ValueKind::Operation:
+        Now = Taint[N.A] | Taint[N.B] | Taint[N.C];
+        break;
+      case ValueKind::Piece:
+        Now = Taint[N.A] | Taint[N.B];
+        break;
+      default:
+        break;
+      }
+      Taint[V] = Now;
+    }
+    // The blocks to their own fixed point; the values again only where
+    // what a block starts with changed.
+    bool InChanged = false;
+    for (bool Moved = true; Moved;) {
+      Moved = false;
+      for (uint32_t Id : Graph.Order) {
+        const BlockBody &B = Body.Blocks[Id];
+        uint64_t In = 0;
+        for (uint32_t Pred : Graph.preds(Graph.Blocks[Id]))
+          In |= TaintOut[Pred];
+        uint64_t Out = In & ~(Writes[Id] | CallWrites[Id]);
+        if (Leaves(Id))
+          Out |= HighBit;
+        for (const CellValue &Held : Body.outs(B))
+          if (const uint8_t Index = CellIndex[Held.Cell];
+              Index < 64 && Taint[Held.V])
+            Out |= uint64_t(1) << Index;
+        if (In != TaintIn[Id]) {
+          TaintIn[Id] = In;
+          InChanged = Moved = true;
+        }
+        if (Out != TaintOut[Id]) {
+          TaintOut[Id] = Out;
+          Moved = true;
+        }
+      }
+    }
+    if (!InChanged)
+      break;
+  }
+  uint64_t Carriers = 0;
+  for (uint32_t Id : Graph.Order)
+    Carriers |= TaintIn[Id] | TaintOut[Id];
+  // The values a second result reaches, the last made first.
+  llvm::SmallVector<Value, 64> Reached;
+  for (Value V = static_cast<Value>(Nodes); V-- > 1;)
+    if (Taint[V])
+      Reached.push_back(V);
+  if (!Carriers && Reached.empty())
+    return;
+  // The tracked registers that carry one, numbered from zero.
+  std::array<uint8_t, 64> Place{};
+  size_t Cells = 0;
+  for (unsigned C = 0; C < 64; ++C)
+    if ((Carriers >> C) & 1)
+      Place[C] = static_cast<uint8_t>(Cells++);
+  const auto PlaceOf = [&](uint32_t Cell) -> int {
+    const uint8_t Index = CellIndex[Cell];
+    return Index < 64 && ((Carriers >> Index) & 1) ? Place[Index] : -1;
+  };
+
+  // Which bytes of each such value something reads: a statement reads all
+  // of what it names, a later block what it reads of a register, and a
+  // value as much of each operand as its own bytes read take. A write of
+  // part of a register keeps the rest of what was there, which is read
+  // only where the value it makes is read there.
+  std::vector<uint64_t> Demand(Nodes, 0);
+  // By block and carrying register: the bytes later blocks read of what
+  // it holds where the block ends, and those the block reads of what it
+  // holds where the block starts.
+  std::vector<uint64_t> Out(Blocks * Cells, 0), In(Blocks * Cells, 0);
+  const auto Operand = [&](Value V, uint64_t Read) {
+    if (V != NoValue && Taint[V])
+      Demand[V] |= Read & byteMask(Values.node(V).Size);
+  };
+  // A store to a frame slot nothing reads stores nothing anything reads,
+  // where no address of the frame at or below the slot is a value of its
+  // own, since an address reaches up from where it points: GCC pushes a
+  // register only to keep the stack aligned for a call. Found only where a
+  // second result may be stored.
+  bool Frames = false;
+  int64_t Reachable = INT64_MAX;
+  llvm::SmallVector<std::pair<int64_t, int64_t>, 32> FrameReads;
+  const auto ReadFrame = [&] {
+    Frames = true;
+    const auto Escapes = [&](Value V) {
+      if (V != NoValue && Values.isStack(V))
+        Reachable = std::min(Reachable, Values.stackOffset(V));
+    };
+    // Only what something reads counts: the flags of an instruction that
+    // moves the stack pointer are made of frame addresses and read by none.
+    std::vector<uint8_t> Live(Nodes, 0);
+    const auto Mark = [&](Value V) {
+      if (V != NoValue)
+        Live[V] = 1;
+    };
+    for (uint32_t Id : Graph.Order) {
+      const BlockBody &B = Body.Blocks[Id];
+      for (const Statement &S : Body.statements(B)) {
+        if (S.Kind == StatementKind::Store) {
+          Mark(S.A);
+          Mark(S.B);
+          Escapes(S.B);
+          if (S.Space != 0)
+            Escapes(S.A);
+          continue;
+        }
+        forEachUse(Body, S, Mark, /*Written=*/true);
+        forEachUse(Body, S, Escapes, /*Written=*/true);
+      }
+      for (const CellValue &Held : Body.outs(B))
+        if (Held.Cell != Registers.StackPointer && liveOut(Id, Held.Cell))
+          Mark(Held.V);
+    }
+    for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+      if (!Live[V])
+        continue;
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Load) {
+        if (N.Aux == 0 && Values.isStack(N.A)) {
+          const int64_t At = Values.stackOffset(N.A);
+          FrameReads.push_back({At, At + N.Size});
+        } else {
+          Escapes(N.A);
+        }
+        Mark(N.A);
+      } else if (N.Kind == ValueKind::Operation) {
+        for (Value Operand : {N.A, N.B, N.C}) {
+          Escapes(Operand);
+          Mark(Operand);
+        }
+      } else if (N.Kind == ValueKind::Piece) {
+        for (Value Operand : {N.A, N.B}) {
+          Escapes(Operand);
+          Mark(Operand);
+        }
+      }
+    }
+  };
+  const auto Unread = [&](const Statement &S) {
+    if (S.Space != 0 || !Values.isStack(S.A))
+      return false;
+    if (!Frames)
+      ReadFrame();
+    const int64_t At = Values.stackOffset(S.A);
+    return At + int64_t(S.Size) <= Reachable &&
+           llvm::none_of(FrameReads, [&](const std::pair<int64_t, int64_t> &R) {
+             return R.first < At + int64_t(S.Size) && At < R.second;
+           });
+  };
+  for (bool Changed = true; Changed;) {
+    for (Value V : Reached)
+      Demand[V] = 0;
+    for (uint32_t Id : Graph.Order) {
+      const BlockBody &B = Body.Blocks[Id];
+      for (const Statement &S : Body.statements(B)) {
+        // What a transfer passes is left to Passed: before its parameters
+        // are known a callee is taken to read every argument register set
+        // and every word stored above the stack pointer, which may hold
+        // what an earlier call left there, as a push that only keeps the
+        // stack aligned does.
+        if (S.Kind == StatementKind::Call ||
+            S.Kind == StatementKind::TailCall ||
+            S.Kind == StatementKind::RunsInto ||
+            (S.Kind == StatementKind::ComputedJump &&
+             S.Jump == JumpKind::Tail)) {
+          Operand(S.A, ~uint64_t(0));
+          continue;
+        }
+        if (S.Kind == StatementKind::Store &&
+            (!Taint[S.A] && !Taint[S.B] || (Taint[S.B] && Unread(S))))
+          continue;
+        forEachUse(Body, S, [&](Value V) { Operand(V, ~uint64_t(0)); });
+      }
+      for (const CellValue &Held : Body.outs(B))
+        if (const int C = PlaceOf(Held.Cell); C >= 0)
+          Operand(Held.V, Out[Id * Cells + C]);
+    }
+    std::fill(In.begin(), In.end(), 0);
+    for (Value V : Reached) {
+      const uint64_t Read = Demand[V];
+      if (!Read)
+        continue;
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Entry) {
+        if (const int C = PlaceOf(N.A); C >= 0 && N.B < Blocks)
+          In[N.B * Cells + C] |= Read;
+        continue;
+      }
+      takenBytes(Values, N, Read, Operand);
+    }
+    // What a block's successors read of a register, through those that
+    // leave it as they find it.
+    Changed = false;
+    for (bool Moved = true; Moved;) {
+      Moved = false;
+      for (size_t K = Graph.Order.size(); K-- > 0;) {
+        const uint32_t Id = Graph.Order[K];
+        for (unsigned Bit = 0; Bit < 64; ++Bit) {
+          if (!((Carriers >> Bit) & 1))
+            continue;
+          const size_t C = Place[Bit];
+          const uint64_t Mask = uint64_t(1) << Bit;
+          uint64_t Read = 0;
+          Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t To) {
+            Read |= In[To * Cells + C];
+            if (!((Writes[To] | CallWrites[To]) & Mask))
+              Read |= Out[To * Cells + C];
+          });
+          uint64_t &Now = Out[Id * Cells + C];
+          if ((Now | Read) != Now) {
+            Now |= Read;
+            Moved = Changed = true;
+          }
+        }
+      }
+    }
+  }
+  for (Value V : Reached)
+    if (const ValueNode &N = Values.node(V);
+        Demand[V] && N.Kind == ValueKind::Result && N.B == 1)
+      Calls.push_back(N.A);
+  // A second result a block leaves in the register, which a later block
+  // reads.
+  if (const int C = PlaceOf(High); C >= 0)
+    for (uint32_t Id : Graph.Order)
+      if (const uint32_t Call = Body.Blocks[Id].ResultOf[1];
+          Call != NoStatement && Out[Id * Cells + C])
+        Calls.push_back(Call);
+
+  // The second results the arguments of each transfer to a known
+  // destination carry, through the bytes each value takes of its operands.
+  llvm::SmallDenseMap<Value, uint64_t, 32> Seen;
+  llvm::SmallVector<std::pair<Value, uint64_t>, 32> Work;
+  llvm::SmallDenseMap<int64_t, Value, 8> Words;
+  for (uint32_t Id : Graph.Order)
+    for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+      const uint32_t To = static_cast<uint32_t>(&S - Body.Statements.data());
+      if (S.A != NoValue || !(S.Kind == StatementKind::Call ||
+                              S.Kind == StatementKind::TailCall ||
+                              S.Kind == StatementKind::RunsInto ||
+                              (S.Kind == StatementKind::ComputedJump &&
+                               S.Jump == JumpKind::Tail && S.ThroughSlot)))
+        continue;
+      const llvm::ArrayRef<Value> Operands = Body.operands(S);
+      const auto Carried = [&](Value Argument, uint8_t Position, bool Stack) {
+        if (Argument == NoValue || !Taint[Argument])
+          return;
+        Seen.clear();
+        Work.clear();
+        Work.push_back({Argument, ~uint64_t(0)});
+        const auto Push = [&](Value V, uint64_t Read) {
+          if (V == NoValue || !Taint[V])
+            return;
+          Read &= byteMask(Values.node(V).Size);
+          uint64_t &Had = Seen[V];
+          if (!Read || (Had | Read) == Had ||
+              Seen.size() > limits::kMaxPassedResultNodes)
+            return;
+          Had |= Read;
+          Work.push_back({V, Read});
+        };
+        while (!Work.empty()) {
+          const auto [V, Read] = Work.pop_back_val();
+          const ValueNode &N = Values.node(V);
+          switch (N.Kind) {
+          case ValueKind::Result:
+            if (N.B == 1)
+              Passed.push_back({N.A, To, Position, Stack});
+            break;
+          case ValueKind::Entry:
+            // As a block before it left it.
+            if (N.A == High && N.B < Blocks)
+              for (uint32_t Pred : Graph.preds(Graph.Blocks[N.B]))
+                if (const uint32_t Call = Body.Blocks[Pred].ResultOf[1];
+                    Call != NoStatement)
+                  Passed.push_back({Call, To, Position, Stack});
+            break;
+          default:
+            takenBytes(Values, N, Read, Push);
+            break;
+          }
+        }
+      };
+      const uint16_t InRegisters = passed(S);
+      for (unsigned K = 0; K < 16 && K < Operands.size(); ++K)
+        if ((InRegisters >> K) & 1)
+          Carried(Operands[K], static_cast<uint8_t>(K), false);
+      // The words of a call on the stack: what its block stored from the
+      // stack pointer up since its last call, as far as they go without a
+      // gap. Before the callee's facts are known the call lists none.
+      if (S.Kind != StatementKind::Call || !Registers.ArgumentsOnStack)
+        continue;
+      const Value Top = Operands[Operands.size() - S.StackArguments - 1];
+      if (!Values.isStack(Top))
+        continue;
+      const unsigned Word = Registers.AddressBytes;
+      Words.clear();
+      bool Carries = false;
+      for (uint32_t I = To; I-- > Body.Blocks[Id].FirstStatement;) {
+        const Statement &T = Body.Statements[I];
+        if (T.Kind == StatementKind::Call)
+          break;
+        if (T.Kind == StatementKind::Store && T.Space == 0 && T.Size == Word &&
+            Values.isStack(T.A) &&
+            Values.stackAfter(T.A) == Values.stackAfter(Top)) {
+          Words.try_emplace(Values.stackOffset(T.A), T.B);
+          Carries |= Taint[T.B] != 0;
+        }
+      }
+      if (!Carries)
+        continue;
+      for (unsigned K = 0; K < limits::kMaxStackArguments; ++K) {
+        const auto Stored =
+            Words.find(Values.stackOffset(Top) + int64_t(K) * Word);
+        if (Stored == Words.end())
+          break;
+        Carried(Stored->second, static_cast<uint8_t>(K), true);
+      }
+    }
 }
 
 bool FunctionFlow::slotsHold(const FunctionGraph &Graph,

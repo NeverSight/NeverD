@@ -201,6 +201,30 @@ public:
     }
   }
 
+  /// A call's second integer result passed on: that of call statement
+  /// From, as argument Position of transfer statement To, in a register
+  /// or in a word on the stack.
+  struct PassedResult {
+    uint32_t From;
+    uint32_t To;
+    uint8_t Position;
+    bool Stack;
+  };
+  /// The calls whose second integer result the function reads a byte of,
+  /// by the index of each call's statement, into \p Calls: through what a
+  /// statement reads, what later blocks read of each register, and the
+  /// bytes of its operands each value takes. A write of part of the cell
+  /// keeps the rest of what the call left, which is read only where the
+  /// value it makes is read there; a choice reads only its condition, and
+  /// a store to a frame slot nothing reads nothing of what it stores. What
+  /// a transfer passes is read only where the callee takes it, which may be
+  /// known only later: the second results each argument of a transfer to a
+  /// known destination carries, from its own block or as a block before it
+  /// left them, go to \p Passed instead.
+  void secondResultsRead(const FunctionGraph &Graph, const FunctionBody &Body,
+                         llvm::SmallVectorImpl<uint32_t> &Calls,
+                         llvm::SmallVectorImpl<PassedResult> &Passed) const;
+
   /// Whether each of \p Slots, which the evaluation of \p Body took to
   /// hold a constant, does by the values the function has: every store
   /// to the slot, or to a part of it, is of the whole slot and of that

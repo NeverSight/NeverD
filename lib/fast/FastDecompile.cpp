@@ -30,6 +30,7 @@
 
 #include "neverd/fast/Limits.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
@@ -101,6 +102,33 @@ struct Summary {
   bool MovesStack = false;
   /// It returns a value on the register stack.
   bool ReturnsOnStack = false;
+  /// Where a function may return a value of two registers: the calls
+  /// whose second integer result it reads, by the function or stub called
+  /// and by the slot called through; whether each way it leaves has the
+  /// second result cell set, by an instruction or by a call or a jump to
+  /// what returns a result there; and those calls and jumps, by function
+  /// or stub and by slot.
+  std::vector<va_t> HighReads;
+  std::vector<va_t> SlotHighReads;
+  /// The second results it passes on to a call or a jump: a call's of what
+  /// it calls, by function or stub or by slot, as argument Position of a
+  /// transfer to another, a read where that one takes the argument.
+  struct PassedHigh {
+    va_t From;
+    va_t To;
+    bool FromSlot;
+    bool ToSlot;
+    bool Stack;
+    uint8_t Position;
+  };
+  std::vector<PassedHigh> HighPassed;
+  /// The integer argument positions whose registers, as the function was
+  /// passed them, the second result cell holds or is made from where it
+  /// returns: what it takes besides, where it returns both halves.
+  uint16_t HighArguments = 0;
+  bool HighSet = false;
+  std::vector<va_t> HighFrom;
+  std::vector<va_t> SlotHighFrom;
   /// The register cells below 64 its own operations write, and whether it
   /// makes a call whose callee is not one of Callees.
   uint64_t Writes = 0;
@@ -196,6 +224,11 @@ public:
   /// What the function last walked takes off the stack as it returns, and
   /// where it leaves for by a jump, as Summary keeps them.
   void stackEffect(Summary &Out, bool Read) const;
+  /// Fills what \p Out says of a value of two registers, for a function
+  /// summarize() read.
+  void pairEvidence(Summary &Out) const;
+  /// Summary::HighArguments of the function last read.
+  uint16_t highArguments() const;
   /// The functions the walk shows the function last walked to call or
   /// jump to, as Summary keeps them: what is known of a function that is
   /// left out for what it does.
@@ -225,6 +258,9 @@ private:
   BlockEvaluator Evaluator;
   FunctionBody Body;
   FunctionFlow Flow;
+  /// What pairEvidence() walks back over, kept from one function to the
+  /// next.
+  mutable std::vector<uint32_t> PairSeen;
   FunctionPrinter Printer;
   FunctionStructure Structure;
   std::vector<ResolvedJump> Jumps;
@@ -941,6 +977,194 @@ unsigned Worker::stackWords(bool &Reaches) const {
   return Words;
 }
 
+void Worker::pairEvidence(Summary &Out) const {
+  Out.HighReads.clear();
+  Out.SlotHighReads.clear();
+  Out.HighPassed.clear();
+  Out.HighArguments = 0;
+  Out.HighFrom.clear();
+  Out.SlotHighFrom.clear();
+  Out.HighSet = false;
+  if (!Registers.returnsPairs())
+    return;
+  const auto Unique = [](std::vector<va_t> &List) {
+    llvm::sort(List);
+    List.erase(std::unique(List.begin(), List.end()), List.end());
+  };
+  // A call whose second result a caller reads returns a value there: the
+  // cell is the callee's to change, so nothing else of the caller's can be
+  // in it. Only a call of a known destination says of which.
+  llvm::SmallVector<uint32_t, 8> Calls;
+  llvm::SmallVector<FunctionFlow::PassedResult, 8> Passed;
+  Flow.secondResultsRead(Graph, Body, Calls, Passed);
+  for (uint32_t Id : Calls) {
+    const Statement &S = Body.Statements[Id];
+    if (S.Kind == StatementKind::Call && S.A == NoValue)
+      (S.ThroughSlot ? Out.SlotHighReads : Out.HighReads).push_back(S.Target);
+  }
+  for (const FunctionFlow::PassedResult &P : Passed) {
+    const Statement &From = Body.Statements[P.From];
+    const Statement &To = Body.Statements[P.To];
+    if (From.Kind == StatementKind::Call && From.A == NoValue &&
+        To.A == NoValue)
+      Out.HighPassed.push_back({From.Target, To.Target, From.ThroughSlot,
+                                To.ThroughSlot, P.Stack, P.Position});
+  }
+  Unique(Out.HighReads);
+  Unique(Out.SlotHighReads);
+  // A function that does nothing but jump through an import's slot
+  // returns what the import does, whether or not its jump shows the slot.
+  if (Out.ThunkSlot != InvalidVA) {
+    Out.HighSet = true;
+    Out.SlotHighFrom.push_back(Out.ThunkSlot);
+    return;
+  }
+  // What leaves the cell set where the function leaves: a call or a jump
+  // to a known destination leaves what that returns there.
+  bool Set = true, Leaves = false;
+  const auto From = [&](const Statement &S) {
+    if (S.A != NoValue ||
+        (S.Kind == StatementKind::ComputedJump && !S.ThroughSlot)) {
+      Set = false;
+      return;
+    }
+    (S.ThroughSlot ? Out.SlotHighFrom : Out.HighFrom).push_back(S.Target);
+  };
+  const uint32_t High = Registers.IntegerResultHigh;
+  const auto Writes = [&](const BlockBody &B) {
+    return llvm::any_of(Body.outs(B),
+                        [&](const CellValue &C) { return C.Cell == High; });
+  };
+  std::vector<uint32_t> &Seen = PairSeen;
+  Seen.assign(Graph.Blocks.size(), NoBlock);
+  llvm::SmallVector<uint32_t, 16> Work;
+  for (uint32_t Id : Graph.Order) {
+    for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+      if (S.Kind == StatementKind::TailCall ||
+          S.Kind == StatementKind::RunsInto ||
+          (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail)) {
+        Leaves = true;
+        From(S);
+        continue;
+      }
+      if (S.Kind != StatementKind::Return)
+        continue;
+      // Back from the return over the blocks that leave the cell as they
+      // find it: each path has to set it before the function starts.
+      Leaves = true;
+      Work.clear();
+      Work.push_back(Id);
+      Seen[Id] = Id;
+      while (!Work.empty() && Set) {
+        const uint32_t At = Work.pop_back_val();
+        const BlockBody &B = Body.Blocks[At];
+        // What an instruction last wrote there, nothing read before the
+        // function returns: optimized code keeps no such write but for the
+        // result.
+        if (Writes(B)) {
+          if (B.ResultUses[2] & ResultReadSince)
+            Set = false;
+          continue;
+        }
+        if (B.ResultOf[1] != NoStatement) {
+          From(Body.Statements[B.ResultOf[1]]);
+          continue;
+        }
+        if (B.ResultUses[2] & ResultReadFirst) {
+          Set = false;
+          break;
+        }
+        const Block &Node = Graph.Blocks[At];
+        if (At == Graph.Entry || Node.ExceptionEntry ||
+            Graph.preds(Node).empty()) {
+          Set = false;
+          break;
+        }
+        for (uint32_t Pred : Graph.preds(Node))
+          if (Seen[Pred] != Id) {
+            Seen[Pred] = Id;
+            Work.push_back(Pred);
+          }
+      }
+    }
+  }
+  Out.HighSet = Set && Leaves;
+  Unique(Out.HighFrom);
+  Unique(Out.SlotHighFrom);
+  if (Out.HighSet)
+    Out.HighArguments = highArguments();
+}
+
+uint16_t Worker::highArguments() const {
+  // Back from what each return leaves in the second result cell, through
+  // the values it is made of and the registers that carry them into each
+  // block, to the function's start.
+  uint16_t Positions = 0;
+  const auto Position = [&](uint32_t Cell) {
+    const auto At = llvm::find(Registers.IntegerArguments, Cell);
+    return At == Registers.IntegerArguments.end()
+               ? -1
+               : static_cast<int>(At - Registers.IntegerArguments.begin());
+  };
+  llvm::SmallDenseSet<fast::Value, 32> Seen;
+  llvm::SmallDenseSet<std::pair<uint32_t, uint32_t>, 16> Carried;
+  llvm::SmallVector<fast::Value, 32> Work;
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 16> Into;
+  const auto Push = [&](fast::Value V) {
+    if (V != NoValue && Seen.size() < fast::limits::kMaxPassedResultNodes &&
+        Seen.insert(V).second)
+      Work.push_back(V);
+  };
+  for (const Statement &S : Body.Statements)
+    if (S.Kind == StatementKind::Return && S.OperandCount > 1)
+      Push(Body.operands(S)[1]);
+  while (!Work.empty() || !Into.empty()) {
+    if (!Into.empty()) {
+      // What a register holds where a block starts: what each block
+      // before it left there.
+      const auto [Cell, Block] = Into.pop_back_val();
+      if (Block == Graph.Entry) {
+        if (const int At = Position(Cell); At >= 0)
+          Positions |= uint16_t(1) << At;
+        continue;
+      }
+      for (uint32_t Pred : Graph.preds(Graph.Blocks[Block])) {
+        const BlockBody &B = Body.Blocks[Pred];
+        const auto Held = llvm::find_if(
+            Body.outs(B), [&](const CellValue &C) { return C.Cell == Cell; });
+        if (Held != Body.outs(B).end())
+          Push(Held->V);
+        else if (!(Cell < 64 && ((B.Lost >> Cell) & 1)) &&
+                 Carried.size() < fast::limits::kMaxPassedResultNodes &&
+                 Carried.insert({Cell, Pred}).second)
+          Into.push_back({Cell, Pred});
+      }
+      continue;
+    }
+    const fast::Value V = Work.pop_back_val();
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Entry:
+      if (Carried.size() < fast::limits::kMaxPassedResultNodes &&
+          Carried.insert({N.A, N.B}).second)
+        Into.push_back({N.A, N.B});
+      break;
+    case ValueKind::Operation:
+      Push(N.A);
+      Push(N.B);
+      Push(N.C);
+      break;
+    case ValueKind::Piece:
+      Push(N.A);
+      Push(N.B);
+      break;
+    default:
+      break;
+    }
+  }
+  return Positions;
+}
+
 void Worker::stackEffect(Summary &Out, bool Read) const {
   Out.OwnPops = Summary::NoReturns;
   Out.Tails.clear();
@@ -1432,6 +1656,7 @@ llvm::Error run(const BinaryImage &Image,
             if (Read) {
               W.summarize(Facts, Summaries[I]);
               W.stackEffect(Summaries[I], true);
+              W.pairEvidence(Summaries[I]);
             } else {
               Summaries[I] = Summary();
               Summaries[I].WalkFailed = W.walkFailed();
@@ -1720,6 +1945,169 @@ llvm::Error run(const BinaryImage &Image,
       Known.ResultAddressKnown = true;
       Known.Variadic = SavesAll[Own];
     }
+
+  // Where a function may return a value of two registers: which do.
+  if (Registers.returnsPairs()) {
+    llvm::DenseSet<va_t> Read, SlotRead;
+    for (const Summary &S : Summaries) {
+      Read.insert(S.HighReads.begin(), S.HighReads.end());
+      SlotRead.insert(S.SlotHighReads.begin(), S.SlotHighReads.end());
+      // A second result passed on is read where the callee takes the
+      // argument it is passed as: its count is known now.
+      for (const Summary::PassedHigh &P : S.HighPassed) {
+        const CalleeFacts *Callee = Facts.find(P.To, P.ToSlot);
+        if (!Callee || !Callee->ArgumentsKnown)
+          continue;
+        const ArgumentShape &Takes = Callee->Arguments;
+        const unsigned Integers = Registers.IntegerArguments.size();
+        const bool Taken = P.Stack ? P.Position < Takes.Stack
+                           : P.Position < Integers
+                               ? P.Position < Takes.Integers &&
+                                     !((Takes.Skipped >> P.Position) & 1)
+                               : P.Position - Integers < Takes.Floats;
+        if (Taken)
+          (P.FromSlot ? SlotRead : Read).insert(P.From);
+      }
+    }
+    // An import: a compiler runtime routine the catalog lists as returning
+    // a double word, or one whose callers read its second result where the
+    // catalog does not say it returns a pointer or nothing.
+    const auto ImportPair = [&](llvm::StringRef Name, bool ReadByCallers) {
+      const std::string_view Spelled(Name.data(), Name.size());
+      if (libc::returnsDoubleWord(Spelled, Registers.AddressBytes))
+        return true;
+      if (!ReadByCallers)
+        return false;
+      const std::optional<libc::LibCResult> Kind =
+          libc::libcResult(Spelled, Variant);
+      return !Kind || *Kind == libc::LibCResult::Value;
+    };
+    // A slot the image's own function of the import's name fills returns
+    // as that function does.
+    // The callers of a function that only jumps through an import's slot
+    // call the import.
+    llvm::DenseMap<va_t, size_t> SlotOwner;
+    for (size_t I = 0; I < Count; ++I)
+      if (const va_t Slot = Summaries[I].ThunkSlot; Slot != InvalidVA) {
+        if (SameName[I] != NoFunction)
+          SlotOwner.try_emplace(Slot, SameName[I]);
+        if (Read.count(Entries[I]))
+          SlotRead.insert(Slot);
+      }
+    for (const auto &[Address, Name] : Names.Imports) {
+      if (IndexOf.count(Address) || SlotOwner.count(Address))
+        continue;
+      if (std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
+                             Address)) {
+        if (!DefinedLike.count(Address) &&
+            ImportPair(Name, Read.count(Address)))
+          Facts.PairResults.insert(Address);
+      } else if (ImportPair(Name, SlotRead.count(Address))) {
+        Facts.SlotPairResults.insert(Address);
+      }
+    }
+    // The image's functions: one whose second result a caller reads, or
+    // whose value of two registers such a function returns by calling or
+    // jumping to it, returns one where each way it leaves sets the cell,
+    // and what it calls or jumps to there returns one too. A stub of an
+    // import the image defines returns as the definition does.
+    std::vector<uint8_t> Pair(Count, 0), Evident(Count, 0);
+    for (size_t I = 0; I < Count; ++I)
+      Pair[I] = Summaries[I].Read && Summaries[I].HighSet;
+    const auto Defined = [&](va_t Address) {
+      const auto Own = DefinedLike.find(Address);
+      return Own == DefinedLike.end() ? NoFunction : Own->second;
+    };
+    const auto Owner = [&](va_t Slot) {
+      const auto Own = SlotOwner.find(Slot);
+      return Own == SlotOwner.end() ? NoFunction : Own->second;
+    };
+    const auto Returns = [&](va_t Target, bool ThroughSlot) {
+      const size_t Own = ThroughSlot ? Owner(Target) : Defined(Target);
+      if (Own != NoFunction)
+        return Pair[Own] != 0;
+      return (ThroughSlot ? Facts.SlotPairResults : Facts.PairResults)
+                 .count(Target) != 0;
+    };
+    std::vector<size_t> Work;
+    const auto Show = [&](size_t Own) {
+      if (Own != NoFunction && Pair[Own] && !Evident[Own]) {
+        Evident[Own] = 1;
+        Work.push_back(Own);
+      }
+    };
+    for (bool Changed = true; Changed;) {
+      Changed = false;
+      std::fill(Evident.begin(), Evident.end(), 0);
+      Work.clear();
+      for (va_t Address : Read)
+        Show(Defined(Address));
+      for (va_t Slot : SlotRead)
+        Show(Owner(Slot));
+      // A function that only jumps through the slot of an import the image
+      // does not define returns as that import does, whoever reads what.
+      for (size_t I = 0; I < Count; ++I)
+        if (const va_t Slot = Summaries[I].ThunkSlot;
+            Slot != InvalidVA && Owner(Slot) == NoFunction)
+          Show(I);
+      while (!Work.empty()) {
+        const size_t I = Work.back();
+        Work.pop_back();
+        for (va_t Target : Summaries[I].HighFrom)
+          Show(Defined(Target));
+        for (va_t Slot : Summaries[I].SlotHighFrom)
+          Show(Owner(Slot));
+      }
+      for (size_t I = 0; I < Count; ++I) {
+        if (!Pair[I])
+          continue;
+        const Summary &S = Summaries[I];
+        if (Evident[I] &&
+            llvm::all_of(S.HighFrom,
+                         [&](va_t Target) { return Returns(Target, false); }) &&
+            llvm::all_of(S.SlotHighFrom,
+                         [&](va_t Slot) { return Returns(Slot, true); }))
+          continue;
+        Pair[I] = 0;
+        Changed = true;
+      }
+    }
+    for (size_t I = 0; I < Count; ++I)
+      if (Pair[I])
+        Facts.PairResults.insert(Entries[I]);
+    for (const auto &[Stub, Own] : StubsOfOwn)
+      if (Pair[Own])
+        Facts.PairResults.insert(Stub);
+    for (const auto &[Slot, Own] : SlotOwner)
+      if (Pair[Own])
+        Facts.SlotPairResults.insert(Slot);
+    // Returning both halves, such a function may read more of what it is
+    // passed than its first reading showed, as one that returns an
+    // argument of two registers does: its callers are told so before they
+    // are written.
+    for (size_t I = 0; I < Count; ++I) {
+      if (!Pair[I] || SavesAll[I] || !Summaries[I].HighArguments)
+        continue;
+      const unsigned Takes =
+          16 -
+          llvm::countl_zero(static_cast<uint16_t>(Summaries[I].HighArguments));
+      ArgumentShape &Told = Shape[I];
+      if (Takes <= Told.Integers)
+        continue;
+      Told.Integers = Takes;
+      Facts.Functions[Entries[I]].Arguments = Told;
+      for (size_t T = 0; T < Count; ++T)
+        if (SameName[T] == I) {
+          Shape[T] = Told;
+          Facts.Functions[Entries[T]].Arguments = Told;
+          if (Summaries[T].ThunkSlot != InvalidVA)
+            Facts.Slots[Summaries[T].ThunkSlot].Arguments = Told;
+        }
+      for (const auto &[Stub, Own] : StubsOfOwn)
+        if (Own == I)
+          Facts.Functions[Stub].Arguments = Told;
+    }
+  }
 
   // The second pass: the text.
   Facts.Later = nullptr;

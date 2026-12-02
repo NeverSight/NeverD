@@ -88,6 +88,11 @@ struct CallFacts {
   /// whose calls leave a value pushed on it.
   llvm::DenseSet<va_t> StackResults;
   llvm::DenseSet<va_t> SlotStackResults;
+  /// Where a function may return a value of two registers: the functions
+  /// and stubs, by address, and the slots imports are bound to, whose
+  /// calls return one.
+  llvm::DenseSet<va_t> PairResults;
+  llvm::DenseSet<va_t> SlotPairResults;
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.
