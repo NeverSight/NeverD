@@ -78,10 +78,10 @@ jobs:
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
-          args=()
+          args=(-DNEVERD_LLVM_PREBUILT=ON)
           if [[ "$RUNNER_OS" == Linux ]]; then args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14'); fi
           cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_TESTING=OFF -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_CPU_EMULATION=OFF \
+            -DBUILD_TESTING=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF \
             -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache "${args[@]}"
           python scripts/build.py build-check --config Release --parallel 4 --target neverd
