@@ -82,4 +82,7 @@ pseudocode tab's braces and at the remaining lists. The rules in section 1.7
 that a row of commands inside a view is that view's toolbar and keeps
 margins and spacing of its own, and their checklist item, came the same day
 from the user's look at Computed strings' row, whose buttons met face to
-face.
+face. The rules in section 1.7 on a tab page that opens with controls and on
+a status line's action, the measurement of touching controls in section 1.8
+and its checklist item came the same day, when the user asked for every
+other window with the same fault.

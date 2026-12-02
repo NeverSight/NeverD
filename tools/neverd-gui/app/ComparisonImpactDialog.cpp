@@ -118,6 +118,9 @@ ComparisonImpactDialog::ComparisonImpactDialog(ComparisonSession &S,
   Root->addWidget(Summary);
   auto *Split = new QSplitter(Qt::Vertical, this);
   Split->setChildrenCollapsible(false);
+  // The functions end in Inspect original function and the call sites start
+  // with their kind: a gutter keeps the two faces from meeting.
+  Split->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   Root->addWidget(Split, 1);
   auto *Top = new QWidget(Split);
   auto *TopLayout = new QVBoxLayout(Top);

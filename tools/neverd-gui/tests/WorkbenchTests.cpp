@@ -16923,7 +16923,7 @@ private slots:
     view.show();
     auto *status = view.findChild<QLabel *>("chooserStatus");
     auto *progress = view.findChild<QWidget *>("chooserProgress");
-    auto *cancel = view.findChild<QPushButton *>("chooserCancel");
+    auto *cancel = view.findChild<QAbstractButton *>("chooserCancel");
     QVERIFY(status && progress && cancel);
     view.model().reload();
     QVERIFY(progress->isVisible());
@@ -17062,7 +17062,7 @@ private slots:
     view.show();
     auto &model = view.model();
     auto *table = view.table();
-    auto *cancel = view.findChild<QPushButton *>("chooserCancel");
+    auto *cancel = view.findChild<QAbstractButton *>("chooserCancel");
     auto *status = view.findChild<QLabel *>("chooserStatus");
     QVERIFY(cancel && status);
     model.reload();
@@ -17128,7 +17128,7 @@ private slots:
     view.model().reload();
     QTRY_COMPARE(view.model().total(), 600);
     QTRY_VERIFY(!view.model().loading());
-    auto *cancel = view.findChild<QPushButton *>("chooserCancel");
+    auto *cancel = view.findChild<QAbstractButton *>("chooserCancel");
     QVERIFY(cancel);
     view.setFilterText("function_599");
     cancel->click();

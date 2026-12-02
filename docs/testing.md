@@ -16354,6 +16354,13 @@ row identities, paused background notifications and recovery through Retry,
 scrolling and keyboard navigation. `chooserRetryAppliesTheCancelledDebouncedFilter`
 checks cancellation before debounce and retrying the text still visible in the
 filter. These cases use the independent paged fixture worker.
+`WorkbenchUnitTests.listStatusActionStandsClearAndKeepsTheLine` checks that a
+list's Cancel is a flat button with an icon, the views' inset from the right
+edge, and that showing it leaves the status line's height unchanged.
+`WorkbenchUnitTests.comparisonPanesOfControlsStandAGutterApart` checks the pane
+gutter between Call paths' functions and call sites, between Regions' spans
+and instructions, and between the comparison's two sources, and the source
+view's first row below its tabs, without a worker.
 
 `NeverDSessionEmbeddedObjectTests` uses independent ELF layouts through the
 public SDK: unaligned and nested payloads, ELF32/64 in both byte orders,

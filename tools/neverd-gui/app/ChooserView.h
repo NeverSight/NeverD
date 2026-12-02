@@ -20,6 +20,7 @@
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QToolButton;
 class QTreeView;
 class QueryService;
 
@@ -213,7 +214,7 @@ private:
   QLineEdit *filter_;
   QLabel *status_;
   ProgressStrip *progress_;
-  QPushButton *cancel_;
+  QToolButton *cancel_;
   QElapsedTimer elapsed_;
   QTimer statusTimer_;
   QJsonObject progressPayload_;

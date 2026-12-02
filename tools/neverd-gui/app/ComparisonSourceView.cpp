@@ -162,7 +162,9 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
     : QWidget(Parent), Session(S) {
   setObjectName("comparisonSource");
   auto *Root = new QVBoxLayout(this);
-  Root->setContentsMargins(0, 0, 0, 0);
+  // The view opens a page of tabs with a row of controls: they keep the
+  // views' inset below the tabs instead of standing on them.
+  Root->setContentsMargins(0, limits::gui::kTabPageControlsTop, 0, 0);
   auto *Toolbar = new QHBoxLayout;
   auto *ViewLabel = new QLabel(tr("View:"), this);
   Representation = new QComboBox(this);
@@ -203,6 +205,10 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   Root->addWidget(Hint);
   auto *Split = new QSplitter(this);
   Split->setChildrenCollapsible(false);
+  // Each source ends in its own controls, so the two stand a gutter apart
+  // with the hairline in the middle; on a bare hairline one side's Show
+  // instruction met the other side's anchors.
+  Split->setHandleWidth(limits::gui::kPaneGutter);
   Root->addWidget(Split, 1);
   for (int Side = 0; Side < 2; ++Side) {
     auto &P = Panes[Side];

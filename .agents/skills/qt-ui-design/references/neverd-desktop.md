@@ -80,6 +80,8 @@ In logical pixels, which Qt scales for the screen.
 | Between panes that are surfaces | A 1-pixel line that the pointer grabs over 5 | `QSplitter::handle` in `theme.qss`; `kDockingSeparatorLineWidth`, `kDockingSeparatorGrabWidth` |
 | Binary comparison's command rows | 2 within a group, 12 between groups | `kComparisonCommandSpacing`, `kComparisonCommandGroupSpacing` |
 | A view's row of commands | 6 on every side, 12 between groups | `kChooserViewCommandRowMargins`, `kChooserViewCommandGroupSpacing` in `Config.h` |
+| A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
+| A list's status line action | Flat, with an icon, no taller than the status text, 6 from the right edge | `kChooserViewStatusLineMargins` in `Config.h`; `QToolButton[statusAction="true"]` in `theme.qss` |
 | Corners | 2 for fields and push buttons; 3 for tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
 | Push button | Padding 4 by 14; a dialog's buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
@@ -856,6 +858,25 @@ The user's condition for the audit: what works here must not break there.
   `gui.yml` on that ref; runs on `dev` are cancelled by the next push.
   Compare each platform's failures with the last run before the change,
   per job, and count a cancelled job as no verdict.
+
+### Touching controls, measured (2026-12-02)
+
+After the user found Computed strings' buttons ugly and its report too close
+to them, the same question went to every other window: a survey captured the
+panes, views and every command's windows at 11 points with their widget
+dumps, and a measurement listed faces within a pixel of each other or of tabs,
+headings and bare hairlines. What it found and how each was settled:
+
+| Window | What touched | Settled by |
+| --- | --- | --- |
+| Every list's status line | Cancel and Retry, a push button's face, stood in the corner against the filter above and made the line 6 pixels taller while it showed | A flat tool button with the `cancel` or `refresh` icon, no taller than the text (`statusAction`), 6 from the edge |
+| Binary comparison, sources | The two sources met on a bare hairline, one's Show instruction 1 pixel from the other's anchors; the View row stood on the page's tabs | `kPaneGutter` between the sources; `kTabPageControlsTop` above the row |
+| Binary comparison, Regions | Inspect primary function, Inspect secondary function and Call context… stood on the instructions' headings | `kPaneGutter` between spans and instructions |
+| Binary comparison, Call paths | Inspect original function stood on the call sites' kind, two grays on one hairline | `kPaneGutter` between functions and call sites |
+
+Set aside as designs, not defects: Output's command line spans its pane as
+IDA's does, a scrolled form's last field is clipped by its scroll area, and
+the pseudocode window's bar keeps the spacing the user settled on 12-01.
 
 ### Seen and left alone
 

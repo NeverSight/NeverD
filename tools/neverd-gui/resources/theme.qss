@@ -35,6 +35,10 @@ QToolBar::handle:vertical { image: url(:/neverd/icons/grip_horizontal-${Mode}.sv
 QToolButton { background: transparent; color: ${WindowText}; border: 1px solid transparent; padding: 2px; }
 QToolButton:pressed, QToolButton:checked { color: ${ToolButtonCheckedText}; }
 QToolButton::menu-indicator { image: none; width: 0; }
+/* A list's status line acts from a flat button no taller than its text, so
+   Cancel or Retry shows without moving the list above it: without the
+   reserved border it stands a pixel shorter than the line at any size. */
+QToolButton[statusAction="true"] { border: none; padding: 0px 4px; }
 /* A button with a list beside its command, as Back lists its stops, opens the
    list from a narrow chevron, flat as the button; a disabled one shows none. */
 QToolButton[popupMode="1"] { padding-right: 10px; }

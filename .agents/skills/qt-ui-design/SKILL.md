@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.23"
+  version: "1.24"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Section 1.7: a row of commands inside a view is that view's toolbar, with margins and spacing of its own (a nested layout inherits a zero spacing and has no margins): the main action first in the accent with its report beside it, commands on the selection at the end, faint until something is chosen"
+  changelog: "Section 1.7: a tab page that opens with controls keeps them a step below the tabs; a status line acts from a flat button with an icon, no taller than its text. Section 1.8: measure touching controls in every window's widget dump"
 ---
 # Qt UI Design
 
@@ -267,6 +267,8 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - A divider is a hairline in the middle of its room. Its grab area may be wider than the line, but is never painted whole: a band beside a field, in the field's own gray, merges with the field.
 - Neighbors of one color merge. Check every seam for two shapes of the same color meeting.
 - Line up what adjacent panes show first: their first rows share a text line, and the rows below start level. Rows that miss each other by a few pixels read as clutter even when every control is drawn well.
+- A page of tabs that opens with controls keeps them a layout step below the tabs. A tab bar is a divider too: a combo box standing on it reads as part of the bar. A page that opens with a list or a text needs no such step, since those are surfaces.
+- Put a status line's action (Cancel, Retry) in a flat button with an icon, no taller than the status text and inset from the edge. A push button's face there stands in the corner against whatever lies above it, and makes the line taller, so the list jumps each time the action comes and goes.
 - Fill a tool button that is on, pressed, or holding its menu open with a neutral gray a step beyond the hover gray, under its label at full strength, and keep the selection color for what is selected in lists and menus. A solid selection blue behind a toggle in a row of quiet controls reads as one more selected item and outshouts the content; the step beyond hover still tells on from merely pointed at. Do not take the gray of a neighboring field: a toggle that is on would read as a second drop-down.
 - Give every list the same first column: each row's icon before its text, the icon of what the row is (a function, a library function, an import, data, a string, a segment, an export, an entry, a library) or, where the rows have none of their own (references, search results, bookmarks), the list's own icon on each row. When one list has it and its neighbors do not, the bare lists read as unfinished; asked for icons on three lists, the user went on to name each remaining one.
 - Keep icon accents out of violet and lavender. In a desktop tool styled after Visual Studio Code, a violet group (and a periwinkle tint beside indigo) reads as another product's style, as the generic look of AI products, rather than as the editor's; carry views and settings in the editor's blue.
@@ -297,6 +299,7 @@ A polished main screen says little about the rest. Defects collect in the window
 
 **Measure, then look.**
 - Save each window's widget tree beside its picture: class, name, rectangle, text, enabled, default, font, alignment, layout margins. A question about every window is then a query: which button is the default as each window opens, which buttons are wider than their labels need, which headings are centered, which windows set a font of their own, which controls on one row differ in height, whose margins are the outliers.
+- Find touching controls in the widget dumps: two faces (push buttons, fields, combo boxes, spin boxes, tool buttons that are on) side by side or stacked with at most a pixel between, a face within a pixel of a tab bar, a list's headings or a bare hairline, and a label within a few pixels of a face. Discard faces beside a splitter that already has a gutter and content a scroll area clips. States that appear only while something runs (a list's Cancel during a search) need a capture of their own.
 - Numbers find candidates and the picture decides. A measured outlier can be deliberate, so read the code, its comments and the tests that pin a layout before changing it.
 - Group findings by cause. Where one cause explains many windows (a toolkit default, a style rule), fix it once in the shared layer and name the windows it changes.
 
@@ -505,6 +508,7 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Return key: does Return press the focused button, run the main action only from that action's own inputs, and start nothing from a filter, a table or a child window's default?
 - [ ] Seams: does any control touch a divider or the next pane, is any divider wider than a hairline painted whole, and do adjacent panes' first rows share a line?
 - [ ] View rows: does every row of commands inside a view have margins and spacing of its own, not a zero inherited from the view's stack; does its main action wear the accent with its report beside it; and do the commands on the selection stand at the end, faint until something is chosen?
+- [ ] Touching controls: does a measurement of every window's widget dump, including states that only show while something runs, find two faces within a pixel of each other, a face on tabs, headings or a bare hairline, or a status line whose action makes it taller?
 - [ ] Every window: is each window, pane, menu and prompt of the application in an inventory taken from its code, captured at the user's font and theme, and looked at; which were not?
 - [ ] Default at open: for each window, which button is the default as it first shows, and should Return press it from a field or a list? Does Return in every field and list of a window without a default start nothing?
 - [ ] One accent per window: does every window with buttons show exactly one in the accent, chosen where the window is built, and is each exception on a list with its reason?
