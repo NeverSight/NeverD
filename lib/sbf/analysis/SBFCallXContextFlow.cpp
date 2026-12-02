@@ -2214,11 +2214,25 @@ std::optional<size_t> knownBranchSuccessor(const MedInstruction *Last,
       return std::nullopt;
     }
     if (Last->Width == kDoubleWordBitWidth &&
-        (Last->Op == Operation::Eq || Last->Op == Operation::Ne))
+        (Last->Op == Operation::Eq || Last->Op == Operation::Ne)) {
+      const auto DisjointFrameLiteral = [&](const RegisterValue &Frame,
+                                            const RegisterValue &Literal) {
+        if (Frame.ValueKind != RegisterValue::Kind::StackAddress ||
+            Frame.Value <= kRegisterCount ||
+            Literal.ValueKind != RegisterValue::Kind::Constant)
+          return false;
+        const auto Limit = State.Scratch.Values.frameTranslationBound();
+        // The concrete address is the nominal coordinate plus the current
+        // depth translation. Unsigned distance also handles a wrapping range.
+        return Limit && Literal.Value - *effectiveAddress(Frame, 0) > *Limit;
+      };
+      if (DisjointFrameLiteral(Left, RHS) || DisjointFrameLiteral(RHS, Left))
+        return Last->Op == Operation::Ne;
       if (const auto Difference =
               State.Scratch.Values.capturedDifference(Left, RHS);
           Difference && Difference->Lower == 0 && Difference->Upper == 0)
         return evaluateBranchCondition(Last->Op, Last->Width, 0, 0);
+    }
     if (Last->Width == kDoubleWordBitWidth &&
         Left.ValueKind == RegisterValue::Kind::SymbolicAddress &&
         RHS.ValueKind == RegisterValue::Kind::SymbolicAddress &&

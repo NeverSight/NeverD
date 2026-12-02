@@ -11827,6 +11827,50 @@ TEST(SBFCallXContexts, BranchBoundsFollowExactCopiesAndLosslessTruncations) {
   }
 }
 
+TEST(SBFCallXContexts, FrameLiteralComparisonRequiresDisjointFullWidthValues) {
+  constexpr size_t Caller = 2, Helper = 4, Dispatch = 12, Equal = 14,
+                   Different = 16;
+  for (unsigned Mode : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Mode);
+    std::vector<test::EncodedInstruction> Text{
+        encode(Opcode::MOV64_REG, 1, 10),
+        encode(Opcode::ADD64_IMM, 1, 0, 0, -4096),
+        encode(Opcode::CALL_IMM, 0, 1, 0, Helper - Caller - 1),
+        encode(Opcode::EXIT)};
+    const auto Literal = [&](unsigned Register, uint64_t Value) {
+      const auto Words = test::loadImm64(Register, Value);
+      Text.insert(Text.end(), Words.begin(), Words.end());
+    };
+    Literal(3, Mode == 1 ? kStackStart : 0);
+    Text.push_back(
+        encode(Mode == 2 ? Opcode::JNE32_REG : Opcode::JNE64_REG, 1, 3, 3));
+    Literal(4, kBytecodeStart + Equal * kInstructionSize);
+    Text.push_back(encode(Opcode::JA, 0, 0, 2));
+    Literal(4, kBytecodeStart + Different * kInstructionSize);
+    Text.push_back(encode(Opcode::CALL_REG, 4));
+    Text.push_back(encode(Opcode::EXIT));
+    Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 17));
+    Text.push_back(encode(Opcode::EXIT));
+    Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 29));
+    Text.push_back(encode(Opcode::EXIT));
+    auto Program = analyze(test::makeImage(Text, {}));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Report = recoverCallXContexts(*Program);
+    ASSERT_TRUE(static_cast<bool>(Report))
+        << llvm::toString(Report.takeError());
+    bool OnlyDifferent = false;
+    for (const auto &Evidence : callerContexts(*Report))
+      if (Evidence.CallerSlot == Caller && Evidence.CallXSlot == Dispatch)
+        OnlyDifferent |= Evidence.TargetSlot == Different;
+    EXPECT_EQ(OnlyDifferent, Mode == 0);
+    auto Raw = executeRaw(*Program, {});
+    ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+    EXPECT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+    EXPECT_EQ(Raw->ReturnValue, Mode == 0 ? 29u : 17u);
+  }
+}
+
 TEST(SBFCallXContexts,
      KnownCopyLoopsPreserveSpillsWithAndWithoutSpecialization) {
   for (unsigned WarmCalls : {0u, 4u})

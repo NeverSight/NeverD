@@ -1171,7 +1171,11 @@ describe a valid translated frame cell. A literal address requires the ordinary
 scratch range, while a bounded frame coordinate must have a possible complete
 scratch window. Wrapped words and immutable-image reads through frame tags
 remain refused. Normalization retains the existing alias bounds and memory
-snapshot keys; it does not project away unread caller memory.
+snapshot keys; it does not project away unread caller memory. A full-width
+equality or inequality comparison can exclude a literal outside every possible
+translation of a bound automatic-frame address. The check uses the modular
+distance from the nominal coordinate to the literal and the VM's maximum depth
+translation.
 
 An exact cached specialization can also contain a recursive call cut by its
 earlier caller. When that non-self callee is no longer active, an opaque
