@@ -4562,15 +4562,21 @@ void recoverCallAbi(
       // are none (the callee skips saving them), and with no vector argument
       // after them the integer registers the call leaves unset are none
       // either: nothing past them needs their places.
+      // The first integer position so filled, which a C call of the
+      // routine's `...` passes none of (MedCallInfo::ZeroFilledIntegerArg).
+      std::optional<size_t> IntegerFill;
       if (!CI.IsIndirect && CalleeHasFP && VectorArgumentCallees &&
           VectorArgumentCallees->count(CI.TargetAddr)) {
         int Vectors = CalleeFPArity->at(CI.TargetAddr);
         if (Op.VariadicVectorCount >= 0 && StackPart.empty())
           Vectors = std::min<int>(Vectors, Op.VariadicVectorCount);
-        if (Vectors > 0 || !FoundFP.empty() || !StackPart.empty())
+        if ((Vectors > 0 || !FoundFP.empty() || !StackPart.empty()) &&
+            static_cast<int>(IntPart.size()) < IntCap) {
+          IntegerFill = IntPart.size();
           while (static_cast<int>(IntPart.size()) < IntCap)
             IntPart.push_back(
                 MedVar::makeConst(0, static_cast<uint16_t>(TRI.PointerSize)));
+        }
         const uint16_t VectorBytes =
             TRI.FPABIRegWidth ? TRI.FPABIRegWidth
                               : static_cast<uint16_t>(TRI.VecRegStride);
@@ -4671,6 +4677,9 @@ void recoverCallAbi(
             CI.StackArgumentOffsets.clear();
         }
       }
+      if (IntegerFill && *IntegerFill < IntPart.size())
+        CI.ZeroFilledIntegerArg =
+            static_cast<int>(CI.Args.size() + *IntegerFill);
       for (auto &A : IntPart)
         CI.Args.push_back(A);
       for (auto &A : FoundFP)

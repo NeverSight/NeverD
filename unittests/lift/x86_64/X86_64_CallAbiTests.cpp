@@ -1045,6 +1045,38 @@ TEST_F(X86_64_CallAbi, AVariadicForwarderPassesItsVaListOn) {
   EXPECT_NE(Caller.find("dsum(2, 1.5, "), std::string::npos) << C;
 }
 
+// A run that also holds a call through a pointer takes every call's
+// arguments from call-ABI recovery (PipelineHighIR), which fills the
+// integer registers dsum takes as parameters, past the ones a call sets,
+// with zero before the doubles it passes.  C's `...` passes each double in
+// a vector register whatever comes before it, and none of those zeros.
+TEST_F(X86_64_CallAbi, AVariadicCallInARunOfRecoveryPassesNoFilledRegister) {
+#if defined(_WIN32) || !defined(__x86_64__)
+  LinuxX64Entry = fs::path(TEST_SOURCE_DIR).parent_path() /
+                  "emulation/fixtures/linux_process.S";
+#endif
+  const std::string Source =
+      std::string(VariadicForwarders) +
+      "int apply(int (*f)(int), int x) { return f(x) + 1; }\n";
+  expectHighCRunsLikeSource(
+      {"-target", "x86_64-linux-gnu"}, Source, "forward",
+      {"forward", "sum", "vsum", "dsum", "vdsum", "apply"},
+      {0, 1, -1, 7, 1000});
+  if (HasFatalFailure() || IsSkipped())
+    return;
+  std::ifstream Input(tmpFile("decompiled_high.c"));
+  const std::string C((std::istreambuf_iterator<char>(Input)),
+                      std::istreambuf_iterator<char>());
+  ASSERT_NE(C.find(" apply("), std::string::npos) << C;
+  const std::string Caller = C.substr(C.find(" forward(int32_t arg0) {"));
+  EXPECT_NE(Caller.find("dsum(2, 1.5, "), std::string::npos) << C;
+  EXPECT_NE(Caller.find("dsum(1, "), std::string::npos) << C;
+  EXPECT_EQ(Caller.find("(uint64_t)0, (uint64_t)0"), std::string::npos) << C;
+  EXPECT_EQ(Caller.find("0.0"), std::string::npos) << C;
+  // A zero the call sets is an argument still.
+  EXPECT_NE(Caller.find(", (int64_t)4, (uint64_t)0)"), std::string::npos) << C;
+}
+
 // `ap` and `buf` live at different times, so Clang gives them one stack
 // slot: report passes its address to vsum, which takes a va_list, and then
 // to fill, which writes 200 bytes there.

@@ -14561,6 +14561,16 @@ alone, so Go's RAX and RBX showed no write once the call's own results ended
 them: `strconv.genericFtoa(buf[:0], x, 'g', -1, 64)` printed its buffer and
 its length as unknown.
 
+Call recovery passes a routine that saves the vector registers every integer
+register before the vector ones it passes, and fills those its caller does
+not set with zero, since the LLVM route's routine takes each of them as a
+parameter. HighC prints such a routine with C's `...`, whose call passes each
+double in a vector register whatever precedes it, so the registers recovery
+filled (`MedCallInfo::ZeroFilledIntegerArg`) carry nothing there, as HighIR's own scan of the call leaves them. A run that holds
+a call through a pointer takes every call's arguments from recovery, and
+printed `lua_pushfstring(L, "%f", 0, 0, 0, 0, n)` and sqlite's
+`sqlite3_str_appendf(acc, "%.16g", 0, 0, 0, 0, r)`.
+
 An unknown call that returns passes on the argument registers its setup
 leaves alone below one it sets (`forwardedArgumentRegisters`), and the summary
 counts them as the call's reads, so a function that passes them on reads them

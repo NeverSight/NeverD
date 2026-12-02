@@ -1433,6 +1433,11 @@ the first left. Both C pass zero there, and the LLVM route's gives the first
 caller no parameter. `MedVariadic.X64NamedRegistersComeOnlyFromAStoredGpOffset`
 (`NeverDMedVariadicTests`) counts the named registers only from a store of
 that word, whole or in halves, into the frame.
+`AVariadicCallInARunOfRecoveryPassesNoFilledRegister` decompiles the same
+calls beside a function that calls through a pointer, so that call-ABI
+recovery gives each call its arguments: `dsum(2, 1.5, x)` and `dsum(1, d)`
+pass no integer register recovery filled before their doubles, and
+`sum(6, ..., 0)` still passes the zero its call sets.
 
 `X86_64_CallAbi.AScalarArgumentPassesOnlyItsLowLane` runs the C of both routes
 for callers that convert an int with `cvtsi2sd` or `cvtsi2ss` and scale it

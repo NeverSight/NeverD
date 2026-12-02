@@ -560,6 +560,15 @@ struct MedCallInfo {
   /// two calls, with RDX loaded for a store); no other layer extends them
   /// past it.  -1 when recovery ended them elsewhere.
   int LeftoverRegisterArgIdx = -1;
+  /// Where call-ABI recovery filled the integer argument registers of a
+  /// System V variadic routine that saves its vector registers
+  /// (MedFunc::takesVectorArgumentRegisters) past those its caller set: the
+  /// index in Args of the first one it filled with zero, -1 where it filled
+  /// none.  The routine takes each of those registers as a parameter, so a
+  /// call of it by its parameters passes them in turn; a C call of its `...`
+  /// passes each later argument in a register of that argument's type, and
+  /// none of these.
+  int ZeroFilledIntegerArg = -1;
   uint16_t StackArgumentSlotBytes = 0;
 };
 

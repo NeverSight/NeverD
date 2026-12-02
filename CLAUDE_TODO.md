@@ -311,6 +311,25 @@ typed call argument printed.
   Oracle: tmp scripts compared each call's count with the amalgamation's
   prototypes (not in the repo); calls cut outside sqlite (pcre2, zlib,
   lzma, gmp/mpfr, tputs) keep at least their callees' arity.
+- HighC calls of a System V variadic routine that saves its vector
+  registers no longer print the integer registers call-ABI recovery fills
+  with zero before the doubles (`MedCallInfo::ZeroFilledIntegerArg`; lua's
+  `lua_pushfstring(L, "%f", n)`, sqlite's `sqlite3_str_appendf`, gawk,
+  bash: 28 calls). Guard without a failing test: only a callee of the run
+  drops them (one outside it keeps its zeros, as HighC prints no
+  definition of it to leave them off). Still open: recovery also fills the
+  vector registers up
+  to the count AL loads, or all eight where no constant count shows (no
+  corpus call prints one); and AL loaded from a register an equality test
+  pinned to zero on the edge into the call (`test r14d, r14d; jne; mov
+  eax, r14d`, sqlite's `sqlite3DropIndex`) gives no count, so recovery
+  fills there though the call passes no double. Removing HighIR's call
+  recovery gate (`PipelineHighIR.cpp`) still breaks
+  `OptStress86HighC/x64o86_vargp2`: its variadic callee prints with all
+  fourteen register parameters, and recovery passes RCX, which only the
+  first loop iteration sets, behind a trap. Its tests decompile in a
+  spawned CLI: check gate changes by running the test binary with
+  `LD_LIBRARY_PATH` at a private library.
 - Calls through a function-pointer variable pass no more vector arguments
   than the routine the variable starts at takes, unless it is variadic
   (`recoverCallAbi`): gawk's `make_number`, which starts at a routine
