@@ -46,6 +46,26 @@ RegisterState programEntryRegisterFacts(const SBFProgram &Program) {
   return State;
 }
 
+void pushAbstractFrame(RegisterState &State, const SBFProgram &Program) {
+  if (versionHasFeature(Program.Low.TheVersion,
+                        VersionFeature::ManualStackFrames))
+    return;
+  RegisterValue &Frame = State[kFramePointerRegister];
+  const uint64_t Stride =
+      automaticFrameStride(Program.Low.TheVersion, Program.Config);
+  if (Frame.ValueKind == RegisterValue::Kind::Constant) {
+    Frame.Value += Stride;
+  } else if (Frame.ValueKind == RegisterValue::Kind::StackAddress) {
+    int64_t Offset;
+    if (llvm::AddOverflow(Frame.Offset, static_cast<int64_t>(Stride), Offset))
+      Frame = {};
+    else
+      Frame.Offset = Offset;
+  } else {
+    Frame = {};
+  }
+}
+
 std::optional<va_t> effectiveAddress(const RegisterValue &Base,
                                      int64_t Displacement) {
   switch (Base.ValueKind) {

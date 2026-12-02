@@ -14,6 +14,7 @@
 #include "SBFAnalyzerDetail.h"
 
 #include "neverd/sbf/analysis/SBFDataflow.h"
+#include "neverd/sbf/runtime/SBFSemantics.h"
 
 #include <algorithm>
 #include <deque>
@@ -404,14 +405,10 @@ bool refineCallXTargets(DecodeContext &Context) {
         LowInstruction &Low = Program.Low.Instructions[Instruction->Slot];
         const RegisterValue &Target = State[Instruction->CallRegister];
         std::optional<size_t> ExactTarget;
-        if (Target.ValueKind == RegisterValue::Kind::Constant) {
-          // The VM deliberately uses wrapping subtraction and floors an
-          // unaligned address to its containing instruction slot.
-          const uint64_t TargetSlot =
-              (Target.Value - Program.Low.TextAddress) / kInstructionSize;
-          if (TargetSlot < Program.Low.Instructions.size())
-            ExactTarget = static_cast<size_t>(TargetSlot);
-        }
+        if (Target.ValueKind == RegisterValue::Kind::Constant)
+          ExactTarget =
+              rawCallXTargetSlot(Target.Value, Program.Low.TextAddress,
+                                 Program.Low.Instructions.size());
 
         if (!ExactTarget) {
           const bool ClassificationChanged =

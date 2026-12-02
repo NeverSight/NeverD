@@ -25,7 +25,7 @@ except ImportError:
 
 STAGES = ("load", *analysis_stages())
 KINDS = ("analysis", "llvm", "c", "rust")
-OPTIONAL_KINDS = ("callx-contexts",)
+OPTIONAL_KINDS = ("callx-contexts", "callx-entry-closure")
 CALLX_SITE_COUNTS = ("sites", "with_target", "with_singleton", "with_target_set")
 
 
@@ -182,7 +182,8 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
             atomic_json(directory / "result.json", result)
             continue
         destination = directory / ("output." + {"llvm": "ll", "c": "c", "rust": "rs",
-                                                 "callx-contexts": "callx-contexts.json"}.get(kind, "none"))
+                                                 "callx-contexts": "callx-contexts.json",
+                                                 "callx-entry-closure": "callx-entry-closure.json"}.get(kind, "none"))
         command = [str(worker), str(cache / row["file"]), "--kind=" + kind,
                    "--loader=" + row["loader"], "--cluster=" + manifest["profile"]["cluster"],
                    "--max-input-bytes=" + str(LIMITS.max_file_bytes),
@@ -196,8 +197,8 @@ def qualify(row, manifest, worker, cache, output, kinds, timeout, memory_bytes,
                 command.append("--assume-valid-contiguous-input")
             if assume_zero_heap_word:
                 command.append("--assume-zero-heap-word")
-            if assume_never_returning_syscalls:
-                command.append("--assume-never-returning-syscalls")
+        if kind in OPTIONAL_KINDS and assume_never_returning_syscalls:
+            command.append("--assume-never-returning-syscalls")
         if kind != "analysis":
             command.append("--output=" + str(destination))
         object_path = directory / (kind + ".native.o")
@@ -339,10 +340,10 @@ def main():
         parser.error("--pending-reader requires --artifact-workspace")
     if args.scratch_flow_bytes is not None and args.scratch_flow_bytes < 0:
         parser.error("--scratch-flow-bytes must be nonnegative")
-    callx_contract = (args.assume_valid_contiguous_input or args.assume_zero_heap_word
-                      or args.assume_never_returning_syscalls)
-    if callx_contract and "callx-contexts" not in args.kinds:
-        parser.error("CALLX contracts require --kinds to include callx-contexts")
+    if (args.assume_valid_contiguous_input or args.assume_zero_heap_word) and "callx-contexts" not in args.kinds:
+        parser.error("input and heap contracts require --kinds to include callx-contexts")
+    if args.assume_never_returning_syscalls and not set(args.kinds).intersection(OPTIONAL_KINDS):
+        parser.error("the syscall contract requires a CALLX request kind")
     worker, cache, output = args.worker.resolve(), args.cache.resolve(), args.output.resolve()
     manifest = load_manifest(args.manifest)
     previous_term = None

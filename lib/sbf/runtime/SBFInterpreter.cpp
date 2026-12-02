@@ -366,19 +366,19 @@ llvm::Expected<ExecutionResult> executeRaw(const SBFProgram &Program,
       }
     } else if (Info.Op == Operation::CallX) {
       const uint64_t TargetAddress = Registers[*Validation.CallXRegister];
-      const uint64_t TargetSlot =
-          (TargetAddress - Program.ExecutableImage.textAddress()) /
-          kInstructionSize;
+      const auto TargetSlot = rawCallXTargetSlot(
+          TargetAddress, Program.ExecutableImage.textAddress(),
+          InstructionCount);
       // Upstream pushes the frame before checking the dynamic PC. This
       // determines fault precedence when both call depth and target are bad.
       if (PushFrame(NextPC)) {
-        if (TargetSlot >= InstructionCount)
+        if (!TargetSlot)
           Fail(FaultCode::UnknownIndirectCall,
                "SBF indirect call target is outside program text");
         else
           // A target may be any in-range slot. Landing on an LDDW continuation
           // is observed as InvalidInstruction on the next step.
-          NextPC = static_cast<size_t>(TargetSlot);
+          NextPC = *TargetSlot;
       }
     } else if (Info.Op == Operation::Exit) {
       if (Frames.empty()) {

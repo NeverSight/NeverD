@@ -302,25 +302,7 @@ InstructionDependencies instructionDependencies(const MedInstruction &I,
   return Result;
 }
 
-void pushAbstractFrame(RegisterState &State, const SBFProgram &Program) {
-  if (versionHasFeature(Program.Low.TheVersion,
-                        VersionFeature::ManualStackFrames))
-    return;
-  RegisterValue &Frame = State[kFramePointerRegister];
-  const uint64_t Stride =
-      automaticFrameStride(Program.Low.TheVersion, Program.Config);
-  if (Frame.ValueKind == RegisterValue::Kind::Constant) {
-    Frame.Value += Stride;
-  } else if (Frame.ValueKind == RegisterValue::Kind::StackAddress) {
-    int64_t Offset;
-    if (llvm::AddOverflow(Frame.Offset, static_cast<int64_t>(Stride), Offset))
-      Frame = {};
-    else
-      Frame.Offset = Offset;
-  } else {
-    Frame = {};
-  }
-}
+using ::neverd::sbf::pushAbstractFrame;
 
 bool savedOuterFramePointerCell(const StoredRegisterMemory &Memory,
                                 const RegisterValue &FrameTop,
@@ -2760,13 +2742,8 @@ private:
                static_cast<uint32_t>(Instruction.Immediate));
   }
   std::optional<size_t> rawTargetSlot(va_t Address) const {
-    // Raw CALLX subtracts in uint64_t and floors to a slot. An unaligned
-    // address or an LDDW continuation is not rejected by address resolution.
-    const uint64_t Slot =
-        (Address - Program.Low.TextAddress) / kInstructionSize;
-    if (Slot < Program.Low.Instructions.size())
-      return static_cast<size_t>(Slot);
-    return std::nullopt;
+    return rawCallXTargetSlot(Address, Program.Low.TextAddress,
+                              Program.Low.Instructions.size());
   }
   bool checkedHeapBumpAllocator(size_t Entry) {
     const auto [It, Inserted] = CheckedHeapBumpAllocators.try_emplace(Entry);
