@@ -15,6 +15,7 @@
 
 #include "neverd/sbf/SBFConstants.h"
 #include "neverd/sbf/runtime/SBFVMConfig.h"
+#include "neverd/support/WideInteger.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/IR/ConstantRange.h"
@@ -189,7 +190,7 @@ bool mayWriteWindow(const ProvenValueSet &Bases, int64_t Offset, uint64_t Size,
     if (Base.ValueKind == RegisterValue::Kind::StackAddress) {
       if (Base.Value <= kRegisterCount)
         return true;
-      using Wide = __int128_t;
+      using Wide = WideInt;
       const Wide Delta = Wide(Base.Offset) + Wide(Offset);
       // The same automatic-frame translation used by typed scratch applies
       // to a bound frame coordinate, even after caller rebasing moves the

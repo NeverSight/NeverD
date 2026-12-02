@@ -19,6 +19,7 @@
 #include "neverd/sbf/runtime/SBFSyscalls.h"
 #include "neverd/sbf/runtime/SBFVMConfig.h"
 #include "neverd/sbf/solana/SBFAccountLayout.h"
+#include "neverd/support/WideInteger.h"
 
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/STLExtras.h"
@@ -5696,8 +5697,8 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
           llvm::all_of(Bases.values(), [&](const RegisterValue &Base) {
             if (Base.ValueKind != RegisterValue::Kind::Constant)
               return false;
-            const __int128 Start = static_cast<__int128>(Base.Value) +
-                                   Base.Offset + Instruction.Offset;
+            const WideInt Start = static_cast<WideInt>(Base.Value) +
+                                  Base.Offset + Instruction.Offset;
             return Start >= kHeapStart &&
                    Start + Width <= kHeapStart + sizeof(uint64_t);
           });
@@ -10248,7 +10249,7 @@ ContextFlow::instantiateMemoryPath(const FunctionContext &Owner, size_t Entry,
                                          Candidate.EndOffset == End.Offset &&
                                          Candidate.Base.Value == Cursor.Value;
                                 });
-              if (Known == StridedEnds.begin() + StridedEndCount)
+              if (Known == StridedEnds.data() + StridedEndCount)
                 return true;
               int64_t Displacement;
               if (llvm::SubOverflow(Cursor.Offset, Known->Base.Offset,
@@ -11678,11 +11679,11 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
                       if (Pointer.Value != Saved.Capture ||
                           Saved.MinimumBytes < kBoundedAllocationBytes)
                         return false;
-                      const __int128 Position =
-                          static_cast<__int128>(Pointer.Offset) -
+                      const WideInt Position =
+                          static_cast<WideInt>(Pointer.Offset) -
                           Saved.BaseOffset;
                       return Position >= 0 &&
-                             static_cast<unsigned __int128>(Position) <=
+                             static_cast<WideUInt>(Position) <=
                                  Saved.MinimumBytes - kBoundedAllocationBytes;
                     });
                 if (!Escaped)

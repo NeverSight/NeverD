@@ -8092,6 +8092,11 @@ memory, which sizes the omitted-callee memo.
 the table's maps through: copies share one instance until one changes, a
 shared instance is never changed through a holder, and equality compares
 contents.
+`NeverDSupportWideIntegerTests` checks that the portable 128-bit integers
+(`neverd/support/WideInteger.h`), which a build without the compiler's own
+(MSVC) uses for the SBF analyzer's exact bounds, agree with the native type
+on the sums, differences, orders and unsigned views of 64-bit values, and
+hold bounds past 64 bits.
 `SessionCAPITest.PrefilledCalleesLeaveEachAnalysisAsItWas` checks that
 `neverd_prefill_callees_json` has nothing to read before the summaries, pages
 through the callee order once they are held, and leaves the caller's C as a

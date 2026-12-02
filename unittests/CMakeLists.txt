@@ -98,6 +98,12 @@ add_neverd_unittest(NeverDSupportSharedValueTests
 target_include_directories(NeverDSupportSharedValueTests PRIVATE
   "${CMAKE_SOURCE_DIR}/include")
 
+add_neverd_unittest(NeverDSupportWideIntegerTests
+  SupportWideIntegerTests.cpp
+)
+target_include_directories(NeverDSupportWideIntegerTests PRIVATE
+  "${CMAKE_SOURCE_DIR}/include")
+
 add_neverd_unittest(NeverDModelArtifactTests
   model/ModelArtifactTests.cpp
   LINK_COMPONENTS Model)

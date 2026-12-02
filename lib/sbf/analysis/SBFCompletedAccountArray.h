@@ -16,6 +16,7 @@
 
 #include "neverd/sbf/analysis/SBFDataflow.h"
 #include "neverd/sbf/runtime/SBFSemantics.h"
+#include "neverd/support/WideInteger.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -466,10 +467,9 @@ struct CompletedArrayPrefix {
           Cell.ValueKind != RegisterValue::Kind::SymbolicAddress)
         return;
       const auto Fits = [&](int64_t BaseOffset, uint64_t MinimumBytes) {
-        const __int128 Position =
-            static_cast<__int128>(Cell.Offset) - BaseOffset;
+        const WideInt Position = static_cast<WideInt>(Cell.Offset) - BaseOffset;
         return Position >= 0 && MinimumBytes >= Width &&
-               static_cast<unsigned __int128>(Position) <= MinimumBytes - Width;
+               static_cast<WideUInt>(Position) <= MinimumBytes - Width;
       };
       if (Allocation &&
           std::binary_search(Allocation->Captures.begin(),
@@ -558,14 +558,14 @@ struct CompletedArrayPrefix {
       return false;
     const auto Fits = [](int64_t Position, int64_t BaseOffset,
                          uint64_t MinimumBytes, uint64_t Bytes) {
-      const __int128 Relative = static_cast<__int128>(Position) - BaseOffset;
+      const WideInt Relative = static_cast<WideInt>(Position) - BaseOffset;
       return Relative >= 0 && MinimumBytes >= Bytes &&
-             static_cast<unsigned __int128>(Relative) <= MinimumBytes - Bytes;
+             static_cast<WideUInt>(Relative) <= MinimumBytes - Bytes;
     };
     for (const auto &Base : Bases.values()) {
       if (Base.ValueKind != RegisterValue::Kind::SymbolicAddress)
         return false;
-      const __int128 Position = static_cast<__int128>(Base.Offset) + Offset;
+      const WideInt Position = static_cast<WideInt>(Base.Offset) + Offset;
       if (Position < INT64_MIN || Position > INT64_MAX)
         return false;
       bool Proven = false;
@@ -662,10 +662,10 @@ struct CompletedArrayPrefix {
       if (Base.ValueKind != RegisterValue::Kind::SymbolicAddress)
         return false;
       const auto Fits = [&](int64_t BaseOffset, uint64_t MinimumBytes) {
-        const __int128 Position =
-            static_cast<__int128>(Base.Offset) + Offset - BaseOffset;
+        const WideInt Position =
+            static_cast<WideInt>(Base.Offset) + Offset - BaseOffset;
         return Position >= 0 &&
-               static_cast<unsigned __int128>(Position) <= MinimumBytes &&
+               static_cast<WideUInt>(Position) <= MinimumBytes &&
                Width <= MinimumBytes - static_cast<uint64_t>(Position);
       };
       bool Covered =
@@ -773,11 +773,11 @@ struct CompletedArrayPrefix {
     return llvm::all_of(Bases.values(), [&](const RegisterValue &Base) {
       if (Base.ValueKind != RegisterValue::Kind::StackAddress)
         return false;
-      const __int128 Start =
-          static_cast<__int128>(Base.Value) + Base.Offset + Offset;
-      const __int128 End = Start + *Translation + Width;
+      const WideInt Start =
+          static_cast<WideInt>(Base.Value) + Base.Offset + Offset;
+      const WideInt End = Start + *Translation + Width;
       return Start >= kStackStart &&
-             End <= static_cast<__int128>(kStackStart) + kMemoryRegionSize;
+             End <= static_cast<WideInt>(kStackStart) + kMemoryRegionSize;
     });
   }
 
@@ -848,10 +848,10 @@ struct CompletedArrayPrefix {
           !std::binary_search(Allocation->Captures.begin(),
                               Allocation->Captures.end(), Base.Value))
         return false;
-      const __int128 Position =
-          static_cast<__int128>(Base.Offset) + Offset - Allocation->BaseOffset;
+      const WideInt Position =
+          static_cast<WideInt>(Base.Offset) + Offset - Allocation->BaseOffset;
       if (Position < 0 ||
-          static_cast<unsigned __int128>(Position) > Allocation->MinimumBytes ||
+          static_cast<WideUInt>(Position) > Allocation->MinimumBytes ||
           Width > Allocation->MinimumBytes - static_cast<uint64_t>(Position))
         return false;
     }
@@ -867,13 +867,13 @@ struct CompletedArrayPrefix {
       return false;
     for (const auto &Saved : SavedAllocations)
       if (Saved.Capture == Cell.Value) {
-        const __int128 Position =
-            static_cast<__int128>(Cell.Offset) - Saved.BaseOffset;
+        const WideInt Position =
+            static_cast<WideInt>(Cell.Offset) - Saved.BaseOffset;
         // The saved extent itself proves this cell is in the older bump.
         // The newer matched downward bump ends at or below that old base.
         // A broad numeric enclosure of the capture is irrelevant here.
         if (Position >= 0 &&
-            static_cast<unsigned __int128>(Position) <= Saved.MinimumBytes &&
+            static_cast<WideUInt>(Position) <= Saved.MinimumBytes &&
             Width <= Saved.MinimumBytes - static_cast<uint64_t>(Position))
           return true;
       }
@@ -888,10 +888,10 @@ struct CompletedArrayPrefix {
       return false;
     for (const auto &Saved : SavedAllocations)
       if (Saved.Capture == Capture) {
-        const __int128 Position =
-            static_cast<__int128>(Cell.Offset) - Saved.BaseOffset;
+        const WideInt Position =
+            static_cast<WideInt>(Cell.Offset) - Saved.BaseOffset;
         if (Position >= 0 &&
-            static_cast<unsigned __int128>(Position) <= Saved.MinimumBytes &&
+            static_cast<WideUInt>(Position) <= Saved.MinimumBytes &&
             Width <= Saved.MinimumBytes - static_cast<uint64_t>(Position))
           return true;
       }
@@ -941,10 +941,10 @@ struct CompletedArrayPrefix {
           (std::next(It) != SavedAllocations.end() &&
            std::next(It)->Capture == Base.Value))
         return std::nullopt;
-      const __int128 Position =
-          static_cast<__int128>(Base.Offset) - It->BaseOffset;
+      const WideInt Position =
+          static_cast<WideInt>(Base.Offset) - It->BaseOffset;
       if (Position < 0 || It->MinimumBytes < Width ||
-          static_cast<unsigned __int128>(Position) > It->MinimumBytes - Width)
+          static_cast<WideUInt>(Position) > It->MinimumBytes - Width)
         return std::nullopt;
     }
     std::optional<uint64_t> Best;
@@ -969,11 +969,10 @@ struct CompletedArrayPrefix {
         Cell.ValueKind != RegisterValue::Kind::SymbolicAddress || !Width)
       return false;
     const auto Fits = [&](const SavedAllocation &Saved) {
-      const __int128 Position =
-          static_cast<__int128>(Cell.Offset) - Saved.BaseOffset;
+      const WideInt Position =
+          static_cast<WideInt>(Cell.Offset) - Saved.BaseOffset;
       return Position >= 0 && Saved.MinimumBytes >= Width &&
-             static_cast<unsigned __int128>(Position) <=
-                 Saved.MinimumBytes - Width;
+             static_cast<WideUInt>(Position) <= Saved.MinimumBytes - Width;
     };
     const SavedAllocation *Bound = nullptr;
     for (const auto &Saved : SavedAllocations)
@@ -1011,10 +1010,10 @@ struct CompletedArrayPrefix {
           Difference->Lower > Difference->Upper ||
           Difference->Lower < (uint64_t{1} << 63) ||
           Difference->Upper < (uint64_t{1} << 63) ||
-          static_cast<__int128>(Range->Lower) + Offset <
+          static_cast<WideInt>(Range->Lower) + Offset <
               kHeapStart + sizeof(uint64_t) ||
-          static_cast<__int128>(Range->Upper) + Offset + Width > HeapTop ||
-          static_cast<__int128>(Offset) + Width >
+          static_cast<WideInt>(Range->Upper) + Offset + Width > HeapTop ||
+          static_cast<WideInt>(Offset) + Width >
               uint64_t{0} - Difference->Upper)
         return false;
     }
