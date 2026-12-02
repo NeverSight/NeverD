@@ -107,7 +107,8 @@ def main():
     cli.add_argument("--run-qemu", action="store_true")
     args = cli.parse_args()
     assert args.phases >= 4 and args.phases % 4 == 0
-    linker = args.lld.resolve()
+    # The ELF driver is selected by argv[0], including when ld.lld is a symlink.
+    linker = args.lld.absolute()
     banner = subprocess.check_output([linker, "--version"], text=True).strip()
     package = HERE / "inputs.zip"
     checksum = sha(package.read_bytes())
