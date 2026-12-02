@@ -28,6 +28,7 @@
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/lift/IntegerRegisters.h"
+#include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/pipeline/Pipeline.h"
@@ -343,10 +344,47 @@ TEST(RISCVCounter, WideHPMResultRequiresTheSameIndexInEveryRead) {
   }
 }
 
+TEST(PowerPCFloating, ScalarArithmeticReadsTheEncodedFPRs) {
+  for (Arch A : {Arch::PPC32, Arch::PPC32LE}) {
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = Bitness::Bits32;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    const auto &TRI = getTargetRegInfo(A);
+    EXPECT_EQ(TRI.FPReturnReg, ppc::fpr(1));
+    for (unsigned I = 0; I != 32; ++I) {
+      EXPECT_FALSE(TRI.isVectorReg(ppc::fpr(I)));
+      EXPECT_EQ(TRI.isFPArgReg(ppc::fpr(I)), I >= 1 && I <= 8);
+      EXPECT_EQ(TRI.isCallPreserved(ppc::fpr(I), 8), I >= 14);
+    }
+    for (const bool Multiply : {false, true}) {
+      const uint32_t Word =
+          (63u << 26) | (1u << 21) | (7u << 16) |
+          (Multiply ? (9u << 6) | (25u << 1) : (9u << 11) | (21u << 1));
+      uint8_t Code[4];
+      llvm::support::endian::write32(Code, Word,
+                                     archLittleEndian(A)
+                                         ? llvm::endianness::little
+                                         : llvm::endianness::big);
+      DecodedInsn I;
+      ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, I), 4);
+      std::vector<LowOp> Ops;
+      ASSERT_NO_THROW(D.liftToLow(I, Ops));
+      ASSERT_EQ(Ops.size(), 1u);
+      ASSERT_EQ(Ops[0].Opcode, NdOp::INTRINSIC);
+      EXPECT_EQ(Ops[0].Inputs[0].Offset,
+                unsigned(Multiply ? Intrinsic::PPCFMul : Intrinsic::PPCFAdd));
+      EXPECT_EQ(Ops[0].Inputs[1], NdVar::reg(ppc::fpr(7), 8));
+      EXPECT_EQ(Ops[0].Inputs[2], NdVar::reg(ppc::fpr(9), 8));
+      EXPECT_EQ(Ops[0].Output, NdVar::reg(ppc::fpr(1), 8));
+    }
+  }
+}
+
 TEST(PowerPCVMX, UnusedVectorArgumentKeepsItsRegisterPosition) {
   for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE}) {
-    const auto Registers =
-        getTargetRegInfo(A).floatingParamRegs(BinaryFormat::ELF);
+    const auto Registers = getTargetRegInfo(A).VectorParamRegs;
     for (uint32_t Word :
          {vmx_fixture::UnusedFirst, vmx_fixture::UnusedMiddle}) {
       SCOPED_TRACE(::testing::Message()

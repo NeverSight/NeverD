@@ -1128,7 +1128,8 @@ void recoverCallAbi(
     const RelocationSymbolIndex *RelocationSymbols,
     std::vector<va_t> *SummaryKeysRead,
     const std::map<va_t, std::map<uint64_t, uint16_t>> *CalleeFPScalarBytes,
-    const std::map<va_t, int> *StackArgumentCallees) {
+    const std::map<va_t, int> *StackArgumentCallees,
+    const FixedArityBounds *ArityBounds) {
   Func.CallInfos.clear();
   int LastStackInputVersion = 0;
   bool BoundFPResult = false;
@@ -1428,23 +1429,7 @@ void recoverCallAbi(
   // left in register \p Reg.  A way that brings in a value no definition
   // here names (an exceptional entry, an ambiguous one) shows nothing.
   auto leftGarbageOnSomeWay = [&](const MedVar &V, uint64_t Reg) {
-    std::vector<MedVar> Work{V};
-    std::set<std::tuple<int, int, int, uint64_t>> Seen;
-    while (!Work.empty()) {
-      const MedVar Value = Work.back();
-      Work.pop_back();
-      if (!Seen.emplace(static_cast<int>(Value.Kind), Value.Id, Value.SSAVer,
-                        Value.RegOff)
-               .second)
-        continue;
-      if (callLeftovers().containsForRegister(Value, Reg))
-        return true;
-      const auto Site = DefSites.find(Value);
-      if (!Site.Ambiguous && Site.Phi && !Site.Phi->ExceptionalEntry)
-        for (const auto &[Pred, Arm] : Site.Phi->Args)
-          Work.push_back(Arm);
-    }
-    return false;
+    return leftOnlyByCallsOnSomeWay(V, Reg, callLeftovers(), DefSites);
   };
   size_t VirtualReceiverWork = limits::ir::kMedABIVirtualReceiverWorkBudget;
   auto lookupDefinition = [&](const MedVar &V) { return Definitions.find(V); };
@@ -4348,6 +4333,13 @@ void recoverCallAbi(
           Known = std::max(CalleeRegArgs, 0);
         if (CI.IsIndirect)
           Known = std::max<int>(Known, Op.CalleeRegisterArgs);
+        // The most a callee of fixed arity takes at any of the run's calls.
+        std::optional<int> ArityBound;
+        if (ArityBounds && Img && !CI.IsIndirect)
+          if (const auto Found = ArityBounds->find(
+                  fixedArityCalleeName(*Img, FuncNames, RelocationSymbols, Op));
+              Found != ArityBounds->end())
+            ArityBound = Found->second;
         for (size_t I = 0; I < IntPart.size(); ++I) {
           if (IntPartSlots[I] < Known)
             continue;
@@ -4369,7 +4361,9 @@ void recoverCallAbi(
           // registers (MedOp::NoVectorCount): a call of a callee of fixed
           // arity passes each of its arguments on every way, so a register
           // some way leaves holding a leftover passes none (vdbe.o's
-          // `sqlite3VdbeMemSetNull`, which takes one pointer).
+          // `sqlite3VdbeMemSetNull`, which takes one pointer).  Nor any at or
+          // past the first such register of any call of that callee in the
+          // run (fixedArityBounds): every call of it passes the same.
           const uint64_t Register = IntParamRegs[IntPartSlots[I]];
           const bool LeftOnlyGarbage =
               !LeftByCall && !CI.IsIndirect && CalleeRegArgs < 0 &&
@@ -4379,7 +4373,8 @@ void recoverCallAbi(
               (leftOnlyGarbage(Argument, Register) ||
                ((IntPartSlots[I] == 0 ||
                  Op.VariadicVectorCount == MedOp::NoVectorCount) &&
-                leftGarbageOnSomeWay(Argument, Register)));
+                leftGarbageOnSomeWay(Argument, Register)) ||
+               (ArityBound && IntPartSlots[I] >= *ArityBound));
           // An unresolved SysV call has no proof that it consumes a slot
           // supplied only on some edges. Keep it in its machine position
           // until here so later scratch writes cannot slide into its place.

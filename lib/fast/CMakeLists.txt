@@ -19,14 +19,18 @@ add_neverd_component_library(NeverDFast
   MIPS/FastMIPSRegisters.cpp
   PowerPC/FastPowerPCJumpTables.cpp
   PowerPC/FastPowerPCRegisters.cpp
+  RISCV/FastRISCVIntrinsics.cpp
   RISCV/FastRISCVJumpTables.cpp
   RISCV/FastRISCVRegisters.cpp
+  X86/FastX86Intrinsics.cpp
   X86/FastX86JumpTables.cpp
   X86/FastX86Registers.cpp
+  X86/FastX86WindowsImports.cpp
 
   LINK_COMPONENTS
   Decode
   IR
   LibC
   Loader
+  Types
 )

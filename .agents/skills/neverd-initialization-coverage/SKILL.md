@@ -96,6 +96,12 @@ For a routine filling a caller's output buffer, identify who initialized the sou
 
 ## Verify a change
 
+For PPC32 and MIPS n32, run the linked arithmetic control in both scan modes. Its integer branch selects either a call followed by a double addition or a double multiplication. Check the exit status, completed audit, direct stack reads and empty findings. With zero indexed reads, the indexed-output verdict stays `UNKNOWN`. Lift the same ELF with `--no-opt` and verify both function definitions and the double call operand. Compare the rebuilt code against the original under all four rounding modes, checking result bits and FPSCR or FCSR on both branches. Include signed zero, subnormals, infinities and NaNs. [Arithmetic control](../../../unittests/safety/fixtures/elf-profiles/arithmetic.c)
+
+On PPC32 check the scalar FPR operands of `fadd` and `fmul`, including the different encoded source fields. On n32 follow the full eight-byte entry FPR through its private spill to every original return in both byte orders. Exercise a wrong slot, a partial reload, a missing restore and a path that observes the saved bytes. Require `UNKNOWN` when that evidence fails. [Linked scan checks](../../../tools/neverd-worker/tests/memory_safety_elf_profiles_test.py)
+
+For cold-start P95, report the three arithmetic ELFs separately when a baseline exits early. Verify the full report and exit code expected for each side before comparing those timings. Use identical musl ELF and report hashes to measure the cost on the previously covered inputs.
+
 Run the direct-read cases in `NeverDSafetyTests` and the native scan adapter test. Compare the integrated CLI, worker and Python SDK reports for the same control. For a hot-path change, alternate baseline and candidate Release builds on the same input hashes. For musl `memrchr`, time a fresh CLI process and a scan of an already loaded SDK session separately. Record P95 wall time, child CPU time, repetitions and a paired interval. The no-input startup control and a timed library load help locate a cold-only difference.
 
 When SDK loading dominates a macOS scan, group the signed library's `dyld_info -fixups` entries by source table. A catalog for another target can contribute launch work even when the scanner never queries it. For a change to its storage, compare its decoded rows, including absent and empty strings, and time its first real query as well as the full scan. [SDK load measurements](../../../tools/neverd-bench/sigprof/README.md#isolate-first-sdk-load-on-macos)

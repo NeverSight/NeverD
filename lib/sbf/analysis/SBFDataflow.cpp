@@ -1054,6 +1054,50 @@ StoredRegisterMemory::readValues(const RegisterValue &Address,
   return Unknown;
 }
 
+ProvenValueSet StoredRegisterMemory::loadValues(const RegisterValue &Address,
+                                                unsigned ByteWidth) const {
+  const auto &Exact = readValues(Address, ByteWidth);
+  if (!Exact.unknown() || Values.empty() ||
+      (ByteWidth != 1 && ByteWidth != 2 && ByteWidth != 4))
+    return Exact;
+
+  const auto Key = memoryAddress(Address);
+  if (!Key)
+    return {};
+  const auto [Coordinate, Position, MaxWidth] =
+      memoryKey(*Key, sizeof(uint64_t));
+  auto After = Values.upper_bound({Coordinate, Position, MaxWidth});
+  // Captured displacements use modular coordinates. A store starting at a
+  // negative displacement can contain a load at displacement zero.
+  if (Position < sizeof(uint64_t) &&
+      Key->ValueKind == RegisterValue::Kind::SymbolicAddress &&
+      (After == Values.begin() ||
+       std::get<0>(std::prev(After)->first) != Coordinate))
+    After = Values.upper_bound({Coordinate, UINT64_MAX, MaxWidth});
+  if (After == Values.begin())
+    return {};
+  const auto &[Cell, Stored] = *std::prev(After);
+  const auto [Anchor, Start, Width] = Cell;
+  const uint64_t Offset = Position - Start;
+  if (Anchor != Coordinate || Width <= ByteWidth || Offset > Width - ByteWidth)
+    return {};
+
+  const uint64_t Mask = (uint64_t{1} << (ByteWidth * kBitsPerByte)) - 1;
+  ProvenValueSet Result;
+  for (const auto &Value : Stored.values()) {
+    if (Value.ValueKind != RegisterValue::Kind::Constant || Value.Offset != 0)
+      return {};
+    const RegisterValue Bits{RegisterValue::Kind::Constant,
+                             (Value.Value >> (Offset * kBitsPerByte)) & Mask,
+                             0};
+    if (Result.unknown())
+      Result = Bits;
+    else
+      Result.join(Bits);
+  }
+  return Result;
+}
+
 void StoredRegisterMemory::meet(const StoredRegisterMemory &Other) {
   mergePreferredCells(Other);
   joinCapturedRanges(Other);

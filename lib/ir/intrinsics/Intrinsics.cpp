@@ -77,6 +77,8 @@ struct CNameTable {
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
     C(Intrinsic::RISCVFloating, "neverd_riscv_floating");
     C(Intrinsic::RISCVFPControl, "neverd_riscv_fp_control");
+    C(Intrinsic::PPCFAdd, "neverd_ppc_fadd");
+    C(Intrinsic::PPCFMul, "neverd_ppc_fmul");
     C(Intrinsic::GoClosureContext, "__neverd_go_closure_context");
 
 #include "neverd/ir/intrinsics/AArch64/intrinsics_aarch64_cnames.inc"
@@ -184,6 +186,8 @@ struct SideEffectTable {
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
     SIDEEFFECT(Intrinsic::Syscall);
     SIDEEFFECT(Intrinsic::RISCVFloating);
+    SIDEEFFECT(Intrinsic::PPCFAdd);
+    SIDEEFFECT(Intrinsic::PPCFMul);
     SIDEEFFECT(Intrinsic::RISCVFPControl);
     SIDEEFFECT(Intrinsic::RawEnvironmentRequirementV1);
     SIDEEFFECT(Intrinsic::ArchitecturalValueV1);

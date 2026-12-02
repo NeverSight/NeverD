@@ -2074,6 +2074,26 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       ++Cache.ReusedCompletions;
       return Result;
     }
+  // A wide field of a free word has no opaque descendants to recover.
+  // Read its disjoint, doubled or signed difference directly before building
+  // corner and polynomial tables for the two copies of the same shift.
+  // Unbounded requests still refine the factored reading through the walk.
+  if (Ctx.width(E) > 64 && !Budget.unlimited() && Ctx.op(E) == SymOp::Add) {
+    const auto Factored =
+        factorShiftedMaskDifference(Ctx, E, Budget, Opts.MaxTableBytes, true);
+    if (Factored != E && agreeOnSamples(Ctx, E, Factored, Opts.VerifySamples)) {
+      Result.Expr = Factored;
+      Result.SizeAfter = readingCost(Ctx, Factored);
+      Result.NumAtoms = 1;
+      Result.Changed = true;
+      Result.Outcome = MBAOutcome::Rewritten;
+      Result.Evidence = MBAEvidence::Derivation;
+      Result.Work = Budget.used() - WorkStart;
+      if (ReuseCompleted)
+        rememberCompletion(Cache, E.index(), Result);
+      return Result;
+    }
+  }
   // Recognize a full-word Boolean choice before its opaque predicate can
   // consume the shared deep-walk allowance. Keep simplifying its descendants
   // through the existing path without losing the completed root derivation.

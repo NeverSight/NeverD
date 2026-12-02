@@ -38,6 +38,8 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   Model.Ranges.push_back({x86reg::CF, FlagsEnd, General, 1});
   Model.Ranges.push_back({FlagsEnd, End, General + 8, 8});
   Model.MatchJumpTable = matchX86JumpTable;
+  Model.ReadIntrinsic = readX86Intrinsic;
+  Model.TouchesFloatingEnvironment = touchesX86FloatingEnvironment;
   Model.UnfollowedBegin = x86reg::ST0;
   Model.UnfollowedEnd = x86reg::FPU_SW;
   Model.Unfollowed = "the x87 register stack";
@@ -60,6 +62,13 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   if (!Wide) {
     Model.CallPreserved[Model.StackPointer] = 1;
     Model.ArgumentsOnStack = true;
+    // A Windows routine may take its arguments off the stack as it
+    // returns, as stdcall, fastcall and thiscall have it: a call of one
+    // nothing is known of may have taken off any of them.
+    if (Model.Convention == BinaryFormat::COFF) {
+      Model.CalleesMayTakeArguments = true;
+      Model.ImportPops = x86WindowsImportPops;
+    }
     // A function of the image that a compiler sees every call of is
     // passed arguments in eax, edx and ecx, in that order by one
     // compiler and ecx first by another: whichever of them its code

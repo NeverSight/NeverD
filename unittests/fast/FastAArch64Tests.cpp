@@ -257,11 +257,12 @@ TEST(FastAArch64, WritesAStubAsTheImportItJumpsTo) {
 
 TEST(FastAArch64, ReturnsAFloatingResultReadThroughAWorkRegister) {
   // x0 only holds the address the number is read at: the number, which
-  // nothing reads after it is loaded, is what the function returns.
+  // nothing reads after it is loaded, is what the function returns: a
+  // double, read whole into the floating result register from memory the
+  // image never changes, so the number itself.
   const std::string Function = functionText(decompile(), "half");
   EXPECT_NE(Function.find("half()"), std::string::npos) << Function;
-  EXPECT_NE(Function.find("return *(uint64_t *)&g_402008;"), std::string::npos)
-      << Function;
+  EXPECT_NE(Function.find("return 0.5;"), std::string::npos) << Function;
 }
 
 TEST(FastAArch64, ReadsJumpTablesThatCountInstructions) {

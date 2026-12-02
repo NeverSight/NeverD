@@ -164,6 +164,21 @@ TEST(HighSymSimplify, OrdinaryConversionKeepsOptionalSymbolicWorkDisabled) {
   EXPECT_NE(Expr.find('&'), std::string::npos) << Expr;
 }
 
+TEST(HighSymSimplify, ShiftedMasksKeepAProfitableSourceReading) {
+  for (const unsigned Other : {0x1432bu, 0x60c2845u}) {
+    FunctionBuilder B;
+    auto X = B.param(0, 0x38), Y = B.param(1, 0x30), Z = B.param(2, 0x10);
+    auto Source = B.emit(NdOp::INT_XOR, {B.emit(NdOp::INT_XOR, {X, Y}), Z});
+    auto U = B.emit(NdOp::INT_RIGHT, {Source, B.constant(3)});
+    auto Field = B.emit(NdOp::INT_AND, {U, B.constant(0x8001432b)});
+    auto Union = B.emit(NdOp::INT_OR, {U, B.constant(Other)});
+    auto Sum = B.emit(NdOp::INT_ADD, {U, Field});
+    auto Expr = returnedExpr(B.finish(NdOp::INT_SUB, {Sum, Union}));
+    EXPECT_EQ(Expr.find('|'), std::string::npos) << Expr;
+    EXPECT_NE(Expr.find('&'), std::string::npos) << Expr;
+  }
+}
+
 TEST(HighSymSimplify, RecoversAdditionFromItsBitwiseRewriting) {
   // `x + y`, written the way an obfuscator writes it.
   FunctionBuilder B;

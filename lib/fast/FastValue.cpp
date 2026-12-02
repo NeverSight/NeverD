@@ -132,10 +132,10 @@ Value ValueGraph::constant(uint64_t Bits, unsigned Size, uint8_t Provenance) {
               0);
 }
 
-Value ValueGraph::stack(int64_t Offset, unsigned Size) {
+Value ValueGraph::stack(int64_t Offset, unsigned Size, uint32_t After) {
   const uint64_t Bits = static_cast<uint64_t>(Offset);
   return make(ValueKind::Stack, NdOp::NOP, Size, 0, static_cast<uint32_t>(Bits),
-              static_cast<uint32_t>(Bits >> 32), 0);
+              static_cast<uint32_t>(Bits >> 32), After);
 }
 
 Value ValueGraph::entry(uint32_t Cell, uint32_t Block, unsigned Size) {
@@ -277,6 +277,16 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
         return bytes(N.A, Offset - Low, Size);
       break;
     }
+    // A bitwise operation of wide values, as of vector registers, is that
+    // operation of their bytes.
+    case NdOp::INT_AND:
+    case NdOp::INT_OR:
+    case NdOp::INT_XOR:
+      if (N.B != NoValue && Inner == N.Size && Nodes[N.B].Size == N.Size &&
+          N.Size > 8 && Size <= 8)
+        return operation(N.Opcode, Size, bytes(N.A, Offset, Size),
+                         bytes(N.B, Offset, Size));
+      break;
     default:
       break;
     }
@@ -378,9 +388,201 @@ static bool isTruthValue(const ValueNode &N) {
   case NdOp::BOOL_OR:
   case NdOp::BOOL_XOR:
   case NdOp::BOOL_NOT:
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_ISNAN:
     return true;
   default:
     return false;
+  }
+}
+
+Value ValueGraph::truthBit(Value V, unsigned Bit, unsigned Depth) {
+  const ValueNode N = Nodes[V];
+  if (Bit >= N.Size * 8u)
+    return constant(0, 1);
+  if (N.Kind == ValueKind::Constant && N.Aux == NotAddress)
+    return constant(Bit < 64 ? (constantBits(V) >> Bit) & 1 : 0, 1);
+  if (N.Size == 1 && isTruthValue(N))
+    return Bit == 0 ? V : constant(0, 1);
+  if (Depth == 0 || N.Kind != ValueKind::Operation)
+    return NoValue;
+  const auto Shift = [&]() -> std::optional<uint64_t> {
+    return N.B != NoValue ? asConstant(N.B) : std::nullopt;
+  };
+  switch (N.Opcode) {
+  case NdOp::INT_ZEXT:
+    return truthBit(N.A, Bit, Depth - 1);
+  case NdOp::SUBBYTES: {
+    const std::optional<uint64_t> Offset = Shift();
+    return Offset && *Offset < 64
+               ? truthBit(N.A, Bit + unsigned(*Offset) * 8, Depth - 1)
+               : NoValue;
+  }
+  case NdOp::CONCAT: {
+    const unsigned Low = Nodes[N.B].Size * 8u;
+    return Bit < Low ? truthBit(N.B, Bit, Depth - 1)
+                     : truthBit(N.A, Bit - Low, Depth - 1);
+  }
+  case NdOp::INT_LEFT: {
+    const std::optional<uint64_t> Count = Shift();
+    if (!Count)
+      return NoValue;
+    return Bit < *Count ? constant(0, 1)
+                        : truthBit(N.A, Bit - unsigned(*Count), Depth - 1);
+  }
+  case NdOp::INT_RIGHT: {
+    const std::optional<uint64_t> Count = Shift();
+    if (!Count)
+      return NoValue;
+    return *Count >= N.Size * 8u - Bit
+               ? constant(0, 1)
+               : truthBit(N.A, Bit + unsigned(*Count), Depth - 1);
+  }
+  case NdOp::INT_AND:
+  case NdOp::INT_OR:
+  case NdOp::INT_XOR: {
+    if (N.B == NoValue)
+      return NoValue;
+    const Value Left = truthBit(N.A, Bit, Depth - 1);
+    if (Left == NoValue)
+      return NoValue;
+    const Value Right = truthBit(N.B, Bit, Depth - 1);
+    if (Right == NoValue)
+      return NoValue;
+    return operation(N.Opcode == NdOp::INT_AND  ? NdOp::BOOL_AND
+                     : N.Opcode == NdOp::INT_OR ? NdOp::BOOL_OR
+                                                : NdOp::BOOL_XOR,
+                     1, Left, Right);
+  }
+  default:
+    return NoValue;
+  }
+}
+
+namespace {
+/// The outcomes a floating comparison of two values may have.
+enum : int {
+  RelationLess = 1,
+  RelationEqual = 2,
+  RelationGreater = 4,
+  RelationUnordered = 8,
+  RelationAll = 15
+};
+} // namespace
+
+int ValueGraph::relationMask(Value V, Value &P, Value &Q, unsigned Depth) {
+  const ValueNode N = Nodes[V];
+  if (N.Kind != ValueKind::Operation || N.Size != 1 || Depth == 0)
+    return -1;
+  // A comparison of the pair, which is taken in the order of its values.
+  const auto Pair = [&](Value X, Value Y) {
+    if (X == Y || X == NoValue || Y == NoValue ||
+        Nodes[X].Size != Nodes[Y].Size)
+      return false;
+    const Value Low = std::min(X, Y), High = std::max(X, Y);
+    if (P == NoValue) {
+      P = Low;
+      Q = High;
+    }
+    return P == Low && Q == High;
+  };
+  switch (N.Opcode) {
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL: {
+    if (!Pair(N.A, N.B))
+      return -1;
+    const bool Forward = N.A == P;
+    switch (N.Opcode) {
+    case NdOp::FLOAT_LESS:
+      return Forward ? RelationLess : RelationGreater;
+    case NdOp::FLOAT_LESSEQUAL:
+      return RelationEqual | (Forward ? RelationLess : RelationGreater);
+    case NdOp::FLOAT_EQUAL:
+      return RelationEqual;
+    default:
+      return RelationAll & ~RelationEqual;
+    }
+  }
+  case NdOp::BOOL_NOT: {
+    const int Inner = relationMask(N.A, P, Q, Depth - 1);
+    return Inner < 0 ? -1 : RelationAll & ~Inner;
+  }
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR:
+  case NdOp::BOOL_XOR: {
+    if (N.B == NoValue)
+      return -1;
+    // Either value a NaN: the pair is unordered.
+    if (N.Opcode == NdOp::BOOL_OR && isOperation(N.A, NdOp::FLOAT_ISNAN) &&
+        isOperation(N.B, NdOp::FLOAT_ISNAN))
+      return Pair(Nodes[N.A].A, Nodes[N.B].A) ? RelationUnordered : -1;
+    const int Left = relationMask(N.A, P, Q, Depth - 1);
+    if (Left < 0)
+      return -1;
+    const int Right = relationMask(N.B, P, Q, Depth - 1);
+    if (Right < 0)
+      return -1;
+    return N.Opcode == NdOp::BOOL_AND  ? Left & Right
+           : N.Opcode == NdOp::BOOL_OR ? Left | Right
+                                       : Left ^ Right;
+  }
+  default:
+    return -1;
+  }
+}
+
+Value ValueGraph::relation(int Mask, Value P, Value Q) {
+  // Made directly: each form is the one this would give for itself.
+  const auto Op = [&](NdOp Opcode, Value A, Value B = NoValue) {
+    return make(ValueKind::Operation, Opcode, 1, 0, A, B, NoValue);
+  };
+  const auto Not = [&](Value A) { return Op(NdOp::BOOL_NOT, A); };
+  const auto Unordered = [&]() {
+    return Op(NdOp::BOOL_OR, Op(NdOp::FLOAT_ISNAN, P),
+              Op(NdOp::FLOAT_ISNAN, Q));
+  };
+  const auto LessOrGreater = [&]() {
+    return Op(NdOp::BOOL_OR, Op(NdOp::FLOAT_LESS, P, Q),
+              Op(NdOp::FLOAT_LESS, Q, P));
+  };
+  switch (Mask) {
+  case 0:
+    return constant(0, 1);
+  case RelationAll:
+    return constant(1, 1);
+  case RelationLess:
+    return Op(NdOp::FLOAT_LESS, P, Q);
+  case RelationGreater:
+    return Op(NdOp::FLOAT_LESS, Q, P);
+  case RelationEqual:
+    return Op(NdOp::FLOAT_EQUAL, P, Q);
+  case RelationLess | RelationEqual:
+    return Op(NdOp::FLOAT_LESSEQUAL, P, Q);
+  case RelationGreater | RelationEqual:
+    return Op(NdOp::FLOAT_LESSEQUAL, Q, P);
+  case RelationAll & ~RelationEqual:
+    return Op(NdOp::FLOAT_NOTEQUAL, P, Q);
+  case RelationUnordered:
+    return Unordered();
+  case RelationLess | RelationGreater:
+    return LessOrGreater();
+  case RelationAll & ~RelationLess:
+    return Not(Op(NdOp::FLOAT_LESS, P, Q));
+  case RelationAll & ~RelationGreater:
+    return Not(Op(NdOp::FLOAT_LESS, Q, P));
+  case RelationAll & ~(RelationLess | RelationEqual):
+    return Not(Op(NdOp::FLOAT_LESSEQUAL, P, Q));
+  case RelationAll & ~(RelationGreater | RelationEqual):
+    return Not(Op(NdOp::FLOAT_LESSEQUAL, Q, P));
+  case RelationAll & ~RelationUnordered:
+    return Not(Unordered());
+  default: // Equal or unordered.
+    return Not(LessOrGreater());
   }
 }
 
@@ -390,7 +592,8 @@ Value ValueGraph::simplifiedBool(NdOp Opcode, Value A, Value B) {
   // y < x.
   auto Match = [&](Value Order, Value Equality) -> Value {
     const ValueNode O = Nodes[Order], E = Nodes[Equality];
-    if (O.Kind != ValueKind::Operation || E.Kind != ValueKind::Operation)
+    if (O.Kind != ValueKind::Operation || E.Kind != ValueKind::Operation ||
+        (E.Opcode != NdOp::INT_EQUAL && E.Opcode != NdOp::INT_NOTEQUAL))
       return NoValue;
     bool SameOperands =
         (O.A == E.A && O.B == E.B) || (O.A == E.B && O.B == E.A);
@@ -444,6 +647,14 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
   case NdOp::COPY:
     return ASize == Size ? A : Generic();
 
+  // Floating equality and inequality do not care which value comes first:
+  // the lower one does, so that both spellings are one value.
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+    if (B != NoValue && B < A)
+      return operation(Opcode, Size, B, A);
+    break;
+
   case NdOp::INT_ADD:
     if (B == NoValue || ASize != Size || Nodes[B].Size != Size)
       break;
@@ -456,7 +667,7 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
         break;
       const ValueNode N = Nodes[A];
       if (N.Kind == ValueKind::Stack && Size == N.Size)
-        return stack(stackOffset(A) + signedConstant(B), Size);
+        return stack(stackOffset(A) + signedConstant(B), Size, N.C);
       if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
           isConstant(N.B) && Size <= 8)
         if (const uint8_t Kind = addressSum(Nodes[N.B].Aux, Nodes[B].Aux);
@@ -475,7 +686,10 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       return operation(
           NdOp::INT_ADD, Size, A,
           constant(uint64_t{0} - *KB, Size, addressNegated(Nodes[B].Aux)));
-    if (isStack(A) && isStack(B) && Size == Nodes[A].Size)
+    // Two stack addresses made after the same calls of unknown effect lie
+    // a known distance apart.
+    if (isStack(A) && isStack(B) && Size == Nodes[A].Size &&
+        Nodes[A].C == Nodes[B].C)
       return constant(
           static_cast<uint64_t>(stackOffset(A) - stackOffset(B)) & Ones, Size);
     break;
@@ -494,9 +708,35 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       return operation(Opcode, Size, B, A);
     if (A == B)
       return Opcode == NdOp::INT_XOR ? constant(0, Size) : A;
+    // Truth values, or truth values widened alike, combine as truth values.
+    if (!KA && !KB) {
+      const NdOp Logical = Opcode == NdOp::INT_AND  ? NdOp::BOOL_AND
+                           : Opcode == NdOp::INT_OR ? NdOp::BOOL_OR
+                                                    : NdOp::BOOL_XOR;
+      const auto Truth = [&](Value V) -> Value {
+        if (Size == 1)
+          return isTruthValue(Nodes[V]) ? V : NoValue;
+        const ValueNode &N = Nodes[V];
+        return N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+                       Nodes[N.A].Size == 1 && isTruthValue(Nodes[N.A])
+                   ? N.A
+                   : NoValue;
+      };
+      const Value TruthA = Truth(A), TruthB = Truth(B);
+      if (TruthA != NoValue && TruthB != NoValue) {
+        const Value Both = operation(Logical, 1, TruthA, TruthB);
+        return Size == 1 ? Both : zeroExtended(Both, Size);
+      }
+    }
     if (KB && !KA) {
       if (*KB == 0)
         return Opcode == NdOp::INT_AND ? B : A;
+      // The lowest bit of a word made of truth values, as machines take
+      // one flag out of a word of them, is that flag.
+      if (Opcode == NdOp::INT_AND && *KB == 1)
+        if (const Value Bit = truthBit(A, 0, limits::kMaxTruthBitDepth);
+            Bit != NoValue)
+          return zeroExtended(Bit, Size);
       if (*KB == Ones && Opcode != NdOp::INT_XOR)
         return Opcode == NdOp::INT_AND ? A : B;
       // A mask that keeps every bit a zero-extended value can have set
@@ -518,6 +758,63 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
     if (KA && B != NoValue && C != NoValue && Nodes[B].Size == Size &&
         Nodes[C].Size == Size)
       return *KA ? B : C;
+    // By a truth value negated it is the other choice by the truth value.
+    if (B != NoValue && C != NoValue && ASize == 1 &&
+        isOperation(A, NdOp::BOOL_NOT) && isTruthValue(Nodes[Nodes[A].A]))
+      return operation(NdOp::SELECT, Size, Nodes[A].A, C, B);
+    // A choice inside it by the same condition is made the same way; one
+    // by the condition's negation, the other way.
+    if (B != NoValue && C != NoValue) {
+      const auto Negates = [&](Value Other) {
+        return ASize == 1 && Nodes[Other].Size == 1 && isTruthValue(Nodes[A]) &&
+               isTruthValue(Nodes[Other]) &&
+               operation(NdOp::BOOL_NOT, 1, A) == Other;
+      };
+      if (isOperation(B, NdOp::SELECT) && Nodes[B].B != NoValue &&
+          Nodes[B].C != NoValue) {
+        if (Nodes[B].A == A)
+          return operation(NdOp::SELECT, Size, A, Nodes[B].B, C);
+        if (Negates(Nodes[B].A))
+          return operation(NdOp::SELECT, Size, A, Nodes[B].C, C);
+      }
+      if (isOperation(C, NdOp::SELECT) && Nodes[C].B != NoValue &&
+          Nodes[C].C != NoValue) {
+        if (Nodes[C].A == A)
+          return operation(NdOp::SELECT, Size, A, B, Nodes[C].C);
+        if (Negates(Nodes[C].A))
+          return operation(NdOp::SELECT, Size, A, B, Nodes[C].B);
+      }
+    }
+    // A choice between a truth value and zero or one by a truth value is
+    // the two combined: c ? t : 0 is c && t, c ? 1 : t is c || t, and so
+    // with the other order for the condition's negation.
+    if (B != NoValue && C != NoValue && Size <= 8 && ASize == 1 &&
+        isTruthValue(Nodes[A]) && Nodes[B].Size == Size &&
+        Nodes[C].Size == Size) {
+      const auto Truth = [&](Value V) -> Value {
+        const ValueNode &N = Nodes[V];
+        if (N.Size == 1 && isTruthValue(N) && N.Kind == ValueKind::Operation)
+          return V;
+        return N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+                       Nodes[N.A].Size == 1 && isTruthValue(Nodes[N.A])
+                   ? N.A
+                   : NoValue;
+      };
+      const std::optional<uint64_t> Then = asConstant(B), Else = asConstant(C);
+      const Value TruthThen = Then ? NoValue : Truth(B);
+      const Value TruthElse = Else ? NoValue : Truth(C);
+      Value Both = NoValue;
+      if (Else && *Else <= 1 && TruthThen != NoValue)
+        Both = *Else ? operation(NdOp::BOOL_OR, 1,
+                                 operation(NdOp::BOOL_NOT, 1, A), TruthThen)
+                     : operation(NdOp::BOOL_AND, 1, A, TruthThen);
+      else if (Then && *Then <= 1 && TruthElse != NoValue)
+        Both = *Then ? operation(NdOp::BOOL_OR, 1, A, TruthElse)
+                     : operation(NdOp::BOOL_AND, 1,
+                                 operation(NdOp::BOOL_NOT, 1, A), TruthElse);
+      if (Both != NoValue)
+        return zeroExtended(Both, Size);
+    }
     if (B != NoValue && C != NoValue && Size <= 8 && ASize == 1 &&
         isTruthValue(Nodes[A])) {
       const std::optional<uint64_t> Then = asConstant(B), Else = asConstant(C);
@@ -596,6 +893,16 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       return operation(Opcode, Size, B, A);
     if (A == B)
       return constant(Equal ? 1 : 0, 1);
+    // Two truth values made of floating comparisons of one pair: equal for
+    // the outcomes both or neither hold for.
+    if (!KA && !KB && ASize == 1) {
+      Value P = NoValue, Q = NoValue;
+      const int Left = relationMask(A, P, Q, limits::kMaxRelationDepth);
+      const int Right =
+          Left < 0 ? -1 : relationMask(B, P, Q, limits::kMaxRelationDepth);
+      if (Right >= 0)
+        return relation(Equal ? 15 & ~(Left ^ Right) : Left ^ Right, P, Q);
+    }
     if (KB && !KA) {
       const ValueNode N = Nodes[A];
       if (*KB == 0) {
@@ -624,9 +931,29 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
   }
 
   case NdOp::INT_LESS:
-    // Nothing is below zero.
+    // Nothing is below zero; a truth value is below one where it is false
+    // and above zero where it is true.
     if (KB && *KB == 0 && Size == 1)
       return constant(0, 1);
+    if (KB && !KA && *KB == 1 && Size == 1) {
+      const ValueNode &N = Nodes[A];
+      const Value Truth =
+          ASize == 1 && isTruthValue(N) ? A
+          : N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+                  Nodes[N.A].Size == 1 && isTruthValue(Nodes[N.A])
+              ? N.A
+              : NoValue;
+      if (Truth != NoValue)
+        return operation(NdOp::BOOL_NOT, 1, Truth);
+    }
+    if (KA && !KB && *KA == 0 && Size == 1 && B != NoValue) {
+      const ValueNode &N = Nodes[B];
+      if (Nodes[B].Size == 1 && isTruthValue(N))
+        return B;
+      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+          Nodes[N.A].Size == 1 && isTruthValue(Nodes[N.A]))
+        return N.A;
+    }
     if (A == B && Size == 1)
       return constant(0, 1);
     break;
@@ -656,6 +983,13 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
   case NdOp::BOOL_NOT: {
     if (Size != 1 || ASize != 1)
       break;
+    // Of floating comparisons of one pair: the outcomes they leave out.
+    {
+      Value P = NoValue, Q = NoValue;
+      const int Mask = relationMask(A, P, Q, limits::kMaxRelationDepth);
+      if (Mask >= 0)
+        return relation(15 & ~Mask, P, Q);
+    }
     const ValueNode N = Nodes[A];
     if (N.Kind != ValueKind::Operation)
       break;
@@ -689,6 +1023,19 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       break;
     if (KA && !KB)
       return operation(Opcode, Size, B, A);
+    // Floating comparisons of one pair combine as the outcomes they hold
+    // for.
+    if (!KA && !KB) {
+      Value P = NoValue, Q = NoValue;
+      const int Left = relationMask(A, P, Q, limits::kMaxRelationDepth);
+      const int Right =
+          Left < 0 ? -1 : relationMask(B, P, Q, limits::kMaxRelationDepth);
+      if (Right >= 0)
+        return relation(Opcode == NdOp::BOOL_AND  ? Left & Right
+                        : Opcode == NdOp::BOOL_OR ? Left | Right
+                                                  : Left ^ Right,
+                        P, Q);
+    }
     const bool TruthA = isTruthValue(Nodes[A]), TruthB = isTruthValue(Nodes[B]);
     if (KB && !KA && *KB <= 1 && TruthA) {
       if (Opcode == NdOp::BOOL_AND)

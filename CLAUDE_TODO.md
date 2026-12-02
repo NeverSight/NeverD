@@ -113,6 +113,17 @@ pcre2.
   (`v_known ? v : trap`); sqlite `parse.o` gained 371 such markers when its
   parser was decoded. gimli `FileEntry::clone` now shows the same guard where
   it stores an unused payload from `%r15` and `%r11`.
+- Unknown values that only fill bytes no one reads: Rust copies an enum's
+  payload whole after a jump table that loads only the chosen variant's
+  bytes (`OnceCell::try_init` clones `Lines`, shifting R9 to R11 into one
+  word), so the other variants' bytes come from registers no way set, and
+  HighC traps on them (`v17_known ? v17 : __builtin_trap()`) where the
+  program stores padding. Some of the 150 to 190 placeholders of each
+  x86-64 Rust image are of this kind; most are values a way leaves unset
+  that only the ways setting them read (a pointer stored through, a flag
+  tested), and the extra arguments of `dyn` calls. Keep trapping, or let a
+  value that only flows into stored data take an arbitrary instance (0) on
+  the ways that leave it unset?
 - CI infrastructure: Linux and Windows jobs hit GitHub's 6 h job cap before
   the main test profile finishes, and the macOS runner runs out of disk
   (`ld: write() failed, errno=28`) while linking the test binaries.
@@ -256,29 +267,50 @@ typed call argument printed.
   functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
   compiler-runtime double-word list does not cover, and is refused.
 - Undescribed external callees in relocatable objects (sqlite's `.o`
-  files: vdbe 504 of 510 placeholders, fts5 427, parse 373) and gawk's
-  libgmp/libmpfr imports (about 170) take every argument register some
-  definition reaches: `sqlite3VdbeMemSetNull(Mem *)` passes six. Without
-  an indirect call in the run, HighC's own scan gives a call its arguments
-  instead (PipelineHighIR.cpp gates `recoverModuleCallAbi`; the LLVM route
-  always runs it), and drops pass-through and cross-jumped ones:
-  `statDisconnect` calls `sqlite3_free()` with none, `sqlite3_complete` a
-  shared `sqlite3_strnicmp()` with none. Against the amalgamation's
-  prototypes, the 23 sqlite objects make 133 calls with too few arguments
-  and 810 with placeholders; with the gate removed, 39 and 1,055 (1,398 to
-  1,787 with extras). Done: a direct call whose ways leave a call result
-  or a load in AL ends its arguments at a register some way leaves unset
-  (`MedOp::NoVectorCount`, 810 to 652, no fewer). Open: run module recovery
-  always (with that rule, fewer 133 to 39 but calls with an unknown value
-  652 to 826: the calls of select, resolve, pragma and json whose ways do
-  not all leave a call result or a load in AL; counting entry values as
-  unset changed nothing); one count per callee across
-  its sites (one misread site would truncate every site); a computed AL
-  value (sqlite: 730 of 6,771 sites) still counts as maybe a constant.
-  Guards without a failing test: the exceptional entry, `AcrossBlocks`
-  false, the direct-call restriction in LowToMed (MedABIPass checks it
-  too), a load straight into the register. Oracle: tmp scripts compared
-  each call's count with the amalgamation's prototypes (not in the repo).
+  files) and gawk's libgmp/libmpfr imports take every argument register
+  some definition reaches: `sqlite3VdbeMemSetNull(Mem *)` passed six.
+  Against the amalgamation's prototypes, the 23 sqlite objects made 133
+  calls with too few arguments and 810 with placeholders. Done: a direct
+  call some way reaches with a value in AL no compiler knew, which no test
+  for equality on that way pins, ends its arguments at a register some way
+  leaves unset (`MedOp::NoVectorCount`, `LowRunTimeBytes`; 810 to 395, no
+  fewer); every call of such a callee in the run ends where any of them
+  shows a leftover (`fixedArityBounds`; extras 1,100 to 589, unknown values
+  395 to 275, no fewer). Open: HighC still runs call recovery only where
+  the run holds an indirect call, Go code or a setup-argument convention
+  (PipelineHighIR.cpp), so a function alone takes other arguments than in
+  a run of the whole image, and HighIR's own scan drops what a function
+  passes on (`statDisconnect` calls `sqlite3_free()`). Measured without
+  the gate (12-02): fewer 133 to 39, unknown values 275 to 320, extras 589
+  to 670, single-function runs' CPU flat, 608 images +143/-34. It is not
+  done because call recovery still gets a call of a variadic routine of
+  the image wrong where HighIR's scan did not: integer zeros before its
+  doubles (`dsum(2, 0, 0, 0, 0, 0, 1.5, x)`,
+  X86_64_CallAbi.ArgumentSetupCrossesFloatingConversions and
+  AVariadicForwarderPassesItsVaListOn), and a register some way leaves
+  unset kept behind a trap (semantic x64o86_vargp2 traps on its first
+  call). Fix those in call recovery first.
+  Also open: pass-through wrappers that never read what they pass (39
+  remain even without the gate: `fts3UpdateMethod` calls a four-argument
+  callee with none); a bound for a variadic callee's register arguments
+  (a format string's directives); a value computed from two run-time
+  operands or a selection (needs an every-way analysis beside the
+  some-way one); an equality with a constant whose low byte is above the
+  eight vector registers pins no count, yet still counts as a pin; the AL
+  a real function's entry brings (a `.cold` part's entry may hold its
+  parent's count, so it counts as known). Guards without a failing test:
+  the exceptional entry, the direct-call restriction in LowToMed
+  (MedABIPass checks it too), an equality of values as a branch's own
+  condition (`jrcxz`), `alwaysRunTime` through a call or an extension,
+  `lastWrite` and `writes` on a partial write, a flag a constant sets,
+  successors a branch cannot tell apart, the tag clamp for huge blocks.
+  `fixedArityBounds` guards without a failing test: the non-x86-64,
+  non-ELF and Go returns, a negative recovered arity, a callee a summary,
+  a prototype, a header or the libc tables describe at one of its calls,
+  and the relocation's name (sqlite exercises it, no unit test does).
+  Oracle: tmp scripts compared each call's count with the amalgamation's
+  prototypes (not in the repo); calls cut outside sqlite (pcre2, zlib,
+  lzma, gmp/mpfr, tputs) keep at least their callees' arity.
 - Rust x86-64 Darwin: a caller reads an `Option<u64>`'s value word before
   testing its tag and masks the result with it (`call parse_u64_digits;
   sub r15, rdx; setae cl; and cl, al`), so no edge guards the read and the

@@ -14379,17 +14379,38 @@ own scan of an indirect call's setup stops there too: gawk's init_vars calls
 scan took the RDX the block before loaded for a store for a third argument,
 with two unknown values below it. A System V call to a variadic routine
 loads AL with the count of vector registers it passes on every way to it, so
-a direct call where every way leaves in AL what a call returned or a load
-read (`LowByteConstantsAtCalls::holdsRunTimeValue`, `MedOp::NoVectorCount`)
+a direct call where some way leaves in AL a value no compiler knew
+(`LowByteConstantsAtCalls::holdsRunTimeValue`, `MedOp::NoVectorCount`)
 calls a routine of fixed arity, which takes each of its arguments on every
 way: a register some way leaves holding only a leftover ends such a call's
-arguments, whichever it is. A constant on any way, a copy or computation, the
-AL the function was entered with, an exceptional entry, and the zero a test
-of EAX proves on a branch's edge (which GCC passes as the count) all leave
-the call as it was. sqlite's `vdbe.o` passed `sqlite3VdbeMemSetNull`, which
-takes one pointer, six values; checked against the amalgamation's prototypes,
-the 23 sqlite objects make 158 fewer calls with an unknown value and pass no
-call fewer arguments than its prototype names.
+arguments, whichever it is. Such a value is what a call returned or a load
+read, or what the code computes from one by an operation that keeps its low
+byte unknown whatever the other operand is (`LowRunTimeBytes`): a sum or
+difference, an extension, a negation, a mask or factor that keeps some bit
+of the low byte, a shift left by fewer than eight bits. A constant, the AL
+the function was entered with, an exceptional entry, and any computation
+that may reduce the byte to a constant or needs two such values never count.
+A compiler may also leave out the count where it knows the register already
+holds it from a test for equality: GCC's common subexpression elimination
+records the value a branch on such a test pins on each edge into a block no
+other way enters, for every register holding a copy of the tested value,
+and passes the AL it has just tested zero. So a way that crosses an edge
+where such a test must hold (not a range, as `jbe` holds), or an edge of a
+jump through a table, with a copy of the pinned value in AL counts for
+nothing, while another way into the same call still counts;
+a copy made before ways meet is no copy after them, as the compiler starts
+that knowledge afresh there. sqlite's `vdbe.o` passed `sqlite3VdbeMemSetNull`,
+which takes one pointer, six values; checked against the amalgamation's
+prototypes, the 23 sqlite objects make 395 calls with an unknown value where
+they made 810, and pass no call fewer arguments than its prototype names.
+A callee of fixed arity takes the same arguments at every call of it, so
+once one call in the run shows a callee of fixed arity, the first register
+that some way into any call of that callee leaves holding a leftover ends
+the arguments of every call of it (`fixedArityBounds`, which keeps each
+callee by the name a call gives it, `fixedArityCalleeName`; callees the libc
+tables, a summary or a prototype describe keep what those say). The sqlite
+objects pass extra arguments at 589 calls where they did at 1,100, and none
+fewer than its prototype names.
 The named count of an AAPCS64, Windows ARM64 or AAPCS32 variadic
 routine comes from its register save area, which spills the argument registers
 from the first unnamed one to the last (`MedFunc::VariadicFirstRegister`).
@@ -15410,7 +15431,7 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked 32-bit x86, AArch64, 32-bit
+linked x86-64 or 32-bit x86 ELF or PE image, or of a linked AArch64, 32-bit
 ARM, MIPS, PowerPC or RISC-V ELF image, for reading; other architectures, other formats and relocatable
 objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
@@ -15420,7 +15441,7 @@ The route shares the loader, the decoder, the LowIR lifters, the scalar
 constant evaluator `lowScalarConstantResult`, the calling-convention register
 tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
-widths. `lib/fast` owns everything after LowIR, and
+widths and floating formats. `lib/fast` owns everything after LowIR, and
 `include/neverd/fast/Limits.h` owns its bounds:
 
 | Stage | Files | Owns |
@@ -15428,7 +15449,7 @@ widths. `lib/fast` owns everything after LowIR, and
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its `FastX86Registers`, `FastAArch64Registers`, `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters` or `FastRISCVRegisters` | Each block read once into values, statements and the registers it leaves changed. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64 and RISC-V, its reader of intrinsics: `FastX86Registers` and `FastX86Intrinsics`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics` | Each block read once into values, statements and the registers it leaves changed. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables` | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -15439,15 +15460,34 @@ Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
 file cut into cells as wide as its registers, four bytes on 32-bit x86,
 32-bit ARM, 32-bit MIPS, 32-bit PowerPC and 32-bit RISC-V and eight
-elsewhere, bound to the convention of `TargetRegInfo`, with the
+elsewhere, bound to the convention of `TargetRegInfo` as far as the cells
+hold its registers, with the
 link register where a call leaves its return address in one and the register
 that carries the address of a result where the convention keeps one for that
-(AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
+(AArch64 `x8`). A register the cells leave out, as 32-bit PowerPC's floating
+registers, carries nothing the route reads: a function that reads or writes
+one is left out for that. It may add three things. A reader of lifter intrinsics that
 are plain operations: on AArch64 a load or store whose address is a base and
 a register or an offset from the instruction word, decoded by the lifter's
 own `AArch64AddressMemoryInstruction`, and the signing, authentication and
 stripping of a pointer, which is written as the pointer and noted once in the
-heading. The forms its compilers give a jump through a table, taken from one
+heading; on RISC-V each scalar floating instruction that C's operation means
+the same as, from the form and rounding field its intrinsic carries:
+arithmetic that rounds as C's environment does, a conversion that is exact
+in any mode, one to an integer that rounds toward zero or to an integral
+value first, and a comparison; on x86 each scalar SSE instruction whose
+intrinsic carries its whole effect, its operands and MXCSR in and its
+number below the MXCSR it leaves: arithmetic, square root, the minimum and
+maximum as the choice x86 makes, conversions between integers and formats,
+a conversion to an integer that rounds toward zero, rounding to an integral
+value to the nearest even, down or up, and a comparison, whose flags are
+the outcomes it holds for. Such an instruction's MXCSR is a value of its
+own that it gives back unchanged, and the write of it is nothing. A function
+that reads or sets the floating environment keeps all of them as
+intrinsics, since it sees the flags they raise in their order: on RISC-V by
+`fflags`, `frm` or `fcsr`, on x86 by `LDMXCSR`, `STMXCSR`, a save or restore
+of the whole floating state, or a read or write of MXCSR outside such an
+instruction. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses. And where the
 stack protector's value is: an address of a memory address space on x86,
@@ -15539,7 +15579,11 @@ returns to, and its heading names each word it reads by its place there,
 one at the stack pointer first: as many as the function called takes where
 that is known, at least those where it takes a variable number, and
 otherwise the words the block stored from the stack pointer up, without a
-gap, since its last call. A jump to another function passes on what that
+gap, since its last call. A register a call must give back, stored as the
+function found it, is saved there and passes nothing: as the block found
+it, where no path from the function's start to the block may have written
+it, since a loop that keeps a value in such a register pushes it to pass
+it on. A jump to another function passes on what that
 function takes of the words this one was passed. A function that takes the
 address of one of its words may reach any number of them and is written
 taking a variable number. The catalog of the C library counts arguments
@@ -15553,9 +15597,48 @@ A return may take the function's arguments off the stack with it, which
 only the instruction's bytes say (`ReturnPops`). The first pass keeps for
 each function what its returns take off, and what the functions it leaves
 for by a jump take off, since they return for it. The stack pointer after a
-call is where the call found it plus that; a callee nothing is known of is
-taken to take nothing off. Returns that disagree leave the caller's stack
-pointer unknown, and the caller is left out. Every return has to find the
+call is where the call found it plus that. Under the System V convention a
+callee nothing is known of is taken to take nothing off, and returns that
+disagree leave the caller's stack pointer unknown, so the caller is left
+out.
+
+A Windows routine may take its arguments off as it returns, as stdcall,
+fastcall and thiscall have it, and the model of 32-bit Windows says so
+(`CalleesMayTakeArguments`). An import takes off what the image and NeverD's
+declarations say (`x86WindowsImportPops`), in this order: a routine of the C
+library catalog nothing, a Windows API routine of the catalog its words;
+what the thunk or slot name its import library gives spells
+(`__imp__Sleep@4`, `stdcallArgumentBytes`); nothing where the slot's name
+spells no bytes (`__imp___p__iob`, `namesCdeclImportSlot`), as an import
+library whose names spell bytes leaves them out of a C routine's, where
+some name of the same library in the image spells them and the header
+library does not declare the routine to take something off, since a linker
+may bind a stdcall call to a name that spells none; or else what the header
+library that describes the image declares: its parameters in whole words
+where it is stdcall, nothing where the caller takes them. A function that
+leaves by a jump through an import's slot, or for an import's stub, takes
+off what the import does. A call that nothing says this of, of an import none of
+these declares, through a pointer, or of a function of the image whose
+returns disagree, leaves the stack pointer marked with the call: an address
+made after it lies above its offset by what the call took off, and frame
+slots made after different such calls lie an unknown distance apart. A
+call moves the stack pointer around a loop, which is then checked to bring
+it back. Each return, join of paths and loop needs the stack pointer in one
+place, which says what the calls took off, whole words and never less than
+nothing. A jump or a run into another function's entry says nothing of it:
+the walk may take an entry within the function, as of its epilogue, for
+another function's, and code reaches such an entry with its frame in
+place. The function is read again with
+those amounts and left out where they contradict each other or leave a call
+unknown, as they do in a function that restores its stack pointer from a
+frame register, or where the stack pointer is no known stack address at
+the call, as after the frame is aligned. A function left out because a
+return found the stack pointer moved, as a routine that makes its caller's
+frame does, moves its callers' stack pointer by what is not known; one that
+runs into such a function is still taken to return for it. The entries of
+a jump table of addresses are read by the loader's reader of 32-bit PE
+table slots (`readImmutablePE32JumpTableTarget`), which proves the slot's
+relocation and the bytes it names. Every return has to find the
 stack pointer where the function started, so a count that was wrong leaves
 the function out instead of moving its frame under the text. That holds of
 a function that keeps its stack pointer by counting. One that restores it
@@ -15612,6 +15695,30 @@ A shift by a count that is not known to be less than the width C computes in
 is written with a test of the count first, on every architecture: C leaves
 such a shift undefined, while the operation leaves nothing of the value, or
 only its sign. Only ARM shifts by a count its instruction does not mask.
+
+The text writes floating values in C's floating types. A value a floating
+operation makes, or that only floating operations read, is a `float`,
+`double` or `long double` of its width; a register, and a choice between two
+values, is of the type most of the values known to be of one type in it
+are, which needs the fewest reinterpretations: each read or write of it as
+another type is a `__builtin_bit_cast` of the bits, never a conversion. A
+floating register the text names is declared at the top of the body unless
+the heading takes it. What the floating result register returns is written
+as a floating number where its format is certain: a value of a floating
+type, one read whole from memory of a format's width, or a constant of
+eight bytes whose upper half no float widened with zeros has. Integer
+operations that clear, flip or copy the sign bit of a floating operation's
+value are `__builtin_fabs`, a negation and `__builtin_copysign`; floating
+comparisons are truth values, combined with `&&`, `||` and `!`. A truth
+value made of floating comparisons of one pair of values is read as the
+outcomes it holds for, less, equal, greater or unordered, and written as the
+one comparison that holds for them, so that the flags a machine sets and its
+conditions read come out as `a < b`; a bit taken out of a word of truth
+values, as x86 takes each flag out of the word its comparison makes, is that
+truth value. A floating number read from memory the image never changes is
+written as the number, an infinity and C's NaN as `__builtin_inf` and
+`__builtin_nan`. A 32-bit function's save of a floating register of eight
+bytes is left out as any save is.
 
 The first pass reads a function again when its walk failed and another
 function was found never to return: a walk runs on past a call that is not
@@ -20243,11 +20350,22 @@ other terms through the ordinary walk. CLI and GUI source toggles reach the
 same implementation without an additional enable flag. Matching shifts commute
 with pointwise AND, OR and XOR, including arithmetic sign fill. The source
 simplifier can cancel equivalent shifted terms while retaining unrelated addends.
+For opposed masks of the same logically shifted word, disjoint fields merge
+and doubling an identical live field removes one shift bit. If the union covers
+every live bit, the unmasked shifted word supplies one copy and the intersection
+supplies the second copy of its selected bits. Overlapping fields
+can share a final arithmetic shift when the exact signed difference fits, or a
+logical shift when their unsigned sum fits. The constant offset retains every
+bit selected above the logical field. A bounded request over a wide free word
+can finish with this derivation without constructing corner tables. HighC can
+retain a named intermediate when expanding it would cost more in source.
 The built-in candidate verifier can prove masked differences and modular
 distribution by comparing full-word coefficients before encoding an inequality.
 
 The LLVM translator admits `nuw`/`nsw` additions only when independent operand
-bounds prove every requested no-overflow condition. Literal masks and bounded
+bounds prove every requested no-overflow condition. For subtraction, the
+unsigned lower bound on the minuend must cover the subtrahend's upper bound.
+The two opposite signed interval endpoints must each subtract without overflow. Literal masks and bounded
 additive groups supply those bounds without consulting flags, range metadata or
 path assumptions. Unknown operations retain their full value domain; depth,
 node and width ceilings keep admission finite. The normal operand traversal

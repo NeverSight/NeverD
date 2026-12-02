@@ -11,6 +11,7 @@
 #include "neverd/types/TypeParse.h"
 #include "neverd/types/TypeRender.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringSet.h"
 
 #include <array>
@@ -110,6 +111,27 @@ RecordABI headerLibraryRecordABI(HeaderLibrary Library) {
 #include "neverd/types/HeaderLibraries.def"
   }
   return RecordABI::Microsoft;
+}
+
+std::optional<HeaderImageKind> peHeaderImageKind(uint16_t Subsystem) {
+  switch (Subsystem) {
+#define NEVERD_HEADER_PE_SUBSYSTEM(Subsystem, Kind)                            \
+  case Subsystem:                                                              \
+    return HeaderImageKind::Kind;
+#include "neverd/types/HeaderLibraryImages.def"
+  }
+  return std::nullopt;
+}
+
+std::vector<HeaderLibrary> imageHeaderLibraries(HeaderImageKind Kind,
+                                                Arch Machine) {
+  std::vector<HeaderLibrary> Libraries;
+#define NEVERD_HEADER_LIBRARY_IMAGE(ImageKind, Target, Library)                \
+  if (Kind == HeaderImageKind::ImageKind && Machine == Arch::Target &&         \
+      llvm::find(Libraries, HeaderLibrary::Library) == Libraries.end())        \
+    Libraries.push_back(HeaderLibrary::Library);
+#include "neverd/types/HeaderLibraryImages.def"
+  return Libraries;
 }
 
 llvm::StringRef headerLibraryName(HeaderLibrary Library) {

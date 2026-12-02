@@ -12,6 +12,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/IntegerRegisters.h"
+#include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/lift/X86/X86Regs.h"
 
@@ -344,6 +345,8 @@ bool TargetRegInfo::isCallPreserved(uint64_t RegOff, uint16_t Size) const {
   }
   if (isPowerPC(TheArch) && isVectorReg(RegOff))
     return Size <= ppc::VectorBytes && RegOff >= ppc::vr(ppc::FirstSavedVector);
+  if (isPowerPC(TheArch) && ppc::isFPR(RegOff))
+    return Size <= 8 && RegOff >= ppc::fpr(14);
   if (isMIPS(TheArch) && isVectorReg(RegOff)) {
     const unsigned Index = (RegOff - VecRegBase) / VecRegStride;
     return Size <= 8 &&
@@ -429,6 +432,9 @@ TargetRegInfo::callPreservedRanges(BinaryFormat Format) const {
     Add(PlatformRegister, FullRegWidth);
   for (uint64_t Reg : CalleeSaveRegs)
     Add(Reg, FullRegWidth);
+  if (TheArch == Arch::PPC32 || TheArch == Arch::PPC32LE)
+    for (unsigned I = 14; I != 32; ++I)
+      Add(ppc::fpr(I), 8);
   if (isPowerPC(TheArch))
     for (uint64_t Bit = PreservedCRBegin; Bit != PreservedCREnd; ++Bit)
       Add(Bit, 1);
@@ -518,6 +524,9 @@ int TargetRegInfo::regToArgIdx(uint64_t RegOff, bool IsWin64) const {
     return Idx;
   for (size_t I = 0; I < FPParamRegs.size(); ++I)
     if (FPParamRegs[I] == RegOff)
+      return static_cast<int>(IntParamRegs.size() + I);
+  for (size_t I = 0; I < VectorParamRegs.size(); ++I)
+    if (VectorParamRegs[I] == RegOff)
       return static_cast<int>(IntParamRegs.size() + I);
   return -1;
 }

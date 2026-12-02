@@ -191,6 +191,25 @@ struct BlockBody {
   bool Evaluated = false;
 };
 
+/// A call whose effect on the stack pointer is not known. A stack address
+/// made after it carries its number, one more than its place among the
+/// function's (ValueGraph::stackAfter), and lies above its offset by what
+/// the call took off, and by what the calls its record goes back to did.
+struct UnknownStackEffect {
+  /// The call's instruction.
+  va_t At = 0;
+  /// The number of the call of unknown effect the stack pointer was made
+  /// after where this one was made, or zero.
+  uint32_t Before = 0;
+};
+
+/// Two ways to one place of the stack pointer: the sum, over the calls of
+/// unknown effect by number, of what each took off times its count is Sum.
+struct StackEquation {
+  int64_t Sum = 0;
+  llvm::SmallVector<std::pair<uint32_t, int32_t>, 4> Terms;
+};
+
 /// The evaluated form of one function.
 struct FunctionBody {
   /// A pointer's signing, authenticating or stripping was read as the
@@ -201,6 +220,8 @@ struct FunctionBody {
   bool LeavesOutSigning = false;
   /// A check the register model says the text leaves out was left out.
   bool LeavesOutChecks = false;
+  /// An intrinsic was read as plain operations, which may be floating.
+  bool ReadIntrinsics = false;
   std::vector<Statement> Statements;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
@@ -208,10 +229,17 @@ struct FunctionBody {
   std::vector<CellValue> Known;
   std::vector<CellValue> Assumed;
   std::vector<BlockBody> Blocks;
+  /// The calls whose effect on the stack pointer is not known, and what
+  /// the function's returns, joins and loops say of them.
+  std::vector<UnknownStackEffect> Unknowns;
+  std::vector<StackEquation> Equations;
 
   void clear() {
+    Unknowns.clear();
+    Equations.clear();
     LeavesOutSigning = false;
     LeavesOutChecks = false;
+    ReadIntrinsics = false;
     Module = NoValue;
     Statements.clear();
     Operands.clear();
@@ -287,12 +315,22 @@ public:
   /// The constants the last evaluation took cells to hold around loops on
   /// that account.
   llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
+  /// Whether the last evaluation failed because a return of the function
+  /// found the stack pointer elsewhere than where the function started:
+  /// what the function does to its caller's stack pointer is then not
+  /// what its returns take off.
+  bool movedStackPointer() const { return MovedStackPointer; }
 
   /// Evaluates every reachable block of \p Function into \p Body, in the
-  /// graph's order. \p Facts, when given, says which registers known
-  /// callees write; any other call writes every cell the convention does
-  /// not preserve. False with \p Why set when the function has an operation
-  /// the route does not take.
+  /// graph's order. Where a callee nothing is known of may take its
+  /// arguments off the stack (RegisterModel::CalleesMayTakeArguments), what
+  /// each such call took off is found anew from the places the function's
+  /// returns, joins and loops need the stack pointer in, and the
+  /// evaluation fails where one is left unknown: each evaluation may walk
+  /// other paths, as past a call later found never to return. \p Facts, when
+  /// given, says which registers known callees write; any other call writes
+  /// every cell the convention does not preserve. False with \p Why set when
+  /// the function has an operation the route does not take.
   bool evaluate(const ExploredFunction &Function, const FunctionGraph &Graph,
                 const CallFacts *Facts, FunctionBody &Body, std::string &Why);
 
@@ -391,6 +429,12 @@ private:
   /// The cells below 64, as a mask, that the blocks of the loop \p Head
   /// heads write: the blocks that reach an edge back to it.
   uint64_t loopWrites(uint32_t Head);
+  /// Fills BlockWrites, where not yet done for the graph evaluated.
+  void knowBlockWrites();
+  /// Where arguments are passed on the stack: the cells below 64 a path
+  /// from the function's start to block \p Wanted may have written, found
+  /// the first time a block asks, for it and the blocks before it.
+  uint64_t writtenBefore(uint32_t Wanted);
 
   const RegisterModel &Registers;
   ValueGraph &Values;
@@ -460,10 +504,13 @@ private:
   uint32_t Order = 0;
   uint32_t NextOrder = 0;
   /// What the block's own stores left in the frame, by offset from the
-  /// entry stack pointer.
+  /// entry stack pointer and the call of unknown effect the address was
+  /// made after (ValueGraph::stackAfter): slots made after different ones
+  /// lie an unknown distance apart.
   struct FrameSlot {
     int64_t Offset;
     Value V;
+    uint32_t After;
   };
   std::vector<FrameSlot> Frame;
   /// By operation of the function: nonzero when markUnseen found that
@@ -476,6 +523,26 @@ private:
   /// where a loop starts, the stack address they hold where it is entered.
   bool AssumeStackPointer = true;
   bool AssumeFramePointer = true;
+  /// By the address of a call of the function being evaluated whose
+  /// callee nothing is known of: what it took off the stack, as found from
+  /// the function's own returns, joins and loops.
+  llvm::DenseMap<va_t, int32_t> TookOff;
+  bool MovedStackPointer = false;
+  /// The function leaves the floating environment alone
+  /// (RegisterModel::TouchesFloatingEnvironment).
+  bool FloatingPlain = true;
+  /// Records that the stack addresses \p A and \p B are one address: what
+  /// the calls of unknown effect they were made after took off makes up
+  /// for the distance between their offsets.
+  void equate(Value A, Value B);
+  /// Whether \p A and \p B are stack addresses made after different calls
+  /// of unknown effect, which are then taken to be one address and
+  /// recorded so (equate()).
+  bool sameButForUnknowns(Value A, Value B);
+  /// Says what the calls of unknown effect took off, from the equations of
+  /// the body, into TookOff. False with Refusal set where no amounts
+  /// satisfy them; \p Found is set where one is found.
+  bool solveStackEffects(bool &Found);
   /// What a computed jump asked to be assumed; the cells of it still
   /// assumed in the evaluation under way, and those it found not to hold.
   const Assumptions *Given = nullptr;
@@ -505,6 +572,12 @@ private:
   /// first asks.
   std::vector<uint64_t> BlockWrites;
   bool BlockWritesKnown = false;
+  /// By block, as writtenBefore() finds them in the graph's order: the
+  /// cells below 64 a path from the function's start to it may have
+  /// written, whether that is known yet, and how far the order is done.
+  std::vector<uint64_t> WrittenBefore;
+  std::vector<uint8_t> WrittenKnown;
+  size_t WrittenUpTo = 0;
   std::vector<uint32_t> InLoop;
   std::vector<uint32_t> LoopWork;
   uint32_t LoopStamp = 0;

@@ -81,7 +81,7 @@ In logical pixels, which Qt scales for the screen.
 | Binary comparison's command rows | 2 within a group, 12 between groups | `kComparisonCommandSpacing`, `kComparisonCommandGroupSpacing` |
 | A view's row of commands | 6 on every side, 12 between groups | `kChooserViewCommandRowMargins`, `kChooserViewCommandGroupSpacing` in `Config.h` |
 | A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
-| A list's status line action | Flat, with an icon, no taller than the status text, 6 from the right edge | `kChooserViewStatusLineMargins` in `Config.h`; `QToolButton[statusAction="true"]` in `theme.qss` |
+| A list's status line action | A push button's face, text only, padded 1 by 14 so it is the line's height, 6 from the line's end | `QPushButton[statusAction="true"]` in `theme.qss`; `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left |
 | Corners | 2 for fields and push buttons; 3 for tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
 | Push button | Padding 4 by 14; a dialog's buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
@@ -576,6 +576,7 @@ count; start from these before reaching for taste.
 | Lifeless (2026-11-09) | Disabled buttons as full gray blocks | The enabled fill (1.40:1 on the dark window) kept behind a gray label | The fill must fade with the label |
 | Unattractive (2026-11-12) | Disabled buttons as hollow outlines | An outline of 1.39:1 around nothing, as loud as an enabled fill; seventeen at once | A faint plate (1.14:1), and commands that cannot apply yet stay away |
 | Too far left (2026-11-12) | A pane flush against the combo box beside it | A 6-pixel splitter handle painted whole in the fields' gray | A hairline in a 13-pixel gutter, first rows on one line |
+| Jarring (2026-12-02) | Cancel and Retry as flat text beside a rose stop or arrows glyph in every list's status line | The only colored mark in a quiet gray line, on a command with no face; the earlier face had looked fine | The original face, text only, trimmed to the line's height and 6 from its end |
 | Ugly colors, no room to breathe (2026-12-02) | Computed strings' Continue and Conditions… face to face, the scan's report against them | The row's layout, nested in the view's stack, inherited its spacing of 0 and had no margins: the faint plate (`#2D2E31`) met the button gray (`#3A3D41`), and both met the tabs and the headings. The loudest button, Conditions…, could not act with nothing chosen, while the scan, the view's purpose, was a faint gray | A row of its own, 6 on every side and 12 between groups: the scan first in the accent, its report beside it as a status line, Conditions… at the end, faint until a row is chosen |
 
 How loud a button that cannot act is, as the contrast of each part against
@@ -869,7 +870,7 @@ headings and bare hairlines. What it found and how each was settled:
 
 | Window | What touched | Settled by |
 | --- | --- | --- |
-| Every list's status line | Cancel and Retry, a push button's face, stood in the corner against the filter above and made the line 6 pixels taller while it showed | A flat tool button with the `cancel` or `refresh` icon, no taller than the text (`statusAction`), 6 from the edge |
+| Every list's status line | Cancel and Retry, a push button's face, stood in the corner against the filter above and made the line 6 pixels taller while it showed | The same face, text only, trimmed to the line's height (`statusAction`), 6 from the line's end, where its right edge meets the filter's |
 | Binary comparison, sources | The two sources met on a bare hairline, one's Show instruction 1 pixel from the other's anchors; the View row stood on the page's tabs | `kPaneGutter` between the sources; `kTabPageControlsTop` above the row |
 | Binary comparison, Regions | Inspect primary function, Inspect secondary function and Call context… stood on the instructions' headings | `kPaneGutter` between spans and instructions |
 | Binary comparison, Call paths | Inspect original function stood on the call sites' kind, two grays on one hairline | `kPaneGutter` between functions and call sites |

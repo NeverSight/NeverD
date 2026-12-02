@@ -429,6 +429,16 @@ std::optional<int64_t> relStackOff(const MedFunc &Func,
 
 class RelocationSymbolIndex;
 
+class ValuesLeftByCalls;
+
+/// Whether some way into the read of \p V brings in only what an earlier
+/// call left in register \p Reg (ValuesLeftByCalls), through the PHIs that
+/// join it.  A way that brings in a value no definition here names (an
+/// exceptional entry, an ambiguous one) shows nothing.
+bool leftOnlyByCallsOnSomeWay(const MedVar &V, uint64_t Reg,
+                              const ValuesLeftByCalls &Leftovers,
+                              MedDefSiteIndex &DefSites);
+
 /// Name of the callee reached by the branch relocation at \p InsnAddr (for a
 /// relocatable object whose direct-call target operand is a placeholder), or an
 /// empty string when no such relocation exists.  \p Index, when given, indexes

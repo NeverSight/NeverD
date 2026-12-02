@@ -25,6 +25,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <limits>
 #include <optional>
 
 using namespace neverd;
@@ -331,6 +332,7 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
       Size == Registers.cellBytes(Registers.ModuleSave))
     if (const Value Top = cell(Registers.StackPointer);
         Values.isStack(Top) &&
+        Values.stackAfter(Address) == Values.stackAfter(Top) &&
         Values.stackOffset(Address) ==
             Values.stackOffset(Top) + Registers.ModuleSaveOffset)
       if (const Value Kept = cell(Registers.ModuleSave);
@@ -338,11 +340,13 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
         return Kept;
   if (Space == 0 && Values.isStack(Address)) {
     const int64_t Offset = Values.stackOffset(Address);
+    const uint32_t After = Values.stackAfter(Address);
     for (const FrameSlot &Slot : Frame)
-      if (Slot.Offset == Offset && Values.node(Slot.V).Size == Size)
+      if (Slot.Offset == Offset && Slot.After == After &&
+          Values.node(Slot.V).Size == Size)
         return Slot.V;
     // A slot taken to hold a constant, past the block that stores it.
-    if (Given && Size == Registers.AddressBytes)
+    if (Given && Size == Registers.AddressBytes && After == 0)
       for (size_t K = 0; K < Given->Slots.size(); ++K)
         if (const Assumptions::Slot &Slot = Given->Slots[K];
             Slot.Offset == Offset && SlotBlocks[K] != NoBlock &&
@@ -393,15 +397,20 @@ void BlockEvaluator::storeAt(Value Address, Value V, uint8_t Space, va_t At) {
   if (InFrame) {
     const int64_t Offset = Values.stackOffset(Address);
     const int64_t End = Offset + S.Size;
+    const uint32_t After = Values.stackAfter(Address);
+    // A slot made after another call of unknown effect may be anywhere
+    // from this one.
     llvm::erase_if(Frame, [&](const FrameSlot &Slot) {
-      return Slot.Offset < End &&
-             Offset < Slot.Offset + Values.node(Slot.V).Size;
+      return Slot.After != After ||
+             (Slot.Offset < End &&
+              Offset < Slot.Offset + Values.node(Slot.V).Size);
     });
-    Frame.push_back({Offset, V});
+    Frame.push_back({Offset, V, After});
     // The slot the convention keeps the module register in now holds
     // this; a store that only overlaps it leaves it unknown.
     if (Registers.ModuleSave != UINT32_MAX)
-      if (const Value Top = cell(Registers.StackPointer); Values.isStack(Top)) {
+      if (const Value Top = cell(Registers.StackPointer);
+          Values.isStack(Top) && Values.stackAfter(Top) == After) {
         const unsigned Width = Registers.cellBytes(Registers.ModuleSave);
         const int64_t Slot =
             Values.stackOffset(Top) + Registers.ModuleSaveOffset;
@@ -464,18 +473,22 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   // What the call shows: the words from the stack pointer up that the
   // block stored since its last call, as far as they go without a gap. A
   // register a call must give back, stored as the function found it, is a
-  // saved register and no argument.
+  // saved register and no argument: as the block found it where no path
+  // from the function's start to the block may have written it.
   unsigned Shown = 0;
   if (!Leaves && Values.isStack(Top))
     for (int64_t At = Values.stackOffset(Top);
          Shown < fast::limits::kMaxStackArguments;) {
-      const auto Stored = llvm::find_if(
-          Frame, [&](const FrameSlot &Slot) { return Slot.Offset == At; });
+      const auto Stored = llvm::find_if(Frame, [&](const FrameSlot &Slot) {
+        return Slot.Offset == At && Slot.After == Values.stackAfter(Top);
+      });
       if (Stored == Frame.end())
         break;
       const ValueNode &N = Values.node(Stored->V);
       if (N.Size % Word != 0 ||
-          (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A]))
+          (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A] &&
+           N.B == Current &&
+           !(N.A < 64 && ((writtenBefore(Current) >> N.A) & 1))))
         break;
       Shown += N.Size / Word;
       At += N.Size;
@@ -735,8 +748,20 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       }
       // One the architecture reads as a plain operation is that operation.
       if (Registers.ReadIntrinsic) {
-        const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(
-            Values, {Op.Inputs[0].Offset, Read, Op.Output.Size});
+        IntrinsicUse Use;
+        Use.Which = Op.Inputs[0].Offset;
+        Use.Operands = Read;
+        Use.OutputBytes = Op.Output.Size;
+        Use.FloatingPlain = FloatingPlain;
+        Use.InstructionOps = Ops;
+        Use.Space = static_cast<uint8_t>(Op.MemoryAddressSpace);
+        Use.Load = [](void *Context, Value Address, unsigned Bytes,
+                      uint8_t Space) {
+          return static_cast<BlockEvaluator *>(Context)->loadAt(Address, Bytes,
+                                                                Space);
+        };
+        Use.LoadContext = this;
+        const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(Values, Use);
         Value Result = NoValue;
         if (Meaning.Kind == IntrinsicMeaning::IsValue) {
           Result = Meaning.V;
@@ -751,9 +776,12 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         } else if (Meaning.Kind == IntrinsicMeaning::IsStore) {
           storeAt(Meaning.Address, Meaning.V, 0, Insn.Address);
           continue;
+        } else if (Meaning.Kind == IntrinsicMeaning::IsNothing) {
+          continue;
         }
         if (Result != NoValue) {
           Body->LeavesOutSigning |= Meaning.LeavesOutSigning;
+          Body->ReadIntrinsics = true;
           if (!write(Op.Output, Result))
             return false;
           continue;
@@ -933,34 +961,76 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                 (ResultUses[K] & ResultReadFirst) | ResultLeftByCall;
         }
         memoryChanged(false);
-        // The callee took its own arguments off the stack, where it does.
-        if (Registers.ArgumentsOnStack && Facts && Named &&
-            Op.Opcode == NdOp::CALL)
-          if (const auto Takes = Facts->Pops.find(*Named);
-              Takes != Facts->Pops.end()) {
-            if (Takes->second == CallFacts::UnknownPops)
+        // The callee took its own arguments off the stack, where it does:
+        // by what is known of the function called, or of the import whose
+        // slot the call goes through, or by what this function's returns,
+        // joins and loops showed of the call. Nothing else is known of a
+        // callee; whether that means it took nothing off is the platform's
+        // to say.
+        if (Registers.ArgumentsOnStack) {
+          const Statement &Made = Body->Statements[Id];
+          int Takes =
+              Registers.CalleesMayTakeArguments ? CallFacts::UnknownPops : 0;
+          if (Made.A == NoValue && !Made.ThroughSlot) {
+            Takes = 0;
+            if (Facts)
+              if (const auto Known = Facts->Pops.find(Made.Target);
+                  Known != Facts->Pops.end())
+                Takes = Known->second;
+          } else if (Made.A == NoValue && Facts) {
+            if (const auto Known = Facts->SlotPops.find(Made.Target);
+                Known != Facts->SlotPops.end())
+              Takes = Known->second;
+          }
+          if (Takes == CallFacts::UnknownPops &&
+              Registers.CalleesMayTakeArguments)
+            if (const auto Found = TookOff.find(Insn.Address);
+                Found != TookOff.end())
+              Takes = Found->second;
+          const Value Top = cell(Registers.StackPointer);
+          if (Takes == CallFacts::UnknownPops) {
+            // A stack pointer that is no known stack address cannot be
+            // marked: what the code reads through it would move unseen.
+            if (!Registers.CalleesMayTakeArguments || !Values.isStack(Top))
               return fail("the call at " + hex(Insn.Address) +
                           ": what the function called takes off the stack "
                           "is not known");
-            const Value Top = cell(Registers.StackPointer);
+            // The stack pointer is from here on where it would be had the
+            // call taken nothing off, marked as lying further up by what
+            // it did take.
+            Body->Unknowns.push_back({Insn.Address, Values.stackAfter(Top)});
             setCell(Registers.StackPointer,
-                    Values.operation(
-                        NdOp::INT_ADD, Registers.AddressBytes, Top,
-                        Values.constant(static_cast<uint64_t>(Takes->second),
-                                        Registers.AddressBytes)),
+                    Values.stack(Values.stackOffset(Top),
+                                 Registers.AddressBytes,
+                                 static_cast<uint32_t>(Body->Unknowns.size())),
                     0);
+          } else if (Takes != 0) {
+            setCell(
+                Registers.StackPointer,
+                Values.operation(NdOp::INT_ADD, Registers.AddressBytes, Top,
+                                 Values.constant(static_cast<uint64_t>(Takes),
+                                                 Registers.AddressBytes)),
+                0);
           }
+        }
       }
       break;
     }
     case NdOp::RETURN: {
       // Every return finds the stack pointer where the function started:
       // what a call was taken to take off the stack was right so far.
-      if (Registers.ArgumentsOnStack)
-        if (const Value Top = cell(Registers.StackPointer);
-            !Values.isStack(Top) || Values.stackOffset(Top) != 0)
+      if (Registers.ArgumentsOnStack) {
+        const Value Top = cell(Registers.StackPointer);
+        // After a call of unknown effect the return says what the calls
+        // on the way to it took off.
+        if (Values.isStack(Top) && Values.stackAfter(Top)) {
+          equate(Top, Values.stack(0, Registers.AddressBytes));
+        } else if (!Values.isStack(Top) || Values.stackOffset(Top) != 0) {
+          MovedStackPointer = true;
           return fail("the stack pointer at the return at " +
                       hex(Insn.Address) + " is not where the function started");
+        }
+      }
       const uint32_t Id = addStatement(StatementKind::Return, Insn.Address);
       snapshotResults(Body->Statements[Id]);
       break;
@@ -973,6 +1043,9 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   if (!Refusal.empty())
     return false;
   if (Insn.FallsIntoEntry) {
+    // Code may run into another function's entry with its frame still in
+    // place, as into an entry within a function: no place of the stack
+    // pointer is taken from it.
     const uint32_t Id = addStatement(StatementKind::RunsInto, Insn.Address);
     Body->Statements[Id].Target = Insn.Address + Insn.Size;
     snapshotArguments(Body->Statements[Id]);
@@ -1031,9 +1104,15 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
         First = false;
         continue;
       }
+      // The stack pointer may come by two ways that differ only in what
+      // calls of unknown effect took off: the ways meet, so it is one
+      // address, which says something of those calls.
       llvm::erase_if(Scratch, [&](const CellValue &Candidate) {
         return llvm::none_of(Known, [&](const CellValue &Other) {
-          return Other.Cell == Candidate.Cell && Other.V == Candidate.V;
+          return Other.Cell == Candidate.Cell &&
+                 (Other.V == Candidate.V ||
+                  (Candidate.Cell == Registers.StackPointer &&
+                   sameButForUnknowns(Candidate.V, Other.V)));
         });
       });
     }
@@ -1189,7 +1268,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   return bearsOutGiven(Id);
 }
 
-uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
+void BlockEvaluator::knowBlockWrites() {
   if (!BlockWritesKnown) {
     // The cells below 64 each block's operations write. A call writes
     // what it does not preserve.
@@ -1203,8 +1282,14 @@ uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
       uint64_t Mask = 0;
       for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
         const ExploredInstruction &Insn = Function->Instructions[I];
+        // A callee that may take its arguments off the stack moves the
+        // stack pointer too, by what is known of it or by an amount the
+        // loop has to bring back.
         if (Insn.Calls)
-          Mask |= Unpreserved;
+          Mask |= Unpreserved | (Registers.CalleesMayTakeArguments &&
+                                         Registers.StackPointer < 64
+                                     ? uint64_t(1) << Registers.StackPointer
+                                     : 0);
         for (uint32_t K = Insn.First; K != Insn.First + Insn.Count; ++K) {
           // A store may be one to the slot the module register is kept
           // in, which has a cell of its own.
@@ -1233,6 +1318,34 @@ uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
     LoopStamp = 0;
     BlockWritesKnown = true;
   }
+}
+
+uint64_t BlockEvaluator::writtenBefore(uint32_t Wanted) {
+  // The blocks are evaluated in the graph's order, so a predecessor that
+  // comes later closes a loop, and a block other than the start that
+  // nothing comes before is where the function is also entered: either
+  // may bring any cell written.
+  if (WrittenUpTo == 0) {
+    knowBlockWrites();
+    WrittenBefore.assign(Graph->Blocks.size(), 0);
+    WrittenKnown.assign(Graph->Blocks.size(), 0);
+  }
+  while (!WrittenKnown[Wanted] && WrittenUpTo < Graph->Order.size()) {
+    const uint32_t Id = Graph->Order[WrittenUpTo++];
+    const Block &B = Graph->Blocks[Id];
+    uint64_t Written =
+        Id != Graph->Entry && Graph->preds(B).empty() ? ~uint64_t(0) : 0;
+    for (uint32_t Pred : Graph->preds(B))
+      Written |= WrittenKnown[Pred] ? WrittenBefore[Pred] | BlockWrites[Pred]
+                                    : ~uint64_t(0);
+    WrittenBefore[Id] = Written;
+    WrittenKnown[Id] = 1;
+  }
+  return WrittenBefore[Wanted];
+}
+
+uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
+  knowBlockWrites();
   // The loop's blocks: those that reach an edge back to the head without
   // passing the head.
   ++LoopStamp;
@@ -1264,6 +1377,7 @@ bool BlockEvaluator::evaluateOnce() {
   Unseen.assign(Function->Ops.size(), 0);
   B.clear();
   B.Blocks.resize(G.Blocks.size());
+  WrittenUpTo = 0;
   Values.clear(Function->Ops.size());
   NextOrder = 0;
   AssumedWhy.clear();
@@ -1304,7 +1418,10 @@ bool BlockEvaluator::evaluateOnce() {
         if (!P.Evaluated)
           continue;
         if (llvm::none_of(B.facts(P), [&](const CellValue &Known) {
-              return Known.Cell == Assumed.Cell && Known.V == Assumed.V;
+              return Known.Cell == Assumed.Cell &&
+                     (Known.V == Assumed.V ||
+                      (Assumed.Cell == Registers.StackPointer &&
+                       sameButForUnknowns(Assumed.V, Known.V)));
             })) {
           switch (AssumedWhy[K]) {
           case AssumedBy::StackPointer:
@@ -1340,22 +1457,164 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   GivenCells = Given ? Given->Cells : 0;
   DroppedCells = 0;
   NothingLeft = false;
+  MovedStackPointer = false;
+  TookOff.clear();
+  // A function that reads or sets the floating environment sees what its
+  // floating operations did to it, in their order.
+  FloatingPlain = true;
+  if (Registers.TouchesFloatingEnvironment && F.Intrinsics)
+    for (const ExploredInstruction &Insn : F.Instructions)
+      if (Registers.TouchesFloatingEnvironment(
+              llvm::ArrayRef<LowOp>(F.Ops).slice(Insn.First, Insn.Count))) {
+        FloatingPlain = false;
+        break;
+      }
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump
   // asked for is gone, the function would only be evaluated as it was
-  // before the jump asked, so it is not.
-  for (unsigned Restarts = 0; !evaluateOnce(); ++Restarts) {
-    if (!Refusal.empty()) {
+  // before the jump asked, so it is not. What calls of unknown effect on
+  // the stack pointer took off, once found, is evaluated again with; no
+  // text is made of a function with such a call still unknown, since the
+  // places of its frame after the call are not known.
+  unsigned Restarts = 0;
+  for (unsigned Rounds = 0;;) {
+    if (!evaluateOnce()) {
+      if (!Refusal.empty()) {
+        Why = Refusal;
+        return false;
+      }
+      if (NothingLeft)
+        return false;
+      if (Restarts++ == fast::limits::kMaxEvaluationRestarts) {
+        Why = "what is assumed about its loops did not settle";
+        return false;
+      }
+      continue;
+    }
+    if (B.Unknowns.empty())
+      return true;
+    bool Found = false;
+    if (!solveStackEffects(Found)) {
       Why = Refusal;
       return false;
     }
-    if (NothingLeft)
-      return false;
-    if (Restarts == fast::limits::kMaxEvaluationRestarts) {
-      Why = "what is assumed about its loops did not settle";
+    if (!Found || Rounds++ == fast::limits::kMaxStackEffectRounds) {
+      const auto Open = llvm::find_if(B.Unknowns, [&](const auto &Call) {
+        return !TookOff.count(Call.At);
+      });
+      Why = "what the call at " +
+            hex(Open != B.Unknowns.end() ? Open->At : B.Unknowns.front().At) +
+            " takes off the stack is not known";
       return false;
     }
   }
+}
+
+void BlockEvaluator::equate(Value A, Value B) {
+  // Each address lies above its offset by what the calls of unknown effect
+  // it was made after took off: those of A's, less those of B's, make up
+  // B's offset less A's.
+  StackEquation E;
+  E.Sum = Values.stackOffset(B) - Values.stackOffset(A);
+  const auto Count = [&](uint32_t After, int32_t Way) {
+    for (; After != 0; After = Body->Unknowns[After - 1].Before) {
+      const auto Term = llvm::find_if(
+          E.Terms, [&](const auto &Known) { return Known.first == After; });
+      if (Term == E.Terms.end())
+        E.Terms.push_back({After, Way});
+      else
+        Term->second += Way;
+    }
+  };
+  Count(Values.stackAfter(A), 1);
+  Count(Values.stackAfter(B), -1);
+  llvm::erase_if(E.Terms, [](const auto &Term) { return Term.second == 0; });
+  Body->Equations.push_back(std::move(E));
+}
+
+bool BlockEvaluator::sameButForUnknowns(Value A, Value B) {
+  if (!Values.isStack(A) || !Values.isStack(B) ||
+      Values.stackAfter(A) == Values.stackAfter(B) ||
+      Values.node(A).Size != Values.node(B).Size)
+    return false;
+  equate(A, B);
+  return true;
+}
+
+bool BlockEvaluator::solveStackEffects(bool &Found) {
+  Found = false;
+  const std::vector<UnknownStackEffect> &Calls = Body->Unknowns;
+  // What each call took off, by number; negative while not known.
+  std::vector<int64_t> Took(Calls.size() + 1, -1);
+  const auto Contradicts = [&](const StackEquation &E) {
+    std::string Where;
+    for (const auto &Term : E.Terms)
+      Where += (Where.empty() ? "" : ", ") + hex(Calls[Term.first - 1].At);
+    return fail("what the calls at " + Where +
+                " take off the stack does not bring the stack pointer to "
+                "one place where its paths meet or it returns");
+  };
+  for (bool Progress = true; Progress;) {
+    Progress = false;
+    for (const StackEquation &E : Body->Equations) {
+      int64_t Rest = E.Sum;
+      uint32_t Open = 0;
+      int32_t OpenCount = 0;
+      unsigned Opens = 0;
+      int Sign = 0;
+      bool OneSign = true;
+      for (const auto &[Number, Times] : E.Terms) {
+        if (Took[Number] >= 0) {
+          Rest -= int64_t(Times) * Took[Number];
+          continue;
+        }
+        ++Opens;
+        Open = Number;
+        OpenCount = Times;
+        const int Way = Times > 0 ? 1 : -1;
+        OneSign &= Sign == 0 || Sign == Way;
+        Sign = Way;
+      }
+      if (Opens == 0) {
+        if (Rest != 0)
+          return Contradicts(E);
+        continue;
+      }
+      // What a call takes off is never negative: amounts all counted one
+      // way make no sum of the other sign, and a sum of zero only where
+      // each is zero.
+      if (OneSign) {
+        if (Sign > 0 ? Rest < 0 : Rest > 0)
+          return Contradicts(E);
+        if (Rest == 0) {
+          for (const auto &Term : E.Terms)
+            if (Took[Term.first] < 0)
+              Took[Term.first] = 0;
+          Progress = true;
+          continue;
+        }
+      }
+      if (Opens != 1)
+        continue;
+      // A return takes off whole words, at most what its count of two
+      // bytes says.
+      if (Rest % OpenCount != 0)
+        return Contradicts(E);
+      const int64_t Bytes = Rest / OpenCount;
+      if (Bytes < 0 || Bytes % Registers.AddressBytes != 0 ||
+          Bytes > std::numeric_limits<uint16_t>::max())
+        return Contradicts(E);
+      Took[Open] = Bytes;
+      Progress = true;
+    }
+  }
+  for (uint32_t Number = 1; Number <= Calls.size(); ++Number)
+    if (Took[Number] >= 0 &&
+        TookOff
+            .try_emplace(Calls[Number - 1].At,
+                         static_cast<int32_t>(Took[Number]))
+            .second)
+      Found = true;
   return true;
 }
 

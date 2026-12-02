@@ -89,6 +89,16 @@ struct Summary {
   static constexpr int NoReturns = -2;
   int OwnPops = NoReturns;
   std::vector<va_t> Tails;
+  /// Where a callee may take its arguments off the stack: the import slots
+  /// it leaves through by a jump, and whether it leaves by a jump to what
+  /// nothing is known of, or one the walk did not follow.
+  std::vector<va_t> SlotTails;
+  bool UnknownTail = false;
+  /// Where a callee may take its arguments: it was left out because a
+  /// return found the stack pointer elsewhere than where it started, so a
+  /// call of it moves the stack pointer by what is not known. A function
+  /// that jumps or runs into it is still taken to return for it.
+  bool MovesStack = false;
   /// The register cells below 64 its own operations write, and whether it
   /// makes a call whose callee is not one of Callees.
   uint64_t Writes = 0;
@@ -183,7 +193,7 @@ public:
   ArgumentShape takes() const { return Flow.parameters(Graph); }
   /// What the function last walked takes off the stack as it returns, and
   /// where it leaves for by a jump, as Summary keeps them.
-  void stackEffect(Summary &Out) const;
+  void stackEffect(Summary &Out, bool Read) const;
   /// The functions the walk shows the function last walked to call or
   /// jump to, as Summary keeps them: what is known of a function that is
   /// left out for what it does.
@@ -235,6 +245,9 @@ private:
   /// from that may hold a constant there; false when there are none new.
   bool assume(Value Destination);
   bool WalkFailed = false;
+  /// The last reading failed because a return found the stack pointer
+  /// elsewhere than where the function started.
+  bool MovedStack = false;
   /// For returnsOnlyThroughItself: the blocks reached, and those whose
   /// successors are still to be reached.
   std::vector<uint8_t> Reached;
@@ -242,6 +255,7 @@ private:
 };
 
 bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
+  MovedStack = false;
   // Code that only gives its caller the address it was called from, in a
   // register a call otherwise keeps: every call of it is read as that, and
   // as a function it would be written doing nothing.
@@ -271,6 +285,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
   for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
     Graph.build(Function, CaseTargets);
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal)) {
+      MovedStack = Evaluator.movedStackPointer();
       // Nothing that was assumed for a computed jump was left: the
       // function is what it was when the jump was not read.
       if (Function.Refusal.empty()) {
@@ -899,9 +914,11 @@ unsigned Worker::stackWords(bool &Reaches) const {
   return Words;
 }
 
-void Worker::stackEffect(Summary &Out) const {
+void Worker::stackEffect(Summary &Out, bool Read) const {
   Out.OwnPops = Summary::NoReturns;
   Out.Tails.clear();
+  Out.SlotTails.clear();
+  Out.UnknownTail = false;
   for (const ExploredInstruction &Insn : Function.Instructions) {
     if (Insn.Leaves == Transfer::Return)
       Out.OwnPops =
@@ -912,10 +929,32 @@ void Worker::stackEffect(Summary &Out) const {
       Out.Tails.push_back(Insn.Target);
     if (Insn.FallsIntoEntry)
       Out.Tails.push_back(Insn.Address + Insn.Size);
+    // Where a callee may take its arguments: a computed jump of a function
+    // that was not read may leave it for anything.
+    if (Registers.CalleesMayTakeArguments && !Read &&
+        Insn.Leaves == Transfer::IndirectJump)
+      Out.UnknownTail = true;
   }
+  // And one left out because a return found the stack pointer moved, as
+  // a routine that sets up its caller's frame does, takes off what is not
+  // known from a call of it.
+  Out.MovesStack = Registers.CalleesMayTakeArguments && !Read && MovedStack;
+  // The computed jumps the reading found to leave the function: through an
+  // import's slot, or to a destination it computes.
+  if (Registers.CalleesMayTakeArguments && Read)
+    for (const Statement &S : Body.Statements)
+      if (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail) {
+        if (S.A == NoValue && S.ThroughSlot)
+          Out.SlotTails.push_back(S.Target);
+        else
+          Out.UnknownTail = true;
+      }
   llvm::sort(Out.Tails);
   Out.Tails.erase(std::unique(Out.Tails.begin(), Out.Tails.end()),
                   Out.Tails.end());
+  llvm::sort(Out.SlotTails);
+  Out.SlotTails.erase(std::unique(Out.SlotTails.begin(), Out.SlotTails.end()),
+                      Out.SlotTails.end());
 }
 
 void Worker::walkedCallees(Summary &Out) const {
@@ -1075,6 +1114,7 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
       {Arch::X64, "x86-64", BinaryFormat::ELF, "ELF"},
       {Arch::X64, "x86-64", BinaryFormat::COFF, "PE"},
       {Arch::X86, "x86", BinaryFormat::ELF, "ELF"},
+      {Arch::X86, "x86", BinaryFormat::COFF, "PE"},
       {Arch::AArch64, "AArch64", BinaryFormat::ELF, "ELF"},
       {Arch::ARM, "ARM", BinaryFormat::ELF, "ELF"},
       {Arch::MIPS32, "MIPS", BinaryFormat::ELF, "ELF"},
@@ -1238,9 +1278,7 @@ llvm::Error run(const BinaryImage &Image,
   if (Registers.SharedModuleAddress)
     Names.SharedModule = Registers.SharedModuleAddress(Image);
   Names.ReadsOwnTables = !supportsImmutableImageReads(Image);
-  if (Names.ReadsOwnTables || Registers.ReadsLiteralsAmongCode ||
-      Image.Format == BinaryFormat::ELF)
-    Names.RelocatedAt = relocatedAddresses(Image);
+  Names.RelocatedAt = relocatedAddresses(Image);
   // A jump table of addresses in an ELF image is read by what the loader
   // does to each entry.
   Names.RelativeAt = relativeAddresses(Image);
@@ -1274,6 +1312,23 @@ llvm::Error run(const BinaryImage &Image,
                              Address))
         Facts.Functions.try_emplace(Address, *Known);
     }
+  // Where a callee may take its arguments off the stack: what each import
+  // takes off, through its slot or a call of its stub. A stub of an import
+  // nothing says it of may take off anything.
+  if (Registers.ImportPops) {
+    llvm::DenseMap<va_t, int> Known;
+    Registers.ImportPops(Image, Names.Imports, Known);
+    for (const auto &[Address, Name] : Names.Imports) {
+      const auto Pops = Known.find(Address);
+      if (!IndexOf.count(Address) &&
+          std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
+                             Address))
+        Facts.Pops[Address] =
+            Pops != Known.end() ? Pops->second : CallFacts::UnknownPops;
+      else if (Pops != Known.end())
+        Facts.SlotPops[Address] = Pops->second;
+    }
+  }
   // The functions of the image by name, with the further names they are
   // exported under: made when a stub is first matched with one.
   llvm::StringMap<size_t> ByName;
@@ -1334,7 +1389,7 @@ llvm::Error run(const BinaryImage &Image,
             NotHeld[I] = W.refused();
             if (Read) {
               W.summarize(Facts, Summaries[I]);
-              W.stackEffect(Summaries[I]);
+              W.stackEffect(Summaries[I], true);
             } else {
               Summaries[I] = Summary();
               Summaries[I].WalkFailed = W.walkFailed();
@@ -1345,7 +1400,7 @@ llvm::Error run(const BinaryImage &Image,
               if (Summaries[I].WalkFailed) {
                 Summaries[I].OwnPops = CallFacts::UnknownPops;
               } else {
-                W.stackEffect(Summaries[I]);
+                W.stackEffect(Summaries[I], false);
                 W.walkedCallees(Summaries[I]);
               }
             }
@@ -1380,15 +1435,28 @@ llvm::Error run(const BinaryImage &Image,
         Changed = false;
         for (size_t I = 0; I < Count; ++I) {
           int Now = Summaries[I].OwnPops;
-          for (va_t Tail : Summaries[I].Tails) {
-            // A jump to what is no function of the list leaves for a
-            // stub of an import, which takes nothing off.
-            const auto Index = IndexOf.find(Tail);
-            const int Theirs =
-                Index == IndexOf.end() ? 0 : Takes[Index->second];
+          const auto Join = [&](int Theirs) {
             if (Theirs != None)
               Now = Now == None || Now == Theirs ? Theirs : Unknown;
+          };
+          for (va_t Tail : Summaries[I].Tails) {
+            // A jump to what is no function of the list leaves for a
+            // stub of an import, which takes off what the import does:
+            // nothing, unless callees may take their arguments.
+            const auto Index = IndexOf.find(Tail);
+            if (Index != IndexOf.end()) {
+              Join(Takes[Index->second]);
+              continue;
+            }
+            const auto Stub = Facts.Pops.find(Tail);
+            Join(Stub == Facts.Pops.end() ? 0 : Stub->second);
           }
+          for (va_t Slot : Summaries[I].SlotTails) {
+            const auto Known = Facts.SlotPops.find(Slot);
+            Join(Known == Facts.SlotPops.end() ? Unknown : Known->second);
+          }
+          if (Summaries[I].UnknownTail)
+            Join(Unknown);
           if (Now != Takes[I]) {
             Takes[I] = Now;
             Changed = true;
@@ -1396,7 +1464,9 @@ llvm::Error run(const BinaryImage &Image,
         }
       }
       for (size_t I = 0; I < Count; ++I) {
-        const int Now = Takes[I] == None ? 0 : Takes[I];
+        const int Now = Summaries[I].MovesStack ? Unknown
+                        : Takes[I] == None      ? 0
+                                                : Takes[I];
         const auto Known = Facts.Pops.find(Entries[I]);
         if (Now == (Known == Facts.Pops.end() ? 0 : Known->second))
           continue;

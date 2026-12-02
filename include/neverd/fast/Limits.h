@@ -31,6 +31,9 @@ inline constexpr size_t kInitialValueIndexSlots = 1024;
 /// Entries a jump table may have. A guard that allows more is taken for
 /// something other than a table's bound.
 inline constexpr uint64_t kMaxJumpTableEntries = 4096;
+/// The work the loader may spend proving one entry of a jump table, in its
+/// own measure of lookups.
+inline constexpr size_t kMaxTableEntryReadWork = size_t{1} << 16;
 
 /// An image is loaded at a multiple of two to this power, so the bits of an
 /// address below it are the same wherever its image is loaded.
@@ -60,6 +63,18 @@ inline constexpr unsigned kMaxAssumptionRounds = 8;
 /// loop did not hold. Each time gives up a kind of assumption or a
 /// register cell for good, so this is past what can happen.
 inline constexpr unsigned kMaxEvaluationRestarts = 80;
+/// Times one evaluation starts over with more found of what calls of
+/// unknown effect on the stack pointer took off. Each time finds at least
+/// one more; most functions need one.
+inline constexpr unsigned kMaxStackEffectRounds = 8;
+
+/// Operations looked through to find which truth value one bit of a word
+/// is: a flag shifted into a word of flags, and back out of it.
+inline constexpr unsigned kMaxTruthBitDepth = 8;
+/// Truth operations looked through to read a truth value as the outcomes
+/// of a floating comparison it holds for. Every such value the graph makes
+/// is at most three deep.
+inline constexpr unsigned kMaxRelationDepth = 4;
 
 /// Walks of a function's blocks spent finding the ones nothing reaches
 /// once blocks that only return are written where they are jumped to.

@@ -2214,11 +2214,25 @@ std::optional<size_t> knownBranchSuccessor(const MedInstruction *Last,
       return std::nullopt;
     }
     if (Last->Width == kDoubleWordBitWidth &&
-        (Last->Op == Operation::Eq || Last->Op == Operation::Ne))
+        (Last->Op == Operation::Eq || Last->Op == Operation::Ne)) {
+      const auto DisjointFrameLiteral = [&](const RegisterValue &Frame,
+                                            const RegisterValue &Literal) {
+        if (Frame.ValueKind != RegisterValue::Kind::StackAddress ||
+            Frame.Value <= kRegisterCount ||
+            Literal.ValueKind != RegisterValue::Kind::Constant)
+          return false;
+        const auto Limit = State.Scratch.Values.frameTranslationBound();
+        // The concrete address is the nominal coordinate plus the current
+        // depth translation. Unsigned distance also handles a wrapping range.
+        return Limit && Literal.Value - *effectiveAddress(Frame, 0) > *Limit;
+      };
+      if (DisjointFrameLiteral(Left, RHS) || DisjointFrameLiteral(RHS, Left))
+        return Last->Op == Operation::Ne;
       if (const auto Difference =
               State.Scratch.Values.capturedDifference(Left, RHS);
           Difference && Difference->Lower == 0 && Difference->Upper == 0)
         return evaluateBranchCondition(Last->Op, Last->Width, 0, 0);
+    }
     if (Last->Width == kDoubleWordBitWidth &&
         Left.ValueKind == RegisterValue::Kind::SymbolicAddress &&
         RHS.ValueKind == RegisterValue::Kind::SymbolicAddress &&
@@ -5019,7 +5033,7 @@ ContextFlow::loadTypedValue(const MedInstruction &Instruction,
   for (const auto &Base : possibleValues(Bases)) {
     const auto Address = memoryAddress(Base, Instruction.Offset);
     const auto Stored =
-        Address ? Memory.readValues(*Address, Instruction.Width / kBitsPerByte)
+        Address ? Memory.loadValues(*Address, Instruction.Width / kBitsPerByte)
                 : ProvenValueSet{};
     for (const auto &Value : possibleValues(Stored)) {
       StoredRegisterMemory Cell;
@@ -5172,17 +5186,40 @@ llvm::Expected<bool> ContextFlow::refineTaggedBranch(
       (Last->Semantics.Source == OperandSourceKind::SourceRegister
            ? registerBit(Last->Src)
            : 0);
-  if (!(Read & Tagged.Registers))
-    return true;
+  const bool TestsTag = Read & Tagged.Registers;
+  std::array<std::optional<RegisterValue>, kRegisterCount> Fields;
+  if (!TestsTag) {
+    // A sibling field can exclude a return case even when the caller never
+    // loads its tag. Bind only full-word loads in the same memory epoch.
+    auto Cells = unchangedLoadedCells(Block, Read, State);
+    if (!Cells)
+      return Cells.takeError();
+    Fields = std::move(*Cells);
+    if (llvm::none_of(Fields,
+                      [](const auto &Cell) { return Cell.has_value(); }))
+      return true;
+  }
+  const size_t PreviousCases = Tagged.Cases.size();
   ContextState Probe;
   Probe.Registers = State.Registers;
   llvm::erase_if(Tagged.Cases, [&](const auto &Case) {
-    for (unsigned R = 0; R < kRegisterCount; ++R)
-      if (Tagged.Registers & registerBit(R))
+    bool HasCaseOperand = TestsTag;
+    for (unsigned R = 0; R < kRegisterCount; ++R) {
+      if (Tagged.Registers & registerBit(R)) {
         Probe.Registers[R] = Case.Tags;
+      } else if (Fields[R]) {
+        const auto &Value = Case.Values.readValues(*Fields[R]);
+        Probe.Registers[R] = Value.unknown() ? State.Registers[R] : Value;
+        HasCaseOperand |= !Value.unknown();
+      }
+    }
+    if (!HasCaseOperand)
+      return false;
     const auto Selected = knownBranchSuccessor(Last, Probe);
     return Selected && *Selected != Successor;
   });
+  if (!TestsTag && Tagged.Cases.size() == PreviousCases)
+    return true;
   if (Tagged.Cases.empty())
     return false;
   std::erase_if(State.DefinedCaptures, [&](uint64_t Capture) {
@@ -11114,6 +11151,18 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
   bool CopiesKnownFrameRange = false;
   bool CopiesAddressOnly = false;
   bool UpdatesKnownDescriptor = false;
+  // A leaf can implement the entire transfer with guest stores. A bounded
+  // immutable source admits replay when its captured destination widens.
+  if (Callee && !Callee->Generic && Callee->Effects.Unknown &&
+      Callee->HasInlineStores && Callee->Calls.empty() && CopyLength &&
+      *CopyLength &&
+      State.Registers[1].singleton().ValueKind ==
+          RegisterValue::Kind::SymbolicAddress) {
+    const auto Source = State.Registers[2].singleton();
+    CopiesCapturedValue =
+        Source.ValueKind == RegisterValue::Kind::Constant &&
+        Program.ExecutableImage.findRegion(Source.Value, *CopyLength, true);
+  }
   // A specialized loop can also widen its destination to unknown. The
   // generic body identifies the transfer wrapper even when the specialized
   // path uses only inline stores and never reaches its copy syscall.

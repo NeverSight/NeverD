@@ -1060,9 +1060,16 @@ void evalNodeAPImpl(const SymContext &Ctx, SymRef R, size_t NumArgs,
     return;
   }
   case SymOp::Mul: {
-    if (W > 64 && NumArgs == 2 && Ctx.isConst(Ctx.operand(R, 0)) &&
-        detail::multiplyByShortScale(Arg(0), Arg(1), Result))
-      return;
+    if (W > 64 && NumArgs == 2 && Ctx.isConst(Ctx.operand(R, 0))) {
+      if (detail::multiplyByShortScale(Arg(0), Arg(1), Result))
+        return;
+      // A wide literal may be dense while the evaluated argument is a
+      // short signed scale, including the zero and all-one Boolean corners.
+      if (Arg(0).getNumWords() >=
+              2 * ::neverd::limits::symbolic::kSymExprMinProductLimbReduction &&
+          detail::multiplyByShortScale(Arg(1), Arg(0), Result))
+        return;
+    }
     Start(1);
     for (size_t I = 1; I < NumArgs && !Result.isZero(); ++I)
       Result *= Arg(I);

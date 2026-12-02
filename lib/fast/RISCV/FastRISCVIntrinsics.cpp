@@ -1,0 +1,224 @@
+//===- FastRISCVIntrinsics.cpp - RISC-V intrinsics as operations ---------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The RISC-V lifter writes each scalar floating instruction as an intrinsic
+/// that carries the instruction's form and rounding field, with operands of
+/// one format already taken out of their registers' NaN boxes. Where C's
+/// operation means the same, the instruction is read as it:
+///
+/// - Arithmetic and conversions that may round, where the field rounds as
+///   the program's mode is set (dyn) or to the nearest, ties to even (rne):
+///   C rounds in the mode of its environment, to the nearest unless the
+///   program sets another.
+/// - Conversions exact in any mode, whatever the field says, as of an
+///   integer a floating value was converted to.
+/// - Conversions to an integer that round toward zero, as C's do, or that
+///   round to an integral value first in a fixed way: down, up, to the
+///   nearest away from zero or to the nearest even.
+/// - Comparisons: an equality that is quiet, as C's ==, and orderings that
+///   signal on a NaN, as C's < and <=.
+///
+/// The minimum, the maximum and the class of a value, and conversions that
+/// round in another fixed way or in the program's mode to an integer, have
+/// no such operation and stay intrinsics. So does every floating
+/// instruction of a function that reads or sets the floating environment
+/// itself: it sees what its floating instructions did to the flags, in
+/// their order.
+///
+//===----------------------------------------------------------------------===//
+
+#include "../FastRegisters.h"
+
+#include "neverd/ir/NdOps.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVFloating.h"
+
+#include <optional>
+
+using namespace neverd;
+using namespace neverd::fast;
+using namespace neverd::riscv;
+
+namespace {
+
+/// The rounding field's modes (FPRoundingNames).
+enum RoundingField : unsigned {
+  ToNearestEven = 0,
+  TowardZero = 1,
+  Down = 2,
+  Up = 3,
+  ToNearestAway = 4,
+  ProgramMode = 7
+};
+
+/// The field rounds as C's operations do.
+bool roundsAsC(unsigned Field) {
+  return Field == ToNearestEven || Field == ProgramMode;
+}
+
+bool signedInteger(FPValue V) { return V == FPValue::W || V == FPValue::L; }
+
+} // namespace
+
+bool neverd::fast::touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
+  return llvm::any_of(Ops, [](const LowOp &Op) {
+    return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+           Op.Inputs[0].isConst() &&
+           static_cast<Intrinsic>(Op.Inputs[0].Offset) ==
+               Intrinsic::RISCVFPControl;
+  });
+}
+
+IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,
+                                                  const IntrinsicUse &Use) {
+  IntrinsicMeaning Meaning;
+  if (static_cast<Intrinsic>(Use.Which) != Intrinsic::RISCVFloating ||
+      !Use.FloatingPlain || Use.Operands.empty())
+    return Meaning;
+  const std::optional<uint64_t> Selector = Values.asConstant(Use.Operands[0]);
+  if (!Selector)
+    return Meaning;
+  // The form names the machine's own register width only through the
+  // sizes of its integer values, which the operands and output carry.
+  const unsigned XLen =
+      Use.OutputBytes == 8 || (Use.Operands.size() > 1 &&
+                               Values.node(Use.Operands[1]).Size == 8)
+          ? 8
+          : 4;
+  const FPForm *Form = floatingForm(*Selector, XLen);
+  if (!Form || Use.Operands.size() != Form->arity() + 1)
+    return Meaning;
+  // Every operand as wide as the form has it, and the output too.
+  for (unsigned I = 0; I < Form->arity(); ++I)
+    if (Values.node(Use.Operands[I + 1]).Size != fpBytes(Form->Inputs[I], XLen))
+      return Meaning;
+  const unsigned Bytes = fpBytes(Form->Result, XLen);
+  if (Use.OutputBytes != Bytes)
+    return Meaning;
+  const unsigned Field = static_cast<unsigned>(*Selector & 7);
+  const Value A = Use.Operands[1];
+  const Value B = Form->arity() > 1 ? Use.Operands[2] : NoValue;
+  const Value C = Form->arity() > 2 ? Use.Operands[3] : NoValue;
+  const auto Is = [&](Value V) {
+    Meaning.Kind = IntrinsicMeaning::IsValue;
+    Meaning.V = V;
+    return Meaning;
+  };
+  const auto Negated = [&](Value V) {
+    return Values.operation(NdOp::FLOAT_NEG, Values.node(V).Size, V);
+  };
+  const auto Compared = [&](NdOp Opcode) {
+    return Is(Values.operation(NdOp::INT_ZEXT, Bytes,
+                               Values.operation(Opcode, 1, A, B)));
+  };
+  switch (Form->Operation) {
+  case FPOperation::Add:
+  case FPOperation::Sub:
+  case FPOperation::Mul:
+  case FPOperation::Div: {
+    if (!roundsAsC(Field))
+      return Meaning;
+    const NdOp Opcode = Form->Operation == FPOperation::Add   ? NdOp::FLOAT_ADD
+                        : Form->Operation == FPOperation::Sub ? NdOp::FLOAT_SUB
+                        : Form->Operation == FPOperation::Mul ? NdOp::FLOAT_MULT
+                                                              : NdOp::FLOAT_DIV;
+    return Is(Values.operation(Opcode, Bytes, A, B));
+  }
+  case FPOperation::Sqrt:
+    if (!roundsAsC(Field))
+      return Meaning;
+    return Is(Values.operation(NdOp::FLOAT_SQRT, Bytes, A));
+  // The fused forms, rounded once: a*b+c, a*b-c, -(a*b)+c and -(a*b)-c.
+  // Negating an operand is exact, and so is -(a*b) as (-a)*b.
+  case FPOperation::MAdd:
+  case FPOperation::MSub:
+  case FPOperation::NMSub:
+  case FPOperation::NMAdd: {
+    if (!roundsAsC(Field))
+      return Meaning;
+    const bool NegateProduct = Form->Operation == FPOperation::NMSub ||
+                               Form->Operation == FPOperation::NMAdd;
+    const bool NegateAddend = Form->Operation == FPOperation::MSub ||
+                              Form->Operation == FPOperation::NMAdd;
+    return Is(Values.operation(NdOp::FLOAT_FMA, Bytes,
+                               NegateProduct ? Negated(A) : A, B,
+                               NegateAddend ? Negated(C) : C));
+  }
+  case FPOperation::Eq:
+    return Compared(NdOp::FLOAT_EQUAL);
+  case FPOperation::Lt:
+    return Compared(NdOp::FLOAT_LESS);
+  case FPOperation::Le:
+    return Compared(NdOp::FLOAT_LESSEQUAL);
+  case FPOperation::ToW:
+  case FPOperation::ToWU:
+  case FPOperation::ToL:
+  case FPOperation::ToLU: {
+    // The value rounded to an integral one as the field says, then made
+    // the integer toward zero, which no longer rounds it.
+    Value Integral = A;
+    const unsigned Format = Values.node(A).Size;
+    switch (Field) {
+    case TowardZero:
+      break;
+    case Down:
+      Integral = Values.operation(NdOp::FLOAT_FLOOR, Format, A);
+      break;
+    case Up:
+      Integral = Values.operation(NdOp::FLOAT_CEIL, Format, A);
+      break;
+    case ToNearestAway:
+      Integral = Values.operation(NdOp::FLOAT_ROUND, Format, A);
+      break;
+    case ToNearestEven:
+      Integral = Values.operation(NdOp::FLOAT_ROUNDEVEN, Format, A);
+      break;
+    default:
+      return Meaning;
+    }
+    return Is(Values.operation(signedInteger(Form->Result)
+                                   ? NdOp::FLOAT_FLOAT2INT
+                                   : NdOp::FLOAT_FLOAT2UINT,
+                               Bytes, Integral));
+  }
+  case FPOperation::FromW:
+  case FPOperation::FromWU:
+  case FPOperation::FromL:
+  case FPOperation::FromLU: {
+    // A double holds every integer of four bytes; and a format holds every
+    // integer a value of it, or of a narrower format, converts to, which
+    // C's conversion gives where the value is in the integer's range, and
+    // nowhere else: so do compilers round a value to an integral one and
+    // back.
+    const ValueNode &Integer = Values.node(A);
+    const bool FromFloat = Integer.Kind == ValueKind::Operation &&
+                           (Integer.Opcode == NdOp::FLOAT_FLOAT2INT ||
+                            Integer.Opcode == NdOp::FLOAT_FLOAT2UINT) &&
+                           (Integer.Opcode == NdOp::FLOAT_FLOAT2INT) ==
+                               signedInteger(Form->Inputs[0]) &&
+                           Values.node(Integer.A).Size <= Bytes;
+    const bool Exact = FromFloat || (Form->Result == FPValue::D &&
+                                     fpBytes(Form->Inputs[0], XLen) == 4);
+    if (!Exact && !roundsAsC(Field))
+      return Meaning;
+    return Is(Values.operation(signedInteger(Form->Inputs[0])
+                                   ? NdOp::FLOAT_INT2FLOAT
+                                   : NdOp::FLOAT_UINT2FLOAT,
+                               Bytes, A));
+  }
+  case FPOperation::Convert:
+    // A double holds every float.
+    if (Form->Result != FPValue::D && !roundsAsC(Field))
+      return Meaning;
+    return Is(Values.operation(NdOp::FLOAT_FLOAT2FLOAT, Bytes, A));
+  case FPOperation::Min:
+  case FPOperation::Max:
+  case FPOperation::Class:
+    return Meaning;
+  }
+  return Meaning;
+}

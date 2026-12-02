@@ -18,6 +18,7 @@
 #ifndef NEVERD_TYPES_HEADERLIBRARY_H
 #define NEVERD_TYPES_HEADERLIBRARY_H
 
+#include "neverd/Common.h"
 #include "neverd/types/LocalTypes.h"
 
 #include "llvm/ADT/StringRef.h"
@@ -32,6 +33,23 @@ enum class HeaderLibrary : uint8_t {
 #define NEVERD_HEADER_LIBRARY(Id, Name, File, Model, ABI, Spelling) Id,
 #include "neverd/types/HeaderLibraries.def"
 };
+
+/// The kinds of image the header libraries describe
+/// (HeaderLibraryImages.def).
+enum class HeaderImageKind : uint8_t {
+#define NEVERD_HEADER_IMAGE_KIND(Kind) Kind,
+#include "neverd/types/HeaderLibraryImages.def"
+};
+
+/// The kind of a PE image of the subsystem \p Subsystem (IMAGE_SUBSYSTEM_*);
+/// none where the header libraries describe no image of it.
+std::optional<HeaderImageKind> peHeaderImageKind(uint16_t Subsystem);
+
+/// The libraries an image of \p Kind for \p Machine joins, in the order
+/// the rows of HeaderLibraryImages.def list them: the first to declare a
+/// name gives it.
+std::vector<HeaderLibrary> imageHeaderLibraries(HeaderImageKind Kind,
+                                                Arch Machine);
 
 /// The library's name, as JSON gives it: windows-kernel-x64.
 llvm::StringRef headerLibraryName(HeaderLibrary Library);

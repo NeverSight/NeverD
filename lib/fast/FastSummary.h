@@ -77,6 +77,11 @@ struct CallFacts {
   /// takes nothing off.
   static constexpr int UnknownPops = -1;
   llvm::DenseMap<va_t, int> Pops;
+  /// The same of the imports, by the address of the slot each is bound
+  /// to, for those of which it is known. What one that is not here takes
+  /// off is not known where the platform's callees may take arguments off,
+  /// and is nothing elsewhere.
+  llvm::DenseMap<va_t, int> SlotPops;
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.

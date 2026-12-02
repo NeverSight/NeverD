@@ -35,10 +35,6 @@ QToolBar::handle:vertical { image: url(:/neverd/icons/grip_horizontal-${Mode}.sv
 QToolButton { background: transparent; color: ${WindowText}; border: 1px solid transparent; padding: 2px; }
 QToolButton:pressed, QToolButton:checked { color: ${ToolButtonCheckedText}; }
 QToolButton::menu-indicator { image: none; width: 0; }
-/* A list's status line acts from a flat button no taller than its text, so
-   Cancel or Retry shows without moving the list above it: without the
-   reserved border it stands a pixel shorter than the line at any size. */
-QToolButton[statusAction="true"] { border: none; padding: 0px 4px; }
 /* A button with a list beside its command, as Back lists its stops, opens the
    list from a narrow chevron, flat as the button; a disabled one shows none. */
 QToolButton[popupMode="1"] { padding-right: 10px; }
@@ -124,6 +120,10 @@ QPushButton { background: transparent; color: ${ButtonText}; border: 1px solid t
 QPushButton:default, QPushButton[mainAction="true"] { color: ${ButtonPrimaryText}; }
 QPushButton:disabled { color: ${DisabledText}; }
 QPushButton:default:disabled, QPushButton[mainAction="true"]:disabled { color: ${ButtonPrimaryDisabledText}; }
+/* A list's Cancel or Retry keeps its face at the status line's height: a
+   pixel of padding and the border match the line's two-pixel margins at any
+   size, so the button shows without moving the list above it. */
+QPushButton[statusAction="true"] { padding: 1px 14px; }
 /* A button that opens a list points to it with the chevron a combo box draws,
    inside its own padding, in place of Fusion's corner triangle. */
 QPushButton::menu-indicator { image: url(:/neverd/icons/chevron_down-${Mode}.svg); subcontrol-origin: padding; subcontrol-position: center right; right: 4px; width: 10px; height: 10px; }

@@ -223,7 +223,7 @@ TEST(FastRISCV, NamesTheParametersOfAVariadicFunction) {
 TEST(FastRISCV, ReturnsAFloatingResultReadThroughAWorkRegister) {
   const std::string Function = functionText(decompile(), "half");
   EXPECT_NE(Function.find("half()"), std::string::npos) << Function;
-  EXPECT_NE(Function.find("return *(uint64_t *)&g_402018;"), std::string::npos)
+  EXPECT_NE(Function.find("return *(double *)&g_402018;"), std::string::npos)
       << Function;
 }
 

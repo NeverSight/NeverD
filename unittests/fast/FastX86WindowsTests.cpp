@@ -1,0 +1,405 @@
+//===- FastX86WindowsTests.cpp - Fast decompile route on 32-bit Windows ---===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast decompile route on a small hand-assembled 32-bit Windows image:
+/// what differs there from the 32-bit x86 code of FastX86Tests.cpp. A
+/// Windows routine may take its arguments off the stack as it returns. A
+/// call of an import is read with what the image and NeverD's declarations
+/// say it takes off, and a call nothing says that of with what the caller's
+/// own returns, joins, loops and jumps need it to have taken off.
+///
+/// Each source of what an import takes off is checked twice: in a function
+/// that restores its stack pointer from a frame register, which can be
+/// read only where the source says, and in one that returns by counting,
+/// whose return finds the stack pointer where it started only where the
+/// amount is right.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastTestImage.h"
+
+#include <cstdint>
+#include <iterator>
+#include <string>
+#include <utility>
+
+using namespace neverd;
+using fasttest::functionText;
+
+namespace {
+
+// The image's code, at 0x401000, each function on a boundary of 16 bytes:
+//
+//   calls_sleep:         push $100; call *Sleep; xor %eax, %eax; ret
+//   frame_sleep:         push %ebp; mov %esp, %ebp; push $100; call *Sleep;
+//                        leave; ret
+//   calls_mystery:       push $2; push $1; call *nd_mystery; ret
+//   calls_mystery_cdecl: push $1; call *nd_mystery_cdecl; add $4, %esp; ret
+//   mystery_in_frame:    push %ebp; mov %esp, %ebp; push $1;
+//                        call *nd_mystery; leave; ret
+//   mystery_paths:       mov 4(%esp), %eax; test %eax, %eax; je 1f;
+//                        push $1; call *nd_mystery; jmp 2f;
+//                        1: push $3; push $2; call *nd_mystery_cdecl; 2: ret
+//   mystery_too_much:    push $1; call *nd_mystery; add $8, %esp; ret
+//   frame_loop:          push %ebp; mov %esp, %ebp; push %ebx;
+//                        mov 8(%ebp), %ebx; 1: push %ebx;
+//                        call *nd_mystery_cdecl; add $4, %esp; dec %ebx;
+//                        jne 1b; mov -4(%ebp), %ebx; leave; ret
+//   mystery_then_jump:   push $1; call *nd_mystery; jmp calls_sleep
+//   thunk_sleep:         jmp *Sleep
+//   calls_thunk_sleep:   push $7; call thunk_sleep; ret
+//   thunk_mystery:       jmp *nd_mystery
+//   calls_thunk_mystery: push $7; call thunk_mystery; ret
+//   stub_sleep:          jmp *Sleep             (the loader's stub of Sleep)
+//   calls_stub_sleep:    push $8; call stub_sleep; ret
+//   stub_mystery:        jmp *nd_mystery        (likewise of nd_mystery)
+//   calls_stub_mystery:  push $9; call stub_mystery; ret
+//   calls_decorated:     push $2; push $1; call *nd_decorated; ret
+//   frame_decorated:     push %ebp; mov %esp, %ebp; push $2; push $1;
+//                        call *nd_decorated; leave; ret
+//   calls_declared:      push $2; push $1; call *GetProcAddress; ret
+//   frame_declared:      push %ebp; mov %esp, %ebp; push $2; push $1;
+//                        call *GetProcAddress; leave; ret
+//   calls_puts:          push $1; call *puts; add $4, %esp; ret
+//   frame_puts:          push %ebp; mov %esp, %ebp; push $1; call *puts;
+//                        leave; ret
+//   calls_pointer:       mov 4(%esp), %eax; push $5; call *%eax; ret
+//   frame_plain:         push %ebp; mov %esp, %ebp; push $4; call *nd_plain;
+//                        leave; ret
+//   moves_stack:         pop %ecx; sub $8, %esp; push %ecx; ret
+//   frame_moves_stack:   push %ebp; mov %esp, %ebp; call moves_stack;
+//                        movl $1, (%esp); leave; ret
+//   frame_bare:          push %ebp; mov %esp, %ebp; push $4; call *nd_bare;
+//                        leave; ret
+//   frame_close:         push %ebp; mov %esp, %ebp; push $4;
+//                        call *CloseHandle; leave; ret
+//   calls_close:         push $4; call *CloseHandle; ret
+//   runs_into:           push %ebp; mov %esp, %ebp; push $1; call *nd_mystery;
+//                        nop and padding, into
+//   run_into:            leave; ret
+constexpr uint8_t Code[] = {
+    0x6a, 0x64, 0xff, 0x15, 0x00, 0x30, 0x40, 0x00, 0x31, 0xc0, 0xc3, 0x2e,
+    0x8d, 0x74, 0x26, 0x00, 0x55, 0x89, 0xe5, 0x6a, 0x64, 0xff, 0x15, 0x00,
+    0x30, 0x40, 0x00, 0xc9, 0xc3, 0x8d, 0x76, 0x00, 0x6a, 0x02, 0x6a, 0x01,
+    0xff, 0x15, 0x04, 0x30, 0x40, 0x00, 0xc3, 0x2e, 0x8d, 0x74, 0x26, 0x00,
+    0x6a, 0x01, 0xff, 0x15, 0x08, 0x30, 0x40, 0x00, 0x83, 0xc4, 0x04, 0xc3,
+    0x8d, 0x74, 0x26, 0x00, 0x55, 0x89, 0xe5, 0x6a, 0x01, 0xff, 0x15, 0x04,
+    0x30, 0x40, 0x00, 0xc9, 0xc3, 0x8d, 0x76, 0x00, 0x8b, 0x44, 0x24, 0x04,
+    0x85, 0xc0, 0x74, 0x0a, 0x6a, 0x01, 0xff, 0x15, 0x04, 0x30, 0x40, 0x00,
+    0xeb, 0x0a, 0x6a, 0x03, 0x6a, 0x02, 0xff, 0x15, 0x08, 0x30, 0x40, 0x00,
+    0xc3, 0x8d, 0x76, 0x00, 0x6a, 0x01, 0xff, 0x15, 0x04, 0x30, 0x40, 0x00,
+    0x83, 0xc4, 0x08, 0xc3, 0x8d, 0x74, 0x26, 0x00, 0x55, 0x89, 0xe5, 0x53,
+    0x8b, 0x5d, 0x08, 0x53, 0xff, 0x15, 0x08, 0x30, 0x40, 0x00, 0x83, 0xc4,
+    0x04, 0x4b, 0x75, 0xf3, 0x8b, 0x5d, 0xfc, 0xc9, 0xc3, 0x8d, 0xb4, 0x26,
+    0x00, 0x00, 0x00, 0x00, 0x6a, 0x01, 0xff, 0x15, 0x04, 0x30, 0x40, 0x00,
+    0xe9, 0x53, 0xff, 0xff, 0xff, 0x8d, 0x76, 0x00, 0xff, 0x25, 0x00, 0x30,
+    0x40, 0x00, 0x66, 0x90, 0x2e, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00,
+    0x6a, 0x07, 0xe8, 0xe9, 0xff, 0xff, 0xff, 0xc3, 0x2e, 0x8d, 0xb4, 0x26,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0x25, 0x04, 0x30, 0x40, 0x00, 0x66, 0x90,
+    0x2e, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00, 0x6a, 0x07, 0xe8, 0xe9,
+    0xff, 0xff, 0xff, 0xc3, 0x2e, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00,
+    0xff, 0x25, 0x00, 0x30, 0x40, 0x00, 0x66, 0x90, 0x2e, 0x8d, 0xb4, 0x26,
+    0x00, 0x00, 0x00, 0x00, 0x6a, 0x08, 0xe8, 0xe9, 0xff, 0xff, 0xff, 0xc3,
+    0x2e, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00, 0xff, 0x25, 0x04, 0x30,
+    0x40, 0x00, 0x66, 0x90, 0x2e, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00,
+    0x6a, 0x09, 0xe8, 0xe9, 0xff, 0xff, 0xff, 0xc3, 0x2e, 0x8d, 0xb4, 0x26,
+    0x00, 0x00, 0x00, 0x00, 0x6a, 0x02, 0x6a, 0x01, 0xff, 0x15, 0x0c, 0x30,
+    0x40, 0x00, 0xc3, 0x2e, 0x8d, 0x74, 0x26, 0x00, 0x55, 0x89, 0xe5, 0x6a,
+    0x02, 0x6a, 0x01, 0xff, 0x15, 0x0c, 0x30, 0x40, 0x00, 0xc9, 0xc3, 0x90,
+    0x6a, 0x02, 0x6a, 0x01, 0xff, 0x15, 0x10, 0x30, 0x40, 0x00, 0xc3, 0x2e,
+    0x8d, 0x74, 0x26, 0x00, 0x55, 0x89, 0xe5, 0x6a, 0x02, 0x6a, 0x01, 0xff,
+    0x15, 0x10, 0x30, 0x40, 0x00, 0xc9, 0xc3, 0x90, 0x6a, 0x01, 0xff, 0x15,
+    0x14, 0x30, 0x40, 0x00, 0x83, 0xc4, 0x04, 0xc3, 0x8d, 0x74, 0x26, 0x00,
+    0x55, 0x89, 0xe5, 0x6a, 0x01, 0xff, 0x15, 0x14, 0x30, 0x40, 0x00, 0xc9,
+    0xc3, 0x8d, 0x76, 0x00, 0x8b, 0x44, 0x24, 0x04, 0x6a, 0x05, 0xff, 0xd0,
+    0xc3, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00, 0x55, 0x89, 0xe5, 0x6a,
+    0x04, 0xff, 0x15, 0x18, 0x30, 0x40, 0x00, 0xc9, 0xc3, 0x8d, 0x76, 0x00,
+    0x59, 0x83, 0xec, 0x08, 0x51, 0xc3, 0x66, 0x90, 0x2e, 0x8d, 0xb4, 0x26,
+    0x00, 0x00, 0x00, 0x00, 0x55, 0x89, 0xe5, 0xe8, 0xe8, 0xff, 0xff, 0xff,
+    0xc7, 0x04, 0x24, 0x01, 0x00, 0x00, 0x00, 0xc9, 0xc3, 0x8d, 0xb4, 0x26,
+    0x00, 0x00, 0x00, 0x00, 0x2e, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00,
+    0x55, 0x89, 0xe5, 0x6a, 0x04, 0xff, 0x15, 0x1c, 0x30, 0x40, 0x00, 0xc9,
+    0xc3, 0x8d, 0x76, 0x00, 0x55, 0x89, 0xe5, 0x6a, 0x04, 0xff, 0x15, 0x20,
+    0x30, 0x40, 0x00, 0xc9, 0xc3, 0x8d, 0x76, 0x00, 0x6a, 0x04, 0xff, 0x15,
+    0x20, 0x30, 0x40, 0x00, 0xc3, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00,
+    0x55, 0x89, 0xe5, 0x6a, 0x01, 0xff, 0x15, 0x04, 0x30, 0x40, 0x00, 0x90,
+    0x8d, 0x74, 0x26, 0x00, 0xc9, 0xc3, 0x8d, 0xb6, 0x00, 0x00, 0x00, 0x00,
+    0x2e, 0x8d, 0xb4, 0x26, 0x00, 0x00, 0x00, 0x00,
+};
+
+constexpr va_t Base = 0x400000, Text = 0x401000, Slots = 0x403000;
+constexpr va_t Sleep = Slots, Mystery = Slots + 4, MysteryCdecl = Slots + 8,
+               Decorated = Slots + 12, Declared = Slots + 16, Puts = Slots + 20,
+               Plain = Slots + 24, Bare = Slots + 28, Close = Slots + 32;
+constexpr va_t StubSleep = 0x4010f0, StubMystery = 0x401110;
+constexpr uint8_t SlotBytes[36] = {};
+
+BinaryImage fixtureImage() {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.Entry = Text;
+  // A console program: the Windows headers describe its imports.
+  Image.DynInfo.PESubsystem = 3;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".idata", Slots,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(SlotBytes), std::end(SlotBytes));
+  fasttest::bindImport(Image, "Sleep", Sleep);
+  Image.recordImportStub(StubSleep, 0);
+  fasttest::bindImport(Image, "nd_mystery", Mystery);
+  Image.recordImportStub(StubMystery, 1);
+  fasttest::bindImport(Image, "nd_mystery_cdecl", MysteryCdecl);
+  fasttest::bindImport(Image, "nd_decorated", Decorated);
+  fasttest::bindImport(Image, "GetProcAddress", Declared);
+  fasttest::bindImport(Image, "puts", Puts);
+  fasttest::bindImport(Image, "nd_plain", Plain);
+  fasttest::bindImport(Image, "nd_bare", Bare);
+  Image.Imports.back().Module = "other.dll";
+  fasttest::bindImport(Image, "CloseHandle", Close);
+  // The import library's name for the slot spells what its routine takes.
+  Symbol Spelled;
+  Spelled.Name = "__imp__nd_decorated@8";
+  Spelled.Addr = Decorated;
+  Image.Symbols.push_back(Spelled);
+  // And that of a routine called as a C routine spells nothing, beside
+  // the names of a library that spells no bytes in any, and that of a
+  // routine the headers declare to take its argument off.
+  for (const auto &[Name, Slot] :
+       {std::pair<const char *, va_t>{"__imp__nd_plain", Plain},
+        {"__imp__nd_bare", Bare},
+        {"__imp__CloseHandle", Close}}) {
+    Symbol Plainly;
+    Plainly.Name = Name;
+    Plainly.Addr = Slot;
+    Image.Symbols.push_back(Plainly);
+  }
+  return Image;
+}
+
+std::string decompile() {
+  return fasttest::decompile(
+      fixtureImage(),
+      {{0x401000, "calls_sleep"},         {0x401010, "frame_sleep"},
+       {0x401020, "calls_mystery"},       {0x401030, "calls_mystery_cdecl"},
+       {0x401040, "mystery_in_frame"},    {0x401050, "mystery_paths"},
+       {0x401070, "mystery_too_much"},    {0x401080, "frame_loop"},
+       {0x4010a0, "mystery_then_jump"},   {0x4010b0, "thunk_sleep"},
+       {0x4010c0, "calls_thunk_sleep"},   {0x4010d0, "thunk_mystery"},
+       {0x4010e0, "calls_thunk_mystery"}, {0x401100, "calls_stub_sleep"},
+       {0x401120, "calls_stub_mystery"},  {0x401130, "calls_decorated"},
+       {0x401140, "frame_decorated"},     {0x401150, "calls_declared"},
+       {0x401160, "frame_declared"},      {0x401170, "calls_puts"},
+       {0x401180, "frame_puts"},          {0x401190, "calls_pointer"},
+       {0x4011a0, "frame_plain"},         {0x4011b0, "moves_stack"},
+       {0x4011c0, "frame_moves_stack"},   {0x4011e0, "frame_bare"},
+       {0x4011f0, "frame_close"},         {0x401200, "calls_close"},
+       {0x401210, "runs_into"},           {0x401220, "run_into"}});
+}
+
+/// Whether \p Name was left out of \p Text.
+bool leftOut(const std::string &Text, const std::string &Name) {
+  return Text.find("// " + Name + " at ") != std::string::npos;
+}
+
+// A Windows API routine takes its arguments off the stack as it returns:
+// the catalog says Sleep takes its one word off.
+TEST(FastX86Windows, ReadsWhatACatalogRoutineTakesOff) {
+  const std::string Text = decompile();
+  EXPECT_NE(
+      functionText(Text, "calls_sleep").find("    Sleep(0x64);\n    return 0;"),
+      std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "frame_sleep").find("v1 = Sleep(0x64);"),
+            std::string::npos)
+      << Text;
+}
+
+// Where no header library describes the image, as for a subsystem none
+// describes, the catalog still says what Sleep takes off, and nothing
+// says what GetProcAddress does.
+TEST(FastX86Windows, ReadsTheCatalogWhereNoHeadersDescribeTheImage) {
+  BinaryImage Image = fixtureImage();
+  Image.DynInfo.PESubsystem.reset();
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401010, "frame_sleep"}, {0x401160, "frame_declared"}});
+  EXPECT_NE(functionText(Text, "frame_sleep").find("v1 = Sleep(0x64);"),
+            std::string::npos)
+      << Text;
+  EXPECT_TRUE(leftOut(Text, "frame_declared")) << Text;
+}
+
+// The name an import library gives an import's slot spells the bytes its
+// routine takes off: `__imp__nd_decorated@8`.
+TEST(FastX86Windows, ReadsWhatAnImportTakesOffFromItsSlotName) {
+  const std::string Text = decompile();
+  for (const char *Name : {"calls_decorated", "frame_decorated"})
+    EXPECT_NE(functionText(Text, Name).find("v1 = nd_decorated(1, 2);"),
+              std::string::npos)
+        << Name << "\n"
+        << Text;
+}
+
+// The name an import library gives the slot of a routine its callers
+// were compiled to call as a C routine spells no bytes: `__imp__nd_plain`.
+TEST(FastX86Windows, ReadsAnImportWhoseSlotNameSpellsNoBytesAsLeavingThem) {
+  const std::string Function = functionText(decompile(), "frame_plain");
+  EXPECT_NE(Function.find("v1 = nd_plain(4);"), std::string::npos) << Function;
+}
+
+// A slot name that spells no bytes says nothing where its library's names
+// spell none: a linker may bind a stdcall call to such a name. Nor does it
+// where the headers declare the routine to take its argument off; there
+// the caller's return finds what it took.
+TEST(FastX86Windows, TrustsASlotNameWithoutBytesOnlyWhereNothingContradicts) {
+  const std::string Text = decompile();
+  EXPECT_NE(Text.find("// frame_bare at 0x4011E0 is left out: what the call "
+                      "at 0x4011E5 takes off the stack is not known"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("// frame_close at 0x4011F0 is left out: what the "
+                      "call at 0x4011F5 takes off the stack is not known"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "calls_close").find("v1 = CloseHandle(4);"),
+            std::string::npos)
+      << Text;
+}
+
+// The Windows headers declare GetProcAddress stdcall, with two words.
+TEST(FastX86Windows, ReadsWhatAnImportTakesOffFromTheWindowsHeaders) {
+  const std::string Text = decompile();
+  for (const char *Name : {"calls_declared", "frame_declared"})
+    EXPECT_NE(functionText(Text, Name).find("v1 = GetProcAddress(1, 2);"),
+              std::string::npos)
+        << Name << "\n"
+        << Text;
+}
+
+// A routine of the C runtime leaves its arguments for its caller to take.
+TEST(FastX86Windows, ReadsACRuntimeRoutineAsLeavingItsArguments) {
+  const std::string Text = decompile();
+  for (const char *Name : {"calls_puts", "frame_puts"})
+    EXPECT_NE(functionText(Text, Name).find("v1 = puts(1);"), std::string::npos)
+        << Name << "\n"
+        << Text;
+}
+
+// What a call nothing is known of took off is found from where the
+// function's return needs the stack pointer: all it was passed, nothing,
+// or the word a call through a pointer was passed.
+TEST(FastX86Windows, FindsWhatAnUnknownCallTookOffFromTheReturn) {
+  const std::string Text = decompile();
+  EXPECT_NE(functionText(Text, "calls_mystery").find("v1 = nd_mystery(1, 2);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "calls_mystery_cdecl")
+                .find("v1 = nd_mystery_cdecl(1);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "calls_pointer").find("v1 = (*stack_4)(5);"),
+            std::string::npos)
+      << Text;
+}
+
+// Where two paths meet, the stack pointer is one place whatever their
+// calls took off; the return says the rest.
+TEST(FastX86Windows, FindsWhatUnknownCallsTookOffWherePathsMeet) {
+  const std::string Function = functionText(decompile(), "mystery_paths");
+  EXPECT_NE(Function.find("v2 = nd_mystery_cdecl(2, 3);"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("v3 = nd_mystery(1);"), std::string::npos)
+      << Function;
+}
+
+// A loop brings the stack pointer back to where it starts, which says what
+// a call in it took off where the function restores its stack pointer
+// from a frame register before it returns.
+TEST(FastX86Windows, FindsWhatAnUnknownCallTookOffFromItsLoop) {
+  const std::string Function = functionText(decompile(), "frame_loop");
+  EXPECT_NE(Function.find("v1 = nd_mystery_cdecl(ebx);"), std::string::npos)
+      << Function;
+}
+
+// A function whose frame register restores its stack pointer says nothing
+// of a call nothing is known of, and one that takes more off the stack
+// than it put there contradicts any amount: both are left out.
+TEST(FastX86Windows, LeavesOutWhatNoPlaceOfTheStackPointerSettles) {
+  const std::string Text = decompile();
+  EXPECT_NE(Text.find("// mystery_in_frame at 0x401040 is left out: what "
+                      "the call at 0x401045 takes off the stack is not known"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("// mystery_too_much at 0x401070 is left out: what "
+                      "the calls at 0x401072 take off the stack does not "
+                      "bring the stack pointer to one place where its paths "
+                      "meet or it returns"),
+            std::string::npos)
+      << Text;
+  EXPECT_FALSE(leftOut(Text, "frame_loop")) << Text;
+}
+
+// A routine that returns with the stack pointer moved, as one that makes
+// its caller's frame does, is left out, and a call of it moves its
+// caller's stack pointer by what is not known: a caller whose frame
+// register restores the stack pointer is left out too, not read with the
+// routine's return taken to take nothing off.
+TEST(FastX86Windows, LeavesOutACallOfARoutineThatMovesTheStackPointer) {
+  const std::string Text = decompile();
+  EXPECT_NE(Text.find("// moves_stack at 0x4011B0 is left out: the stack "
+                      "pointer at the return at 0x4011B5 is not where the "
+                      "function started"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("// frame_moves_stack at 0x4011C0 is left out: what "
+                      "the call at 0x4011C3 takes off the stack is not known"),
+            std::string::npos)
+      << Text;
+}
+
+// A jump to another function's entry gives the frame back only where the
+// entry starts a function: one within a function, as a walk may take its
+// epilogue for, is jumped or run into with the frame in place. Neither
+// says where the stack pointer is.
+TEST(FastX86Windows, TakesNoPlaceOfTheStackPointerFromLeavingForAnEntry) {
+  const std::string Text = decompile();
+  EXPECT_NE(Text.find("// mystery_then_jump at 0x4010A0 is left out: what the "
+                      "call at 0x4010A2 takes off the stack is not known"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("// runs_into at 0x401210 is left out: what the call "
+                      "at 0x401215 takes off the stack is not known"),
+            std::string::npos)
+      << Text;
+}
+
+// A function that leaves by a jump through an import's slot takes off
+// what the import does, and so does the loader's stub of an import: what
+// is known of Sleep, and what the caller's return needs of nd_mystery.
+TEST(FastX86Windows, FollowsWhatAJumpThroughAnImportsSlotTakesOff) {
+  const std::string Text = decompile();
+  EXPECT_NE(functionText(Text, "calls_thunk_sleep").find("v1 = Sleep(7);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(
+      functionText(Text, "calls_thunk_mystery").find("v1 = nd_mystery(7);"),
+      std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "calls_stub_sleep").find("v1 = Sleep(8);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(
+      functionText(Text, "calls_stub_mystery").find("v1 = nd_mystery(9);"),
+      std::string::npos)
+      << Text;
+}
+
+} // namespace

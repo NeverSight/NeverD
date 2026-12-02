@@ -9943,14 +9943,41 @@ recovery (the stub's jump makes the run recover its calls' arguments) over
 a call of an import nothing describes after a join: where one side computes
 RDI and the other calls another import, the call takes nothing; where each
 side computes it, or one leaves the function's own RDI, the call passes it;
-and where each side sets RDI and only one RSI, as cross-jumped calls of
-different arity do, the call keeps RSI.
+and where each side sets RDI and only one RSI, as cross-jumped calls of a
+variadic routine of different arity do, each loading its count into AL, the
+call keeps RSI.
 `SysVCallContract.ACallThatLoadsNoVectorCountTakesWhatEveryWaySets` calls an
 import nothing describes after a join where one way sets RSI and the other
-calls another import: where every way leaves a load in EAX, the call passes
-RDI alone; where the ways load different counts, where one enters by the
-edge a test proves EAX zero, or where one keeps the AL the function entered
-with, it keeps RSI.
+calls another import: where every way leaves a load in EAX, or one loads a
+count and the other leaves the import's result, the call passes RDI alone;
+where the ways load different counts, where each enters by the edge a test
+proves EAX zero, or where one keeps the AL the function entered with and the
+other loads a count, it keeps RSI.
+`NeverDLowRunTimeBytesTests` checks which register bytes hold a value no
+compiler knew (`LowRunTimeBytes`): a copy, an extension and the low slice of
+a load keep its value; a sum, a negation, and a mask, factor or left shift
+that keeps some bit of the low byte compute a new one; a mask that clears or
+fills the byte, a factor with a zero low byte, a shift by eight, any right
+shift, a slice of a higher byte, the difference of a value and itself, two
+run-time operands and a selection hold none. It then checks where some way
+into a call leaves one in AL (`LowByteConstantsAtCalls::holdsRunTimeValue`):
+a join of a load and a constant does and one of two constants does not; a
+test for equality, of RAX or of a copy, pins the value on its equal edge
+only; a pinned way leaves another way into the same block counting, and a
+copy made before ways meet is none after; a carry below one and a
+comparison with a register that may be a constant pin, while an order, a
+range (`jbe`), a sign and a comparison with a load do not; a jump through a
+table pins its index; a test in the block before pins on its equal edge
+where only that block leads on and the tested register is kept, and
+everything there where it is loaded afresh, while neither edge can be read
+where another way enters; and where a block may be entered unseen, only the
+call's own block answers.
+`SysVCallContract.EveryCallOfAFixedArityCalleeTakesWhatOneShows` calls one
+import nothing describes from two functions: where one call loads AL from
+memory and leaves RSI a leftover on one of its ways, the other call, which
+sets RDI, RSI and RDX on its only way, passes RDI alone too; a second import
+whose calls both load zero into AL keeps the three arguments of its wider
+call.
 `SysVCallContract.AWayThatLeavesOnlyLeftoversSetsNoPointerArgument` calls
 through a pointer, in a block of its own, after a join of two import calls
 and a load of RDX for a store: the call passes nothing. Where one side
@@ -16124,7 +16151,8 @@ function reads, and none passed to a pointer; a register pushed for the
 room; the stack protector found by the thread's segment and reported
 through a routine of the image; the image's own address taken by a call of
 the next instruction and by a call of a routine that gives it back; a
-function that takes the address of an argument; and calls of imports
+function that takes the address of an argument; a register a call must give
+back that a loop pushes to pass on, which is no saved register; and calls of imports
 through stubs the loader knows: of a routine the catalog counts the
 arguments of, of one a call shows more words for than it has arguments, and
 of one with floating arguments; a jump table found by the register that
@@ -16138,11 +16166,42 @@ by a constant a loop writes again, with the function left out where the
 loop changes the register; and a jump table of addresses, read where the
 loader writes nothing over its entries or moves each with the image, and
 left out where an entry can be written, is bound to a symbol, is named by
-two relocations, or is no address of code.
+two relocations, or is no address of code. `FastX86WindowsTests.cpp` covers
+an image of 32-bit Windows code, whose imports may take their arguments off
+the stack: what an import takes off as the catalog, the decorated and the
+undecorated name of its slot and the Windows header library say, each in a
+function whose frame register restores its stack pointer and one that
+returns by counting, and the catalog alone where no header library
+describes the image, and a slot name without bytes trusted only from a
+library whose names spell them and where the headers do not contradict it;
+what a call nothing says that of took off, found from a return, from paths
+that meet and from a loop, through an import's slot, a stub and a pointer;
+and the functions left out where nothing places the stack pointer after
+such a call, as a jump or a run into another function's entry does not,
+where the calls would have to take off less than nothing, and where a call
+reaches a routine that returns with the stack pointer moved.
+`FastFloatTests.cpp` covers floating code on small images of three
+machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
+multiply-add and a conversion that rounds toward zero read as C's
+operations; GCC's floor of a double read as `__builtin_copysign` of the
+integer it rounds down to converted back; an addition that rounds toward
+zero, and one in a function that reads the flags, kept as intrinsics; two
+floating comparisons combined by integer operations written with `&&` and
+`!`; and an unsigned comparison with one or with zero written as a test of
+zero. On AArch64: a register that keeps a double across a call, a floating
+constant returned, a choice of floating values read by a floating
+addition, and a register most of whose values are doubles beside one read
+as an integer. On ARM: the save of a floating register of eight bytes left
+out as any save is. On x86-64: SSE arithmetic, the maximum, conversions
+from and to integers, an addition of a number in memory the image never
+changes, a load of an infinity and a negation by a mask in such memory read
+as C's operations; the flags of a comparison read by `seta`, by a jump and
+by `setnp` with a conditional move written as one comparison each; and the
+floating instructions of a function that stores MXCSR kept as intrinsics.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|PowerPC|RISCV|X86)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|Float|MIPS|PowerPC|RISCV|X86|X86Windows)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to
@@ -16272,7 +16331,7 @@ counts each kind, so a rise in one shows. A new architecture needs its entry
 in the script's table of machines before its text can be run.
 
 On MIPS the summary also counts trials that ended in a trap the text leaves
-out, which are not compared, and functions the emulator's own translator
+out, an access that is not aligned among them, which are not compared, and functions the emulator's own translator
 faulted in, which are not compared either; on any other machine a fault of
 the emulator itself refuses the run. The MIPS image is mapped above the half
 gigabyte that the processor's kernel mode would let the upper half of the
@@ -16281,10 +16340,19 @@ address space alias.
 The summary gives the functions run, those with at least one trial completed
 on both sides, and those disagreeing. A trial in which both sides fault
 compares nothing, so read coverage from the second number. Functions the
-rewrite does not cover are counted by reason and not run: floating-point and
-vector code, strings, arguments on the stack where the text does not list
-them, intrinsics other than the check of an alignment, variadic functions
-and callers of functions the text leaves out. The text's frame starts as far off the stack's alignment as a call of
+rewrite does not cover are counted by reason and not run: vector code, and
+floating code on a machine whose floating arguments the run does not pass,
+strings, arguments on the stack where the text does not list them,
+intrinsics other than the check of an alignment, variadic functions and
+callers of functions the text leaves out. On x86-64, AArch64, ARM and
+RISC-V the floating registers the text types are run: both sides are passed
+the same pseudo-random doubles in the first eight floating argument
+registers, natively in `xmm0` to `xmm7`, small
+numbers and halves, zeros of both signs, numbers too large for an integer,
+infinities and NaNs; the text reads each as its heading types it, a RISC-V
+float that is not boxed as a NaN as the machine does; and a floating result
+is compared as its bits, two NaNs counting as the same, since the machine
+and the host make different ones. The text's frame starts as far off the stack's alignment as a call of
 the machine leaves it, so a check of a frame address's alignment holds or
 fails as it does in the machine code.
 
@@ -16355,8 +16423,9 @@ scrolling and keyboard navigation. `chooserRetryAppliesTheCancelledDebouncedFilt
 checks cancellation before debounce and retrying the text still visible in the
 filter. These cases use the independent paged fixture worker.
 `WorkbenchUnitTests.listStatusActionStandsClearAndKeepsTheLine` checks that a
-list's Cancel is a flat button with an icon, the views' inset from the right
-edge, and that showing it leaves the status line's height unchanged.
+list's Cancel keeps a push button's face, text only, the views' inset from
+the line's end left to right and right to left, and that showing it leaves
+the status line's height unchanged.
 `WorkbenchUnitTests.comparisonPanesOfControlsStandAGutterApart` checks the pane
 gutter between Call paths' functions and call sites, between Regions' spans
 and instructions, and between the comparison's two sources, and the source

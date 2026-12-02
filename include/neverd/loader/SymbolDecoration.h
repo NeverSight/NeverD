@@ -170,6 +170,22 @@ stdcallArgumentBytes(llvm::StringRef Symbol, BinaryFormat Format, Arch Target) {
   return Bytes;
 }
 
+/// Whether \p Symbol names the slot of an import without the bytes its
+/// arguments take, on a format and architecture whose stdcall names carry
+/// them (SymbolDecorations.def), as an import library that spells them
+/// names a C routine's slot (`__imp___p__iob`). A linker may also bind a
+/// stdcall call to such a name, from a library that spells none. A stdcall
+/// name, a fastcall one (`__imp_@f@8`) and a C++ one (`__imp_?f@@YAXXZ`)
+/// are not such names.
+inline bool namesCdeclImportSlot(llvm::StringRef Symbol, BinaryFormat Format,
+                                 Arch Target) {
+  const llvm::StringRef Prefix = importSlotPrefix(Format);
+  if (!stdcallNamesCarryArgumentBytes(Format, Target) || Prefix.empty() ||
+      !Symbol.consume_front(Prefix) || !Symbol.consume_front("_"))
+    return false;
+  return !Symbol.empty() && Symbol.find_first_of("@?") == llvm::StringRef::npos;
+}
+
 } // namespace neverd
 
 #endif // NEVERD_LOADER_SYMBOLDECORATION_H

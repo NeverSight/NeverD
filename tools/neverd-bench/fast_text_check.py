@@ -70,8 +70,15 @@ class Machine:
 
     def __init__(self, name, arguments, flags=(), vector=None, wide=False,
                  relocations=None, emulator=None, result_address=None,
-                 bits=64, pushed=0, temporary="v", thread=None, stack=0):
+                 bits=64, pushed=0, temporary="v", thread=None, stack=0,
+                 floats=(), float_box=0):
         self.name = name
+        # The floating registers that carry arguments, in order: as the text
+        # names them, and as the emulator does; and the bits a value of four
+        # bytes has above it in such a register, where the machine boxes it.
+        self.floats = [name for name, _ in floats]
+        self.float_registers = [register for _, register in floats]
+        self.float_box = float_box
         # The words of arguments a call may pass on the stack, where the
         # convention passes arguments there; the registers before them
         # carry arguments only to a function whose heading names them.
@@ -383,7 +390,8 @@ static void machine_setup_(void) {
 """
 X86_64 = Machine(
     "x86-64", ["rdi", "rsi", "rdx", "rcx", "r8", "r9"], X86_FLAGS, X86_VECTOR,
-    wide=True, relocations=(8, 6, 7, 1), emulator=X86_EMULATOR, pushed=8)
+    wide=True, relocations=(8, 6, 7, 1), emulator=X86_EMULATOR, pushed=8,
+    floats=[("xmm%d_0" % n, "UC_X86_REG_XMM%d" % n) for n in range(8)])
 # The same machine under the convention of a PE image, which is not run.
 X86_64_PE = Machine("x86-64", ["rcx", "rdx", "r8", "r9"], X86_FLAGS,
                     X86_VECTOR, wide=True, pushed=8)
@@ -396,19 +404,25 @@ X86_32 = Machine(
 AARCH64 = Machine(
     "AArch64", ["x%d" % n for n in range(8)], (), r"q\d+(_\d+)?",
     relocations=(1027, 1025, 1026, 257), emulator=AARCH64_EMULATOR,
-    result_address="x8")
+    result_address="x8",
+    floats=[("q%d_0" % n, "UC_ARM64_REG_D%d" % n) for n in range(8)])
 # A slot of data is relocated as any address is.
+RISCV_FLOATS = [("fa%d_0" % n, "UC_RISCV_REG_FA%d" % n) for n in range(8)]
 RISCV64 = Machine(
-    "64-bit RISC-V", ["a%d" % n for n in range(8)], (), r"f[ast]\d+",
-    relocations=(3, 2, 5, 2), emulator=RISCV_EMULATOR)
+    "64-bit RISC-V", ["a%d" % n for n in range(8)], (), r"f[ast]\d+(_\d+)?",
+    relocations=(3, 2, 5, 2), emulator=RISCV_EMULATOR, floats=RISCV_FLOATS,
+    float_box=0xffffffff00000000)
 RISCV32 = Machine(
-    "32-bit RISC-V", ["a%d" % n for n in range(8)], (), r"f[ast]\d+",
-    relocations=(3, 1, 5, 1), emulator=RISCV_EMULATOR, bits=32)
+    "32-bit RISC-V", ["a%d" % n for n in range(8)], (), r"f[ast]\d+(_\d+)?",
+    relocations=(3, 1, 5, 1), emulator=RISCV_EMULATOR, bits=32,
+    floats=RISCV_FLOATS, float_box=0xffffffff00000000)
 # Relocations carry no addend; a slot of data is relocated by its own type.
+# A double register is the pair of single ones from an even one on.
 ARM = Machine(
     "ARM", ["r0", "r1", "r2", "r3"], ("n", "z", "c", "v"),
     r"[dsq]\d+(_\d+)?", relocations=(23, 21, 22, 2), emulator=ARM_EMULATOR,
-    bits=32)
+    bits=32, floats=[("s%d_0" % (2 * n), "UC_ARM_REG_D%d" % n)
+                     for n in range(8)])
 # A relocation of an address carries no addend and may name a symbol; the
 # slots of imports are entries of the global offset table.
 MIPS32EL = Machine(
@@ -680,6 +694,32 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
 
     body = re.sub(r"^    (u?int\d+_t) (local_[0-9a-f]+);$", declared, body,
                   flags=re.M)
+    # The registers the text says hold floating values: those it declares,
+    # and the parameters its heading gives a floating type.
+    floating = {}
+
+    def declared_floating(m):
+        floating[m.group(2)] = m.group(1)
+        return ""
+
+    body = re.sub(r"^    (double|float) ([A-Za-z_][A-Za-z_0-9]*);$",
+                  declared_floating, body, flags=re.M)
+    float_params = {}
+    for param in f.params.split(","):
+        words = param.strip().split(" ")
+        if len(words) == 2 and words[0] in ("double", "float"):
+            float_params[words[1]] = words[0]
+    floating.update(float_params)
+    # A call's floating result, read as the variable it is given to.
+    body = re.sub(
+        r"\b(double|float) ([A-Za-z_][A-Za-z_0-9]*) = __float_result\(\);",
+        lambda m: "%s %s = %s_of_(float_result_());" % (
+            m.group(1), m.group(2), m.group(1)), body)
+    body = re.sub(
+        r"\b([A-Za-z_][A-Za-z_0-9]*) = __float_result\(\);",
+        lambda m: "%s = %s_of_(float_result_());" % (
+            m.group(1), floating[m.group(1)]) if m.group(1) in floating
+        else m.group(0), body)
     # A word passed on the stack is as wide as a register.
     for name in re.findall(r"\b%s\b" % SLOT, body):
         slots.setdefault(name, "word_t" if name in passed else "uint8_t")
@@ -713,7 +753,10 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
             continue
         if tok in KEYWORDS or tok in TYPES or tok in (
                 "BASE_", "AT_", "CALLP_", "ULL", "void", "word_t",
-                "uintptr_t"):
+                "uintptr_t", "double", "float"):
+            pieces.append(tok)
+            continue
+        if tok in floating:
             pieces.append(tok)
             continue
         if WIDE.match(tok):
@@ -754,7 +797,12 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
             if clean == "__left_by_call":
                 facts["left_by_call"] += 1
             elif clean in ("__second_result", "__float_result",
-                           "__neverd_require_aligned"):
+                           "__neverd_require_aligned") or \
+                    re.fullmatch(r"__builtin_(bit_cast|(fabs|copysign|"
+                                 r"floor|ceil|round|roundeven|trunc|sqrt|fma|"
+                                 r"fmin|fmax|inf|nan)[fl]?|isnan)", clean) or \
+                    re.fullmatch(r"__float_(min|max)(32|64)", clean):
+                # The compiler's own functions, and those of the prelude.
                 pass
             elif tok == "__stack_chk_fail":
                 clean = "GUARD_BROKEN_"
@@ -797,18 +845,35 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
                   lambda m: "((word_t)(uintptr_t)%s)" % strings[int(m.group(1))],
                   body)
 
+    # An integer argument register the heading gives a floating type is
+    # passed as its bits.
     head = ["uint64_t def_%x(%s)" % (
-        f.addr, ", ".join(["word_t " + r for r in argregs] +
+        f.addr, ", ".join(["word_t " + (r + "_bits_" if r in floating else r)
+                           for r in argregs] +
                           (["const word_t *stack_"] if machine.stack
+                           else []) +
+                          (["const uint64_t *float_"] if machine.floats
                            else []))), "{"]
+    for name, kind in sorted(floating.items()):
+        if name in argregs:
+            value = "%s_of_(%s_bits_)" % (kind, name)
+        elif name in float_params and name in machine.floats:
+            value = "%s_argument_(float_[%d])" % (
+                kind, machine.floats.index(name))
+        elif name in float_params:
+            facts["odd_parameter"] += 1
+            value = "0"
+        else:
+            value = "0"
+        head.append("    %s %s = %s;" % (kind, name, value))
     if "..." in f.params:
         facts["variadic"] += 1
     for param in f.params.split(","):
         name = param.strip().split(" ")[-1]
         if name and name != "..." and name not in argregs and \
-                name not in passed:
+                name not in passed and name not in machine.floats:
             facts["odd_parameter"] += 1
-    for reg in sorted(regs - set(argregs)):
+    for reg in sorted(regs - set(argregs) - set(floating)):
         kind = "word_t"
         if machine.wide and machine.is_vector(reg):
             kind = "uint128_t"
@@ -870,8 +935,11 @@ uint64_t thread_block_(void);
 #define AT_(x) ((word_t)(BASE_ + (x)))
 /* What the text returns: a register's width of it, or all of a wider
    value, as a floating result is on a machine of narrower registers. */
-#define RESULT_(x) \
-  (sizeof(x) > sizeof(word_t) ? (uint64_t)(x) : (uint64_t)(word_t)(x))
+#define RESULT_(x)                                                             \
+  _Generic((x), double: double_bits_((double)(x)),                             \
+           float: float_bits_((float)(x)),                                     \
+           default: (sizeof(x) > sizeof(word_t) ? (uint64_t)(x)                \
+                                                : (uint64_t)(word_t)(x)))
 #define RETV(x) (has_result_ = 1, RESULT_(x))
 /* The result of the function another was left through. */
 #define RETC(x) (has_result_ = 2, RESULT_(x))
@@ -888,6 +956,58 @@ uint64_t thread_block_(void);
   ((void)((uint64_t)(x) % (uint64_t)(a) ? *(volatile char *)(uintptr_t)1 : 0))
 #define __second_result second_result_
 #define __float_result float_result_
+/* The bits of a floating value and back; a value of four bytes as the
+   machine's register holds it, boxed where the machine boxes it. */
+#define FLOAT_BOX_ @FLOAT_BOX@ULL
+static inline uint64_t double_bits_(double x) {
+  uint64_t r;
+  __builtin_memcpy(&r, &x, 8);
+  return r;
+}
+static inline uint64_t float_bits_(float x) {
+  uint32_t r;
+  __builtin_memcpy(&r, &x, 4);
+  return r | FLOAT_BOX_;
+}
+static inline double double_of_(uint64_t b) {
+  double r;
+  __builtin_memcpy(&r, &b, 8);
+  return r;
+}
+static inline float float_of_(uint64_t b) {
+  const uint32_t n = (uint32_t)b;
+  float r;
+  __builtin_memcpy(&r, &n, 4);
+  return r;
+}
+/* An argument as the function reads it from its register: a float that is
+   not boxed where the machine boxes is a NaN. */
+#define double_argument_(b) double_of_(b)
+#define float_argument_(b)                                                     \
+  (FLOAT_BOX_ && ((b) & FLOAT_BOX_) != FLOAT_BOX_ ? __builtin_nanf("")         \
+                                                  : float_of_(b))
+#ifndef __clang__
+#define __builtin_bit_cast(T, x)                                               \
+  (__extension__({                                                             \
+    __typeof__(x) from_ = (x);                                                 \
+    T to_;                                                                     \
+    __builtin_memcpy(&to_, &from_, sizeof to_);                                \
+    to_;                                                                       \
+  }))
+#endif
+/* The smaller or larger of two numbers, a NaN of either, -0 below +0. */
+#define FLOAT_EXTREME_(name, type, less)                                       \
+  static inline type name(type a, type b) {                                    \
+    if (a != a || b != b)                                                      \
+      return a + b;                                                            \
+    if (a == b)                                                                \
+      return !!__builtin_signbit(a) == less ? a : b;                           \
+    return (a < b) == less ? a : b;                                            \
+  }
+FLOAT_EXTREME_(__float_min32, float, 1)
+FLOAT_EXTREME_(__float_min64, double, 1)
+FLOAT_EXTREME_(__float_max32, float, 0)
+FLOAT_EXTREME_(__float_max64, double, 0)
 #define __fs_base thread_block_()
 #define __gs_base thread_block_()
 """
@@ -925,6 +1045,11 @@ int has_result_;
 #define REGISTERS @REGISTERS@
 #define STACK_WORDS @STACK_WORDS@
 #define ARGUMENTS (REGISTERS + STACK_WORDS)
+/* The floating registers that carry arguments, and what a call passes in
+   them: only the call of the function a trial runs passes any. */
+#define FLOAT_REGISTERS @FLOATS@
+static uint64_t float_args_[8];
+static int passes_floats_;
 static uint8_t *arena_, *pristine_;
 static sigjmp_buf env_;
 /* Why a run ended early: a fault, the end of its time, the routine that
@@ -958,25 +1083,31 @@ static uint64_t guard_ = 0x5bd1e995a3c59ac3ULL;
 uint64_t thread_block_(void) { return (uint64_t)__builtin_thread_pointer(); }
 static void reset_thread_block_(void) {}
 
-/* Calls fn(args[0..5]) with every other register the text may name set to
-   zero, as the text's own variables start; out gets rax, rdx and xmm0. */
-void native_call(void *fn, uint64_t *args, uint64_t *out);
+/* Calls fn(args[0..5]) with xmm0 to xmm7 from floats[0..7] and every other
+   register the text may name set to zero, as the text's own variables
+   start; out gets rax, rdx and xmm0. */
+void native_call(void *fn, uint64_t *args, uint64_t *out,
+                 const uint64_t *floats);
 __asm__(".text\n.globl native_call\nnative_call:\n"
         " push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n"
         " push %r15\n push %rdx\n"
+        " movq 0(%rcx),%xmm0\n movq 8(%rcx),%xmm1\n movq 16(%rcx),%xmm2\n"
+        " movq 24(%rcx),%xmm3\n movq 32(%rcx),%xmm4\n movq 40(%rcx),%xmm5\n"
+        " movq 48(%rcx),%xmm6\n movq 56(%rcx),%xmm7\n"
         " mov %rdi,%r11\n mov %rsi,%r10\n"
         " mov 0(%r10),%rdi\n mov 8(%r10),%rsi\n mov 16(%r10),%rdx\n"
         " mov 24(%r10),%rcx\n mov 32(%r10),%r8\n mov 40(%r10),%r9\n"
         " xor %eax,%eax\n xor %r10d,%r10d\n xor %ebx,%ebx\n xor %ebp,%ebp\n"
         " xor %r12d,%r12d\n xor %r13d,%r13d\n xor %r14d,%r14d\n"
-        " xor %r15d,%r15d\n pxor %xmm0,%xmm0\n pxor %xmm1,%xmm1\n"
+        " xor %r15d,%r15d\n"
         " call *%r11\n"
         " mov (%rsp),%rcx\n mov %rax,0(%rcx)\n mov %rdx,8(%rcx)\n"
         " movq %xmm0,16(%rcx)\n"
         " pop %rdx\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n"
         " pop %rbx\n ret\n");
 static void machine_call(uint64_t target, uint64_t *args, uint64_t *out) {
-  native_call((void *)target, args, out);
+  static const uint64_t none[8];
+  native_call((void *)target, args, out, passes_floats_ ? float_args_ : none);
 }
 #else
 /* What the image's code and the text both use lies at the same addresses
@@ -1064,6 +1195,16 @@ static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
   uc_context_restore(uc_, fresh_);
   for (int i = 0; i < REGISTERS; i++)
     uc_reg_write(uc_, arguments_[i], &args[i]);
+#if FLOAT_REGISTERS
+  {
+    static const int float_arguments_[] = {@FLOAT_ARGUMENTS@};
+    /* As wide as a vector register: a narrower one takes the low word. */
+    for (int i = 0; i < FLOAT_REGISTERS && passes_floats_; i++) {
+      const uint64_t lanes[2] = {float_args_[i], 0};
+      uc_reg_write(uc_, float_arguments_[i], lanes);
+    }
+  }
+#endif
   used_from_ = stack_before_ = sp;
 #ifdef LINK_REGISTER
   uc_reg_write(uc_, LINK_REGISTER, &value);
@@ -1113,8 +1254,11 @@ static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
                   ? RETURNED_ELSEWHERE
                   : FAULTED;
 #ifdef MACHINE_LEAVES_OUT_TRAPS
-  /* An exception that is no fault of memory: a trap of the machine. */
-  if (why == FAULTED && err == UC_ERR_EXCEPTION)
+  /* An exception that is no fault of memory, or an access that is not
+     aligned, which the emulator tells apart: a trap of the machine. */
+  if (why == FAULTED &&
+      (err == UC_ERR_EXCEPTION || err == UC_ERR_READ_UNALIGNED ||
+       err == UC_ERR_WRITE_UNALIGNED || err == UC_ERR_FETCH_UNALIGNED))
     why = TRAPPED;
 #endif
   if (!why) {
@@ -1463,6 +1607,24 @@ static void make_state(unsigned fn, unsigned trial, uint64_t args[16]) {
     else words[i] = (r >> 8) % 5 - 2;
   }
   memset(args, 0, 16 * sizeof *args);
+  /* Floating arguments: numbers of every kind a function may meet, most
+     of them small enough for every integer to hold their integer part. */
+  static const double picks[] = {0.0,   -0.0,  1.0,    -1.0,     0.5,   -0.5,
+                                 1.5,   -2.5,  2.0,    3.0,      10.0,  -7.25,
+                                 100.125, 1e-3, 65536.0, 4503599627370496.0,
+                                 0x1p-1060, 1e300, -1e300};
+  for (int i = 0; i < 8; i++) {
+    uint64_t r = next_();
+    double d;
+    switch (r % 8) {
+    case 0: case 1: case 2: d = picks[(r >> 8) % (sizeof picks / sizeof *picks)]; break;
+    case 3: case 4: d = (double)((int64_t)((r >> 8) % 2001) - 1000) / 8.0; break;
+    case 5: d = (double)(int32_t)(r >> 16); break;
+    case 6: d = (r >> 8) % 3 == 0 ? __builtin_nan("") : (r >> 8) % 3 == 1 ? __builtin_inf() : -__builtin_inf(); break;
+    default: d = (double)(r >> 11) * 0x1p-53 * 200.0 - 100.0; break;
+    }
+    __builtin_memcpy(&float_args_[i], &d, 8);
+  }
   for (int i = 0; i < ARGUMENTS; i++) {
     uint64_t r = next_();
     uint64_t inside = (uint64_t)arena_ + (((r >> 8) % (ARENA_SIZE / 2)) & ~7ULL);
@@ -1552,13 +1714,17 @@ static void run_side(void *given) {
       setitimer(ITIMER_REAL, &tv, 0);
       if (machine) {
 #ifdef EMULATED
+        passes_floats_ = 1;
         const int why = emulate_(BASE_ + table_[fn].addr, args, out);
+        passes_floats_ = 0;
         if (why) {
           why_ = why;
           siglongjmp(env_, 1);
         }
 #else
+        passes_floats_ = 1;
         machine_call(BASE_ + table_[fn].addr, args, out);
+        passes_floats_ = 0;
 #endif
         rec.result = out[0];
         rec.other = out[2];
@@ -1575,6 +1741,19 @@ static void run_side(void *given) {
     if (write(RESULT_FD, &rec, sizeof rec) != sizeof rec) _exit(3);
   }
   _exit(0);
+}
+
+/* Whether a and b are NaNs of the same format with the same bits around
+   them: a machine and the host may make different NaNs. */
+static int both_nan_(uint64_t a, uint64_t b) {
+  const uint64_t exponent = 0x7ff0000000000000ULL;
+  if ((a & exponent) == exponent && (a << 12) && (b & exponent) == exponent &&
+      (b << 12))
+    return 1;
+  const uint32_t narrow = 0x7f800000u;
+  return (a >> 32) == (b >> 32) && ((uint32_t)a & narrow) == narrow &&
+         ((uint32_t)a << 9) && ((uint32_t)b & narrow) == narrow &&
+         ((uint32_t)b << 9);
 }
 
 /* Whether both results are addresses of a stack: one left in the result
@@ -1710,7 +1889,7 @@ int main(int argc, char **argv) {
       else if (a->status == 0 && a->hash != b->hash)
         what = "memory differs";
       else if (a->status == 0 && b->has_result && a->result != b->result &&
-               a->other != b->result) {
+               a->other != b->result && !both_nan_(a->other, b->result)) {
         if (both_on_a_stack(a->result, b->result)) {
           stack_only++;
           continue;
@@ -1971,7 +2150,8 @@ def image_names(image, funcs, text):
 
 def compile_check(compiler, funcs, texts, work, machine):
     """Compiles every function without generating code; errors by function."""
-    prelude = PRELUDE.replace("@WORD@", machine.word)
+    prelude = PRELUDE.replace("@WORD@", machine.word).replace(
+        "@FLOAT_BOX@", "0x%x" % machine.float_box)
     path = os.path.join(work, "all.c")
     declared = set()
     for f in funcs:
@@ -2051,13 +2231,17 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
             ("STACK_WORDS", str(machine.stack)),
             ("TEXT_PARAMETERS", ", ".join(
                 ["word_t"] * count +
-                (["const word_t *"] if machine.stack else []))),
+                (["const word_t *"] if machine.stack else []) +
+                (["const uint64_t *"] if machine.floats else []))),
             ("TEXT_ARGUMENTS", ", ".join(
                 ["args[%d]" % n for n in range(count)] +
                 (["(const word_t[]){%s}" % ", ".join(
                     "(word_t)args[%d]" % (count + n)
                     for n in range(machine.stack))]
-                 if machine.stack else []))),
+                 if machine.stack else []) +
+                (["float_args_"] if machine.floats else []))),
+            ("FLOATS", str(len(machine.floats))),
+            ("FLOAT_ARGUMENTS", ", ".join(machine.float_registers) or "0"),
             ("MACHINE", machine.emulator or ""),
             ("RELATIVE", str(machine.relocations[0])),
             ("DATA_SLOT", str(machine.relocations[1])),
@@ -2071,7 +2255,8 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
     with open(source, "w") as out:
         out.write(PRELUDE.replace("extern uint64_t BASE_;", "")
                          .replace("extern int has_result_;", "")
-                         .replace("@WORD@", machine.word))
+                         .replace("@WORD@", machine.word)
+                         .replace("@FLOAT_BOX@", "0x%x" % machine.float_box))
         out.write(harness)
         for index in chosen:
             out.write(texts[index].replace("uint64_t def_",
