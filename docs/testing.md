@@ -17025,7 +17025,11 @@ selection two blocks below the test that decides it, take the other arm for
 the negated comparison, and keep it where the other edge joins in or the
 comparison is another; a zero test of `x | 1` takes the other arm with no
 branch, and one of an OR whose constant sets no bit of the value, or of an
-AND, stays. `GoInternalABI.ABranchDecidesTheSelectionBelowIt`
+AND, stays. `MedDominatedSelects.ABranchOnAFlagRulesOutItsPartnersUnsetArm`
+zeroes the arm of a PHI that brings R12 as it entered where its partner PHI
+brings zero and the only read lies below a branch on that partner being
+nonzero; a read at the join, a partner arm that is no constant, or R12 being
+a parameter keeps it. `GoInternalABI.ABranchDecidesTheSelectionBelowIt`
 runs the pipeline over a Go function shaped as `(*pageCache).alloc`: no
 selection is left, and its C traps nowhere.
 `GoInternalABI.TheFramePointerAFunctionEntersWithIsItsCallersFrame` runs it

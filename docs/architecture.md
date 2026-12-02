@@ -4368,6 +4368,16 @@ a bit of decides its selection with no branch: Rust's stable sort computes a
 logarithm with `or rax, 1; bsr r8, rax; xor r8d, 0x3f`, and the old R8 that
 `bsr` keeps where its source is zero was an unknown value in every Rust
 image's sort.
+Once the parameters are known, a PHI arm that brings what an earlier call
+left in a register, or what a register no parameter arrives in held on
+entry, takes zero where another PHI of the same block brings a constant C on
+that edge and every read of the first lies below a branch that rules out
+the second being C (`foldGuardedUndefinedArms`, on both C routes): no read
+sees the arm. A Rust `Option` of a boxed trait object leaves its vtable
+register unset where its data pointer is null (`xor ebx, ebx` on one way,
+`mov rbx, rsi; mov r12, rdx` on the other, then `test rbx, rbx; je; call
+[r12]`), and the call printed R12 as a known-flag value that trapped where
+it was unset.
 
 ## Manual PDB presentation boundary
 

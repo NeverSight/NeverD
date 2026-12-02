@@ -32,6 +32,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
@@ -838,6 +839,10 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     // store, including when indirect-call recovery ran above.
     sizeVariadicOverflowFromStores(Result.MedFuncs, Img.Arch, Img.abiFormat());
   }
+  // With the parameters known, a register that is none and arrives unset
+  // where a branch rules its uses out sets nothing those uses see.
+  for (MedFunc &MF : Result.MedFuncs)
+    foldGuardedUndefinedArms(MF, Img.Arch);
   // A tail call that forwards a multi-register return (`return g(x);`, an
   // import's stub) returns every register its callee returns, as in lift
   // mode; without the remodel the RETURN finds the trailing registers only
