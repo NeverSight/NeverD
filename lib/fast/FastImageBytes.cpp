@@ -65,9 +65,12 @@ std::vector<va_t> neverd::fast::relativeAddresses(const BinaryImage &Image) {
   // Sorted by address, a slot that two relocations name shows as a run.
   std::vector<std::pair<va_t, bool>> Named;
   Named.reserve(Image.Relocations.size());
+  // A relative relocation names no symbol; one that does is not one the
+  // loader's table speaks of.
   for (const RelocationEntry &Entry : Image.Relocations)
-    Named.emplace_back(Entry.Address, elf_loader::isRelativeRelocation(
-                                          Image.Arch, Entry.Type));
+    Named.emplace_back(Entry.Address,
+                       !Entry.SymbolIndex && elf_loader::isRelativeRelocation(
+                                                 Image.Arch, Entry.Type));
   llvm::sort(Named);
   for (size_t I = 0; I < Named.size(); ++I)
     if (Named[I].second && (I == 0 || Named[I - 1].first != Named[I].first) &&

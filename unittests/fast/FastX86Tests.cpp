@@ -124,8 +124,8 @@ namespace {
 //                    jmp *table(,%eax,4); mov $10, %eax; ret; mov $20, %eax;
 //                    ret; 9: xor %eax, %eax; ret
 //   switch_abs_written, switch_abs_named, switch_abs_moved,
-//   switch_abs_twice, switch_abs_data: the same, each with a table of its
-//                    own
+//   switch_abs_twice, switch_abs_data, switch_abs_symbol: the same, each
+//                    with a table of its own
 //
 // and at 0x20000 a word of data, then the slots the loader binds to puts,
 // to pow and to llabs, and the table of switch_abs_written; at 0x30000, in
@@ -261,7 +261,10 @@ constexpr uint8_t Code[] = {
     0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,
     0x31, 0xc0, 0xc3, 0x90, 0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x01, 0x77,
     0x13, 0xff, 0x24, 0x85, 0x74, 0x00, 0x03, 0x00, 0xb8, 0x0a, 0x00, 0x00,
-    0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3,
+    0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3, 0x90,
+    0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x01, 0x77, 0x13, 0xff, 0x24, 0x85,
+    0x7c, 0x00, 0x03, 0x00, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14,
+    0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3,
 };
 constexpr uint8_t Data[] = {
     0x44, 0x33, 0x22, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -278,7 +281,7 @@ constexpr uint8_t Table[] = {
     0x50, 0x05, 0x01, 0x00, 0x56, 0x05, 0x01, 0x00, 0x90, 0x05, 0x01, 0x00,
     0x96, 0x05, 0x01, 0x00, 0xb0, 0x05, 0x01, 0x00, 0xb6, 0x05, 0x01, 0x00,
     0xd0, 0x05, 0x01, 0x00, 0xd6, 0x05, 0x01, 0x00, 0xf0, 0x05, 0x01, 0x00,
-    0x00, 0x00, 0x02, 0x00,
+    0x00, 0x00, 0x02, 0x00, 0x10, 0x06, 0x01, 0x00, 0x16, 0x06, 0x01, 0x00,
 };
 
 constexpr va_t Text = 0x10000, DataAt = 0x20000, TableAt = 0x30000;
@@ -302,10 +305,11 @@ constexpr va_t AddOne = 0x10000, Calls = 0x10010, Pops = 0x10020,
                SwitchUnplaced = 0x104f0, SwitchAbs = 0x10540,
                SwitchAbsWritten = 0x10560, SwitchAbsNamed = 0x10580,
                SwitchAbsMoved = 0x105a0, SwitchAbsTwice = 0x105c0,
-               SwitchAbsData = 0x105e0;
+               SwitchAbsData = 0x105e0, SwitchAbsSymbol = 0x10600;
 /// The tables of the switch_abs functions that the loader relocates in the
 /// tests: named by a symbol, moved with the image, and both.
-constexpr va_t TableNamed = 0x3005c, TableMoved = 0x30064, TableTwice = 0x3006c;
+constexpr va_t TableNamed = 0x3005c, TableMoved = 0x30064, TableTwice = 0x3006c,
+               TableSymbol = 0x3007c;
 
 BinaryImage fixtureImage() {
   BinaryImage Image;
@@ -329,15 +333,18 @@ BinaryImage fixtureImage() {
   Image.recordImportStub(StubPow, 1);
   fasttest::bindImport(Image, "llabs", DataAt + 12);
   Image.recordImportStub(StubLlabs, 2);
-  // What the loader does to three of the tables of addresses: it binds an
+  // What the loader does to four of the tables of addresses: it binds an
   // entry of one to a symbol, moves the entries of another with the image,
-  // and does both to an entry of the third.
-  const auto Relocate = [&](va_t At, uint32_t Type) {
+  // does both to an entry of the third, and the record that moves an entry
+  // of the fourth names a symbol, which such a record does not.
+  const auto Relocate = [&](va_t At, uint32_t Type, uint32_t Symbol = 0) {
     RelocationEntry Entry;
     Entry.Address = At;
     Entry.Type = Type;
+    Entry.SymbolIndex = Symbol;
     Image.Relocations.push_back(Entry);
   };
+  Relocate(TableSymbol, llvm::ELF::R_386_RELATIVE, 1);
   Relocate(TableNamed, llvm::ELF::R_386_32);
   Relocate(TableMoved, llvm::ELF::R_386_RELATIVE);
   Relocate(TableMoved + 4, llvm::ELF::R_386_RELATIVE);
@@ -397,7 +404,8 @@ std::string decompile() {
                               {SwitchAbsNamed, "switch_abs_named"},
                               {SwitchAbsMoved, "switch_abs_moved"},
                               {SwitchAbsTwice, "switch_abs_twice"},
-                              {SwitchAbsData, "switch_abs_data"}});
+                              {SwitchAbsData, "switch_abs_data"},
+                              {SwitchAbsSymbol, "switch_abs_symbol"}});
 }
 
 // Arguments are read from the stack right above the address the call
@@ -803,9 +811,10 @@ TEST(FastX86, ReadsAJumpTableOfAddressesTheLoaderMoves) {
                                                       << Function;
 }
 
-// An entry the program can write, one the loader binds to a symbol, and
-// one that two relocations name are not known for good: the function is
-// left out, with the entry.
+// An entry the program can write, one the loader binds to a symbol, one
+// that two relocations name, and one whose relative relocation names a
+// symbol all the same are not known for good: the function is left out,
+// with the entry.
 TEST(FastX86, LeavesOutAJumpTableOfAddressesThatMayChange) {
   const std::string Text = decompile();
   for (const char *Left :
@@ -817,6 +826,9 @@ TEST(FastX86, LeavesOutAJumpTableOfAddressesThatMayChange) {
         "that is read-only once loaded",
         "// switch_abs_twice at 0x105C0 is left out: the computed jump at "
         "0x105C9: an entry of its jump table at 0x3006C is not in memory "
+        "that is read-only once loaded",
+        "// switch_abs_symbol at 0x10600 is left out: the computed jump at "
+        "0x10609: an entry of its jump table at 0x3007C is not in memory "
         "that is read-only once loaded"})
     EXPECT_NE(Text.find(Left), std::string::npos) << Left << "\n" << Text;
 }
