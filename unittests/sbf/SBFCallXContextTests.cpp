@@ -3304,7 +3304,9 @@ TEST(SBFCallXContexts, KeepsScratchFactsAcrossProvenBranchOutcomes) {
         Report->Contexts.begin(), Report->Contexts.end(), [&](const auto &C) {
           return C.CallXSlot == 9 && C.TargetSlot == Target;
         });
-    EXPECT_EQ(Proven, Variant == 0 || Variant == 2);
+    // Variant 4 returns the callee's automatic frame pointer. Every legal
+    // translation is nonzero, so the store at slot 6 cannot execute.
+    EXPECT_EQ(Proven, Variant == 0 || Variant == 2 || Variant == 4);
     EXPECT_EQ(Program->Low.Instructions[9].Call, CallKind::Indirect);
     auto Raw = executeRaw(*Program);
     ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
