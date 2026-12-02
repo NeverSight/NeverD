@@ -15552,7 +15552,11 @@ returns to, and its heading names each word it reads by its place there,
 one at the stack pointer first: as many as the function called takes where
 that is known, at least those where it takes a variable number, and
 otherwise the words the block stored from the stack pointer up, without a
-gap, since its last call. A jump to another function passes on what that
+gap, since its last call. A register a call must give back, stored as the
+function found it, is saved there and passes nothing: as the block found
+it, where no path from the function's start to the block may have written
+it, since a loop that keeps a value in such a register pushes it to pass
+it on. A jump to another function passes on what that
 function takes of the words this one was passed. A function that takes the
 address of one of its words may reach any number of them and is written
 taking a variable number. The catalog of the C library counts arguments

@@ -126,6 +126,10 @@ namespace {
 //   switch_abs_written, switch_abs_named, switch_abs_moved,
 //   switch_abs_twice, switch_abs_data, switch_abs_symbol: the same, each
 //                    with a table of its own
+//   loop_pushes_ebx: push %ebx; push %esi; mov 12(%esp), %ebx;
+//                    mov 16(%esp), %esi; 1: push %ebx; call *%esi;
+//                    add $4, %esp; dec %ebx; jne 1b; pop %esi; pop %ebx;
+//                    ret
 //
 // and at 0x20000 a word of data, then the slots the loader binds to puts,
 // to pow and to llabs, and the table of switch_abs_written; at 0x30000, in
@@ -264,7 +268,9 @@ constexpr uint8_t Code[] = {
     0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3, 0x90,
     0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x01, 0x77, 0x13, 0xff, 0x24, 0x85,
     0x7c, 0x00, 0x03, 0x00, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14,
-    0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3,
+    0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3, 0x90, 0x53, 0x56, 0x8b, 0x5c,
+    0x24, 0x0c, 0x8b, 0x74, 0x24, 0x10, 0x53, 0xff, 0xd6, 0x83, 0xc4, 0x04,
+    0x4b, 0x75, 0xf7, 0x5e, 0x5b, 0xc3,
 };
 constexpr uint8_t Data[] = {
     0x44, 0x33, 0x22, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -305,7 +311,8 @@ constexpr va_t AddOne = 0x10000, Calls = 0x10010, Pops = 0x10020,
                SwitchUnplaced = 0x104f0, SwitchAbs = 0x10540,
                SwitchAbsWritten = 0x10560, SwitchAbsNamed = 0x10580,
                SwitchAbsMoved = 0x105a0, SwitchAbsTwice = 0x105c0,
-               SwitchAbsData = 0x105e0, SwitchAbsSymbol = 0x10600;
+               SwitchAbsData = 0x105e0, SwitchAbsSymbol = 0x10600,
+               LoopPushesEBX = 0x10620;
 /// The tables of the switch_abs functions that the loader relocates in the
 /// tests: named by a symbol, moved with the image, and both.
 constexpr va_t TableNamed = 0x3005c, TableMoved = 0x30064, TableTwice = 0x3006c,
@@ -405,7 +412,8 @@ std::string decompile() {
                               {SwitchAbsMoved, "switch_abs_moved"},
                               {SwitchAbsTwice, "switch_abs_twice"},
                               {SwitchAbsData, "switch_abs_data"},
-                              {SwitchAbsSymbol, "switch_abs_symbol"}});
+                              {SwitchAbsSymbol, "switch_abs_symbol"},
+                              {LoopPushesEBX, "loop_pushes_ebx"}});
 }
 
 // Arguments are read from the stack right above the address the call
@@ -841,6 +849,20 @@ TEST(FastX86, LeavesOutAJumpTableWithAnAddressOfData) {
                       "at 0x30078 is no address of code"),
             std::string::npos)
       << Text;
+}
+
+// A register a call must give back is pushed at the start to be saved,
+// but a loop that keeps a value in one pushes it to pass it on: the value
+// it pushes there need not be the one the function found. A call through
+// a pointer lists what it shows, that word among them.
+TEST(FastX86, PassesARegisterTheCallMustGiveBackWhereALoopPushesIt) {
+  const std::string Function = functionText(decompile(), "loop_pushes_ebx");
+  EXPECT_NE(Function.find("loop_pushes_ebx(uint32_t stack_4, uint32_t "
+                          "stack_8)"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("(*esi)(ebx)"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
 }
 
 TEST(FastX86, ReadsItsCodeInELFImagesOnly) {

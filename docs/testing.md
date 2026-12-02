@@ -16145,7 +16145,8 @@ function reads, and none passed to a pointer; a register pushed for the
 room; the stack protector found by the thread's segment and reported
 through a routine of the image; the image's own address taken by a call of
 the next instruction and by a call of a routine that gives it back; a
-function that takes the address of an argument; and calls of imports
+function that takes the address of an argument; a register a call must give
+back that a loop pushes to pass on, which is no saved register; and calls of imports
 through stubs the loader knows: of a routine the catalog counts the
 arguments of, of one a call shows more words for than it has arguments, and
 of one with floating arguments; a jump table found by the register that

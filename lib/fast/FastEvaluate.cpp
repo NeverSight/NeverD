@@ -464,7 +464,8 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   // What the call shows: the words from the stack pointer up that the
   // block stored since its last call, as far as they go without a gap. A
   // register a call must give back, stored as the function found it, is a
-  // saved register and no argument.
+  // saved register and no argument: as the block found it where no path
+  // from the function's start to the block may have written it.
   unsigned Shown = 0;
   if (!Leaves && Values.isStack(Top))
     for (int64_t At = Values.stackOffset(Top);
@@ -475,7 +476,9 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
         break;
       const ValueNode &N = Values.node(Stored->V);
       if (N.Size % Word != 0 ||
-          (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A]))
+          (N.Kind == ValueKind::Entry && Registers.CallPreserved[N.A] &&
+           N.B == Current &&
+           !(N.A < 64 && ((writtenBefore(Current) >> N.A) & 1))))
         break;
       Shown += N.Size / Word;
       At += N.Size;
@@ -1189,7 +1192,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   return bearsOutGiven(Id);
 }
 
-uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
+void BlockEvaluator::knowBlockWrites() {
   if (!BlockWritesKnown) {
     // The cells below 64 each block's operations write. A call writes
     // what it does not preserve.
@@ -1233,6 +1236,34 @@ uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
     LoopStamp = 0;
     BlockWritesKnown = true;
   }
+}
+
+uint64_t BlockEvaluator::writtenBefore(uint32_t Wanted) {
+  // The blocks are evaluated in the graph's order, so a predecessor that
+  // comes later closes a loop, and a block other than the start that
+  // nothing comes before is where the function is also entered: either
+  // may bring any cell written.
+  if (WrittenUpTo == 0) {
+    knowBlockWrites();
+    WrittenBefore.assign(Graph->Blocks.size(), 0);
+    WrittenKnown.assign(Graph->Blocks.size(), 0);
+  }
+  while (!WrittenKnown[Wanted] && WrittenUpTo < Graph->Order.size()) {
+    const uint32_t Id = Graph->Order[WrittenUpTo++];
+    const Block &B = Graph->Blocks[Id];
+    uint64_t Written =
+        Id != Graph->Entry && Graph->preds(B).empty() ? ~uint64_t(0) : 0;
+    for (uint32_t Pred : Graph->preds(B))
+      Written |= WrittenKnown[Pred] ? WrittenBefore[Pred] | BlockWrites[Pred]
+                                    : ~uint64_t(0);
+    WrittenBefore[Id] = Written;
+    WrittenKnown[Id] = 1;
+  }
+  return WrittenBefore[Wanted];
+}
+
+uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
+  knowBlockWrites();
   // The loop's blocks: those that reach an edge back to the head without
   // passing the head.
   ++LoopStamp;
@@ -1264,6 +1295,7 @@ bool BlockEvaluator::evaluateOnce() {
   Unseen.assign(Function->Ops.size(), 0);
   B.clear();
   B.Blocks.resize(G.Blocks.size());
+  WrittenUpTo = 0;
   Values.clear(Function->Ops.size());
   NextOrder = 0;
   AssumedWhy.clear();

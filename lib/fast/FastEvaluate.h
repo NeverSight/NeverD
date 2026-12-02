@@ -391,6 +391,12 @@ private:
   /// The cells below 64, as a mask, that the blocks of the loop \p Head
   /// heads write: the blocks that reach an edge back to it.
   uint64_t loopWrites(uint32_t Head);
+  /// Fills BlockWrites, where not yet done for the graph evaluated.
+  void knowBlockWrites();
+  /// Where arguments are passed on the stack: the cells below 64 a path
+  /// from the function's start to block \p Wanted may have written, found
+  /// the first time a block asks, for it and the blocks before it.
+  uint64_t writtenBefore(uint32_t Wanted);
 
   const RegisterModel &Registers;
   ValueGraph &Values;
@@ -505,6 +511,12 @@ private:
   /// first asks.
   std::vector<uint64_t> BlockWrites;
   bool BlockWritesKnown = false;
+  /// By block, as writtenBefore() finds them in the graph's order: the
+  /// cells below 64 a path from the function's start to it may have
+  /// written, whether that is known yet, and how far the order is done.
+  std::vector<uint64_t> WrittenBefore;
+  std::vector<uint8_t> WrittenKnown;
+  size_t WrittenUpTo = 0;
   std::vector<uint32_t> InLoop;
   std::vector<uint32_t> LoopWork;
   uint32_t LoopStamp = 0;
