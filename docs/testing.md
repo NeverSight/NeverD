@@ -16144,7 +16144,8 @@ the thread's register, an arithmetic shift by a count of the instruction, a
 call of an import through linkage code that reads the caller's table
 register, and a path that ends at such a call of something that never
 returns although what follows it is no instruction, beside the same function
-left out where the call comes back. `FastX86Tests.cpp` covers an image of
+left out where the call comes back, and a floating argument of 32-bit code
+read from its floating register. `FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store
 kept where the word is read back, where the call only shows the word and a

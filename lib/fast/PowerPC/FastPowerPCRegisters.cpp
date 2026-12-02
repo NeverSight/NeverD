@@ -14,6 +14,7 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/lift/IntegerRegisters.h"
+#include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
@@ -55,10 +56,12 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
     Model.ModuleSave = 0;
   Model.Ranges.push_back(
       {integerreg::ppc::crBit(0), integerreg::ppc::crBit(32), Integers, 1});
-  // The vector registers, which the convention passes vectors in, in
-  // cells of eight bytes.
-  Model.Ranges.push_back(
-      {ppc::vr(0), ppc::vr(ppc::VectorCount), Integers + 32, 8});
+  // The vector registers, which the convention passes vectors in, and the
+  // floating registers right after them, which it passes floating values
+  // in, in cells of eight bytes.
+  static_assert(ppc::fpr(0) == ppc::vr(ppc::VectorCount),
+                "the floating registers follow the vector registers");
+  Model.Ranges.push_back({ppc::vr(0), ppc::fpr(32), Integers + 32, 8});
   Model.MatchJumpTable = matchPowerPCJumpTable;
   // A return or a call under a condition is lifted as a jump over it, and
   // the branch that always goes, which code takes its own address with,

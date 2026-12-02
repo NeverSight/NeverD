@@ -303,6 +303,7 @@ TEST(FastPowerPC, ReadsAShiftByACountOfTheInstruction) {
 //   literal3:      .long 0x28000 - taken3
 //   comes_back:    the same with stub_puts for stub_abort
 //   stub_abort:    lwz r11, -0x7ff8(r30); mtctr r11; bctr
+//   stores_double: stfd f1, 0(r3); blr
 constexpr uint8_t BigCode32[] = {
     0x38, 0x63, 0x00, 0x01, 0x4e, 0x80, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x01, 0x7f, 0xdc, 0x7c, 0x08, 0x02, 0xa6, 0x94, 0x21, 0xff, 0xf0,
@@ -325,6 +326,7 @@ constexpr uint8_t BigCode32[] = {
     0x80, 0x01, 0x00, 0x14, 0x83, 0xc1, 0x00, 0x08, 0x38, 0x21, 0x00, 0x10,
     0x7c, 0x08, 0x03, 0xa6, 0x4e, 0x80, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00,
     0x81, 0x7e, 0x80, 0x08, 0x7d, 0x69, 0x03, 0xa6, 0x4e, 0x80, 0x04, 0x20,
+    0xd8, 0x23, 0x00, 0x00, 0x4e, 0x80, 0x00, 0x20,
 };
 constexpr uint8_t BigTable32[] = {
     0x00, 0x00, 0x00, 0x00, 0x11, 0x22, 0x33, 0x44, 0x00, 0x00, 0x00, 0x00,
@@ -353,13 +355,14 @@ constexpr uint8_t Code32[] = {
     0x14, 0x00, 0x01, 0x80, 0x08, 0x00, 0xc1, 0x83, 0x10, 0x00, 0x21, 0x38,
     0xa6, 0x03, 0x08, 0x7c, 0x20, 0x00, 0x80, 0x4e, 0x00, 0x00, 0x00, 0x00,
     0x08, 0x80, 0x7e, 0x81, 0xa6, 0x03, 0x69, 0x7d, 0x20, 0x04, 0x80, 0x4e,
+    0x00, 0x00, 0x23, 0xd8, 0x20, 0x00, 0x80, 0x4e,
 };
 constexpr uint8_t Table32[] = {
     0x00, 0x00, 0x00, 0x00, 0x44, 0x33, 0x22, 0x11, 0x00, 0x00, 0x00, 0x00,
 };
 
 constexpr va_t CallsThrough = 0x10010, Stub32 = 0x10050, EndsInBytes = 0x10060,
-               ComesBack = 0x100a8, StubAbort = 0x100f0;
+               ComesBack = 0x100a8, StubAbort = 0x100f0, StoresDouble = 0x100fc;
 
 BinaryImage image32(bool Little = false) {
   BinaryImage Image;
@@ -387,12 +390,14 @@ BinaryImage image32(bool Little = false) {
 }
 
 std::string decompile32(bool Little = false) {
-  return fasttest::decompile(image32(Little), {{AddOne, "add_one"},
-                                               {CallsThrough, "calls_through"},
-                                               {Stub32, "stub_puts"},
-                                               {EndsInBytes, "ends_in_bytes"},
-                                               {ComesBack, "comes_back"},
-                                               {StubAbort, "stub_abort"}});
+  return fasttest::decompile(image32(Little),
+                             {{AddOne, "add_one"},
+                              {CallsThrough, "calls_through"},
+                              {Stub32, "stub_puts"},
+                              {EndsInBytes, "ends_in_bytes"},
+                              {ComesBack, "comes_back"},
+                              {StubAbort, "stub_abort"},
+                              {StoresDouble, "stores_double"}});
 }
 
 // Position-independent code takes its own address with a branch that
@@ -453,3 +458,14 @@ TEST(FastPowerPC, ReadsItsCodeInELFImagesOnly) {
 }
 
 } // namespace
+
+// The convention passes a floating value in a floating register, which a
+// function of 32-bit code reads and stores as any register.
+TEST(FastPowerPC, ReadsAFloatingArgumentOf32BitCode) {
+  const std::string Function = functionText(decompile32(), "stores_double");
+  EXPECT_NE(Function.find("stores_double(uint32_t r3, uint64_t f1)"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("*(uint64_t *)r3 = f1;"), std::string::npos)
+      << Function;
+}

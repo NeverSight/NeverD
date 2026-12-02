@@ -15469,9 +15469,11 @@ elsewhere, bound to the convention of `TargetRegInfo` as far as the cells
 hold its registers, with the
 link register where a call leaves its return address in one and the register
 that carries the address of a result where the convention keeps one for that
-(AArch64 `x8`). A register the cells leave out, as 32-bit PowerPC's floating
-registers, carries nothing the route reads: a function that reads or writes
-one is left out for that. It may add three things. A reader of lifter intrinsics that
+(AArch64 `x8`). A register the cells leave out carries nothing the route
+reads: a function that reads or writes one is left out for that. PowerPC's
+floating registers follow its vector registers in cells of eight bytes, so
+32-bit code's floating arguments and results are read where the
+convention passes them. It may add three things. A reader of lifter intrinsics that
 are plain operations: on AArch64 a load or store whose address is a base and
 a register or an offset from the instruction word, decoded by the lifter's
 own `AArch64AddressMemoryInstruction`, and the signing, authentication and
