@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  LLVM_REVISION: 76f4fac4781bfba671631ffabcb21ccd9bd58125
+  LLVM_REVISION: 35acfd29fb2f0486ddbafc5986eeb470557f7591
 jobs:
   test:
     strategy:
@@ -54,7 +54,17 @@ jobs:
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$LLVM_REVISION"
+          git remote set-url origin https://github.com/NeverSight/llvm-project
           python .github/workflows/test-neverd-mips16.py
+          python - <<'PYVERSION'
+          import json, os, subprocess
+          from pathlib import Path
+          suffix = ".exe" if os.name == "nt" else ""
+          versions = {n: subprocess.check_output([Path("build-mips16/bin")/(n+suffix), "--version"], text=True)
+                      for n in ("clang","ld.lld")}
+          assert all(os.environ["LLVM_REVISION"] in version for version in versions.values())
+          Path("mips16-evidence/matched-versions.json").write_text(json.dumps(versions)+"\n")
+          PYVERSION
           python - <<'PYTHON'
           import json
           from pathlib import Path
