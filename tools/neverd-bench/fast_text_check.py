@@ -1327,11 +1327,22 @@ static uint64_t map_image(const char *path) {
     base = place_(IMAGE_AT, top);
   }
 #else
-  uint8_t *base = mmap(0, top, PROT_READ | PROT_WRITE | PROT_EXEC,
-                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (base == MAP_FAILED) {
-    perror("mmap image");
-    exit(2);
+  /* As above: an executable linked for fixed addresses is mapped there. */
+  uint8_t *base = 0;
+  if (eh->e_type == ET_EXEC) {
+    if (mmap((void *)low, top - low, PROT_READ | PROT_WRITE | PROT_EXEC,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1,
+             0) != (void *)low) {
+      perror("mmap image where it was linked");
+      exit(2);
+    }
+  } else {
+    base = mmap(0, top, PROT_READ | PROT_WRITE | PROT_EXEC,
+                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (base == MAP_FAILED) {
+      perror("mmap image");
+      exit(2);
+    }
   }
 #endif
   Dyn *dyn = 0;

@@ -489,8 +489,21 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
       std::optional<uint64_t> Target;
       if (Shape.Entries == JumpTableShape::Entry::Address) {
         if (const std::optional<va_t> Pointer =
-                readImmutableImageCodePointer(Image, At))
+                readImmutableImageCodePointer(Image, At)) {
           Target = *Pointer;
+        } else if (const std::optional<uint64_t> Settled = settledAddress(
+                       Image, Names.RelocatedAt, Names.RelativeAt, At,
+                       Registers.AddressBytes)) {
+          // The loader's reader takes no ELF image: the entry is the
+          // address its slot holds for good, which has to be one of code.
+          if (!Image.isCodeRange(*Settled, 1)) {
+            Jump.Targets.clear();
+            Jump.Why = "the entry of its jump table at 0x" +
+                       llvm::utohexstr(At) + " is no address of code";
+            return;
+          }
+          Target = *Settled;
+        }
       } else if (const std::optional<uint64_t> Entry =
                      offsetEntry(At, Shape.EntryBytes)) {
         const uint64_t Offset =

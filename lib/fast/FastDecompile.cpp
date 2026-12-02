@@ -1218,8 +1218,12 @@ llvm::Error run(const BinaryImage &Image,
   if (Registers.SharedModuleAddress)
     Names.SharedModule = Registers.SharedModuleAddress(Image);
   Names.ReadsOwnTables = !supportsImmutableImageReads(Image);
-  if (Names.ReadsOwnTables || Registers.ReadsLiteralsAmongCode)
+  if (Names.ReadsOwnTables || Registers.ReadsLiteralsAmongCode ||
+      Image.Format == BinaryFormat::ELF)
     Names.RelocatedAt = relocatedAddresses(Image);
+  // A jump table of addresses in an ELF image is read by what the loader
+  // does to each entry.
+  Names.RelativeAt = relativeAddresses(Image);
   // What the C library declares for the imports. A stub that is not one of
   // the functions written is called by its address like one.
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);

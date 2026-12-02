@@ -56,6 +56,10 @@ struct ImageNames {
   /// image, ascending.
   bool ReadsOwnTables = false;
   std::vector<va_t> RelocatedAt;
+  /// For an ELF image, whose RelocatedAt is always there: what
+  /// relativeAddresses() gives for it, by which a jump table of addresses
+  /// is read.
+  std::vector<va_t> RelativeAt;
   /// The address of its module every function starts with in the register
   /// the convention keeps for it, where the image has one such address.
   std::optional<va_t> SharedModule;

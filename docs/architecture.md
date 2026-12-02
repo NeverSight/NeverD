@@ -15666,7 +15666,19 @@ them; an index read from a frame slot is what the predecessor stored there,
 by the rule a block reads back its own slots. The loader's reads of immutable
 memory take the images of some machines only. For the others the route reads
 a table's offsets itself, from bytes the file gives a segment that is never
-writable and that no relocation record of the image touches. A computed call
+writable and that no relocation record of the image touches. A table of
+addresses, as code linked for fixed addresses has, is read through the
+loader's reader of immutable code pointers in a PE or Mach-O image, which
+takes no ELF image. There the route reads each entry itself
+(`settledAddress`): the slot lies in memory that is read-only once the image
+is loaded, and the loader either writes nothing over it, so the file's
+bytes are the address, or starts it at an address of the image by one
+relative relocation of the whole slot, as the loader's own table of
+relocation kinds has it, which the loaded image holds. An entry the
+program can write, one a symbol's relocation names and one two relocations
+name are not known for good, and the address has to be one of code. A table
+of labels that only a mask bounds, as an interpreter's dispatch table, runs
+on into what follows it and is refused there. A computed call
 or jump whose destination is a constant, as after a pair of instructions that
 first make a far address in a register, is the direct call or jump it stands
 for; where such a call goes to something that never returns, the function is

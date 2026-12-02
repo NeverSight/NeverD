@@ -13,8 +13,12 @@
 #include "FastImageBytes.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/ELFLoaderUtils.h"
+
+#include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
+#include <utility>
 
 using namespace neverd;
 
@@ -47,6 +51,56 @@ neverd::fast::unrelocatedBytes(const BinaryImage &Image,
   if (Near != RelocatedAt.end() && *Near < At + Bytes)
     return std::nullopt;
   const uint8_t *First = Seg->Data.data() + (At - Seg->VA);
+  uint64_t Value = 0;
+  for (unsigned I = 0; I < Bytes; ++I)
+    Value |= uint64_t(First[I])
+             << (8 * (archLittleEndian(Image.Arch) ? I : Bytes - 1 - I));
+  return Value;
+}
+
+std::vector<va_t> neverd::fast::relativeAddresses(const BinaryImage &Image) {
+  std::vector<va_t> At;
+  if (Image.Format != BinaryFormat::ELF || Image.IsRelocatable)
+    return At;
+  // Sorted by address, a slot that two relocations name shows as a run.
+  std::vector<std::pair<va_t, bool>> Named;
+  Named.reserve(Image.Relocations.size());
+  for (const RelocationEntry &Entry : Image.Relocations)
+    Named.emplace_back(Entry.Address, elf_loader::isRelativeRelocation(
+                                          Image.Arch, Entry.Type));
+  llvm::sort(Named);
+  for (size_t I = 0; I < Named.size(); ++I)
+    if (Named[I].second && (I == 0 || Named[I - 1].first != Named[I].first) &&
+        (I + 1 == Named.size() || Named[I + 1].first != Named[I].first))
+      At.push_back(Named[I].first);
+  return At;
+}
+
+std::optional<uint64_t> neverd::fast::settledAddress(
+    const BinaryImage &Image, llvm::ArrayRef<va_t> RelocatedAt,
+    llvm::ArrayRef<va_t> RelativeAt, va_t At, unsigned Bytes) {
+  if (Image.Format != BinaryFormat::ELF || Image.IsRelocatable || Bytes == 0 ||
+      Bytes > sizeof(uint64_t) || !Image.readOnlyAfterRelocations(At, Bytes))
+    return std::nullopt;
+  // What the loader writes in or over the slot: nothing, or one relative
+  // relocation of the whole slot. A relative relocation writes an address
+  // of the image's width, so one at the slot before stops short of this
+  // one; any other may write as much as a register holds.
+  constexpr va_t Widest = sizeof(uint64_t);
+  const unsigned Width = Image.getPointerSize();
+  for (const auto *Near =
+           std::lower_bound(RelocatedAt.begin(), RelocatedAt.end(),
+                            At >= Widest - 1 ? At - (Widest - 1) : 0);
+       Near != RelocatedAt.end() && *Near < At + Bytes; ++Near) {
+    const bool Relative =
+        std::binary_search(RelativeAt.begin(), RelativeAt.end(), *Near);
+    if (*Near == At ? !Relative || Bytes != Width
+                    : *Near > At || !Relative || *Near + Width > At)
+      return std::nullopt;
+  }
+  const uint8_t *First = Image.readVA(At, Bytes);
+  if (!First)
+    return std::nullopt;
   uint64_t Value = 0;
   for (unsigned I = 0; I < Bytes; ++I)
     Value |= uint64_t(First[I])

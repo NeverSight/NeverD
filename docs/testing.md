@@ -16104,7 +16104,10 @@ is stored to the slot, where the address of a word below it is passed on,
 where the slot is a word a call is passed, where it is not stored on every
 path, and where a store is not placed in the frame; and a jump table read
 by a constant a loop writes again, with the function left out where the
-loop changes the register.
+loop changes the register; and a jump table of addresses, read where the
+loader writes nothing over its entries or moves each with the image, and
+left out where an entry can be written, is bound to a symbol, is named by
+two relocations, or is no address of code.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
@@ -16203,9 +16206,9 @@ A 32-bit x86 function is entered with pseudo-random words above its return
 address beside the registers its heading names, and the text is handed the
 same words; the thread's segment gets its base from a descriptor table the
 harness sets up, since the emulator takes none directly in 32-bit mode.
-An executable linked for fixed addresses has them in its code, so the
-emulated run maps it where it was linked instead of at the image's usual
-place.
+An executable linked for fixed addresses has them in its code, so the run,
+emulated or not, maps it where it was linked instead of at the image's
+usual place.
 The run of little-endian PowerPC sets the emulated processor's byte order
 after it opens; where the emulator does not give the 64-bit processor the
 harness names, which keeps the mode from being set, the harness says so and

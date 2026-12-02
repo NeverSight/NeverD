@@ -18,6 +18,8 @@
 
 #include "FastTestImage.h"
 
+#include "llvm/BinaryFormat/ELF.h"
+
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -118,9 +120,19 @@ namespace {
 //                    jump and its cases; 9: lea -4(%ebp), %esp; pop %ebx;
 //                    pop %ebp; ret
 //
+//   switch_abs:      mov 4(%esp), %eax; cmp $1, %eax; ja 9f;
+//                    jmp *table(,%eax,4); mov $10, %eax; ret; mov $20, %eax;
+//                    ret; 9: xor %eax, %eax; ret
+//   switch_abs_written, switch_abs_named, switch_abs_moved,
+//   switch_abs_twice, switch_abs_data: the same, each with a table of its
+//                    own
+//
 // and at 0x20000 a word of data, then the slots the loader binds to puts,
-// to pow and to llabs; at 0x30000, in memory that is only read, the two
-// jump tables, whose entries count from the word of data.
+// to pow and to llabs, and the table of switch_abs_written; at 0x30000, in
+// memory that is only read, the other jump tables: those of the first
+// functions hold what their cases lie past the word of data, those of the
+// switch_abs functions the addresses of their cases, and that of
+// switch_abs_data the address of the word of data for its second.
 constexpr uint8_t Code[] = {
     0x8b, 0x44, 0x24, 0x04, 0x83, 0xc0, 0x01, 0xc3, 0x2e, 0x8d, 0xb4, 0x26,
     0x00, 0x00, 0x00, 0x00, 0x6a, 0x05, 0xe8, 0xe9, 0xff, 0xff, 0xff, 0x83,
@@ -233,11 +245,27 @@ constexpr uint8_t Code[] = {
     0x24, 0x00, 0x00, 0x00, 0x00, 0x83, 0xf8, 0x01, 0x77, 0x1a, 0x8b, 0x4d,
     0xf4, 0x8b, 0x94, 0x81, 0x4c, 0x00, 0x01, 0x00, 0x01, 0xca, 0xff, 0xe2,
     0xb8, 0x0a, 0x00, 0x00, 0x00, 0xeb, 0x05, 0xb8, 0x14, 0x00, 0x00, 0x00,
-    0x8d, 0x65, 0xfc, 0x5b, 0x5d, 0xc3,
+    0x8d, 0x65, 0xfc, 0x5b, 0x5d, 0xc3, 0x8d, 0xb6, 0x00, 0x00, 0x00, 0x00,
+    0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x01, 0x77, 0x13, 0xff, 0x24, 0x85,
+    0x54, 0x00, 0x03, 0x00, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14,
+    0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3, 0x90, 0x8b, 0x44, 0x24, 0x04,
+    0x83, 0xf8, 0x01, 0x77, 0x13, 0xff, 0x24, 0x85, 0x10, 0x00, 0x02, 0x00,
+    0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,
+    0x31, 0xc0, 0xc3, 0x90, 0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x01, 0x77,
+    0x13, 0xff, 0x24, 0x85, 0x5c, 0x00, 0x03, 0x00, 0xb8, 0x0a, 0x00, 0x00,
+    0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3, 0x90,
+    0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x01, 0x77, 0x13, 0xff, 0x24, 0x85,
+    0x64, 0x00, 0x03, 0x00, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14,
+    0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3, 0x90, 0x8b, 0x44, 0x24, 0x04,
+    0x83, 0xf8, 0x01, 0x77, 0x13, 0xff, 0x24, 0x85, 0x6c, 0x00, 0x03, 0x00,
+    0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,
+    0x31, 0xc0, 0xc3, 0x90, 0x8b, 0x44, 0x24, 0x04, 0x83, 0xf8, 0x01, 0x77,
+    0x13, 0xff, 0x24, 0x85, 0x74, 0x00, 0x03, 0x00, 0xb8, 0x0a, 0x00, 0x00,
+    0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3,
 };
 constexpr uint8_t Data[] = {
-    0x44, 0x33, 0x22, 0x11, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x44, 0x33, 0x22, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x70, 0x05, 0x01, 0x00, 0x76, 0x05, 0x01, 0x00,
 };
 constexpr uint8_t Table[] = {
     0xc0, 0x02, 0xff, 0xff, 0xc6, 0x02, 0xff, 0xff, 0xcc, 0x02, 0xff, 0xff,
@@ -247,6 +275,10 @@ constexpr uint8_t Table[] = {
     0x36, 0x04, 0xff, 0xff, 0x63, 0x04, 0xff, 0xff, 0x66, 0x04, 0xff, 0xff,
     0x91, 0x04, 0xff, 0xff, 0x97, 0x04, 0xff, 0xff, 0xd0, 0x04, 0xff, 0xff,
     0xd7, 0x04, 0xff, 0xff, 0x28, 0x05, 0xff, 0xff, 0x2f, 0x05, 0xff, 0xff,
+    0x50, 0x05, 0x01, 0x00, 0x56, 0x05, 0x01, 0x00, 0x90, 0x05, 0x01, 0x00,
+    0x96, 0x05, 0x01, 0x00, 0xb0, 0x05, 0x01, 0x00, 0xb6, 0x05, 0x01, 0x00,
+    0xd0, 0x05, 0x01, 0x00, 0xd6, 0x05, 0x01, 0x00, 0xf0, 0x05, 0x01, 0x00,
+    0x00, 0x00, 0x02, 0x00,
 };
 
 constexpr va_t Text = 0x10000, DataAt = 0x20000, TableAt = 0x30000;
@@ -267,7 +299,13 @@ constexpr va_t AddOne = 0x10000, Calls = 0x10010, Pops = 0x10020,
                SwitchRestored = 0x10360, SwitchEscaped = 0x103b0,
                SwitchPassed = 0x10400, SwitchLoop = 0x10440,
                SwitchMoving = 0x10470, SwitchSometimes = 0x104a0,
-               SwitchUnplaced = 0x104f0;
+               SwitchUnplaced = 0x104f0, SwitchAbs = 0x10540,
+               SwitchAbsWritten = 0x10560, SwitchAbsNamed = 0x10580,
+               SwitchAbsMoved = 0x105a0, SwitchAbsTwice = 0x105c0,
+               SwitchAbsData = 0x105e0;
+/// The tables of the switch_abs functions that the loader relocates in the
+/// tests: named by a symbol, moved with the image, and both.
+constexpr va_t TableNamed = 0x3005c, TableMoved = 0x30064, TableTwice = 0x3006c;
 
 BinaryImage fixtureImage() {
   BinaryImage Image;
@@ -291,6 +329,20 @@ BinaryImage fixtureImage() {
   Image.recordImportStub(StubPow, 1);
   fasttest::bindImport(Image, "llabs", DataAt + 12);
   Image.recordImportStub(StubLlabs, 2);
+  // What the loader does to three of the tables of addresses: it binds an
+  // entry of one to a symbol, moves the entries of another with the image,
+  // and does both to an entry of the third.
+  const auto Relocate = [&](va_t At, uint32_t Type) {
+    RelocationEntry Entry;
+    Entry.Address = At;
+    Entry.Type = Type;
+    Image.Relocations.push_back(Entry);
+  };
+  Relocate(TableNamed, llvm::ELF::R_386_32);
+  Relocate(TableMoved, llvm::ELF::R_386_RELATIVE);
+  Relocate(TableMoved + 4, llvm::ELF::R_386_RELATIVE);
+  Relocate(TableTwice, llvm::ELF::R_386_RELATIVE);
+  Relocate(TableTwice, llvm::ELF::R_386_32);
   return Image;
 }
 
@@ -339,7 +391,13 @@ std::string decompile() {
                               {SwitchLoop, "switch_loop"},
                               {SwitchMoving, "switch_moving"},
                               {SwitchSometimes, "switch_sometimes"},
-                              {SwitchUnplaced, "switch_unplaced"}});
+                              {SwitchUnplaced, "switch_unplaced"},
+                              {SwitchAbs, "switch_abs"},
+                              {SwitchAbsWritten, "switch_abs_written"},
+                              {SwitchAbsNamed, "switch_abs_named"},
+                              {SwitchAbsMoved, "switch_abs_moved"},
+                              {SwitchAbsTwice, "switch_abs_twice"},
+                              {SwitchAbsData, "switch_abs_data"}});
 }
 
 // Arguments are read from the stack right above the address the call
@@ -718,6 +776,57 @@ TEST(FastX86, LeavesAJumpOutWhereItsLoopChangesTheRegister) {
   EXPECT_NE(Text.find(std::string("// switch_moving at 0x10470 is left "
                                   "out: the computed jump at 0x1048F: ") +
                       Unmatched),
+            std::string::npos)
+      << Text;
+}
+
+// Code linked for fixed addresses jumps through a table of the addresses
+// of its cases. The table is read where each entry lies in memory that is
+// read-only once the image is loaded and the loader writes nothing over
+// it: the file's bytes are the address.
+TEST(FastX86, ReadsAJumpTableOfAddresses) {
+  const std::string Function = functionText(decompile(), "switch_abs");
+  EXPECT_NE(Function.find("switch ("), std::string::npos) << Function;
+  for (const char *Case :
+       {"case 0:", "case 1:", "return 0xa;", "return 0x14;", "return 0;"})
+    EXPECT_NE(Function.find(Case), std::string::npos) << Case << "\n"
+                                                      << Function;
+}
+
+// So is one whose entries the loader moves with the image, each by a
+// relative relocation of its own: the loaded image holds the addresses.
+TEST(FastX86, ReadsAJumpTableOfAddressesTheLoaderMoves) {
+  const std::string Function = functionText(decompile(), "switch_abs_moved");
+  EXPECT_NE(Function.find("switch ("), std::string::npos) << Function;
+  for (const char *Case : {"case 0:", "case 1:", "return 0xa;", "return 0x14;"})
+    EXPECT_NE(Function.find(Case), std::string::npos) << Case << "\n"
+                                                      << Function;
+}
+
+// An entry the program can write, one the loader binds to a symbol, and
+// one that two relocations name are not known for good: the function is
+// left out, with the entry.
+TEST(FastX86, LeavesOutAJumpTableOfAddressesThatMayChange) {
+  const std::string Text = decompile();
+  for (const char *Left :
+       {"// switch_abs_written at 0x10560 is left out: the computed jump at "
+        "0x10569: an entry of its jump table at 0x20010 is not in memory "
+        "that is read-only once loaded",
+        "// switch_abs_named at 0x10580 is left out: the computed jump at "
+        "0x10589: an entry of its jump table at 0x3005C is not in memory "
+        "that is read-only once loaded",
+        "// switch_abs_twice at 0x105C0 is left out: the computed jump at "
+        "0x105C9: an entry of its jump table at 0x3006C is not in memory "
+        "that is read-only once loaded"})
+    EXPECT_NE(Text.find(Left), std::string::npos) << Left << "\n" << Text;
+}
+
+// An entry that is the address of something other than code is no case.
+TEST(FastX86, LeavesOutAJumpTableWithAnAddressOfData) {
+  const std::string Text = decompile();
+  EXPECT_NE(Text.find("// switch_abs_data at 0x105E0 is left out: the "
+                      "computed jump at 0x105E9: the entry of its jump table "
+                      "at 0x30078 is no address of code"),
             std::string::npos)
       << Text;
 }
