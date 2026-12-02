@@ -56,7 +56,7 @@ int warm_host_ticks(uint32_t ticks[CPU_STATE_MAX]) {
 
 // Keep the zombie until the caller reaps it. The exit timestamp then
 // separates child teardown from any delay waking the parent.
-int warm_wait_exit(int pid, uint64_t record[5]) {
+static int wait_exit_record(int pid, uint64_t record[5], uint64_t *io) {
   siginfo_t child;
   int result;
   do {
@@ -72,7 +72,19 @@ int warm_wait_exit(int pid, uint64_t record[5]) {
   record[1] = info.ri_proc_exit_abstime;
   record[2] = info.ri_user_time + info.ri_system_time;
   record[3] = info.ri_instructions;
+  if (io) {
+    io[0] = info.ri_diskio_bytesread;
+    io[1] = info.ri_pageins;
+  }
   return 0;
+}
+
+int warm_wait_exit(int pid, uint64_t record[5]) {
+  return wait_exit_record(pid, record, NULL);
+}
+
+int warm_wait_exit_with_io(int pid, uint64_t record[7]) {
+  return wait_exit_record(pid, record, record + 5);
 }
 
 #endif

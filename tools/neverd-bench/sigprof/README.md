@@ -135,8 +135,17 @@ least 85% in both windows and at least 90% during the measurements. Other
 rounds appear as `unclassified`. Compare the difference between the two P95s.
 The interval resamples rounds and consecutive pairs. To attribute the tail,
 rank complete launches by wall time and compare their component times on those
-same launches. The pre-main breakdown uses the kernel's process birth timestamp
-to separate time before the child exists from time spent reaching `main`.
+same launches. For the timestamp-only probe, the report also ranks launches by
+the child's kernel birth-to-exit time. Compare its `birth_to_main_ms`, `main_ms`
+and `teardown_ms` to locate excess time inside the process. The wall-time
+ranking also accounts for time before child birth and after exit while the
+parent waits to run. The two rankings can select different launches.
+
+The stock CLI's exit record includes process-wide disk bytes read and page-ins.
+The full-command P95 includes every timed launch. The `exit_reads` result also
+gives the P95 for matched pairs in which both commands read zero disk bytes.
+Entry counters on the marked executable cover process birth through entry to
+`main`.
 
 When background work occupies the measurement host, add `--quiet-wait 100`
 to wait for three consecutive
