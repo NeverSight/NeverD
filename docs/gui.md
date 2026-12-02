@@ -202,7 +202,10 @@ The workbench opens with the default desktop:
   and external symbols, with the current position; click or drag to navigate;
 - **Functions** on the left, paged from the worker so a million functions cost
   only their visible rows; import thunks and recognized library functions are
-  tinted;
+  tinted. Each row shows the icon of what it is in the first column, as the
+  rows of Names (a function, a library function, an import or thunk, data or
+  a string), Segments, Strings, Imports and Exports (an export, or an entry
+  point the loader names) do;
 - **NeverD View-A** in the center with **Hex View-1**, **Imports** and
   **Exports** as tabs, and the status line under the listing;
 - **Output** across the bottom, with a command line for expressions and

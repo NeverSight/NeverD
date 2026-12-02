@@ -23,6 +23,7 @@
 #include "FunctionEditDialog.h"
 #include "GraphView.h"
 #include "HexView.h"
+#include "Icons.h"
 #include "InstanceServer.h"
 #include "InteractionMetrics.h"
 #include "InterpreterRecoveryDialog.h"
@@ -18885,6 +18886,24 @@ private slots:
                                  list->model().addressAt(0).has_value(),
                              OpenTimeoutMs);
     QVERIFY(!list->model().index(0, 0).data().toString().isEmpty());
+    // A list of the program's objects shows each row's icon in its first
+    // column, as the Functions list does; a list of references does not.
+    QCOMPARE(!list->model()
+                  .index(0, 0)
+                  .data(Qt::DecorationRole)
+                  .value<QIcon>()
+                  .isNull(),
+             ChooserKind(kind) != ChooserKind::StringReferences);
+    // A first column of addresses starts wide enough for its icon and its
+    // whole text.
+    if (ChooserKind(kind) == ChooserKind::Strings ||
+        ChooserKind(kind) == ChooserKind::Imports) {
+      const QAbstractItemView *rows = list->table();
+      const int width = list->table()->header()->sectionSize(0);
+      QVERIFY2(width >= rows->sizeHintForColumn(0),
+               qPrintable(QStringLiteral("%1 < %2").arg(width).arg(
+                   rows->sizeHintForColumn(0))));
+    }
     QVERIFY(list->model().filter().isEmpty());
     bench.action(ActionId::FileClose)->trigger();
     QTRY_VERIFY_WITH_TIMEOUT(!bench.session.loaded(), OpenTimeoutMs);
@@ -18895,6 +18914,51 @@ private slots:
                                  list->model().addressAt(0).has_value(),
                              OpenTimeoutMs);
     QVERIFY(list->model().filter().isEmpty());
+  }
+
+  void aListRowShowsTheIconOfWhatItIs() {
+    // Each row of a list of the program's objects shows, in its first
+    // column, the icon of what the row says it is.
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    const auto shown = [&](ChooserKind kind, const QJsonArray &rows) {
+      ChooserModel model(bench.session, bench.window->addressSpace(), kind);
+      model.setLocalRows(rows);
+      QStringList keys;
+      for (int row = 0; row < model.rowCount(); ++row) {
+        keys.append(QString::number(model.index(row, 0)
+                                        .data(Qt::DecorationRole)
+                                        .value<QIcon>()
+                                        .cacheKey()));
+        // Only the first column shows an icon.
+        if (!model.index(row, 1).data(Qt::DecorationRole).isNull())
+          keys.append(QStringLiteral("an icon in the second column"));
+      }
+      return keys;
+    };
+    const auto keysOf = [](std::initializer_list<const char *> names) {
+      QStringList keys;
+      for (const char *name : names)
+        keys.append(QString::number(icon(QLatin1String(name)).cacheKey()));
+      return keys;
+    };
+    const auto named = [](const char *kind) {
+      return QJsonObject{{"name", QStringLiteral("x")},
+                         {"address", QStringLiteral("0x1000")},
+                         {"kind", QLatin1String(kind)}};
+    };
+    QCOMPARE(shown(ChooserKind::Names,
+                   {named("function"), named("library"), named("thunk"),
+                    named("import"), named("data"), named("string")}),
+             keysOf({"functions", "function_library", "imports", "imports",
+                     "data_item", "string_item"}));
+    QCOMPARE(shown(ChooserKind::Segments, {QJsonObject{{"name", ".text"}}}),
+             keysOf({"segment"}));
+    QCOMPARE(shown(ChooserKind::Strings, {QJsonObject{{"text", "s"}}}),
+             keysOf({"string_item"}));
+    QCOMPARE(shown(ChooserKind::Imports, {QJsonObject{{"name", "puts"}}}),
+             keysOf({"imports"}));
+    QCOMPARE(shown(ChooserKind::Exports, {named("export"), named("entry")}),
+             keysOf({"exports", "entry"}));
   }
 
   void jumpMatchesRetireWhenTheExpressionChanges() {

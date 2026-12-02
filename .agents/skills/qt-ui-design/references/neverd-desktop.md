@@ -198,6 +198,15 @@ judge each change in the real window.
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
   while Alt is held or a menu opened from the keyboard is showing
   (`WorkbenchStyle`), as on Windows and GNOME.
+- The lists of the program's objects show each row's icon in the first
+  column (`rowIconName` in `ChooserView.cpp`): Functions and Names by kind
+  (`functions`, `function_library`, `imports` for an import or thunk,
+  `data_item`, `string_item`), Segments `segment`, Strings `string_item`,
+  Imports `imports`, Exports `exports` or `entry` for an entry the loader
+  names. Cross references, search results, string references, computed
+  strings, bookmarks and patched bytes show none. On 2026-12-02 the user
+  found that Segments, Names and Strings looked poor without the icons
+  Functions has; Imports and Exports took them too, as the same kind of list.
 - The code views fold the includes and declarations (`PreludeRegion`) and an
   LLVM view's attributes and metadata (`EpilogueRegion`) from the gutter's
   triangle on their first line, as brace blocks fold (`CodeText::rebuildLines`

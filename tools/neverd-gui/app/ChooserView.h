@@ -63,6 +63,9 @@ public:
   const Column &column(int index) const { return columns_.at(index); }
   QString title() const;
   QString iconName() const;
+  /// Whether each row shows an icon in the first column, as a list of the
+  /// program's objects does.
+  bool showsRowIcons() const;
   bool filterable() const;
   void setFilter(const QString &filter);
   QString filter() const { return filter_; }

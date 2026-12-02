@@ -26,6 +26,7 @@
 #include <QLocale>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QStyle>
 #include <QTextBrowser>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -725,6 +726,48 @@ QString ChooserModel::display(const QJsonObject &row,
   return {};
 }
 
+namespace {
+/// The icon a row of a list of the program's objects shows in its first
+/// column: the object's own, by what the row says it is, as a function's
+/// row shows its library or thunk. Empty for a list of references, results
+/// or marks, whose rows are no objects of their own.
+QString rowIconName(ChooserKind kind, const QJsonObject &row) {
+  switch (kind) {
+  case ChooserKind::Functions:
+    return isLibrary(row)                ? QStringLiteral("function_library")
+           : row.value("thunk").toBool() ? QStringLiteral("imports")
+                                         : QStringLiteral("functions");
+  case ChooserKind::Names: {
+    const QString what = row.value("kind").toString();
+    return what == QLatin1String("library") ? QStringLiteral("function_library")
+           : what == QLatin1String("thunk") || what == QLatin1String("import")
+               ? QStringLiteral("imports")
+           : what == QLatin1String("function") ? QStringLiteral("functions")
+           : what == QLatin1String("string")   ? QStringLiteral("string_item")
+           : what == QLatin1String("data")     ? QStringLiteral("data_item")
+                                               : QStringLiteral("names");
+  }
+  case ChooserKind::Segments:
+    return QStringLiteral("segment");
+  case ChooserKind::Strings:
+    return QStringLiteral("string_item");
+  case ChooserKind::Imports:
+    return QStringLiteral("imports");
+  case ChooserKind::Exports:
+    // An entry the loader names, such as the program's own, is no export.
+    return row.value("kind").toString() == QLatin1String("export")
+               ? QStringLiteral("exports")
+               : QStringLiteral("entry");
+  default:
+    return {};
+  }
+}
+} // namespace
+
+bool ChooserModel::showsRowIcons() const {
+  return !rowIconName(kind_, {}).isEmpty();
+}
+
 QString ChooserModel::cachedDisplayText(int row, int column) const {
   if (!localRows_ &&
       !pages_.contains(row / ::neverd::limits::gui::kChooserViewPageSize))
@@ -759,11 +802,9 @@ QVariant ChooserModel::data(const QModelIndex &index, int role) const {
     }
     return {};
   case Qt::DecorationRole:
-    if (index.column() == 0 && kind_ == ChooserKind::Functions)
-      return icon(isLibrary(object) ? QStringLiteral("function_library")
-                  : object.value("thunk").toBool()
-                      ? QStringLiteral("imports")
-                      : QStringLiteral("functions"));
+    if (index.column() == 0)
+      if (const QString name = rowIconName(kind_, object); !name.isEmpty())
+        return icon(name);
     return {};
   case Qt::ForegroundRole:
     if (kind_ == ChooserKind::Functions && isLibrary(object))
@@ -965,11 +1006,19 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
             updateStatus();
           });
   // Each column but the last, which stretches, starts as wide as its
-  // format needs in the font it prints in.
+  // format needs in the font it prints in, and the first also as wide as
+  // the icon its rows show before the text.
   const int textDigit =
       table_->fontMetrics().horizontalAdvance(QLatin1Char('0'));
   const int codeDigit =
       QFontMetrics(codeColumnFont()).horizontalAdvance(QLatin1Char('0'));
+  const int iconRoom =
+      model_->showsRowIcons()
+          ? style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, table_) +
+                2 * (style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr,
+                                          table_) +
+                     1)
+          : 0;
   auto *header = table_->header();
   // Titles measure with the style sheet's padding.
   header->ensurePolished();
@@ -979,7 +1028,8 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     header->resizeSection(
         i, std::max(header->sectionSizeHint(i),
                     columnChars(format) *
-                        (codeFormat(format) ? codeDigit : textDigit)));
+                            (codeFormat(format) ? codeDigit : textDigit) +
+                        (i == 0 ? iconRoom : 0)));
   }
   keepTranslated(*this, [this] {
     filter_->setPlaceholderText(tr("Quick filter"));

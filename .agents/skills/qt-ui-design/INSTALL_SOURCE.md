@@ -73,4 +73,7 @@ the same gutter marker as the code's blocks, and its checklist item, came on
 click and had no way back with the mouse. The rule in section 1.7 that a tool button that is on, pressed or holding
 its menu open takes a neutral gray a step beyond the hover gray, and its
 checklist item, came on 2026-12-02 from the user's look at the pseudocode
-window's Fast toggle and Optimization menu in the selection blue.
+window's Fast toggle and Optimization menu in the selection blue. The rule in section 1.7 that every list of the program's objects shows
+each row's icon in its first column, and its checklist item, came on
+2026-12-02 from the user's look at Segments, Names and Strings beside
+Functions.
