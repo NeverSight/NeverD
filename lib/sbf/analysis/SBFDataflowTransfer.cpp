@@ -403,7 +403,7 @@ void applyRegisterTransfer(const MedInstruction &Instruction,
     if (Scratch)
       if (const auto Key = memoryAddress(Base, Instruction.Offset))
         State[Instruction.Dst] =
-            Scratch->readValues(*Key, Width / kBitsPerByte).singleton();
+            Scratch->loadValues(*Key, Width / kBitsPerByte).singleton();
     if (Address && Base.ValueKind != RegisterValue::Kind::StackAddress &&
         (Width == kBitsPerByte || Width == kHalfWordBitWidth ||
          Width == kWordBitWidth || Width == kDoubleWordBitWidth)) {

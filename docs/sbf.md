@@ -1171,7 +1171,11 @@ describe a valid translated frame cell. A literal address requires the ordinary
 scratch range, while a bounded frame coordinate must have a possible complete
 scratch window. Wrapped words and immutable-image reads through frame tags
 remain refused. Normalization retains the existing alias bounds and memory
-snapshot keys; it does not project away unread caller memory.
+snapshot keys; it does not project away unread caller memory. A full-width
+equality or inequality comparison can exclude a literal outside every possible
+translation of a bound automatic-frame address. The check uses the modular
+distance from the nominal coordinate to the literal and the VM's maximum depth
+translation.
 
 An exact cached specialization can also contain a recursive call cut by its
 earlier caller. When that non-self callee is no longer active, an opaque
@@ -1290,7 +1294,10 @@ that widens its destination uses the same path proof as a generic summary. The
 generic function body identifies the wrapper even when the specialized path
 uses only inline stores and does not reach its copy syscall. Schema 12 also
 follows inline loads/stores and counted loops through the
-canonical typed-memory transfer. The requested length remains bounded by the
+canonical typed-memory transfer. A specialized leaf with widened writes can
+also replay an inline loop from an immutable source to a captured destination.
+The completed instruction path supplies the caller's write intervals.
+The requested length remains bounded by the
 existing modeled-scratch limit. Every instruction, temporary state, write
 footprint and visited register snapshot consumes the existing work or retained
 memory budget; this creates no cached specialization. Direct nested transfer
@@ -1483,9 +1490,10 @@ or closes its target set; dynamic fallback is mandatory.
 Schema 13 introduced 1-, 2- and 4-byte scalar cells alongside full-width
 pointer/value cells. Narrow stores truncate literal bits. Schema 16 also preserves
 unsigned bounds when every value fits the stored width; a partial pointer store
-cannot establish a pointer fragment. Loads require an exact address and
-width: cells are neither assembled from adjacent stores nor sliced from larger
-stores. Complete copies preserve cell widths, and possibly overlapping writes
+cannot establish a pointer fragment. A scalar load reads an exact cell. For
+a 1-, 2- or 4-byte load it can also select little-endian bits from one intact
+wider cell on the same address anchor when every stored alternative is a
+literal. Complete copies preserve cell widths, and possibly overlapping writes
 invalidate them through the same typed-memory owner. Parameterized output fields
 carry these narrow numeric facts across calls. The existing 128-cell limit and all
 analysis budgets remain unchanged; the larger map keys consume the retained
@@ -1498,8 +1506,8 @@ tag/payload correlations between distinct return paths.
 Contextual input keys retain full-width cells. Incoming narrow cells are
 projected to unknown before specialization; they cannot consume the four slots
 merely because a caller left different byte values in unrelated memory.
-The callee can still read immutable image bytes and publish locally established
-narrow output fields. Narrow caller facts survive a call only after canonical
+A callee can read a packed flag from a retained full-width caller literal,
+read immutable image bytes and publish locally established narrow output fields. Narrow caller facts survive a call only after canonical
 may-write invalidation, then new output postconditions are applied. Unknown
 writes cannot restore a saved byte from an older invocation. The separate
 untyped descriptor byte buffer also remains projected out. Consuming caller

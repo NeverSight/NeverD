@@ -3304,7 +3304,9 @@ TEST(SBFCallXContexts, KeepsScratchFactsAcrossProvenBranchOutcomes) {
         Report->Contexts.begin(), Report->Contexts.end(), [&](const auto &C) {
           return C.CallXSlot == 9 && C.TargetSlot == Target;
         });
-    EXPECT_EQ(Proven, Variant == 0 || Variant == 2);
+    // Variant 4 returns the callee's automatic frame pointer. Every legal
+    // translation is nonzero, so the store at slot 6 cannot execute.
+    EXPECT_EQ(Proven, Variant == 0 || Variant == 2 || Variant == 4);
     EXPECT_EQ(Program->Low.Instructions[9].Call, CallKind::Indirect);
     auto Raw = executeRaw(*Program);
     ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
@@ -8140,6 +8142,111 @@ TEST(SBFCallXContexts, TaggedReturnsKeepTheCompleteAlternativeLimit) {
   }
 }
 
+TEST(SBFStoredRegisterMemory, LiteralSlicesRequireOneIntactScalar) {
+  const RegisterValue Frame{RegisterValue::Kind::StackAddress, kStackStart + 64,
+                            0};
+  const RegisterValue Captured{RegisterValue::Kind::SymbolicAddress, 0, -4};
+  const RegisterValue Absolute{RegisterValue::Kind::Constant, kHeapStart, 0};
+  const RegisterValue Word{RegisterValue::Kind::Constant, 0x8877665544332211,
+                           0};
+  for (const auto &Start : {Frame, Captured, Absolute}) {
+    for (unsigned StoredBytes : {2u, 4u, 8u}) {
+      SCOPED_TRACE(StoredBytes);
+      StoredRegisterMemory Memory;
+      Memory.writeValues(Start, Word, StoredBytes);
+      for (unsigned Bytes : {1u, 2u, 4u}) {
+        if (Bytes >= StoredBytes)
+          continue;
+        const uint64_t Mask = (uint64_t{1} << (8 * Bytes)) - 1;
+        for (unsigned Offset = 0; Offset + Bytes <= StoredBytes; ++Offset) {
+          const auto Address = *memoryAddress(Start, Offset);
+          const RegisterValue Expected{RegisterValue::Kind::Constant,
+                                       (Word.Value >> (8 * Offset)) & Mask, 0};
+          EXPECT_EQ(Memory.loadValues(Address, Bytes).singleton(), Expected);
+        }
+        EXPECT_TRUE(
+            Memory
+                .loadValues(*memoryAddress(Start, StoredBytes - Bytes + 1),
+                            Bytes)
+                .unknown());
+      }
+    }
+  }
+
+  StoredRegisterMemory Memory;
+  auto Alternatives = ProvenValueSet(Word);
+  Alternatives.join(
+      RegisterValue{RegisterValue::Kind::Constant, 0x9977665544332211, 0});
+  Memory.writeValues(Frame, Alternatives);
+  ProvenValueSet Expected(
+      RegisterValue{RegisterValue::Kind::Constant, 0x88, 0});
+  Expected.join(RegisterValue{RegisterValue::Kind::Constant, 0x99, 0});
+  EXPECT_EQ(Memory.loadValues(*memoryAddress(Frame, 7), 1), Expected);
+
+  Alternatives.join(Captured);
+  Memory.writeValues(Frame, Alternatives);
+  EXPECT_TRUE(Memory.loadValues(*memoryAddress(Frame, 4), 4).unknown());
+  Memory.writeValues(Frame,
+                     RegisterValue{RegisterValue::Kind::Constant, 11, 1});
+  EXPECT_TRUE(Memory.loadValues(Frame, 1).unknown());
+  Memory.writeValues(Frame, Word);
+  Memory.invalidate(*memoryAddress(Frame, 5), 1);
+  EXPECT_TRUE(Memory.loadValues(*memoryAddress(Frame, 4), 4).unknown());
+  Memory.writeValues(Frame, Word, 2);
+  Memory.writeValues(*memoryAddress(Frame, 2), Word, 2);
+  EXPECT_TRUE(Memory.loadValues(*memoryAddress(Frame, 1), 2).unknown());
+}
+
+TEST(SBFCallXContexts, PackedFlagsSelectTheMethodForEachCaller) {
+  constexpr size_t FirstCall = 4, SecondCall = 10, Helper = 13, Dispatch = 20;
+  constexpr size_t FirstMethod = 22, SecondMethod = 24;
+  std::vector<test::EncodedInstruction> Text{
+      encode(Opcode::MOV64_REG, 1, 10),
+      encode(Opcode::ADD64_IMM, 1, 0, 0, -16),
+      encode(Opcode::MOV64_REG, 6, 1),
+      encode(Opcode::ST_DW_IMM, 1, 0, 0, 32),
+      encode(Opcode::CALL_IMM, 0, 1, 0, Helper - FirstCall - 1),
+      encode(Opcode::MOV64_REG, 7, 0)};
+  const auto AppendLiteral = [&](unsigned Register, uint64_t Value) {
+    const auto Words = test::loadImm64(Register, Value);
+    Text.insert(Text.end(), Words.begin(), Words.end());
+  };
+  AppendLiteral(2, (uint64_t{1} << 32) | 32);
+  Text.push_back(encode(Opcode::MOV64_REG, 1, 6));
+  Text.push_back(encode(Opcode::ST_DW_REG, 1, 2));
+  Text.push_back(encode(Opcode::CALL_IMM, 0, 1, 0, Helper - SecondCall - 1));
+  Text.push_back(encode(Opcode::ADD64_REG, 0, 7));
+  Text.push_back(encode(Opcode::EXIT));
+
+  Text.push_back(encode(Opcode::LD_W_REG, 2, 1, 4));
+  Text.push_back(encode(Opcode::JNE64_IMM, 2, 0, 3, 0));
+  AppendLiteral(4, kBytecodeStart + FirstMethod * kInstructionSize);
+  Text.push_back(encode(Opcode::JA, 0, 0, 2));
+  AppendLiteral(4, kBytecodeStart + SecondMethod * kInstructionSize);
+  Text.push_back(encode(Opcode::CALL_REG, 4));
+  Text.push_back(encode(Opcode::EXIT));
+  Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 11));
+  Text.push_back(encode(Opcode::EXIT));
+  Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 23));
+  Text.push_back(encode(Opcode::EXIT));
+
+  auto Program = analyze(test::makeImage(Text, {}));
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+  auto Report = recoverCallXContexts(*Program);
+  ASSERT_TRUE(static_cast<bool>(Report)) << llvm::toString(Report.takeError());
+  std::map<size_t, std::set<size_t>> Targets;
+  for (const auto &Context : callerContexts(*Report))
+    if (Context.CallXSlot == Dispatch && Context.TargetSlot)
+      Targets[Context.CallerSlot].insert(*Context.TargetSlot);
+  EXPECT_EQ(Targets[FirstCall], std::set<size_t>{FirstMethod});
+  EXPECT_EQ(Targets[SecondCall], std::set<size_t>{SecondMethod});
+  auto Raw = executeRaw(*Program, {});
+  ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+  EXPECT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+  EXPECT_EQ(Raw->ReturnValue, 34u);
+}
+
 TEST(SBFStoredRegisterMemory, NarrowCopiesKeepWidthsAndRejectPointerFragments) {
   const RegisterValue Source{RegisterValue::Kind::StackAddress,
                              kStackStart + 32, 0};
@@ -11719,6 +11826,154 @@ TEST(SBFCallXContexts, BranchBoundsFollowExactCopiesAndLosslessTruncations) {
               return Step.Slot == (Expected == 42 ? TargetA : TargetB);
             }));
         }
+  }
+}
+
+TEST(SBFCallXContexts, FrameLiteralComparisonRequiresDisjointFullWidthValues) {
+  constexpr size_t Caller = 2, Helper = 4, Dispatch = 12, Equal = 14,
+                   Different = 16;
+  for (unsigned Mode : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Mode);
+    std::vector<test::EncodedInstruction> Text{
+        encode(Opcode::MOV64_REG, 1, 10),
+        encode(Opcode::ADD64_IMM, 1, 0, 0, -4096),
+        encode(Opcode::CALL_IMM, 0, 1, 0, Helper - Caller - 1),
+        encode(Opcode::EXIT)};
+    const auto Literal = [&](unsigned Register, uint64_t Value) {
+      const auto Words = test::loadImm64(Register, Value);
+      Text.insert(Text.end(), Words.begin(), Words.end());
+    };
+    Literal(3, Mode == 1 ? kStackStart : 0);
+    Text.push_back(
+        encode(Mode == 2 ? Opcode::JNE32_REG : Opcode::JNE64_REG, 1, 3, 3));
+    Literal(4, kBytecodeStart + Equal * kInstructionSize);
+    Text.push_back(encode(Opcode::JA, 0, 0, 2));
+    Literal(4, kBytecodeStart + Different * kInstructionSize);
+    Text.push_back(encode(Opcode::CALL_REG, 4));
+    Text.push_back(encode(Opcode::EXIT));
+    Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 17));
+    Text.push_back(encode(Opcode::EXIT));
+    Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 29));
+    Text.push_back(encode(Opcode::EXIT));
+    auto Program = analyze(test::makeImage(Text, {}));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Report = recoverCallXContexts(*Program);
+    ASSERT_TRUE(static_cast<bool>(Report))
+        << llvm::toString(Report.takeError());
+    bool OnlyDifferent = false;
+    for (const auto &Evidence : callerContexts(*Report))
+      if (Evidence.CallerSlot == Caller && Evidence.CallXSlot == Dispatch)
+        OnlyDifferent |= Evidence.TargetSlot == Different;
+    EXPECT_EQ(OnlyDifferent, Mode == 0);
+    auto Raw = executeRaw(*Program, {});
+    ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+    EXPECT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+    EXPECT_EQ(Raw->ReturnValue, Mode == 0 ? 29u : 17u);
+  }
+}
+
+TEST(SBFCallXContexts, InlineImageCopyRequiresASelectedReturningPath) {
+  for (bool UnknownBranch : {false, true}) {
+    SCOPED_TRACE(UnknownBranch);
+    std::vector<test::EncodedInstruction> Text;
+    const auto Literal = [&](unsigned Register, uint64_t Value) {
+      const size_t At = Text.size();
+      const auto Words = test::loadImm64(Register, Value);
+      Text.insert(Text.end(), Words.begin(), Words.end());
+      return At;
+    };
+    Literal(1, kInputStart);
+    const size_t GetBuffer = Text.size();
+    Text.push_back({});
+    const size_t SkipEmpty = Text.size();
+    Text.push_back({});
+    Text.push_back(encode(Opcode::MOV64_REG, 1, 0));
+    const size_t MethodLiteral = Literal(4, 0);
+    Text.push_back(encode(Opcode::ST_DW_REG, 10, 4, -8));
+    Literal(2, kRodataStartV3);
+    Text.push_back(encode(Opcode::MOV64_IMM, 3, 0, 0, 48));
+    const size_t CopyCall = Text.size();
+    Text.push_back({});
+    Text.push_back(encode(Opcode::LD_DW_REG, 6, 10, -8));
+    const size_t Dispatch = Text.size();
+    Text.push_back(encode(Opcode::CALL_REG, 6));
+    const size_t Done = Text.size();
+    Text.push_back(encode(Opcode::EXIT));
+
+    const size_t Buffer = Text.size();
+    Text.push_back(encode(Opcode::LD_DW_REG, 0, 1));
+    Literal(2, kHeapStart + 8);
+    Text.push_back(encode(Opcode::JGE64_REG, 0, 2, 1));
+    Text.push_back(encode(Opcode::MOV64_IMM, 0));
+    Text.push_back(encode(Opcode::EXIT));
+
+    const size_t Copy = Text.size();
+    std::optional<size_t> Check;
+    if (UnknownBranch) {
+      Literal(4, kInputStart + 8);
+      Text.push_back(encode(Opcode::LD_DW_REG, 4, 4));
+      Check = Text.size();
+      Text.push_back({});
+    }
+    Text.push_back(encode(Opcode::MOV64_IMM, 5));
+    const size_t Loop = Text.size();
+    Text.push_back(encode(Opcode::LD_DW_REG, 4, 2));
+    Text.push_back(encode(Opcode::ST_DW_REG, 1, 4));
+    Text.push_back(encode(Opcode::ADD64_IMM, 1, 0, 0, 8));
+    Text.push_back(encode(Opcode::ADD64_IMM, 2, 0, 0, 8));
+    Text.push_back(encode(Opcode::ADD64_IMM, 5, 0, 0, 8));
+    const size_t Back = Text.size();
+    Text.push_back(encode(Opcode::JLT64_REG, 5, 3, Loop - Back - 1));
+    const size_t Return = Text.size();
+    Text.push_back(encode(Opcode::MOV64_IMM, 0));
+    Text.push_back(encode(Opcode::EXIT));
+    const size_t Method = Text.size();
+    Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 42));
+    Text.push_back(encode(Opcode::EXIT));
+    Text[GetBuffer] = encode(Opcode::CALL_IMM, 0, 1, 0, Buffer - GetBuffer - 1);
+    Text[SkipEmpty] = encode(Opcode::JEQ64_IMM, 0, 0, Done - SkipEmpty - 1);
+    Text[CopyCall] = encode(Opcode::CALL_IMM, 0, 1, 0, Copy - CopyCall - 1);
+    if (Check)
+      Text[*Check] = encode(Opcode::JNE64_IMM, 4, 0, Return - *Check - 1);
+    const auto Function =
+        test::loadImm64(4, kBytecodeStart + Method * kInstructionSize);
+    std::copy(Function.begin(), Function.end(), Text.begin() + MethodLiteral);
+    auto Program = analyze(test::makeImage(Text, std::vector<uint8_t>(48, 7)));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Report = recoverCallXContexts(*Program);
+    ASSERT_TRUE(static_cast<bool>(Report))
+        << llvm::toString(Report.takeError());
+    const auto Root = llvm::find_if(Report->Summaries, [](const auto &Summary) {
+      return Summary.EntrySlot == 0 && !Summary.GeneralizedInputs;
+    });
+    ASSERT_NE(Root, Report->Summaries.end());
+    EXPECT_TRUE(llvm::any_of(Report->SummaryEdges, [&](const auto &Edge) {
+      return Edge.CallerSummaryID == Root->ID && Edge.CallerSlot == CopyCall &&
+             Edge.InstantiatedMemoryPathStores == (UnknownBranch ? 0u : 6u);
+    }));
+    EXPECT_EQ(llvm::any_of(Report->Contexts,
+                           [&](const auto &Evidence) {
+                             return Evidence.SummaryID == Root->ID &&
+                                    Evidence.CallXSlot == Dispatch &&
+                                    Evidence.TargetSlot == Method;
+                           }),
+              !UnknownBranch);
+    for (unsigned Skip : {0u, 1u}) {
+      ExecutionEnvironment Environment;
+      std::vector<uint8_t> Input(16);
+      llvm::support::endian::write64le(Input.data(), kHeapStart + 16);
+      llvm::support::endian::write64le(Input.data() + 8, Skip);
+      Environment.Memory.push_back(
+          {kInputStart, Input, false, "copy arguments"});
+      Environment.Memory.push_back(
+          {kHeapStart, std::vector<uint8_t>(128), true, "copy buffer"});
+      auto Raw = executeRaw(*Program, std::move(Environment));
+      ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+      EXPECT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+      EXPECT_EQ(Raw->ReturnValue, 42u);
+    }
   }
 }
 
