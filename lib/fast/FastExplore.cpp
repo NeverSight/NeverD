@@ -287,6 +287,7 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   // read before it. Named for its first user; it does nothing for other
   // targets.
   Dec.resetX86FpuState();
+  StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
 
   // The tables' handlers are reached by unwinding, which no instruction of
   // the function names.
@@ -449,9 +450,14 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const InstructionRelocations Relocations =
           instructionRelocations(Image, DI);
       try {
+        Insn.StackIn = StackTop;
         Dec.liftUnitToLow(Unit, Ops, Relocations.Addresses,
                           Relocations.Scalars);
+        if (UnfollowedBegin != UnfollowedEnd)
+          StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
+        Insn.StackOut = StackTop;
       } catch (const UnliftedInstruction &Failure) {
+        StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
         if (AfterCall && Following == 0) {
           Ops.resize(Insn.First);
           LeaveUnread(Failure.what());
@@ -563,6 +569,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
               Function.UsesUnfollowed |= Unfollowed(Op.Inputs[Input]);
           }
+          // A value of ten bytes is x87's, a floating value however it is
+          // moved.
+          if (Op.Output.Size == 10)
+            Function.Floating = true;
           switch (Op.Opcode) {
           case NdOp::BRANCH:
             Part.Leaves = Transfer::Jump;
@@ -646,6 +656,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             break;
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
+            Part.Intrinsic = 1;
             break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;

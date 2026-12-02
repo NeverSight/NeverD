@@ -38,6 +38,7 @@
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/X86/X86FPState.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/lift/X86/X86Regs.h"
 
 #include <optional>
 
@@ -46,9 +47,11 @@ using namespace neverd::fast;
 
 namespace {
 
-/// MXCSR as C's environment has it: every exception masked, rounding to the
-/// nearest.
+/// MXCSR and x87's control word as C's environment has them: every
+/// exception masked, rounding to the nearest; x87's in its 64-bit
+/// precision.
 constexpr uint64_t kPlainMXCSR = 0x1F80;
+constexpr uint64_t kPlainX87Control = 0x037F;
 
 /// The rounding of ROUNDSS and ROUNDSD's immediate: its low two bits, unless
 /// the third says MXCSR's mode, and no bits above, which would keep fewer
@@ -151,18 +154,52 @@ const LowOp *numericalState(llvm::ArrayRef<LowOp> Ops) {
 
 } // namespace
 
-bool neverd::fast::touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
-  // LDMXCSR and STMXCSR; the saves and restores of the whole floating
-  // state, MXCSR among it; and a read or write of MXCSR that is no part of
-  // a floating instruction's effect.
-  const bool Numerical = numericalState(Ops) != nullptr;
-  return llvm::any_of(Ops, [&](const LowOp &Op) {
+uint8_t neverd::fast::touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
+  // SSE's by LDMXCSR and STMXCSR, and by a read or write of MXCSR that is
+  // no part of a floating instruction's effect; x87's by a write of its
+  // control word, and the loads, saves and resets of its environment; and
+  // both by the saves and restores of the whole floating state.
+  // An x87 instruction that rounds by the control word reads it as part of
+  // its own effect; FNSTCW reads it for the program.
+  const auto X87Rounds = [&] {
+    return llvm::any_of(Ops, [](const LowOp &Op) {
+      if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
+          !Op.Inputs[0].isConst())
+        return false;
+      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      return Id == Intrinsic::X87LoadConstant ||
+             Id == Intrinsic::X87LoadPackedBCD ||
+             Id == Intrinsic::X87StorePackedBCD;
+    });
+  };
+  uint8_t Touched = 0;
+  for (const LowOp &Op : Ops) {
     if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
         !Op.Inputs[0].isConst())
-      return false;
+      continue;
     switch (static_cast<Intrinsic>(Op.Inputs[0].Offset)) {
     case Intrinsic::Ldmxcsr:
     case Intrinsic::Stmxcsr:
+      Touched |= X86SSEEnvironment;
+      break;
+    case Intrinsic::X86ReadMXCSR:
+    case Intrinsic::X86WriteMXCSR:
+      if (!numericalState(Ops))
+        Touched |= X86SSEEnvironment;
+      break;
+    case Intrinsic::X87ReadControl:
+      if (!X87Rounds())
+        Touched |= X87Environment;
+      break;
+    case Intrinsic::X87WriteControl:
+    case Intrinsic::X87Fninit:
+    case Intrinsic::X87Fldenv:
+    case Intrinsic::X87Fldenv16:
+    case Intrinsic::X87Fnstenv:
+    case Intrinsic::X87Frstor:
+    case Intrinsic::X87Fnsave:
+      Touched |= X87Environment;
+      break;
     case Intrinsic::Fxsave:
     case Intrinsic::Fxrstor:
     case Intrinsic::Fxsave64Mem:
@@ -179,28 +216,57 @@ bool neverd::fast::touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
     case Intrinsic::Xsaveopt64:
     case Intrinsic::Xrstor64:
     case Intrinsic::Xrstors64:
-      return true;
-    case Intrinsic::X86ReadMXCSR:
-    case Intrinsic::X86WriteMXCSR:
-      return !Numerical;
+      Touched |= X86SSEEnvironment | X87Environment;
+      break;
     default:
-      return false;
+      break;
     }
-  });
+  }
+  return Touched;
 }
 
 IntrinsicMeaning neverd::fast::readX86Intrinsic(ValueGraph &Values,
                                                 const IntrinsicUse &Use) {
   IntrinsicMeaning Meaning;
-  if (!Use.FloatingPlain)
-    return Meaning;
   const auto Id = static_cast<Intrinsic>(Use.Which);
+  // An environment the function reads or sets itself keeps its
+  // operations' intrinsics.
+  const bool X87Operation = Id == Intrinsic::X87ReadControl ||
+                            Id == Intrinsic::X87LoadConstant ||
+                            Id == Intrinsic::X87Wait;
+  if (Use.FloatingTouched & (X87Operation ? X87Environment : X86SSEEnvironment))
+    return Meaning;
   const Value Plain = Values.constant(kPlainMXCSR, 4);
   const auto Is = [&](Value V) {
     Meaning.Kind = IntrinsicMeaning::IsValue;
     Meaning.V = V;
     return Meaning;
   };
+  // x87's control word as C's environment has it, which a function that
+  // leaves it alone does not change; and the constants x87 loads that are
+  // the same under any rounding of it: one and zero.
+  if (Id == Intrinsic::X87ReadControl)
+    return Use.OutputBytes == 2 ? Is(Values.constant(kPlainX87Control, 2))
+                                : Meaning;
+  // A wait for x87's pending exceptions, of which there are none where
+  // every exception is masked.
+  if (Id == Intrinsic::X87Wait) {
+    Meaning.Kind = IntrinsicMeaning::IsNothing;
+    return Meaning;
+  }
+  if (Id == Intrinsic::X87LoadConstant) {
+    const std::optional<uint64_t> Selector =
+        Use.Operands.empty() ? std::nullopt
+                             : Values.asConstant(Use.Operands[0]);
+    if (!Selector || Use.OutputBytes != x86reg::FPURegSize)
+      return Meaning;
+    const uint64_t One = 0x3ff0000000000000, Zero = 0;
+    if (*Selector != 0 && *Selector != 6)
+      return Meaning;
+    return Is(
+        Values.operation(NdOp::FLOAT_FLOAT2FLOAT, x86reg::FPURegSize,
+                         Values.constant(*Selector == 0 ? One : Zero, 8)));
+  }
   // The MXCSR value an instruction read in is the one it gives back.
   if (Id == Intrinsic::X86ReadMXCSR) {
     const LowOp *State = numericalState(Use.InstructionOps);

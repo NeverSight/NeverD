@@ -300,6 +300,34 @@ assembly and path counts while emitting valid object bytes. Use dynamic
 instruction counts to identify extra work and target timing for a latency
 claim. [LLVM change and measurements](https://github.com/NeverSight/llvm-project/pull/21)
 
+### Adding state to a hot path
+
+Feature work pays here too. The fast route's x87 support (2026-12-02) first
+cost x86-64 about 3% and AArch64, which has no x87 code, about 1%. A
+same-base A/B and a sampler found these causes.
+
+- **A field on a per-instruction record is paid by every architecture.**
+  Four x87 fields took `ExploredInstruction` from 40 to 48 bytes, and the
+  walk copies and sorts one per instruction. Ten bits were needed, so three
+  bit-fields went into the struct's padding byte (the rebase moves the top
+  it names from along with the names, and keeps no shift), and a
+  `static_assert` now holds the size.
+- **Build a side result only once it is known to be wanted.** The slice of
+  a bitwise operation built both operands' slices and then checked whether
+  either was a number, so most of the work was thrown away.
+  `ValueGraph::operation`'s share went from 2.29% to 1.71%, below the base,
+  once the slices were built only where a side can be a number (a
+  constant, or a bitwise, shift, widening or part operation). The text is
+  identical.
+- **A fact in an entry block travels through every block.** A constant
+  given to each function's entry block is merged at every join and kept
+  wherever no block writes it. Give it only to the functions that can read
+  it.
+- **A cross-unit accessor called per instruction shows in a profile.** Two
+  calls per lifted instruction to read the decoder's x87 top took 0.16%.
+  The top changes only when an instruction lifts, so the walk carries it
+  and reads it once after each lift.
+
 ## 6. Prove the fast path exact
 
 - **Bound a non-monotone solve by the step that breaks it.** The module

@@ -221,6 +221,18 @@ Value BlockEvaluator::read(const NdVar &Var) {
   const unsigned Width = Registers.cellBytes(Cell);
   for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
     noteRead(Cell + K);
+  // A register of the register stack holds what the function pushed: not
+  // what it was entered with, nor what a call left unknown.
+  if (StackNamed && Cell >= Registers.StackCellBegin &&
+      Cell < Registers.StackCellEnd) {
+    const ValueNode &Held = Values.node(cell(Cell));
+    if ((Held.Kind == ValueKind::Entry && Held.B == Graph->Entry) ||
+        Held.Kind == ValueKind::Clobbered) {
+      fail(std::string("it reads ") + Registers.Unfollowed +
+           " where it pushed nothing, at " + hex(InstructionAt));
+      return NoValue;
+    }
+  }
   if (Within + Var.Size <= Width) {
     settle(Cell);
     CellState &S = Cells[Cell];
@@ -648,6 +660,7 @@ void BlockEvaluator::level(const LowOp &Op, Value &A, Value &B) {
 
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
+  InstructionAt = Insn.Address;
   const llvm::ArrayRef<LowOp> Ops =
       llvm::ArrayRef<LowOp>(Function->Ops).slice(Insn.First, Insn.Count);
   for (size_t Index = 0; Index < Ops.size(); ++Index) {
@@ -752,7 +765,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         Use.Which = Op.Inputs[0].Offset;
         Use.Operands = Read;
         Use.OutputBytes = Op.Output.Size;
-        Use.FloatingPlain = FloatingPlain;
+        Use.FloatingTouched = FloatingTouched;
         Use.InstructionOps = Ops;
         Use.Space = static_cast<uint8_t>(Op.MemoryAddressSpace);
         Use.Load = [](void *Context, Value Address, unsigned Bytes,
@@ -1089,6 +1102,12 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       EntryFacts[Registers.EntryAddress] = Values.constant(
           Function->Entry, Registers.cellBytes(Registers.EntryAddress),
           ValueGraph::IsAddress);
+    // A cell the model takes as a constant where the function starts, as
+    // C's floating environment has it, in a function that leaves that
+    // alone: it holds it until an instruction writes it.
+    if (ConstantCell != UINT32_MAX)
+      EntryFacts[ConstantCell] =
+          Values.constant(ConstantBits, Registers.cellBytes(ConstantCell));
   } else {
     Scratch.clear();
     bool First = true, Pending = false;
@@ -1461,13 +1480,22 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   TookOff.clear();
   // A function that reads or sets the floating environment sees what its
   // floating operations did to it, in their order.
-  FloatingPlain = true;
+  FloatingTouched = 0;
   if (Registers.TouchesFloatingEnvironment && F.Intrinsics)
     for (const ExploredInstruction &Insn : F.Instructions)
-      if (Registers.TouchesFloatingEnvironment(
-              llvm::ArrayRef<LowOp>(F.Ops).slice(Insn.First, Insn.Count))) {
-        FloatingPlain = false;
-        break;
+      if (Insn.Intrinsic)
+        FloatingTouched |= Registers.TouchesFloatingEnvironment(
+            llvm::ArrayRef<LowOp>(F.Ops).slice(Insn.First, Insn.Count));
+  // The constant is of the register stack's environment, which only a
+  // function that names a register of that stack reads: every block of
+  // another would carry it for nothing.
+  StackNamed = F.UsesUnfollowed;
+  ConstantCell = UINT32_MAX;
+  if (F.UsesUnfollowed)
+    for (const RegisterModel::EntryConstant &Known : Registers.EntryConstants)
+      if (!(FloatingTouched & Known.Environment)) {
+        ConstantCell = Known.Cell;
+        ConstantBits = Known.Bits;
       }
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump

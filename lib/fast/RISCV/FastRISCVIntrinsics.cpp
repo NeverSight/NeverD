@@ -64,7 +64,8 @@ bool signedInteger(FPValue V) { return V == FPValue::W || V == FPValue::L; }
 
 } // namespace
 
-bool neverd::fast::touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
+uint8_t
+neverd::fast::touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
   return llvm::any_of(Ops, [](const LowOp &Op) {
     return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
            Op.Inputs[0].isConst() &&
@@ -77,7 +78,7 @@ IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,
                                                   const IntrinsicUse &Use) {
   IntrinsicMeaning Meaning;
   if (static_cast<Intrinsic>(Use.Which) != Intrinsic::RISCVFloating ||
-      !Use.FloatingPlain || Use.Operands.empty())
+      Use.FloatingTouched || Use.Operands.empty())
     return Meaning;
   const std::optional<uint64_t> Selector = Values.asConstant(Use.Operands[0]);
   if (!Selector)

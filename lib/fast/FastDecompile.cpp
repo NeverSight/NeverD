@@ -99,6 +99,8 @@ struct Summary {
   /// call of it moves the stack pointer by what is not known. A function
   /// that jumps or runs into it is still taken to return for it.
   bool MovesStack = false;
+  /// It returns a value on the register stack.
+  bool ReturnsOnStack = false;
   /// The register cells below 64 its own operations write, and whether it
   /// makes a call whose callee is not one of Callees.
   uint64_t Writes = 0;
@@ -248,6 +250,9 @@ private:
   /// The last reading failed because a return found the stack pointer
   /// elsewhere than where the function started.
   bool MovedStack = false;
+  /// The function returns a value on the register stack, as its reading
+  /// of that stack found.
+  bool ReturnsOnStack = false;
   /// For returnsOnlyThroughItself: the blocks reached, and those whose
   /// successors are still to be reached.
   std::vector<uint8_t> Reached;
@@ -256,6 +261,7 @@ private:
 
 bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
   MovedStack = false;
+  ReturnsOnStack = false;
   // Code that only gives its caller the address it was called from, in a
   // register a call otherwise keeps: every call of it is read as that, and
   // as a function it would be written doing nothing.
@@ -277,13 +283,32 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
   Explorer.setEndingCalls(EndingCalls);
   Explorer.explore(Entry, Function);
   WalkFailed = !Function.Refusal.empty();
-  if (Function.Refusal.empty() && Function.UsesUnfollowed)
+  if (Function.Refusal.empty() && Function.UsesUnfollowed &&
+      !Registers.RebaseStack)
     Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
   // Read the function, say what its computed jumps are, read the code its
   // jump tables name, and again until nothing is new.
   CaseTargets.clear();
   for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
     Graph.build(Function, CaseTargets);
+    // A register stack's registers named in the order control reaches
+    // them, as they are read; and what it holds where the function leaves,
+    // which its calls change even where nothing else of it uses the stack.
+    if (Registers.RebaseStack) {
+      if (!Registers.RebaseStack(Function, Graph, &Facts, ReturnsOnStack,
+                                 Function.Refusal))
+        break;
+      Flow.setStackResult(Registers.StackResultsReturned
+                              ? static_cast<int8_t>(ReturnsOnStack)
+                              : -1);
+      if (ReturnsOnStack && !Registers.StackResultsReturned) {
+        Function.Refusal = std::string("it returns a value on ") +
+                           Registers.Unfollowed +
+                           ", which the text does "
+                           "not write";
+        break;
+      }
+    }
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal)) {
       MovedStack = Evaluator.movedStackPointer();
       // Nothing that was assumed for a computed jump was left: the
@@ -327,7 +352,8 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
       Explorer.setEndingCalls(EndingCalls);
       Explorer.explore(Entry, Function);
       WalkFailed = !Function.Refusal.empty();
-      if (Function.Refusal.empty() && Function.UsesUnfollowed)
+      if (Function.Refusal.empty() && Function.UsesUnfollowed &&
+          !Registers.RebaseStack)
         Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
       CaseTargets.clear();
       continue;
@@ -409,7 +435,8 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
     CaseTargets.swap(NewCases);
     Explorer.extend(Function, NewTargets);
     WalkFailed = !Function.Refusal.empty();
-    if (Function.Refusal.empty() && Function.UsesUnfollowed)
+    if (Function.Refusal.empty() && Function.UsesUnfollowed &&
+        !Registers.RebaseStack)
       Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
   }
   return false;
@@ -939,6 +966,7 @@ void Worker::stackEffect(Summary &Out, bool Read) const {
   // a routine that sets up its caller's frame does, takes off what is not
   // known from a call of it.
   Out.MovesStack = Registers.CalleesMayTakeArguments && !Read && MovedStack;
+  Out.ReturnsOnStack = ReturnsOnStack;
   // The computed jumps the reading found to leave the function: through an
   // import's slot, or to a destination it computes.
   if (Registers.CalleesMayTakeArguments && Read)
@@ -1304,6 +1332,20 @@ llvm::Error run(const BinaryImage &Image,
     }
     return Known;
   };
+  // Where a register stack carries floating results: the imports the
+  // catalog says return on it, through a slot or a stub.
+  if (Registers.CatalogReturnsOnStack)
+    for (const auto &[Address, Name] : Names.Imports)
+      if (const std::optional<libc::LibCArity> Arity = libc::libcArityForSymbol(
+              std::string_view(Name.data(), Name.size()), Variant);
+          Arity && Registers.CatalogReturnsOnStack(*Arity)) {
+        if (!IndexOf.count(Address) &&
+            std::binary_search(Names.ImportStubs.begin(),
+                               Names.ImportStubs.end(), Address))
+          Facts.StackResults.insert(Address);
+        else
+          Facts.SlotStackResults.insert(Address);
+      }
   for (const auto &[Address, Name] : Names.Imports)
     if (const std::optional<CalleeFacts> Known = Catalog(Name)) {
       Facts.Slots.try_emplace(Address, *Known);
@@ -1476,6 +1518,26 @@ llvm::Error run(const BinaryImage &Image,
           Facts.Pops[Entries[I]] = Now;
         Moved.push_back(Entries[I]);
       }
+    }
+    // Where a register stack carries floating results: what each function
+    // returns on it, as its reading showed.
+    if (Registers.RebaseStack) {
+      // And a stub of an import the image itself defines returns as the
+      // definition does.
+      const auto Set = [&](va_t Address, bool Now) {
+        if (Now == (Facts.StackResults.count(Address) != 0))
+          return;
+        if (Now)
+          Facts.StackResults.insert(Address);
+        else
+          Facts.StackResults.erase(Address);
+        Moved.push_back(Address);
+      };
+      for (size_t I = 0; I < Count; ++I)
+        Set(Entries[I], Summaries[I].ReturnsOnStack);
+      for (const auto &[Stub, Own] : StubsOfOwn)
+        Set(Stub, Summaries[Own].ReturnsOnStack);
+      llvm::sort(Moved);
     }
     Todo.clear();
     TodoWeight.clear();

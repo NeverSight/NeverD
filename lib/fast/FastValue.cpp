@@ -16,6 +16,7 @@
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 
+#include "llvm/ADT/bit.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <cassert>
@@ -278,14 +279,48 @@ Value ValueGraph::bytes(Value V, unsigned Offset, unsigned Size) {
       break;
     }
     // A bitwise operation of wide values, as of vector registers, is that
-    // operation of their bytes.
+    // operation of their bytes; so is one of narrower values where the
+    // bytes of one side are a constant, as a register's low byte written
+    // into its upper ones cleared: the operation of the bytes folds.
     case NdOp::INT_AND:
     case NdOp::INT_OR:
     case NdOp::INT_XOR:
       if (N.B != NoValue && Inner == N.Size && Nodes[N.B].Size == N.Size &&
-          N.Size > 8 && Size <= 8)
-        return operation(N.Opcode, Size, bytes(N.A, Offset, Size),
-                         bytes(N.B, Offset, Size));
+          Size <= 8) {
+        if (N.Size > 8)
+          return operation(N.Opcode, Size, bytes(N.A, Offset, Size),
+                           bytes(N.B, Offset, Size));
+        // Where a side's bytes are a number, the slice is the operation of
+        // the slices: a constant's are, and so may be those of a bitwise
+        // operation, a shift, a widening or a part of a value, which
+        // bytes() finds; a value read or passed in has none.
+        const auto MayBeNumber = [&](Value X) {
+          const ValueNode &M = Nodes[X];
+          if (M.Kind == ValueKind::Constant || M.Kind == ValueKind::Piece)
+            return true;
+          if (M.Kind != ValueKind::Operation)
+            return false;
+          switch (M.Opcode) {
+          case NdOp::INT_AND:
+          case NdOp::INT_OR:
+          case NdOp::INT_XOR:
+          case NdOp::INT_ZEXT:
+          case NdOp::INT_LEFT:
+          case NdOp::INT_RIGHT:
+          case NdOp::CONCAT:
+          case NdOp::SUBBYTES:
+            return true;
+          default:
+            return false;
+          }
+        };
+        if (MayBeNumber(N.A) || MayBeNumber(N.B)) {
+          const Value Right = bytes(N.B, Offset, Size);
+          const Value Left = bytes(N.A, Offset, Size);
+          if (isConstant(Left) || isConstant(Right))
+            return operation(N.Opcode, Size, Left, Right);
+        }
+      }
       break;
     default:
       break;
@@ -407,6 +442,14 @@ Value ValueGraph::truthBit(Value V, unsigned Bit, unsigned Depth) {
     return constant(Bit < 64 ? (constantBits(V) >> Bit) & 1 : 0, 1);
   if (N.Size == 1 && isTruthValue(N))
     return Bit == 0 ? V : constant(0, 1);
+  // Bytes written over part of a value: the bit is of the bytes written
+  // where it lies among them, and of the value written over elsewhere.
+  if (Depth != 0 && N.Kind == ValueKind::Piece) {
+    const unsigned First = N.C * 8u, Width = Nodes[N.B].Size * 8u;
+    return Bit >= First && Bit < First + Width
+               ? truthBit(N.B, Bit - First, Depth - 1)
+               : truthBit(N.A, Bit, Depth - 1);
+  }
   if (Depth == 0 || N.Kind != ValueKind::Operation)
     return NoValue;
   const auto Shift = [&]() -> std::optional<uint64_t> {
@@ -446,6 +489,20 @@ Value ValueGraph::truthBit(Value V, unsigned Bit, unsigned Depth) {
   case NdOp::INT_XOR: {
     if (N.B == NoValue)
       return NoValue;
+    // A constant, which the graph keeps second, decides its bit or passes
+    // the other's on: a one decides an OR whatever the other bit is, a zero
+    // an AND, and a one of an XOR negates.
+    if (const std::optional<uint64_t> Mask = asConstant(N.B)) {
+      const uint64_t Known = Bit < 64 ? (*Mask >> Bit) & 1 : 0;
+      if (N.Opcode == NdOp::INT_OR && Known)
+        return constant(1, 1);
+      if (N.Opcode == NdOp::INT_AND && !Known)
+        return constant(0, 1);
+      const Value Other = truthBit(N.A, Bit, Depth - 1);
+      if (Other == NoValue || N.Opcode != NdOp::INT_XOR || !Known)
+        return Other;
+      return operation(NdOp::BOOL_NOT, 1, Other);
+    }
     const Value Left = truthBit(N.A, Bit, Depth - 1);
     if (Left == NoValue)
       return NoValue;
@@ -647,12 +704,31 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
   case NdOp::COPY:
     return ASize == Size ? A : Generic();
 
-  // Floating equality and inequality do not care which value comes first:
-  // the lower one does, so that both spellings are one value.
   case NdOp::FLOAT_EQUAL:
   case NdOp::FLOAT_NOTEQUAL:
-    if (B != NoValue && B < A)
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+    if (B == NoValue)
+      break;
+    // Two values widened from one format compare as they do: widening
+    // keeps every value of it.
+    if (isOperation(A, NdOp::FLOAT_FLOAT2FLOAT) &&
+        isOperation(B, NdOp::FLOAT_FLOAT2FLOAT)) {
+      const Value X = Nodes[A].A, Y = Nodes[B].A;
+      if (X != NoValue && Y != NoValue && Nodes[X].Size == Nodes[Y].Size &&
+          Nodes[X].Size < ASize)
+        return operation(Opcode, Size, X, Y);
+    }
+    // Equality and inequality do not care which value comes first: the
+    // lower one does, so that both spellings are one value.
+    if ((Opcode == NdOp::FLOAT_EQUAL || Opcode == NdOp::FLOAT_NOTEQUAL) &&
+        B < A)
       return operation(Opcode, Size, B, A);
+    break;
+  case NdOp::FLOAT_ISNAN:
+    if (isOperation(A, NdOp::FLOAT_FLOAT2FLOAT) && Nodes[A].A != NoValue &&
+        Nodes[Nodes[A].A].Size < ASize)
+      return operation(Opcode, Size, Nodes[A].A);
     break;
 
   case NdOp::INT_ADD:
@@ -731,6 +807,16 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
     if (KB && !KA) {
       if (*KB == 0)
         return Opcode == NdOp::INT_AND ? B : A;
+      // Two numbers of one operation make one: x & c & d is x & (c & d).
+      if (isOperation(A, Opcode) && Nodes[A].B != NoValue &&
+          Nodes[B].Aux == NotAddress)
+        if (const std::optional<uint64_t> Inner = asConstant(Nodes[A].B);
+            Inner && Nodes[Nodes[A].B].Aux == NotAddress) {
+          const uint64_t Merged = Opcode == NdOp::INT_AND  ? *Inner & *KB
+                                  : Opcode == NdOp::INT_OR ? *Inner | *KB
+                                                           : *Inner ^ *KB;
+          return operation(Opcode, Size, Nodes[A].A, constant(Merged, Size));
+        }
       // The lowest bit of a word made of truth values, as machines take
       // one flag out of a word of them, is that flag.
       if (Opcode == NdOp::INT_AND && *KB == 1)
@@ -893,6 +979,31 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       return operation(Opcode, Size, B, A);
     if (A == B)
       return constant(Equal ? 1 : 0, 1);
+    // The bits a mask keeps of a word of truth values against a constant:
+    // equal where each kept bit is as the constant has it.
+    if (KB && !KA && isOperation(A, NdOp::INT_AND) && ASize <= 8)
+      if (const std::optional<uint64_t> Mask = asConstant(Nodes[A].B);
+          Mask && *Mask &&
+          llvm::popcount(*Mask) <= int(limits::kMaxTruthBits)) {
+        if (*KB & ~*Mask)
+          return constant(Equal ? 0 : 1, 1);
+        Value All = constant(1, 1);
+        bool Known = true;
+        for (unsigned Bit = 0; Bit < ASize * 8u && Known; ++Bit) {
+          if (!((*Mask >> Bit) & 1))
+            continue;
+          Value Truth = truthBit(Nodes[A].A, Bit, limits::kMaxTruthBitDepth);
+          if (Truth == NoValue) {
+            Known = false;
+            break;
+          }
+          if (!((*KB >> Bit) & 1))
+            Truth = operation(NdOp::BOOL_NOT, 1, Truth);
+          All = operation(NdOp::BOOL_AND, 1, All, Truth);
+        }
+        if (Known)
+          return Equal ? All : operation(NdOp::BOOL_NOT, 1, All);
+      }
     // Two truth values made of floating comparisons of one pair: equal for
     // the outcomes both or neither hold for.
     if (!KA && !KB && ASize == 1) {

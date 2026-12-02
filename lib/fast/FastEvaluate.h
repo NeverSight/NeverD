@@ -528,9 +528,19 @@ private:
   /// the function's own returns, joins and loops.
   llvm::DenseMap<va_t, int32_t> TookOff;
   bool MovedStackPointer = false;
-  /// The function leaves the floating environment alone
+  /// The floating environments the function reads or sets itself
   /// (RegisterModel::TouchesFloatingEnvironment).
-  bool FloatingPlain = true;
+  uint8_t FloatingTouched = 0;
+  /// The cell the model takes as a constant where the function starts, in
+  /// a function that leaves its environment alone, and its bits; UINT32_MAX
+  /// where there is none.
+  uint32_t ConstantCell = UINT32_MAX;
+  uint64_t ConstantBits = 0;
+  /// The function names a register of the unfollowed range, which a read
+  /// of a register stack's cell is checked against.
+  bool StackNamed = false;
+  /// The instruction being read.
+  va_t InstructionAt = 0;
   /// Records that the stack addresses \p A and \p B are one address: what
   /// the calls of unknown effect they were made after took off makes up
   /// for the distance between their offsets.

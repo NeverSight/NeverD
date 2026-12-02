@@ -117,8 +117,16 @@ public:
   /// instruction wrote and nothing read since, and no path left the like
   /// in the integer one: a register written to be read again was a place
   /// to work in.
+  /// Where a register stack carries the floating result, its reading says
+  /// which: the result is there where the function leaves with the stack
+  /// holding a value, and nowhere else.
   bool returnsInteger(const Statement &S) const;
   bool returnsFloat(const Statement &S) const;
+  /// Where the floating result cell is a register stack's: whether the
+  /// function leaves with that stack holding a value (1) or empty (0), as
+  /// the stack's reading found; -1 where nothing says.
+  void setStackResult(int8_t Holds) { StackResult = Holds; }
+  bool returnsOnStack() const { return StackResult == 1; }
 
   /// The argument positions, numbered as a statement's ArgumentsWritten
   /// numbers them, whose cells the transfer \p S reads. Where the callee's
@@ -222,6 +230,7 @@ private:
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
 
   const RegisterModel &Registers;
+  int8_t StackResult = -1;
   const ValueGraph &Values;
   const CallFacts *Facts = nullptr;
   /// The block the function starts at, and whether what each block reads

@@ -16161,7 +16161,8 @@ through stubs the loader knows: of a routine the catalog counts the
 arguments of, of one a call shows more words for than it has arguments, and
 of one with floating arguments; a jump table found by the register that
 holds the image's table of addresses; x87 code that only a jump table
-leads to, left out for it; a jump table read by a constant the function
+leads to, read with its registers named in the order control reaches them;
+a jump table read by a constant the function
 keeps in a frame slot, and the same function left out where another value
 is stored to the slot, where the address of a word below it is passed on,
 where the slot is a word a call is passed, where it is not stored on every
@@ -16184,7 +16185,7 @@ and the functions left out where nothing places the stack pointer after
 such a call, as a jump or a run into another function's entry does not,
 where the calls would have to take off less than nothing, and where a call
 reaches a routine that returns with the stack pointer moved.
-`FastFloatTests.cpp` covers floating code on small images of three
+`FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add and a conversion that rounds toward zero read as C's
 operations; GCC's floor of a double read as `__builtin_copysign` of the
@@ -16200,8 +16201,22 @@ out as any save is. On x86-64: SSE arithmetic, the maximum, conversions
 from and to integers, an addition of a number in memory the image never
 changes, a load of an infinity and a negation by a mask in such memory read
 as C's operations; the flags of a comparison read by `seta`, by a jump and
-by `setnp` with a conditional move written as one comparison each; and the
-floating instructions of a function that stores MXCSR kept as intrinsics.
+by `setnp` with a conditional move written as one comparison each; the
+floating instructions of a function that stores MXCSR kept as intrinsics;
+and a function that returns a long double on the x87 stack left out. On
+32-bit x86: x87 arithmetic on long doubles and a whole number loaded as its
+literal; registers named in the order control reaches them where the path
+lifted first traps with a value left on the stack; what a call leaves on
+the stack returned, by the catalog, by the callee's own reading and, of a
+call nothing is known of, by what follows it in its block and past it,
+where a path ends at the next call; comparisons read through the status
+word by SAHF and by a mask, and through FUCOMIP; FISTP rounding to the
+nearest even, past a branch too, and toward zero after GCC's OR of the
+control word's high byte; a control word the function reads itself kept,
+and a wait kept where it sets one; and the functions left out where a
+register the stack does not hold is read, where paths meet or returns
+leave with different counts, where the function leaves with two values or
+calls with one, and where it uses the MMX registers.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests

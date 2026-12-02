@@ -153,6 +153,8 @@ FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
               llvm::StringRef(Name).lower() + "_" + std::to_string(Part);
       }
     }
+  for (const auto &[Cell, Name] : Registers.CellNames)
+    CellNames[Cell] = Name;
 }
 
 void FunctionPrinter::indent() { Out->append(4 * Level, ' '); }
@@ -393,10 +395,55 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
   if (Space == 0 && Values.isStack(Address) && TempOf[Address] == 0) {
     const int64_t Offset = Values.stackOffset(Address);
     const auto Slot = SlotBytes.find(Offset);
-    // A slot is declared an integer: a floating access goes through a
-    // pointer of its type.
-    const bool Whole =
-        Slot != SlotBytes.end() && Slot->second.Bytes == Size && !Float;
+    // Bytes of an array of slots that overlap.
+    if (Slot != SlotBytes.end() && Slot->second.Array) {
+      const uint64_t Into =
+          static_cast<uint64_t>(Offset - Slot->second.Container);
+      if (Size == 1 && !Float) {
+        slot(Slot->second.Container);
+        Out->push_back('[');
+        decimal(Into);
+        Out->push_back(']');
+        return typed(Size, PrecPrimary);
+      }
+      Out->append("*(");
+      Type();
+      Out->append(" *)&");
+      slot(Slot->second.Container);
+      Out->push_back('[');
+      decimal(Into);
+      Out->push_back(']');
+      return typed(Size, PrecUnary);
+    }
+    // Part of a wider slot: an element of it as an array of this type, or
+    // these bytes of it.
+    if (Slot != SlotBytes.end() && Slot->second.Inside) {
+      const int64_t Container = Slot->second.Container;
+      const uint64_t Into = static_cast<uint64_t>(Offset - Container);
+      if (Into % Size == 0) {
+        Out->append("((");
+        Type();
+        Out->append(" *)&");
+        slot(Container);
+        Out->append(")[");
+        decimal(Into / Size);
+        Out->push_back(']');
+        return typed(Size, PrecPrimary);
+      }
+      Out->append("*(");
+      Type();
+      Out->append(" *)((uint8_t *)&");
+      slot(Container);
+      Out->append(" + ");
+      decimal(Into);
+      Out->push_back(')');
+      return typed(Size, PrecUnary);
+    }
+    // A slot is declared an integer, but one of ten bytes, which is x87's
+    // long double: another floating access goes through a pointer of its
+    // type.
+    const bool Whole = Slot != SlotBytes.end() && Slot->second.Bytes == Size &&
+                       (Size == 10 ? Float == 10 : !Float);
     if (!Whole) {
       Out->append("*(");
       Type();
@@ -627,8 +674,32 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   case ValueKind::Constant:
     return constant(N, Parent == PrecLowest);
   case ValueKind::Stack: {
+    const int64_t Offset = Values.stackOffset(V);
+    const auto Slot = SlotBytes.find(Offset);
+    if (Slot != SlotBytes.end() && Slot->second.Array) {
+      // The address of bytes of an array of slots that overlap.
+      Out->push_back('&');
+      slot(Slot->second.Container);
+      Out->push_back('[');
+      decimal(static_cast<uint64_t>(Offset - Slot->second.Container));
+      Out->push_back(']');
+      return typed(N.Size, PrecUnary);
+    }
+    if (Slot != SlotBytes.end() && Slot->second.Inside) {
+      // The address of part of a wider slot: its bytes from that one's.
+      const bool Wrapped = PrecAdditive < Parent;
+      if (Wrapped)
+        Out->push_back('(');
+      Out->append("(uint8_t *)&");
+      slot(Slot->second.Container);
+      Out->append(" + ");
+      decimal(static_cast<uint64_t>(Offset - Slot->second.Container));
+      if (Wrapped)
+        Out->push_back(')');
+      return typed(N.Size, Wrapped ? PrecPrimary : PrecAdditive);
+    }
     Out->push_back('&');
-    slot(Values.stackOffset(V));
+    slot(Offset);
     return typed(N.Size, PrecUnary);
   }
   case ValueKind::Entry:
@@ -1107,12 +1178,18 @@ void FunctionPrinter::floatTypes() {
   CellNamed.clear();
   Parameters.clear();
   // A function whose walk lifted no floating operation, and none of whose
-  // intrinsics was read as plain operations, has none.
-  bool Any = false;
-  if (!Function->Floating && !Body->ReadIntrinsics)
+  // intrinsics was read as plain operations, has none, unless it returns
+  // a value of a register stack that holds floating values only.
+  bool Any = Flow->returnsOnStack();
+  if (!Function->Floating && !Body->ReadIntrinsics && !Any)
     return;
   for (Value V = 1; V < Nodes && !Any; ++V) {
     const ValueNode &N = Values.node(V);
+    // A value of ten bytes, x87's, is a long double however it is moved.
+    if (N.Size == 10) {
+      Any = true;
+      break;
+    }
     if (N.Kind != ValueKind::Operation)
       continue;
     Value X = NoValue, Y = NoValue;
@@ -1304,6 +1381,9 @@ void FunctionPrinter::floatTypes() {
       continue;
     if (FloatOf[V])
       State[V] = FloatOf[V];
+    // x87's extended format is the only value of ten bytes there is.
+    else if (N.Size == 10 && HoldsBits(N))
+      State[V] = 10;
     else if (!HoldsBits(N) || IntegerUse[V])
       State[V] = 1;
     else
@@ -1401,6 +1481,38 @@ void FunctionPrinter::floatTypes() {
     if (N.Kind == ValueKind::Entry && N.A < CellFloat.size())
       FloatOf[V] = CellFloat[N.A] == N.Size ? CellFloat[N.A] : 0;
   }
+}
+
+std::optional<std::string> FunctionPrinter::wholeLiteral(Value V,
+                                                         unsigned Bytes) {
+  const ValueNode &N = Values.node(V);
+  std::optional<uint64_t> Bits;
+  if (N.Kind == ValueKind::Constant && N.Aux != ValueGraph::IsAddress)
+    Bits = Values.constantBits(V);
+  else if (N.Kind == ValueKind::Load)
+    Bits = fixedBits(V);
+  if (!Bits || (N.Size != 4 && N.Size != 8))
+    return std::nullopt;
+  double Number = 0;
+  if (N.Size == 4) {
+    const uint32_t Narrow = static_cast<uint32_t>(*Bits);
+    float Single = 0;
+    std::memcpy(&Single, &Narrow, sizeof Single);
+    Number = Single;
+  } else {
+    std::memcpy(&Number, &*Bits, sizeof Number);
+  }
+  // Every whole number below 2^53 has a decimal of at most sixteen digits
+  // that is exactly it.
+  if (!std::isfinite(Number) || Number != std::trunc(Number) ||
+      std::fabs(Number) >= 0x1p53)
+    return std::nullopt;
+  char Text[32] = {};
+  std::snprintf(Text, sizeof Text, "%.17g", Number);
+  std::string Spelled(Text);
+  Spelled.append(".0");
+  Spelled.append(Bytes == 4 ? "f" : Bytes == 8 ? "" : "L");
+  return Spelled;
 }
 
 FunctionPrinter::Shown
@@ -1753,6 +1865,20 @@ FunctionPrinter::Shown FunctionPrinter::floatBody(Value V, unsigned Parent) {
   case NdOp::FLOAT_FLOAT2FLOAT:
   case NdOp::FLOAT_INT2FLOAT:
   case NdOp::FLOAT_UINT2FLOAT: {
+    // A whole number widened is the wider type's literal of it, which
+    // spells it as exactly.
+    if (N.Opcode == NdOp::FLOAT_FLOAT2FLOAT && Values.node(N.A).Size < Bytes)
+      if (const std::optional<std::string> Whole = wholeLiteral(N.A, Bytes)) {
+        const bool Negative = (*Whole)[0] == '-';
+        const bool Wrapped = Negative && PrecUnary < Parent;
+        if (Wrapped)
+          Out->push_back('(');
+        Out->append(*Whole);
+        if (Wrapped)
+          Out->push_back(')');
+        T.Prec = Negative && !Wrapped ? PrecUnary : PrecPrimary;
+        return T;
+      }
     const bool Wrapped = PrecUnary < Parent;
     if (Wrapped)
       Out->push_back('(');
@@ -2007,7 +2133,11 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
   };
   auto Assign = [&](unsigned Size) {
     if (ResultTemp[0]) {
-      type(Size ? Size : 8);
+      // Ten bytes are x87's: a long double.
+      if (isFloatFormat(Size) && Size == 10)
+        Out->append(floatTypeName(Size));
+      else
+        type(Size ? Size : 8);
       Out->push_back(' ');
       temp(ResultTemp[0]);
       Out->append(" = ");
@@ -2080,7 +2210,10 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
       if (!First)
         Out->append(", ");
       First = false;
-      operand(V, PrecLowest, Need::Number);
+      if (Values.node(V).Size == 10)
+        floatValue(V, PrecLowest, 10);
+      else
+        operand(V, PrecLowest, Need::Number);
     }
     Out->append(");\n");
     Others();
@@ -3431,6 +3564,47 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   for (const Statement &S : B.Statements)
     if (S.Kind == StatementKind::Store && S.Space == 0)
       Slot(S.A, S.Size);
+  // Slots of the frame that overlap are one thing the text names once: a
+  // slot inside a wider one that starts where they do, as a word of a
+  // double stored whole and passed on as words, is part of that one; slots
+  // that overlap otherwise, as a frame's words used for one call's
+  // arguments and another's, are bytes of one array.
+  {
+    llvm::SmallVector<int64_t, 32> Offsets;
+    for (const auto &[Offset, Use] : SlotBytes)
+      if (Offset < 0)
+        Offsets.push_back(Offset);
+    llvm::sort(Offsets);
+    size_t First = 0;
+    int64_t End = INT64_MIN;
+    const auto Close = [&](size_t Last) {
+      if (Last - First < 2)
+        return;
+      const int64_t Start = Offsets[First];
+      SlotUse &Head = SlotBytes.find(Start)->second;
+      const bool Holds = Start + Head.Widest == End;
+      if (!Holds)
+        Head.Span = static_cast<uint32_t>(End - Start);
+      for (size_t K = First; K != Last; ++K) {
+        SlotUse &Use = SlotBytes.find(Offsets[K])->second;
+        Use.Container = Start;
+        Use.Inside = Holds && K != First;
+        Use.Array = !Holds;
+      }
+    };
+    for (size_t K = 0; K != Offsets.size(); ++K) {
+      const int64_t Offset = Offsets[K];
+      const int64_t Ends = Offset + SlotBytes.find(Offset)->second.Widest;
+      if (Offset >= End) {
+        Close(K);
+        First = K;
+        End = Ends;
+      } else {
+        End = std::max(End, Ends);
+      }
+    }
+    Close(Offsets.size());
+  }
 
   findSaves();
   findProtector();
@@ -3558,7 +3732,8 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // read and written at, lowest first, before the statements.
   Declared.clear();
   for (const auto &[Offset, Use] : SlotBytes)
-    if (Use.Named && Offset < 0)
+    if (Use.Named && Offset < 0 && !Use.Inside &&
+        (!Use.Array || Use.Container == Offset))
       Declared.emplace_back(Offset, Use.Widest);
   // And the registers it names that hold floating values, but those it
   // takes as parameters.
@@ -3580,7 +3755,19 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   }
   for (const auto &[Offset, Bytes] : Declared) {
     Text.append("    ");
-    type(Bytes);
+    // An array of slots that overlap: its bytes.
+    if (const uint32_t Span = SlotBytes.find(Offset)->second.Span) {
+      Text.append("uint8_t ");
+      slot(Offset);
+      Text.push_back('[');
+      decimal(Span);
+      Text.append("];\n");
+      continue;
+    }
+    if (Bytes == 10 && SlotBytes.find(Offset)->second.Bytes == 10)
+      Text.append(floatTypeName(10));
+    else
+      type(Bytes);
     Text.push_back(' ');
     slot(Offset);
     Text.append(";\n");

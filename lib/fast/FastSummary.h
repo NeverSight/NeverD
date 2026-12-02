@@ -19,6 +19,7 @@
 #include "neverd/Common.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 
 #include <cstdint>
 
@@ -82,6 +83,11 @@ struct CallFacts {
   /// off is not known where the platform's callees may take arguments off,
   /// and is nothing elsewhere.
   llvm::DenseMap<va_t, int> SlotPops;
+  /// Where a register stack carries floating results, as x87's does: the
+  /// functions and stubs, by address, and the slots imports are bound to,
+  /// whose calls leave a value pushed on it.
+  llvm::DenseSet<va_t> StackResults;
+  llvm::DenseSet<va_t> SlotStackResults;
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.

@@ -67,10 +67,18 @@ inline constexpr unsigned kMaxEvaluationRestarts = 80;
 /// unknown effect on the stack pointer took off. Each time finds at least
 /// one more; most functions need one.
 inline constexpr unsigned kMaxStackEffectRounds = 8;
+/// Blocks followed past a call to find whether what comes after it reads a
+/// floating value the call left on x87's register stack. A compiler uses
+/// the value within a few blocks of the call; a path still unread past
+/// these tells nothing.
+inline constexpr unsigned kMaxStackResultBlocks = 64;
 
 /// Operations looked through to find which truth value one bit of a word
 /// is: a flag shifted into a word of flags, and back out of it.
 inline constexpr unsigned kMaxTruthBitDepth = 8;
+/// Bits of a mask tested together as truth values: a word of flags is
+/// tested for a few of them, as x87's condition codes are.
+inline constexpr unsigned kMaxTruthBits = 8;
 /// Truth operations looked through to read a truth value as the outcomes
 /// of a floating comparison it holds for. Every such value the graph makes
 /// is at most three deep.

@@ -15454,7 +15454,7 @@ widths and floating formats. `lib/fast` owns everything after LowIR, and
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64 and RISC-V, its reader of intrinsics: `FastX86Registers` and `FastX86Intrinsics`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics` | Each block read once into values, statements and the registers it leaves changed. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64 and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics` | Each block read once into values, statements and the registers it leaves changed. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables` | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -15492,7 +15492,12 @@ that reads or sets the floating environment keeps all of them as
 intrinsics, since it sees the flags they raise in their order: on RISC-V by
 `fflags`, `frm` or `fcsr`, on x86 by `LDMXCSR`, `STMXCSR`, a save or restore
 of the whole floating state, or a read or write of MXCSR outside such an
-instruction. The forms its compilers give a jump through a table, taken from one
+instruction. x87's environment is apart: a function that leaves it alone
+starts with x87's control word as C's environment has it, `0x037F`, its
+waits for pending exceptions are nothing and `FLD1` and `FLDZ` are their
+constants; one with `FLDCW`, `FNSTCW`, `FNINIT`, `FLDENV`, `FNSTENV`,
+`FRSTOR`, `FNSAVE` or a save or restore of the whole floating state keeps
+them. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses. And where the
 stack protector's value is: an address of a memory address space on x86,
@@ -15501,6 +15506,34 @@ below what the thread's register holds on PowerPC. A RISC-V jump
 through a register goes to the address without its lowest bit, and so does an
 ARM one; the statement keeps the masked value, and the text and the matching
 of forms look through the mask.
+
+x87's registers form a stack, and an instruction names one by where it lies
+from the top; the lifter names it by the register it lies in, counting the
+top in the order it lifts the instructions, which is the walk's and not
+control's. The x86 model's `RebaseStack` (`FastX87`) moves every
+instruction's names to the registers of the order control reaches it in
+before each reading of a function, and finds what the stack holds where the
+function leaves. The top starts so that a value pushed on the empty stack
+lies where the convention returns a floating value. A call is made with the
+stack empty, and leaves a value on it where it returns a floating one: a
+call of an import the catalog says does, of a function whose own reading
+leaves the stack holding one, or of a stub of an import the image defines
+that does; and a call nothing says that of, where an instruction that
+follows it on some path before the next call reads or pops more than the
+empty stack holds. A function is left out where paths meet with the stack
+holding different counts, where an instruction reads a register the stack
+does not hold, pops more than it holds or pushes a ninth value, where a call
+is made with values on the stack, and where the function leaves with more
+than one value or with different counts; so is one that uses the MMX
+registers, which name x87's registers themselves. Where the function leaves
+with a value on the stack that value is its floating result, and its
+integer one is not; where it leaves the stack empty it returns no floating
+value, and the flow takes this over its guess from what an instruction wrote
+last. The text names the registers `st0`, `st1` and on by the order values
+are pushed on the empty stack, and every value of ten bytes, an
+intrinsic's operand or result among them, is a long double. A 64-bit
+function that returns a long double on the stack is left out: its text
+returns what the convention returns a double in.
 
 32-bit ARM asks more of the walk, and its model says so. The image has ARM
 and Thumb code and says which an address is in, so each path of a walk starts
@@ -15720,10 +15753,19 @@ outcomes it holds for, less, equal, greater or unordered, and written as the
 one comparison that holds for them, so that the flags a machine sets and its
 conditions read come out as `a < b`; a bit taken out of a word of truth
 values, as x86 takes each flag out of the word its comparison makes, is that
-truth value. A floating number read from memory the image never changes is
-written as the number, an infinity and C's NaN as `__builtin_inf` and
-`__builtin_nan`. A 32-bit function's save of a floating register of eight
-bytes is left out as any save is.
+truth value; so is a bit of bytes written over part of a word, as GCC's
+`or ah, 0xc` sets x87's rounding field. A comparison of two values widened
+from one format is theirs, since widening keeps every value. A floating
+number read from memory the image never changes is written as the number,
+an infinity and C's NaN as `__builtin_inf` and `__builtin_nan`, and a whole
+number widened as the wider type's literal of it, as `1.0L`. A 32-bit
+function's save of a floating register of eight bytes is left out as any
+save is. Frame slots that overlap are named once: a slot inside a wider one
+that starts where it does is part of it, written as an element of it as an
+array of the access's type, and slots that overlap otherwise are bytes of
+one array, as the words a frame keeps for one call's arguments and
+another's are; a slot read and written only whole at ten bytes is a long
+double.
 
 The first pass reads a function again when its walk failed and another
 function was found never to return: a walk runs on past a call that is not

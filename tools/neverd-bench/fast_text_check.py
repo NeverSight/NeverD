@@ -140,6 +140,9 @@ static const int arguments_[] = {UC_X86_REG_EAX, UC_X86_REG_EDX,
 #define RESULT_REGISTER UC_X86_REG_EAX
 #define SECOND_REGISTER UC_X86_REG_EDX
 #define FLOAT_REGISTER UC_X86_REG_XMM0
+/* A floating result comes back in ST0, the register of the x87 stack its
+   top names, of which the double it rounds to is compared. */
+#define MACHINE_X87_RESULT 1
 #define STACK_REGISTER UC_X86_REG_ESP
 #define RESULT_IN_FIRST_ARGUMENT 1
 #define COUNTER_REGISTER UC_X86_REG_EIP
@@ -685,15 +688,17 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
     if strings:
         facts["string"] += 1
 
-    # The frame slots the text declares, then every slot it names.
+    # The frame slots the text declares, then every slot it names. Slots
+    # that overlap are one array of bytes, which the text indexes.
     slots = {}
 
     def declared(m):
-        slots[m.group(2)] = m.group(1)
+        slots[m.group(2)] = "uint8_t[]" if m.group(3) else m.group(1)
         return ""
 
-    body = re.sub(r"^    (u?int\d+_t) (local_[0-9a-f]+);$", declared, body,
-                  flags=re.M)
+    body = re.sub(
+        r"^    (u?int\d+_t|long double|double|float) (local_[0-9a-f]+)"
+        r"(\[\d+\])?;$", declared, body, flags=re.M)
     # The registers the text says hold floating values: those it declares,
     # and the parameters its heading gives a floating type.
     floating = {}
@@ -702,28 +707,33 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
         floating[m.group(2)] = m.group(1)
         return ""
 
-    body = re.sub(r"^    (double|float) ([A-Za-z_][A-Za-z_0-9]*);$",
-                  declared_floating, body, flags=re.M)
+    body = re.sub(
+        r"^    (long double|double|float) ([A-Za-z_][A-Za-z_0-9]*);$",
+        declared_floating, body, flags=re.M)
     float_params = {}
     for param in f.params.split(","):
-        words = param.strip().split(" ")
-        if len(words) == 2 and words[0] in ("double", "float"):
+        words = param.strip().rsplit(" ", 1)
+        if len(words) == 2 and words[0] in ("long double", "double", "float"):
             float_params[words[1]] = words[0]
     floating.update(float_params)
-    # A call's floating result, read as the variable it is given to.
+    # A call's floating result, read as the variable it is given to: a long
+    # double as the double the harness has of it.
+    reader = {"long double": "double", "double": "double", "float": "float"}
     body = re.sub(
-        r"\b(double|float) ([A-Za-z_][A-Za-z_0-9]*) = __float_result\(\);",
+        r"\b(long double|double|float) ([A-Za-z_][A-Za-z_0-9]*) = "
+        r"__float_result\(\);",
         lambda m: "%s %s = %s_of_(float_result_());" % (
-            m.group(1), m.group(2), m.group(1)), body)
+            m.group(1), m.group(2), reader[m.group(1)]), body)
     body = re.sub(
         r"\b([A-Za-z_][A-Za-z_0-9]*) = __float_result\(\);",
         lambda m: "%s = %s_of_(float_result_());" % (
-            m.group(1), floating[m.group(1)]) if m.group(1) in floating
-        else m.group(0), body)
+            m.group(1), reader[floating[m.group(1)]])
+        if m.group(1) in floating else m.group(0), body)
     # A word passed on the stack is as wide as a register.
     for name in re.findall(r"\b%s\b" % SLOT, body):
         slots.setdefault(name, "word_t" if name in passed else "uint8_t")
-    body = re.sub(r"&(%s)\b" % SLOT, r"((word_t)(uintptr_t)&\1)", body)
+    body = re.sub(r"&(%s)\b(\[\d+\])?" % SLOT, r"((word_t)(uintptr_t)&\1\2)",
+                  body)
     body = re.sub(r"&g_([0-9a-f]+)\b", r"AT_(0x\1ULL)", body)
     body = rewrite_calls_through_pointers(body)
     if "goto *" in body:
@@ -753,7 +763,7 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
             continue
         if tok in KEYWORDS or tok in TYPES or tok in (
                 "BASE_", "AT_", "CALLP_", "ULL", "void", "word_t",
-                "uintptr_t", "double", "float"):
+                "uintptr_t", "long", "double", "float"):
             pieces.append(tok)
             continue
         if tok in floating:
@@ -893,7 +903,10 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
                 where = "ESP_ - 0x%x" % offset
             else:
                 where = "ESP_ + 0x%x" % offset
-        head.append("#define %s (*(%s *)(%s))" % (name, kind, where))
+        if kind == "uint8_t[]":
+            head.append("#define %s ((uint8_t *)(%s))" % (name, where))
+        else:
+            head.append("#define %s (*(%s *)(%s))" % (name, kind, where))
     if slots or machine.stack:
         # The frame, with the stack pointer the function starts with as far
         # off the stack's alignment as a call of the machine leaves it; the
@@ -937,6 +950,7 @@ uint64_t thread_block_(void);
    value, as a floating result is on a machine of narrower registers. */
 #define RESULT_(x)                                                             \
   _Generic((x), double: double_bits_((double)(x)),                             \
+           long double: double_bits_((double)(x)),                             \
            float: float_bits_((float)(x)),                                     \
            default: (sizeof(x) > sizeof(word_t) ? (uint64_t)(x)                \
                                                 : (uint64_t)(word_t)(x)))
@@ -1267,6 +1281,20 @@ static int emulate_(uint64_t target, uint64_t *args, uint64_t *out) {
     memset(wide, 0, sizeof wide);
     uc_reg_read(uc_, FLOAT_REGISTER, wide);
     memcpy(&out[2], wide, 8);
+#ifdef MACHINE_X87_RESULT
+    {
+      uint16_t status = 0;
+      uc_reg_read(uc_, UC_X86_REG_FPSW, &status);
+      if (((status >> 11) & 7) != 0) {
+        long double top = 0;
+        memset(wide, 0, sizeof wide);
+        uc_reg_read(uc_, UC_X86_REG_FP0 + ((status >> 11) & 7), wide);
+        memcpy(&top, wide, 10);
+        const double rounded = (double)top;
+        memcpy(&out[2], &rounded, 8);
+      }
+    }
+#endif
   }
   sigprocmask(SIG_SETMASK, &before, 0);
   return why;

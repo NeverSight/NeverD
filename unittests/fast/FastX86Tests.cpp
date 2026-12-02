@@ -685,14 +685,14 @@ TEST(FastX86, ReadsAJumpTableWhoseEntriesCountFromTheTableRegister) {
 }
 
 // Code that only a jump table leads to is read after the rest of the
-// function. Where it uses the x87 register stack, the function is left
-// out for that like any other.
-TEST(FastX86, LeavesOutX87CodeThatOnlyAJumpTableLeadsTo) {
-  const std::string Text = decompile();
-  EXPECT_NE(Text.find("// switch_x87 at 0x102E0 is left out: it uses the x87 "
-                      "register stack"),
-            std::string::npos)
-      << Text;
+// function, its x87 registers named in the order control reaches them: the
+// one that loads 1.0 and pops it at once leaves nothing on the stack.
+TEST(FastX86, ReadsX87CodeThatOnlyAJumpTableLeadsTo) {
+  const std::string Function = functionText(decompile(), "switch_x87");
+  EXPECT_NE(Function.find("switch ("), std::string::npos) << Function;
+  EXPECT_NE(Function.find("case 1:\n        return 0x14;"), std::string::npos)
+      << Function;
+  EXPECT_EQ(Function.find("__neverd_x87"), std::string::npos) << Function;
 }
 
 // What a function is left out for when a computed jump of it has no form

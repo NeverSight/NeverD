@@ -207,8 +207,11 @@ bool FunctionFlow::returnsInteger(const Statement &S) const {
 }
 
 bool FunctionFlow::returnsFloat(const Statement &S) const {
-  if (Registers.FloatResult == UINT32_MAX ||
-      !writtenBefore(S.Block, Registers.FloatResult))
+  if (Registers.FloatResult == UINT32_MAX)
+    return false;
+  if (StackResult >= 0)
+    return StackResult == 1;
+  if (!writtenBefore(S.Block, Registers.FloatResult))
     return false;
   if (Registers.IntegerResult == UINT32_MAX ||
       !writtenBefore(S.Block, Registers.IntegerResult))

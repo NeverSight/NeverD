@@ -288,6 +288,10 @@ private:
   /// A floating constant of \p Bytes whose bits are \p Bits, under an
   /// operator of precedence \p Parent.
   Shown floatLiteral(uint64_t Bits, unsigned Bytes, unsigned Parent);
+  /// The literal of type \p Bytes of the floating number \p V is, a
+  /// constant or memory the image never changes, where it is a whole
+  /// number every format holds exactly.
+  std::optional<std::string> wholeLiteral(Value V, unsigned Bytes);
   void address(uint64_t Address, bool Whole);
   /// The text at \p Address when read-only memory holds a printable string
   /// there, quoted and escaped; empty otherwise.
@@ -405,6 +409,15 @@ private:
     uint8_t Widest = 0;
     /// The text names it.
     bool Named = false;
+    /// It lies inside a wider slot that starts lower, at Container, and is
+    /// written as part of that one.
+    bool Inside = false;
+    /// It overlaps another slot that neither holds: it is written as bytes
+    /// of the array of bytes the slots that overlap so make together, from
+    /// Container on, Span bytes as the slot at Container records.
+    bool Array = false;
+    uint32_t Span = 0;
+    int64_t Container = 0;
   };
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.
