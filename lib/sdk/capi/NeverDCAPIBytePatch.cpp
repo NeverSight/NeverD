@@ -155,6 +155,7 @@ void changed(Session &S) {
   S.ImageStrings.reset();
   S.EmbeddedELFObjects.reset();
   S.ImmediateIndex = {};
+  S.imageChanged();
   S.invalidatePipeline();
 }
 llvm::Expected<patch::PatchRequest>

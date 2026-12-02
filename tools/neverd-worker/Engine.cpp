@@ -2805,6 +2805,11 @@ void Engine::analyze() {
 }
 void Engine::prepareFunction(std::uint64_t address,
                              std::string_view representation) {
+  // The fast route reads every function in one run of its own when its
+  // view is first asked for: nothing of the function's analysis precedes
+  // it, and the summaries kept waiting for another view keep waiting.
+  if (representation == "fast")
+    return;
   // Kept renders do not answer this request.  A graph reads the function's
   // LowIR, which no summary changes.
   if (summariesDeferred_ && representation != "cfg" &&
@@ -8450,9 +8455,12 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     const bool spelled = representation == "source" ||
                          representation == "cpp" || representation == "rust" ||
                          representation == "go";
+    // `fast` is the fast decompile route's text, which no analysis of the
+    // function precedes.
     if (representation != "c" && representation != "llvmc" &&
         representation != "low" && representation != "med" &&
-        representation != "high" && representation != "llvm" && !spelled)
+        representation != "high" && representation != "llvm" &&
+        representation != "fast" && !spelled)
       throw Error("unsupported", "Unknown code representation");
     const auto options = p.value("source_options", Json::object());
     if (!options.is_object() ||
@@ -8525,7 +8533,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
     // follows below.
     if (representation == "low" || representation == "med" ||
         representation == "high" || representation == "llvm" ||
-        representation == "c" || representation == "llvmc" || spelled) {
+        representation == "c" || representation == "llvmc" ||
+        representation == "fast" || spelled) {
       // A client that keeps pages names the one it has (if_none_match), and
       // is answered without the encoded page another client reads.
       const auto etags = p.contains("if_none_match");
@@ -8536,10 +8545,14 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       // A client that applies what changed to the page it keeps asks for
       // that (page_delta).
       const bool deltas = etags && p.value("page_delta", false);
-      if (auto named = namedViewPage(
-              entry, representation, offset, limit, wholeDocumentLimit, options,
-              etags ? nullptr : encoded, etags ? &known : nullptr, deltas, &p))
-        return std::move(*named);
+      // The engine keeps the fast text of every function and pages it from
+      // there: no document of it is kept here.
+      if (representation != "fast")
+        if (auto named = namedViewPage(entry, representation, offset, limit,
+                                       wholeDocumentLimit, options,
+                                       etags ? nullptr : encoded,
+                                       etags ? &known : nullptr, deltas, &p))
+          return std::move(*named);
       if (viewRead_ == ViewRead::KeptOnly)
         throw Error("not_kept", "No session has kept this view");
       if (!options.empty())
@@ -8561,6 +8574,28 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
               result["rows"].size() > limit)
             throw Error("invalid_engine_result",
                         "Invalid bounded IR view page");
+          // The fast text spells the engine's names; the listing's own
+          // names of functions replace them, line for line.
+          if (representation == "fast")
+            if (const auto &aliases = listing().functionAliases();
+                !aliases.empty()) {
+              std::vector<std::pair<std::size_t, std::ptrdiff_t>> shift;
+              result["text"] = renameIdentifiers(
+                  result["text"].get_ref<const std::string &>(), aliases,
+                  shift);
+            }
+          result["project_id"] = projectId_;
+          result["revision"] = revision();
+          return result;
+        }
+        // A program the fast route does not read says so without text; an
+        // engine that predates the view knows no such representation.
+        if (representation == "fast") {
+          if (mappingStatus == "unsupported_representation")
+            throw Error("unsupported", "This engine has no fast pseudocode");
+          if (!result.contains("rows") || !result["rows"].is_array() ||
+              !result["rows"].empty() || mappingStatus == "unavailable")
+            throw Error("invalid_engine_result", "Invalid fast view answer");
           result["project_id"] = projectId_;
           result["revision"] = revision();
           return result;
@@ -8573,6 +8608,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
                                  : error().empty()
                                      ? "This representation is unavailable"
                                      : error());
+    if (representation == "fast")
+      throw Error("unsupported", "This engine has no fast pseudocode");
     prepareFunction(entry, representation);
     const auto key = hexAddress(entry) + ":" + representation;
     if (textKey_ != key) {

@@ -139,4 +139,46 @@ TEST(MedDominatedSelects, AnotherComparisonDecidesNothing) {
   EXPECT_FALSE(foldDominatedSelects(F.Func));
   EXPECT_EQ(F.selection().Opcode, NdOp::SELECT);
 }
+
+TEST(MedDominatedSelects, AnOrWithAConstantDecidesAZeroTest) {
+  // `or rax, 1; bsr r8, rax`: t = x | 1 is never zero, so the selection of
+  // R8's old value where it is takes the other arm, with no branch above.
+  // An OR whose constant sets no bit of the value, and an AND, decide
+  // nothing.
+  struct Case {
+    NdOp Opcode;
+    uint64_t Constant;
+    uint16_t Size;
+    bool Folds;
+  };
+  for (const Case &C :
+       {Case{NdOp::INT_OR, 1, 8, true}, Case{NdOp::INT_OR, 0x100, 1, false},
+        Case{NdOp::INT_AND, 1, 8, false}}) {
+    SCOPED_TRACE(static_cast<int>(C.Opcode));
+    MedFunc Func;
+    Func.Entry = 0x1000;
+    Func.Blocks.resize(1);
+    MedBlock &Block = Func.Blocks.front();
+    Block.Id = 0;
+    Block.StartAddr = Func.Entry;
+    const MedVar X = value(20, C.Size), Old = value(21, C.Size);
+    const MedVar T = value(13, C.Size), Z = value(10, 1);
+    const MedVar Count = value(15, C.Size), R = value(14, C.Size);
+    Block.Ops.push_back(
+        operation(C.Opcode, T, {X, MedVar::makeConst(C.Constant, C.Size)}));
+    Block.Ops.push_back(
+        operation(NdOp::INT_EQUAL, Z, {T, MedVar::makeConst(0, C.Size)}));
+    Block.Ops.push_back(
+        operation(NdOp::INT_ADD, Count, {T, MedVar::makeConst(5, C.Size)}));
+    Block.Ops.push_back(operation(NdOp::SELECT, R, {Z, Old, Count}));
+    Block.Ops.push_back(ret(R));
+    EXPECT_EQ(foldDominatedSelects(Func), C.Folds);
+    const MedOp &Op = Block.Ops[3];
+    EXPECT_EQ(Op.Opcode, C.Folds ? NdOp::COPY : NdOp::SELECT);
+    if (C.Folds) {
+      ASSERT_EQ(Op.NumInputs, 1u);
+      EXPECT_EQ(Op.Inputs[0], Count);
+    }
+  }
+}
 } // namespace

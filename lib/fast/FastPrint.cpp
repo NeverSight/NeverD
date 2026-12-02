@@ -1091,6 +1091,9 @@ void FunctionPrinter::arguments(const Statement &S) {
 }
 
 void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
+  // A branch and a computed jump are written where the block ends.
+  if (S.Kind != StatementKind::Branch && S.Kind != StatementKind::ComputedJump)
+    mark(S.Address);
   // Its results the block's text refers to, by their number.
   uint32_t ResultTemp[3] = {0, 0, 0};
   auto NameResults = [&] {
@@ -1451,6 +1454,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
           Values.node(Body->operands(Return)[Integer ? 0 : 2]);
       if (Operand.Kind == ValueKind::Entry && Operand.A == Returned &&
           Operand.B == Tail) {
+        mark(Return.Address);
         indent();
         Out->append("return ");
         if (A.V == NoValue)
@@ -1782,6 +1786,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   auto If = [&](bool Negated) {
     if (Dry)
       return;
+    mark(End.Address);
     indent();
     Out->append("if (");
     condition(End.A, Negated, PrecLowest);
@@ -1868,6 +1873,7 @@ bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
   const Block &G = Graph->Blocks[X];
   const llvm::ArrayRef<uint32_t> Cases = Graph->cases(G);
   if (!Dry) {
+    mark(End.Address);
     indent();
     Out->append("switch (");
     operand(End.B, PrecLowest, Need::Number);
@@ -1962,6 +1968,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     }
     if (End) {
       if (!Dry) {
+        mark(End->Address);
         indent();
         if (End->Jump == JumpKind::Tail) {
           Out->append("return ");
@@ -2611,5 +2618,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     slot(Offset);
     Text.append(";\n");
   }
+  // The statements' lines moved down by the declarations.
+  if (LineMarks)
+    for (auto &[Byte, Address] : *LineMarks)
+      if (Byte >= BodyStart)
+        Byte += Text.size() - BodyStart;
   Text.append(Body);
 }

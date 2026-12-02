@@ -197,6 +197,26 @@ judge each change in the real window.
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
   while Alt is held or a menu opened from the keyboard is showing
   (`WorkbenchStyle`), as on Windows and GNOME.
+- The pseudocode window's Fast toggle (`codeFastMode`, icon `source_fast`, a
+  lightning bolt in the transformation accent) sits right after the
+  representation selector, before the padlock. On 2026-12-01 the user asked
+  for a button in the pseudocode window that starts the workbench in fast
+  mode, with its design worked out, and then whether the mode belongs in a
+  startup setting or in the window: the answer was both and not the
+  open-file dialog. Each start begins as Options > General's "Start in fast
+  pseudocode" says (`settings::FastPseudocode`, on by default,
+  `SourceDefaults::startsFast()`); the toggle changes the mode for the
+  session (`SourceDefaults::fast()`) and is one mode for every pseudocode
+  window; it applies to Pseudocode and C and hides for LLVM C and the IR
+  views, which have no fast form. While the fast text shows, Optimization
+  hides, the status line reads "Fast pseudocode, for reading", and edits
+  carry `fast`, which the worker refuses for source edits by name. A function
+  the fast route leaves out shows its full decompilation, the status line
+  says "Fast pseudocode leaves this function out: <reason>. Showing the full
+  decompilation.", and the toggle stays on; a program the route does not read
+  disables the toggle with the reason in its tooltip. Choices the user may
+  overrule: one mode for all windows, the toggle lasting for the session
+  only, and hidden rather than disabled for LLVM C and the IR views.
 - Let a toggle's glyph carry its state when the glyph can change. A
   disclosure chevron points where its panel goes, and a padlock closes and
   opens (`lock`, `lock_open`). Such buttons set the `glyphToggle` property,

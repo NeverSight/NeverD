@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>Pseudo-code rapide</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2311,6 +2315,10 @@ Double-cliquez pour aller à la déclaration.</translation>
         <source>Analysis continues in background</source>
         <translation>L’analyse continue en arrière-plan</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>Pseudo-code rapide, pour la lecture</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2394,6 +2402,22 @@ Double-cliquez pour aller à la déclaration.</translation>
     <message>
         <source>Return to ordinary source</source>
         <translation>Revenir au code source ordinaire</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Rapide</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>Le pseudo-code rapide omet cette fonction : %1. La décompilation complète est affichée.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>Pseudo-code rapide pour la lecture, prêt pour toutes les fonctions à la fois. Désactivez-le pour la décompilation complète, qui retrouve les types et les noms et accepte les modifications.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>Le pseudo-code rapide ne lit pas ce programme : %1</translation>
     </message>
 </context>
 <context>
@@ -3665,6 +3689,14 @@ Après :
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>Placez le curseur sur un objet global ou dans une fonction pour définir son type</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>Démarrer avec le pseudo-code rapide</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>À chaque démarrage de l’espace de travail, les fenêtres de pseudo-code affichent le pseudo-code rapide ; leur bouton Rapide le change jusqu’à la fermeture de l’espace de travail</translation>
     </message>
 </context>
 <context>

@@ -4351,7 +4351,11 @@ emits only where a test has ruled that out: `test rdx, rdx; je; cmp rbx, 1;
 jne; bsf rcx, rdx` in `runtime.(*pageCache).alloc` selected RCX's old value,
 which no argument set, and printed it as unknown two blocks below the test.
 The C routes' own if/else simplification caught only a selection directly
-under its test.
+under its test. A comparison with zero of a value an OR with a constant sets
+a bit of decides its selection with no branch: Rust's stable sort computes a
+logarithm with `or rax, 1; bsr r8, rax; xor r8d, 0x3f`, and the old R8 that
+`bsr` keeps where its source is zero was an unknown value in every Rust
+image's sort.
 
 ## Manual PDB presentation boundary
 
@@ -15654,6 +15658,27 @@ A function's name that starts with a digit, as a linker gives the code it
 adds, would read as a number: it is written with an underscore before it, in
 the heading and wherever the function is named, and with the function's
 address after it where another function already has that name.
+
+`fastDecompileFunctions` gives the same texts apart, function by function,
+with each statement's first line and the instruction the statement was made
+from: the printer records the byte each statement's line starts at as it
+writes, and moves those past the frame-slot declarations it places above the
+body afterwards. For navigation every other instruction is placed on the
+line of the first statement made from an instruction at or after it in
+address order; that need not be a statement the instruction contributes to,
+so a viewer reads the list as where to go, not as what the line computes. The session keeps them for the `fast` representation of
+`neverd_ir_view_json` (`lib/sdk/capi/NeverDCAPIFast.cpp`, `FastView.h`),
+which pages one function's text as the other views page theirs, without
+preparing the function: the first page of any function reads every listed
+function in one run. The texts read the image and the listed entries with
+their names alone. The session reads them again where those change, as
+`Session::imageChanged()` says of a load, a debug file, an edit of the
+segments or a byte patch, and as a comparison of the entries and names says
+where the function list's revision moves; a selection of another function
+for the default pipeline keeps them. The worker pages them straight from the
+engine, applying its display names of functions to the text line for line,
+and the workbench's pseudocode window shows them while its Fast toggle is
+on ([GUI](gui.md)).
 The table in
 `fastDecompileRefusal` lists each architecture with the formats read for it;
 adding a row there is the last step of adding an architecture, after the

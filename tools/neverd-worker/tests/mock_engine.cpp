@@ -2790,6 +2790,63 @@ const char *neverd_ir_view_json(neverd_session_t s, neverd_va_t address,
                                 const char *representation, std::size_t offset,
                                 std::size_t limit) {
   session(s)->error.clear();
+  // The fast route's text: each function reads as one return, the line of
+  // the return anchored to an instruction. "fast-unread.bin" is a program
+  // the route does not read, and "fast-left-out.bin" leaves its second
+  // function out.
+  if (std::string_view(representation) == "fast") {
+    const auto &path = session(s)->path;
+    if (path.ends_with("fast-unread.bin"))
+      return copy(Json{{"schema_version", 1},
+                       {"address", hexAddress(address)},
+                       {"representation", "fast"},
+                       {"rows", Json::array()},
+                       {"mapping_status", "unsupported_architecture"},
+                       {"reason", "fast decompile reads x86-64 code only"}}
+                      .dump());
+    const bool leftOut =
+        path.ends_with("fast-left-out.bin") && address == Base + 16;
+    const std::string name =
+        "function_" + std::to_string((address - Base) / 16);
+    const std::vector<std::string> lines =
+        leftOut ? std::vector<std::string>{"// " + name + " at " +
+                                           hexAddress(address) +
+                                           " is left out: it uses the x87 "
+                                           "register stack\n"}
+                : std::vector<std::string>{"// " + hexAddress(address) + "\n",
+                                           name + "()\n", "{\n",
+                                           "    return 7;\n", "}\n"};
+    const auto first = std::min(offset, lines.size());
+    const auto end = first + std::min(limit, lines.size() - first);
+    std::string text;
+    Json rows = Json::array();
+    for (auto i = first; i < end; ++i) {
+      text += lines[i];
+      const bool anchored = !leftOut && i == 3;
+      rows.push_back(
+          {{"line", i},
+           {"object_id", i},
+           {"kind", anchored ? "statement" : "text"},
+           {"mapping_status", anchored ? "instruction_anchor" : "unmapped"},
+           {"addresses", anchored ? Json::array({hexAddress(address + 3)})
+                                  : Json::array()}});
+    }
+    Json page{{"schema_version", 1},
+              {"address", hexAddress(address)},
+              {"representation", "fast"},
+              {"dialect", "c"},
+              {"mapping_status", "instruction_anchors"},
+              {"provenance_complete", false},
+              {"text", text},
+              {"rows", rows},
+              {"offset", first},
+              {"total_lines", lines.size()},
+              {"complete", end == lines.size()},
+              {"next_offset", end == lines.size() ? Json(nullptr) : Json(end)}};
+    if (leftOut)
+      page["left_out"] = "it uses the x87 register stack";
+    return copy(page.dump());
+  }
   if (session(s)->path.ends_with("llvm-view.bin") &&
       std::string(representation) == "llvm")
     return copy(llvmViewPage(address, offset, limit));

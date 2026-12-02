@@ -3767,6 +3767,106 @@ TEST_F(SessionCAPITest, UnmappedSectionsCannotRescanAZeroBasedCodeSegment) {
   EXPECT_EQ(Rows->front().getAsObject()->getString("value"), "MAPPED_TEXT");
 }
 
+TEST_F(SessionCAPITest, FastViewPagesTheFastRouteWithoutAnalysis) {
+  // The fast decompile route's text of a function, paged as the other views
+  // are: the line of each statement anchored to its instruction, and no
+  // analysis of the function asked for.
+  const auto Input = write("fast.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  const uint64_t Entry = 0x400000 + sizeof(llvm::object::ELF64LE::Ehdr) +
+                         sizeof(llvm::object::ELF64LE::Phdr);
+  ASSERT_EQ(neverd_prepare_function_view(Session, Entry, "fast"), 1);
+  auto Page = llvm::json::parse(
+      takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 2048)));
+  ASSERT_TRUE(static_cast<bool>(Page));
+  const llvm::json::Object &Object = *Page->getAsObject();
+  EXPECT_EQ(Object.getString("representation"), "fast");
+  EXPECT_EQ(Object.getString("mapping_status"), "instruction_anchors");
+  EXPECT_EQ(Object.getBoolean("complete"), true);
+  EXPECT_FALSE(Object.get("left_out"));
+  const std::string Text = Object.getString("text").value_or("").str();
+  llvm::SmallVector<llvm::StringRef, 8> Lines;
+  llvm::StringRef(Text).split(Lines, '\n');
+  // mov $7, %eax; ret: the return, at the ret five bytes in, which the mov
+  // goes into.
+  bool Returned = false;
+  for (const llvm::json::Value &Row : *Object.getArray("rows")) {
+    const llvm::json::Object &Line = *Row.getAsObject();
+    const auto Number = static_cast<size_t>(*Line.getInteger("line"));
+    ASSERT_LT(Number, Lines.size());
+    const llvm::json::Array &Addresses = *Line.getArray("addresses");
+    if (Lines[Number].trim() == "return 7;") {
+      Returned = true;
+      ASSERT_EQ(Addresses.size(), 2u);
+      EXPECT_EQ(Addresses[0].getAsString(), "0x" + llvm::utohexstr(Entry + 5));
+      EXPECT_EQ(Addresses[1].getAsString(), "0x" + llvm::utohexstr(Entry));
+      EXPECT_EQ(Line.getString("kind"), "statement");
+    } else {
+      EXPECT_TRUE(Addresses.empty()) << Lines[Number].str();
+    }
+  }
+  EXPECT_TRUE(Returned) << Text;
+
+  // A function the route leaves out pages as its note, and says why.
+  neverd_session_t Other = neverd_session_create();
+  const auto X87 = write("x87.elf", makeNativeELF(false, 0x400000, {},
+                                                  std::string("\xd9\xe8\xc3")));
+  ASSERT_EQ(neverd_session_load(Other, X87.c_str()), 1);
+  auto Left = llvm::json::parse(
+      takeString(neverd_ir_view_json(Other, Entry, "fast", 0, 2048)));
+  neverd_session_destroy(Other);
+  ASSERT_TRUE(static_cast<bool>(Left));
+  EXPECT_EQ(Left->getAsObject()->getString("left_out"),
+            "it uses the x87 register stack");
+}
+
+TEST_F(SessionCAPITest, FastViewKeepsItsTextUntilTheBytesOrNamesChange) {
+  // The fast text reads the image's bytes and the listed names alone: the
+  // default pipeline selecting a function keeps it, and a rename or a patch
+  // of the bytes reads it again.
+  const auto Input = write("fast-kept.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_load(Session, Input.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  const uint64_t Entry = 0x400000 + sizeof(llvm::object::ELF64LE::Ehdr) +
+                         sizeof(llvm::object::ELF64LE::Phdr);
+  auto &State = *neverd::sdk::toSession(Session);
+  const auto text = [&] {
+    auto Page = llvm::json::parse(
+        takeString(neverd_ir_view_json(Session, Entry, "fast", 0, 2048)));
+    if (!Page) {
+      llvm::consumeError(Page.takeError());
+      return std::string();
+    }
+    return Page->getAsObject()->getString("text").value_or("").str();
+  };
+  EXPECT_NE(text().find("return 7;"), std::string::npos);
+  const void *Kept = neverd::sdk::SessionTestAccess::fastView(State);
+  ASSERT_NE(Kept, nullptr);
+  // The function's full analysis, which records its extent and moves the
+  // function list's revision, and its selection again.
+  ASSERT_EQ(neverd_prepare_function(Session, Entry), 1)
+      << takeString(neverd_last_error(Session));
+  neverd::sdk::SessionTestAccess::selectFunction(State, Entry);
+  EXPECT_NE(text().find("return 7;"), std::string::npos);
+  EXPECT_EQ(neverd::sdk::SessionTestAccess::fastView(State), Kept);
+  // A rename is in its heading.
+  ASSERT_EQ(neverd_rename_addr(Session, Entry, "seven"), 0)
+      << takeString(neverd_last_error(Session));
+  EXPECT_NE(text().find("seven("), std::string::npos) << text();
+  // mov $8, %eax: the text says what the bytes do now.
+  neverd_byte_patch_options_v1 Patch{};
+  Patch.struct_size = sizeof(Patch);
+  Patch.address = Entry + 1;
+  Patch.kind = "bytes";
+  Patch.bytes = "08";
+  ASSERT_FALSE(takeString(neverd_byte_patch_apply(Session, &Patch)).empty())
+      << takeString(neverd_last_error(Session));
+  const std::string Patched = text();
+  EXPECT_NE(Patched.find("return 8;"), std::string::npos) << Patched;
+  EXPECT_EQ(Patched.find("return 7;"), std::string::npos) << Patched;
+}
+
 TEST_F(SessionCAPITest, StringsTakeTheLiteralsSymbolsSpell) {
   // A return, then L"SA" and "%d\n" among the code under the names MSVC
   // gives them, as ntoskrnl keeps its literals in PAGE and INIT.

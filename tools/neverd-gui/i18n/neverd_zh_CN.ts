@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>快速伪代码</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2306,6 +2310,10 @@ Double-click to go to the declaration.</source>
         <source>Analysis continues in background</source>
         <translation>分析在后台继续</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>快速伪代码，供阅读</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2389,6 +2397,22 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>返回普通源码</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>快速</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>快速伪代码略去了此函数：%1。正在显示完整反编译。</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>供阅读的快速伪代码，所有函数一次即可就绪。关闭后显示完整反编译，可恢复类型和名称并支持编辑。</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>快速伪代码不读取此程序：%1</translation>
     </message>
 </context>
 <context>
@@ -3659,6 +3683,14 @@ After:
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>将光标放在全局对象上或函数内以设置其类型</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>启动时使用快速伪代码</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>每次启动工作台时，伪代码窗口显示快速伪代码；窗口中的“快速”按钮可在工作台关闭前更改此设置</translation>
     </message>
 </context>
 <context>

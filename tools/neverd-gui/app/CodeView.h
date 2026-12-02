@@ -43,14 +43,27 @@ public:
   static SourceDefaults &instance();
   bool symbolic() const;
   void setSymbolic(bool enabled);
+  /// Whether the pseudocode windows show the fast decompile route's text in
+  /// place of the full decompilation: as each start begins (startsFast())
+  /// until a window's Fast toggle changes it, which lasts until the
+  /// workbench closes.
+  bool fast() const { return fast_; }
+  void setFast(bool enabled);
+  /// Whether each start of the workbench begins with fast pseudocode: yes
+  /// unless Options > General said otherwise.
+  static bool startsFast();
+  /// Sets that for the starts to come, and the mode now where it changes.
+  void setStartsFast(bool enabled);
   /// The options a function opens with in \p representation: none in an IR.
   static QJsonObject options(const QString &representation);
 
 signals:
   void changed();
+  void fastChanged();
 
 private:
-  SourceDefaults() = default;
+  SourceDefaults();
+  bool fast_;
 };
 
 /// Text of one function in a code representation: C pseudocode (native or
@@ -283,6 +296,11 @@ public:
                                                              int column) const;
 
 signals:
+  /// A page of fast pseudocode came without the function's text: \p program
+  /// when the fast route does not read the loaded program at all, otherwise
+  /// because it leaves this function out; \p reason says why. The text is
+  /// left as it was for the window to show the function another way.
+  void fastDeclined(bool program, const QString &reason);
   /// The cursor moved to a row mapped to \p address, not by selectAddress or
   /// revealAddress following the disassembly.
   void locationChanged(neverd::gui::Address address);
@@ -702,6 +720,17 @@ public:
   /// The representation that shows a function in its own language, which
   /// F5 and Tab open.
   static QString pseudocodeRepresentation() { return QStringLiteral("source"); }
+  /// The fast decompile route's text, which the Fast toggle shows in place
+  /// of a representation that offersFast().
+  static QString fastRepresentation() { return QStringLiteral("fast"); }
+  /// Whether the Fast toggle applies to \p representation: Pseudocode and
+  /// C, whose place the fast text takes.
+  static bool offersFast(const QString &representation);
+  /// What the window shows of the selector's representation: the fast text
+  /// while the Fast toggle is on and the program and function have it, the
+  /// selector's representation otherwise. Source edits and number formats
+  /// ask this; the window's identity is representation().
+  QString shownRepresentation() const;
   /// Whether a representation shows source code rather than an IR: the
   /// pseudocode window holds it.
   static bool isSource(const QString &representation);
@@ -717,15 +746,26 @@ signals:
 
 private:
   void updateStatus();
+  /// Loads the function shown again, as the Fast toggle now has it.
+  void showAgain();
   /// The representations the loaded program offers: C beside Pseudocode
   /// only for a program with C++, Rust or Go code, whose Pseudocode reads those
   /// functions in their own language.
   void updateRepresentations();
   Session &session_;
   QComboBox *selector_;
-  QToolButton *fold_, *lock_, *optimize_;
+  QToolButton *fast_, *fold_, *lock_, *optimize_;
   QLabel *status_;
   CodeText *text_;
+  /// Whether the fast route reads the loaded program; until a page says it
+  /// does not, it is taken to.
+  bool fastReads_ = true;
+  /// The function the fast route leaves out that the window shows the full
+  /// decompilation of instead, and why it is left out.
+  std::optional<Address> fastLeftOut_;
+  QString fastNote_;
+  /// Why the fast route does not read the loaded program.
+  QString fastRefusal_;
 };
 
 } // namespace neverd::gui

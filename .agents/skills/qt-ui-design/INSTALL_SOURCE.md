@@ -59,3 +59,10 @@ The profile's "When the Qt version changes" section and the first rule of
 "Plugin views and the Agent" came on 2026-11-16 from comparing the workbench
 built against Qt 6.8.3 and Qt 6.12, window by window and under a real
 compositor, after the move to 6.12 took a window's shadow.
+
+Section 1.10 of `SKILL.md` and the modes item in its audit checklist are
+NeverD additions from the pseudocode window's Fast toggle on 2026-12-01: a
+mode that makes a view another way is a toggle beside the view's selector,
+one for every window, and says what made the content, why an item fell back
+and why an input cannot have it. The profile's "Workbench chrome" section
+records NeverD's values for that toggle.

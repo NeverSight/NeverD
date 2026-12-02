@@ -42,6 +42,9 @@ struct SessionTestAccess {
   NEVERD_API static bool functionListIsRebuilt(Session &State);
   NEVERD_API static void clearPipeline(Session &State);
   NEVERD_API static void clearFeatures(Session &State);
+  /// The fast text the session keeps for the "fast" view, by identity: null
+  /// when it keeps none.
+  NEVERD_API static const void *fastView(const Session &State);
   NEVERD_API static const DataAccessWidths *dataAccessWidths(Session &State);
   NEVERD_API static std::optional<DataAccessWidths>
   collectDataAccessWidths(Session &State);

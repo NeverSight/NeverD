@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>빠른 의사 코드</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2306,6 +2310,10 @@ Double-click to go to the declaration.</source>
         <source>Analysis continues in background</source>
         <translation>백그라운드에서 분석 계속 중</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>빠른 의사 코드, 읽기용</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2389,6 +2397,22 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>일반 소스로 돌아가기</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>고속</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>빠른 의사 코드에서 이 함수가 제외되었습니다: %1. 전체 디컴파일 결과를 표시합니다.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>읽기용 빠른 의사 코드로, 모든 함수가 한 번에 준비됩니다. 끄면 형식과 이름을 복원하고 편집할 수 있는 전체 디컴파일을 표시합니다.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>빠른 의사 코드는 이 프로그램을 읽지 않습니다: %1</translation>
     </message>
 </context>
 <context>
@@ -3659,6 +3683,14 @@ After:
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>형식을 설정하려면 전역 객체 위나 함수 안에 커서를 놓으세요</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>시작할 때 빠른 의사 코드 사용</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>작업 공간을 시작할 때마다 의사 코드 창에 빠른 의사 코드를 표시합니다. 창의 고속 단추로 작업 공간을 닫을 때까지 바꿀 수 있습니다</translation>
     </message>
 </context>
 <context>

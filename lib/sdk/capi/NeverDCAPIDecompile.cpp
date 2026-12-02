@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../backend/c/CIdentifier.h"
+#include "FastView.h"
 #include "FunctionAuditReason.h"
 #include "InstructionFlow.h"
 #include "LLVMFunctionView.h"
@@ -950,6 +951,10 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
   const llvm::StringRef Stage = Representation ? Representation : "";
   if (Stage == "call_sites")
     return prepareOriginalCalls(Sess, FuncEntry);
+  // The fast view reads every function in one run of its own when a page
+  // of it is first asked for: nothing to prepare.
+  if (Stage == "fast")
+    return 1;
   if (Stage != "cfg" && Stage != "low" && Stage != "med" && Stage != "high" &&
       Stage != "llvm" && Stage != "llvmc" && Stage != "source" &&
       !sourceDialectFromKey(Stage)) {
@@ -2471,6 +2476,10 @@ const char *neverd_ir_view_json(neverd_session_t Sess, neverd_va_t FuncEntry,
     Result["address"] = vaHex(FuncEntry);
     Result["representation"] = Stage;
     Result["rows"] = llvm::json::Array();
+    // The fast route's text needs no analysis of the function.
+    if (Stage == "fast")
+      return fastViewPage(*S, Sess, FuncEntry, static_cast<size_t>(Offset),
+                          Limit);
     // A missing prototype can itself prevent either C view from being built.
     // Expose the original occurrence from LowIR so that it can be typed.
     if (Stage == "call_sites") {

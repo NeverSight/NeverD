@@ -95,6 +95,7 @@ void preserveAnalystStackObjects(llvm::Module &);
 struct LLVMFunctionView;
 struct IRFunctionView;
 struct SourceFunctionView;
+struct FastFunctionsView;
 struct CallReferenceGraph;
 
 struct FuncInfo {
@@ -420,6 +421,11 @@ struct Session {
   /// The currently paged Low/Med/High view. Replaced when the stage or
   /// function changes, and invalidated with the pipeline or display names.
   std::shared_ptr<const IRFunctionView> IRView;
+  /// The fast route's text of every function, for the "fast" view. It reads
+  /// the image and the listed functions with their names alone: it is read
+  /// again when those change (FastFunctionsView::Listed, imageChanged()),
+  /// and outlives the pipeline and its selections.
+  std::shared_ptr<FastFunctionsView> FastView;
   /// The widths of the reads and writes the code of every function states
   /// at each address (dataAccessWidths), and the exact function extents they
   /// were read from. Navigation can keep these image facts, but no output IR.
@@ -1167,6 +1173,11 @@ struct Session {
     SBFFunctionsSynchronized = false;
     NativeFunctionsSynchronized = false;
   }
+
+  /// The image's bytes, segments or symbols were replaced or edited: what
+  /// was read from the image alone, outside the pipeline, goes with it.
+  /// Code that changes Img calls this.
+  void imageChanged() { FastView.reset(); }
 
   void clearPipeline() {
     clearPipelineResult();

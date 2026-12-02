@@ -269,13 +269,23 @@ typed call argument printed.
   1,787 with extras). Done: a direct call whose ways leave a call result
   or a load in AL ends its arguments at a register some way leaves unset
   (`MedOp::NoVectorCount`, 810 to 652, no fewer). Open: run module recovery
-  always (a separate change, with the oracle); one count per callee across
+  always (with that rule, fewer 133 to 39 but calls with an unknown value
+  652 to 826: the calls of select, resolve, pragma and json whose ways do
+  not all leave a call result or a load in AL; counting entry values as
+  unset changed nothing); one count per callee across
   its sites (one misread site would truncate every site); a computed AL
   value (sqlite: 730 of 6,771 sites) still counts as maybe a constant.
   Guards without a failing test: the exceptional entry, `AcrossBlocks`
   false, the direct-call restriction in LowToMed (MedABIPass checks it
   too), a load straight into the register. Oracle: tmp scripts compared
   each call's count with the amalgamation's prototypes (not in the repo).
+- Rust x86-64 Darwin: a caller reads an `Option<u64>`'s value word before
+  testing its tag and masks the result with it (`call parse_u64_digits;
+  sub r15, rdx; setae cl; and cl, al`), so no edge guards the read and the
+  unset-half proof cannot apply even where callers are complete (they are
+  not on Mach-O, whose export trie names every global). About 60 such
+  reads per Darwin x86-64 Rust image, beside unresolved `jmp rax` tables in
+  gimli's `Attribute::value` (11 per image).
 - Go's `runtime.asmcgocall` passes the C function it calls RDX (the old
   stack pointer) and R8 (`g.m`) besides its one argument (CX on Win64, DI
   on System V): call recovery keeps registers its stack switch set. The

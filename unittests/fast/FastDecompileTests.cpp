@@ -15,8 +15,13 @@
 
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -282,6 +287,72 @@ TEST(FastDecompile, WritesExpressionsThatAreTheValuesInC) {
   const std::string Below = functionText(Text, "below");
   EXPECT_NE(Below.find("return (int32_t)rdi < -5;"), std::string::npos)
       << Below;
+}
+
+// A viewer that shows one function at a time takes each text apart, and
+// follows the machine code from a line by the instruction its statement
+// was made from: the line of each statement, not of the declarations
+// written above them after the body.
+TEST(FastDecompile, GivesEachTextApartWithTheInstructionsOfItsLines) {
+  fast::FastDecompileOutput Output;
+  ASSERT_FALSE(static_cast<bool>(fast::fastDecompileFunctions(
+      fixtureImage(), fixtureFunctions(), Output)));
+  std::string Whole = Output.Heading;
+  for (const fast::FastFunctionText &Function : Output.Functions)
+    Whole += Function.Text;
+  EXPECT_EQ(Whole, decompile(fixtureImage()));
+  const auto Found = llvm::find_if(Output.Functions, [](const auto &Function) {
+    return Function.Entry == Spill;
+  });
+  ASSERT_NE(Found, Output.Functions.end());
+  llvm::SmallVector<llvm::StringRef, 16> Lines;
+  llvm::StringRef(Found->Text).split(Lines, '\n');
+  std::map<std::string, va_t> AnchorOf;
+  for (const auto &[Line, Address] : Found->Lines) {
+    ASSERT_LT(Line, Lines.size());
+    AnchorOf[Lines[Line].trim().str()] = Address;
+  }
+  // mov %edi, 0xc(%rsp) at 0x4010f4, call add_one at 0x4010fd and the
+  // return at 0x40110a.
+  EXPECT_EQ(AnchorOf["local_c = (uint32_t)rdi;"], 0x4010f4u) << Found->Text;
+  for (const auto &[Line, Address] : AnchorOf) {
+    if (Line.find("add_one(&local_c)") != std::string::npos)
+      EXPECT_EQ(Address, 0x4010fdu) << Line;
+    if (llvm::StringRef(Line).starts_with("return"))
+      EXPECT_EQ(Address, 0x40110au) << Line;
+  }
+  EXPECT_EQ(AnchorOf.count("uint32_t local_c;"), 0u) << Found->Text;
+  EXPECT_TRUE(Found->LeftOut.empty());
+  // Every instruction goes into the line of the first statement made at or
+  // after it: sub $0x18, %rsp into the store's, the lea into the call's and
+  // the release of the frame into the return's.
+  const std::map<va_t, uint32_t> LineOf(Found->Instructions.begin(),
+                                        Found->Instructions.end());
+  EXPECT_EQ(LineOf.size(), 7u);
+  const auto lineAt = [&](va_t Address) {
+    for (const auto &[Line, At] : Found->Lines)
+      if (At == Address)
+        return Line;
+    return ~uint32_t(0);
+  };
+  const auto into = [&](va_t Address) {
+    const auto Known = LineOf.find(Address);
+    return Known == LineOf.end() ? ~uint32_t(1) : Known->second;
+  };
+  EXPECT_EQ(into(0x4010f0), lineAt(0x4010f4));
+  EXPECT_EQ(into(0x4010f8), lineAt(0x4010fd));
+  EXPECT_EQ(into(0x401106), lineAt(0x40110a));
+  EXPECT_EQ(into(0x40110a), lineAt(0x40110a));
+  // A function left out keeps its note and says why apart.
+  const auto LeftOut =
+      llvm::find_if(Output.Functions, [](const auto &Function) {
+        return Function.Entry == Unguarded;
+      });
+  ASSERT_NE(LeftOut, Output.Functions.end());
+  EXPECT_EQ(LeftOut->LeftOut, "the computed jump at 0x40107E: no guard bounds "
+                              "the index of its jump table");
+  EXPECT_TRUE(LeftOut->Lines.empty());
+  EXPECT_TRUE(LeftOut->Instructions.empty());
 }
 
 TEST(FastDecompile, DeclaresTheFrameSlotsItNames) {

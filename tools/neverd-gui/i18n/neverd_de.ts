@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>Schneller Pseudocode</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2311,6 +2315,10 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <source>Analysis continues in background</source>
         <translation>Analyse wird im Hintergrund fortgesetzt</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>Schneller Pseudocode, zum Lesen</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2394,6 +2402,22 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
     <message>
         <source>Return to ordinary source</source>
         <translation>Zum gewöhnlichen Quelltext zurückkehren</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Schnell</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>Der schnelle Pseudocode lässt diese Funktion aus: %1. Die vollständige Dekompilierung wird angezeigt.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>Schneller Pseudocode zum Lesen, für jede Funktion auf einmal bereit. Ausschalten für die vollständige Dekompilierung, die Typen und Namen wiederherstellt und Bearbeitungen annimmt.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>Der schnelle Pseudocode liest dieses Programm nicht: %1</translation>
     </message>
 </context>
 <context>
@@ -3665,6 +3689,14 @@ Nachher:
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>Den Cursor auf ein globales Objekt oder in eine Funktion setzen, um dessen bzw. deren Typ festzulegen</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>Mit schnellem Pseudocode starten</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>Bei jedem Start des Arbeitsbereichs zeigen die Pseudocode-Fenster schnellen Pseudocode; ihre Schaltfläche „Schnell“ ändert das, bis der Arbeitsbereich geschlossen wird</translation>
     </message>
 </context>
 <context>

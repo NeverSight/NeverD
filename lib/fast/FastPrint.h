@@ -76,7 +76,23 @@ public:
              const FunctionStructure &Structure, llvm::StringRef Name,
              std::string &Out);
 
+  /// Where print() is to record the lines it writes statements on: for
+  /// each statement, by its first line, the byte where that line starts in
+  /// the text print() appends to and the address of the instruction the
+  /// statement was made from, in the order of the text. Null to record
+  /// nothing, which costs nothing.
+  void setLineMarks(std::vector<std::pair<size_t, va_t>> *Marks) {
+    LineMarks = Marks;
+  }
+
 private:
+  /// Records that the line written next starts a statement made from the
+  /// instruction at \p Address, where lines are recorded.
+  void mark(va_t Address) {
+    if (LineMarks && !Dry)
+      LineMarks->emplace_back(Out->size(), Address);
+  }
+  std::vector<std::pair<size_t, va_t>> *LineMarks = nullptr;
   /// Operator precedence of the text a value prints as; higher binds
   /// tighter.
   enum : unsigned {

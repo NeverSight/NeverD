@@ -29,4 +29,10 @@ NEVERD_REPRESENTATION("high", QT_TRANSLATE_NOOP("Representations", "HighIR"),
                       IR)
 NEVERD_REPRESENTATION("llvm", QT_TRANSLATE_NOOP("Representations", "LLVM IR"),
                       LLVM)
+// The fast decompile route's text, ready for every function at once and
+// written for reading. The pseudocode window's Fast toggle shows it in place
+// of Pseudocode; the selector does not offer it.
+NEVERD_REPRESENTATION("fast",
+                      QT_TRANSLATE_NOOP("Representations", "Fast pseudocode"),
+                      C)
 #undef NEVERD_REPRESENTATION
