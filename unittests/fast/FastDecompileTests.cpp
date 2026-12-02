@@ -509,6 +509,67 @@ TEST(FastDecompile, MakesAChoiceInsideAChoiceByOneConditionTheSameWay) {
   EXPECT_EQ(std::count(Function.begin(), Function.end(), '?'), 1) << Function;
 }
 
+// A jump through a pointer after a branch, and a floating result read as
+// bits, at 0x401000:
+//
+//   pass_on: mov $5, %edi; test %edx, %edx; je 1f; add $1, %edx; 1: jmp *%rsi
+//   half:    cvtsi2sd %edi, %xmm0; ret
+//   bits:    sub $8, %rsp; call half; movq %xmm0, %rax; add $8, %rsp; ret
+//   mixed:   sub $8, %rsp; call half; movq %xmm0, %rax; and %rdi, %rax;
+//            cvtsi2sd %esi, %xmm0; test %edx, %edx; je 1f;
+//            addsd %xmm0, %xmm0; 1: movq %xmm0, %rdx; add %rdx, %rax;
+//            add $8, %rsp; ret
+constexpr uint8_t PassOnCode[] = {
+    0xbf, 0x05, 0x00, 0x00, 0x00, 0x85, 0xd2, 0x74, 0x03, 0x83, 0xc2, 0x01,
+    0xff, 0xe6, 0x66, 0x90, 0xf2, 0x0f, 0x2a, 0xc7, 0xc3, 0x66, 0x66, 0x2e,
+    0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x08,
+    0xe8, 0xe7, 0xff, 0xff, 0xff, 0x66, 0x48, 0x0f, 0x7e, 0xc0, 0x48, 0x83,
+    0xc4, 0x08, 0xc3, 0x66, 0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x08, 0xe8, 0xc7, 0xff, 0xff,
+    0xff, 0x66, 0x48, 0x0f, 0x7e, 0xc0, 0x48, 0x21, 0xf8, 0xf2, 0x0f, 0x2a,
+    0xc6, 0x85, 0xd2, 0x74, 0x04, 0xf2, 0x0f, 0x58, 0xc0, 0x66, 0x48, 0x0f,
+    0x7e, 0xc2, 0x48, 0x01, 0xd0, 0x48, 0x83, 0xc4, 0x08, 0xc3,
+};
+
+std::string decompilePassOn() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(PassOnCode), std::end(PassOnCode));
+  return fasttest::decompile(Image, {{0x401000, "pass_on"},
+                                     {0x401010, "half"},
+                                     {0x401020, "bits"},
+                                     {0x401040, "mixed"}});
+}
+
+// A jump through a pointer is passed the leading argument registers that
+// every path to it set and nothing read since.
+TEST(FastDecompile, PassesAJumpThroughAPointerWhatEveryPathSetForIt) {
+  const std::string Function = functionText(decompilePassOn(), "pass_on");
+  EXPECT_NE(Function.find("return (*rsi)(5); // jumps there"),
+            std::string::npos)
+      << Function;
+}
+
+// A floating result read only as bits is declared as bits: a double given
+// to an integer would be converted by its value.
+TEST(FastDecompile, DeclaresAFloatingResultReadAsBitsAsBits) {
+  const std::string Text = decompilePassOn();
+  const std::string Bits = functionText(Text, "bits");
+  EXPECT_NE(Bits.find("uint64_t v1 = __float_result();"), std::string::npos)
+      << Bits;
+  EXPECT_EQ(Bits.find("double"), std::string::npos) << Bits;
+  // So too where the register that carries it holds doubles elsewhere.
+  const std::string Mixed = functionText(Text, "mixed");
+  EXPECT_NE(Mixed.find("uint64_t v1 = __float_result();"), std::string::npos)
+      << Mixed;
+}
+
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();

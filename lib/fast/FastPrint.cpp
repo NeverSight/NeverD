@@ -2112,12 +2112,28 @@ void FunctionPrinter::arguments(const Statement &S) {
   Out->push_back(')');
 }
 
+void FunctionPrinter::carriedTemp(const Assignment &A) {
+  // A result declared as bits, carried out in a floating cell, is read as
+  // the cell's type.
+  if (A.Cell < CellFloat.size() && CellFloat[A.Cell] &&
+      BitTemps.count(A.Temp)) {
+    Out->append("__builtin_bit_cast(");
+    Out->append(floatTypeName(CellFloat[A.Cell]));
+    Out->append(", ");
+    temp(A.Temp);
+    Out->push_back(')');
+    return;
+  }
+  temp(A.Temp);
+}
+
 void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
   // A branch and a computed jump are written where the block ends.
   if (S.Kind != StatementKind::Branch && S.Kind != StatementKind::ComputedJump)
     mark(S.Address);
   // Its results the block's text refers to, by their number.
   uint32_t ResultTemp[3] = {0, 0, 0};
+  Value ResultValue[3] = {NoValue, NoValue, NoValue};
   auto NameResults = [&] {
     // A result a register carries out of the block already has its name.
     for (const Assignment &A : Pending)
@@ -2129,6 +2145,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
         if (ResultTemp[Number] == 0)
           ResultTemp[Number] = newTemp();
         TempOf[V] = ResultTemp[Number];
+        ResultValue[Number] = V;
       }
   };
   auto Assign = [&](unsigned Size) {
@@ -2151,8 +2168,19 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     for (unsigned K = 1; K < 3; ++K)
       if (ResultTemp[K]) {
         indent();
-        if (K == 2 && Cells[K] < CellFloat.size() && CellFloat[Cells[K]])
-          Out->append(floatTypeName(CellFloat[Cells[K]]));
+        // Of the type its readers read it as: a floating result only read
+        // as bits is bits.
+        const unsigned CellType =
+            K == 2 && Cells[K] < CellFloat.size() ? CellFloat[Cells[K]] : 0;
+        unsigned Float = CellType;
+        if (CellType && CellType == Registers.cellBytes(Cells[K]) &&
+            ResultValue[K] != NoValue && ResultValue[K] < FloatOf.size() &&
+            !FloatOf[ResultValue[K]]) {
+          Float = 0;
+          BitTemps.insert(ResultTemp[K]);
+        }
+        if (Float)
+          Out->append(floatTypeName(Float));
         else
           type(Registers.cellBytes(Cells[K]));
         Out->push_back(' ');
@@ -2504,7 +2532,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         indent();
         Out->append("return ");
         if (A.V == NoValue)
-          temp(A.Temp);
+          carriedTemp(A);
         else if (!Integer)
           floatResult(A.V);
         else
@@ -2536,7 +2564,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
       Out->append(" = ");
       // A floating cell is given a floating value as it is.
       if (A.V == NoValue)
-        temp(A.Temp);
+        carriedTemp(A);
       else if (A.Cell < CellFloat.size() && CellFloat[A.Cell])
         floatValue(A.V, PrecLowest, CellFloat[A.Cell]);
       else
@@ -3524,6 +3552,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Structure = &St;
   Out = &Text;
   Temps = 0;
+  BitTemps.clear();
 
   const size_t Nodes = Values.size();
   MarkedIn.assign(Nodes, 0);

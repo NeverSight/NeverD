@@ -109,6 +109,9 @@ struct Statement {
   /// other than the one that wrote it. A value put in an argument cell and
   /// read by nothing before a call is there for the call.
   uint16_t ArgumentsUnread = 0;
+  /// Of the inherited ones: those the block has neither read nor written
+  /// before it.
+  uint16_t ArgumentsUntouched = 0;
   /// The same of the cell that carries a result's address, where the
   /// convention has one: ResultAddressUse bits.
   uint8_t ResultAddress = 0;
@@ -180,6 +183,10 @@ struct BlockBody {
   /// undefined and nothing wrote since.
   uint16_t ArgumentsSet = 0;
   uint16_t ArgumentsLost = 0;
+  /// Of the set ones: those whose cell nothing read since the write; and
+  /// the positions it neither read, wrote nor lost to a call.
+  uint16_t ArgumentsUnreadOut = 0;
+  uint16_t ArgumentsUntouched = 0;
   /// The calls whose results the integer result cell, its second half and
   /// the floating result cell hold where it ends, or NoStatement.
   uint32_t ResultOf[3] = {NoStatement, NoStatement, NoStatement};
@@ -482,8 +489,9 @@ private:
   /// By argument position: the instruction that last wrote the cell.
   uint32_t WrittenBy[16] = {};
   /// Argument positions the block wrote and then read from another
-  /// instruction.
+  /// instruction, and those it read or wrote at all.
   uint16_t ReadSinceWritten = 0;
+  uint16_t ArgumentsTouched = 0;
   uint32_t Instruction = 0;
   /// Brings the two operands of an integer operation to the width it
   /// works at.

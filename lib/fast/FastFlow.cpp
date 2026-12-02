@@ -99,18 +99,29 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
     return !Analyzed || EntryBlock == NoBlock || !((Holds >> I) & 1) ||
            !liveIn(EntryBlock, Registers.IntegerArguments[I]);
   };
+  // A transfer through a pointer is also passed the leading cells that
+  // every path to its block set since the last call and nothing read
+  // since: what compilers put there for the call before branching to it.
+  const uint16_t Carried =
+      S.A != NoValue && S.Block < UnreadIn.size()
+          ? S.ArgumentsInherited & S.ArgumentsUntouched & UnreadIn[S.Block]
+          : 0;
   auto Count = [&](unsigned First, unsigned Cells) {
     unsigned Leading = 0, Proven = 0;
     while (Leading < Cells && (S.ArgumentsWritten >> (First + Leading)) & 1)
       ++Leading;
     if (Later)
       return Leading;
+    unsigned Ahead = 0;
+    while (Ahead < Cells &&
+           ((S.ArgumentsUnread | Carried) >> (First + Ahead)) & 1)
+      ++Ahead;
     for (unsigned I = 0; I < Cells && (((Holds >> (First + I)) & 1) ||
                                        (First == 0 && Padding(I)));
          ++I)
       if ((S.ArgumentsUnread >> (First + I)) & 1)
         Proven = I + 1;
-    return std::max(Leading, Proven);
+    return std::max({Leading, Proven, Ahead});
   };
   Shape.Integers = std::max(Shape.Integers, Count(0, Integers));
   Shape.Floats = std::max(Shape.Floats, Count(Integers, Floats));
@@ -1097,6 +1108,28 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
       if (In != SetIn[Id] || Out != SetOut[Id]) {
         SetIn[Id] = In;
         SetOut[Id] = Out;
+        Changed = true;
+      }
+    }
+  }
+
+  // Of those, read by nothing since on every path: a value put in an
+  // argument cell for a call further on, since no value of the function's
+  // own lasts in such a cell past a call.
+  UnreadIn.assign(Blocks, 0xffff);
+  UnreadOut.assign(Blocks, 0xffff);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (uint32_t Id : Graph.Order) {
+      const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
+      uint16_t In = Id == Graph.Entry || Preds.empty() ? 0 : 0xffff;
+      for (uint32_t Pred : Preds)
+        In &= UnreadOut[Pred];
+      const BlockBody &B = Body.Blocks[Id];
+      const uint16_t Out = (In & B.ArgumentsUntouched) | B.ArgumentsUnreadOut;
+      if (In != UnreadIn[Id] || Out != UnreadOut[Id]) {
+        UnreadIn[Id] = In;
+        UnreadOut[Id] = Out;
         Changed = true;
       }
     }

@@ -284,6 +284,9 @@ private:
   /// wrote after its last call.
   std::vector<uint16_t> SetIn;
   std::vector<uint16_t> SetOut;
+  /// Of those, the positions nothing read since the write on any path.
+  std::vector<uint16_t> UnreadIn;
+  std::vector<uint16_t> UnreadOut;
   std::vector<uint64_t> Reads;
   std::vector<uint64_t> Writes;
   std::vector<uint64_t> CallWrites;

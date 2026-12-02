@@ -16016,7 +16016,10 @@ register has it: what the function then reads of them it reads as variable
 arguments. The Windows x64 convention has no such pattern, and a variadic
 function of a PE image is shown taking all four argument registers. Where nothing is known of
 a callee, the call lists the leading argument registers its block wrote and
-any register the block wrote that nothing read before the call. On 32-bit
+any register the block wrote that nothing read before the call. A call or a
+jump through a pointer also lists the leading registers that every path to
+its block set since the last call and nothing read since, as compilers set
+them before a branch to the call. On 32-bit
 RISC-V a variable argument of two registers starts at an even one, so such a
 call may leave the odd register before it unset: where a call set the two
 registers after an odd one it did not set, the odd one is left out of its

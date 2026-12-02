@@ -27,6 +27,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -392,6 +393,10 @@ private:
   std::vector<uint32_t> Uses;
   std::vector<uint32_t> LastOrder;
   std::vector<uint32_t> TempOf;
+  /// The call results declared as bits though a floating cell carries
+  /// them out of their block, by name: what they are assigned to reads
+  /// their bits.
+  llvm::DenseSet<uint32_t> BitTemps;
   std::vector<uint8_t> Needs;
   std::vector<uint8_t> Reads;
   std::vector<uint8_t> Depth;
@@ -445,6 +450,9 @@ private:
     uint32_t Number;
   };
   std::vector<Assignment> Pending;
+  /// Writes the name that \p A, an assignment of a carried call result,
+  /// gives its cell.
+  void carriedTemp(const Assignment &A);
   /// While the transfer that ends a block prints: values the assignments
   /// before it put in registers, by value, as cell plus one.
   llvm::DenseMap<Value, uint32_t> Assigned;

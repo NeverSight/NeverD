@@ -184,6 +184,7 @@ void BlockEvaluator::noteRead(uint32_t Cell) {
   if (Position == 0)
     return;
   const uint16_t Bit = uint16_t(1) << (Position - 1);
+  ArgumentsTouched |= Bit;
   // The instruction that writes a register may read it back to finish the
   // write.
   if (Cells[Cell].Stamp > lostTick(Cell) &&
@@ -203,6 +204,7 @@ void BlockEvaluator::noteWrite(uint32_t Cell) {
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)
     return;
+  ArgumentsTouched |= uint16_t(1) << (Position - 1);
   WrittenBy[Position - 1] = Instruction;
   ReadSinceWritten &= ~(uint16_t(1) << (Position - 1));
 }
@@ -535,6 +537,7 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
   // The cells the convention passes arguments in, then the stack pointer,
   // above which the remaining arguments lie.
   S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
+  S.ArgumentsUntouched = static_cast<uint16_t>(~ArgumentsTouched);
   unsigned Position = 0;
   auto Take = [&](uint32_t Cell) {
     const CellState &State = Cells[Cell];
@@ -1190,6 +1193,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Current = Id;
   Tick = 0;
   ReadSinceWritten = 0;
+  ArgumentsTouched = 0;
   ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
   LastCall = NoStatement;
   std::fill(std::begin(LostTick), std::end(LostTick), 0);
@@ -1365,6 +1369,10 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     Passes(Cell);
   for (uint32_t Cell : Registers.FloatArguments)
     Passes(Cell);
+  Out.ArgumentsUnreadOut =
+      static_cast<uint16_t>(Out.ArgumentsSet & ~ReadSinceWritten);
+  Out.ArgumentsUntouched = static_cast<uint16_t>(
+      ~(ArgumentsTouched | Out.ArgumentsSet | Out.ArgumentsLost));
   const uint32_t ResultCells[3] = {Registers.IntegerResult,
                                    Registers.IntegerResultHigh,
                                    Registers.FloatResult};

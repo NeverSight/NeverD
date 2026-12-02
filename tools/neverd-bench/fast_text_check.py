@@ -808,7 +808,8 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
                 facts["left_by_call"] += 1
             elif clean in ("__second_result", "__float_result",
                            "__neverd_require_aligned", "__int_carry8",
-                           "__int_sovf8", "__int_sbor8") or \
+                           "__int_sovf8", "__int_sbor8", "float_result_",
+                           "double_of_", "float_of_") or \
                     re.fullmatch(r"__builtin_(bit_cast|(fabs|copysign|"
                                  r"floor|ceil|round|roundeven|trunc|sqrt|fma|"
                                  r"fmin|fmax|inf|nan)[fl]?|isnan)", clean) or \
