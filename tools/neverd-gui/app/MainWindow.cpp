@@ -2899,7 +2899,7 @@ void MainWindow::updateActions() {
   // A pseudocode window's numbers take the bases; offsets, signs and
   // complements are the disassembly's.
   const bool codeNumbers = code && loaded && !session_.readOnly() &&
-                           CodeView::isSource(code->representation()) &&
+                           CodeView::isSource(code->shownRepresentation()) &&
                            code->text()->function().has_value();
   for (const auto id : {ActionId::EditOperandNumber, ActionId::EditOperandHex,
                         ActionId::EditOperandDecimal,
@@ -2931,10 +2931,11 @@ void MainWindow::updateActions() {
   for (const auto id : {ActionId::EditStackPointer, ActionId::EditStackOperand})
     enable(id,
            location && !session_.readOnly() && currentFunction().has_value());
-  const bool variableView =
-      code && loaded && !session_.readOnly() && code->text()->function() &&
-      (code->representation() == "source" || code->representation() == "c" ||
-       code->representation() == "llvmc");
+  const bool variableView = code && loaded && !session_.readOnly() &&
+                            code->text()->function() &&
+                            (code->shownRepresentation() == "source" ||
+                             code->shownRepresentation() == "c" ||
+                             code->shownRepresentation() == "llvmc");
   const auto variableTarget =
       variableView ? code->text()->renameTarget() : std::nullopt;
   const bool variable = variableTarget &&
@@ -3556,14 +3557,16 @@ void MainWindow::rename() {
       return;
     }
     const QPointer<CodeView> view = code;
-    const auto representation = code->representation();
+    // What the window shows: a target in fast pseudocode is never one of
+    // the full decompilation's.
+    const auto representation = code->shownRepresentation();
     const auto sourceOptions = code->text()->sourceOptions();
     const auto epoch = session_.epoch();
     const auto valid = [this, view, function, representation, sourceOptions,
                         epoch] {
       return view && session_.epoch() == epoch &&
              view->text()->function() == function &&
-             view->representation() == representation &&
+             view->shownRepresentation() == representation &&
              view->text()->sourceOptions() == sourceOptions;
     };
     const auto edit = [this, view, target = *target, function = *function,
@@ -3662,7 +3665,8 @@ void MainWindow::comment() {
       return;
     }
     const QPointer<CodeView> view = code;
-    const auto representation = code->representation();
+    // What the window shows, as rename() takes it.
+    const auto representation = code->shownRepresentation();
     const auto sourceOptions = code->text()->sourceOptions();
     const auto epoch = session_.epoch();
     const auto edit = [this, view, target = *target, function = *function,
@@ -3670,7 +3674,7 @@ void MainWindow::comment() {
                        epoch](const QString &current) {
       if (!view || session_.epoch() != epoch ||
           view->text()->function() != function ||
-          view->representation() != representation ||
+          view->shownRepresentation() != representation ||
           view->text()->sourceOptions() != sourceOptions)
         return;
       bool ok = false;
@@ -3683,7 +3687,7 @@ void MainWindow::comment() {
       }
       if (!ok || !view || session_.epoch() != epoch ||
           view->text()->function() != function ||
-          view->representation() != representation ||
+          view->shownRepresentation() != representation ||
           view->text()->sourceOptions() != sourceOptions)
         return;
       if (const auto address = addressValue(target.value("mapped_address")))
@@ -4502,6 +4506,15 @@ void MainWindow::showOptions() {
   symbolic->setObjectName(QStringLiteral("optionsSymbolicEvery"));
   symbolic->setChecked(SourceDefaults::instance().symbolic());
   form->addRow(symbolic);
+  // What each start begins with; the pseudocode windows' Fast toggle changes
+  // the mode for the session.
+  auto *fast = new QCheckBox(tr("Start in fast pseudocode"), &dialog);
+  fast->setObjectName(QStringLiteral("optionsFastPseudocode"));
+  fast->setToolTip(tr("Each start of the workbench shows fast pseudocode in "
+                      "the pseudocode windows; their Fast button changes it "
+                      "until the workbench closes"));
+  fast->setChecked(SourceDefaults::startsFast());
+  form->addRow(fast);
   auto *newInstance =
       new QCheckBox(tr("Open other files in a new instance"), &dialog);
   newInstance->setObjectName(QStringLiteral("optionsOpenInNewInstance"));
@@ -4523,6 +4536,7 @@ void MainWindow::showOptions() {
   disassembly_->listing()->setShowPrefixes(prefixes->isChecked());
   Theme::instance().setChoice(ThemeChoices[theme->currentIndex()]);
   SourceDefaults::instance().setSymbolic(symbolic->isChecked());
+  SourceDefaults::instance().setStartsFast(fast->isChecked());
   QSettings().setValue(settings::OpenInNewInstance, newInstance->isChecked());
 }
 
@@ -5775,7 +5789,7 @@ void MainWindow::editCallType(bool resetAll) {
   const auto options = view->text()->sourceOptions();
   const auto addresses = view->text()->currentAddresses();
   QJsonObject request{{"address", hexAddress(*function)},
-                      {"representation", view->representation()},
+                      {"representation", view->shownRepresentation()},
                       {"source_options", options},
                       {"kind", "call_type"}};
   session_.read(
@@ -5906,7 +5920,7 @@ void MainWindow::editVariable(const QString &action) {
   const auto identity = view->text()->function();
   const auto options = view->text()->sourceOptions();
   QJsonObject request{{"address", hexAddress(*identity)},
-                      {"representation", view->representation()},
+                      {"representation", view->shownRepresentation()},
                       {"source_options", options},
                       {"kind", "variables"},
                       {"action", action}};
@@ -6058,7 +6072,7 @@ void MainWindow::formatCodeNumber(CodeView *code,
   const auto name = literalRadixName(base);
   session_.editCode(
       {{"address", hexAddress(*function)},
-       {"representation", code->representation()},
+       {"representation", code->shownRepresentation()},
        {"source_options", code->text()->sourceOptions()},
        {"kind", "number"},
        {"line", target->line},

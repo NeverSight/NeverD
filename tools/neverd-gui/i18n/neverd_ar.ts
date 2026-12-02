@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>الشيفرة الزائفة السريعة</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2331,6 +2335,10 @@ Double-click to go to the declaration.</source>
         <source>Analysis continues in background</source>
         <translation>يستمر التحليل في الخلفية</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>شيفرة زائفة سريعة، للقراءة</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2414,6 +2422,22 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>العودة إلى المصدر العادي</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>سريع</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>تتجاهل الشيفرة الزائفة السريعة هذه الدالة: %1. يُعرض فك الترجمة الكامل.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>شيفرة زائفة سريعة للقراءة، جاهزة لكل الدوال دفعة واحدة. أوقفها للحصول على فك الترجمة الكامل الذي يستعيد الأنواع والأسماء ويقبل التعديلات.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>لا تقرأ الشيفرة الزائفة السريعة هذا البرنامج: %1</translation>
     </message>
 </context>
 <context>
@@ -3689,6 +3713,14 @@ After:
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>ضع المؤشر على كائن عام أو داخل دالة لتعيين نوعه</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>البدء بالشيفرة الزائفة السريعة</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>تعرض نوافذ الشيفرة الزائفة الشيفرة الزائفة السريعة عند كل بدء لمساحة العمل؛ ويغيّر زر سريع فيها ذلك حتى تُغلق مساحة العمل</translation>
     </message>
 </context>
 <context>

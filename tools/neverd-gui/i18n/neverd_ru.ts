@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>Быстрый псевдокод</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2316,6 +2320,10 @@ Double-click to go to the declaration.</source>
         <source>Analysis continues in background</source>
         <translation>Анализ продолжается в фоновом режиме</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>Быстрый псевдокод, для чтения</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2399,6 +2407,22 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>Вернуться к обычному исходному коду</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Быстро</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>Быстрый псевдокод пропускает эту функцию: %1. Показана полная декомпиляция.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>Быстрый псевдокод для чтения, готовый сразу для всех функций. Выключите его, чтобы получить полную декомпиляцию, которая восстанавливает типы и имена и допускает правку.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>Быстрый псевдокод не читает эту программу: %1</translation>
     </message>
 </context>
 <context>
@@ -3671,6 +3695,14 @@ After:
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>Поместите курсор на глобальный объект или внутрь функции, чтобы задать тип</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>Запускать с быстрым псевдокодом</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>При каждом запуске рабочей области окна псевдокода показывают быстрый псевдокод; их кнопка «Быстро» меняет это до закрытия рабочей области</translation>
     </message>
 </context>
 <context>

@@ -16047,8 +16047,17 @@ expression exact in C, frame-slot declarations, a stack protector that is
 left out with a note, the reason given for a function that is left out, what
 a call passes to such a function and what its caller then takes, a caller
 written again once the text of the function it calls takes more than the
-first pass counted, a name that starts with a digit, and that the text is
-the same for any number of workers. On the AArch64 image it
+first pass counted, a name that starts with a digit, that the text is
+the same for any number of workers, and that the texts given apart make the
+whole text, each statement's line anchored to its instruction below the
+frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`
+representation of `neverd_ir_view_json` (`*FastView*`): a statement's line
+anchored to its instruction, a function left out paged as its note with the
+reason, the text kept through the default pipeline's analysis and selection
+of a function, and read again after a rename and a byte patch. The
+workbench's `pseudocodeStartsFastAndItsToggleShowsTheFullDecompilation` and
+`fastPseudocodeGivesWayWhereItHasNoText` check the pseudocode window's Fast
+toggle against the fixture engine's `fast-*.bin` programs. On the AArch64 image it
 asserts what differs there: a return through the link register, a signed and
 saved link register that is left out, a load and a store addressed by two
 registers, the address of a result passed in its own register, a stack

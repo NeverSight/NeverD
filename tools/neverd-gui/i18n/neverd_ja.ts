@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>高速疑似コード</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2306,6 +2310,10 @@ Double-click to go to the declaration.</source>
         <source>Analysis continues in background</source>
         <translation>解析はバックグラウンドで続行中</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>高速疑似コード（読むため）</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2389,6 +2397,22 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>通常のソースに戻る</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>高速</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>高速疑似コードはこの関数を除外しています: %1。完全な逆コンパイル結果を表示しています。</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>読むための高速疑似コードで、すべての関数が一度に用意されます。オフにすると完全な逆コンパイルになり、型と名前を復元し、編集できます。</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>高速疑似コードはこのプログラムを読み取りません: %1</translation>
     </message>
 </context>
 <context>
@@ -3659,6 +3683,14 @@ After:
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>グローバルオブジェクト上または関数内にカーソルを置いて、型を設定してください</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>起動時に高速疑似コードを使用</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>ワークベンチを起動するたびに、疑似コードウィンドウに高速疑似コードを表示します。ウィンドウの「高速」ボタンで、ワークベンチを閉じるまで切り替えられます</translation>
     </message>
 </context>
 <context>

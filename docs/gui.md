@@ -622,6 +622,26 @@ global's `neverd.image` line names the symbol as the listing does
 double-clicking it goes to the function. A name an image spells with control
 characters, and that no scheme reads, is never copied into a comment.
 
+The pseudocode window starts with **Fast** on, beside its representation
+selector: the fast decompile route's text, which the engine writes for every
+function of the program in one run when the first function is shown, so each
+function after that opens at once. It is for reading: it reads no analysis of
+the function, and its names, types and edits are the full decompilation's, as
+are the window's transformations, which stay hidden while Fast is on; an edit
+of a local name or a number taken from the fast text is refused, and Ctrl+F5
+still writes the full decompilation. The line of each statement leads to its
+instruction, and the status line says that the text is fast pseudocode.
+Renaming a function renames it in the fast text too. Turn **Fast** off for
+the full decompilation of the function shown; the mode is one for every
+pseudocode window and lasts until the workbench closes. What each start
+begins with is **Options > General > Start in fast pseudocode**, on unless
+turned off there.
+A function the fast route leaves out shows its full decompilation, and the
+status line says why the fast route left it out. For a program the fast
+route does not read, the toggle cannot act and its tooltip says why; the
+window shows the full decompilation. The toggle applies to Pseudocode and C;
+LLVM C and the IR views hide it.
+
 **Pseudocode** reads in the language the function was written in: a C++
 function as C++, a Rust function as Rust, a Go function as Go and any other as C. The choice is made
 for each function, from its symbol, and for a function without one from the

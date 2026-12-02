@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.16"
+  version: "1.17"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Section 1.9: an entry of a kept list can always leave it and a removal that only forgets says what stays; text the application did not write is shown in the plain format, because a label left to Qt's default lays out markup and Qt Quick fetches an image it names"
+  changelog: "Section 1.10: a mode that makes a view another way is a toggle beside the view's selector, one for every window of that kind and lasting for the session, with the start's default in the settings; an item the mode cannot make falls back with its reason on the status line, an input it cannot read disables the toggle with the reason in its tooltip, and an edit carries the text shown"
 ---
 # Qt UI Design
 
@@ -351,6 +351,23 @@ A panel that floats over a workbench (a chat, a quick input, a palette) is place
 - Where the reference orders its surfaces differently from the product (its content lighter than its side list, the product's darker), keep the product's order. Do not add a color to copy the lift.
 - Every entry of a list the application keeps (projects, recent folders) can leave it from its own menu. When removing only forgets the entry, call it "remove", and let the confirmation say what stays on disk and how the entry comes back; keep "delete" for what destroys data. An entry whose target is gone stays as a quieter row with its reason in a tool tip, a click that tries it again and the same way off the list. An error dialog at every start with no way to drop the entry is a dead end. Where the same confirmation can also destroy data, offer that as a check box that starts clear every time, and let the sentence and the button's label change with it to say what is deleted, what is kept and that it cannot be undone.
 - Show text the application did not write (a name from a file, a symbol from a binary, a model's words) as plain text. A Qt Quick `Text` or `Label` left to its default, and a `QLabel` or tool tip in widgets, lays text out as markup when it looks like markup; Qt Quick then fetches an image the text names. State the plain format on every such label, check it in CI, and give a window that needs no network an engine without one.
+### 1.10 Modes that change how a view is made (desktop/web)
+
+A mode that makes the same view another way, such as a quick rough version of a slow exact one, is a property of the view, not another view. Put it where the view is chosen and let it say what it is doing.
+
+**Make it a toggle beside the selector it modifies.**
+- Give it a checkable tool button right after the view's selector, with an icon and a one-word label, and the checked fill while it is on. A list of views chooses what is shown; the mode chooses how. Listing both doubles the list (Pseudocode, Fast pseudocode, C, Fast C) and hides that the entries are one view made two ways.
+- Make the mode one for every window of that kind. A toggle in one window sets them all, and each shows its content again; windows that disagree about how they were made read as broken.
+- Keep two questions apart: the toggle answers "what do I read now" and lasts for the session; a setting beside the application's other defaults answers "what does every start begin with". Saving each click of the toggle would make the start depend on the last click instead of on a choice the person made. Do not ask at every open of a file: a mode that is not the file's and changes nothing in loading has nothing to decide there.
+
+**Say what shows, and why something else does.**
+- Name the kind of content on the view's status line while the mode is on. The same text shape from two makers looks alike; the status line is where the view says which one made it.
+- Where the mode has no result for one item, show the full form and say why on the status line, and leave the toggle as it was set: the mode is the person's choice, the gap is the item's. The next item that has a result shows it in the mode again.
+- Where the mode cannot apply to the whole input, keep the toggle in place, disabled, with its tooltip saying why. Hiding it would move the row's controls between inputs.
+- Hide by mode the commands that only the full form takes (transformations, options of its maker), so the row shows what can act on what is shown.
+
+**Let edits follow the text on screen.** An edit taken from a line or a word of the view (a rename, a comment, a patch) carries the kind of text it was taken from, not the window's identity, so a target found in one text is never applied to a line of the other. Where only the full form takes the edit, the edit is refused by name rather than guessed.
+
 ---
 
 ## 2. Accessibility (WCAG 2.2)
@@ -491,6 +508,7 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Conversation windows: is the window two columns parted by fill, without a title band or an idle status bar; do rows, cards and the composer step up in corner size; is there a type scale with one large line on an empty page; is the conversation one centered column that shows who spoke by position; and does the open row take a quiet fill so the accent stays on the main button?
 - [ ] Kept lists: can every project or recent entry be removed from its own menu; does the confirmation say what stays and how it comes back; and does an entry whose folder is gone stay listed with its reason, a retry and the same removal, instead of an error at every start?
 - [ ] Foreign text: is every label that shows a name, a path, a symbol or generated text in the plain format, is that checked in CI, and does a window that needs no network have an engine without one?
+- [ ] Modes: is a mode that makes a view another way a toggle beside the view's selector, one for every window of that kind; does the status line say what made the content and why an item fell back; is the toggle disabled with its reason where the input cannot have the mode; and does every edit carry the kind of text it was taken from?
 - [ ] AI features: are latency patterns, uncertainty, and consent handled per section 3?
 ---
 

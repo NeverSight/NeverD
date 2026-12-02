@@ -119,7 +119,8 @@ QJsonObject MainWindow::patchRequest(const QString &kind) const {
   }
   if (auto *code = focusedCodeView(); code && code->text()->function()) {
     request["function"] = hexAddress(*code->text()->function());
-    request["representation"] = code->representation();
+    // The lines are those of the text the window shows.
+    request["representation"] = code->shownRepresentation();
     if (const auto number = code->text()->numberTarget();
         number && (kind == "constant" || kind == "bytes")) {
       request["line"] = number->line;

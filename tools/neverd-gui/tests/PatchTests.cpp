@@ -280,6 +280,9 @@ private slots:
   }
 
   void initTestCase() {
+    // The workbench starts with fast pseudocode; these tests read the full
+    // decompilation.
+    SourceDefaults::instance().setFast(false);
     QVERIFY(settings_.isValid());
     // The views that repaint rows of themselves are compared, at each paint,
     // with all of themselves painted afresh.

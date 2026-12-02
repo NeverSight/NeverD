@@ -125,6 +125,7 @@ NEVERD_ICON("source_symbolic_every", Transform,
             "the arithmetic operators with a repeat badge")
 NEVERD_ICON("source_control_flow", Transform, "blocks that branch and join")
 NEVERD_ICON("source_optimize", Transform, "a gauge with its needle")
+NEVERD_ICON("source_fast", Transform, "a lightning bolt")
 
 // Lists and windows.
 NEVERD_ICON("functions", List, "an f on a tile")

@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>快速虛擬碼</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2306,6 +2310,10 @@ Double-click to go to the declaration.</source>
         <source>Analysis continues in background</source>
         <translation>分析在背景繼續</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>快速虛擬碼，供閱讀</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2389,6 +2397,22 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Return to ordinary source</source>
         <translation>返回一般原始碼</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>快速</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>快速虛擬碼略去了此函式：%1。正在顯示完整反編譯。</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>供閱讀的快速虛擬碼，所有函式一次即可就緒。關閉後顯示完整反編譯，可復原型別和名稱並支援編輯。</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>快速虛擬碼不讀取此程式：%1</translation>
     </message>
 </context>
 <context>
@@ -3659,6 +3683,14 @@ After:
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>將游標放在全域物件上或函式內以設定其型別</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>啟動時使用快速虛擬碼</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>每次啟動工作區時，虛擬碼視窗顯示快速虛擬碼；視窗中的「快速」按鈕可在工作區關閉前變更此設定</translation>
     </message>
 </context>
 <context>

@@ -29,6 +29,10 @@ NEVERD_SETTINGS_KEY(NativeTitleBar, "ui/nativeTitleBar")
 // Whether every function's source opens simplified symbolically, as the
 // code windows' Optimization menu and Options > General set it.
 NEVERD_SETTINGS_KEY(SymbolicSimplification, "code/symbolicSimplification")
+// Whether each start of the workbench shows fast pseudocode in the
+// pseudocode windows, as Options > General sets it; their Fast toggle changes
+// the mode for the session alone.
+NEVERD_SETTINGS_KEY(FastPseudocode, "code/fastPseudocode")
 // Whether a workbench keeps other programs from finding it and opening links
 // in it (InstanceServer), as IDA's DisableIpcServer does.
 NEVERD_SETTINGS_KEY(InstancesDisabled, "instances/disabled")

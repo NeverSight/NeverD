@@ -1912,6 +1912,10 @@
         <source>C</source>
         <translation>C</translation>
     </message>
+    <message>
+        <source>Fast pseudocode</source>
+        <translation>Fast pseudocode</translation>
+    </message>
 </context>
 <context>
     <name>Toolbars</name>
@@ -2311,6 +2315,10 @@ Double-click to go to the declaration.</translation>
         <source>Analysis continues in background</source>
         <translation>Analysis continues in background</translation>
     </message>
+    <message>
+        <source>Fast pseudocode, for reading</source>
+        <translation>Fast pseudocode, for reading</translation>
+    </message>
 </context>
 <context>
     <name>neverd::gui::CodeView</name>
@@ -2394,6 +2402,22 @@ Double-click to go to the declaration.</translation>
     <message>
         <source>Return to ordinary source</source>
         <translation>Return to ordinary source</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Fast</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</source>
+        <translation>Fast pseudocode leaves this function out: %1. Showing the full decompilation.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</source>
+        <translation>Fast pseudocode for reading, ready for every function at once. Turn it off for the full decompilation, which recovers types and names and takes edits.</translation>
+    </message>
+    <message>
+        <source>Fast pseudocode does not read this program: %1</source>
+        <translation>Fast pseudocode does not read this program: %1</translation>
     </message>
 </context>
 <context>
@@ -3665,6 +3689,14 @@ After:
     <message>
         <source>Put the cursor on a global object or in a function to set its type</source>
         <translation>Put the cursor on a global object or in a function to set its type</translation>
+    </message>
+    <message>
+        <source>Start in fast pseudocode</source>
+        <translation>Start in fast pseudocode</translation>
+    </message>
+    <message>
+        <source>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</source>
+        <translation>Each start of the workbench shows fast pseudocode in the pseudocode windows; their Fast button changes it until the workbench closes</translation>
     </message>
 </context>
 <context>

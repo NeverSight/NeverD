@@ -484,6 +484,26 @@ void SourceDefaults::setSymbolic(bool enabled) {
   emit changed();
 }
 
+SourceDefaults::SourceDefaults() : fast_(startsFast()) {}
+
+bool SourceDefaults::startsFast() {
+  return QSettings().value(settings::FastPseudocode, true).toBool();
+}
+
+void SourceDefaults::setStartsFast(bool enabled) {
+  if (enabled == startsFast())
+    return;
+  QSettings().setValue(settings::FastPseudocode, enabled);
+  setFast(enabled);
+}
+
+void SourceDefaults::setFast(bool enabled) {
+  if (enabled == fast_)
+    return;
+  fast_ = enabled;
+  emit fastChanged();
+}
+
 QJsonObject SourceDefaults::options(const QString &representation) {
   if (CodeView::isSource(representation) && instance().symbolic())
     return {{"symbolic", true}};
@@ -1051,6 +1071,15 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
           request(offset, serial, refresh, false);
           return;
         }
+        // Fast pseudocode that cannot be had gives way to another view of
+        // the function, as a page without its text does: for the program
+        // where the engine has none.
+        if (representation_ == CodeView::fastRepresentation()) {
+          loading_ = false;
+          pendingAddress_.reset();
+          emit fastDeclined(code == QLatin1String("unsupported"), message);
+          return;
+        }
         loading_ = false;
         pendingAddress_.reset();
         placeAfterLoad_.reset();
@@ -1099,6 +1128,20 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
 }
 
 std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
+  // Fast pseudocode without the function's text gives way to another view
+  // of the function, which the window chooses: the route does not read the
+  // program, or leaves this function out.
+  if (offset == 0 && representation_ == CodeView::fastRepresentation()) {
+    const auto mapping = payload.value("mapping_status").toString();
+    const bool program = mapping == QLatin1String("unsupported_architecture") ||
+                         mapping == QLatin1String("unsupported_representation");
+    if (program || payload.contains("left_out")) {
+      loading_ = false;
+      emit fastDeclined(
+          program, payload.value(program ? "reason" : "left_out").toString());
+      return std::nullopt;
+    }
+  }
   if (offset == 0 && payload.contains("recovery_report")) {
     RecoveryReport = payload.value("recovery_report").toObject();
     if (!payload.value("source_available").toBool()) {
@@ -1269,7 +1312,10 @@ std::optional<int> CodeText::takePage(const QJsonObject &payload, int offset) {
     verticalScrollBar()->setValue(shownLine(place->topLine));
   }
   const auto mapping = payload.value("mapping_status").toString();
-  status_ = session_.metadata().value("analyzed").toBool()
+  // Fast pseudocode reads no analysis of the function.
+  status_ = representation_ == CodeView::fastRepresentation()
+                ? tr("Fast pseudocode, for reading")
+            : session_.metadata().value("analyzed").toBool()
                 ? QString()
                 : tr("Function-level analysis");
   if (mapping == QLatin1String("instruction_anchors"))
@@ -2695,6 +2741,12 @@ std::optional<QJsonObject> CodeText::renameTarget() const {
   }
   if (const auto linked = linkedSymbol(token))
     return QJsonObject{{"query", *linked}, {"name", token}};
+  // Fast pseudocode spells the image's functions and data by their names
+  // and declares none of them: a word of it is resolved as a name, as a jump
+  // to it is, and a word that names nothing of the image says so.
+  if (representation_ == CodeView::fastRepresentation() && !token.isEmpty() &&
+      (token.front().isLetter() || token.front() == QLatin1Char('_')))
+    return QJsonObject{{"query", token}, {"name", token}};
   return std::nullopt;
 }
 
@@ -3563,7 +3615,8 @@ std::optional<QString> CodeText::linkedSymbol(const QString &name) const {
 bool CodeText::labelsNameAddresses() const {
   // LLVM C numbers its labels instead.
   return representation_ == QLatin1String("source") ||
-         representation_ == QLatin1String("c");
+         representation_ == QLatin1String("c") ||
+         representation_ == CodeView::fastRepresentation();
 }
 
 std::optional<std::pair<Address, int>>
@@ -3713,9 +3766,32 @@ QString CodeView::titleOf(const QString &representation) {
 }
 
 bool CodeView::isSource(const QString &representation) {
+  // Fast pseudocode reads as C but carries none of the source's names,
+  // types or edits.
+  if (representation == fastRepresentation())
+    return false;
   const auto *entry = representationOf(representation);
   return entry &&
          (sourceDialect(entry->dialect) || entry->dialect == Dialect::Source);
+}
+
+bool CodeView::offersFast(const QString &representation) {
+  return representation == pseudocodeRepresentation() ||
+         representation == QLatin1String("c");
+}
+
+QString CodeView::shownRepresentation() const {
+  const QString chosen = representation();
+  if (!offersFast(chosen) || !SourceDefaults::instance().fast() ||
+      !fastReads_ || (fastLeftOut_ && text_->function() == fastLeftOut_))
+    return chosen;
+  return fastRepresentation();
+}
+
+void CodeView::showAgain() {
+  if (const auto function = text_->function())
+    text_->load(*function, shownRepresentation());
+  updateStatus();
 }
 
 QString CodeView::chosenLanguage() const {
@@ -3738,9 +3814,9 @@ QString CodeView::chosenLanguage() const {
 CodeView::CodeView(Session &session, const QString &representation,
                    QWidget *parent)
     : QWidget(parent), session_(session), selector_(new QComboBox(this)),
-      fold_(new QToolButton(this)), lock_(new QToolButton(this)),
-      optimize_(new QToolButton(this)), status_(new QLabel(this)),
-      text_(new CodeText(session, this)) {
+      fast_(new QToolButton(this)), fold_(new QToolButton(this)),
+      lock_(new QToolButton(this)), optimize_(new QToolButton(this)),
+      status_(new QLabel(this)), text_(new CodeText(session, this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
@@ -3751,6 +3827,17 @@ CodeView::CodeView(Session &session, const QString &representation,
   selector_->addItem(QString(), representation);
   updateRepresentations();
   bar->addWidget(selector_);
+  // Fast pseudocode in place of Pseudocode and C: each start begins as
+  // Options > General says, the toggle's quiet fill marks it while it is
+  // on, and a representation it does not apply to hides the toggle.
+  fast_->setObjectName(QStringLiteral("codeFastMode"));
+  fast_->setCheckable(true);
+  fast_->setAutoRaise(true);
+  fast_->setIcon(icon(QStringLiteral("source_fast")));
+  fast_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  fast_->setText(tr("Fast"));
+  fast_->setChecked(SourceDefaults::instance().fast());
+  bar->addWidget(fast_);
   fold_->setCheckable(true);
   fold_->setAutoRaise(true);
   fold_->setIcon(icon(QStringLiteral("function_library")));
@@ -3796,8 +3883,46 @@ CodeView::CodeView(Session &session, const QString &representation,
   connect(selector_, &QComboBox::currentIndexChanged, this, [this] {
     const auto name = selector_->currentData().toString();
     if (text_->function())
-      text_->load(*text_->function(), name);
+      text_->load(*text_->function(), shownRepresentation());
     emit representationChanged(name);
+    updateStatus();
+  });
+  // One mode for every pseudocode window: the toggle of one sets it, and
+  // each window shows its function again as the mode now has it.
+  connect(fast_, &QToolButton::toggled, this,
+          [](bool on) { SourceDefaults::instance().setFast(on); });
+  connect(&SourceDefaults::instance(), &SourceDefaults::fastChanged, this,
+          [this] {
+            const QSignalBlocker blocker(fast_);
+            fast_->setChecked(SourceDefaults::instance().fast());
+            fastLeftOut_.reset();
+            fastNote_.clear();
+            if (offersFast(this->representation()))
+              showAgain();
+            else
+              updateStatus();
+          });
+  // Without the fast text of a function the window shows its full
+  // decompilation and says why; without the fast route for the program the
+  // toggle cannot act, and says why.
+  connect(text_, &CodeText::fastDeclined, this,
+          [this](bool program, const QString &reason) {
+            if (program) {
+              fastReads_ = false;
+              fastRefusal_ = reason;
+            } else {
+              fastLeftOut_ = text_->function();
+              fastNote_ = tr("Fast pseudocode leaves this function out: %1. "
+                             "Showing the full decompilation.")
+                              .arg(reason);
+            }
+            showAgain();
+          });
+  connect(&session_, &Session::opened, this, [this] {
+    fastReads_ = true;
+    fastRefusal_.clear();
+    fastLeftOut_.reset();
+    fastNote_.clear();
     updateStatus();
   });
   connect(&session_, &Session::opened, this, &CodeView::updateRepresentations);
@@ -3988,8 +4113,10 @@ void CodeView::updateRepresentations() {
       session_.metadata().value("language").toObject().value("pseudocode");
   const bool otherLanguage =
       !pseudocode.isArray() || pseudocode.toArray().size() > 1;
+  // Fast pseudocode is the Fast toggle's, not a choice of its own.
   const auto offered = [&](const Representation &entry) {
-    return otherLanguage || QLatin1String(entry.name) != QLatin1String("c");
+    return QLatin1String(entry.name) != fastRepresentation() &&
+           (otherLanguage || QLatin1String(entry.name) != QLatin1String("c"));
   };
   const QString current = selector_->currentData().toString();
   {
@@ -4012,8 +4139,14 @@ void CodeView::updateRepresentations() {
 }
 
 void CodeView::showFunction(Address function, bool refresh) {
-  text_->load(function, selector_->currentData().toString(), std::nullopt,
-              refresh);
+  if (fastLeftOut_ && *fastLeftOut_ != function) {
+    fastLeftOut_.reset();
+    fastNote_.clear();
+  }
+  const QString shown = shownRepresentation();
+  // The fast text keeps no analysis of the function for a refresh to drop.
+  text_->load(function, shown, std::nullopt,
+              refresh && shown != fastRepresentation());
 }
 
 void CodeView::setRepresentation(const QString &representation) {
@@ -4027,8 +4160,22 @@ QString CodeView::representation() const {
 }
 
 void CodeView::updateStatus() {
-  status_->setText(text_->status());
-  optimize_->setVisible(isSource(representation()));
+  fast_->setVisible(offersFast(representation()));
+  fast_->setEnabled(fastReads_);
+  fast_->setToolTip(
+      fastReads_
+          ? tr("Fast pseudocode for reading, ready for every function at "
+               "once. Turn it off for the full decompilation, which "
+               "recovers types and names and takes edits.")
+          : tr("Fast pseudocode does not read this program: %1")
+                .arg(fastRefusal_));
+  const QString status = text_->status();
+  status_->setText(fastNote_.isEmpty() ? status
+                   : status.isEmpty()
+                       ? fastNote_
+                       : fastNote_ + QStringLiteral(" · ") + status);
+  // The transformations work on the full decompilation.
+  optimize_->setVisible(isSource(shownRepresentation()));
   optimize_->setEnabled(text_->function().has_value());
 }
 
