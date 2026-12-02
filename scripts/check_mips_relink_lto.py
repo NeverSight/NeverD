@@ -40,15 +40,16 @@ def build_library(work, compiler, lto, member, args):
     return sorted(extracted)
 
 
-def build_profile(profile, tools, archive_tools, args, work, root):
+def build_profile(profile, tools, archive_tools, args, work, root, original_tools=None):
+    original_tools = original_tools or tools
     # The final exit code checks both the bitcode callee and the three native calls.
     total = "    addu $4, $16, $2"
     start = startup_with_pc(profile).replace(total, total + "\n    bal add_nine\n    nop\n    addiu $4, $2, -9")
-    run([tools.mc, "-filetype=obj", f"-triple={profile.triple}", f"-mcpu={profile.cpu}",
+    run([original_tools.mc, "-filetype=obj", f"-triple={profile.triple}", f"-mcpu={profile.cpu}",
          f"-target-abi={profile.abi}", "-o", "start.o", "-"], source=start, cwd=work)
     if not args.lto_function:
-        for name, updated in (("calc.o", False), ("changed.o", True)):
-            compile_arithmetic_object(tools, work, profile, name, calculator(profile, updated), pic=True)
+        for name, updated, producer in (("calc.o", False, original_tools), ("changed.o", True, tools)):
+            compile_arithmetic_object(producer, work, profile, name, calculator(profile, updated), pic=True)
     (work / "base.ld").write_text("ENTRY(_start)\n")
     (work / "section.ld").write_text("ENTRY(_start)\nSECTIONS { .calc.update ALIGN(0x1000) :"
                                      " { *(.text.calc) } } INSERT AFTER .text;\n")
@@ -56,8 +57,9 @@ def build_profile(profile, tools, archive_tools, args, work, root):
                 "function": "calc", "layout": "base.ld", "sectionLayout": "section.ld",
                 "section": ".calc.update", "linuxPageSize": 65536}
     encode(work / "build.json", manifest)
-    compiler = [tools.clang, *c_target_flags(replace(profile, c_pic=True))]
-    archive_compiler = [archive_tools.clang, *compiler[1:]]
+    c_flags = c_target_flags(replace(profile, c_pic=True))
+    archive_compiler = [archive_tools.clang, *c_flags]
+    replay_args = [f"--original-linker-path={original_tools.lld}"] if original_tools.lld != tools.lld else []
     member = "add.o" if args.archive_format == "gnu" else "retained arithmetic member.o"
     if args.mixed_archive:
         bridge = (FIXTURES / "lto_archive_calls.s").read_text()
@@ -69,11 +71,11 @@ def build_profile(profile, tools, archive_tools, args, work, root):
     results = {}
     for lto in ("full", "thin"):
         if args.lto_function:
-            for output, adjustment in (("calc.o", 3), ("changed.o", 7)):
+            for output, adjustment, producer in (("calc.o", 3, original_tools), ("changed.o", 7, tools)):
                 source = ('__attribute__((noinline,section(".text.calc"))) unsigned calc(unsigned x) '
                           f'{{ return x * 2u + {adjustment}u; }} const unsigned neighbor = 12345;')
-                compile_bitcode(compiler, lto, source, "function.bc", work)
-                run([tools.lld, "-r", "-o", output, "function.bc"], cwd=work)
+                compile_bitcode([producer.clang, *c_flags], lto, source, "function.bc", work)
+                run([producer.lld, "-r", "-o", output, "function.bc"], cwd=work)
         expected = build_library(work, archive_compiler, lto, member, args)
 
         for shape, flags in (("fixed", ["-static"]), ("pie", STATIC_PIE_LINK_FLAGS)):
@@ -81,7 +83,7 @@ def build_profile(profile, tools, archive_tools, args, work, root):
             out = root / variant / profile.name
             out.mkdir(parents=True, exist_ok=True)
             original = out / "original.elf"
-            run([tools.lld, *flags, "-T", "base.ld", "--why-extract=members.tsv",
+            run([original_tools.lld, *flags, "-T", "base.ld", "--why-extract=members.tsv",
                  "-o", original, *manifest["objects"]], cwd=work)
             rows = (work / "members.tsv").read_text().splitlines()[1:]
             selected = sorted(tuple(line.split("\t")) for line in rows)
@@ -94,7 +96,7 @@ def build_profile(profile, tools, archive_tools, args, work, root):
                 run([tools.lld, *flags, "-T", layout, "-o", direct, "start.o", "changed.o", "library.a"], cwd=work)
                 output = out / (mode + ".elf")
                 run([args.neverd, "patch", original, "--relink=build.json", f"--mode={mode}",
-                     f"--linker-path={tools.lld}", "-o", output], cwd=work)
+                     *replay_args, f"--linker-path={tools.lld}", "-o", output], cwd=work)
                 hashes[mode] = digest(output)
                 if hashes[mode] != digest(direct):
                     raise ValueError(f"{profile.name}: {variant} {mode} differs from independent LLD output")
@@ -109,7 +111,10 @@ def main():
     execute = commands.add_parser("execute")
     for command in (build, execute):
         command.add_argument("--root", type=Path, required=True)
+        command.add_argument("--abis", nargs="+", choices=tuple(ABIS), default=tuple(ABIS))
     build.add_argument("--tools", type=Path, required=True)
+    build.add_argument("--original-tools", type=Path,
+                       help="Build and reproduce the original ELF with this fork toolchain")
     build.add_argument("--archive-tools", type=Path,
                        help="Use this fork's Clang, llvm-mc and llvm-ar to build the retained library")
     build.add_argument("--archive-format", choices=("gnu", "gnu-no-index", "bsd", "darwin"), default="gnu")
@@ -121,18 +126,21 @@ def main():
     args = parser.parse_args()
     root = args.root.resolve()
     programs = root / "programs.json"
-    profiles = [Profile(abi, little) for abi in ABIS for little in (False, True)]
+    profiles = [Profile(abi, little) for abi in args.abis for little in (False, True)]
     if args.operation == "build":
         tools = tools_in(args.tools.resolve())
-        archive_tools = tools_in(args.archive_tools.resolve()) if args.archive_tools else tools
+        original_tools = tools_in(args.original_tools.resolve()) if args.original_tools else tools
+        archive_tools = tools_in(args.archive_tools.resolve()) if args.archive_tools else original_tools
         args.neverd = args.neverd.absolute()
         records = {}
         for profile in profiles:
             with tempfile.TemporaryDirectory() as tmp:
-                records[profile.name] = build_profile(profile, tools, archive_tools, args, Path(tmp), root)
+                records[profile.name] = build_profile(profile, tools, archive_tools, args, Path(tmp), root, original_tools)
         encode(programs, records)
     else:
         hashes = json.loads(programs.read_bytes())
+        if set(hashes) != {profile.name for profile in profiles}:
+            raise ValueError("The built MIPS profiles differ from the requested execution profiles")
         records = {}
         for profile in profiles:
             records[profile.name] = {}

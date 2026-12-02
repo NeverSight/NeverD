@@ -251,6 +251,8 @@ jobs:
               python scripts/check_mips_elf_relink.py upgrade --root "$root-fp" --c-calls fp-compare "${args[@]}"
             fi
             if [[ "$release" == r24 ]]; then
+              python scripts/check_mips_relink_lto.py build --mixed-archive --lto-function --abis o32 n64 \
+                --root "$root-lto-original" "${args[@]}"
               for format in gnu gnu-no-index bsd darwin; do
                 python scripts/check_mips_relink_lto.py build --root "$root-lto-$format" \
                   --archive-tools build-tools/bin --archive-format "$format" --tools current-tools \
@@ -328,6 +330,7 @@ jobs:
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-functions"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-mixed"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r24-lto-mixed"
+            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --abis o32 n64 --root "$dir/from-r24-lto-original"
             (cd "$dir" && sha256sum --strict --quiet -c \
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r22-originals.sha256" \
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r23-originals.sha256" \

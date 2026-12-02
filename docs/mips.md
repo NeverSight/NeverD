@@ -253,6 +253,12 @@ with an undefined symbol in the archive.
 Both modes have run with r24 bitcode members in indexed and unindexed GNU
 archives and in BSD and Darwin archives, on all six ABI and byte-order
 combinations. The archive stays in the same position for both links.
+For o32 and n64 in both byte orders, the cross-version test starts with
+the complete ELF produced by r24. It keeps the r24 startup object, original
+function object and mixed archive. The old linker reproduces that ELF, then
+the corrected fork links the rebuilt function in each patch mode. This
+covers a native function and a function compiled through `ld.lld -r` with
+Full LTO or ThinLTO.
 For n32, the linker must recognize the 32-bit ELF class of MIPS64 bitcode.
 The r23 and r24 compilers produce n32 bitcode that the corrected linker can
 consume in either byte order. Their own linkers reject that bitcode when
