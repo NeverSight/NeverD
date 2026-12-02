@@ -130,12 +130,12 @@ def build_profile(args, profile, old, new, work, out):
     return results
 
 
-def execute_profile(profile, directory, hashes, *, second_updates=False):
+def execute_profile(profile, directory, hashes, *, second_updates=False, static_pie=True):
     from elftools.elf.elffile import ELFFile
 
     exits = {**EXITS, **SECOND_UPDATE_EXITS} if second_updates else EXITS
     if hashes.keys() != exits.keys():
-        raise ValueError(f"Missing static PIE products for {profile.name}")
+        raise ValueError(f"Missing relink products for {profile.name}")
     results = {}
     for name, expected in exits.items():
         path = directory / (name + ".elf")
@@ -143,15 +143,16 @@ def execute_profile(profile, directory, hashes, *, second_updates=False):
             raise ValueError(f"{path.name} differs from its native build")
         with path.open("rb") as stream:
             elf = ELFFile(stream)
-            location = inspect_elf(elf, profile, file_type="ET_DYN")
+            location = inspect_elf(elf, profile, file_type="ET_DYN" if static_pie else "ET_EXEC")
             verify_linux_load_pages(elf, path)
             if any(elf.iter_segments(type="PT_INTERP")):
                 raise ValueError(f"{path.name} requests an external interpreter")
-            dynamic, = elf.iter_segments(type="PT_DYNAMIC")
-            tags = list(dynamic.iter_tags())
-            if (any(t.entry.d_tag == "DT_NEEDED" for t in tags)
-                    or not any(t.entry.d_tag == "DT_FLAGS_1" and t.entry.d_val & 0x08000000 for t in tags)):
-                raise ValueError(f"{path.name} is not a self-contained PIE")
+            if static_pie:
+                dynamic, = elf.iter_segments(type="PT_DYNAMIC")
+                tags = list(dynamic.iter_tags())
+                if (any(t.entry.d_tag == "DT_NEEDED" for t in tags)
+                        or not any(t.entry.d_tag == "DT_FLAGS_1" and t.entry.d_val & 0x08000000 for t in tags)):
+                    raise ValueError(f"{path.name} is not a self-contained PIE")
             entry = elf.header.e_entry
         size = 8 if profile.abi == "n64" else 4
         cpu = "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
@@ -161,8 +162,10 @@ def execute_profile(profile, directory, hashes, *, second_updates=False):
         if result.returncode != expected or len(result.stdout) != size:
             raise ValueError(f"{profile.name}: {name} returned {result.returncode} with PC bytes {result.stdout!r}")
         runtime = int.from_bytes(result.stdout, "little" if profile.little else "big") - 8
-        if runtime <= entry:
+        if static_pie and runtime <= entry:
             raise ValueError(f"{profile.name}: {name} did not run at a positive load bias")
+        if not static_pie and runtime != entry:
+            raise ValueError(f"{profile.name}: {name} did not run at its linked entry")
         results[name] = {"sha256": hashes[name], "exit": expected, "entry": entry,
                          "runtimeEntry": runtime, "function": location}
     original = results["original"]["function"]

@@ -245,6 +245,13 @@ external members, so supply a regular archive at the original link. The
 The r23 and r24 fork linkers also accept GNU archives without a symbol index
 and the BSD and Darwin archive formats. Both modes preserve the linker's
 member selection, including when two members share the same name.
+Regular archives can also contain Clang Full LTO and ThinLTO bitcode.
+For n32, the linker must recognize the 32-bit ELF class of MIPS64 bitcode.
+The r23 and r24 compilers produce n32 bitcode that the corrected linker can
+consume in either byte order. Their own linkers reject that bitcode when
+combined with native n32 objects.
+[n32 LTO support in the LLVM fork](https://github.com/NeverSight/llvm-project/commit/76f4fac4781bfba671631ffabcb21ccd9bd58125).
+
 Write file-specific selectors with the same relative
 path as the object argument, for example `"../objects/unit.o"(.text.calc)`.
 Objects from different directories can share a basename. A selector such
