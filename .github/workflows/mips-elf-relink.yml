@@ -336,6 +336,7 @@ jobs:
             products/*/entry-stack-execution.json
             products/*/board-copy/execution.json
             products/*/static-pie/execution.json
+            products/*/static-pie-archive/execution.json
             products/*/placements.json
             products/*/from-*/execution.json
             products/*/from-*/placements.json
