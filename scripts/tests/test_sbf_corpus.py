@@ -185,6 +185,23 @@ class SbfCorpusTests(unittest.TestCase):
             events = read_events(path)
         self.assertEqual(events, [{"stage": "decode", "state": "passed"}])
 
+    def test_entry_closure_uses_only_the_host_syscall_contract(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        (cache / self.row["file"]).write_bytes(self.payload)
+        with patch("scripts.run_sbf_corpus.execute",
+                   side_effect=lambda *args: {"process_state": "timeout", "stages": {}}) as run:
+            result = qualify(self.row, self.manifest, Path("worker"), cache,
+                             self.root / "results", ["callx-contexts", "callx-entry-closure"],
+                             60, 8 * 1024 ** 3, assume_valid_contiguous_input=True,
+                             assume_zero_heap_word=True, assume_never_returning_syscalls=True)
+        context, entry = [c.args[0] for c in run.call_args_list]
+        for flag in ("--assume-valid-contiguous-input", "--assume-zero-heap-word"):
+            self.assertIn(flag, context)
+            self.assertNotIn(flag, entry)
+        self.assertIn("--assume-never-returning-syscalls", entry)
+        self.assertEqual(result["requests"]["callx-entry-closure"]["process_state"], "timeout")
+
     def test_wrong_hash_never_starts_worker(self):
         cache = self.root / "cache"
         cache.mkdir()

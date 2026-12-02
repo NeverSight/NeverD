@@ -15,6 +15,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/sbf/analysis/SBFCallXContexts.h"
+#include "neverd/sbf/analysis/SBFCallXEntryClosure.h"
 #include "neverd/sbf/analysis/SBFDataflow.h"
 #include "neverd/sbf/image/SBFProgramImage.h"
 #include "neverd/sbf/image/SBFRelocations.h"
@@ -328,6 +329,85 @@ void checkEntryWordContract(bool Heap) {
                   std::string::npos);
       }
     }
+}
+
+TEST(SBFCallXEntryClosure, FollowsEveryLiteralArmAndMatchesReturns) {
+  constexpr size_t Count = kCallXContextSpecializationsPerEntry + 2;
+  for (bool Stores : {false, true}) {
+    SCOPED_TRACE(Stores);
+    const auto Fixture = makeAlternativeCallees(Count, 8, Stores, false);
+    auto Program = analyze(test::makeImage(Fixture.Text, {}));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Proof = proveCallXEntryClosure(*Program, false);
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    EXPECT_TRUE(Proof->OpenTransfers.empty());
+    EXPECT_EQ(Proof->TargetSlots[Fixture.FirstCall],
+              std::set<size_t>(Fixture.Callees.begin(), Fixture.Callees.end()));
+    EXPECT_EQ(Proof->TargetSlots[Fixture.LastCall],
+              std::set<size_t>{Fixture.Targets.front()});
+    for (size_t Selector = 0; Selector < Count; ++Selector) {
+      auto Execution = executeSelector(*Program, Selector);
+      ASSERT_TRUE(static_cast<bool>(Execution))
+          << llvm::toString(Execution.takeError());
+      EXPECT_EQ(Execution->Status, ExecutionStatus::Returned);
+      EXPECT_EQ(Execution->ReturnValue, 77u);
+    }
+  }
+}
+
+TEST(SBFCallXEntryClosure, OpenCallbackOrMissingReturnedFieldWithholdsClosure) {
+  for (bool OpenAtJoin : {false, true}) {
+    auto Fixture = makeAlternativeCallees(6, 8, true, false, !OpenAtJoin);
+    if (OpenAtJoin) {
+      const size_t Literal = Fixture.Literals.back();
+      Fixture.Text[Literal] = encode(Opcode::LD_DW_REG, 8, 4);
+      Fixture.Text[Literal + 1] = encode(Opcode::MOV64_REG, 8, 8);
+    }
+    auto Program = analyze(test::makeImage(Fixture.Text, {}));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Proof = proveCallXEntryClosure(*Program, false);
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    EXPECT_TRUE(Proof->OpenTransfers.contains(OpenAtJoin ? Fixture.FirstCall
+                                                         : Fixture.LastCall));
+    EXPECT_TRUE(Proof->UnreachableSlots.empty());
+    EXPECT_TRUE(Proof->TargetSlots.empty());
+  }
+}
+
+TEST(SBFCallXEntryClosure, CallerReadsTheCalleesTagBeforeDispatch) {
+  for (bool TakesCall : {false, true}) {
+    std::vector<test::EncodedInstruction> Text{
+        encode(Opcode::MOV64_REG, 1, 10),
+        encode(Opcode::ADD64_IMM, 1, 0, 0, -8),
+        encode(Opcode::ST_DW_IMM, 1, 0, 0, !TakesCall),
+        encode(Opcode::CALL_IMM, 0, 1, 0, 8),
+        encode(Opcode::LD_DW_REG, 1, 10, -8),
+        encode(Opcode::JEQ64_IMM, 1, 0, 4, 0),
+        encode(Opcode::CALL_IMM, 0, 1, 0, 7),
+        encode(Opcode::MOV64_REG, 2, 0),
+        encode(Opcode::CALL_REG, 2),
+        encode(Opcode::EXIT),
+        encode(Opcode::EXIT),
+        encode(Opcode::EXIT),
+        encode(Opcode::ST_DW_IMM, 1, 0, 0, TakesCall),
+        encode(Opcode::EXIT)};
+    const auto Target =
+        test::loadImm64(0, kBytecodeStart + 11 * kInstructionSize);
+    Text.insert(Text.end(), Target.begin(), Target.end());
+    Text.push_back(encode(Opcode::EXIT));
+    auto Program = analyze(test::makeImage(Text, {}));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Proof = proveCallXEntryClosure(*Program, false);
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    ASSERT_TRUE(Proof->OpenTransfers.empty());
+    if (TakesCall)
+      EXPECT_EQ(Proof->TargetSlots[8], std::set<size_t>{11});
+    else
+      EXPECT_EQ(Proof->UnreachableSlots, std::vector<size_t>{8});
+  }
 }
 
 TEST(SBFCallXContexts, SerializedInputContractIsExplicitMutableAndEntryScoped) {

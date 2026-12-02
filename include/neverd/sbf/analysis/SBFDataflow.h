@@ -44,6 +44,9 @@ using RegisterState = std::array<RegisterValue, kRegisterCount>;
 /// Calls to that same entry use their caller's registers instead.
 RegisterState programEntryRegisterFacts(const SBFProgram &Program);
 
+/// Advance the frame coordinate at a guest call, according to the VM version.
+void pushAbstractFrame(RegisterState &State, const SBFProgram &Program);
+
 /// The address a base register and a displacement designate, when the base is
 /// known well enough to name one.
 std::optional<va_t> effectiveAddress(const RegisterValue &Base,

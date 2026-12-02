@@ -1057,6 +1057,27 @@ a known destination or exits. A reachable unresolved edge leaves this count
 at zero. These sites remain in the site denominator. Independent function
 roots can carry separate caller evidence.
 
+The optional corpus request `--kinds callx-entry-closure` checks the original
+unresolved CALLX inventory from the ELF loader entry. Use
+`--assume-never-returning-syscalls` when the selected host honors that
+contract. The check accepts arbitrary serialized input and initial heap
+contents in both modes. Each reached call enters its callee, and each return
+resumes only callers of that invocation. The scalar analysis joins all inputs
+assigned to the same invocation, including overflow at the four-variant limit.
+A callee can return exact scalar stores to older VM stack frames. At a widened
+indirect call, a backward register query can also establish a finite bound
+when every reaching definition supplies a literal. All candidate callees
+participate in return propagation.
+
+A successful closed result partitions the inventory into `unreachable_slots`
+and `target_upper_bounds`. Each bound applies whenever that instruction
+executes. Concrete transactions can select a subset. A successful open result
+lists `open_transfers`. In either result, `invocation_literal_bounds` records
+the function entry required for a bound established by reaching definitions.
+Failure to complete within the instruction, retained state or process budget
+preserves the failed request. The context query
+continues to report caller-specific bindings and its original denominator.
+
 All generic roots remain available, but standalone specialization is skipped
 when the static CFG/direct-call graph cannot reach an unresolved CALLX; actual
 callers can still demand return and memory specializations. Default analysis

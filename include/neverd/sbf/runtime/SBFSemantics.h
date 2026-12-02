@@ -13,12 +13,24 @@
 #ifndef NEVERD_SBF_RUNTIME_SBFSEMANTICS_H
 #define NEVERD_SBF_RUNTIME_SBFSEMANTICS_H
 
+#include "neverd/sbf/SBFConstants.h"
 #include "neverd/sbf/runtime/SBFOpcodes.h"
 
 #include <cstdint>
 #include <optional>
 
 namespace neverd::sbf {
+
+/// Raw CALLX uses unsigned subtraction and floors to a slot. Landing on an
+/// LDDW continuation is a subsequent instruction fault.
+constexpr std::optional<size_t> rawCallXTargetSlot(uint64_t Address,
+                                                   uint64_t TextAddress,
+                                                   size_t InstructionCount) {
+  const uint64_t Slot = (Address - TextAddress) / kInstructionSize;
+  if (Slot >= InstructionCount)
+    return std::nullopt;
+  return static_cast<size_t>(Slot);
+}
 
 enum class ResultExtension : uint8_t { None, Zero32, Sign32 };
 enum class ImmediateExtension : uint8_t { Sign32, Zero32, Full64 };

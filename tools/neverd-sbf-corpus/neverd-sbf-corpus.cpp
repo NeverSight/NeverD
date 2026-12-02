@@ -15,6 +15,7 @@
 #include "neverd/sbf/analysis/SBFAnalysisReport.h"
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
 #include "neverd/sbf/analysis/SBFCallXContexts.h"
+#include "neverd/sbf/analysis/SBFCallXEntryClosure.h"
 #include "neverd/sbf/analysis/SBFStructuredCFG.h"
 #include "neverd/sbf/emit/SBFCEmitter.h"
 #include "neverd/sbf/emit/SBFLLVMEmitter.h"
@@ -45,7 +46,8 @@ llvm::cl::opt<std::string> Input(llvm::cl::Positional, llvm::cl::Required,
                                  llvm::cl::desc("input SBF ELF"));
 llvm::cl::opt<std::string>
     Kind("kind", llvm::cl::Required,
-         llvm::cl::desc("analysis, llvm, c, rust or callx-contexts"));
+         llvm::cl::desc(
+             "analysis, llvm, c, rust, callx-contexts or callx-entry-closure"));
 llvm::cl::opt<std::string> Owner("loader", llvm::cl::Required);
 llvm::cl::opt<std::string> Chain("cluster", llvm::cl::Required);
 llvm::cl::opt<std::string> Stop("stop-after", llvm::cl::init("solana"));
@@ -97,13 +99,14 @@ int fail(llvm::StringRef Stage, llvm::Error Error) {
 
 int run() {
   if (Kind != "analysis" && Kind != "llvm" && Kind != "c" && Kind != "rust" &&
-      Kind != "callx-contexts") {
+      Kind != "callx-contexts" && Kind != "callx-entry-closure") {
     llvm::errs() << "unknown output kind\n";
     return 1;
   }
-  if ((ValidContiguousInput || ZeroHeapWord || NeverReturningSyscalls) &&
-      Kind != "callx-contexts") {
-    llvm::errs() << "CALLX contracts require --kind=callx-contexts\n";
+  if (((ValidContiguousInput || ZeroHeapWord) && Kind != "callx-contexts") ||
+      (NeverReturningSyscalls && Kind != "callx-contexts" &&
+       Kind != "callx-entry-closure")) {
+    llvm::errs() << "unsupported CALLX contract for this request kind\n";
     return 1;
   }
   const auto LoaderID = parseLoader(Owner);
@@ -181,6 +184,48 @@ int run() {
   event(Kind, "started");
   llvm::json::Object OutputDetails;
   auto Text = [&]() -> llvm::Expected<std::string> {
+    if (Kind == "callx-entry-closure") {
+      auto Proof = proveCallXEntryClosure(*Program, NeverReturningSyscalls);
+      if (!Proof)
+        return Proof.takeError();
+      const auto Slots = [](const auto &Values) {
+        llvm::json::Array Array;
+        for (size_t Slot : Values)
+          Array.push_back(static_cast<int64_t>(Slot));
+        return Array;
+      };
+      const bool Closed = Proof->OpenTransfers.empty();
+      OutputDetails["closed"] = Closed;
+      OutputDetails["proven_unreachable"] =
+          static_cast<int64_t>(Proof->UnreachableSlots.size());
+      llvm::json::Object JSON{
+          {"schema", 1},
+          {"closed", Closed},
+          {"loader_entry_slot", static_cast<int64_t>(Program->Low.EntrySlot)},
+          {"assume_never_returning_syscalls",
+           NeverReturningSyscalls.getValue()},
+          {"instruction_visits",
+           static_cast<int64_t>(Proof->InstructionVisits)},
+          {"block_states", static_cast<int64_t>(Proof->BlockStates)},
+          {"open_transfers", Slots(Proof->OpenTransfers)}};
+      llvm::json::Array LiteralTargets;
+      for (const auto &[Use, Bound] : Proof->EntryLiteralTargets)
+        LiteralTargets.push_back(llvm::json::Object{
+            {"invocation_entry_slot", static_cast<int64_t>(Use.first)},
+            {"callx_slot", static_cast<int64_t>(Use.second)},
+            {"target_slots", Slots(Bound)}});
+      JSON["invocation_literal_bounds"] = std::move(LiteralTargets);
+      if (Closed) {
+        JSON["unreachable_slots"] = Slots(Proof->UnreachableSlots);
+        llvm::json::Array Targets;
+        for (const auto &[Site, Bound] : Proof->TargetSlots)
+          Targets.push_back(
+              llvm::json::Object{{"callx_slot", static_cast<int64_t>(Site)},
+                                 {"target_slots", Slots(Bound)}});
+        JSON["target_upper_bounds"] = std::move(Targets);
+      }
+      return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();
+    }
     if (Kind == "callx-contexts") {
       CallXContextOptions ContextOptions;
       ContextOptions.AssumeValidContiguousInput = ValidContiguousInput;
