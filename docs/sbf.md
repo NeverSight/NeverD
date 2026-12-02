@@ -1294,7 +1294,10 @@ that widens its destination uses the same path proof as a generic summary. The
 generic function body identifies the wrapper even when the specialized path
 uses only inline stores and does not reach its copy syscall. Schema 12 also
 follows inline loads/stores and counted loops through the
-canonical typed-memory transfer. The requested length remains bounded by the
+canonical typed-memory transfer. A specialized leaf with widened writes can
+also replay an inline loop from an immutable source to a captured destination.
+The completed instruction path supplies the caller's write intervals.
+The requested length remains bounded by the
 existing modeled-scratch limit. Every instruction, temporary state, write
 footprint and visited register snapshot consumes the existing work or retained
 memory budget; this creates no cached specialization. Direct nested transfer

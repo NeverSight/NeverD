@@ -11871,6 +11871,110 @@ TEST(SBFCallXContexts, FrameLiteralComparisonRequiresDisjointFullWidthValues) {
   }
 }
 
+TEST(SBFCallXContexts, InlineImageCopyRequiresASelectedReturningPath) {
+  for (bool UnknownBranch : {false, true}) {
+    SCOPED_TRACE(UnknownBranch);
+    std::vector<test::EncodedInstruction> Text;
+    const auto Literal = [&](unsigned Register, uint64_t Value) {
+      const size_t At = Text.size();
+      const auto Words = test::loadImm64(Register, Value);
+      Text.insert(Text.end(), Words.begin(), Words.end());
+      return At;
+    };
+    Literal(1, kInputStart);
+    const size_t GetBuffer = Text.size();
+    Text.push_back({});
+    const size_t SkipEmpty = Text.size();
+    Text.push_back({});
+    Text.push_back(encode(Opcode::MOV64_REG, 1, 0));
+    const size_t MethodLiteral = Literal(4, 0);
+    Text.push_back(encode(Opcode::ST_DW_REG, 10, 4, -8));
+    Literal(2, kRodataStartV3);
+    Text.push_back(encode(Opcode::MOV64_IMM, 3, 0, 0, 48));
+    const size_t CopyCall = Text.size();
+    Text.push_back({});
+    Text.push_back(encode(Opcode::LD_DW_REG, 6, 10, -8));
+    const size_t Dispatch = Text.size();
+    Text.push_back(encode(Opcode::CALL_REG, 6));
+    const size_t Done = Text.size();
+    Text.push_back(encode(Opcode::EXIT));
+
+    const size_t Buffer = Text.size();
+    Text.push_back(encode(Opcode::LD_DW_REG, 0, 1));
+    Literal(2, kHeapStart + 8);
+    Text.push_back(encode(Opcode::JGE64_REG, 0, 2, 1));
+    Text.push_back(encode(Opcode::MOV64_IMM, 0));
+    Text.push_back(encode(Opcode::EXIT));
+
+    const size_t Copy = Text.size();
+    std::optional<size_t> Check;
+    if (UnknownBranch) {
+      Literal(4, kInputStart + 8);
+      Text.push_back(encode(Opcode::LD_DW_REG, 4, 4));
+      Check = Text.size();
+      Text.push_back({});
+    }
+    Text.push_back(encode(Opcode::MOV64_IMM, 5));
+    const size_t Loop = Text.size();
+    Text.push_back(encode(Opcode::LD_DW_REG, 4, 2));
+    Text.push_back(encode(Opcode::ST_DW_REG, 1, 4));
+    Text.push_back(encode(Opcode::ADD64_IMM, 1, 0, 0, 8));
+    Text.push_back(encode(Opcode::ADD64_IMM, 2, 0, 0, 8));
+    Text.push_back(encode(Opcode::ADD64_IMM, 5, 0, 0, 8));
+    const size_t Back = Text.size();
+    Text.push_back(encode(Opcode::JLT64_REG, 5, 3, Loop - Back - 1));
+    const size_t Return = Text.size();
+    Text.push_back(encode(Opcode::MOV64_IMM, 0));
+    Text.push_back(encode(Opcode::EXIT));
+    const size_t Method = Text.size();
+    Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 42));
+    Text.push_back(encode(Opcode::EXIT));
+    Text[GetBuffer] = encode(Opcode::CALL_IMM, 0, 1, 0, Buffer - GetBuffer - 1);
+    Text[SkipEmpty] = encode(Opcode::JEQ64_IMM, 0, 0, Done - SkipEmpty - 1);
+    Text[CopyCall] = encode(Opcode::CALL_IMM, 0, 1, 0, Copy - CopyCall - 1);
+    if (Check)
+      Text[*Check] = encode(Opcode::JNE64_IMM, 4, 0, Return - *Check - 1);
+    const auto Function =
+        test::loadImm64(4, kBytecodeStart + Method * kInstructionSize);
+    std::copy(Function.begin(), Function.end(), Text.begin() + MethodLiteral);
+    auto Program = analyze(test::makeImage(Text, std::vector<uint8_t>(48, 7)));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Report = recoverCallXContexts(*Program);
+    ASSERT_TRUE(static_cast<bool>(Report))
+        << llvm::toString(Report.takeError());
+    const auto Root = llvm::find_if(Report->Summaries, [](const auto &Summary) {
+      return Summary.EntrySlot == 0 && !Summary.GeneralizedInputs;
+    });
+    ASSERT_NE(Root, Report->Summaries.end());
+    EXPECT_TRUE(llvm::any_of(Report->SummaryEdges, [&](const auto &Edge) {
+      return Edge.CallerSummaryID == Root->ID && Edge.CallerSlot == CopyCall &&
+             Edge.InstantiatedMemoryPathStores == (UnknownBranch ? 0u : 6u);
+    }));
+    EXPECT_EQ(llvm::any_of(Report->Contexts,
+                           [&](const auto &Evidence) {
+                             return Evidence.SummaryID == Root->ID &&
+                                    Evidence.CallXSlot == Dispatch &&
+                                    Evidence.TargetSlot == Method;
+                           }),
+              !UnknownBranch);
+    for (unsigned Skip : {0u, 1u}) {
+      ExecutionEnvironment Environment;
+      std::vector<uint8_t> Input(16);
+      llvm::support::endian::write64le(Input.data(), kHeapStart + 16);
+      llvm::support::endian::write64le(Input.data() + 8, Skip);
+      Environment.Memory.push_back(
+          {kInputStart, Input, false, "copy arguments"});
+      Environment.Memory.push_back(
+          {kHeapStart, std::vector<uint8_t>(128), true, "copy buffer"});
+      auto Raw = executeRaw(*Program, std::move(Environment));
+      ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+      EXPECT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+      EXPECT_EQ(Raw->ReturnValue, 42u);
+    }
+  }
+}
+
 TEST(SBFCallXContexts,
      KnownCopyLoopsPreserveSpillsWithAndWithoutSpecialization) {
   for (unsigned WarmCalls : {0u, 4u})

@@ -11151,6 +11151,18 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
   bool CopiesKnownFrameRange = false;
   bool CopiesAddressOnly = false;
   bool UpdatesKnownDescriptor = false;
+  // A leaf can implement the entire transfer with guest stores. A bounded
+  // immutable source admits replay when its captured destination widens.
+  if (Callee && !Callee->Generic && Callee->Effects.Unknown &&
+      Callee->HasInlineStores && Callee->Calls.empty() && CopyLength &&
+      *CopyLength &&
+      State.Registers[1].singleton().ValueKind ==
+          RegisterValue::Kind::SymbolicAddress) {
+    const auto Source = State.Registers[2].singleton();
+    CopiesCapturedValue =
+        Source.ValueKind == RegisterValue::Kind::Constant &&
+        Program.ExecutableImage.findRegion(Source.Value, *CopyLength, true);
+  }
   // A specialized loop can also widen its destination to unknown. The
   // generic body identifies the transfer wrapper even when the specialized
   // path uses only inline stores and never reaches its copy syscall.
