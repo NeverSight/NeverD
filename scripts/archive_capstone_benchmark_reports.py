@@ -117,7 +117,11 @@ def archive_reports(directory, category):
         # Historical profiles ran separately from the round's main benchmark.
         finished = reviewed_run(directory, "profile-review.json", "profile-run.json", {"success"})
     elif decision.is_file():
-        finished = json.loads(decision.read_text())["complete"] is True
+        data = json.loads(decision.read_text())
+        finished = data.get("complete") is True
+        if category == "native" and "complete" not in data:
+            # Early decisions recorded publication separately from native run completion.
+            finished = reviewed_run(directory, "native-review.json", "native-run.json", {"success"})
     else:
         finished = reviewed_run(
             directory, "failure-assessment.json", "native-run.json", {"failure", "cancelled", "timed_out"}
