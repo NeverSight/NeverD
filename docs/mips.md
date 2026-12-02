@@ -242,6 +242,9 @@ for example `["crt.o", "app.o", "calc.o", "libc.a"]`. Both LLD invocations
 use the same archive and select its members as needed. Thin archives refer to
 external members, so supply a regular archive at the original link. The
 `original` and `replacement` entries each name a standalone relocatable object.
+The r23 and r24 fork linkers also accept GNU archives without a symbol index
+and the BSD and Darwin archive formats. Both modes preserve the linker's
+member selection, including when two members share the same name.
 Write file-specific selectors with the same relative
 path as the object argument, for example `"../objects/unit.o"(.text.calc)`.
 Objects from different directories can share a basename. A selector such

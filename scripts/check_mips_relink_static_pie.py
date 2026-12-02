@@ -100,6 +100,19 @@ def build_profile(args, profile, old, new, work, out):
                             (needed, "requires no shared libraries"), (out / "inplace.elf", "do not reproduce")):
         reject(rejected, error)
     if args.archive_tool:
+        # Keep the extracted ELF objects identical across archive encodings.
+        # Both modes must reproduce the same products the Linux job executes.
+        member = "startup member with a long name.o"
+        shutil.copyfile(work / "start.o", work / member)
+        for fmt, flags in (("gnu", "rcSD"), ("bsd", "rcsD"), ("darwin", "rcsD")):
+            archive = f"{fmt}.a"
+            run([args.archive_tool, f"--format={fmt}", flags, archive, member, "unused.o"], cwd=work)
+            encode(manifest_path, {**manifest, "objects": [archive, "calc.o"]})
+            for mode in MODES:
+                product = work / f"{fmt}-{mode}.elf"
+                patch(mode, product, input_elf=original)
+                if digest(product) != digest(out / (mode + ".elf")):
+                    raise ValueError(f"{profile.name}: {fmt} archive changed the {mode} ELF")
         run([args.archive_tool, "--format=gnu", "rcsDT", "thin.a", "start.o"], cwd=work)
         run([args.archive_tool, "--format=gnu", "rcsD", "replacement.a", "updated.o"], cwd=work)
         for change, message in (({"objects": ["thin.a", "calc.o"]}, "thin archive members"),
