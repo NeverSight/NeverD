@@ -16326,7 +16326,7 @@ counts each kind, so a rise in one shows. A new architecture needs its entry
 in the script's table of machines before its text can be run.
 
 On MIPS the summary also counts trials that ended in a trap the text leaves
-out, which are not compared, and functions the emulator's own translator
+out, an access that is not aligned among them, which are not compared, and functions the emulator's own translator
 faulted in, which are not compared either; on any other machine a fault of
 the emulator itself refuses the run. The MIPS image is mapped above the half
 gigabyte that the processor's kernel mode would let the upper half of the
@@ -16335,10 +16335,18 @@ address space alias.
 The summary gives the functions run, those with at least one trial completed
 on both sides, and those disagreeing. A trial in which both sides fault
 compares nothing, so read coverage from the second number. Functions the
-rewrite does not cover are counted by reason and not run: floating-point and
-vector code, strings, arguments on the stack where the text does not list
-them, intrinsics other than the check of an alignment, variadic functions
-and callers of functions the text leaves out. The text's frame starts as far off the stack's alignment as a call of
+rewrite does not cover are counted by reason and not run: vector code, and
+floating code on a machine whose floating arguments the run does not pass,
+strings, arguments on the stack where the text does not list them,
+intrinsics other than the check of an alignment, variadic functions and
+callers of functions the text leaves out. On AArch64, ARM and RISC-V the
+floating registers the text types are run: both sides are passed the same
+pseudo-random doubles in the first eight floating argument registers, small
+numbers and halves, zeros of both signs, numbers too large for an integer,
+infinities and NaNs; the text reads each as its heading types it, a RISC-V
+float that is not boxed as a NaN as the machine does; and a floating result
+is compared as its bits, two NaNs counting as the same, since the machine
+and the host make different ones. The text's frame starts as far off the stack's alignment as a call of
 the machine leaves it, so a check of a frame address's alignment holds or
 fails as it does in the machine code.
 
