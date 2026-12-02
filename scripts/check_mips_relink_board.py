@@ -27,13 +27,22 @@ def build_profile(args, profile, work, out):
     members = ["driver.o"]
     if args.mixed_cpu:
         run([*cflags, "-march=" + profile.cpu, SOURCES / "rotate.c", "-o", "rotate.o"], cwd=work)
-        members.append("rotate.o")
+        # This R6 member stays dormant until a replacement references it.
+        run([*cflags, f"-march=mips{profile.release_isa_bits}r6", "-mnan=2008",
+             "-Dboard_rotate=board_rotate_r6", SOURCES / "rotate.c", "-o", "rotate-r6.o"], cwd=work)
+        members.extend(("rotate.o", "rotate-r6.o"))
     driver = "driver.a" if args.lto or args.mixed_cpu else "driver.o"
-    for name, delta, address in (("calc.o", 73, ROM), ("updated.o", 105, ROM), ("moved.o", 105, OTHER_ROM)):
+    def compile_calc(name, delta, address, *flags):
         output = "calc.bc" if args.lto else name
-        run([*cflags, f"-DDELTA={delta}", f"-DROM_ORIGIN={address:#x}", SOURCES / "calc.c", "-o", output], cwd=work)
+        run([*cflags, f"-DDELTA={delta}", f"-DROM_ORIGIN={address:#x}", *flags,
+             SOURCES / "calc.c", "-o", output], cwd=work)
         if args.lto:
             run([args.lld, "-r", "-o", name, output], cwd=work)
+
+    for name, delta, address in (("calc.o", 73, ROM), ("updated.o", 105, ROM), ("moved.o", 105, OTHER_ROM)):
+        compile_calc(name, delta, address)
+    if args.mixed_cpu:
+        compile_calc("needs-r6.o", 105, ROM, "-DREQUIRE_R6")
     template = (SOURCES / "layout.ld.in").read_text()
     base = template.replace("ORIGINAL_CALC", "*(.text.calc)").replace("REPLACEMENT_SECTION", "")
     section = template.replace("ORIGINAL_CALC", "").replace(
@@ -96,6 +105,11 @@ def build_profile(args, profile, work, out):
         raise ValueError(f"{profile.name}: section did not reproduce the moved physical load")
     link("base.ld", "moved.o", out / "moved-direct.elf")
     refuse("inplace", original, "entry or load layout")
+    if args.mixed_cpu:
+        encode(work / "manifest.json", {**manifest, "replacement": "needs-r6.o"})
+        diagnostic = "incompatible MIPS ISA" if args.lto == "full" else "incompatible target ISA"
+        for mode in MODES:
+            refuse(mode, original, diagnostic)
     return {case: digest(out / (case + ".elf")) for case in EXITS}
 
 

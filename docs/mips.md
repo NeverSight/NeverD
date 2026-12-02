@@ -422,8 +422,10 @@ register pair in each byte order.
 The board suite also links an R1 driver with an R2 function that rotates
 a word loaded from ROM. The linked ELF must advertise R2 in its file
 header and in `.MIPS.abiflags` for either patch mode. This covers native
-archive members, Full LTO and ThinLTO. When assembling a mixed-ISA text
-listing separately, select a CPU that supports the instructions it contains.
+archive members, Full LTO and ThinLTO. A dormant R6 archive member is
+valid in the same link. If a replacement calls it, both modes diagnose
+the incompatible ISA and preserve the prior output. When assembling a
+mixed-ISA text listing separately, select a CPU that supports its instructions.
 
 DWARF 4 and 5 fixtures exercise all three ABIs in both byte orders. The
 runner checks the function's debug address range against its linked symbol
