@@ -55,6 +55,12 @@ VMX_TYPES = {
     "vsububm": ("unsigned char", 1, "a - b", operator.sub),
     "vsubuhm": ("unsigned short", 2, "a - b", operator.sub),
     "vsubuwm": ("unsigned int", 4, "a - b", operator.sub),
+    "vaddudm": ("unsigned long long", 8, "a + b", operator.add),
+    "vsubudm": ("unsigned long long", 8, "a - b", operator.sub),
+    "vminud": ("unsigned long long", 8, None, min),
+    "vmaxud": ("unsigned long long", 8, None, max),
+    "vminsd": ("long long", 8, None, signed_extreme(min, 64)),
+    "vmaxsd": ("long long", 8, None, signed_extreme(max, 64)),
     "vaddcuw": ("unsigned int", 4, "__builtin_altivec_vaddcuw(a, b)", lambda a, b: (a + b) >> 32),
     "vsubcuw": ("unsigned int", 4, "__builtin_altivec_vsubcuw(a, b)", operator.ge),
 }
@@ -299,7 +305,13 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
             types += "typedef unsigned int Words __attribute__((vector_size(16)));\n"
             params, values = params + ", Words c", values + ", (Words)in[2]"
             expression = f"(Vec)((Words)({expression}) + c)"
-        leaf.write_text(types + f"Vec probe({params}) {{ return {expression}; }}\n")
+        # Clang may scalarize doubleword extrema with VSX disabled. Assemble
+        # the requested VMX opcode and keep the compiler's ordinary vector ABI.
+        if expression is None:
+            body = f'Vec result; __asm__ ("{first} %0,%1,%2" : "=v"(result) : "v"(a), "v"(b)); return result;'
+        else:
+            body = f"return {expression};"
+        leaf.write_text(types + f"Vec probe({params}) {{ {body} }}\n")
         caller.write_text(types + f"extern Vec probe({params});\n"
                           f"void check(const Vec *in, Vec *out) {{ *out = probe({values}); }}\n")
     subprocess.run([args.clang, *compiler_flags(profile), *flags, "-O2", "-c", caller, "-o", obj],

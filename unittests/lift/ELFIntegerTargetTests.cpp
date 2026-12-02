@@ -323,6 +323,26 @@ TEST(RISCVCounter, RegisterPairRequiresStableHighWordsFromTheSameCounter) {
   }
 }
 
+TEST(RISCVCounter, WideHPMResultRequiresTheSameIndexInEveryRead) {
+  using namespace cycle_fixture;
+  for (Arch A : {Arch::RISCV32, Arch::RISCV32D}) {
+    llvm::StringRef ISA = hasRISCVDoubleABI(A)
+                              ? "rv32i2p1_f2p2_d2p2_zicntr2p0_zicsr2p0_zihpm2p0"
+                              : "rv32i2p1_zicntr2p0_zicsr2p0_zihpm2p0";
+    checkLeafReturnWidth(A,
+                         {FirstHPMHigh, FirstHPM, FirstHPMAgain, Retry, Return},
+                         8, false, ISA);
+    checkLeafReturnWidth(A,
+                         {FirstHPMHigh, LastHPM, FirstHPMAgain, Retry, Return},
+                         4, false, ISA);
+    checkLeafReturnWidth(
+        A, {FirstHPMHigh, FirstHPM, LastHPMHigh, Retry, Return}, 4, false, ISA);
+    checkLeafReturnWidth(
+        A, {FirstHPMHigh, Counters[0].Low, FirstHPMAgain, Retry, Return}, 4,
+        false, ISA);
+  }
+}
+
 TEST(PowerPCVMX, UnusedVectorArgumentKeepsItsRegisterPosition) {
   for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE}) {
     const auto Registers =
@@ -1200,6 +1220,7 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
     bool Zicond = false;
     bool Zicntr = false;
     bool Zbkb = false;
+    bool Zihpm = false;
   };
   const AttributeCase Cases[] = {
       {.Attribute = "", .Features = "+i"},
@@ -1207,6 +1228,13 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
       {.Attribute = "_zicntr2p0_zicsr2p0",
        .Features = "+i,+zicntr",
        .Zicntr = true},
+      {.Attribute = "_zicsr2p0_zihpm2p0",
+       .Features = "+i,+zihpm",
+       .Zihpm = true},
+      {.Attribute = "_zicntr2p0_zicsr2p0_zihpm2p0",
+       .Features = "+i,+zicntr,+zihpm",
+       .Zicntr = true,
+       .Zihpm = true},
       {.Attribute = "_zbkb1p0", .Features = "+i,+zbkb", .Zbkb = true},
       {.Attribute = "_zbb1p0_zbkb1p0",
        .Features = "+i,+zbb,+zbkb",
@@ -1271,6 +1299,14 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
           Check(Counter.High | Form, C.Zicntr && isRISCV32(A));
         }
       }
+      for (uint32_t Form : cycle_fixture::ReadFormBits) {
+        for (uint32_t Word : {cycle_fixture::FirstHPM, cycle_fixture::LastHPM,
+                              cycle_fixture::HPMDiscard})
+          Check(Word | Form, C.Zihpm);
+        for (uint32_t Word :
+             {cycle_fixture::FirstHPMHigh, cycle_fixture::LastHPMHigh})
+          Check(Word | Form, C.Zihpm && isRISCV32(A));
+      }
       for (uint32_t Word : cycle_fixture::Other)
         Check(Word, false);
       Check(zicond_fixture::Eqz, C.Zicond);
@@ -1301,8 +1337,8 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
     }
     for (const char *Version :
          {"_zmmul1p1", "_zba1p1", "_zbb1p1", "_zbs2p0", "_zicond1p1",
-          "_zicond2p0", "_zicntr2p1", "_zicntr3p0", "_zbkb1p1",
-          "_zca1p0_zcb1p1", "_zcb1p0"}) {
+          "_zicond2p0", "_zicntr2p1", "_zicntr3p0", "_zihpm2p1", "_zihpm3p0",
+          "_zbkb1p1", "_zca1p0_zcb1p1", "_zcb1p0"}) {
       LinkedImage Unsupported(A);
       Unsupported.riscvAttributes(Base + Version);
       auto Bad = ELFLoader().loadBuffer(Unsupported.buffer());

@@ -41,5 +41,7 @@ NEVERD_RISCV_EXTENSION(Zicntr, "zicntr", 2, 0, P.Zicntr)
 NEVERD_RISCV_EXTENSION(Zbkb, "zbkb", 1, 0, P.Zbkb)
 NEVERD_RISCV_EXTENSION(Zcb, "zcb", 1, 0, P.Zcb)
 
+NEVERD_RISCV_EXTENSION(Zihpm, "zihpm", 2, 0, P.Zihpm)
+
 #undef NEVERD_RISCV_BASE
 #undef NEVERD_RISCV_EXTENSION

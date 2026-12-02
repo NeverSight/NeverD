@@ -2451,6 +2451,14 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                ", " + Result + ")";
       return Result;
     }
+    if (E.IntrinsicId == Intrinsic::RISCVHPMRead) {
+      if (E.Operands.size() == 1 && E.Operands[0] &&
+          E.Operands[0]->Kind == ExprKind::Const)
+        if (auto Read =
+                riscv::hpmCounter(E.Operands[0]->ConstVal, Opts.TheArch))
+          return riscv::hpmSource(*Read, &E != StatementCall);
+      throw std::runtime_error("invalid RISC-V HPM counter read");
+    }
     if (const auto *Read = riscv::counterRead(E.IntrinsicId)) {
       if (!Read->admits(Opts.TheArch) || !E.Operands.empty())
         throw std::runtime_error("invalid RISC-V counter read");

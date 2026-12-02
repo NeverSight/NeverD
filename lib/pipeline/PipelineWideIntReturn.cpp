@@ -57,20 +57,28 @@ bool returnsRV32Counter(const LowFunc &F, const TargetRegInfo &TRI) {
       }))
     return false;
 
-  auto Sample = [&](const LowOp &Op) -> const riscv::CounterRead * {
-    if (Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 1 ||
+  auto Sample = [&](const LowOp &Op) -> std::optional<riscv::CounterSample> {
+    if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
         !Op.Inputs[0].isConst() || Op.Inputs[0].Size != sizeof(Intrinsic) ||
         Op.Inputs[0].Offset >= unsigned(Intrinsic::_Count) ||
         Op.MemoryOrdering != NdMemoryOrdering::None ||
         Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
         !Op.Output.isReg() || Op.Output.Size != TRI.PointerSize)
-      return nullptr;
-    return riscv::counterRead(static_cast<Intrinsic>(Op.Inputs[0].Offset));
+      return std::nullopt;
+    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (Id == Intrinsic::RISCVHPMRead && Op.NumInputs == 2 &&
+        Op.Inputs[1].isConst() && Op.Inputs[1].Size == sizeof(uint16_t))
+      return riscv::hpmCounter(Op.Inputs[1].Offset, Arch::RISCV32);
+    if (Op.NumInputs == 1)
+      if (const auto *Read = riscv::counterRead(Id))
+        return riscv::CounterSample{static_cast<unsigned>(Read->Kind),
+                                    Read->HighHalf};
+    return std::nullopt;
   };
   const LowOp &First = Loop.Ops[0], &Low = Loop.Ops[1], &Last = Loop.Ops[2];
-  const auto *HighRead = Sample(First), *LowRead = Sample(Low);
+  const auto HighRead = Sample(First), LowRead = Sample(Low);
   if (!HighRead || !HighRead->HighHalf || !LowRead || LowRead->HighHalf ||
-      HighRead->Kind != LowRead->Kind || Sample(Last) != HighRead ||
+      HighRead->Index != LowRead->Index || Sample(Last) != HighRead ||
       Low.Output.Offset != TRI.IntReturnReg || First.Output == Last.Output ||
       First.Output == Low.Output || Last.Output == Low.Output ||
       (First.Output.Offset != TRI.IntReturnReg2 &&

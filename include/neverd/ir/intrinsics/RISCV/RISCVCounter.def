@@ -1,4 +1,4 @@
-//===- RISCVCounter.def - Zicntr base counter reads ----------------------===//
+//===- RISCVCounter.def - RISC-V counter reads      ----------------------===//
 //
 // NeverD Decompiler
 //
@@ -10,6 +10,7 @@
 /// NEVERD_RISCV_COUNTER(Id, Value, Word, Counter, HighHalf, Mnemonic)
 //===----------------------------------------------------------------------===//
 
+#ifdef NEVERD_RISCV_COUNTER
 NEVERD_RISCV_COUNTER(RISCVRdcycle, 18016, 0xc0002073, Cycle, false, "rdcycle")
 NEVERD_RISCV_COUNTER(RISCVRdcycleh, 18017, 0xc8002073, Cycle, true, "rdcycleh")
 
@@ -21,3 +22,24 @@ NEVERD_RISCV_COUNTER(RISCVRdinstreth, 18024, 0xc8202073, Instret, true,
                      "rdinstreth")
 
 #undef NEVERD_RISCV_COUNTER
+#endif
+
+// Zihpm uses one observed intrinsic with the CSR number as its operand.
+#ifdef NEVERD_RISCV_HPM
+NEVERD_RISCV_HPM(RISCVHPMRead, 18055, "neverd_riscv_hpm_read")
+#undef NEVERD_RISCV_HPM
+#endif
+
+#ifdef NEVERD_RISCV_HPM_ASM
+NEVERD_RISCV_HPM_ASM("csrr $0, $1", "=r,i", "csrr %0, hpmcounter",
+                     "csrr zero, hpmcounter", "h")
+#undef NEVERD_RISCV_HPM_ASM
+#endif
+
+#ifdef NEVERD_RISCV_COUNTER_FIELD
+NEVERD_RISCV_COUNTER_FIELD(CounterCSRBase, 0xc00)
+NEVERD_RISCV_COUNTER_FIELD(CounterHighBit, 0x080)
+NEVERD_RISCV_COUNTER_FIELD(FirstHPM, 3)
+NEVERD_RISCV_COUNTER_FIELD(LastHPM, 31)
+#undef NEVERD_RISCV_COUNTER_FIELD
+#endif

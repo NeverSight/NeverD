@@ -39,4 +39,11 @@ NEVERD_PPC_VMX(PPCVmaxsb, 18046, 0x10000102, "vmaxsb", 1, SMax)
 NEVERD_PPC_VMX(PPCVmaxsh, 18047, 0x10000142, "vmaxsh", 2, SMax)
 NEVERD_PPC_VMX(PPCVmaxsw, 18048, 0x10000182, "vmaxsw", 4, SMax)
 
+NEVERD_PPC_VMX(PPCVaddudm, 18049, 0x100000c0, "vaddudm", 8, Add)
+NEVERD_PPC_VMX(PPCVsubudm, 18050, 0x100004c0, "vsubudm", 8, Sub)
+NEVERD_PPC_VMX(PPCVminud, 18051, 0x100002c2, "vminud", 8, UMin)
+NEVERD_PPC_VMX(PPCVmaxud, 18052, 0x100000c2, "vmaxud", 8, UMax)
+NEVERD_PPC_VMX(PPCVminsd, 18053, 0x100003c2, "vminsd", 8, SMin)
+NEVERD_PPC_VMX(PPCVmaxsd, 18054, 0x100001c2, "vmaxsd", 8, SMax)
+
 #undef NEVERD_PPC_VMX

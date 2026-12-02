@@ -1814,6 +1814,7 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       emitIndent(Indent);
       if (Stmt.Val->Kind == ExprKind::Call &&
           (Stmt.Val->SourceCallHint ||
+           Stmt.Val->IntrinsicId == Intrinsic::RISCVHPMRead ||
            aarch64PointerCRequiresDiscard(Stmt.Val->IntrinsicId))) {
         OS << callStatementText(*Stmt.Val) << "\n";
         break;
