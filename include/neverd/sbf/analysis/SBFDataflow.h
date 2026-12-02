@@ -237,6 +237,9 @@ public:
                        CertifiedDisjoint = nullptr);
   const ProvenValueSet &readValues(const RegisterValue &Address,
                                    unsigned ByteWidth = sizeof(uint64_t)) const;
+  /// Read SBF scalar bits from an exact cell or a containing literal store.
+  ProvenValueSet loadValues(const RegisterValue &Address,
+                            unsigned ByteWidth) const;
   void invalidate(const RegisterValue &Address, uint64_t Size,
                   llvm::function_ref<bool(const StoredRegisterMemory &,
                                           const RegisterValue &, unsigned)>

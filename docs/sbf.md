@@ -1483,9 +1483,10 @@ or closes its target set; dynamic fallback is mandatory.
 Schema 13 introduced 1-, 2- and 4-byte scalar cells alongside full-width
 pointer/value cells. Narrow stores truncate literal bits. Schema 16 also preserves
 unsigned bounds when every value fits the stored width; a partial pointer store
-cannot establish a pointer fragment. Loads require an exact address and
-width: cells are neither assembled from adjacent stores nor sliced from larger
-stores. Complete copies preserve cell widths, and possibly overlapping writes
+cannot establish a pointer fragment. A scalar load reads an exact cell. For
+a 1-, 2- or 4-byte load it can also select little-endian bits from one intact
+wider cell on the same address anchor when every stored alternative is a
+literal. Complete copies preserve cell widths, and possibly overlapping writes
 invalidate them through the same typed-memory owner. Parameterized output fields
 carry these narrow numeric facts across calls. The existing 128-cell limit and all
 analysis budgets remain unchanged; the larger map keys consume the retained
@@ -1498,8 +1499,8 @@ tag/payload correlations between distinct return paths.
 Contextual input keys retain full-width cells. Incoming narrow cells are
 projected to unknown before specialization; they cannot consume the four slots
 merely because a caller left different byte values in unrelated memory.
-The callee can still read immutable image bytes and publish locally established
-narrow output fields. Narrow caller facts survive a call only after canonical
+A callee can read a packed flag from a retained full-width caller literal,
+read immutable image bytes and publish locally established narrow output fields. Narrow caller facts survive a call only after canonical
 may-write invalidation, then new output postconditions are applied. Unknown
 writes cannot restore a saved byte from an older invocation. The separate
 untyped descriptor byte buffer also remains projected out. Consuming caller

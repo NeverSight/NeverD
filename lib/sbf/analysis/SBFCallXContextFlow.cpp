@@ -5019,7 +5019,7 @@ ContextFlow::loadTypedValue(const MedInstruction &Instruction,
   for (const auto &Base : possibleValues(Bases)) {
     const auto Address = memoryAddress(Base, Instruction.Offset);
     const auto Stored =
-        Address ? Memory.readValues(*Address, Instruction.Width / kBitsPerByte)
+        Address ? Memory.loadValues(*Address, Instruction.Width / kBitsPerByte)
                 : ProvenValueSet{};
     for (const auto &Value : possibleValues(Stored)) {
       StoredRegisterMemory Cell;
