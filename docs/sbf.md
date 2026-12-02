@@ -651,6 +651,10 @@ The existing four-alternative bound applies to tag values and cases. A caller
 substitutes output fields and capture identities against its own entry before
 loading the returned tag.
 Its branch can then restore only fields common to all selected cases.
+A branch can also select cases by testing a full-width load from another
+returned field. Each case supplies its own value for the loaded word. A case
+with an unknown value stays possible. The load and comparison must use the
+same memory contents. An intervening store or call ends this load proof.
 A comparison excludes a bounded tag case only when its equality or unsigned
 ordered outcome is the same for every numeric alternative. The comparison
 uses the instruction width: 32-bit comparisons first truncate the bounds, and

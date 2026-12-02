@@ -5172,17 +5172,40 @@ llvm::Expected<bool> ContextFlow::refineTaggedBranch(
       (Last->Semantics.Source == OperandSourceKind::SourceRegister
            ? registerBit(Last->Src)
            : 0);
-  if (!(Read & Tagged.Registers))
-    return true;
+  const bool TestsTag = Read & Tagged.Registers;
+  std::array<std::optional<RegisterValue>, kRegisterCount> Fields;
+  if (!TestsTag) {
+    // A sibling field can exclude a return case even when the caller never
+    // loads its tag. Bind only full-word loads in the same memory epoch.
+    auto Cells = unchangedLoadedCells(Block, Read, State);
+    if (!Cells)
+      return Cells.takeError();
+    Fields = std::move(*Cells);
+    if (llvm::none_of(Fields,
+                      [](const auto &Cell) { return Cell.has_value(); }))
+      return true;
+  }
+  const size_t PreviousCases = Tagged.Cases.size();
   ContextState Probe;
   Probe.Registers = State.Registers;
   llvm::erase_if(Tagged.Cases, [&](const auto &Case) {
-    for (unsigned R = 0; R < kRegisterCount; ++R)
-      if (Tagged.Registers & registerBit(R))
+    bool HasCaseOperand = TestsTag;
+    for (unsigned R = 0; R < kRegisterCount; ++R) {
+      if (Tagged.Registers & registerBit(R)) {
         Probe.Registers[R] = Case.Tags;
+      } else if (Fields[R]) {
+        const auto &Value = Case.Values.readValues(*Fields[R]);
+        Probe.Registers[R] = Value.unknown() ? State.Registers[R] : Value;
+        HasCaseOperand |= !Value.unknown();
+      }
+    }
+    if (!HasCaseOperand)
+      return false;
     const auto Selected = knownBranchSuccessor(Last, Probe);
     return Selected && *Selected != Successor;
   });
+  if (!TestsTag && Tagged.Cases.size() == PreviousCases)
+    return true;
   if (Tagged.Cases.empty())
     return false;
   std::erase_if(State.DefinedCaptures, [&](uint64_t Capture) {
