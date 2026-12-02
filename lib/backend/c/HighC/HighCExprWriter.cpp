@@ -2433,8 +2433,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         return "__builtin_bit_cast(double, (uint64_t)(" + Text + "))";
       };
       const auto Value = ppc::doubleSource(Mnemonic, Operand(0), Operand(1));
-      return E.Type && E.Type->Kind == NdTypeKind::Float ? Value :
-             "__builtin_bit_cast(uint64_t, " + Value + ")";
+      return E.Type && E.Type->Kind == NdTypeKind::Float
+                 ? Value
+                 : "__builtin_bit_cast(uint64_t, " + Value + ")";
     }
     if (E.IntrinsicId == Intrinsic::RISCVFloating ||
         E.IntrinsicId == Intrinsic::RISCVFPControl) {

@@ -79,6 +79,8 @@ def verify_arithmetic(cli, host, directory, name, temporary):
         changes = [(0xd7b40008, 0xd7b40000, "saved FPR"),
                    (0xd7b40008, 0xc7b40008, "FPR"),
                    (0xd7b40008, 0, "saved FPR"),
+                   (0x46346802, 0xd7a00008, "saved FPR"),
+                   (0x46346802, 0xc7a0000c, "saved FPR"),
                    (0x462c6000, 0x462d6800, "floating call ABI")]
     for before, after, reason in changes:
         word = before.to_bytes(4, endian)

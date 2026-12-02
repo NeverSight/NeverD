@@ -1795,7 +1795,8 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       auto ScanFrom = Rit + 1;
       for (int Hops = 0;; ++Hops) {
         if (ScanFrom == ScanBlk->Ops.rend()) {
-          const bool Found = IntDist >= 0 || FPRegWriteOp || VMXWrite || FirstFloat;
+          const bool Found =
+              IntDist >= 0 || FPRegWriteOp || VMXWrite || FirstFloat;
           if (Found ||
               Hops >= ::neverd::limits::ir::kMaxTypeInferencePredecessorHops ||
               !ScanBlk->Phis.empty() || ScanBlk->Preds.size() != 1 ||
@@ -1869,7 +1870,8 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       // producer reaching v2 at every exit proves a vector result.
       if (AllVMXReturns) {
         AllVMXReturns =
-            IntDist < 0 && VMXWrite && (!FirstFloat || VMXWrite == FirstFloat) &&
+            IntDist < 0 && VMXWrite &&
+            (!FirstFloat || VMXWrite == FirstFloat) &&
             hasValidMedIntrinsicId(*VMXWrite) &&
             VMXWrite->Inputs[0].ConstVal < unsigned(Intrinsic::_Count) &&
             ppc::vmxBinaryForm(

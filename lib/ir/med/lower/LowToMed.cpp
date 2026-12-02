@@ -1017,7 +1017,8 @@ MedFunc LowToMedConverter::convertFunction(
         Low, TheArch, Image, CallEntryFloatingArguments,
         SourceCallHintsEnabled ? SourceCallSiteHints : nullptr,
         &ScalarCallTargets,
-        SourceCallHintsEnabled ? SourceCalleeTypeHints : nullptr, &SavedMIPSFPRs);
+        SourceCallHintsEnabled ? SourceCalleeTypeHints : nullptr,
+        &SavedMIPSFPRs);
   const bool QualifyMIPSReturns =
       isMIPS(TheArch) &&
       (Image
@@ -2474,14 +2475,17 @@ MedFunc LowToMedConverter::convertFunction(
       MIPSReturnsQualified = hasMIPSSourceReturnTargets(
           Low, Func, TheArch, Fmt, ResultInputs, StaticAllocatorCalls,
           &Func.UsesStaticAllocatorBinding,
-          !SavedMIPSFPRs.empty() || (StaticAllocatorSlots && AllStaticCallsBound)
+          !SavedMIPSFPRs.empty() ||
+                  (StaticAllocatorSlots && AllStaticCallsBound)
               ? &PrivateSaves
-              : nullptr, SavedMIPSFPRs);
+              : nullptr,
+          SavedMIPSFPRs);
       if (StaticAllocatorSlots && AllStaticCallsBound)
         Func.PreservesStaticAllocationBindings = PrivateSaves;
       if (!SavedMIPSFPRs.empty()) {
         if (!PrivateSaves || !MIPSReturnsQualified)
-          throw LowToMedConversionError("MIPS n32 saved FPR restoration is not proven");
+          throw LowToMedConversionError(
+              "MIPS n32 saved FPR restoration is not proven");
         for (auto &Block : Func.Blocks)
           for (auto &Op : Block.Ops)
             if (Op.Opcode == NdOp::RETURN)

@@ -284,7 +284,8 @@ void requireMIPSSourceVectors(
       const auto R = Index(Op.Output);
       // n64 preserves F24–F31. o32 FP64 preserves F20,F22,...,F30.
       if (((!isMIPS64(Target) && !FP64 && R >= 20) ||
-           TRI.isCallPreserved(mipsreg::w(R), 8)) && !RequireRestore(Op.Output))
+           TRI.isCallPreserved(mipsreg::w(R), 8)) &&
+          !RequireRestore(Op.Output))
         throw LowToMedConversionError(
             "MSA source saved FPR restoration is not qualified");
       const auto Whole =

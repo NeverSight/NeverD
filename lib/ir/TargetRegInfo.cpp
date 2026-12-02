@@ -12,8 +12,8 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/IntegerRegisters.h"
-#include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
+#include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 #include "llvm/ADT/DenseMap.h"

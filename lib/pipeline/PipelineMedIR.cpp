@@ -84,8 +84,8 @@ bool refusalFailsRun(const PipelineOptions &Options) {
 // The complete block must write its ABI result, return through the incoming
 // link, and have no other register, memory or control effects. The arithmetic
 // itself keeps its architectural FP status effects.
-std::optional<FloatingCallArguments>
-scalarFloatingLeaf(const LowFunc &F, Arch A) {
+std::optional<FloatingCallArguments> scalarFloatingLeaf(const LowFunc &F,
+                                                        Arch A) {
   if (F.Blocks.size() != 1 || !F.hasCompleteLiftCoverage() ||
       F.ModuleAnalysisRoots.size() > 1)
     return std::nullopt;
@@ -108,7 +108,8 @@ scalarFloatingLeaf(const LowFunc &F, Arch A) {
           Op.Inputs[0] == Link) ||
          (!MIPS && Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
           Op.Inputs[0] == Link && Op.Inputs[1].isConst() &&
-          Op.Inputs[1].Size == 4 && uint32_t(Op.Inputs[1].Offset) == ~uint32_t(3)))) {
+          Op.Inputs[1].Size == 4 &&
+          uint32_t(Op.Inputs[1].Offset) == ~uint32_t(3)))) {
       Target = Op.Output;
       continue;
     }
@@ -136,9 +137,13 @@ scalarFloatingLeaf(const LowFunc &F, Arch A) {
     Result = Op.Output;
   }
   if (Result != ResultReg || (Arguments != 1 && Arguments != 3) ||
-      B.Ops.back().Inputs[0] != Target ||
-      (!MIPS && Target == Link))
+      B.Ops.back().Inputs[0] != Target || (!MIPS && Target == Link))
     return std::nullopt;
+  if (auto Error = validateLowInstructionBoundaries(
+          F, LowInstructionBoundaryRequirement::Required)) {
+    llvm::consumeError(std::move(Error));
+    return std::nullopt;
+  }
   const unsigned Count = Arguments == 1 ? 1 : 2;
   if (MIPS) {
     const auto Double = NdType::makeFloat(8);
@@ -1190,18 +1195,6 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
                           PipelineResult &Result, DebugContext *Dbg) {
   auto Phase2Start = std::chrono::steady_clock::now();
 
-  if (Img.Format == BinaryFormat::ELF && !Img.IsRelocatable &&
-      (Img.Arch == Arch::PPC32 || Img.Arch == Arch::PPC32LE ||
-       (isMIPSN32(Img.Arch) && Img.MIPS && Img.MIPS->hasScalarFP64ABI(Img.Arch)))) {
-    for (const auto &F : Result.LowFuncs)
-      if (auto Signature = scalarFloatingLeaf(F, Img.Arch))
-        if (!Result.CallEntryIntegerArguments.get().contains(F.Entry) &&
-            !Result.CallEntryFloatingArguments.get().contains(F.Entry)) {
-          Result.CallEntryFloatingArguments.mutate().emplace(F.Entry, std::move(*Signature));
-          Result.CallFloatReturns.mutate().try_emplace(F.Entry, 8);
-        }
-  }
-
   const size_t Total = Result.LowFuncs.size();
   std::vector<DebugVirtualCallArguments> VirtualArguments(Total);
   if (Dbg && Opts.usesSourceDeclarations() && !Opts.usesMachineMedIR()) {
@@ -1293,8 +1286,22 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   const auto SEHRuntimeMemory = collectLowSEHRuntimeMemory(
       Img, Result.LowFuncs, Result.SEHWritableImageRanges.get());
   std::map<va_t, const LowFunc *> SourceCalleeFunctions;
-  for (const auto &F : Result.LowFuncs)
+  const bool ScalarLeaves =
+      Img.Format == BinaryFormat::ELF && !Img.IsRelocatable &&
+      (Img.Arch == Arch::PPC32 || Img.Arch == Arch::PPC32LE ||
+       (isMIPSN32(Img.Arch) && Img.MIPS &&
+        Img.MIPS->hasScalarFP64ABI(Img.Arch)));
+  for (const auto &F : Result.LowFuncs) {
     SourceCalleeFunctions.emplace(F.Entry, &F);
+    if (ScalarLeaves)
+      if (auto Signature = scalarFloatingLeaf(F, Img.Arch))
+        if (!Result.CallEntryIntegerArguments.get().contains(F.Entry) &&
+            !Result.CallEntryFloatingArguments.get().contains(F.Entry)) {
+          Result.CallEntryFloatingArguments.mutate().emplace(
+              F.Entry, std::move(*Signature));
+          Result.CallFloatReturns.mutate().try_emplace(F.Entry, 8);
+        }
+  }
   const auto MIPS16Runtime =
       !Opts.usesSourceDeclarations()
           ? std::map<va_t, pipeline_detail::MIPS16RuntimeTransport>{}

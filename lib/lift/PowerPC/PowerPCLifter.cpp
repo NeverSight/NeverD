@@ -18,8 +18,8 @@
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/intrinsics/IntegerMemory.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCDivision.h"
-#include "neverd/lift/PowerPC/PowerPCPrefixed.h"
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
+#include "neverd/lift/PowerPC/PowerPCPrefixed.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -380,7 +380,8 @@ bool integer(State &S, Arch A, uint32_t W) {
     if (XO == 21) // fadd uses FRB and reserves FRC.
       S.emitIntrinsic(Intrinsic::PPCFAdd, Dest, {Left, Right});
     else if ((XO & 31) == 25 && !RB) // fmul uses FRC and reserves FRB.
-      S.emitIntrinsic(Intrinsic::PPCFMul, Dest, {Left, NdVar::reg(fpr(FRC), 8)});
+      S.emitIntrinsic(Intrinsic::PPCFMul, Dest,
+                      {Left, NdVar::reg(fpr(FRC), 8)});
     else if (XO == 72 && !RA)
       S.emit(NdOp::COPY, Dest, {Right});
     else

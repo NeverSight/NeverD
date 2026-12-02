@@ -18,8 +18,8 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/lift/IntegerRegisters.h"
-#include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
+#include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MathExtras.h"
@@ -580,20 +580,22 @@ TEST(PowerPCFloating, ScalarArithmeticReadsTheEncodedFPRs) {
       EXPECT_EQ(TRI.isCallPreserved(ppc::fpr(I), 8), I >= 14);
     }
     for (const bool Multiply : {false, true}) {
-      const uint32_t Word = (63u << 26) | (1u << 21) | (7u << 16) |
-                            (Multiply ? (9u << 6) | (25u << 1)
-                                      : (9u << 11) | (21u << 1));
+      const uint32_t Word =
+          (63u << 26) | (1u << 21) | (7u << 16) |
+          (Multiply ? (9u << 6) | (25u << 1) : (9u << 11) | (21u << 1));
       uint8_t Code[4];
-      llvm::support::endian::write32(Code, Word, archLittleEndian(A)
-                                                   ? llvm::endianness::little
-                                                   : llvm::endianness::big);
+      llvm::support::endian::write32(Code, Word,
+                                     archLittleEndian(A)
+                                         ? llvm::endianness::little
+                                         : llvm::endianness::big);
       DecodedInsn I;
       ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, I), 4);
       std::vector<LowOp> Ops;
       ASSERT_NO_THROW(D.liftToLow(I, Ops));
       ASSERT_EQ(Ops.size(), 1u);
       ASSERT_EQ(Ops[0].Opcode, NdOp::INTRINSIC);
-      EXPECT_EQ(Ops[0].Inputs[0].Offset, unsigned(Multiply ? Intrinsic::PPCFMul : Intrinsic::PPCFAdd));
+      EXPECT_EQ(Ops[0].Inputs[0].Offset,
+                unsigned(Multiply ? Intrinsic::PPCFMul : Intrinsic::PPCFAdd));
       EXPECT_EQ(Ops[0].Inputs[1], NdVar::reg(ppc::fpr(7), 8));
       EXPECT_EQ(Ops[0].Inputs[2], NdVar::reg(ppc::fpr(9), 8));
       EXPECT_EQ(Ops[0].Output, NdVar::reg(ppc::fpr(1), 8));

@@ -18,6 +18,7 @@
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
@@ -172,6 +173,92 @@ bool nativeArgumentsAreNonFrame(
   return true;
 }
 
+// Source has no value for the caller's incoming saved FPR. Besides proving
+// its identity at each exit, check that its private bytes only feed restores.
+// A reload feeding a result, even on just one branch, observes caller state.
+bool usesOnlySavedFPRSpills(
+    const MedFunc &F, llvm::ArrayRef<uint64_t> Registers, unsigned ResultInputs,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> Offset,
+    size_t &Remaining) {
+  struct Spill {
+    int64_t Offset;
+    const MedOp *Store;
+  };
+  std::map<uint64_t, Spill> Spills;
+  for (const MedOp &Op : F.Blocks.front().Ops) {
+    if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2)
+      continue;
+    const MedVar &V = Op.Inputs[1];
+    if (V.Kind != MedVar::Reg || !llvm::is_contained(Registers, V.RegOff) ||
+        !isEntryLiveInValue(F, V, V.RegOff))
+      continue;
+    const auto At = Offset(Op.Inputs[0]);
+    if (V.Size != 8 || !At || *At > -8 ||
+        *At < -limits::ir::kSourceFrameAnalysisMaxFrame ||
+        !Spills.try_emplace(V.RegOff, Spill{*At, &Op}).second)
+      return false;
+  }
+  if (Spills.size() != Registers.size())
+    return false;
+  using Value = std::pair<int, int>;
+  const auto KeyOf = [](const MedVar &V) -> Value { return {V.Id, V.SSAVer}; };
+  std::map<Value, uint64_t> Reloads;
+  llvm::SmallPtrSet<const MedOp *, 8> Copies;
+  for (const auto &Block : F.Blocks)
+    for (size_t J = 0; J < Block.Ops.size(); ++J) {
+      if (!Remaining)
+        return false;
+      --Remaining;
+      const auto &Op = Block.Ops[J];
+      if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+        continue;
+      const auto *Address = safety::detail::memoryAddress(Op);
+      const auto At = Address ? Offset(*Address) : std::nullopt;
+      if (!At)
+        return false;
+      const uint16_t Bytes =
+          Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
+      for (const auto &[R, S] : Spills) {
+        if (&Op == S.Store || *At >= S.Offset + 8 || *At <= S.Offset - Bytes)
+          continue;
+        if (Op.Opcode != NdOp::LOAD || *At != S.Offset || Bytes != 8)
+          return false;
+        const MedVar *Restored = &Op.Output;
+        Reloads.emplace(KeyOf(*Restored), R);
+        if (Restored->Kind == MedVar::Temp) {
+          if (J + 1 == Block.Ops.size())
+            return false;
+          const auto &Copy = Block.Ops[J + 1];
+          if (Copy.Opcode != NdOp::COPY || Copy.NumInputs != 1 ||
+              Copy.Inputs[0] != *Restored)
+            return false;
+          Copies.insert(&Copy);
+          Restored = &Copy.Output;
+          Reloads.emplace(KeyOf(*Restored), R);
+        }
+        if (Restored->Kind != MedVar::Reg || Restored->RegOff != R ||
+            Restored->Size != 8)
+          return false;
+      }
+    }
+  for (const auto &Block : F.Blocks) {
+    for (const auto &P : Block.Phis)
+      for (const auto &[Pred, V] : P.Args)
+        if (Reloads.contains(KeyOf(V)))
+          return false;
+    for (const auto &Op : Block.Ops)
+      for (unsigned I = 0; I < Op.NumInputs; ++I) {
+        const auto It = Reloads.find(KeyOf(Op.Inputs[I]));
+        if (It == Reloads.end() || Copies.contains(&Op))
+          continue;
+        if (Op.Opcode != NdOp::RETURN || I <= ResultInputs ||
+            I - ResultInputs - 1 >= Registers.size() ||
+            Registers[I - ResultInputs - 1] != It->second)
+          return false;
+      }
+  }
+  return true;
+}
 } // namespace
 
 bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
@@ -367,6 +454,11 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
     const auto It = Offsets.find(key(V));
     return It == Offsets.end() ? std::nullopt : It->second;
   };
+  if (!SavedFPRs.empty() &&
+      (!QualifiedMemory || !MergeStores.empty() ||
+       !usesOnlySavedFPRSpills(Function, SavedFPRs, SourceResultOperands,
+                               Offset, Remaining)))
+    return false;
   if (PrivateStores) {
     *PrivateStores =
         QualifiedMemory && MergeStores.empty() &&

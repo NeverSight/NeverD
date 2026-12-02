@@ -792,8 +792,9 @@ void detectFPParams(
   // an earlier argument. Preserve the intervening positions in the prototype.
   if (isPowerPC(TargetArch) && OwnRegisters.empty() && !FPParams.empty()) {
     const auto FillHoles = [&](llvm::ArrayRef<uint64_t> Bank, uint16_t Width) {
-      const auto Last = llvm::find_if(llvm::reverse(Bank),
-                                      [&](uint64_t R) { return AlreadyParam.contains(R); });
+      const auto Last = llvm::find_if(llvm::reverse(Bank), [&](uint64_t R) {
+        return AlreadyParam.contains(R);
+      });
       if (Last == Bank.rend())
         return;
       for (uint64_t Reg : Bank) {

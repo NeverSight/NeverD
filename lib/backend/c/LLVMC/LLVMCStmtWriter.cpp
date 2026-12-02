@@ -5096,7 +5096,8 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
       if (!Call.use_empty())
         OS << Name << " = ";
       OS << ppc::doubleSource(Mnemonic, valueStr(Call.getArgOperand(0)),
-                             valueStr(Call.getArgOperand(1))) << ";\n";
+                              valueStr(Call.getArgOperand(1)))
+         << ";\n";
       return true;
     }
   if (isRISCV(Opts.TheArch)) {

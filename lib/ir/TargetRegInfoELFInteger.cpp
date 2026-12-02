@@ -13,8 +13,8 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/lift/IntegerRegisters.h"
-#include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
+#include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 
 #include <array>
@@ -145,7 +145,7 @@ TargetRegInfo integerInfo(Arch A) {
         Vectors.slice(ppc::FirstVectorArgument, ppc::VectorArgumentCount);
     Info.FPABIRegWidth = isPowerPC64(A) ? ppc::VectorBytes : 8;
     Info.FPParamRegs = isPowerPC64(A) ? Info.VectorParamRegs
-                                       : llvm::ArrayRef<uint64_t>(PPCFPArgs);
+                                      : llvm::ArrayRef<uint64_t>(PPCFPArgs);
     Info.FPReturnRegs = Info.FPParamRegs.take_front(1);
     Info.FPReturnReg = Info.FPReturnRegs.front();
     Info.CallStackArgumentBase =

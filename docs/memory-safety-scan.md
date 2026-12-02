@@ -117,6 +117,8 @@ The same `neverd scan` command reads the architecture, byte order and ABI from t
 
 The paired control initializes a local of the same width before reading it. A second fixture calls a separately linked one-argument text function with an immutable literal. On PowerPC64 ELFv2 the scan resolves the local entry and proves the literal safe. On other admitted profiles the report can identify the call while leaving the string's origin inconclusive.
 
+The PPC32 arithmetic control uses scalar double addition, multiplication, register moves and frame loads and stores. The two MIPS n32 controls restore the incoming eight-byte FPR on both branch paths. Audit checks the reaching private spill and the original return link. A wrong slot, a partial restore or observable caller bytes leave the scan `UNKNOWN`. [Arithmetic regression controls](../tools/neverd-worker/tests/memory_safety_elf_profiles_test.py)
+
 The RISC-V D-ABI control calls a function with two floating arguments, changes the sign and consumes the floating result. The lifter supports floating loads, stores, bit transfers and sign operations. Rounded floating arithmetic and floating control/status register accesses can leave a function unsupported. Audit checks ownership and initialization. Hunt reports `UNKNOWN` for copy and format sites that require its call analysis on these ABIs.
 
 The regression runs against linked binaries on every test host. To rebuild them, run `python3 unittests/safety/fixtures/elf-profiles/build.py --clang clang --lld ld.lld --ppc64-ld powerpc64le-linux-gnu-ld` with Clang/LLD 22 and GNU PowerPC64 binutils 2.40. GNU ld supplies the ELFv1 function descriptors.
