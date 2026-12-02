@@ -14,6 +14,8 @@
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/BinaryFormat/Magic.h"
+#include "llvm/Object/Archive.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
@@ -503,10 +505,25 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
   return Error::success();
 }
 
-Expected<size_t> checkedObjectSize(StringRef Path, StringRef Function) {
+Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function) {
   auto Buffer = readFile(Path);
   if (!Buffer)
     return Buffer.takeError();
+  if (identify_magic((*Buffer)->getBuffer()) == file_magic::archive) {
+    if (!Function.empty())
+      return createFileError(
+          Path, createStringError("the selected function requires a "
+                                  "standalone MIPS relocatable object"));
+    auto Library = Archive::create((*Buffer)->getMemBufferRef());
+    if (!Library)
+      return createFileError(Path, Library.takeError());
+    if ((*Library)->isThin())
+      return createFileError(
+          Path, createStringError("thin archive members are external to the "
+                                  "staged link inputs"));
+    // LLD selects members from the same archive snapshot in both links.
+    return (*Buffer)->getBufferSize();
+  }
   auto Obj = mipsObject(**Buffer, ELF::ET_REL);
   if (!Obj)
     return createFileError(Path, Obj.takeError());
@@ -684,7 +701,7 @@ Error relink(StringRef Output) {
     Objects.push_back(std::move(Argument));
     const bool IsSelected = Name == M->Original;
     auto Size =
-        checkedObjectSize(pathToUTF8(Staged), IsSelected ? M->Function : "");
+        checkedLinkInputSize(pathToUTF8(Staged), IsSelected ? M->Function : "");
     if (!Size)
       return Size.takeError();
     if (IsSelected) {
@@ -710,7 +727,8 @@ Error relink(StringRef Output) {
 
   if (Error E = copyInput(Source(M->Replacement), Selected))
     return E;
-  auto ReplacementBytes = checkedObjectSize(pathToUTF8(Selected), M->Function);
+  auto ReplacementBytes =
+      checkedLinkInputSize(pathToUTF8(Selected), M->Function);
   if (!ReplacementBytes)
     return ReplacementBytes.takeError();
   if (!Inplace)

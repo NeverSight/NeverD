@@ -216,7 +216,7 @@ ratio included 1.
 ### Relinking a static MIPS ELF
 
 `neverd patch --relink` takes a linked executable, the original MIPS
-relocatable objects in link order, a rebuilt object and the original LLD
+objects and static libraries in link order, a rebuilt object and the original LLD
 script. It first reproduces the input ELF byte for byte. It then substitutes
 the rebuilt object at the same position and links the complete program. The
 original and rebuilt objects must each define the named global function with
@@ -236,8 +236,13 @@ a build replaces the input pathname while the linker runs.
 }
 ```
 
-Paths are relative to the manifest. Supply self-contained linker scripts and
-static ELF objects. Write file-specific selectors with the same relative
+Paths are relative to the manifest. Supply self-contained linker scripts.
+List each ordinary static library in `objects` at its original position,
+for example `["crt.o", "app.o", "calc.o", "libc.a"]`. Both LLD invocations
+use the same archive and select its members as needed. Thin archives refer to
+external members, so supply a regular archive at the original link. The
+`original` and `replacement` entries each name a standalone relocatable object.
+Write file-specific selectors with the same relative
 path as the object argument, for example `"../objects/unit.o"(.text.calc)`.
 Objects from different directories can share a basename. A selector such
 as `*(.text.calc)` matches that section in any object. Link the
