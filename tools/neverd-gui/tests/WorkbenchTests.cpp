@@ -736,6 +736,16 @@ private slots:
     view.model().setFilter({});
     QTRY_COMPARE(view.model().total(), 4);
     QTRY_VERIFY(!view.model().loading());
+    // Conditions… waits for a row of the worker's catalogue, then opens it.
+    auto *details = view.findChild<QPushButton *>("computedStringsDetails");
+    QVERIFY(details);
+    QVERIFY(!details->isEnabled());
+    view.table()->setCurrentIndex(view.model().index(0, 0));
+    QVERIFY(details->isEnabled());
+    details->click();
+    auto *conditions = view.findChild<QDialog *>("computedStringDetails");
+    QVERIFY(conditions);
+    conditions->close();
     session.cancelReads();
     QCOMPARE(scan->isEnabled(), true);
     QCOMPARE(scan->text(), QStringLiteral("Scan all functions"));
