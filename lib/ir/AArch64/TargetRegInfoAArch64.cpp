@@ -102,6 +102,7 @@ TargetRegInfo A64RegInfo = {
     A64Params,
     {},
     A64FPParams,
+    {},
     a64reg::X0,
     0,
     a64reg::V(0),

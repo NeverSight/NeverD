@@ -54,6 +54,7 @@ TargetRegInfo ARMRegInfo = {
     ARMParams,
     {},
     ARMFPParams,
+    {},
     armreg::R0,
     armreg::R1,
     armreg::D(0),

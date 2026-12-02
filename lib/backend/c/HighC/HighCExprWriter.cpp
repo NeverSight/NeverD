@@ -44,6 +44,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
+#include "neverd/backend/PowerPC/PowerPCFloatingSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
@@ -2419,6 +2420,22 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         return Binary(Bytes);
       return "__builtin_bit_cast(" + Bytes + ", " +
              Binary(typeToC(ppc::vmxVectorType(Form->LaneBytes, Signed))) + ")";
+    }
+    if (const char *Mnemonic = ppc::doubleMnemonic(E.IntrinsicId)) {
+      if ((Opts.TheArch != Arch::PPC32 && Opts.TheArch != Arch::PPC32LE) ||
+          E.Operands.size() != 2)
+        throw std::runtime_error("invalid PowerPC scalar FP operands");
+      const auto Operand = [&](unsigned I) {
+        const auto &V = *E.Operands[I];
+        const auto Text = exprStr(V);
+        if (V.Type && V.Type->Kind == NdTypeKind::Float && V.Type->Size == 8)
+          return Text;
+        return "__builtin_bit_cast(double, (uint64_t)(" + Text + "))";
+      };
+      const auto Value = ppc::doubleSource(Mnemonic, Operand(0), Operand(1));
+      return E.Type && E.Type->Kind == NdTypeKind::Float
+                 ? Value
+                 : "__builtin_bit_cast(uint64_t, " + Value + ")";
     }
     if (E.IntrinsicId == Intrinsic::RISCVFloating ||
         E.IntrinsicId == Intrinsic::RISCVFPControl) {

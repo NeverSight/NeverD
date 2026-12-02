@@ -385,7 +385,8 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     const bool WantX87 = WantFloat && CurMedFunc->FPReturnViaX87;
     // x86 returns FP in XMM0; on ARM/AArch64 the FP return value is modeled
     // in the integer return register here (V0/D0 are not the tracked var).
-    uint64_t FloatRetOff = TRI.fpReturnModelReg();
+    uint64_t FloatRetOff =
+        TRI.fpReturnModelReg(CurMedFunc->ReturnsVectorRegister);
     uint64_t IntRetOff = TRI.IntReturnReg;
     const unsigned WordBytes = TRI.integerReturnWordBytes();
     const bool WantPair = TRI.IntReturnReg2 &&
@@ -587,7 +588,9 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     // for a `<2 x i64>` function type produces a type-mismatched `ret`.
     bool WantFloat = RetTy->isFloatingPointTy() || RetTy->isVectorTy();
     const bool WantX87 = WantFloat && CurMedFunc->FPReturnViaX87;
-    uint64_t RetRegOff = WantFloat ? TRI.fpReturnModelReg() : TRI.IntReturnReg;
+    uint64_t RetRegOff =
+        WantFloat ? TRI.fpReturnModelReg(CurMedFunc->ReturnsVectorRegister)
+                  : TRI.IntReturnReg;
     int RetBlkId = -1;
     for (auto &Blk : CurMedFunc->Blocks) {
       for (auto &BOp : Blk.Ops)

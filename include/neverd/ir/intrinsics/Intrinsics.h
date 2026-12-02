@@ -580,6 +580,9 @@ enum class Intrinsic : uint16_t {
   RISCVFloating = 18019,
   RISCVFPControl = 18020,
 
+  PPCFAdd = 18120,
+  PPCFMul = 18121,
+
   _Count = 21000
 };
 

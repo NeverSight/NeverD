@@ -17,6 +17,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/ir/NdOps.h"
+#include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 
 #include "llvm/ADT/ArrayRef.h"
 
@@ -114,6 +115,8 @@ struct TargetRegInfo {
   llvm::ArrayRef<uint64_t> IntParamRegs;
   llvm::ArrayRef<uint64_t> Win64ParamRegs;
   llvm::ArrayRef<uint64_t> FPParamRegs;
+  /// A distinct vector argument bank, as on classic PowerPC.
+  llvm::ArrayRef<uint64_t> VectorParamRegs;
 
   uint64_t IntReturnReg = 0;
   uint64_t IntReturnReg2 = 0;
@@ -365,6 +368,9 @@ struct TargetRegInfo {
                               : static_cast<uint16_t>(VecRegStride);
     if (isOpmaskReg(RegOff))
       return OpmaskRegWidth;
+    if ((TheArch == Arch::PPC32 || TheArch == Arch::PPC32LE) &&
+        ppc::isFPR(RegOff))
+      return 8;
     return FullRegWidth;
   }
 
@@ -386,6 +392,9 @@ struct TargetRegInfo {
   bool isFPArgReg(uint64_t RegOff, BinaryFormat Format) const {
     const auto Registers = floatingParamRegs(Format);
     for (uint64_t Reg : Registers)
+      if (Reg == RegOff)
+        return true;
+    for (uint64_t Reg : VectorParamRegs)
       if (Reg == RegOff)
         return true;
     if (TheArch == Arch::ARM && VecRegStride == 8 && !Registers.empty())
@@ -412,7 +421,9 @@ struct TargetRegInfo {
   /// Register offset the LLVM emitter treats as carrying a floating-point
   /// return value: FPReturnReg on x86 (XMM0), but the integer return register
   /// on ARM/AArch64 where the lifter models the FP return there.
-  uint64_t fpReturnModelReg() const {
+  uint64_t fpReturnModelReg(bool Vector = false) const {
+    if (Vector && !VectorParamRegs.empty())
+      return VectorParamRegs.front();
     return ModelsFPReturnInIntReg ? IntReturnReg : FPReturnReg;
   }
 

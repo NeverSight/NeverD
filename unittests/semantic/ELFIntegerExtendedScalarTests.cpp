@@ -606,7 +606,7 @@ TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
     Decoder D;
     ASSERT_TRUE(D.init(Img));
     const auto &TRI = getTargetRegInfo(A);
-    EXPECT_EQ(TRI.FPReturnReg, ppc::vr(2));
+    EXPECT_EQ(TRI.fpReturnModelReg(true), ppc::vr(2));
     for (unsigned N = 0; N < ppc::VectorCount; ++N) {
       EXPECT_TRUE(TRI.isVectorReg(ppc::vr(N)));
       EXPECT_EQ(TRI.isFPArgReg(ppc::vr(N), BinaryFormat::ELF),

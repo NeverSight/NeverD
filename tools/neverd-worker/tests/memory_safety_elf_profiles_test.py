@@ -5,7 +5,9 @@ import argparse
 import ctypes
 import json
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import tempfile
 
 from memory_safety_scan_test import cli_report, observations, sdk_reports
@@ -54,6 +56,57 @@ def verify_frame(cli, image, name):
         found = [(f["function"], f["class"], f["verdict"]) for f in observations(both, "audit")]
         assert found == [("first", "uninitialized_read", "UNSAFE")], (name, found)
     return reports
+
+
+def verify_arithmetic(cli, host, directory, name, temporary):
+    image = directory / "arithmetic" / name
+    reports = sdk_reports(host, image, analyzers=("both", "audit"))
+    for analyzer, flags in (("both", ()), ("audit", ("--analyzer=audit",))):
+        report = cli_report(cli, image, *flags)[0]
+        assert report == reports[analyzer], (name, report)
+        audit = report["analyzers"]["audit"]
+        assert report["coverage_complete"] and audit["state"] == "completed", (name, report)
+        assert report["verdict"] == "SAFE" and not report["findings"], (name, report)
+        assert audit["direct_read_initialization"] == {
+            "local_stack": 1, "outside_or_unresolved": int(name == "powerpc"),
+            "preceding_constant_store": 0,
+        }, (name, report)
+        indexed = audit["indexed_read_output"]
+        assert indexed["reads"] == 0 and indexed["verdict"] == "UNKNOWN", (name, report)
+
+    # Keep the forwarded physical FPR alive through source-call recovery.
+    # A partial lift can still write an LLVM module containing only the leaf.
+    module_path = temporary.with_suffix(".ll")
+    subprocess.run([cli, "lift", "--no-opt", image, "-o", module_path],
+                   check=True, capture_output=True, timeout=90)
+    module = module_path.read_text(encoding="utf-8")
+    assert "neverd.not-lifted" not in module, (name, module)
+    for function in ("sample", "twice"):
+        assert re.search(rf"^define [^\n]*double @{function}\(", module, re.MULTILINE), name
+    assert re.search(r"\bcall double @twice\(double ", module), name
+
+    original = image.read_bytes()
+    endian = "little" if name.endswith("el") else "big"
+    if name == "powerpc":
+        # The record form additionally writes CR1.
+        changes = [(0xfc21082a, 0xfc21082b, "rejected-incomplete")]
+    else:
+        # Restore from the RA slot, restore only a word, omit the restore, or
+        # let the callee read an unqualified incoming double.
+        changes = [(0xd7b40008, 0xd7b40000, "saved FPR"),
+                   (0xd7b40008, 0xc7b40008, "FPR"),
+                   (0xd7b40008, 0, "saved FPR"),
+                   (0x46346802, 0xd7a00008, "saved FPR"),
+                   (0x46346802, 0xc7a0000c, "saved FPR"),
+                   (0x462c6000, 0x462d6800, "floating call ABI")]
+    for before, after, reason in changes:
+        word = before.to_bytes(4, endian)
+        assert original.count(word) == 1
+        temporary.write_bytes(original.replace(word, after.to_bytes(4, endian)))
+        report = cli_report(cli, temporary, "--analyzer=audit")[0]
+        audit = report["analyzers"]["audit"]
+        assert report["verdict"] == "UNKNOWN" and not report["coverage_complete"], (name, report)
+        assert audit["state"] == "unsupported" and reason in audit["error"], (name, report)
 
 
 def verify_ownership(cli, directory, name, temporary):
@@ -140,6 +193,8 @@ def main():
         image = Path(temporary) / "program"
         catalog = Path(temporary) / "catalog.json"
         for name in PROFILES:
+            if name in ("mips64n32", "mips64n32el", "powerpc"):
+                verify_arithmetic(args.cli, host, args.directory, name, image)
             shutil.copyfile(args.directory / name, image)
             reports = verify_frame(args.cli, image, name)
             if name in ("mips64n32el", "powerpc64-elfv1", "riscv32", "riscv64-lp64d"):
