@@ -312,6 +312,48 @@ TEST(FastAArch64, WritesAFunctionTheSameWhateverWasReadBeforeIt) {
   EXPECT_NE(Many.find("return x1;\n}"), std::string::npos) << Many;
 }
 
+// A result left in its register across a branch, for a call that takes it
+// there, at 0x401000:
+//
+//   main:    stp x29, x30, [sp, #-32]!; mov x29, sp; str x19, [sp, #16];
+//            mov w19, w1; mov w0, #1; bl produce; cbz w19, 1f;
+//            add w19, w19, #3; 1: bl consume; mov w0, w19;
+//            ldr x19, [sp, #16]; ldp x29, x30, [sp], #32; ret
+//   produce: cbz w0, 1f; mov w0, #5; 1: ret
+//   consume: add w0, w0, #1; ret
+constexpr uint8_t PassedOnCode[] = {
+    0xfd, 0x7b, 0xbe, 0xa9, 0xfd, 0x03, 0x00, 0x91, 0xf3, 0x0b, 0x00,
+    0xf9, 0xf3, 0x03, 0x01, 0x2a, 0x20, 0x00, 0x80, 0x52, 0x0b, 0x00,
+    0x00, 0x94, 0x53, 0x00, 0x00, 0x34, 0x73, 0x0e, 0x00, 0x11, 0x0c,
+    0x00, 0x00, 0x94, 0xe0, 0x03, 0x13, 0x2a, 0xf3, 0x0b, 0x40, 0xf9,
+    0xfd, 0x7b, 0xc2, 0xa8, 0xc0, 0x03, 0x5f, 0xd6, 0x1f, 0x20, 0x03,
+    0xd5, 0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5, 0x40, 0x00,
+    0x00, 0x34, 0xa0, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6, 0x1f,
+    0x20, 0x03, 0xd5, 0x00, 0x04, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6,
+};
+
+// A call that takes the register a result is left in reads that result,
+// where a block begins between them as much as in one block: produce
+// returns what it leaves there, though a path leaves the register alone.
+TEST(FastAArch64, ReturnsAResultACallTakesWhereItWasLeft) {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(PassedOnCode), std::end(PassedOnCode));
+  const std::string Text = fasttest::decompile(
+      Image,
+      {{0x401000, "main"}, {0x401040, "produce"}, {0x401050, "consume"}});
+  const std::string Produce = functionText(Text, "produce");
+  EXPECT_NE(Produce.find("return 5;"), std::string::npos) << Produce;
+  const std::string Main = functionText(Text, "main");
+  EXPECT_NE(Main.find("consume("), std::string::npos) << Main;
+}
+
 TEST(FastAArch64, ReadsItsCodeInELFImagesOnly) {
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
   BinaryImage MachO = fixtureImage();

@@ -570,6 +570,121 @@ TEST(FastDecompile, DeclaresAFloatingResultReadAsBitsAsBits) {
       << Mixed;
 }
 
+// Functions some of which return nothing, at 0x401000, with the address of
+// taken at 0x402000:
+//
+//   main:     push %rbx; sub $16, %rsp; mov %rsp, %rsi; mov $2, %edi;
+//             call forward; mov $3, %edi; call value; test %ebx, %ebx;
+//             je 1f; inc %ebx; 1: mov %eax, %ebx;
+//             mov $4, %edi; call outer; add %ebx, %eax; mov %eax, (%rsp);
+//             mov $5, %edi; call taken; mov $6, %edi; call exported;
+//             call looped; mov %rsp, %rsi; mov $1, %edi; call setflag;
+//             xor %eax, %eax; add $16, %rsp; pop %rbx; ret
+//   setflag:  test %edi, %edi; je 1f; movl $1, (%rsi); 1: ret
+//   forward:  jmp setflag
+//   value:    test %edi, %edi; je 1f; mov %edi, %eax; 1: ret
+//   inner:    test %edi, %edi; je 1f; mov $7, %eax; 1: ret
+//   outer:    jmp inner
+//   taken:    test %edi, %edi; je 1f; mov $9, %eax; 1: ret
+//   exported: test %edi, %edi; je 1f; mov $11, %eax; 1: ret
+//   looped:   push %rbx; mov $3, %ebx; 1: add %eax, %ebx; mov %ebx, %edi;
+//             call again; test %ebx, %ebx; jne 1b; pop %rbx; ret
+//   again:    test %edi, %edi; je 1f; mov $13, %eax; 1: ret
+//
+// The image's dynamic table names exported; its static table names setflag.
+constexpr uint8_t VoidCode[] = {
+    0x53, 0x48, 0x83, 0xec, 0x10, 0x48, 0x89, 0xe6, 0xbf, 0x02, 0x00, 0x00,
+    0x00, 0xe8, 0x6e, 0x00, 0x00, 0x00, 0xbf, 0x03, 0x00, 0x00, 0x00, 0xe8,
+    0x74, 0x00, 0x00, 0x00, 0x85, 0xdb, 0x74, 0x02, 0xff, 0xc3, 0x89, 0xc3,
+    0xbf, 0x04, 0x00, 0x00, 0x00, 0xe8, 0x82, 0x00, 0x00, 0x00, 0x01, 0xd8,
+    0x89, 0x04, 0x24, 0xbf, 0x05, 0x00, 0x00, 0x00, 0xe8, 0x83, 0x00, 0x00,
+    0x00, 0xbf, 0x06, 0x00, 0x00, 0x00, 0xe8, 0x89, 0x00, 0x00, 0x00, 0xe8,
+    0x94, 0x00, 0x00, 0x00, 0x48, 0x89, 0xe6, 0xbf, 0x01, 0x00, 0x00, 0x00,
+    0xe8, 0x17, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x48, 0x83, 0xc4, 0x10, 0x5b,
+    0xc3, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x06, 0xc7, 0x06, 0x01, 0x00,
+    0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0xeb, 0xee, 0x66, 0x66,
+    0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x85, 0xff, 0x74, 0x02, 0x89, 0xf8, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x05, 0xb8, 0x07, 0x00, 0x00,
+    0x00, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0xeb, 0xee, 0x66, 0x66,
+    0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x85, 0xff, 0x74, 0x05, 0xb8, 0x09, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x0f,
+    0x1f, 0x44, 0x00, 0x00, 0x85, 0xff, 0x74, 0x05, 0xb8, 0x0b, 0x00, 0x00,
+    0x00, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x53, 0xbb, 0x03, 0x00,
+    0x00, 0x00, 0x01, 0xc3, 0x89, 0xdf, 0xe8, 0x11, 0x00, 0x00, 0x00, 0x85,
+    0xdb, 0x75, 0xf3, 0x5b, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x05, 0xb8, 0x0d, 0x00, 0x00,
+    0x00, 0xc3,
+};
+
+std::string decompileVoid() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(VoidCode), std::end(VoidCode));
+  static constexpr uint8_t Data[8] = {0xc0, 0x10, 0x40};
+  fasttest::mapBytes(Image, ".data", 0x402000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Data), std::end(Data));
+  Image.Exports.push_back({"exported", 0, 0x4010d0, /*StaticOnly=*/false});
+  Image.Exports.push_back({"setflag", 0, 0x401070, /*StaticOnly=*/true});
+  return fasttest::decompile(Image, {{0x401000, "main"},
+                                     {0x401070, "setflag"},
+                                     {0x401080, "forward"},
+                                     {0x401090, "value"},
+                                     {0x4010a0, "inner"},
+                                     {0x4010b0, "outer"},
+                                     {0x4010c0, "taken"},
+                                     {0x4010d0, "exported"},
+                                     {0x4010e0, "looped"},
+                                     {0x401100, "again"}});
+}
+
+/// Whether \p Function returns a value anywhere.
+bool returnsAValue(const std::string &Function) {
+  for (size_t At = Function.find("return"); At != std::string::npos;
+       At = Function.find("return", At + 1))
+    if (Function.compare(At, 7, "return;") != 0)
+      return true;
+  return false;
+}
+
+// A function no caller reads the result of, that leaves the result register
+// as its caller had it, returns nothing; a zeroing of the register after
+// the call reads nothing. A function that only jumps to one that returns
+// nothing returns nothing too, and its jump ends the path.
+TEST(FastDecompile, ReturnsNothingWhereNoCallerReadsWhatItLeaves) {
+  const std::string Text = decompileVoid();
+  const std::string Setflag = functionText(Text, "setflag");
+  EXPECT_FALSE(returnsAValue(Setflag)) << Setflag;
+  EXPECT_NE(Setflag.find("return;"), std::string::npos) << Setflag;
+  const std::string Forward = functionText(Text, "forward");
+  EXPECT_FALSE(returnsAValue(Forward)) << Forward;
+  EXPECT_NE(Forward.find("setflag("), std::string::npos) << Forward;
+  EXPECT_NE(Forward.find("return;"), std::string::npos) << Forward;
+}
+
+// One whose result a caller reads, in a later block or around a loop, or
+// that a function that returns something hands back, returns it, though a
+// path leaves the register alone; so does one whose address a word of data
+// holds, or that another module may call.
+TEST(FastDecompile, ReturnsWhatACallerMayRead) {
+  const std::string Text = decompileVoid();
+  for (const char *Name :
+       {"value", "inner", "outer", "taken", "exported", "again"}) {
+    const std::string Function = functionText(Text, Name);
+    EXPECT_TRUE(returnsAValue(Function)) << Function;
+  }
+  const std::string Outer = functionText(Text, "outer");
+  EXPECT_NE(Outer.find("return inner("), std::string::npos) << Outer;
+}
+
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();

@@ -16009,6 +16009,27 @@ was passed, it takes that register too, and its callers are told so before
 they are written. Nothing shows a function that no caller in the image reads
 the second register of to return one: it is written returning the first.
 
+A function returns nothing where no caller reads what it leaves in the
+integer result register, and some way out of it leaves that register as its
+caller had it, which a function that returns a value does on no path, or
+every way out hands back only what functions that return nothing leave there.
+A caller reads a result where an instruction reads the register after the
+call, in the call's block or in a later one before anything writes it, or
+where a call or a jump takes the register as an argument while it still
+holds the result, in the call's block or in a block a path from the call
+enters: on machines whose result register is also an argument register, the
+compiler passes a result on by leaving it where it is. Whether the callee
+takes that argument, and not only counts past it, as a convention that skips
+the first register does, is known once the first pass is done. A function
+that returns a value hands back what its callees there leave, so they return
+it too. Only a function the image calls, that its dynamic symbol table does
+not name, whose address no word of data, relocation or constant of code
+holds, with the low bits a jump through it clears, and that is not the entry
+is known to have no callers beyond those; a caller left out of the text may
+read the result of anything it calls. Each return of a function that returns
+nothing is written `return;`, and a jump from it to another function is
+written as a call of that function followed by `return;`.
+
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the
 text needs it, `&__imp_name`.

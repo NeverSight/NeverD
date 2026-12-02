@@ -93,6 +93,9 @@ struct CallFacts {
   /// calls return one.
   llvm::DenseSet<va_t> PairResults;
   llvm::DenseSet<va_t> SlotPairResults;
+  /// The functions, by entry, that return nothing: no caller reads what
+  /// they leave in the result cells.
+  llvm::DenseSet<va_t> VoidResults;
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.

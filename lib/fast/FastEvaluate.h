@@ -97,6 +97,9 @@ struct Statement {
   bool PushesNextAddress = false;
   /// A call that does not come back.
   bool NeverReturns = false;
+  /// A call: an instruction of the function reads an integer result it
+  /// returns.
+  bool ResultRead = false;
   /// Whether running it changes memory, which ends its memory order.
   bool ChangesMemory = false;
   /// For a statement with a register snapshot: the argument positions

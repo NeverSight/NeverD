@@ -3818,7 +3818,8 @@ TEST_F(SessionCAPITest, FastViewPagesTheFastRouteWithoutAnalysis) {
   neverd_session_destroy(Other);
   ASSERT_TRUE(static_cast<bool>(Left));
   EXPECT_EQ(Left->getAsObject()->getString("left_out"),
-            "it uses the x87 register stack");
+            "it returns a value on the x87 register stack, which the text "
+            "does not write");
 }
 
 TEST_F(SessionCAPITest, FastViewKeepsItsTextUntilTheBytesOrNamesChange) {

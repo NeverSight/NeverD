@@ -74,6 +74,7 @@ ValueGraph::ValueGraph() { clear(); }
 void ValueGraph::clear(size_t Expected) {
   Nodes.clear();
   Nodes.emplace_back();
+  Watched.clear();
   size_t Slots = limits::kInitialValueIndexSlots;
   while (Slots < Expected * 2)
     Slots *= 2;
@@ -128,9 +129,17 @@ Value ValueGraph::make(ValueKind Kind, NdOp Opcode, unsigned Size, uint8_t Aux,
 
 Value ValueGraph::constant(uint64_t Bits, unsigned Size, uint8_t Provenance) {
   Bits &= maskOf(Size);
-  return make(ValueKind::Constant, NdOp::NOP, Size, Provenance,
-              static_cast<uint32_t>(Bits), static_cast<uint32_t>(Bits >> 32),
-              0);
+  if (Bits - WatchFirst >= WatchSize)
+    return make(ValueKind::Constant, NdOp::NOP, Size, Provenance,
+                static_cast<uint32_t>(Bits), static_cast<uint32_t>(Bits >> 32),
+                0);
+  const size_t Before = Nodes.size();
+  const Value V =
+      make(ValueKind::Constant, NdOp::NOP, Size, Provenance,
+           static_cast<uint32_t>(Bits), static_cast<uint32_t>(Bits >> 32), 0);
+  if (Nodes.size() != Before)
+    Watched.push_back(V);
+  return V;
 }
 
 Value ValueGraph::stack(int64_t Offset, unsigned Size, uint32_t After) {

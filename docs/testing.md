@@ -16100,7 +16100,12 @@ written again once the text of the function it calls takes more than the
 first pass counted, a name that starts with a digit, two moves under one
 condition whose inner choice is made as the outer one says, a jump through a
 pointer passed the register every path to it set, a floating result read
-only as bits declared as bits, that the text is
+only as bits declared as bits, functions that return nothing because no
+caller reads what they leave, a zeroing of the register after the call
+reading nothing, or because they only jump to such a function, and functions
+that return their value where a caller reads it in a later block or around a
+loop or hands it back, where a word of data holds their address, or where the image's dynamic
+table names them, that the text is
 the same for any number of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the
 frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`
@@ -16118,8 +16123,10 @@ saved link register that is left out, a load and a store addressed by two
 registers, the address of a result passed in its own register, a stack
 protector kept in a variable of another image, a stub written as its import,
 a floating result read through a work register, jump tables that count
-instructions, the parameters a variadic function names, and that a function
-is written the same whatever its worker read before it. On the RISC-V image:
+instructions, the parameters a variadic function names, that a function
+is written the same whatever its worker read before it, and that a result
+left in its register across a branch for a call that takes it there is
+returned. On the RISC-V image:
 a saved link register that is left out although the return goes to its
 masked value, a far call made by two instructions and the end of a path at
 such a call of something that never returns, a computed jump named
@@ -16150,7 +16157,9 @@ one value and returned as wide as it is, one whose halves a caller passes on
 as the two words another function takes, and callees that set edx to what
 nothing reads, after whose calls a byte written into edx, words pushed past
 those a callee takes only to keep the stack aligned, and a callee's edx read
-again before it returns show no such value.
+again before it returns show no such value. It also covers a callee that
+returns nothing although a later call is passed the registers after its
+result register, which that call skips.
 
 `FastPowerPCTests.cpp` covers an image of 64-bit little-endian
 PowerPC code, whose loader facts the test fills in as the loader would, and

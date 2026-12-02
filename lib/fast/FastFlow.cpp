@@ -214,12 +214,12 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
 }
 
 bool FunctionFlow::returnsInteger(const Statement &S) const {
-  return Registers.IntegerResult != UINT32_MAX &&
+  return !ReturnsNothing && Registers.IntegerResult != UINT32_MAX &&
          writtenBefore(S.Block, Registers.IntegerResult) && !returnsFloat(S);
 }
 
 bool FunctionFlow::returnsFloat(const Statement &S) const {
-  if (Registers.FloatResult == UINT32_MAX)
+  if (ReturnsNothing || Registers.FloatResult == UINT32_MAX)
     return false;
   if (StackResult >= 0)
     return StackResult == 1;

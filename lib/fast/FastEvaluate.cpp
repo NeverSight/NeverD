@@ -179,6 +179,13 @@ void BlockEvaluator::noteRead(uint32_t Cell) {
       Use |= ResultReadFirst;
     else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction)
       Use |= ResultReadSince;
+    // An instruction reads an integer result a call left.
+    if (K != 1)
+      if (const uint32_t Lost = lostTick(Cell);
+          Lost != 0 && !(Cells[Cell].Touched && Cells[Cell].Stamp > Lost))
+        if (Statement &Call = Body->Statements[lostBy(Cell)];
+            Call.Kind == StatementKind::Call)
+          Call.ResultRead = true;
   }
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)

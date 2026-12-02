@@ -127,6 +127,10 @@ public:
   /// the stack's reading found; -1 where nothing says.
   void setStackResult(int8_t Holds) { StackResult = Holds; }
   bool returnsOnStack() const { return StackResult == 1; }
+  /// Whether the function returns nothing: no caller reads what it leaves
+  /// in the result cells.
+  void setReturnsNothing(bool Nothing) { ReturnsNothing = Nothing; }
+  bool returnsNothing() const { return ReturnsNothing; }
 
   /// The argument positions, numbered as a statement's ArgumentsWritten
   /// numbers them, whose cells the transfer \p S reads. Where the callee's
@@ -255,6 +259,7 @@ private:
 
   const RegisterModel &Registers;
   int8_t StackResult = -1;
+  bool ReturnsNothing = false;
   const ValueGraph &Values;
   const CallFacts *Facts = nullptr;
   /// The block the function starts at, and whether what each block reads

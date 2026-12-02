@@ -21,6 +21,8 @@
 #include "neverd/Common.h"
 #include "neverd/ir/NdOps.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -89,6 +91,13 @@ public:
 
   const ValueNode &node(Value V) const { return Nodes[V]; }
   size_t size() const { return Nodes.size(); }
+  /// Where the image's functions lie, from \p First to \p Last: the
+  /// constants made inside it are kept apart, in the order they were made.
+  void watch(uint64_t First, uint64_t Last) {
+    WatchFirst = First;
+    WatchSize = Last - First + 1;
+  }
+  llvm::ArrayRef<Value> watched() const { return Watched; }
 
   Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
   Value stack(int64_t Offset, unsigned Size, uint32_t After = 0);
@@ -182,6 +191,9 @@ private:
   /// assumed() is rewriting: a choice it makes is not rewritten again.
   bool Assuming = false;
   std::vector<ValueNode> Nodes;
+  uint64_t WatchFirst = 0;
+  uint64_t WatchSize = 0;
+  std::vector<Value> Watched;
   /// Open-addressed index of the pure nodes, by content.
   std::vector<Value> Index;
   size_t IndexUsed = 0;

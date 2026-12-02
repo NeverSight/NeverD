@@ -1011,4 +1011,44 @@ TEST(FastX86, ReadsItsCodeInELFAndPEImagesOnly) {
                 "fast decompile reads x86 code in ELF and PE images only"));
 }
 
+// A result left in a register a later call is not passed in, at 0x40000:
+//
+//   main:    push $1; call produce; add $4, %esp; mov $2, %edx;
+//            mov $3, %ecx; call consume; xor %eax, %eax; ret
+//   produce: mov 4(%esp), %ecx; test %ecx, %ecx; je 1f; mov $5, %eax; 1: ret
+//   consume: lea (%edx,%ecx), %eax; ret
+constexpr uint8_t SkipsCode[] = {
+    0x6a, 0x01, 0xe8, 0x19, 0x00, 0x00, 0x00, 0x83, 0xc4, 0x04, 0xba,
+    0x02, 0x00, 0x00, 0x00, 0xb9, 0x03, 0x00, 0x00, 0x00, 0xe8, 0x17,
+    0x00, 0x00, 0x00, 0x31, 0xc0, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x8b,
+    0x4c, 0x24, 0x04, 0x85, 0xc9, 0x74, 0x05, 0xb8, 0x05, 0x00, 0x00,
+    0x00, 0xc3, 0x90, 0x90, 0x8d, 0x04, 0x0a, 0xc3,
+};
+
+// consume takes the registers after the first, not the first, which holds
+// what produce left: no caller reads that, and a path of produce leaves
+// the register alone, so produce returns nothing.
+TEST(FastX86, ReturnsNothingWhereALaterCallSkipsTheResultRegister) {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = PairText;
+  Image.Entry = PairText;
+  fasttest::mapBytes(Image, ".text", PairText,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SkipsCode), std::end(SkipsCode));
+  const std::string Text =
+      fasttest::decompile(Image, {{PairText, "main"},
+                                  {PairText + 0x20, "produce"},
+                                  {PairText + 0x30, "consume"}});
+  const std::string Consume = functionText(Text, "consume");
+  EXPECT_NE(Consume.find("consume(uint32_t edx, uint32_t ecx)"),
+            std::string::npos)
+      << Consume;
+  const std::string Produce = functionText(Text, "produce");
+  EXPECT_EQ(Produce.find("return 5"), std::string::npos) << Produce;
+  EXPECT_NE(Produce.find("return;"), std::string::npos) << Produce;
+}
+
 } // namespace

@@ -2285,10 +2285,17 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     break;
   case StatementKind::TailCall:
     indent();
-    Out->append("return ");
+    // A function that returns nothing hands back nothing of where it goes,
+    // and the jump still ends the path.
+    if (!Flow->returnsNothing())
+      Out->append("return ");
     callee(S);
     arguments(S);
     Out->append("; // jumps there\n");
+    if (Flow->returnsNothing()) {
+      indent();
+      Out->append("return;\n");
+    }
     break;
   case StatementKind::RunsInto:
     indent();
@@ -3075,10 +3082,15 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
         mark(End->Address);
         indent();
         if (End->Jump == JumpKind::Tail) {
-          Out->append("return ");
+          if (!Flow->returnsNothing())
+            Out->append("return ");
           callee(*End);
           arguments(*End);
           Out->append("; // jumps there\n");
+          if (Flow->returnsNothing()) {
+            indent();
+            Out->append("return;\n");
+          }
         } else {
           Out->append("goto *");
           if (End->A != NoValue) {
