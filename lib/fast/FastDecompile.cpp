@@ -1765,7 +1765,8 @@ llvm::Error run(const BinaryImage &Image,
         if (Out.Lines.empty() || Out.Lines.back().first != Line)
           Out.Lines.emplace_back(Line, Address);
       }
-      // Each instruction goes into the first statement made at or after it.
+      // Each instruction is placed, for navigation, on the line of the first
+      // statement made from an instruction at or after it.
       if (!Out.Lines.empty()) {
         std::vector<std::pair<va_t, uint32_t>> ByAddress;
         ByAddress.reserve(Out.Lines.size());

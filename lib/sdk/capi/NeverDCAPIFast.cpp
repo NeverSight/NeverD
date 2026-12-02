@@ -148,8 +148,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   const size_t TextBegin = Begin < Total ? Starts[Begin] : Function.Text.size();
   size_t TextEnd = TextBegin;
   llvm::json::Array Rows;
-  // The instructions that go into each line of the page besides the one
-  // its statement was made from.
+  // The instructions placed on each line of the page for navigation besides
+  // the one its statement was made from.
   std::vector<std::vector<va_t>> Into(RequestedEnd - Begin);
   for (const auto &[Address, Line] : Function.Instructions)
     if (Line >= Begin && Line < RequestedEnd)
@@ -170,8 +170,8 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
     Row["object_id"] = static_cast<int64_t>(I);
     llvm::json::Array Addresses;
     if (Anchor != Function.Lines.end() && Anchor->first == I) {
-      // The statement's own instruction first, then the others that go
-      // into it.
+      // The statement's own instruction first, then the others placed on
+      // its line.
       Addresses.push_back(vaHex(Anchor->second));
       for (va_t Address : Into[I - Begin])
         if (Address != Anchor->second)

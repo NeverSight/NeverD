@@ -505,8 +505,13 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// every listed function in one run when a page is first asked for, and
 /// again when the function list or its names change. Each row of a line
 /// that starts a statement has kind "statement", mapping_status
-/// "instruction_anchor" and the address of the instruction the statement
-/// was made from; other rows have kind "text" and no address. A function
+/// "instruction_anchor", and first the address of the instruction the
+/// statement was made from, then those of the function's other instructions
+/// placed on its line for navigation: each instruction goes on the line of
+/// the first statement made from an instruction at or after it in address
+/// order, or of the last one where none follows, which need not be a
+/// statement the instruction contributes to. Other rows have kind "text" and
+/// no address. A function
 /// the route leaves out is paged as its note, with left_out giving the
 /// reason; a program the route does not read answers mapping_status
 /// "unsupported_architecture" with the reason and no text.

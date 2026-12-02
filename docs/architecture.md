@@ -15663,7 +15663,10 @@ address after it where another function already has that name.
 with each statement's first line and the instruction the statement was made
 from: the printer records the byte each statement's line starts at as it
 writes, and moves those past the frame-slot declarations it places above the
-body afterwards. The session keeps them for the `fast` representation of
+body afterwards. For navigation every other instruction is placed on the
+line of the first statement made from an instruction at or after it in
+address order; that need not be a statement the instruction contributes to,
+so a viewer reads the list as where to go, not as what the line computes. The session keeps them for the `fast` representation of
 `neverd_ir_view_json` (`lib/sdk/capi/NeverDCAPIFast.cpp`, `FastView.h`),
 which pages one function's text as the other views page theirs, without
 preparing the function: the first page of any function reads every listed

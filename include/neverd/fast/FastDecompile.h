@@ -56,9 +56,10 @@ struct FastFunctionText {
   /// the order of the lines.
   std::vector<std::pair<uint32_t, va_t>> Lines;
   /// Every instruction the text was written from, in address order, with
-  /// the line of the statement it goes into: that of the first statement
-  /// made from an instruction at or after it, or of the last one where none
-  /// follows. Empty where the function is left out.
+  /// the line it is placed on for navigation: that of the first statement
+  /// made from an instruction at or after it in address order, or of the
+  /// last one where none follows, which need not be a statement the
+  /// instruction contributes to. Empty where the function is left out.
   std::vector<std::pair<va_t, uint32_t>> Instructions;
   /// Why the function is left out; empty where it is written.
   std::string LeftOut;
