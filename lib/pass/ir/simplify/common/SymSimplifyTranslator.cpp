@@ -368,7 +368,9 @@ MaskedArithmeticBounds maskedArithmeticBounds(const llvm::Value *V,
 bool safeMaskedArithmetic(const llvm::Instruction &I) {
   const bool Product = I.getOpcode() == llvm::Instruction::Mul;
   const bool Shift = I.getOpcode() == llvm::Instruction::Shl;
-  if ((!Product && !Shift && I.getOpcode() != llvm::Instruction::Add) ||
+  const bool Difference = I.getOpcode() == llvm::Instruction::Sub;
+  if ((!Product && !Shift && !Difference &&
+       I.getOpcode() != llvm::Instruction::Add) ||
       !I.getType()->isIntegerTy() ||
       I.getType()->getIntegerBitWidth() >
           ::neverd::limits::pass::
@@ -394,6 +396,22 @@ bool safeMaskedArithmetic(const llvm::Instruction &I) {
   }
   auto Right = maskedArithmeticBounds(I.getOperand(1), Depth, Remaining);
   bool Overflow;
+  if (Difference) {
+    // The least possible minuend must cover the greatest subtrahend for
+    // unsigned subtraction. Signed extrema pair opposite interval endpoints.
+    if (I.hasNoUnsignedWrap() &&
+        maskedWordBits(I.getOperand(0), Depth, Remaining)
+            .getMinValue()
+            .ult(Right.UnsignedMax))
+      return false;
+    if (!I.hasNoSignedWrap())
+      return true;
+    (void)Left.SignedMin.ssub_ov(Right.SignedMax, Overflow);
+    if (Overflow)
+      return false;
+    (void)Left.SignedMax.ssub_ov(Right.SignedMin, Overflow);
+    return !Overflow;
+  }
   if (I.hasNoUnsignedWrap()) {
     if (Product)
       (void)Left.UnsignedMax.umul_ov(Right.UnsignedMax, Overflow);
@@ -467,9 +485,8 @@ bool hasCompatibleSemantics(const llvm::Instruction &I) {
   switch (tagOf(I)) {
   case OpTag::Add:
   case OpTag::Mul:
-    return !HasNoWrap() || SafeArithmetic;
   case OpTag::Sub:
-    return !HasNoWrap();
+    return !HasNoWrap() || SafeArithmetic;
   case OpTag::And:
   case OpTag::Xor:
     return true;

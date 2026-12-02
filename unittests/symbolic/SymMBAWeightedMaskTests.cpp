@@ -12,6 +12,7 @@
 #include "neverd/solver/SymSynthVerifier.h"
 
 #include <random>
+#include <tuple>
 
 using namespace neverd;
 using namespace neverd::symbolic;
@@ -572,6 +573,91 @@ TEST(SymMBAWeightedMask, WideUnionKeepsItsReferenceUnderSmallWorkBudget) {
   MBAOptions Options;
   Options.MaxWork = 10000;
   auto Reduced = simplifyMBADeep(C, Input, Options);
-  EXPECT_LE(Reduced.SizeAfter, C.readabilityCost(Reference));
-  EXPECT_LE(Reduced.Work, Options.MaxWork);
+  EXPECT_LT(Reduced.SizeAfter, C.readabilityCost(Reference));
+  EXPECT_LT(Reduced.Work, Options.MaxWork);
+  EXPECT_EQ(Reduced.Evidence, MBAEvidence::Derivation);
+  EXPECT_EQ(C.op(Reduced.Expr), SymOp::AShr);
+}
+
+TEST(SymMBAWeightedMask, ShiftedDifferencesCoverAllSignedAndUnsignedEdges) {
+  constexpr unsigned W = 8;
+  SymContext C;
+  const auto X = C.mkVar("x", W);
+  // Overlap, disjoint fields, identical live fields with unreachable bits,
+  // forced ones above a logical shift, unsigned-only bounds and carry.
+  for (auto [Shift, A, B] : {std::tuple{2u, 139u, 17u},
+                             {2u, 135u, 216u},
+                             {2u, 135u, 199u},
+                             {2u, 139u, 145u},
+                             {2u, 165u, 7u},
+                             {1u, 203u, 81u},
+                             {2u, 171u, 53u}}) {
+    const auto U = C.mkLShr(X, C.mkConst(W, Shift));
+    const auto M = C.mkConst(W, B), K = C.mkConst(W, A);
+    const auto Pos = C.mkAnd(K, U);
+    const auto Plain = C.mkSub(Pos, C.mkAnd(M, C.mkNot(U)));
+    const auto Union = C.mkSub(C.mkAdd(U, Pos), C.mkOr(U, M));
+    for (auto Input : {Plain, Union}) {
+      SCOPED_TRACE(C.toString(Input));
+      detail::WorkBudget Budget(128);
+      const auto Out =
+          detail::factorShiftedMaskDifference(C, Input, Budget, 4096, true);
+      ASSERT_NE(Out, Input);
+      EXPECT_LT(C.readabilityCost(Out), C.readabilityCost(Input));
+      for (unsigned Value = 0; Value != 256; ++Value) {
+        const auto Word = llvm::APInt(W, Value);
+        const unsigned Field = Value >> Shift;
+        EXPECT_EQ(C.eval(Out, {Word}),
+                  llvm::APInt(W, (Field & A) - ((~Field) & B)));
+      }
+      detail::WorkBudget Tiny(1), EmptyStorage(128);
+      EXPECT_EQ(detail::factorShiftedMaskDifference(C, Input, Tiny, 4096, true),
+                Input);
+      EXPECT_EQ(
+          detail::factorShiftedMaskDifference(C, Input, EmptyStorage, 0, true),
+          Input);
+    }
+  }
+}
+
+TEST(SymMBAWeightedMask, CompleteLiveUnionKeepsTheUnmaskedShift) {
+  for (unsigned W : {65u, 129u, 513u, 65536u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    const auto U = C.mkLShr(C.mkVar("x", W), C.mkConst(W, 16));
+    const auto Live = llvm::APInt::getLowBitsSet(W, W - 16);
+    const auto A = C.mkConst((Live ^ 8) | llvm::APInt::getSignMask(W));
+    const auto B = C.mkConst(Live ^ 2);
+    const auto Input = C.mkSub(C.mkAdd(U, C.mkAnd(A, U)), C.mkOr(U, B));
+    const auto Expected = C.mkSub(C.mkAdd(U, C.mkAnd(U, C.mkAnd(A, B))), B);
+    MBAOptions Opts;
+    Opts.MaxWork = 10000;
+    const auto Out = simplifyMBADeep(C, Input, Opts);
+    EXPECT_EQ(Out.Expr, Expected);
+    EXPECT_LT(Out.Work, Opts.MaxWork);
+  }
+}
+
+TEST(SymMBAWeightedMask, ShiftedDifferenceRequiresIdenticalWordsAndSafeRanges) {
+  constexpr unsigned W = 8;
+  SymContext C;
+  const auto X = C.mkVar("x", W), Y = C.mkVar("y", W), S = C.mkConst(W, 2);
+  const auto U = C.mkLShr(X, S), V = C.mkLShr(Y, S);
+  const auto A = C.mkConst(W, 43), B = C.mkConst(W, 37);
+  const auto Pos = C.mkAnd(U, A), N = C.mkOr(U, B);
+  // Overflowing lifted fields keep U in the complete identity.
+  const auto Unlifted = C.mkSub(Pos, C.mkAnd(B, C.mkNot(U)));
+  detail::WorkBudget Basic(128);
+  EXPECT_EQ(detail::factorShiftedMaskDifference(C, C.mkSub(C.mkAdd(U, Pos), N),
+                                                Basic, 4096, true),
+            Unlifted);
+  for (auto Input :
+       {Unlifted, C.mkSub(C.mkAdd(V, Pos), N),
+        C.mkSub(C.mkAdd(U, Pos), C.mkOr(C.mkLShr(X, C.mkOne(W)), B)),
+        C.mkAdd(C.mkAdd(U, Pos), C.mkMul(C.mkConst(W, 254), N)),
+        C.mkSub(Pos, C.mkAnd(B, C.mkNot(C.mkAShr(X, S))))}) {
+    detail::WorkBudget Budget(128);
+    EXPECT_EQ(detail::factorShiftedMaskDifference(C, Input, Budget, 4096, true),
+              Input);
+  }
 }

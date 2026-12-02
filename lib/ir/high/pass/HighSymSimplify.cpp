@@ -34,6 +34,7 @@
 #include "neverd/symbolic/SymIntegerIntrinsics.h"
 #include "neverd/symbolic/SymMBA.h"
 #include "neverd/symbolic/SymWideArithmetic.h"
+#include "neverd/symbolic/SymWordProof.h"
 
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
@@ -1970,8 +1971,18 @@ void simplifyOne(ExprPtr &E, const AvailableDefinitions &Definitions,
   }
   // A deeper sub-byte form may have no source spelling. Builder
   // normalization remains an independent exact candidate.
-  if (!Publish(Result.Expr))
-    Publish(Before);
+  if (Publish(Result.Expr))
+    return;
+  // The symbolic tree can save two shifts while duplicating a named source
+  // definition. Price the independently proved reading that keeps that name.
+  if (Result.Changed && !Definitions.empty() &&
+      Ctx.op(Before) == sym::SymOp::Add) {
+    const auto Retained = sym::recoverMaskedUnionDifference(
+        Ctx, Before, Options.MaxWork, Options.MaxTableBytes);
+    if (Retained != Before && Publish(Retained))
+      return;
+  }
+  Publish(Before);
 }
 
 /// Simplify maximal numeric regions, including those beneath opaque operators
