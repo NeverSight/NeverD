@@ -203,6 +203,36 @@ inline std::optional<va_t> lowZeroTestedBranch(const LowBlock &Block,
   return static_cast<va_t>(Branch.Inputs[0].Offset);
 }
 
+/// What \p Ops[Index] leaves in the low byte of \p Register: nothing it
+/// changes (nullopt), what a call returned or a load read (true), or
+/// anything else (false), a constant, a copy or a computation among them.
+/// A load or a call gives a value no compiler knows when it compiles the
+/// code, so no count a call's setup loads; a write of the register's other
+/// bytes (AH) and an extension of the register itself change nothing.
+inline std::optional<bool> lowByteRunTimeWrite(llvm::ArrayRef<LowOp> Ops,
+                                               size_t Index,
+                                               uint64_t Register) {
+  const LowOp &Op = Ops[Index];
+  if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+    return true;
+  const std::optional<int16_t> Written = lowByteWrite(Op, Register);
+  if (!Written)
+    return std::nullopt;
+  if (*Written >= 0)
+    return false;
+  if (Op.Opcode == NdOp::LOAD)
+    return true;
+  if (Op.NumInputs != 1 || !Op.Inputs[0].isTemp() ||
+      (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT &&
+       Op.Opcode != NdOp::INT_SEXT))
+    return false;
+  // `mov eax, [mem]` loads into a temporary of its own instruction.
+  for (size_t I = Index; I-- > 0;)
+    if (Ops[I].Output == Op.Inputs[0])
+      return Ops[I].Opcode == NdOp::LOAD;
+  return false;
+}
+
 /// lowByteConstantAtCall across the blocks of one function: where the start
 /// of the call's block comes before any write of the byte, the one constant
 /// every way into that block leaves in it.  GCC sets AL with the
@@ -225,6 +255,26 @@ public:
                           bool AcrossBlocks)
       : Blocks(Blocks), Register(Register), AcrossBlocks(AcrossBlocks) {}
 
+  /// Whether every way into the call at \p CallIndex of \p Block leaves in
+  /// the byte what a call returned or a load read (lowByteRunTimeWrite): no
+  /// constant, so no count, as System V loads AL for a variadic callee on
+  /// every way to its call.  False where some way may leave one: a constant,
+  /// a copy or a computation, what the function was entered with, what an
+  /// exception enters a block with, or the zero a test of the register
+  /// proves on a branch's edge, which GCC passes as the count.
+  bool holdsRunTimeValue(const LowBlock &Block, size_t CallIndex) {
+    for (size_t I = std::min(CallIndex, Block.Ops.size()); I-- > 0;)
+      if (const std::optional<bool> RunTime =
+              lowByteRunTimeWrite(Block.Ops, I, Register))
+        return *RunTime;
+    if (!AcrossBlocks || Blocks.empty())
+      return false;
+    if (AtStart.empty())
+      solve();
+    const size_t Index = static_cast<size_t>(&Block - Blocks.data());
+    return Index < RunTimeAtStart.size() && RunTimeAtStart[Index] == RunTime;
+  }
+
   /// The constant at the call at \p CallIndex of \p Block, one of the
   /// function's blocks.
   std::optional<uint8_t> at(const LowBlock &Block, size_t CallIndex) {
@@ -243,6 +293,9 @@ public:
 private:
   /// A byte no constant is known for, and one no path has reached yet.
   static constexpr int16_t Unknown = -1, Unreached = -2;
+  /// The byte on every way holds what a call returned or a load read
+  /// (lowByteRunTimeWrite), or some way may leave anything else.
+  static constexpr int8_t RunTime = 1, MayBeConstant = 0, NotReached = -1;
 
   static std::optional<uint8_t> known(int16_t State) {
     return State < 0 ? std::nullopt
@@ -257,13 +310,22 @@ private:
     // What each block leaves the byte as, or Unreached where it passes on
     // what it was entered with.
     std::vector<int16_t> Effect(Count, Unreached), AtEnd(Count, Unreached);
+    // The same for the run-time byte: what each block leaves, or NotReached
+    // where it passes on what it was entered with.
+    std::vector<int8_t> RunTimeEffect(Count, NotReached);
     std::vector<std::pair<int, size_t>> IndexOfId;
     IndexOfId.reserve(Count);
     for (size_t I = 0; I < Count; ++I) {
       IndexOfId.push_back({Blocks[I].Id, I});
-      for (const LowOp &Op : Blocks[I].Ops)
-        if (const std::optional<int16_t> Written = lowByteWrite(Op, Register))
+      const std::vector<LowOp> &Ops = Blocks[I].Ops;
+      for (size_t K = 0; K < Ops.size(); ++K) {
+        if (const std::optional<int16_t> Written =
+                lowByteWrite(Ops[K], Register))
           Effect[I] = *Written;
+        if (const std::optional<bool> Written =
+                lowByteRunTimeWrite(Ops, K, Register))
+          RunTimeEffect[I] = *Written ? RunTime : MayBeConstant;
+      }
     }
     std::sort(IndexOfId.begin(), IndexOfId.end());
     const auto IndexOf = [&](int Id) -> std::optional<size_t> {
@@ -291,6 +353,42 @@ private:
       if (FirstIsTarget == (Blocks[*Second].StartAddr == *Target))
         continue;
       ZeroInto[I] = FirstIsTarget == Taken ? *First : *Second;
+    }
+    // Which way each block may be entered holding a constant: the greatest
+    // fixed point of the meet over each block's predecessors.
+    RunTimeAtStart.assign(Count, NotReached);
+    std::vector<int8_t> RunTimeAtEnd(Count, NotReached);
+    std::vector<size_t> RunTimeWork;
+    RunTimeWork.reserve(Count);
+    for (size_t I = Count; I-- > 0;)
+      RunTimeWork.push_back(I);
+    while (!RunTimeWork.empty()) {
+      const size_t I = RunTimeWork.back();
+      RunTimeWork.pop_back();
+      const LowBlock &Block = Blocks[I];
+      int8_t In = NotReached;
+      if (I == 0 || Block.Preds.empty() || !Block.ExceptionalPreds.empty())
+        In = MayBeConstant;
+      else
+        for (const int Pred : Block.Preds) {
+          const std::optional<size_t> From = IndexOf(Pred);
+          int8_t Left = From ? RunTimeAtEnd[*From] : MayBeConstant;
+          if (From && Left != NotReached && ZeroInto[*From] == I)
+            Left = MayBeConstant;
+          if (Left == NotReached)
+            continue;
+          In = In == NotReached ? Left : std::min(In, Left);
+          if (In == MayBeConstant)
+            break;
+        }
+      RunTimeAtStart[I] = In;
+      const int8_t Out = RunTimeEffect[I] == NotReached ? In : RunTimeEffect[I];
+      if (Out == RunTimeAtEnd[I])
+        continue;
+      RunTimeAtEnd[I] = Out;
+      for (const int Succ : Block.Succs)
+        if (const std::optional<size_t> To = IndexOf(Succ))
+          RunTimeWork.push_back(*To);
     }
     std::vector<size_t> Work;
     Work.reserve(Count);
@@ -335,6 +433,8 @@ private:
   bool AcrossBlocks;
   /// Per block, the byte at its start; empty until a call asks.
   std::vector<int16_t> AtStart;
+  /// Per block, whether every way enters it holding a run-time byte.
+  std::vector<int8_t> RunTimeAtStart;
 };
 
 } // namespace neverd

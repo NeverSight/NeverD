@@ -162,7 +162,7 @@ struct HighExpr {
   va_t CallSiteAddr = 0;
   int IndirectParamIdx = -1;
   /// MedOp::VariadicVectorCount: the vector registers a call to a variadic
-  /// callee loads (System V's AL), or -1.
+  /// callee loads (System V's AL), or a negative value for none.
   int8_t VariadicVectorCount = -1;
   std::shared_ptr<const SourceCallTypeHint> SourceCallHint;
   /// Complete scalar C projection of an omitted callee, owned by module call

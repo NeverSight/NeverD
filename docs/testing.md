@@ -9935,6 +9935,12 @@ RDI and the other calls another import, the call takes nothing; where each
 side computes it, or one leaves the function's own RDI, the call passes it;
 and where each side sets RDI and only one RSI, as cross-jumped calls of
 different arity do, the call keeps RSI.
+`SysVCallContract.ACallThatLoadsNoVectorCountTakesWhatEveryWaySets` calls an
+import nothing describes after a join where one way sets RSI and the other
+calls another import: where every way leaves a load in EAX, the call passes
+RDI alone; where the ways load different counts, where one enters by the
+edge a test proves EAX zero, or where one keeps the AL the function entered
+with, it keeps RSI.
 `SysVCallContract.AWayThatLeavesOnlyLeftoversSetsNoPointerArgument` calls
 through a pointer, in a block of its own, after a join of two import calls
 and a load of RDX for a store: the call passes nothing. Where one side

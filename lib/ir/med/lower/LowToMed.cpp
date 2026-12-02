@@ -1889,11 +1889,17 @@ MedFunc LowToMedConverter::convertFunction(
       // How many vector registers the call tells a variadic callee it
       // passes, at most (System V AL).
       if (VariadicVectorCounts &&
-          (LOp.Opcode == NdOp::CALL || LOp.Opcode == NdOp::INDIR_CALL))
+          (LOp.Opcode == NdOp::CALL || LOp.Opcode == NdOp::INDIR_CALL)) {
         if (const std::optional<uint8_t> Count =
                 VariadicVectorCounts->at(LB, LowOpIndex);
             Count && *Count <= ConventionRegs.floatingParamRegs(Fmt).size())
           MOp.VariadicVectorCount = static_cast<int8_t>(*Count);
+        // One call instruction can serve calls through pointers to callees
+        // of different arity, so only a direct call's says its callee's.
+        else if (LOp.Opcode == NdOp::CALL &&
+                 VariadicVectorCounts->holdsRunTimeValue(LB, LowOpIndex))
+          MOp.VariadicVectorCount = MedOp::NoVectorCount;
+      }
       // Bind ordinary register arguments first. The checked stack argument
       // is a separate binary80 operand, not an integer register argument.
       const unsigned X87Arguments = LOp.X87ImportArguments
