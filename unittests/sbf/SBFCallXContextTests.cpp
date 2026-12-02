@@ -7793,6 +7793,72 @@ TEST(SBFCallXContexts, TaggedReturnBranchesRecoverOnlyTheirOwnPayload) {
   RecordProperty("raw_executions", std::to_string(RawExecutions));
 }
 
+TEST(SBFCallXContexts, ReturnedSiblingFieldSelectsOnlyCompatibleCases) {
+  // The case with a known zero field sorts before the case with an unknown one.
+  constexpr size_t PayloadTarget = 27, ZeroTarget = 25;
+  const auto Input = test::loadImm64(3, kInputStart);
+  const auto A =
+      test::loadImm64(2, kBytecodeStart + PayloadTarget * kInstructionSize);
+  const auto B =
+      test::loadImm64(2, kBytecodeStart + ZeroTarget * kInstructionSize);
+  for (bool Overwrite : {false, true}) {
+    SCOPED_TRACE(Overwrite);
+    const std::vector<test::EncodedInstruction> Text{
+        encode(Opcode::MOV64_REG, 1, 10),
+        encode(Opcode::ADD64_IMM, 1, 0, 0, -32),
+        encode(Opcode::CALL_IMM, 0, 1, 0, 8),
+        Overwrite ? encode(Opcode::ST_DW_IMM, 10, 0, -32, 1)
+                  : encode(Opcode::MOV64_IMM, 5),
+        encode(Opcode::LD_DW_REG, 7, 10, -32),
+        encode(Opcode::JEQ64_IMM, 7, 0, 3),
+        encode(Opcode::LD_DW_REG, 2, 10, -24), encode(Opcode::CALL_REG, 2),
+        encode(Opcode::EXIT), encode(Opcode::MOV64_IMM, 0, 0, 0, 9),
+        encode(Opcode::EXIT),
+        // The two normal returns share a store of the target at offset 8.
+        Input[0], Input[1], encode(Opcode::LD_DW_REG, 2, 3),
+        encode(Opcode::JNE64_IMM, 2, 0, 5), encode(Opcode::LD_DW_REG, 4, 3, 8),
+        encode(Opcode::ST_DW_REG, 1, 4), A[0], A[1],
+        encode(Opcode::JA, 0, 0, 3), encode(Opcode::ST_DW_IMM, 1), B[0], B[1],
+        encode(Opcode::ST_DW_REG, 1, 2, 8), encode(Opcode::EXIT),
+        encode(Opcode::MOV64_IMM, 0, 0, 0, 42), encode(Opcode::EXIT),
+        encode(Opcode::MOV64_IMM, 0, 0, 0, 41), encode(Opcode::EXIT)};
+    auto Program = analyze(test::makeImage(Text, {}));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Report = recoverCallXContexts(*Program);
+    ASSERT_TRUE(static_cast<bool>(Report))
+        << llvm::toString(Report.takeError());
+    const auto Site = llvm::find_if(Report->Contexts, [](const auto &Context) {
+      return Context.IsRootContext && Context.CallXSlot == 7;
+    });
+    ASSERT_NE(Site, Report->Contexts.end());
+    if (Overwrite) {
+      EXPECT_EQ(Site->Result, CallXContextResult::ProvenTargetSet);
+      std::set<uint64_t> Targets;
+      for (const auto &V : Site->TargetValueAlternatives.values())
+        Targets.insert(V.Value);
+      EXPECT_EQ(Targets, (std::set<uint64_t>{
+                             kBytecodeStart + PayloadTarget * kInstructionSize,
+                             kBytecodeStart + ZeroTarget * kInstructionSize}));
+    } else {
+      EXPECT_EQ(Site->TargetSlot, PayloadTarget);
+    }
+    for (uint64_t Selector : {0u, 1u})
+      for (uint64_t Payload : {0u, 1u}) {
+        ExecutionEnvironment Env;
+        std::vector<uint8_t> Bytes(16);
+        llvm::support::endian::write64le(Bytes.data(), Selector);
+        llvm::support::endian::write64le(Bytes.data() + 8, Payload);
+        Env.Memory.push_back({kInputStart, std::move(Bytes), false, "input"});
+        auto Run = executeRaw(*Program, std::move(Env));
+        ASSERT_TRUE(static_cast<bool>(Run)) << llvm::toString(Run.takeError());
+        ASSERT_EQ(Run->Status, ExecutionStatus::Returned) << Run->Error;
+        const bool Calls = Overwrite || (!Selector && Payload);
+        EXPECT_EQ(Run->ReturnValue, Calls ? (Selector ? 42u : 41u) : 9u);
+      }
+  }
+}
+
 TEST(SBFCallXContexts, TaggedCaptureDefinitionsFollowTheSelectedCase) {
   for (unsigned Mode = 0; Mode < 7; ++Mode)
     for (bool ReverseEdges : {false, true}) {
