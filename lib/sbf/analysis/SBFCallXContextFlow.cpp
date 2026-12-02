@@ -4207,6 +4207,63 @@ llvm::ArrayRef<RegisterValue> possibleValues(const ProvenValueSet &Values) {
                           : Values.values();
 }
 
+// Each store alternative starts from the same memory. Its last consumer can
+// take ownership, including the common singleton transfer. Keep the descriptor
+// bytes and complete typed values in their respective join domains.
+void applyStoreAlternatives(
+    const MedInstruction &Store, const RegisterState &Registers,
+    const ProvenValueSet &BaseValues, const ProvenValueSet &StoredValues,
+    ScratchState &Scratch, const ProgramImage &Image,
+    llvm::function_ref<bool(const StoredRegisterMemory &, const RegisterValue &,
+                            unsigned)>
+        CertifiedDisjoint = nullptr) {
+  const auto Bases = possibleValues(BaseValues);
+  const auto Values = possibleValues(StoredValues);
+  std::optional<ScratchState> Output;
+  for (const auto &Base : Bases)
+    for (const auto &Value : Values) {
+      const bool Last = &Base == &Bases.back() && &Value == &Values.back();
+      MachineState Variant{Registers, Last ? std::move(Scratch) : Scratch};
+      Variant.Registers[Store.Dst] = Base;
+      if (Store.Form == OperandForm::StoreReg)
+        Variant.Registers[Store.Src] = Value;
+      applyTransfer(Store, Variant, Image, ScratchLoadPolicy::ProvenValues,
+                    CertifiedDisjoint);
+      if (Output) {
+        Output->Memory.meet(Variant.Scratch.Memory);
+        Output->Values.joinValues(Variant.Scratch.Values);
+      } else {
+        Output = std::move(Variant.Scratch);
+      }
+    }
+  Scratch = std::move(*Output);
+  Scratch.Memory.clear();
+}
+
+// Spill markers carry one must-fact, including a report-local expression ID.
+// A missing marker performs the same alias invalidation as an unknown store.
+void storeSpillMarker(MedInstruction Store, const ProvenValueSet &BaseValues,
+                      std::optional<uint64_t> Marker,
+                      StoredRegisterMemory &Spills, const ProgramImage &Image) {
+  Store.Form = OperandForm::StoreReg;
+  Store.Src = Store.Dst == 0 ? 1 : 0;
+  const auto Bases = possibleValues(BaseValues);
+  std::optional<StoredRegisterMemory> Output;
+  for (const auto &Base : Bases) {
+    MachineState Spill;
+    Spill.Registers[Store.Dst] = Base;
+    if (Marker)
+      Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, *Marker, 0};
+    Spill.Scratch.Values = &Base == &Bases.back() ? std::move(Spills) : Spills;
+    applyTransfer(Store, Spill, Image, ScratchLoadPolicy::ProvenValues);
+    if (Output)
+      Output->meet(Spill.Scratch.Values);
+    else
+      Output = std::move(Spill.Scratch.Values);
+  }
+  Spills = std::move(*Output);
+}
+
 ProvenValueSet
 registerResult(const MedInstruction &Instruction,
                const std::array<ProvenValueSet, kRegisterCount> &Input,
@@ -4840,34 +4897,17 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
   if (Instruction.Op == Operation::Store) {
     addMemoryAccessEffects(State.InputWrites, Instruction, State,
                            Instruction.Dst);
-    MedInstruction Store = Instruction;
-    Store.Form = OperandForm::StoreReg;
-    Store.Src = Store.Dst == 0 ? 1 : 0;
-    RegisterValue Value;
+    std::optional<uint64_t> Marker;
     if (Instruction.Form == OperandForm::StoreReg &&
         Instruction.Width == kDoubleWordBitWidth &&
         State.Registers[Instruction.Src].unknown() &&
         State.Origins[Instruction.Src].unknown() &&
         State.InputExpressions[Instruction.Src])
-      Value = {RegisterValue::Kind::Constant,
-               *State.InputExpressions[Instruction.Src], 0};
-    if (State.InputSpills.empty() &&
-        Value.ValueKind == RegisterValue::Kind::Unknown)
+      Marker = *State.InputExpressions[Instruction.Src];
+    if (!Marker && State.InputSpills.empty())
       return llvm::Error::success();
-    std::optional<StoredRegisterMemory> Output;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst])) {
-      MachineState Spill;
-      Spill.Registers[Store.Dst] = Base;
-      Spill.Registers[Store.Src] = Value;
-      Spill.Scratch.Values = State.InputSpills;
-      applyTransfer(Store, Spill, Program.ExecutableImage,
-                    ScratchLoadPolicy::ProvenValues);
-      if (!Output)
-        Output = std::move(Spill.Scratch.Values);
-      else
-        Output->meet(Spill.Scratch.Values);
-    }
-    State.InputSpills = std::move(*Output);
+    storeSpillMarker(Instruction, State.Registers[Instruction.Dst], Marker,
+                     State.InputSpills, Program.ExecutableImage);
   }
   if (!Instruction.Semantics.WritesDestination)
     return llvm::Error::success();
@@ -6840,24 +6880,9 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
           return;
         }
       }
-      MedInstruction Store = Instruction;
-      Store.Form = OperandForm::StoreReg;
-      Store.Src = Store.Dst == 0 ? 1 : 0;
-      std::optional<StoredRegisterMemory> Output;
-      for (const auto &Base : possibleValues(State.Registers[Store.Dst])) {
-        MachineState Spill;
-        Spill.Registers[Store.Dst] = Base;
-        if (Stores)
-          Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, 1, 0};
-        Spill.Scratch.Values = Spills;
-        applyTransfer(Store, Spill, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!Output)
-          Output = std::move(Spill.Scratch.Values);
-        else
-          Output->meet(Spill.Scratch.Values);
-      }
-      Spills = std::move(*Output);
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       Stores ? std::optional<uint64_t>(1) : std::nullopt,
+                       Spills, Program.ExecutableImage);
     };
     UpdateSpills(State.CheckedIndex->CurrentSpills, StoresCurrent);
     UpdateSpills(State.CheckedIndex->NextSpills, StoresNext);
@@ -6968,24 +6993,10 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
         Instruction.Width == kDoubleWordBitWidth &&
         (CountCarriersBefore & registerBit(Instruction.Src));
     if (StoresCount || !State.ValidatedAccountCountSpills.empty()) {
-      MedInstruction Store = Instruction;
-      Store.Form = OperandForm::StoreReg;
-      Store.Src = Store.Dst == 0 ? 1 : 0;
-      std::optional<StoredRegisterMemory> Output;
-      for (const auto &Base : possibleValues(State.Registers[Store.Dst])) {
-        MachineState Spill;
-        Spill.Registers[Store.Dst] = Base;
-        if (StoresCount)
-          Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, 1, 0};
-        Spill.Scratch.Values = State.ValidatedAccountCountSpills;
-        applyTransfer(Store, Spill, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!Output)
-          Output = std::move(Spill.Scratch.Values);
-        else
-          Output->meet(Spill.Scratch.Values);
-      }
-      State.ValidatedAccountCountSpills = std::move(*Output);
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       StoresCount ? std::optional<uint64_t>(1) : std::nullopt,
+                       State.ValidatedAccountCountSpills,
+                       Program.ExecutableImage);
     }
   }
   const bool Copy = Instruction.Op == Operation::Mov &&
@@ -7011,24 +7022,10 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
         Instruction.Width == kDoubleWordBitWidth &&
         (State.NonzeroRegisters & registerBit(Instruction.Src));
     if (StoresNonzero || !State.NonzeroSpills.empty()) {
-      MedInstruction Store = Instruction;
-      Store.Form = OperandForm::StoreReg;
-      Store.Src = Store.Dst == 0 ? 1 : 0;
-      std::optional<StoredRegisterMemory> Output;
-      for (const auto &Base : possibleValues(State.Registers[Store.Dst])) {
-        MachineState Spill;
-        Spill.Registers[Store.Dst] = Base;
-        if (StoresNonzero)
-          Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, 1, 0};
-        Spill.Scratch.Values = State.NonzeroSpills;
-        applyTransfer(Store, Spill, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!Output)
-          Output = std::move(Spill.Scratch.Values);
-        else
-          Output->meet(Spill.Scratch.Values);
-      }
-      State.NonzeroSpills = std::move(*Output);
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       StoresNonzero ? std::optional<uint64_t>(1)
+                                     : std::nullopt,
+                       State.NonzeroSpills, Program.ExecutableImage);
     }
   }
   const bool Positive =
@@ -7114,24 +7111,9 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
     MedInstruction Store = Instruction;
     if (Store.Form == OperandForm::StoreReg)
       Store.Src = Store.Dst == 0 ? 1 : 0;
-    std::optional<ScratchState> OriginOutput;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst]))
-      for (const auto &Origin : possibleValues(StoredOrigin)) {
-        MachineState Variant{Registers, State.OriginScratch};
-        Variant.Registers[Store.Dst] = Base;
-        if (Store.Form == OperandForm::StoreReg)
-          Variant.Registers[Store.Src] = Origin;
-        applyTransfer(Store, Variant, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!OriginOutput)
-          OriginOutput = std::move(Variant.Scratch);
-        else {
-          OriginOutput->Memory.meet(Variant.Scratch.Memory);
-          OriginOutput->Values.joinValues(Variant.Scratch.Values);
-        }
-      }
-    State.OriginScratch = std::move(*OriginOutput);
-    State.OriginScratch.Memory.clear();
+    applyStoreAlternatives(Store, Registers, State.Registers[Instruction.Dst],
+                           StoredOrigin, State.OriginScratch,
+                           Program.ExecutableImage);
   } else if (Instruction.Call != CallKind::None) {
     const bool Mutates = Instruction.Call != CallKind::Syscall ||
                          !Instruction.Syscall ||
@@ -7151,7 +7133,7 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
                                     DestinationOrigin, Length.Value, Program);
     else if (Mutates)
       State.Postconditions.clear();
-    MachineState OriginMemory{Registers, State.OriginScratch};
+    MachineState OriginMemory{Registers, std::move(State.OriginScratch)};
     applyTransfer(Instruction, OriginMemory, Program.ExecutableImage,
                   ScratchLoadPolicy::ProvenValues);
     State.OriginScratch = std::move(OriginMemory.Scratch);
@@ -7287,25 +7269,10 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
              (WritesCompletedBox &&
               Prefix->writeInsideAllocation(ProvenValueSet(Cell), 0, Width));
     };
-    std::optional<ScratchState> Output;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst]))
-      for (const auto &Value :
-           possibleValues(State.Registers[Instruction.Src])) {
-        MachineState Variant{Registers, State.Scratch};
-        Variant.Registers[Instruction.Dst] = Base;
-        if (Instruction.Form == OperandForm::StoreReg)
-          Variant.Registers[Instruction.Src] = Value;
-        applyTransfer(Instruction, Variant, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues, CertifiedDisjoint);
-        if (!Output)
-          Output = std::move(Variant.Scratch);
-        else {
-          Output->Memory.meet(Variant.Scratch.Memory);
-          Output->Values.joinValues(Variant.Scratch.Values);
-        }
-      }
-    State.Scratch = std::move(*Output);
-    State.Scratch.Memory.clear();
+    applyStoreAlternatives(Instruction, Registers,
+                           State.Registers[Instruction.Dst],
+                           State.Registers[Instruction.Src], State.Scratch,
+                           Program.ExecutableImage, CertifiedDisjoint);
 
     SeedEmptyPrefix();
     return;
@@ -7346,7 +7313,7 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
               Prefix->writeInLaterAllocation(State.Registers[1], 0,
                                              Length.Value, Cell, Width));
     };
-    MachineState Scalar{Registers, State.Scratch};
+    MachineState Scalar{Registers, std::move(State.Scratch)};
     applyTransfer(Instruction, Scalar, Program.ExecutableImage,
                   ScratchLoadPolicy::ProvenValues, CertifiedDisjoint);
     State.Scratch = std::move(Scalar.Scratch);
