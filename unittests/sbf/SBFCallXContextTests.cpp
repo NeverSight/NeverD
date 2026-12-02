@@ -8833,14 +8833,23 @@ TEST(SBFCallXContexts, FullVariantCacheKeepsOnlySelectedFirstCallProofs) {
              Edge.InputGeneralization ==
                  CallXInputGeneralization::SpecializationLimit;
     }));
-    EXPECT_EQ(llvm::any_of(Report->Contexts,
-                           [&](const auto &Proof) {
-                             return Proof.CallerSlot == Calls.back() &&
-                                    Proof.CallXSlot == Site &&
-                                    Proof.CallerSeededFirstCall &&
-                                    Proof.TargetSlot == TargetEntries.back();
-                           }),
-              Mode == 0);
+    for (bool GenericCaller : {false, true}) {
+      const bool HasSelectedTarget = llvm::any_of(
+          Report->Contexts, [&](const CallXContextEvidence &Proof) {
+            if (Proof.CallerSlot != Calls.back() || Proof.CallXSlot != Site ||
+                !Proof.CallerSeededFirstCall ||
+                Proof.TargetSlot != TargetEntries.back() ||
+                !Proof.CallerSummaryID)
+              return false;
+            return llvm::any_of(Report->Summaries, [&](const auto &Summary) {
+              return Summary.ID == *Proof.CallerSummaryID &&
+                     Summary.EntrySlot == Entries.back() &&
+                     Summary.GeneralizedInputs == GenericCaller;
+            });
+          });
+      EXPECT_EQ(HasSelectedTarget, Mode == 0)
+          << "generic caller=" << GenericCaller;
+    }
     for (const auto &Summary : Report->Summaries)
       if (Summary.EntrySlot == Entries.back() && !Summary.GeneralizedInputs &&
           Mode == 0)

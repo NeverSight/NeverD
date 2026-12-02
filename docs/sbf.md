@@ -807,10 +807,10 @@ A deferred load after a representable write retains an entry-relative may-write
 footprint. Instantiation substitutes the caller's actual arguments and frame,
 then uses the canonical memory-effect invalidation before reading its scratch
 facts. Overlap, an unbound write address and cross-coordinate uncertainty still
-remove the affected facts. Unknown effects prevent a new deferred load; no
-pointer is declared disjoint because it came from a heap or account type. A
-value captured before a write remains available in a carrier that survives the
-canonical ABI.
+remove the affected facts. After an unbounded write, a deferred load requires
+a binding to immutable, data-visible image bytes. Heap and account types alone
+provide no disjointness proof. A value captured before a write remains available
+in a carrier that survives the canonical ABI.
 
 Full-width spills also retain that captured expression at a proven scratch
 cell, using the shared typed-cell store and invalidation rules. A matching
@@ -869,15 +869,14 @@ The replay uses the canonical value and branch transfers and charges its
 instructions and temporary state to the existing query budgets. It neither
 allocates another specialization nor changes the generic return/memory result.
 
-Schema 16 reports `caller_seeded_first_call_path` when a concrete caller
-reaches the four-variant limit and the generic summary has lost its target
-expression. The same bounded replay can recover the selected first call's
-address directly from caller registers and typed scratch cells. It stops at
-unknown branches, repeated blocks and every earlier call; possible aliasing
-writes still invalidate spilled values. This proves only that address under
-the caller's selected path. It does not add candidate-callee summaries or
-change the generic callee's return value, memory effects or cache key. Replay
-instructions and temporary values use the existing query budgets.
+The `caller_seeded_first_call_path` scope, introduced in schema 16, records
+the selected first call's address when a generic callee has lost its target
+expression. The replay uses locally established registers and typed scratch
+cells from a generic caller or from a concrete caller at the four-variant limit.
+Replay stops at an unknown branch, a repeated block or an earlier call.
+A possibly aliasing write invalidates the affected spill. The resulting
+address is conditional on reaching the indicated caller and its selected
+path. Instructions and temporary values consume the existing query budgets.
 
 `CallXContextOptions::AssumeValidContiguousInput` is an explicit, optional
 precondition. It requires each concrete loader-entry buffer to pass
