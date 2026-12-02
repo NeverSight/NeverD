@@ -79,6 +79,24 @@ class ArchiveReportsTest(unittest.TestCase):
         self.assertEqual(decision.read_text(), legacy)
         self.assertEqual(archive_reports(self.root, "native"), receipt)
 
+    def test_native_success_without_a_publication_decision(self):
+        decision = self.root / "decision.json"
+        decision.unlink()
+        run = {"id": 84, "run_attempt": 2, "status": "completed", "conclusion": "success"}
+        (self.root / "native-run.json").write_text(json.dumps(run))
+        review = self.root / "native-review.json"
+        for attempt in (dict(run, run_attempt=1), dict(run, status="in_progress")):
+            review.write_text(json.dumps({"complete": True, "run": attempt}))
+            with self.assertRaisesRegex(ValueError, "has not finished"):
+                archive_reports(self.root, "native")
+        review.write_text(json.dumps({"complete": True, "run": run}))
+        with self.assertRaisesRegex(ValueError, "has not finished"):
+            archive_reports(self.root, "product")
+        receipt = archive_reports(self.root, "native")
+        self.assertTrue(receipt["sha256_verified_after_decompression"])
+        self.assertEqual(archive_reports(self.root, "native"), receipt)
+        self.assertFalse(decision.exists())
+
     def test_verified_roundtrip_and_partial_cleanup_retry(self):
         receipt = archive_reports(self.root, "native")
         packed = self.root / "archive" / receipt["archive"]
