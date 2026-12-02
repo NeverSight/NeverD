@@ -169,6 +169,13 @@ jobs:
               --neverd build-check/bin/neverd$suffix --clang build-tools/bin/clang$suffix \
               --lld build-tools/bin/ld.lld$suffix
           done
+          for encoding in native full thin; do
+            lto=()
+            if [[ "$encoding" != native ]]; then lto=(--lto "$encoding"); fi
+            python scripts/check_mips_relink_board.py build --mixed-cpu --gp64-o32 "${lto[@]}" \
+              --root "products/board-mixed-$encoding" --neverd build-check/bin/neverd$suffix \
+              --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
+          done
           python scripts/check_mips_relink_static_pie.py build --second-updates --root products/static-pie \
             --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
           python scripts/check_mips_relink_static_pie.py build --second-updates --root products/static-pie-archive \
@@ -324,6 +331,9 @@ jobs:
             for lto in full thin; do
               /usr/bin/python3 scripts/check_mips_relink_board.py execute --gp64-o32 --root "$dir/board-$lto"
             done
+            for encoding in native full thin; do
+              /usr/bin/python3 scripts/check_mips_relink_board.py execute --gp64-o32 --root "$dir/board-mixed-$encoding"
+            done
             /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/static-pie"
             /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/static-pie-archive"
             for release in r23 r24; do
@@ -373,6 +383,7 @@ jobs:
             products/*/board-copy/execution.json
             products/*/board-full/execution.json
             products/*/board-thin/execution.json
+            products/*/board-mixed-*/execution.json
             products/*/static-pie/execution.json
             products/*/static-pie-archive/execution.json
             products/*/lto-archives/execution.json

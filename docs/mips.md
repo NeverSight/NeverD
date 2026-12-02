@@ -419,6 +419,12 @@ also run o32 on a MIPS64R2 CPU. The driver passes a 64-bit argument and
 checks a result that carries into the high word, exercising the o32
 register pair in each byte order.
 
+The board suite also links an R1 driver with an R2 function that rotates
+a word loaded from ROM. The linked ELF must advertise R2 in its file
+header and in `.MIPS.abiflags` for either patch mode. This covers native
+archive members, Full LTO and ThinLTO. When assembling a mixed-ISA text
+listing separately, select a CPU that supports the instructions it contains.
+
 DWARF 4 and 5 fixtures exercise all three ABIs in both byte orders. The
 runner checks the function's debug address range against its linked symbol
 and reads the file and line at the linked instructions. Both modes carry

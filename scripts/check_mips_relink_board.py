@@ -19,11 +19,16 @@ EXITS = {"original": 41, "section": 73, "inplace": 73, "moved-section": 73, "mov
 def build_profile(args, profile, work, out):
     abi = {"o32": "32", "n32": "n32", "n64": "64"}[profile.abi]
     triple = profile.triple.split("-")[0] + "-unknown-none-elf"
-    cc = [args.clang, "--target=" + triple, "-march=" + profile.cpu, "-mabi=" + abi, "-mno-abicalls",
+    cpu = f"mips{profile.release_isa_bits}" if args.mixed_cpu else profile.cpu
+    cc = [args.clang, "--target=" + triple, "-march=" + cpu, "-mabi=" + abi, "-mno-abicalls",
           "-fno-pic", "-ffreestanding", "-fno-stack-protector", "-G0", "-O2", "-c"]
     run([*cc, SOURCES / "startup.S", "-o", "startup.o"], cwd=work)
     cflags = [*cc, "-flto=" + args.lto] if args.lto else cc
-    driver = "driver.a" if args.lto else "driver.o"
+    members = ["driver.o"]
+    if args.mixed_cpu:
+        run([*cflags, "-march=" + profile.cpu, SOURCES / "rotate.c", "-o", "rotate.o"], cwd=work)
+        members.append("rotate.o")
+    driver = "driver.a" if args.lto or args.mixed_cpu else "driver.o"
     for name, delta, address in (("calc.o", 73, ROM), ("updated.o", 105, ROM), ("moved.o", 105, OTHER_ROM)):
         output = "calc.bc" if args.lto else name
         run([*cflags, f"-DDELTA={delta}", f"-DROM_ORIGIN={address:#x}", SOURCES / "calc.c", "-o", output], cwd=work)
@@ -57,10 +62,11 @@ def build_profile(args, profile, work, out):
     reference = work / "reference.elf"
     # Keep the copy-enabled driver for the physical-address checks below.
     for copy, prefix in ((0, "skip-"), (1, "")):
-        run([*cflags, f"-DCOPY_DATA={copy}", SOURCES / "driver.c", "-o", "driver.o"], cwd=work)
-        if args.lto:
+        run([*cflags, f"-DCOPY_DATA={copy}", f"-DBOARD_MIXED_CPU={int(args.mixed_cpu)}",
+             SOURCES / "driver.c", "-o", "driver.o"], cwd=work)
+        if driver == "driver.a":
             ar = args.clang.with_name("llvm-ar" + args.clang.suffix)
-            run([ar, "rcsD", driver, "driver.o"], cwd=work)
+            run([ar, "rcsD", driver, *members], cwd=work)
         original = out / (prefix + "original.elf")
         link("base.ld", "calc.o", original)
         encode(work / "manifest.json", manifest)
@@ -135,6 +141,8 @@ def main():
         build.add_argument("--" + name, required=True, type=lambda s: Path(shutil.which(s) or s).absolute())
     build.add_argument("--lto", choices=("full", "thin"),
                        help="Use Clang bitcode for the selected function and the retained driver archive")
+    build.add_argument("--mixed-cpu", action="store_true",
+                       help="Link the R1 board driver with an R2 rotate function in the same archive")
     args = parser.parse_args()
     root = args.root.resolve()
     profiles = [Profile(abi, little) for abi in ABIS for little in (False, True)]
