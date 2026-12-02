@@ -51,9 +51,14 @@ def sample(pch):
     entries = json.loads((BUILD / "compile_commands.json").read_bytes())
     available = []
     for row in entries:
-        obj = Path(row["output"]).as_posix()
         src = Path(row["file"])
-        if "/NeverDSemanticTests.dir/" not in obj or not src.is_relative_to(ROOT / "unittests/semantic"):
+        if not src.is_relative_to(ROOT / "unittests/semantic"):
+            continue
+        # Ninja's object target names are relative to the build tree. MSVC's
+        # compilation database can report the very same outputs as full paths.
+        output = Path(row["directory"]) / row["output"]
+        obj = output.resolve().relative_to(BUILD).as_posix()
+        if "/NeverDSemanticTests.dir/" not in obj:
             continue
         if src.suffix != ".cpp" or 'NEVERD_TEST_CLANG=' in row["command"]:
             continue
