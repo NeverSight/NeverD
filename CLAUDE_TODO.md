@@ -113,6 +113,17 @@ pcre2.
   (`v_known ? v : trap`); sqlite `parse.o` gained 371 such markers when its
   parser was decoded. gimli `FileEntry::clone` now shows the same guard where
   it stores an unused payload from `%r15` and `%r11`.
+- Unknown values that only fill bytes no one reads: Rust copies an enum's
+  payload whole after a jump table that loads only the chosen variant's
+  bytes (`OnceCell::try_init` clones `Lines`, shifting R9 to R11 into one
+  word), so the other variants' bytes come from registers no way set, and
+  HighC traps on them (`v17_known ? v17 : __builtin_trap()`) where the
+  program stores padding. Some of the 150 to 190 placeholders of each
+  x86-64 Rust image are of this kind; most are values a way leaves unset
+  that only the ways setting them read (a pointer stored through, a flag
+  tested), and the extra arguments of `dyn` calls. Keep trapping, or let a
+  value that only flows into stored data take an arbitrary instance (0) on
+  the ways that leave it unset?
 - CI infrastructure: Linux and Windows jobs hit GitHub's 6 h job cap before
   the main test profile finishes, and the macOS runner runs out of disk
   (`ld: write() failed, errno=28`) while linking the test binaries.
