@@ -168,7 +168,7 @@ cmake --build build
 ./build/bin/neverd decompile --language=cpp -o out.cpp cpp-binary
 ./build/bin/neverd decompile --language=go --func main.main go-binary
 
-# Fast x86-64 pseudocode for reading (a separate command: not recompilable)
+# Fast pseudocode for reading (a separate command: not recompilable)
 ./build/bin/neverd fast-decompile -o fast.c binary
 
 # Optional transformations for one native function (ordinary HighC skips them)

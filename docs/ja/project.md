@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6fc49d6de38ec89657b80feaa29edd8c20f19fed78266a09bf62870be820f1f2 -->
+<!-- i18n-source: 376bae0331db8f77da085f8498bcba6a4ab387629c7349fdb018eedd1bc3c03f -->
 
 <div align="center">
 
@@ -165,7 +165,7 @@ cmake --build build
 ./build/bin/neverd decompile --language=cpp -o out.cpp cpp-binary
 ./build/bin/neverd decompile --language=go --func main.main go-binary
 
-# 読むための高速な x86-64 擬似コード（別コマンド。再コンパイルはできません）
+# 読むための高速な擬似コード（別コマンド。再コンパイルはできません）
 ./build/bin/neverd fast-decompile -o fast.c binary
 
 # 単一ネイティブ関数の任意変換（通常の HighC では実行しません）
