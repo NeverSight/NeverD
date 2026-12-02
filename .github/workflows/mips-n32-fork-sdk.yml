@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  LLVM_REVISION: 76f4fac4781bfba671631ffabcb21ccd9bd58125
+  LLVM_REVISION: 35acfd29fb2f0486ddbafc5986eeb470557f7591
 jobs:
   build:
     name: build ${{ matrix.name }}
