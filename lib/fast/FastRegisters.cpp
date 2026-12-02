@@ -36,12 +36,21 @@ void RegisterModel::bindConvention() {
   FramePointer = CellOf(Target->FramePointer);
   LinkRegister =
       Target->LinkRegister ? CellOf(Target->LinkRegister) : UINT32_MAX;
-  IntegerArguments.clear();
-  for (uint64_t Register : Target->integerParamRegs(Convention))
-    IntegerArguments.push_back(CellOf(Register));
-  FloatArguments.clear();
-  for (uint64_t Register : Target->floatingParamRegs(Convention))
-    FloatArguments.push_back(CellOf(Register));
+  // The registers that carry arguments, as far as the cells hold them: a
+  // register the cells leave out carries nothing the route reads, since a
+  // function that reads or writes it is left out for that.
+  const auto Arguments = [&](llvm::ArrayRef<uint64_t> Registers,
+                             llvm::SmallVectorImpl<uint32_t> &Cells) {
+    Cells.clear();
+    for (uint64_t Register : Registers) {
+      const uint32_t Cell = CellOf(Register);
+      if (Cell == UINT32_MAX)
+        break;
+      Cells.push_back(Cell);
+    }
+  };
+  Arguments(Target->integerParamRegs(Convention), IntegerArguments);
+  Arguments(Target->floatingParamRegs(Convention), FloatArguments);
   ResultAddress = Target->indirectResultReg()
                       ? CellOf(Target->indirectResultReg())
                       : UINT32_MAX;
