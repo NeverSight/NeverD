@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 env:
-  OLD_PROJECT: d56affa05c83194bbce46d833bfd7649c8250eb7
-  NEW_PROJECT: 92a58cf488467e0e4a8aa0c4cf92af721e3393e2
+  OLD_PROJECT: b8aef2e09aec006bb14f1f846777fe03c9a567f4
+  NEW_PROJECT: a732b02f612420d562401869074b002332d0826c
   OLD_FORK: 0ccdf2738499c52055a83cc962cd71bc2356b499
   NEW_FORK: 57cbd6a13f0d5a926416ad79ba38318bc2498637
 jobs:
@@ -60,8 +60,8 @@ jobs:
           git -C llvm-src remote set-url origin https://github.com/NeverSight/llvm-project
           json_dir=$(python .github/scripts/mips-r24-cost/prepare_json.py "$PWD/worker-json")
           for tag in r23 r24; do
-            project_rev="$OLD_PROJECT"; llvm_rev="$OLD_FORK"
-            if [[ "$tag" == r24 ]]; then project_rev="$NEW_PROJECT"; llvm_rev="$NEW_FORK"; fi
+            llvm_rev="$OLD_FORK"
+            if [[ "$tag" == r24 ]]; then llvm_rev="$NEW_FORK"; fi
             git -C llvm-src checkout --detach "$llvm_rev"
             test "$(git -C llvm-src rev-parse HEAD)" = "$llvm_rev"
             cmake -S llvm-src/llvm -B linker -G Ninja \
@@ -71,6 +71,12 @@ jobs:
               -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
               -DLLVM_PARALLEL_LINK_JOBS=1 -DCMAKE_BUILD_TYPE=Release
             cmake --build linker --parallel 4 --target lld
+            mkdir -p "toolchains/$tag"
+            cp -pL linker/bin/ld.lld "toolchains/$tag/ld.lld"
+          done
+          for product in dev candidate; do
+            project_rev="$OLD_PROJECT"
+            if [[ "$product" == candidate ]]; then project_rev="$NEW_PROJECT"; fi
             git -C project checkout --detach "$project_rev"
             git -C project submodule update --init --depth 1 third_party/capstone third_party/unicorn signatures
             cmake -S project -B project/build-cost -G Ninja \
@@ -79,18 +85,18 @@ jobs:
               -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DCMAKE_BUILD_TYPE=Release
             (cd project && python scripts/build.py build-cost --config Release --parallel 4 --target neverd)
             python .github/scripts/mips-r24-cost/stage.py project project/build-cost \
-              linker/bin/ld.lld "versions/$tag" "$tag" "$project_rev" "$llvm_rev"
-            cmake -E rm -rf project/build-cost
+              toolchains/r24/ld.lld "versions/$product" r24 "$project_rev" "$NEW_FORK"
           done
-      - name: Compare unchanged linker inputs and native consumers
+      - name: Compare the exact Release consumers on retained large MIPS executables
         run: |
-          python .github/scripts/mips-r24-cost/components.py versions small.json --size small
-          python .github/scripts/mips-r24-cost/components.py versions large.json --size large
+          python .github/scripts/mips-r24-cost/focused_section.py \
+            --dev versions/dev --candidate versions/candidate \
+            --old-linker toolchains/r23/ld.lld --new-linker toolchains/r24/ld.lld \
+            --output focused.json
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: mips-macos-retained-cost
+          name: mips-macos-exact-section-cost
           path: |
-            small.json
-            large.json
+            focused.json
             versions/*/source.json
           if-no-files-found: error
