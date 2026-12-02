@@ -85,4 +85,6 @@ from the user's look at Computed strings' row, whose buttons met face to
 face. The rules in section 1.7 on a tab page that opens with controls and on
 a status line's action, the measurement of touching controls in section 1.8
 and its checklist item came the same day, when the user asked for every
-other window with the same fault.
+other window with the same fault. The status line rule first said to make the
+action a flat button with an icon; the user found the icon jarring and the
+old face fine, so it now keeps the face, trimmed to the line's height.

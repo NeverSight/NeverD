@@ -401,12 +401,12 @@ private slots:
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     auto *filter = view.findChild<QLineEdit *>("chooserFilter");
     auto *status = view.findChild<QLabel *>("chooserStatus");
-    auto *cancel = view.findChild<QToolButton *>("chooserCancel");
+    auto *cancel = view.findChild<QPushButton *>("chooserCancel");
     QVERIFY(filter && status && cancel);
-    // A flat action with its icon at the line's end, as the views' tool
-    // buttons, where a push button's face stood in the corner.
-    QVERIFY(cancel->autoRaise());
-    QVERIFY(!cancel->icon().isNull());
+    // The face of every other command, text only: a flat button with a
+    // colored glyph stood out of the quiet line.
+    QVERIFY(!cancel->isFlat());
+    QVERIFY(cancel->icon().isNull());
     view.focusFilter();
     view.layout()->activate();
     QVERIFY(!cancel->isVisible());

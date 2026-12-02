@@ -16355,9 +16355,9 @@ scrolling and keyboard navigation. `chooserRetryAppliesTheCancelledDebouncedFilt
 checks cancellation before debounce and retrying the text still visible in the
 filter. These cases use the independent paged fixture worker.
 `WorkbenchUnitTests.listStatusActionStandsClearAndKeepsTheLine` checks that a
-list's Cancel is a flat button with an icon, the views' inset from the line's
-end left to right and right to left, and that showing it leaves the status
-line's height unchanged.
+list's Cancel keeps a push button's face, text only, the views' inset from
+the line's end left to right and right to left, and that showing it leaves
+the status line's height unchanged.
 `WorkbenchUnitTests.comparisonPanesOfControlsStandAGutterApart` checks the pane
 gutter between Call paths' functions and call sites, between Regions' spans
 and instructions, and between the comparison's two sources, and the source

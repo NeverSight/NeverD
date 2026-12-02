@@ -29,7 +29,6 @@
 #include <QScrollBar>
 #include <QStyle>
 #include <QTextBrowser>
-#include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -860,7 +859,8 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
       model_(new ChooserModel(session, space, kind, this)),
       table_(new QTreeView(this)), filterRow_(new QWidget(this)),
       filter_(new QLineEdit(filterRow_)), status_(new QLabel(this)),
-      progress_(new ProgressStrip(this)), cancel_(new QToolButton(this)) {
+      progress_(new ProgressStrip(this)),
+      cancel_(new QPushButton(tr("Cancel"), this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
@@ -969,30 +969,26 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   layout->addWidget(progress_);
   makeStatusLine(*status_);
   status_->setObjectName(QStringLiteral("chooserStatus"));
-  // Cancel or Retry acts from a flat button at the status line's end, the
-  // views' inset from the edge and no taller than the text. A push button's
-  // face stood in the corner against the filter above, and moved the list as
-  // it came and went; the line now keeps margins and spacing of its own. The
-  // inset is a trailing space, not a right margin, so it follows the button
-  // to the left edge right to left.
+  // Cancel or Retry keeps a push button's face, trimmed to the status
+  // line's height (statusAction in the style sheet) and the views' inset from
+  // the line's end: at its full height it stood in the corner against the
+  // filter above and moved the list as it came and went. The inset is a
+  // trailing space, not a right margin, so it follows the button to the left
+  // edge right to left.
   auto *statusLine = new QHBoxLayout;
   statusLine->setContentsMargins(0, 0, 0, 0);
   statusLine->setSpacing(
       ::neverd::limits::gui_config::kChooserViewCommandGroupSpacing);
   statusLine->addWidget(status_, 1);
   cancel_->setObjectName(QStringLiteral("chooserCancel"));
-  cancel_->setAutoRaise(true);
-  cancel_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   cancel_->setProperty("statusAction", true);
-  cancel_->setText(tr("Cancel"));
-  cancel_->setIcon(icon(QStringLiteral("cancel")));
   statusLine->addWidget(cancel_);
   statusLine->addSpacing(
       ::neverd::limits::gui_config::kChooserViewStatusActionInset);
   layout->addLayout(statusLine);
   statusTimer_.setInterval(::neverd::limits::gui::kChooserViewStatusIntervalMs);
   connect(&statusTimer_, &QTimer::timeout, this, &ChooserView::updateStatus);
-  connect(cancel_, &QToolButton::clicked, this, [this] {
+  connect(cancel_, &QPushButton::clicked, this, [this] {
     if (model_->cancelled()) {
       resumeLoading();
       return;
@@ -1301,12 +1297,7 @@ void ChooserView::updateStatus() {
   busy_ = busy;
   progress_->setVisible(busy);
   cancel_->setVisible(busy || model_->cancelled());
-  if (const QString action = model_->cancelled() ? tr("Retry") : tr("Cancel");
-      cancel_->text() != action) {
-    cancel_->setText(action);
-    cancel_->setIcon(icon(model_->cancelled() ? QStringLiteral("refresh")
-                                              : QStringLiteral("cancel")));
-  }
+  cancel_->setText(model_->cancelled() ? tr("Retry") : tr("Cancel"));
   if (busy) {
     const auto total = progressPayload_.value("total").toInteger();
     const auto done = progressPayload_.value("done").toInteger();
