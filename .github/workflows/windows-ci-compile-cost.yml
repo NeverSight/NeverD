@@ -1,0 +1,81 @@
+name: Windows test compilation cost
+
+on:
+  push:
+    branches: [codex/windows-ci-compile-replay]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SCCACHE_CACHE_SIZE: 3G
+  SCCACHE_IDLE_TIMEOUT: '0'
+
+jobs:
+  prime:
+    name: Measure cold and local warm MSVC compiles
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps: &compile_steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: 'v0.16.0'
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - name: Prepare native fixture dependencies
+        shell: pwsh
+        run: |
+          choco install ninja --yes --no-progress
+          $ICU = Join-Path $env:RUNNER_TEMP 'neverd-web-icu'
+          ./scripts/ci/Install-WindowsWebICU.ps1 -Destination $ICU -RuntimeDirectory build-ci/bin
+          "ICU_ROOT=$ICU" >> $env:GITHUB_ENV
+          ./scripts/ci/Install-WindowsFixtureClang.ps1
+      - name: Install the fixture IR compiler
+        shell: bash
+        run: bash scripts/ci/install-windows-ir-clang.sh
+      - name: Restore this run's compiler entries
+        if: github.job == 'replay'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: semantic-compile-entries
+          path: probe-results
+      - name: Compile the same 32 Release semantic translation units
+        shell: pwsh
+        run: python .github/scripts/windows-compile-probe/measure.py $env:COMPILE_ROLE
+        env:
+          COMPILE_ROLE: ${{ github.job }}
+      - name: Retain verified cache entries for the second runner
+        if: github.job == 'prime'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: semantic-compile-entries
+          path: |
+            probe-results/cache.zip
+            probe-results/prime.json
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+      - name: Retain native compilation measurements
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: semantic-compile-results-${{ github.job }}
+          path: |
+            probe-results/*.json
+            build-ci/neverd-*.json
+          if-no-files-found: warn
+  replay:
+    name: Measure reuse on a clean MSVC runner
+    needs: prime
+    runs-on: windows-latest
+    timeout-minutes: 130
+    steps: *compile_steps
