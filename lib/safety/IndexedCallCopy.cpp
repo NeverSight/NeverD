@@ -158,7 +158,8 @@ bool scalarOperand(const NdVar &V, Arch Target, unsigned RegBytes) {
     return false;
   if (isMIPSN32(Target))
     return V.Offset < mipsreg::r(32) && V.Size <= mipsreg::r(32) - V.Offset;
-  using namespace integerreg;
+  using integerreg::gpr;
+  namespace ppc = integerreg::ppc;
   if (V.Offset >= gpr(isRISCV(Target) ? 1 : 0) && V.Offset < gpr(32))
     return V.Size + (V.Offset - gpr(0)) % 8 <= RegBytes;
   if (Target != Arch::PPC32)
