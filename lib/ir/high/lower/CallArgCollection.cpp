@@ -1633,13 +1633,19 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   // Where call-ABI recovery ended an indirect call's register arguments at
   // the register that holds its target, no scan goes past that position:
   // the target's earlier writes, which dead-code elimination left, are stale
-  // there (`add r0, pc; ldr r0, [r0]; blx r0`).
+  // there (`add r0, pc; ldr r0, [r0]; blx r0`).  Nor past one where it ended
+  // them at a register that holds only what earlier calls left: a register
+  // set above it, as RDX for a store, passes nothing.
   size_t TargetLimit = static_cast<size_t>(MaxArgs);
   if (CurMed)
     if (const MedCallInfo *Info =
-            CurMed->findCall(CurBlock.Id, static_cast<int>(CallIdx));
-        Info && Info->TargetRegisterArgIdx >= 0)
-      TargetLimit = static_cast<size_t>(Info->TargetRegisterArgIdx);
+            CurMed->findCall(CurBlock.Id, static_cast<int>(CallIdx))) {
+      if (Info->TargetRegisterArgIdx >= 0)
+        TargetLimit = static_cast<size_t>(Info->TargetRegisterArgIdx);
+      if (Info->LeftoverRegisterArgIdx >= 0)
+        TargetLimit = std::min(
+            TargetLimit, static_cast<size_t>(Info->LeftoverRegisterArgIdx));
+    }
   if (Hinted.empty() && CurMed) {
     if (const MedCallInfo *CI =
             CurMed->findCall(CurBlock.Id, static_cast<int>(CallIdx))) {

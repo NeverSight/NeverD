@@ -255,6 +255,22 @@ typed call argument printed.
 - bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
   functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
   compiler-runtime double-word list does not cover, and is refused.
+- Undescribed external callees in relocatable objects (sqlite's `.o`
+  files: vdbe 504 of 510 placeholders, fts5 427, parse 373) and gawk's
+  libgmp/libmpfr imports (about 170) take every argument register some
+  definition reaches: `sqlite3VdbeMemSetNull(Mem *)` passes six. A System V
+  call to a variadic routine sets AL to a constant on every way into it
+  (all 17 `sqlite3VdbeError` and 5 `sqlite3_log` sites in vdbe.o; non-
+  variadic sites almost never), so a call where no way sets AL to a
+  constant calls a fixed-arity routine, whose arguments end at the first
+  register some way leaves unset (`leftGarbageOnSomeWay`), and its sites
+  agree on one count. `LowByteConstantsAtCalls` answers only "one constant
+  on every way" and cannot show that no way sets one; cross-jumped variadic
+  calls may load different counts.
+- Go's `runtime.asmcgocall` passes the C function it calls RDX (the old
+  stack pointer) and R8 (`g.m`) besides its one argument (CX on Win64, DI
+  on System V): call recovery keeps registers its stack switch set. The
+  `LeftoverRegisterArgIdx` bound ends the list only at a leftover.
 - Machine-outlined routines run in their callers' place only for arm64 BL
   calls of a straight-line body (`machineOutlinedRoutineBody`). Not done: a
   routine that saves X30 around a call it makes (LLVM's default frame), the

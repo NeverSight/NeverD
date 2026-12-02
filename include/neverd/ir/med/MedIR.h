@@ -550,6 +550,12 @@ struct MedCallInfo {
   /// (`ldr r0, [r0, #24]; blx r0`); no other layer extends them past it.
   /// -1 when recovery ended them elsewhere.
   int TargetRegisterArgIdx = -1;
+  /// The position where call-ABI recovery ended a call's register arguments
+  /// because the register there holds, on every way into the call, only
+  /// what earlier calls left in it (gawk's `(*vp->assign)()` after a join of
+  /// two calls, with RDX loaded for a store); no other layer extends them
+  /// past it.  -1 when recovery ended them elsewhere.
+  int LeftoverRegisterArgIdx = -1;
   uint16_t StackArgumentSlotBytes = 0;
 };
 

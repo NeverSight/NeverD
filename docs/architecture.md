@@ -14346,7 +14346,12 @@ named parameter, so where some way into the call leaves only an earlier
 call's leftover there, the call takes no argument at all
 (`leftGarbageOnSomeWay`). gawk called `mpfr_set_erangeflag`, which takes
 none, with RDI after a branch one side of which set it and the other called
-a routine.
+a routine. Where such a register ends a call's register arguments, the call
+records its position (`MedCallInfo::LeftoverRegisterArgIdx`), and HighIR's
+own scan of an indirect call's setup stops there too: gawk's init_vars calls
+`(*vp->assign)()` after a join of two calls, in a block of its own, and the
+scan took the RDX the block before loaded for a store for a third argument,
+with two unknown values below it.
 The named count of an AAPCS64, Windows ARM64 or AAPCS32 variadic
 routine comes from its register save area, which spills the argument registers
 from the first unnamed one to the last (`MedFunc::VariadicFirstRegister`).

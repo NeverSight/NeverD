@@ -6419,4 +6419,54 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
       << Source;
 }
 
+TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {
+  // dispatch(obj, flag) calls one import or another, then loads RDX for a
+  // store and, where a flag says, calls through the pointer obj holds, as
+  // gawk's init_vars calls `(*vp->assign)()`: every way into that call
+  // leaves RDI and RSI holding only what a call left there, so the pointer
+  // takes no argument, and RDX, set in the block before, is none either.
+  // keep(obj, flag) passes obj in RDI on one way, so its call keeps its
+  // arguments.
+  constexpr va_t Dispatch = Text, Keep = Text + 0x40;
+  constexpr va_t FirstStub = Text + 0x100, SecondStub = Text + 0x108;
+  std::vector<uint8_t> Code(0x120, 0xCC);
+  // join: mov rdx, [rbx+0x20]; mov [rbx+8], rdx; mov rax, [rbx+0x28];
+  // cmp byte [rbx+0x30], 0; je done; call rax; done: xor eax, eax;
+  // pop rbx; ret.
+  const std::vector<uint8_t> Join = {
+      0x48, 0x8B, 0x53, 0x20, 0x48, 0x89, 0x53, 0x08, 0x48, 0x8B, 0x43, 0x28,
+      0x80, 0x7B, 0x30, 0x00, 0x74, 0x02, 0xFF, 0xD0, 0x31, 0xC0, 0x5B, 0xC3};
+  // push rbx; mov rbx, rdi; test esi, esi; je second; call first; jmp join;
+  // second: call second.
+  std::vector<uint8_t> D = {0x53, 0x48, 0x89, 0xFB, 0x85,
+                            0xF6, 0x74, 0x07, 0xE8};
+  for (uint8_t B : rel32(Dispatch + 0x0D, FirstStub))
+    D.push_back(B);
+  D.insert(D.end(), {0xEB, 0x05, 0xE8});
+  for (uint8_t B : rel32(Dispatch + 0x14, SecondStub))
+    D.push_back(B);
+  D.insert(D.end(), Join.begin(), Join.end());
+  put(Code, Dispatch, D);
+  // push rbx; mov rbx, rdi; test esi, esi; je second; mov rdi, rbx;
+  // jmp join; second: call second.
+  std::vector<uint8_t> K = {0x53, 0x48, 0x89, 0xFB, 0x85, 0xF6, 0x74,
+                            0x05, 0x48, 0x89, 0xDF, 0xEB, 0x05, 0xE8};
+  for (uint8_t B : rel32(Keep + 0x12, SecondStub))
+    K.push_back(B);
+  K.insert(K.end(), Join.begin(), Join.end());
+  put(Code, Keep, K);
+  const BinaryImage Img =
+      makeImportImage(std::move(Code), {{Dispatch, "dispatch"}, {Keep, "keep"}},
+                      {{FirstStub, "neverd_first_import"},
+                       {SecondStub, "neverd_second_import"}});
+  const std::string Source = liftEntries(Img, {Dispatch, Keep});
+  const std::string Dispatched = body(Source, "dispatch");
+  ASSERT_FALSE(Dispatched.empty()) << Source;
+  EXPECT_EQ(Dispatched.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(Dispatched.find("))();"), std::string::npos) << Source;
+  const std::string Kept = body(Source, "keep");
+  ASSERT_FALSE(Kept.empty()) << Source;
+  EXPECT_EQ(Kept.find("))();"), std::string::npos) << Source;
+}
+
 } // namespace

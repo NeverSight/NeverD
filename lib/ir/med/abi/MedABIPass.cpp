@@ -4457,6 +4457,7 @@ void recoverCallAbi(
               if (IntPart[J].Kind == MedVar::Param &&
                   !PromotedBefore.count(IntPart[J].RegOff))
                 PromoteParams.erase(IntPart[J].RegOff);
+            CI.LeftoverRegisterArgIdx = IntPartSlots[I];
             IntPart.resize(I);
             StackPart.clear();
             StackPartOffsets.clear();

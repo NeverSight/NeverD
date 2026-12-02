@@ -9935,6 +9935,10 @@ RDI and the other calls another import, the call takes nothing; where each
 side computes it, or one leaves the function's own RDI, the call passes it;
 and where each side sets RDI and only one RSI, as cross-jumped calls of
 different arity do, the call keeps RSI.
+`SysVCallContract.AWayThatLeavesOnlyLeftoversSetsNoPointerArgument` calls
+through a pointer, in a block of its own, after a join of two import calls
+and a load of RDX for a store: the call passes nothing. Where one side
+passes the object in RDI instead, the call keeps its arguments.
 `SysVCallContract.ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps` and
 its `AAPCS64CallContract` counterpart call the thunk of a Darwin
 thread-local variable's descriptor (`lea rdi, [desc]; call [rdi]`, and
