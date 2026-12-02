@@ -83,21 +83,30 @@ def measure(opts):
             dest.mkdir(parents=True)
             os.link(path.resolve(), dest / "ld.lld")
         fixtures = io.cases(work, here / "fixtures.zip", data, work / "tools", "large")
-        env = io.environment(bindir)
+        placements = {}
         for cli, lib in product(dirs, repeat=2):
-            swap(dirs[cli] / "neverd", bindir / "neverd")
-            swap(dirs[lib] / io.LIB, bindir / io.LIB)
-            trace = io.checked([bindir / "neverd", "--version"], env={**env, "DYLD_PRINT_LIBRARIES": "1"}).stderr
-            assert str(bindir / io.LIB) in trace
+            directory = bindir
+            if opts.placement == "stable":
+                directory = work / (cli[0] + lib[0])
+                directory.mkdir()
+            swap(dirs[cli] / "neverd", directory / "neverd")
+            swap(dirs[lib] / io.LIB, directory / io.LIB)
+            env = io.environment(directory)
+            trace = io.checked([directory / "neverd", "--version"], env={**env, "DYLD_PRINT_LIBRARIES": "1"}).stderr
+            assert str(directory / io.LIB) in trace
+            placements[cli, lib] = directory, env
         for case, _, _ in fixtures.values():
             os.link(case / "r23-original.elf", case / "input.elf")
 
-        def sample(label):
+        def sample(label, reverse=False):
             cli, lib = image(label)
-            swap(dirs[cli] / "neverd", bindir / "neverd")
-            swap(dirs[lib] / io.LIB, bindir / io.LIB)
+            directory, env = placements[cli, lib]
+            if opts.placement == "switch":
+                swap(dirs[cli] / "neverd", directory / "neverd")
+                swap(dirs[lib] / io.LIB, directory / io.LIB)
             rows = {}
-            for n, (case, manifest, oracle_local) in fixtures.items():
+            for n in sorted(fixtures, reverse=reverse):
+                case, manifest, oracle_local = fixtures[n]
                 target = case / "published"
                 if label.endswith("-ld"):
                     role = label.removesuffix("-ld")
@@ -108,7 +117,7 @@ def measure(opts):
                     cmd = io.command(work / "tools" / tag / "ld.lld", manifest, role, target)
                 else:
                     cwd, tag, role = case, "r24", "section"
-                    cmd = [bindir / "neverd", "patch", case / "input.elf", "--relink=" + str(case / "manifest.json"),
+                    cmd = [directory / "neverd", "patch", case / "input.elf", "--relink=" + str(case / "manifest.json"),
                            "--mode=section", "--original-linker-path=" + str(work / "tools/r23/ld.lld"),
                            "--linker-path=" + str(work / "tools/r24/ld.lld"), "-o", target]
                 rows[n] = io.timed(cmd, cwd, env)
@@ -119,9 +128,9 @@ def measure(opts):
             sample(label)
         for phase in range(opts.phases):
             order = rng.sample(design, len(design))
-            for offset in rng.sample(range(len(design)), len(design)):
+            for row, offset in enumerate(rng.sample(range(len(design)), len(design))):
                 treatment = order[offset:] + order[:offset]
-                records.append({label: sample(label) for label in treatment})
+                records.append({label: sample(label, (phase + row) % 2 == 1) for label in treatment})
             print("Completed phase", phase + 1, "of", opts.phases, flush=True)
         comparisons = {}
         for after, before in (("candidate", "dev"), ("dev-repeat", "dev"), ("candidate-repeat", "candidate"),
@@ -134,7 +143,7 @@ def measure(opts):
                   linkers={k: io.digest(v) for k,v in ld.items()}, inputs=data["archive"],
                   host=platform.platform(), controller=os.environ.get("GITHUB_SHA"),
                   run=os.environ.get("GITHUB_RUN_ID"), fixture_names=sorted(fixtures),
-                  commands=len(records) * len(design) * len(fixtures), phases=opts.phases,
+                  placement=opts.placement, balanced_fixture_order=True, commands=len(records) * len(design) * len(fixtures), phases=opts.phases,
                   comparisons=comparisons, samples=records)
     pending = opts.output.with_suffix(".writing")
     pending.write_text(json.dumps(output, sort_keys=True) + "\n")
@@ -146,6 +155,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("dev", "candidate", "old-linker", "new-linker", "output"):
         parser.add_argument("--" + arg, required=True, type=lambda v: Path(v).absolute())
+    parser.add_argument("--placement", choices=("stable", "switch"), default="stable")
     parser.add_argument("--phases", type=int, default=8)
     parser.add_argument("--lock", type=Path)
     options = parser.parse_args()

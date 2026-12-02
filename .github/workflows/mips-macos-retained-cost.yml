@@ -92,11 +92,16 @@ jobs:
           python .github/scripts/mips-r24-cost/focused_section.py \
             --dev versions/dev --candidate versions/candidate \
             --old-linker toolchains/r23/ld.lld --new-linker toolchains/r24/ld.lld \
-            --output focused.json
+            --output focused.json --placement stable
+          python .github/scripts/mips-r24-cost/focused_section.py \
+            --dev versions/dev --candidate versions/candidate \
+            --old-linker toolchains/r23/ld.lld --new-linker toolchains/r24/ld.lld \
+            --output switch-control.json --placement switch --phases 4
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: mips-macos-exact-section-cost
           path: |
             focused.json
+            switch-control.json
             versions/*/source.json
           if-no-files-found: error
