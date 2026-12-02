@@ -1,0 +1,104 @@
+{
+  "archive": "5978010eb7d6b6c120ef05e594479596f4b9a671f74f272abb80ebb8cce48061",
+  "inputs_source": "https://github.com/gmh5225/test_mac_intel/tree/bcf3bbc3872c69205e9d0eafbdddfc9bf156fbf8/.github/scripts/mips-input-pairs",
+  "releases": {
+    "r23": {
+      "neverd": "d56affa05c83194bbce46d833bfd7649c8250eb7",
+      "llvm": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+      "linker_fork": "0ccdf2738499c52055a83cc962cd71bc2356b499",
+      "sdk": "neverd-llvm-v23.0.0-r23"
+    },
+    "r24": {
+      "neverd": "92a58cf488467e0e4a8aa0c4cf92af721e3393e2",
+      "llvm": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+      "linker_fork": "57cbd6a13f0d5a926416ad79ba38318bc2498637",
+      "sdk": "neverd-llvm-v23.0.0-r24"
+    }
+  },
+  "outputs": {
+    "r23": {
+      "small-o32-be": {
+        "original": "3b44d9ed14c4534563b090a8aec49b21c1afcf60664e489f64ae2bbdef98498b",
+        "section": "55e47561476ac929a81e49b17c4d10ff596116b8abd9b223ef5c13d57400be31",
+        "inplace": "38782cbeb45147430dab36a21e12467ea1bb3c9f295f3e82ba3020a492c9389f"
+      },
+      "small-o32-le": {
+        "original": "e8eccea79369909bb4d8958390782de27a7f13eef296360abcf7f4451c8fdfc9",
+        "section": "88bfdfd33b7f428d12c1cff18d91057b76205f86773333d63773c367fd5dc8c1",
+        "inplace": "d37ebe27308b1233e46eb56778f540c1a3db1f951d331c68b8895dceb983246b"
+      },
+      "large-o32-le": {
+        "original": "c326187b08f4346acf72003f0d4b9944daa6935e7d630ff464a8dbdba130e890",
+        "section": "65127293de58c88b0e3574c056729dbded402bf605ba3c5ae8c1cccf1b880bed",
+        "inplace": "e3a0d19d818d77e5966a0d5584b7add42d15ca7ec172fc49e562401de57a7f40"
+      },
+      "small-n32-be": {
+        "original": "537bd7f1b35cd8c4ca6c7fb8e53a990fcdf4f01d43f1378a79cfd23811d3be25",
+        "section": "d70f2027374725bc52e7065e04d5928ccb15b3c570ae446b1fa0a5ca9c97d1b7",
+        "inplace": "ab56bece44135dc76dbfde2f8e405d63866878330357c1cc7b0507b97964b0cd"
+      },
+      "small-n32-le": {
+        "original": "383c969ab936df68b6e7556eefb33a5584e61a4811782d2de4528a8752250019",
+        "section": "bc8297da9f09fbe936e904f6d0f34fbb9d8485c3ff88a95017caa703db7602ac",
+        "inplace": "e3740405581c61da0f8c0e697eb02aeaf12867d28674e642b6eb828241fcb629"
+      },
+      "small-n64-be": {
+        "original": "c6ad816b6e428d851fcf87af67f7ecf2a894b868036d3d11f509f6bee38814cd",
+        "section": "a701c57a4d020419764c6d2fbfddeffef47ede5d75099c0f5aa21806bb2a03b8",
+        "inplace": "912783f5987eb7951af4271c1c2458536e0f7cece764b050f8f6a8c3213b2af2"
+      },
+      "large-n64-be": {
+        "original": "c5f5a51aa80ac2e9c5dd8ee2d185b9ac02b587b548847db2bcbdfa4c3aeb04f9",
+        "section": "fb17635c7bdc3461148cdd91bc56f14641f20fbdb2d9d8d4df22d7e9fee1c86c",
+        "inplace": "c7761e272152a6d8a04db192206507a7002c48d500995cb9c83ee6d754b87a12"
+      },
+      "small-n64-le": {
+        "original": "c4cb76b3d63648cc4d9d3d904a9b08e8183353c3b9020c0eb08b3688e3f7c6fa",
+        "section": "09e62e43a6adb096a615d7f374e5c620cefc95f36c0cae5ae89ab84216de3c3e",
+        "inplace": "7e83ca69044a41ed91dead951a74bf96f4e5f999ed332c22b66c2395a4d06755"
+      }
+    },
+    "r24": {
+      "small-o32-be": {
+        "original": "7314c9301abe11a97f1cc3178560e01e7b5ba310cd25884abe4fb256ae0e1f90",
+        "section": "a728c7fd30b71dce842092cd1ec671b5e0fc4f55f80617f6d5d143b8b7a44878",
+        "inplace": "73f2e89c1b07e8b0cab88e42098df360d78e42aa6982639998babac33184fd44"
+      },
+      "small-o32-le": {
+        "original": "c1222eda436f57042eb6a6b2ad49d93209526b1fd0e07f7b19bdb207abc345af",
+        "section": "fccbd2f1068e9148f3ee2418807c97fa4d0ba0e58859878bb3dcb4bdc5de49d9",
+        "inplace": "ea101156a9c07332ffc971a969a8105ab0bc8989c6cb5b2da94ddbd51813cc16"
+      },
+      "large-o32-le": {
+        "original": "837b4631da060dfa0d7c9e59affd47e116795b456ec2e3d2e12006473ebe2c7d",
+        "section": "3d7e272d9419dd55840a917a34607f5971fcb58335278a8d4900dc5a595c0ded",
+        "inplace": "130a61be416d017386b17969d108ad3ca65e464a5e9dba630dedfbf9242e8646"
+      },
+      "small-n32-be": {
+        "original": "bc543fd21fb07dab5deff794dd80fe750e1452e35dce58970d0323d852231bc3",
+        "section": "11cbd0d3f41d18ae8493901594734688ae7c12d8b45cc102a61c7c88b8c13091",
+        "inplace": "42e78e7a60f340a0d770278c7bc00dbc5cdbae3eb5309392494e101904ee560d"
+      },
+      "small-n32-le": {
+        "original": "9fe7e60da4bbbfaa478c9a2d0c06688f559b385f07989d017c1c34d401033723",
+        "section": "672bd5805662ba5bb1446e9d9a157ca844b2b980f4cc482eb44c133eeb965724",
+        "inplace": "a445b1743d25bfc45391943ebeec5a0e5455b4bb32ab4a7b7d85aa84ad259d5a"
+      },
+      "small-n64-be": {
+        "original": "afb11d49220696b25f25034fbf2f83116be6e87157e95b47b2ce89dacc8bc628",
+        "section": "c1e3e178eb94283afad0dea4b0105aeb5371d6acae5794fb282ed14c7b1f67f2",
+        "inplace": "bc145a6e81f6cf3964e554f002480e8cfc08f5b14dcd5c558be2f59bd7cca4f5"
+      },
+      "large-n64-be": {
+        "original": "1eec0d817ab108aee43787970ffe8cbc3a3e4a0b04f4afec811d45d2fbcfacea",
+        "section": "8a7269d49a8223c43eae3f24a89f3f89799b5e874731596bbb03c7073fb607da",
+        "inplace": "cf8c18d41b427576d9c942764686da32e57e3958e951f049b2b3712d7d5417e6"
+      },
+      "small-n64-le": {
+        "original": "f88a056a647c620836ec13567f73b5dc4d6fc31cb998ca4fe0211b8de2aa5527",
+        "section": "a9be8413464997f8851f20531810667fc221349813324eb42e8a00d33d449240",
+        "inplace": "992c7e4d144507644d1d2e58b64e2c7f31569fa071d73d8566837c8d57128972"
+      }
+    }
+  }
+}

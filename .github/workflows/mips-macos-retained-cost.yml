@@ -1,0 +1,96 @@
+name: macOS MIPS retained-original relink cost
+on:
+  push:
+    branches: [codex/mips-macos-retained-link-cost]
+    paths: [.github/workflows/mips-macos-retained-cost.yml]
+permissions:
+  contents: read
+env:
+  OLD_PROJECT: d56affa05c83194bbce46d833bfd7649c8250eb7
+  NEW_PROJECT: 92a58cf488467e0e4a8aa0c4cf92af721e3393e2
+  OLD_FORK: 0ccdf2738499c52055a83cc962cd71bc2356b499
+  NEW_FORK: 57cbd6a13f0d5a926416ad79ba38318bc2498637
+jobs:
+  compare:
+    name: Compare CLI and linker costs (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-r24-cost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: ${{ env.OLD_PROJECT }}
+          path: project
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/llvm-project
+          ref: ${{ env.OLD_FORK }}
+          path: llvm-src
+          sparse-checkout: |
+            cmake
+            llvm
+            lld
+            libunwind
+            compiler-rt/lib/builtins
+            third-party
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Install Ninja
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install ninja
+      - name: Build each complete Release and its MIPS linker
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          set -eu -o pipefail
+          git -C project fetch --no-tags --depth 1 origin "$NEW_PROJECT"
+          git -C llvm-src fetch --no-tags --depth 1 origin "$NEW_FORK"
+          git -C llvm-src remote set-url origin https://github.com/NeverSight/llvm-project
+          json_dir=$(python .github/scripts/mips-r24-cost/prepare_json.py "$PWD/worker-json")
+          for tag in r23 r24; do
+            project_rev="$OLD_PROJECT"; llvm_rev="$OLD_FORK"
+            if [[ "$tag" == r24 ]]; then project_rev="$NEW_PROJECT"; llvm_rev="$NEW_FORK"; fi
+            git -C llvm-src checkout --detach "$llvm_rev"
+            test "$(git -C llvm-src rev-parse HEAD)" = "$llvm_rev"
+            cmake -S llvm-src/llvm -B linker -G Ninja \
+              -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=Mips \
+              -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ASSERTIONS=ON \
+              -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+              -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
+              -DLLVM_PARALLEL_LINK_JOBS=1 -DCMAKE_BUILD_TYPE=Release
+            cmake --build linker --parallel 4 --target lld
+            git -C project checkout --detach "$project_rev"
+            git -C project submodule update --init --depth 1 third_party/capstone third_party/unicorn signatures
+            cmake -S project -B project/build-cost -G Ninja \
+              "-DFETCHCONTENT_SOURCE_DIR_NEVERD_WORKER_JSON=$json_dir" \
+              -DBUILD_TESTING=OFF -DNEVERD_LLVM_PREBUILT=ON \
+              -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DCMAKE_BUILD_TYPE=Release
+            (cd project && python scripts/build.py build-cost --config Release --parallel 4 --target neverd)
+            python .github/scripts/mips-r24-cost/stage.py project project/build-cost \
+              linker/bin/ld.lld "versions/$tag" "$tag" "$project_rev" "$llvm_rev"
+            cmake -E rm -rf project/build-cost
+          done
+      - name: Compare unchanged linker inputs and native consumers
+        run: |
+          python .github/scripts/mips-r24-cost/components.py versions small.json --size small
+          python .github/scripts/mips-r24-cost/components.py versions large.json --size large
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mips-macos-retained-cost
+          path: |
+            small.json
+            large.json
+            versions/*/source.json
+          if-no-files-found: error
