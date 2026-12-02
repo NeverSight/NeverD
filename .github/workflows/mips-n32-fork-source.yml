@@ -60,7 +60,7 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
           evidence = Path("mips16-evidence")
-          expected = "lld/test/ELF/lto/mips-n32.ll"
+          expected = str(Path("lld/test/ELF/lto/mips-n32.ll"))
           assert expected in json.loads((evidence / "lld-inventory.json").read_bytes())
           cases = [c for c in ElementTree.parse(evidence / "lld-results.xml").iter("testcase")
                    if c.get("name", "").endswith("mips-n32.ll")]
