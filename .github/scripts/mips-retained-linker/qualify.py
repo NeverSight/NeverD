@@ -1,4 +1,4 @@
-"""Build a source-identified LLD against the distributed SDK and run the retained MIPS corpus."""
+"""Build and exercise native MIPS linkers with the current or retained IR symbol reader."""
 import argparse
 import hashlib
 import json
@@ -14,8 +14,8 @@ ROOT = Path(os.environ.get("GITHUB_WORKSPACE", Path.cwd())).resolve()
 FORK = ROOT / "fork"
 CONSUMER = ROOT / "consumer"
 OLD = "57cbd6a13f0d5a926416ad79ba38318bc2498637"
-NEW = "35acfd29fb2f0486ddbafc5986eeb470557f7591"
-SOURCE = "174bc91c43beb3cb485280119188b9c27df8eab3"
+NEW = "0afaa67ec93f3460fbffed6b31dab8dc24df8c21"
+SOURCE = "b0f3ae040e20ead70137b8569e789dac1f4cf1fa"
 EXE = ".exe" if os.name == "nt" else ""
 ARCHIVES = {
     "Darwin": ("neverd-llvm-macos-arm64.tar.xz","f474eba9eea34034cc5c840d409af30de84fb69f36a68eab74aea7615526d58b"),
@@ -39,13 +39,37 @@ def output(*args, cwd=ROOT):
 def invoke(*args, cwd=ROOT):
     subprocess.run(list(map(str,args)), cwd=cwd, check=True)
 
+def llvm_library(prefix, component):
+    name = component + ".lib" if EXE else f"lib{component}.a"
+    return prefix / "lib" / name
+
+def unpack_current_sdk():
+    pins = read(Path(__file__).with_name("native-sdk.json"))
+    assert pins["source"] == NEW and pins["run"] == 46935217293
+    pin = pins["packages"][platform.system()]
+    archive = ROOT / "candidate-sdk" / pin["filename"]
+    assert digest(archive) == pin["sha256"]
+    sidecar = archive.with_name(archive.name + ".sha256")
+    assert sidecar.read_text().split() == [pin["sha256"], archive.name]
+    destination = ROOT / "native-sdk"
+    if archive.suffix == ".zip":
+        shutil.unpack_archive(archive, destination, "zip")
+    else:
+        shutil.unpack_archive(archive, destination, "xztar", filter="data")
+    prefix = destination / archive.name.removesuffix(".zip" if EXE else ".tar.xz")
+    assert "llvm_commit: " + NEW in (prefix / "BUILDINFO.txt").read_text()
+    return prefix, pin["sha256"]
+
 def build_drivers():
     assert not {"LLVM_FORCE_VC_REVISION","LLVM_OVERRIDE_PRODUCER","LLD_VERSION"} & os.environ.keys()
     assert output("git","rev-parse","HEAD",cwd=CONSUMER)==SOURCE
     assert output("git","rev-parse","HEAD:third_party/llvm-project",cwd=CONSUMER)==OLD
     assert output("git","rev-parse","HEAD",cwd=FORK)==NEW
-    assert output("git","rev-parse",NEW+"^^",cwd=FORK)==OLD
-    assert not output("git","diff","--name-only",OLD,NEW,"--",":!lld",cwd=FORK)
+    invoke("git","merge-base","--is-ancestor",OLD,NEW,cwd=FORK)
+    assert not output("git","diff","--name-only",OLD,NEW,"--","llvm/lib/Object",
+                      "llvm/include/llvm/Object","llvm/lib/IR/Mangler.cpp",
+                      "llvm/include/llvm/IR/Mangler.h","llvm/include/llvm/IR/Module.h",
+                      "llvm/include/llvm/IR/GlobalValue.h",cwd=FORK)
     invoke("git","remote","set-url","origin","https://github.com/NeverSight/llvm-project",cwd=FORK)
     cli_build=CONSUMER/"build-check"
     cache=(cli_build/"CMakeCache.txt").read_text().splitlines()
@@ -55,10 +79,10 @@ def build_drivers():
     info=prefix/"BUILDINFO.txt"
     assert digest(prefix.parent/archive)==expected
     assert "llvm_commit: "+OLD in info.read_text()
-    libs = {}
-    for name in ("LLVMObject","LLVMLTO","LLVMBitReader","LLVMBitstreamReader","LLVMMipsCodeGen"):
-        path=prefix/"lib"/(name+".lib" if EXE else "lib"+name+".a")
-        libs[name]=digest(path)
+    current, current_digest = unpack_current_sdk()
+    reader_config = Path(__file__).with_name("retained-reader.cmake").resolve()
+    components = ("LLVMObject", "LLVMBinaryFormat", "LLVMCore", "LLVMBitReader", "LLVMBitstreamReader",
+                  "LLVMLTO", "LLVMMipsCodeGen", "LLVMMipsDesc", "LLVMMipsInfo")
     cmake=["-G","Ninja","-DCMAKE_BUILD_TYPE=Release","-DCMAKE_C_COMPILER_LAUNCHER=sccache",
            "-DCMAKE_CXX_COMPILER_LAUNCHER=sccache","-DLLVM_INCLUDE_TESTS=OFF"]
     if platform.system()=="Linux":
@@ -70,22 +94,46 @@ def build_drivers():
     invoke("cmake","--build",generator,"--target","llvm-tblgen","--parallel","4")
     tablegen=generator/"bin"/("llvm-tblgen"+EXE)
     result=ROOT/"drivers";result.mkdir()
-    for rev, label in [(OLD,"original"),(NEW,"retained")]:
+    for rev, label in [(OLD,"original"),(NEW,"current"),(NEW,"retained")]:
         invoke("git","checkout","--detach",rev,cwd=FORK)
         assert output("git","rev-parse","HEAD",cwd=FORK)==rev
-        build=ROOT/"build-lld"
-        invoke("cmake","-S",FORK/"lld","-B",build,*cmake,"-DLLVM_DIR:PATH="+llvm.as_posix(),
+        sdk = prefix if label == "original" else current
+        sdk_digest = expected if label == "original" else current_digest
+        build = ROOT / ("build-lld-original" if label == "original" else "build-lld-current")
+        reader = llvm_library(current if label == "current" else prefix, "LLVMObject")
+        imports = ["-DCMAKE_PROJECT_lld_INCLUDE:FILEPATH=" + reader_config.as_posix(),
+                   "-DNEVERD_RETAINED_LLVM_OBJECT:FILEPATH=" + reader.as_posix()]
+        invoke("cmake","-S",FORK/"lld","-B",build,*cmake,*imports,
+               "-DLLVM_DIR:PATH="+(sdk/"lib/cmake/llvm").as_posix(),
                "-DLLVM_TABLEGEN_EXE:FILEPATH="+tablegen.as_posix(),"-DLLVM_PARALLEL_LINK_JOBS=1")
+        paths = {name: Path(path) for name, path in (line.split("=",1) for line in
+                 (build/"retained-reader-libraries.txt").read_text().splitlines())}
+        assert set(paths) == set(components)
+        assert paths["LLVMObject"] == reader
+        assert all(paths[c] == llvm_library(sdk, c) for c in components if c != "LLVMObject")
+        target = "bin/lld" + EXE
+        query = output("ninja", "-t", "query", target, cwd=build)
+        inputs = {(build / line.strip().lstrip("| ")).resolve()
+                  for line in query.splitlines() if line.startswith("    ")}
+        assert all(p.resolve() in inputs for p in paths.values())
+        if label == "retained":
+            assert llvm_library(current, "LLVMObject").resolve() not in inputs
         invoke("cmake","--build",build,"--parallel","4","--target","lld")
         dest=result/label; dest.mkdir()
         exe=dest/("ld.lld"+EXE)
         shutil.copy2(build/"bin"/("lld"+EXE),exe)
         version=output(exe,"--version")
         assert rev in version and rev in (build/"Common/VCSVersion.inc").read_text(),(label,version)
-        write(dest/"BUILDINFO.json",dict(lld=rev,llvm=OLD,llvm_tree=output("git","rev-parse",rev+":llvm",cwd=FORK),
+        write(dest/"BUILDINFO.json",dict(lld=rev,llvm=rev,reader=NEW if label=="current" else OLD,
+              llvm_tree=output("git","rev-parse",rev+":llvm",cwd=FORK),
               lld_tree=output("git","rev-parse",rev+":lld",cwd=FORK),native_host=platform.system(),machine=platform.machine(),
-              version=version,sha256=digest(exe),sdk_file=archive,sdk_sha256=expected,buildinfo_sha256=digest(info),
-              llvm_libraries=libs,tablegen_sha256=digest(tablegen),controller=os.environ["GITHUB_SHA"]))
+              version=version,sha256=digest(exe),sdk_file=archive,sdk_sha256=sdk_digest,
+              reader_sdk_sha256=current_digest if label=="current" else expected,
+              buildinfo_sha256=digest(sdk/"BUILDINFO.txt"),llvm_libraries={c:digest(p) for c,p in paths.items()},
+              tablegen_sha256=digest(tablegen),controller=os.environ["GITHUB_SHA"]))
+        if label == "retained":
+            shutil.copy2(FORK / "lld/LICENSE.TXT", dest / "LLD-LICENSE.TXT")
+            shutil.copy2(sdk / "share/licenses/llvm/LICENSE.TXT", dest / "LLVM-LICENSE.TXT")
 
 def restore(archive, case, work):
     work.mkdir()
@@ -106,7 +154,7 @@ def direct(driver, case, mode, output_path, work):
     layout = spec["sectionLayout" if mode == "section" else "layout"]
     invoke(driver, *flags, "-T", layout, "-o", output_path, *objects, cwd=work)
 
-def link_inputs(candidate, baseline, cli, inputs, products):
+def link_inputs(candidate, baseline, cli, inputs, products, current):
     assert digest(inputs)=="8e8d6b7fc7bba903111162c646b1182b6d101a7fdfa6af483d05aa30be12667e"
     products.mkdir(parents=True,exist_ok=True)
     cases={}
@@ -128,16 +176,20 @@ def link_inputs(candidate, baseline, cli, inputs, products):
                        "--original-linker-path="+str(old),"--linker-path="+str(candidate),"-o",out,cwd=work)
                 direct(candidate, case, mode, work/"independent.elf", work)
                 assert out.read_bytes()==(work/"independent.elf").read_bytes()
+                direct(current, case, mode, work/"current-sdk.elf", work)
+                assert out.read_bytes()==(work/"current-sdk.elf").read_bytes()
                 hashes[mode]=digest(out)
             cases[shape]=dict(original_linker=NEW if old==candidate else OLD,sha256=hashes)
-    write(products/"products.json",dict(revision=NEW,core=OLD,consumer=SOURCE,producer=OLD,cli=digest(cli),
-          original_driver=digest(baseline),driver=digest(candidate),inputs=digest(inputs),cases=cases))
+    write(products/"products.json",dict(revision=NEW,core=NEW,reader=OLD,consumer=SOURCE,producer=OLD,
+          cli=digest(cli),original_driver=digest(baseline),driver=digest(candidate),
+          current_driver=digest(current),inputs=digest(inputs),cases=cases))
 
 def run_programs(root, hosts=("Linux", "macOS", "Windows")):
     receipts={}
     outputs={}
     for folder in sorted(root.glob("products-*")):
-        manifest=read(folder/"products.json");assert (manifest["revision"],manifest["core"],manifest["consumer"])==(NEW,OLD,SOURCE)
+        manifest=read(folder/"products.json")
+        assert (manifest["revision"],manifest["core"],manifest["reader"],manifest["consumer"])==(NEW,NEW,OLD,SOURCE)
         assert len(manifest["cases"])==24
         runs={}
         for shape,case in manifest["cases"].items():
@@ -160,7 +212,7 @@ def run_programs(root, hosts=("Linux", "macOS", "Windows")):
                 runs[key]=dict(sha256=sha,exit=observed.returncode,entry=entry,runtimeEntry=pc)
         receipts[folder.name]=runs
     assert set(receipts)=={"products-"+h for h in hosts} and len(outputs)==72
-    write(root/"execution.json",dict(programs=outputs,runs=receipts,lld=NEW,llvm=OLD,consumer=SOURCE))
+    write(root/"execution.json",dict(programs=outputs,runs=receipts,lld=NEW,llvm=NEW,reader=OLD,consumer=SOURCE))
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
@@ -170,6 +222,7 @@ if __name__=="__main__":
         build_drivers()
     elif args.action=="link":
         link_inputs(ROOT/"drivers/retained"/("ld.lld"+EXE),ROOT/"drivers/original"/("ld.lld"+EXE),
-                    CONSUMER/"build-check/bin"/("neverd"+EXE),ROOT/".github/scripts/mips-lto-cost/inputs.zip",ROOT/"products")
+                    CONSUMER/"build-check/bin"/("neverd"+EXE),ROOT/".github/scripts/mips-lto-cost/inputs.zip",ROOT/"products",
+                    ROOT/"drivers/current"/("ld.lld"+EXE))
     else:
         run_programs(ROOT/"artifacts")

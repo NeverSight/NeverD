@@ -1,4 +1,4 @@
-name: Retained MIPS bitcode with the published LLVM core
+name: Retained MIPS bitcode with the producer's LLVM symbol reader
 on:
   push:
     branches: [codex/mips-native-archive-worker-cost]
@@ -7,6 +7,7 @@ on:
       - .github/workflows/mips-retained-linker.yml
 permissions:
   contents: read
+  actions: read
 env:
   SCCACHE_GHA_ENABLED: 'true'
 jobs:
@@ -16,9 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
-          - {os: macos-15, cc: clang, cxx: clang++}
-          - {os: windows-latest, cc: clang-cl, cxx: clang-cl}
+          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64}
+          - {os: macos-15, cc: clang, cxx: clang++, sdk: neverd-llvm-macos-arm64}
+          - {os: windows-latest, cc: clang-cl, cxx: clang-cl, sdk: neverd-llvm-windows-x64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 220
     env:
@@ -38,14 +39,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: NeverSight/NeverD
-          ref: 174bc91c43beb3cb485280119188b9c27df8eab3
+          ref: b0f3ae040e20ead70137b8569e789dac1f4cf1fa
           persist-credentials: false
           path: consumer
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: NeverSight/llvm-project
-          ref: 35acfd29fb2f0486ddbafc5986eeb470557f7591
-          fetch-depth: 3
+          ref: 0afaa67ec93f3460fbffed6b31dab8dc24df8c21
+          fetch-depth: 8
           persist-credentials: false
           path: fork
           sparse-checkout: |
@@ -54,6 +55,12 @@ jobs:
             llvm
             libunwind/include
             third-party
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46935217293
+          name: ${{ matrix.sdk }}
+          path: candidate-sdk
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -73,7 +80,7 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
         with:
           version: v0.16.0
-      - name: Build the public Release CLI against the pinned r24 SDK
+      - name: Build the public Release CLI against the original SDK
         working-directory: consumer
         run: |
           set -euo pipefail
@@ -85,7 +92,7 @@ jobs:
             -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache "${args[@]}"
           python scripts/build.py build-check --config Release --parallel 4 --target neverd
-      - name: Build and identify the standalone linkers against the published core
+      - name: Build both native linkers and verify their symbol readers
         run: python .github/scripts/mips-retained-linker/qualify.py build
       - name: Compare section and inplace updates to independent links
         run: python .github/scripts/mips-retained-linker/qualify.py link
@@ -98,7 +105,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ld-lld-r24-core-${{ runner.os }}
+          name: ld-lld-r24-reader-${{ runner.os }}
           path: drivers/retained/
           if-no-files-found: error
   execute:

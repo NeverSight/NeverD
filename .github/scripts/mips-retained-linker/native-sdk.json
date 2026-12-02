@@ -1,0 +1,18 @@
+{
+  "source": "0afaa67ec93f3460fbffed6b31dab8dc24df8c21",
+  "run": 46935217293,
+  "packages": {
+    "Linux": {
+      "filename": "neverd-llvm-linux-x86_64.tar.xz",
+      "sha256": "11261f29a7e148f5c046ab1efe6e8ea8b8864422ae7f3fd5f9caa4402e2f128f"
+    },
+    "Darwin": {
+      "filename": "neverd-llvm-macos-arm64.tar.xz",
+      "sha256": "397d6fae0554dcece6f26735bae85310e8437b83ce8b983e7df79209257c100f"
+    },
+    "Windows": {
+      "filename": "neverd-llvm-windows-x64.zip",
+      "sha256": "74d6f51e03d691958e4212c705a5fd01d106ad654919a148f997d58f8cdeb79d"
+    }
+  }
+}
