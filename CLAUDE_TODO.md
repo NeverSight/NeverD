@@ -311,6 +311,24 @@ typed call argument printed.
   Oracle: tmp scripts compared each call's count with the amalgamation's
   prototypes (not in the repo); calls cut outside sqlite (pcre2, zlib,
   lzma, gmp/mpfr, tputs) keep at least their callees' arity.
+- Calls through a function-pointer variable pass no more vector arguments
+  than the routine the variable starts at takes, unless it is variadic
+  (`recoverCallAbi`): gawk's `make_number`, which starts at a routine
+  taking one double, passed the vector registers after XMM0 too, guarded
+  where an earlier call left them on some way (gawk 354 to 212). Tried and
+  rejected: ending HighIR's scan of such a call's setup at the routine's
+  integer arity as well, and taking the routine's floating arity for the
+  integer cap. gawk's lint warnings call through a variable that starts at
+  a variadic routine (slot 0xdb198), and both cut their four arguments to
+  the format alone. Guards without a failing test: the variadic exception
+  and the restriction to indirect calls (a direct call of a stub whose slot
+  the loader starts at the image's own routine also borrows its arity).
+  Seen on the way: a routine that spills the argument registers under a
+  test of AL but never starts a va_list is no variadic routine to MedIR,
+  so its spills read all six registers, and a call through a variable that
+  starts at one passes the caller's untouched incoming registers as
+  arguments. Compilers emit the save area only for va_start, so no real
+  image is known to have that shape.
 - Rust x86-64 Darwin: a caller reads an `Option<u64>`'s value word before
   testing its tag and masks the result with it (`call parse_u64_digits;
   sub r15, rdx; setae cl; and cl, al`), so no edge guards the read and the

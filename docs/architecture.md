@@ -14264,8 +14264,14 @@ another routine there. `PipelineResult::CallArgumentSources` keys the evidence
 by the variable's address: register-effect summaries read it in their fixed
 point (`RegisterStep::ArgumentsFrom`), LowToMed publishes the reads as CALL
 inputs, and `recoverCallAbi` takes the routine's arity for conventions whose
-calls take their arguments from the caller's setup. A caller's pass-through
-registers and incoming stack slots then become its parameters. Without such
+calls take their arguments from the caller's setup. Its count of vector
+arguments bounds the call's too, unless the routine is variadic: gawk's
+`make_number` starts at a routine that takes one double, and its calls passed
+the vector registers after XMM0 as well, guarded where an earlier call had
+left them on some way into the call. Only the count carries over: a vector
+register the caller leaves unset is still no argument, as for any indirect
+call. A caller's pass-through registers and incoming stack slots then become
+its parameters. Without such
 evidence an indirect call uses its setup prefix. A later integer argument
 can establish untouched incoming slots before it, provided every path to the
 call preserves those inputs. The target's own register establishes no prefix,

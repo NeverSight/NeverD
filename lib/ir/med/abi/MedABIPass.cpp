@@ -3694,6 +3694,19 @@ void recoverCallAbi(
             KnownFPCallee = true;
           }
         }
+        // A call through a function-pointer variable passes no more vector
+        // arguments than the routine the variable starts at takes
+        // (UseVariableArity), unless that routine is variadic and its arity
+        // open.  Only the count carries over: a vector register the caller
+        // leaves unset is still no argument, as for any indirect call.
+        // gawk's `make_number`, which starts at a routine taking one double,
+        // passed the vector registers after XMM0 too, unknown on the ways
+        // where an earlier call had left them.
+        if (CI.IsIndirect && UseVariableArity && !OpenVariadicArity &&
+            CalleeFPArity)
+          if (auto AIt = CalleeFPArity->find(VariableEntry);
+              AIt != CalleeFPArity->end())
+            FPLimit = std::min(FPLimit, AIt->second);
         // A variadic callee that saves the vector registers (System V) reads
         // as many as the call's AL counts.  Past them a register holds what
         // earlier code left there, which the call passes on no more than

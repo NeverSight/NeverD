@@ -6459,6 +6459,82 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
       << Source;
 }
 
+/// Adds a data word the loader starts at \p Routine at \p Slot: a
+/// function-pointer variable (collectPointerVariableCallees).
+void addPointerVariable(BinaryImage &Img, va_t Slot, va_t Routine) {
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 8;
+  Data.Data.resize(8);
+  for (unsigned B = 0; B < 8; ++B)
+    Data.Data[B] = static_cast<uint8_t>(Routine >> (8 * B));
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.Segments.push_back(std::move(Data));
+  Img.CodePtrRelocSlots.insert(Slot);
+}
+
+/// How many arguments the call through a cast function pointer in \p Body
+/// passes, counted at its top level; -1 where \p Body makes no such call.
+int castCallArguments(const std::string &Body) {
+  const size_t Cast = Body.find("(*)())");
+  if (Cast == std::string::npos)
+    return -1;
+  const size_t Call = Body.find(")(", Cast + 6);
+  if (Call == std::string::npos)
+    return -1;
+  if (Body.compare(Call + 1, 2, "()") == 0)
+    return 0;
+  int Depth = 0, Commas = 0;
+  for (size_t I = Call + 1; I < Body.size(); ++I) {
+    if (Body[I] == '(')
+      ++Depth;
+    else if (Body[I] == ')' && --Depth == 0)
+      break;
+    else if (Body[I] == ',' && Depth == 1)
+      ++Commas;
+  }
+  return Commas + 1;
+}
+
+TEST(SysVCallContract, ACallThroughAFunctionPointerTakesWhatItsRoutineTakes) {
+  // A pointer variable starts at twice, which takes a double alone, as
+  // gawk's `make_number` starts at `r_make_number`.  caller converts its
+  // parameter into XMM1 on one way and calls an import on the other, which
+  // leaves XMM1 holding whatever it left, then calls through the pointer
+  // with a double in XMM0: the call passes that double alone, not XMM1.
+  constexpr va_t Twice = Text, Caller = Text + 0x10, OtherStub = Text + 0x60;
+  constexpr va_t Slot = 0x404000;
+  std::vector<uint8_t> Code(0x70, 0xCC);
+  put(Code, Twice, {0xF2, 0x0F, 0x58, 0xC0, 0xC3}); // addsd xmm0, xmm0; ret
+  std::vector<uint8_t> C = {0x53,                   // push rbx
+                            0x48, 0x89, 0xF3,       // mov rbx, rsi
+                            0x85, 0xFF,             // test edi, edi
+                            0x74, 0x06,             // je other
+                            0xF2, 0x0F, 0x2A, 0xCF, // cvtsi2sd xmm1, edi
+                            0xEB, 0x05,             // jmp join
+                            0xE8};                  // other: call other
+  for (uint8_t B : rel32(Caller + C.size() + 4, OtherStub))
+    C.push_back(B);
+  C.insert(C.end(), {0xF2, 0x0F, 0x10, 0x03, // join: movsd xmm0, [rbx]
+                     0xFF, 0x15});           // call [slot]
+  for (uint8_t B : rel32(Caller + C.size() + 4, Slot))
+    C.push_back(B);
+  C.insert(C.end(), {0x5B,   // pop rbx
+                     0xC3}); // ret
+  put(Code, Caller, C);
+  BinaryImage Img =
+      makeImportImage(std::move(Code), {{Twice, "twice"}, {Caller, "caller"}},
+                      {{OtherStub, "neverd_other_import"}});
+  addPointerVariable(Img, Slot, Twice);
+  const std::string Source = liftEntries(Img, {Twice, Caller});
+  const std::string Body = body(Source, "caller");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_EQ(Body.find("_known ?"), std::string::npos) << Source;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_EQ(castCallArguments(Body), 1) << Source;
+}
+
 TEST(SysVCallContract, EveryCallOfAFixedArityCalleeTakesWhatOneShows) {
   // narrow(obj, flag) sets RSI on one way and calls another import on the
   // other, then loads EAX from memory and calls an import nothing describes:

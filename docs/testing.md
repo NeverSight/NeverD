@@ -9982,6 +9982,10 @@ memory and leaves RSI a leftover on one of its ways, the other call, which
 sets RDI, RSI and RDX on its only way, passes RDI alone too; a second import
 whose calls both load zero into AL keeps the three arguments of its wider
 call.
+`SysVCallContract.ACallThroughAFunctionPointerTakesWhatItsRoutineTakes`
+calls through a pointer variable that starts at a routine taking one double,
+after a join where one way converts a parameter into XMM1 and the other calls
+an import: the call passes the double in XMM0 alone, with no guarded XMM1.
 `SysVCallContract.AWayThatLeavesOnlyLeftoversSetsNoPointerArgument` calls
 through a pointer, in a block of its own, after a join of two import calls
 and a load of RDX for a store: the call passes nothing. Where one side
