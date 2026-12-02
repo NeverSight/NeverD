@@ -58,6 +58,7 @@
 #include "neverd/backend/MIPS/MIPSScalarFPSource.h"
 #include "neverd/backend/MachineInstructionText.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
+#include "neverd/backend/PowerPC/PowerPCFloatingSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
@@ -5081,6 +5082,23 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
   auto *IA = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
   if (!IA)
     return false;
+  if (Opts.TheArch == Arch::PPC32 || Opts.TheArch == Arch::PPC32LE)
+    for (auto Id : {Intrinsic::PPCFAdd, Intrinsic::PPCFMul}) {
+      const char *Mnemonic = ppc::doubleMnemonic(Id);
+      if (IA->getAsmString() != ppc::doubleAssembly(Mnemonic))
+        continue;
+      if (!IA->hasSideEffects() || IA->getConstraintString() != "=d,d,d" ||
+          !Call.getType()->isDoubleTy() || Call.arg_size() != 2 ||
+          !Call.getArgOperand(0)->getType()->isDoubleTy() ||
+          !Call.getArgOperand(1)->getType()->isDoubleTy())
+        throw std::invalid_argument("invalid PowerPC scalar FP assembly");
+      emitIndent(Indent);
+      if (!Call.use_empty())
+        OS << Name << " = ";
+      OS << ppc::doubleSource(Mnemonic, valueStr(Call.getArgOperand(0)),
+                             valueStr(Call.getArgOperand(1))) << ";\n";
+      return true;
+    }
   if (isRISCV(Opts.TheArch)) {
     if (const auto *Tag = Call.getMetadata("neverd.riscv.fp")) {
       const auto Number = [&](unsigned I) -> const llvm::ConstantInt * {

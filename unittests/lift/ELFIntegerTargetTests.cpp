@@ -345,8 +345,7 @@ TEST(RISCVCounter, WideHPMResultRequiresTheSameIndexInEveryRead) {
 
 TEST(PowerPCVMX, UnusedVectorArgumentKeepsItsRegisterPosition) {
   for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE}) {
-    const auto Registers =
-        getTargetRegInfo(A).floatingParamRegs(BinaryFormat::ELF);
+    const auto Registers = getTargetRegInfo(A).VectorParamRegs;
     for (uint32_t Word :
          {vmx_fixture::UnusedFirst, vmx_fixture::UnusedMiddle}) {
       SCOPED_TRACE(::testing::Message()

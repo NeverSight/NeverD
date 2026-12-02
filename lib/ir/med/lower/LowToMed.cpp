@@ -723,7 +723,8 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       // inputs; the rest is recovered from setup without an upper bound.
       MOp.CalleeStackArgs = Prefix.size() > RegisterSlots ? Prefix.size() : 0;
     }
-  if (Convention && Convention->ImportArgumentsFromPrototype &&
+  if (((Convention && Convention->ImportArgumentsFromPrototype) ||
+       TargetArch == Arch::PPC32 || TargetArch == Arch::PPC32LE) &&
       CallEntryFloatingArguments && MOp.NumInputs == 1)
     if (const auto F = CallEntryFloatingArguments->find(ArgumentsKey);
         F != CallEntryFloatingArguments->end() &&

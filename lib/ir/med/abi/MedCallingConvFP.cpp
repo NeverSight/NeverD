@@ -791,21 +791,28 @@ void detectFPParams(
   // An AltiVec argument keeps its register even if the callee never reads
   // an earlier argument. Preserve the intervening positions in the prototype.
   if (isPowerPC(TargetArch) && OwnRegisters.empty() && !FPParams.empty()) {
-    const uint64_t Last =
-        std::ranges::max_element(FPParams, {}, &MedVar::RegOff)->RegOff;
-    for (uint64_t Reg : TRI.floatingParamRegs(TargetFormat)) {
-      if (Reg >= Last)
-        break;
-      if (AlreadyParam.contains(Reg))
-        continue;
-      MedVar Slot;
-      Slot.Kind = MedVar::Param;
-      Slot.Id = -1;
-      Slot.Size = TRI.FPABIRegWidth;
-      Slot.RegOff = Reg;
-      Slot.TheArch = TargetArch;
-      FPParams.push_back(Slot);
-    }
+    const auto FillHoles = [&](llvm::ArrayRef<uint64_t> Bank, uint16_t Width) {
+      const auto Last = llvm::find_if(llvm::reverse(Bank),
+                                      [&](uint64_t R) { return AlreadyParam.contains(R); });
+      if (Last == Bank.rend())
+        return;
+      for (uint64_t Reg : Bank) {
+        if (Reg == *Last)
+          break;
+        if (AlreadyParam.contains(Reg))
+          continue;
+        MedVar Slot;
+        Slot.Kind = MedVar::Param;
+        Slot.Id = -1;
+        Slot.Size = Width;
+        Slot.RegOff = Reg;
+        Slot.TheArch = TargetArch;
+        FPParams.push_back(Slot);
+      }
+    };
+    FillHoles(TRI.VectorParamRegs, TRI.VecRegWidth);
+    if (!isPowerPC64(TargetArch))
+      FillHoles(TRI.floatingParamRegs(TargetFormat), TRI.FPABIRegWidth);
   }
 
   // FP arguments occupy the vector/FP registers in increasing register order

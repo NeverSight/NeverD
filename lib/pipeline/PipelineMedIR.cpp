@@ -80,6 +80,77 @@ bool refusalFailsRun(const PipelineOptions &Options) {
   return !Options.OnlyFunctionEntries.empty() && !Options.OmitRefusedFunctions;
 }
 
+// Recover the observed call operands of a closed scalar arithmetic leaf.
+// The complete block must write its ABI result, return through the incoming
+// link, and have no other register, memory or control effects. The arithmetic
+// itself keeps its architectural FP status effects.
+std::optional<FloatingCallArguments>
+scalarFloatingLeaf(const LowFunc &F, Arch A) {
+  if (F.Blocks.size() != 1 || !F.hasCompleteLiftCoverage() ||
+      F.ModuleAnalysisRoots.size() > 1)
+    return std::nullopt;
+  const auto &B = F.Blocks.front();
+  if (!B.Succs.empty() || !B.Preds.empty() || !B.ExceptionalSuccs.empty() ||
+      !B.ExceptionalPreds.empty() || B.Ops.size() < 2 || B.Ops.size() > 4 ||
+      B.Ops.back().Opcode != NdOp::RETURN || B.Ops.back().NumInputs != 1)
+    return std::nullopt;
+  const auto &TRI = getTargetRegInfo(A);
+  const bool MIPS = isMIPSN32(A);
+  const NdVar Link = NdVar::reg(TRI.LinkRegister, TRI.addressRegisterBytes());
+  NdVar Target = Link;
+  const auto ResultReg = NdVar::reg(TRI.FPReturnReg, 8);
+  std::optional<NdVar> Result;
+  unsigned Arguments = 0;
+  for (const LowOp &Op : llvm::ArrayRef(B.Ops).drop_back()) {
+    if (Op.Output.isTemp() && Op.Output.Size == Link.Size &&
+        (!Result || *Result != Op.Output) &&
+        ((MIPS && Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Inputs[0] == Link) ||
+         (!MIPS && Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+          Op.Inputs[0] == Link && Op.Inputs[1].isConst() &&
+          Op.Inputs[1].Size == 4 && uint32_t(Op.Inputs[1].Offset) == ~uint32_t(3)))) {
+      Target = Op.Output;
+      continue;
+    }
+    if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && Result &&
+        Op.Inputs[0] == *Result && Op.Output == ResultReg) {
+      Result = ResultReg;
+      continue;
+    }
+    if (Result || Op.Opcode != NdOp::INTRINSIC || Op.NumInputs != 3 ||
+        !Op.Inputs[0].isConst() || Op.Output.Size != 8 || Op.Output == Target ||
+        (!Op.Output.isTemp() && Op.Output != ResultReg))
+      return std::nullopt;
+    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (MIPS ? Id != Intrinsic::MIPSFPADD_D && Id != Intrinsic::MIPSFPMUL_D
+             : Id != Intrinsic::PPCFAdd && Id != Intrinsic::PPCFMul)
+      return std::nullopt;
+    for (unsigned I = 1; I <= 2; ++I) {
+      if (Op.Inputs[I] == NdVar::reg(TRI.FPParamRegs[0], 8))
+        Arguments |= 1;
+      else if (Op.Inputs[I] == NdVar::reg(TRI.FPParamRegs[1], 8))
+        Arguments |= 2;
+      else
+        return std::nullopt;
+    }
+    Result = Op.Output;
+  }
+  if (Result != ResultReg || (Arguments != 1 && Arguments != 3) ||
+      B.Ops.back().Inputs[0] != Target ||
+      (!MIPS && Target == Link))
+    return std::nullopt;
+  const unsigned Count = Arguments == 1 ? 1 : 2;
+  if (MIPS) {
+    const auto Double = NdType::makeFloat(8);
+    return floatingCallArguments(A, BinaryFormat::ELF, Double,
+                                 std::vector<TypeRef>(Count, Double));
+  }
+  FloatingCallArguments Signature;
+  Signature.ParameterBytes.assign(Count, 8);
+  Signature.ReturnBytes = 8;
+  return Signature;
+}
+
 void prepareMedStackAccesses(MedFunc &Func, const LowFunc &Source,
                              const BinaryImage &Image,
                              MedStackProjection Projection,
@@ -1118,6 +1189,18 @@ bool refuseObservedCallReturnReads(const BinaryImage &Image,
 void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
                           PipelineResult &Result, DebugContext *Dbg) {
   auto Phase2Start = std::chrono::steady_clock::now();
+
+  if (Img.Format == BinaryFormat::ELF && !Img.IsRelocatable &&
+      (Img.Arch == Arch::PPC32 || Img.Arch == Arch::PPC32LE ||
+       (isMIPSN32(Img.Arch) && Img.MIPS && Img.MIPS->hasScalarFP64ABI(Img.Arch)))) {
+    for (const auto &F : Result.LowFuncs)
+      if (auto Signature = scalarFloatingLeaf(F, Img.Arch))
+        if (!Result.CallEntryIntegerArguments.get().contains(F.Entry) &&
+            !Result.CallEntryFloatingArguments.get().contains(F.Entry)) {
+          Result.CallEntryFloatingArguments.mutate().emplace(F.Entry, std::move(*Signature));
+          Result.CallFloatReturns.mutate().try_emplace(F.Entry, 8);
+        }
+  }
 
   const size_t Total = Result.LowFuncs.size();
   std::vector<DebugVirtualCallArguments> VirtualArguments(Total);

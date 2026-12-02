@@ -33,6 +33,22 @@ def profiles():
                                               "-mabi=" + abi + "d"], None
 
 
+def build_arithmetic(clang, lld, sources, output, obj):
+    directory = output / "arithmetic"
+    directory.mkdir(exist_ok=True)
+    mips = ["-march=mips64r2", "-mabi=n32", "-mno-abicalls", "-G0"]
+    for name, triple, flags in (
+        ("mips64n32", "mips64-unknown-linux-gnu", mips),
+        ("mips64n32el", "mips64el-unknown-linux-gnu", mips),
+        ("powerpc", "powerpc-linux-gnu", ["-mcpu=powerpc"]),
+    ):
+        subprocess.run([clang, "-target", triple, *flags, "-O2", "-ffreestanding",
+                        "-fno-pic", "-fno-stack-protector", "-ffp-contract=off",
+                        "-c", sources / "arithmetic.c", "-o", obj], check=True)
+        subprocess.run([lld, "--build-id=none", "-e", "sample", "-o",
+                        directory / name, obj], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clang", default="clang")
@@ -47,6 +63,7 @@ def main():
     linker_flags = ["--build-id=none", "-z", "max-page-size=4096"]
     with tempfile.TemporaryDirectory() as temporary:
         obj = Path(temporary) / "frame.o"
+        build_arithmetic(args.clang, args.lld, sources, args.output, obj)
         provider = Path(temporary) / "liblabels.so"
         for name, target, flags, emulation in profiles():
             compiler = [args.clang, "--target=" + target + "-unknown-linux-gnu",

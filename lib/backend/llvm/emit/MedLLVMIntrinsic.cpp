@@ -17,6 +17,7 @@
 #include "neverd/backend/GoRegisterRead.h"
 #include "neverd/backend/IntegerMemorySource.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
+#include "neverd/backend/PowerPC/PowerPCFloatingSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
@@ -197,15 +198,14 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     }
     return Builder.CreateBitCast(Result, sizeToType(Op.Output.Size));
   }
-  if (IC == I::PPCFAdd || IC == I::PPCFMul) {
+  if (const char *Mnemonic = ppc::doubleMnemonic(IC)) {
     if (!isPowerPC(TargetArch) || isPowerPC64(TargetArch) || PortableBody ||
         Op.NumInputs != 3 || Op.Output.Size != 8 || Op.Inputs[1].Size != 8 ||
         Op.Inputs[2].Size != 8)
       return refuseUnhandled();
     auto *Double = Builder.getDoubleTy();
     auto *Type = llvm::FunctionType::get(Double, {Double, Double}, false);
-    auto *Asm = llvm::InlineAsm::get(Type, IC == I::PPCFAdd ? "fadd $0,$1,$2"
-                                                           : "fmul $0,$1,$2",
+    auto *Asm = llvm::InlineAsm::get(Type, ppc::doubleAssembly(Mnemonic),
                                      "=d,d,d", true);
     // The native operation reads FPSCR rounding and updates its exception and
     // result fields even if the FPR destination is dead.

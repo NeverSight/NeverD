@@ -432,6 +432,9 @@ TargetRegInfo::callPreservedRanges(BinaryFormat Format) const {
     Add(PlatformRegister, FullRegWidth);
   for (uint64_t Reg : CalleeSaveRegs)
     Add(Reg, FullRegWidth);
+  if (TheArch == Arch::PPC32 || TheArch == Arch::PPC32LE)
+    for (unsigned I = 14; I != 32; ++I)
+      Add(ppc::fpr(I), 8);
   if (isPowerPC(TheArch))
     for (uint64_t Bit = PreservedCRBegin; Bit != PreservedCREnd; ++Bit)
       Add(Bit, 1);
@@ -521,6 +524,9 @@ int TargetRegInfo::regToArgIdx(uint64_t RegOff, bool IsWin64) const {
     return Idx;
   for (size_t I = 0; I < FPParamRegs.size(); ++I)
     if (FPParamRegs[I] == RegOff)
+      return static_cast<int>(IntParamRegs.size() + I);
+  for (size_t I = 0; I < VectorParamRegs.size(); ++I)
+    if (VectorParamRegs[I] == RegOff)
       return static_cast<int>(IntParamRegs.size() + I);
   return -1;
 }

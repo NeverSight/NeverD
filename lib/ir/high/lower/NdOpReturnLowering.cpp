@@ -239,7 +239,7 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
                                 Med.ReturnsVectorRegister) &&
                                TRI.hasFPReturnReg() && !Med.FPReturnViaX87;
   const uint64_t ReturnReg =
-      UsesFPReturnReg && Med.ReturnsVectorRegister ? TRI.fpReturnModelReg(true)
+      UsesFPReturnReg && Med.ReturnsVectorRegister && !TRI.VectorParamRegs.empty() ? TRI.fpReturnModelReg(true)
       : UsesFPReturnReg ? TRI.FPReturnReg : TRI.IntReturnReg;
   const bool ExplicitABI =
       Med.SourceTypeHint && Med.SourceTypeHint->HasExplicitABI;

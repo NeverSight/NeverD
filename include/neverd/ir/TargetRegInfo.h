@@ -17,6 +17,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/ir/NdOps.h"
+#include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 
 #include "llvm/ADT/ArrayRef.h"
 
@@ -367,6 +368,8 @@ struct TargetRegInfo {
                               : static_cast<uint16_t>(VecRegStride);
     if (isOpmaskReg(RegOff))
       return OpmaskRegWidth;
+    if ((TheArch == Arch::PPC32 || TheArch == Arch::PPC32LE) && ppc::isFPR(RegOff))
+      return 8;
     return FullRegWidth;
   }
 

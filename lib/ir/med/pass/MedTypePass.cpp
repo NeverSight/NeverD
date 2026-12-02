@@ -76,6 +76,11 @@ static bool isFloatCompare(NdOp Opc) {
 static uint16_t floatProducerBytes(const MedOp &Op) {
   if (isFloatProducer(Op.Opcode))
     return Op.Output.Size;
+  if (hasValidMedIntrinsicId(Op) && Op.NumInputs == 3 && Op.Output.Size == 8 &&
+      Op.Inputs[1].Size == 8 && Op.Inputs[2].Size == 8 &&
+      (Op.Inputs[0].ConstVal == unsigned(Intrinsic::PPCFAdd) ||
+       Op.Inputs[0].ConstVal == unsigned(Intrinsic::PPCFMul)))
+    return 8;
   if (mipsScalarMedShapeIsValid(Op)) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
     if (mips::isScalarFPArithmetic(Id)) {
@@ -1776,6 +1781,7 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       bool FloatViaPhi = false;
       const MedOp *FPRegWriteOp =
           nullptr; // closest FP-return-reg write (any op)
+      const MedOp *VMXWrite = nullptr;
       // An integer write before the RETURN's own block decides between an
       // integer and a floating result, but not the integer's width: a loop
       // that computes a `long` in a zero-extending 32-bit write returns all
@@ -1789,7 +1795,7 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       auto ScanFrom = Rit + 1;
       for (int Hops = 0;; ++Hops) {
         if (ScanFrom == ScanBlk->Ops.rend()) {
-          const bool Found = IntDist >= 0 || FPRegWriteOp || FirstFloat;
+          const bool Found = IntDist >= 0 || FPRegWriteOp || VMXWrite || FirstFloat;
           if (Found ||
               Hops >= ::neverd::limits::ir::kMaxTypeInferencePredecessorHops ||
               !ScanBlk->Phis.empty() || ScanBlk->Preds.size() != 1 ||
@@ -1806,11 +1812,14 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
         const auto Rit2 = ScanFrom++;
         const int OpDist = Dist++;
         // A call clobbers v2. An earlier VMX write cannot reach this return.
-        if (AllVMXReturns && !FPRegWriteOp &&
+        if (AllVMXReturns && !VMXWrite &&
             (Rit2->Opcode == NdOp::CALL || Rit2->Opcode == NdOp::INDIR_CALL))
           AllVMXReturns = false;
         if (Rit2->Output.Kind != MedVar::Reg || Rit2->Output.Size == 0)
           continue;
+        if (AllVMXReturns && !VMXWrite &&
+            Rit2->Output.RegOff == TRI.fpReturnModelReg(true))
+          VMXWrite = &*Rit2;
 
         if (WritesIntegerResult(*ScanBlk, *Rit2)) {
           if (IntDist < 0)
@@ -1860,11 +1869,11 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
       // producer reaching v2 at every exit proves a vector result.
       if (AllVMXReturns) {
         AllVMXReturns =
-            IntDist < 0 && FPRegWriteOp &&
-            hasValidMedIntrinsicId(*FPRegWriteOp) &&
-            FPRegWriteOp->Inputs[0].ConstVal < unsigned(Intrinsic::_Count) &&
+            IntDist < 0 && VMXWrite && (!FirstFloat || VMXWrite == FirstFloat) &&
+            hasValidMedIntrinsicId(*VMXWrite) &&
+            VMXWrite->Inputs[0].ConstVal < unsigned(Intrinsic::_Count) &&
             ppc::vmxBinaryForm(
-                static_cast<Intrinsic>(FPRegWriteOp->Inputs[0].ConstVal));
+                static_cast<Intrinsic>(VMXWrite->Inputs[0].ConstVal));
         AnyVMXReturn |= AllVMXReturns;
       }
 
