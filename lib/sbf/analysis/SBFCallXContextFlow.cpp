@@ -8316,13 +8316,13 @@ llvm::Error ContextFlow::instantiateTargetInputs(FunctionContext &Caller,
         Template.Result == CallXContextResult::ProvenTargetSet)
       continue;
     if (!Template.InputExpression) {
-      // At the variant limit, this actual caller can still select a complete
-      // call-free CFG path. The generic join may have lost its spill across
-      // other paths containing unknown calls. Publish only the first call's
-      // target; do not specialize the generic return or memory transfer.
-      if (!Callee.Generic || Caller.Generic ||
-          Edge.InputGeneralization !=
-              CallXInputGeneralization::SpecializationLimit)
+      // The caller can establish registers and spills locally even with
+      // unknown entry inputs. Follow the selected path to its first call
+      // when the generic callee lost the carrier at a join.
+      if (!Callee.Generic ||
+          (!Caller.Generic &&
+           Edge.InputGeneralization !=
+               CallXInputGeneralization::SpecializationLimit))
         continue;
       if (!CheckedPath) {
         auto Selected = SelectFirstCall();
