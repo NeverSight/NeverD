@@ -112,6 +112,8 @@ def execute_profile(profile, directory, hashes):
             entry = elf.header.e_entry
         size = 8 if profile.abi == "n64" else 4
         cpu = "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
+        # The CI artifact is extracted without the executable permission bits.
+        path.chmod(0o755)
         result = subprocess.run([profile.qemu, "-cpu", cpu, path], capture_output=True, timeout=60)
         if result.returncode != expected or len(result.stdout) != size:
             raise ValueError(f"{profile.name}: {name} returned {result.returncode} with PC bytes {result.stdout!r}")
