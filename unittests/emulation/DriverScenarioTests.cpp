@@ -235,7 +235,7 @@ TEST(DriverScenario, StackBaseIsExplicitAndRoundTrips) {
   auto Report = llvm::cantFail(llvm::json::parse(driverResultJSON(Result)));
   EXPECT_EQ(
       Report.getAsObject()->getObject("configuration")->getString("stack_base"),
-      "0xffff800000100000");
+      "0xFFFF800000100000");
   for (const char *Value :
        {"null", "0", R"("1234")", R"("0x")", R"("0x10000000000000000")"}) {
     auto Invalid = driverOptionsFromScenarioJSON(

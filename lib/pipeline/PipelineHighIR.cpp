@@ -907,6 +907,9 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   // caller reading the preserved register left the function void. Settle
   // again from the recovered parameters.
   settleReturnContracts(Img, Result, Dbg);
+  // Which pairs' unset high halves no caller reads, over the records, calls
+  // and returns the HighIR conversion lowers.
+  proveUnsetRecordFieldsUnread(Img, Result, Result.CallersComplete);
 }
 
 void Pipeline::buildHighIR(const BinaryImage &Img, const PipelineOptions &Opts,

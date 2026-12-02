@@ -2347,9 +2347,12 @@ TEST(SourceABI, StructReturnFieldsNeedTheirLastRealWritesOnEveryReturn) {
       Function.Blocks.back().Id = 1;
       Function.Blocks.back().Ops.push_back(Return);
     }
+    // A copy of X1's earlier value writes it, past a call too: copy
+    // propagation leaves one where code kept X1 in a callee-saved register
+    // across the call (`mov x21, x1; bl f; mov x1, x21`).
     EXPECT_EQ(
         returnsStructFields(Function, Fields, Arch::AArch64, BinaryFormat::ELF),
-        Mode == 0 || Mode == 4 || Mode == 6);
+        Mode == 0 || Mode == 3 || Mode == 4 || Mode == 6);
   }
 }
 

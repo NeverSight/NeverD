@@ -1,0 +1,442 @@
+//===- FastDecompileTests.cpp - Fast decompile route tests ----------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast decompile route on a small hand-assembled x86-64 image: what it
+/// writes for straight code, a loop, a guarded jump table, calls and jumps
+/// to other functions, and what it leaves out and why.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastTestImage.h"
+
+#include "neverd/support/Parallel.h"
+
+#include <cstdint>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace neverd;
+using fasttest::functionText;
+
+namespace {
+
+// The image's code, at 0x401000:
+//
+//   add_one:    lea 1(%rdi), %eax; ret
+//   sum_list:   xor %eax, %eax; test %rdi, %rdi; je done
+//               loop: add (%rdi), %eax; mov 8(%rdi), %rdi;
+//                     test %rdi, %rdi; jne loop
+//               done: ret
+//   classify:   cmp $3, %edi; ja other; lea table(%rip), %rdx;
+//               mov %edi, %edi; movslq (%rdx,%rdi,4), %rax; add %rdx, %rax;
+//               jmp *%rax
+//               four cases: mov $10/$20/$30/$40, %eax; ret
+//               other: xor %eax, %eax; ret
+//   unguarded:  lea table(%rip), %rdx; movslq (%rdx,%rdi,4), %rax;
+//               add %rdx, %rax; jmp *%rax
+//   die:        ud2
+//   caller:     test %rdi, %rdi; jne ok; call die
+//               ok: call add_one; add $1, %eax; ret
+//   tail:       add $5, %rdi; jmp add_one
+//   keeps:      push %rbx; mov %rsi, %rbx; call add_one;
+//               lea (%rax,%rsi), %rax; pop %rbx; ret
+//   scale:      movslq %esi, %rax; shl $4, %rax; add %rdi, %rax; ret
+//   below:      xor %eax, %eax; cmp $-5, %edi; setl %al; ret
+//   spill:      sub $0x18, %rsp; mov %edi, 0xc(%rsp); lea 0xc(%rsp), %rdi;
+//               call add_one; add 0xc(%rsp), %eax; add $0x18, %rsp; ret
+//   format:     sub $0x58, %rsp; mov %rdx, 0x30(%rsp); mov %rcx, 0x38(%rsp);
+//               mov %r8, 0x40(%rsp); mov %r9, 0x48(%rsp); movl $0x10, (%rsp);
+//               lea 0x60(%rsp), %rax; mov %rax, 0x8(%rsp);
+//               lea 0x20(%rsp), %rax; mov %rax, 0x10(%rsp); mov %rsp, %rdx;
+//               call add_one; add $0x58, %rsp; ret
+//   report:     mov %rdi, %rdx; lea message(%rip), %rsi; mov $7, %edi;
+//               jmp format
+//   guarded:    sub $0x18, %rsp; mov %fs:0x28, %rax; mov %rax, 0x8(%rsp);
+//               test %edi, %edi; jne other; mov $7, %eax; jmp out
+//               other: mov $9, %eax
+//               out: mov 0x8(%rsp), %rdx; sub %fs:0x28, %rdx; jne fail;
+//                    add $0x18, %rsp; ret
+//               fail: call *slot(%rip)
+//   again:      test %rdi, %rdi; jne deeper; ud2
+//               deeper: sub $1, %rdi; call again
+//   onward:     call again; add $1, %eax; ret
+//   wraps:      mov $7, %esi; jmp unguarded
+//   passes:     mov $5, %edi; call wraps; ret
+//   takes2:     lea (%rdi,%rsi), %eax; ret
+//   either:     test %edi, %edi; jne on; mov $1, %esi
+//               on: jmp takes2
+//   outer:      mov $2, %edi; mov $3, %esi; call either; ret
+//
+// its read-only data, at 0x402000: the table of four offsets from the
+// table to the cases, then the string "hello fast"; and, at 0x403000, the
+// slot the loader binds to the import __stack_chk_fail.
+constexpr uint8_t Code[] = {
+    0x8d, 0x47, 0x01, 0xc3, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x31, 0xc0, 0x48, 0x85, 0xff, 0x74, 0x0b, 0x03,
+    0x07, 0x48, 0x8b, 0x7f, 0x08, 0x48, 0x85, 0xff, 0x75, 0xf5, 0xc3, 0x66,
+    0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x83, 0xff, 0x03, 0x77, 0x2a, 0x48, 0x8d, 0x15, 0xc4, 0x0f, 0x00, 0x00,
+    0x89, 0xff, 0x48, 0x63, 0x04, 0xba, 0x48, 0x01, 0xd0, 0xff, 0xe0, 0xb8,
+    0x0a, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3, 0xb8,
+    0x1e, 0x00, 0x00, 0x00, 0xc3, 0xb8, 0x28, 0x00, 0x00, 0x00, 0xc3, 0x31,
+    0xc0, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x15, 0x89, 0x0f, 0x00, 0x00, 0x48,
+    0x63, 0x04, 0xba, 0x48, 0x01, 0xd0, 0xff, 0xe0, 0x0f, 0x0b, 0x0f, 0x1f,
+    0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x48, 0x85, 0xff, 0x75, 0x05, 0xe8, 0xe6, 0xff, 0xff, 0xff, 0xe8, 0x61,
+    0xff, 0xff, 0xff, 0x83, 0xc0, 0x01, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e,
+    0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xc7, 0x05,
+    0xe9, 0x47, 0xff, 0xff, 0xff, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x53, 0x48, 0x89, 0xf3, 0xe8, 0x37, 0xff, 0xff, 0xff, 0x48, 0x8d, 0x04,
+    0x30, 0x5b, 0xc3, 0x90, 0x48, 0x63, 0xc6, 0x48, 0xc1, 0xe0, 0x04, 0x48,
+    0x01, 0xf8, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x31, 0xc0, 0x83, 0xff,
+    0xfb, 0x0f, 0x9c, 0xc0, 0xc3, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x48, 0x83, 0xec, 0x18, 0x89, 0x7c, 0x24, 0x0c, 0x48, 0x8d, 0x7c, 0x24,
+    0x0c, 0xe8, 0xfe, 0xfe, 0xff, 0xff, 0x03, 0x44, 0x24, 0x0c, 0x48, 0x83,
+    0xc4, 0x18, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x48, 0x83, 0xec, 0x58,
+    0x48, 0x89, 0x54, 0x24, 0x30, 0x48, 0x89, 0x4c, 0x24, 0x38, 0x4c, 0x89,
+    0x44, 0x24, 0x40, 0x4c, 0x89, 0x4c, 0x24, 0x48, 0xc7, 0x04, 0x24, 0x10,
+    0x00, 0x00, 0x00, 0x48, 0x8d, 0x44, 0x24, 0x60, 0x48, 0x89, 0x44, 0x24,
+    0x08, 0x48, 0x8d, 0x44, 0x24, 0x20, 0x48, 0x89, 0x44, 0x24, 0x10, 0x48,
+    0x89, 0xe2, 0xe8, 0xb5, 0xfe, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x58, 0xc3,
+    0x48, 0x89, 0xfa, 0x48, 0x8d, 0x35, 0xb6, 0x0e, 0x00, 0x00, 0xbf, 0x07,
+    0x00, 0x00, 0x00, 0xeb, 0xaf, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e,
+    0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x18,
+    0x64, 0x48, 0x8b, 0x04, 0x25, 0x28, 0x00, 0x00, 0x00, 0x48, 0x89, 0x44,
+    0x24, 0x08, 0x85, 0xff, 0x75, 0x07, 0xb8, 0x07, 0x00, 0x00, 0x00, 0xeb,
+    0x05, 0xb8, 0x09, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x54, 0x24, 0x08, 0x64,
+    0x48, 0x2b, 0x14, 0x25, 0x28, 0x00, 0x00, 0x00, 0x75, 0x05, 0x48, 0x83,
+    0xc4, 0x18, 0xc3, 0xff, 0x15, 0x53, 0x1e, 0x00, 0x00, 0x0f, 0x1f, 0x00,
+    0x48, 0x85, 0xff, 0x75, 0x02, 0x0f, 0x0b, 0x48, 0x83, 0xef, 0x01, 0xe8,
+    0xf0, 0xff, 0xff, 0xff, 0xe8, 0xeb, 0xff, 0xff, 0xff, 0x83, 0xc0, 0x01,
+    0xc3, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00, 0xbe, 0x07, 0x00, 0x00,
+    0x00, 0xe9, 0x96, 0xfe, 0xff, 0xff, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+    0xbf, 0x05, 0x00, 0x00, 0x00, 0xe8, 0xe6, 0xff, 0xff, 0xff, 0xc3, 0x0f,
+    0x1f, 0x44, 0x00, 0x00, 0x8d, 0x04, 0x37, 0xc3, 0x66, 0x66, 0x2e, 0x0f,
+    0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x85, 0xff, 0x75, 0x05,
+    0xbe, 0x01, 0x00, 0x00, 0x00, 0xe9, 0xe2, 0xff, 0xff, 0xff, 0x66, 0x90,
+    0xbf, 0x02, 0x00, 0x00, 0x00, 0xbe, 0x03, 0x00, 0x00, 0x00, 0xe8, 0xe1,
+    0xff, 0xff, 0xff, 0xc3,
+};
+constexpr uint8_t ReadOnly[] = {
+    0x47, 0xf0, 0xff, 0xff, 0x4d, 0xf0, 0xff, 0xff, 0x53,
+    0xf0, 0xff, 0xff, 0x59, 0xf0, 0xff, 0xff, 0x68, 0x65,
+    0x6c, 0x6c, 0x6f, 0x20, 0x66, 0x61, 0x73, 0x74, 0x00,
+};
+
+constexpr va_t AddOne = 0x401000, SumList = 0x401010, Classify = 0x401030,
+               Unguarded = 0x401070, Die = 0x401080, Caller = 0x401090,
+               Tail = 0x4010b0, Keeps = 0x4010c0, Scale = 0x4010d0,
+               Below = 0x4010e0, Spill = 0x4010f0, Format = 0x401110,
+               Report = 0x401150, Guarded = 0x401170, Again = 0x4011b0,
+               Onward = 0x4011c0, Wraps = 0x4011d0, Passes = 0x4011e0,
+               Takes2 = 0x4011f0, Either = 0x401200, Outer = 0x401210;
+
+/// The slot bound to __stack_chk_fail.
+constexpr va_t FailureSlot = 0x403000;
+
+BinaryImage fixtureImage() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = AddOne;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     std::begin(ReadOnly), std::end(ReadOnly));
+  // The slot of the one import, which the loader fills.
+  static constexpr uint8_t Slot[8] = {};
+  fasttest::mapBytes(Image, ".got", FailureSlot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, "__stack_chk_fail", FailureSlot);
+  return Image;
+}
+
+std::vector<std::pair<va_t, std::string>> fixtureFunctions() {
+  return {
+      {AddOne, "add_one"},      {SumList, "sum_list"}, {Classify, "classify"},
+      {Unguarded, "unguarded"}, {Die, "die"},          {Caller, "caller"},
+      {Tail, "tail"},           {Keeps, "keeps"},      {Scale, "scale"},
+      {Below, "below"},         {Spill, "spill"},      {Format, "format"},
+      {Report, "report"},       {Guarded, "guarded"},  {Again, "again"},
+      {Onward, "onward"},       {Wraps, "wraps"},      {Passes, "passes"},
+      {Takes2, "takes2"},       {Either, "either"},    {Outer, "outer"}};
+}
+
+std::string decompile(const BinaryImage &Image,
+                      fast::FastDecompileStats *Stats = nullptr) {
+  return fasttest::decompile(Image, fixtureFunctions(), Stats);
+}
+
+TEST(FastDecompile, WritesStraightCodeAsAnExpression) {
+  const std::string Text = decompile(fixtureImage());
+  const std::string Function = functionText(Text, "add_one");
+  EXPECT_NE(Function.find("add_one(uint64_t rdi)"), std::string::npos) << Text;
+  EXPECT_NE(Function.find("return (uint32_t)(rdi + 1);"), std::string::npos)
+      << Function;
+}
+
+TEST(FastDecompile, WritesALoopWithoutGotos) {
+  const std::string Function =
+      functionText(decompile(fixtureImage()), "sum_list");
+  EXPECT_NE(Function.find("while (1) {"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("break;"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("*(uint32_t *)rdi"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, ReadsAJumpTableAsFarAsItsGuardAllows) {
+  const std::string Function =
+      functionText(decompile(fixtureImage()), "classify");
+  // The guard lets indices 0 to 3 through: four cases, each read from the
+  // table, and the path around the table.
+  EXPECT_NE(Function.find("switch ("), std::string::npos) << Function;
+  for (const char *Case : {"case 0:", "case 1:", "case 2:", "case 3:"})
+    EXPECT_NE(Function.find(Case), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("case 4:"), std::string::npos) << Function;
+  for (const char *Result : {"return 0xa;", "return 0x14;", "return 0x1e;",
+                             "return 0x28;", "return 0;"})
+    EXPECT_NE(Function.find(Result), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, LeavesOutATableWithoutAGuardAndSaysWhy) {
+  fast::FastDecompileStats Stats;
+  const std::string Text = decompile(fixtureImage(), &Stats);
+  // Nothing bounds the index: the table's cases are not guessed.
+  EXPECT_NE(Text.find("// unguarded at 0x401070 is left out: the computed "
+                      "jump at 0x40107E: no guard bounds the index of its "
+                      "jump table"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(functionText(Text, "unguarded"), "");
+  EXPECT_EQ(Stats.Functions, 21u);
+  EXPECT_EQ(Stats.LeftOut, 1u);
+}
+
+TEST(FastDecompile, EndsAPathAtACallThatNeverReturns) {
+  const std::string Text = decompile(fixtureImage());
+  // die only traps, so it never returns, and the caller's path through it
+  // ends at the call.
+  const std::string Function = functionText(Text, "caller");
+  EXPECT_NE(Function.find("die(); // does not return"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("add_one(rdi)"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, EndsAPathAtAFunctionThatReturnsOnlyThroughItself) {
+  // again traps or calls itself, and nothing follows that call: it could
+  // return only if a call of itself did, so it never does, and the path of
+  // onward ends at its call of again.
+  const std::string Text = decompile(fixtureImage());
+  const std::string Itself = functionText(Text, "again");
+  EXPECT_NE(Itself.find("again(rdi - 1); // does not return"),
+            std::string::npos)
+      << Itself;
+  EXPECT_EQ(Itself.find("onward"), std::string::npos) << Itself;
+  const std::string Caller = functionText(Text, "onward");
+  EXPECT_NE(Caller.find("again(rdi); // does not return"), std::string::npos)
+      << Caller;
+  EXPECT_EQ(Caller.find("+ 1"), std::string::npos) << Caller;
+}
+
+TEST(FastDecompile, WritesAJumpToAnotherFunctionWithItsArguments) {
+  const std::string Function = functionText(decompile(fixtureImage()), "tail");
+  EXPECT_NE(Function.find("return add_one(rdi + 5); // jumps there"),
+            std::string::npos)
+      << Function;
+}
+
+TEST(FastDecompile, KeepsARegisterTheCalleeDoesNotWrite) {
+  const std::string Function = functionText(decompile(fixtureImage()), "keeps");
+  // add_one writes only rax and the flags: rsi still holds what it held.
+  // The push and pop of rbx only save it.
+  EXPECT_NE(Function.find("keeps(uint64_t rdi, uint64_t rsi)"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("+ rsi"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("__left_by_call"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, WritesExpressionsThatAreTheValuesInC) {
+  const std::string Text = decompile(fixtureImage());
+  // The index is widened with its sign before the 64-bit shift: without
+  // the cast to the wide type C would shift a 32-bit int.
+  const std::string Scale = functionText(Text, "scale");
+  EXPECT_NE(Scale.find("return ((uint64_t)(int32_t)rsi << 4) + rdi;"),
+            std::string::npos)
+      << Scale;
+  // A negative bound in a signed comparison is written in decimal, which
+  // C reads as a signed number.
+  const std::string Below = functionText(Text, "below");
+  EXPECT_NE(Below.find("return (int32_t)rdi < -5;"), std::string::npos)
+      << Below;
+}
+
+TEST(FastDecompile, DeclaresTheFrameSlotsItNames) {
+  const std::string Function = functionText(decompile(fixtureImage()), "spill");
+  // The slot is written and read four bytes wide, and its address is
+  // passed on.
+  EXPECT_NE(Function.find("    uint32_t local_c;\n"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("local_c = (uint32_t)rdi;"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("add_one(&local_c)"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("+ local_c;"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, NamesTheParametersOfAVariadicFunction) {
+  const std::string Text = decompile(fixtureImage());
+  // format stores the argument registers past the second in its frame, in
+  // order, and keeps the address of the arguments on the stack: it takes
+  // two by name. report sets three for it.
+  const std::string Format = functionText(Text, "format");
+  EXPECT_NE(Format.find("format(uint64_t rdi, uint64_t rsi, ...)"),
+            std::string::npos)
+      << Format;
+  const std::string Report = functionText(Text, "report");
+  EXPECT_NE(
+      Report.find("return format(7, \"hello fast\", rdi); // jumps there"),
+      std::string::npos)
+      << Report;
+}
+
+TEST(FastDecompile, LeavesTheStackProtectorOutAndSaysSo) {
+  const std::string Function =
+      functionText(decompile(fixtureImage()), "guarded");
+  // The guard kept in the frame, its comparison before the return and the
+  // report of an overwritten guard are left out, with a note. Each way
+  // then ends in its own return, with the value it returns.
+  EXPECT_NE(Function.find("// Its stack protector is left out"),
+            std::string::npos)
+      << Function;
+  EXPECT_EQ(Function.find("__fs_base"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("__stack_chk_fail"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return 9;"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return 7;"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
+}
+
+TEST(FastDecompile, WritesTheSameTextForAnyNumberOfWorkers) {
+  // More functions than the bound below which one thread does the work:
+  // copies of add_one after the fixture's code.
+  BinaryImage Image = fixtureImage();
+  std::vector<std::pair<va_t, std::string>> Functions = fixtureFunctions();
+  std::vector<uint8_t> &Text = Image.Segments.front().Data;
+  Text.resize(0x400, 0xcc);
+  for (unsigned Copy = 0; Copy < 24; ++Copy) {
+    const size_t At = Text.size();
+    Text.insert(Text.end(), std::begin(Code), std::begin(Code) + 4);
+    Text.resize(At + 16, 0xcc);
+    Functions.emplace_back(0x401000 + At, "copy_" + std::to_string(Copy));
+  }
+  Image.Segments.front().Size = Image.Segments.front().FileSz = Text.size();
+  Image.Sections.front().Size = Image.Sections.front().FileSz = Text.size();
+  const auto Run = [&](unsigned Threads) {
+    setWorkerThreadCount(Threads);
+    std::string Written;
+    llvm::raw_string_ostream OS(Written);
+    llvm::consumeError(fast::fastDecompile(Image, Functions, OS));
+    setWorkerThreadCount(0);
+    return Written;
+  };
+  const std::string One = Run(1);
+  EXPECT_NE(One.find("copy_23(uint64_t rdi)"), std::string::npos) << One;
+  EXPECT_EQ(One, Run(3));
+  EXPECT_EQ(One, Run(8));
+}
+
+// Nothing will say what a function that is left out takes: a call of it
+// passes what the call shows. A function that sets the second argument and
+// jumps there passes its own first argument on, so it takes one, and its
+// caller says so too.
+TEST(FastDecompile, PassesWhatACallShowsToAFunctionThatIsLeftOut) {
+  const std::string Text = decompile(fixtureImage());
+  const std::string Wrapper = functionText(Text, "wraps");
+  EXPECT_NE(Wrapper.find("wraps(uint64_t rdi)"), std::string::npos) << Text;
+  EXPECT_NE(Wrapper.find("return unguarded(rdi, 7); // jumps there"),
+            std::string::npos)
+      << Wrapper;
+  const std::string Caller = functionText(Text, "passes");
+  EXPECT_NE(Caller.find("wraps(5)"), std::string::npos) << Caller;
+}
+
+// A function passes its second argument on to another as it was passed on
+// one path and writes it on the other. While the first pass reads it, what
+// the other takes is not known yet; the text reads it, so the function
+// takes two arguments, and its caller is written with both.
+TEST(FastDecompile, TellsCallersWhatTheTextOfAFunctionTakes) {
+  const std::string Text = decompile(fixtureImage());
+  const std::string Middle = functionText(Text, "either");
+  EXPECT_NE(Middle.find("either(uint64_t rdi, uint64_t rsi)"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Middle.find("return takes2(rdi, rsi); // jumps there"),
+            std::string::npos)
+      << Middle;
+  const std::string Caller = functionText(Text, "outer");
+  EXPECT_NE(Caller.find("either(2, 3)"), std::string::npos) << Caller;
+}
+
+// A name that starts with a digit would read as a number: it is written
+// with an underscore before it, in the heading and at a call, and with the
+// function's address too where another function has that name. Any other
+// name is written as the image spells it.
+TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
+  const std::string Text = fasttest::decompile(
+      fixtureImage(), {{AddOne, "0add.one"}, {Tail, "tail.cold"}});
+  EXPECT_NE(Text.find("\n_0add.one(uint64_t rdi)\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("\ntail.cold(uint64_t rdi)\n"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("return _0add.one(rdi + 5); // jumps there"),
+            std::string::npos)
+      << Text;
+  const std::string Taken = fasttest::decompile(
+      fixtureImage(),
+      {{AddOne, "0add.one"}, {Die, "_0add.one"}, {Tail, "tail"}});
+  EXPECT_NE(Taken.find("\n_0add.one_401000(uint64_t rdi)\n"), std::string::npos)
+      << Taken;
+  EXPECT_NE(Taken.find("\n_0add.one()\n"), std::string::npos) << Taken;
+}
+
+TEST(FastDecompile, RefusesWhatItDoesNotRead) {
+  // Bytecode is not machine code the route reads.
+  BinaryImage Other = fixtureImage();
+  Other.Arch = Arch::EVM;
+  EXPECT_EQ(fast::fastDecompileRefusal(Other),
+            std::optional<std::string>(
+                "fast decompile reads x86-64, x86, AArch64, ARM, MIPS, PowerPC "
+                "and RISC-V code only"));
+  BinaryImage Object = fixtureImage();
+  Object.IsRelocatable = true;
+  EXPECT_EQ(fast::fastDecompileRefusal(Object),
+            std::optional<std::string>(
+                "fast decompile does not read relocatable objects"));
+  BinaryImage MachO = fixtureImage();
+  MachO.Format = BinaryFormat::MachO;
+  EXPECT_EQ(fast::fastDecompileRefusal(MachO),
+            std::optional<std::string>(
+                "fast decompile reads x86-64 code in ELF and PE images only"));
+  EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  llvm::Error Failure = fast::fastDecompile(Other, fixtureFunctions(), OS);
+  EXPECT_TRUE(static_cast<bool>(Failure));
+  llvm::consumeError(std::move(Failure));
+  EXPECT_TRUE(Text.empty());
+}
+
+} // namespace

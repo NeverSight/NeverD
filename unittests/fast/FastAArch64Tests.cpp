@@ -1,0 +1,328 @@
+//===- FastAArch64Tests.cpp - Fast decompile route on AArch64 -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast decompile route on a small hand-assembled AArch64 image: what
+/// differs there from x86-64. A call leaves its return address in a
+/// register, which may be signed; a load or store may take its address from
+/// two registers; a result may go to an address passed in a register of
+/// its own; the stack guard is a variable of another image; and a jump
+/// table counts instructions.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastTestImage.h"
+
+#include "neverd/support/Parallel.h"
+
+#include <cstdint>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace neverd;
+using fasttest::functionText;
+
+namespace {
+
+// The image's code, at 0x401000:
+//
+//   add_one:    add w0, w0, #1; ret
+//   keeps:      paciasp; stp x29, x30, [sp, #-32]!; mov x29, sp;
+//               str x19, [sp, #16]; mov x19, x1; bl add_one;
+//               add x0, x0, x19; ldr x19, [sp, #16];
+//               ldp x29, x30, [sp], #32; autiasp; ret
+//   indexed:    ldrb w3, [x0, w1, uxtw]; ldrsw x4, [x0, x1, lsl #2];
+//               str w2, [x0, x1, lsl #2]; add x0, x3, x4; ret
+//   fill:       mov w9, #7; str x9, [x8]; str x0, [x8, #8]; ret
+//   make:       stp x29, x30, [sp, #-32]!; mov x29, sp; add x8, sp, #16;
+//               bl fill; ldr x0, [sp, #16]; ldp x29, x30, [sp], #32; ret
+//   guarded:    sub sp, sp, #32; stp x29, x30, [sp, #16]; add x29, sp, #16;
+//               adrp x8, guard_slot; ldr x8, [x8, :lo12:guard_slot];
+//               ldr x8, [x8]; str x8, [sp, #8]; cbnz w0, other;
+//               mov w0, #7; b out
+//               other: mov w0, #9
+//               out: adrp x8, guard_slot; ldr x8, [x8, :lo12:guard_slot];
+//                    ldr x8, [x8]; ldr x9, [sp, #8]; cmp x8, x9; b.ne fail;
+//                    ldp x29, x30, [sp, #16]; add sp, sp, #32; ret
+//               fail: bl fail_stub
+//   half:       adrp x0, number; ldr d0, [x0, :lo12:number]; ret
+//   classify:   cmp w0, #3; b.hi other; mov w8, w0; adrp x9, table;
+//               add x9, x9, :lo12:table; adr x10, case0;
+//               ldrb w11, [x9, x8]; add x10, x10, x11, lsl #2; br x10
+//               four cases: mov w0, #10/#20/#30/#40; ret
+//               other: mov w0, wzr; ret
+//   pick:       cmp w0, #2; b.hi other; adrp x1, offsets;
+//               add x1, x1, :lo12:offsets; ldrb w0, [x1, w0, uxtw];
+//               adr x1, case1; add x0, x1, w0, sxtb #2; br x0
+//               three cases: mov w0, #1/#2/#3; ret
+//               other: mov w0, wzr; ret
+//   fail_stub:  adrp x16, fail_slot; ldr x17, [x16, :lo12:fail_slot];
+//               add x16, x16, :lo12:fail_slot; br x17
+//   many:       fmov d0, x1; fmov d1, x1; and so on to fmov d31, x1; ret
+//   after:      fmov d31, x1; fmov d30, x1; add w0, w0, #2; ret
+//   format:     sub sp, sp, #0x100; stp x2, x3, [sp, #0xc0];
+//               stp x4, x5, [sp, #0xd0]; stp x6, x7, [sp, #0xe0];
+//               stp q0, q1, [sp]; stp q2, q3, [sp, #0x20];
+//               stp q4, q5, [sp, #0x40]; stp q6, q7, [sp, #0x60];
+//               add x8, sp, #0x100; str x8, [sp, #0x90];
+//               add x8, sp, #0xf0; str x8, [sp, #0x98];
+//               add x8, sp, #0x80; str x8, [sp, #0xa0];
+//               mov w8, #-48; str w8, [sp, #0xa8];
+//               mov w8, #-128; str w8, [sp, #0xac];
+//               ldr x8, [sp, #0x90]; ldr x8, [x8]; add x0, x8, x1;
+//               add sp, sp, #0x100; ret
+//
+// its read-only data, at 0x402000: the table of classify, four counts of
+// instructions from its first case; the offsets of pick, three signed
+// counts from its second case; and the number 0.5. At 0x403000 lie the
+// slots the loader binds to the imports __stack_chk_guard and
+// __stack_chk_fail.
+constexpr uint8_t Code[] = {
+    0x00, 0x04, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6, 0x1f, 0x20, 0x03, 0xd5,
+    0x1f, 0x20, 0x03, 0xd5, 0x3f, 0x23, 0x03, 0xd5, 0xfd, 0x7b, 0xbe, 0xa9,
+    0xfd, 0x03, 0x00, 0x91, 0xf3, 0x0b, 0x00, 0xf9, 0xf3, 0x03, 0x01, 0xaa,
+    0xf7, 0xff, 0xff, 0x97, 0x00, 0x00, 0x13, 0x8b, 0xf3, 0x0b, 0x40, 0xf9,
+    0xfd, 0x7b, 0xc2, 0xa8, 0xbf, 0x23, 0x03, 0xd5, 0xc0, 0x03, 0x5f, 0xd6,
+    0x1f, 0x20, 0x03, 0xd5, 0x03, 0x48, 0x61, 0x38, 0x04, 0x78, 0xa1, 0xb8,
+    0x02, 0x78, 0x21, 0xb8, 0x60, 0x00, 0x04, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
+    0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5,
+    0xe9, 0x00, 0x80, 0x52, 0x09, 0x01, 0x00, 0xf9, 0x00, 0x05, 0x00, 0xf9,
+    0xc0, 0x03, 0x5f, 0xd6, 0xfd, 0x7b, 0xbe, 0xa9, 0xfd, 0x03, 0x00, 0x91,
+    0xe8, 0x43, 0x00, 0x91, 0xf9, 0xff, 0xff, 0x97, 0xe0, 0x0b, 0x40, 0xf9,
+    0xfd, 0x7b, 0xc2, 0xa8, 0xc0, 0x03, 0x5f, 0xd6, 0x1f, 0x20, 0x03, 0xd5,
+    0xff, 0x83, 0x00, 0xd1, 0xfd, 0x7b, 0x01, 0xa9, 0xfd, 0x43, 0x00, 0x91,
+    0x08, 0x00, 0x00, 0xd0, 0x08, 0x01, 0x40, 0xf9, 0x08, 0x01, 0x40, 0xf9,
+    0xe8, 0x07, 0x00, 0xf9, 0x60, 0x00, 0x00, 0x35, 0xe0, 0x00, 0x80, 0x52,
+    0x02, 0x00, 0x00, 0x14, 0x20, 0x01, 0x80, 0x52, 0x08, 0x00, 0x00, 0xd0,
+    0x08, 0x01, 0x40, 0xf9, 0x08, 0x01, 0x40, 0xf9, 0xe9, 0x07, 0x40, 0xf9,
+    0x1f, 0x01, 0x09, 0xeb, 0x81, 0x00, 0x00, 0x54, 0xfd, 0x7b, 0x41, 0xa9,
+    0xff, 0x83, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6, 0x2c, 0x00, 0x00, 0x94,
+    0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5,
+    0x00, 0x00, 0x00, 0xb0, 0x00, 0x04, 0x40, 0xfd, 0xc0, 0x03, 0x5f, 0xd6,
+    0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x0c, 0x00, 0x71, 0x08, 0x02, 0x00, 0x54,
+    0xe8, 0x03, 0x00, 0x2a, 0x1f, 0x20, 0x03, 0xd5, 0x89, 0x77, 0x00, 0x10,
+    0x8a, 0x00, 0x00, 0x10, 0x2b, 0x69, 0x68, 0x38, 0x4a, 0x09, 0x0b, 0x8b,
+    0x40, 0x01, 0x1f, 0xd6, 0x40, 0x01, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6,
+    0x80, 0x02, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x80, 0x52,
+    0xc0, 0x03, 0x5f, 0xd6, 0x00, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6,
+    0xe0, 0x03, 0x1f, 0x2a, 0xc0, 0x03, 0x5f, 0xd6, 0x1f, 0x20, 0x03, 0xd5,
+    0x1f, 0x08, 0x00, 0x71, 0xa8, 0x01, 0x00, 0x54, 0x01, 0x00, 0x00, 0xb0,
+    0x21, 0x10, 0x00, 0x91, 0x20, 0x48, 0x60, 0x38, 0xa1, 0x00, 0x00, 0x10,
+    0x20, 0x88, 0x20, 0x8b, 0x00, 0x00, 0x1f, 0xd6, 0x20, 0x00, 0x80, 0x52,
+    0xc0, 0x03, 0x5f, 0xd6, 0x40, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6,
+    0x60, 0x00, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6, 0xe0, 0x03, 0x1f, 0x2a,
+    0xc0, 0x03, 0x5f, 0xd6, 0x10, 0x00, 0x00, 0xd0, 0x11, 0x06, 0x40, 0xf9,
+    0x10, 0x22, 0x00, 0x91, 0x20, 0x02, 0x1f, 0xd6, 0x20, 0x00, 0x67, 0x9e,
+    0x21, 0x00, 0x67, 0x9e, 0x22, 0x00, 0x67, 0x9e, 0x23, 0x00, 0x67, 0x9e,
+    0x24, 0x00, 0x67, 0x9e, 0x25, 0x00, 0x67, 0x9e, 0x26, 0x00, 0x67, 0x9e,
+    0x27, 0x00, 0x67, 0x9e, 0x28, 0x00, 0x67, 0x9e, 0x29, 0x00, 0x67, 0x9e,
+    0x2a, 0x00, 0x67, 0x9e, 0x2b, 0x00, 0x67, 0x9e, 0x2c, 0x00, 0x67, 0x9e,
+    0x2d, 0x00, 0x67, 0x9e, 0x2e, 0x00, 0x67, 0x9e, 0x2f, 0x00, 0x67, 0x9e,
+    0x30, 0x00, 0x67, 0x9e, 0x31, 0x00, 0x67, 0x9e, 0x32, 0x00, 0x67, 0x9e,
+    0x33, 0x00, 0x67, 0x9e, 0x34, 0x00, 0x67, 0x9e, 0x35, 0x00, 0x67, 0x9e,
+    0x36, 0x00, 0x67, 0x9e, 0x37, 0x00, 0x67, 0x9e, 0x38, 0x00, 0x67, 0x9e,
+    0x39, 0x00, 0x67, 0x9e, 0x3a, 0x00, 0x67, 0x9e, 0x3b, 0x00, 0x67, 0x9e,
+    0x3c, 0x00, 0x67, 0x9e, 0x3d, 0x00, 0x67, 0x9e, 0x3e, 0x00, 0x67, 0x9e,
+    0x3f, 0x00, 0x67, 0x9e, 0xc0, 0x03, 0x5f, 0xd6, 0x1f, 0x20, 0x03, 0xd5,
+    0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5, 0x3f, 0x00, 0x67, 0x9e,
+    0x3e, 0x00, 0x67, 0x9e, 0x00, 0x08, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6,
+    0xff, 0x03, 0x04, 0xd1, 0xe2, 0x0f, 0x0c, 0xa9, 0xe4, 0x17, 0x0d, 0xa9,
+    0xe6, 0x1f, 0x0e, 0xa9, 0xe0, 0x07, 0x00, 0xad, 0xe2, 0x0f, 0x01, 0xad,
+    0xe4, 0x17, 0x02, 0xad, 0xe6, 0x1f, 0x03, 0xad, 0xe8, 0x03, 0x04, 0x91,
+    0xe8, 0x4b, 0x00, 0xf9, 0xe8, 0xc3, 0x03, 0x91, 0xe8, 0x4f, 0x00, 0xf9,
+    0xe8, 0x03, 0x02, 0x91, 0xe8, 0x53, 0x00, 0xf9, 0xe8, 0x05, 0x80, 0x12,
+    0xe8, 0xab, 0x00, 0xb9, 0xe8, 0x0f, 0x80, 0x12, 0xe8, 0xaf, 0x00, 0xb9,
+    0xe8, 0x4b, 0x40, 0xf9, 0x08, 0x01, 0x40, 0xf9, 0x00, 0x01, 0x01, 0x8b,
+    0xff, 0x03, 0x04, 0x91, 0xc0, 0x03, 0x5f, 0xd6,
+};
+constexpr uint8_t ReadOnly[] = {
+    0x00, 0x02, 0x04, 0x06, 0xfe, 0x00, 0x02, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0, 0x3f,
+};
+
+constexpr va_t AddOne = 0x401000, Keeps = 0x401010, Indexed = 0x401040,
+               Fill = 0x401060, Make = 0x401070, Guarded = 0x401090,
+               Half = 0x4010f0, Classify = 0x401100, Pick = 0x401150,
+               FailStub = 0x401190, Many = 0x4011a0, After = 0x401230,
+               Format = 0x401240;
+
+/// The slots bound to __stack_chk_guard and __stack_chk_fail.
+constexpr va_t GuardSlot = 0x403000, FailureSlot = 0x403008;
+
+BinaryImage fixtureImage() {
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = AddOne;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     std::begin(ReadOnly), std::end(ReadOnly));
+  static constexpr uint8_t Slots[16] = {};
+  fasttest::mapBytes(Image, ".got", GuardSlot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "__stack_chk_guard", GuardSlot);
+  fasttest::bindImport(Image, "__stack_chk_fail", FailureSlot);
+  return Image;
+}
+
+std::vector<std::pair<va_t, std::string>> fixtureFunctions() {
+  return {{AddOne, "add_one"},     {Keeps, "keeps"},       {Indexed, "indexed"},
+          {Fill, "fill"},          {Make, "make"},         {Guarded, "guarded"},
+          {Half, "half"},          {Classify, "classify"}, {Pick, "pick"},
+          {FailStub, "fail_stub"}, {Many, "many"},         {After, "after"},
+          {Format, "format"}};
+}
+
+std::string decompile() {
+  return fasttest::decompile(fixtureImage(), fixtureFunctions());
+}
+
+TEST(FastAArch64, ReturnsThroughTheLinkRegister) {
+  const std::string Function = functionText(decompile(), "add_one");
+  EXPECT_NE(Function.find("add_one(uint64_t x0)"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("return (uint32_t)x0 + 1;"), std::string::npos)
+      << Function;
+}
+
+TEST(FastAArch64, LeavesTheSignedAndSavedLinkRegisterOut) {
+  const std::string Text = decompile();
+  // The text says once that it writes a signed pointer as the pointer.
+  EXPECT_NE(Text.find("// Pointer signing is left out"), std::string::npos)
+      << Text;
+  const std::string Function = functionText(Text, "keeps");
+  EXPECT_NE(Function.find("keeps(uint64_t x0, uint64_t x1)"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("add_one(x0)"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("+ x1;"), std::string::npos) << Function;
+  for (const char *Absent : {"pacia", "autia", "lr", "x30", "local_"})
+    EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
+}
+
+TEST(FastAArch64, ReadsAnAddressOfTwoRegistersAsMemory) {
+  const std::string Function = functionText(decompile(), "indexed");
+  // A byte at x0 + w1; a word at x0 + x1 * 4, read with its sign and then
+  // stored to.
+  EXPECT_NE(Function.find("*(uint8_t *)(x0 + (uint32_t)x1)"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("uint64_t v1 = x0 + (x1 << 2);"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("*(uint32_t *)v1 = (uint32_t)x2;"), std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("(int32_t)v3"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("__"), std::string::npos) << Function;
+}
+
+TEST(FastAArch64, PassesTheAddressOfAResultInItsRegister) {
+  const std::string Text = decompile();
+  // fill reads x8 as it was passed; make sets it to a slot of its frame.
+  const std::string Callee = functionText(Text, "fill");
+  EXPECT_NE(Callee.find("fill(uint64_t x8, uint64_t x0)"), std::string::npos)
+      << Callee;
+  EXPECT_NE(Callee.find("*(uint64_t *)x8 = 7;"), std::string::npos) << Callee;
+  const std::string Caller = functionText(Text, "make");
+  EXPECT_NE(Caller.find("make(uint64_t x0)"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("fill(&local_10, x0);"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("return local_10;"), std::string::npos) << Caller;
+}
+
+TEST(FastAArch64, LeavesOutAStackProtectorKeptInAVariable) {
+  const std::string Function = functionText(decompile(), "guarded");
+  EXPECT_NE(Function.find("// Its stack protector is left out"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("return 9;"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return 7;"), std::string::npos) << Function;
+  for (const char *Absent : {"__stack_chk_guard", "__stack_chk_fail"})
+    EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
+}
+
+TEST(FastAArch64, WritesAStubAsTheImportItJumpsTo) {
+  const std::string Function = functionText(decompile(), "fail_stub");
+  EXPECT_NE(Function.find("return __stack_chk_fail(); // jumps there"),
+            std::string::npos)
+      << Function;
+}
+
+TEST(FastAArch64, ReturnsAFloatingResultReadThroughAWorkRegister) {
+  // x0 only holds the address the number is read at: the number, which
+  // nothing reads after it is loaded, is what the function returns.
+  const std::string Function = functionText(decompile(), "half");
+  EXPECT_NE(Function.find("half()"), std::string::npos) << Function;
+  EXPECT_NE(Function.find("return *(uint64_t *)&g_402008;"), std::string::npos)
+      << Function;
+}
+
+TEST(FastAArch64, ReadsJumpTablesThatCountInstructions) {
+  const std::string Text = decompile();
+  // Unsigned counts from the first case.
+  const std::string Unsigned = functionText(Text, "classify");
+  EXPECT_NE(Unsigned.find("switch ("), std::string::npos) << Unsigned;
+  for (const char *Line : {"case 0:", "case 3:", "return 0xa;", "return 0x14;",
+                           "return 0x1e;", "return 0x28;", "return 0;"})
+    EXPECT_NE(Unsigned.find(Line), std::string::npos) << Unsigned;
+  EXPECT_EQ(Unsigned.find("case 4:"), std::string::npos) << Unsigned;
+  // Signed counts from the second case.
+  const std::string Signed = functionText(Text, "pick");
+  EXPECT_NE(Signed.find("switch ("), std::string::npos) << Signed;
+  for (const char *Line : {"case 0:", "case 2:", "return 1;", "return 2;",
+                           "return 3;", "return 0;"})
+    EXPECT_NE(Signed.find(Line), std::string::npos) << Signed;
+  EXPECT_EQ(Signed.find("case 3:"), std::string::npos) << Signed;
+}
+
+TEST(FastAArch64, NamesTheParametersOfAVariadicFunction) {
+  // format saves x2 to x7 and the eight vector registers, and keeps the
+  // address of the stack arguments, which on this machine lie where its
+  // stack pointer starts: x0 and x1 are the parameters it names.
+  const std::string Function = functionText(decompile(), "format");
+  EXPECT_NE(Function.find("format(uint64_t x0, uint64_t x1, ...)"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("&stack_0"), std::string::npos) << Function;
+}
+
+TEST(FastAArch64, WritesAFunctionTheSameWhateverWasReadBeforeIt) {
+  // many writes more register cells than the liveness masks have bits
+  // for. One worker reads it and then after, which must not come out
+  // keeping the registers it writes and nothing reads because the function
+  // before it had no place for them.
+  setWorkerThreadCount(1);
+  const std::string Together = functionText(decompile(), "after");
+  const std::string Alone = functionText(
+      fasttest::decompile(fixtureImage(), {{After, "after"}}), "after");
+  setWorkerThreadCount(0);
+  EXPECT_EQ(Together, Alone);
+  EXPECT_NE(Alone.find("return (uint32_t)x0 + 2;"), std::string::npos) << Alone;
+  EXPECT_EQ(Together.find("q3"), std::string::npos) << Together;
+  // many itself ends where it returns: no register is kept after that.
+  const std::string Many = functionText(decompile(), "many");
+  EXPECT_NE(Many.find("return x1;\n}"), std::string::npos) << Many;
+}
+
+TEST(FastAArch64, ReadsItsCodeInELFImagesOnly) {
+  EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
+  BinaryImage MachO = fixtureImage();
+  MachO.Format = BinaryFormat::MachO;
+  EXPECT_EQ(fast::fastDecompileRefusal(MachO),
+            std::optional<std::string>(
+                "fast decompile reads AArch64 code in ELF images only"));
+  BinaryImage Windows = fixtureImage();
+  Windows.Format = BinaryFormat::COFF;
+  EXPECT_EQ(fast::fastDecompileRefusal(Windows),
+            std::optional<std::string>(
+                "fast decompile reads AArch64 code in ELF images only"));
+}
+
+} // namespace

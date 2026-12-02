@@ -200,6 +200,7 @@ extern llvm::cl::SubCommand InfoCmd;
 extern llvm::cl::SubCommand StringsCmd;
 extern llvm::cl::SubCommand XrefsCmd;
 extern llvm::cl::SubCommand FuncsCmd;
+extern llvm::cl::SubCommand FastDecompileCmd;
 extern llvm::cl::SubCommand DisasmCmd;
 extern llvm::cl::SubCommand CfgCmd;
 extern llvm::cl::SubCommand HexCmd;
@@ -869,6 +870,7 @@ bool configureAnalysisSession(neverd_session_t Sess);
 int runPlugins(const char *Argv0);
 int runLift(neverd_session_t Sess);
 int runDecompile(neverd_session_t Sess);
+int runFastDecompile(neverd_session_t Sess);
 std::optional<uint64_t> resolveDecompileEntry(neverd_session_t Sess,
                                               const std::string &Name);
 int runContinuation(neverd_session_t Sess);

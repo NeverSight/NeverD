@@ -17,6 +17,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedGoResults.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
@@ -137,6 +138,34 @@ bool isEntryIdentity(const MedFunc &Med, const MedVar &V) {
 void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
                                      const MedOp &InputOp, const MedFunc &Med) {
   MedOp CurOp = InputOp;
+  // Whether the integer pair's high field at \p RegOff, \p Size bytes wide,
+  // holds what the function was entered with at this return, which no caller
+  // reads on this path (MedFunc::UnsetRecordFieldsUnread).
+  const auto UnreadUnsetField = [&](uint64_t RegOff, uint16_t Size) {
+    const TargetRegInfo &Registers = getTargetRegInfo(TargetArch);
+    const MedOp *Ops = CurBlock.Ops.data();
+    return Med.UnsetRecordFieldsUnread && Registers.IntReturnRegs.size() >= 2 &&
+           RegOff == Registers.IntReturnRegs[1] && &InputOp >= Ops &&
+           &InputOp < Ops + CurBlock.Ops.size() &&
+           returnLeavesEntryValue(
+               Med, CurBlock, static_cast<size_t>(&InputOp - Ops), RegOff, Size,
+               Registers, Image ? Image->abiFormat() : BinaryFormat::Unknown);
+  };
+  // Whether \p Call, which may change the register view \p Size bytes wide
+  // at \p RegOff, leaves there what no caller reads: a clobber of the pair's
+  // high register among the values nothing computed for it, in a function
+  // whose callers read none of those (MedFunc::UnsetRecordFieldsUnread).
+  const auto LeftUnread = [&](const MedOp &Call, uint64_t RegOff,
+                              uint16_t Size) {
+    return Med.UnsetRecordFieldsUnread && Call.CallSiteId &&
+           llvm::any_of(Med.CallClobbers, [&](const MedCallClobber &Clobber) {
+             return Clobber.CallSiteId == Call.CallSiteId &&
+                    !Clobber.Value.isConst() &&
+                    Clobber.Value.RegOff < RegOff + Size &&
+                    RegOff < Clobber.Value.RegOff + Clobber.Value.Size &&
+                    UnsetHighValues.count(varKey(Clobber.Value));
+           });
+  };
   if (lowerX86RegistrationCatchReturn(Func, CurBlock, CurOp, Med))
     return;
   if (Med.SourceParametersBound && Med.SourceTypeHint)
@@ -279,7 +308,10 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
               (!GoResults || RIt->Output.Size >= GoWidth))
             return ValueFromDefinition(*RIt);
           if (!callKeepsRegister(*RIt, RegOff, Size))
-            return ExprPtr();
+            return LeftUnread(*RIt, RegOff, Size)
+                       ? HighExpr::makeConst(0, Size,
+                                             ConstantAddressProvenance::Scalar)
+                       : ExprPtr();
         }
         if (const PhiNode *Phi = aggregateReturnPhi(Block, RegOff);
             Phi && (!GoResults || Phi->Output.Size >= GoWidth))
@@ -414,6 +446,8 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       // its own call left it).
       if (!Value && GoCode)
         Value = HighExpr::makeUndef(Field.Size);
+      if (!Value && UnreadUnsetField(Field.RegOff, Field.Size))
+        Value = HighExpr::makeConst(0, Field.Size);
       if (!Value)
         throw std::runtime_error(
             "cannot recover a field of a multi-register struct return");
@@ -625,8 +659,11 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
         High = ValueFromDefinition(*RIt);
         break;
       }
-      if ((Clobbered = !callKeepsRegister(*RIt, HighRegister, WordBytes)))
+      if ((Clobbered = !callKeepsRegister(*RIt, HighRegister, WordBytes))) {
+        if (LeftUnread(*RIt, HighRegister, WordBytes))
+          High = HighExpr::makeConst(0, WordBytes);
         break;
+      }
     }
     if (!High && !Clobbered)
       if (const PhiNode *Phi =
@@ -640,8 +677,11 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
             High = ValueFromDefinition(*RIt);
             break;
           }
-          if ((Clobbered = !callKeepsRegister(*RIt, HighRegister, WordBytes)))
+          if ((Clobbered = !callKeepsRegister(*RIt, HighRegister, WordBytes))) {
+            if (LeftUnread(*RIt, HighRegister, WordBytes))
+              High = HighExpr::makeConst(0, WordBytes);
             break;
+          }
         }
       }
     }
@@ -658,6 +698,8 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
           High = medvarToExpr(Reaching);
       }
     }
+    if (!High && !Clobbered && UnreadUnsetField(HighRegister, WordBytes))
+      High = HighExpr::makeConst(0, WordBytes);
     if (High) {
       if (TRI.IntegerReturnPairHighFirst)
         std::swap(High, RetVal);

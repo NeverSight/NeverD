@@ -1,0 +1,32 @@
+add_neverd_component_library(NeverDFast
+  FastDecompile.cpp
+  FastEvaluate.cpp
+  FastExplore.cpp
+  FastFlow.cpp
+  FastGraph.cpp
+  FastImageBytes.cpp
+  FastJumps.cpp
+  FastPrint.cpp
+  FastRegisters.cpp
+  FastStructure.cpp
+  FastValue.cpp
+  AArch64/FastAArch64Intrinsics.cpp
+  AArch64/FastAArch64JumpTables.cpp
+  AArch64/FastAArch64Registers.cpp
+  ARM/FastARMJumpTables.cpp
+  ARM/FastARMRegisters.cpp
+  MIPS/FastMIPSJumpTables.cpp
+  MIPS/FastMIPSRegisters.cpp
+  PowerPC/FastPowerPCJumpTables.cpp
+  PowerPC/FastPowerPCRegisters.cpp
+  RISCV/FastRISCVJumpTables.cpp
+  RISCV/FastRISCVRegisters.cpp
+  X86/FastX86JumpTables.cpp
+  X86/FastX86Registers.cpp
+
+  LINK_COMPONENTS
+  Decode
+  IR
+  LibC
+  Loader
+)

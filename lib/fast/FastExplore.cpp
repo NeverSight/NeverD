@@ -1,0 +1,929 @@
+//===- FastExplore.cpp - Function exploration for the fast route ----------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast route's walk over one function's instructions.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastExplore.h"
+
+#include "neverd/decode/InstructionRelocations.h"
+#include "neverd/fast/Limits.h"
+#include "neverd/ir/NdOps.h"
+#include "neverd/libc/LibCNames.h"
+#include "neverd/libc/NoReturnLoadedTarget.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ExceptionEntryPoints.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+
+#include <algorithm>
+
+using namespace neverd;
+using namespace neverd::fast;
+
+namespace {
+
+std::string hex(va_t Address) { return "0x" + llvm::utohexstr(Address); }
+
+/// For each state of the flags at [\p FlagBegin, \p FlagEnd) of the
+/// register file, no more than four of them, whether \p Condition holds
+/// once \p Guard has run: bit K is the answer where flag F is bit F of K.
+/// Nothing where the operations compute it from anything but the flags.
+std::optional<uint16_t> flagTable(llvm::ArrayRef<LowOp> Guard,
+                                  const NdVar &Condition, uint64_t FlagBegin,
+                                  uint64_t FlagEnd) {
+  const uint64_t Flags = FlagEnd - FlagBegin;
+  if (Flags == 0 || Flags > 4)
+    return std::nullopt;
+  uint16_t Table = 0;
+  llvm::SmallVector<std::pair<uint64_t, bool>, 8> Temps;
+  for (unsigned State = 0; State < (1u << Flags); ++State) {
+    Temps.clear();
+    bool Known = true;
+    const auto Read = [&](const NdVar &Var) {
+      if (Var.isConst())
+        return Var.Offset != 0;
+      if (Var.isReg() && Var.Size == 1 && Var.Offset >= FlagBegin &&
+          Var.Offset < FlagEnd)
+        return ((State >> (Var.Offset - FlagBegin)) & 1) != 0;
+      if (Var.isTemp())
+        for (const auto &[Offset, Value] : llvm::reverse(Temps))
+          if (Offset == Var.Offset)
+            return Value;
+      Known = false;
+      return false;
+    };
+    for (const LowOp &Op : Guard) {
+      // What is no truth value the condition does not read; if it does,
+      // the read finds nothing.
+      if (!Op.Output.isTemp() || Op.Output.Size != 1)
+        continue;
+      bool Value = false;
+      switch (Op.Opcode) {
+      case NdOp::COPY:
+        Value = Read(Op.Inputs[0]);
+        break;
+      case NdOp::BOOL_NOT:
+        Value = !Read(Op.Inputs[0]);
+        break;
+      case NdOp::BOOL_AND:
+        Value = Read(Op.Inputs[0]) & Read(Op.Inputs[1]);
+        break;
+      case NdOp::BOOL_OR:
+        Value = Read(Op.Inputs[0]) | Read(Op.Inputs[1]);
+        break;
+      case NdOp::BOOL_XOR:
+      case NdOp::INT_NOTEQUAL:
+        Value = Read(Op.Inputs[0]) != Read(Op.Inputs[1]);
+        break;
+      case NdOp::INT_EQUAL:
+        Value = Read(Op.Inputs[0]) == Read(Op.Inputs[1]);
+        break;
+      default:
+        continue;
+      }
+      if (!Known)
+        return std::nullopt;
+      Temps.emplace_back(Op.Output.Offset, Value);
+    }
+    const bool Holds = Read(Condition);
+    if (!Known)
+      return std::nullopt;
+    Table |= uint16_t(Holds) << State;
+  }
+  return Table;
+}
+
+/// What \p Condition holds once \p Guard has run, where that does not
+/// depend on any register or on memory: an instruction whose condition is
+/// written with constants, as a call that always links is, has one answer.
+std::optional<bool> fixedCondition(llvm::ArrayRef<LowOp> Guard,
+                                   const NdVar &Condition) {
+  llvm::SmallVector<std::pair<uint64_t, uint64_t>, 8> Temps;
+  const auto Read = [&](const NdVar &Var) -> std::optional<uint64_t> {
+    const uint64_t Mask =
+        Var.Size >= 8 ? ~uint64_t(0) : (uint64_t(1) << (Var.Size * 8)) - 1;
+    if (Var.isConst())
+      return Var.Offset & Mask;
+    if (Var.isTemp())
+      for (const auto &[Offset, Value] : llvm::reverse(Temps))
+        if (Offset == Var.Offset)
+          return Value & Mask;
+    return std::nullopt;
+  };
+  const auto Signed = [](uint64_t Value, unsigned Size) {
+    const unsigned Shift = 64 - 8 * std::min(Size, 8u);
+    return static_cast<int64_t>(Value << Shift) >> Shift;
+  };
+  for (const LowOp &Op : Guard) {
+    if (!Op.Output.isTemp())
+      continue;
+    // What it computes, where every operand is known; otherwise the value
+    // an earlier operation gave the same place is no longer there.
+    std::optional<uint64_t> Value;
+    const std::optional<uint64_t> A =
+        Op.NumInputs >= 1 ? Read(Op.Inputs[0]) : std::nullopt;
+    const std::optional<uint64_t> B =
+        Op.NumInputs >= 2 ? Read(Op.Inputs[1]) : std::nullopt;
+    const unsigned Size = Op.NumInputs >= 1 ? Op.Inputs[0].Size : 0;
+    switch (Op.Opcode) {
+    case NdOp::COPY:
+      Value = A;
+      break;
+    case NdOp::BOOL_NOT:
+      if (A)
+        Value = !*A;
+      break;
+    case NdOp::BOOL_AND:
+      if (A && B)
+        Value = *A && *B;
+      break;
+    case NdOp::BOOL_OR:
+      if (A && B)
+        Value = *A || *B;
+      break;
+    case NdOp::BOOL_XOR:
+    case NdOp::INT_NOTEQUAL:
+      if (A && B)
+        Value = *A != *B;
+      break;
+    case NdOp::INT_EQUAL:
+      if (A && B)
+        Value = *A == *B;
+      break;
+    case NdOp::INT_LESS:
+      if (A && B)
+        Value = *A < *B;
+      break;
+    case NdOp::INT_LESSEQUAL:
+      if (A && B)
+        Value = *A <= *B;
+      break;
+    case NdOp::INT_SLESS:
+      if (A && B)
+        Value = Signed(*A, Size) < Signed(*B, Size);
+      break;
+    case NdOp::INT_SLESSEQUAL:
+      if (A && B)
+        Value = Signed(*A, Size) <= Signed(*B, Size);
+      break;
+    default:
+      break;
+    }
+    llvm::erase_if(Temps, [&](const auto &Known) {
+      return Known.first == Op.Output.Offset;
+    });
+    if (Value)
+      Temps.emplace_back(Op.Output.Offset, *Value);
+  }
+  if (const std::optional<uint64_t> Holds = Read(Condition);
+      Holds && !Condition.isConst())
+    return *Holds != 0;
+  return std::nullopt;
+}
+
+} // namespace
+
+FunctionExplorer::FunctionExplorer(const BinaryImage &Image,
+                                   llvm::ArrayRef<va_t> SortedEntries,
+                                   const ExecutableCodeOwnerIndex &Owners,
+                                   const libc::NoReturnTargetIndex &NoReturn)
+    : Image(Image), Entries(SortedEntries), Owners(Owners), NoReturn(NoReturn),
+      Ready(Dec.init(Image)) {}
+
+bool FunctionExplorer::startsAnotherFunction(va_t Address) {
+  if (Address == Current)
+    return false;
+  if (!std::binary_search(Entries.begin(), Entries.end(), Address))
+    return !ImportStubs.empty() && Address >= ImportStubs.front() &&
+           Address <= ImportStubs.back() &&
+           std::binary_search(ImportStubs.begin(), ImportStubs.end(), Address);
+  if (std::binary_search(CurrentExceptionEntries->begin(),
+                         CurrentExceptionEntries->end(), Address))
+    return false;
+  const auto [Owned, New] = OwnedParts.try_emplace(Address, false);
+  if (New)
+    Owned->second =
+        isExplicitlyOwnedFunctionFragment(Image, Current, Address, &Owners);
+  return !Owned->second;
+}
+
+va_t FunctionExplorer::boundaryAfter(va_t Address) {
+  for (const auto *Next =
+           std::upper_bound(Entries.begin(), Entries.end(), Address);
+       Next != Entries.end(); ++Next)
+    if (startsAnotherFunction(*Next))
+      return *Next;
+  return InvalidVA;
+}
+
+bool FunctionExplorer::enterCode(va_t Address) {
+  if (Address >= CodeBegin && Address < CodeEnd)
+    return true;
+  CodeBegin = CodeEnd = 0;
+  if (!Image.hasExecutableCodeOwnerAt(Address, &Owners))
+    return false;
+  const Segment *Seg = Image.getSegmentFor(Address);
+  if (!Seg || Address - Seg->VA >= Seg->Data.size())
+    return false;
+  CodeBytes = Seg->Data.data();
+  CodeBase = Seg->VA;
+  CodeLimit = Seg->VA + Seg->Data.size();
+  CodeBegin = Address;
+  CodeEnd = Address + 1;
+  // The section or section-less segment that holds a code address is code
+  // throughout, but for the data islands a Mach-O image declares inside it;
+  // an address that is code for another reason speaks only for itself.
+  if (Image.MachODataInCode.empty() && Image.isCodeAddress(Address))
+    if (const std::optional<va_t> End = Image.mappedObjectOwnerEnd(Address);
+        End && *End > Address)
+      CodeEnd = *End;
+  return true;
+}
+
+bool FunctionExplorer::neverReturnsFrom(va_t Target) {
+  const auto [Answer, New] = NoReturnTargets.try_emplace(Target, false);
+  if (New)
+    Answer->second = NoReturn.contains(Image, Target) ||
+                     (AlsoNeverReturn && AlsoNeverReturn->count(Target));
+  return Answer->second;
+}
+
+bool FunctionExplorer::neverReturnsThrough(va_t Slot) {
+  const auto [Answer, New] = NoReturnSlots.try_emplace(Slot, false);
+  if (New)
+    Answer->second = libc::isNoReturnLoadedTarget(Image, Slot, &NoReturn);
+  return Answer->second;
+}
+
+void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
+  Function.clear();
+  // The walk before this one stopped among instructions the decoder was
+  // still reading in the light of an earlier one: it starts afresh.
+  if (Following != 0) {
+    Dec.reset();
+    Ready = Dec.init(Image);
+    Following = 0;
+  }
+  Function.Entry = Entry;
+  if (!Ready) {
+    Function.Refusal = "no decoder for the image";
+    return;
+  }
+  Seen.clear();
+  Pending.clear();
+  OwnedParts.clear();
+  Current = Entry;
+  CurrentExceptionEntries = &Function.ExceptionEntries;
+  // The decoder's state that runs from one instruction to the next starts
+  // over with each function, so a function lifts the same whichever was
+  // read before it. Named for its first user; it does nothing for other
+  // targets.
+  Dec.resetX86FpuState();
+
+  // The tables' handlers are reached by unwinding, which no instruction of
+  // the function names.
+  const ExceptionFunction *Unwind =
+      Image.ExceptionMetadata.findFunctionEntry(Entry);
+  if (!Unwind || Unwind->Kind != RuntimeFunctionKind::Primary)
+    Unwind = Image.ExceptionMetadata.findFunction(Entry);
+  if (Unwind) {
+    visitExceptionEntryPoints(*Unwind, [&](va_t Address, ExceptionEntryKind) {
+      Function.ExceptionEntries.push_back(Address);
+    });
+    llvm::sort(Function.ExceptionEntries);
+    Function.ExceptionEntries.erase(
+        std::unique(Function.ExceptionEntries.begin(),
+                    Function.ExceptionEntries.end()),
+        Function.ExceptionEntries.end());
+    for (va_t Address : llvm::reverse(Function.ExceptionEntries))
+      Pending.push_back(Address);
+  }
+  Pending.push_back(Entry);
+  walk(Function);
+}
+
+void FunctionExplorer::extend(ExploredFunction &Function,
+                              llvm::ArrayRef<va_t> Targets) {
+  if (!Function.Refusal.empty())
+    return;
+  for (va_t Target : Targets) {
+    if (startsAnotherFunction(Target)) {
+      Function.Instructions.clear();
+      Function.Ops.clear();
+      Pending.clear();
+      Function.Refusal = "a jump table names " + hex(Target) +
+                         ", where another function starts";
+      return;
+    }
+    if (!Seen.count(Target))
+      Pending.push_back(Target);
+  }
+  if (!Pending.empty())
+    walk(Function);
+}
+
+void FunctionExplorer::walk(ExploredFunction &Function) {
+  const va_t Entry = Function.Entry;
+  std::vector<ExploredInstruction> &Instructions = Function.Instructions;
+  std::vector<LowOp> &Ops = Function.Ops;
+  auto Refuse = [&](std::string Why) {
+    Instructions.clear();
+    Ops.clear();
+    Pending.clear();
+    Function.Refusal = std::move(Why);
+  };
+
+  while (!Pending.empty()) {
+    va_t Cur = Pending.pop_back_val();
+    // An image of more than one instruction mode says which one the code
+    // at an address is in; a path stays in the mode it starts in.
+    if (ModeByAddress && !Seen.count(Cur) && !Dec.selectMode(Image, Cur))
+      return Refuse("the instruction mode at " + hex(Cur) + " is not known");
+    Run.Open = false;
+    // The first start of another function above this path's start: reaching
+    // it by falling through leaves the function.
+    const va_t Boundary = boundaryAfter(Cur);
+    // Whether the instruction before this one is a call that, as far as
+    // the walk knows, comes back here.
+    bool AfterCall = false;
+    // What such a call comes back to cannot be read: the path stops, and
+    // the reason is kept for whoever reads the function's values.
+    const auto LeaveUnread = [&](std::string Why) {
+      if (Function.Unread == InvalidVA) {
+        Function.Unread = Cur;
+        Function.UnreadWhy = std::move(Why);
+      }
+      ExploredInstruction Stop;
+      Stop.Address = Cur;
+      Stop.Size = 1;
+      Stop.First = static_cast<uint32_t>(Ops.size());
+      Stop.Leaves = Transfer::Stop;
+      Instructions.push_back(Stop);
+    };
+    while (true) {
+      if (Cur == Boundary) {
+        // The path fell into the next function, which is a tail call the
+        // last instruction's record keeps.
+        if (!Instructions.empty() &&
+            Instructions.back().Address + Instructions.back().Size == Cur)
+          Instructions.back().FallsIntoEntry = true;
+        break;
+      }
+      if (!Seen.insert(Cur).second)
+        break;
+      if (Instructions.size() >= limits::kMaxFunctionInstructions)
+        return Refuse("more than " +
+                      std::to_string(limits::kMaxFunctionInstructions) +
+                      " instructions");
+      if (!enterCode(Cur))
+        return Refuse("the path reaches " + hex(Cur) + ", which is not code");
+      // The decoder reads the instructions after some in their light, in
+      // the order it is given them.
+      if (Following != 0 && Cur != FollowedAt)
+        return Refuse("the walk leaves the instructions that the one before " +
+                      hex(FollowedAt) + " governs");
+      DecodedExecutionUnit Unit;
+      const int Size = Dec.decodeUnitForLift(
+          CodeBytes + (Cur - CodeBase), static_cast<size_t>(CodeLimit - Cur),
+          Cur, Unit);
+      const DecodedInsn &DI = Unit.Head;
+      if (Size <= 0) {
+        // Bytes the architecture promises to trap on: the path stops.
+        if (const unsigned Trap =
+                IllegalInstruction
+                    ? IllegalInstruction(CodeBytes + (Cur - CodeBase),
+                                         static_cast<size_t>(CodeLimit - Cur))
+                    : 0) {
+          ExploredInstruction Stop;
+          Stop.Address = Cur;
+          Stop.Size = static_cast<uint16_t>(Trap);
+          Stop.First = static_cast<uint32_t>(Ops.size());
+          Stop.Leaves = Transfer::Stop;
+          Instructions.push_back(Stop);
+          break;
+        }
+        if (AfterCall) {
+          LeaveUnread("no instruction decodes at " + hex(Cur));
+          break;
+        }
+        return Refuse("no instruction decodes at " + hex(Cur));
+      }
+      const va_t Next = Cur + static_cast<va_t>(Size);
+      if (Following != 0)
+        --Following;
+      if (InstructionFollowers)
+        if (const unsigned Governed = InstructionFollowers(
+                Dec.currentMode(), CodeBytes + (Cur - CodeBase),
+                static_cast<unsigned>(Size)))
+          Following = Governed;
+      FollowedAt = Next;
+      if (Next < Cur)
+        return Refuse("the instruction at " + hex(Cur) +
+                      " runs past the address space");
+      if (Next > CodeEnd &&
+          !Image.hasExecutableCodeOwnerRange(Cur, static_cast<uint64_t>(Size)))
+        return Refuse("the instruction at " + hex(Cur) +
+                      " runs past the end of its code");
+      if (Boundary != InvalidVA && Cur < Boundary && Next > Boundary)
+        return Refuse("the instruction at " + hex(Cur) +
+                      " runs into the function at " + hex(Boundary));
+      // A relocation the loader left unapplied was to fill a field of this
+      // instruction: its bytes are still the assembler's placeholder.
+      if (DI.UD0Tail.Size || Image.hasUnappliedCodeRelocation(Cur, Size))
+        return Refuse("the instruction at " + hex(Cur) +
+                      " has bytes this route does not read");
+
+      ExploredInstruction Insn;
+      Insn.Address = Cur;
+      Insn.Size = static_cast<uint16_t>(Size);
+      Insn.SlotAt = Unit.HasDelaySlot ? Unit.Head.Size : 0;
+      Insn.First = static_cast<uint32_t>(Ops.size());
+      const InstructionRelocations Relocations =
+          instructionRelocations(Image, DI);
+      try {
+        Dec.liftUnitToLow(Unit, Ops, Relocations.Addresses,
+                          Relocations.Scalars);
+      } catch (const UnliftedInstruction &Failure) {
+        if (AfterCall && Following == 0) {
+          Ops.resize(Insn.First);
+          LeaveUnread(Failure.what());
+          break;
+        }
+        return Refuse(Failure.what());
+      }
+      // A call or a jump through a slot that always holds one of the
+      // image's own functions goes to that function.
+      if (!Image.ConstantCodeSlots.empty())
+        for (uint32_t I = Insn.First; I != Ops.size(); ++I) {
+          LowOp &Op = Ops[I];
+          if ((Op.Opcode != NdOp::INDIR_CALL && Op.Opcode != NdOp::INDIR_BR) ||
+              Op.NumInputs < 1 || !Op.Inputs[0].isConst())
+            continue;
+          const auto Slot = Image.ConstantCodeSlots.find(Op.Inputs[0].Offset);
+          if (Slot == Image.ConstantCodeSlots.end())
+            continue;
+          Op.Opcode = Op.Opcode == NdOp::INDIR_CALL ? NdOp::CALL : NdOp::BRANCH;
+          Op.Inputs[0] = NdVar::cst(Slot->second, Op.Inputs[0].Size);
+        }
+      // The address of the next instruction, taken by this one, is an
+      // address of the image, which the lifter wrote as a number.
+      if (TakesNextAddress && TakesNextAddress(CodeBytes + (Cur - CodeBase),
+                                               static_cast<unsigned>(Size)))
+        for (uint32_t I = Insn.First; I != Ops.size(); ++I)
+          for (uint8_t K = 0; K < Ops[I].NumInputs; ++K)
+            if (NdVar &Read = Ops[I].Inputs[K];
+                Read.isConst() && Read.Offset == Next)
+              Read = NdVar::codeAddress(Next, Read.Size);
+      // A call of code that only gives back the address it was called
+      // from is the register written with the address of the next
+      // instruction, and no call.
+      if (ReturnsCallAddress)
+        for (uint32_t I = Insn.First; I != Ops.size(); ++I) {
+          LowOp &Op = Ops[I];
+          uint64_t Register = 0;
+          if (Op.Opcode != NdOp::CALL || Op.NumInputs < 1 ||
+              !Op.Inputs[0].isConst() ||
+              !ReturnsCallAddress(Image, Op.Inputs[0].Offset, Register))
+            continue;
+          const uint16_t Bytes = Op.Inputs[0].Size;
+          Op = LowOp();
+          Op.Opcode = NdOp::COPY;
+          Op.Output = NdVar::reg(Register, Bytes);
+          Op.addInput(NdVar::codeAddress(Next, Bytes));
+          Op.Addr = Cur;
+        }
+      // A direct call or jump goes where the machine's linkage says.
+      if (ResolveTarget)
+        for (uint32_t I = Insn.First; I != Ops.size(); ++I) {
+          const bool Call = Ops[I].Opcode == NdOp::CALL;
+          const bool Conditional = Ops[I].Opcode == NdOp::COND_BR;
+          if ((!Call && !Conditional && Ops[I].Opcode != NdOp::BRANCH) ||
+              Ops[I].NumInputs < 1 || !Ops[I].Inputs[0].isConst())
+            continue;
+          const va_t Named = Ops[I].Inputs[0].Offset;
+          // The jump over the rest of an instruction that runs under a
+          // condition names no place of the image's linkage.
+          if (Conditional && Named == Next)
+            continue;
+          bool Saves = false, Keeps = false;
+          const va_t Goes = ResolveTarget(Image, Named, Saves, Keeps);
+          // A jump to the function's own second way in stays in the
+          // function, past the instructions its first way in starts
+          // with; and linkage code that stores on the way to where a jump
+          // under a condition goes is read where it stands, since it
+          // stores only where the jump is taken.
+          if (!Call &&
+              ((Goes == Entry && Named != Entry) || (Conditional && Saves)))
+            continue;
+          Ops[I].Inputs[0] = NdVar::cst(Goes, Ops[I].Inputs[0].Size);
+          Insn.KeepsModule |= Keeps && Call;
+          if (!Saves || ModuleBytes == 0)
+            continue;
+          // The linkage code on the way stores the module register in the
+          // slot the convention keeps for it: written out before the
+          // transfer, with a temporary no instruction's own lifting has.
+          constexpr uint64_t SlotAddress = UINT64_C(0x7FFFFF00);
+          LowOp Address, Store;
+          Address.Opcode = NdOp::INT_ADD;
+          Address.Output = NdVar::tmp(SlotAddress, ModuleBytes);
+          Address.addInput(NdVar::reg(StackRegisterAt, ModuleBytes));
+          Address.addInput(
+              NdVar::cst(static_cast<uint64_t>(ModuleSaveOffset), ModuleBytes));
+          Address.Addr = Cur;
+          Store.Opcode = NdOp::STORE;
+          Store.addInput(Address.Output);
+          Store.addInput(NdVar::reg(ModuleRegisterAt, ModuleBytes));
+          Store.Addr = Cur;
+          Ops.insert(Ops.begin() + I, {Address, Store});
+          I += 2;
+        }
+      Insn.Count = static_cast<uint32_t>(Ops.size()) - Insn.First;
+
+      // How control leaves a run of operations, from the operations.
+      bool Refused = false;
+      const auto Classify = [&](ExploredInstruction &Part, bool Whole) {
+        for (uint32_t I = Part.First, E = Part.First + Part.Count; I != E;
+             ++I) {
+          const LowOp &Op = Ops[I];
+          const bool Direct = Op.NumInputs >= 1 && Op.Inputs[0].isConst();
+          if (!Function.UsesUnfollowed && UnfollowedBegin != UnfollowedEnd) {
+            const auto Unfollowed = [&](const NdVar &Var) {
+              return Var.isReg() && Var.Offset >= UnfollowedBegin &&
+                     Var.Offset < UnfollowedEnd;
+            };
+            Function.UsesUnfollowed = Unfollowed(Op.Output);
+            for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
+              Function.UsesUnfollowed |= Unfollowed(Op.Inputs[Input]);
+          }
+          switch (Op.Opcode) {
+          case NdOp::BRANCH:
+            Part.Leaves = Transfer::Jump;
+            if (Direct)
+              Part.Target = Op.Inputs[0].Offset;
+            else
+              Part.Leaves = Transfer::IndirectJump;
+            break;
+          case NdOp::COND_BR:
+            Part.Leaves = Transfer::ConditionalJump;
+            if (Direct) {
+              Part.Target = Op.Inputs[0].Offset;
+            } else {
+              Refuse("the conditional jump at " + hex(Cur) +
+                     " has a computed target");
+              Refused = true;
+              return;
+            }
+            break;
+          case NdOp::INDIR_BR:
+            Part.Leaves = Transfer::IndirectJump;
+            break;
+          case NdOp::CALL:
+            Part.Calls = true;
+            if (Direct) {
+              Part.Target = Op.Inputs[0].Offset;
+              Part.CallNeverReturns =
+                  neverReturnsFrom(Part.Target) ||
+                  std::binary_search(EndingCalls.begin(), EndingCalls.end(),
+                                     Part.Address);
+            }
+            break;
+          case NdOp::INDIR_CALL:
+            Part.Calls = true;
+            // A call through a constant slot names the slot, not the
+            // callee. One through a register the walk cannot follow;
+            // whoever reads the function's values says where it does not
+            // come back.
+            if (Direct)
+              Part.CallNeverReturns = neverReturnsThrough(Op.Inputs[0].Offset);
+            else
+              Part.CallNeverReturns = std::binary_search(
+                  EndingCalls.begin(), EndingCalls.end(), Part.Address);
+            break;
+          case NdOp::RETURN:
+            Part.Leaves = Transfer::Return;
+            if (ReturnPops)
+              Part.Pops = static_cast<uint16_t>(ReturnPops(
+                  CodeBytes + (Cur - CodeBase), static_cast<unsigned>(Size)));
+            break;
+          default:
+            break;
+          }
+        }
+        if (Whole && Part.Leaves == Transfer::None && !Part.Calls &&
+            Dec.isFunctionTerminator(DI))
+          Part.Leaves = Transfer::Stop;
+      };
+      // Where the walk goes on from it; false when it does not run on.
+      const auto Follow = [&](ExploredInstruction &Part) {
+        switch (Part.Leaves) {
+        case Transfer::None:
+          return !Part.CallNeverReturns;
+        case Transfer::ConditionalJump:
+          // Another function's entry is a tail call: nothing to walk
+          // there.
+          if (startsAnotherFunction(Part.Target))
+            Part.LeavesFunction = true;
+          else
+            Pending.push_back(Part.Target);
+          return true;
+        case Transfer::Jump:
+          if (startsAnotherFunction(Part.Target))
+            Part.LeavesFunction = true;
+          else
+            Pending.push_back(Part.Target);
+          return false;
+        case Transfer::IndirectJump:
+        case Transfer::Return:
+          return false;
+        case Transfer::Stop:
+          return false;
+        }
+        return false;
+      };
+
+      // An instruction that runs only where a condition holds is lifted as
+      // a jump over the rest of its own operations where it does not.
+      if (GuardsInstructions) {
+        uint32_t End = Insn.First + Insn.Count;
+        uint32_t Guard = End;
+        for (uint32_t I = Insn.First; I + 1 < End; ++I)
+          if (Ops[I].Opcode == NdOp::COND_BR && Ops[I].NumInputs == 2 &&
+              Ops[I].Inputs[0].isConst() && Ops[I].Inputs[0].Offset == Next) {
+            Guard = I;
+            break;
+          }
+        // A jump over the rest that is never taken, as the lifter writes
+        // a call that links whatever its condition, is no jump; one that
+        // is always taken leaves nothing of the rest to run.
+        if (Guard != End)
+          if (const std::optional<bool> Skips =
+                  fixedCondition(llvm::ArrayRef<LowOp>(Ops).slice(
+                                     Insn.First, Guard - Insn.First),
+                                 Ops[Guard].Inputs[1])) {
+            if (*Skips)
+              for (uint32_t I = Guard; I != End; ++I)
+                Ops[I] = LowOp();
+            else
+              Ops[Guard] = LowOp();
+            Guard = End;
+          }
+        // The same of a jump the instruction ends with: one whose
+        // condition is written with constants always goes, or never.
+        if (Guard == End && Insn.Count != 0 &&
+            Ops[End - 1].Opcode == NdOp::COND_BR && Ops[End - 1].NumInputs == 2)
+          if (const std::optional<bool> Goes = fixedCondition(
+                  llvm::ArrayRef<LowOp>(Ops).slice(Insn.First, Insn.Count - 1),
+                  Ops[End - 1].Inputs[1])) {
+            const NdVar Destination = Ops[End - 1].Inputs[0];
+            Ops[End - 1] = LowOp();
+            if (*Goes) {
+              Ops[End - 1].Opcode = NdOp::BRANCH;
+              Ops[End - 1].addInput(Destination);
+            }
+          }
+        // Instructions right after one another under one condition, or
+        // under its opposite, with the flags as they were, need one test:
+        // each runs where the first runs or where it does not. A part of
+        // such a run leads to the next part that runs with it, and past
+        // the run where none does.
+        const uint16_t AllStates =
+            static_cast<uint16_t>((1u << (1u << (FlagEnd - FlagBegin))) - 1);
+        const auto WritesFlags = [&](const LowOp &Op) {
+          return Op.Output.isReg() && Op.Output.Offset < FlagEnd &&
+                 Op.Output.Offset + Op.Output.Size > FlagBegin;
+        };
+        const auto LeadTo = [&](size_t Part, va_t To) {
+          ExploredInstruction &From = Instructions[Part];
+          const NdVar Destination = NdVar::cst(To, Image.getPointerSize());
+          if (From.GuardsNext) {
+            From.Target = To;
+            Ops[From.First + From.Count - 1].Inputs[0] = Destination;
+          } else {
+            // What calls, or leaves on its own, leads nowhere else.
+            if (From.Calls || (From.Leaves != Transfer::None && !From.Threaded))
+              return;
+            // The operation kept to spare after what the part does.
+            LowOp &Last = Ops[From.First + From.Count - 1];
+            Last = LowOp();
+            From.Threaded = From.Address + From.Size != To;
+            From.Leaves = Transfer::None;
+            From.Target = InvalidVA;
+            if (!From.Threaded)
+              return;
+            Last.Opcode = NdOp::BRANCH;
+            Last.addInput(Destination);
+            From.Leaves = Transfer::Jump;
+            From.Target = To;
+          }
+          From.LeavesFunction = startsAnotherFunction(To);
+          if (!From.LeavesFunction)
+            Pending.push_back(To);
+        };
+        // The instruction joins the run: with \p Same it runs where the
+        // first of the run does, without it where that one is jumped over;
+        // \p Changes says that nothing may join after it.
+        const auto Join = [&](bool Same, bool Changes) {
+          Ops.emplace_back();
+          ++Insn.Count;
+          Insn.Joined = true;
+          const size_t With =
+              Run.Last[Same] != NoPart ? Run.Last[Same] : Run.Guard;
+          const size_t Other =
+              Run.Last[!Same] != NoPart ? Run.Last[!Same] : Run.Guard;
+          LeadTo(With, Cur);
+          LeadTo(Other, Next);
+          Run.Last[Same] = Instructions.size();
+          Run.End = Next;
+          Run.Open = !Changes;
+        };
+        if (Guard != End && Guard + 2 == End &&
+            Ops[Guard + 1].Opcode == NdOp::BRANCH &&
+            Ops[Guard + 1].NumInputs >= 1 &&
+            Ops[Guard + 1].Inputs[0].isConst() && Guard != Insn.First &&
+            Ops[Guard - 1].Opcode == NdOp::BOOL_NOT &&
+            Ops[Guard - 1].Output == Ops[Guard].Inputs[1]) {
+          // A jump under a condition: over the jump where the condition
+          // fails is to the jump's destination where it holds.
+          Ops[Guard].Inputs[0] = Ops[Guard + 1].Inputs[0];
+          Ops[Guard].Inputs[1] = Ops[Guard - 1].Inputs[0];
+          Ops.pop_back();
+          --Insn.Count;
+          Run.Open = false;
+        } else if (Guard != End) {
+          // Anything else under a condition is two parts: the jump over
+          // it, one byte long, and the rest, which is what runs. Nothing
+          // the rest reads may come from before the jump but registers.
+          llvm::SmallVector<NdVar, 8> Written;
+          bool Changes = false;
+          // A value the rest reads that was made before the jump, as the
+          // address a return under a condition goes to, is made again in
+          // the rest, by the operations that made it, where no register
+          // they read changes in between.
+          llvm::SmallVector<uint32_t, 4> Again;
+          const auto MadeBefore = [&](const NdVar &Var) {
+            llvm::SmallVector<NdVar, 4> Wanted{Var};
+            for (uint32_t I = Guard; I-- != Insn.First && !Wanted.empty();) {
+              const LowOp &Op = Ops[I];
+              const auto *Found = llvm::find_if(Wanted, [&](const NdVar &W) {
+                return Op.Output.isTemp() && W.Offset == Op.Output.Offset;
+              });
+              if (Found == Wanted.end())
+                continue;
+              Wanted.erase(Found);
+              if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::INTRINSIC ||
+                  Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+                return false;
+              for (uint8_t Input = 0; Input < Op.NumInputs; ++Input) {
+                const NdVar &Read = Op.Inputs[Input];
+                if (Read.isTemp())
+                  Wanted.push_back(Read);
+                // A register it reads must still hold that at the jump.
+                if (Read.isReg())
+                  for (uint32_t Later = I + 1; Later <= Guard; ++Later)
+                    if (Ops[Later].Output.isReg() &&
+                        Ops[Later].Output.Offset < Read.Offset + Read.Size &&
+                        Read.Offset <
+                            Ops[Later].Output.Offset + Ops[Later].Output.Size)
+                      return false;
+              }
+              if (!llvm::is_contained(Again, I))
+                Again.push_back(I);
+            }
+            return Wanted.empty();
+          };
+          for (uint32_t I = Guard + 1; I != End; ++I) {
+            const LowOp &Op = Ops[I];
+            for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
+              if (Op.Inputs[Input].isTemp() &&
+                  llvm::none_of(Written, [&](const NdVar &Var) {
+                    return Var.Offset == Op.Inputs[Input].Offset;
+                  })) {
+                if (!MadeBefore(Op.Inputs[Input]))
+                  return Refuse("the instruction at " + hex(Cur) +
+                                " runs under a condition that shares a "
+                                "value with what it does");
+                Written.push_back(Op.Inputs[Input]);
+              }
+            if (Op.Output.isTemp())
+              Written.push_back(Op.Output);
+            // What the conditions after it read is no longer what this
+            // one read.
+            Changes |= Op.Opcode == NdOp::CALL ||
+                       Op.Opcode == NdOp::INDIR_CALL || WritesFlags(Op);
+          }
+          if (!Again.empty()) {
+            llvm::sort(Again);
+            llvm::SmallVector<LowOp, 4> Copies;
+            for (uint32_t I : Again)
+              Copies.push_back(Ops[I]);
+            Ops.insert(Ops.begin() + Guard + 1, Copies.begin(), Copies.end());
+            End += static_cast<uint32_t>(Copies.size());
+            Insn.Count += static_cast<uint32_t>(Copies.size());
+          }
+          // Where the jump over it is taken, by the state of the flags.
+          const std::optional<uint16_t> Skips =
+              flagTable(llvm::ArrayRef<LowOp>(Ops).slice(
+                            Insn.First + 1, Guard - Insn.First - 1),
+                        Ops[Guard].Inputs[1], FlagBegin, FlagEnd);
+          if (Run.Open && Skips && Cur == Run.End &&
+              (*Skips == Run.Skips || *Skips == (AllStates & ~Run.Skips))) {
+            // Its own test goes: everything after the operation that sets
+            // the program counter, up to the jump.
+            for (uint32_t I = Insn.First + 1; I <= Guard; ++I)
+              Ops[I] = LowOp();
+            Join(*Skips == Run.Skips, Changes);
+          } else {
+            ExploredInstruction Rest = Insn;
+            Insn.Size = 1;
+            Insn.Count = Guard + 1 - Insn.First;
+            Insn.Leaves = Transfer::ConditionalJump;
+            Insn.Target = Next;
+            Insn.GuardsNext = true;
+            Follow(Insn);
+            Run.Guard = Instructions.size();
+            Instructions.push_back(Insn);
+            Rest.Address = Cur + 1;
+            Rest.Size = static_cast<uint16_t>(Size - 1);
+            Rest.First = Guard + 1;
+            Ops.emplace_back();
+            Rest.Count = End + 1 - Rest.First;
+            Insn = Rest;
+            Run.Open = Skips && !Changes;
+            Run.Skips = Skips ? *Skips : 0;
+            Run.Last[1] = Instructions.size();
+            Run.Last[0] = NoPart;
+            Run.End = Next;
+          }
+        } else if (Run.Open && Cur == Run.End) {
+          // An instruction that changes registers only where a condition
+          // holds, by choosing between the new value and the old one, does
+          // nothing where it does not hold: it joins a run as one with a
+          // test of its own does.
+          bool Chooses = true, Changes = false;
+          const NdVar *Chooser = nullptr;
+          for (uint32_t I = Insn.First + 1; I != End && Chooses; ++I) {
+            const LowOp &Op = Ops[I];
+            if (Op.Opcode == NdOp::NOP)
+              continue;
+            if (Op.Opcode != NdOp::SELECT) {
+              Chooses = Op.Output.isTemp() && Op.Opcode != NdOp::LOAD &&
+                        Op.Opcode != NdOp::INTRINSIC;
+              continue;
+            }
+            Chooses = Op.Output.isReg() && Op.NumInputs == 3 &&
+                      Op.Inputs[2] == Op.Output &&
+                      (!Chooser || *Chooser == Op.Inputs[0]);
+            Chooser = &Op.Inputs[0];
+            Changes |= WritesFlags(Op);
+          }
+          const std::optional<uint16_t> Runs =
+              Chooses && Chooser
+                  ? flagTable(llvm::ArrayRef<LowOp>(Ops).slice(Insn.First + 1,
+                                                               Insn.Count - 1),
+                              *Chooser, FlagBegin, FlagEnd)
+                  : std::nullopt;
+          if (Runs && ((AllStates & ~*Runs) == Run.Skips || *Runs == Run.Skips))
+            Join(*Runs != Run.Skips, Changes);
+          else if (Chooses && !Chooser)
+            // It changes no register and no memory, as the instruction
+            // that only says which ones after it are conditional: it runs
+            // on either side to no effect.
+            Join(/*Same=*/true, /*Changes=*/false);
+          else
+            Run.Open = false;
+        } else {
+          Run.Open = false;
+        }
+      }
+
+      Classify(Insn, /*Whole=*/true);
+      if (Refused)
+        return;
+      const bool Continues = Follow(Insn);
+      Instructions.push_back(Insn);
+      if (!Continues)
+        break;
+      AfterCall = Insn.Calls;
+      Cur = Next;
+    }
+  }
+  std::sort(Instructions.begin(), Instructions.end(),
+            [](const ExploredInstruction &A, const ExploredInstruction &B) {
+              return A.Address < B.Address;
+            });
+  // Two paths that read the same bytes as different instructions have no
+  // single listing.
+  for (size_t I = 1; I < Instructions.size(); ++I)
+    if (Instructions[I - 1].Address + Instructions[I - 1].Size >
+        Instructions[I].Address)
+      return Refuse("the instructions at " + hex(Instructions[I - 1].Address) +
+                    " and " + hex(Instructions[I].Address) + " overlap");
+}

@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: ad538a02d209b8d6f304ffda57662fc3b1f27235fe91d7f2111d51ece492bff1 -->
+<!-- i18n-source: 6527f533bfd8c080b641ce7f1668b3a4e2f935d01e1aef055f7b4bf51e2f5a02 -->
 
 <div align="center" dir="rtl">
 
@@ -27,6 +27,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 ---
 
 > يعرض GitHub دائمًا `README.md` الإنجليزي في الصفحة الرئيسية للمستودع. استخدم روابط اللغة أعلاه للنسخ المترجمة.
+
+<!-- i18n-section: acceptable-use -->
+
+## الاستخدام المقبول
+
+أصبحت الهندسة العكسية بمساعدة الذكاء الاصطناعي قادرة على إعادة بناء حماية برنامج العميل بتفاصيل تكفي لنشر اختراق يمكن تكراره. وإذا صار هذا المحتوى علنيًا، أصبح الدفاع أصعب على من لا يزال يصون هذه البرامج. حرصًا على منظومة أمن برامج العميل، لا تستخدم NeverD لنشر أساليب أو رمز برمجي أو شروح تكسر هذه الحماية أو تعطّلها أو تدمرها.
+
+عندما يتعلق العمل بالأمن، استخدم NeverD لتحليل البرمجيات الخبيثة فقط. لا تستخدمه لاختراق نظام، أو تعطيل خدمة أو تدميرها، أو سرقة بيانات أو بيانات اعتماد، أو للإضرار بأمن الشبكة على أي نحو آخر. عليك الالتزام بالقوانين المعمول بها وتحمّل عواقب إساءة الاستخدام. لا يتحمّل المؤلفون والمساهمون هذه العواقب.
+
+يُنشر NeverD بموجب [GNU AGPL الإصدار 3](../../LICENSE). يخلي هذا الترخيص الضمان ويحدّ المسؤولية. لا يغيّر هذا التنبيه ذلك الترخيص.
 
 <!-- i18n-section: overview -->
 
@@ -154,6 +164,9 @@ cmake --build build
 ./build/bin/neverd decompile --language=source -o out.rs rust-binary
 ./build/bin/neverd decompile --language=cpp -o out.cpp cpp-binary
 ./build/bin/neverd decompile --language=go --func main.main go-binary
+
+# شيفرة زائفة سريعة للقراءة (أمر مستقل: غير قابلة لإعادة الترجمة)
+./build/bin/neverd fast-decompile -o fast.c binary
 
 # تحويلات اختيارية لدالة أصلية واحدة (يتجاوزها HighC العادي)
 ./build/bin/neverd decompile --func main --symbolic-simplify -o enhanced.c binary

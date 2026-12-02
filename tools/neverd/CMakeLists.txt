@@ -70,6 +70,7 @@ add_neverd_tool(neverd
   cmd/NeverDCmdMarkup.cpp
   cmd/NeverDCmdSearch.cpp
   cmd/NeverDCmdExport.cpp
+  cmd/NeverDCmdFast.cpp
   cmd/NeverDCmdDiff.cpp
   cmd/NeverDCmdLineage.cpp
   cmd/NeverDCmdPipeline.cpp

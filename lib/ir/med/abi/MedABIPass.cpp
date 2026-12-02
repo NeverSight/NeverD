@@ -1424,6 +1424,28 @@ void recoverCallAbi(
     }
     return SawLeftover;
   };
+  // Whether some way into a call brings in \p V only what an earlier call
+  // left in register \p Reg.  A way that brings in a value no definition
+  // here names (an exceptional entry, an ambiguous one) shows nothing.
+  auto leftGarbageOnSomeWay = [&](const MedVar &V, uint64_t Reg) {
+    std::vector<MedVar> Work{V};
+    std::set<std::tuple<int, int, int, uint64_t>> Seen;
+    while (!Work.empty()) {
+      const MedVar Value = Work.back();
+      Work.pop_back();
+      if (!Seen.emplace(static_cast<int>(Value.Kind), Value.Id, Value.SSAVer,
+                        Value.RegOff)
+               .second)
+        continue;
+      if (callLeftovers().containsForRegister(Value, Reg))
+        return true;
+      const auto Site = DefSites.find(Value);
+      if (!Site.Ambiguous && Site.Phi && !Site.Phi->ExceptionalEntry)
+        for (const auto &[Pred, Arm] : Site.Phi->Args)
+          Work.push_back(Arm);
+    }
+    return false;
+  };
   size_t VirtualReceiverWork = limits::ir::kMedABIVirtualReceiverWorkBudget;
   auto lookupDefinition = [&](const MedVar &V) { return Definitions.find(V); };
   // A value in an FP/vector register, or its low scalar: `movsd [rsp], xmm9`
@@ -4333,15 +4355,25 @@ void recoverCallAbi(
           const bool LeftByCall = callLeftovers().containsForRegister(
               Argument, IntParamRegs[IntPartSlots[I]]);
           // A compiler sets each argument of a call on every way to it, so a
-          // direct callee nothing describes reads no register that each way
+          // direct callee nothing describes reads no register that every way
           // into the call leaves holding only what an earlier call left
-          // there or what no parameter brought in.
+          // there or what no parameter brought in.  A write on any way keeps
+          // a later register, since one call instruction can serve calls of
+          // different arity (cross-jumped `printf("%d", x)` and
+          // `printf("hi")`).  Not the first: a callee that takes an argument
+          // takes its first on every call, a variadic one its first named
+          // parameter, so where some way leaves only a leftover there the
+          // call takes none (gawk's `mpfr_set_erangeflag` after a branch only
+          // one side of which sets RDI, with a call on the other).
+          const uint64_t Register = IntParamRegs[IntPartSlots[I]];
           const bool LeftOnlyGarbage =
               !LeftByCall && !CI.IsIndirect && CalleeRegArgs < 0 &&
               TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
               !CI.ArgumentsInCalleeRegisterOrder && !UseExternalArity &&
               !UseVariableArity && !IntegerSummary && !HeaderVariadic &&
-              leftOnlyGarbage(Argument, IntParamRegs[IntPartSlots[I]]);
+              (leftOnlyGarbage(Argument, Register) ||
+               (IntPartSlots[I] == 0 &&
+                leftGarbageOnSomeWay(Argument, Register)));
           // An unresolved SysV call has no proof that it consumes a slot
           // supplied only on some edges. Keep it in its machine position
           // until here so later scratch writes cannot slide into its place.
@@ -4425,6 +4457,7 @@ void recoverCallAbi(
               if (IntPart[J].Kind == MedVar::Param &&
                   !PromotedBefore.count(IntPart[J].RegOff))
                 PromoteParams.erase(IntPart[J].RegOff);
+            CI.LeftoverRegisterArgIdx = IntPartSlots[I];
             IntPart.resize(I);
             StackPart.clear();
             StackPartOffsets.clear();

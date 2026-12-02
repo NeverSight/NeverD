@@ -17,6 +17,7 @@
 
 #include "neverd/ir/low/CFGBuilder.h"
 
+#include "MachO/DarwinThreadLocalCalls.h"
 #include "PrologueStackAllocation.h"
 #include "X86/FrameEffects.h"
 #include "X86/RegistrationSEHControl.h"
@@ -2372,6 +2373,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
     }
   canonicalizePrologueStackAllocation(Img, Func);
   canonicalizeStackClashProbeLoops(Img, Func);
+  liftDarwinThreadLocalCalls(Img, Func);
   return Func;
 }
 
@@ -2940,6 +2942,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
         rewriteGetPcThunkCall(Img, Rec, Next);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGoInlinedRoutineCall(Img, Rec, Next);
+      if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
+        rewriteMachineOutlinedCall(Img, Rec, Next);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteOwnInteriorCall(Img, Rec, Next);
       rewriteOwnInteriorReturn(Img, Rec);

@@ -30,6 +30,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/BinaryFormat/MachO.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/FileSystem.h"
@@ -45,6 +46,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -4816,6 +4818,655 @@ TEST(SysVCallContract, AVariadicCallPassesTheRegistersItLoads) {
   EXPECT_EQ(Stack.find("0.0"), std::string::npos) << Source;
 }
 
+TEST(SysVCallContract, AnIndirectCallsPairReadPastItsBlockIsItsResult) {
+  // equalnames calls a->name() and b->name() through their objects, each
+  // returning a slice in RAX:RDX, compares the lengths and, in the block the
+  // branch leads to, passes the second slice's RDX to same: that is the
+  // second call's result, not what it clobbered.
+  constexpr va_t Same = Text, EqualNames = Text + 0x10;
+  const std::vector<uint8_t> Code = {
+      0x8B, 0x07, // same: mov eax,DWORD PTR [rdi]
+      0x2B, 0x06, // sub eax,DWORD PTR [rsi]
+      0xC3,       // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x41, 0x54,                   // equalnames: push r12
+      0x41, 0x56,                   // push r14
+      0x41, 0x57,                   // push r15
+      0x49, 0x89, 0xF4,             // mov r12,rsi
+      0xFF, 0x17,                   // call [rdi]
+      0x49, 0x89, 0xC6,             // mov r14,rax
+      0x49, 0x89, 0xD7,             // mov r15,rdx
+      0x4C, 0x89, 0xE7,             // mov rdi,r12
+      0x41, 0xFF, 0x14, 0x24,       // call [r12]
+      0x4C, 0x39, 0xF0,             // cmp rax,r14
+      0x75, 0x15,                   // jne 42 <equalnames+0x32>
+      0x4C, 0x89, 0xFF,             // mov rdi,r15
+      0x48, 0x89, 0xD6,             // mov rsi,rdx
+      0x4C, 0x89, 0xF2,             // mov rdx,r14
+      0xE8, 0xC5, 0xFF, 0xFF, 0xFF, // call same
+      0x41, 0x5F,                   // pop r15
+      0x41, 0x5E,                   // pop r14
+      0x41, 0x5C,                   // pop r12
+      0xC3,                         // ret
+      0x31, 0xC0,                   // xor eax,eax
+      0x41, 0x5F,                   // pop r15
+      0x41, 0x5E,                   // pop r14
+      0x41, 0x5C,                   // pop r12
+      0xC3                          // ret
+  };
+  const BinaryImage Img =
+      makeImportImage(Code, {{Same, "same"}, {EqualNames, "equalnames"}}, {});
+  const std::string Source = liftEntries(Img, {Same, EqualNames});
+  const std::string Body = body(Source, "equalnames");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("same("), std::string::npos) << Source;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, AVectorLaneMergedPastACallIsNoFieldOfIt) {
+  // spread calls count, which returns calloc's pointer in RAX and, through
+  // the import call, leaves XMM0 unknown; in the block the pointer's test
+  // leads to, spread merges a word into XMM0's low lane with pinsrw, as
+  // sqlite3EndTable does after sqlite3ResultSetOfSelect: XMM0's other lanes
+  // are read, but they are no second field of count's result.
+  constexpr va_t Count = Text, Spread = Text + 0x20, Calloc = Text + 0x40;
+  const std::vector<uint8_t> Code = {
+      0x53,                         // count: push rbx
+      0xBF, 0x01, 0x00, 0x00, 0x00, // mov edi,0x1
+      0xBE, 0x68, 0x00, 0x00, 0x00, // mov esi,0x68
+      0xE8, 0x30, 0x00, 0x00, 0x00, // call calloc_stub
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                               // spread: push rbx
+      0x48, 0x89, 0xF3,                   // mov rbx,rsi
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF,       // call count
+      0x48, 0x85, 0xC0,                   // test rax,rax
+      0x74, 0x0F,                         // je spread+0x1d
+      0x66, 0x0F, 0xC4, 0x40, 0x06, 0x00, // pinsrw xmm0,WORD PTR [rax+0x6],0x0
+      0xF2, 0x0F, 0x70, 0xC0, 0x00,       // pshuflw xmm0,xmm0,0x0
+      0x66, 0x0F, 0x7E, 0x03,             // movd DWORD PTR [rbx],xmm0
+      0x5B,                               // pop rbx
+      0xC3,                               // ret
+      0xCC,                               // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC // calloc_stub: padding
+  };
+  const BinaryImage Img = makeImportImage(
+      Code, {{Count, "count"}, {Spread, "spread"}}, {{Calloc, "calloc"}});
+  const std::string Source = liftEntries(Img, {Count, Spread});
+  const std::string Body = body(Source, "count");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_EQ(Body.substr(0, Body.find('{')).find("nd_record"), std::string::npos)
+      << Source;
+  EXPECT_EQ(Source.find("cannot recover"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, AFieldReadPastItsBlockReachesTheLoopThatWalksIt) {
+  // walk calls pair, tests the length it returns in the call's block and
+  // reads the pointer a block later, where the loop that walks it begins: the
+  // loop's join takes the pointer the call returned there, no unknown value.
+  constexpr va_t Pair = Text, Walk = Text + 0x10;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x89, 0xF8,                                     // pair: mov rax,rdi
+      0x48, 0x89, 0xF2,                                     // mov rdx,rsi
+      0xC3,                                                 // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                                 // walk: push rbx
+      0xE8, 0xEA, 0xFF, 0xFF, 0xFF,                         // call pair
+      0x31, 0xC9,                                           // xor ecx,ecx
+      0x48, 0x85, 0xD2,                                     // test rdx,rdx
+      0x74, 0x10,                                           // je walk+0x1d
+      0x48, 0x01, 0xC2,                                     // add rdx,rax
+      0x0F, 0xB6, 0x30, // movzx esi,BYTE PTR [rax]
+      0x01, 0xF1,       // add ecx,esi
+      0x48, 0xFF, 0xC0, // inc rax
+      0x48, 0x39, 0xD0, // cmp rax,rdx
+      0x75, 0xF3,       // jne walk+0x10
+      0x89, 0xC8,       // mov eax,ecx
+      0x5B,             // pop rbx
+      0xC3              // ret
+  };
+  const BinaryImage Img =
+      makeImportImage(Code, {{Pair, "pair"}, {Walk, "walk"}}, {});
+  const std::string Source = liftEntries(Img, {Pair, Walk});
+  const std::string Body = body(Source, "walk");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, AnAlignmentPushPastACallIsNoFieldOfIt) {
+  // report calls bucket, which returns an index in EAX and leaves the size it
+  // rounded in RDX, and where it reports, pushes RDX to align the stack above
+  // printf's stack argument, as gawk does past its bucket search: the push
+  // stores whatever RDX holds and reads no second field of bucket's result.
+  constexpr va_t Bucket = Text, Report = Text + 0x20, Printf = Text + 0x70;
+  const std::vector<uint8_t> Code = {
+      0x48, 0x8D, 0x57, 0x07, // bucket: lea rdx,[rdi+0x7]
+      0x48, 0xC1, 0xEA, 0x03, // shr rdx,0x3
+      0x89, 0xD0,             // mov eax,edx
+      0x83, 0xE0, 0x0F,       // and eax,0xf
+      0xC3,                   // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                           // report: push rbx
+      0x48, 0x89, 0xF3,                               // mov rbx,rsi
+      0xE8, 0xD7, 0xFF, 0xFF, 0xFF,                   // call bucket
+      0x85, 0xDB,                                     // test ebx,ebx
+      0x74, 0x2D,                                     // je report+0x3a
+      0x52,                                           // push rdx
+      0x50,                                           // push rax
+      0xBF, 0x00, 0x11, 0x40, 0x00,                   // mov edi,0x401100
+      0xBE, 0x01, 0x00, 0x00, 0x00,                   // mov esi,0x1
+      0xBA, 0x02, 0x00, 0x00, 0x00,                   // mov edx,0x2
+      0xB9, 0x03, 0x00, 0x00, 0x00,                   // mov ecx,0x3
+      0x41, 0xB8, 0x04, 0x00, 0x00, 0x00,             // mov r8d,0x4
+      0x41, 0xB9, 0x05, 0x00, 0x00, 0x00,             // mov r9d,0x5
+      0x31, 0xC0,                                     // xor eax,eax
+      0xE8, 0x1A, 0x00, 0x00, 0x00,                   // call printf_stub
+      0x48, 0x83, 0xC4, 0x10,                         // add rsp,0x10
+      0x5B,                                           // pop rbx
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC // printf_stub: padding
+  };
+  const BinaryImage Img = makeImportImage(
+      Code, {{Bucket, "bucket"}, {Report, "report"}}, {{Printf, "printf"}});
+  const std::string Source = liftEntries(Img, {Bucket, Report});
+  const std::string Body = body(Source, "bucket");
+  ASSERT_FALSE(Body.empty()) << Source;
+  const std::string Signature = Body.substr(0, Body.find('{'));
+  EXPECT_EQ(Signature.find("nd_record"), std::string::npos) << Source;
+  EXPECT_EQ(Signature.find("__int128"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, ANoneThatLeavesRDXIsReadOnlyPastItsTest) {
+  // optslice returns an Option<&[u8]>: (p + 8, *p), or None where *p is 0,
+  // which sets RAX to zero and leaves RDX as it came.  uses, uses2 and uses3
+  // read the slice's length only past `test rax, rax` (uses2 joins the
+  // length with None's zero pointer, and RDX with a zero nothing reads;
+  // uses3 joins RDX, from the edge where the pointer is set, with a zero), so
+  // no caller reads what None leaves in RDX, and None returns zero there.
+  // Where bad returns the length untested, swapped returns it where the
+  // pointer is null (a join takes it from that edge), late reads it past the
+  // join of both edges, taken hands optslice's address on, fwd returns the
+  // pair on to
+  // fwduse, which stores both halves, code no function holds (hidden) calls
+  // optslice, or data, an export another module binds to or the image's
+  // entry holds its address, a read of it may follow, and optslice keeps no
+  // value there.
+  constexpr va_t Start = Text, Hidden = Text + 0x01, OptSlice = Text + 0x10,
+                 Uses = Text + 0x30, Bad = Text + 0x50, Taken = Text + 0x70,
+                 Fwd = Text + 0x80, FwdUse = Text + 0x90, Uses2 = Text + 0xB0,
+                 Uses3 = Text + 0xD0, Swapped = Text + 0xF0,
+                 Late = Text + 0x110;
+  const std::vector<uint8_t> Code = {
+      0xC3,                         // start: ret
+      0x48, 0x89, 0xF7,             // hidden: mov rdi,rsi
+      0xE8, 0x07, 0x00, 0x00, 0x00, // call optslice
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC,             // padding
+      0x48, 0x8B, 0x0F,             // optslice: mov rcx,[rdi]
+      0x48, 0x85, 0xC9,             // test rcx,rcx
+      0x74, 0x08,                   // je optslice+0x10
+      0x48, 0x8D, 0x47, 0x08,       // lea rax,[rdi+0x8]
+      0x48, 0x89, 0xCA,             // mov rdx,rcx
+      0xC3,                         // ret
+      0x31, 0xC0,                   // xor eax,eax
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x53,                         // uses: push rbx
+      0xE8, 0xDA, 0xFF, 0xFF, 0xFF, // call optslice
+      0x48, 0x85, 0xC0,             // test rax,rax
+      0x74, 0x05,                   // je uses+0x10
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0x31, 0xC0,                   // xor eax,eax
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x53,                         // bad: push rbx
+      0xE8, 0xBA, 0xFF, 0xFF, 0xFF, // call optslice
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x8D, 0x05, 0x99, 0xFF, 0xFF, 0xFF,             // taken: lea
+                                                // rax,[rip+0xffffffffffffff99]
+                                                // # 10 <optslice>
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                           // fwd: push rbx
+      0xE8, 0x8A, 0xFF, 0xFF, 0xFF,                   // call optslice
+      0x5B,                                           // pop rbx
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                           // fwduse: push rbx
+      0x48, 0x89, 0xFB,                               // mov rbx,rdi
+      0xE8, 0xE7, 0xFF, 0xFF, 0xFF,                   // call fwd
+      0x48, 0x89, 0x03,                               // mov [rbx],rax
+      0x48, 0x89, 0x53, 0x08,                         // mov [rbx+0x8],rdx
+      0x5B,                                           // pop rbx
+      0xC3,                                           // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC,                   // padding
+      0x53,                         // uses2: push rbx
+      0xE8, 0x5A, 0xFF, 0xFF, 0xFF, // call optslice
+      0x48, 0x85, 0xC0,             // test rax,rax
+      0x74, 0x05,                   // je uses2+0x10
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0xEB, 0x02,                   // jmp uses2+0x12
+      0x31, 0xD2,                   // xor edx,edx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x53,                         // uses3: push rbx
+      0xE8, 0x3A, 0xFF, 0xFF, 0xFF, // call optslice
+      0x48, 0x85, 0xC0,             // test rax,rax
+      0x75, 0x02,                   // jne dd <uses3+0xd>
+      0x31, 0xD2,                   // xor edx,edx
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC,                   // padding
+      0x53,                         // swapped: push rbx
+      0xE8, 0x1A, 0xFF, 0xFF, 0xFF, // call optslice
+      0x48, 0x89, 0xD1,             // mov rcx,rdx
+      0x48, 0x85, 0xC0,             // test rax,rax
+      0x74, 0x02,                   // je swapped+0x10
+      0x31, 0xC9,                   // xor ecx,ecx
+      0x48, 0x89, 0xC8,             // mov rax,rcx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x53,                         // late: push rbx
+      0xE8, 0xFA, 0xFE, 0xFF, 0xFF, // call optslice
+      0x48, 0x85, 0xC0,             // test rax,rax
+      0x74, 0x01,                   // je late+0xc
+      0x90,                         // nop
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0x5B,                         // pop rbx
+      0xC3                          // ret
+  };
+  using Functions = std::vector<std::pair<va_t, const char *>>;
+  enum class Escape { None, Data, Bytes, Export, StaticSymbol, Entry };
+  // The C of a run over all the functions of an image that holds the code
+  // of start, optslice and the uses functions, \p Named's, and that of
+  // \p Unnamed, which no symbol names, where \p How hands optslice's address
+  // out, by HighC or the LLVM route, or the reason the run fails.
+  const auto Whole = [&](Functions Named, std::vector<va_t> Unnamed = {},
+                         Escape How = Escape::None, bool LLVM = false) {
+    Named.insert(Named.begin(), {{Start, "start"},
+                                 {OptSlice, "optslice"},
+                                 {Uses, "uses"},
+                                 {Uses2, "uses2"},
+                                 {Uses3, "uses3"}});
+    const std::vector<va_t> Entries = {Start, Hidden, OptSlice, Uses,
+                                       Bad,   Taken,  Fwd,      FwdUse,
+                                       Uses2, Uses3,  Swapped,  Late};
+    std::vector<uint8_t> Bytes(Code.size(), 0xCC);
+    for (size_t I = 0; I < Entries.size(); ++I) {
+      const auto Names = [&](const std::pair<va_t, const char *> &Function) {
+        return Function.first == Entries[I];
+      };
+      if (!llvm::is_contained(Unnamed, Entries[I]) &&
+          llvm::none_of(Named, Names))
+        continue;
+      const size_t From = Entries[I] - Text;
+      const size_t To =
+          I + 1 < Entries.size() ? Entries[I + 1] - Text : Code.size();
+      std::copy(Code.begin() + From, Code.begin() + To, Bytes.begin() + From);
+    }
+    BinaryImage Img = makeImportImage(Bytes, Named, {});
+    if (How == Escape::Data || How == Escape::Bytes) {
+      // An image at its link-time addresses needs no relocation there; in
+      // one a loader moves, the bytes are no pointer without one (a
+      // relocation's own addend).
+      Img.LoadsAtLinkAddress = How == Escape::Data;
+      Segment Data;
+      Data.Name = ".data";
+      Data.VA = 0x404000;
+      for (unsigned Byte = 0; Byte < 8; ++Byte)
+        Data.Data.push_back(static_cast<uint8_t>(OptSlice >> (8 * Byte)));
+      Data.Size = Data.FileSz = Data.Data.size();
+      Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      Img.Segments.push_back(std::move(Data));
+    }
+    if (How == Escape::Export || How == Escape::StaticSymbol)
+      Img.Exports.push_back(
+          {"optslice", 0, OptSlice, How == Escape::StaticSymbol});
+    if (How == Escape::Entry)
+      Img.Entry = OptSlice;
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = Opts.SourceProjection = LLVM;
+    std::string Source;
+    try {
+      auto Result = Pipeline().run(Img, Ctx, Opts);
+      if (!Result.Success)
+        return Result.Error;
+      llvm::raw_string_ostream OS(Source);
+      CEmitterOptions Options;
+      Options.TheArch = Img.Arch;
+      Options.Format = Img.Format;
+      Options.Image = &Img;
+      EXPECT_TRUE(LLVM ? Result.LlvmModule &&
+                             LLVMCEmitter().emit(*Result.LlvmModule, OS,
+                                                 Options, nullptr, &Img)
+                       : HighCEmitter().emit(Result.HighFuncs, OS, Options));
+    } catch (const std::exception &Error) {
+      return std::string(Error.what());
+    }
+    return Source;
+  };
+  const auto Refused = [](const std::string &Source) {
+    return Source.find("cannot recover the high register") != std::string::npos;
+  };
+  const std::string Kept = Whole({});
+  ASSERT_FALSE(body(Kept, "optslice").empty()) << Kept;
+  EXPECT_EQ(body(Kept, "uses").find("__builtin_trap"), std::string::npos)
+      << Kept;
+  EXPECT_EQ(body(Kept, "uses2").find("__builtin_trap"), std::string::npos)
+      << Kept;
+  for (const Functions &Readers :
+       {Functions{{Bad, "bad"}}, Functions{{Swapped, "swapped"}},
+        Functions{{Late, "late"}}, Functions{{Taken, "taken"}},
+        Functions{{Fwd, "fwd"}, {FwdUse, "fwduse"}}}) {
+    SCOPED_TRACE(Readers.front().second);
+    const std::string Source = Whole(Readers);
+    EXPECT_TRUE(Refused(Source)) << Source;
+  }
+  const std::string Unconverted = Whole({}, {Hidden});
+  EXPECT_TRUE(Refused(Unconverted)) << Unconverted;
+  for (const Escape How : {Escape::Data, Escape::Export, Escape::Entry}) {
+    SCOPED_TRACE(static_cast<int>(How));
+    const std::string Source = Whole({}, {}, How);
+    EXPECT_TRUE(Refused(Source)) << Source;
+  }
+  // A global only the static symbol table names is no export others call,
+  // nor are an address's bytes a pointer in an image a loader moves.
+  for (const Escape How : {Escape::StaticSymbol, Escape::Bytes}) {
+    SCOPED_TRACE(static_cast<int>(How));
+    const std::string Source = Whole({}, {}, How);
+    EXPECT_FALSE(body(Source, "optslice").empty()) << Source;
+  }
+  // The LLVM route gives the half zero on the same terms, and elsewhere
+  // marks it as no recovered value.
+  const std::string Lifted = Whole({}, {}, Escape::None, /*LLVM=*/true);
+  const std::string LiftedBody = body(Lifted, "optslice");
+  ASSERT_FALSE(LiftedBody.empty()) << Lifted;
+  EXPECT_EQ(LiftedBody.find("__builtin_trap"), std::string::npos) << Lifted;
+  const std::string LiftedBad = Whole({{Bad, "bad"}}, {}, Escape::None, true);
+  EXPECT_NE(body(LiftedBad, "optslice").find("__builtin_trap"),
+            std::string::npos)
+      << LiftedBad;
+}
+
+TEST(SysVCallContract, ANoneJoinedWithTheSliceIsReadOnlyPastItsTest) {
+  // optjoin returns an Option<&[u8]> through one ret: (p + 8, *p), or None,
+  // whose path sets RAX to zero and leaves RDX as it came.  usesj reads the
+  // length only past `test rax, rax`, so RDX on None's path is zero rather
+  // than an unknown value; where badj reads it untested, it stays unknown.
+  // optodd and opttwo leave RDX on two paths, which give RAX zero and p, or
+  // zero and one, so a caller testing RAX still reads it on one of them.
+  constexpr va_t Start = Text, OptJoin = Text + 0x10, UsesJ = Text + 0x30,
+                 BadJ = Text + 0x50, OptOdd = Text + 0x70,
+                 UsesOdd = Text + 0x90, OptTwo = Text + 0xB0,
+                 UsesTwo = Text + 0xD0;
+  const std::vector<uint8_t> Code = {
+      0xC3, // start: ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x8B, 0x0F,       // optjoin: mov rcx,[rdi]
+      0x31, 0xC0,             // xor eax,eax
+      0x48, 0x85, 0xC9,       // test rcx,rcx
+      0x74, 0x07,             // je optjoin+0x11
+      0x48, 0x8D, 0x47, 0x08, // lea rax,[rdi+0x8]
+      0x48, 0x89, 0xCA,       // mov rdx,rcx
+      0xC3,                   // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC,             // padding
+      0x53,                         // usesj: push rbx
+      0xE8, 0xDA, 0xFF, 0xFF, 0xFF, // call optjoin
+      0x48, 0x85, 0xC0,             // test rax,rax
+      0x74, 0x05,                   // je usesj+0x10
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0x31, 0xC0,                   // xor eax,eax
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC,                         // padding
+      0x53,                         // badj: push rbx
+      0xE8, 0xBA, 0xFF, 0xFF, 0xFF, // call optjoin
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x8B, 0x0F,             // optodd: mov rcx,[rdi]
+      0x31, 0xC0,                   // xor eax,eax
+      0x48, 0x85, 0xC9,             // test rcx,rcx
+      0x74, 0x10,                   // je optodd+0x1a
+      0x48, 0x89, 0xF8,             // mov rax,rdi
+      0x48, 0x83, 0xF9, 0x01,       // cmp rcx,0x1
+      0x74, 0x07,                   // je optodd+0x1a
+      0x48, 0x8D, 0x47, 0x08,       // lea rax,[rdi+0x8]
+      0x48, 0x89, 0xCA,             // mov rdx,rcx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                         // usesodd: push rbx
+      0xE8, 0xDA, 0xFF, 0xFF, 0xFF, // call optodd
+      0x48, 0x85, 0xC0,             // test rax,rax
+      0x74, 0x03,                   // je usesodd+0xe
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x8B, 0x0F,             // opttwo: mov rcx,[rdi]
+      0x31, 0xC0,                   // xor eax,eax
+      0x48, 0x85, 0xC9,             // test rcx,rcx
+      0x74, 0x12,                   // je opttwo+0x1c
+      0xB8, 0x01, 0x00, 0x00, 0x00, // mov eax,0x1
+      0x48, 0x83, 0xF9, 0x01,       // cmp rcx,0x1
+      0x74, 0x07,                   // je opttwo+0x1c
+      0x48, 0x8D, 0x47, 0x08,       // lea rax,[rdi+0x8]
+      0x48, 0x89, 0xCA,             // mov rdx,rcx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC,             // padding
+      0x53,                         // usestwo: push rbx
+      0xE8, 0xDA, 0xFF, 0xFF, 0xFF, // call opttwo
+      0x48, 0x85, 0xC0,             // test rax,rax
+      0x74, 0x03,                   // je usestwo+0xe
+      0x48, 0x89, 0xD0,             // mov rax,rdx
+      0x5B,                         // pop rbx
+      0xC3                          // ret
+  };
+  const auto Whole = [&](std::vector<std::pair<va_t, const char *>> Named) {
+    Named.insert(Named.begin(),
+                 {{Start, "start"}, {OptJoin, "optjoin"}, {UsesJ, "usesj"}});
+    std::vector<uint8_t> Bytes = Code;
+    for (const va_t Extra : {BadJ, OptOdd, UsesOdd, OptTwo, UsesTwo})
+      if (llvm::none_of(Named, [&](const std::pair<va_t, const char *> &F) {
+            return F.first == Extra;
+          }))
+        std::fill(Bytes.begin() + (Extra - Text),
+                  Bytes.begin() +
+                      std::min<size_t>(Extra - Text + 0x20, Bytes.size()),
+                  0xCC);
+    const BinaryImage Img = makeImportImage(Bytes, Named, {});
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    std::string Source;
+    try {
+      auto Result = Pipeline().run(Img, Ctx, Opts);
+      if (!Result.Success)
+        return Result.Error;
+      llvm::raw_string_ostream OS(Source);
+      CEmitterOptions Options;
+      Options.TheArch = Img.Arch;
+      Options.Format = Img.Format;
+      Options.Image = &Img;
+      EXPECT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
+    } catch (const std::exception &Error) {
+      return std::string(Error.what());
+    }
+    return Source;
+  };
+  const std::string Kept = Whole({});
+  const std::string Body = body(Kept, "optjoin");
+  ASSERT_FALSE(Body.empty()) << Kept;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Kept;
+  EXPECT_EQ(body(Kept, "usesj").find("__builtin_trap"), std::string::npos)
+      << Kept;
+  const std::string Read = Whole({{BadJ, "badj"}});
+  EXPECT_NE(body(Read, "optjoin").find("__builtin_trap"), std::string::npos)
+      << Read;
+  for (const auto &[Callee, Caller] :
+       {std::pair{std::pair{OptOdd, "optodd"}, std::pair{UsesOdd, "usesodd"}},
+        std::pair{std::pair{OptTwo, "opttwo"},
+                  std::pair{UsesTwo, "usestwo"}}}) {
+    SCOPED_TRACE(Callee.second);
+    const std::string Source = Whole({Callee, Caller});
+    EXPECT_NE(body(Source, Callee.second).find("__builtin_trap"),
+              std::string::npos)
+        << Source;
+  }
+}
+
+TEST(SysVCallContract, AFlagTestedByABitOrAHalfACallLeftIsUnread) {
+  // optbyte returns an Option<u8> as an AL flag and a DL value, and leaves
+  // RDX as it came where p is null; usebyte reads DL only past `test al, 1`.
+  // grow returns Ok as RAX -1 with RDX as inner left it, and usegrow reads
+  // RDX only where RAX is not -1.  Neither unknown half is read, and each is
+  // zero; where badbyte reads DL with the flag clear, optbyte's stays unknown.
+  constexpr va_t Start = Text, OptByte = Text + 0x10, UseByte = Text + 0x30,
+                 BadByte = Text + 0x50, Grow = Text + 0x70, Inner = Text + 0xA0,
+                 UseGrow = Text + 0xB0;
+  const std::vector<uint8_t> Code = {
+      0xC3, // start: ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC,             // padding
+      0x48, 0x85, 0xFF,                         // optbyte: test rdi,rdi
+      0x74, 0x0E,                               // je optbyte+0x13
+      0x48, 0x8B, 0x17,                         // mov rdx,QWORD PTR [rdi]
+      0x48, 0x81, 0xFA, 0x00, 0x01, 0x00, 0x00, // cmp rdx,0x100
+      0x0F, 0x92, 0xC0,                         // setb al
+      0xC3,                                     // ret
+      0x31, 0xC0,                               // xor eax,eax
+      0xC3,                                     // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                         // usebyte: push rbx
+      0xE8, 0xDA, 0xFF, 0xFF, 0xFF, // call optbyte
+      0xA8, 0x01,                   // test al,0x1
+      0x74, 0x05,                   // je usebyte+0xf
+      0x0F, 0xB6, 0xC2,             // movzx eax,dl
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xB8, 0xFF, 0x00, 0x00, 0x00, // mov eax,0xff
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                         // badbyte: push rbx
+      0xE8, 0xBA, 0xFF, 0xFF, 0xFF, // call optbyte
+      0xA8, 0x01,                   // test al,0x1
+      0x75, 0x05,                   // jne badbyte+0xf
+      0x0F, 0xB6, 0xC2,             // movzx eax,dl
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xB8, 0xFF, 0x00, 0x00, 0x00, // mov eax,0xff
+      0x5B,                         // pop rbx
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                     // grow: push rbx
+      0x48, 0x89, 0xFB,                         // mov rbx,rdi
+      0xE8, 0x27, 0x00, 0x00, 0x00,             // call inner
+      0x80, 0x3B, 0x00,                         // cmp BYTE PTR [rbx],0x0
+      0x74, 0x0A,                               // je grow+0x18
+      0x48, 0x8B, 0x43, 0x08,                   // mov rax,QWORD PTR [rbx+0x8]
+      0x48, 0x8B, 0x53, 0x10,                   // mov rdx,QWORD PTR [rbx+0x10]
+      0x5B,                                     // pop rbx
+      0xC3,                                     // ret
+      0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, // mov rax,0xffffffffffffffff
+      0x5B,                                     // pop rbx
+      0xC3,                                     // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x48, 0x8D, 0x14, 0x7F,       // inner: lea rdx,[rdi+rdi*2]
+      0x88, 0x17,                   // mov BYTE PTR [rdi],dl
+      0xC3,                         // ret
+      0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, // padding
+      0x53,                                                 // usegrow: push rbx
+      0xE8, 0xBA, 0xFF, 0xFF, 0xFF,                         // call grow
+      0x48, 0x83, 0xF8, 0xFF, // cmp rax,0xffffffffffffffff
+      0x74, 0x05,             // je usegrow+0x11
+      0x48, 0x89, 0xD0,       // mov rax,rdx
+      0x5B,                   // pop rbx
+      0xC3,                   // ret
+      0x31, 0xC0,             // xor eax,eax
+      0x5B,                   // pop rbx
+      0xC3                    // ret
+  };
+  const auto Whole = [&](std::vector<std::pair<va_t, const char *>> Named) {
+    Named.insert(Named.begin(), {{Start, "start"},
+                                 {OptByte, "optbyte"},
+                                 {UseByte, "usebyte"},
+                                 {Grow, "grow"},
+                                 {Inner, "inner"},
+                                 {UseGrow, "usegrow"}});
+    std::vector<uint8_t> Bytes = Code;
+    if (llvm::none_of(Named, [&](const std::pair<va_t, const char *> &F) {
+          return F.first == BadByte;
+        }))
+      std::fill(Bytes.begin() + (BadByte - Text), Bytes.begin() + (Grow - Text),
+                0xCC);
+    const BinaryImage Img = makeImportImage(Bytes, Named, {});
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    std::string Source;
+    try {
+      auto Result = Pipeline().run(Img, Ctx, Opts);
+      if (!Result.Success)
+        return Result.Error;
+      llvm::raw_string_ostream OS(Source);
+      CEmitterOptions Options;
+      Options.TheArch = Img.Arch;
+      Options.Format = Img.Format;
+      Options.Image = &Img;
+      EXPECT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
+    } catch (const std::exception &Error) {
+      return std::string(Error.what());
+    }
+    return Source;
+  };
+  const std::string Kept = Whole({});
+  for (const char *Name : {"optbyte", "usebyte", "grow", "usegrow"}) {
+    SCOPED_TRACE(Name);
+    const std::string Body = body(Kept, Name);
+    ASSERT_FALSE(Body.empty()) << Kept;
+    EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Kept;
+  }
+  const std::string Read = Whole({{BadByte, "badbyte"}});
+  EXPECT_TRUE(Read.find("cannot recover") != std::string::npos ||
+              body(Read, "optbyte").find("__builtin_trap") != std::string::npos)
+      << Read;
+}
+
 TEST(SysVCallContract, ACallAfterAPairEndsTheReadsOfWhatItClobbers) {
   // handsback passes pairof's RAX:RDX pair to takes2 and returns takes2's
   // RAX from another block; afterlen calls malloc in a later block and then
@@ -5498,6 +6149,324 @@ TEST(SysVCallContract, FourStoredArgumentsAreNoContextSave) {
   const std::string Source = liftEntries(Img, {Text});
   EXPECT_EQ(Source.find("%%r10"), std::string::npos) << Source;
   EXPECT_NE(Source.find("__builtin_trap"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps) {
+  // current_id(_, bias) returns *ID + bias for a thread-local variable ID:
+  // `mov rcx, rsi; lea rdi, [desc]; call [rdi]; mov rax, [rax]; add rax, rcx;
+  // ret`.  The descriptor's thunk, which dyld points at tlv_get_addr, returns
+  // the variable's address and keeps RCX.  Each other variant changes one
+  // fact that makes the call such a thunk's.
+  constexpr va_t Vars = 0x600000;
+  constexpr va_t Other = Vars + 24;
+  constexpr va_t Consume = Vars + 48;
+  constexpr va_t Clear = Text + 0x40;
+  constexpr va_t PassId = Text + 0x48;
+  enum class Variant {
+    Kept,
+    RegularSection,
+    OtherImport,
+    KeyField,
+    OtherDescriptor,
+    CallBetween,
+    TailJump
+  };
+  const auto Decompile = [&](Variant V, bool LLVM = false) {
+    std::vector<uint8_t> Code(0x80, 0xCC);
+    std::vector<uint8_t> Body = {0x48, 0x89, 0xF1}; // mov rcx, rsi
+    const auto Lea = [&](uint8_t ModRM, va_t Target) {
+      Body.insert(Body.end(), {0x48, 0x8D, ModRM}); // lea r, [rip+disp32]
+      for (uint8_t B : rel32(Text + Body.size() + 4, Target))
+        Body.push_back(B);
+    };
+    if (V == Variant::OtherDescriptor) {
+      Lea(0x3D, Other);                      // lea rdi, [other]
+      Lea(0x05, Vars);                       // lea rax, [desc]
+      Body.insert(Body.end(), {0xFF, 0x10}); // call [rax]
+    } else {
+      Lea(0x3D, V == Variant::KeyField ? Vars + 8 : Vars); // lea rdi, [desc]
+      if (V == Variant::CallBetween) {
+        Body.push_back(0xE8); // call clear, which writes EDI
+        for (uint8_t B : rel32(Text + Body.size() + 4, Clear))
+          Body.push_back(B);
+      }
+      if (V == Variant::TailJump)
+        Body.insert(Body.end(), {0xFF, 0x27}); // jmp [rdi]
+      Body.insert(Body.end(), {0xFF, 0x17});   // call [rdi]
+    }
+    Body.insert(Body.end(), {0x48, 0x8B, 0x00, // mov rax, [rax]
+                             0x48, 0x01, 0xC8, // add rax, rcx
+                             0xC3});           // ret
+    put(Code, Text, Body);
+    put(Code, Clear, {0x31, 0xFF, 0xC3}); // xor edi, edi; ret
+    // pass_id() sets a later call's second argument before the thunk's call:
+    // `mov esi, 7; lea rdi, [desc]; call [rdi]; mov rdi, rax;
+    // call [consume]; ret`.
+    std::vector<uint8_t> Pass = {0xBE, 0x07, 0x00, 0x00, 0x00, // mov esi, 7
+                                 0x48, 0x8D, 0x3D}; // lea rdi, [desc]
+    for (uint8_t B : rel32(PassId + 12, Vars))
+      Pass.push_back(B);
+    Pass.insert(Pass.end(), {0xFF, 0x17,       // call [rdi]
+                             0x48, 0x89, 0xC7, // mov rdi, rax
+                             0xFF, 0x15});     // call [rip+consume]
+    for (uint8_t B : rel32(PassId + 23, Consume))
+      Pass.push_back(B);
+    Pass.push_back(0xC3); // ret
+    put(Code, PassId, Pass);
+    BinaryImage Img;
+    Img.Arch = Arch::X64;
+    Img.Bits = Bitness::Bits64;
+    Img.Format = BinaryFormat::MachO;
+    Img.Base = 0x400000;
+    Segment TextSeg;
+    TextSeg.Name = "__TEXT";
+    TextSeg.VA = Text;
+    TextSeg.Size = TextSeg.FileSz = Code.size();
+    TextSeg.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    TextSeg.Data = std::move(Code);
+    Img.Segments.push_back(std::move(TextSeg));
+    Segment Data;
+    Data.Name = "__DATA";
+    Data.VA = Vars;
+    Data.Size = Data.FileSz = 56;
+    Data.Data.assign(56, 0);
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Img.Segments.push_back(std::move(Data));
+    // Two descriptors (thunk, key, offset) in the image's thread-local
+    // variable section.
+    Section Thread;
+    Thread.Name = "__thread_vars";
+    Thread.SegmentName = "__DATA";
+    Thread.VA = Vars;
+    Thread.Size = 48;
+    Thread.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Thread.Type = V == Variant::RegularSection
+                      ? llvm::MachO::S_REGULAR
+                      : llvm::MachO::S_THREAD_LOCAL_VARIABLES;
+    Img.Sections.push_back(std::move(Thread));
+    // Where the descriptors lie in a regular section, the image's
+    // thread-local variables are elsewhere.
+    if (V == Variant::RegularSection) {
+      Section Elsewhere;
+      Elsewhere.Name = "__thread_vars";
+      Elsewhere.SegmentName = "__DATA";
+      Elsewhere.VA = Vars + 0x100;
+      Elsewhere.Size = 24;
+      Elsewhere.Type = llvm::MachO::S_THREAD_LOCAL_VARIABLES;
+      Img.Sections.push_back(std::move(Elsewhere));
+    }
+    for (const va_t Slot : {Vars, Other, Vars + 8}) {
+      if (Slot == Vars + 8 && V != Variant::KeyField)
+        continue;
+      EXPECT_TRUE(Img.recordDyldBindSlot(
+          Slot,
+          V == Variant::OtherImport && Slot == Vars ? "_pthread_self"
+                                                    : "__tlv_bootstrap",
+          0, "/usr/lib/libSystem.B.dylib", false));
+    }
+    EXPECT_TRUE(Img.recordDyldBindSlot(Consume, "_neverd_test_consume", 0,
+                                       "/usr/lib/libSystem.B.dylib", false));
+    for (const auto &[Entry, Size, Name] :
+         {std::tuple<va_t, uint64_t, const char *>{Text, 0x20, "_current_id"},
+          {Clear, 3, "_clear"},
+          {PassId, 24, "_pass_id"}}) {
+      Symbol Function = Symbol::makeFunc(Entry, Size);
+      Function.Name = Name;
+      Img.Symbols.push_back(std::move(Function));
+      Img.KnownCodeRanges.push_back({Entry, Entry + Size});
+    }
+    llvm::LLVMContext Ctx;
+    PipelineOptions Opts;
+    Opts.EmitDumpOutput = false;
+    Opts.LiftMode = Opts.SourceProjection = LLVM;
+    Opts.OnlyFunctionEntries = {Text, Clear, PassId};
+    auto Result = Pipeline().run(Img, Ctx, Opts);
+    EXPECT_TRUE(Result.Success) << Result.Error;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions Options;
+    Options.TheArch = Img.Arch;
+    Options.Format = Img.Format;
+    Options.Image = &Img;
+    EXPECT_TRUE(LLVM ? Result.LlvmModule &&
+                           LLVMCEmitter().emit(*Result.LlvmModule, OS, Options,
+                                               nullptr, &Img)
+                     : HighCEmitter().emit(Result.HighFuncs, OS, Options));
+    return Source;
+  };
+  const std::string Kept = Decompile(Variant::Kept);
+  const std::string KeptBody = body(Kept, "current_id");
+  ASSERT_FALSE(KeptBody.empty()) << Kept;
+  EXPECT_NE(KeptBody.find("neverd_tlv_address("), std::string::npos) << Kept;
+  EXPECT_EQ(KeptBody.find("__builtin_trap"), std::string::npos) << Kept;
+  EXPECT_NE(Kept.find("static inline uint64_t neverd_tlv_address("),
+            std::string::npos)
+      << Kept;
+  // The bias arrives in RSI and stays in RCX across the call.
+  EXPECT_EQ(declaredParameters(Kept, "current_id"), 2u) << Kept;
+  // The argument set up before the thunk's call reaches the next call.
+  const std::string PassBody = body(Kept, "pass_id");
+  EXPECT_NE(PassBody.find("neverd_tlv_address("), std::string::npos) << Kept;
+  const size_t Consumed = PassBody.find("neverd_test_consume(");
+  ASSERT_NE(Consumed, std::string::npos) << Kept;
+  EXPECT_NE(PassBody.substr(Consumed, PassBody.find(';', Consumed) - Consumed)
+                .find("7)"),
+            std::string::npos)
+      << Kept;
+  const std::string Lifted = Decompile(Variant::Kept, /*LLVM=*/true);
+  const std::string LiftedBody = body(Lifted, "current_id");
+  ASSERT_FALSE(LiftedBody.empty()) << Lifted;
+  EXPECT_EQ(LiftedBody.find("__builtin_trap"), std::string::npos) << Lifted;
+  // The LLVM route calls the thunk dyld installs, through the helper, never
+  // the `__tlv_bootstrap` the descriptor's word binds on disk.
+  EXPECT_NE(LiftedBody.find("neverd_tlv_address("), std::string::npos)
+      << Lifted;
+  EXPECT_EQ(LiftedBody.find("_tlv_bootstrap"), std::string::npos) << Lifted;
+  for (const Variant V :
+       {Variant::RegularSection, Variant::OtherImport, Variant::KeyField,
+        Variant::OtherDescriptor, Variant::CallBetween, Variant::TailJump}) {
+    SCOPED_TRACE(static_cast<int>(V));
+    const std::string Source = Decompile(V);
+    const std::string Body = body(Source, "current_id");
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_EQ(Body.find("neverd_tlv_address"), std::string::npos) << Source;
+  }
+}
+
+TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
+  // pick(flag, x) computes RDI from x on one side of a branch and calls
+  // another import on the other; after the join it loads a constant into
+  // RDX, compares it and branches to a call of an import nothing describes,
+  // as gawk calls `mpfr_set_erangeflag`.  That import takes nothing, since a
+  // compiler sets each argument on every way to its call.  both(flag, x)
+  // computes RDI on each side, and forward(a, x) leaves its own RDI on one,
+  // so each of their calls passes RDI.  cross(flag, x) sets RDI on each side
+  // and RSI on one only, as two cross-jumped calls of different arity do: the
+  // call keeps RSI.
+  constexpr va_t Pick = Text, Both = Text + 0x40, Forward = Text + 0x80;
+  constexpr va_t Cross = Text + 0xC0;
+  constexpr va_t FlagStub = Text + 0x100, OtherStub = Text + 0x108;
+  std::vector<uint8_t> Code(0x120, 0xCC);
+  // The join: movabs rdx, C; cmp rbx, rdx; je call; xor eax, eax; pop rbx;
+  // ret; call: call flag_import; xor eax, eax; pop rbx; ret.
+  const auto Join = [&](std::vector<uint8_t> &Body, va_t Start) {
+    Body.insert(Body.end(), {0x48, 0xBA, 0x03, 0x00, 0x00,
+                             0x00, 0x00, 0x00, 0x00, 0x80, // movabs rdx, C
+                             0x48, 0x39, 0xD3,             // cmp rbx, rdx
+                             0x74, 0x04,                   // je call
+                             0x31, 0xC0, 0x5B, 0xC3, 0xE8});
+    for (uint8_t B : rel32(Start + Body.size() + 4, FlagStub))
+      Body.push_back(B);
+    Body.insert(Body.end(), {0x31, 0xC0, 0x5B, 0xC3});
+  };
+  // push rbx; mov rbx, rsi; test edi, edi (or esi in forward).
+  std::vector<uint8_t> P = {0x53, 0x48, 0x89, 0xF3,
+                            0x85, 0xFF, 0x74, 0x06, // je other
+                            0x48, 0x8D, 0x7B, 0x08, // lea rdi, [rbx+8]
+                            0xEB, 0x05,             // jmp join
+                            0xE8};                  // other: call other
+  for (uint8_t B : rel32(Pick + 0x13, OtherStub))
+    P.push_back(B);
+  Join(P, Pick);
+  put(Code, Pick, P);
+  std::vector<uint8_t> B2 = {0x53, 0x48, 0x89, 0xF3,
+                             0x85, 0xFF, 0x74, 0x06,  // je second
+                             0x48, 0x8D, 0x7B, 0x08,  // lea rdi, [rbx+8]
+                             0xEB, 0x04,              // jmp join
+                             0x48, 0x8D, 0x7B, 0x10}; // second: lea rdi, ...
+  Join(B2, Both);
+  put(Code, Both, B2);
+  std::vector<uint8_t> F = {0x53, 0x48, 0x89, 0xF3,
+                            0x85, 0xF6, 0x74, 0x04,  // je join
+                            0x48, 0x8D, 0x7B, 0x08}; // lea rdi, [rbx+8]
+  Join(F, Forward);
+  put(Code, Forward, F);
+  std::vector<uint8_t> C = {0x53, 0x48, 0x89, 0xF3, 0x85,
+                            0xFF, 0x74, 0x0C,             // je other
+                            0xBE, 0x07, 0x00, 0x00, 0x00, // mov esi, 7
+                            0xBF, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
+                            0xEB, 0x0A,                   // jmp join
+                            0xE8};                        // other: call other
+  for (uint8_t B : rel32(Cross + 0x19, OtherStub))
+    C.push_back(B);
+  C.insert(C.end(), {0xBF, 0x02, 0x00, 0x00, 0x00}); // mov edi, 2
+  Join(C, Cross);
+  put(Code, Cross, C);
+  const BinaryImage Img = makeImportImage(
+      std::move(Code),
+      {{Pick, "pick"}, {Both, "both"}, {Forward, "forward"}, {Cross, "cross"}},
+      {{FlagStub, "neverd_flag_import"}, {OtherStub, "neverd_other_import"}});
+  // The stub's jump through its slot is an indirect call, which makes the
+  // run recover its calls' arguments as a run of the whole image does.
+  const std::string Source =
+      liftEntries(Img, {Pick, Both, Forward, Cross, FlagStub});
+  const std::string Picked = body(Source, "pick");
+  ASSERT_FALSE(Picked.empty()) << Source;
+  EXPECT_NE(Picked.find("neverd_flag_import()"), std::string::npos) << Source;
+  EXPECT_EQ(Picked.find("__builtin_trap"), std::string::npos) << Source;
+  for (const char *Name : {"both", "forward", "cross"}) {
+    const std::string Body = body(Source, Name);
+    ASSERT_FALSE(Body.empty()) << Source;
+    EXPECT_NE(Body.find("neverd_flag_import("), std::string::npos) << Source;
+    EXPECT_EQ(Body.find("neverd_flag_import()"), std::string::npos) << Source;
+  }
+  const std::string Crossed = body(Source, "cross");
+  const size_t Call = Crossed.find("neverd_flag_import(");
+  ASSERT_NE(Call, std::string::npos) << Source;
+  EXPECT_NE(
+      Crossed.substr(Call, Crossed.find(';', Call) - Call).find("_known ?"),
+      std::string::npos)
+      << Source;
+}
+
+TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {
+  // dispatch(obj, flag) calls one import or another, then loads RDX for a
+  // store and, where a flag says, calls through the pointer obj holds, as
+  // gawk's init_vars calls `(*vp->assign)()`: every way into that call
+  // leaves RDI and RSI holding only what a call left there, so the pointer
+  // takes no argument, and RDX, set in the block before, is none either.
+  // keep(obj, flag) passes obj in RDI on one way, so its call keeps its
+  // arguments.
+  constexpr va_t Dispatch = Text, Keep = Text + 0x40;
+  constexpr va_t FirstStub = Text + 0x100, SecondStub = Text + 0x108;
+  std::vector<uint8_t> Code(0x120, 0xCC);
+  // join: mov rdx, [rbx+0x20]; mov [rbx+8], rdx; mov rax, [rbx+0x28];
+  // cmp byte [rbx+0x30], 0; je done; call rax; done: xor eax, eax;
+  // pop rbx; ret.
+  const std::vector<uint8_t> Join = {
+      0x48, 0x8B, 0x53, 0x20, 0x48, 0x89, 0x53, 0x08, 0x48, 0x8B, 0x43, 0x28,
+      0x80, 0x7B, 0x30, 0x00, 0x74, 0x02, 0xFF, 0xD0, 0x31, 0xC0, 0x5B, 0xC3};
+  // push rbx; mov rbx, rdi; test esi, esi; je second; call first; jmp join;
+  // second: call second.
+  std::vector<uint8_t> D = {0x53, 0x48, 0x89, 0xFB, 0x85,
+                            0xF6, 0x74, 0x07, 0xE8};
+  for (uint8_t B : rel32(Dispatch + 0x0D, FirstStub))
+    D.push_back(B);
+  D.insert(D.end(), {0xEB, 0x05, 0xE8});
+  for (uint8_t B : rel32(Dispatch + 0x14, SecondStub))
+    D.push_back(B);
+  D.insert(D.end(), Join.begin(), Join.end());
+  put(Code, Dispatch, D);
+  // push rbx; mov rbx, rdi; test esi, esi; je second; mov rdi, rbx;
+  // jmp join; second: call second.
+  std::vector<uint8_t> K = {0x53, 0x48, 0x89, 0xFB, 0x85, 0xF6, 0x74,
+                            0x05, 0x48, 0x89, 0xDF, 0xEB, 0x05, 0xE8};
+  for (uint8_t B : rel32(Keep + 0x12, SecondStub))
+    K.push_back(B);
+  K.insert(K.end(), Join.begin(), Join.end());
+  put(Code, Keep, K);
+  const BinaryImage Img =
+      makeImportImage(std::move(Code), {{Dispatch, "dispatch"}, {Keep, "keep"}},
+                      {{FirstStub, "neverd_first_import"},
+                       {SecondStub, "neverd_second_import"}});
+  const std::string Source = liftEntries(Img, {Dispatch, Keep});
+  const std::string Dispatched = body(Source, "dispatch");
+  ASSERT_FALSE(Dispatched.empty()) << Source;
+  EXPECT_EQ(Dispatched.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_NE(Dispatched.find("))();"), std::string::npos) << Source;
+  const std::string Kept = body(Source, "keep");
+  ASSERT_FALSE(Kept.empty()) << Source;
+  EXPECT_EQ(Kept.find("))();"), std::string::npos) << Source;
 }
 
 } // namespace

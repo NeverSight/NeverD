@@ -5563,7 +5563,8 @@ TEST(CallExitRegisters, OpaqueExitDoesNotInventAStoredValue) {
           if (Generated.contains(", produce_exit) __asm__(")) {
             // Open declarations carry a linker name, not a C signature for
             // a definition. Bind the independent oracle to that same name.
-            if (Generated.contains(", produce_exit) __asm__(\"produce_exit\")")) {
+            if (Generated.contains(
+                    ", produce_exit) __asm__(\"produce_exit\")")) {
               Provider = R"(
 int64_t neverd_test_producer(void) __asm__("produce_exit");
 )";
@@ -8457,6 +8458,124 @@ TEST(Win64CallContract, RegisterQueryWindowsSourceCompilesWithItsHeaders) {
         Source, {"--target=x86_64-pc-windows-msvc", "-ffreestanding"});
   }
 }
+
+TEST(Win64CallContract, ARegisterPairAnImageRoutineReturnsIsItsCallsResult) {
+  // pair() returns what an import gives in RAX and that plus 2 in RDX on
+  // every path, as rustc's internal ABI returns a scalar pair on Windows
+  // too, and use_pair() adds the two; a call before them keeps either word
+  // from being something a summary of the routine could leave.  half() sets
+  // RDX on one path only, so what use_half() reads in RDX after calling it
+  // is no result, nor is what use_import() reads after an import; neither
+  // leaves a trace: use_half() passes the import it calls next its one
+  // argument.  fwd() returns what its call of pair2(), pair()'s copy, does,
+  // which it is proven to only once that call returns the pair, and
+  // use_fwd() adds both words: no caller reads pair2()'s RDX itself.  A run
+  // of the whole image proves them.
+  constexpr va_t Pair = Text, UsePair = Text + 0x20, Half = Text + 0x40;
+  constexpr va_t UseHalf = Text + 0x60, UseImport = Text + 0xA0;
+  constexpr va_t Fwd = Text + 0xC0, UseFwd = Text + 0xE0, Pair2 = Text + 0x100;
+  std::vector<uint8_t> Code(0x120, 0xCC);
+  std::vector<uint8_t> P = {0x48, 0x83, 0xEC, 0x28}; // sub rsp, 28h
+  const auto PairSource = throughSlot(Pair + 4, slot(1));
+  P.insert(P.end(), PairSource.begin(), PairSource.end());
+  P.insert(P.end(), {0x48, 0x8D, 0x50, 0x02,         // lea rdx, [rax+2]
+                     0x48, 0x83, 0xC4, 0x28, 0xC3}); // add rsp, 28h; ret
+  put(Code, Pair, P);
+  std::vector<uint8_t> P2 = {0x48, 0x83, 0xEC, 0x28};
+  const auto Pair2Source = throughSlot(Pair2 + 4, slot(1));
+  P2.insert(P2.end(), Pair2Source.begin(), Pair2Source.end());
+  P2.insert(P2.end(), {0x48, 0x8D, 0x50, 0x02, 0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Pair2, P2);
+  std::vector<uint8_t> U = {0x48, 0x83, 0xEC, 0x28, 0xE8}; // call pair
+  for (uint8_t B : rel32(UsePair + 9, Pair))
+    U.push_back(B);
+  U.insert(U.end(), {0x48, 0x01, 0xD0, // add rax, rdx
+                     0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, UsePair, U);
+  std::vector<uint8_t> HalfBody = {0x48, 0x83, 0xEC, 0x28};
+  const auto HalfSource = throughSlot(Half + 4, slot(1));
+  HalfBody.insert(HalfBody.end(), HalfSource.begin(), HalfSource.end());
+  HalfBody.insert(HalfBody.end(),
+                  {0x85, 0xC0,                     // test eax, eax
+                   0x74, 0x04,                     // je done
+                   0x48, 0x8D, 0x50, 0x02,         // lea rdx, [rax+2]
+                   0x48, 0x83, 0xC4, 0x28, 0xC3}); // done: add rsp; ret
+  put(Code, Half, HalfBody);
+  std::vector<uint8_t> H = {0x48, 0x83, 0xEC, 0x28, 0xE8}; // call half
+  for (uint8_t B : rel32(UseHalf + 9, Half))
+    H.push_back(B);
+  H.insert(H.end(), {0x48, 0x01, 0xD0, // add rax, rdx
+                     0x89, 0xC1});     // mov ecx, eax
+  const auto Sink = throughSlot(UseHalf + H.size(), slot(0));
+  H.insert(H.end(), Sink.begin(), Sink.end());
+  H.insert(H.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, UseHalf, H);
+  std::vector<uint8_t> I = {0x48, 0x83, 0xEC, 0x28};
+  const auto Source = throughSlot(UseImport + 4, slot(1));
+  I.insert(I.end(), Source.begin(), Source.end());
+  I.insert(I.end(), {0x48, 0x01, 0xD0, 0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, UseImport, I);
+  std::vector<uint8_t> F = {0x48, 0x83, 0xEC, 0x28, 0xE8}; // call pair2
+  for (uint8_t B : rel32(Fwd + 9, Pair2))
+    F.push_back(B);
+  F.insert(F.end(), {0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, Fwd, F);
+  std::vector<uint8_t> UF = {0x48, 0x83, 0xEC, 0x28, 0xE8}; // call fwd
+  for (uint8_t B : rel32(UseFwd + 9, Fwd))
+    UF.push_back(B);
+  UF.insert(UF.end(), {0x48, 0x01, 0xD0, // add rax, rdx
+                       0x48, 0x83, 0xC4, 0x28, 0xC3});
+  put(Code, UseFwd, UF);
+  const BinaryImage Img = makeImage(std::move(Code),
+                                    {{Pair, "pair"},
+                                     {UsePair, "use_pair"},
+                                     {Half, "half"},
+                                     {UseHalf, "use_half"},
+                                     {UseImport, "use_import"},
+                                     {Fwd, "fwd"},
+                                     {UseFwd, "use_fwd"},
+                                     {Pair2, "pair2"}},
+                                    {"neverd_test_sink", "neverd_test_source"});
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  const PipelineResult Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  std::string Output;
+  llvm::raw_string_ostream OS(Output);
+  CEmitterOptions Options;
+  Options.TheArch = Img.Arch;
+  Options.Format = Img.Format;
+  Options.Image = &Img;
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
+  for (const char *Name : {"use_pair", "use_fwd"}) {
+    const std::string Used = body(Output, Name);
+    ASSERT_FALSE(Used.empty()) << Output;
+    EXPECT_EQ(Used.find("__builtin_trap"), std::string::npos) << Output;
+  }
+  for (const char *Name : {"use_half", "use_import"}) {
+    const std::string Body = body(Output, Name);
+    ASSERT_FALSE(Body.empty()) << Output;
+    EXPECT_NE(Body.find("__builtin_trap"), std::string::npos) << Output;
+  }
+  // The arguments of use_half's import call, counted at its own depth.
+  const std::string Halved = body(Output, "use_half");
+  const size_t Call = Halved.find("neverd_test_sink(");
+  ASSERT_NE(Call, std::string::npos) << Output;
+  size_t Arguments = 1;
+  int Depth = 0;
+  for (size_t At = Call + std::strlen("neverd_test_sink("); At < Halved.size();
+       ++At) {
+    if (Halved[At] == '(')
+      ++Depth;
+    else if (Halved[At] == ')' && Depth-- == 0)
+      break;
+    else if (Halved[At] == ',' && Depth == 0)
+      ++Arguments;
+  }
+  EXPECT_EQ(Arguments, 1u) << Output;
+}
+
 } // namespace
 
 TEST(SummarizedCallArguments,

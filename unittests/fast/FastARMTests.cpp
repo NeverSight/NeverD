@@ -1,0 +1,246 @@
+//===- FastARMTests.cpp - Fast decompile route on 32-bit ARM --------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast decompile route on a small hand-assembled 32-bit ARM image with
+/// ARM and Thumb code: what differs there from the other machines. An
+/// instruction may run under a condition, and several in a row under one
+/// condition or its opposite; constants and jump tables lie among the code;
+/// an argument of two registers starts at an even one; a register may be
+/// pushed only for the room; and a shift by a register may shift by more
+/// than the width.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastTestImage.h"
+
+#include <cstdint>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace neverd;
+using fasttest::functionText;
+
+namespace {
+
+// The image's code, at 0x401000. ARM code:
+//
+//   add_one:    add r0, r0, #1; bx lr
+//   keeps:      push {r4, lr}; mov r4, r1; bl add_one; add r0, r0, r4;
+//               pop {r4, pc}
+//   either:     cmp r0, #0; strne r1, [r2]; streq r1, [r3]; bx lr
+//   pooled:     ldr r0, pool; bx lr; pool: .word 0x12345678
+//   classify:   cmp r0, #3; bhi other; adr r1, table;
+//               ldr r2, [r1, r0, lsl #2]; add pc, r1, r2
+//               table: four offsets from the table to the cases
+//               four cases: mov r0, #10/#20/#30/#40; bx lr
+//               other: mov r0, #0; bx lr
+//   wide:       str r2, [r0]; str r3, [r0, #4]; bx lr
+//   calls_wide: push {r4, lr}; mov r2, #5; mov r3, #0; bl wide;
+//               pop {r4, pc}
+//   shifts:     lsl r0, r0, r1; bx lr
+//   spare:      push {r3, lr}; bl add_one; pop {r3, pc}
+//
+// and Thumb code from 0x4010f0:
+//
+//   both:       cmp r0, #0; itt ne; strne r1, [r2]; strne r1, [r3]; bx lr
+//   last:       cmp r0, #0; itt eq; streq r1, [r2]; bxeq lr; movs r0, #9;
+//               bx lr
+constexpr uint8_t Code[] = {
+    0x01, 0x00, 0x80, 0xe2, 0x1e, 0xff, 0x2f, 0xe1, 0x00, 0xf0, 0x20, 0xe3,
+    0x00, 0xf0, 0x20, 0xe3, 0x10, 0x40, 0x2d, 0xe9, 0x01, 0x40, 0xa0, 0xe1,
+    0xf8, 0xff, 0xff, 0xeb, 0x04, 0x00, 0x80, 0xe0, 0x10, 0x80, 0xbd, 0xe8,
+    0x00, 0xf0, 0x20, 0xe3, 0x00, 0xf0, 0x20, 0xe3, 0x00, 0xf0, 0x20, 0xe3,
+    0x00, 0x00, 0x50, 0xe3, 0x00, 0x10, 0x82, 0x15, 0x00, 0x10, 0x83, 0x05,
+    0x1e, 0xff, 0x2f, 0xe1, 0x00, 0x00, 0x9f, 0xe5, 0x1e, 0xff, 0x2f, 0xe1,
+    0x78, 0x56, 0x34, 0x12, 0x00, 0xf0, 0x20, 0xe3, 0x03, 0x00, 0x50, 0xe3,
+    0x0e, 0x00, 0x00, 0x8a, 0x04, 0x10, 0x8f, 0xe2, 0x00, 0x21, 0x91, 0xe7,
+    0x02, 0xf0, 0x81, 0xe0, 0x10, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00,
+    0x20, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x0a, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x14, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1,
+    0x1e, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1, 0x28, 0x00, 0xa0, 0xe3,
+    0x1e, 0xff, 0x2f, 0xe1, 0x00, 0x00, 0xa0, 0xe3, 0x1e, 0xff, 0x2f, 0xe1,
+    0x00, 0xf0, 0x20, 0xe3, 0x00, 0x20, 0x80, 0xe5, 0x04, 0x30, 0x80, 0xe5,
+    0x1e, 0xff, 0x2f, 0xe1, 0x00, 0xf0, 0x20, 0xe3, 0x10, 0x40, 0x2d, 0xe9,
+    0x05, 0x20, 0xa0, 0xe3, 0x00, 0x30, 0xa0, 0xe3, 0xf7, 0xff, 0xff, 0xeb,
+    0x10, 0x80, 0xbd, 0xe8, 0x00, 0xf0, 0x20, 0xe3, 0x00, 0xf0, 0x20, 0xe3,
+    0x00, 0xf0, 0x20, 0xe3, 0x10, 0x01, 0xa0, 0xe1, 0x1e, 0xff, 0x2f, 0xe1,
+    0x00, 0xf0, 0x20, 0xe3, 0x00, 0xf0, 0x20, 0xe3, 0x08, 0x40, 0x2d, 0xe9,
+    0xc5, 0xff, 0xff, 0xeb, 0x08, 0x80, 0xbd, 0xe8, 0x00, 0xf0, 0x20, 0xe3,
+    0x00, 0x28, 0x1c, 0xbf, 0x11, 0x60, 0x19, 0x60, 0x70, 0x47, 0x00, 0xbf,
+    0x00, 0xbf, 0x00, 0xbf, 0x00, 0x28, 0x04, 0xbf, 0x11, 0x60, 0x70, 0x47,
+    0x09, 0x20, 0x70, 0x47,
+};
+
+constexpr va_t AddOne = 0x401000, Keeps = 0x401010, Either = 0x401030;
+constexpr va_t Pooled = 0x401040, Classify = 0x401050, Wide = 0x4010a0;
+constexpr va_t CallsWide = 0x4010b0, Shifts = 0x4010d0, Spare = 0x4010e0;
+constexpr va_t Both = 0x4010f0, Last = 0x401100;
+
+BinaryImage fixtureImage() {
+  BinaryImage Image;
+  Image.Arch = Arch::ARM;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Mode = InstructionMode::MixedARMThumb;
+  Image.Base = 0x400000;
+  Image.Entry = AddOne;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  // What the image's mapping symbols say each run of the section holds.
+  Image.ARMCodeRegions = {
+      {0x401000, 0x401048, ARMCodeRegionKind::ARM},
+      {0x401048, 0x401050, ARMCodeRegionKind::Data},
+      {0x401050, 0x401064, ARMCodeRegionKind::ARM},
+      {0x401064, 0x401074, ARMCodeRegionKind::Data},
+      {0x401074, 0x4010f0, ARMCodeRegionKind::ARM},
+      {0x4010f0, 0x401000 + sizeof(Code), ARMCodeRegionKind::Thumb},
+  };
+  return Image;
+}
+
+std::string decompile() {
+  return fasttest::decompile(fixtureImage(), {{AddOne, "add_one"},
+                                              {Keeps, "keeps"},
+                                              {Either, "either"},
+                                              {Pooled, "pooled"},
+                                              {Classify, "classify"},
+                                              {Wide, "wide"},
+                                              {CallsWide, "calls_wide"},
+                                              {Shifts, "shifts"},
+                                              {Spare, "spare"},
+                                              {Both, "both"},
+                                              {Last, "last"}});
+}
+
+TEST(FastARM, ReadsACallAndWhatItKeeps) {
+  const std::string Text = decompile();
+  const std::string Callee = functionText(Text, "add_one");
+  EXPECT_NE(Callee.find("add_one(uint32_t r0)"), std::string::npos) << Callee;
+  EXPECT_NE(Callee.find("return r0 + 1;"), std::string::npos) << Callee;
+  const std::string Caller = functionText(Text, "keeps");
+  EXPECT_NE(Caller.find("keeps(uint32_t r0, uint32_t r1)"), std::string::npos)
+      << Caller;
+  EXPECT_NE(Caller.find("add_one(r0)"), std::string::npos) << Caller;
+  for (const char *Absent : {"lr", "local_", "pc"})
+    EXPECT_EQ(Caller.find(Absent), std::string::npos) << Caller;
+}
+
+// Two instructions in a row, one under a condition and one under its
+// opposite, are the two arms of one test: no flag is kept for the second.
+TEST(FastARM, WritesInstructionsUnderOppositeConditionsAsOneTest) {
+  const std::string Function = functionText(decompile(), "either");
+  // One store where the test holds, which the function then returns
+  // from, and the other where it does not.
+  const size_t Test = Function.find("if (r0 == 0) {");
+  const size_t Under = Function.find("*(uint32_t *)r3 = r1;");
+  const size_t End = Function.find("}", Test);
+  const size_t After = Function.find("*(uint32_t *)r2 = r1;");
+  ASSERT_NE(Test, std::string::npos) << Function;
+  ASSERT_NE(Under, std::string::npos) << Function;
+  ASSERT_NE(After, std::string::npos) << Function;
+  EXPECT_LT(Test, Under) << Function;
+  EXPECT_LT(Under, End) << Function;
+  EXPECT_LT(End, After) << Function;
+  EXPECT_EQ(Function.find("if (", Test + 1), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
+}
+
+TEST(FastARM, ReadsAConstantKeptAmongTheCode) {
+  const std::string Function = functionText(decompile(), "pooled");
+  EXPECT_NE(Function.find("return 0x12345678;"), std::string::npos) << Function;
+}
+
+TEST(FastARM, ReadsAJumpTableKeptAmongTheCode) {
+  const std::string Function = functionText(decompile(), "classify");
+  EXPECT_NE(Function.find("switch ("), std::string::npos) << Function;
+  for (const char *Line : {"case 0:", "case 3:", "return 0xa;", "return 0x14;",
+                           "return 0x1e;", "return 0x28;", "return 0;"})
+    EXPECT_NE(Function.find(Line), std::string::npos) << Function;
+}
+
+// The 64-bit argument of wide is in r2 and r3: r1, which nothing reads, is
+// the padding before it, in the heading and at the call.
+TEST(FastARM, LeavesOutThePaddingBeforeANamedArgumentOfTwoRegisters) {
+  const std::string Text = decompile();
+  const std::string Callee = functionText(Text, "wide");
+  EXPECT_NE(Callee.find("wide(uint32_t r0, uint32_t r2, uint32_t r3)"),
+            std::string::npos)
+      << Callee;
+  const std::string Caller = functionText(Text, "calls_wide");
+  EXPECT_NE(Caller.find("calls_wide(uint32_t r0)"), std::string::npos)
+      << Caller;
+  EXPECT_NE(Caller.find("wide(r0, /* r2 */ 5, 0)"), std::string::npos)
+      << Caller;
+}
+
+// A shift by a register shifts by its low byte, which may be the width or
+// more; C leaves that undefined.
+TEST(FastARM, TestsAShiftCountThatMayReachTheWidth) {
+  const std::string Function = functionText(decompile(), "shifts");
+  EXPECT_NE(Function.find("(r1 & 0xff) < 32 ? r0 << (r1 & 0xff) : 0"),
+            std::string::npos)
+      << Function;
+}
+
+// r3 is pushed beside the return address to keep the stack aligned: the
+// function does not take it.
+TEST(FastARM, TakesNoArgumentItOnlyPushesForTheRoom) {
+  const std::string Function = functionText(decompile(), "spare");
+  EXPECT_NE(Function.find("spare(uint32_t r0)"), std::string::npos) << Function;
+  EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
+}
+
+// The instructions an IT instruction makes conditional are read in its
+// light, and two under one condition are one test.
+TEST(FastARM, ReadsThumbInstructionsUnderOneCondition) {
+  const std::string Function = functionText(decompile(), "both");
+  EXPECT_NE(Function.find("both(uint32_t r0, uint32_t r1, uint32_t r2, "
+                          "uint32_t r3)"),
+            std::string::npos)
+      << Function;
+  const size_t Test = Function.find("if (r0 != 0) {");
+  const size_t First = Function.find("*(uint32_t *)r2 = r1;");
+  const size_t Second = Function.find("*(uint32_t *)r3 = r1;");
+  const size_t End = Function.find("}", Test);
+  ASSERT_NE(Test, std::string::npos) << Function;
+  ASSERT_NE(First, std::string::npos) << Function;
+  ASSERT_NE(Second, std::string::npos) << Function;
+  EXPECT_LT(Test, First) << Function;
+  EXPECT_LT(First, Second) << Function;
+  EXPECT_LT(Second, End) << Function;
+  EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
+}
+
+// A return under a condition leaves the code after it to run where the
+// condition fails.
+TEST(FastARM, ReadsAReturnUnderACondition) {
+  const std::string Function = functionText(decompile(), "last");
+  // The store and the return are under the test; where it fails the
+  // function goes on to return 9.
+  EXPECT_NE(Function.find("if (r0 != 0) {\n        return 9;"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(Function.find("*(uint32_t *)r2 = r1;\n    return;"),
+            std::string::npos)
+      << Function;
+  EXPECT_EQ(Function.find("z = "), std::string::npos) << Function;
+}
+
+TEST(FastARM, ReadsItsCodeInELFImagesOnly) {
+  EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
+  BinaryImage Other = fixtureImage();
+  Other.Format = BinaryFormat::COFF;
+  EXPECT_EQ(fast::fastDecompileRefusal(Other),
+            std::optional<std::string>(
+                "fast decompile reads ARM code in ELF images only"));
+}
+
+} // namespace

@@ -3734,6 +3734,10 @@ EAX after the double it leaves in XMM0, so the integer remains the result.
 `MedTypePass.MergedEpiloguesReturnTheRegisterWrittenLast` (in the FP-parameter
 target) checks the same rule on MedIR and keeps a floating result beside an
 integer loop counter that a branch decides on.
+`MedTypePass.AnIntCallsWordReturnedPastAnAArch64RetIsFourBytes` (same
+target) returns, past an AArch64 `ret` that names the link register, the word
+an `int` call wrote into X0 over what it left, in the return's block and in
+the one before it: the result is four bytes.
 
 `Win64CallContract.LocalPointerQualifiersAgreeWithIndependentDefinitions`
 checks the same contract for explicit local declarations.
@@ -9818,6 +9822,32 @@ reads RSI itself and one whose RDX holds the RSP it came in: the lambda and
 its caller take one parameter, the second still passes `arg0`, the third
 keeps RSI as its parameter with no trap, the fourth passes it and the fifth
 passes its frame, in the HighC and in MedIR's call records.
+`AnIndirectCallsPairReadPastItsBlockIsItsResult` passes the second slice two
+virtual calls return to `same` in the block a length test leads to;
+`AVectorLaneMergedPastACallIsNoFieldOfIt` merges a word into XMM0 with
+`pinsrw` there, which leaves the callee a scalar.
+`AFieldReadPastItsBlockReachesTheLoopThatWalksIt` reads a returned pointer
+a block past the call, where the loop that walks it begins, whose join takes
+the pointer. `AnAlignmentPushPastACallIsNoFieldOfIt` pushes the RDX a callee
+leaves to align a later call's stack argument, which leaves the callee a
+scalar.
+`ANoneThatLeavesRDXIsReadOnlyPastItsTest` runs whole images whose `optslice`
+returns `None` with RDX as it came: read only past its callers' tests (one
+joining RDX with a zero nothing reads, one joining it from the tested edge),
+it is decompiled with zero there, on the LLVM route too; with a caller
+reading RDX untested, returning it where the pointer is null, or past the
+join of both edges, its address taken, exported, the entry or in data, the
+pair returned on to a function that stores both halves, or a call from code
+no symbol names, it is refused; a global only the static symbol table names
+leaves it decompiled.
+`AFlagTestedByABitOrAHalfACallLeftIsUnread` returns an `Option<u8>` flagged
+in AL and tested by `test al, 1`, and an `Ok` that leaves RDX as a call left
+it: both unknown halves are zero, and the flag's stays unknown where a caller
+reads the value with the flag clear.
+`ANoneJoinedWithTheSliceIsReadOnlyPastItsTest` joins `None` with the slice
+at one return, which gives RDX zero on `None`'s path; it keeps the unknown
+value where a caller reads it untested, or where the paths that leave RDX
+give the pointer no one constant.
 `AVariadicCallPassesTheRegistersItLoads` lifts callers of a GCC `va_start`
 routine: two integers with AL zero, a double with AL one, and five integers
 with two stack arguments and AL zero, beside an indirect call that makes the
@@ -9880,7 +9910,52 @@ call's block, or tested zero by that branch.
 `SysVCallContract.ACalleeThatLeavesForUnknownCodeStillReadsItsArguments`
 checks that a function which only hands its arguments to a callee ending in
 a jump through a pointer still takes them, and that a tail jump to it passes
-them. Copied import addresses and callable values use the same
+them.
+`AAPCS64CallContract.AMachineOutlinedRoutineRunsInItsCallersPlace` decompiles
+the callers of three machine-outlined routines: one reads its caller's stack
+slot into x20 and leaves the flags its caller tests, one passes the caller's
+x19 on to the call it ends in, and one calls through a pointer it loads. No
+caller reads garbage or names a routine; a routine named otherwise, one that
+branches, one that writes x30 and one that moves the stack pointer stay calls.
+`AAPCS64CallContract.ARecordItsCallReturnedIsProvenOnceThatCallIs` decompiles
+a function that keeps both words its call of another returned in callee-saved
+registers across a third call and returns them: its caller adds both with no
+trap.
+`Win64CallContract.ARegisterPairAnImageRoutineReturnsIsItsCallsResult` runs
+a whole PE32+ image whose routine returns an import's value in RAX and that
+plus 2 in RDX: its caller adds both words with no trap, and so does the caller
+of a routine that returns what its call of a copy of it gives, which no
+caller reads directly. A routine that writes RDX on one path only, and an
+import, return RAX alone, and the import the first caller calls next takes
+its one argument.
+`SysVCallContract.AWayThatLeavesOnlyACallsLeftoverSetsNoArgument` runs call
+recovery (the stub's jump makes the run recover its calls' arguments) over
+a call of an import nothing describes after a join: where one side computes
+RDI and the other calls another import, the call takes nothing; where each
+side computes it, or one leaves the function's own RDI, the call passes it;
+and where each side sets RDI and only one RSI, as cross-jumped calls of
+different arity do, the call keeps RSI.
+`SysVCallContract.AWayThatLeavesOnlyLeftoversSetsNoPointerArgument` calls
+through a pointer, in a block of its own, after a join of two import calls
+and a load of RDX for a store: the call passes nothing. Where one side
+passes the object in RDI instead, the call keeps its arguments.
+`SysVCallContract.ADarwinThreadLocalCallKeepsTheRegistersItsThunkKeeps` and
+its `AAPCS64CallContract` counterpart call the thunk of a Darwin
+thread-local variable's descriptor (`lea rdi, [desc]; call [rdi]`, and
+`adrp`, `add`, `ldr x8, [x0]`, `blr x8`) while RCX or X9 holds a parameter
+across the call: HighC reads the variable through `neverd_tlv_address` and
+adds the parameter with no trap, as the LLVM route does on x86-64 through
+the same helper and never through `_tlv_bootstrap`. A
+descriptor in a regular section (with the image's thread-local variables
+elsewhere), another import in the thunk, a descriptor's key word, a
+descriptor other than the one whose thunk is called, a call between that
+writes RDI and a tail jump through the thunk each leave the transfer an
+ordinary one. On x86-64 an argument a later call takes is set up before the
+thunk's call and still reaches that call. On arm64 the descriptor is
+computed into X8 before a branch and called through on one side and after
+the join, which reads it only because the first call keeps X8; overwriting
+X8 on that side leaves the second call ordinary, and so does a word loaded
+before a call that writes its register. Copied import addresses and callable values use the same
 bounded slot proof as call ABI recovery. The x86/x64/ARM32/ARM64 cases cover
 COFF, ELF and Mach-O, including numeric collisions, dynamic addresses, cycles,
 segment overrides and nonvoid declarations.
@@ -15953,6 +16028,250 @@ The genuine WDK `driver_kmdf_pnp.c` file modes cover filter-default, explicit en
 `KernelMDLChainTests.cpp` checks primary replacement, secondary append including an empty head, manual guest relinking, detached descriptor ownership, automatic completion-time unlock/release and surviving pool storage. Invalid cycles, dangling or shared links and removal of the original direct-I/O MDL fail before retirement; `KernelRequestMDLTests.cpp` also rejects private WDF descriptors inserted into WDM chains. `DriverMDL.GuestChainLinksSupportAssociationReplacementAndUnlinking` executes the genuine WDK macros and APIs at preferred/rebased addresses, while `DriverMDL.MalformedChainsAndOriginalDirectReplacementFailExplicitly` covers rejected guest chains. These cases do not establish arbitrary user mappings or hand-built MDLs.
 
 Legacy cancellation tests retain the API continuation across cancellation, nested cleanup and final destruction; Ex still returns cancellation without callback delivery for an already canceled request. `KernelFrameworkRequestAccessorTests.cpp` and `KernelRequestMDLTests.cpp` check shared 64-bit Information, completion-time length validation, originating queue/IRP identity, NULL WDF file handles, retained-handle getter results, buffered MDL caching and first-direction ByteCount, direct descriptor identity and deferred mapping, completion retirement and rejected WDM-completion bypass. Genuine control-fixture modes L, M, D and C exercise legacy cancellation, buffered MDL/information, direct READ/WRITE MDLs and accessors after completion in normal/active-CFG images.
+
+## Fast decompile checks
+
+`NeverDFastDecompileTests` runs the fast decompile route on small
+hand-assembled images, one for each architecture, whose code and
+instructions are listed in the tests. On the x86-64 image it asserts the text
+of straight code, a loop, a guarded jump table, calls and jumps to other
+functions, a path that ends at a function that never returns or returns only
+through itself, a variadic function and its caller, the casts that make an
+expression exact in C, frame-slot declarations, a stack protector that is
+left out with a note, the reason given for a function that is left out, what
+a call passes to such a function and what its caller then takes, a caller
+written again once the text of the function it calls takes more than the
+first pass counted, a name that starts with a digit, and that the text is
+the same for any number of workers. On the AArch64 image it
+asserts what differs there: a return through the link register, a signed and
+saved link register that is left out, a load and a store addressed by two
+registers, the address of a result passed in its own register, a stack
+protector kept in a variable of another image, a stub written as its import,
+a floating result read through a work register, jump tables that count
+instructions, the parameters a variadic function names, and that a function
+is written the same whatever its worker read before it. On the RISC-V image:
+a saved link register that is left out although the return goes to its
+masked value, a far call made by two instructions and the end of a path at
+such a call of something that never returns, a computed jump named
+without the machine's mask, a jump table read from memory the loader leaves
+alone and two that are refused because the image or the loader can change
+them, a variadic function whose saved registers end where its stack
+arguments begin, and a jump to a stub that is no function of the list; and
+on an image of 32-bit RISC-V code, registers written at their own width, a
+table of offsets as wide as an address, the same variadic save area, a call
+that leaves out the padding before an argument of two registers, and one that
+passes on an argument where that padding would be. `FastARMTests.cpp` covers
+an image of ARM and Thumb code: a call and what it keeps, instructions under
+opposite conditions and under one condition as one test, a return under a
+condition, a constant and a jump table kept among the code, the padding
+before a named argument of two registers, a shift count that may reach the
+width, and a register pushed only for the room. `FastMIPSTests.cpp` covers
+an image of 32-bit MIPS code, little-endian and the same code big-endian:
+the instruction after a transfer,
+the text's own variables beside `v0` and `v1`, an address read from the
+global offset table through `t9` and `gp`, a call that links under a
+condition and one that always links, and the alignment traps left out with
+their note. `FastPowerPCTests.cpp` covers an image of 64-bit little-endian
+PowerPC code, whose loader facts the test fills in as the loader would, and
+one of 32-bit code in both byte orders: data read by the module register, a
+call through linkage code that keeps that register and the load that brings
+it back, a call of a function by its second way in, a jump back to a
+function's own second way in, a jump under a condition to another
+function's, a return under a
+condition, a path that stops at a word of zeros, a stack protector found by
+the thread's register, an arithmetic shift by a count of the instruction, a
+call of an import through linkage code that reads the caller's table
+register, and a path that ends at such a call of something that never
+returns although what follows it is no instruction, beside the same function
+left out where the call comes back. `FastX86Tests.cpp` covers an image of
+32-bit x86 code: the words a function takes on the stack in its heading and
+in a call of it, without the stores that put them there, and such a store
+kept where the word is read back, where the call only shows the word and a
+frame address is passed, and where a word the callee takes lies at or
+above an address passed; a return that takes arguments off the
+stack and the caller's stack pointer after it, also through a jump to such
+a function; a function read again once that is known, in time for its
+callers to pass it a register; the two refusals for a stack pointer that
+cannot be followed; an argument in whichever of `eax`, `edx` and `ecx` a
+function reads, and none passed to a pointer; a register pushed for the
+room; the stack protector found by the thread's segment and reported
+through a routine of the image; the image's own address taken by a call of
+the next instruction and by a call of a routine that gives it back; a
+function that takes the address of an argument; and calls of imports
+through stubs the loader knows: of a routine the catalog counts the
+arguments of, of one a call shows more words for than it has arguments, and
+of one with floating arguments; a jump table found by the register that
+holds the image's table of addresses; x87 code that only a jump table
+leads to, left out for it; a jump table read by a constant the function
+keeps in a frame slot, and the same function left out where another value
+is stored to the slot, where the address of a word below it is passed on,
+where the slot is a word a call is passed, where it is not stored on every
+path, and where a store is not placed in the frame; and a jump table read
+by a constant a loop writes again, with the function left out where the
+loop changes the register; and a jump table of addresses, read where the
+loader writes nothing over its entries or moves each with the image, and
+left out where an entry can be written, is bound to a symbol, is named by
+two relocations, or is no address of code.
+
+```sh
+cmake --build build-release --target NeverDFastDecompileTests
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|PowerPC|RISCV|X86)\.' --output-on-failure
+```
+
+Change these tests with `lib/fast`. A change to a shared lifter, to
+`lowScalarConstantResult` or to the calling-convention tables also reaches the
+route; run the suite for those too.
+
+`neverd-fast-check` checks the values the route derives on a whole image. For
+each block it runs the block's lifted operations through `NdOpEmulator` from
+pseudo-random registers and memory, and compares every store, branch
+condition, call argument register and register the block leaves written with
+what the route computed for it. A block with an operation the emulator does
+not carry out exactly is counted and skipped; the summary reports blocks
+checked, blocks skipped by reason, values compared and mismatching blocks,
+which must be zero. Half the trials draw their register values from the
+image's largest writable range, so that the reads and writes through them are
+ones the emulator carries out; an image whose writable ranges are all under a
+kilobyte gets none of those, and nearly every block of it that touches memory
+is skipped. Read the share of blocks checked before trusting a zero.
+
+```sh
+cmake --build build-release --target neverd-fast-check
+build-release/bin/neverd-fast-check --trials 8 image
+build-release/bin/neverd-fast-check --only 401000 --max-reports 4 image
+build-release/bin/neverd-fast-check --only 401000 --ops image
+```
+
+`--ops` prints the operations the walk lifted for the one function, with the
+operations the walk itself adds, before the check.
+
+The check evaluates blocks without the facts the route's first pass collects,
+so it covers the value graph, the block evaluator and the lifters beneath
+them, not what a call is taken to pass or change. It reads no jump table
+either, so the code only a table leads to is not checked by it, nor is a
+constant that a function is taken to keep in a frame slot or in a register
+around a loop for a computed jump: the walk check and the tests of those
+rules stand for that.
+
+The value check evaluates the blocks the route's walk produced, so it cannot
+find a wrong walk: code decoded in the wrong instruction mode, or an
+instruction left in the wrong block. `neverd-fast-check --walk=FILE` writes
+each function's instructions and where each leads instead, and
+`tools/neverd-bench/fast_walk_check.py` compares that with the default
+builder's blocks:
+
+```sh
+build-release/bin/neverd lift --dump-low image > image.low
+build-release/bin/neverd-fast-check --walk=image.walk image
+tools/neverd-bench/fast_walk_check.py image.low image.walk --list 5
+```
+
+The two builders may differ where one resolves a jump table the other leaves
+or knows that a function never returns; the script classifies every
+difference by what each side says the instruction leads to. Run it for a new
+architecture before anything else. The walk also names the constants a
+function was taken to keep in a frame slot, or in a register around a loop,
+for a computed jump that is read by one. With `--image image` the script
+compares them with where a 32-bit x86 ELF image says its table of addresses
+lies, the one constant such code keeps so, and fails where one differs; for
+other machines it counts them.
+
+`tools/neverd-bench/fast_text_check.py` checks the text itself. It rewrites
+every function of the text into C and compiles it without generating code;
+the rewrite supplies the declarations the text leaves out, so a compiler error
+is a defect of the text: a label nothing defines, a temporary used outside the
+block that defines it, an unbalanced expression. It then compares each call
+with the heading of the function called: a call that passes fewer arguments
+than that function takes is a defect too, and one the run below does not
+find where both sides fault on every argument tried. With `--run`, for an ELF
+image on an x86-64 Linux host, it then compiles each function the rewrite
+covers and runs it beside the function's own machine code, mapped from the
+image, on the same pseudo-random arguments and memory. Both sides must fault
+or not fault together, write the same memory and, where the text returns a
+value, return the same. A function the text calls runs as machine code on
+both sides, so this is the check of what the text says a call is passed and
+what it says survives the call.
+
+```sh
+build-release/bin/neverd fast-decompile image -o image.c
+tools/neverd-bench/fast_text_check.py image image.c
+tools/neverd-bench/fast_text_check.py image image.c --run --trials 32
+```
+
+The machine code of an x86-64 image runs on the processor. That of a 32-bit
+x86, AArch64, ARM, little-endian MIPS, little-endian PowerPC or RISC-V image
+runs in the Unicorn emulator
+(the text of a big-endian image is compiled but not run: it would read the
+host's memory in the wrong byte order),
+where a function of Thumb code is entered as such when the image has a symbol
+for it, a MIPS function is entered with its address in `t9` and a 64-bit
+PowerPC function with its address in `r12` and its module's table in `r2`.
+A 32-bit x86 function is entered with pseudo-random words above its return
+address beside the registers its heading names, and the text is handed the
+same words; the thread's segment gets its base from a descriptor table the
+harness sets up, since the emulator takes none directly in 32-bit mode.
+An executable linked for fixed addresses has them in its code, so the run,
+emulated or not, maps it where it was linked instead of at the image's
+usual place.
+The run of little-endian PowerPC sets the emulated processor's byte order
+after it opens; where the emulator does not give the 64-bit processor the
+harness names, which keeps the mode from being set, the harness says so and
+runs nothing. So does
+that of an x86-64 image with
+`--emulate`, which checks the emulated run against the native one. The
+emulator is the one the semantic tests build:
+
+```sh
+cmake --build build-release --target unicorn
+tools/neverd-bench/fast_text_check.py image image.c --run --trials 32 \
+  --unicorn-include third_party/unicorn/include \
+  --unicorn-lib build-release/third_party/unicorn
+```
+
+The text is compiled for the host either way, and reads and writes the memory
+the emulated code uses: the image, the arguments' memory and the text's own
+frame are mapped at the same low addresses for both. What the run knows of a
+machine it does not take from the route: the registers that carry arguments
+and results, and the image's relocation types. Under the emulator the stack
+below the stack pointer is cleared when a call returns, so a value read
+before it is written, such as the padding of a structure, is the same on both
+sides; and two endings of the machine code are told from a fault: reaching
+the routine that reports a broken stack guard, which a text that leaves the
+protector out does not do, and returning through an address a store
+overwrote, which the text does not keep. Trials that end so are not compared,
+nor is the result of a function the text leaves through where that function
+wrote none into a register that also carries the first argument. The summary
+counts each kind, so a rise in one shows. A new architecture needs its entry
+in the script's table of machines before its text can be run.
+
+On MIPS the summary also counts trials that ended in a trap the text leaves
+out, which are not compared, and functions the emulator's own translator
+faulted in, which are not compared either; on any other machine a fault of
+the emulator itself refuses the run. The MIPS image is mapped above the half
+gigabyte that the processor's kernel mode would let the upper half of the
+address space alias.
+
+The summary gives the functions run, those with at least one trial completed
+on both sides, and those disagreeing. A trial in which both sides fault
+compares nothing, so read coverage from the second number. Functions the
+rewrite does not cover are counted by reason and not run: floating-point and
+vector code, strings, arguments on the stack where the text does not list
+them, intrinsics other than the check of an alignment, variadic functions
+and callers of functions the text leaves out. The text's frame starts as far off the stack's alignment as a call of
+the machine leaves it, so a check of a frame address's alignment holds or
+fails as it does in the machine code.
+
+`--run` executes code of the image. Imports are left unresolved, so a call of
+one faults on both sides, and each child process keeps only its result pipe
+and runs under a seccomp filter that allows writing to that pipe, the signal
+mask and return, the interval timer and exit, and under the emulator its
+memory management. Run it only on images you would
+run, under a memory limit and a timeout; the check refuses to start where the
+filter cannot be installed.
+
+One disagreement is known: an argument register set in the blocks before a
+conditional branch for a jump through a pointer after it is written in the
+text, but the jump does not list it.
 
 ## Test layout
 
@@ -22752,6 +23071,11 @@ and its i386 build `mingw_text_data32.exe`, which keep a -1-headed pointer
 table in `.text` as GNU ld keeps `__CTOR_LIST__`: the table is data, the
 pointer to it in `.data` points to data, and its entry is a slot that holds
 code.
+`StaticSymbolTableTest.StaticTableGlobalsAreNoExportsOthersBindTo` loads
+`safety_cases_elf_x64` with one `.dynsym` global made local: only its
+`.symtab` copy names it, an export no other module binds to
+(`Export::StaticOnly`), while the other globals, and an object file's, stay
+exports others bind to.
 
 `X86SEHDisplay.FinallyCallMembershipPreservesRangeUnions` checks LowIR call
 membership across interior addresses, half-open ends, gaps, nested/overlapping

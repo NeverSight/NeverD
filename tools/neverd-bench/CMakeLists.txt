@@ -17,6 +17,13 @@ add_neverd_tool(neverd-med-bench
   med-bench.cpp
   LINK_COMPONENTS Pipeline)
 
+# Checks the fast decompile route's block values against the LowIR emulator.
+add_neverd_tool(neverd-fast-check
+  fast-check.cpp
+  LINK_COMPONENTS Fast Support)
+target_include_directories(neverd-fast-check PRIVATE
+  ${CMAKE_SOURCE_DIR}/lib/fast)
+
 add_executable(neverd-mips-bench EXCLUDE_FROM_ALL mips-bench.cpp)
 target_link_libraries(neverd-mips-bench PRIVATE NeverDDecode NeverDLift)
 

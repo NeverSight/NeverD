@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ad538a02d209b8d6f304ffda57662fc3b1f27235fe91d7f2111d51ece492bff1 -->
+<!-- i18n-source: 6527f533bfd8c080b641ce7f1668b3a4e2f935d01e1aef055f7b4bf51e2f5a02 -->
 
 <div align="center">
 
@@ -27,6 +27,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 ---
 
 > GitHub 仓库首页固定展示英文 `README.md`。请使用上方语言链接查看本地化版本。
+
+<!-- i18n-section: acceptable-use -->
+
+## 可接受的使用
+
+AI 辅助逆向已经能把客户端防护还原到足以公开复现的程度。这类结果一旦公开，仍在维护客户端的一方就更难守住防护。出于客户端安全生态的考虑，请勿使用 NeverD 公开任何用于突破、禁用或破坏客户端防护的方法、代码或说明。
+
+涉及安全时，请只将 NeverD 用于恶意软件分析。请勿用它入侵系统、中断或破坏服务、窃取数据或凭据，或从事其他危害网络安全的行为。使用者须遵守适用法律，并自行承担滥用造成的后果。作者与贡献者不承担这些后果。
+
+NeverD 依据 [GNU AGPL 第 3 版](../../LICENSE) 发布。该许可证已声明不提供担保并限制责任。以上说明不改变该许可证。
 
 <!-- i18n-section: overview -->
 
@@ -154,6 +164,9 @@ cmake --build build
 ./build/bin/neverd decompile --language=source -o out.rs rust-binary
 ./build/bin/neverd decompile --language=cpp -o out.cpp cpp-binary
 ./build/bin/neverd decompile --language=go --func main.main go-binary
+
+# 供阅读的快速伪代码（独立命令，不可重新编译）
+./build/bin/neverd fast-decompile -o fast.c binary
 
 # 单个原生函数的可选变换（普通 HighC 会跳过这些步骤）
 ./build/bin/neverd decompile --func main --symbolic-simplify -o enhanced.c binary

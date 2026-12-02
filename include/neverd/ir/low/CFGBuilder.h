@@ -19,6 +19,7 @@
 #include "neverd/ir/low/CircleRange.h"
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/MachineOutlinedRoutine.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -1467,6 +1468,14 @@ private:
   /// its callers expect the call to change only the registers the body writes.
   void rewriteGoInlinedRoutineCall(const BinaryImage &Img, InsnRecord &Rec,
                                    va_t Next);
+  /// A direct call of a routine LLVM's machine outliner synthesized is
+  /// lifted as the call's own link write and the routine's body
+  /// (machineOutlinedRoutineBody), then the call the routine ends in, if it
+  /// ends in one: the routine runs in its caller's place, reading and writing
+  /// the caller's registers, flags and stack slots, as the sequence the
+  /// outliner moved did.
+  void rewriteMachineOutlinedCall(const BinaryImage &Img, InsnRecord &Rec,
+                                  va_t Next);
   /// The jump of an i386 PIC PLT entry the loader pairs with its import,
   /// `jmp *disp(%ebx)` by the GOT address its callers hold in EBX, is lifted
   /// as the jump through that import's slot (CFGBuilderX86PLT.cpp).
@@ -3118,6 +3127,14 @@ private:
   /// lifted once (rewriteGoInlinedRoutineCall).
   std::map<va_t, std::optional<std::vector<LowOp>>> GoInlinedRoutineBodies;
   const BinaryImage *GoInlinedRoutineBodiesImage = nullptr;
+  /// The machine-outlined routines of MachineOutlinedRoutinesImage by entry,
+  /// with the size their symbol states, and each one's body once lifted
+  /// (rewriteMachineOutlinedCall).
+  std::vector<std::pair<va_t, uint64_t>> MachineOutlinedRoutines;
+  std::map<va_t, std::optional<MachineOutlinedBody>> MachineOutlinedBodies;
+  const BinaryImage *MachineOutlinedRoutinesImage = nullptr;
+  const void *MachineOutlinedRoutinesData = nullptr;
+  size_t MachineOutlinedRoutinesCount = 0;
   /// Calls into this function's own body lifted as a push and a jump (see
   /// rewriteOwnInteriorCall), by target.
   std::map<va_t, std::set<va_t>> OwnInteriorCallSites;

@@ -132,7 +132,8 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
   // A definition may be present in both .symtab and .dynsym. Keep aliases
   // distinct by name, and retain different symbol types at the same address.
   ELFSymbolCollector Symbols(Img);
-  std::set<std::pair<va_t, llvm::StringRef>> ExportKeys;
+  // Each export's index in Img.Exports, by address and name.
+  std::map<std::pair<va_t, llvm::StringRef>, size_t> ExportKeys;
   std::optional<InstructionMode> ARMMode;
   std::map<va_t, InstructionMode> ARMCodeModes;
   std::map<std::pair<uint32_t, va_t>, ARMCodeRegionKind> ARMMappingPoints;
@@ -318,12 +319,22 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
       if (Type == STT_GNU_IFUNC)
         Img.recordRuntimeFunction(Value);
 
-      if (IsFunction && (Bind == STB_GLOBAL || Bind == STB_WEAK) &&
-          ExportKeys.emplace(Value, *NameOr).second) {
-        Export Exp;
-        Exp.Name = NameOr->str();
-        Exp.Addr = Value;
-        Img.Exports.push_back(std::move(Exp));
+      // A linked image's static table names globals other modules cannot
+      // bind to; its dynamic table, or an object file's table, names those
+      // they can.
+      if (IsFunction && (Bind == STB_GLOBAL || Bind == STB_WEAK)) {
+        const bool StaticOnly = SH.sh_type == SHT_SYMTAB && !IsRelocatable;
+        const auto [Known, Added] =
+            ExportKeys.try_emplace({Value, *NameOr}, Img.Exports.size());
+        if (Added) {
+          Export Exp;
+          Exp.Name = NameOr->str();
+          Exp.Addr = Value;
+          Exp.StaticOnly = StaticOnly;
+          Img.Exports.push_back(std::move(Exp));
+        } else if (!StaticOnly) {
+          Img.Exports[Known->second].StaticOnly = false;
+        }
       }
     }
     return llvm::Error::success();

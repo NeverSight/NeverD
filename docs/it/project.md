@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ad538a02d209b8d6f304ffda57662fc3b1f27235fe91d7f2111d51ece492bff1 -->
+<!-- i18n-source: 6527f533bfd8c080b641ce7f1668b3a4e2f935d01e1aef055f7b4bf51e2f5a02 -->
 
 <div align="center">
 
@@ -27,6 +27,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 ---
 
 > GitHub mostra sempre il `README.md` inglese sulla homepage del repository. Usa i link lingua sopra per le versioni localizzate.
+
+<!-- i18n-section: acceptable-use -->
+
+## Uso consentito
+
+L'ingegneria inversa assistita dall'IA può ormai ricostruire le protezioni di un client con abbastanza dettaglio da pubblicare un superamento riproducibile. Quando quel materiale è pubblico, chi mantiene ancora quei client ha più difficoltà a difenderli. Per l'ecosistema della sicurezza lato client, non usare NeverD per pubblicare metodi, codice o spiegazioni che rompono, disattivano o distruggono tali protezioni.
+
+Quando il lavoro riguarda la sicurezza, usa NeverD solo per l'analisi di malware. Non usarlo per entrare in un sistema, interrompere o distruggere un servizio, rubare dati o credenziali, o danneggiare in altro modo la sicurezza di rete. Devi rispettare le leggi applicabili e assumerti le conseguenze di un uso improprio. Gli autori e i contributori non se le assumono.
+
+NeverD è pubblicato sotto la [GNU AGPL versione 3](../../LICENSE). Tale licenza esclude la garanzia e limita la responsabilità. Questo avviso non la modifica.
 
 <!-- i18n-section: overview -->
 
@@ -155,6 +165,9 @@ cmake --build build
 ./build/bin/neverd decompile --language=source -o out.rs rust-binary
 ./build/bin/neverd decompile --language=cpp -o out.cpp cpp-binary
 ./build/bin/neverd decompile --language=go --func main.main go-binary
+
+# Pseudocodice veloce per la lettura (comando separato: non ricompilabile)
+./build/bin/neverd fast-decompile -o fast.c binary
 
 # Trasformazioni facoltative di una funzione nativa (HighC ordinario le omette)
 ./build/bin/neverd decompile --func main --symbolic-simplify -o enhanced.c binary

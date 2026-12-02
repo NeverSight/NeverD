@@ -208,6 +208,9 @@ cl::SubCommand IdentifyCmd("identify",
 cl::SubCommand StringsCmd("strings", "Scan binary for strings");
 cl::SubCommand XrefsCmd("xrefs", "Show cross-references for address");
 cl::SubCommand FuncsCmd("funcs", "List discovered functions");
+cl::SubCommand
+    FastDecompileCmd("fast-decompile",
+                     "Write fast pseudocode for reading; not recompilable");
 cl::SubCommand DisasmCmd("disasm", "Disassemble a function");
 cl::SubCommand CfgCmd("cfg", "Show control flow graph");
 cl::SubCommand HexCmd("hex", "Hex dump bytes at address");
@@ -355,14 +358,16 @@ cl::opt<std::string> InputFile(
     cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
     cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
     cl::sub(SigsCmd), cl::sub(SymbolicCmd), cl::sub(ScanCmd),
-    cl::sub(MobileCmd), cl::sub(AnalysisSectionsCmd));
+    cl::sub(MobileCmd), cl::sub(AnalysisSectionsCmd),
+    cl::sub(FastDecompileCmd));
 
 cl::opt<std::string> OutputFile("o", cl::sub(LuaCmd), cl::sub(PythonCmd),
                                 cl::sub(JavaCmd), cl::desc("Output file"),
                                 cl::init(""), cl::sub(PatchBytesCmd),
                                 cl::sub(LiftCmd), cl::sub(DecompileCmd),
                                 cl::sub(PatchCmd), cl::sub(ScanCmd),
-                                cl::sub(MobileCmd), cl::sub(TypesCmd));
+                                cl::sub(MobileCmd), cl::sub(TypesCmd),
+                                cl::sub(FastDecompileCmd));
 
 cl::opt<bool>
     Verbose("v", cl::desc("Verbose output"), cl::sub(LiftCmd),

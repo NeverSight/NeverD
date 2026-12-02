@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: ad538a02d209b8d6f304ffda57662fc3b1f27235fe91d7f2111d51ece492bff1 -->
+<!-- i18n-source: 6527f533bfd8c080b641ce7f1668b3a4e2f935d01e1aef055f7b4bf51e2f5a02 -->
 
 <div align="center">
 
@@ -27,6 +27,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 ---
 
 > GitHub zeigt auf der Repository-Startseite immer die englische `README.md`. Nutzen Sie die Sprachlinks oben für lokalisierte Versionen.
+
+<!-- i18n-section: acceptable-use -->
+
+## Zulässige Nutzung
+
+KI-gestütztes Reverse Engineering kann Client-Schutzmaßnahmen inzwischen so genau rekonstruieren, dass ein Bruch veröffentlicht und nachvollzogen werden kann. Ist dieses Material öffentlich, wird die Verteidigung für diejenigen schwieriger, die diese Clients noch betreuen. Im Interesse des Ökosystems der clientseitigen Sicherheit dürfen Sie NeverD nicht verwenden, um Verfahren, Code oder Beschreibungen zu veröffentlichen, die Client-Schutzmaßnahmen brechen, außer Kraft setzen oder zerstören.
+
+Soweit die Arbeit die Sicherheit betrifft, verwenden Sie NeverD nur zur Analyse von Schadsoftware. Verwenden Sie es nicht, um in ein System einzudringen, einen Dienst zu stören oder zu zerstören, Daten oder Zugangsdaten zu stehlen oder die Netzwerksicherheit auf andere Weise zu beeinträchtigen. Sie müssen das geltende Recht einhalten und die Folgen eines Missbrauchs selbst tragen. Autoren und Beitragende tragen diese Folgen nicht.
+
+NeverD steht unter der [GNU AGPL Version 3](../../LICENSE). Diese Lizenz schließt die Gewährleistung aus und beschränkt die Haftung. Dieser Hinweis ändert sie nicht.
 
 <!-- i18n-section: overview -->
 
@@ -156,6 +166,9 @@ cmake --build build
 ./build/bin/neverd decompile --language=source -o out.rs rust-binary
 ./build/bin/neverd decompile --language=cpp -o out.cpp cpp-binary
 ./build/bin/neverd decompile --language=go --func main.main go-binary
+
+# Schneller Pseudocode zum Lesen (eigener Befehl: nicht neu übersetzbar)
+./build/bin/neverd fast-decompile -o fast.c binary
 
 # Optionale Transformationen einer nativen Funktion (normales HighC überspringt sie)
 ./build/bin/neverd decompile --func main --symbolic-simplify -o enhanced.c binary

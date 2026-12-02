@@ -126,11 +126,13 @@ add_neverd_component_library(NeverDIRLow
   ARM/SEHLocalUnwindARM.cpp
   X86/CFGBuilderX86GetPc.cpp
   X86/CFGBuilderX86ConstantSlots.cpp
+  MachO/DarwinThreadLocalCalls.cpp
   X86/CFGBuilderX86GuardDispatch.cpp
   X86/CFGBuilderX86PLT.cpp
   CallRegisterEffects.cpp
   GoCallContract.cpp
   GoInlinedRoutine.cpp
+  MachineOutlinedRoutine.cpp
   CallStackOffsets.cpp
   CallRegisterUnread.cpp
   CircleRange.cpp

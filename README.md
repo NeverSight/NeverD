@@ -26,6 +26,16 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 
 > GitHub always shows this English `README.md` on the repository homepage. Use the language links above for localized versions.
 
+<!-- i18n-section: acceptable-use -->
+
+## Acceptable use
+
+AI-assisted reverse engineering can now reconstruct client protections well enough for someone to publish a reproducible break. Once that material is public, the people who still maintain those clients have a harder defense. For the sake of the client-security ecosystem, do not use NeverD to publish methods, code, or write-ups that break, disable, or destroy client protections.
+
+When the work concerns security, use NeverD only for malware analysis. Do not use it to break into a system, disrupt or destroy a service, steal data or credentials, or otherwise harm network security. You must follow the laws that apply to you and bear the consequences of misuse. The authors and contributors do not bear those consequences.
+
+NeverD is released under the [GNU AGPL version 3](LICENSE). That license disclaims warranty and limits liability. This notice does not change it.
+
 <!-- i18n-section: overview -->
 
 ## Overview
@@ -157,6 +167,9 @@ cmake --build build
 ./build/bin/neverd decompile --language=source -o out.rs rust-binary
 ./build/bin/neverd decompile --language=cpp -o out.cpp cpp-binary
 ./build/bin/neverd decompile --language=go --func main.main go-binary
+
+# Fast pseudocode for reading (a separate command: not recompilable)
+./build/bin/neverd fast-decompile -o fast.c binary
 
 # Optional transformations for one native function (ordinary HighC skips them)
 ./build/bin/neverd decompile --func main --symbolic-simplify -o enhanced.c binary

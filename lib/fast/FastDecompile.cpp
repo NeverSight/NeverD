@@ -1,0 +1,1721 @@
+//===- FastDecompile.cpp - Fast whole-image pseudocode --------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast decompile route's driver. Two passes over the functions on the
+/// worker threads: the first reads each function to learn what it takes and
+/// whether it returns, the second writes each function's text with what
+/// the first learned about its callees. The text is put together in address
+/// order.
+///
+//===----------------------------------------------------------------------===//
+
+#include "neverd/fast/FastDecompile.h"
+
+#include "FastEvaluate.h"
+#include "FastExplore.h"
+#include "FastFlow.h"
+#include "FastGraph.h"
+#include "FastImageBytes.h"
+#include "FastJumps.h"
+#include "FastPrint.h"
+#include "FastRegisters.h"
+#include "FastStructure.h"
+#include "FastSummary.h"
+#include "FastValue.h"
+#include "FastWalk.h"
+
+#include "neverd/fast/Limits.h"
+#include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCVariant.h"
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ExecutableCodeOwnerIndex.h"
+#include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/support/Parallel.h"
+
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace neverd;
+using namespace neverd::fast;
+
+namespace {
+
+/// What the first pass keeps of one function.
+struct Summary {
+  /// The argument cells it reads as passed.
+  ArgumentShape Arguments;
+  /// Whether it saves the argument registers for a variable argument
+  /// list, and then how many leading integer argument cells it takes by
+  /// name.
+  bool Variadic = false;
+  uint8_t Named = 0;
+  /// Each transfer to a known destination that passes on what the function
+  /// itself was passed: the destination, whether it is a slot, and the
+  /// positions, integer ones from bit 0 and floating ones from bit 8.
+  struct Forward {
+    va_t Target;
+    bool ThroughSlot;
+    uint16_t Positions;
+    /// It also passes on the address of a result it was passed.
+    bool ResultAddress;
+  };
+  std::vector<Forward> Forwards;
+  /// The functions it calls or jumps to, and the slots it does so through.
+  std::vector<va_t> Callees;
+  std::vector<va_t> SlotCallees;
+  /// The import slot it does nothing but jump through, or InvalidVA.
+  va_t ThunkSlot = InvalidVA;
+  /// Where the convention passes arguments on the stack: the bytes its
+  /// return instructions take off beside the address they return to,
+  /// NoReturns where it has none and CallFacts::UnknownPops where they
+  /// disagree or the function was not walked; and the functions it leaves
+  /// for by a jump, which return for it.
+  static constexpr int NoReturns = -2;
+  int OwnPops = NoReturns;
+  std::vector<va_t> Tails;
+  /// The register cells below 64 its own operations write, and whether it
+  /// makes a call whose callee is not one of Callees.
+  uint64_t Writes = 0;
+  bool CallsUnknown = false;
+  bool Read = false;
+  /// It was not read because its walk failed. The walk of a function runs
+  /// on past a call that is not yet known never to return, into whatever
+  /// follows the call, which need not be code.
+  bool WalkFailed = false;
+  bool MayReturn = true;
+  /// It may return, but only by a path through a call of itself: once
+  /// that call is taken never to return, nothing of it does. Then it never
+  /// returns, since each return would need an earlier one.
+  bool ReturnsOnlyThroughItself = false;
+};
+
+/// What one worker thread holds: everything is reused from one function to
+/// the next.
+class Worker {
+public:
+  Worker(const BinaryImage &Image, llvm::ArrayRef<va_t> Entries,
+         const ExecutableCodeOwnerIndex &Owners,
+         const libc::NoReturnTargetIndex &NoReturn,
+         const RegisterModel &Registers, const ImageNames &Names,
+         const llvm::DenseSet<va_t> &NeverReturns)
+      : Image(Image), Entries(Entries), Registers(Registers), Names(Names),
+        NeverReturns(NeverReturns), Explorer(Image, Entries, Owners, NoReturn),
+        Evaluator(Registers, Values), Flow(Registers, Values),
+        Printer(Image, Registers, Values, Names) {
+    Explorer.setAlsoNeverReturn(&NeverReturns);
+    Explorer.setImportStubs(Names.ImportStubs);
+    Explorer.setWalk(Registers.ModeByAddress, Registers.GuardsInstructions,
+                     Registers.InstructionFollowers, Registers.GuardFlags,
+                     Registers.GuardFlagsEnd, Registers.IllegalInstruction);
+    Evaluator.setImportSlots(&Names.Imports);
+    Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
+                           Registers.ReturnsCallAddress);
+    Explorer.setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
+                         Registers.StackRegisterAt, Registers.ModuleSaveOffset,
+                         Registers.ModuleSave != UINT32_MAX
+                             ? Registers.cellBytes(Registers.ModuleSave)
+                             : 0);
+    if (Registers.ModuleAddress || Registers.LinkageSlot)
+      Evaluator.setModuleImage(&Image, Names.SharedModule);
+    if (Registers.ReadsLiteralsAmongCode)
+      Evaluator.setLiterals(&Image, Names.RelocatedAt);
+    if (Registers.OwnAddressTable)
+      if (const Section *Table =
+              Image.getSectionByName(Registers.OwnAddressTable))
+        Evaluator.setOwnAddressTable(&Image, Table->VA,
+                                     Table->VA + Table->Size);
+    Evaluator.setOtherFunctions(&Names.Functions, Names.ImportStubs);
+    Explorer.setUnfollowedRegisters(Registers.UnfollowedBegin,
+                                    Registers.UnfollowedEnd);
+  }
+
+  /// What was assumed for a function's computed jumps and found not to
+  /// hold: register cells, and frame slots by their offset.
+  struct Refused {
+    uint64_t Cells = 0;
+    llvm::SmallVector<int64_t, 4> Slots;
+  };
+  /// Reads the function at \p Entry: its instructions, its computed jumps
+  /// and the code they name, its values, with what \p Facts says of its
+  /// callees. False with refusal() set when the route does not take it.
+  /// \p Known, when given, is what an earlier reading of the function
+  /// found not to hold, which this one does not assume again.
+  bool read(va_t Entry, const CallFacts &Facts, const Refused *Known = nullptr);
+  /// What the last reading assumed and found not to hold.
+  const Refused &refused() const { return NotHeld; }
+  const std::string &refusal() const { return Function.Refusal; }
+  /// Whether the last read failed in the walk, before any value was
+  /// derived.
+  bool walkFailed() const { return WalkFailed; }
+  void summarize(const CallFacts &Facts, Summary &Out);
+  /// Whether no path of the function returns once a call of itself is
+  /// taken to end its path, and it has such a call.
+  bool returnsOnlyThroughItself();
+  /// Whether the function saves its argument registers for a variable
+  /// argument list: it stores the trailing integer argument cells in its
+  /// frame, in order, never reads them back by address, and keeps the
+  /// address of the arguments passed on the stack; or it reads every
+  /// floating argument cell. \p Named is then how many leading integer
+  /// argument cells it takes by name.
+  bool savesArguments(unsigned &Named) const;
+  void print(const CallFacts &Facts, llvm::StringRef Name, std::string &Text);
+  /// The argument cells the function last printed reads as passed.
+  ArgumentShape takes() const { return Flow.parameters(Graph); }
+  /// What the function last walked takes off the stack as it returns, and
+  /// where it leaves for by a jump, as Summary keeps them.
+  void stackEffect(Summary &Out) const;
+  /// The functions the walk shows the function last walked to call or
+  /// jump to, as Summary keeps them: what is known of a function that is
+  /// left out for what it does.
+  void walkedCallees(Summary &Out) const;
+  /// The words above the address its caller's call returns to that the
+  /// function reads or writes; \p Reaches is set where it takes the
+  /// address of one, or accesses one past the words a call lists.
+  unsigned stackWords(bool &Reaches) const;
+  /// The function's instructions and where each leads, as FastWalk.h
+  /// describes.
+  void walk(std::string &Text) const;
+
+  const ExploredFunction &function() const { return Function; }
+  bool leavesOutSigning() const { return Body.LeavesOutSigning; }
+  bool leavesOutChecks() const { return Body.LeavesOutChecks; }
+
+private:
+  const BinaryImage &Image;
+  llvm::ArrayRef<va_t> Entries;
+  const RegisterModel &Registers;
+  const ImageNames &Names;
+  const llvm::DenseSet<va_t> &NeverReturns;
+  FunctionExplorer Explorer;
+  ExploredFunction Function;
+  FunctionGraph Graph;
+  ValueGraph Values;
+  BlockEvaluator Evaluator;
+  FunctionBody Body;
+  FunctionFlow Flow;
+  FunctionPrinter Printer;
+  FunctionStructure Structure;
+  std::vector<ResolvedJump> Jumps;
+  std::vector<std::pair<va_t, std::vector<va_t>>> CaseTargets, NewCases;
+  std::vector<va_t> NewTargets;
+  /// The calls through a register of the function being read that the walk
+  /// ends a path at, by the address of their instruction.
+  std::vector<va_t> EndingCalls;
+  /// What the function being read is evaluated as holding, for a computed
+  /// jump that is not read without it; what was assumed so and found not
+  /// to hold, which is not assumed again; and how often the function was
+  /// evaluated again for it.
+  Assumptions Given;
+  Refused NotHeld;
+  unsigned AssumptionRounds = 0;
+  /// What the function is left out for where nothing assumed for the jump
+  /// that asked is left.
+  std::string Unassumed;
+  /// Adds to Given the cells and frame slots \p Destination is computed
+  /// from that may hold a constant there; false when there are none new.
+  bool assume(Value Destination);
+  bool WalkFailed = false;
+  /// For returnsOnlyThroughItself: the blocks reached, and those whose
+  /// successors are still to be reached.
+  std::vector<uint8_t> Reached;
+  llvm::SmallVector<uint32_t, 32> Pending;
+};
+
+bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
+  // Code that only gives its caller the address it was called from, in a
+  // register a call otherwise keeps: every call of it is read as that, and
+  // as a function it would be written doing nothing.
+  if (uint64_t Register = 0;
+      Registers.ReturnsCallAddress &&
+      Registers.ReturnsCallAddress(Image, Entry, Register)) {
+    Function.clear();
+    Function.Entry = Entry;
+    Function.Refusal = "it only gives its caller the address it was called "
+                       "from, in a register";
+    WalkFailed = false;
+    return false;
+  }
+  EndingCalls.clear();
+  Given = Assumptions();
+  NotHeld = Known ? *Known : Refused();
+  AssumptionRounds = 0;
+  Evaluator.setAssumptions(nullptr);
+  Explorer.setEndingCalls(EndingCalls);
+  Explorer.explore(Entry, Function);
+  WalkFailed = !Function.Refusal.empty();
+  if (Function.Refusal.empty() && Function.UsesUnfollowed)
+    Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
+  // Read the function, say what its computed jumps are, read the code its
+  // jump tables name, and again until nothing is new.
+  CaseTargets.clear();
+  for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
+    Graph.build(Function, CaseTargets);
+    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal)) {
+      // Nothing that was assumed for a computed jump was left: the
+      // function is what it was when the jump was not read.
+      if (Function.Refusal.empty()) {
+        NotHeld.Cells |= Evaluator.droppedCells();
+        Function.Refusal = Unassumed;
+      }
+      break;
+    }
+    // What the evaluation was given to assume has to hold of the values
+    // it made. A cell is checked around its loops by the evaluation, which
+    // went on without the ones that failed. A slot is checked by every
+    // store, call and frame address of the function; where one fails, the
+    // function is evaluated again without the slots. Neither is assumed
+    // again.
+    if (!Given.empty()) {
+      NotHeld.Cells |= Evaluator.droppedCells();
+      Given.Cells &= ~NotHeld.Cells;
+      if (!Given.Slots.empty()) {
+        Flow.analyze(Graph, Body, &Facts);
+        if (!Flow.slotsHold(Graph, Body, Given.Slots)) {
+          for (const Assumptions::Slot &Slot : Given.Slots)
+            NotHeld.Slots.push_back(Slot.Offset);
+          Given.Slots.clear();
+          continue;
+        }
+      }
+    }
+    // A call through a register that the values show to be a direct call of
+    // something that never returns ends its path, which the walk did not
+    // know: the function is walked again from its start with that said.
+    const size_t Known = EndingCalls.size();
+    for (const Statement &S : Body.Statements)
+      if (S.Kind == StatementKind::Call && S.A == NoValue && !S.NeverReturns &&
+          (S.ThroughSlot ? Explorer.neverReturnsThrough(S.Target)
+                         : Explorer.neverReturnsFrom(S.Target)))
+        EndingCalls.push_back(S.Address);
+    if (EndingCalls.size() != Known) {
+      llvm::sort(EndingCalls);
+      Explorer.setEndingCalls(EndingCalls);
+      Explorer.explore(Entry, Function);
+      WalkFailed = !Function.Refusal.empty();
+      if (Function.Refusal.empty() && Function.UsesUnfollowed)
+        Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
+      CaseTargets.clear();
+      continue;
+    }
+    resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Entry,
+                         Jumps);
+    NewCases.clear();
+    NewTargets.clear();
+    bool Again = false;
+    for (const ResolvedJump &Jump : Jumps) {
+      const Statement &S = Body.Statements[Jump.Statement];
+      if (Jump.Kind == JumpKind::Unresolved) {
+        // A destination of no form a jump table has may be computed from
+        // a register whose constant was not followed around a loop, or
+        // from a slot of the frame the constant was kept in: the function
+        // is evaluated again with those taken to hold it.
+        if (Jump.Unmatched &&
+            AssumptionRounds < fast::limits::kMaxAssumptionRounds &&
+            assume(S.A)) {
+          ++AssumptionRounds;
+          Unassumed = "the computed jump at 0x" + llvm::utohexstr(S.Address) +
+                      ": " + Jump.Why;
+          Again = true;
+          break;
+        }
+        Function.Refusal = "the computed jump at 0x" +
+                           llvm::utohexstr(S.Address) + ": " + Jump.Why;
+        break;
+      }
+      if (Jump.Kind == JumpKind::Table) {
+        NewCases.emplace_back(S.Address, Jump.Targets);
+        NewTargets.insert(NewTargets.end(), Jump.Targets.begin(),
+                          Jump.Targets.end());
+      }
+    }
+    if (!Function.Refusal.empty())
+      break;
+    if (Again) {
+      Evaluator.setAssumptions(&Given);
+      continue;
+    }
+    if (NewCases == CaseTargets) {
+      // Nothing is new. What a call comes back to could not be read, and
+      // the values did not show that call to stay away.
+      if (Function.Unread != InvalidVA) {
+        Function.Refusal = Function.UnreadWhy;
+        WalkFailed = true;
+        break;
+      }
+      // The paths the walk ended at calls by earlier values of the
+      // function: the values it has now have to say the same of each.
+      bool Confirmed = true;
+      for (const Statement &S : Body.Statements)
+        if (S.Kind == StatementKind::Call && S.NeverReturns &&
+            std::binary_search(EndingCalls.begin(), EndingCalls.end(),
+                               S.Address) &&
+            !(S.A == NoValue &&
+              (S.ThroughSlot ? Explorer.neverReturnsThrough(S.Target)
+                             : Explorer.neverReturnsFrom(S.Target)))) {
+          Function.Refusal = "the call at 0x" + llvm::utohexstr(S.Address) +
+                             " goes to different places by different paths";
+          Confirmed = false;
+          break;
+        }
+      if (!Confirmed)
+        break;
+      for (const ResolvedJump &Jump : Jumps) {
+        Statement &S = Body.Statements[Jump.Statement];
+        S.Jump = Jump.Kind;
+        if (Jump.Kind == JumpKind::Table)
+          S.B = Jump.Index;
+      }
+      return true;
+    }
+    if (Round == fast::limits::kMaxJumpTableRounds) {
+      Function.Refusal = "its jump tables kept naming new code";
+      break;
+    }
+    CaseTargets.swap(NewCases);
+    Explorer.extend(Function, NewTargets);
+    WalkFailed = !Function.Refusal.empty();
+    if (Function.Refusal.empty() && Function.UsesUnfollowed)
+      Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
+  }
+  return false;
+}
+
+bool Worker::assume(Value Destination) {
+  const unsigned Word = Registers.AddressBytes;
+  bool New = false;
+  // The slot at \p Offset, where the stores of a constant to it are all
+  // of one: the first of them in the order the blocks are read is the
+  // one that comes before the most. A store of anything else may be of
+  // what was read from the slot itself; the check after the evaluation
+  // says whether it is.
+  const auto Slot = [&](int64_t Offset) {
+    if (Given.Slots.size() + NotHeld.Slots.size() >=
+            fast::limits::kMaxAssumedSlots ||
+        llvm::is_contained(NotHeld.Slots, Offset) ||
+        llvm::any_of(Given.Slots, [&](const Assumptions::Slot &Known) {
+          return Known.Offset == Offset;
+        }))
+      return;
+    std::optional<Assumptions::Slot> Found;
+    for (const Statement &S : Body.Statements) {
+      if (S.Kind != StatementKind::Store || S.Space != 0 || S.Size != Word ||
+          !Values.isStack(S.A) || Values.stackOffset(S.A) != Offset)
+        continue;
+      const ValueNode &Stored = Values.node(S.B);
+      if (Stored.Kind != ValueKind::Constant)
+        continue;
+      const uint64_t Bits = Values.constantBits(S.B);
+      if (Found && (Found->Bits != Bits || Found->Address != Stored.Aux))
+        return;
+      if (!Found)
+        Found = Assumptions::Slot{Offset, Bits, Stored.Aux, S.Address};
+    }
+    if (Found) {
+      Given.Slots.push_back(*Found);
+      New = true;
+    }
+  };
+  // The cell \p Cell, where it held an address of the image as a loop
+  // started and the loop writes it.
+  const auto Cell = [&](uint32_t Cell) {
+    if (Cell >= 64 || (((Given.Cells | NotHeld.Cells) >> Cell) & 1) ||
+        !((Evaluator.lostAddresses() >> Cell) & 1))
+      return;
+    Given.Cells |= uint64_t(1) << Cell;
+    New = true;
+  };
+  llvm::SmallVector<std::pair<Value, unsigned>, 16> Work;
+  // What a cell holds where a block starts is what the blocks before it
+  // leave there: the cells looked up so, each with its block.
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 16> Entered;
+  Work.emplace_back(Destination, 0);
+  while (!Work.empty()) {
+    const auto [V, Depth] = Work.pop_back_val();
+    if (V == NoValue)
+      continue;
+    const ValueNode &N = Values.node(V);
+    const bool Deeper = Depth < fast::limits::kMaxAssumptionDepth;
+    switch (N.Kind) {
+    case ValueKind::Entry: {
+      Cell(N.A);
+      if (!Deeper)
+        break;
+      // A block that does not write the cell passes on what it was
+      // entered with.
+      llvm::SmallVector<uint32_t, 8> Blocks;
+      Blocks.push_back(N.B);
+      while (!Blocks.empty() &&
+             Entered.size() < 2 * fast::limits::kMaxAssumptionDepth) {
+        const uint32_t At = Blocks.pop_back_val();
+        if (llvm::is_contained(Entered, std::make_pair(N.A, At)))
+          continue;
+        Entered.emplace_back(N.A, At);
+        for (uint32_t Pred : Graph.preds(Graph.Blocks[At])) {
+          bool Wrote = false;
+          for (const CellValue &Out : Body.outs(Body.Blocks[Pred]))
+            if (Out.Cell == N.A) {
+              Work.emplace_back(Out.V, Depth + 1);
+              Wrote = true;
+            }
+          if (!Wrote)
+            Blocks.push_back(Pred);
+        }
+      }
+      break;
+    }
+    case ValueKind::Load:
+      if (N.Aux == 0 && N.Size == Word && Values.isStack(N.A))
+        Slot(Values.stackOffset(N.A));
+      else if (Deeper)
+        Work.emplace_back(N.A, Depth + 1);
+      break;
+    case ValueKind::Operation:
+      if (Deeper)
+        for (Value Operand : {N.A, N.B, N.C})
+          Work.emplace_back(Operand, Depth + 1);
+      break;
+    case ValueKind::Piece:
+      if (Deeper)
+        for (Value Operand : {N.A, N.B})
+          Work.emplace_back(Operand, Depth + 1);
+      break;
+    default:
+      break;
+    }
+  }
+  return New;
+}
+
+bool Worker::savesArguments(unsigned &Named) const {
+  const llvm::ArrayRef<uint32_t> Cells = Registers.IntegerArguments;
+  const unsigned Width = Cells.empty() ? 0 : Registers.cellBytes(Cells[0]);
+  // By argument position: its incoming value is used for more than one
+  // store into the frame, and where that store puts it.
+  constexpr int64_t Nowhere = INT64_MIN;
+  llvm::SmallVector<uint8_t, 8> Used(Cells.size(), 0);
+  llvm::SmallVector<int64_t, 8> SavedAt(Cells.size(), Nowhere);
+  // By argument position: where the one whole store of its incoming value
+  // into the frame puts it, read back or not; and the frame addresses that
+  // are stored or passed on as values.
+  constexpr int64_t Twice = INT64_MAX;
+  llvm::SmallVector<int64_t, 8> HomedAt(Cells.size(), Nowhere);
+  llvm::SmallVector<int64_t, 16> Escaped;
+  // The position of the argument cell whose incoming value \p V is.
+  auto Position = [&](Value V) -> int {
+    if (V == NoValue)
+      return -1;
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Entry || Flow.writtenOnEntry(N.B, N.A))
+      return -1;
+    for (unsigned I = 0; I < Cells.size(); ++I)
+      if (Cells[I] == N.A)
+        return static_cast<int>(I);
+    return -1;
+  };
+  auto Use = [&](Value V) {
+    if (const int P = Position(V); P >= 0)
+      Used[P] = 1;
+    if (V != NoValue && Values.isStack(V))
+      Escaped.push_back(Values.stackOffset(V));
+  };
+  // Frame slots read by their own address: where each read starts and
+  // ends.
+  llvm::SmallVector<std::pair<int64_t, int64_t>, 32> Reads;
+  for (Value V = 1; V < Values.size(); ++V) {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Use(N.A);
+      if (N.Aux == 0 && Values.isStack(N.A))
+        Reads.emplace_back(Values.stackOffset(N.A),
+                           Values.stackOffset(N.A) + N.Size);
+      break;
+    case ValueKind::Operation:
+      Use(N.A);
+      Use(N.B);
+      Use(N.C);
+      break;
+    case ValueKind::Piece:
+      Use(N.A);
+      Use(N.B);
+      break;
+    default:
+      break;
+    }
+  }
+  llvm::sort(Reads);
+  // Whether the frame is given the address of the arguments passed on the
+  // stack, where a variable argument list goes on once the registers are
+  // used up. They lie where the function's stack pointer starts, past the
+  // return address where a call puts that on the stack.
+  const int64_t StackArguments =
+      Registers.LinkRegister == UINT32_MAX ? Registers.AddressBytes : 0;
+  bool KeepsStackArguments = false;
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (const Statement &S : Body.statements(B)) {
+      if (S.Kind == StatementKind::Store && S.Space == 0 &&
+          Values.isStack(S.A)) {
+        if (Values.isStack(S.B)) {
+          Escaped.push_back(Values.stackOffset(S.B));
+          if (Values.stackOffset(S.B) >= StackArguments)
+            KeepsStackArguments = true;
+        }
+        // A store into the frame uses the value when the slot is read
+        // back by address, or when it is not the one place the value is
+        // kept whole.
+        const int64_t Offset = Values.stackOffset(S.A);
+        const int64_t End = Offset + S.Size;
+        bool ReadBack = false;
+        // No read is wider than a register of the widest kind.
+        for (auto Near = llvm::lower_bound(
+                 Reads, std::pair<int64_t, int64_t>(Offset - 64, INT64_MIN));
+             Near != Reads.end() && Near->first < End && !ReadBack; ++Near)
+          ReadBack = Near->second > Offset;
+        if (const int P = Position(S.B); P >= 0) {
+          if (S.Size == Width)
+            HomedAt[P] = HomedAt[P] == Nowhere ? Offset : Twice;
+          if (ReadBack || S.Size != Width || SavedAt[P] != Nowhere)
+            Used[P] = 1;
+          else
+            SavedAt[P] = Offset;
+        }
+        continue;
+      }
+      Flow.forEachUse(Body, S, Use);
+    }
+    // Moved to another register that is read later.
+    for (const CellValue &Out : Body.outs(B))
+      if (const int P = Position(Out.V);
+          P >= 0 && Cells[P] != Out.Cell && Flow.liveOut(Id, Out.Cell))
+        Used[P] = 1;
+  }
+  // A convention that passes every variable argument as an integer keeps
+  // the registers that may hold one right below the stack arguments, in
+  // order, so that one walk reads them all; the walk starts at the address
+  // of the first, which the function therefore takes. What it reads of
+  // them afterwards it reads as variable arguments.
+  {
+    unsigned First = Cells.size();
+    while (First != 0 && HomedAt[First - 1] != Nowhere &&
+           HomedAt[First - 1] != Twice &&
+           (First == Cells.size()
+                ? HomedAt[First - 1] + int64_t(Width) == StackArguments
+                : HomedAt[First] == HomedAt[First - 1] + int64_t(Width)))
+      --First;
+    if (First != Cells.size() && llvm::is_contained(Escaped, HomedAt[First])) {
+      Named = First;
+      return true;
+    }
+  }
+  // The trailing cells only saved, each a register's width past the one
+  // before it, as the area a variable argument list reads is laid out.
+  Named = Cells.size();
+  while (Named != 0 && !Used[Named - 1] && SavedAt[Named - 1] != Nowhere &&
+         (Named == Cells.size() ||
+          SavedAt[Named] == SavedAt[Named - 1] + int64_t(Width)))
+    --Named;
+  const bool SavesIntegers = Named != Cells.size() && KeepsStackArguments;
+  const bool SavesFloats =
+      !Registers.FloatArguments.empty() &&
+      Flow.parameters(Graph).Floats >= Registers.FloatArguments.size();
+  if (!SavesIntegers && SavesFloats) {
+    // Every floating cell is read: the integer ones past the last one
+    // used are not named either.
+    Named = Cells.size();
+    while (Named != 0 && !Used[Named - 1])
+      --Named;
+  }
+  return SavesIntegers || SavesFloats;
+}
+
+bool Worker::returnsOnlyThroughItself() {
+  // The blocks reached from where the function starts and from where
+  // unwinding enters it, when a call of the function itself ends its path;
+  // false as soon as one of them returns or leaves for something that may.
+  bool CallsItself = false;
+  Reached.assign(Graph.Blocks.size(), 0);
+  Pending.clear();
+  for (uint32_t Id : Graph.Order)
+    if (Id == Graph.Entry || Graph.Blocks[Id].ExceptionEntry) {
+      Reached[Id] = 1;
+      Pending.push_back(Id);
+    }
+  while (!Pending.empty()) {
+    const uint32_t Id = Pending.pop_back_val();
+    bool Ends = false;
+    for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+      const bool Direct = S.A == NoValue && !S.ThroughSlot;
+      const bool Itself = Direct && S.Target == Function.Entry;
+      switch (S.Kind) {
+      case StatementKind::Return:
+        return false;
+      case StatementKind::Call:
+        Ends = Itself;
+        CallsItself |= Itself;
+        break;
+      case StatementKind::TailCall:
+      case StatementKind::RunsInto:
+        if (Itself) {
+          CallsItself = true;
+          break;
+        }
+        if (!(Direct && NeverReturns.count(S.Target)) &&
+            !(S.A == NoValue && S.ThroughSlot &&
+              Explorer.neverReturnsThrough(S.Target)))
+          return false;
+        break;
+      case StatementKind::ComputedJump:
+        // One that leaves, or whose destinations are not known.
+        if (S.Jump != JumpKind::Table &&
+            !(S.A == NoValue && S.ThroughSlot &&
+              Explorer.neverReturnsThrough(S.Target)))
+          return false;
+        break;
+      default:
+        break;
+      }
+      if (Ends)
+        break;
+    }
+    if (Ends)
+      continue;
+    Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t Next) {
+      if (!Reached[Next]) {
+        Reached[Next] = 1;
+        Pending.push_back(Next);
+      }
+    });
+  }
+  return CallsItself;
+}
+
+void Worker::summarize(const CallFacts &Facts, Summary &Out) {
+  Flow.analyze(Graph, Body, &Facts);
+  Out = Summary();
+  Out.Read = true;
+  Out.Arguments = Flow.parameters(Graph);
+  // The convention with a register save area in the callee's frame.
+  if (unsigned Named = 0;
+      !Registers.CallerHomesArguments && savesArguments(Named)) {
+    Out.Variadic = true;
+    Out.Named = static_cast<uint8_t>(Named);
+  }
+  // Where arguments are passed on the stack: the words above the address
+  // the call returns to that it reads or writes. Where it takes the
+  // address of one, it may reach any number of them.
+  if (Registers.ArgumentsOnStack) {
+    bool Reaches = false;
+    Out.Arguments.Stack = static_cast<uint8_t>(stackWords(Reaches));
+    if (Reaches && !Out.Variadic) {
+      Out.Variadic = true;
+      Out.Named = static_cast<uint8_t>(Out.Arguments.Integers);
+    }
+  }
+  Out.MayReturn = false;
+  size_t Count = 0;
+  const Statement *Only = nullptr;
+  for (uint32_t Id : Graph.Order)
+    for (const Statement &S : Body.statements(Body.Blocks[Id])) {
+      // Linkage code may keep the module register for its caller before
+      // it jumps: that store is the convention's, and the callers of the
+      // code are read with it.
+      if (!(S.Kind == StatementKind::Store && S.Space == 0 &&
+            Body.Module != NoValue && S.B == Body.Module &&
+            Registers.ModuleSave != UINT32_MAX && Values.isStack(S.A))) {
+        ++Count;
+        Only = &S;
+      }
+      const bool Direct = S.A == NoValue && !S.ThroughSlot;
+      const bool Leaves =
+          S.Kind == StatementKind::TailCall ||
+          S.Kind == StatementKind::RunsInto ||
+          (S.Kind == StatementKind::ComputedJump && S.Jump == JumpKind::Tail);
+      switch (S.Kind) {
+      case StatementKind::Return:
+        Out.MayReturn = true;
+        break;
+      case StatementKind::Call:
+      case StatementKind::TailCall:
+      case StatementKind::RunsInto:
+      case StatementKind::ComputedJump:
+        if (S.Kind == StatementKind::ComputedJump && !Leaves)
+          break;
+        if (Direct)
+          Out.Callees.push_back(S.Target);
+        else
+          Out.CallsUnknown = true;
+        if (S.A == NoValue && S.ThroughSlot)
+          Out.SlotCallees.push_back(S.Target);
+        // It returns when what it jumps to does.
+        if (Leaves && !(Direct && NeverReturns.count(S.Target)) &&
+            !(S.A == NoValue && S.ThroughSlot &&
+              Explorer.neverReturnsThrough(S.Target)))
+          Out.MayReturn = true;
+        if (S.A == NoValue) {
+          const uint16_t Positions = Flow.forwarded(S);
+          const bool Address = Flow.forwardsResultAddress(S);
+          if (Positions || Address)
+            Out.Forwards.push_back(
+                {S.Target, S.ThroughSlot, Positions, Address});
+        }
+        break;
+      default:
+        break;
+      }
+    }
+  if (Count == 1 && Only->Kind == StatementKind::ComputedJump &&
+      Only->Jump == JumpKind::Tail && Only->A == NoValue &&
+      Names.Imports.count(Only->Target))
+    Out.ThunkSlot = Only->Target;
+  // Linkage code that jumps through a slot it finds by a register of its
+  // caller's does not show which slot. The loader knows the stub of each
+  // import by where it stands, and the slot with it.
+  else if (Count == 1 && Only->Kind == StatementKind::ComputedJump &&
+           Only->Jump == JumpKind::Tail &&
+           std::binary_search(Names.ImportStubs.begin(),
+                              Names.ImportStubs.end(), Function.Entry))
+    if (const Import *Bound = Image.findImportStubAt(Function.Entry);
+        Bound && Names.Imports.count(Bound->IATAddr))
+      Out.ThunkSlot = Bound->IATAddr;
+  Out.ReturnsOnlyThroughItself = Out.MayReturn && returnsOnlyThroughItself();
+  llvm::sort(Out.Callees);
+  Out.Callees.erase(std::unique(Out.Callees.begin(), Out.Callees.end()),
+                    Out.Callees.end());
+  llvm::sort(Out.SlotCallees);
+  Out.SlotCallees.erase(
+      std::unique(Out.SlotCallees.begin(), Out.SlotCallees.end()),
+      Out.SlotCallees.end());
+  // The cells its operations write.
+  for (const LowOp &Op : Function.Ops) {
+    if (!Op.Output.isReg() || !Op.Output.Size)
+      continue;
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    if (!Registers.locate(Op.Output.Offset, Cell, Within))
+      continue;
+    const unsigned Width = Registers.cellBytes(Cell);
+    for (unsigned Byte = 0; Byte < Within + Op.Output.Size && Cell < 64;
+         Byte += Width, ++Cell)
+      Out.Writes |= uint64_t(1) << Cell;
+  }
+}
+
+unsigned Worker::stackWords(bool &Reaches) const {
+  const unsigned Word = Registers.AddressBytes;
+  unsigned Words = 0;
+  // An access of the bytes [Offset, Offset + Size) from the stack pointer
+  // the function starts with.
+  const auto Access = [&](int64_t Offset, unsigned Size) {
+    if (Offset + int64_t(Size) <= int64_t(Word))
+      return;
+    const uint64_t Past = static_cast<uint64_t>(Offset + Size - Word);
+    const uint64_t Count = (Past + Word - 1) / Word;
+    if (Count > fast::limits::kMaxStackArguments)
+      Reaches = true;
+    else
+      Words = std::max(Words, static_cast<unsigned>(Count));
+  };
+  // The address of a word up there, used as a value.
+  const auto Value = [&](fast::Value V) {
+    if (V != NoValue && Values.isStack(V) &&
+        Values.stackOffset(V) >= int64_t(Word))
+      Reaches = true;
+  };
+  for (fast::Value V = 1; V < Values.size(); ++V) {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      if (N.Aux == 0 && Values.isStack(N.A))
+        Access(Values.stackOffset(N.A), N.Size);
+      break;
+    case ValueKind::Operation:
+      // An address a lifter widened to read through it is no value.
+      if (N.Opcode == NdOp::INT_ZEXT && N.Size > Word &&
+          Values.node(N.A).Size == Word)
+        break;
+      Value(N.A);
+      Value(N.B);
+      Value(N.C);
+      break;
+    case ValueKind::Piece:
+      Value(N.A);
+      Value(N.B);
+      break;
+    default:
+      break;
+    }
+  }
+  for (const Statement &S : Body.Statements) {
+    if (S.Kind == StatementKind::Store) {
+      if (S.Space == 0 && Values.isStack(S.A))
+        Access(Values.stackOffset(S.A), S.Size);
+      else
+        Value(S.A);
+      Value(S.B);
+      continue;
+    }
+    if (S.A != NoValue && S.Kind != StatementKind::Return)
+      Value(S.A);
+    if (S.Kind == StatementKind::Return || S.Kind == StatementKind::Stop)
+      continue;
+    // What a transfer passes: every operand but the stack pointer.
+    const llvm::ArrayRef<fast::Value> Operands = Body.operands(S);
+    const bool Transfers = S.Kind == StatementKind::Call ||
+                           S.Kind == StatementKind::TailCall ||
+                           S.Kind == StatementKind::RunsInto ||
+                           S.Kind == StatementKind::ComputedJump;
+    const size_t Pointer =
+        Operands.size() - S.StackArguments - (Transfers ? 1 : 0);
+    for (size_t K = 0; K < Operands.size(); ++K)
+      if (!Transfers || K != Pointer)
+        Value(Operands[K]);
+  }
+  // A register that carries such an address out of a block.
+  for (const CellValue &Out : Body.Outs)
+    if (Out.Cell != Registers.StackPointer &&
+        Out.Cell != Registers.FramePointer)
+      Value(Out.V);
+  return Words;
+}
+
+void Worker::stackEffect(Summary &Out) const {
+  Out.OwnPops = Summary::NoReturns;
+  Out.Tails.clear();
+  for (const ExploredInstruction &Insn : Function.Instructions) {
+    if (Insn.Leaves == Transfer::Return)
+      Out.OwnPops =
+          Out.OwnPops == Summary::NoReturns || Out.OwnPops == Insn.Pops
+              ? Insn.Pops
+              : CallFacts::UnknownPops;
+    else if (Insn.LeavesFunction && Insn.Target != InvalidVA)
+      Out.Tails.push_back(Insn.Target);
+    if (Insn.FallsIntoEntry)
+      Out.Tails.push_back(Insn.Address + Insn.Size);
+  }
+  llvm::sort(Out.Tails);
+  Out.Tails.erase(std::unique(Out.Tails.begin(), Out.Tails.end()),
+                  Out.Tails.end());
+}
+
+void Worker::walkedCallees(Summary &Out) const {
+  Out.Callees.clear();
+  for (const ExploredInstruction &Insn : Function.Instructions)
+    if (Insn.Target != InvalidVA && (Insn.Calls || Insn.LeavesFunction))
+      Out.Callees.push_back(Insn.Target);
+  llvm::sort(Out.Callees);
+  Out.Callees.erase(std::unique(Out.Callees.begin(), Out.Callees.end()),
+                    Out.Callees.end());
+}
+
+void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
+                   std::string &Text) {
+  Flow.analyze(Graph, Body, &Facts);
+  Structure.build(Graph);
+  Printer.print(Function, Graph, Body, Flow, Structure, Name, Text);
+}
+
+void Worker::walk(std::string &Text) const {
+  Text = "F " + llvm::utohexstr(Function.Entry) + "\n";
+  for (va_t Address : Function.ExceptionEntries)
+    Text += "E " + llvm::utohexstr(Address) + "\n";
+  // The constants a computed jump of it was read by, in a slot of the
+  // frame or in a register around a loop.
+  llvm::SmallVector<uint64_t, 4> Constants;
+  for (const Assumptions::Slot &Slot : Given.Slots)
+    Constants.push_back(Slot.Bits);
+  Constants.append(Evaluator.assumedConstants().begin(),
+                   Evaluator.assumedConstants().end());
+  llvm::sort(Constants);
+  Constants.erase(std::unique(Constants.begin(), Constants.end()),
+                  Constants.end());
+  for (uint64_t Constant : Constants)
+    Text += "A " + llvm::utohexstr(Constant) + "\n";
+  const auto Cases = [&](va_t Jump) -> const std::vector<va_t> * {
+    for (const auto &[At, Targets] : CaseTargets)
+      if (At == Jump)
+        return &Targets;
+    return nullptr;
+  };
+  // A line for the instruction at \p Address. Where it carries the
+  // instruction of its delay slot along, \p Slot bytes on, the two are
+  // written in the order of their addresses: the first runs on into the
+  // second, and the transfer is the second's.
+  const auto Line = [&](va_t Address, unsigned Slot, const std::string &Rest) {
+    if (Slot != 0) {
+      Text += "I " + llvm::utohexstr(Address) + " N - " +
+              llvm::utohexstr(Address + Slot) + " -\n";
+      Address += Slot;
+    }
+    Text += "I " + llvm::utohexstr(Address) + " " + Rest + "\n";
+  };
+  // A machine instruction that runs under a condition, at \p Address, of
+  // which \p Part is what runs: it leads past itself where the condition
+  // fails, and wherever that part leads on its own. A jump the walk gave
+  // the part, to the next part that runs with it, is not the machine's.
+  const auto Conditional = [&](va_t Address, unsigned Slot,
+                               const ExploredInstruction &Part) {
+    const std::string Next = llvm::utohexstr(Part.Address + Part.Size);
+    std::string Rest;
+    const std::vector<va_t> *Table =
+        Part.Leaves == Transfer::IndirectJump ? Cases(Part.Address) : nullptr;
+    if (Table) {
+      Rest = "X - " + Next + " - table";
+      for (va_t Target : *Table)
+        Rest += " " + llvm::utohexstr(Target);
+      Rest += " " + Next;
+    } else if ((Part.Leaves == Transfer::Jump ||
+                Part.Leaves == Transfer::ConditionalJump) &&
+               !Part.Threaded && Part.Target != InvalidVA) {
+      Rest = "C " + llvm::utohexstr(Part.Target) + " " + Next +
+             (Part.LeavesFunction ? " L" : " -");
+    } else {
+      Rest = "N - " + Next + (Part.Calls ? " c" : " -");
+    }
+    Line(Address, Slot, Rest);
+  };
+  for (size_t I = 0; I != Function.Instructions.size(); ++I) {
+    const ExploredInstruction &Insn = Function.Instructions[I];
+    if (Insn.GuardsNext && I + 1 != Function.Instructions.size()) {
+      // One machine instruction in two parts.
+      Conditional(Insn.Address, Insn.SlotAt, Function.Instructions[++I]);
+      continue;
+    }
+    if (Insn.Joined) {
+      Conditional(Insn.Address, Insn.SlotAt, Insn);
+      continue;
+    }
+    std::string Rest(1, "NJCXRS"[static_cast<unsigned>(Insn.Leaves)]);
+    Rest += " " +
+            (Insn.Target == InvalidVA ? std::string("-")
+                                      : llvm::utohexstr(Insn.Target)) +
+            " " + llvm::utohexstr(Insn.Address + Insn.Size) + " ";
+    const size_t Marks = Rest.size();
+    if (Insn.Calls)
+      Rest += 'c';
+    if (Insn.CallNeverReturns)
+      Rest += 'K';
+    if (Insn.LeavesFunction)
+      Rest += 'L';
+    if (Insn.FallsIntoEntry)
+      Rest += 'F';
+    if (Rest.size() == Marks)
+      Rest += '-';
+    if (Insn.Leaves == Transfer::IndirectJump) {
+      if (const std::vector<va_t> *Table = Cases(Insn.Address)) {
+        Rest += " table";
+        for (va_t Target : *Table)
+          Rest += " " + llvm::utohexstr(Target);
+      } else {
+        Rest += " tail";
+      }
+    }
+    Line(Insn.Address, Insn.SlotAt, Rest);
+  }
+}
+
+/// What the C library catalog says a routine of this name takes.
+std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
+                                        libc::LibCVariant Variant) {
+  const std::string_view Spelling(Name.data(), Name.size());
+  if (const std::optional<libc::LibCArity> Arity =
+          libc::libcArityForSymbol(Spelling, Variant)) {
+    if (Arity->IntArgs < 0 || Arity->FpArgs < 0)
+      return std::nullopt;
+    CalleeFacts Known;
+    Known.Arguments = {unsigned(Arity->IntArgs), unsigned(Arity->FpArgs)};
+    return Known;
+  }
+  if (const unsigned Fixed = libc::varArgFixedCount(Spelling, Variant)) {
+    CalleeFacts Known;
+    Known.Arguments = {Fixed, 0};
+    Known.Variadic = true;
+    return Known;
+  }
+  return std::nullopt;
+}
+
+} // namespace
+
+std::optional<std::string>
+neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
+  // The architectures and formats whose calls, returns, jump tables and
+  // conventions the route knows, each architecture's formats together.
+  static constexpr struct {
+    Arch Architecture;
+    const char *Name;
+    BinaryFormat Format;
+    const char *FormatName;
+  } Read[] = {
+      {Arch::X64, "x86-64", BinaryFormat::ELF, "ELF"},
+      {Arch::X64, "x86-64", BinaryFormat::COFF, "PE"},
+      {Arch::X86, "x86", BinaryFormat::ELF, "ELF"},
+      {Arch::AArch64, "AArch64", BinaryFormat::ELF, "ELF"},
+      {Arch::ARM, "ARM", BinaryFormat::ELF, "ELF"},
+      {Arch::MIPS32, "MIPS", BinaryFormat::ELF, "ELF"},
+      {Arch::MIPS32EL, "MIPS", BinaryFormat::ELF, "ELF"},
+      {Arch::MIPS64, "MIPS", BinaryFormat::ELF, "ELF"},
+      {Arch::MIPS64EL, "MIPS", BinaryFormat::ELF, "ELF"},
+      {Arch::PPC32, "PowerPC", BinaryFormat::ELF, "ELF"},
+      {Arch::PPC32LE, "PowerPC", BinaryFormat::ELF, "ELF"},
+      {Arch::PPC64, "PowerPC", BinaryFormat::ELF, "ELF"},
+      {Arch::PPC64LE, "PowerPC", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV32, "RISC-V", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV32D, "RISC-V", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV64, "RISC-V", BinaryFormat::ELF, "ELF"},
+      {Arch::RISCV64D, "RISC-V", BinaryFormat::ELF, "ELF"},
+  };
+  // "A", "A and B", "A, B and C".
+  const auto Listed = [](llvm::ArrayRef<const char *> Names) {
+    std::string Text;
+    for (size_t I = 0; I < Names.size(); ++I) {
+      if (I != 0)
+        Text += I + 1 == Names.size() ? " and " : ", ";
+      Text += Names[I];
+    }
+    return Text;
+  };
+  llvm::SmallVector<const char *, 8> Architectures, Formats;
+  const char *Name = nullptr;
+  for (const auto &Pair : Read) {
+    if (Architectures.empty() || Architectures.back() != Pair.Name)
+      Architectures.push_back(Pair.Name);
+    if (Pair.Architecture != Image.Arch)
+      continue;
+    Name = Pair.Name;
+    Formats.push_back(Pair.FormatName);
+    if (Pair.Format == Image.Format && !Image.IsRelocatable)
+      return std::nullopt;
+  }
+  if (!Name)
+    return "fast decompile reads " + Listed(Architectures) + " code only";
+  if (Image.IsRelocatable)
+    return std::string("fast decompile does not read relocatable objects");
+  return std::string("fast decompile reads ") + Name + " code in " +
+         Listed(Formats) + " images only";
+}
+
+namespace {
+
+/// Reads the functions and writes the text of each, or with \p Walk set
+/// its walk.
+llvm::Error run(const BinaryImage &Image,
+                llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                llvm::raw_ostream &OS, FastDecompileStats *Stats, bool Walk);
+
+} // namespace
+
+llvm::Error neverd::fast::fastDecompile(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    llvm::raw_ostream &OS, FastDecompileStats *Stats) {
+  return run(Image, Functions, OS, Stats, /*Walk=*/false);
+}
+
+llvm::Error
+neverd::fast::fastWalk(const BinaryImage &Image,
+                       llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                       llvm::raw_ostream &OS) {
+  return run(Image, Functions, OS, nullptr, /*Walk=*/true);
+}
+
+namespace {
+
+llvm::Error run(const BinaryImage &Image,
+                llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                llvm::raw_ostream &OS, FastDecompileStats *Stats, bool Walk) {
+  if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
+    return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
+                                   Why->c_str());
+
+  // The functions in address order, one for each entry.
+  std::vector<size_t> Order(Functions.size());
+  for (size_t I = 0; I < Order.size(); ++I)
+    Order[I] = I;
+  std::stable_sort(Order.begin(), Order.end(), [&](size_t A, size_t B) {
+    return Functions[A].first < Functions[B].first;
+  });
+  Order.erase(std::unique(Order.begin(), Order.end(),
+                          [&](size_t A, size_t B) {
+                            return Functions[A].first == Functions[B].first;
+                          }),
+              Order.end());
+  std::vector<va_t> Entries;
+  Entries.reserve(Order.size());
+  for (size_t I : Order)
+    Entries.push_back(Functions[I].first);
+  const size_t Count = Entries.size();
+  llvm::DenseMap<va_t, size_t> IndexOf;
+  for (size_t I = 0; I < Count; ++I)
+    IndexOf[Entries[I]] = I;
+
+  // Larger functions first: the distance to the next entry stands for size.
+  std::vector<uint64_t> Weight(Count, 1);
+  for (size_t I = 0; I + 1 < Count; ++I)
+    Weight[I] = Entries[I + 1] - Entries[I];
+
+  const ExecutableCodeOwnerIndex Owners(Image);
+  const libc::NoReturnTargetIndex NoReturn(Image);
+  const RegisterModel Registers = registerModel(Image);
+  ImageNames Names;
+  // A name that starts with a digit, as a linker gives the code it adds,
+  // would read as a number: it is written with an underscore before it,
+  // and with its address after it where another function has that name.
+  {
+    llvm::StringSet<> Given;
+    for (size_t I : Order)
+      Given.insert(Functions[I].second);
+    for (size_t I : Order) {
+      const std::string &Name = Functions[I].second;
+      if (Name.empty() || Name[0] < '0' || Name[0] > '9') {
+        Names.Functions.try_emplace(Functions[I].first, Name);
+        continue;
+      }
+      std::string Spelled = "_" + Name;
+      if (Given.count(Spelled))
+        Spelled +=
+            "_" + llvm::utohexstr(Functions[I].first, /*LowerCase=*/true);
+      Names.Functions.try_emplace(Functions[I].first, std::move(Spelled));
+    }
+  }
+  for (const auto &[Address, Name] : Image.getImportAddressNames())
+    Names.Imports.try_emplace(Address, Name);
+  {
+    // The pointer slots the loader binds to imports.
+    const ImportStorageSlotCollection Storage =
+        Image.collectImportStorageSlots();
+    for (const auto &[Address, Slot] : Storage.Slots)
+      if (!Storage.Conflicts.count(Address) && Slot.Addend == 0 &&
+          !Slot.Name.empty())
+        Names.Imports.try_emplace(Address, Slot.Name);
+  }
+  // The stubs among them: the addresses that are code.
+  for (const auto &[Address, Name] : Names.Imports)
+    if (const Segment *Seg = Image.getSegmentFor(Address);
+        Seg && Seg->isExecutable())
+      Names.ImportStubs.push_back(Address);
+  llvm::sort(Names.ImportStubs);
+  // Where the loader's reads of immutable memory do not take the image's
+  // machine, the route reads a jump table's offsets itself and has to know
+  // where the loader relocates; so it does to read the constants a machine
+  // keeps among its code.
+  if (Registers.SharedModuleAddress)
+    Names.SharedModule = Registers.SharedModuleAddress(Image);
+  Names.ReadsOwnTables = !supportsImmutableImageReads(Image);
+  if (Names.ReadsOwnTables || Registers.ReadsLiteralsAmongCode ||
+      Image.Format == BinaryFormat::ELF)
+    Names.RelocatedAt = relocatedAddresses(Image);
+  // A jump table of addresses in an ELF image is read by what the loader
+  // does to each entry.
+  Names.RelativeAt = relativeAddresses(Image);
+  // What the C library declares for the imports. A stub that is not one of
+  // the functions written is called by its address like one.
+  const libc::LibCVariant Variant = libc::libcVariantOf(Image);
+  CallFacts Facts;
+  // The catalog counts arguments. Where the convention passes them on the
+  // stack each integer one is at least a word there, and an integer of
+  // 64 bits is two: the routine is passed at least as many words as it
+  // has arguments, and more where the call shows more. How many words a
+  // floating one takes the catalog does not say either, so a routine with
+  // one is passed what the call shows.
+  const auto Catalog = [&](llvm::StringRef Name) {
+    std::optional<CalleeFacts> Known = catalogFacts(Name, Variant);
+    if (Known && Registers.ArgumentsOnStack) {
+      if (Known->Arguments.Floats != 0)
+        return std::optional<CalleeFacts>();
+      Known->Arguments.Stack = static_cast<uint8_t>(std::min<unsigned>(
+          Known->Arguments.Integers, fast::limits::kMaxStackArguments));
+      Known->Arguments.Integers = 0;
+      Known->Counted = true;
+    }
+    return Known;
+  };
+  for (const auto &[Address, Name] : Names.Imports)
+    if (const std::optional<CalleeFacts> Known = Catalog(Name)) {
+      Facts.Slots.try_emplace(Address, *Known);
+      if (!IndexOf.count(Address) &&
+          std::binary_search(Names.ImportStubs.begin(), Names.ImportStubs.end(),
+                             Address))
+        Facts.Functions.try_emplace(Address, *Known);
+    }
+  // The functions of the image by name, with the further names they are
+  // exported under: made when a stub is first matched with one.
+  llvm::StringMap<size_t> ByName;
+  const auto NamedLike = [&](llvm::StringRef Name) -> std::optional<size_t> {
+    if (ByName.empty()) {
+      for (size_t J = 0; J < Count; ++J)
+        if (const auto Named = Names.Functions.find(Entries[J]);
+            Named != Names.Functions.end())
+          ByName.try_emplace(Named->second, J);
+      for (const Export &Exported : Image.Exports)
+        if (const auto Index = IndexOf.find(Exported.Addr);
+            Index != IndexOf.end() && !Exported.Name.empty())
+          ByName.try_emplace(Exported.Name, Index->second);
+    }
+    const auto Own = ByName.find(Name);
+    return Own == ByName.end() ? std::nullopt
+                               : std::optional<size_t>(Own->second);
+  };
+  // A stub that is not one of the functions written, of an import nothing
+  // is known of that the image itself defines: the slot is filled with
+  // that definition unless another image defines the name first, and the
+  // two take the same arguments either way. Nothing else is carried over.
+  // A call of such a stub waits for the definition's facts as a call of
+  // the definition does.
+  llvm::DenseMap<va_t, size_t> DefinedLike = IndexOf;
+  std::vector<std::pair<va_t, size_t>> StubsOfOwn;
+  for (va_t Stub : Names.ImportStubs)
+    if (!IndexOf.count(Stub) && !Facts.Functions.count(Stub))
+      if (const std::optional<size_t> Own =
+              NamedLike(Names.Imports.find(Stub)->second)) {
+        DefinedLike.try_emplace(Stub, *Own);
+        StubsOfOwn.emplace_back(Stub, *Own);
+      }
+  Facts.Later = &DefinedLike;
+
+  // The first pass: what each function takes and whether it returns. A
+  // function found never to return ends the paths of its callers, which
+  // are read again, until no more are found.
+  std::vector<Summary> Summaries(Count);
+  // What each function's last reading here assumed for a computed jump and
+  // found not to hold: the second pass does not try it again, so it reads
+  // no function this pass left out for it.
+  std::vector<Worker::Refused> NotHeld(Count);
+  llvm::DenseSet<va_t> NeverReturns;
+  std::vector<size_t> Todo(Count);
+  for (size_t I = 0; I < Count; ++I)
+    Todo[I] = I;
+  std::vector<uint64_t> TodoWeight = Weight;
+  while (!Todo.empty()) {
+    parallelForEachWeighted(
+        TodoWeight,
+        [&](auto Claim, size_t Total) {
+          Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
+                   NeverReturns);
+          for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
+            const size_t I = Todo[Slot];
+            const bool Read = W.read(Entries[I], Facts);
+            NotHeld[I] = W.refused();
+            if (Read) {
+              W.summarize(Facts, Summaries[I]);
+              W.stackEffect(Summaries[I]);
+            } else {
+              Summaries[I] = Summary();
+              Summaries[I].WalkFailed = W.walkFailed();
+              // A function that was walked and is left out for what it
+              // does still shows what its returns take off the stack, and
+              // what it calls: it is read again when more is known of one
+              // of those.
+              if (Summaries[I].WalkFailed) {
+                Summaries[I].OwnPops = CallFacts::UnknownPops;
+              } else {
+                W.stackEffect(Summaries[I]);
+                W.walkedCallees(Summaries[I]);
+              }
+            }
+          }
+        },
+        fast::limits::kMinParallelFunctions);
+    std::vector<va_t> Found;
+    for (size_t I : Todo)
+      if (Summaries[I].Read &&
+          (!Summaries[I].MayReturn || Summaries[I].ReturnsOnlyThroughItself) &&
+          !NeverReturns.count(Entries[I])) {
+        // Where the image's names already say so, as of the stub of an
+        // import that never returns, its callers ended their paths at it
+        // when they were first read.
+        if (NoReturn.contains(Image, Entries[I]))
+          NeverReturns.insert(Entries[I]);
+        else
+          Found.push_back(Entries[I]);
+      }
+    for (va_t Entry : Found)
+      NeverReturns.insert(Entry);
+    llvm::sort(Found);
+    // Where arguments are passed on the stack: what each function takes
+    // off it as it returns, its own returns' count or that of a function
+    // it leaves for by a jump. A caller was read with what was known of
+    // that; where it is known better now, the caller is read again.
+    std::vector<va_t> Moved;
+    if (Registers.ArgumentsOnStack) {
+      constexpr int None = Summary::NoReturns, Unknown = CallFacts::UnknownPops;
+      std::vector<int> Takes(Count, None);
+      for (bool Changed = true; Changed;) {
+        Changed = false;
+        for (size_t I = 0; I < Count; ++I) {
+          int Now = Summaries[I].OwnPops;
+          for (va_t Tail : Summaries[I].Tails) {
+            // A jump to what is no function of the list leaves for a
+            // stub of an import, which takes nothing off.
+            const auto Index = IndexOf.find(Tail);
+            const int Theirs =
+                Index == IndexOf.end() ? 0 : Takes[Index->second];
+            if (Theirs != None)
+              Now = Now == None || Now == Theirs ? Theirs : Unknown;
+          }
+          if (Now != Takes[I]) {
+            Takes[I] = Now;
+            Changed = true;
+          }
+        }
+      }
+      for (size_t I = 0; I < Count; ++I) {
+        const int Now = Takes[I] == None ? 0 : Takes[I];
+        const auto Known = Facts.Pops.find(Entries[I]);
+        if (Now == (Known == Facts.Pops.end() ? 0 : Known->second))
+          continue;
+        if (Now == 0)
+          Facts.Pops.erase(Entries[I]);
+        else
+          Facts.Pops[Entries[I]] = Now;
+        Moved.push_back(Entries[I]);
+      }
+    }
+    Todo.clear();
+    TodoWeight.clear();
+    if (Found.empty() && Moved.empty())
+      break;
+    // A function whose walk failed is read again too: it may have failed
+    // past a call of one of those found. One that was left out for what
+    // it does is read again as its callers are, for the path that it was
+    // left out for may end at such a call, or find its stack pointer
+    // elsewhere past one.
+    for (size_t I = 0; I < Count; ++I)
+      if ((!Found.empty() && Summaries[I].WalkFailed) ||
+          llvm::any_of(Summaries[I].Callees, [&](va_t Callee) {
+            return std::binary_search(Found.begin(), Found.end(), Callee) ||
+                   std::binary_search(Moved.begin(), Moved.end(), Callee);
+          })) {
+        Todo.push_back(I);
+        TodoWeight.push_back(Weight[I]);
+      }
+  }
+
+  // A function that only jumps through an import's slot is that import.
+  // Where nothing is known of the import and the image itself has a
+  // function of its name, the slot is filled with that function unless
+  // another image defines the name first: the two take the same
+  // arguments either way, and nothing else is carried over.
+  constexpr size_t NoFunction = ~size_t(0);
+  std::vector<size_t> SameName(Count, NoFunction);
+  for (size_t I = 0; I < Count; ++I)
+    if (Summaries[I].ThunkSlot != InvalidVA) {
+      const std::string &Import =
+          Names.Imports
+              .try_emplace(Entries[I],
+                           Names.Imports.lookup(Summaries[I].ThunkSlot))
+              .first->second;
+      if (const CalleeFacts *Known = Facts.find(Summaries[I].ThunkSlot, true)) {
+        Facts.Functions.try_emplace(Entries[I], *Known);
+        continue;
+      }
+      if (const std::optional<size_t> Own = NamedLike(Import);
+          Own && *Own != I && Summaries[*Own].Read)
+        SameName[I] = *Own;
+    }
+  // What a function passes on to a callee it reads as passed if the callee
+  // does: to a fixed point.
+  std::vector<ArgumentShape> Shape(Count);
+  // A function that saves its argument registers for a variable argument
+  // list takes the cells it names; past them, what it is passed is what
+  // each call sets, and no floating cell is passed on to it by position.
+  std::vector<uint8_t> SavesAll(Count);
+  for (size_t I = 0; I < Count; ++I) {
+    SavesAll[I] = Summaries[I].Variadic;
+    Shape[I] = Summaries[I].Arguments;
+    if (SavesAll[I])
+      Shape[I] = ArgumentShape{Summaries[I].Named, 0,
+                               Summaries[I].Arguments.ResultAddress, 0,
+                               Summaries[I].Arguments.Stack};
+  }
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    // The words on the stack are still there for a function another
+    // leaves for by a jump: the one that leaves is passed them too.
+    if (Registers.ArgumentsOnStack)
+      for (size_t I = 0; I < Count; ++I)
+        for (va_t Tail : Summaries[I].Tails)
+          if (const auto Index = IndexOf.find(Tail);
+              Index != IndexOf.end() &&
+              Shape[I].Stack < Shape[Index->second].Stack) {
+            Shape[I].Stack = Shape[Index->second].Stack;
+            Changed = true;
+          }
+    for (size_t I = 0; I < Count; ++I)
+      if (SameName[I] != NoFunction) {
+        const ArgumentShape &Own = Shape[SameName[I]];
+        if (Shape[I].Integers < Own.Integers || Shape[I].Floats < Own.Floats ||
+            Shape[I].ResultAddress < Own.ResultAddress ||
+            Shape[I].Stack < Own.Stack) {
+          Shape[I].Stack = std::max(Shape[I].Stack, Own.Stack);
+          // The stub only jumps there: what the definition leaves out it
+          // leaves out.
+          Shape[I].Skipped = Own.Skipped;
+          Shape[I].Integers = std::max(Shape[I].Integers, Own.Integers);
+          Shape[I].Floats = std::max(Shape[I].Floats, Own.Floats);
+          Shape[I].ResultAddress |= Own.ResultAddress;
+          Changed = true;
+        }
+      }
+    for (size_t I = 0; I < Count; ++I)
+      for (const Summary::Forward &F : Summaries[I].Forwards) {
+        ArgumentShape Callee;
+        if (const CalleeFacts *Known = Facts.find(F.Target, F.ThroughSlot)) {
+          Callee = Known->Arguments;
+        } else if (!F.ThroughSlot) {
+          const auto Index = DefinedLike.find(F.Target);
+          if (Index == DefinedLike.end() || !Summaries[Index->second].Read)
+            continue;
+          Callee = Shape[Index->second];
+        } else {
+          continue;
+        }
+        if (F.ResultAddress && Callee.ResultAddress &&
+            !Shape[I].ResultAddress) {
+          Shape[I].ResultAddress = true;
+          Changed = true;
+        }
+        // The cells past the named ones are the variable arguments.
+        if (SavesAll[I])
+          continue;
+        // A cell the callee reads and the function passes on as it was
+        // passed is one the function takes, also where its own reads
+        // left it out as padding.
+        for (unsigned P = 0; P < Callee.Integers && P < 8; ++P) {
+          if (!((F.Positions >> P) & 1) || ((Callee.Skipped >> P) & 1))
+            continue;
+          if (Shape[I].Integers < P + 1) {
+            Shape[I].Integers = P + 1;
+            Changed = true;
+          }
+          if ((Shape[I].Skipped >> P) & 1) {
+            Shape[I].Skipped &= static_cast<uint8_t>(~(1u << P));
+            Changed = true;
+          }
+        }
+        for (unsigned P = 0; P < Callee.Floats && P < 8; ++P)
+          if (((F.Positions >> (8 + P)) & 1) && Shape[I].Floats < P + 1) {
+            Shape[I].Floats = P + 1;
+            Changed = true;
+          }
+      }
+  }
+  // What a function writes includes what its callees write; a callee that
+  // was not read, or is not known, may write anything.
+  std::vector<uint64_t> Writes(Count);
+  for (size_t I = 0; I < Count; ++I)
+    Writes[I] = Summaries[I].Read && !Summaries[I].CallsUnknown &&
+                        Summaries[I].ThunkSlot == InvalidVA
+                    ? Summaries[I].Writes
+                    : ~uint64_t(0);
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (size_t I = 0; I < Count; ++I) {
+      uint64_t Mask = Writes[I];
+      for (va_t Callee : Summaries[I].Callees) {
+        const auto Index = IndexOf.find(Callee);
+        Mask |= Index == IndexOf.end() ? ~uint64_t(0) : Writes[Index->second];
+      }
+      if (Mask != Writes[I]) {
+        Writes[I] = Mask;
+        Changed = true;
+      }
+    }
+  }
+  for (size_t I = 0; I < Count; ++I)
+    if (Summaries[I].Read) {
+      CalleeFacts &Known = Facts.Functions[Entries[I]];
+      if (Summaries[I].ThunkSlot == InvalidVA) {
+        Known.Arguments = Shape[I];
+        Known.ResultAddressKnown = true;
+        Known.Variadic = SavesAll[I];
+      } else if (SameName[I] != NoFunction) {
+        Known.Arguments = Shape[I];
+        Known.ResultAddressKnown = true;
+        Known.Variadic = SavesAll[SameName[I]];
+        CalleeFacts &Slot = Facts.Slots[Summaries[I].ThunkSlot];
+        Slot.Arguments = Known.Arguments;
+        Slot.ResultAddressKnown = true;
+        Slot.Variadic = Known.Variadic;
+      } else if (!Facts.find(Summaries[I].ThunkSlot, true)) {
+        // A stub of an import nothing is known of: what a call of it
+        // passes is read from the call.
+        Known.ArgumentsKnown = false;
+      }
+      Known.WritesKnown = true;
+      Known.Writes = Writes[I];
+    }
+  for (const auto &[Stub, Own] : StubsOfOwn)
+    if (Summaries[Own].Read) {
+      CalleeFacts &Known = Facts.Functions[Stub];
+      Known.Arguments = Shape[Own];
+      Known.ResultAddressKnown = true;
+      Known.Variadic = SavesAll[Own];
+    }
+
+  // The second pass: the text.
+  Facts.Later = nullptr;
+  std::vector<std::string> Text(Count);
+  std::atomic<size_t> LeftOut{0};
+  std::atomic<uint64_t> Instructions{0}, Operations{0};
+  std::atomic<bool> Signing{false}, Checks{false};
+  // What each function's own text reads as passed. The first pass counted
+  // what a function passes on to a callee whose facts were still to come
+  // only where no path had written it; the text lists what the callee
+  // takes, which may read more of what the function was passed. Then the
+  // function takes more than its callers were told, and they are written
+  // again with that said, until every heading and every call agree.
+  std::vector<ArgumentShape> Taken(Count);
+  Todo.resize(Count);
+  for (size_t I = 0; I < Count; ++I)
+    Todo[I] = I;
+  TodoWeight = Weight;
+  for (bool First = true; !Todo.empty(); First = false) {
+    parallelForEachWeighted(
+        TodoWeight,
+        [&](auto Claim, size_t Total) {
+          Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
+                   NeverReturns);
+          size_t Left = 0;
+          uint64_t Insns = 0, Ops = 0;
+          for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
+            const size_t I = Todo[Slot];
+            // As every mention of the function spells it.
+            const std::string &Name = Names.Functions.find(Entries[I])->second;
+            if (!W.read(Entries[I], Facts, &NotHeld[I])) {
+              ++Left;
+              Text[I] = Walk ? "X " + llvm::utohexstr(Entries[I]) + " " +
+                                   W.refusal() + "\n"
+                             : "// " + Name + " at 0x" +
+                                   llvm::utohexstr(Entries[I]) +
+                                   " is left out: " + W.refusal() + "\n\n";
+              continue;
+            }
+            Insns += W.function().Instructions.size();
+            Ops += W.function().Ops.size();
+            if (W.leavesOutSigning())
+              Signing.store(true, std::memory_order_relaxed);
+            if (W.leavesOutChecks())
+              Checks.store(true, std::memory_order_relaxed);
+            if (Walk) {
+              W.walk(Text[I]);
+            } else {
+              Text[I].clear();
+              W.print(Facts, Name, Text[I]);
+              Taken[I] = W.takes();
+            }
+          }
+          if (First) {
+            LeftOut += Left;
+            Instructions += Insns;
+            Operations += Ops;
+          }
+        },
+        fast::limits::kMinParallelFunctions);
+    if (Walk)
+      break;
+    // The functions whose text takes more than their callers were told,
+    // and with each the stubs that stand for it.
+    std::vector<va_t> Grown, GrownSlots;
+    const auto Tell = [&](size_t I) {
+      CalleeFacts &Known = Facts.Functions[Entries[I]];
+      Known.Arguments = Shape[I];
+      Grown.push_back(Entries[I]);
+      if (Summaries[I].ThunkSlot != InvalidVA) {
+        Facts.Slots[Summaries[I].ThunkSlot].Arguments = Shape[I];
+        GrownSlots.push_back(Summaries[I].ThunkSlot);
+      }
+    };
+    for (size_t I : Todo) {
+      if (!Summaries[I].Read || SavesAll[I] ||
+          Summaries[I].ThunkSlot != InvalidVA)
+        continue;
+      const ArgumentShape &Reads = Taken[I];
+      ArgumentShape &Told = Shape[I];
+      // A cell its callers leave out as padding stays left out only
+      // while the text does not read it.
+      const uint8_t Skipped =
+          Told.Skipped &
+          (Reads.Skipped | static_cast<uint8_t>(~((1u << Reads.Integers) - 1)));
+      if (Reads.Integers <= Told.Integers && Reads.Floats <= Told.Floats &&
+          (Told.ResultAddress || !Reads.ResultAddress) &&
+          Skipped == Told.Skipped)
+        continue;
+      Told.Integers = std::max(Told.Integers, Reads.Integers);
+      Told.Floats = std::max(Told.Floats, Reads.Floats);
+      Told.ResultAddress |= Reads.ResultAddress;
+      Told.Skipped = Skipped;
+      Tell(I);
+      // A stub that only jumps to it takes what it takes.
+      for (size_t T = 0; T < Count; ++T)
+        if (SameName[T] == I) {
+          Shape[T] = Told;
+          Tell(T);
+        }
+      for (const auto &[Stub, Own] : StubsOfOwn)
+        if (Own == I) {
+          Facts.Functions[Stub].Arguments = Told;
+          Grown.push_back(Stub);
+        }
+    }
+    Todo.clear();
+    TodoWeight.clear();
+    if (Grown.empty())
+      break;
+    llvm::sort(Grown);
+    llvm::sort(GrownSlots);
+    for (size_t I = 0; I < Count; ++I)
+      if (Summaries[I].Read &&
+          (llvm::any_of(Summaries[I].Callees,
+                        [&](va_t Callee) {
+                          return std::binary_search(Grown.begin(), Grown.end(),
+                                                    Callee);
+                        }) ||
+           llvm::any_of(Summaries[I].SlotCallees, [&](va_t Slot) {
+             return std::binary_search(GrownSlots.begin(), GrownSlots.end(),
+                                       Slot);
+           }))) {
+        Todo.push_back(I);
+        TodoWeight.push_back(Weight[I]);
+      }
+  }
+
+  if (!Walk)
+    OS << "// NeverD fast decompile: " << Count << " functions, "
+       << LeftOut.load() << " left out; " << Instructions.load()
+       << " instructions. For reading only: not recompilable.\n"
+       << (Signing.load() ? "// Pointer signing is left out: a pointer that "
+                            "is signed, authenticated or stripped\n// is "
+                            "written as the pointer.\n"
+                          : "")
+       << (Checks.load() ? "// " : "")
+       << (Checks.load() ? Registers.LeftOutNote : "")
+       << (Checks.load() ? "\n" : "") << "\n";
+  for (const std::string &Function : Text)
+    OS << Function;
+  if (Stats) {
+    Stats->Functions = Count;
+    Stats->LeftOut = LeftOut;
+    Stats->Instructions = Instructions;
+    Stats->Operations = Operations;
+  }
+  return llvm::Error::success();
+}
+
+} // namespace

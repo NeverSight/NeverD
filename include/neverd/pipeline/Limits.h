@@ -412,6 +412,16 @@ inline constexpr int kMaxBytecodeSourceStateOffset = 65536;
 // lib/pipeline/evidence/ConstantStores.cpp
 inline constexpr int kMaxConstantStoreDisplacement = 4096;
 
+// lib/pipeline/PipelineStructReturn.cpp: the rounds that prove the integer
+// pairs of a single-register convention's routines, each remodeling the
+// calls the last proved.
+inline constexpr int kSingleRegisterPairRoundLimit = 8;
+
+// lib/pipeline/PipelineStructReturn.cpp: the rounds that prove the records
+// arm64 routines return from what their callers read, each remodeling the
+// calls the last proved (recoverStructReturnFromBody).
+inline constexpr int kStructReturnFromBodyRoundLimit = 8;
+
 } // namespace neverd::limits::pipeline
 
 #endif // NEVERD_PIPELINE_LIMITS_H

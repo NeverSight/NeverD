@@ -1234,6 +1234,54 @@ Only a promotion of the call's own goes; a register the function reads
 anyway, one an earlier call promoted and any value a setup wrote stay, and
 the setup's reads count through the copies propagation leaves
 (`RDX = COPY t` read as `t + 8`).
+`modelCallStructReturn` takes a call's record fields from the reads in the
+blocks only the call's block enters too, past no other call and before the
+register is written again, the blocks its rewire already follows: there an
+integer register's only, since a scalar SSE write keeps a vector register's
+other lanes (`pinsrw xmm0, m, 0` past sqlite's `sqlite3ResultSetOfSelect`),
+and no store at the stack pointer, since a `push rdx` that aligns a later
+call's stack arguments (gawk's `fprintf` past its bucket search) stores
+whatever the register holds. The rewire gives the field to the PHIs of a
+join past any block of that chain, on the edge from it, as to those of the
+call block's own successors: rustc-demangle's `try_parse_uint` walks the
+pointer `trim_start_matches` returns in a loop entered two blocks past the
+call, whose join otherwise named a register version no write defines.
+LDC's `TypeInfo.opEquals` compares the second slice a virtual call returns
+in the block a branch on its length leads to, and printed a trap for its
+pointer. Reading past the block makes more callees pairs, Rust's
+`Option<&[u8]>` functions among them, whose `None` returns a zero pointer and
+leaves RDX as it came, on a return of its own or one the slice's path
+joins (`Path::_strip_prefix`). In an x86-64 run over the whole image
+(`PipelineResult::CallersComplete`), `proveUnsetRecordFieldsUnread` marks
+such a function (`MedFunc::UnsetRecordFieldsUnread`) where the values the
+high register holds that nothing computed for it (`unknownValuesOf`: its
+entry value where no parameter arrives in it, and what a call left there)
+reach nothing but returns, every path that returns such a value gives the
+low half one constant (each PHI of the low half taken on the edge the path
+enters by: `RawVec::grow_amortized` returns `Ok` as -1 with RDX as a call
+left it), its address reaches only direct calls the run converted, and each
+call reads the high half only past an edge where the low half differs from
+that constant, tested whole, by its low bytes or through a mask (gimli's
+`AttributeValue::u8_value` flags `Some` in AL, tested by `test al, 1`). A caller whose record
+returns the high register hands it on at its returns; a PHI may take the
+half from an edge past such a test, and from another edge only where no
+read takes the join, which in a loop may hold an earlier call's half; a
+clobber of the high register counts as the half. The address escapes where
+an export, the entry, a relocated pointer, an aligned word of an image at
+its link-time addresses or another operand names it (a constant code slot
+only calls read is
+none; nor is a global only a linked ELF image's `.symtab` names,
+`Export::StaticOnly`), and every direct call or jump the executable bytes
+encode to it
+(`findX64DirectBranchSites`) must be a converted call: code no converted
+function holds, a function refused before LowIR among it, may call it too.
+The proof runs after the last return settlement of the HighIR and lifting
+routes, over the MedIR they lower. No caller reads the half on those paths:
+the return lowering gives a return no path writes it on zero
+(`returnLeavesEntryValue`), and those unknown values read as zero, as does
+the LLVM route's unwritten field. Without
+the proof, gimli's `build_id` and rustc-demangle's `basic_type` were
+refused, and the joined returns printed their unknown halves.
 Identity copies join the same PHI component. Every component needs an outside origin; an unrelated unseeded cycle
 remains unknown. The return-slot reader
 splits the observed bytes wherever a store, a CALL slot or a load begins or
@@ -6011,6 +6059,14 @@ calls to `print` and to a drop glue whose tail calls end in
 `RawVecInner::deallocate`; the bytes above made each of those return a
 value, and `deallocate`'s tail call of `__rust_dealloc`, which returns
 nothing, a trap on the path that frees.
+Where a return's operand is the address it returns to
+(`TargetRegInfo::ReturnOperandIsValue` false: AArch64's `ret` reads the link
+register), the result is the register's last whole write or whole PHI, in the
+return's block or the single predecessors before it, not a view of it. An
+AArch64 call to an import returning `int` writes W0 and leaves the rest of X0
+as the call left it: Rust's `thread_info::set_current_info` returns what
+`pthread_mutex_unlock` returns, and so returns 32 bits instead of printing the
+upper half as unknown.
 
 A reachable branch whose arms only return distinct integer constants selects
 a result even when another path leaves the register untouched. The arms may
@@ -6180,6 +6236,38 @@ reads in the call's own block only, and `jv_cmp`'s `jv_null()` before a join
 left its RDX as what the call clobbered. A call whose result register is no
 field of the record, such as an eight-byte read of RAX where the record's
 first field is EAX, keeps its form, since no field defines that read.
+Windows x64 returns a scalar in one register and a larger record through
+caller-owned memory (`CallArgumentConvention::SingleRegisterReturns`), so
+`modelCallStructReturn` takes no read of RDX after a call there for a second
+word: the RDX a call through an import slot leaves and its caller stores is
+no result. rustc's internal ABI returns a scalar pair in RAX:RDX on Windows
+too (an `io::Result`, a `Box<dyn Fn>`), and its callers read both words, a
+jump table indexed by the second among them. `recoverSingleRegisterPairs`
+gives a routine of the module the record {RAX, RDX} where a caller reads RDX
+as its direct call of the routine left it and every return of the routine
+writes both words (`returnsStructFields`, an argument passed back counting
+for none); a routine whose returns take RDX from a call of another routine
+of the module makes that routine a candidate too. The calls of a proven
+routine return the record (`materializeRecordCallSites`), which may prove a
+routine that returns such a call's record, so the rounds repeat
+(`kSingleRegisterPairRoundLimit`), retrying a routine once a routine whose
+call gives it RDX is proven. A routine one of whose paths leaves RDX
+unwritten, a Rust `None` among them, keeps the single register and its calls
+do not change, and so does Go code, whose results Go's internal ABI gives.
+The 8 Rust Windows images lose 776 placeholders and no other output changes.
+An arm64 routine whose callers read X0 and X1 returns that record where
+every return writes both (`recoverStructReturnFromBody`). One that returns
+what its call of another returned in X1, as gimli's `Object::section` returns
+the slice its call of `Stash::allocate` gave, writes X1 only once that call
+returns the record, since a call's implicit clobber is no field: each round
+after a proof remodels the calls of the routines proven so far and tries the
+shapes no proof took again (`kStructReturnFromBodyRoundLimit`). Copy
+propagation leaves a register kept across a call (`mov x21, x1; bl f; mov
+x1, x21`) as a copy of the register's earlier value, which writes it; only a
+copy of its value on entry passes an argument back (`returnsStructFields`).
+`section` took its record from the outlined routines that tail-called it
+until those ran in their callers' place; without the rounds, its callers'
+reads of X1 were 58 placeholders in each Linux arm64 Rust image.
 A function that returns a float holds one at every return. Where some path
 to a return leaves in the vector return register what a call to a function
 of this image that returns no float left there, the function returns none
@@ -6837,6 +6925,33 @@ stored thirty-two values through a register nothing defines.
 `localRegisterEffect` publishes the operands for a call that does reach the
 routine, and `LowToMedConverter` gives them to `detectCc` as the routine's
 exact parameters.
+
+LLVM's machine outliner moves an instruction sequence several functions
+repeat into a routine of its own, `OUTLINED_FUNCTION_<n>` (Mach-O puts the
+reserved `_` in front, a rerun numbers it `<round>_<n>`;
+`isMachineOutlinedRoutineName` reads LinkerSyntax.def), and calls it with BL
+from each place the sequence ran. The routine keeps no convention: it reads
+and writes the registers, flags and stack slots of whichever function called
+it (`ldr x20, [sp, #0x250]; cmn x20, #1; ret`), and a sequence that ended in
+a call ends the routine in a jump to that callee (`b foo`, `br x8`), which
+returns to the caller. As a call, the flags its caller then tested were a
+trap, the callee-saved register it set kept the caller's old value, and its
+reads of the caller's frame became dozens of stack parameters. The CFG
+builder lifts each direct call of an arm64 routine whose symbol the image
+states so as the call's link write and the routine's straight-line body,
+then the call the routine ends in, if any (`machineOutlinedRoutineBody`,
+`CFGBuilder::rewriteMachineOutlinedCall`): BL moves no stack pointer, so the
+body's `[sp, #n]` is its caller's. A body that writes X30 or the stack
+pointer, transfers control before its last instruction or ends in a
+conditional transfer or a call, traps, runs into another function or past
+its symbol's size, or past `kMachineOutlinedRoutineInstructionLimit`
+instructions keeps the ordinary call. The corpus's 952 routines all fit (644
+end in `b`, 276 in `ret`, 32 in `br`) and all 3,432 of their calls are BL;
+the Darwin thread-local accessor `OUTLINED_FUNCTION_3` holds then meets the
+thunk call's rewrite (`liftDarwinThreadLocalCalls`). The 16 arm64 Rust images
+lose 1,964 placeholders and gain 48: stores the routines made of registers
+some path leaves unset, now in their callers, and the second word of a call
+whose record no proof takes yet.
 
 Such a call takes its arguments in Go's registers too, integer and floating
 (`goIntegerArgumentRegisters`, `goFloatArgumentRegisters`), as does every
@@ -14225,7 +14340,18 @@ register, since one call instruction can serve calls of different arity
 incoming value, which the function may pass on. sqlite's `parse.o` called
 `sqlite3ErrorMsg(pParse, "too many terms in compound SELECT")` with two more
 unknown values from such joins, and `printf.o` passed `sqlite3_value_int64`,
-which takes one pointer, two.
+which takes one pointer, two. The first register is different: a callee that
+takes an argument takes its first on every call, a variadic one its first
+named parameter, so where some way into the call leaves only an earlier
+call's leftover there, the call takes no argument at all
+(`leftGarbageOnSomeWay`). gawk called `mpfr_set_erangeflag`, which takes
+none, with RDI after a branch one side of which set it and the other called
+a routine. Where such a register ends a call's register arguments, the call
+records its position (`MedCallInfo::LeftoverRegisterArgIdx`), and HighIR's
+own scan of an indirect call's setup stops there too: gawk's init_vars calls
+`(*vp->assign)()` after a join of two calls, in a block of its own, and the
+scan took the RDX the block before loaded for a store for a third argument,
+with two unknown values below it.
 The named count of an AAPCS64, Windows ARM64 or AAPCS32 variadic
 routine comes from its register save area, which spills the argument registers
 from the first unnamed one to the last (`MedFunc::VariadicFirstRegister`).
@@ -15243,6 +15369,393 @@ x87/MMX values. These ambient calls remain separate from the owned context's
 atomic restore/step/save boundary, which continues to use its established
 state transport.
 
+## Fast decompile route
+
+`neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
+linked x86-64 ELF or PE image, or of a linked 32-bit x86, AArch64, 32-bit
+ARM, MIPS, PowerPC or RISC-V ELF image, for reading; other architectures, other formats and relocatable
+objects are refused with a message that names what is read. The route is a separate command beside the
+default decompile pipeline. Neither calls the other and no pipeline option
+selects it. Its text is not recompilable and no patch can be made from it.
+
+The route shares the loader, the decoder, the LowIR lifters, the scalar
+constant evaluator `lowScalarConstantResult`, the calling-convention register
+tables of `TargetRegInfo`, the C library catalog and the no-return index. It
+builds no MedIR or HighIR, proves no frame and recovers no types beyond
+widths. `lib/fast` owns everything after LowIR, and
+`include/neverd/fast/Limits.h` owns its bounds:
+
+| Stage | Files | Owns |
+| --- | --- | --- |
+| Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
+| Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
+| Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its `FastX86Registers`, `FastAArch64Registers`, `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters` or `FastRISCVRegisters` | Each block read once into values, statements and the registers it leaves changed. |
+| Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables` | Jump tables and jumps to other functions. |
+| Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
+| Structure | `FastStructure` | Loops and where each block is written. |
+| Text | `FastPrint` | Nested statements and expressions. |
+| Driver | `FastDecompile`, `FastSummary` | Two passes over the functions, with the facts of each kept between them. |
+
+Everything outside the architecture directories is the same for every
+architecture. An architecture gives the route a register model: the register
+file cut into cells as wide as its registers, four bytes on 32-bit x86,
+32-bit ARM, 32-bit MIPS, 32-bit PowerPC and 32-bit RISC-V and eight
+elsewhere, bound to the convention of `TargetRegInfo`, with the
+link register where a call leaves its return address in one and the register
+that carries the address of a result where the convention keeps one for that
+(AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
+are plain operations: on AArch64 a load or store whose address is a base and
+a register or an offset from the instruction word, decoded by the lifter's
+own `AArch64AddressMemoryInstruction`, and the signing, authentication and
+stripping of a pointer, which is written as the pointer and noted once in the
+heading. The forms its compilers give a jump through a table, taken from one
+general matcher: on AArch64 entries of one, two or four bytes that count
+instructions from a label, beside byte offsets and addresses. And where the
+stack protector's value is: an address of a memory address space on x86,
+a variable of another image on AArch64, ARM, MIPS and RISC-V, a fixed place
+below what the thread's register holds on PowerPC. A RISC-V jump
+through a register goes to the address without its lowest bit, and so does an
+ARM one; the statement keeps the masked value, and the text and the matching
+of forms look through the mask.
+
+32-bit ARM asks more of the walk, and its model says so. The image has ARM
+and Thumb code and says which an address is in, so each path of a walk starts
+by selecting the mode. The disassembler reads the instructions after a Thumb
+IT instruction in its light and keeps that state between calls: the walk
+decodes those instructions right after it and in order, refuses a function
+whose paths would not, and starts the decoder afresh after a walk that
+stopped among them. An instruction that runs under a condition is lifted as
+a jump over the rest of its own operations; the walk makes it two entries,
+the jump and what runs, and folds a jump under a condition into one
+conditional jump. Instructions right after one another under one condition
+or its opposite, while none of them changes the flags or calls, need one
+test: each part leads to the next that runs with it, and past the run where
+none does. An instruction lifted as a choice between a new value and the old
+one joins such a run, since it does nothing where its condition fails. The
+model also says that the code keeps constants among its instructions, so a
+read at a constant address of bytes the image never changes is their value,
+and a jump table may lie there; that an argument of two registers starts at
+an even one, named or not, so a function's heading and the calls of it leave
+out an odd register it does not read below one it does; and that a store of
+an argument, as passed, into a frame slot nothing reads is no read of the
+argument, since compilers push a register for the room alone.
+
+MIPS, of 32-bit and of 64-bit code in either byte order, adds four facts to
+its model. The 32-bit conventions of 64-bit code are not read. A function is called with its own address in `t9`, which it makes
+`gp` from: where nothing jumps back to a function's first block, that block
+starts with `t9` holding the entry, an address. The code takes every other
+address from the global offset table: a read of a slot of the section `.got`
+that no import is bound to is the address the file gives the slot, which the
+loader only moves with the image. Every memory access traps on an address
+that is not aligned, and every 32-bit operation of 64-bit code wants words
+widened with their sign; the lifter writes those checks at each instruction,
+and the text leaves them out and says so once in its heading, as a model's
+`LeavesOutCheck` and `LeftOutNote` tell it. And the result registers are
+`v0` and `v1`, so the text's own variables are `u1`, `u2` and on. A transfer
+carries the instruction after it along: the decoder gives both as one unit,
+lifted in the order they run, and the walk keeps where the second starts. A
+call that links under a condition is lifted, like an ARM conditional
+instruction, as a jump over the call; a condition written with constants, as
+of the call that always links, is no test, in a guard and in the jump an
+instruction ends with.
+
+PowerPC, of 32-bit and of 64-bit code in either byte order, is read under
+the convention without function descriptors; the one with them is refused.
+The loader says what the linkage of the image is, and the model passes it
+on. With 64-bit registers a function has two ways in: one for a caller that
+has only its address, in `r12`, from which the function makes the address of
+its module's table in `r2`, and one past those instructions for a caller of
+the same module. A call of the second is a call of the function, which
+returns with `r2` as it found it; the first block starts with `r12` holding
+the entry and `r2` the table's address, where the loader knows the table.
+A call that may change `r2` goes through linkage code that stores `r2` in a
+slot of the caller's frame, or follows such a store of the function's own,
+and comes back to a load of that slot. The walk writes the linkage code's
+store out before the call. The model gives the slot a cell of its own, no
+register of the machine: a store to the slot sets it, a load of the slot
+reads it where it holds a constant, a call leaves it alone and a change of
+the stack pointer forgets it. So `r2` holds the table's address again after
+such a call, in the block and, by the facts blocks pass on, across blocks;
+around a loop that is assumed first and checked after, as a stack pointer
+is. A store that only keeps `r2` for a load the values already answer is not
+written, and linkage code that makes such a store and jumps through an
+import's slot is that import. A frame starts with the address of the
+caller's frame; the store of it is left out as a saved register is. With
+32-bit registers position-independent code takes its own address with a
+branch that always goes to the next instruction, adds a word kept among the
+code and has the address of its table of addresses in `r30`; linkage code
+for an import reads a slot by the caller's `r30`, and a call of it is a call
+through that slot where `r30` holds a constant there and the slot is an
+import's, and a call of the linkage code itself otherwise. A return or a
+call under a condition is lifted as a jump over it, as on ARM. A word of
+zeros is promised to be no instruction, and linkers pad code with it: a path
+that reaches one stops there. The stack guard lies at a fixed place below
+what the thread's register holds, `r13` or with 32-bit registers `r2`, which
+no function changes.
+
+32-bit x86 passes arguments on the stack, and its model says so
+(`ArgumentsOnStack`). A function reads them above the address its call
+returns to, and its heading names each word it reads by its place there,
+`stack_4` first. A call lists the words it passes after any registers, the
+one at the stack pointer first: as many as the function called takes where
+that is known, at least those where it takes a variable number, and
+otherwise the words the block stored from the stack pointer up, without a
+gap, since its last call. A jump to another function passes on what that
+function takes of the words this one was passed. A function that takes the
+address of one of its words may reach any number of them and is written
+taking a variable number. The catalog of the C library counts arguments
+and not words: an integer one is at least a word and one of 64 bits is
+two, so a routine of the catalog is passed at least as many words as it has
+arguments, and more where the call shows more (`CalleeFacts::Counted`). How
+many words a floating argument takes the catalog does not say, so a routine
+with one is passed what the call shows.
+
+A return may take the function's arguments off the stack with it, which
+only the instruction's bytes say (`ReturnPops`). The first pass keeps for
+each function what its returns take off, and what the functions it leaves
+for by a jump take off, since they return for it. The stack pointer after a
+call is where the call found it plus that; a callee nothing is known of is
+taken to take nothing off. Returns that disagree leave the caller's stack
+pointer unknown, and the caller is left out. Every return has to find the
+stack pointer where the function started, so a count that was wrong leaves
+the function out instead of moving its frame under the text. That holds of
+a function that keeps its stack pointer by counting. One that restores it
+from a frame register before it returns passes the test whatever its
+callees took off: there a callee nothing is known of that does take words
+off, as a function of another image that returns a structure in memory
+takes the address of the result off, leaves the slots named by the stack
+pointer after that call four bytes low until the stack pointer is restored.
+A function that aligns its stack pointer, as a compiler's `main` does, is
+left out: its return restores the stack pointer from a slot of the aligned
+frame, which the route does not follow. A function is first read before
+what its callees take off is known; it is read again when that changes.
+
+Compilers pass the arguments of a function whose every call they see in
+`eax`, `edx` and `ecx`, and not all in the same order: a function takes
+whichever of them its code reads (`TakesAnyArgumentRegister`), and a call
+says which register an argument is in where an earlier one is not passed. A
+register carries an argument only to a function of the image whose facts say
+so. A call of anything else, an import or a pointer, passes none, whatever
+its block left in a register.
+
+Position-independent code takes its own address with a call. A call of the
+next instruction pushes that address for the code there to take
+(`TakesNextAddress`): the walk marks it an address of the image, which the
+lifter wrote as a number. A call of a routine that only loads the address
+it was called from into a register and returns (`ReturnsCallAddress`) is,
+in the walk, that register written with the address of the next
+instruction, also where a call would keep the register; the routine itself
+is left out with that reason. Linkage code for an import jumps through a
+slot it finds by the caller's `ebx`, which does not show the slot: the
+loader knows the stub of each import by where it stands, and a function
+that is such a stub is that import. The stack guard lies at a fixed place
+past the base of the thread's segment, and position-independent code
+reports an overwritten one through `__stack_chk_fail_local`, a routine of
+the image (`ProtectorFailureOwn`).
+
+Three kinds of store into the frame are not written where nothing reads the
+slot again and its address goes nowhere else: a word a call lists, stored
+by the block before the call, since the text passes the value there; the
+address a call of the next instruction pushes; and, as on ARM, an argument
+register pushed as it was passed, which is no read of the argument. The
+last two hold nothing the program computed. A word a call lists does, so
+more is asked before its store is left out. Where the function called is
+known to take the word, no frame address at or below it may be a value of
+its own, since an address reaches up from where it points. A word the call
+only shows, past what a variadic or counted callee is known to take or for
+a callee nothing is known of, may be a variable of the frame that lies
+right above the words passed: its store stays wherever the function uses
+any frame address as a value. A read of memory before a store that is left
+out sees what one after it sees, so it needs no name for standing before
+it.
+
+A shift by a count that is not known to be less than the width C computes in
+is written with a test of the count first, on every architecture: C leaves
+such a shift undefined, while the operation leaves nothing of the value, or
+only its sign. Only ARM shifts by a count its instruction does not mask.
+
+The first pass reads a function again when its walk failed and another
+function was found never to return: a walk runs on past a call that is not
+yet known to end its path, into whatever follows it, which on ARM is often
+the constants of the function. A function that was walked and is left out
+for what it does keeps the functions its walk shows it to call, and is read
+again when one of them is found never to return or to take something else
+off the stack: the path it was left out for may end at that call, or find
+its stack pointer in place after it. Its callers are then told what it takes
+like those of any other function. Where the walk cannot read what a call comes
+back to, it stops that path and keeps the reason: the values of the function
+may show the call to go to something that never returns, through a register
+or through linkage code that reads one, which the walk itself cannot see.
+The function is then walked again with that said; otherwise it is left out
+for the reason kept. Every path the walk ended at a call by values has to be
+confirmed by the values the function has once nothing about it is new.
+
+A computed jump whose destination has none of the forms a jump table has,
+while the frame is still in place, may be computed from a constant the
+evaluation did not follow. A register may hold one around a loop that
+writes the register again with the same, as padding that moves a register
+to itself does. Or the function keeps one in a slot of its frame and reads
+it back in another block, as 32-bit x86 code short of registers does with
+the address of its table of addresses and MIPS code does with `gp`. The
+reader then looks at what the destination is computed from, back through
+what the blocks before the jump leave in a register: for a register that
+held an address of the image where a loop starts and that the loop writes,
+and for a slot to which every store of a constant is of the same one. Where it finds any, the function is
+evaluated again with them taken to hold the constant (`Assumptions`): the
+register where a loop starts, the slot in every block that the block of its
+store comes before on every path. Both are checked against the values the
+function then has. A register's constant has to come back on every edge
+that closes its loop, as the stack pointer's does; one that does not is
+dropped and the function evaluated without it. A slot has to pass
+`FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
+whole slot and of that constant; a block that stores through a computed
+address, calls, or runs an operation on memory starts and ends with the
+stack pointer a known address of the frame; at no call does the slot lie
+below the stack pointer or among the words the callee is passed, which are
+those the call lists and those the block stored from the stack pointer up
+without a gap; and no frame address at or below the slot is a value of its
+own, since an address reaches up from where it points. Past that, a callee and a store through a
+pointer are trusted to leave the slot alone, as they are with the slot a
+register is saved in. The forwarding of a store to a load within a block
+trusts neither, so this is the one place where the route carries what
+memory holds from block to block, and it does so only for a jump it could
+not read otherwise: no function that was read without it is read
+differently. What fails its check is not assumed again, a function is
+evaluated again on this account a bounded number of times, and a jump that
+is still not read leaves the function out as before. The walk records the
+constants taken, and the walk check compares them with where a 32-bit x86
+image says its table of addresses lies.
+
+The text may read more of what a function was passed than its callers
+were told. The first pass counts what a function passes on to a callee whose
+facts are still to come only where no path wrote it; the text lists what
+the callee takes, also where one path wrote the cell and another did not,
+and a function that is left out, or a stub of an import nothing is known
+of, is passed what the call itself shows. So the second pass keeps what each
+function's text reads as passed, and where that is more than its callers
+were told, they are told and written again, with the stubs that stand for
+the function, until every heading and every call of it agree. What a
+function takes only grows, so this ends.
+
+A function's name that starts with a digit, as a linker gives the code it
+adds, would read as a number: it is written with an underscore before it, in
+the heading and wherever the function is named, and with the function's
+address after it where another function already has that name.
+The table in
+`fastDecompileRefusal` lists each architecture with the formats read for it;
+adding a row there is the last step of adding an architecture, after the
+checks in [Fast decompile checks](testing.md#fast-decompile-checks) agree.
+
+The first pass reads every function and keeps a summary: the argument cells it
+reads as passed, the cells it passes on unchanged, its callees, the register
+cells it writes and whether it can return. Fixed points over the summaries
+give each function its parameters, the registers a call of it may change, and
+the functions that never return, after which their callers are read again. A
+function never returns when no path of it reaches a return, a jump to
+something that may return, or a computed jump it does not know; nor when
+every such path runs through a call of the function itself, since each
+return would then need an earlier one. A path that unwinding enters counts
+from where it enters. The second pass reads each function with those facts
+and writes its text.
+
+The route refuses instead of guessing. A function with an instruction that
+does not decode or lift, with x87 code, or with a computed jump it cannot
+resolve is named in the output with the reason and left out; the other
+functions are still written. A jump table is read only as far as a guard on a
+single-predecessor chain bounds its index, and only from memory that is
+read-only after relocation. The guard may test the index itself, the value it
+widens with zeros, the value it widens with its sign where the bound leaves
+the sign clear, or a wider value whose low bytes it is where the bound fits in
+them; an index read from a frame slot is what the predecessor stored there,
+by the rule a block reads back its own slots. The loader's reads of immutable
+memory take the images of some machines only. For the others the route reads
+a table's offsets itself, from bytes the file gives a segment that is never
+writable and that no relocation record of the image touches. A table of
+addresses, as code linked for fixed addresses has, is read through the
+loader's reader of immutable code pointers in a PE or Mach-O image, which
+takes no ELF image. There the route reads each entry itself
+(`settledAddress`): the slot lies in memory that is read-only once the image
+is loaded, and the loader either writes nothing over it, so the file's
+bytes are the address, or starts it at an address of the image by one
+relative relocation of the whole slot, as the loader's own table of
+relocation kinds has it, which the loaded image holds. An entry the
+program can write, one a symbol's relocation names and one two relocations
+name are not known for good, and the address has to be one of code. A table
+of labels that only a mask bounds, as an interpreter's dispatch table, runs
+on into what follows it and is refused there. A computed call
+or jump whose destination is a constant, as after a pair of instructions that
+first make a far address in a register, is the direct call or jump it stands
+for; where such a call goes to something that never returns, the function is
+walked again with its path ending there. Any other computed jump is a jump to another function only when the
+frame has been given back and the destination is a call result, a pointer
+loaded from an unscaled address, or an incoming register. A jump to the stub
+of an import leaves the function whether or not the stub is one of the
+functions written.
+
+The value graph keeps what a constant is to the image: a number, an address or
+an address negated. An address moved by a number is an address and two
+addresses subtract and compare to numbers; any other operation on an address
+stays an operation, because its result depends on where the image is loaded.
+
+Expression text is C. The printer carries, for each text it writes, the type C
+gives that text and whether C reads it as the value zero-extended,
+sign-extended or only in its low bytes. It inserts a cast only where C would
+otherwise compute something else: a 64-bit operation on two narrower texts, a
+comparison that needs the other signedness, or a value narrower than `int`
+whose carry C would keep. Registers are variables under their own names and
+are assigned where a block ends; a frame slot is declared with the width it
+is read and written at.
+
+A block that only returns is written again wherever a jump would go to it,
+with the returned value itself where the jumping block computes it, and a
+block nothing then reaches is not written. The text leaves a function's stack
+protector out and says so in a note: the guard stored in a frame slot where
+the function starts, the comparisons of that slot with the guard, and the
+calls that report an overwritten guard. It does so only when nothing else
+reads or writes the slot or takes its address and every read of the guard in
+the function is one of those; otherwise the protector stays in the text.
+
+A return gives back the integer result register where the function wrote
+it, and otherwise the floating one. Where it wrote both, the floating one is
+the result when every path left in it what an instruction wrote and nothing
+read since, and no path left the like in the integer one: a register written
+to be read again, such as one holding the address a number is loaded from,
+was a place to work in.
+
+What the loader puts in the slot of an import is the import's address, so a
+read of the whole slot is written `&name`, and the slot itself, where the
+text needs it, `&__imp_name`.
+
+Call arguments come from facts, in this order: the callee's own parameters,
+the C library catalog for an import, and for a stub of an import that the
+image itself also defines, that definition's parameters, whether the stub is
+one of the functions written or only an address calls go to. A function that
+stores its trailing integer argument registers in order in its frame without
+reading them back, and keeps the address of the stack arguments, takes a
+variable argument list after the registers it names. So does one that stores
+them in order right below the stack arguments and takes the address of the
+first, as a convention that passes every variable argument in an integer
+register has it: what the function then reads of them it reads as variable
+arguments. The Windows x64 convention has no such pattern, and a variadic
+function of a PE image is shown taking all four argument registers. Where nothing is known of
+a callee, the call lists the leading argument registers its block wrote and
+any register the block wrote that nothing read before the call. On 32-bit
+RISC-V a variable argument of two registers starts at an even one, so such a
+call may leave the odd register before it unset: where a call set the two
+registers after an odd one it did not set, the odd one is left out of its
+arguments and the argument after it is marked with its register's name.
+Reading the unset register instead would make it a parameter of the caller,
+and of that function's callers in turn. An odd register that still holds
+what the function was passed is listed after all when the function reads
+that parameter elsewhere. Arguments
+passed on the stack are shown as the stores that precede the call. Where the
+convention keeps a register for the address of a result, a function that
+reads it as passed names it first among its parameters, a call of such a
+function passes it first, and a call of anything else passes it when its
+block set the register and nothing else read it; that call marks the
+argument with the register's name.
+
 ## IR representations and routes
 
 `PipelineOptions::allowsAnalysisRecovery` separates display recovery from
@@ -16078,6 +16591,41 @@ values. As `ArmThreadPointer` it takes no argument and writes only r0, and
 both C routes print `(uint32_t)__builtin_thread_pointer()`, which LLVM
 (`llvm.thread.pointer`) lowers to an MRC or to the same call as the target
 needs.
+
+Darwin code reaches a thread-local variable through its descriptor (thunk,
+key, offset) in an `S_THREAD_LOCAL_VARIABLES` section: it calls the thunk
+with the descriptor's address in the first argument register (`lea rdi,
+[desc]; call [rdi]`, or `adrp x0`, `add x0`, `ldr x8, [x0]`, `blr x8`). The
+image binds the thunk to `__tlv_bootstrap` and dyld points it at
+`tlv_get_addr`, which returns the variable's address and changes no other
+register but the flags (LLVM's `TLSCall_64`, and its arm64 TLS call mask).
+As an ordinary call to an import declared `void _tlv_bootstrap(void)`, the
+load through its result was a trap and the values a caller kept in other
+registers across it were lost. CFG construction makes such a call
+`Intrinsic::DarwinThreadLocalAddress` (`liftDarwinThreadLocalCalls`), which
+reads the descriptor register and writes only the result, where the word
+called is loaded in the call's block from a descriptor's thunk
+(`isDarwinThreadLocalThunkSlot`: the section's type, the descriptor's first
+word and the bind) and the first argument register holds that descriptor's
+address there. Both addresses are the constants the function's registers
+are known to hold, propagated forward through its blocks: rustc computes a
+descriptor into X8 once, before a branch, and calls its thunk through X8 on
+both sides of the join. An ordinary call or another intrinsic loses the
+registers the convention does not keep, a thunk's call only its result, and
+a join keeps what all its predecessors agree on; each thunk's call found
+keeps more registers, so the search repeats until it finds none. Any other
+call keeps the ordinary contract. The no-return proof, the register
+summaries and the conversion to MedIR all read the operation: the summaries
+took the call for an unknown one, which passes on the argument registers
+its setup leaves alone (`forwardedArgumentRegisters`), and gave its function
+parameters it never reads. The intrinsic keeps a later call's argument
+setup (`preservesCallSetup`), and like `ArmThreadPointer` it leaves the
+flags, which no compiler reads across a call. Both C routes call the
+descriptor's thunk through `neverd_tlv_address`, which the unit defines
+once: HighC writes it, and the LLVM route defines it in each module with
+`linkonce_odr` linkage, so linking the shards keeps one. Loaded in the
+caller, the thunk folded against the descriptor's initial word and printed
+a call of `_tlv_bootstrap`, the routine dyld replaces.
 
 An SMC or HVC #0 follows Arm's SMC Calling Convention: the lift binds its
 results in x0-x3 (r0-r3) as the outputs of a multi-output intrinsic, and

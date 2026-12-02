@@ -24394,6 +24394,1220 @@
           "neverd_analysis_sections_json"
         ]
       }
+    },
+    {
+      "id": "analysis.fast-pseudocode",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "fast",
+      "targets": [
+        "Linked x86-64 ELF and PE images",
+        "Linked 32-bit x86 ELF images",
+        "Linked AArch64 ELF images",
+        "Linked 32-bit ARM ELF images of ARM and Thumb code",
+        "Linked MIPS ELF images of 32-bit and 64-bit code, little-endian and big-endian",
+        "Linked PowerPC ELF images of 32-bit and 64-bit code, little-endian and big-endian, under the convention without function descriptors",
+        "Linked RISC-V ELF images of 32-bit and 64-bit code"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/testing.md"
+      ],
+      "limitations": [
+        "A separate command beside the default decompile pipeline, which it never replaces. Its text is for reading: it is not recompilable, and no patch can be made from it.",
+        "Other architectures, other formats, 32-bit x86, AArch64, ARM, MIPS, PowerPC and RISC-V images that are not ELF, MIPS images of the 32-bit conventions of 64-bit code and PowerPC images of the convention with function descriptors among them, and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out. A jump table found by a constant that the function keeps in a frame slot, or in a register a loop writes again, is read only where the function's own stores, calls and frame addresses bear the constant out; a callee and a store through a pointer are trusted to leave such a slot alone, as with a saved register, and a table whose index is kept in a slot that way is not read.",
+        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Outside 32-bit x86, arguments passed on the stack appear as the stores before the call; a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. A function that returns in two registers is written returning the first. No types beyond widths, no structures, and floating-point and vector operations are spelled as the lifter's operations and state intrinsics. On AArch64 the signing and authentication of pointers is left out, which the text says once. On 32-bit RISC-V a value of 64 bits is the two registers that carry it, and a register a call left unset before two it set is taken for the padding before such an argument and left out. On 32-bit ARM the same holds of a value of 64 bits; an instruction that sets the flags under a condition is a choice between values, and a register it reads only where the condition holds may show as a parameter the function does not take. On MIPS the traps of an access that is not aligned and of a 32-bit operation on a value that is not a word widened with its sign are left out, which the text says once; the lifter does not take the floating-point instructions of the 32-bit hard-float convention or a trap on a condition, so functions with them are left out. On RISC-V the slot the loader binds to a data import has no name, so a read of it is a read of memory and the stack protector stays in the text. On PowerPC the lifter does not take the floating-point and vector-scalar instructions or the moves of one field of the condition register, so functions with them are left out; a call through linkage code whose slot the caller's registers do not settle is a call of that code, and a function is left out when such a call is followed by bytes that are no instruction. On 32-bit x86 an argument is a word on the stack, named by its place above the return address, so a value of 64 bits or a floating one is the words that carry it; a function is passed a register only where its own code reads eax, edx or ecx, and a call of anything but such a function passes none; a routine of the C library catalog is passed at least as many words as the catalog counts arguments; a callee nothing is known of is taken to leave its arguments on the stack and is passed the words its caller's block stored there, which may run on into a variable of the frame right above them. A function is left out where its stack pointer then does not come back to where it started, where the returns of a function it calls take different amounts off the stack, or where it aligns its stack pointer, as a compiler's main does; one that restores its stack pointer from a frame register is not found out by its return, and after a call there of something unknown that does take words off, the slots named by the stack pointer are named that much too low until the stack pointer is restored. A jump table of addresses in an ELF image is read where every entry is settled once the image is loaded; one that only a mask bounds, as an interpreter's table of labels, is not, and its function is left out."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesStraightCodeAsAnExpression",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesALoopWithoutGotos",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.ReadsAJumpTableAsFarAsItsGuardAllows",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.LeavesOutATableWithoutAGuardAndSaysWhy",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.EndsAPathAtACallThatNeverReturns",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesAJumpToAnotherFunctionWithItsArguments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.KeepsARegisterTheCalleeDoesNotWrite",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesExpressionsThatAreTheValuesInC",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.DeclaresTheFrameSlotsItNames",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.NamesTheParametersOfAVariadicFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.LeavesTheStackProtectorOutAndSaysSo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesTheSameTextForAnyNumberOfWorkers",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.RefusesWhatItDoesNotRead",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReturnsThroughTheLinkRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.LeavesTheSignedAndSavedLinkRegisterOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReadsAnAddressOfTwoRegistersAsMemory",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.PassesTheAddressOfAResultInItsRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.LeavesOutAStackProtectorKeptInAVariable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.WritesAStubAsTheImportItJumpsTo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReturnsAFloatingResultReadThroughAWorkRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReadsJumpTablesThatCountInstructions",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.ReadsItsCodeInELFImagesOnly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.WritesAFunctionTheSameWhateverWasReadBeforeIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAArch64Tests.cpp",
+          "filter": "FastAArch64.NamesTheParametersOfAVariadicFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.EndsAPathAtAFunctionThatReturnsOnlyThroughItself",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.PassesWhatACallShowsToAFunctionThatIsLeftOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.TellsCallersWhatTheTextOfAFunctionTakes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.WritesAnUnderscoreBeforeANameThatStartsWithADigit",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.ReturnsThroughTheLinkRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.LeavesTheSavedLinkRegisterOut",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.NamesAComputedJumpWithoutTheMaskTheMachineApplies",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.ReadsAJumpTableFromMemoryTheLoaderLeavesAlone",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.LeavesOutATableTheImageOrTheLoaderCanChange",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.NamesTheParametersOfAVariadicFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.ReturnsAFloatingResultReadThroughAWorkRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.LeavesThroughAStubThatIsNoFunctionOfTheList",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.ReadsItsCodeInELFImagesOnly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.EndsAPathAtAFarCallOfWhatNeverReturns",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.WritesRegistersOfFourBytesAsTheirOwnWidth",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.ReadsATableOfOffsetsAsWideAsAnAddress",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.NamesTheParametersOfAVariadicFunctionOfFourByteRegisters",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.LeavesOutThePaddingBeforeAnArgumentOfTwoRegisters",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastRISCVTests.cpp",
+          "filter": "FastRISCV.PassesOnAnArgumentWhereThePaddingWouldBe",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsACallAndWhatItKeeps",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.WritesInstructionsUnderOppositeConditionsAsOneTest",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsAConstantKeptAmongTheCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsAJumpTableKeptAmongTheCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.LeavesOutThePaddingBeforeANamedArgumentOfTwoRegisters",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.TestsAShiftCountThatMayReachTheWidth",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.TakesNoArgumentItOnlyPushesForTheRoom",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsThumbInstructionsUnderOneCondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsAReturnUnderACondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastARMTests.cpp",
+          "filter": "FastARM.ReadsItsCodeInELFImagesOnly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.RunsTheInstructionAfterATransferBeforeIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.NamesItsOwnVariablesApartFromTheResultRegisters",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.ReadsAnAddressFromTheGlobalOffsetTable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.ReadsACallThatLinksUnderACondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.LeavesOutTheAlignmentTrapsAndSaysSo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.ReadsBigEndianCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.ReadsItsCodeInELFImagesOnly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsDataByTheModuleRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.KeepsTheModuleRegisterAcrossACallThroughLinkageCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.CallsAFunctionByItsSecondWayIn",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.KeepsAJumpToItsOwnSecondWayInInside",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.LeavesForAnotherFunctionByAJumpUnderACondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsAReturnUnderACondition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.StopsAPathAtAWordOfZeros",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.LeavesOutTheStackProtector",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsAShiftByACountOfTheInstruction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.CallsAnImportThroughTheCallersTableRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.EndsAPathAtACallTheValuesShowNotToComeBack",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsBothByteOrders",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.ReadsItsCodeInELFImagesOnly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.ListsArgumentsPassedOnTheStack",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.KeepsTheStoreOfAPassedWordThatIsReadBack",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.FollowsWhatACalleeTakesOffTheStack",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.ReadsAFunctionAgainOnceItsCalleesStackEffectIsKnown",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesOutWhatMovesTheStackPointerUnknowably",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.FollowsWhatAFunctionItJumpsToTakesOffTheStack",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.PassesItsOwnStackArgumentsOnAtAJump",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.PassesArgumentsInTheRegistersAFunctionReads",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.PassesNoRegisterToAFunctionNothingIsKnownOf",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.DoesNotTakeARegisterPushedForTheRoom",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesOutTheStackProtector",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.TakesItsOwnAddressWithACallOfTheNextInstruction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.TakesItsOwnAddressFromARoutineThatGivesItBack",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.WritesAFunctionThatTakesAnArgumentsAddressAsVariadic",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.CallsAnImportThroughItsStub",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.PassesARoutineWithFloatingArgumentsWhatTheCallShows",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.ReadsItsCodeInELFImagesOnly",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.KeepsTheStoresOfShownWordsWhereAFrameAddressIsPassed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.KeepsTheStoresOfTakenWordsAtAndAboveAnAddressPassed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.PassesACountedRoutineTheFurtherWordsTheCallShows",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.ReadsAJumpTableWhoseEntriesCountFromTheTableRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesOutX87CodeThatOnlyAJumpTableLeadsTo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.ReadsAJumpTableByAConstantKeptInAFrameSlot",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesAJumpOutWhereTheSlotIsStoredSomethingElse",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesAJumpOutWhereAnAddressBelowTheSlotIsPassedOn",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesAJumpOutWhereTheSlotIsAWordACallIsPassed",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesAJumpOutWhereTheSlotIsNotStoredOnEveryPath",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesAJumpOutWhereAStoreIsNotPlacedInTheFrame",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.ReadsAJumpTableByAConstantWrittenAgainInItsLoop",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesAJumpOutWhereItsLoopChangesTheRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.ReadsAJumpTableOfAddresses",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.ReadsAJumpTableOfAddressesTheLoaderMoves",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesOutAJumpTableOfAddressesThatMayChange",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86Tests.cpp",
+          "filter": "FastX86.LeavesOutAJumpTableWithAnAddressOfData",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [
+          "neverd_fast_decompile"
+        ],
+        "python": [],
+        "cli": [
+          "neverd fast-decompile",
+          "neverd fast-decompile --o"
+        ],
+        "json": []
+      }
     }
   ]
 }

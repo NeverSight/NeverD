@@ -550,6 +550,12 @@ struct MedCallInfo {
   /// (`ldr r0, [r0, #24]; blx r0`); no other layer extends them past it.
   /// -1 when recovery ended them elsewhere.
   int TargetRegisterArgIdx = -1;
+  /// The position where call-ABI recovery ended a call's register arguments
+  /// because the register there holds, on every way into the call, only
+  /// what earlier calls left in it (gawk's `(*vp->assign)()` after a join of
+  /// two calls, with RDX loaded for a store); no other layer extends them
+  /// past it.  -1 when recovery ended them elsewhere.
+  int LeftoverRegisterArgIdx = -1;
   uint16_t StackArgumentSlotBytes = 0;
 };
 
@@ -701,6 +707,11 @@ struct MedFunc {
   /// ordinary single-register / sret return paths.  Populated in the pipeline
   /// from the caller-side struct-return remodel (modelCallStructReturn).
   std::vector<MedReturnReg> MultiReturn;
+  /// The high field of an integer-pair MultiReturn that some returns leave as
+  /// the function was entered, where no parameter arrives, is read by no
+  /// caller on those paths (proveUnsetRecordFieldsUnread): those returns may
+  /// give it any value, and the return lowering gives it zero.
+  bool UnsetRecordFieldsUnread = false;
   /// Each RETURN explicitly uses the machine words of an independently placed
   /// MIPS record in MultiReturn order. Its natural C object is rebuilt later.
   bool ExplicitMIPSRecordResult = false;

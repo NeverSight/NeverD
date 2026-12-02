@@ -130,6 +130,16 @@ using lowtomed_detail::keepsUpperBytesOfWrite;
 
 void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
   const auto &TRI = getTargetRegInfo(TargetArch);
+  // The block \p Id names, found by index where ids follow the blocks.
+  const auto BlockById = [&](int Id) -> MedBlock * {
+    if (Id >= 0 && static_cast<size_t>(Id) < Func.Blocks.size() &&
+        Func.Blocks[static_cast<size_t>(Id)].Id == Id)
+      return &Func.Blocks[static_cast<size_t>(Id)];
+    for (MedBlock &B : Func.Blocks)
+      if (B.Id == Id)
+        return &B;
+    return nullptr;
+  };
   // 64-bit targets only: x86-64 SysV and AArch64 return a small struct by value
   // in registers.  32-bit targets return such aggregates through the sret
   // pointer or the wide-int register pair (handled by modelCallWideIntReturn).
@@ -350,52 +360,109 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
         continue;
       std::vector<FieldRead> Fields;
       std::set<uint64_t> Redefined;
-      for (size_t J = OI + 1; J < Blk.Ops.size(); ++J) {
-        auto &Nx = Blk.Ops[J];
-        if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL)
-          break;
-        // Only a later read of a view consumes the value it forwards, and that
-        // read names the same register.
-        if (isSelfView(Nx))
-          continue;
-        // A self-zeroing idiom (`xorps x,x` / `sub x,x`) reads its register
-        // only to discard it — the result is 0, independent of the value — so
-        // it redefines the register rather than consuming the call's result. An
-        // int call followed by the caller zeroing XMM0 for its own FP scratch
-        // must not make XMM0 look like a second struct-return field (#469).
-        bool SelfZero =
-            (Nx.Opcode == NdOp::INT_XOR || Nx.Opcode == NdOp::INT_SUB) &&
-            Nx.NumInputs == 2 && Nx.Inputs[0].Kind == MedVar::Reg &&
-            Nx.Inputs[1].Kind == MedVar::Reg &&
-            Nx.Inputs[0].RegOff == Nx.Inputs[1].RegOff &&
-            Nx.Inputs[0].Id == Nx.Inputs[1].Id &&
-            Nx.Inputs[0].SSAVer == Nx.Inputs[1].SSAVer;
-        // So does a write of the register's low bytes (`sete dl` after an int
-        // call): `t = rdx & ~0xff; rdx = t | dl` reads the register only to
-        // keep the bytes it does not write, and a caller that overwrites its
-        // low bytes reads no field there.
-        if (!SelfZero && keepsUpperBytesOfWrite(Blk.Ops, J))
-          continue;
-        if (!SelfZero)
-          for (uint8_t I = 0; I < Nx.NumInputs; ++I) {
-            const auto &In = Nx.Inputs[I];
-            if (In.Kind != MedVar::Reg)
-              continue;
-            int CI = candIdx(In.RegOff);
-            if (CI >= 1000 || Redefined.count(In.RegOff) || PreservedByCall(In))
-              continue;
-            // The field holds every byte the caller reads from it: `mov ecx,
-            // eax` followed by `shr rax, 32` needs all of RAX.
-            auto Known = std::find_if(
-                Fields.begin(), Fields.end(),
-                [&](const FieldRead &F) { return F.RegOff == In.RegOff; });
-            if (Known != Fields.end())
-              Known->Size = std::max(Known->Size, In.Size);
-            else
-              Fields.push_back({In.RegOff, Cands[CI].IsFP, In.Size, In});
-          }
-        if (Nx.Output.Kind == MedVar::Reg && candIdx(Nx.Output.RegOff) < 1000)
-          Redefined.insert(Nx.Output.RegOff);
+      // The block \p Id where it has this one's chain as its only
+      // predecessor, which the call's results reach unmerged; the field scan
+      // and the rewire below follow the same blocks.
+      const auto OnlyAfter = [&](int Id) -> MedBlock * {
+        MedBlock *B = BlockById(Id);
+        return B && B->Preds.size() == 1 ? B : nullptr;
+      };
+      // Adds the field reads of \p Ops from \p From on, up to the next call,
+      // and tells whether the operations end before one.  Past the call's
+      // block (\p PastBlock) only an integer register's reads count, and no
+      // store at the stack pointer: a `push rdx` that aligns the stack above
+      // a later call's stack arguments stores whatever the register holds.
+      const auto ScanReads = [&](std::vector<MedOp> &Ops, size_t From,
+                                 std::set<uint64_t> &Written, bool PastBlock) {
+        for (size_t J = From; J < Ops.size(); ++J) {
+          auto &Nx = Ops[J];
+          if (Nx.Opcode == NdOp::CALL || Nx.Opcode == NdOp::INDIR_CALL)
+            return false;
+          if (PastBlock && Nx.Opcode == NdOp::STORE && Nx.NumInputs >= 2 &&
+              Nx.Inputs[0].Kind == MedVar::Reg &&
+              TRI.isStackPointer(Nx.Inputs[0].RegOff))
+            continue;
+          // Only a later read of a view consumes the value it forwards, and
+          // that read names the same register.
+          if (isSelfView(Nx))
+            continue;
+          // A self-zeroing idiom (`xorps x,x` / `sub x,x`) reads its register
+          // only to discard it — the result is 0, independent of the value — so
+          // it redefines the register rather than consuming the call's result.
+          // An int call followed by the caller zeroing XMM0 for its own FP
+          // scratch must not make XMM0 look like a second struct-return field
+          // (#469).
+          bool SelfZero =
+              (Nx.Opcode == NdOp::INT_XOR || Nx.Opcode == NdOp::INT_SUB) &&
+              Nx.NumInputs == 2 && Nx.Inputs[0].Kind == MedVar::Reg &&
+              Nx.Inputs[1].Kind == MedVar::Reg &&
+              Nx.Inputs[0].RegOff == Nx.Inputs[1].RegOff &&
+              Nx.Inputs[0].Id == Nx.Inputs[1].Id &&
+              Nx.Inputs[0].SSAVer == Nx.Inputs[1].SSAVer;
+          // So does a write of the register's low bytes (`sete dl` after an int
+          // call): `t = rdx & ~0xff; rdx = t | dl` reads the register only to
+          // keep the bytes it does not write, and a caller that overwrites its
+          // low bytes reads no field there.
+          if (!SelfZero && keepsUpperBytesOfWrite(Ops, J))
+            continue;
+          if (!SelfZero)
+            for (uint8_t I = 0; I < Nx.NumInputs; ++I) {
+              const auto &In = Nx.Inputs[I];
+              if (In.Kind != MedVar::Reg)
+                continue;
+              int CI = candIdx(In.RegOff);
+              if (CI >= 1000 || (PastBlock && Cands[CI].IsFP) ||
+                  Written.count(In.RegOff) || PreservedByCall(In))
+                continue;
+              // The field holds every byte the caller reads from it: `mov ecx,
+              // eax` followed by `shr rax, 32` needs all of RAX.
+              auto Known = std::find_if(
+                  Fields.begin(), Fields.end(),
+                  [&](const FieldRead &F) { return F.RegOff == In.RegOff; });
+              if (Known != Fields.end())
+                Known->Size = std::max(Known->Size, In.Size);
+              else
+                Fields.push_back({In.RegOff, Cands[CI].IsFP, In.Size, In});
+            }
+          if (Nx.Output.Kind == MedVar::Reg && candIdx(Nx.Output.RegOff) < 1000)
+            Written.insert(Nx.Output.RegOff);
+        }
+        return true;
+      };
+      // The results reach the blocks only this one enters too, up to the
+      // next call: a read there is a field as much as one here (LDC's
+      // `TypeInfo.opEquals` compares the second slice a virtual call returns
+      // in the block a branch on its length leads to).  An integer register's
+      // only: a scalar SSE write keeps the vector register's other lanes
+      // (`pinsrw xmm0, m, 0` after sqlite's `sqlite3ResultSetOfSelect`), so
+      // a later block reads a vector register with no field of it.  Nor a
+      // store at the stack pointer: gawk aligns `fprintf`'s stack arguments
+      // with a `push rdx` past a call that leaves RDX as it computed it.
+      // AArch64's check of lanes re-housed from an integer pair below reads
+      // this block only, so there the scan stays in it.
+      if (ScanReads(Blk.Ops, OI + 1, Redefined, /*PastBlock=*/false) &&
+          !TRI.ReturnAggregatesSingleClass) {
+        struct Pending {
+          int Id;
+          std::set<uint64_t> Redefined;
+        };
+        std::vector<Pending> Work;
+        for (int Succ : Blk.Succs)
+          Work.push_back({Succ, Redefined});
+        std::set<int> Seen{Blk.Id};
+        for (unsigned Steps = 0;
+             !Work.empty() &&
+             Steps < ::neverd::limits::ir::kLowToMedCallReturnStructBlocks;
+             ++Steps) {
+          Pending Next = std::move(Work.back());
+          Work.pop_back();
+          if (!Seen.insert(Next.Id).second)
+            continue;
+          MedBlock *SB = OnlyAfter(Next.Id);
+          if (SB && ScanReads(SB->Ops, 0, Next.Redefined, /*PastBlock=*/true))
+            for (int Succ : SB->Succs)
+              Work.push_back({Succ, Next.Redefined});
+        }
       }
       // AArch64 __int128 returned in the X0:X1 GP pair: clang -O0 moves it into
       // V0 for storage (`mov v0.d[0],x0; mov v0.d[1],x1; str q0`).  The lifter
@@ -711,13 +778,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
           Work.pop_back();
           if (!Seen.insert(BId).second)
             continue;
-          MedBlock *SB = nullptr;
-          for (auto &B : Func.Blocks)
-            if (B.Id == BId) {
-              SB = &B;
-              break;
-            }
-          if (!SB || SB->Preds.size() != 1)
+          MedBlock *SB = OnlyAfter(BId);
+          if (!SB)
             continue; // not dominated solely by the call chain
           bool HasFieldPhi = false;
           for (const auto &Phi : SB->Phis)
@@ -738,8 +800,21 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
               break;
             }
           }
-          if (!Redef)
-            Work.insert(Work.end(), SB->Succs.begin(), SB->Succs.end());
+          if (Redef)
+            continue;
+          // A join past the chain takes the field on the edge from it, as
+          // the call block's own successors do below (a loop the field's
+          // pointer walks, entered two blocks past the call).
+          for (int Succ : SB->Succs)
+            if (MedBlock *Join = BlockById(Succ))
+              for (auto &Phi : Join->Phis)
+                for (auto &A : Phi.Args)
+                  if (A.first == SB->Id && A.second.Kind == MedVar::Reg &&
+                      A.second.RegOff == NV.first) {
+                    A.second.Id = NV.second.first;
+                    A.second.SSAVer = NV.second.second;
+                  }
+          Work.insert(Work.end(), SB->Succs.begin(), SB->Succs.end());
         }
       }
 

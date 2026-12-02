@@ -1,0 +1,333 @@
+//===- FastExplore.h - Function exploration for the fast route -*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Decodes and lifts the instructions one function reaches from its entry.
+/// The decoder and the lifter are the default pipeline's; the walk is this
+/// route's own and proves nothing: it follows direct transfers, stops at
+/// other functions' entries, and refuses the function when an instruction
+/// cannot be decoded or lifted. A machine instruction that runs under a
+/// condition is two entries of the walk: the jump over it and what runs.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTEXPLORE_H
+#define NEVERD_LIB_FAST_FASTEXPLORE_H
+
+#include "neverd/Common.h"
+#include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/LowIR.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace neverd {
+
+struct BinaryImage;
+class ExecutableCodeOwnerIndex;
+
+namespace libc {
+class NoReturnTargetIndex;
+} // namespace libc
+
+namespace fast {
+
+/// How control leaves an instruction.
+enum class Transfer : uint8_t {
+  /// Falls through to the next instruction.
+  None,
+  /// Jumps to Target.
+  Jump,
+  /// Jumps to Target or falls through.
+  ConditionalJump,
+  /// Jumps to a computed address.
+  IndirectJump,
+  /// Returns to the caller.
+  Return,
+  /// Ends the path without a transfer the lifter models, such as a trap.
+  Stop,
+};
+
+/// One decoded instruction and the operations the lifter gave for it.
+struct ExploredInstruction {
+  va_t Address = 0;
+  /// A direct jump's or call's destination; InvalidVA otherwise.
+  va_t Target = InvalidVA;
+  /// Its operations: Count of them from First in ExploredFunction::Ops.
+  uint32_t First = 0;
+  uint32_t Count = 0;
+  uint16_t Size = 0;
+  /// Where in it the instruction of its delay slot starts, for a transfer
+  /// that carries the instruction after it along; zero for any other.
+  uint16_t SlotAt = 0;
+  Transfer Leaves = Transfer::None;
+  /// Calls a function, directly at Target or through a computed address.
+  bool Calls = false;
+  /// The call does not come back: nothing after it belongs to this path.
+  bool CallNeverReturns = false;
+  /// The jump's Target is another function's entry.
+  bool LeavesFunction = false;
+  /// The next instruction is another function's entry, which this one falls
+  /// into.
+  bool FallsIntoEntry = false;
+  /// It is the first part of a machine instruction that runs under a
+  /// condition: the jump, one byte long, over the rest of the instruction,
+  /// which is the entry after it.
+  bool GuardsNext = false;
+  /// It is a machine instruction that runs under a condition and has no
+  /// test of its own: it comes right after one whose test also decides it,
+  /// and that one's parts lead to it or past it.
+  bool Joined = false;
+  /// The jump it ends with is the walk's, to where the instructions that
+  /// run with it go on: the machine instruction itself runs on.
+  bool Threaded = false;
+  /// What it calls returns with the module register as it found it.
+  bool KeepsModule = false;
+  /// A return: the bytes it takes off the stack beside the address it
+  /// returns to.
+  uint16_t Pops = 0;
+};
+
+/// What a walk from one entry found.
+struct ExploredFunction {
+  va_t Entry = 0;
+  /// The instructions, by address.
+  std::vector<ExploredInstruction> Instructions;
+  /// Their operations, in the order the walk lifted them.
+  std::vector<LowOp> Ops;
+  /// Where unwinding enters the function, as its exception tables name them:
+  /// handlers and the places a handler resumes at. Ascending.
+  std::vector<va_t> ExceptionEntries;
+  /// An operation reads or writes a register the route does not follow.
+  bool UsesUnfollowed = false;
+  /// Why the function is left out; empty when every instruction lifted.
+  std::string Refusal;
+  /// The first place a call comes back to that could not be read, and why:
+  /// the walk stopped that path there. Whoever reads the function's values
+  /// either finds that the call does not come back, and walks again with
+  /// that said, or leaves the function out for this reason.
+  va_t Unread = InvalidVA;
+  std::string UnreadWhy;
+
+  void clear() {
+    Entry = 0;
+    Instructions.clear();
+    Ops.clear();
+    ExceptionEntries.clear();
+    UsesUnfollowed = false;
+    Refusal.clear();
+    Unread = InvalidVA;
+    UnreadWhy.clear();
+  }
+};
+
+/// Walks functions of one image. Not shared between threads: each worker
+/// owns one, with its decoder.
+class FunctionExplorer {
+public:
+  /// \p SortedEntries holds every function entry of \p Image in ascending
+  /// order; \p Owners and \p NoReturn are the image's code-owner and
+  /// no-return indexes. All three outlive the explorer.
+  FunctionExplorer(const BinaryImage &Image, llvm::ArrayRef<va_t> SortedEntries,
+                   const ExecutableCodeOwnerIndex &Owners,
+                   const libc::NoReturnTargetIndex &NoReturn);
+
+  /// Whether a decoder for the image could be set up.
+  bool ready() const { return Ready; }
+
+  /// The run of the register file the route does not follow: a function
+  /// with an operation on it is marked.
+  void setUnfollowedRegisters(uint64_t Begin, uint64_t End) {
+    UnfollowedBegin = Begin;
+    UnfollowedEnd = End;
+  }
+
+  /// How the machine's code is walked: whether the image has code of more
+  /// than one instruction mode and says which one an address is in;
+  /// whether the lifter writes an instruction that runs under a condition
+  /// as a jump over the rest of its own operations; and how many of the
+  /// instructions after one the decoder reads in that one's light, which
+  /// are then decoded right after it and in order. Null where none are.
+  /// \p Flags and \p FlagsEnd bound the run of the register file that
+  /// holds the flags such conditions test.
+  /// \p Illegal gives the size of bytes the architecture promises to trap
+  /// on, or zero.
+  void setWalk(bool ByAddress, bool Guards,
+               unsigned (*Followers)(InstructionMode Mode, const uint8_t *Bytes,
+                                     unsigned Size),
+               uint64_t Flags, uint64_t FlagsEnd,
+               unsigned (*Illegal)(const uint8_t *Bytes,
+                                   size_t Available) = nullptr) {
+    IllegalInstruction = Illegal;
+    ModeByAddress = ByAddress;
+    GuardsInstructions = Guards;
+    InstructionFollowers = Followers;
+    FlagBegin = Flags;
+    FlagEnd = FlagsEnd;
+  }
+
+  /// Says what a return instruction takes off the stack beside the address
+  /// it returns to, from its bytes; null where returns take nothing.
+  /// \p Next says whether an instruction only takes the address of the
+  /// one after it, and \p Gives whether the code at an address only
+  /// gives its caller the address it was called from, in a register;
+  /// null where nothing does.
+  void setReturnPops(unsigned (*Pops)(const uint8_t *Bytes, unsigned Size),
+                     bool (*Next)(const uint8_t *Bytes, unsigned Size),
+                     bool (*Gives)(const BinaryImage &Image, va_t Target,
+                                   uint64_t &Register)) {
+    ReturnPops = Pops;
+    TakesNextAddress = Next;
+    ReturnsCallAddress = Gives;
+  }
+
+  /// Says where a direct call or jump to an address goes, for a machine
+  /// whose functions have more than one way in; null where it goes there.
+  /// Linkage code on the way may store the register at \p Module of
+  /// \p Bytes bytes \p Offset past the one at \p Stack, which the walk
+  /// then writes out before the transfer.
+  void setResolver(va_t (*Resolve)(const BinaryImage &Image, va_t Target,
+                                   bool &SavesModule, bool &KeepsModule),
+                   uint64_t Module, uint64_t Stack, int64_t Offset,
+                   unsigned Bytes) {
+    ResolveTarget = Resolve;
+    ModuleRegisterAt = Module;
+    StackRegisterAt = Stack;
+    ModuleSaveOffset = Offset;
+    ModuleBytes = static_cast<uint16_t>(Bytes);
+  }
+
+  /// The stubs of the image's imports, ascending; they outlive the
+  /// explorer. A jump to one leaves the function, whether or not the stub
+  /// is among the entries.
+  void setImportStubs(llvm::ArrayRef<va_t> Stubs) { ImportStubs = Stubs; }
+
+  /// Functions of the image, by entry, that never return, beyond those the
+  /// image's names say. The set outlives the explorer and does not change
+  /// while it walks.
+  void setAlsoNeverReturn(const llvm::DenseSet<va_t> *Entries) {
+    AlsoNeverReturn = Entries;
+    NoReturnTargets.clear();
+  }
+
+  /// Walks the function at \p Entry into \p Function, replacing what it held.
+  void explore(va_t Entry, ExploredFunction &Function);
+
+  /// Whether a transfer through the constant slot \p Slot goes to something
+  /// that never returns, by the image's names; and whether a call to
+  /// \p Target does.
+  bool neverReturnsThrough(va_t Slot);
+  bool neverReturnsFrom(va_t Target);
+
+  /// The calls, by the address of their instruction and ascending, that
+  /// the walks to come end a path at: the values of the function show such
+  /// a call, through a register or through linkage code that reads one, to
+  /// go to something that never returns, which the walk itself cannot
+  /// see.
+  void setEndingCalls(llvm::ArrayRef<va_t> Calls) {
+    EndingCalls.assign(Calls.begin(), Calls.end());
+  }
+
+  /// Continues the walk of the function last given to explore() from
+  /// \p Targets, addresses inside it that no instruction names, such as the
+  /// cases of a jump table.
+  void extend(ExploredFunction &Function, llvm::ArrayRef<va_t> Targets);
+
+private:
+  void walk(ExploredFunction &Function);
+  /// Whether \p Address starts another function: an entry of the image that
+  /// is neither this function's own nor a part the image gives to it.
+  bool startsAnotherFunction(va_t Address);
+  /// The lowest such start above \p Address, or InvalidVA.
+  va_t boundaryAfter(va_t Address);
+  /// Makes [CodeBegin, CodeEnd) a run of code that holds \p Address, as the
+  /// loader owns it; false when the address is not code with bytes.
+  bool enterCode(va_t Address);
+
+  const BinaryImage &Image;
+  llvm::ArrayRef<va_t> Entries;
+  llvm::ArrayRef<va_t> ImportStubs;
+  std::vector<va_t> EndingCalls;
+  const ExecutableCodeOwnerIndex &Owners;
+  const libc::NoReturnTargetIndex &NoReturn;
+  const llvm::DenseSet<va_t> *AlsoNeverReturn = nullptr;
+  uint64_t UnfollowedBegin = 0;
+  uint64_t UnfollowedEnd = 0;
+  Decoder Dec;
+  bool Ready = false;
+  /// The image has code of more than one instruction mode, and says which
+  /// one an address is in.
+  bool ModeByAddress = false;
+  /// The lifter writes an instruction that runs under a condition as a
+  /// jump over the rest of its own operations.
+  bool GuardsInstructions = false;
+  va_t (*ResolveTarget)(const BinaryImage &Image, va_t Target,
+                        bool &SavesModule, bool &KeepsModule) = nullptr;
+  uint64_t ModuleRegisterAt = 0;
+  uint64_t StackRegisterAt = 0;
+  int64_t ModuleSaveOffset = 0;
+  uint16_t ModuleBytes = 0;
+  unsigned (*IllegalInstruction)(const uint8_t *Bytes,
+                                 size_t Available) = nullptr;
+  unsigned (*ReturnPops)(const uint8_t *Bytes, unsigned Size) = nullptr;
+  bool (*TakesNextAddress)(const uint8_t *Bytes, unsigned Size) = nullptr;
+  bool (*ReturnsCallAddress)(const BinaryImage &Image, va_t Target,
+                             uint64_t &Register) = nullptr;
+  unsigned (*InstructionFollowers)(InstructionMode Mode, const uint8_t *Bytes,
+                                   unsigned Size) = nullptr;
+  uint64_t FlagBegin = 0;
+  uint64_t FlagEnd = 0;
+  /// Instructions under one condition or its opposite, each right after
+  /// the one before, while none of them changes the flags or calls: only
+  /// the first is tested.
+  static constexpr size_t NoPart = ~size_t(0);
+  struct {
+    /// Whether the instruction that comes next may still join it.
+    bool Open = false;
+    /// By the state of the flags, as flagTable() numbers them: whether the
+    /// first instruction is jumped over.
+    uint16_t Skips = 0;
+    /// Among the instructions: the jump over the first; then the last
+    /// that runs where the first is jumped over and the last that runs
+    /// where it runs, NoPart for none.
+    size_t Guard = 0;
+    size_t Last[2] = {NoPart, NoPart};
+    /// The address after the last instruction of the run.
+    va_t End = 0;
+  } Run;
+  /// How many instructions the decoder still reads in the light of an
+  /// earlier one, and where the next of them is.
+  unsigned Following = 0;
+  va_t FollowedAt = 0;
+  /// The run of code the last instruction lay in: most lie in the same one.
+  /// CodeBytes holds the bytes from CodeBase up to CodeLimit.
+  va_t CodeBegin = 0;
+  va_t CodeEnd = 0;
+  va_t CodeBase = 0;
+  va_t CodeLimit = 0;
+  const uint8_t *CodeBytes = nullptr;
+  /// The function being walked, and for each entry of the image a jump of
+  /// it has named, whether the image gives that part to the function.
+  va_t Current = 0;
+  const std::vector<va_t> *CurrentExceptionEntries = nullptr;
+  llvm::DenseMap<va_t, bool> OwnedParts;
+  llvm::DenseSet<va_t> Seen;
+  llvm::SmallVector<va_t, 64> Pending;
+  /// Answers of the no-return index, which serves some under a lock.
+  llvm::DenseMap<va_t, bool> NoReturnTargets;
+  llvm::DenseMap<va_t, bool> NoReturnSlots;
+};
+
+} // namespace fast
+} // namespace neverd
+
+#endif // NEVERD_LIB_FAST_FASTEXPLORE_H

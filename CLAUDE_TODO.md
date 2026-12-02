@@ -217,7 +217,10 @@ typed call argument printed.
     `(bool, T)`) is left unremodeled by `materializeRecordCallSites`, since
     no field defines the wide read: its RDX read past the call's block stays
     what the call clobbered. Give such a call the field's low bytes for
-    narrower views and leave only the wider read unknown;
+    narrower views and leave only the wider read unknown (rustc-demangle's
+    `print_sep_list`, a record since its fields are read past the block,
+    is read as AL in a `print_type` closure, 1 placeholder per Linux
+    probe);
   - AArch64's `materializeKnownStructReturnCallSites` defines a field's
     narrower clobber views after the field (the RETURN's high-register
     search then finds the narrow view) and `isTailForwarder` still needs
@@ -226,27 +229,23 @@ typed call argument printed.
   - a return that joins two calls' records before a stack protector's check
     is only right where each call is remodeled at its site; a forwarder
     whose callee has no record yet gets none from it.
-  - an indirect call's pair whose RDX a later block reads is never
-    remodeled (LowToMed collects fields in the call's block only, and
-    `materializeRecordCallSites` needs a callee with a record): LDC's
-    `TypeInfo.opEquals` compares two virtual `toString()` slices, and the
-    second slice's pointer is a trap (it was the first slice's, wrong code,
-    before the rewire fix). A scan of the blocks only the call enters (the
-    rewire's own bound) fixes it and removes 1,645 placeholders over the
-    corpus, but it exposed three things first fixed or decided: a vector
-    lane merge (`pinsrw xmm0, m, 0` after sqlite's
-    `sqlite3ResultSetOfSelect`) reads XMM0 as a field (scan integer
-    registers only past the block); Rust `Option<&[u8]>` callees
-    (gimli's `build_id`, rustc-demangle's `basic_type`) whose `None` path
-    leaves RDX as the caller had it become refused pairs (the return
-    lowering has no value for that high half); and Darwin thread-local
-    calls (below) keep RCX/RDX in Rust's `catch_unwind::cleanup`. The
-    `None` high half can be proved unobservable, as eac78c00a9 proved an
-    unknown argument unread: every unset path returns one constant low
-    half, the function's address escapes nowhere, and each direct caller
-    reads the high field only past an edge where the low field differs
-    from that constant (`test rax, rax; je`). Then the high half there may
-    be anything, zero among it.
+  - a call's record fields are read past its block only off AArch64:
+    there the check of lanes re-housed from an integer pair
+    (`mov v0.d[0], x0`) reads the call's block only, so a later block's
+    X1 read is no field yet;
+  - the proof that a pair's unset high half is unread
+    (`proveUnsetRecordFieldsUnread`) runs on x86-64 only (the scan for
+    direct branches no converted call accounts for is x86's), and only in
+    a run over the whole image: a run over some functions (a plugin host's
+    `--function`, source inlining's roots and supports) that holds such a
+    callee and some of its callers still refuses it. Code no converted
+    function holds is searched for direct calls and jumps to a candidate,
+    not for other uses of its address (`lea`, `mov r, [slot]`). A Mach-O
+    executable exports its globals (ld64's export trie), so Rust's
+    `Option`/`Result` functions there are escapes and keep their unknown
+    halves (8 placeholders per Darwin probe); only a half nothing computed
+    counts, not one a byte merged into a call's clobber (miniz_oxide's
+    `init_tree` payload, 2 per Linux probe).
 - GOT slots a RELATIVE relocation starts at a routine of the image now call
   it (`elf_loader::recordConstantCodeSlots`), but only for `.rela.dyn`
   RELATIVE entries: DT_RELR-packed relative relocations (`-z
@@ -256,21 +255,78 @@ typed call argument printed.
 - bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
   functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
   compiler-runtime double-word list does not cover, and is refused.
-- Darwin thread-local reads call through the variable's descriptor
-  (`lea rdi, [desc]; call *(%rdi)`). The thunk field is bound to
-  `_tlv_bootstrap`, which dyld replaces with `tlv_get_addr`: it returns the
-  variable's address in RAX and keeps every other register (LLVM's
-  `TLSCall_64` defines RAX and EFLAGS only). NeverD takes the call for an
-  import declared `void _tlv_bootstrap(void)` that clobbers the caller-saved
-  registers, so the load through RAX is a trap (Rust darwin `default_hook`)
-  and values held in RCX/RDX across the call are lost (Rust's
-  `catch_unwind::cleanup` returns `__rust_panic_cleanup`'s pair across one).
-  Needs: the Mach-O loader names the descriptors' thunk slots (section type
-  `S_THREAD_LOCAL_VARIABLES`, 24-byte descriptors), the call keeps every
-  register but RAX (`MedOp::PreservesCallerSaved`, as the stack probes and
-  x86 cookie checks), and RAX stays its pointer result, rendered best as the
-  address of a `__thread` variable. Marking the call preserving alone would
-  make a later RAX read see its value before the call: wrong code.
+- Undescribed external callees in relocatable objects (sqlite's `.o`
+  files: vdbe 504 of 510 placeholders, fts5 427, parse 373) and gawk's
+  libgmp/libmpfr imports (about 170) take every argument register some
+  definition reaches: `sqlite3VdbeMemSetNull(Mem *)` passes six. A System V
+  call to a variadic routine sets AL to a constant on every way into it
+  (all 17 `sqlite3VdbeError` and 5 `sqlite3_log` sites in vdbe.o; non-
+  variadic sites almost never), so a call where no way sets AL to a
+  constant calls a fixed-arity routine, whose arguments end at the first
+  register some way leaves unset (`leftGarbageOnSomeWay`), and its sites
+  agree on one count. `LowByteConstantsAtCalls` answers only "one constant
+  on every way" and cannot show that no way sets one; cross-jumped variadic
+  calls may load different counts.
+- Go's `runtime.asmcgocall` passes the C function it calls RDX (the old
+  stack pointer) and R8 (`g.m`) besides its one argument (CX on Win64, DI
+  on System V): call recovery keeps registers its stack switch set. The
+  `LeftoverRegisterArgIdx` bound ends the list only at a leftover.
+- Machine-outlined routines run in their callers' place only for arm64 BL
+  calls of a straight-line body (`machineOutlinedRoutineBody`). Not done: a
+  routine that saves X30 around a call it makes (LLVM's default frame), the
+  register-save frame, a tail branch `b OUTLINED_FUNCTION_<n>` (the corpus
+  has none), the ARM, RISC-V (`jal t0`) and x86 outliners, and a stripped
+  image, whose routines carry no name. The standalone definition of each
+  routine is still emitted, with the stack parameters its frame reads. An
+  `adrp` the body holds keeps its page constant unauthenticated
+  (`completeExactAArch64PageBases` folds only one-operation records). Guards
+  without a failing test: the stated name origin, the symbol size checks,
+  the run into another function, the trap, the return through X30, the
+  branch back into the body, the register-only `br`.
+- 48 placeholders the outlined expansion exposed in the Linux arm64 Rust
+  images: stores of x8, x9 and x28 that some path leaves unset (what
+  `OUTLINED_FUNCTION_71` stored inside the call), and the second word of
+  `search_symtab`'s call, whose `None` path leaves X1 unset; the arm64 side
+  of the unset-half proof (`proveUnsetRecordFieldsUnread`) would need a CSEL
+  guard (`cmp x0, #0; csel x8, xzr, x1, eq`).
+- Windows x64 routines return an RAX:RDX pair only where every return
+  writes both words (`recoverSingleRegisterPairs`); a Rust `Option` or
+  `Result` whose `None`/`Err` path leaves RDX unwritten stays a single
+  register, and its callers' reads of RDX stay placeholders. The unset-half proof (`proveUnsetRecordFieldsUnread`)
+  that gives such a half zero on System V would need the PE side of its
+  escape scan (exports, relocations) to reach them. Guards without a
+  failing test: the Go-image skip (the corpus Go 1.18 Windows probe shows
+  it), the source-bound and source-hinted skips, the argument-passed-back
+  exclusion.
+- A call of a callee nothing describes still passes a later argument
+  register that some way into it leaves holding only an earlier call's
+  leftover: cross-jumped calls of a variadic routine (`sqlite3ErrorMsg`)
+  set different numbers of registers, and nothing says which callee is
+  one. Dropping such registers removes 2,161 placeholders over the corpus
+  (sqlite's objects, gawk) and would drop real arguments of those calls;
+  a proof that the callee takes a fixed number (its body in the image, a
+  declaration, or every call site setting the same registers) would let
+  the first-register rule (`leftGarbageOnSomeWay`) reach them.
+- Darwin thread-local reads are `Intrinsic::DarwinThreadLocalAddress`
+  (CFG construction, `liftDarwinThreadLocalCalls`): HighC prints
+  `neverd_tlv_address(&descriptor)`, a helper that calls the descriptor's
+  thunk. Rendering the address of a `_Thread_local` variable instead (the
+  descriptor's symbol, typed from its `__thread_data`/`__thread_bss`
+  initial bytes) needs HighC and LLVM C declarations of thread-local
+  globals, which neither writes yet. ELF TLS descriptor calls (`call
+  *(%rax)` through an `ELFTLSDescriptor` slot, which returns the variable's
+  offset from the thread pointer and keeps every other register) have no
+  model either and stay ordinary calls. A thunk reached by a tail jump
+  stays one too: the arm64 MachineOutliner's accessor
+  (`OUTLINED_FUNCTION_3`: `adrp x0; add x0; ldr x8, [x0]; br x8`) prints
+  as `void` and calls `_tlv_bootstrap`; its rewrite needs the intrinsic
+  followed by the function's return.
+- AArch64 Darwin Rust probes keep about 365 placeholders each, about 150
+  of them X0 read 64 bits wide after a call to an import that returns a
+  32-bit `int` (`(unknown & 0xFFFFFFFF00000000) | (uint32_t)result`):
+  AAPCS64 leaves the upper half unspecified. A function returning that
+  word now returns 32 bits; the rest carry X0 whole to stores, calls and
+  joins that are no returns, where the reader's width decides.
 - Variadic calls with a real double still print the integer zeros before it
   (`lua_pushfstring(L, "%f", 0, 0, 0, 0, d)`): call recovery pads the
   integer registers so a vector argument keeps its position in the callee's
@@ -281,11 +337,29 @@ typed call argument printed.
   is at the stack pointer (the alignment-push rule): an unoptimized spill of
   an unused parameter elsewhere in the frame (`mov %esi,-0x8(%rbp)`) keeps
   that parameter, as do spills narrower than the register.
+- Guards without a failing test in the Darwin thread-local rewrite
+  (`liftDarwinThreadLocalCalls`, `isDarwinThreadLocalThunkSlot`): the
+  rewritten instruction's control reset to none, a handler block starting
+  with no known register constants, the load's ordering and address-space
+  checks, the bind's zero addend and conflict checks, and the renderers'
+  shape checks; the image-level skip where no section holds thread-local
+  variables only saves time.
 - Guards without a failing test: `elf_loader::recordConstantCodeSlots`'
   RELATIVE type check, its one-relocation-per-slot check and its function
   entry check (a GLOB_DAT slot of a defined function would print as a
   direct call either way); the rewire's single-predecessor bound in
-  `modelCallStructReturn`, which the cross-block scan above would share;
+  `modelCallStructReturn`, which the field scan past the call's block
+  shares, and that scan's step bound (`kLowToMedCallReturnStructBlocks`);
+  in the unset high half proof (`proveUnsetRecordFieldsUnread`), its check
+  that the high register's entry value reaches only returns, its refusal of
+  a read of a join that took the half from an untested edge (the loop case),
+  its counting of a clobber of the high register as the half, its forwarding
+  check's counting of the call itself as the write a return carries, the low
+  half of a call no record replaced, its check that a branch's two
+  successors differ, its rejection of direct jumps to a candidate as
+  unconverted calls, and the skip of constant code slots only calls read;
+  the ELF loader's clearing of `Export::StaticOnly` when a `.dynsym` copy
+  follows the `.symtab` one (both fixtures list `.dynsym` first);
   HighIR's structural equality of calls comparing their AL counts
   (`HighExpr::VariadicVectorCount`), which keeps a merged call from passing
   another's padding; in call recovery's bound on an unknown callee's

@@ -1,0 +1,356 @@
+//===- FastRegisters.h - Register cells of the fast route -----*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// How the fast route divides a target's register file into cells, the
+/// units whose values it follows, and which cells the calling convention
+/// gives a role. The layout and the convention come from the target's
+/// register information; each architecture states its cell ranges in its
+/// own file.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_LIB_FAST_FASTREGISTERS_H
+#define NEVERD_LIB_FAST_FASTREGISTERS_H
+
+#include "FastValue.h"
+
+#include "neverd/Common.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace neverd {
+
+struct BinaryImage;
+struct TargetRegInfo;
+
+namespace fast {
+
+struct JumpTableShape;
+
+/// One use of an intrinsic of the lifter: which one, its operands after
+/// the one that names it, and the bytes of its result.
+struct IntrinsicUse {
+  uint64_t Which = 0;
+  llvm::ArrayRef<Value> Operands;
+  unsigned OutputBytes = 0;
+};
+
+/// What an intrinsic is in plain operations, where it is one of them.
+struct IntrinsicMeaning {
+  enum : uint8_t {
+    /// Nothing plainer: it stays a statement of its own.
+    Unknown,
+    /// Its result is the value V.
+    IsValue,
+    /// Its result is AccessBytes read at Address, widened with zeros, or
+    /// with the sign when Signed, where the result is wider.
+    IsLoad,
+    /// It stores V at Address.
+    IsStore,
+  } Kind = Unknown;
+  Value V = NoValue;
+  Value Address = NoValue;
+  uint8_t AccessBytes = 0;
+  bool Signed = false;
+  /// The intrinsic signs, authenticates or strips a pointer, and V is the
+  /// pointer: the text then says once that this is left out.
+  bool LeavesOutSigning = false;
+};
+
+/// A run of the register file cut into cells of one width.
+struct CellRange {
+  uint64_t Begin = 0;
+  uint64_t End = 0;
+  uint32_t FirstCell = 0;
+  uint8_t CellBytes = 0;
+};
+
+struct RegisterModel {
+  const TargetRegInfo *Target = nullptr;
+  BinaryFormat Convention = BinaryFormat::Unknown;
+  /// The register file's cells, in ascending ranges.
+  llvm::SmallVector<CellRange, 4> Ranges;
+  uint32_t CellCount = 0;
+
+  /// Bytes of an address: of the stack pointer and of what a jump goes to.
+  unsigned AddressBytes = 8;
+  uint32_t StackPointer = 0;
+  /// The cell the convention keeps a frame address in, or UINT32_MAX.
+  uint32_t FramePointer = UINT32_MAX;
+  /// The cell a call leaves its return address in, or UINT32_MAX where a
+  /// call puts it on the stack, at the stack pointer the callee starts
+  /// with.
+  uint32_t LinkRegister = UINT32_MAX;
+  /// The cell of the register a function is called with its own address
+  /// in, where the convention has one; UINT32_MAX where it has none. A
+  /// function nothing jumps back to the start of then starts with that
+  /// register holding its entry.
+  uint32_t EntryAddress = UINT32_MAX;
+  /// Where a direct call or jump to \p Target goes, for a machine whose
+  /// functions have more than one way in or are reached through linkage
+  /// code the loader knows the end of; null where a destination is itself.
+  /// \p SavesModule is set where linkage code on the way stores the module
+  /// register in the slot the convention keeps for it, \p KeepsModule
+  /// where what is called returns with that register as it found it.
+  va_t (*ResolveTarget)(const BinaryImage &Image, va_t Target,
+                        bool &SavesModule, bool &KeepsModule) = nullptr;
+  /// The cell of a register that holds an address of the function's
+  /// module where the function starts, and that address for the function
+  /// at \p Entry, where the loader knows it; UINT32_MAX and null where
+  /// the convention has no such register.
+  uint32_t ModuleRegister = UINT32_MAX;
+  std::optional<va_t> (*ModuleAddress)(const BinaryImage &Image,
+                                       va_t Entry) = nullptr;
+  /// Where the convention has a caller keep the module register across a
+  /// call that loses it: a slot of the caller's frame, ModuleSaveOffset
+  /// past the stack pointer, that no callee writes. ModuleSave is a cell
+  /// of the model's own, no register of the machine, for what that slot
+  /// holds; ModuleRegisterAt and StackRegisterAt are the two registers'
+  /// places in the register file. UINT32_MAX where there is no such slot.
+  uint32_t ModuleSave = UINT32_MAX;
+  int64_t ModuleSaveOffset = 0;
+  uint64_t ModuleRegisterAt = 0;
+  uint64_t StackRegisterAt = 0;
+  /// Whether the code at \p Target is linkage code that goes on to the
+  /// address a slot holds, the slot lying \p Displacement past what the
+  /// register at \p Register of the caller's holds: a call there is a
+  /// call through that slot. Null where the machine has no such code.
+  bool (*LinkageSlot)(const BinaryImage &Image, va_t Target, uint64_t &Register,
+                      uint64_t &Displacement) = nullptr;
+  /// The address every function of the image the loader knows one for
+  /// has there, when they all have the same: code the loader has nothing
+  /// for, as the linkage code a linker adds, is entered with it too.
+  std::optional<va_t> (*SharedModuleAddress)(const BinaryImage &Image) =
+      nullptr;
+  /// The code reaches the image's own code and data through a table of
+  /// addresses, the section named OwnAddressTable, whose slots the loader
+  /// only moves with the image unless it binds one to a symbol: a read of
+  /// such a slot that no import is bound to is the address the file gives
+  /// it. Null where the machine has no such table.
+  const char *OwnAddressTable = nullptr;
+  /// Says of a lifter intrinsic, by its number, that it is a check the
+  /// machine makes at nearly every instruction, as of the alignment of an
+  /// address before each memory access: the text leaves those out and
+  /// says so once, in the words of LeftOutNote, a whole sentence. Null
+  /// where the text writes every check.
+  bool (*LeavesOutCheck)(uint64_t Intrinsic) = nullptr;
+  const char *LeftOutNote = nullptr;
+  /// What the names of the text's own variables start with, before their
+  /// number: a letter no register of the machine is named with a number
+  /// after.
+  const char *TemporaryPrefix = "v";
+  /// The cell a caller puts the address of a result in that the result
+  /// registers do not hold, where the convention keeps a register of its
+  /// own for that; UINT32_MAX where the address is an argument like any
+  /// other.
+  uint32_t ResultAddress = UINT32_MAX;
+  /// Cells that carry integer and floating arguments, in order.
+  llvm::SmallVector<uint32_t, 8> IntegerArguments;
+  llvm::SmallVector<uint32_t, 8> FloatArguments;
+  /// Compilers store an argument register they have no use for in the
+  /// frame, to keep the stack aligned or to make room there. A store of an
+  /// argument as it was passed, into a slot of the frame nothing reads, is
+  /// then no read of the argument, and is not written.
+  bool PushesUnreadArguments = false;
+  /// The caller keeps room on its stack for the arguments it passes in
+  /// registers, and a function with a variable argument list puts them
+  /// there: such a function has no save area in a frame of its own.
+  bool CallerHomesArguments = false;
+  /// An argument of two registers starts at an even one, so that the odd
+  /// one before it stays unset, and such arguments are common, as the
+  /// 64-bit ones of a machine with registers of four bytes are. A call
+  /// that sets the two registers after an odd one it did not set is then
+  /// taken to leave that one out.
+  bool PadsArgumentPairs = false;
+  /// The same holds of the arguments a function names, not only of the
+  /// variable ones: a function that reads an argument register and not the
+  /// odd one before it does not take that one, and nothing passes it.
+  bool PadsNamedArgumentPairs = false;
+  /// Cells that carry a result: the integer one, its second half and the
+  /// floating one. UINT32_MAX where the convention has none.
+  uint32_t IntegerResult = UINT32_MAX;
+  uint32_t IntegerResultHigh = UINT32_MAX;
+  uint32_t FloatResult = UINT32_MAX;
+  /// A run of the register file the route does not follow, with what it
+  /// holds; empty when it follows all of it. On x86 the x87 register
+  /// stack: the lifter numbers its registers in the order instructions are
+  /// lifted, which is not the order they run in.
+  uint64_t UnfollowedBegin = 0;
+  uint64_t UnfollowedEnd = 0;
+  const char *Unfollowed = "";
+  /// The low bits a jump through a register clears in the address it goes
+  /// to: a destination with them masked off is the destination.
+  uint64_t JumpClears = 0;
+  /// How the walk reads the machine's code: FunctionExplorer::setWalk()
+  /// says what each of these is.
+  bool ModeByAddress = false;
+  bool GuardsInstructions = false;
+  unsigned (*InstructionFollowers)(InstructionMode Mode, const uint8_t *Bytes,
+                                   unsigned Size) = nullptr;
+  uint64_t GuardFlags = 0;
+  uint64_t GuardFlagsEnd = 0;
+  /// The size of the instruction at \p Bytes where the architecture
+  /// promises that those bytes are no instruction and trap, as a word of
+  /// zeros does on PowerPC, where linkers pad code with it; zero for
+  /// anything else. A path that reaches such bytes stops there. Null
+  /// where the architecture promises nothing of the kind.
+  unsigned (*IllegalInstruction)(const uint8_t *Bytes,
+                                 size_t Available) = nullptr;
+  /// The code keeps constants among its instructions and reads them by
+  /// their address: such a read, of bytes the image never changes, is the
+  /// bytes.
+  bool ReadsLiteralsAmongCode = false;
+  /// Reads the destination of a computed jump, a value of
+  /// \p AddressBytes, as one of the forms the architecture's compilers
+  /// give a jump through a table.
+  bool (*MatchJumpTable)(const ValueGraph &Values, unsigned AddressBytes,
+                         Value Destination, JumpTableShape &Shape) = nullptr;
+  /// Reads an intrinsic of the architecture's lifter as plain operations,
+  /// or null where the architecture has none to read so.
+  IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
+                                    const IntrinsicUse &Use) = nullptr;
+  /// The registers that carry arguments are not filled in order: a
+  /// function of the image takes the ones its own code reads, as
+  /// compilers pass the arguments of a function they see every call of.
+  bool TakesAnyArgumentRegister = false;
+  /// The convention passes arguments on the stack, and a callee may take
+  /// them off it as it returns: ReturnPops gives, from the bytes of a
+  /// return instruction, how many bytes it takes off beside the address it
+  /// returns to. The stack pointer after a call is where the call found
+  /// it plus what the callee takes off, which has to be known.
+  bool ArgumentsOnStack = false;
+  unsigned (*ReturnPops)(const uint8_t *Bytes, unsigned Size) = nullptr;
+  /// Whether the instruction at \p Bytes only takes the address of the
+  /// instruction after it, as a call of that instruction does, which
+  /// position-independent code makes its own address with: the lifter
+  /// writes that address as a plain number, and the walk marks it as the
+  /// address it is. Null where the machine has no such instruction.
+  bool (*TakesNextAddress)(const uint8_t *Bytes, unsigned Size) = nullptr;
+  /// Whether the code at \p Target does nothing but load the address it
+  /// was called from into a register and return, as the routines do that
+  /// position-independent code calls for its own address: a call of it
+  /// is that register written with the address of the next instruction.
+  /// \p Register is the register's place in the register file.
+  bool (*ReturnsCallAddress)(const BinaryImage &Image, va_t Target,
+                             uint64_t &Register) = nullptr;
+  /// The convention has each frame start with the address of the frame
+  /// of the caller, which a function stores as it makes its own: the
+  /// convention's own bookkeeping, as a saved register is.
+  bool LinksFrames = false;
+  /// The value the image's functions guard their frames with, when it has
+  /// one. It is read at ProtectorAddress of the memory address space
+  /// ProtectorSpace, or, where ProtectorVariable is set, from the variable
+  /// of that name another image defines, whose address the loader puts in
+  /// a slot. ProtectorFailure is the routine a function calls when the
+  /// copy in its frame was overwritten; null where there is no such guard.
+  /// Where ProtectorRegister is set it is read ProtectorAddress past
+  /// what that cell holds where the function starts: a register the
+  /// convention gives to the thread and no function changes.
+  uint8_t ProtectorSpace = 0;
+  uint64_t ProtectorAddress = 0;
+  uint32_t ProtectorRegister = UINT32_MAX;
+  const char *ProtectorVariable = nullptr;
+  const char *ProtectorFailure = nullptr;
+  /// A routine of the image itself that position-independent code calls
+  /// in place of ProtectorFailure, by its name; null where there is none.
+  const char *ProtectorFailureOwn = nullptr;
+  /// By cell: whether a call leaves it as it was, and whether it holds a
+  /// truth value, as a flag does.
+  std::vector<uint8_t> CallPreserved;
+  std::vector<uint8_t> TruthValued;
+
+  /// The cell holding register-file byte \p Offset and the byte's place in
+  /// the cell; false when the register file has no such byte.
+  bool locate(uint64_t Offset, uint32_t &Cell, unsigned &Within) const {
+    for (const CellRange &Range : Ranges)
+      if (Offset < Range.End) {
+        if (Offset < Range.Begin)
+          return false;
+        const uint64_t Distance = Offset - Range.Begin;
+        Cell =
+            Range.FirstCell + static_cast<uint32_t>(Distance / Range.CellBytes);
+        Within = static_cast<unsigned>(Distance % Range.CellBytes);
+        return true;
+      }
+    return false;
+  }
+
+  unsigned cellBytes(uint32_t Cell) const {
+    for (const CellRange &Range : Ranges)
+      if (Cell < Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes)
+        return Range.CellBytes;
+    return 0;
+  }
+
+  /// The register-file offset of the first byte of \p Cell.
+  uint64_t cellOffset(uint32_t Cell) const {
+    for (const CellRange &Range : Ranges)
+      if (Cell < Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes)
+        return Range.Begin + uint64_t(Cell - Range.FirstCell) * Range.CellBytes;
+    return 0;
+  }
+
+  /// Fills the roles from Target and Convention once Ranges is set.
+  void bindConvention();
+};
+
+/// The address a computed transfer goes to, as the text names it:
+/// \p Destination without the mask that clears the low bits the machine
+/// clears of itself, where it has just that mask.
+inline Value jumpTarget(const ValueGraph &Values,
+                        const RegisterModel &Registers, Value Destination) {
+  if (Destination == NoValue || Registers.JumpClears == 0 ||
+      !Values.isOperation(Destination, NdOp::INT_AND))
+    return Destination;
+  const ValueNode &Masked = Values.node(Destination);
+  const uint64_t Kept =
+      ~Registers.JumpClears &
+      (Registers.AddressBytes >= 8
+           ? ~uint64_t(0)
+           : (uint64_t(1) << (Registers.AddressBytes * 8)) - 1);
+  return Values.asConstant(Masked.B) == std::optional<uint64_t>(Kept)
+             ? Masked.A
+             : Destination;
+}
+
+/// The cells of each architecture's register file.
+RegisterModel x86RegisterModel(const BinaryImage &Image);
+RegisterModel aarch64RegisterModel(const BinaryImage &Image);
+RegisterModel armRegisterModel(const BinaryImage &Image);
+RegisterModel mipsRegisterModel(const BinaryImage &Image);
+RegisterModel powerPCRegisterModel(const BinaryImage &Image);
+unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
+                                 unsigned Size);
+RegisterModel riscvRegisterModel(const BinaryImage &Image);
+bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                       Value Destination, JumpTableShape &Shape);
+bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                           Value Destination, JumpTableShape &Shape);
+bool matchARMJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                       Value Destination, JumpTableShape &Shape);
+bool matchMIPSJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                        Value Destination, JumpTableShape &Shape);
+bool matchPowerPCJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                           Value Destination, JumpTableShape &Shape);
+bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
+                         Value Destination, JumpTableShape &Shape);
+IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
+                                      const IntrinsicUse &Use);
+
+/// The register model of \p Image, for an architecture and format
+/// fastDecompileRefusal() accepts.
+RegisterModel registerModel(const BinaryImage &Image);
+
+} // namespace fast
+} // namespace neverd
+
+#endif // NEVERD_LIB_FAST_FASTREGISTERS_H

@@ -18,6 +18,7 @@
 #include "neverd/backend/IntegerMemorySource.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
+#include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/LLVMSyscallAsm.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -466,6 +467,57 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
             llvm::FunctionType::get(Builder.getInt64Ty(), false),
             Read->LLVMAssembly, "=r", /*hasSideEffects=*/true),
         {}, "go.closure");
+  }
+  // A Darwin thread-local variable's address: the thunk the descriptor
+  // starts with, which dyld points at tlv_get_addr, called with the
+  // descriptor (DarwinThreadLocalCalls.h).  A helper the module defines once
+  // makes the call, so the descriptor stays its argument: folded against
+  // the descriptor's initial word, the load would name the
+  // `__tlv_bootstrap` dyld replaces.
+  if (IC == I::DarwinThreadLocalAddress) {
+    if (Op.NumInputs != 2 || Op.Output.Size != 8 ||
+        (TargetArch != Arch::X64 && TargetArch != Arch::AArch64))
+      llvm::report_fatal_error(
+          "Darwin thread-local address of a malformed shape");
+    static constexpr llvm::StringLiteral Marker("neverd.darwin-tlv-helper");
+    llvm::Module *Module = Builder.GetInsertBlock()->getModule();
+    const std::string Base = intrinsicCName(IC);
+    std::string Name = Base;
+    llvm::Function *Helper = nullptr;
+    for (unsigned Suffix = 1;; ++Suffix) {
+      llvm::GlobalValue *Existing = Module->getNamedValue(Name);
+      Helper = llvm::dyn_cast_or_null<llvm::Function>(Existing);
+      if (!Existing || (Helper && Helper->hasFnAttribute(Marker)))
+        break;
+      Name = Base + "." + std::to_string(Suffix);
+    }
+    if (!Helper) {
+      auto *Type = llvm::FunctionType::get(Builder.getInt64Ty(),
+                                           {Builder.getInt64Ty()}, false);
+      // Every module defines the same body, which linking the shards keeps
+      // once.
+      Helper = llvm::Function::Create(
+          Type, llvm::GlobalValue::LinkOnceODRLinkage, Name, Module);
+      Helper->addFnAttr(llvm::Attribute::NoInline);
+      Helper->addFnAttr(Marker);
+      Helper->addFnAttr(LLVMSourceBody);
+      llvm::IRBuilder<> Body(
+          llvm::BasicBlock::Create(Module->getContext(), "entry", Helper));
+      llvm::Value *Descriptor =
+          Body.CreateIntToPtr(Helper->getArg(0), Body.getPtrTy(), "descriptor");
+      llvm::Value *Thunk =
+          Body.CreateLoad(Body.getPtrTy(), Descriptor, "thunk");
+      llvm::Value *Address = Body.CreateCall(
+          llvm::FunctionType::get(Body.getPtrTy(), {Body.getPtrTy()}, false),
+          Thunk, {Descriptor}, "address");
+      Body.CreateRet(Body.CreatePtrToInt(Address, Body.getInt64Ty()));
+    }
+    llvm::Value *Descriptor = getVar(Op.Inputs[1], Builder);
+    Descriptor =
+        Descriptor->getType()->isPointerTy()
+            ? Builder.CreatePtrToInt(Descriptor, Builder.getInt64Ty())
+            : Builder.CreateZExtOrTrunc(Descriptor, Builder.getInt64Ty());
+    return Builder.CreateCall(Helper, {Descriptor}, "tlv.address");
   }
 
   llvm::Value *R = nullptr;

@@ -9,10 +9,12 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 #include "llvm/ADT/STLExtras.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <optional>
@@ -94,6 +96,118 @@ bool callClobbersRegister(const MedOp &Call, uint64_t RegOff, uint16_t Size,
                  : !conventionPreserves(TRI, Format, RegOff, Size)) &&
          !callPreservesRegisterBytes(TRI.TheArch, Call.CallPreservedGPRs,
                                      RegOff, Size);
+}
+
+bool returnLeavesEntryValue(const MedFunc &Func, const MedBlock &Block,
+                            size_t Before, uint64_t RegOff, uint16_t Size,
+                            const TargetRegInfo &TRI, BinaryFormat Format) {
+  const auto Overlaps = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.Size && V.RegOff < RegOff + Size &&
+           RegOff < V.RegOff + V.Size;
+  };
+  const auto BlockOf = [&](int Id) -> const MedBlock * {
+    if (Id >= 0 && static_cast<size_t>(Id) < Func.Blocks.size() &&
+        Func.Blocks[static_cast<size_t>(Id)].Id == Id)
+      return &Func.Blocks[static_cast<size_t>(Id)];
+    for (const MedBlock &Candidate : Func.Blocks)
+      if (Candidate.Id == Id)
+        return &Candidate;
+    return nullptr;
+  };
+  std::set<int> Seen{Block.Id};
+  std::vector<std::pair<const MedBlock *, size_t>> Work{
+      {&Block, std::min(Before, Block.Ops.size())}};
+  while (!Work.empty()) {
+    const auto [Current, End] = Work.back();
+    Work.pop_back();
+    if (!Current->ExceptionalPreds.empty())
+      return false;
+    for (size_t I = End; I-- > 0;) {
+      const MedOp &Op = Current->Ops[I];
+      if (Overlaps(Op.Output)) {
+        // The copy that names the incoming value is none of its writes.
+        if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+            Op.Inputs[0].Kind == MedVar::Reg &&
+            Op.Inputs[0].RegOff == Op.Output.RegOff &&
+            ((Op.Inputs[0].Id == Op.Output.Id &&
+              Op.Inputs[0].SSAVer == Op.Output.SSAVer) ||
+             isEntryLiveInValue(Func, Op.Output, Op.Output.RegOff)))
+          continue;
+        return false;
+      }
+      if (callClobbersRegister(Op, RegOff, Size, TRI, Format))
+        return false;
+    }
+    if (llvm::any_of(Current->Phis,
+                     [&](const PhiNode &Phi) { return Overlaps(Phi.Output); }))
+      return false;
+    for (int Pred : Current->Preds) {
+      const MedBlock *Next = BlockOf(Pred);
+      if (!Next)
+        return false;
+      if (Seen.insert(Pred).second)
+        Work.emplace_back(Next, Next->Ops.size());
+    }
+  }
+  return true;
+}
+
+std::vector<MedVar> entryValuesOf(const MedFunc &Func, uint64_t RegOff,
+                                  uint16_t Size) {
+  using Key = std::tuple<int, int, int>;
+  const auto KeyOf = [](const MedVar &V) -> Key {
+    return {V.Kind, V.Id, V.SSAVer};
+  };
+  std::set<Key> Defined;
+  for (const MedBlock &Block : Func.Blocks) {
+    for (const PhiNode &Phi : Block.Phis)
+      Defined.insert(KeyOf(Phi.Output));
+    for (const MedOp &Op : Block.Ops)
+      if (Op.Output.Size && !Op.Output.isConst())
+        Defined.insert(KeyOf(Op.Output));
+  }
+  std::vector<MedVar> Values;
+  std::set<Key> Seen;
+  const auto Consider = [&](const MedVar &V) {
+    if (V.Kind != MedVar::Reg || !V.Size || V.RegOff >= RegOff + Size ||
+        RegOff >= V.RegOff + V.Size || Seen.count(KeyOf(V)))
+      return;
+    if (V.SSAVer < 0 || isEntryLiveInValue(Func, V, V.RegOff) ||
+        (V.SSAVer == 0 && !Defined.count(KeyOf(V)))) {
+      Seen.insert(KeyOf(V));
+      Values.push_back(V);
+    }
+  };
+  for (const MedBlock &Block : Func.Blocks) {
+    for (const PhiNode &Phi : Block.Phis)
+      for (const auto &Arg : Phi.Args)
+        Consider(Arg.second);
+    for (const MedOp &Op : Block.Ops)
+      for (uint8_t I = 0; I < Op.NumInputs; ++I)
+        Consider(Op.Inputs[I]);
+  }
+  return Values;
+}
+
+std::vector<MedVar> unknownValuesOf(const MedFunc &Func, uint64_t RegOff,
+                                    uint16_t Size) {
+  const auto Overlaps = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.Size && V.RegOff < RegOff + Size &&
+           RegOff < V.RegOff + V.Size;
+  };
+  std::vector<MedVar> Values;
+  if (llvm::none_of(Func.Params, [&](const MedVar &Param) {
+        return Param.RegOff != kNoParamReg && Param.RegOff < RegOff + Size &&
+               RegOff < Param.RegOff + std::max<uint16_t>(Param.Size, 1);
+      }))
+    Values = entryValuesOf(Func, RegOff, Size);
+  for (const MedCallClobber &Clobber : Func.CallClobbers)
+    if (Overlaps(Clobber.Value) && llvm::none_of(Values, [&](const MedVar &V) {
+          return V.Kind == Clobber.Value.Kind && V.Id == Clobber.Value.Id &&
+                 V.SSAVer == Clobber.Value.SSAVer;
+        }))
+      Values.push_back(Clobber.Value);
+  return Values;
 }
 
 std::optional<MedVar> valueLeftByCall(const MedFunc &Func, const MedOp &Call,

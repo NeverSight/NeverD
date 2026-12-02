@@ -22,6 +22,7 @@ set(NEVERD_SDK_SOURCES
     capi/NeverDCAPIEmulation.cpp
     capi/NeverDCAPIModules.cpp
     capi/NeverDCAPIExecution.cpp
+    capi/NeverDCAPIFast.cpp
     capi/ResourceHandles.cpp
     capi/NeverDCAPIObjC.cpp
     capi/NeverDCAPISwift.cpp
@@ -157,6 +158,7 @@ target_link_libraries(neverd_shared PRIVATE
     NeverDTranslate
     NeverDSigs
     NeverDDiff
+    NeverDFast
     NeverDSBF
     NeverDTypes
     NeverDUnpack
@@ -329,6 +331,7 @@ set(NEVERD_SDK_HEADERS
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIDevirtualize.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIDiff.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIEmulation.h
+    ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIFast.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIExecution.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPIQuery.h
     ${CMAKE_SOURCE_DIR}/include/neverd/sdk/NeverDCAPILineage.h

@@ -1,0 +1,2615 @@
+//===- FastPrint.cpp - Text of the fast route -----------------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// The fast route's pseudocode writer.
+///
+//===----------------------------------------------------------------------===//
+
+#include "FastPrint.h"
+
+#include "neverd/fast/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/loader/BinaryImage.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+
+#include <algorithm>
+
+using namespace neverd;
+using namespace neverd::fast;
+
+namespace {
+
+/// Needs bits.
+enum : uint8_t { NeedsName = 1, StaleRead = 2 };
+
+/// What a value is to the stack protector's frame slot: nothing; a read of
+/// it or its address; or the difference between the guard kept there and
+/// the guard itself.
+enum : uint8_t { NoTouch = 0, TouchesSlot = 1, IntactZero = 2 };
+
+/// Bytes of the type C computes a value of \p Size bytes in: it widens
+/// what is narrower than int to int.
+unsigned naturalBytes(unsigned Size) {
+  return Size <= 4 ? 4 : Size <= 8 ? 8 : Size <= 16 ? 16 : Size;
+}
+
+} // namespace
+
+FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
+                                 const RegisterModel &Registers,
+                                 const ValueGraph &Values,
+                                 const ImageNames &Names)
+    : Image(Image), Registers(Registers), Values(Values), Names(Names) {
+  CellNames.resize(Registers.CellCount);
+  for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell) {
+    const uint64_t Offset = Registers.cellOffset(Cell);
+    const unsigned Width = Registers.cellBytes(Cell);
+    const char *Name = Registers.Target->GetRegName
+                           ? Registers.Target->GetRegName(Offset, Width)
+                           : nullptr;
+    std::string &Text = CellNames[Cell];
+    if (Name && *Name && Name[0] != '?')
+      Text = llvm::StringRef(Name).lower();
+    else
+      Text = "reg_" + llvm::utohexstr(Offset, /*LowerCase=*/true);
+  }
+  // The cells of a wider register after its first have no name of their
+  // own: name them after the register and their place in it.
+  if (Registers.Target->VecRegCount && Registers.Target->GetRegName)
+    for (unsigned I = 0; I < Registers.Target->VecRegCount; ++I) {
+      const uint64_t Base = Registers.Target->VecRegBase +
+                            uint64_t(I) * Registers.Target->VecRegStride;
+      const char *Name = Registers.Target->GetRegName(Base, 16);
+      if (!Name)
+        continue;
+      for (unsigned Part = 0; Part * 8 < Registers.Target->VecRegStride;
+           ++Part) {
+        uint32_t Cell = 0;
+        unsigned Within = 0;
+        if (Registers.locate(Base + Part * 8, Cell, Within) && Within == 0)
+          CellNames[Cell] =
+              llvm::StringRef(Name).lower() + "_" + std::to_string(Part);
+      }
+    }
+}
+
+void FunctionPrinter::indent() { Out->append(4 * Level, ' '); }
+
+void FunctionPrinter::hex(uint64_t Bits) {
+  static const char Digits[] = "0123456789abcdef";
+  char Buffer[16];
+  unsigned Length = 0;
+  do {
+    Buffer[Length++] = Digits[Bits & 15];
+    Bits >>= 4;
+  } while (Bits);
+  while (Length)
+    Out->push_back(Buffer[--Length]);
+}
+
+void FunctionPrinter::decimal(uint64_t Bits) {
+  char Buffer[20];
+  unsigned Length = 0;
+  do {
+    Buffer[Length++] = static_cast<char>('0' + Bits % 10);
+    Bits /= 10;
+  } while (Bits);
+  while (Length)
+    Out->push_back(Buffer[--Length]);
+}
+
+void FunctionPrinter::typeName(std::string &To, unsigned Size, bool Signed) {
+  if (!Signed)
+    To.push_back('u');
+  switch (Size) {
+  case 1:
+    To.append("int8_t");
+    break;
+  case 2:
+    To.append("int16_t");
+    break;
+  case 4:
+    To.append("int32_t");
+    break;
+  case 8:
+    To.append("int64_t");
+    break;
+  default:
+    To.append("int");
+    To.append(std::to_string(Size * 8));
+    To.append("_t");
+    break;
+  }
+}
+
+void FunctionPrinter::type(unsigned Size, bool Signed) {
+  typeName(*Out, Size, Signed);
+}
+
+void FunctionPrinter::cellName(uint32_t Cell) { Out->append(CellNames[Cell]); }
+
+void FunctionPrinter::temp(uint32_t Number) {
+  Out->append(Registers.TemporaryPrefix);
+  decimal(Number);
+}
+
+void FunctionPrinter::label(uint32_t Block) {
+  Out->append("L_");
+  hex(Function->Instructions[Graph->Blocks[Block].First].Address);
+}
+
+bool FunctionPrinter::isCheap(Value V) const {
+  const ValueNode &N = Values.node(V);
+  switch (N.Kind) {
+  case ValueKind::Constant:
+  case ValueKind::Stack:
+  case ValueKind::Entry:
+  case ValueKind::Result:
+  case ValueKind::Clobbered:
+    return true;
+  case ValueKind::Operation:
+    switch (N.Opcode) {
+    case NdOp::INT_ZEXT:
+    case NdOp::INT_SEXT:
+    case NdOp::SUBBYTES:
+      return isCheap(N.A);
+    case NdOp::INT_ADD:
+      return Values.isConstant(N.B) &&
+             Values.node(N.A).Kind != ValueKind::Operation && isCheap(N.A);
+    default:
+      return false;
+    }
+  default:
+    return false;
+  }
+}
+
+void FunctionPrinter::address(uint64_t Address, bool Whole) {
+  if (const auto Function = Names.Functions.find(Address);
+      Function != Names.Functions.end()) {
+    Out->append(Function->second);
+    return;
+  }
+  if (const auto Import = Names.Imports.find(Address);
+      Import != Names.Imports.end()) {
+    // A stub of an import stands for the import. The slot the loader puts
+    // the import's address in is a pointer of its own.
+    Out->append(isImportSlot(Address) ? "&__imp_" : "&");
+    Out->append(Import->second);
+    return;
+  }
+  // A string is quoted where its address is the whole operand; inside an
+  // expression the address stays an address.
+  if (Whole)
+    if (const std::string &Text = quoted(Address); !Text.empty()) {
+      Out->append(Text);
+      return;
+    }
+  Out->append("&g_");
+  hex(Address);
+}
+
+const std::string &FunctionPrinter::quoted(uint64_t Address) {
+  const auto [Known, New] = Quoted.try_emplace(Address);
+  std::string &Text = Known->second;
+  if (!New)
+    return Text;
+  const Segment *Seg = Image.getSegmentFor(Address);
+  if (!Seg || Seg->isExecutable() || Address - Seg->VA >= Seg->Data.size() ||
+      !Image.readOnlyAfterRelocations(Address, 1))
+    return Text;
+  const uint8_t *Bytes = Seg->Data.data() + (Address - Seg->VA);
+  const size_t Room = Seg->Data.size() - (Address - Seg->VA);
+  // A string: printable bytes up to a zero, at least four of them.
+  size_t Length = 0;
+  while (Length < Room && Bytes[Length] != 0) {
+    const uint8_t C = Bytes[Length];
+    if (!(C >= 0x20 && C < 0x7F) && C != '\n' && C != '\t' && C != '\r')
+      return Text;
+    if (++Length > limits::kMaxQuotedString * 4)
+      break;
+  }
+  if (Length < 4 || Length >= Room)
+    return Text;
+  Text.push_back('"');
+  for (size_t I = 0; I < Length && I < limits::kMaxQuotedString; ++I) {
+    const char C = static_cast<char>(Bytes[I]);
+    switch (C) {
+    case '\n':
+      Text.append("\\n");
+      break;
+    case '\t':
+      Text.append("\\t");
+      break;
+    case '\r':
+      Text.append("\\r");
+      break;
+    case '"':
+      Text.append("\\\"");
+      break;
+    case '\\':
+      Text.append("\\\\");
+      break;
+    default:
+      Text.push_back(C);
+      break;
+    }
+  }
+  if (Length > limits::kMaxQuotedString)
+    Text.append("...");
+  Text.push_back('"');
+  return Text;
+}
+
+FunctionPrinter::Shown FunctionPrinter::typed(unsigned Size,
+                                              unsigned Prec) const {
+  Shown T;
+  T.Bytes = static_cast<uint8_t>(std::min(naturalBytes(Size), 255u));
+  // C widens the types narrower than int to int.
+  T.Signed = Size <= 2;
+  T.Prec = static_cast<uint8_t>(Prec);
+  return T;
+}
+
+FunctionPrinter::Shown FunctionPrinter::literal(uint64_t Bits) {
+  if (Bits < 10) {
+    decimal(Bits);
+  } else {
+    Out->append("0x");
+    hex(Bits);
+  }
+  // C gives a literal the first of int, unsigned, long and unsigned long
+  // that holds it.
+  Shown T;
+  T.Literal = true;
+  T.Bytes = Bits <= 0xffffffffu ? 4 : 8;
+  T.Signed = Bits <= 0x7fffffffu ||
+             (Bits > 0xffffffffu && Bits <= 0x7fffffffffffffffu);
+  return T;
+}
+
+FunctionPrinter::Shown FunctionPrinter::constant(const ValueNode &N,
+                                                 bool Whole) {
+  const uint64_t Bits = uint64_t(N.A) | (uint64_t(N.B) << 32);
+  if (N.Aux == ValueGraph::IsAddress) {
+    // An address: a number as wide as a pointer.
+    address(Bits, Whole);
+    return typed(Registers.AddressBytes, PrecUnary);
+  }
+  return literal(Bits);
+}
+
+bool FunctionPrinter::isImportSlot(uint64_t Address) const {
+  const Segment *Seg = Image.getSegmentFor(Address);
+  return Seg && !Seg->isExecutable();
+}
+
+const std::string *FunctionPrinter::importReadAt(const ValueNode &Read) const {
+  if (Read.Aux != 0 || Read.Size != Registers.AddressBytes ||
+      TempOf[Read.A] != 0)
+    return nullptr;
+  const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
+  if (!Slot)
+    return nullptr;
+  const auto Import = Names.Imports.find(*Slot);
+  return Import != Names.Imports.end() && isImportSlot(*Slot) ? &Import->second
+                                                              : nullptr;
+}
+
+FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
+                                               uint8_t Space) {
+  if (Space == 0 && Values.isStack(Address) && TempOf[Address] == 0) {
+    const int64_t Offset = Values.stackOffset(Address);
+    const auto Slot = SlotBytes.find(Offset);
+    const bool Whole = Slot != SlotBytes.end() && Slot->second.Bytes == Size;
+    if (!Whole) {
+      Out->append("*(");
+      type(Size);
+      Out->append(" *)&");
+    }
+    slot(Offset);
+    return typed(Size, Whole ? PrecPrimary : PrecUnary);
+  }
+  Out->append("*(");
+  type(Size);
+  Out->append(" *)");
+  if (Space != 0) {
+    Out->append(Space == static_cast<uint8_t>(NdMemoryAddressSpace::X86FS)
+                    ? "(__fs_base + "
+                    : "(__gs_base + ");
+    value(Address, PrecAdditive + 1);
+    Out->push_back(')');
+    return typed(Size, PrecUnary);
+  }
+  value(Address, PrecUnary);
+  return typed(Size, PrecUnary);
+}
+
+void FunctionPrinter::slot(int64_t Offset) {
+  if (const auto Known = SlotBytes.find(Offset); Known != SlotBytes.end())
+    Known->second.Named = true;
+  if (Offset < 0) {
+    Out->append("local_");
+    hex(static_cast<uint64_t>(-Offset));
+  } else if (Offset == 0 && Registers.LinkRegister == UINT32_MAX) {
+    // Where a call puts the address it returns to on the stack, the
+    // function starts with the stack pointer at it.
+    Out->append("return_address");
+  } else {
+    Out->append("stack_");
+    hex(static_cast<uint64_t>(Offset));
+  }
+}
+
+FunctionPrinter::Shown FunctionPrinter::cast(size_t Begin, size_t End,
+                                             unsigned Size, bool Signed,
+                                             const Shown &Was) {
+  CastText.assign(1, '(');
+  typeName(CastText, Size, Signed);
+  CastText.push_back(')');
+  // In parentheses when its outermost operator binds less than the cast.
+  if (Was.Prec < PrecUnary) {
+    Out->insert(End, 1, ')');
+    CastText.push_back('(');
+  }
+  Out->insert(Begin, CastText);
+  Shown T = typed(Size, PrecUnary);
+  T.Signed = Signed || Size <= 2;
+  T.Ext = Signed ? Extension::Sign : Extension::Zero;
+  return T;
+}
+
+FunctionPrinter::Shown FunctionPrinter::fit(size_t At, unsigned Size, Need N,
+                                            const Shown &T) {
+  bool Fits = true, Signed = false;
+  switch (N) {
+  case Need::Bytes:
+    break;
+  case Need::Number:
+    Fits = T.Ext != Extension::Dirty;
+    break;
+  case Need::Zero:
+    Fits = T.Ext == Extension::Zero;
+    break;
+  case Need::Wide:
+    Fits = T.Bytes >= naturalBytes(Size);
+    break;
+  case Need::Signed:
+    // A signed type that holds an unsigned reading of the value holds the
+    // signed one too.
+    Fits = T.Ext == Extension::Sign ||
+           (T.Ext == Extension::Zero && T.Signed && T.Bytes == Size);
+    Signed = true;
+    break;
+  case Need::SignedWide:
+    Fits = T.Signed && T.Bytes == Size && T.Ext != Extension::Dirty;
+    Signed = true;
+    break;
+  }
+  return Fits ? T : cast(At, Out->size(), Size, Signed, T);
+}
+
+FunctionPrinter::Shown FunctionPrinter::operand(Value V, unsigned Parent,
+                                                Need N) {
+  const ValueNode &Node = Values.node(V);
+  const bool Named = TempOf[V] != 0 || (UseAssigned && Assigned.count(V) != 0);
+  if ((N == Need::Signed || N == Need::SignedWide) && !Named &&
+      Node.Kind == ValueKind::Constant && Node.Aux != ValueGraph::IsAddress &&
+      Node.Size <= 8) {
+    // A constant in a signed operation reads as the signed number.
+    const unsigned Shift = 64 - Node.Size * 8;
+    const int64_t Number =
+        static_cast<int64_t>(Values.constantBits(V) << Shift) >> Shift;
+    if (Number >= 0)
+      return literal(static_cast<uint64_t>(Number));
+    // In decimal: C gives a decimal literal a signed type, a hexadecimal
+    // one an unsigned type where it fits, which a minus sign would not
+    // make negative.
+    const uint64_t Magnitude = uint64_t(0) - static_cast<uint64_t>(Number);
+    Out->push_back('-');
+    decimal(Magnitude);
+    Shown T;
+    T.Literal = true;
+    T.Bytes = Magnitude <= 0x7fffffffu ? 4 : 8;
+    T.Signed = true;
+    T.Ext = Extension::Sign;
+    T.Prec = PrecUnary;
+    return T;
+  }
+  const size_t At = Out->size();
+  // The low bytes of a wider value read as signed: one cast cuts and
+  // reads.
+  if ((N == Need::Signed || N == Need::SignedWide) && !Named &&
+      Node.Kind == ValueKind::Operation && Node.Opcode == NdOp::SUBBYTES &&
+      Values.constantBits(Node.B) == 0 &&
+      (Node.Size == 1 || Node.Size == 2 || Node.Size == 4 || Node.Size == 8)) {
+    const Shown T = value(Node.A, PrecUnary);
+    return cast(At, Out->size(), Node.Size, true, T);
+  }
+  return fit(At, Node.Size, N, value(V, Parent));
+}
+
+namespace {
+
+/// The type C computes in for operands of these two types.
+template <typename ShownT> ShownT usual(const ShownT &L, const ShownT &R) {
+  ShownT T;
+  T.Bytes = std::max(L.Bytes, R.Bytes);
+  T.Signed = L.Bytes > R.Bytes   ? L.Signed
+             : R.Bytes > L.Bytes ? R.Signed
+                                 : L.Signed && R.Signed;
+  return T;
+}
+
+} // namespace
+
+FunctionPrinter::Shown
+FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
+                            Value R, unsigned Parent, unsigned Size,
+                            NdOp Opcode, uint64_t Literal, bool Address) {
+  const bool Wrapped = Prec < Parent;
+  if (Wrapped)
+    Out->push_back('(');
+  const size_t AtL = Out->size();
+  Shown TL = value(L, Prec);
+  const size_t EndL = Out->size();
+  Out->push_back(' ');
+  Out->append(Operator);
+  Out->push_back(' ');
+  const size_t AtR = Out->size();
+  Shown TR;
+  if (R != NoValue) {
+    TR = value(R, Prec + 1);
+  } else if (Address) {
+    address(Literal, /*Whole=*/false);
+    TR = typed(Registers.AddressBytes, PrecUnary);
+  } else {
+    TR = literal(Literal);
+  }
+  // C computes in the wider of the two types. Where both are narrower than
+  // the value, one takes the value's type: not a literal, when the other
+  // can.
+  const unsigned Natural = naturalBytes(Size);
+  if (TL.Bytes < Natural && TR.Bytes < Natural) {
+    if (TL.Literal && !TR.Literal)
+      TR = cast(AtR, Out->size(), Size, false, TR);
+    else
+      TL = cast(AtL, EndL, Size, false, TL);
+  }
+  Shown T = usual(TL, TR);
+  const bool LeftZero = TL.Ext == Extension::Zero;
+  const bool RightZero = TR.Ext == Extension::Zero;
+  // Bits of numbers that are not negative stay so under these.
+  const bool StaysZero = Opcode == NdOp::INT_AND ? LeftZero || RightZero
+                                                 : (Opcode == NdOp::INT_OR ||
+                                                    Opcode == NdOp::INT_XOR) &&
+                                                       LeftZero && RightZero;
+  if (StaysZero)
+    T.Ext = Extension::Zero;
+  else if (T.Bytes > Size)
+    T.Ext = Extension::Dirty;
+  else
+    T.Ext = T.Signed ? Extension::Sign : Extension::Zero;
+  if (Wrapped)
+    Out->push_back(')');
+  T.Prec = static_cast<uint8_t>(Wrapped ? PrecPrimary : Prec);
+  return T;
+}
+
+FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent) {
+  // With the stack protector left out the guard is intact: the kept copy
+  // and the guard do not differ.
+  if (Protected && Touches[V] == IntactZero)
+    return literal(0);
+  if (const uint32_t Name = TempOf[V]) {
+    temp(Name);
+    return typed(Values.node(V).Size, PrecPrimary);
+  }
+  if (UseAssigned)
+    if (const auto Register = Assigned.find(V); Register != Assigned.end()) {
+      cellName(Register->second - 1);
+      return typed(Registers.cellBytes(Register->second - 1), PrecPrimary);
+    }
+  return body(V, Parent);
+}
+
+FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
+  const ValueNode &N = Values.node(V);
+  switch (N.Kind) {
+  case ValueKind::None:
+    Out->append("__none");
+    return typed(8, PrecPrimary);
+  case ValueKind::Constant:
+    return constant(N, Parent == PrecLowest);
+  case ValueKind::Stack: {
+    Out->push_back('&');
+    slot(Values.stackOffset(V));
+    return typed(N.Size, PrecUnary);
+  }
+  case ValueKind::Entry:
+    cellName(N.A);
+    return typed(Registers.cellBytes(N.A), PrecPrimary);
+  case ValueKind::Load: {
+    const bool Wrapped = PrecUnary < Parent;
+    if (Wrapped)
+      Out->push_back('(');
+    Shown T;
+    if (const std::string *Import = importReadAt(N)) {
+      // What the loader put in an import's slot is the import's address.
+      Out->push_back('&');
+      Out->append(*Import);
+      T = typed(N.Size, PrecUnary);
+    } else {
+      T = memory(N.A, N.Size, N.Aux);
+    }
+    if (Wrapped) {
+      Out->push_back(')');
+      T.Prec = PrecPrimary;
+    }
+    return T;
+  }
+  case ValueKind::Result:
+    Out->append("__result_");
+    decimal(N.A);
+    return typed(N.Size, PrecPrimary);
+  case ValueKind::Clobbered:
+    Out->append("__left_by_call(");
+    cellName(N.B);
+    Out->push_back(')');
+    return typed(N.Size, PrecPrimary);
+  case ValueKind::Piece: {
+    const unsigned Width = Values.node(N.B).Size;
+    const unsigned Offset = N.C;
+    if (N.Size != 4 && N.Size != 8) {
+      Out->append("__with_bytes(");
+      operand(N.A, PrecLowest, Need::Zero);
+      Out->append(", ");
+      decimal(Offset);
+      Out->append(", ");
+      operand(N.B, PrecLowest, Need::Zero);
+      Out->push_back(')');
+      return typed(N.Size, PrecPrimary);
+    }
+    // The old value without the bytes replaced, or the new bytes in their
+    // place.
+    const bool Wrapped = PrecBitOr < Parent;
+    if (Wrapped)
+      Out->push_back('(');
+    const uint64_t All = N.Size == 8 ? ~uint64_t(0) : 0xffffffffu;
+    const uint64_t Piece =
+        (Width >= 8 ? ~uint64_t(0) : (uint64_t(1) << (Width * 8)) - 1)
+        << (Offset * 8);
+    Out->push_back('(');
+    operand(N.A, PrecBitAnd, Need::Number);
+    Out->append(" & 0x");
+    hex(All & ~Piece);
+    Out->append(") | ");
+    const size_t At = Out->size();
+    Shown TN = operand(N.B, Offset ? PrecShift : PrecBitOr + 1, Need::Zero);
+    if (Offset) {
+      // Moved up inside the whole value's type where int would not hold
+      // it.
+      if ((Offset + Width) * 8 > 31 && TN.Bytes < N.Size)
+        cast(At, Out->size(), N.Size, false, TN);
+      Out->append(" << ");
+      decimal(Offset * 8);
+    }
+    if (Wrapped)
+      Out->push_back(')');
+    Shown T = typed(N.Size, Wrapped ? PrecPrimary : PrecBitOr);
+    return T;
+  }
+  case ValueKind::Operation:
+    break;
+  }
+
+  auto Open = [&](unsigned Prec) {
+    const bool Wrapped = Prec < Parent;
+    if (Wrapped)
+      Out->push_back('(');
+    return Wrapped;
+  };
+  auto Close = [&](bool Wrapped, unsigned Prec, Shown T) {
+    if (Wrapped)
+      Out->push_back(')');
+    T.Prec = static_cast<uint8_t>(Wrapped ? PrecPrimary : Prec);
+    T.Literal = false;
+    return T;
+  };
+  // What C makes of an operation computed in the type \p T of a value of
+  // the operation's width.
+  auto Computed = [&](Shown T) {
+    T.Ext = T.Bytes > N.Size ? Extension::Dirty
+            : T.Signed       ? Extension::Sign
+                             : Extension::Zero;
+    return T;
+  };
+  const unsigned Natural = naturalBytes(N.Size);
+  // C leaves a shift by the width it computes in, or by more, undefined,
+  // where the operation leaves nothing of the value, or only its sign.
+  // Below that width the two agree, also for a value narrower than C
+  // computes in. A count that is not known to be smaller is tested first:
+  // the text says "count < width ? " before the shift, and this says
+  // whether it did.
+  const unsigned Width = Natural * 8u;
+  const auto CountBelowWidth = [&] {
+    if (Values.isConstant(N.B))
+      return Values.constantBits(N.B) < Width;
+    const ValueNode &Count = Values.node(N.B);
+    if (Count.Kind != ValueKind::Operation || Count.Opcode != NdOp::INT_AND)
+      return false;
+    for (Value Side : {Count.A, Count.B})
+      if (Values.isConstant(Side) && Values.constantBits(Side) < Width)
+        return true;
+    return false;
+  };
+  const auto Tested = [&] {
+    if (CountBelowWidth())
+      return false;
+    operand(N.B, PrecRelational + 1, Need::Zero);
+    Out->append(" < ");
+    decimal(Width);
+    Out->append(" ? ");
+    return true;
+  };
+  switch (N.Opcode) {
+  case NdOp::INT_ADD: {
+    // Adding a constant with its top bit set reads as a subtraction.
+    if (const std::optional<uint64_t> K = Values.asConstant(N.B);
+        K && Values.node(N.B).Aux != ValueGraph::IsAddress && N.Size <= 8 &&
+        TempOf[N.B] == 0) {
+      const unsigned Shift = 64 - N.Size * 8;
+      const int64_t Signed = static_cast<int64_t>(*K << Shift) >> Shift;
+      // An address taken away is written as one.
+      const bool Address = Values.node(N.B).Aux == ValueGraph::NegatedAddress &&
+                           N.Size == Registers.AddressBytes;
+      if (Signed < 0 || Address)
+        return arithmetic("-", PrecAdditive, N.A, NoValue, Parent, N.Size,
+                          NdOp::INT_SUB,
+                          uint64_t(0) - static_cast<uint64_t>(Signed), Address);
+    }
+    return arithmetic("+", PrecAdditive, N.A, N.B, Parent, N.Size, N.Opcode);
+  }
+  case NdOp::INT_SUB:
+    return arithmetic("-", PrecAdditive, N.A, N.B, Parent, N.Size, N.Opcode);
+  case NdOp::INT_MULT:
+    return arithmetic("*", PrecMultiplicative, N.A, N.B, Parent, N.Size,
+                      N.Opcode);
+  case NdOp::INT_AND:
+    return arithmetic("&", PrecBitAnd, N.A, N.B, Parent, N.Size, N.Opcode);
+  case NdOp::INT_OR:
+    return arithmetic("|", PrecBitOr, N.A, N.B, Parent, N.Size, N.Opcode);
+  case NdOp::INT_XOR:
+    return arithmetic("^", PrecBitXor, N.A, N.B, Parent, N.Size, N.Opcode);
+  case NdOp::INT_DIV:
+  case NdOp::INT_REM:
+  case NdOp::INT_SDIV:
+  case NdOp::INT_SREM: {
+    // Each operand as the number the division takes it for.
+    const bool Signed =
+        N.Opcode == NdOp::INT_SDIV || N.Opcode == NdOp::INT_SREM;
+    const bool Quotient =
+        N.Opcode == NdOp::INT_DIV || N.Opcode == NdOp::INT_SDIV;
+    const Need Each = Signed ? Need::Signed : Need::Zero;
+    const bool Wrapped = Open(PrecMultiplicative);
+    const Shown TL = operand(N.A, PrecMultiplicative, Each);
+    Out->append(Quotient ? " / " : " % ");
+    const Shown TR = operand(N.B, PrecMultiplicative + 1, Each);
+    Shown T = usual(TL, TR);
+    T.Ext = Signed ? Extension::Sign : Extension::Zero;
+    return Close(Wrapped, PrecMultiplicative, T);
+  }
+  case NdOp::INT_LEFT: {
+    const unsigned Prec = CountBelowWidth() ? PrecShift : PrecTernary;
+    const bool Wrapped = Open(Prec);
+    const bool Guarded = Tested();
+    const size_t At = Out->size();
+    Shown T = value(N.A, PrecShift);
+    // C shifts in the left operand's type alone.
+    if (T.Bytes < Natural)
+      T = cast(At, Out->size(), N.Size, false, T);
+    Out->append(" << ");
+    operand(N.B, PrecShift + 1, Need::Zero);
+    if (Guarded)
+      Out->append(" : 0");
+    return Close(Wrapped, Prec, Computed(T));
+  }
+  case NdOp::INT_RIGHT: {
+    const unsigned Prec = CountBelowWidth() ? PrecShift : PrecTernary;
+    const bool Wrapped = Open(Prec);
+    const bool Guarded = Tested();
+    const size_t At = Out->size();
+    Shown T = operand(N.A, PrecShift, Need::Zero);
+    // A narrower type shifts to the same number while the count stays
+    // inside it.
+    const std::optional<uint64_t> Count = Values.asConstant(N.B);
+    if (T.Bytes < Natural && !(Count && *Count < T.Bytes * 8u))
+      T = cast(At, Out->size(), N.Size, false, T);
+    Out->append(" >> ");
+    operand(N.B, PrecShift + 1, Need::Zero);
+    if (Guarded)
+      Out->append(" : 0");
+    T.Ext = Extension::Zero;
+    return Close(Wrapped, Prec, T);
+  }
+  case NdOp::INT_ASHR: {
+    const bool Wrapped = Open(PrecShift);
+    Shown T = operand(N.A, PrecShift, Need::SignedWide);
+    Out->append(" >> ");
+    if (CountBelowWidth()) {
+      operand(N.B, PrecShift + 1, Need::Zero);
+    } else {
+      // Past the width nothing is left but the sign, as after a shift by
+      // one less than the width.
+      Out->push_back('(');
+      operand(N.B, PrecRelational + 1, Need::Zero);
+      Out->append(" < ");
+      decimal(Width);
+      Out->append(" ? ");
+      operand(N.B, PrecTernary + 1, Need::Zero);
+      Out->append(" : ");
+      decimal(Width - 1);
+      Out->push_back(')');
+    }
+    T.Ext = Extension::Sign;
+    return Close(Wrapped, PrecShift, T);
+  }
+  case NdOp::INT_EQUAL:
+  case NdOp::INT_NOTEQUAL:
+  case NdOp::INT_LESS:
+  case NdOp::INT_LESSEQUAL:
+  case NdOp::INT_SLESS:
+  case NdOp::INT_SLESSEQUAL:
+    return comparison(N, /*Negated=*/false, Parent);
+  case NdOp::BOOL_AND:
+  case NdOp::BOOL_OR: {
+    const unsigned Prec = N.Opcode == NdOp::BOOL_AND ? PrecAnd : PrecOr;
+    const bool Wrapped = Open(Prec);
+    operand(N.A, Prec, Need::Number);
+    Out->append(N.Opcode == NdOp::BOOL_AND ? " && " : " || ");
+    operand(N.B, Prec + 1, Need::Number);
+    return Close(Wrapped, Prec, typed(1, Prec));
+  }
+  case NdOp::BOOL_XOR: {
+    const bool Wrapped = Open(PrecBitXor);
+    operand(N.A, PrecBitXor, Need::Zero);
+    Out->append(" ^ ");
+    operand(N.B, PrecBitXor + 1, Need::Zero);
+    return Close(Wrapped, PrecBitXor, typed(1, PrecBitXor));
+  }
+  case NdOp::BOOL_NOT: {
+    const bool Wrapped = Open(PrecUnary);
+    Out->push_back('!');
+    operand(N.A, PrecUnary, Need::Number);
+    return Close(Wrapped, PrecUnary, typed(1, PrecUnary));
+  }
+  case NdOp::INT_NOT:
+  case NdOp::INT_NEGATE:
+  case NdOp::INT_NEG2: {
+    const bool Wrapped = Open(PrecUnary);
+    Out->push_back(N.Opcode == NdOp::INT_NEG2 ? '-' : '~');
+    const size_t At = Out->size();
+    Shown T = value(N.A, PrecUnary);
+    if (T.Bytes < Natural)
+      T = cast(At, Out->size(), N.Size, false, T);
+    return Close(Wrapped, PrecUnary, Computed(T));
+  }
+  case NdOp::INT_ZEXT:
+    // The operand as an unsigned number: C widens that with zeros.
+    return operand(N.A, Parent, Need::Zero);
+  case NdOp::INT_SEXT:
+    // And as a signed one, with its sign.
+    return operand(N.A, Parent, Need::Signed);
+  case NdOp::SUBBYTES: {
+    const uint64_t Offset = Values.constantBits(N.B);
+    if (Offset == 0) {
+      const size_t At = Out->size();
+      const Shown T = value(N.A, Parent);
+      // A text of this very width already is its own low bytes.
+      if (N.Size >= 4 && T.Bytes == N.Size && T.Ext != Extension::Dirty)
+        return T;
+      return cast(At, Out->size(), N.Size, false, T);
+    }
+    const bool Wrapped = Open(PrecUnary);
+    Out->push_back('(');
+    type(N.Size);
+    Out->append(")(");
+    operand(N.A, PrecShift, Need::Wide);
+    Out->append(" >> ");
+    decimal(Offset * 8);
+    Out->push_back(')');
+    return Close(Wrapped, PrecUnary, typed(N.Size, PrecUnary));
+  }
+  case NdOp::SELECT: {
+    const bool Wrapped = Open(PrecTernary);
+    operand(N.A, PrecTernary + 1, Need::Number);
+    Out->append(" ? ");
+    const size_t AtB = Out->size();
+    Shown TB = value(N.B, PrecTernary + 1);
+    const size_t EndB = Out->size();
+    Out->append(" : ");
+    const Shown TC = value(N.C, PrecTernary);
+    Shown T = usual(TB, TC);
+    if (TB.Ext == Extension::Dirty || TC.Ext == Extension::Dirty) {
+      T.Ext = Extension::Dirty;
+    } else if (TB.Ext == TC.Ext) {
+      T.Ext = TB.Ext;
+    } else if (T.Bytes == N.Size) {
+      // C brings both to the value's own width, each as what it is.
+      T.Ext = T.Signed ? Extension::Sign : Extension::Zero;
+    } else if (N.Size == 8 || N.Size == 16) {
+      // One read as unsigned and one as signed, in a narrower type: the
+      // first takes the value's type and C widens the other to it.
+      TB = cast(AtB, EndB, N.Size, false, TB);
+      T = usual(TB, TC);
+      T.Ext = Extension::Zero;
+    } else {
+      T.Ext = Extension::Dirty;
+    }
+    return Close(Wrapped, PrecTernary, T);
+  }
+  case NdOp::CONCAT: {
+    const unsigned LowBytes = Values.node(N.B).Size;
+    if (N.Size > 16)
+      break;
+    // The high part moved up past the low one, in a type that holds both.
+    const bool Wrapped = Open(PrecBitOr);
+    const size_t At = Out->size();
+    Shown TH = operand(N.A, PrecShift, Need::Zero);
+    if (TH.Bytes < Natural || (TH.Signed && N.Size * 8 > 31))
+      TH = cast(At, Out->size(), Natural, false, TH);
+    Out->append(" << ");
+    decimal(LowBytes * 8);
+    Out->append(" | ");
+    const Shown TL = operand(N.B, PrecBitOr + 1, Need::Zero);
+    Shown T = usual(TH, TL);
+    return Close(Wrapped, PrecBitOr, T);
+  }
+  default:
+    break;
+  }
+  // Everything else is spelled as its operation applied to its operands,
+  // with the width of the result where the name alone leaves it open.
+  Out->append("__");
+  Out->append(llvm::StringRef(ndOpName(N.Opcode)).lower());
+  decimal(N.Size * 8);
+  Out->push_back('(');
+  operand(N.A, PrecLowest, Need::Zero);
+  if (N.B != NoValue) {
+    Out->append(", ");
+    operand(N.B, PrecLowest, Need::Zero);
+  }
+  if (N.C != NoValue) {
+    Out->append(", ");
+    operand(N.C, PrecLowest, Need::Zero);
+  }
+  Out->push_back(')');
+  return typed(N.Size, PrecPrimary);
+}
+
+void FunctionPrinter::define(Value V) {
+  if (TempOf[V] != 0)
+    return;
+  const ValueNode &N = Values.node(V);
+  const uint32_t Name = newTemp();
+  indent();
+  type(N.Size);
+  Out->push_back(' ');
+  temp(Name);
+  Out->append(" = ");
+  body(V, PrecLowest);
+  Out->append(";\n");
+  TempOf[V] = Name;
+}
+
+void FunctionPrinter::prepare(Value Root) {
+  // The values inside the root that need a name and have none, lowest
+  // first: a value's operands come before it.
+  Named.clear();
+  Work.clear();
+  Work.push_back(Root);
+  while (!Work.empty()) {
+    const Value V = Work.back();
+    Work.pop_back();
+    if (PreparedIn[V] == Stamp || TempOf[V] != 0 ||
+        (Protected && Touches[V] == IntactZero))
+      continue;
+    PreparedIn[V] = Stamp;
+    const ValueNode &N = Values.node(V);
+    if (Needs[V] & NeedsName)
+      Named.push_back(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Work.push_back(N.A);
+      break;
+    case ValueKind::Operation:
+      Work.push_back(N.A);
+      if (N.B != NoValue)
+        Work.push_back(N.B);
+      if (N.C != NoValue)
+        Work.push_back(N.C);
+      break;
+    case ValueKind::Piece:
+      Work.push_back(N.A);
+      Work.push_back(N.B);
+      break;
+    default:
+      break;
+    }
+  }
+  llvm::sort(Named);
+  for (Value V : Named)
+    if (TempOf[V] == 0)
+      define(V);
+}
+
+uint32_t FunctionPrinter::sameOrder(uint32_t Order) const {
+  for (const auto &[After, Before] : SameOrder)
+    if (After == Order)
+      return Before;
+  return Order;
+}
+
+void FunctionPrinter::reference(Value Root, uint32_t Order) {
+  // Entries carry a flag for a visit that only looks for reads made stale:
+  // it does not count as a use.
+  constexpr uint64_t Again = uint64_t(1) << 32;
+  Queue.clear();
+  Queue.push_back(Root);
+  while (!Queue.empty()) {
+    const uint64_t Entry = Queue.back();
+    Queue.pop_back();
+    const Value V = static_cast<Value>(Entry);
+    if (Protected && Touches[V] == IntactZero)
+      continue;
+    const bool First = MarkedIn[V] != Stamp;
+    if (First) {
+      MarkedIn[V] = Stamp;
+      Uses[V] = 0;
+      Needs[V] = 0;
+      TempOf[V] = 0;
+      Marked.push_back(V);
+    }
+    if (!(Entry & Again))
+      ++Uses[V];
+    if (!First && (!Reads[V] || LastOrder[V] == Order))
+      continue;
+    LastOrder[V] = Order;
+    const uint64_t Flag = First ? 0 : Again;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      if (const uint32_t Read = sameOrder(N.B);
+          Read != Order && !(Needs[V] & StaleRead)) {
+        Needs[V] |= StaleRead | NeedsName;
+        Stale.emplace_back(Read, V);
+      }
+      Queue.push_back(N.A | Flag);
+      break;
+    case ValueKind::Operation:
+      Queue.push_back(N.A | Flag);
+      if (N.B != NoValue)
+        Queue.push_back(N.B | Flag);
+      if (N.C != NoValue)
+        Queue.push_back(N.C | Flag);
+      break;
+    case ValueKind::Piece:
+      Queue.push_back(N.A | Flag);
+      Queue.push_back(N.B | Flag);
+      break;
+    case ValueKind::Result:
+      if (First)
+        ResultsUsed.emplace_back(N.A, V);
+      break;
+    default:
+      break;
+    }
+  }
+}
+
+void FunctionPrinter::callee(const Statement &S) {
+  if (S.A != NoValue) {
+    // Without a mask the machine applies to the address anyway.
+    Out->append("(*");
+    value(jumpTarget(Values, Registers, S.A), PrecUnary);
+    Out->push_back(')');
+    return;
+  }
+  if (const auto Import = Names.Imports.find(S.Target);
+      Import != Names.Imports.end()) {
+    Out->append(Import->second);
+    return;
+  }
+  if (S.ThroughSlot) {
+    Out->append("(*g_");
+    hex(S.Target);
+    Out->push_back(')');
+    return;
+  }
+  if (const auto Known = Names.Functions.find(S.Target);
+      Known != Names.Functions.end()) {
+    Out->append(Known->second);
+    return;
+  }
+  Out->append("sub_");
+  hex(S.Target);
+}
+
+void FunctionPrinter::arguments(const Statement &S) {
+  const llvm::ArrayRef<Value> Operands = Body->operands(S);
+  const ArgumentShape Shape = Flow->arguments(S);
+  Out->push_back('(');
+  bool First = true;
+  // \p In is the cell an argument is passed in where the ones before it
+  // do not say so.
+  auto Argument = [&](Value V, uint32_t In = UINT32_MAX) {
+    if (!First)
+      Out->append(", ");
+    First = false;
+    if (In != UINT32_MAX) {
+      Out->append("/* ");
+      cellName(In);
+      Out->append(" */ ");
+    }
+    value(V, PrecLowest);
+  };
+  if (Shape.ResultAddress) {
+    // The address the result goes to comes first. Where the callee has no
+    // heading that says which register it is, the call does.
+    const CalleeFacts *Callee =
+        Flow->facts() && S.A == NoValue
+            ? Flow->facts()->find(S.Target, S.ThroughSlot)
+            : nullptr;
+    Argument(Operands[Registers.IntegerArguments.size() +
+                      Registers.FloatArguments.size()],
+             !Callee || !Callee->ResultAddressKnown ? Registers.ResultAddress
+                                                    : UINT32_MAX);
+  }
+  // The argument after one the call leaves out says where it is.
+  bool LeftOut = false;
+  for (unsigned I = 0; I < Shape.Integers; ++I) {
+    if ((Shape.Skipped >> I) & 1) {
+      LeftOut = true;
+      continue;
+    }
+    Argument(Operands[I], LeftOut ? Registers.IntegerArguments[I] : UINT32_MAX);
+    LeftOut = false;
+  }
+  for (unsigned I = 0; I < Shape.Floats; ++I)
+    Argument(Operands[Registers.IntegerArguments.size() + I]);
+  // The words passed on the stack, the one at the stack pointer first.
+  for (unsigned K = 0; K < S.StackArguments; ++K)
+    Argument(Operands[Operands.size() - S.StackArguments + K]);
+  Out->push_back(')');
+}
+
+void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
+  // Its results the block's text refers to, by their number.
+  uint32_t ResultTemp[3] = {0, 0, 0};
+  auto NameResults = [&] {
+    // A result a register carries out of the block already has its name.
+    for (const Assignment &A : Pending)
+      if (A.V == NoValue && A.Statement == Index && A.Temp != 0)
+        ResultTemp[std::min<uint32_t>(A.Number, 2)] = A.Temp;
+    for (const auto &[Owner, V] : ResultsUsed)
+      if (Owner == Index) {
+        const uint32_t Number = std::min<uint32_t>(Values.node(V).B, 2);
+        if (ResultTemp[Number] == 0)
+          ResultTemp[Number] = newTemp();
+        TempOf[V] = ResultTemp[Number];
+      }
+  };
+  auto Assign = [&](unsigned Size) {
+    if (ResultTemp[0]) {
+      type(Size ? Size : 8);
+      Out->push_back(' ');
+      temp(ResultTemp[0]);
+      Out->append(" = ");
+    }
+  };
+  auto Others = [&] {
+    static const char *const Which[] = {"", "__second_result",
+                                        "__float_result"};
+    const uint32_t Cells[] = {UINT32_MAX, Registers.IntegerResultHigh,
+                              Registers.FloatResult};
+    for (unsigned K = 1; K < 3; ++K)
+      if (ResultTemp[K]) {
+        indent();
+        type(Registers.cellBytes(Cells[K]));
+        Out->push_back(' ');
+        temp(ResultTemp[K]);
+        Out->append(" = ");
+        Out->append(Which[K]);
+        Out->append("();\n");
+      }
+  };
+
+  if (Saves[Index] || Flow->storesUnread(Index))
+    return;
+  switch (S.Kind) {
+  case StatementKind::Store:
+    indent();
+    memory(S.A, S.Size, S.Space);
+    Out->append(" = ");
+    value(S.B, PrecLowest);
+    Out->append(";\n");
+    break;
+  case StatementKind::Call:
+    NameResults();
+    indent();
+    Assign(S.Size);
+    callee(S);
+    arguments(S);
+    Out->push_back(';');
+    if (S.NeverReturns)
+      Out->append(" // does not return");
+    Out->push_back('\n');
+    Others();
+    break;
+  case StatementKind::Intrinsic: {
+    NameResults();
+    indent();
+    Assign(S.Size);
+    const auto Which = static_cast<Intrinsic>(S.Target);
+    // Spelled by its name, set apart from the program's own functions.
+    const char *Name = intrinsicName(Which);
+    const std::string Spelling =
+        Name ? llvm::StringRef(Name).lower() : std::string("intrinsic");
+    if (!llvm::StringRef(Spelling).starts_with("__"))
+      Out->append("__");
+    Out->append(Spelling);
+    Out->push_back('(');
+    bool First = true;
+    for (Value V : Body->operands(S)) {
+      if (!First)
+        Out->append(", ");
+      First = false;
+      operand(V, PrecLowest, Need::Number);
+    }
+    Out->append(");\n");
+    Others();
+    break;
+  }
+  case StatementKind::Atomic: {
+    NameResults();
+    indent();
+    Assign(S.Size);
+    Out->append("__");
+    Out->append(llvm::StringRef(ndOpName(S.Opcode)).lower());
+    Out->push_back('(');
+    bool First = true;
+    for (Value V : Body->operands(S)) {
+      if (!First)
+        Out->append(", ");
+      First = false;
+      operand(V, PrecLowest, Need::Number);
+    }
+    Out->append(");\n");
+    break;
+  }
+  case StatementKind::Return:
+    indent();
+    Out->append("return");
+    if (Flow->returnsInteger(S)) {
+      Out->push_back(' ');
+      value(Body->operands(S)[0], PrecLowest);
+    } else if (Flow->returnsFloat(S)) {
+      Out->push_back(' ');
+      value(Body->operands(S)[2], PrecLowest);
+    }
+    Out->append(";\n");
+    break;
+  case StatementKind::TailCall:
+    indent();
+    Out->append("return ");
+    callee(S);
+    arguments(S);
+    Out->append("; // jumps there\n");
+    break;
+  case StatementKind::RunsInto:
+    indent();
+    Out->append("goto ");
+    callee(S);
+    Out->append("; // runs on into the function that follows\n");
+    break;
+  case StatementKind::Stop:
+    indent();
+    Out->append("// execution stops here\n");
+    break;
+  case StatementKind::Branch:
+  case StatementKind::ComputedJump:
+    // Written where the block ends, after its assignments.
+    break;
+  }
+}
+
+bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
+  const BlockBody &B = Body->Blocks[Id];
+  const llvm::ArrayRef<Statement> Statements = Body->statements(B);
+  ++Stamp;
+  Stale.clear();
+  ResultsUsed.clear();
+  Marked.clear();
+  Pending.clear();
+  Assigned.clear();
+  // A store the text leaves out, into a slot nothing reads, changes no
+  // memory that anything reads: what is read under the order after it is
+  // what was there under the order before it. Every change of memory is
+  // a statement, so the order after one is the next statement's.
+  SameOrder.clear();
+  for (uint32_t I = 0; I < Statements.size(); ++I)
+    if (Flow->storesUnread(B.FirstStatement + I)) {
+      const uint32_t After =
+          I + 1 < Statements.size() ? Statements[I + 1].Order : B.OrderOut;
+      if (After != Statements[I].Order)
+        SameOrder.emplace_back(After, sameOrder(Statements[I].Order));
+    }
+
+  if (NeedsLabel[Id] == 1) {
+    label(Id);
+    Out->append(":\n");
+  }
+  if (Graph->Blocks[Id].ExceptionEntry) {
+    indent();
+    Out->append("// unwinding enters here\n");
+  }
+
+  // What the block leaves in registers that later blocks read. A register
+  // given back what it held where the block starts, as after a call that
+  // changed it, is in the text the variable it was all along.
+  for (const CellValue &Value : Body->outs(B)) {
+    if (!Flow->liveOut(Id, Value.Cell))
+      continue;
+    if (const ValueNode &Held = Values.node(Value.V);
+        Held.Kind == ValueKind::Entry && Held.A == Value.Cell && Held.B == Id)
+      continue;
+    Pending.push_back(
+        {Value.Cell, Value.V, 0, Flow->leaves(Value.V), NoStatement, 0});
+  }
+  {
+    // A result register a call of the block left and a later block reads.
+    const uint32_t Results[3] = {Registers.IntegerResult,
+                                 Registers.IntegerResultHigh,
+                                 Registers.FloatResult};
+    for (unsigned K = 0; K < 3; ++K) {
+      const uint32_t Cell = Results[K];
+      if (Cell == UINT32_MAX || B.ResultOf[K] == NoStatement ||
+          !Flow->liveOut(Id, Cell))
+        continue;
+      Pending.push_back({Cell, NoValue, newTemp(), 0, B.ResultOf[K], K});
+    }
+  }
+
+  // Mark what the block's text refers to, and under which memory order.
+  for (uint32_t I = 0; I < Statements.size(); ++I) {
+    const Statement &S = Statements[I];
+    if (!Saves[B.FirstStatement + I])
+      Flow->forEachUse(
+          *Body, S, [&](Value V) { reference(V, sameOrder(S.Order)); },
+          /*Written=*/true);
+  }
+  for (const Assignment &A : Pending)
+    if (A.V != NoValue)
+      reference(A.V, sameOrder(B.OrderOut));
+
+  // Name what is used more than once and what nests too deep. Operands
+  // come before their users, so one pass in order sees each depth.
+  llvm::sort(Marked);
+  for (Value V : Marked) {
+    const ValueNode &N = Values.node(V);
+    unsigned Deepest = 0;
+    auto Under = [&](Value Operand) {
+      if (Operand != NoValue && !(Needs[Operand] & NeedsName) &&
+          Values.node(Operand).Kind != ValueKind::Result)
+        Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
+    };
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Under(N.A);
+      break;
+    case ValueKind::Operation:
+      Under(N.A);
+      Under(N.B);
+      Under(N.C);
+      break;
+    case ValueKind::Piece:
+      Under(N.A);
+      Under(N.B);
+      break;
+    default:
+      Depth[V] = 0;
+      continue;
+    }
+    if (isCheap(V)) {
+      Depth[V] = static_cast<uint8_t>(Deepest);
+      continue;
+    }
+    if (Uses[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
+      Needs[V] |= NeedsName;
+    Depth[V] = (Needs[V] & NeedsName) ? 0 : static_cast<uint8_t>(Deepest + 1);
+  }
+  llvm::sort(Stale);
+
+  size_t NextStale = 0;
+  for (uint32_t I = 0; I < Statements.size(); ++I) {
+    const Statement &S = Statements[I];
+    if (Saves[B.FirstStatement + I])
+      continue;
+    Flow->forEachUse(*Body, S, [&](Value V) { prepare(V); }, /*Written=*/true);
+    if (S.ChangesMemory && !Flow->storesUnread(B.FirstStatement + I))
+      // Reads of the memory this statement changes, used after it.
+      for (; NextStale < Stale.size() &&
+             Stale[NextStale].first <= sameOrder(S.Order);
+           ++NextStale)
+        prepare(Stale[NextStale].second);
+    statement(S, B.FirstStatement + I);
+  }
+
+  const Statement *End = endOf(Id);
+  for (const Assignment &A : Pending)
+    if (A.V != NoValue)
+      prepare(A.V);
+
+  // The registers assigned here and what the assignments read.
+  uint64_t Written = 0;
+  bool Unknown = false;
+  for (const Assignment &A : Pending) {
+    const unsigned Index = Flow->indexOf(A.Cell);
+    if (Index < 64)
+      Written |= uint64_t(1) << Index;
+    else
+      Unknown = true;
+  }
+  // The transfer reads its operand after the assignments: where it reads a
+  // register they change, it must mean the value the register had before,
+  // unless the operand is exactly what a register now holds.
+  // What the transfer reads: a branch's condition, a table's index, or a
+  // computed destination.
+  const Value EndReads =
+      !End ? NoValue
+      : End->Kind == StatementKind::ComputedJump && End->Jump == JumpKind::Table
+          ? End->B
+          : End->A;
+  if (EndReads != NoValue) {
+    for (const Assignment &A : Pending)
+      if (A.V != NoValue && TempOf[A.V] == 0 &&
+          (Values.node(A.V).Kind == ValueKind::Operation ||
+           Values.node(A.V).Kind == ValueKind::Load))
+        Assigned.try_emplace(A.V, A.Cell + 1);
+    uint64_t Reads = 0;
+    Work.clear();
+    Work.push_back(EndReads);
+    while (!Work.empty()) {
+      const Value V = Work.back();
+      Work.pop_back();
+      if (TempOf[V] != 0 || Assigned.count(V))
+        continue;
+      const ValueNode &N = Values.node(V);
+      switch (N.Kind) {
+      case ValueKind::Entry:
+        Reads |= Flow->leaves(V);
+        if (Flow->indexOf(N.A) >= 64)
+          Unknown = Unknown || !Pending.empty();
+        break;
+      case ValueKind::Load:
+        Work.push_back(N.A);
+        break;
+      case ValueKind::Operation:
+        Work.push_back(N.A);
+        if (N.B != NoValue)
+          Work.push_back(N.B);
+        if (N.C != NoValue)
+          Work.push_back(N.C);
+        break;
+      case ValueKind::Piece:
+        Work.push_back(N.A);
+        Work.push_back(N.B);
+        break;
+      default:
+        break;
+      }
+    }
+    if ((Reads & Written) || Unknown) {
+      Assigned.clear();
+      prepare(EndReads);
+      if (TempOf[EndReads] == 0 && !Values.isConstant(EndReads))
+        define(EndReads);
+    } else {
+      prepare(EndReads);
+    }
+  }
+
+  // The assignments happen together: order them so that none reads a
+  // register an earlier one wrote, going through a name where they form a
+  // cycle.
+  if (Unknown)
+    for (Assignment &A : Pending)
+      if (A.V != NoValue && TempOf[A.V] == 0 && !Values.isConstant(A.V)) {
+        define(A.V);
+        A.Reads = 0;
+      }
+  // The block goes straight on to one that returns the register it was
+  // handed: where that register is all this block assigns, the return is
+  // written here with the value itself.
+  if (Tail != NoBlock && Pending.size() == 1) {
+    const Statement &Return = Body->statements(Body->Blocks[Tail]).front();
+    const bool Integer = Flow->returnsInteger(Return);
+    const uint32_t Returned = Integer ? Registers.IntegerResult
+                              : Flow->returnsFloat(Return)
+                                  ? Registers.FloatResult
+                                  : UINT32_MAX;
+    const Assignment &A = Pending.front();
+    if (A.Cell == Returned) {
+      const ValueNode &Operand =
+          Values.node(Body->operands(Return)[Integer ? 0 : 2]);
+      if (Operand.Kind == ValueKind::Entry && Operand.A == Returned &&
+          Operand.B == Tail) {
+        indent();
+        Out->append("return ");
+        if (A.V == NoValue)
+          temp(A.Temp);
+        else
+          value(A.V, PrecLowest);
+        Out->append(";\n");
+        UseAssigned = false;
+        return true;
+      }
+    }
+  }
+  size_t Left = Pending.size();
+  std::vector<uint8_t> &Done = DoneScratch;
+  Done.assign(Pending.size(), 0);
+  while (Left) {
+    bool Progress = false;
+    for (size_t I = 0; I < Pending.size(); ++I) {
+      if (Done[I])
+        continue;
+      const Assignment &A = Pending[I];
+      const unsigned Index = Flow->indexOf(A.Cell);
+      const uint64_t Bit = Index < 64 ? uint64_t(1) << Index : 0;
+      bool Blocked = false;
+      for (size_t J = 0; J < Pending.size() && !Blocked; ++J)
+        Blocked = J != I && !Done[J] && (Pending[J].Reads & Bit);
+      if (Blocked)
+        continue;
+      indent();
+      cellName(A.Cell);
+      Out->append(" = ");
+      if (A.V == NoValue)
+        temp(A.Temp);
+      else
+        value(A.V, PrecLowest);
+      Out->append(";\n");
+      Done[I] = 1;
+      --Left;
+      Progress = true;
+    }
+    if (!Progress) {
+      // What is left forms cycles: compute every value that reads a
+      // register still to be assigned before assigning any of them.
+      uint64_t Targets = 0;
+      for (size_t I = 0; I < Pending.size(); ++I)
+        if (const unsigned Index = Flow->indexOf(Pending[I].Cell);
+            !Done[I] && Index < 64)
+          Targets |= uint64_t(1) << Index;
+      for (size_t I = 0; I < Pending.size(); ++I) {
+        Assignment &A = Pending[I];
+        if (Done[I] || !(A.Reads & Targets))
+          continue;
+        if (A.V != NoValue && TempOf[A.V] == 0)
+          define(A.V);
+        A.Reads = 0;
+      }
+    }
+  }
+
+  UseAssigned = !Assigned.empty();
+  return false;
+}
+
+const Statement *FunctionPrinter::endOf(uint32_t Id) const {
+  // The branch or computed jump that ends the block; a statement that says
+  // the block runs on into the next function may follow it.
+  // A stack protector comparison is left out: the block goes on to where
+  // an intact guard leads.
+  if (Survivor[Id] != NoBlock)
+    return nullptr;
+  const llvm::ArrayRef<Statement> Statements =
+      Body->statements(Body->Blocks[Id]);
+  for (size_t Back = 1; Back <= 2 && Back <= Statements.size(); ++Back) {
+    const Statement &S = Statements[Statements.size() - Back];
+    if (S.Kind == StatementKind::Branch ||
+        S.Kind == StatementKind::ComputedJump)
+      return &S;
+    if (S.Kind != StatementKind::RunsInto)
+      break;
+  }
+  return nullptr;
+}
+
+FunctionPrinter::Shown
+FunctionPrinter::comparison(const ValueNode &N, bool Negated, unsigned Parent) {
+  // Written with a constant on the right, and negated by its opposite.
+  const bool Signed =
+      N.Opcode == NdOp::INT_SLESS || N.Opcode == NdOp::INT_SLESSEQUAL;
+  const bool Equality =
+      N.Opcode == NdOp::INT_EQUAL || N.Opcode == NdOp::INT_NOTEQUAL;
+  const bool Flip = Values.isConstant(N.A) && !Values.isConstant(N.B);
+  const Value L = Flip ? N.B : N.A, R = Flip ? N.A : N.B;
+  const char *Operator = "";
+  unsigned Prec = PrecRelational;
+  switch (N.Opcode) {
+  case NdOp::INT_EQUAL:
+    Operator = Negated ? " != " : " == ";
+    Prec = PrecEquality;
+    break;
+  case NdOp::INT_NOTEQUAL:
+    Operator = Negated ? " == " : " != ";
+    Prec = PrecEquality;
+    break;
+  case NdOp::INT_LESS:
+  case NdOp::INT_SLESS:
+    // a < b; flipped b > a; negated a >= b; both b <= a.
+    Operator = Negated ? (Flip ? " <= " : " >= ") : (Flip ? " > " : " < ");
+    break;
+  default:
+    // a <= b; flipped b >= a; negated a > b; both b < a.
+    Operator = Negated ? (Flip ? " < " : " > ") : (Flip ? " >= " : " <= ");
+    break;
+  }
+  const bool Wrapped = Prec < Parent;
+  if (Wrapped)
+    Out->push_back('(');
+  const unsigned Size = Values.node(L).Size;
+  if (Signed) {
+    operand(L, Prec, Need::Signed);
+    Out->append(Operator);
+    operand(R, Prec + 1, Need::Signed);
+  } else {
+    const size_t AtL = Out->size();
+    Shown TL = operand(L, Prec, Need::Number);
+    const size_t EndL = Out->size();
+    Out->append(Operator);
+    const size_t AtR = Out->size();
+    Shown TR = operand(R, Prec + 1, Need::Number);
+    // C compares in the wider of the two types, as signed numbers when
+    // that type is signed. Two unsigned readings compare right in any; so
+    // do two signed ones, for equality. Otherwise the comparison has to
+    // be in the unsigned type of the value's own width, which C widens
+    // every reading to rightly.
+    const bool LeftZero = TL.Ext == Extension::Zero;
+    const bool RightZero = TR.Ext == Extension::Zero;
+    const Shown T = usual(TL, TR);
+    bool Right = LeftZero && RightZero;
+    if (!Right && T.Bytes == Size)
+      Right = Equality || !T.Signed;
+    if (!Right && Equality && !LeftZero && !RightZero)
+      Right = true;
+    if (!Right) {
+      if (Size >= 4) {
+        if (LeftZero && !TL.Literal && TL.Bytes == Size && !TL.Signed)
+          TR = cast(AtR, Out->size(), Size, false, TR);
+        else if (TL.Literal)
+          TR = cast(AtR, Out->size(), Size, false, TR);
+        else
+          TL = cast(AtL, EndL, Size, false, TL);
+      } else {
+        // Narrower than int: each as its unsigned reading.
+        if (!RightZero)
+          TR = cast(AtR, Out->size(), Size, false, TR);
+        if (!LeftZero)
+          TL = cast(AtL, EndL, Size, false, TL);
+      }
+    }
+  }
+  if (Wrapped)
+    Out->push_back(')');
+  // C's comparisons are ints, zero or one.
+  Shown T = typed(1, Wrapped ? PrecPrimary : Prec);
+  return T;
+}
+
+void FunctionPrinter::condition(Value V, bool Negated, unsigned Parent) {
+  if (!Negated) {
+    operand(V, Parent, Need::Number);
+    return;
+  }
+  const ValueNode &N = Values.node(V);
+  const bool Named = TempOf[V] != 0 || (UseAssigned && Assigned.count(V) != 0);
+  if (!Named && N.Kind == ValueKind::Operation) {
+    switch (N.Opcode) {
+    case NdOp::INT_EQUAL:
+    case NdOp::INT_NOTEQUAL:
+    case NdOp::INT_LESS:
+    case NdOp::INT_LESSEQUAL:
+    case NdOp::INT_SLESS:
+    case NdOp::INT_SLESSEQUAL:
+      comparison(N, /*Negated=*/true, Parent);
+      return;
+    case NdOp::BOOL_NOT:
+      operand(N.A, Parent, Need::Number);
+      return;
+    case NdOp::BOOL_AND:
+    case NdOp::BOOL_OR: {
+      // Not both is either not; not either is neither.
+      const bool And = N.Opcode == NdOp::BOOL_AND;
+      const unsigned Prec = And ? PrecOr : PrecAnd;
+      if (Prec < Parent)
+        Out->push_back('(');
+      condition(N.A, true, Prec);
+      Out->append(And ? " || " : " && ");
+      condition(N.B, true, Prec + 1);
+      if (Prec < Parent)
+        Out->push_back(')');
+      return;
+    }
+    default:
+      break;
+    }
+  }
+  Out->push_back('!');
+  operand(V, PrecUnary, Need::Number);
+}
+
+FunctionPrinter::Arm FunctionPrinter::armOf(uint32_t From, uint32_t To,
+                                            uint32_t Next) const {
+  if (To == NoBlock)
+    return Arm::Leaves;
+  if (To == Next)
+    return Arm::Falls;
+  for (size_t I = Around.size(); I-- > 0;)
+    if (Around[I].IsLoop) {
+      if (To == Around[I].Head)
+        return Arm::Continue;
+      break;
+    }
+  if (!Around.empty() && To == Around.back().Exit)
+    return Arm::Break;
+  if (!Emitted[To] && !Structure->Placed[To] &&
+      Structure->OnlyFrom[To] == From && Level < limits::kMaxNesting)
+    return Arm::Inline;
+  if (returnAt(To) != NoBlock)
+    return Arm::Copy;
+  return Arm::Goto;
+}
+
+uint32_t FunctionPrinter::returnAt(uint32_t Id) const {
+  // Through the blocks that write nothing, as far as a block that only
+  // returns.
+  for (unsigned Step = 0; Step < limits::kMaxGuardChain; ++Step) {
+    if (onlyReturns(Id))
+      return Id;
+    Id = Forward[Id];
+    if (Id == NoBlock)
+      break;
+  }
+  return NoBlock;
+}
+
+bool FunctionPrinter::onlyReturns(uint32_t Id) const {
+  const Block &G = Graph->Blocks[Id];
+  if (G.Taken != NoBlock || G.Next != NoBlock || G.CaseCount != 0 ||
+      G.ExceptionEntry || Structure->HeadsLoop[Id])
+    return false;
+  const llvm::ArrayRef<Statement> Statements =
+      Body->statements(Body->Blocks[Id]);
+  return Statements.size() == 1 &&
+         Statements.front().Kind == StatementKind::Return;
+}
+
+void FunctionPrinter::copy(uint32_t Id) {
+  Id = returnAt(Id);
+  const uint8_t Label = NeedsLabel[Id];
+  NeedsLabel[Id] = 0;
+  blockBody(Id);
+  NeedsLabel[Id] = Label;
+}
+
+void FunctionPrinter::jump(Arm Kind, uint32_t To, const Statement *End) {
+  switch (Kind) {
+  case Arm::Continue:
+    if (!Dry)
+      Out->append("continue;");
+    break;
+  case Arm::Break:
+    Around.back().BreakUsed = true;
+    if (!Dry)
+      Out->append("break;");
+    break;
+  case Arm::Goto:
+    NeedsLabel[To] = 1;
+    if (!Dry) {
+      Out->append("goto ");
+      label(To);
+      Out->push_back(';');
+    }
+    break;
+  case Arm::Leaves:
+    if (!Dry) {
+      // The jump goes to another function.
+      Out->append("goto ");
+      if (const auto Known = Names.Functions.find(End ? End->Target : 0);
+          End && Known != Names.Functions.end()) {
+        Out->append(Known->second);
+      } else {
+        Out->append("sub_");
+        hex(End ? End->Target : 0);
+      }
+      Out->append("; // another function");
+    }
+    break;
+  default:
+    break;
+  }
+}
+
+bool FunctionPrinter::arm(Arm Kind, uint32_t To, uint32_t Next,
+                          const Statement *End) {
+  if (Kind == Arm::Falls)
+    return true;
+  if (Kind == Arm::Inline)
+    return tree(To, Next);
+  if (Kind == Arm::Copy) {
+    if (!Dry)
+      copy(To);
+    return false;
+  }
+  if (!Dry)
+    indent();
+  jump(Kind, To, End);
+  if (!Dry)
+    Out->push_back('\n');
+  return false;
+}
+
+bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
+  const Block &G = Graph->Blocks[X];
+  const Arm Then = armOf(X, G.Taken, Next);
+  // The other way runs into the next function when the block says so,
+  // which its last statement already wrote.
+  const Arm Else = G.Next == NoBlock ? Arm::None : armOf(X, G.Next, Next);
+  auto Simple = [](Arm Kind) {
+    return Kind == Arm::Continue || Kind == Arm::Break || Kind == Arm::Goto ||
+           Kind == Arm::Leaves;
+  };
+  auto If = [&](bool Negated) {
+    if (Dry)
+      return;
+    indent();
+    Out->append("if (");
+    condition(End.A, Negated, PrecLowest);
+    Out->append(") ");
+  };
+  auto Done = [&] {
+    if (!Dry) {
+      UseAssigned = false;
+      Assigned.clear();
+    }
+  };
+  auto Open = [&] {
+    if (!Dry)
+      Out->append("{\n");
+    ++Level;
+  };
+  auto Close = [&] {
+    --Level;
+    if (!Dry) {
+      indent();
+      Out->append("}\n");
+    }
+  };
+  if (Then == Arm::Falls && (Else == Arm::Falls || Else == Arm::None)) {
+    Done();
+    return Else == Arm::Falls || Then == Arm::Falls;
+  }
+  if (Else == Arm::None) {
+    // Only the jump continues in this function.
+    If(false);
+    Done();
+    if (Simple(Then)) {
+      jump(Then, G.Taken, &End);
+      if (!Dry)
+        Out->push_back('\n');
+      return false;
+    }
+    Open();
+    const bool Falls = arm(Then, G.Taken, Next, &End);
+    Close();
+    return Falls;
+  }
+  if (Then == Arm::Falls || Simple(Else)) {
+    // if (!c) <else side>; the taken side follows.
+    If(true);
+    Done();
+    if (Simple(Else)) {
+      jump(Else, G.Next, &End);
+      if (!Dry)
+        Out->push_back('\n');
+      return arm(Then, G.Taken, Next, &End);
+    }
+    Open();
+    arm(Else, G.Next, Next, &End);
+    Close();
+    return true;
+  }
+  If(false);
+  Done();
+  if (Simple(Then)) {
+    jump(Then, G.Taken, &End);
+    if (!Dry)
+      Out->push_back('\n');
+    return arm(Else, G.Next, Next, &End);
+  }
+  Open();
+  const bool ThenFalls = arm(Then, G.Taken, Next, &End);
+  Close();
+  if (Else == Arm::Falls)
+    return true;
+  if (!ThenFalls)
+    return arm(Else, G.Next, Next, &End);
+  if (!Dry) {
+    indent();
+    Out->append("else ");
+  }
+  Open();
+  arm(Else, G.Next, Next, &End);
+  Close();
+  return true;
+}
+
+bool FunctionPrinter::table(uint32_t X, const Statement &End, uint32_t Next) {
+  const Block &G = Graph->Blocks[X];
+  const llvm::ArrayRef<uint32_t> Cases = Graph->cases(G);
+  if (!Dry) {
+    indent();
+    Out->append("switch (");
+    operand(End.B, PrecLowest, Need::Number);
+    Out->append(") {\n");
+    UseAssigned = false;
+    Assigned.clear();
+  }
+  Around.push_back({false, X, Next, false});
+  bool Falls = false;
+  for (size_t I = 0; I < Cases.size(); ++I) {
+    const uint32_t To = Cases[I];
+    // Each destination once, where its first index stands, with every
+    // index that selects it.
+    bool Earlier = false;
+    for (size_t J = 0; J < I && !Earlier; ++J)
+      Earlier = Cases[J] == To;
+    if (Earlier)
+      continue;
+    if (!Dry)
+      for (size_t J = I; J < Cases.size(); ++J)
+        if (Cases[J] == To) {
+          indent();
+          Out->append("case ");
+          decimal(J);
+          Out->append(":\n");
+        }
+    ++Level;
+    const Arm Kind = armOf(X, To, NoBlock);
+    if (Kind == Arm::Inline) {
+      if (tree(To, Next)) {
+        Falls = true;
+        if (!Dry) {
+          indent();
+          Out->append("break;\n");
+        }
+      }
+    } else {
+      arm(Kind, To, NoBlock, &End);
+    }
+    --Level;
+  }
+  Falls |= Around.back().BreakUsed;
+  Around.pop_back();
+  if (!Dry) {
+    indent();
+    Out->append("}\n");
+  }
+  return Falls;
+}
+
+bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
+  // The block, and then each block that alone follows it on the same
+  // level, without nesting calls for a long chain.
+  while (true) {
+    const Block &G = Graph->Blocks[X];
+    const Statement *End = endOf(X);
+    const llvm::ArrayRef<Statement> Statements =
+        Body->statements(Body->Blocks[X]);
+    // Where the block goes straight on, and the block that only returns
+    // which that leads to: the block then ends with the return itself.
+    const uint32_t Onward = End                      ? NoBlock
+                            : Survivor[X] != NoBlock ? Survivor[X]
+                            : G.Taken != NoBlock     ? G.Taken
+                                                     : G.Next;
+    const uint32_t Tail = Onward != NoBlock && Level < limits::kMaxNesting
+                              ? returnAt(Onward)
+                              : NoBlock;
+    if (!Dry && !blockBody(X, Tail) && Tail != NoBlock)
+      copy(Tail);
+    if (Tail != NoBlock) {
+      // The blocks passed on the way that nothing else leads to are
+      // written by this.
+      for (uint32_t Id = Onward, From = X;; From = Id, Id = Forward[Id]) {
+        if (Structure->OnlyFrom[Id] == From && !Structure->Placed[Id])
+          Emitted[Id] = 1;
+        if (Id == Tail)
+          break;
+      }
+      if (!Dry) {
+        UseAssigned = false;
+        Assigned.clear();
+      }
+      return false;
+    }
+    if (End && End->Kind == StatementKind::Branch)
+      return branch(X, *End, Next);
+    if (End && End->Jump == JumpKind::Table)
+      return table(X, *End, Next);
+    if (!Dry) {
+      UseAssigned = false;
+      Assigned.clear();
+    }
+    if (End) {
+      if (!Dry) {
+        indent();
+        if (End->Jump == JumpKind::Tail) {
+          Out->append("return ");
+          callee(*End);
+          arguments(*End);
+          Out->append("; // jumps there\n");
+        } else {
+          Out->append("goto *");
+          if (End->A != NoValue) {
+            value(End->A, PrecUnary);
+          } else {
+            Out->append("g_");
+            hex(End->Target);
+          }
+          Out->append("; // computed jump\n");
+        }
+      }
+      return false;
+    }
+    const uint32_t To = Onward;
+    if (To == NoBlock)
+      return false;
+    const Arm Kind = armOf(X, To, Next);
+    if (Kind == Arm::Inline && !Structure->HeadsLoop[To] &&
+        Structure->after(To).empty()) {
+      Emitted[To] = 1;
+      X = To;
+      continue;
+    }
+    (void)Statements;
+    return arm(Kind, To, Next, nullptr);
+  }
+}
+
+uint32_t FunctionPrinter::firstWritten(llvm::ArrayRef<uint32_t> Blocks,
+                                       size_t From, uint32_t Next) const {
+  // The next of the blocks that is written: not one left out, and not one
+  // that nothing reaches.
+  for (size_t I = From; I < Blocks.size(); ++I)
+    if (!Omitted[Blocks[I]] && !Dead[Blocks[I]])
+      return Blocks[I];
+  return Next;
+}
+
+void FunctionPrinter::unreached(uint32_t Id) {
+  // Nothing reaches the block, so nothing reaches what only it leads to:
+  // none of those is written anywhere else either.
+  for (uint32_t Other : Graph->Order)
+    if (Graph->dominates(Id, Other))
+      Emitted[Other] = 1;
+}
+
+bool FunctionPrinter::sequence(uint32_t X, uint32_t Next) {
+  const llvm::ArrayRef<uint32_t> After = Structure->after(X);
+  bool Falls = own(X, firstWritten(After, 0, Next));
+  for (size_t I = 0; I < After.size(); ++I) {
+    const uint32_t Id = After[I];
+    if (Omitted[Id])
+      continue;
+    if (Dead[Id]) {
+      unreached(Id);
+      continue;
+    }
+    if (Dry) {
+      Sequenced[Id] = 1;
+      if (Falls)
+        FallenInto[Id] = 1;
+    }
+    Falls = tree(Id, firstWritten(After, I + 1, Next));
+  }
+  return Falls;
+}
+
+bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
+  Emitted[X] = 1;
+  if (!Structure->HeadsLoop[X])
+    return sequence(X, Next);
+  // A loop: its blocks, then the blocks it leads out to. Leaving it
+  // reaches the first of those, or whatever follows the loop.
+  const llvm::ArrayRef<uint32_t> Exits = Structure->exits(X);
+  if (!Dry) {
+    if (NeedsLabel[X]) {
+      // A jump to the loop's head from outside it lands before the loop.
+      label(X);
+      Out->append(":\n");
+      NeedsLabel[X] = 2;
+    }
+    indent();
+    Out->append("while (1) {\n");
+  }
+  ++Level;
+  Around.push_back({true, X, firstWritten(Exits, 0, Next), false});
+  sequence(X, X);
+  bool Falls = Around.back().BreakUsed;
+  Around.pop_back();
+  --Level;
+  if (!Dry) {
+    indent();
+    Out->append("}\n");
+  }
+  for (size_t I = 0; I < Exits.size(); ++I) {
+    const uint32_t Id = Exits[I];
+    if (Omitted[Id])
+      continue;
+    if (Dead[Id]) {
+      unreached(Id);
+      continue;
+    }
+    if (Dry) {
+      Sequenced[Id] = 1;
+      if (Falls)
+        FallenInto[Id] = 1;
+    }
+    Falls = tree(Id, firstWritten(Exits, I + 1, Next));
+  }
+  return Falls;
+}
+
+void FunctionPrinter::walk() {
+  Emitted.assign(Graph->Blocks.size(), 0);
+  Around.clear();
+  Level = 1;
+  if (Dry) {
+    Sequenced.assign(Graph->Blocks.size(), 0);
+    FallenInto.assign(Graph->Blocks.size(), 0);
+  }
+  if (Graph->Entry != NoBlock)
+    tree(Graph->Entry, NoBlock);
+  // Where unwinding enters, and anything the nesting did not reach: each
+  // is written once, under a label.
+  for (uint32_t Id : Graph->Order)
+    if (!Emitted[Id] && !Omitted[Id] && !Dead[Id]) {
+      if (!Graph->Blocks[Id].ExceptionEntry)
+        NeedsLabel[Id] = 1;
+      tree(Id, NoBlock);
+    }
+}
+
+void FunctionPrinter::findProtector() {
+  const size_t Blocks = Graph->Blocks.size();
+  Survivor.assign(Blocks, NoBlock);
+  Omitted.assign(Blocks, 0);
+  Protected = false;
+  if (!Registers.ProtectorFailure || Graph->Entry == NoBlock)
+    return;
+  // The guard is as wide as an address.
+  const unsigned Guard = Registers.AddressBytes;
+  // The variable's address, read from the slot the loader binds to it.
+  auto IsVariable = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Load || N.Size != Guard || N.Aux != 0)
+      return false;
+    const std::optional<uint64_t> Slot = Values.asConstant(N.A);
+    if (!Slot)
+      return false;
+    const auto Name = Names.Imports.find(*Slot);
+    return Name != Names.Imports.end() &&
+           Name->second == Registers.ProtectorVariable;
+  };
+  // A function that writes the register the guard is found by reads it
+  // elsewhere than this follows.
+  if (Registers.ProtectorRegister != UINT32_MAX)
+    for (uint32_t Id : Graph->Order)
+      for (const CellValue &Out : Body->outs(Body->Blocks[Id]))
+        if (Out.Cell == Registers.ProtectorRegister)
+          return;
+  auto IsGuard = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind != ValueKind::Load || N.Size != Guard)
+      return false;
+    if (Registers.ProtectorRegister != UINT32_MAX) {
+      // At a fixed place past what the thread's register holds, which is
+      // what it held where the block started, in every block.
+      const ValueNode &At = Values.node(N.A);
+      if (N.Aux != 0 || At.Kind != ValueKind::Operation ||
+          At.Opcode != NdOp::INT_ADD)
+        return false;
+      const ValueNode &Base = Values.node(At.A);
+      return Base.Kind == ValueKind::Entry &&
+             Base.A == Registers.ProtectorRegister &&
+             Values.asConstant(At.B) ==
+                 std::optional<uint64_t>(Registers.ProtectorAddress);
+    }
+    if (Registers.ProtectorVariable)
+      return N.Aux == 0 && IsVariable(N.A);
+    return N.Aux == Registers.ProtectorSpace &&
+           Values.asConstant(N.A) ==
+               std::optional<uint64_t>(Registers.ProtectorAddress);
+  };
+  // The guard stored into the frame where the function starts.
+  const BlockBody &Entry = Body->Blocks[Graph->Entry];
+  uint32_t Kept = NoStatement;
+  for (uint32_t I = Entry.FirstStatement;
+       I != Entry.FirstStatement + Entry.StatementCount; ++I) {
+    const Statement &S = Body->Statements[I];
+    if (S.Kind == StatementKind::Store && S.Space == 0 && S.Size == Guard &&
+        Values.isStack(S.A) && IsGuard(S.B)) {
+      Kept = I;
+      break;
+    }
+  }
+  if (Kept == NoStatement)
+    return;
+  const int64_t Offset = Values.stackOffset(Body->Statements[Kept].A);
+  auto Overlaps = [&](int64_t At, unsigned Size) {
+    return At < Offset + int64_t(Guard) && Offset < At + int64_t(Size);
+  };
+  auto IsKept = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Load && N.Size == Guard && N.Aux == 0 &&
+           Values.isStack(N.A) && Values.stackOffset(N.A) == Offset;
+  };
+  auto Compares = [&](const ValueNode &N) {
+    return (IsKept(N.A) && IsGuard(N.B)) || (IsKept(N.B) && IsGuard(N.A));
+  };
+  auto IsCheck = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Operation &&
+           (N.Opcode == NdOp::INT_EQUAL || N.Opcode == NdOp::INT_NOTEQUAL) &&
+           Compares(N);
+  };
+  // By value: whether it reads the slot, holds its address or reads the
+  // guard; and, apart from those, whether it is the difference of the
+  // kept guard and the guard, which is zero where the guard is intact.
+  const size_t Nodes = Values.size();
+  Touches.assign(Nodes, NoTouch);
+  for (Value V = 1; V < Nodes; ++V) {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Stack:
+      Touches[V] = Overlaps(Values.stackOffset(V), 1);
+      break;
+    case ValueKind::Load:
+      // A read of the guard counts too: where one is compared with
+      // anything but the slot read by its own address, the function reads
+      // the slot in a way this does not follow.
+      Touches[V] = IsGuard(V) ? uint8_t(TouchesSlot)
+                   : N.Aux == 0 && Values.isStack(N.A)
+                       ? Overlaps(Values.stackOffset(N.A), N.Size)
+                       : Touches[N.A] != NoTouch;
+      break;
+    case ValueKind::Operation:
+      if ((N.Opcode == NdOp::INT_SUB || N.Opcode == NdOp::INT_XOR) &&
+          N.Size == Guard && Compares(N))
+        Touches[V] = IntactZero;
+      else
+        Touches[V] = (Touches[N.A] | Touches[N.B] | Touches[N.C]) != NoTouch;
+      break;
+    case ValueKind::Piece:
+      Touches[V] = (Touches[N.A] | Touches[N.B]) != NoTouch;
+      break;
+    default:
+      break;
+    }
+  }
+  Touches[NoValue] = NoTouch;
+  // A block that only calls the routine reporting an overwritten guard.
+  auto Reports = [&](uint32_t Id) {
+    if (Id == NoBlock)
+      return false;
+    llvm::ArrayRef<Statement> Statements = Body->statements(Body->Blocks[Id]);
+    // Before the call, nothing but the stores that keep the module
+    // register for it.
+    while (Statements.size() > 1 &&
+           Statements.front().Kind == StatementKind::Store &&
+           Statements.front().Space == 0 &&
+           Values.isStack(Statements.front().A) && Body->Module != NoValue &&
+           Statements.front().B == Body->Module)
+      Statements = Statements.drop_front();
+    if (Statements.size() != 1 ||
+        Statements.front().Kind != StatementKind::Call ||
+        !Statements.front().NeverReturns || Statements.front().A != NoValue)
+      return false;
+    const auto Name = Names.Imports.find(Statements.front().Target);
+    if (Name != Names.Imports.end())
+      return Name->second == Registers.ProtectorFailure;
+    // Or the routine of the image itself that stands in for it.
+    const auto Own = Names.Functions.find(Statements.front().Target);
+    return Registers.ProtectorFailureOwn && Own != Names.Functions.end() &&
+           Own->second == Registers.ProtectorFailureOwn;
+  };
+  // Every other statement and every register carried out of a block must
+  // leave the slot alone.
+  Work.clear();
+  for (uint32_t Id : Graph->Order) {
+    const BlockBody &B = Body->Blocks[Id];
+    const Block &G = Graph->Blocks[Id];
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount; ++I) {
+      const Statement &S = Body->Statements[I];
+      if (I == Kept)
+        continue;
+      if (S.Kind == StatementKind::Branch && IsCheck(S.A)) {
+        if (Reports(G.Taken) == Reports(G.Next))
+          return;
+        Work.push_back(I);
+        continue;
+      }
+      if (S.Kind == StatementKind::Store && S.Space == 0 &&
+          Values.isStack(S.A) && Overlaps(Values.stackOffset(S.A), S.Size))
+        return;
+      bool Touched = false;
+      Flow->forEachUse(*Body, S,
+                       [&](Value V) { Touched |= Touches[V] == TouchesSlot; });
+      if (Touched)
+        return;
+    }
+    for (const CellValue &Out : Body->outs(B))
+      if (Touches[Out.V] == TouchesSlot && Flow->liveOut(Id, Out.Cell))
+        return;
+  }
+  Protected = true;
+  Saves[Kept] = 1;
+  for (uint32_t I : Work) {
+    const Statement &S = Body->Statements[I];
+    const Block &G = Graph->Blocks[S.Block];
+    const bool TakenReports = Reports(G.Taken);
+    Saves[I] = 1;
+    Survivor[S.Block] = TakenReports ? G.Next : G.Taken;
+    Omitted[TakenReports ? G.Taken : G.Next] = 1;
+  }
+  // A report something else also reaches is still written.
+  for (uint32_t Id : Graph->Order)
+    if (Omitted[Id])
+      for (uint32_t Pred : Graph->preds(Graph->Blocks[Id]))
+        if (Survivor[Pred] == NoBlock)
+          Omitted[Id] = 0;
+}
+
+void FunctionPrinter::findSaves() {
+  const size_t Nodes = Values.size();
+  Saves.assign(Body->Statements.size(), 0);
+  // What something reads: a statement, a register a later block reads,
+  // or a value that is itself read.
+  Used.assign(Nodes, 0);
+  // Candidate saves: the one store to a slot, of a preserved register's
+  // incoming value.
+  llvm::DenseMap<int64_t, uint32_t> Slot;
+  // And the slots the module's address is stored in, as wide as the cell
+  // the convention keeps it in: with a slot nothing reads, every such
+  // store only keeps the module register for a load the values already
+  // answer.
+  llvm::DenseMap<int64_t, bool> ModuleSlot;
+  const auto KeepsModule = [&](const Statement &S) {
+    return Registers.ModuleSave != UINT32_MAX && Body->Module != NoValue &&
+           S.B == Body->Module &&
+           S.Size == Registers.cellBytes(Registers.ModuleSave);
+  };
+  for (uint32_t Id : Graph->Order) {
+    const BlockBody &B = Body->Blocks[Id];
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount; ++I) {
+      const Statement &S = Body->Statements[I];
+      if (S.Kind == StatementKind::Store && S.Space == 0 &&
+          Values.isStack(S.A)) {
+        const ValueNode &Stored = Values.node(S.B);
+        // What a call must give back as it found it, and where a call
+        // left the address it returns to; and, where frames are linked,
+        // the stack pointer the function started with.
+        const bool Incoming =
+            (Stored.Kind == ValueKind::Entry && Stored.B == Id &&
+             S.Size == Registers.cellBytes(Stored.A) &&
+             Stored.A != Registers.StackPointer &&
+             (Registers.CallPreserved[Stored.A] ||
+              Stored.A == Registers.LinkRegister) &&
+             !Flow->writtenOnEntry(Id, Stored.A)) ||
+            (Registers.LinksFrames && Stored.Kind == ValueKind::Stack &&
+             Values.stackOffset(S.B) == 0 && S.Size == Registers.AddressBytes);
+        if (KeepsModule(S)) {
+          ModuleSlot.try_emplace(Values.stackOffset(S.A), true);
+          continue;
+        }
+        const auto [Known, New] = Slot.try_emplace(Values.stackOffset(S.A),
+                                                   Incoming ? I : NoStatement);
+        if (!New)
+          Known->second = NoStatement;
+        // The address is read as a slot; the value, when it is no save.
+        if (!Incoming)
+          Used[S.B] = 1;
+        continue;
+      }
+      Flow->forEachUse(*Body, S, [&](Value V) { Used[V] |= 1; });
+    }
+    for (const CellValue &Out : Body->outs(B))
+      if (Flow->liveOut(Id, Out.Cell))
+        Used[Out.V] |= 1;
+  }
+  // A value is made after its operands: last made first, each one that is
+  // read passes that on to what it is computed from. A value nothing reads,
+  // such as the masked address a return goes to, reads nothing.
+  for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+    if (!Used[V])
+      continue;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Used[N.A] = 1;
+      break;
+    case ValueKind::Operation:
+      Used[N.A] = Used[N.B] = Used[N.C] = 1;
+      break;
+    case ValueKind::Piece:
+      Used[N.A] = Used[N.B] = 1;
+      break;
+    default:
+      break;
+    }
+  }
+  Used[NoValue] = 0;
+  // A slot that is read for anything, or overlaps another slot written or
+  // read, holds more than a saved register.
+  const unsigned Whole = Registers.AddressBytes;
+  auto Spoil = [&](int64_t Offset, unsigned Size, int64_t Except) {
+    for (int64_t At = Offset - int64_t(Whole - 1); At < Offset + int64_t(Size);
+         ++At)
+      if (At != Except)
+        if (const auto Known = Slot.find(At); Known != Slot.end())
+          Known->second = NoStatement;
+  };
+  // Any read of such a slot, and any other store that reaches into it,
+  // shows the stores to it.
+  auto Shows = [&](int64_t Offset, unsigned Size) {
+    for (int64_t At = Offset - int64_t(Whole - 1); At < Offset + int64_t(Size);
+         ++At)
+      if (const auto Known = ModuleSlot.find(At); Known != ModuleSlot.end())
+        Known->second = false;
+  };
+  for (Value V = 1; V < Nodes; ++V) {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A)) {
+      const int64_t Offset = Values.stackOffset(N.A);
+      Spoil(Offset, N.Size,
+            (Used[V] & 1) || N.Size != Whole ? INT64_MIN : Offset);
+      if (!ModuleSlot.empty() && (Used[V] & 1))
+        Shows(Offset, N.Size);
+    }
+  }
+  for (const Statement &S : Body->Statements)
+    if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.A)) {
+      const int64_t Offset = Values.stackOffset(S.A);
+      Spoil(Offset, S.Size, S.Size == Whole ? Offset : INT64_MIN);
+      if (!ModuleSlot.empty() && !KeepsModule(S))
+        Shows(Offset, S.Size);
+    }
+  for (const auto &[Offset, Statement] : Slot)
+    if (Statement != NoStatement)
+      Saves[Statement] = 1;
+  if (!ModuleSlot.empty())
+    for (uint32_t I = 0; I < Body->Statements.size(); ++I) {
+      const Statement &S = Body->Statements[I];
+      if (S.Kind == StatementKind::Store && S.Space == 0 &&
+          Values.isStack(S.A) && KeepsModule(S) &&
+          ModuleSlot.lookup(Values.stackOffset(S.A)))
+        Saves[I] = 1;
+    }
+}
+
+void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
+                            const FunctionBody &B, const FunctionFlow &Fl,
+                            const FunctionStructure &St, llvm::StringRef Name,
+                            std::string &Text) {
+  Function = &F;
+  Graph = &G;
+  Body = &B;
+  Flow = &Fl;
+  Structure = &St;
+  Out = &Text;
+  Temps = 0;
+
+  const size_t Nodes = Values.size();
+  MarkedIn.assign(Nodes, 0);
+  Uses.assign(Nodes, 0);
+  LastOrder.assign(Nodes, 0);
+  TempOf.assign(Nodes, 0);
+  Needs.assign(Nodes, 0);
+  PreparedIn.assign(Nodes, 0);
+  Depth.assign(Nodes, 0);
+  Reads.assign(Nodes, 0);
+  Stamp = 0;
+  // Which values contain a read of memory, and how wide each frame slot
+  // is read and written.
+  SlotBytes.clear();
+  auto Slot = [&](Value Address, unsigned Size) {
+    if (!Values.isStack(Address))
+      return;
+    const auto [Known, New] =
+        SlotBytes.try_emplace(Values.stackOffset(Address));
+    SlotUse &Use = Known->second;
+    if (New)
+      Use.Bytes = static_cast<uint8_t>(Size);
+    else if (Use.Bytes != Size)
+      Use.Bytes = 0;
+    Use.Widest = std::max(Use.Widest, static_cast<uint8_t>(Size));
+  };
+  for (Value V = 1; V < Nodes; ++V) {
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Reads[V] = 1;
+      if (N.Aux == 0)
+        Slot(N.A, N.Size);
+      break;
+    case ValueKind::Operation:
+      Reads[V] = Reads[N.A] | Reads[N.B] | Reads[N.C];
+      break;
+    case ValueKind::Piece:
+      Reads[V] = Reads[N.A] | Reads[N.B];
+      break;
+    default:
+      break;
+    }
+  }
+  for (const Statement &S : B.Statements)
+    if (S.Kind == StatementKind::Store && S.Space == 0)
+      Slot(S.A, S.Size);
+
+  findSaves();
+  findProtector();
+  // The blocks that write nothing and go on to one block: no statement of
+  // theirs is written, no register they change is read later, and one way
+  // leads on.
+  Forward.assign(G.Blocks.size(), NoBlock);
+  for (uint32_t Id : G.Order) {
+    const Block &Shape = G.Blocks[Id];
+    const BlockBody &Block = B.Blocks[Id];
+    if (endOf(Id) || Shape.ExceptionEntry || St.HeadsLoop[Id] ||
+        Shape.CaseCount != 0)
+      continue;
+    bool Writes = false;
+    for (uint32_t I = Block.FirstStatement;
+         I != Block.FirstStatement + Block.StatementCount && !Writes; ++I)
+      Writes = !Saves[I];
+    for (const CellValue &Out : B.outs(Block))
+      Writes |= Fl.liveOut(Id, Out.Cell);
+    for (uint32_t Call : Block.ResultOf)
+      Writes |= Call != NoStatement;
+    if (Writes)
+      continue;
+    Forward[Id] = Survivor[Id] != NoBlock  ? Survivor[Id]
+                  : Shape.Taken != NoBlock ? Shape.Taken
+                                           : Shape.Next;
+  }
+  // Without text first, to learn which blocks a goto names and which
+  // nothing reaches once the blocks that only return are written where
+  // they are jumped to: those are not written, which may leave others
+  // unreached. Then for real.
+  Dead.assign(G.Blocks.size(), 0);
+  Dry = true;
+  for (unsigned Round = 0;; ++Round) {
+    NeedsLabel.assign(G.Blocks.size(), 0);
+    walk();
+    bool Changed = false;
+    for (uint32_t Id : G.Order)
+      if (Sequenced[Id] && !NeedsLabel[Id] && !FallenInto[Id] && !Dead[Id]) {
+        Dead[Id] = 1;
+        Changed = true;
+      }
+    if (!Changed || Round == limits::kMaxUnreachedRounds)
+      break;
+  }
+  Dry = false;
+  Text.append("// 0x");
+  hex(F.Entry);
+  Text.push_back('\n');
+  Text.append(Name);
+  Text.push_back('(');
+  bool First = true;
+  auto Parameter = [&](uint32_t Cell) {
+    if (!First)
+      Text.append(", ");
+    First = false;
+    type(Registers.cellBytes(Cell));
+    Text.push_back(' ');
+    cellName(Cell);
+  };
+  // The argument cells it reads as passed, or passes on to a callee that
+  // does.
+  ArgumentShape Takes = Fl.parameters(G);
+  bool Variadic = false;
+  if (const CalleeFacts *Known =
+          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
+    Variadic = Known->Variadic;
+    Takes.Integers = std::max(Takes.Integers, Known->Arguments.Integers);
+    Takes.Floats = std::max(Takes.Floats, Known->Arguments.Floats);
+    Takes.ResultAddress |= Known->Arguments.ResultAddress;
+    // What its callers leave out is what the facts say: a cell it passes
+    // on to a callee that reads it is not left out.
+    Takes.Skipped = Known->Arguments.Skipped;
+  }
+  // The address its result goes to comes first.
+  if (Takes.ResultAddress)
+    Parameter(Registers.ResultAddress);
+  if (Variadic) {
+    // The cells it names, then the variable ones.
+    const CalleeFacts *Known = Fl.facts()->find(F.Entry, false);
+    for (unsigned I = 0; I < Known->Arguments.Integers; ++I)
+      Parameter(Registers.IntegerArguments[I]);
+    // Where words on the stack are named too, they come first.
+    if (Known->Arguments.Stack == 0)
+      Text.append(First ? "..." : ", ...");
+  } else {
+    for (unsigned I = 0; I < Takes.Integers; ++I)
+      if (!((Takes.Skipped >> I) & 1))
+        Parameter(Registers.IntegerArguments[I]);
+    for (unsigned I = 0; I < Takes.Floats; ++I)
+      Parameter(Registers.FloatArguments[I]);
+  }
+  // The words it is passed on the stack, each named as the slot it is
+  // read from: the first lies right above the address the call returns
+  // to.
+  if (const CalleeFacts *Known =
+          Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
+    const unsigned Word = Registers.AddressBytes;
+    for (unsigned K = 0; K < Known->Arguments.Stack; ++K) {
+      if (!First)
+        Text.append(", ");
+      First = false;
+      type(Word);
+      Text.push_back(' ');
+      slot(int64_t(K + 1) * Word);
+    }
+    if (Variadic && Known->Arguments.Stack != 0)
+      Text.append(", ...");
+  }
+  Text.append(")\n{\n");
+  const size_t BodyStart = Text.size();
+  if (Protected)
+    Text.append("    // Its stack protector is left out: the guard kept in "
+                "the frame and the\n    // check of it before returning.\n");
+  walk();
+  Text.append("}\n\n");
+  // The frame slots the text names, each declared with the width it is
+  // read and written at, lowest first, before the statements.
+  Declared.clear();
+  for (const auto &[Offset, Use] : SlotBytes)
+    if (Use.Named && Offset < 0)
+      Declared.emplace_back(Offset, Use.Widest);
+  if (Declared.empty())
+    return;
+  llvm::sort(Declared);
+  std::string Body = Text.substr(BodyStart);
+  Text.resize(BodyStart);
+  for (const auto &[Offset, Bytes] : Declared) {
+    Text.append("    ");
+    type(Bytes);
+    Text.push_back(' ');
+    slot(Offset);
+    Text.append(";\n");
+  }
+  Text.append(Body);
+}

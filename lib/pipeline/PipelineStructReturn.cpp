@@ -15,6 +15,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedReturnValue.h"
 #include "neverd/libc/LibCNames.h"
@@ -52,7 +53,9 @@ bool returnsStructFields(const MedFunc &Function,
     return {V.Kind, V.Id, V.SSAVer};
   };
   std::map<int, const MedBlock *> Blocks;
-  std::set<Key> Definitions, Unknown;
+  // EntryValues: the registers' values on entry, each seeded by a copy of
+  // itself.
+  std::set<Key> Definitions, Unknown, EntryValues;
   std::map<Key, std::vector<Key>> Users;
   llvm::SmallPtrSet<const MedOp *, 32> LowViews;
   for (const MedBlock &Block : Function.Blocks) {
@@ -63,6 +66,9 @@ bool returnsStructFields(const MedFunc &Function,
     for (const MedOp &Op : Block.Ops) {
       if (Op.Output.Size)
         Definitions.insert(Identity(Op.Output));
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Output == Op.Inputs[0])
+        EntryValues.insert(Identity(Op.Output));
       for (const MedVar &Output : Op.IntrinsicOutputs)
         Definitions.insert(Identity(Output));
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
@@ -197,10 +203,16 @@ bool returnsStructFields(const MedFunc &Function,
         // A synthetic low-byte view doesn't overwrite the full register.
         if (LowViews.contains(&Op))
           continue;
+        // A copy of the register's own value on entry passes it back; one
+        // of a value it took later, as copy propagation leaves where code
+        // kept the register across a call (`mov x21, x1; bl f; mov x1,
+        // x21`), writes it.
         const bool SelfCopy = Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
                               Op.Inputs[0].Kind == MedVar::Reg &&
                               Op.Inputs[0].RegOff == Out.RegOff &&
-                              Op.Inputs[0].Size == Out.Size;
+                              Op.Inputs[0].Size == Out.Size &&
+                              (EntryValues.count(Identity(Op.Inputs[0])) ||
+                               !Definitions.count(Identity(Op.Inputs[0])));
         if (SelfCopy)
           continue;
         if (Out.RegOff != Field.RegOff || Out.Size < Field.Size ||
@@ -234,6 +246,167 @@ bool returnsStructFields(const MedFunc &Function,
         SawReturn |= Op.Opcode == NdOp::RETURN;
   return SawReturn;
 }
+
+namespace {
+
+/// Under a convention whose calls return one register (Windows x64), a
+/// routine of the module returns an integer pair in RAX:RDX where a caller
+/// reads RDX as its direct call left it and every return of the routine
+/// writes both words (returnsStructFields, with no argument passed back
+/// counted): rustc's internal ABI returns a scalar pair so on Windows too.
+/// A routine nothing proves is left as the convention has it, its calls
+/// returning RAX alone, and so is Go code, whose results Go's internal ABI
+/// gives (materializeGoCallResults).  A routine whose returns take RDX from
+/// a call of a routine of the module makes that routine a candidate too.  A
+/// round after a proof first remodels the calls of the routines that return
+/// a pair (materializeKnownStructReturnCallSites), which may prove a routine
+/// returning what such a call gives, so the search repeats while it proves
+/// one or finds a candidate.
+void recoverSingleRegisterPairs(const BinaryImage &Img,
+                                PipelineResult &Result) {
+  const CallArgumentConvention *Convention =
+      callArgumentConvention(Img.Arch, Img.abiFormat());
+  const auto &TRI = getTargetRegInfo(Img.Arch);
+  if (Img.Arch != Arch::X64 || !Convention ||
+      !Convention->SingleRegisterReturns || !TRI.IntReturnReg2 ||
+      Img.ExceptionMetadata.GoModule)
+    return;
+  const std::vector<MedReturnReg> Pair = {
+      {TRI.IntReturnReg, TRI.PointerSize, false},
+      {TRI.IntReturnReg2, TRI.PointerSize, false}};
+  std::map<va_t, MedFunc *> ByEntry;
+  for (MedFunc &MF : Result.MedFuncs)
+    ByEntry.emplace(MF.Entry, &MF);
+  using Key = std::tuple<MedVar::VarKind, int, int>;
+  const auto Identity = [](const MedVar &V) -> Key {
+    return {V.Kind, V.Id, V.SSAVer};
+  };
+  // The routines a caller reads RDX after a direct call of, as the call
+  // left it; remodeling calls adds none.
+  std::set<va_t> Read;
+  for (const MedFunc &Caller : Result.MedFuncs) {
+    // The direct calls of the module's routines that still return one
+    // register, by call site.
+    std::map<uint32_t, va_t> Targets;
+    for (const MedBlock &Block : Caller.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
+            Op.Inputs[0].isConst() && Op.Output.Kind == MedVar::Reg &&
+            !Op.SourceCallHint && ByEntry.count(Op.Inputs[0].ConstVal))
+          Targets.emplace(Op.CallSiteId, Op.Inputs[0].ConstVal);
+    if (Targets.empty())
+      continue;
+    // The values an operation reads, directly or through PHIs.
+    std::set<Key> Used;
+    std::map<Key, std::vector<Key>> PhiUsers;
+    for (const MedBlock &Block : Caller.Blocks) {
+      for (const PhiNode &Phi : Block.Phis)
+        for (const auto &[Pred, Arg] : Phi.Args)
+          PhiUsers[Identity(Arg)].push_back(Identity(Phi.Output));
+      for (const MedOp &Op : Block.Ops)
+        for (unsigned I = 0; I != Op.NumInputs; ++I)
+          Used.insert(Identity(Op.Inputs[I]));
+    }
+    const auto IsRead = [&](const Key &Start) {
+      std::vector<Key> Work{Start};
+      std::set<Key> Seen;
+      while (!Work.empty()) {
+        const Key Value = Work.back();
+        Work.pop_back();
+        if (!Seen.insert(Value).second)
+          continue;
+        if (Used.count(Value))
+          return true;
+        if (const auto It = PhiUsers.find(Value); It != PhiUsers.end())
+          Work.insert(Work.end(), It->second.begin(), It->second.end());
+      }
+      return false;
+    };
+    for (const MedCallClobber &Clobber : Caller.CallClobbers)
+      if (Clobber.Value.Kind == MedVar::Reg &&
+          Clobber.Value.RegOff == TRI.IntReturnReg2)
+        if (const auto Target = Targets.find(Clobber.CallSiteId);
+            Target != Targets.end() && IsRead(Identity(Clobber.Value)))
+          Read.insert(Target->second);
+  }
+  if (Read.empty())
+    return;
+  // The routines whose calls give \p MF's returns their RDX: the calls the
+  // walk back from each return meets before any write of RDX.
+  const auto ReturnedCallees = [&](const MedFunc &MF) {
+    std::set<va_t> Callees;
+    std::map<int, const MedBlock *> Blocks;
+    for (const MedBlock &Block : MF.Blocks)
+      Blocks.emplace(Block.Id, &Block);
+    std::vector<std::pair<const MedBlock *, size_t>> Work;
+    for (const MedBlock &Block : MF.Blocks)
+      for (size_t I = 0; I < Block.Ops.size(); ++I)
+        if (Block.Ops[I].Opcode == NdOp::RETURN)
+          Work.emplace_back(&Block, I);
+    std::set<int> Seen;
+    while (!Work.empty()) {
+      const auto [Block, Before] = Work.back();
+      Work.pop_back();
+      bool Ended = false;
+      for (size_t I = Before; I-- > 0 && !Ended;) {
+        const MedOp &Op = Block->Ops[I];
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+          if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
+              Op.Inputs[0].isConst() && ByEntry.count(Op.Inputs[0].ConstVal))
+            Callees.insert(Op.Inputs[0].ConstVal);
+          Ended = true;
+        } else if (Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
+                   Op.Output.RegOff < TRI.IntReturnReg2 + TRI.PointerSize &&
+                   TRI.IntReturnReg2 < Op.Output.RegOff + Op.Output.Size) {
+          Ended = true;
+        }
+      }
+      if (Ended)
+        continue;
+      for (const int Pred : Block->Preds)
+        if (const auto It = Blocks.find(Pred);
+            It != Blocks.end() && Seen.insert(Pred).second)
+          Work.emplace_back(It->second, It->second->Ops.size());
+    }
+    return Callees;
+  };
+  // Each candidate is tried when it joins and again once a routine whose
+  // call gives it RDX is proven, which remodels that call.
+  std::set<va_t> Try = Read;
+  std::map<va_t, std::set<va_t>> Waiting;
+  bool Pending = llvm::any_of(Result.MedFuncs, [](const MedFunc &MF) {
+    return MF.MultiReturn.size() >= 2;
+  });
+  for (int Round = 0;
+       Round < limits::pipeline::kSingleRegisterPairRoundLimit && !Try.empty();
+       ++Round) {
+    if (Pending)
+      materializeKnownStructReturnCallSites(Img, Result);
+    std::set<va_t> Next;
+    Pending = false;
+    for (const va_t Entry : Try) {
+      MedFunc &MF = *ByEntry.at(Entry);
+      if (!MF.MultiReturn.empty() || MF.SourceParametersBound)
+        continue;
+      if (returnsStructFields(MF, Pair, Img.Arch, Img.abiFormat(),
+                              /*PreservedArguments=*/false)) {
+        MF.MultiReturn = Pair;
+        Pending = true;
+        if (const auto It = Waiting.find(Entry); It != Waiting.end())
+          Next.insert(It->second.begin(), It->second.end());
+        continue;
+      }
+      for (const va_t Callee : ReturnedCallees(MF)) {
+        Waiting[Callee].insert(Entry);
+        if (Read.insert(Callee).second)
+          Next.insert(Callee);
+      }
+    }
+    Try = std::move(Next);
+  }
+}
+
+} // namespace
 
 // A small struct returned by value across multiple registers (x86-64 SysV
 // eightbytes / AArch64 HFA): the caller-side remodel (modelCallStructReturn,
@@ -290,6 +463,7 @@ void recoverStructReturnFromCallers(const BinaryImage &Img,
           MF.MultiReturn = {{TRI.IntReturnReg, TRI.PointerSize, false},
                             {TRI.IntReturnReg2, TRI.PointerSize, false}};
   }
+  recoverSingleRegisterPairs(Img, Result);
 }
 
 bool forwardsRegisterResults(const MedOp &Call, const MedOp &Return) {
@@ -932,6 +1106,7 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
     for (va_t Target : ConflictingCallerShapes)
       CallerHFAShapes.erase(Target);
 
+    bool Proved = false;
     for (auto &MF : Result.MedFuncs) {
       if (!MF.MultiReturn.empty())
         continue;
@@ -940,6 +1115,7 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
           returnsStructFields(MF, Shape->second, Img.Arch, Img.abiFormat(),
                               FirstWordObserved.count(MF.Entry) != 0)) {
         MF.MultiReturn = Shape->second;
+        Proved = true;
         continue;
       }
       if (Evidence == StructReturnEvidence::Callers)
@@ -1083,6 +1259,34 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
       if (AnyInt && AnyFP)
         continue; // AArch64 never mixes GP and FP fields in a register return
       MF.MultiReturn = std::move(Fields);
+      Proved = true;
+    }
+
+    // A routine whose returns pass on what a call returned in a record, as
+    // a Rust function returns the slice its allocator's call gave, proves
+    // its own fields only once that call returns the record: a call's
+    // implicit clobber is no field.  Each round after a proof remodels the
+    // calls of the routines proven so far
+    // (materializeKnownStructReturnCallSites) and tries again the shapes
+    // their callers read that no proof took yet.
+    for (int Round = 0;
+         Proved && Round < limits::pipeline::kStructReturnFromBodyRoundLimit;
+         ++Round) {
+      Proved = false;
+      if (llvm::none_of(Result.MedFuncs, [&](const MedFunc &MF) {
+            return MF.MultiReturn.empty() && CallerHFAShapes.count(MF.Entry);
+          }))
+        break;
+      materializeKnownStructReturnCallSites(Img, Result);
+      for (auto &MF : Result.MedFuncs)
+        if (MF.MultiReturn.empty())
+          if (const auto Shape = CallerHFAShapes.find(MF.Entry);
+              Shape != CallerHFAShapes.end() &&
+              returnsStructFields(MF, Shape->second, Img.Arch, Img.abiFormat(),
+                                  FirstWordObserved.count(MF.Entry) != 0)) {
+            MF.MultiReturn = Shape->second;
+            Proved = true;
+          }
     }
   }
 }
