@@ -197,6 +197,23 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     }
     return Builder.CreateBitCast(Result, sizeToType(Op.Output.Size));
   }
+  if (IC == I::PPCFAdd || IC == I::PPCFMul) {
+    if (!isPowerPC(TargetArch) || isPowerPC64(TargetArch) || PortableBody ||
+        Op.NumInputs != 3 || Op.Output.Size != 8 || Op.Inputs[1].Size != 8 ||
+        Op.Inputs[2].Size != 8)
+      return refuseUnhandled();
+    auto *Double = Builder.getDoubleTy();
+    auto *Type = llvm::FunctionType::get(Double, {Double, Double}, false);
+    auto *Asm = llvm::InlineAsm::get(Type, IC == I::PPCFAdd ? "fadd $0,$1,$2"
+                                                           : "fmul $0,$1,$2",
+                                     "=d,d,d", true);
+    // The native operation reads FPSCR rounding and updates its exception and
+    // result fields even if the FPR destination is dead.
+    auto *Call = Builder.CreateCall(
+        Asm, {Builder.CreateBitCast(getVar(Op.Inputs[1], Builder), Double),
+              Builder.CreateBitCast(getVar(Op.Inputs[2], Builder), Double)});
+    return Builder.CreateBitCast(Call, Builder.getInt64Ty());
+  }
   if (IC == I::RISCVFloating || IC == I::RISCVFPControl) {
     const unsigned XLen = getTargetRegInfo(TargetArch).PointerSize;
     if (!isRISCV(TargetArch) || PortableBody || Op.NumInputs < 2 ||

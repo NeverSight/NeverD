@@ -30,7 +30,8 @@ bool hasMIPSSourceReturnTargets(
     const LowFunc &Low, const MedFunc &Function, Arch Target,
     BinaryFormat Format, unsigned SourceResultOperands = 0,
     llvm::ArrayRef<uint32_t> StaticAllocatorCalls = {},
-    bool *UsedAllocator = nullptr, bool *PrivateStores = nullptr);
+    bool *UsedAllocator = nullptr, bool *PrivateStores = nullptr,
+    llvm::ArrayRef<uint64_t> SavedFPRs = {});
 
 } // namespace neverd
 

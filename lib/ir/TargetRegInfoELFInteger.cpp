@@ -14,6 +14,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
+#include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 
 #include <array>
@@ -34,6 +35,9 @@ using integerreg::riscv::fpr;
 constexpr std::array RVFPArgs = {fpr(10), fpr(11), fpr(12), fpr(13),
                                  fpr(14), fpr(15), fpr(16), fpr(17)};
 constexpr auto PPCArgs = registers<3, 8>();
+constexpr std::array PPCFPArgs = {ppc::fpr(1), ppc::fpr(2), ppc::fpr(3),
+                                  ppc::fpr(4), ppc::fpr(5), ppc::fpr(6),
+                                  ppc::fpr(7), ppc::fpr(8)};
 // gp and tp are fixed throughout ordinary psABI calls.
 constexpr uint64_t RVSaved[] = {gpr(3),  gpr(4),  gpr(8),  gpr(9),  gpr(18),
                                 gpr(19), gpr(20), gpr(21), gpr(22), gpr(23),
@@ -68,6 +72,13 @@ const char *rvName(uint64_t Off, uint16_t) {
 const char *ppcName(uint64_t Off, uint16_t) {
   using integerreg::PC;
   using namespace integerreg::ppc;
+  if (ppc::isFPR(Off)) {
+    static constexpr const char *Names[] = {
+#define NEVERD_PPC_VMX_REGISTER(Index) "f" #Index,
+#include "neverd/lift/PowerPC/PowerPCVMXRegisters.def"
+    };
+    return Names[(Off - ppc::fpr(0)) / 8];
+  }
   if (Off == PC)
     return "pc";
   if (Off == LR)
@@ -129,9 +140,12 @@ TargetRegInfo integerInfo(Arch A) {
     const llvm::ArrayRef<uint64_t> Vectors(PPCVectors);
     Info.VecRegBase = ppc::vr(0);
     Info.VecRegCount = Vectors.size();
-    Info.FPABIRegWidth = Info.VecRegStride = ppc::VectorBytes;
-    Info.FPParamRegs =
+    Info.VecRegWidth = Info.VecRegStride = ppc::VectorBytes;
+    Info.VectorParamRegs =
         Vectors.slice(ppc::FirstVectorArgument, ppc::VectorArgumentCount);
+    Info.FPABIRegWidth = isPowerPC64(A) ? ppc::VectorBytes : 8;
+    Info.FPParamRegs = isPowerPC64(A) ? Info.VectorParamRegs
+                                       : llvm::ArrayRef<uint64_t>(PPCFPArgs);
     Info.FPReturnRegs = Info.FPParamRegs.take_front(1);
     Info.FPReturnReg = Info.FPReturnRegs.front();
     Info.CallStackArgumentBase =

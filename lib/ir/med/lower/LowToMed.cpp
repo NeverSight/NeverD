@@ -1010,12 +1010,13 @@ MedFunc LowToMedConverter::convertFunction(
       Image->MIPS && Image->MIPS->HasMIPS16 &&
       Image->instructionModeAt(Low.Entry) == InstructionMode::MIPS16;
   std::optional<std::map<SourceCallOccurrenceKey, va_t>> ScalarCallTargets;
+  std::vector<uint64_t> SavedMIPSFPRs;
   if (isMIPS(TheArch))
     requireMIPSSourceVectors(
         Low, TheArch, Image, CallEntryFloatingArguments,
         SourceCallHintsEnabled ? SourceCallSiteHints : nullptr,
         &ScalarCallTargets,
-        SourceCallHintsEnabled ? SourceCalleeTypeHints : nullptr);
+        SourceCallHintsEnabled ? SourceCalleeTypeHints : nullptr, &SavedMIPSFPRs);
   const bool QualifyMIPSReturns =
       isMIPS(TheArch) &&
       (Image
@@ -2415,6 +2416,12 @@ MedFunc LowToMedConverter::convertFunction(
       PPC64Calls =
           preparePPC64LinkageCalls(Func, *Image, TOC, SP, R12, NextVarId);
     }
+    if (!SavedMIPSFPRs.empty())
+      for (auto &Block : Func.Blocks)
+        for (auto &Op : Block.Ops)
+          if (Op.Opcode == NdOp::RETURN)
+            for (uint64_t Reg : SavedMIPSFPRs)
+              Op.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
     buildSsa(Func, Low);
     if (PPC32PIC)
       recoverPPC32PICAddresses(Func, *Image, PPC32Calls);
@@ -2462,12 +2469,23 @@ MedFunc LowToMedConverter::convertFunction(
           }
         }
       }
+      bool PrivateSaves = false;
       MIPSReturnsQualified = hasMIPSSourceReturnTargets(
           Low, Func, TheArch, Fmt, ResultInputs, StaticAllocatorCalls,
           &Func.UsesStaticAllocatorBinding,
-          StaticAllocatorSlots && AllStaticCallsBound
-              ? &Func.PreservesStaticAllocationBindings
-              : nullptr);
+          !SavedMIPSFPRs.empty() || (StaticAllocatorSlots && AllStaticCallsBound)
+              ? &PrivateSaves
+              : nullptr, SavedMIPSFPRs);
+      if (StaticAllocatorSlots && AllStaticCallsBound)
+        Func.PreservesStaticAllocationBindings = PrivateSaves;
+      if (!SavedMIPSFPRs.empty()) {
+        if (!PrivateSaves || !MIPSReturnsQualified)
+          throw LowToMedConversionError("MIPS n32 saved FPR restoration is not proven");
+        for (auto &Block : Func.Blocks)
+          for (auto &Op : Block.Ops)
+            if (Op.Opcode == NdOp::RETURN)
+              Op.NumInputs -= SavedMIPSFPRs.size();
+      }
       if (!MIPSReturnsQualified)
         throw LowToMedConversionError("MIPS source return target is not proven "
                                       "to preserve the incoming link and mode");

@@ -19,6 +19,7 @@
 #include "neverd/ir/intrinsics/IntegerMemory.h"
 #include "neverd/ir/intrinsics/PowerPC/PowerPCDivision.h"
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
+#include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -371,6 +372,30 @@ bool integer(State &S, Arch A, uint32_t W) {
   const uint64_t SI = llvm::SignExtend64<16>(W & 0xffff);
   NdVar X = S.reg(RA), Y = S.reg(RB), Src = S.reg(T);
   NdVar Base = RA ? X : S.imm(0);
+  if (!Wide && Op == 63 && !Rc) {
+    const NdVar Dest = NdVar::reg(fpr(T), 8);
+    const NdVar Left = NdVar::reg(fpr(RA), 8);
+    const NdVar Right = NdVar::reg(fpr(RB), 8);
+    const unsigned FRC = (W >> 6) & 31;
+    if (XO == 21) // fadd uses FRB and reserves FRC.
+      S.emitIntrinsic(Intrinsic::PPCFAdd, Dest, {Left, Right});
+    else if ((XO & 31) == 25 && !RB) // fmul uses FRC and reserves FRB.
+      S.emitIntrinsic(Intrinsic::PPCFMul, Dest, {Left, NdVar::reg(fpr(FRC), 8)});
+    else if (XO == 72 && !RA)
+      S.emit(NdOp::COPY, Dest, {Right});
+    else
+      return false;
+    return true;
+  }
+  if (!Wide && (Op == 50 || Op == 54)) { // lfd, stfd
+    const auto EA = SI ? S.op(NdOp::INT_ADD, Base, S.imm(SI)) : Base;
+    const NdVar FPR = NdVar::reg(fpr(T), 8);
+    if (Op == 50)
+      S.emit(NdOp::LOAD, FPR, {EA});
+    else
+      S.emit(NdOp::STORE, {}, {EA, FPR});
+    return true;
+  }
   if (auto Flow = branch(A, W, S.Addr); Flow.Opcode != NdOp::NOP) {
     if (Flow.Opcode == NdOp::COPY) {
       if (Op == opcode::BC && !(T & branch_option::IgnoreCTR))

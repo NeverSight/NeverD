@@ -114,6 +114,8 @@ struct TargetRegInfo {
   llvm::ArrayRef<uint64_t> IntParamRegs;
   llvm::ArrayRef<uint64_t> Win64ParamRegs;
   llvm::ArrayRef<uint64_t> FPParamRegs;
+  /// A distinct vector argument bank, as on classic PowerPC.
+  llvm::ArrayRef<uint64_t> VectorParamRegs;
 
   uint64_t IntReturnReg = 0;
   uint64_t IntReturnReg2 = 0;
@@ -388,6 +390,9 @@ struct TargetRegInfo {
     for (uint64_t Reg : Registers)
       if (Reg == RegOff)
         return true;
+    for (uint64_t Reg : VectorParamRegs)
+      if (Reg == RegOff)
+        return true;
     if (TheArch == Arch::ARM && VecRegStride == 8 && !Registers.empty())
       return RegOff >= VecRegBase &&
              RegOff < VecRegBase + 4 * (2 * Registers.size()) &&
@@ -412,7 +417,9 @@ struct TargetRegInfo {
   /// Register offset the LLVM emitter treats as carrying a floating-point
   /// return value: FPReturnReg on x86 (XMM0), but the integer return register
   /// on ARM/AArch64 where the lifter models the FP return there.
-  uint64_t fpReturnModelReg() const {
+  uint64_t fpReturnModelReg(bool Vector = false) const {
+    if (Vector && !VectorParamRegs.empty())
+      return VectorParamRegs.front();
     return ModelsFPReturnInIntReg ? IntReturnReg : FPReturnReg;
   }
 

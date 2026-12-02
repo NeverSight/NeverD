@@ -71,7 +71,8 @@ void requireMIPSSourceVectors(
     const std::map<va_t, FloatingCallArguments> *Calls,
     const std::map<SourceCallOccurrenceKey, SourceCallTypeHint> *Sites,
     std::optional<std::map<SourceCallOccurrenceKey, va_t>> *ConstantTargets,
-    const std::map<va_t, SourceFunctionTypeHint> *Callees) {
+    const std::map<va_t, SourceFunctionTypeHint> *Callees,
+    std::vector<uint64_t> *SavedFPRsToProve) {
   const auto IsVector = [](const NdVar &V) {
     return V.isReg() && mipsreg::isVector(V.Offset);
   };
@@ -181,6 +182,15 @@ void requireMIPSSourceVectors(
   const bool FP32 =
       Image && Image->MIPS && Image->MIPS->hasScalarFP32ABI(Target);
   const bool Scalar = FP64 || FP32;
+  const auto &TRI = getTargetRegInfo(Target);
+  const auto RequireRestore = [&](const NdVar &V) {
+    if (!SavedFPRsToProve || !isMIPSN32(Target) || !FP64 || V.Size != 8 ||
+        !TRI.isCallPreserved(V.Offset, V.Size))
+      return false;
+    if (!llvm::is_contained(*SavedFPRsToProve, V.Offset))
+      SavedFPRsToProve->push_back(V.Offset);
+    return true;
+  };
   if (Image && !Scalar)
     throw LowToMedConversionError(
         "MIPS FP/vector source requires an explicit scalar FP profile");
@@ -261,14 +271,20 @@ void requireMIPSSourceVectors(
         if ((T.Kills & Read).any())
           throw LowToMedConversionError(
               "MSA source observes a partial vector definition");
+        // Only the entry spill may consume an opaque caller value. Arithmetic
+        // still needs a definition in this function. SSA checks the private
+        // frame and the exact value restored at every original return.
+        if (I == 0 && Op.Opcode == NdOp::STORE && J == 1 &&
+            (T.Defines & Read).none() && RequireRestore(Op.Inputs[J]))
+          continue;
         T.Needs |= Read & ~T.Defines;
       }
       if (!IsVector(Op.Output))
         continue;
       const auto R = Index(Op.Output);
       // n64 preserves F24–F31. o32 FP64 preserves F20,F22,...,F30.
-      if ((!isMIPS64(Target) && !FP64 && R >= 20) ||
-          getTargetRegInfo(Target).isCallPreserved(mipsreg::w(R), 8))
+      if (((!isMIPS64(Target) && !FP64 && R >= 20) ||
+           TRI.isCallPreserved(mipsreg::w(R), 8)) && !RequireRestore(Op.Output))
         throw LowToMedConversionError(
             "MSA source saved FPR restoration is not qualified");
       const auto Whole =
@@ -715,8 +731,8 @@ void discardUnobservedMIPSFPUpperBits(
   if (!CompleteCalls)
     return;
   // Partial-preservation records have implicit uses outside Ops. MIPS
-  // currently refuses saved FPR writes at source admission; retain the
-  // conservative result if such a record nevertheless reaches this pass.
+  // n32 restores only the scalar prefix. Retain the conservative result when
+  // that implicit dependency is present.
   for (const auto &Clobber : Function.CallClobbers)
     if (Clobber.PreservedPrefixSize)
       return;

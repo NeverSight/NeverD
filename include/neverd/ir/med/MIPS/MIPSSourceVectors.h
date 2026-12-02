@@ -39,7 +39,8 @@ void requireMIPSSourceVectors(
         nullptr,
     std::optional<std::map<SourceCallOccurrenceKey, va_t>> *ConstantTargets =
         nullptr,
-    const std::map<va_t, SourceFunctionTypeHint> *Callees = nullptr);
+    const std::map<va_t, SourceFunctionTypeHint> *Callees = nullptr,
+    std::vector<uint64_t> *SavedFPRsToProve = nullptr);
 
 /// After physical byte qualification, project FR=0 word FPRs into the paired
 /// eight-byte ABI carriers before SSA. Preserve unbound bytes as unpredictable.

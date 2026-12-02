@@ -239,7 +239,8 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
                                 Med.ReturnsVectorRegister) &&
                                TRI.hasFPReturnReg() && !Med.FPReturnViaX87;
   const uint64_t ReturnReg =
-      UsesFPReturnReg ? TRI.FPReturnReg : TRI.IntReturnReg;
+      UsesFPReturnReg && Med.ReturnsVectorRegister ? TRI.fpReturnModelReg(true)
+      : UsesFPReturnReg ? TRI.FPReturnReg : TRI.IntReturnReg;
   const bool ExplicitABI =
       Med.SourceTypeHint && Med.SourceTypeHint->HasExplicitABI;
   // Whether op \p Op leaves the \p Size bytes at \p RegOff as they were: it

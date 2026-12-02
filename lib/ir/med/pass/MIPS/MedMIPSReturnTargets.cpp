@@ -178,7 +178,8 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
                                 Arch Target, BinaryFormat Format,
                                 unsigned SourceResultOperands,
                                 llvm::ArrayRef<uint32_t> StaticAllocatorCalls,
-                                bool *UsedAllocator, bool *PrivateStores) {
+                                bool *UsedAllocator, bool *PrivateStores,
+                                llvm::ArrayRef<uint64_t> SavedFPRs) {
   if (auto Error = validateLowInstructionBoundaries(
           Low, LowInstructionBoundaryRequirement::Required)) {
     llvm::consumeError(std::move(Error));
@@ -770,6 +771,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
     return *UnexposedFrame;
   };
   const uint16_t LinkBytes = isMIPS64(Target) ? 8 : 4;
+  uint64_t EntryRegister = mipsreg::RA;
   std::function<bool(const MedVar &)> Prove = [&](const MedVar &Value) {
     if (!Remaining || Value.isConst() || Value.Size != LinkBytes ||
         Active.size() >= limits::ir::kMIPSReturnIdentityDepth)
@@ -783,7 +785,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
     const auto Definition = Definitions.find(Value);
     bool Valid = false;
     if (!Definition.Ambiguous && Value.Kind == MedVar::Reg &&
-        Value.RegOff == mipsreg::RA &&
+        Value.RegOff == EntryRegister &&
         safety::detail::isAuthenticatedEntryRegisterLiveIn(Function, Value)) {
       Valid = true;
     } else if (!Definition.Ambiguous && Definition.Phi &&
@@ -865,12 +867,13 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
         const Site Origin{Op.Addr, Op.OriginSeq};
         if (const auto Tail = TailReturns.find(Origin);
             Tail != TailReturns.end()) {
-          if (!QualifiedTails.erase(Tail->second))
+          if (!SavedFPRs.empty() || !QualifiedTails.erase(Tail->second))
             return false;
           TailReturns.erase(Tail);
           continue;
         }
-        if (!Required.erase(Origin) || Op.NumInputs != SourceResultOperands + 1)
+        if (!Required.erase(Origin) ||
+            Op.NumInputs != SourceResultOperands + 1 + SavedFPRs.size())
           return false;
         const auto &Link = Op.Inputs[SourceResultOperands];
         const auto RecordFrame = [&] {
@@ -888,6 +891,16 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
                                        : Prove(Link) || RecordFrame();
         if (!LinkPreserved)
           return false;
+        for (size_t I = 0; I < SavedFPRs.size(); ++I) {
+          EntryRegister = SavedFPRs[I];
+          Results.clear();
+          if (!Prove(Op.Inputs[SourceResultOperands + 1 + I]))
+            return false;
+        }
+        if (!SavedFPRs.empty()) {
+          EntryRegister = mipsreg::RA;
+          Results.clear();
+        }
       }
   return Required.empty() && TailReturns.empty() && QualifiedTails.empty();
 }
