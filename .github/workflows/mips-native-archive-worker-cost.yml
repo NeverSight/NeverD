@@ -1,0 +1,93 @@
+name: MIPS archive linker worker cost
+on:
+  push:
+    branches: [codex/mips-native-archive-worker-cost]
+    paths:
+      - .github/scripts/mips-archive-cost/**
+      - .github/workflows/mips-native-archive-worker-cost.yml
+permissions:
+  contents: read
+env:
+  LLVM_REV: 57cbd6a13f0d5a926416ad79ba38318bc2498637
+  SCCACHE_GHA_ENABLED: 'true'
+jobs:
+  compare:
+    name: Link complete MIPS archive fixtures (${{ matrix.host }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: Linux, runner: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
+          - {host: Windows, runner: windows-latest, cc: clang-cl, cxx: clang-cl}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/mips-archive-cost
+            scripts/ci
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/llvm-project
+          ref: ${{ env.LLVM_REV }}
+          path: fork
+          persist-credentials: false
+          sparse-checkout: |
+            cmake
+            llvm
+            lld
+            third-party
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build clang-18 lld-18 qemu-user
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+      - name: Build the native Release LLD from the published fork revision
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          set -euo pipefail
+          test "$(git -C fork rev-parse HEAD)" = "$LLVM_REV"
+          git -C fork remote set-url origin https://github.com/NeverSight/llvm-project
+          args=()
+          if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DLLVM_USE_LINKER=lld); fi
+          cmake -S fork/llvm -B linker -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=Mips \
+            -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ASSERTIONS=ON \
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+            -DLLVM_PARALLEL_LINK_JOBS=1 "${args[@]}"
+          cmake --build linker --parallel 4 --target lld
+      - name: Compare worker settings on identical MIPS objects and archives
+        run: |
+          set -euo pipefail
+          mkdir results
+          suffix=
+          args=()
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; else args+=(--run-qemu); fi
+          python .github/scripts/mips-archive-cost/measure.py --lld "linker/bin/ld.lld$suffix" \
+            --output results/summary.json "${args[@]}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mips-archive-link-cost-${{ runner.os }}
+          path: results/*.json
+          if-no-files-found: error
