@@ -163,6 +163,11 @@ add_neverd_unittest(NeverDLowScalarConstantTests
   LINK_COMPONENTS IRLow Lift
 )
 
+add_neverd_unittest(NeverDLowRunTimeBytesTests
+  core/LowRunTimeBytesTests.cpp
+  LINK_COMPONENTS IRLow
+)
+
 add_neverd_unittest(NeverDCallStackRangeTests
   core/CallStackRangeTests.cpp
   LINK_COMPONENTS IRLow Lift

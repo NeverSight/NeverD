@@ -6342,8 +6342,9 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
   // compiler sets each argument on every way to its call.  both(flag, x)
   // computes RDI on each side, and forward(a, x) leaves its own RDI on one,
   // so each of their calls passes RDI.  cross(flag, x) sets RDI on each side
-  // and RSI on one only, as two cross-jumped calls of different arity do: the
-  // call keeps RSI.
+  // and RSI on one only, as two cross-jumped calls of a variadic routine of
+  // different arity do, each loading its count of vector registers into AL:
+  // the call keeps RSI.
   constexpr va_t Pick = Text, Both = Text + 0x40, Forward = Text + 0x80;
   constexpr va_t Cross = Text + 0xC0;
   constexpr va_t FlagStub = Text + 0x100, OtherStub = Text + 0x108;
@@ -6383,14 +6384,16 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
   Join(F, Forward);
   put(Code, Forward, F);
   std::vector<uint8_t> C = {0x53, 0x48, 0x89, 0xF3, 0x85,
-                            0xFF, 0x74, 0x0C,             // je other
+                            0xFF, 0x74, 0x0E,             // je other
                             0xBE, 0x07, 0x00, 0x00, 0x00, // mov esi, 7
                             0xBF, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
-                            0xEB, 0x0A,                   // jmp join
+                            0x31, 0xC0,                   // xor eax, eax
+                            0xEB, 0x0C,                   // jmp join
                             0xE8};                        // other: call other
-  for (uint8_t B : rel32(Cross + 0x19, OtherStub))
+  for (uint8_t B : rel32(Cross + 0x1B, OtherStub))
     C.push_back(B);
-  C.insert(C.end(), {0xBF, 0x02, 0x00, 0x00, 0x00}); // mov edi, 2
+  C.insert(C.end(), {0x31, 0xC0,                     // xor eax, eax
+                     0xBF, 0x02, 0x00, 0x00, 0x00}); // mov edi, 2
   Join(C, Cross);
   put(Code, Cross, C);
   const BinaryImage Img = makeImportImage(
@@ -6473,18 +6476,20 @@ TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {
 TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
   // Each function sets RSI on one way and calls another import on the
   // other, then calls an import nothing describes with RDI set.  fixed()
-  // loads EAX from memory before that call, so no way loads AL with a count
-  // of vector registers: the callee is of fixed arity, which a compiler
-  // passes each of its arguments on every way, and RSI is none.  cross()
-  // loads a different count on each way, as two cross-jumped calls of a
-  // variadic routine do; zero() enters the call on one way by the edge a
-  // test proves EAX zero, which GCC passes as the count, and with a load in
-  // it on the other; entry() leaves on one way the AL it was entered with.
-  // Each of their calls keeps RSI.
+  // loads EAX from memory before that call, and mixed() loads 1 into it on
+  // the first way and leaves the other import's result on the second: some
+  // way leaves in AL a value no compiler knew, so no count of vector
+  // registers, and the callee is of fixed arity, which a compiler passes
+  // each of its arguments on every way: RSI is none.  cross() loads a
+  // different count on each way, as two cross-jumped calls of a variadic
+  // routine do; zero() enters the call on each way by the edge a test
+  // proves EAX zero, which GCC passes as the count; entry() leaves on one
+  // way the AL it was entered with and loads zero on the other.  Each of
+  // their calls keeps RSI.
   constexpr va_t Fixed = Text, Cross = Text + 0x40, Zero = Text + 0x80;
-  constexpr va_t Entry = Text + 0xC0;
-  constexpr va_t TargetStub = Text + 0x100, OtherStub = Text + 0x108;
-  std::vector<uint8_t> Code(0x120, 0xCC);
+  constexpr va_t Entry = Text + 0xC0, Mixed = Text + 0x100;
+  constexpr va_t TargetStub = Text + 0x140, OtherStub = Text + 0x148;
+  std::vector<uint8_t> Code(0x160, 0xCC);
   // push rbx; mov rbx, rdi; test esi, esi; je other (+Skip).
   const auto Prologue = [](uint8_t Skip) {
     return std::vector<uint8_t>{0x53, 0x48, 0x89, 0xFB, 0x85, 0xF6, 0x74, Skip};
@@ -6515,30 +6520,42 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
   C.insert(C.end(), {0x31, 0xC0});
   Finish(C, Cross);
   put(Code, Cross, C);
-  // mov esi, 7; mov eax, [rbx+0x10]; test eax, eax; je call; done: xor
-  // eax, eax; pop rbx; ret; other: call other; mov eax, [rbx+0x18]; call:
-  // the call.  The way that sets RSI enters it with EAX tested zero.
+  // mov esi, 7; mov eax, 1; jmp join; other: call other.
+  std::vector<uint8_t> M = Prologue(0x0C);
+  M.insert(M.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00,
+                     0xEB, 0x05});
+  Call(M, Mixed, OtherStub);
+  Finish(M, Mixed);
+  put(Code, Mixed, M);
+  // mov esi, 7; mov eax, [rbx+0x10]; test eax, eax; je call; xor eax, eax;
+  // pop rbx; ret; other: call other; test eax, eax; je call; xor eax, eax;
+  // pop rbx; ret; call: the call.
   std::vector<uint8_t> Z = Prologue(0x10);
   Z.insert(Z.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0x8B, 0x43, 0x10, 0x85, 0xC0,
-                     0x74, 0x0C, 0x31, 0xC0, 0x5B, 0xC3});
+                     0x74, 0x11, 0x31, 0xC0, 0x5B, 0xC3});
   Call(Z, Zero, OtherStub);
-  Z.insert(Z.end(), {0x8B, 0x43, 0x18});
+  Z.insert(Z.end(), {0x85, 0xC0, 0x74, 0x04, 0x31, 0xC0, 0x5B, 0xC3});
   Finish(Z, Zero);
   put(Code, Zero, Z);
+  // mov esi, 7; jmp join; other: call other; xor eax, eax.
   std::vector<uint8_t> E = Prologue(0x07);
-  E.insert(E.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xEB, 0x05});
+  E.insert(E.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xEB, 0x07});
   Call(E, Entry, OtherStub);
+  E.insert(E.end(), {0x31, 0xC0});
   Finish(E, Entry);
   put(Code, Entry, E);
-  const BinaryImage Img = makeImportImage(
-      std::move(Code),
-      {{Fixed, "fixed"}, {Cross, "cross"}, {Zero, "zero"}, {Entry, "entry"}},
-      {{TargetStub, "neverd_target_import"},
-       {OtherStub, "neverd_other_import"}});
+  const BinaryImage Img = makeImportImage(std::move(Code),
+                                          {{Fixed, "fixed"},
+                                           {Cross, "cross"},
+                                           {Zero, "zero"},
+                                           {Entry, "entry"},
+                                           {Mixed, "mixed"}},
+                                          {{TargetStub, "neverd_target_import"},
+                                           {OtherStub, "neverd_other_import"}});
   // The stub's jump through its slot is an indirect call, which makes the
   // run recover its calls' arguments as a run of the whole image does.
   const std::string Source =
-      liftEntries(Img, {Fixed, Cross, Zero, Entry, TargetStub});
+      liftEntries(Img, {Fixed, Cross, Zero, Entry, Mixed, TargetStub});
   // The arguments of the call of the target in \p Name's body.
   const auto Arguments = [&](const char *Name) -> int {
     const std::string Body = body(Source, Name);
@@ -6557,9 +6574,12 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
     }
     return -1;
   };
-  EXPECT_EQ(Arguments("fixed"), 1) << Source;
-  EXPECT_EQ(body(Source, "fixed").find("__builtin_trap"), std::string::npos)
-      << Source;
+  for (const char *Name : {"fixed", "mixed"}) {
+    EXPECT_EQ(Arguments(Name), 1) << Name << "\n" << Source;
+    EXPECT_EQ(body(Source, Name).find("__builtin_trap"), std::string::npos)
+        << Name << "\n"
+        << Source;
+  }
   for (const char *Name : {"cross", "zero", "entry"})
     EXPECT_EQ(Arguments(Name), 2) << Name << "\n" << Source;
 }

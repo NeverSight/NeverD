@@ -14379,17 +14379,30 @@ own scan of an indirect call's setup stops there too: gawk's init_vars calls
 scan took the RDX the block before loaded for a store for a third argument,
 with two unknown values below it. A System V call to a variadic routine
 loads AL with the count of vector registers it passes on every way to it, so
-a direct call where every way leaves in AL what a call returned or a load
-read (`LowByteConstantsAtCalls::holdsRunTimeValue`, `MedOp::NoVectorCount`)
+a direct call where some way leaves in AL a value no compiler knew
+(`LowByteConstantsAtCalls::holdsRunTimeValue`, `MedOp::NoVectorCount`)
 calls a routine of fixed arity, which takes each of its arguments on every
 way: a register some way leaves holding only a leftover ends such a call's
-arguments, whichever it is. A constant on any way, a copy or computation, the
-AL the function was entered with, an exceptional entry, and the zero a test
-of EAX proves on a branch's edge (which GCC passes as the count) all leave
-the call as it was. sqlite's `vdbe.o` passed `sqlite3VdbeMemSetNull`, which
-takes one pointer, six values; checked against the amalgamation's prototypes,
-the 23 sqlite objects make 158 fewer calls with an unknown value and pass no
-call fewer arguments than its prototype names.
+arguments, whichever it is. Such a value is what a call returned or a load
+read, or what the code computes from one by an operation that keeps its low
+byte unknown whatever the other operand is (`LowRunTimeBytes`): a sum or
+difference, an extension, a negation, a mask or factor that keeps some bit
+of the low byte, a shift left by fewer than eight bits. A constant, the AL
+the function was entered with, an exceptional entry, and any computation
+that may reduce the byte to a constant or needs two such values never count.
+A compiler may also leave out the count where it knows the register already
+holds it from a test for equality: GCC's common subexpression elimination
+records the value a branch on such a test pins on each edge into a block no
+other way enters, for every register holding a copy of the tested value,
+and passes the AL it has just tested zero. So a way that crosses an edge
+where such a test must hold (not a range, as `jbe` holds), or an edge of a
+jump through a table, with a copy of the pinned value in AL counts for
+nothing, while another way into the same call still counts;
+a copy made before ways meet is no copy after them, as the compiler starts
+that knowledge afresh there. sqlite's `vdbe.o` passed `sqlite3VdbeMemSetNull`,
+which takes one pointer, six values; checked against the amalgamation's
+prototypes, the 23 sqlite objects make 395 calls with an unknown value where
+they made 810, and pass no call fewer arguments than its prototype names.
 The named count of an AAPCS64, Windows ARM64 or AAPCS32 variadic
 routine comes from its register save area, which spills the argument registers
 from the first unnamed one to the last (`MedFunc::VariadicFirstRegister`).

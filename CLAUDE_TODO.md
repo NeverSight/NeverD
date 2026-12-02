@@ -266,19 +266,29 @@ typed call argument printed.
   shared `sqlite3_strnicmp()` with none. Against the amalgamation's
   prototypes, the 23 sqlite objects make 133 calls with too few arguments
   and 810 with placeholders; with the gate removed, 39 and 1,055 (1,398 to
-  1,787 with extras). Done: a direct call whose ways leave a call result
-  or a load in AL ends its arguments at a register some way leaves unset
-  (`MedOp::NoVectorCount`, 810 to 652, no fewer). Open: run module recovery
-  always (with that rule, fewer 133 to 39 but calls with an unknown value
-  652 to 826: the calls of select, resolve, pragma and json whose ways do
-  not all leave a call result or a load in AL; counting entry values as
-  unset changed nothing); one count per callee across
-  its sites (one misread site would truncate every site); a computed AL
-  value (sqlite: 730 of 6,771 sites) still counts as maybe a constant.
-  Guards without a failing test: the exceptional entry, `AcrossBlocks`
-  false, the direct-call restriction in LowToMed (MedABIPass checks it
-  too), a load straight into the register. Oracle: tmp scripts compared
-  each call's count with the amalgamation's prototypes (not in the repo).
+  1,787 with extras). Done: a direct call some way reaches with a value
+  in AL no compiler knew, which no test for equality on that way pins,
+  ends its arguments at a register some way leaves unset
+  (`MedOp::NoVectorCount`, `LowRunTimeBytes`; 810 to 395, no fewer).
+  Open: run module recovery always (with the older every-way rule, fewer
+  133 to 39 but calls with an unknown value 652 to 826; counting entry
+  values as unset changed nothing); one count per callee across its sites
+  (one misread site would truncate every site); pass-through wrappers
+  (`statDisconnect` calls `sqlite3_free()`, `fts3UpdateMethod` a
+  four-argument callee with none); a value computed from two run-time
+  operands or a selection (needs an every-way analysis beside the
+  some-way one); an equality with a constant whose low byte is above the
+  eight vector registers pins no count, yet still counts as a pin; the AL
+  a real function's entry brings (a `.cold` part's entry may hold its
+  parent's count, so it counts as known). Guards without a failing test:
+  the exceptional entry, the direct-call restriction in LowToMed
+  (MedABIPass checks it too), an equality of values as a branch's own
+  condition (`jrcxz`), `alwaysRunTime` through a call or an extension,
+  `lastWrite` and `writes` on a partial write, a flag a constant sets,
+  successors a branch cannot tell apart, the tag clamp for huge blocks.
+  Oracle: tmp scripts compared each call's count with the amalgamation's
+  prototypes (not in the repo); calls cut outside sqlite (pcre2, zlib,
+  lzma, gmp/mpfr, tputs) keep at least their callees' arity.
 - Rust x86-64 Darwin: a caller reads an `Option<u64>`'s value word before
   testing its tag and masks the result with it (`call parse_u64_digits;
   sub r15, rdx; setae cl; and cl, al`), so no edge guards the read and the

@@ -9943,14 +9943,35 @@ recovery (the stub's jump makes the run recover its calls' arguments) over
 a call of an import nothing describes after a join: where one side computes
 RDI and the other calls another import, the call takes nothing; where each
 side computes it, or one leaves the function's own RDI, the call passes it;
-and where each side sets RDI and only one RSI, as cross-jumped calls of
-different arity do, the call keeps RSI.
+and where each side sets RDI and only one RSI, as cross-jumped calls of a
+variadic routine of different arity do, each loading its count into AL, the
+call keeps RSI.
 `SysVCallContract.ACallThatLoadsNoVectorCountTakesWhatEveryWaySets` calls an
 import nothing describes after a join where one way sets RSI and the other
-calls another import: where every way leaves a load in EAX, the call passes
-RDI alone; where the ways load different counts, where one enters by the
-edge a test proves EAX zero, or where one keeps the AL the function entered
-with, it keeps RSI.
+calls another import: where every way leaves a load in EAX, or one loads a
+count and the other leaves the import's result, the call passes RDI alone;
+where the ways load different counts, where each enters by the edge a test
+proves EAX zero, or where one keeps the AL the function entered with and the
+other loads a count, it keeps RSI.
+`NeverDLowRunTimeBytesTests` checks which register bytes hold a value no
+compiler knew (`LowRunTimeBytes`): a copy, an extension and the low slice of
+a load keep its value; a sum, a negation, and a mask, factor or left shift
+that keeps some bit of the low byte compute a new one; a mask that clears or
+fills the byte, a factor with a zero low byte, a shift by eight, any right
+shift, a slice of a higher byte, the difference of a value and itself, two
+run-time operands and a selection hold none. It then checks where some way
+into a call leaves one in AL (`LowByteConstantsAtCalls::holdsRunTimeValue`):
+a join of a load and a constant does and one of two constants does not; a
+test for equality, of RAX or of a copy, pins the value on its equal edge
+only; a pinned way leaves another way into the same block counting, and a
+copy made before ways meet is none after; a carry below one and a
+comparison with a register that may be a constant pin, while an order, a
+range (`jbe`), a sign and a comparison with a load do not; a jump through a
+table pins its index; a test in the block before pins on its equal edge
+where only that block leads on and the tested register is kept, and
+everything there where it is loaded afresh, while neither edge can be read
+where another way enters; and where a block may be entered unseen, only the
+call's own block answers.
 `SysVCallContract.AWayThatLeavesOnlyLeftoversSetsNoPointerArgument` calls
 through a pointer, in a block of its own, after a join of two import calls
 and a load of RDX for a store: the call passes nothing. Where one side
