@@ -16,9 +16,10 @@ EXITS = {"original": 41, "section": 73, "inplace": 73}
 SOURCES = FIXTURES / "float_archive"
 
 
-def build(profile, encoding, tools, cli, work, out):
+def build(profile, caller_encoding, tools, cli, work, out, *, callee_encoding=None):
     compiler = [tools.clang, *c_target_flags(profile), "-c"]
-    archive_compiler = compiler if encoding == "native" else [*compiler, "-flto=" + encoding]
+    if callee_encoding is None:
+        callee_encoding = caller_encoding
     run([*compiler, SOURCES / "start.c", "-o", "start.o"], cwd=work)
     finish = (FIXTURES / "entry_exit.s").read_text().replace("EXIT_ISA", ".set " + profile.cpu)
     run([*compiler, "-x", "assembler", "-", "-o", "finish.o"],
@@ -27,9 +28,12 @@ def build(profile, encoding, tools, cli, work, out):
     members = []
     for prefix, callee_fp in (("regular", "hard"), ("alternate", "soft")):
         names = ["-DVERIFY=" + prefix + "_path", "-DSELECT=" + prefix + "_pick"]
-        for source, fp in (("caller", "hard"), ("select", callee_fp)):
+        for source, fp, encoding in (("caller", "hard", caller_encoding),
+                                     ("select", callee_fp, callee_encoding)):
             obj = f"{prefix}-{source}.o"
-            run([*archive_compiler, *names, "-m" + fp + "-float", SOURCES / (source + ".c"), "-o", obj], cwd=work)
+            lto = [] if encoding == "native" else ["-flto=" + encoding]
+            run([*compiler, *lto, *names, "-m" + fp + "-float", SOURCES / (source + ".c"),
+                 "-o", obj], cwd=work)
             members.append(obj)
     ar = tools.clang.with_name("llvm-ar" + tools.clang.suffix)
     run([ar, "rcsD", "retained.a", *members], cwd=work)
@@ -59,7 +63,8 @@ def build(profile, encoding, tools, cli, work, out):
         run([tools.lld, "-static", "-T", layout, "-o", "direct.elf", *retained, "updated.o"], cwd=work)
         hashes[mode] = digest(output)
         if hashes[mode] != digest(work / "direct.elf"):
-            raise ValueError(f"{profile.name} {encoding} {mode} differs from the independent link")
+            raise ValueError(f"{profile.name} {caller_encoding}/{callee_encoding} {mode} "
+                             "differs from the independent link")
 
         # Selecting the other member joins a hard-float caller to a soft-float callee.
         before = stat.S_IMODE(output.stat().st_mode)
@@ -68,7 +73,8 @@ def build(profile, encoding, tools, cli, work, out):
             error="floating point ABI", cwd=work)
         run([*command, "-o", output], error="floating point ABI", cwd=work)
         if digest(output) != hashes[mode] or stat.S_IMODE(output.stat().st_mode) != before:
-            raise ValueError(f"{profile.name} {encoding} {mode} lost the prior output")
+            raise ValueError(f"{profile.name} {caller_encoding}/{callee_encoding} {mode} "
+                             "lost the prior output")
     return hashes
 
 
@@ -100,21 +106,26 @@ def main():
     build_parser.add_argument("--neverd", type=Path, required=True)
     for command in (build_parser, commands.add_parser("execute")):
         command.add_argument("--root", type=Path, required=True)
+        command.add_argument("--mixed-members", action="store_true",
+                             help="include every ordered pair of caller and callee object formats")
     args = parser.parse_args()
     root = args.root.resolve()
     receipt = root / "programs.json"
     tools = tools_in(args.tools.resolve()) if args.operation == "build" else None
     hashes = None if args.operation == "build" else json.loads(receipt.read_bytes())
     rows = {}
+    pairs = [(caller, callee) for caller in ENCODINGS for callee in ENCODINGS
+             if args.mixed_members or caller == callee]
     for abi in ABIS:
         for little in (False, True):
             profile = Profile(abi, little)
-            for encoding in ENCODINGS:
+            for caller, callee in pairs:
+                encoding = caller if caller == callee else f"{caller}-to-{callee}"
                 key = f"{profile.name}/{encoding}"
                 if args.operation == "build":
                     with tempfile.TemporaryDirectory() as work:
-                        rows[key] = build(profile, encoding, tools, args.neverd.resolve(),
-                                          Path(work), root / key)
+                        rows[key] = build(profile, caller, tools, args.neverd.resolve(),
+                                          Path(work), root / key, callee_encoding=callee)
                 else:
                     rows[key] = execute(profile, root / key, hashes[key])
     if hashes is not None and hashes.keys() != rows.keys():

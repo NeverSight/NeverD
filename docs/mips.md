@@ -258,6 +258,9 @@ archive member. A replacement can introduce a reference to a member the
 original program never used. If its hard-float caller and soft-float callee
 disagree on how to pass a `double`, both patch modes preserve the previous
 output and report the ABI conflict.
+The three CI hosts build all nine ordered pairs of native, Full LTO and ThinLTO
+caller and callee objects for each ABI and byte order. Linux runs every
+original ELF and both updates and checks the function placement.
 For o32 and n64 in both byte orders, the cross-version test starts with
 the complete ELF produced by r24. It keeps the r24 startup object, original
 function object and mixed archive. The old linker reproduces that ELF, then
