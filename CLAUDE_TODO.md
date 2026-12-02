@@ -286,6 +286,23 @@ typed call argument printed.
   not on Mach-O, whose export trie names every global). About 60 such
   reads per Darwin x86-64 Rust image, beside unresolved `jmp rax` tables in
   gimli's `Attribute::value` (11 per image).
+- Darwin x86-64 Rust still refuses `rust_eh_personality` and
+  `backtrace::Context::new`: they call `panic_cannot_unwind` /
+  `panic_in_cleanup`, and data follows. Those reach `panic_nounwind_fmt`,
+  whose normal path traps (`call rust_begin_unwind; ud2`) but whose unwind
+  edge calls `panic_cannot_unwind` again, a cycle past the proof depth.
+  Assuming a call back into a proof under way never returns proves it, but
+  `InternalNoReturn.MutualRecursionWithoutATrapProvesNothing` rules that out
+  for a cycle on ordinary paths; the assumption would have to be limited to
+  exceptional edges, which `NoReturnCalleeProver::neverReturns` cannot see,
+  and the CFG builder asks no proof past the depth limit at all.
+- lua's parser helpers take four registers where they take one or two
+  (`checknext`, `luaX_next`: about 150 placeholders in liblua): `llex` keeps
+  its entry RDX and RCX in loop-carried values that reach `lexerror`'s
+  argument registers on the ways a cross-jumped call leaves them unset, so
+  its summary reads both, and each caller forwards them through its tail
+  call. A read that reaches only such a call's partially set argument
+  should not make the caller's own parameter.
 - Go's `runtime.asmcgocall` passes the C function it calls RDX (the old
   stack pointer) and R8 (`g.m`) besides its one argument (CX on Win64, DI
   on System V): call recovery keeps registers its stack switch set. The
