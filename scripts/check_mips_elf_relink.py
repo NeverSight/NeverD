@@ -23,6 +23,9 @@ ABIS = {
     "n64": ("mips64", "gnuabi64", 5058),
 }
 MODES = ("section", "inplace")
+STATIC_PIE_LINK_FLAGS = ("-static", "-pie", "--no-dynamic-linker")
+# The second replacement returns 2*x + 11 for each of the three startup calls.
+SECOND_UPDATE_EXITS = {f"after-{first}-{mode}": 49 for first in MODES for mode in MODES}
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
                    "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade",
@@ -776,22 +779,23 @@ def qualify_upgrade(args):
     print(f"Relinked {len(results)} original-release programs with the new linker in both modes")
 
 
-def qualify_second_updates(args, build, out, profile, manifest, patch):
+def qualify_second_updates(args, build, out, profile, manifest, patch, *, static_pie=False):
     # The first update replaced calc.o under its original basename. Reproduce
     # that entire executable before changing the function a second time.
     current = build / "first" / "calc.o"
     current.parent.mkdir()
     shutil.copyfile(build / "updated.o", current)
     third = "third.o"
-    compile_arithmetic_object(args, build, profile, third, CALC.replace("ADJUST", "11"))
+    compile_arithmetic_object(args, build, profile, third, CALC.replace("ADJUST", "11"), pic=static_pie)
     objects = [current.relative_to(build).as_posix() if name == manifest["original"] else name
                for name in manifest["objects"]]
     newest = [build / (third if name == manifest["original"] else name) for name in manifest["objects"]]
     layouts = {"inplace": ("base.ld", ".text"), "section": ("section.ld", ".calc.update")}
     references = {}
+    link_flags = STATIC_PIE_LINK_FLAGS if static_pie else ("-static",)
     for script, _ in layouts.values():
         reference = build / "reference.elf"
-        run([args.lld, "-static", "-T", build / script, "-o", reference, *newest])
+        run([args.lld, *link_flags, "-T", build / script, "-o", reference, *newest])
         references[script] = digest(reference)
     results = {}
     for first in MODES:
@@ -810,11 +814,12 @@ def qualify_second_updates(args, build, out, profile, manifest, patch):
             if digest(output) != expected:
                 raise ValueError(f"{profile.name}: {key} differs from the independent second link")
             previous_mode = stat.S_IMODE(output.stat().st_mode)
-            encode(build / "manifest.json", {**second_manifest, "objects": manifest["objects"],
-                                             "original": manifest["original"]})
-            patch(mode, output, input_elf=previous, error="do not reproduce the input ELF")
-            if digest(output) != expected or stat.S_IMODE(output.stat().st_mode) != previous_mode:
-                raise ValueError(f"{profile.name}: stale link inputs replaced the {key} output")
+            for stale in ({"objects": manifest["objects"], "original": manifest["original"]},
+                          {"layout": moved_script}):
+                encode(build / "manifest.json", {**second_manifest, **stale})
+                patch(mode, output, input_elf=previous, error="do not reproduce the input ELF")
+                if digest(output) != expected or stat.S_IMODE(output.stat().st_mode) != previous_mode:
+                    raise ValueError(f"{profile.name}: stale link inputs replaced the {key} output")
             results[key] = expected
     return results
 
@@ -1593,8 +1598,7 @@ def execute(args):
             expected_results["section-grown"] = 161
         second_updates = version >= 10 and profile == Profile(profile.abi, profile.little)
         if second_updates:
-            # The three calls to 2*x + 11 return 11, 13 and 25.
-            expected_results.update({f"after-{first}-{mode}": 49 for first in MODES for mode in MODES})
+            expected_results.update(SECOND_UPDATE_EXITS)
         if hashes[profile.name].keys() != expected_results.keys():
             raise ValueError(f"{profile.name}: unexpected set of relink products")
         for case, expected in expected_results.items():

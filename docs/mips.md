@@ -251,6 +251,10 @@ and no shared-library dependencies. It uses the same PIE options for both
 links. The manifest is the same for a fixed-address executable and a static
 PIE. In a PIE, `inplace` retains the function's address relative to the
 image base. Linux chooses the load address when it starts the process.
+For a second update, use the object and linker that produced the first
+update. Use its actual layout as `layout`, including the section script
+if the first update moved the function. Either mode can follow either
+first update.
 
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section
@@ -331,6 +335,14 @@ INSERT AFTER .mdebug.abi32;
 The original linker must still reproduce the entire input ELF with this
 layout. The new linker keeps its own producer string. A longer string
 can still move the section table and fail the inplace check.
+The replacement object's source filename can also change the string table
+size. Rebuilding the translation unit with its original basename avoids
+that source of layout changes.
+For a static PIE originally linked with fork r23, compiling just the r24
+replacement with `-fno-ident` kept the original layout in all six tested
+ABI and byte-order combinations. Reserving space from the first link
+also worked with both compiler strings present. The relinker checks the
+actual loaded bytes in either case.
 
 In `section` mode, `sectionLayout` must place the function in the named
 executable output section at a range disjoint from its original range. The

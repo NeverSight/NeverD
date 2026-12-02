@@ -2,6 +2,7 @@
 """Relink static MIPS PIEs and check their arithmetic results at the Linux load address."""
 
 import argparse
+from functools import partial
 import json
 from pathlib import Path
 import shutil
@@ -9,12 +10,12 @@ import stat
 import subprocess
 import tempfile
 
-from check_mips_elf_relink import (ABIS, MODES, Profile, calculator, compile_arithmetic_object, digest, encode,
-                                   inspect_elf, run, startup, tools_in, verify_linux_load_pages)
+from check_mips_elf_relink import (ABIS, MODES, SECOND_UPDATE_EXITS, STATIC_PIE_LINK_FLAGS as LINK, Profile, calculator,
+                                   compile_arithmetic_object, digest, encode, inspect_elf, qualify_second_updates, run,
+                                   startup, tools_in, verify_linux_load_pages)
 
 
 EXITS = {"original": 25, "section": 37, "inplace": 37}
-LINK = ["-static", "-pie", "--no-dynamic-linker"]
 
 
 def startup_with_pc(profile):
@@ -47,23 +48,24 @@ def build_profile(args, profile, old, new, work, out):
     compile_arithmetic_object(new, work, profile, "updated.o", calculator(profile, True), pic=True)
     (work / "base.ld").write_text("ENTRY(_start)\n")
     (work / "section.ld").write_text("ENTRY(_start)\nSECTIONS { .calc.update : { *(.text.calc) } } INSERT BEFORE .text;\n")
-    manifest = work / "manifest.json"
-    encode(manifest, {"objects": ["start.o", "calc.o"], "original": "calc.o", "replacement": "updated.o",
-                      "function": "calc", "layout": "base.ld", "sectionLayout": "section.ld",
-                      "section": ".calc.update", "linuxPageSize": 65536})
+    manifest = {"objects": ["start.o", "calc.o"], "original": "calc.o", "replacement": "updated.o",
+                "function": "calc", "layout": "base.ld", "sectionLayout": "section.ld",
+                "section": ".calc.update", "linuxPageSize": 65536}
+    manifest_path = work / "manifest.json"
+    encode(manifest_path, manifest)
     original = out / "original.elf"
     run([old.lld, *LINK, "-T", "base.ld", "-o", original, "start.o", "calc.o"], cwd=work)
 
-    def patch(source, mode, target, error=None):
-        run([args.neverd, "patch", source, f"--relink={manifest}", f"--mode={mode}",
-             f"--original-linker-path={old.lld}", f"--linker-path={new.lld}", "-o", target], error=error)
+    def patch(mode, target, *, input_elf, original_linker=old.lld, error=None):
+        run([args.neverd, "patch", input_elf, f"--relink={manifest_path}", f"--mode={mode}",
+             f"--original-linker-path={original_linker}", f"--linker-path={new.lld}", "-o", target], error=error)
 
     direct = work / "direct.elf"
     for mode in MODES:
         layout = "section.ld" if mode == "section" else "base.ld"
         run([new.lld, *LINK, "-T", layout, "-o", direct, "start.o", "updated.o"], cwd=work)
         product = out / (mode + ".elf")
-        patch(original, mode, product)
+        patch(mode, product, input_elf=original)
         if digest(product) != digest(direct):
             raise ValueError(f"{profile.name}: {mode} static PIE differs from independent LLD output")
 
@@ -82,19 +84,26 @@ def build_profile(args, profile, old, new, work, out):
         for mode in MODES:
             previous = out / (mode + ".elf")
             saved = digest(previous), stat.S_IMODE(previous.stat().st_mode)
-            patch(rejected, mode, previous, error)
+            patch(mode, previous, input_elf=rejected, error=error)
             if (digest(previous), stat.S_IMODE(previous.stat().st_mode)) != saved:
                 raise ValueError(f"{profile.name}: rejected {rejected.name} changed the previous {mode} output")
-    return {name: digest(out / (name + ".elf")) for name in EXITS}
+    results = {name: digest(out / (name + ".elf")) for name in EXITS}
+    if args.second_updates:
+        # The first update was linked with the new toolchain, even when the
+        # original came from an older release.
+        results.update(qualify_second_updates(new, work, out, profile, manifest,
+                                              partial(patch, original_linker=new.lld), static_pie=True))
+    return results
 
 
-def execute_profile(profile, directory, hashes):
+def execute_profile(profile, directory, hashes, *, second_updates=False):
     from elftools.elf.elffile import ELFFile
 
-    if hashes.keys() != EXITS.keys():
+    exits = {**EXITS, **SECOND_UPDATE_EXITS} if second_updates else EXITS
+    if hashes.keys() != exits.keys():
         raise ValueError(f"Missing static PIE products for {profile.name}")
     results = {}
-    for name, expected in EXITS.items():
+    for name, expected in exits.items():
         path = directory / (name + ".elf")
         if digest(path) != hashes[name]:
             raise ValueError(f"{path.name} differs from its native build")
@@ -129,6 +138,15 @@ def execute_profile(profile, directory, hashes):
         raise ValueError(f"{profile.name}: section output did not move calc into its own section")
     if results["inplace"]["function"] != original or results["inplace"]["entry"] != results["original"]["entry"]:
         raise ValueError(f"{profile.name}: inplace output moved calc or the entry point")
+    if second_updates:
+        for first in MODES:
+            # Both reference layouts are present above. A second section link
+            # moves back to the other layout, including its program entry.
+            moved = results["original" if first == "section" else "section"]
+            for mode, reference in (("inplace", results[first]), ("section", moved)):
+                key = f"after-{first}-{mode}"
+                if any(results[key][field] != reference[field] for field in ("function", "entry")):
+                    raise ValueError(f"{profile.name}: incorrect placement of calc or entry for {key}")
     return results
 
 
@@ -139,6 +157,8 @@ def main():
     execute = commands.add_parser("execute")
     for command in (build, execute):
         command.add_argument("--root", type=Path, required=True)
+        command.add_argument("--second-updates", action="store_true",
+                             help="require all four mode sequences using the first update's link inputs")
     build.add_argument("--neverd", required=True, type=lambda s: Path(shutil.which(s) or s).absolute())
     build.add_argument("--tools", type=Path, required=True)
     build.add_argument("--original-tools", type=Path, help="fork tools used for the retained original")
@@ -158,7 +178,9 @@ def main():
         encode(manifest, results)
     else:
         hashes = json.loads(manifest.read_text())
-        encode(root / "execution.json", {p.name: execute_profile(p, root / p.name, hashes[p.name]) for p in profiles})
+        results = {p.name: execute_profile(p, root / p.name, hashes[p.name], second_updates=args.second_updates)
+                   for p in profiles}
+        encode(root / "execution.json", results)
 
 
 if __name__ == "__main__":
