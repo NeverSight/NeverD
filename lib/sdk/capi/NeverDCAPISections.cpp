@@ -129,6 +129,7 @@ struct Update {
   void publish(Session &S) {
     prepareFunctions(S);
     S.clearPipeline();
+    S.imageChanged();
     // Immediate search keeps segment positions and what it decoded there, so
     // an edit of the segments retires it as a function edit does.
     S.ImmediateIndex = {};

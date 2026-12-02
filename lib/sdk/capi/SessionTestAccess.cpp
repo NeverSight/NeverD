@@ -6,6 +6,7 @@
 
 #include "SessionTestAccess.h"
 
+#include "FastView.h"
 #include "InstructionFlow.h"
 #include "ProgramMain.h"
 #include "SessionImpl.h"
@@ -65,6 +66,9 @@ bool SessionTestAccess::functionListIsRebuilt(Session &State) {
 }
 void SessionTestAccess::clearPipeline(Session &State) { State.clearPipeline(); }
 void SessionTestAccess::clearFeatures(Session &State) { State.SigDB.clear(); }
+const void *SessionTestAccess::fastView(const Session &State) {
+  return State.FastView.get();
+}
 const DataAccessWidths *SessionTestAccess::dataAccessWidths(Session &State) {
   return State.dataAccessWidths();
 }

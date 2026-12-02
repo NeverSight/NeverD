@@ -174,7 +174,11 @@ public:
   /// floating argument cell. \p Named is then how many leading integer
   /// argument cells it takes by name.
   bool savesArguments(unsigned &Named) const;
-  void print(const CallFacts &Facts, llvm::StringRef Name, std::string &Text);
+  /// Writes the function's text to \p Text, and where \p Marks is given
+  /// the byte each statement's line starts at in it with the statement's
+  /// instruction (FunctionPrinter::setLineMarks).
+  void print(const CallFacts &Facts, llvm::StringRef Name, std::string &Text,
+             std::vector<std::pair<size_t, va_t>> *Marks = nullptr);
   /// The argument cells the function last printed reads as passed.
   ArgumentShape takes() const { return Flow.parameters(Graph); }
   /// What the function last walked takes off the stack as it returns, and
@@ -925,10 +929,15 @@ void Worker::walkedCallees(Summary &Out) const {
 }
 
 void Worker::print(const CallFacts &Facts, llvm::StringRef Name,
-                   std::string &Text) {
+                   std::string &Text,
+                   std::vector<std::pair<size_t, va_t>> *Marks) {
   Flow.analyze(Graph, Body, &Facts);
   Structure.build(Graph);
+  if (Marks)
+    Marks->clear();
+  Printer.setLineMarks(Marks);
   Printer.print(Function, Graph, Body, Flow, Structure, Name, Text);
+  Printer.setLineMarks(nullptr);
 }
 
 void Worker::walk(std::string &Text) const {
@@ -1113,11 +1122,13 @@ neverd::fast::fastDecompileRefusal(const BinaryImage &Image) {
 
 namespace {
 
-/// Reads the functions and writes the text of each, or with \p Walk set
-/// its walk.
+/// Reads the functions and writes the text of each to \p OS, or with
+/// \p Walk set its walk; or, where \p Apart is given, gives each text apart
+/// in it and writes nothing.
 llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-                llvm::raw_ostream &OS, FastDecompileStats *Stats, bool Walk);
+                llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
+                FastDecompileOutput *Apart);
 
 } // namespace
 
@@ -1125,21 +1136,30 @@ llvm::Error neverd::fast::fastDecompile(
     const BinaryImage &Image,
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
     llvm::raw_ostream &OS, FastDecompileStats *Stats) {
-  return run(Image, Functions, OS, Stats, /*Walk=*/false);
+  return run(Image, Functions, &OS, Stats, /*Walk=*/false, nullptr);
+}
+
+llvm::Error neverd::fast::fastDecompileFunctions(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+    FastDecompileOutput &Output, FastDecompileStats *Stats) {
+  Output = FastDecompileOutput();
+  return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output);
 }
 
 llvm::Error
 neverd::fast::fastWalk(const BinaryImage &Image,
                        llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                        llvm::raw_ostream &OS) {
-  return run(Image, Functions, OS, nullptr, /*Walk=*/true);
+  return run(Image, Functions, &OS, nullptr, /*Walk=*/true, nullptr);
 }
 
 namespace {
 
 llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-                llvm::raw_ostream &OS, FastDecompileStats *Stats, bool Walk) {
+                llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
+                FastDecompileOutput *Apart) {
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                    Why->c_str());
@@ -1572,6 +1592,13 @@ llvm::Error run(const BinaryImage &Image,
   // The second pass: the text.
   Facts.Later = nullptr;
   std::vector<std::string> Text(Count);
+  // Where the texts are given apart: by function, the byte each statement's
+  // line starts at in its text and the instruction it was made from, and
+  // why a function is left out.
+  std::vector<std::vector<std::pair<size_t, va_t>>> Marks(Apart ? Count : 0);
+  std::vector<std::string> LeftOutWhy(Apart ? Count : 0);
+  // And the addresses of the instructions each text was written from.
+  std::vector<std::vector<va_t>> Read(Apart ? Count : 0);
   std::atomic<size_t> LeftOut{0};
   std::atomic<uint64_t> Instructions{0}, Operations{0};
   std::atomic<bool> Signing{false}, Checks{false};
@@ -1600,6 +1627,11 @@ llvm::Error run(const BinaryImage &Image,
             const std::string &Name = Names.Functions.find(Entries[I])->second;
             if (!W.read(Entries[I], Facts, &NotHeld[I])) {
               ++Left;
+              if (Apart) {
+                Marks[I].clear();
+                Read[I].clear();
+                LeftOutWhy[I] = W.refusal();
+              }
               Text[I] = Walk ? "X " + llvm::utohexstr(Entries[I]) + " " +
                                    W.refusal() + "\n"
                              : "// " + Name + " at 0x" +
@@ -1617,7 +1649,14 @@ llvm::Error run(const BinaryImage &Image,
               W.walk(Text[I]);
             } else {
               Text[I].clear();
-              W.print(Facts, Name, Text[I]);
+              W.print(Facts, Name, Text[I], Apart ? &Marks[I] : nullptr);
+              if (Apart) {
+                LeftOutWhy[I].clear();
+                Read[I].clear();
+                for (const ExploredInstruction &Insn :
+                     W.function().Instructions)
+                  Read[I].push_back(Insn.Address);
+              }
               Taken[I] = W.takes();
             }
           }
@@ -1696,19 +1735,64 @@ llvm::Error run(const BinaryImage &Image,
       }
   }
 
-  if (!Walk)
-    OS << "// NeverD fast decompile: " << Count << " functions, "
-       << LeftOut.load() << " left out; " << Instructions.load()
-       << " instructions. For reading only: not recompilable.\n"
-       << (Signing.load() ? "// Pointer signing is left out: a pointer that "
-                            "is signed, authenticated or stripped\n// is "
-                            "written as the pointer.\n"
-                          : "")
-       << (Checks.load() ? "// " : "")
-       << (Checks.load() ? Registers.LeftOutNote : "")
-       << (Checks.load() ? "\n" : "") << "\n";
-  for (const std::string &Function : Text)
-    OS << Function;
+  std::string Heading;
+  if (!Walk) {
+    llvm::raw_string_ostream Head(Heading);
+    Head << "// NeverD fast decompile: " << Count << " functions, "
+         << LeftOut.load() << " left out; " << Instructions.load()
+         << " instructions. For reading only: not recompilable.\n"
+         << (Signing.load() ? "// Pointer signing is left out: a pointer that "
+                              "is signed, authenticated or stripped\n// is "
+                              "written as the pointer.\n"
+                            : "")
+         << (Checks.load() ? "// " : "")
+         << (Checks.load() ? Registers.LeftOutNote : "")
+         << (Checks.load() ? "\n" : "") << "\n";
+  }
+  if (Apart) {
+    Apart->Heading = std::move(Heading);
+    Apart->Functions.resize(Count);
+    for (size_t I = 0; I < Count; ++I) {
+      FastFunctionText &Out = Apart->Functions[I];
+      Out.Entry = Entries[I];
+      Out.LeftOut = std::move(LeftOutWhy[I]);
+      // Bytes to lines, the marks being in the order of the text.
+      uint32_t Line = 0;
+      size_t Scanned = 0;
+      for (const auto &[Byte, Address] : Marks[I]) {
+        for (; Scanned < Byte && Scanned < Text[I].size(); ++Scanned)
+          Line += Text[I][Scanned] == '\n';
+        if (Out.Lines.empty() || Out.Lines.back().first != Line)
+          Out.Lines.emplace_back(Line, Address);
+      }
+      // Each instruction goes into the first statement made at or after it.
+      if (!Out.Lines.empty()) {
+        std::vector<std::pair<va_t, uint32_t>> ByAddress;
+        ByAddress.reserve(Out.Lines.size());
+        for (const auto &[At, Address] : Out.Lines)
+          ByAddress.emplace_back(Address, At);
+        llvm::sort(ByAddress);
+        llvm::sort(Read[I]);
+        Read[I].erase(std::unique(Read[I].begin(), Read[I].end()),
+                      Read[I].end());
+        Out.Instructions.reserve(Read[I].size());
+        for (va_t Address : Read[I]) {
+          auto Into =
+              std::lower_bound(ByAddress.begin(), ByAddress.end(), Address,
+                               [](const std::pair<va_t, uint32_t> &Statement,
+                                  va_t At) { return Statement.first < At; });
+          if (Into == ByAddress.end())
+            --Into;
+          Out.Instructions.emplace_back(Address, Into->second);
+        }
+      }
+      Out.Text = std::move(Text[I]);
+    }
+  } else {
+    *OS << Heading;
+    for (const std::string &Function : Text)
+      *OS << Function;
+  }
   if (Stats) {
     Stats->Functions = Count;
     Stats->LeftOut = LeftOut;

@@ -24411,6 +24411,7 @@
       ],
       "docs": [
         "docs/architecture.md",
+        "docs/gui.md",
         "docs/testing.md"
       ],
       "limitations": [
@@ -25590,6 +25591,39 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
           "filter": "FastX86.LeavesOutAJumpTableWithAnAddressOfData",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.GivesEachTextApartWithTheInstructionsOfItsLines",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSessionCAPITests",
+          "source": "unittests/SessionCAPITests.cpp",
+          "filter": "SessionCAPITest.FastViewPagesTheFastRouteWithoutAnalysis",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSessionCAPITests",
+          "source": "unittests/SessionCAPITests.cpp",
+          "filter": "SessionCAPITest.FastViewKeepsItsTextUntilTheBytesOrNamesChange",
           "platforms": [
             "darwin",
             "linux",

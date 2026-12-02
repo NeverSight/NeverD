@@ -27,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace neverd {
 
@@ -43,6 +44,34 @@ struct FastDecompileStats {
   uint64_t Operations = 0;
 };
 
+/// One function's text as fastDecompile() writes it, and the instructions
+/// its lines were written from.
+struct FastFunctionText {
+  va_t Entry = 0;
+  /// Its heading and body; or, where it is left out, the note that says
+  /// why.
+  std::string Text;
+  /// The lines of Text, counted from zero, that start a statement, each
+  /// with the address of the instruction the statement was made from, in
+  /// the order of the lines.
+  std::vector<std::pair<uint32_t, va_t>> Lines;
+  /// Every instruction the text was written from, in address order, with
+  /// the line of the statement it goes into: that of the first statement
+  /// made from an instruction at or after it, or of the last one where none
+  /// follows. Empty where the function is left out.
+  std::vector<std::pair<va_t, uint32_t>> Instructions;
+  /// Why the function is left out; empty where it is written.
+  std::string LeftOut;
+};
+
+/// What fastDecompile() writes, function by function.
+struct FastDecompileOutput {
+  /// The lines written before the first function.
+  std::string Heading;
+  /// In address order, one for each entry.
+  std::vector<FastFunctionText> Functions;
+};
+
 /// Why the route does not take \p Image, or nothing when it does.
 std::optional<std::string> fastDecompileRefusal(const BinaryImage &Image);
 
@@ -53,6 +82,16 @@ llvm::Error
 fastDecompile(const BinaryImage &Image,
               llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
               llvm::raw_ostream &OS, FastDecompileStats *Stats = nullptr);
+
+/// Reads \p Functions as fastDecompile() does and gives each function's
+/// text apart, with the instruction each statement's line was written
+/// from, for a viewer that shows one function at a time and follows the
+/// machine code from its lines. The texts are those fastDecompile() writes.
+llvm::Error
+fastDecompileFunctions(const BinaryImage &Image,
+                       llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
+                       FastDecompileOutput &Output,
+                       FastDecompileStats *Stats = nullptr);
 
 } // namespace fast
 } // namespace neverd

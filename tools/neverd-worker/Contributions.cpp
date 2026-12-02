@@ -81,7 +81,7 @@ Json validateQuery(Json query) {
             kContributionsValidateQueryRepRepresentationStringFieldMax);
     if (rep != "c" && rep != "llvmc" && rep != "low" && rep != "med" &&
         rep != "high" && rep != "llvm" && rep != "source" && rep != "rust" &&
-        rep != "go")
+        rep != "go" && rep != "fast")
       throw Error("invalid_manifest",
                   "Unsupported representation in query template");
   }

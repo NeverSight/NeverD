@@ -182,6 +182,7 @@ int neverd::sdk::reloadDebugInformation(Session &S, DebugInfoRequest Request,
   }
   // Retire analysis while its old image and debug owners still exist.
   S.clearPipeline();
+  S.imageChanged();
   S.ImmediateIndex = {};
   S.Img = std::move(Image);
   S.ExceptionHandlersSettled = false;

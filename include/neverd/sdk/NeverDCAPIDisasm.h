@@ -278,7 +278,8 @@ NEVERD_API int neverd_forget_function_analysis(neverd_session_t Sess,
 /// preserving shared CFG/ABI/exception analysis. A later source or "high" view
 /// completes HighIR on demand. Native "cfg" prepares the control-flow graphs
 /// alone (neverd_cfg_json); any other view of the function continues that
-/// analysis on demand.
+/// analysis on demand. "fast" prepares nothing: its view reads every
+/// function in one run of the fast decompile route when it is first paged.
 /// Other valid representations keep ordinary preparation; unknown names fail.
 /// Returns 1 on success or 0 with neverd_last_error on failure.
 NEVERD_API int neverd_prepare_function_view(neverd_session_t Sess,
@@ -453,7 +454,7 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// Return a schema_version=1 page of native Low/Med/High/LLVM IR with
 /// instruction anchors, or C/LLVMC with optional library regions.
 /// Representation is "low", "med", "high", "llvm", "c", "llvmc", "cpp", "rust",
-/// "go" or "source"; dialects spell the HighC page in that language and
+/// "go", "source" or "fast"; dialects spell the HighC page in that language and
 /// "source" in the function's own (C++, Rust, Go or C), adding dialect, unread
 /// and source_names (where each source name such as core::fmt::write is). Every
 /// C, LLVMC and dialect page lists identifier_symbols: the functions the
@@ -499,6 +500,16 @@ NEVERD_API const char *neverd_ir_llvm(neverd_session_t Sess,
 /// available. No prior preparation or decompile call is required.
 /// The call_sites representation returns original LowIR call IDs and their
 /// snapshot, including when a missing prototype prevents source emission.
+/// The fast representation pages the fast decompile route's text of the
+/// function (neverd_fast_decompile()) without analyzing it: the route reads
+/// every listed function in one run when a page is first asked for, and
+/// again when the function list or its names change. Each row of a line
+/// that starts a statement has kind "statement", mapping_status
+/// "instruction_anchor" and the address of the instruction the statement
+/// was made from; other rows have kind "text" and no address. A function
+/// the route leaves out is paged as its note, with left_out giving the
+/// reason; a program the route does not read answers mapping_status
+/// "unsupported_architecture" with the reason and no text.
 NEVERD_API const char *neverd_ir_view_json(neverd_session_t Sess,
                                            neverd_va_t FuncEntry,
                                            const char *Representation,

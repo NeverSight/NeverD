@@ -547,6 +547,7 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
   // Dispose analysis while the image/debug objects it was built from still
   // exist. clearPipeline also releases LLVM modules before their context.
   S.clearPipeline();
+  S.imageChanged();
   S.OnlyFunctionEntries = S.RestrictedFunctionEntries;
   auto PreviousProject = std::move(S.PackedProject);
   S.Img = std::move(Image);

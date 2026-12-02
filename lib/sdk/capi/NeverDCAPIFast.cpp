@@ -9,14 +9,19 @@
 
 #include "neverd/sdk/NeverDCAPIFast.h"
 
+#include "FastView.h"
 #include "SessionImpl.h"
 
+#include "neverd/Limits.h"
 #include "neverd/fast/FastDecompile.h"
 
 #include "llvm/Support/Error.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <exception>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -59,4 +64,143 @@ const char *neverd_fast_decompile(neverd_session_t Sess) {
     S->setError(std::string("fast decompile failed: ") + E.what());
     return nullptr;
   }
+}
+
+namespace {
+
+/// The session's functions with their names, as the route takes them.
+std::vector<std::pair<va_t, std::string>> listedFunctions(const Session &S) {
+  std::vector<std::pair<va_t, std::string>> Functions;
+  Functions.reserve(S.Functions.size());
+  for (const FuncInfo &Function : S.Functions)
+    Functions.emplace_back(Function.Entry, Function.Name);
+  return Functions;
+}
+
+} // namespace
+
+const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
+                                      va_t Entry, size_t Offset, size_t Limit) {
+  llvm::json::Object Result;
+  Result["schema_version"] = 1;
+  Result["address"] = vaHex(Entry);
+  Result["representation"] = "fast";
+  Result["rows"] = llvm::json::Array();
+  if (!S.Loaded) {
+    S.setError("no binary loaded");
+    return nullptr;
+  }
+  // A program the route does not read says so, as another view does of an
+  // architecture it does not take.
+  if (const std::optional<std::string> Why =
+          fast::fastDecompileRefusal(S.Img)) {
+    Result["mapping_status"] = "unsupported_architecture";
+    Result["reason"] = *Why;
+    return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
+  }
+  if (neverd_session_discover_functions(Handle) < 0)
+    return nullptr;
+  S.clearError();
+  if (S.FastView && S.FastView->Revision != S.FunctionListRevision) {
+    std::vector<std::pair<va_t, std::string>> Listed = listedFunctions(S);
+    if (Listed == S.FastView->Listed)
+      // Only what the route does not read changed.
+      S.FastView->Revision = S.FunctionListRevision;
+    else
+      S.FastView.reset();
+  }
+  if (!S.FastView) {
+    auto View = std::make_shared<FastFunctionsView>();
+    View->Revision = S.FunctionListRevision;
+    View->Listed = listedFunctions(S);
+    if (llvm::Error Failure =
+            fast::fastDecompileFunctions(S.Img, View->Listed, View->Output)) {
+      S.setError(llvm::toString(std::move(Failure)));
+      return nullptr;
+    }
+    for (size_t I = 0; I < View->Output.Functions.size(); ++I)
+      View->ByEntry.try_emplace(View->Output.Functions[I].Entry, I);
+    View->LineStarts.resize(View->Output.Functions.size());
+    S.FastView = std::move(View);
+  }
+  FastFunctionsView &View = *S.FastView;
+  const auto Found = View.ByEntry.find(Entry);
+  if (Found == View.ByEntry.end()) {
+    S.setError("no listed function starts at this address");
+    return nullptr;
+  }
+  const fast::FastFunctionText &Function = View.Output.Functions[Found->second];
+  // The text without the blank line that parts it from the next function
+  // in the route's whole output.
+  llvm::StringRef Text = Function.Text;
+  while (Text.ends_with("\n\n"))
+    Text = Text.drop_back();
+  std::vector<size_t> &Starts = View.LineStarts[Found->second];
+  if (Starts.empty() && !Text.empty()) {
+    Starts.push_back(0);
+    for (size_t I = 0; I + 1 < Text.size(); ++I)
+      if (Text[I] == '\n')
+        Starts.push_back(I + 1);
+  }
+  const size_t Total = Starts.size();
+  const size_t Begin = std::min(Offset, Total);
+  const size_t RequestedEnd = Begin + std::min(Limit, Total - Begin);
+  const size_t TextBegin = Begin < Total ? Starts[Begin] : Function.Text.size();
+  size_t TextEnd = TextBegin;
+  llvm::json::Array Rows;
+  // The instructions that go into each line of the page besides the one
+  // its statement was made from.
+  std::vector<std::vector<va_t>> Into(RequestedEnd - Begin);
+  for (const auto &[Address, Line] : Function.Instructions)
+    if (Line >= Begin && Line < RequestedEnd)
+      Into[Line - Begin].push_back(Address);
+  // The lines that start statements, in order, from the first at or after
+  // the page.
+  auto Anchor =
+      std::lower_bound(Function.Lines.begin(), Function.Lines.end(), Begin,
+                       [](const std::pair<uint32_t, va_t> &Line, size_t At) {
+                         return Line.first < At;
+                       });
+  for (size_t I = Begin; I < RequestedEnd; ++I) {
+    const size_t Next = I + 1 < Total ? Starts[I + 1] : Text.size();
+    if (Next - TextBegin > ::neverd::limits::kMaxViewPageBytes)
+      break;
+    llvm::json::Object Row;
+    Row["line"] = static_cast<int64_t>(I);
+    Row["object_id"] = static_cast<int64_t>(I);
+    llvm::json::Array Addresses;
+    if (Anchor != Function.Lines.end() && Anchor->first == I) {
+      // The statement's own instruction first, then the others that go
+      // into it.
+      Addresses.push_back(vaHex(Anchor->second));
+      for (va_t Address : Into[I - Begin])
+        if (Address != Anchor->second)
+          Addresses.push_back(vaHex(Address));
+      Row["kind"] = "statement";
+      Row["mapping_status"] = "instruction_anchor";
+      ++Anchor;
+    } else {
+      Row["kind"] = "text";
+      Row["mapping_status"] = "unmapped";
+    }
+    Row["addresses"] = std::move(Addresses);
+    Rows.push_back(std::move(Row));
+    TextEnd = Next;
+  }
+  const size_t End = Begin + Rows.size();
+  Result["mapping_status"] = "instruction_anchors";
+  Result["provenance_complete"] = false;
+  Result["dialect"] = "c";
+  if (!Function.LeftOut.empty())
+    Result["left_out"] = Function.LeftOut;
+  Result["text"] = Text.substr(TextBegin, TextEnd - TextBegin).str();
+  Result["rows"] = std::move(Rows);
+  Result["offset"] = static_cast<int64_t>(Offset);
+  Result["total_lines"] = static_cast<int64_t>(Total);
+  Result["complete"] = End == Total;
+  if (End == Total)
+    Result["next_offset"] = nullptr;
+  else
+    Result["next_offset"] = static_cast<int64_t>(End);
+  return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
 }
