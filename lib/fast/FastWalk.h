@@ -14,6 +14,9 @@
 ///
 ///   F <entry>                           a function, followed by its lines
 ///   E <address>                         where unwinding enters it
+///   A <constant>                        a constant it was taken to keep in
+///                                       a frame slot, or in a register
+///                                       around a loop, for a computed jump
 ///   I <address> <how> <target> <next> <marks> [table <case>... | tail]
 ///   X <entry> <reason>                  a function left out
 ///

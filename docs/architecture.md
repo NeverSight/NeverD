@@ -15586,6 +15586,42 @@ The function is then walked again with that said; otherwise it is left out
 for the reason kept. Every path the walk ended at a call by values has to be
 confirmed by the values the function has once nothing about it is new.
 
+A computed jump whose destination has none of the forms a jump table has,
+while the frame is still in place, may be computed from a constant the
+evaluation did not follow. A register may hold one around a loop that
+writes the register again with the same, as padding that moves a register
+to itself does. Or the function keeps one in a slot of its frame and reads
+it back in another block, as 32-bit x86 code short of registers does with
+the address of its table of addresses and MIPS code does with `gp`. The
+reader then looks at what the destination is computed from, back through
+what the blocks before the jump leave in a register: for a register that
+held an address of the image where a loop starts and that the loop writes,
+and for a slot to which every store of a constant is of the same one. Where it finds any, the function is
+evaluated again with them taken to hold the constant (`Assumptions`): the
+register where a loop starts, the slot in every block that the block of its
+store comes before on every path. Both are checked against the values the
+function then has. A register's constant has to come back on every edge
+that closes its loop, as the stack pointer's does; one that does not is
+dropped and the function evaluated without it. A slot has to pass
+`FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
+whole slot and of that constant; a block that stores through a computed
+address, calls, or runs an operation on memory starts and ends with the
+stack pointer a known address of the frame; at no call does the slot lie
+below the stack pointer or among the words the callee is passed, which are
+those the call lists and those the block stored from the stack pointer up
+without a gap; and no frame address at or below the slot is a value of its
+own, since an address reaches up from where it points. Past that, a callee and a store through a
+pointer are trusted to leave the slot alone, as they are with the slot a
+register is saved in. The forwarding of a store to a load within a block
+trusts neither, so this is the one place where the route carries what
+memory holds from block to block, and it does so only for a jump it could
+not read otherwise: no function that was read without it is read
+differently. What fails its check is not assumed again, a function is
+evaluated again on this account a bounded number of times, and a jump that
+is still not read leaves the function out as before. The walk records the
+constants taken, and the walk check compares them with where a 32-bit x86
+image says its table of addresses lies.
+
 The text may read more of what a function was passed than its callers
 were told. The first pass counts what a function passes on to a callee whose
 facts are still to come only where no path wrote it; the text lists what

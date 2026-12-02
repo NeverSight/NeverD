@@ -518,6 +518,7 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
   if (!FrameGivenBack) {
     Jump.Why = "it is not a jump table this route reads and its frame is "
                "still in place";
+    Jump.Unmatched = true;
     return;
   }
   if (!isCalleePointer(Destination, S.Block, 0)) {

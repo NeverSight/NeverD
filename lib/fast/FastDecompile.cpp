@@ -145,10 +145,20 @@ public:
                                     Registers.UnfollowedEnd);
   }
 
+  /// What was assumed for a function's computed jumps and found not to
+  /// hold: register cells, and frame slots by their offset.
+  struct Refused {
+    uint64_t Cells = 0;
+    llvm::SmallVector<int64_t, 4> Slots;
+  };
   /// Reads the function at \p Entry: its instructions, its computed jumps
   /// and the code they name, its values, with what \p Facts says of its
   /// callees. False with refusal() set when the route does not take it.
-  bool read(va_t Entry, const CallFacts &Facts);
+  /// \p Known, when given, is what an earlier reading of the function
+  /// found not to hold, which this one does not assume again.
+  bool read(va_t Entry, const CallFacts &Facts, const Refused *Known = nullptr);
+  /// What the last reading assumed and found not to hold.
+  const Refused &refused() const { return NotHeld; }
   const std::string &refusal() const { return Function.Refusal; }
   /// Whether the last read failed in the walk, before any value was
   /// derived.
@@ -207,6 +217,19 @@ private:
   /// The calls through a register of the function being read that the walk
   /// ends a path at, by the address of their instruction.
   std::vector<va_t> EndingCalls;
+  /// What the function being read is evaluated as holding, for a computed
+  /// jump that is not read without it; what was assumed so and found not
+  /// to hold, which is not assumed again; and how often the function was
+  /// evaluated again for it.
+  Assumptions Given;
+  Refused NotHeld;
+  unsigned AssumptionRounds = 0;
+  /// What the function is left out for where nothing assumed for the jump
+  /// that asked is left.
+  std::string Unassumed;
+  /// Adds to Given the cells and frame slots \p Destination is computed
+  /// from that may hold a constant there; false when there are none new.
+  bool assume(Value Destination);
   bool WalkFailed = false;
   /// For returnsOnlyThroughItself: the blocks reached, and those whose
   /// successors are still to be reached.
@@ -214,7 +237,7 @@ private:
   llvm::SmallVector<uint32_t, 32> Pending;
 };
 
-bool Worker::read(va_t Entry, const CallFacts &Facts) {
+bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
   // Code that only gives its caller the address it was called from, in a
   // register a call otherwise keeps: every call of it is read as that, and
   // as a function it would be written doing nothing.
@@ -229,6 +252,10 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
     return false;
   }
   EndingCalls.clear();
+  Given = Assumptions();
+  NotHeld = Known ? *Known : Refused();
+  AssumptionRounds = 0;
+  Evaluator.setAssumptions(nullptr);
   Explorer.setEndingCalls(EndingCalls);
   Explorer.explore(Entry, Function);
   WalkFailed = !Function.Refusal.empty();
@@ -239,8 +266,34 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
   CaseTargets.clear();
   for (unsigned Round = 0; Function.Refusal.empty(); ++Round) {
     Graph.build(Function, CaseTargets);
-    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal))
+    if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal)) {
+      // Nothing that was assumed for a computed jump was left: the
+      // function is what it was when the jump was not read.
+      if (Function.Refusal.empty()) {
+        NotHeld.Cells |= Evaluator.droppedCells();
+        Function.Refusal = Unassumed;
+      }
       break;
+    }
+    // What the evaluation was given to assume has to hold of the values
+    // it made. A cell is checked around its loops by the evaluation, which
+    // went on without the ones that failed. A slot is checked by every
+    // store, call and frame address of the function; where one fails, the
+    // function is evaluated again without the slots. Neither is assumed
+    // again.
+    if (!Given.empty()) {
+      NotHeld.Cells |= Evaluator.droppedCells();
+      Given.Cells &= ~NotHeld.Cells;
+      if (!Given.Slots.empty()) {
+        Flow.analyze(Graph, Body, &Facts);
+        if (!Flow.slotsHold(Graph, Body, Given.Slots)) {
+          for (const Assumptions::Slot &Slot : Given.Slots)
+            NotHeld.Slots.push_back(Slot.Offset);
+          Given.Slots.clear();
+          continue;
+        }
+      }
+    }
     // A call through a register that the values show to be a direct call of
     // something that never returns ends its path, which the walk did not
     // know: the function is walked again from its start with that said.
@@ -264,9 +317,23 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
                          Jumps);
     NewCases.clear();
     NewTargets.clear();
+    bool Again = false;
     for (const ResolvedJump &Jump : Jumps) {
       const Statement &S = Body.Statements[Jump.Statement];
       if (Jump.Kind == JumpKind::Unresolved) {
+        // A destination of no form a jump table has may be computed from
+        // a register whose constant was not followed around a loop, or
+        // from a slot of the frame the constant was kept in: the function
+        // is evaluated again with those taken to hold it.
+        if (Jump.Unmatched &&
+            AssumptionRounds < fast::limits::kMaxAssumptionRounds &&
+            assume(S.A)) {
+          ++AssumptionRounds;
+          Unassumed = "the computed jump at 0x" + llvm::utohexstr(S.Address) +
+                      ": " + Jump.Why;
+          Again = true;
+          break;
+        }
         Function.Refusal = "the computed jump at 0x" +
                            llvm::utohexstr(S.Address) + ": " + Jump.Why;
         break;
@@ -279,6 +346,10 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
     }
     if (!Function.Refusal.empty())
       break;
+    if (Again) {
+      Evaluator.setAssumptions(&Given);
+      continue;
+    }
     if (NewCases == CaseTargets) {
       // Nothing is new. What a call comes back to could not be read, and
       // the values did not show that call to stay away.
@@ -323,6 +394,112 @@ bool Worker::read(va_t Entry, const CallFacts &Facts) {
       Function.Refusal = std::string("it uses ") + Registers.Unfollowed;
   }
   return false;
+}
+
+bool Worker::assume(Value Destination) {
+  const unsigned Word = Registers.AddressBytes;
+  bool New = false;
+  // The slot at \p Offset, where the stores of a constant to it are all
+  // of one: the first of them in the order the blocks are read is the
+  // one that comes before the most. A store of anything else may be of
+  // what was read from the slot itself; the check after the evaluation
+  // says whether it is.
+  const auto Slot = [&](int64_t Offset) {
+    if (Given.Slots.size() + NotHeld.Slots.size() >=
+            fast::limits::kMaxAssumedSlots ||
+        llvm::is_contained(NotHeld.Slots, Offset) ||
+        llvm::any_of(Given.Slots, [&](const Assumptions::Slot &Known) {
+          return Known.Offset == Offset;
+        }))
+      return;
+    std::optional<Assumptions::Slot> Found;
+    for (const Statement &S : Body.Statements) {
+      if (S.Kind != StatementKind::Store || S.Space != 0 || S.Size != Word ||
+          !Values.isStack(S.A) || Values.stackOffset(S.A) != Offset)
+        continue;
+      const ValueNode &Stored = Values.node(S.B);
+      if (Stored.Kind != ValueKind::Constant)
+        continue;
+      const uint64_t Bits = Values.constantBits(S.B);
+      if (Found && (Found->Bits != Bits || Found->Address != Stored.Aux))
+        return;
+      if (!Found)
+        Found = Assumptions::Slot{Offset, Bits, Stored.Aux, S.Address};
+    }
+    if (Found) {
+      Given.Slots.push_back(*Found);
+      New = true;
+    }
+  };
+  // The cell \p Cell, where it held an address of the image as a loop
+  // started and the loop writes it.
+  const auto Cell = [&](uint32_t Cell) {
+    if (Cell >= 64 || (((Given.Cells | NotHeld.Cells) >> Cell) & 1) ||
+        !((Evaluator.lostAddresses() >> Cell) & 1))
+      return;
+    Given.Cells |= uint64_t(1) << Cell;
+    New = true;
+  };
+  llvm::SmallVector<std::pair<Value, unsigned>, 16> Work;
+  // What a cell holds where a block starts is what the blocks before it
+  // leave there: the cells looked up so, each with its block.
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 16> Entered;
+  Work.emplace_back(Destination, 0);
+  while (!Work.empty()) {
+    const auto [V, Depth] = Work.pop_back_val();
+    if (V == NoValue)
+      continue;
+    const ValueNode &N = Values.node(V);
+    const bool Deeper = Depth < fast::limits::kMaxAssumptionDepth;
+    switch (N.Kind) {
+    case ValueKind::Entry: {
+      Cell(N.A);
+      if (!Deeper)
+        break;
+      // A block that does not write the cell passes on what it was
+      // entered with.
+      llvm::SmallVector<uint32_t, 8> Blocks;
+      Blocks.push_back(N.B);
+      while (!Blocks.empty() &&
+             Entered.size() < 2 * fast::limits::kMaxAssumptionDepth) {
+        const uint32_t At = Blocks.pop_back_val();
+        if (llvm::is_contained(Entered, std::make_pair(N.A, At)))
+          continue;
+        Entered.emplace_back(N.A, At);
+        for (uint32_t Pred : Graph.preds(Graph.Blocks[At])) {
+          bool Wrote = false;
+          for (const CellValue &Out : Body.outs(Body.Blocks[Pred]))
+            if (Out.Cell == N.A) {
+              Work.emplace_back(Out.V, Depth + 1);
+              Wrote = true;
+            }
+          if (!Wrote)
+            Blocks.push_back(Pred);
+        }
+      }
+      break;
+    }
+    case ValueKind::Load:
+      if (N.Aux == 0 && N.Size == Word && Values.isStack(N.A))
+        Slot(Values.stackOffset(N.A));
+      else if (Deeper)
+        Work.emplace_back(N.A, Depth + 1);
+      break;
+    case ValueKind::Operation:
+      if (Deeper)
+        for (Value Operand : {N.A, N.B, N.C})
+          Work.emplace_back(Operand, Depth + 1);
+      break;
+    case ValueKind::Piece:
+      if (Deeper)
+        for (Value Operand : {N.A, N.B})
+          Work.emplace_back(Operand, Depth + 1);
+      break;
+    default:
+      break;
+    }
+  }
+  return New;
 }
 
 bool Worker::savesArguments(unsigned &Named) const {
@@ -758,6 +935,18 @@ void Worker::walk(std::string &Text) const {
   Text = "F " + llvm::utohexstr(Function.Entry) + "\n";
   for (va_t Address : Function.ExceptionEntries)
     Text += "E " + llvm::utohexstr(Address) + "\n";
+  // The constants a computed jump of it was read by, in a slot of the
+  // frame or in a register around a loop.
+  llvm::SmallVector<uint64_t, 4> Constants;
+  for (const Assumptions::Slot &Slot : Given.Slots)
+    Constants.push_back(Slot.Bits);
+  Constants.append(Evaluator.assumedConstants().begin(),
+                   Evaluator.assumedConstants().end());
+  llvm::sort(Constants);
+  Constants.erase(std::unique(Constants.begin(), Constants.end()),
+                  Constants.end());
+  for (uint64_t Constant : Constants)
+    Text += "A " + llvm::utohexstr(Constant) + "\n";
   const auto Cases = [&](va_t Jump) -> const std::vector<va_t> * {
     for (const auto &[At, Targets] : CaseTargets)
       if (At == Jump)
@@ -1100,6 +1289,10 @@ llvm::Error run(const BinaryImage &Image,
   // function found never to return ends the paths of its callers, which
   // are read again, until no more are found.
   std::vector<Summary> Summaries(Count);
+  // What each function's last reading here assumed for a computed jump and
+  // found not to hold: the second pass does not try it again, so it reads
+  // no function this pass left out for it.
+  std::vector<Worker::Refused> NotHeld(Count);
   llvm::DenseSet<va_t> NeverReturns;
   std::vector<size_t> Todo(Count);
   for (size_t I = 0; I < Count; ++I)
@@ -1113,7 +1306,9 @@ llvm::Error run(const BinaryImage &Image,
                    NeverReturns);
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
             const size_t I = Todo[Slot];
-            if (W.read(Entries[I], Facts)) {
+            const bool Read = W.read(Entries[I], Facts);
+            NotHeld[I] = W.refused();
+            if (Read) {
               W.summarize(Facts, Summaries[I]);
               W.stackEffect(Summaries[I]);
             } else {
@@ -1399,7 +1594,7 @@ llvm::Error run(const BinaryImage &Image,
             const size_t I = Todo[Slot];
             // As every mention of the function spells it.
             const std::string &Name = Names.Functions.find(Entries[I])->second;
-            if (!W.read(Entries[I], Facts)) {
+            if (!W.read(Entries[I], Facts, &NotHeld[I])) {
               ++Left;
               Text[I] = Walk ? "X " + llvm::utohexstr(Entries[I]) + " " +
                                    W.refusal() + "\n"

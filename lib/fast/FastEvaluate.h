@@ -240,10 +240,53 @@ struct FunctionBody {
   }
 };
 
+/// What an evaluation takes for granted on behalf of a computed jump that
+/// could not be read without it. Each is checked against the values the
+/// function then has: a cell by the evaluation itself, as the stack
+/// pointer around a loop is, and a slot by FunctionFlow::slotsHold().
+struct Assumptions {
+  /// The register cells below 64 that hold, around a loop, the constant
+  /// they hold where the loop starts.
+  uint64_t Cells = 0;
+  /// A slot of the frame, as wide as an address, that holds a constant in
+  /// every block that the block of the store at StoreAt comes before on
+  /// every path.
+  struct Slot {
+    /// From the stack pointer the function starts with.
+    int64_t Offset = 0;
+    /// The constant, and whether it is an address of the image, as
+    /// ValueGraph marks one.
+    uint64_t Bits = 0;
+    uint8_t Address = 0;
+    va_t StoreAt = 0;
+  };
+  llvm::SmallVector<Slot, 2> Slots;
+  bool empty() const { return Cells == 0 && Slots.empty(); }
+};
+
 /// Evaluates the blocks of functions of one image. One for each worker.
 class BlockEvaluator {
 public:
   BlockEvaluator(const RegisterModel &Registers, ValueGraph &Graph);
+
+  /// What the evaluations that follow take for granted; null for
+  /// nothing. An evaluation that finds a cell of it not to hold around a
+  /// loop evaluates again without that cell.
+  void setAssumptions(const Assumptions *Given) { this->Given = Given; }
+  /// The cells the last evaluation was given to assume and found not to
+  /// hold.
+  uint64_t droppedCells() const { return DroppedCells; }
+  /// Whether the last evaluation stopped, with no reason given, because
+  /// nothing it was given to assume was left: the function is then as it
+  /// was evaluated without, which the caller already knows the end of.
+  bool nothingLeftToAssume() const { return NothingLeft; }
+  /// The cells below 64 that held an address of the image where a loop of
+  /// the last evaluation starts, which it did not take past there because
+  /// the loop writes the cell.
+  uint64_t lostAddresses() const { return LostAddresses; }
+  /// The constants the last evaluation took cells to hold around loops on
+  /// that account.
+  llvm::ArrayRef<uint64_t> assumedConstants() const { return GivenConstants; }
 
   /// Evaluates every reachable block of \p Function into \p Body, in the
   /// graph's order. \p Facts, when given, says which registers known
@@ -433,6 +476,28 @@ private:
   /// where a loop starts, the stack address they hold where it is entered.
   bool AssumeStackPointer = true;
   bool AssumeFramePointer = true;
+  /// What a computed jump asked to be assumed; the cells of it still
+  /// assumed in the evaluation under way, and those it found not to hold.
+  const Assumptions *Given = nullptr;
+  uint64_t GivenCells = 0;
+  uint64_t DroppedCells = 0;
+  uint64_t LostAddresses = 0;
+  bool NothingLeft = false;
+  /// Gives up the cell of entry \p Index of FunctionBody::Assumed, which
+  /// a computed jump asked for and an edge into its block does not bear
+  /// out.
+  void dropGiven(uint32_t Index);
+  /// Whether every cell a computed jump asked to have assumed where a
+  /// block that block \p Pred leads to starts is what \p Pred ends with;
+  /// drops the first that is not.
+  bool bearsOutGiven(uint32_t Pred);
+  /// By slot of Given: the block of its store in the graph evaluated, or
+  /// NoBlock.
+  llvm::SmallVector<uint32_t, 2> SlotBlocks;
+  /// What assumed each entry of FunctionBody::Assumed.
+  enum class AssumedBy : uint8_t { StackPointer, FramePointer, Module, Given };
+  std::vector<AssumedBy> AssumedWhy;
+  llvm::SmallVector<uint64_t, 2> GivenConstants;
   /// Likewise for the module register and the slot it is kept in: that
   /// an edge closing a loop brings the function's module address back.
   bool AssumeModule = true;

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import collections
 import re
+import struct
 import sys
 
 FUNCTION = re.compile(r"^func (\S+) @ 0x([0-9A-Fa-f]+)")
@@ -77,8 +78,9 @@ def read_reference(path):
 
 
 def read_walk(path):
-    """The same for the fast route, and the functions it left out."""
-    functions, left_out, current = {}, {}, None
+    """The same for the fast route, the functions it left out, and the
+    constants each function was taken to keep for a computed jump."""
+    functions, left_out, assumed, current = {}, {}, {}, None
     with open(path) as lines:
         for line in lines:
             parts = line.split()
@@ -89,6 +91,8 @@ def read_walk(path):
                 functions[current] = {}
             elif parts[0] == "X":
                 left_out[int(parts[1], 16)] = " ".join(parts[2:])
+            elif parts[0] == "A":
+                assumed.setdefault(current, []).append(int(parts[1], 16))
             elif parts[0] == "I":
                 address, how = int(parts[1], 16), parts[2]
                 target = None if parts[3] == "-" else int(parts[3], 16)
@@ -110,7 +114,33 @@ def read_walk(path):
                     leads.update(int(x, 16)
                                  for x in parts[parts.index("table") + 1:])
                 functions[current][address] = leads or {"end"}
-    return functions, left_out
+    return functions, left_out, assumed
+
+
+def table_of_addresses(path):
+    """Where the table of addresses of a 32-bit x86 ELF image lies, which
+    its position-independent code keeps in a register; None for any other
+    image."""
+    with open(path, "rb") as image:
+        data = image.read()
+    if data[:6] != b"\x7fELF\x01\x01" or \
+            struct.unpack_from("<H", data, 18)[0] != 3:
+        return None
+    program, size, count = struct.unpack_from("<I", data, 28)[0], \
+        struct.unpack_from("<H", data, 42)[0], \
+        struct.unpack_from("<H", data, 44)[0]
+    for index in range(count):
+        kind, offset, _, _, length = struct.unpack_from(
+            "<IIIII", data, program + index * size)
+        if kind != 2:
+            continue
+        for at in range(offset, offset + length, 8):
+            tag, value = struct.unpack_from("<II", data, at)
+            if tag == 3:
+                return value
+            if tag == 0:
+                break
+    return None
 
 
 def main():
@@ -119,10 +149,13 @@ def main():
     parser.add_argument("walk", help="output of neverd-fast-check --walk")
     parser.add_argument("--list", type=int, default=0,
                         help="show this many differing functions")
+    parser.add_argument("--image", help="the image, to check the constants "
+                        "the walk took for granted against")
     args = parser.parse_args()
     try:
         reference = read_reference(args.reference)
-        fast, left_out = read_walk(args.walk)
+        fast, left_out, assumed = read_walk(args.walk)
+        table = table_of_addresses(args.image) if args.image else None
     except OSError as failure:
         print(failure)
         return 2
@@ -186,7 +219,29 @@ def main():
         print("  0x%x: %d successor differences, first at 0x%x: reference "
               "%s, fast %s" % (entry, len(differing), address, show(theirs),
                                show(ours)))
-    return 0
+
+    # A computed jump may be read by a constant its function is taken to
+    # keep in a frame slot or in a register around a loop. The code of a
+    # 32-bit x86 image keeps one such constant, where its table of
+    # addresses lies, which the image itself names.
+    status = 0
+    if assumed:
+        constants = sum(len(values) for values in assumed.values())
+        line = "constants taken for granted: %d in %d functions" % (
+            constants, len(assumed))
+        if table is not None:
+            wrong = sorted((entry, value) for entry, values in assumed.items()
+                           for value in values if value != table)
+            line += "; not where the image's table of addresses lies: %d" % \
+                len(wrong)
+            print(line)
+            for entry, value in wrong[:max(args.list, 3)]:
+                print("  0x%x: 0x%x, the table lies at 0x%x" % (
+                    entry, value, table))
+            status = 1 if wrong else 0
+        else:
+            print(line)
+    return status
 
 
 if __name__ == "__main__":

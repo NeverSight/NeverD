@@ -341,6 +341,14 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
     for (const FrameSlot &Slot : Frame)
       if (Slot.Offset == Offset && Values.node(Slot.V).Size == Size)
         return Slot.V;
+    // A slot taken to hold a constant, past the block that stores it.
+    if (Given && Size == Registers.AddressBytes)
+      for (size_t K = 0; K < Given->Slots.size(); ++K)
+        if (const Assumptions::Slot &Slot = Given->Slots[K];
+            Slot.Offset == Offset && SlotBlocks[K] != NoBlock &&
+            SlotBlocks[K] != Current &&
+            Graph->dominates(SlotBlocks[K], Current))
+          return Values.constant(Slot.Bits, Size, Slot.Address);
   }
   // An address the image's own table holds, which only moves with the
   // image.
@@ -1050,9 +1058,30 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
                                      Fact.V == Body->Module &&
                                      (Fact.Cell == Registers.ModuleRegister ||
                                       Fact.Cell == Registers.ModuleSave);
-        if (!AssumeItsModule && (!Assume || !Values.isStack(Fact.V)))
+        // A constant in a cell that a computed jump is read by: what
+        // writes the cell in the loop may write the same again.
+        const bool AssumeGivenCell = Fact.Cell < 64 &&
+                                     ((GivenCells >> Fact.Cell) & 1) &&
+                                     Values.isConstant(Fact.V);
+        AssumedBy Why;
+        if (AssumeItsModule) {
+          Why = AssumedBy::Module;
+        } else if (Assume && Values.isStack(Fact.V)) {
+          Why = Fact.Cell == Registers.StackPointer ? AssumedBy::StackPointer
+                                                    : AssumedBy::FramePointer;
+        } else if (AssumeGivenCell) {
+          Why = AssumedBy::Given;
+          GivenConstants.push_back(Values.constantBits(Fact.V));
+        } else {
+          // An address of the image that is not taken past here: what a
+          // computed jump may ask to have assumed.
+          if (Fact.Cell < 64 && Values.isConstant(Fact.V) &&
+              Values.node(Fact.V).Aux == ValueGraph::IsAddress)
+            LostAddresses |= uint64_t(1) << Fact.Cell;
           continue;
+        }
         Body->Assumed.push_back(Fact);
+        AssumedWhy.push_back(Why);
       }
       EntryFacts[Fact.Cell] = Fact.V;
     }
@@ -1154,7 +1183,10 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     Cells[Cell] = CellState();
   Touched.clear();
   Out.Evaluated = true;
-  return true;
+  // An edge from here that closes a loop is checked at once against what
+  // a computed jump asked to have assumed where the loop starts: the rest
+  // of the function need not be evaluated to know it fails.
+  return bearsOutGiven(Id);
 }
 
 uint64_t BlockEvaluator::loopWrites(uint32_t Head) {
@@ -1234,6 +1266,23 @@ bool BlockEvaluator::evaluateOnce() {
   B.Blocks.resize(G.Blocks.size());
   Values.clear(Function->Ops.size());
   NextOrder = 0;
+  AssumedWhy.clear();
+  GivenConstants.clear();
+  LostAddresses = 0;
+  // Where the store of each slot that is taken to hold a constant lies.
+  SlotBlocks.clear();
+  if (Given)
+    for (const Assumptions::Slot &Slot : Given->Slots) {
+      uint32_t Storing = NoBlock;
+      for (uint32_t Id : G.Order) {
+        const Block &Candidate = G.Blocks[Id];
+        for (uint32_t I = Candidate.First;
+             I != Candidate.First + Candidate.Count && Storing == NoBlock; ++I)
+          if (Function->Instructions[I].Address == Slot.StoreAt)
+            Storing = Id;
+      }
+      SlotBlocks.push_back(Storing);
+    }
   for (uint32_t Id : G.Order)
     if (!evaluateBlock(Id)) {
       // Leave the cell table clean for the next function.
@@ -1242,11 +1291,14 @@ bool BlockEvaluator::evaluateOnce() {
       Touched.clear();
       return false;
     }
-  // The assumptions made about edges that close loops.
+  // The assumptions made about edges that close loops. One that does not
+  // hold is given up, with every other of its kind or, where a computed
+  // jump asked for it, for its cell: each fails at most once.
   for (uint32_t Id : G.Order) {
     const BlockBody &Head = B.Blocks[Id];
-    for (const CellValue &Assumed : llvm::ArrayRef<CellValue>(B.Assumed).slice(
-             Head.FirstAssumed, Head.AssumedCount))
+    for (uint32_t K = Head.FirstAssumed;
+         K != Head.FirstAssumed + Head.AssumedCount; ++K) {
+      const CellValue &Assumed = B.Assumed[K];
       for (uint32_t Pred : G.preds(G.Blocks[Id])) {
         const BlockBody &P = B.Blocks[Pred];
         if (!P.Evaluated)
@@ -1254,12 +1306,24 @@ bool BlockEvaluator::evaluateOnce() {
         if (llvm::none_of(B.facts(P), [&](const CellValue &Known) {
               return Known.Cell == Assumed.Cell && Known.V == Assumed.V;
             })) {
-          (Assumed.Cell == Registers.StackPointer   ? AssumeStackPointer
-           : Assumed.Cell == Registers.FramePointer ? AssumeFramePointer
-                                                    : AssumeModule) = false;
+          switch (AssumedWhy[K]) {
+          case AssumedBy::StackPointer:
+            AssumeStackPointer = false;
+            break;
+          case AssumedBy::FramePointer:
+            AssumeFramePointer = false;
+            break;
+          case AssumedBy::Module:
+            AssumeModule = false;
+            break;
+          case AssumedBy::Given:
+            dropGiven(K);
+            break;
+          }
           return false;
         }
       }
+    }
   }
   return true;
 }
@@ -1273,12 +1337,54 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   Body = &B;
   Refusal.clear();
   AssumeStackPointer = AssumeFramePointer = AssumeModule = true;
+  GivenCells = Given ? Given->Cells : 0;
+  DroppedCells = 0;
+  NothingLeft = false;
   // An assumption that fails is dropped and the function evaluated again:
-  // at most once for each of them.
-  while (!evaluateOnce())
+  // at most once for each of them. Where the last of what a computed jump
+  // asked for is gone, the function would only be evaluated as it was
+  // before the jump asked, so it is not.
+  for (unsigned Restarts = 0; !evaluateOnce(); ++Restarts) {
     if (!Refusal.empty()) {
       Why = Refusal;
       return false;
     }
+    if (NothingLeft)
+      return false;
+    if (Restarts == fast::limits::kMaxEvaluationRestarts) {
+      Why = "what is assumed about its loops did not settle";
+      return false;
+    }
+  }
   return true;
+}
+
+void BlockEvaluator::dropGiven(uint32_t Index) {
+  const uint64_t Bit = uint64_t(1) << Body->Assumed[Index].Cell;
+  GivenCells &= ~Bit;
+  DroppedCells |= Bit;
+  NothingLeft = GivenCells == 0 && Given->Slots.empty();
+}
+
+bool BlockEvaluator::bearsOutGiven(uint32_t Pred) {
+  if (!GivenCells)
+    return true;
+  bool Holds = true;
+  Graph->forEachSuccessor(Graph->Blocks[Pred], [&](uint32_t Head) {
+    const BlockBody &H = Body->Blocks[Head];
+    if (!Holds || !H.Evaluated)
+      return;
+    for (uint32_t K = H.FirstAssumed; K != H.FirstAssumed + H.AssumedCount; ++K)
+      if (AssumedWhy[K] == AssumedBy::Given &&
+          llvm::none_of(Body->facts(Body->Blocks[Pred]),
+                        [&](const CellValue &Known) {
+                          return Known.Cell == Body->Assumed[K].Cell &&
+                                 Known.V == Body->Assumed[K].V;
+                        })) {
+        dropGiven(K);
+        Holds = false;
+        return;
+      }
+  });
+  return Holds;
 }

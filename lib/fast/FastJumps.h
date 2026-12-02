@@ -40,8 +40,10 @@ struct ResolvedJump {
   /// by that value.
   Value Index = NoValue;
   std::vector<va_t> Targets;
-  /// Unresolved: why.
+  /// Unresolved: why, and whether it is that the destination has none of
+  /// the forms a jump table has while the frame is still in place.
   std::string Why;
+  bool Unmatched = false;
 };
 
 /// How a jump table's destination is formed from its index, as an

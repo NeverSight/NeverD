@@ -11,6 +11,8 @@
 
 #include "FastFlow.h"
 
+#include "neverd/fast/Limits.h"
+
 #include "llvm/ADT/STLExtras.h"
 
 #include <algorithm>
@@ -214,6 +216,153 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
   return FloatUnread[S.Block] && !IntegerUnread[S.Block];
 }
 
+void FunctionFlow::markUses(const FunctionGraph &Graph,
+                            const FunctionBody &Body) {
+  // What something reads, as the reads counted have it: a statement, a
+  // register a later block reads, or a value that is itself read. A
+  // register given back what was stored, where nothing reads it after, is
+  // none of these. Bit 0: read as a value. Bit 1: read as the address of
+  // a load or a store.
+  const size_t Nodes = Values.size();
+  Used.assign(Nodes, 0);
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    for (const Statement &S : Body.statements(B)) {
+      if (S.Kind == StatementKind::Store) {
+        Used[S.A] |= 2;
+        Used[S.B] |= 1;
+        continue;
+      }
+      forEachUse(Body, S, [&](Value V) { Used[V] |= 1; });
+    }
+    // The stack pointer is an address of the frame wherever it is read.
+    for (const CellValue &Out : Body.outs(B))
+      if (Out.Cell != Registers.StackPointer && liveOut(Id, Out.Cell))
+        Used[Out.V] |= 1;
+  }
+  for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+    if (!Used[V])
+      continue;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Used[N.A] |= 2;
+      break;
+    case ValueKind::Operation:
+      Used[N.A] |= 1;
+      Used[N.B] |= 1;
+      Used[N.C] |= 1;
+      break;
+    case ValueKind::Piece:
+      Used[N.A] |= 1;
+      Used[N.B] |= 1;
+      break;
+    default:
+      break;
+    }
+  }
+}
+
+bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
+                             const FunctionBody &Body,
+                             llvm::ArrayRef<Assumptions::Slot> Slots) {
+  if (Slots.empty())
+    return true;
+  const unsigned Word = Registers.AddressBytes;
+  const auto Holds = [&](Value V, const Assumptions::Slot &Slot) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Constant && N.Size == Word &&
+           Values.constantBits(V) == Slot.Bits && N.Aux == Slot.Address;
+  };
+  // The words the block stored into the frame since its last call.
+  llvm::SmallVector<int64_t, 16> Stored;
+  llvm::SmallVector<uint8_t, 2> Found(Slots.size(), 0);
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    // Every store and every call has to be placed in the frame. Where
+    // the stack pointer is not a known address of it as the block starts
+    // or ends, a store through a computed address may be one through the
+    // stack pointer, and so may what a call is passed.
+    Stored.clear();
+    const bool Placed =
+        llvm::any_of(Body.known(B),
+                     [&](const CellValue &Known) {
+                       return Known.Cell == Registers.StackPointer &&
+                              Values.isStack(Known.V);
+                     }) &&
+        llvm::none_of(Body.outs(B), [&](const CellValue &Out) {
+          return Out.Cell == Registers.StackPointer && !Values.isStack(Out.V);
+        });
+    for (const Statement &S : Body.statements(B)) {
+      if (S.Kind == StatementKind::Store) {
+        // A store through a computed address is otherwise one through a
+        // value, which the last test of this function is about.
+        if (S.Space != 0 || !Values.isStack(S.A)) {
+          if (!Placed)
+            return false;
+          continue;
+        }
+        const int64_t At = Values.stackOffset(S.A);
+        for (size_t K = 0; K < Slots.size(); ++K) {
+          const Assumptions::Slot &Slot = Slots[K];
+          if (At >= Slot.Offset + int64_t(Word) ||
+              Slot.Offset >= At + int64_t(S.Size))
+            continue;
+          // Nothing else is stored to the slot, nor to a part of it.
+          if (At != Slot.Offset || S.Size != Word || !Holds(S.B, Slot))
+            return false;
+          if (S.Address == Slot.StoreAt)
+            Found[K] = 1;
+        }
+        if (S.Size == Word)
+          Stored.push_back(At);
+        continue;
+      }
+      if (S.Kind != StatementKind::Call && S.Kind != StatementKind::Intrinsic &&
+          S.Kind != StatementKind::Atomic)
+        continue;
+      if (!Placed)
+        return false;
+      if (S.Kind != StatementKind::Call)
+        continue;
+      // What lies below the stack pointer at a call is the callee's frame,
+      // and the words it is passed are the callee's own to change: those
+      // the call lists, and those the block stored from the stack pointer
+      // up without a gap, which is all that is known of a callee whose
+      // facts are still to come. So the two passes ask the same of a slot
+      // wherever a call shows what it passes.
+      const llvm::ArrayRef<Value> Operands = Body.operands(S);
+      const Value Top = Operands[Operands.size() - S.StackArguments - 1];
+      if (!Values.isStack(Top))
+        return false;
+      unsigned Words = S.StackArguments;
+      for (unsigned K = 0; K < fast::limits::kMaxStackArguments; ++K) {
+        if (!llvm::is_contained(Stored,
+                                Values.stackOffset(Top) + int64_t(K) * Word))
+          break;
+        Words = std::max(Words, K + 1);
+      }
+      const int64_t Base = Values.stackOffset(Top) + int64_t(Words) * Word;
+      for (const Assumptions::Slot &Slot : Slots)
+        if (Slot.Offset < Base)
+          return false;
+      Stored.clear();
+    }
+  }
+  if (llvm::is_contained(Found, 0))
+    return false;
+  // An address reaches up from where it points: none at or below a slot
+  // is a value of its own.
+  int64_t Highest = INT64_MIN;
+  for (const Assumptions::Slot &Slot : Slots)
+    Highest = std::max(Highest, Slot.Offset + int64_t(Word) - 1);
+  markUses(Graph, Body);
+  for (Value V = 1; V < Values.size(); ++V)
+    if ((Used[V] & 1) && Values.isStack(V) && Values.stackOffset(V) <= Highest)
+      return false;
+  return true;
+}
+
 bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
                                     const FunctionBody &Body) {
   // The stores of an argument cell's incoming value into the frame: where
@@ -308,49 +457,8 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
   }
   if (Candidates.empty())
     return false;
-  // What something reads, as the reads just counted have it: a statement,
-  // a register a later block reads, or a value that is itself read. A
-  // register given back what was stored, where nothing reads it after, is
-  // none of these. Bit 0: read as a value. Bit 1: read as the address of
-  // a load or a store.
   const size_t Nodes = Values.size();
-  Used.assign(Nodes, 0);
-  for (uint32_t Id : Graph.Order) {
-    const BlockBody &B = Body.Blocks[Id];
-    for (const Statement &S : Body.statements(B)) {
-      if (S.Kind == StatementKind::Store) {
-        Used[S.A] |= 2;
-        Used[S.B] |= 1;
-        continue;
-      }
-      forEachUse(Body, S, [&](Value V) { Used[V] |= 1; });
-    }
-    // The stack pointer is an address of the frame wherever it is read.
-    for (const CellValue &Out : Body.outs(B))
-      if (Out.Cell != Registers.StackPointer && liveOut(Id, Out.Cell))
-        Used[Out.V] |= 1;
-  }
-  for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
-    if (!Used[V])
-      continue;
-    const ValueNode &N = Values.node(V);
-    switch (N.Kind) {
-    case ValueKind::Load:
-      Used[N.A] |= 2;
-      break;
-    case ValueKind::Operation:
-      Used[N.A] |= 1;
-      Used[N.B] |= 1;
-      Used[N.C] |= 1;
-      break;
-    case ValueKind::Piece:
-      Used[N.A] |= 1;
-      Used[N.B] |= 1;
-      break;
-    default:
-      break;
-    }
-  }
+  markUses(Graph, Body);
   // A slot something reads, or whose address is a value of its own, is no
   // such store's.
   const auto Spoil = [&](int64_t Offset, unsigned Size) {

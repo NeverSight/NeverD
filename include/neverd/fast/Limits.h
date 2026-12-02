@@ -47,6 +47,20 @@ inline constexpr unsigned kMaxGuardExpressionDepth = 32;
 /// Times a function is read again after its jump tables named new code.
 inline constexpr unsigned kMaxJumpTableRounds = 16;
 
+/// Frame slots a function may be evaluated as holding a constant in, for
+/// computed jumps that are read by one, and how deep in a jump's
+/// destination the slots and registers it is computed from are looked
+/// for.
+inline constexpr unsigned kMaxAssumedSlots = 4;
+inline constexpr unsigned kMaxAssumptionDepth = 8;
+/// Times a function is evaluated again with more assumed for its computed
+/// jumps.
+inline constexpr unsigned kMaxAssumptionRounds = 8;
+/// Times one evaluation starts over because something it assumed about a
+/// loop did not hold. Each time gives up a kind of assumption or a
+/// register cell for good, so this is past what can happen.
+inline constexpr unsigned kMaxEvaluationRestarts = 80;
+
 /// Walks of a function's blocks spent finding the ones nothing reaches
 /// once blocks that only return are written where they are jumped to.
 inline constexpr unsigned kMaxUnreachedRounds = 4;

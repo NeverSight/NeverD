@@ -16097,8 +16097,14 @@ function that takes the address of an argument; and calls of imports
 through stubs the loader knows: of a routine the catalog counts the
 arguments of, of one a call shows more words for than it has arguments, and
 of one with floating arguments; a jump table found by the register that
-holds the image's table of addresses; and x87 code that only a jump table
-leads to, left out for it.
+holds the image's table of addresses; x87 code that only a jump table
+leads to, left out for it; a jump table read by a constant the function
+keeps in a frame slot, and the same function left out where another value
+is stored to the slot, where the address of a word below it is passed on,
+where the slot is a word a call is passed, where it is not stored on every
+path, and where a store is not placed in the frame; and a jump table read
+by a constant a loop writes again, with the function left out where the
+loop changes the register.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
@@ -16134,7 +16140,11 @@ operations the walk itself adds, before the check.
 
 The check evaluates blocks without the facts the route's first pass collects,
 so it covers the value graph, the block evaluator and the lifters beneath
-them, not what a call is taken to pass or change.
+them, not what a call is taken to pass or change. It reads no jump table
+either, so the code only a table leads to is not checked by it, nor is a
+constant that a function is taken to keep in a frame slot or in a register
+around a loop for a computed jump: the walk check and the tests of those
+rules stand for that.
 
 The value check evaluates the blocks the route's walk produced, so it cannot
 find a wrong walk: code decoded in the wrong instruction mode, or an
@@ -16152,7 +16162,12 @@ tools/neverd-bench/fast_walk_check.py image.low image.walk --list 5
 The two builders may differ where one resolves a jump table the other leaves
 or knows that a function never returns; the script classifies every
 difference by what each side says the instruction leads to. Run it for a new
-architecture before anything else.
+architecture before anything else. The walk also names the constants a
+function was taken to keep in a frame slot, or in a register around a loop,
+for a computed jump that is read by one. With `--image image` the script
+compares them with where a 32-bit x86 ELF image says its table of addresses
+lies, the one constant such code keeps so, and fails where one differs; for
+other machines it counts them.
 
 `tools/neverd-bench/fast_text_check.py` checks the text itself. It rewrites
 every function of the text into C and compiles it without generating code;
