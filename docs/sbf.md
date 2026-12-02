@@ -884,9 +884,9 @@ precondition. It requires each concrete loader-entry buffer to pass
 `validateSerializedInput` under the program's resolved account ABI before the
 conditional results are used. The corpus worker exposes this as
 `--assume-valid-contiguous-input` for `--kind=callx-contexts` only. These queries
-emit schema 17 with `input_precondition`, including
+emit `input_precondition` (introduced in schema 17), including
 `concrete_input_validated_by_query=false`; a static query has no concrete input
-to validate. Default queries retain schema 16 and arbitrary-input semantics.
+to validate. Default queries use arbitrary-input semantics.
 The analyzer imports the checked account-count interval at the loader's
 virtual predecessor. Ordinary calls to that same slot do not reseed it. A
 nonzero guard on a load of that count establishes that the first ABIv1 account
@@ -931,15 +931,16 @@ mapping at `kHeapStart`. It checks that the first eight bytes are present and
 zero. The abstract interpreter seeds that word once. Guest writes, calls and
 control-flow joins use the usual mutable-memory rules. Allocator bounds and
 the contents of returned objects still require proof from guest instructions.
-Heap-conditioned reports use schema 18 and record `heap_precondition` alongside
+Heap-conditioned reports record `heap_precondition` (introduced in schema 18)
+alongside
 any requested `input_precondition`.
 `--assume-never-returning-syscalls` is a separate host-runtime condition.
 Under it, a registered syscall catalogued with return kind `Never` has no
 returning continuation. The default analysis still allows a host callback to
 return, even for `abort`. Apply this condition only after confirming that the
 selected runtime actually terminates those calls. The query does not validate
-the host callback. Reports using this condition use schema 19 and include
-`runtime_precondition` alongside any input and heap preconditions.
+the host callback. Reports using this condition include
+`runtime_precondition` (introduced in schema 19) alongside any input and heap preconditions.
 Known absolute or nonwrapping bounded heap writes preserve entry-relative
 fields whose full extent is inside the current fixed stack frame. Captured
 addresses use their proven range; a wrapped or unbounded range retains
@@ -1048,6 +1049,15 @@ run with a smaller scratch-flow budget, pass `--scratch-flow-bytes` to both
 corpus runs. The runner records this limit in the report identity, and the
 worker applies it to every scratch-flow pass in the request.
 
+The comparison also reports the static inventory established by MedIR or a
+successful contextual query in either run. For each mode it reports measured
+sites without target evidence and sites whose query result is missing.
+`callx_sites_proven_unreachable_from_program_entry` counts unresolved indirect
+sites outside the loader-entry closure when every reachable guest transfer has
+a known destination or exits. A reachable unresolved edge leaves this count
+at zero. These sites remain in the site denominator. Independent function
+roots can carry separate caller evidence.
+
 All generic roots remain available, but standalone specialization is skipped
 when the static CFG/direct-call graph cannot reach an unresolved CALLX; actual
 callers can still demand return and memory specializations. Default analysis
@@ -1061,7 +1071,9 @@ refine the memory state returned by a callee. Once these replays have used half
 the query's instruction visits, further requests for this refinement use the
 completed callee transfer. A replay already under way may finish within the
 overall budget. The report records the start threshold, visits and deferred
-attempts under `checked_prefix_replay`.
+attempts under `checked_prefix_replay`. Cursor state is allocated when a
+validated account walk starts. A copied CFG state has its own cursor and spill
+facts, charged to the query's retained-state budget.
 Completed cache hits remain usable after specialization work is exhausted.
 `specialization_budget_exhausted` reports exhaustion of the query-wide work,
 retained-state or output budget. It does not summarize the per-entry variant
@@ -1073,6 +1085,13 @@ memory footprints,
 `input_memory_guards` referenced by deferred loads, summary dependencies,
 barriers, cache reclamation and instruction work. Prior
 independent entry-prefix proofs keep a distinct `evidence_scope`.
+
+Schema 20 applies when a deferred load follows an unbounded memory write.
+Its `input_memory_guards` entry records `may_write_unknown_memory: true`.
+Evaluating that load discards the entire caller memory snapshot. A caller
+that supplies an address in the relocated, data-visible program image can
+still establish the loaded bytes. The guard composes through returned
+expressions, and each report retains its applicable runtime preconditions.
 
 `proven_target_set` evidence records complete sets of two to four literal
 in-range raw addresses separately from `proven_target`. Existing singleton

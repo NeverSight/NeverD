@@ -515,16 +515,22 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
     Row["expression"] = static_cast<int64_t>(ID);
     Expressions.push_back(std::move(Row));
   }
+  bool HasUnknownWriteGuard = false;
   llvm::json::Array Guards;
   for (size_t ID = 0; ID < Report.InputMemoryGuards.size(); ++ID) {
     const auto &Guard = Report.InputMemoryGuards[ID];
     llvm::json::Array Writes;
     for (const auto &Write : Guard.Writes)
       Writes.push_back(memoryWriteJSON(Write));
-    Guards.push_back(llvm::json::Object{
+    llvm::json::Object Row{
         {"memory_guard", static_cast<int64_t>(ID)},
         {"may_write_callee_frames", Guard.WritesCalleeFrames},
-        {"may_write_intervals", std::move(Writes)}});
+        {"may_write_intervals", std::move(Writes)}};
+    if (Guard.WritesUnknownMemory) {
+      Row["may_write_unknown_memory"] = true;
+      HasUnknownWriteGuard = true;
+    }
+    Guards.push_back(std::move(Row));
   }
   llvm::json::Array Captures;
   for (size_t ID = 0; ID < Report.CapturedAddresses.size(); ++ID) {
@@ -536,12 +542,12 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
   }
   const auto Translation =
       frameTranslationLimit(Program.Low.TheVersion, Program.Config);
+  const int ContractSchema = Report.AssumesNeverReturningSyscalls ? 19
+                             : Report.AssumesZeroHeapWord         ? 18
+                             : Report.AssumesValidContiguousInput ? 17
+                                                                  : 16;
   llvm::json::Object Result{
-      {"schema", Report.AssumesNeverReturningSyscalls
-                     ? 19
-                     : (Report.AssumesZeroHeapWord
-                            ? 18
-                            : (Report.AssumesValidContiguousInput ? 17 : 16))},
+      {"schema", HasUnknownWriteGuard ? 20 : ContractSchema},
       {"captured_addresses", std::move(Captures)},
       {"distinct_captures_prove_no_alias", false},
       {"frame_coordinates",

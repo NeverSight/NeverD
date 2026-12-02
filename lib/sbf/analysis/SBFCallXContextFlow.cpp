@@ -857,6 +857,36 @@ struct CheckedCountIndex {
   bool operator==(const CheckedCountIndex &) const = default;
 };
 
+// Only the checked account walk constructs this cursor. Most CFG states and
+// summaries have none. Engaged copies own independent spill maps so meeting or
+// invalidating one predecessor cannot change another.
+class CheckedCursor {
+public:
+  CheckedCursor() = default;
+  CheckedCursor(const CheckedCursor &Other)
+      : Value(Other ? std::make_unique<CheckedCountIndex>(*Other) : nullptr) {}
+  CheckedCursor(CheckedCursor &&) noexcept = default;
+  CheckedCursor &operator=(CheckedCursor Other) noexcept {
+    Value = std::move(Other.Value);
+    return *this;
+  }
+
+  explicit operator bool() const { return static_cast<bool>(Value); }
+  CheckedCountIndex *operator->() { return Value.get(); }
+  const CheckedCountIndex *operator->() const { return Value.get(); }
+  CheckedCountIndex &operator*() { return *Value; }
+  const CheckedCountIndex &operator*() const { return *Value; }
+  void emplace() { Value = std::make_unique<CheckedCountIndex>(); }
+  void reset() { Value.reset(); }
+  bool operator==(const CheckedCursor &Other) const {
+    return Value && Other.Value ? *Value == *Other.Value
+                                : !Value && !Other.Value;
+  }
+
+private:
+  std::unique_ptr<CheckedCountIndex> Value;
+};
+
 struct ContextState {
   std::array<ProvenValueSet, kRegisterCount> Registers{};
   ScratchState Scratch;
@@ -887,7 +917,7 @@ struct ContextState {
   // the later zero-index initialization still has to identify its stored
   // array base with the returned value and the current heap word.
   std::optional<RegisterValue> CertifiedArrayAllocation;
-  std::optional<CheckedCountIndex> CheckedIndex;
+  CheckedCursor CheckedIndex;
   std::optional<CompletedArrayPrefix> CompletedPrefix;
   std::array<ProvenValueSet, kRegisterCount> Origins{};
   ScratchState OriginScratch;
@@ -2355,7 +2385,8 @@ uint64_t stateBytes(const ContextState &State) {
                    State.InputWrites.Writes.capacity() * sizeof(MemoryWrite) +
                    State.DefinedCaptures.capacity() * sizeof(uint64_t);
   if (State.CheckedIndex)
-    Bytes += State.CheckedIndex->CurrentSpills.retainedByteEstimate() +
+    Bytes += sizeof(CheckedCountIndex) +
+             State.CheckedIndex->CurrentSpills.retainedByteEstimate() +
              State.CheckedIndex->NextSpills.retainedByteEstimate() +
              State.CheckedIndex->EarlierSpills.retainedByteEstimate() +
              State.CheckedIndex->ArrayBaseSpills.retainedByteEstimate() +
@@ -2918,8 +2949,9 @@ private:
   std::vector<uint16_t> InputExpressionRegisters;
   std::vector<uint8_t> InputExpressionPaths;
   using MemoryGuardKey =
-      std::tuple<bool, std::vector<std::tuple<RegisterValue::Kind, uint64_t,
-                                              int64_t, uint64_t>>>;
+      std::tuple<bool, bool,
+                 std::vector<std::tuple<RegisterValue::Kind, uint64_t, int64_t,
+                                        uint64_t>>>;
   std::map<MemoryGuardKey, size_t> MemoryGuardIndex;
   std::vector<MemoryEffects> InputMemoryGuards;
   size_t InstantiatedTargetInputExpressions = 0;
@@ -4268,10 +4300,16 @@ void ContextFlow::addMemoryAccessEffects(MemoryEffects &Effects,
 
 llvm::Expected<std::optional<size_t>>
 ContextFlow::inputMemoryGuard(MemoryEffects Effects) {
-  if (!Effects.WritesFrames && Effects.Writes.empty())
+  if (!Effects.Unknown && !Effects.WritesFrames && Effects.Writes.empty())
     return std::optional<size_t>{};
-  MemoryGuardKey Key{Effects.WritesFrames, {}};
-  auto &Writes = std::get<1>(Key);
+  // An unbounded write invalidates every runtime cell. All such guards
+  // share one representation, independent of previously accumulated writes.
+  if (Effects.Unknown) {
+    Effects.WritesFrames = false;
+    Effects.Writes.clear();
+  }
+  MemoryGuardKey Key{Effects.Unknown, Effects.WritesFrames, {}};
+  auto &Writes = std::get<2>(Key);
   for (const auto &Write : Effects.Writes)
     Writes.emplace_back(Write.Address.ValueKind, Write.Address.Value,
                         Write.Address.Offset, Write.Size);
@@ -4781,8 +4819,6 @@ llvm::Expected<std::optional<size_t>> ContextFlow::composeReturnExpression(
             Entry[R] = OriginEntry[R].singleton();
           Effects.include(InputMemoryGuards[*Node.MemoryGuard], Entry, Program);
         }
-        if (Effects.Unknown)
-          return std::optional<size_t>{};
         auto Guard = inputMemoryGuard(std::move(Effects));
         if (!Guard)
           return Guard.takeError();
@@ -4881,8 +4917,7 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
                     Instruction.Form == OperandForm::DstSrc &&
                     Instruction.Width == kDoubleWordBitWidth;
   const bool Load = Instruction.Op == Operation::Load &&
-                    Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
-                    !State.InputWrites.Unknown;
+                    Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth;
   const bool Affine =
       (Instruction.Op == Operation::Add || Instruction.Op == Operation::Sub) &&
       Instruction.Form == OperandForm::DstImm &&
@@ -4904,6 +4939,13 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
       !loadOrigin(Instruction, State).unknown())
     return llvm::Error::success();
   if (Load) {
+    // Only an immutable image read can be recovered after an unknown write.
+    // An established frame address cannot later bind to the image.
+    if (State.InputWrites.Unknown && !State.Registers[Source].unknown() &&
+        llvm::all_of(State.Registers[Source].values(), [](RegisterValue Base) {
+          return Base.ValueKind == RegisterValue::Kind::StackAddress;
+        }))
+      return llvm::Error::success();
     const auto Address =
         substituteOrigins(RegisterValue{RegisterValue::Kind::StackAddress,
                                         Source + 1, Instruction.Offset},
@@ -8090,7 +8132,10 @@ llvm::Expected<ProvenValueSet> ContextFlow::evaluateInputExpression(
       Witness.Inputs = Values;
       const auto &Instruction = *Index.find(Node.InstructionSlot);
       if (Instruction.Op == Operation::Load) {
-        if (Node.MemoryGuard) {
+        if (Node.MemoryGuard && InputMemoryGuards[*Node.MemoryGuard].Unknown) {
+          // The loaded bytes must come from the immutable program image.
+          Values = loadTypedValue(Instruction, Values, {});
+        } else if (Node.MemoryGuard) {
           const auto &Effects = InputMemoryGuards[*Node.MemoryGuard];
           const uint64_t Bytes = EntryMemory.Values.retainedByteEstimate();
           if (auto Error = retain(Bytes))
@@ -11781,7 +11826,7 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
       State.CheckedIndex =
           State.ValidatedInputCountWordIntact && State.ValidatedInputHasAccount
               ? std::move(CheckedIndexAfter)
-              : std::nullopt;
+              : CheckedCursor{};
       if (State.CheckedIndex && !State.ValidatedInputLayoutIntact) {
         State.CheckedIndex->clearCursor();
         State.CheckedIndex->clearPrefix();
@@ -12513,7 +12558,7 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
     State.ValidatedAccountCountSpills = std::move(CountSpillsAfter);
   State.CheckedIndex = CountWordIntactAfter && InputHasAccountBefore
                            ? std::move(CheckedIndexAfter)
-                           : std::nullopt;
+                           : CheckedCursor{};
   if (State.CheckedIndex && !InputLayoutIntactAfter) {
     State.CheckedIndex->clearCursor();
     State.CheckedIndex->clearPrefix();
@@ -14172,6 +14217,7 @@ llvm::Expected<CallXContextReport> ContextFlow::run() {
   for (const auto &Guard : InputMemoryGuards) {
     CallXInputMemoryGuard Output;
     Output.WritesCalleeFrames = Guard.WritesFrames;
+    Output.WritesUnknownMemory = Guard.Unknown;
     for (const auto &Write : Guard.Writes) {
       CallXMemoryWrite Effect;
       Effect.Size = Write.Size;
