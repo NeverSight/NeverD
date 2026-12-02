@@ -15558,9 +15558,13 @@ conditional jump. Instructions right after one another under one condition
 or its opposite, while none of them changes the flags or calls, need one
 test: each part leads to the next that runs with it, and past the run where
 none does. An instruction lifted as a choice between a new value and the old
-one joins such a run, since it does nothing where its condition fails. The
-model also says that the code keeps constants among its instructions, so a
-read at a constant address of bytes the image never changes is their value,
+one joins such a run, since it does nothing where its condition fails. Such
+runs nest choices by one condition in what each instruction makes; inside
+either way of a choice, the value graph makes a choice by the same condition,
+or by its negation, as that way says, and reads the condition itself as that
+truth value, a few operations deep. The model also says that the code keeps
+constants among its instructions, so a read at a constant address of bytes the
+image never changes is their value,
 and a jump table may lie there; that an argument of two registers starts at
 an even one, named or not, so a function's heading and the calls of it leave
 out an odd register it does not read below one it does; and that a store of

@@ -390,6 +390,27 @@ Value ValueGraph::joined(Value High, Value Low) {
   return make(ValueKind::Operation, NdOp::CONCAT, Size, 0, High, Low, 0);
 }
 
+Value ValueGraph::assumed(Value V, Value Cond, bool Holds, unsigned &Budget) {
+  if (V == Cond)
+    return constant(Holds ? 1 : 0, 1);
+  if (V == NoValue || Budget == 0 || Nodes[V].Kind != ValueKind::Operation)
+    return V;
+  --Budget;
+  const ValueNode N = Nodes[V];
+  if (N.Opcode == NdOp::SELECT && N.B != NoValue && N.C != NoValue) {
+    if (N.A == Cond)
+      return assumed(Holds ? N.B : N.C, Cond, Holds, Budget);
+    if (isOperation(N.A, NdOp::BOOL_NOT) && Nodes[N.A].A == Cond)
+      return assumed(Holds ? N.C : N.B, Cond, Holds, Budget);
+  }
+  const Value A = assumed(N.A, Cond, Holds, Budget);
+  const Value B = assumed(N.B, Cond, Holds, Budget);
+  const Value C = assumed(N.C, Cond, Holds, Budget);
+  if (A == N.A && B == N.B && C == N.C)
+    return V;
+  return operation(N.Opcode, N.Size, A, B, C);
+}
+
 Value ValueGraph::simplifiedCompare(NdOp Opcode, Value A, Value B) {
   // The sign of a difference against the signed borrow of its operands is
   // their signed order: SF != OF is Left < Right, SF == OF is Right <= Left.
@@ -889,6 +910,20 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
         if (Negates(Nodes[C].A))
           return operation(NdOp::SELECT, Size, A, B, Nodes[C].B);
       }
+    }
+    // So deeper in each choice, where code that runs instructions under one
+    // condition, as ARM's does, chooses again by it in what each of them
+    // makes: the condition holds as that choice says.
+    if (!Assuming && B != NoValue && C != NoValue && ASize == 1 &&
+        isTruthValue(Nodes[A])) {
+      Assuming = true;
+      unsigned Budget = fast::limits::kMaxAssumedOperations;
+      const Value Then = assumed(B, A, true, Budget);
+      Budget = fast::limits::kMaxAssumedOperations;
+      const Value Else = assumed(C, A, false, Budget);
+      Assuming = false;
+      if (Then != B || Else != C)
+        return operation(NdOp::SELECT, Size, A, Then, Else);
     }
     // A choice between a truth value and zero or one by a truth value is
     // the two combined: c ? t : 0 is c && t, c ? 1 : t is c || t, and so

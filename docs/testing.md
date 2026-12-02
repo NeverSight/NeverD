@@ -16092,7 +16092,8 @@ expression exact in C, frame-slot declarations, a stack protector that is
 left out with a note, the reason given for a function that is left out, what
 a call passes to such a function and what its caller then takes, a caller
 written again once the text of the function it calls takes more than the
-first pass counted, a name that starts with a digit, that the text is
+first pass counted, a name that starts with a digit, two moves under one
+condition whose inner choice is made as the outer one says, that the text is
 the same for any number of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the
 frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`

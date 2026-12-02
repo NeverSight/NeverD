@@ -171,10 +171,16 @@ private:
   /// The comparison of \p P with \p Q that holds for the outcomes in
   /// \p Mask, written with the fewest operations.
   Value relation(int Mask, Value P, Value Q);
+  /// \p V with every choice by the truth value \p Cond inside it made as
+  /// \p Holds says, and \p Cond itself that truth value, through at most
+  /// \p Budget operations.
+  Value assumed(Value V, Value Cond, bool Holds, unsigned &Budget);
   void grow();
 
   unsigned AddressBytes = 8;
   bool LittleEndian = true;
+  /// assumed() is rewriting: a choice it makes is not rewritten again.
+  bool Assuming = false;
   std::vector<ValueNode> Nodes;
   /// Open-addressed index of the pure nodes, by content.
   std::vector<Value> Index;

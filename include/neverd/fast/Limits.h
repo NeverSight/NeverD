@@ -77,6 +77,11 @@ inline constexpr unsigned kMaxStackResultBlocks = 64;
 /// operations from it; an argument made of more says nothing of one.
 inline constexpr unsigned kMaxPassedResultNodes = 64;
 
+/// Operations looked through in each choice by a condition for choices by
+/// the same condition, which it makes as the condition holds there. A run
+/// of instructions under one condition nests them a few operations deep.
+inline constexpr unsigned kMaxAssumedOperations = 16;
+
 /// Operations looked through to find which truth value one bit of a word
 /// is: a flag shifted into a word of flags, and back out of it.
 inline constexpr unsigned kMaxTruthBitDepth = 8;

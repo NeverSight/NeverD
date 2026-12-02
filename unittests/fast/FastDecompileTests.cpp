@@ -19,6 +19,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
 #include <map>
@@ -481,6 +482,31 @@ TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
   EXPECT_NE(Taken.find("\n_0add.one_401000(uint64_t rdi)\n"), std::string::npos)
       << Taken;
   EXPECT_NE(Taken.find("\n_0add.one()\n"), std::string::npos) << Taken;
+}
+
+// Two moves under one condition, the second of what the first made:
+//
+//   choose: test %edi, %edi; mov %esi, %eax; cmovne %edx, %eax;
+//           lea 1(%rax), %ecx; cmovne %ecx, %esi; mov %esi, %eax; ret
+//
+// Where the condition holds the first move's choice is its new value.
+TEST(FastDecompile, MakesAChoiceInsideAChoiceByOneConditionTheSameWay) {
+  static constexpr uint8_t Choose[] = {0x85, 0xff, 0x89, 0xf0, 0x0f, 0x45,
+                                       0xc2, 0x8d, 0x48, 0x01, 0x0f, 0x45,
+                                       0xf1, 0x89, 0xf0, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Choose), std::end(Choose));
+  const std::string Function = functionText(
+      fasttest::decompile(Image, {{0x401000, "choose"}}), "choose");
+  EXPECT_NE(Function.find("rdx + 1"), std::string::npos) << Function;
+  EXPECT_EQ(std::count(Function.begin(), Function.end(), '?'), 1) << Function;
 }
 
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
