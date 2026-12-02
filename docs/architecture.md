@@ -20350,11 +20350,22 @@ other terms through the ordinary walk. CLI and GUI source toggles reach the
 same implementation without an additional enable flag. Matching shifts commute
 with pointwise AND, OR and XOR, including arithmetic sign fill. The source
 simplifier can cancel equivalent shifted terms while retaining unrelated addends.
+For opposed masks of the same logically shifted word, disjoint fields merge
+and doubling an identical live field removes one shift bit. If the union covers
+every live bit, the unmasked shifted word supplies one copy and the intersection
+supplies the second copy of its selected bits. Overlapping fields
+can share a final arithmetic shift when the exact signed difference fits, or a
+logical shift when their unsigned sum fits. The constant offset retains every
+bit selected above the logical field. A bounded request over a wide free word
+can finish with this derivation without constructing corner tables. HighC can
+retain a named intermediate when expanding it would cost more in source.
 The built-in candidate verifier can prove masked differences and modular
 distribution by comparing full-word coefficients before encoding an inequality.
 
 The LLVM translator admits `nuw`/`nsw` additions only when independent operand
-bounds prove every requested no-overflow condition. Literal masks and bounded
+bounds prove every requested no-overflow condition. For subtraction, the
+unsigned lower bound on the minuend must cover the subtrahend's upper bound.
+The two opposite signed interval endpoints must each subtract without overflow. Literal masks and bounded
 additive groups supply those bounds without consulting flags, range metadata or
 path assumptions. Unknown operations retain their full value domain; depth,
 node and width ceilings keep admission finite. The normal operand traversal

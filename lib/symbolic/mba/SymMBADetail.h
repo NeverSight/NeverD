@@ -560,6 +560,12 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             SymRef Carrier, WorkBudget &Budget,
                             size_t MaxBytes = MBAOptions{}.MaxTableBytes);
 
+/// Move a common logical shift outside a difference of two literal masks.
+/// Require a free source word when the caller will finish at this reading.
+SymRef factorShiftedMaskDifference(SymContext &Ctx, SymRef E,
+                                   WorkBudget &Budget, size_t MaxBytes,
+                                   bool RequireVariable);
+
 /// Cancel a whole word against its negated literal union inside a modular sum.
 /// The same full-width check and work accounting serve MBA and synthesis.
 SymRef contractMaskedUnionDifference(SymContext &Ctx, SymRef E,

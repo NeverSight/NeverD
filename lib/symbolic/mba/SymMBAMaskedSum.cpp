@@ -376,6 +376,23 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
   });
 }
 
+// Independently inspect the generated missing bits. Interned operands can
+// establish the full-width mask and inverse carrier without comparing limbs.
+// A builder-folded spelling still needs its two bitwise truth values.
+bool isMissingUnionBits(const SymContext &Ctx, SymRef Missing, SymRef Mask,
+                        SymRef Word, MaskResources &Proof) {
+  if (Ctx.op(Missing) == SymOp::And && Ctx.numOperands(Missing) == 2 &&
+      Ctx.operand(Missing, 0) == Mask) {
+    const auto Inverse = Ctx.operand(Missing, 1);
+    if (Ctx.op(Inverse) == SymOp::Not && Ctx.operand(Inverse, 0) == Word)
+      return Proof.charge(3);
+  }
+  auto View = checkBitwiseView(Ctx, Missing, Word, Proof);
+  const auto Words = llvm::APInt::getNumWords(Ctx.width(Word));
+  return View && Proof.charge(2 * Words) &&
+         View->first == Ctx.constValue(Mask) && View->second.isZero();
+}
+
 } // namespace
 
 bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
@@ -385,6 +402,132 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
     return false;
   MaskResources Resources(Budget, MaxBytes);
   return proveMaskIdentity(Ctx, Before, After, Carrier, Resources);
+}
+
+SymRef factorShiftedMaskDifference(SymContext &Ctx, SymRef E,
+                                   WorkBudget &Budget, size_t MaxBytes,
+                                   bool RequireVariable) {
+  if (Ctx.op(E) != SymOp::Add)
+    return E;
+  const auto Terms = Ctx.operands(E);
+  if (Terms.size() != 2 && Terms.size() != 3)
+    return E;
+  // Read either (U & A) - (~U & B) or U + (U & A) - (U | B).
+  // Each has exactly one positive mask, one negative term and, for the
+  // union, the identical complete U. A different residual cannot cancel.
+  SymRef Positive, Negative, Residual;
+  for (SymRef Term : Terms) {
+    if (Ctx.op(Term) == SymOp::And && Ctx.numOperands(Term) == 2 &&
+        Ctx.isConst(Ctx.operand(Term, 0)))
+      Positive = Term;
+    else if (Ctx.op(Term) == SymOp::Mul && Ctx.numOperands(Term) == 2 &&
+             Ctx.isConst(Ctx.operand(Term, 0)))
+      Negative = Term;
+    else
+      Residual = Term;
+  }
+  if (!Positive || !Negative)
+    return E;
+  const SymRef U = Ctx.operand(Positive, 1);
+  if (Ctx.op(U) != SymOp::LShr || !Ctx.isConst(Ctx.operand(U, 1)))
+    return E;
+  const SymRef X = Ctx.operand(U, 0), Count = Ctx.operand(U, 1);
+  if (RequireVariable && !Ctx.isVar(X))
+    return E;
+  const SymRef View = Ctx.operand(Negative, 1);
+  const bool Union = Terms.size() == 3;
+  if (Ctx.op(View) != (Union ? SymOp::Or : SymOp::And) ||
+      Ctx.numOperands(View) != 2 || !Ctx.isConst(Ctx.operand(View, 0)))
+    return E;
+  const SymRef Word = Ctx.operand(View, 1);
+  if (Union ? Residual != U || Word != U
+            : Ctx.op(Word) != SymOp::Not || Ctx.operand(Word, 0) != U)
+    return E;
+
+  const unsigned Width = Ctx.width(U);
+  const size_t Words = llvm::APInt::getNumWords(Width);
+  MaskResources Resources(Budget, MaxBytes);
+  // Inspect both full-width literals, shift them, compare the overlap and
+  // intern the retained masks. Keep failed range checks within the allowance.
+  if (!Resources.charge(8 * Words + Terms.size(),
+                        8 * Words * sizeof(uint64_t)) ||
+      !Ctx.isConstOnes(Ctx.operand(Negative, 0)))
+    return E;
+  const unsigned Shift = Ctx.constValue(Count).getLimitedValue(Width);
+  if (!Shift || Shift >= Width)
+    return E;
+  const SymRef A = Ctx.operand(Positive, 0), B = Ctx.operand(View, 0);
+  const llvm::APInt MaskB = Ctx.constValue(B);
+  const llvm::APInt Left = Ctx.constValue(A).shl(Shift);
+  const llvm::APInt Right = MaskB.shl(Shift);
+  SymRef Candidate;
+  if (!Left.intersects(Right)) {
+    // F + B is (U & A) + (U & B). Disjoint live bits merge by union.
+    auto Masked = Ctx.mkAnd(X, Ctx.mkConst(Left | Right));
+    Candidate = Ctx.mkSub(Ctx.mkLShr(Masked, Count), B);
+  } else if (Left == Right) {
+    // Doubling the same unsigned field cancels one bit of its shift.
+    auto Masked = Ctx.mkAnd(X, Ctx.mkConst(Left));
+    Candidate = Ctx.mkSub(Ctx.mkLShr(Masked, Ctx.mkConst(Width, Shift - 1)), B);
+  } else if (!Left.isNegative() && !Right.isNegative() &&
+             MaskB.getActiveBits() <= Width - Shift) {
+    // Both lifted terms are nonnegative signed words divisible by 2^Shift.
+    // Their exact difference fits the signed word, so AShr divides it without
+    // wrapping. Bits above U in ~U are ones; dropping a selected one there
+    // would lose a constant from the subtrahend.
+    const auto P = Ctx.mkAnd(X, Ctx.mkConst(Left));
+    const auto N = Ctx.mkAnd(Ctx.mkNot(X), Ctx.mkConst(Right));
+    Candidate = Ctx.mkAShr(Ctx.mkSub(P, N), Count);
+  } else {
+    // Adding the two positive fields instead retains the full constant B
+    // outside the shift. Their upper bounds must fit an unsigned word.
+    const unsigned Live = Width - Shift;
+    const unsigned LiveWords = llvm::APInt::getNumWords(Live);
+    const auto AW = Ctx.constWords(A), BW = Ctx.constWords(B);
+    bool CoversField = true;
+    std::optional<bool> Wraps;
+    // A+B wraps the live unsigned field iff A exceeds the live complement
+    // of B. Compare the limbs most significant first. The same scan finds
+    // whether their union covers every bit of U, including a partial limb.
+    for (unsigned I = LiveWords; I; --I) {
+      if (!Resources.charge(1))
+        return E;
+      const unsigned Bits = I == LiveWords ? 1 + (Live - 1) % 64 : 64;
+      const uint64_t Valid = UINT64_MAX >> (64 - Bits);
+      const uint64_t Digit = AW[I - 1] & Valid, Limit = ~BW[I - 1] & Valid;
+      if (!Wraps.has_value() && Digit != Limit)
+        Wraps = Digit > Limit;
+      CoversField &= (Limit & ~Digit) == 0;
+      if (Wraps.has_value() && !CoversField)
+        break;
+    }
+    if (CoversField) {
+      // The union contributes U once and the intersection contributes one
+      // extra copy of its selected bits, even when their sum wraps the field.
+      const auto Repeated = Ctx.mkAnd(U, Ctx.mkAnd(A, B));
+      Candidate = Ctx.mkSub(Ctx.mkAdd(U, Repeated), B);
+    } else if (!Wraps.value_or(false)) {
+      const auto P = Ctx.mkAnd(X, Ctx.mkConst(Left));
+      const auto Q = Ctx.mkAnd(X, Ctx.mkConst(Right));
+      Candidate = Ctx.mkSub(Ctx.mkLShr(Ctx.mkAdd(P, Q), Count), B);
+    } else if (Shift == 1) {
+      // A bit present twice moves up one position, cancelling this shift
+      // even when the unreduced sum would wrap before division.
+      const auto Once = Ctx.mkAnd(X, Ctx.mkConst(Left ^ Right));
+      const auto Twice = Ctx.mkAnd(X, Ctx.mkConst(Left & Right));
+      Candidate = Ctx.mkSub(Ctx.mkAdd(Ctx.mkLShr(Once, Count), Twice), B);
+    } else if (Union) {
+      // Keep U when division would lose a carry. The original union adds
+      // precisely the bits of B missing from U, so the complete U cancels.
+      const auto Missing = Ctx.mkAnd(B, Ctx.mkNot(U));
+      if (!isMissingUnionBits(Ctx, Missing, B, U, Resources))
+        return E;
+      Candidate = Ctx.mkSub(Positive, Missing);
+    } else {
+      return E;
+    }
+  }
+  return readingScore(Ctx, Candidate) < readingScore(Ctx, E) ? Candidate : E;
 }
 
 SymRef contractMaskedUnionDifference(SymContext &Ctx, SymRef E,
@@ -441,11 +584,7 @@ SymRef contractMaskedUnionDifference(SymContext &Ctx, SymRef E,
     // Therefore Word and Missing are disjoint and their sum equals the union.
     // Untouched summands cancel by construction, even for opaque residuals.
     MaskResources Proof(Budget, MaxBytes - 3 * Words * sizeof(uint64_t));
-    auto View = checkBitwiseView(Ctx, Missing, Word, Proof);
-    return View && Proof.charge(2 * Words) &&
-                   View->first == Ctx.constValue(Mask) && View->second.isZero()
-               ? Candidate
-               : E;
+    return isMissingUnionBits(Ctx, Missing, Mask, Word, Proof) ? Candidate : E;
   }
   return E;
 }
@@ -457,6 +596,13 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
           ::neverd::symbolic::detail::limits::
               kSymMBAMaskedSumSolveWeightedMasksOptsMaxTableBytesLimit)
     return E;
+  if (auto Factored = factorShiftedMaskDifference(Ctx, E, Budget,
+                                                  Opts.MaxTableBytes, false);
+      Factored != E) {
+    Rep.Outcome = MBAOutcome::Rewritten;
+    Rep.Evidence = MBAEvidence::Derivation;
+    return Factored;
+  }
   if (auto Reduced =
           contractMaskedUnionDifference(Ctx, E, Budget, Opts.MaxTableBytes);
       Reduced != E) {
@@ -783,6 +929,12 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
 } // namespace neverd::symbolic::detail
 
 namespace neverd::symbolic {
+
+SymRef recoverMaskedUnionDifference(SymContext &Ctx, SymRef E, size_t MaxWork,
+                                    size_t MaxBytes) {
+  detail::WorkBudget Budget(MaxWork);
+  return detail::contractMaskedUnionDifference(Ctx, E, Budget, MaxBytes);
+}
 
 bool proveWordIdentity(SymContext &Ctx, SymRef A, SymRef B, size_t MaxWork,
                        size_t MaxBytes) {

@@ -48,6 +48,7 @@
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <array>
 #include <limits>
 #include <map>
 #include <string>
@@ -1021,6 +1022,49 @@ TEST(SymSimplifyGuard, MaskedMultiplyAdmissionMatchesExhaustiveByteDomains) {
         if (Result)
           EXPECT_TRUE(Result->isZero());
       }
+  EXPECT_FALSE(llvm::verifyModule(M, &llvm::errs()));
+}
+
+TEST(SymSimplifyGuard, SubtractionProvesEveryRequestedNoWrapFlag) {
+  llvm::LLVMContext C;
+  llvm::Module M("subtraction_bounds", C);
+  auto *Ty = llvm::Type::getInt8Ty(C);
+  for (unsigned Flags : {1u, 2u, 3u}) {
+    for (auto [LBase, LMask, RBase, RMask] : {std::array{32u, 7u, 0u, 15u},
+                                              {0u, 7u, 0u, 15u},
+                                              {128u, 7u, 127u, 0u},
+                                              {127u, 0u, 128u, 7u},
+                                              {192u, 7u, 192u, 3u},
+                                              {64u, 3u, 32u, 15u}}) {
+      auto *F =
+          llvm::Function::Create(llvm::FunctionType::get(Ty, {Ty, Ty}, false),
+                                 llvm::Function::ExternalLinkage, "f", &M);
+      llvm::IRBuilder<> IR(llvm::BasicBlock::Create(C, "entry", F));
+      auto difference = [&] {
+        auto word = [&](unsigned Arg, unsigned Mask, unsigned Base) {
+          return IR.CreateOr(IR.CreateAnd(F->getArg(Arg), IR.getInt8(Mask)),
+                             IR.getInt8(Base));
+        };
+        return IR.CreateSub(word(0, LMask, LBase), word(1, RMask, RBase), "",
+                            Flags & 1, Flags & 2);
+      };
+      auto *Root = IR.CreateXor(difference(), difference());
+      IR.CreateRet(Root);
+      bool Defined = true;
+      for (unsigned X = 0; X < 256; ++X)
+        for (unsigned Y = 0; Y < 256; ++Y) {
+          const unsigned L = LBase | (X & LMask), R = RBase | (Y & RMask);
+          const int D =
+              int(L) - (L >= 128 ? 256 : 0) - int(R) + (R >= 128 ? 256 : 0);
+          Defined &= (!(Flags & 1) || L >= R) &&
+                     (!(Flags & 2) || (D >= -128 && D <= 127));
+        }
+      const auto Result = SymSimplifyPass::constantValueOf(Root);
+      EXPECT_EQ(Result.has_value(), Defined) << printFunction(*F);
+      if (Result)
+        EXPECT_TRUE(Result->isZero());
+    }
+  }
   EXPECT_FALSE(llvm::verifyModule(M, &llvm::errs()));
 }
 

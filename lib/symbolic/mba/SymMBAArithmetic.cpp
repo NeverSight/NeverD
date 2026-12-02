@@ -335,6 +335,20 @@ public:
         Product = A;
         return true;
       }
+      // A negative unit negates the other coefficient modulo the complete
+      // word. It has the same linear cost as the positive unit above.
+      if (A.getRawData()[0] == UINT64_MAX && A.isAllOnes()) {
+        if (!Resources.charge(Words))
+          return false;
+        Product = -B;
+        return true;
+      }
+      if (B.getRawData()[0] == UINT64_MAX && B.isAllOnes()) {
+        if (!Resources.charge(Words))
+          return false;
+        Product = -A;
+        return true;
+      }
       // At three limbs or fewer the scans and temporary prefixes already
       // cost as much as the full product.
       if (Words > 3 && (!A.getRawData()[0] || !B.getRawData()[0])) {

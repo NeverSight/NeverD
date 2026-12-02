@@ -3207,6 +3207,24 @@ TEST(SymExpr, WideLiteralProductsKeepTheLiveBitsInEveryFactorOrder) {
   }
 }
 
+TEST(SymExpr, DenseLiteralTimesShortEvaluatedWordUsesTheFullWidth) {
+  for (unsigned W : {513u, 2049u, 8193u}) {
+    SCOPED_TRACE(W);
+    SymContext C;
+    const auto X = C.mkVar("x", W);
+    const auto Dense = llvm::APInt::getBitsSet(W, W / 3, W - 2) | 13;
+    const auto Product = C.mkMul(C.mkConst(Dense), X);
+    SymEvalPlan Plan(C, Product);
+    for (const auto &Word :
+         {llvm::APInt(W, 0), llvm::APInt::getAllOnes(W), llvm::APInt(W, 7),
+          (-llvm::APInt(W, 9)).shl(65), llvm::APInt::getSignMask(W) | 37,
+          llvm::APInt::getBitsSet(W, 69, 171)}) {
+      EXPECT_EQ(Plan.eval({Word}), Dense * Word);
+      EXPECT_EQ(C.eval(Product, {Word}), Dense * Word);
+    }
+  }
+}
+
 TEST(SymExpr, BinaryProductsPreserveOpaqueOperandsAndModularOverflow) {
   std::mt19937_64 Random(0x61746f6d70616972ULL);
   for (unsigned Width : {1u, 3u, 8u, 64u, 65u, 128u, 257u}) {
