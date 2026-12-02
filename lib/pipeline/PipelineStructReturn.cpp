@@ -53,7 +53,9 @@ bool returnsStructFields(const MedFunc &Function,
     return {V.Kind, V.Id, V.SSAVer};
   };
   std::map<int, const MedBlock *> Blocks;
-  std::set<Key> Definitions, Unknown;
+  // EntryValues: the registers' values on entry, each seeded by a copy of
+  // itself.
+  std::set<Key> Definitions, Unknown, EntryValues;
   std::map<Key, std::vector<Key>> Users;
   llvm::SmallPtrSet<const MedOp *, 32> LowViews;
   for (const MedBlock &Block : Function.Blocks) {
@@ -64,6 +66,9 @@ bool returnsStructFields(const MedFunc &Function,
     for (const MedOp &Op : Block.Ops) {
       if (Op.Output.Size)
         Definitions.insert(Identity(Op.Output));
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+          Op.Output == Op.Inputs[0])
+        EntryValues.insert(Identity(Op.Output));
       for (const MedVar &Output : Op.IntrinsicOutputs)
         Definitions.insert(Identity(Output));
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
@@ -198,10 +203,16 @@ bool returnsStructFields(const MedFunc &Function,
         // A synthetic low-byte view doesn't overwrite the full register.
         if (LowViews.contains(&Op))
           continue;
+        // A copy of the register's own value on entry passes it back; one
+        // of a value it took later, as copy propagation leaves where code
+        // kept the register across a call (`mov x21, x1; bl f; mov x1,
+        // x21`), writes it.
         const bool SelfCopy = Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
                               Op.Inputs[0].Kind == MedVar::Reg &&
                               Op.Inputs[0].RegOff == Out.RegOff &&
-                              Op.Inputs[0].Size == Out.Size;
+                              Op.Inputs[0].Size == Out.Size &&
+                              (EntryValues.count(Identity(Op.Inputs[0])) ||
+                               !Definitions.count(Identity(Op.Inputs[0])));
         if (SelfCopy)
           continue;
         if (Out.RegOff != Field.RegOff || Out.Size < Field.Size ||
@@ -1095,6 +1106,7 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
     for (va_t Target : ConflictingCallerShapes)
       CallerHFAShapes.erase(Target);
 
+    bool Proved = false;
     for (auto &MF : Result.MedFuncs) {
       if (!MF.MultiReturn.empty())
         continue;
@@ -1103,6 +1115,7 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
           returnsStructFields(MF, Shape->second, Img.Arch, Img.abiFormat(),
                               FirstWordObserved.count(MF.Entry) != 0)) {
         MF.MultiReturn = Shape->second;
+        Proved = true;
         continue;
       }
       if (Evidence == StructReturnEvidence::Callers)
@@ -1246,6 +1259,34 @@ void recoverStructReturnFromBody(const BinaryImage &Img, PipelineResult &Result,
       if (AnyInt && AnyFP)
         continue; // AArch64 never mixes GP and FP fields in a register return
       MF.MultiReturn = std::move(Fields);
+      Proved = true;
+    }
+
+    // A routine whose returns pass on what a call returned in a record, as
+    // a Rust function returns the slice its allocator's call gave, proves
+    // its own fields only once that call returns the record: a call's
+    // implicit clobber is no field.  Each round after a proof remodels the
+    // calls of the routines proven so far
+    // (materializeKnownStructReturnCallSites) and tries again the shapes
+    // their callers read that no proof took yet.
+    for (int Round = 0;
+         Proved && Round < limits::pipeline::kStructReturnFromBodyRoundLimit;
+         ++Round) {
+      Proved = false;
+      if (llvm::none_of(Result.MedFuncs, [&](const MedFunc &MF) {
+            return MF.MultiReturn.empty() && CallerHFAShapes.count(MF.Entry);
+          }))
+        break;
+      materializeKnownStructReturnCallSites(Img, Result);
+      for (auto &MF : Result.MedFuncs)
+        if (MF.MultiReturn.empty())
+          if (const auto Shape = CallerHFAShapes.find(MF.Entry);
+              Shape != CallerHFAShapes.end() &&
+              returnsStructFields(MF, Shape->second, Img.Arch, Img.abiFormat(),
+                                  FirstWordObserved.count(MF.Entry) != 0)) {
+            MF.MultiReturn = Shape->second;
+            Proved = true;
+          }
     }
   }
 }

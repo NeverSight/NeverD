@@ -255,6 +255,24 @@ typed call argument printed.
 - bash's `.plt.sec` is one DWARF FDE, so some PLT entries are decompiled as
   functions; `imaxdiv@plt` (sub_32130) forwards a two-word struct the
   compiler-runtime double-word list does not cover, and is refused.
+- Machine-outlined routines run in their callers' place only for arm64 BL
+  calls of a straight-line body (`machineOutlinedRoutineBody`). Not done: a
+  routine that saves X30 around a call it makes (LLVM's default frame), the
+  register-save frame, a tail branch `b OUTLINED_FUNCTION_<n>` (the corpus
+  has none), the ARM, RISC-V (`jal t0`) and x86 outliners, and a stripped
+  image, whose routines carry no name. The standalone definition of each
+  routine is still emitted, with the stack parameters its frame reads. An
+  `adrp` the body holds keeps its page constant unauthenticated
+  (`completeExactAArch64PageBases` folds only one-operation records). Guards
+  without a failing test: the stated name origin, the symbol size checks,
+  the run into another function, the trap, the return through X30, the
+  branch back into the body, the register-only `br`.
+- 48 placeholders the outlined expansion exposed in the Linux arm64 Rust
+  images: stores of x8, x9 and x28 that some path leaves unset (what
+  `OUTLINED_FUNCTION_71` stored inside the call), and the second word of
+  `search_symtab`'s call, whose `None` path leaves X1 unset; the arm64 side
+  of the unset-half proof (`proveUnsetRecordFieldsUnread`) would need a CSEL
+  guard (`cmp x0, #0; csel x8, xzr, x1, eq`).
 - Windows x64 routines return an RAX:RDX pair only where every return
   writes both words (`recoverSingleRegisterPairs`); a Rust `Option` or
   `Result` whose `None`/`Err` path leaves RDX unwritten stays a single

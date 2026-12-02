@@ -9911,6 +9911,16 @@ call's block, or tested zero by that branch.
 checks that a function which only hands its arguments to a callee ending in
 a jump through a pointer still takes them, and that a tail jump to it passes
 them.
+`AAPCS64CallContract.AMachineOutlinedRoutineRunsInItsCallersPlace` decompiles
+the callers of three machine-outlined routines: one reads its caller's stack
+slot into x20 and leaves the flags its caller tests, one passes the caller's
+x19 on to the call it ends in, and one calls through a pointer it loads. No
+caller reads garbage or names a routine; a routine named otherwise, one that
+branches, one that writes x30 and one that moves the stack pointer stay calls.
+`AAPCS64CallContract.ARecordItsCallReturnedIsProvenOnceThatCallIs` decompiles
+a function that keeps both words its call of another returned in callee-saved
+registers across a third call and returns them: its caller adds both with no
+trap.
 `Win64CallContract.ARegisterPairAnImageRoutineReturnsIsItsCallsResult` runs
 a whole PE32+ image whose routine returns an import's value in RAX and that
 plus 2 in RDX: its caller adds both words with no trap, and so does the caller

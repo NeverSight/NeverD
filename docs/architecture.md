@@ -6255,6 +6255,19 @@ call gives it RDX is proven. A routine one of whose paths leaves RDX
 unwritten, a Rust `None` among them, keeps the single register and its calls
 do not change, and so does Go code, whose results Go's internal ABI gives.
 The 8 Rust Windows images lose 776 placeholders and no other output changes.
+An arm64 routine whose callers read X0 and X1 returns that record where
+every return writes both (`recoverStructReturnFromBody`). One that returns
+what its call of another returned in X1, as gimli's `Object::section` returns
+the slice its call of `Stash::allocate` gave, writes X1 only once that call
+returns the record, since a call's implicit clobber is no field: each round
+after a proof remodels the calls of the routines proven so far and tries the
+shapes no proof took again (`kStructReturnFromBodyRoundLimit`). Copy
+propagation leaves a register kept across a call (`mov x21, x1; bl f; mov
+x1, x21`) as a copy of the register's earlier value, which writes it; only a
+copy of its value on entry passes an argument back (`returnsStructFields`).
+`section` took its record from the outlined routines that tail-called it
+until those ran in their callers' place; without the rounds, its callers'
+reads of X1 were 58 placeholders in each Linux arm64 Rust image.
 A function that returns a float holds one at every return. Where some path
 to a return leaves in the vector return register what a call to a function
 of this image that returns no float left there, the function returns none
@@ -6912,6 +6925,33 @@ stored thirty-two values through a register nothing defines.
 `localRegisterEffect` publishes the operands for a call that does reach the
 routine, and `LowToMedConverter` gives them to `detectCc` as the routine's
 exact parameters.
+
+LLVM's machine outliner moves an instruction sequence several functions
+repeat into a routine of its own, `OUTLINED_FUNCTION_<n>` (Mach-O puts the
+reserved `_` in front, a rerun numbers it `<round>_<n>`;
+`isMachineOutlinedRoutineName` reads LinkerSyntax.def), and calls it with BL
+from each place the sequence ran. The routine keeps no convention: it reads
+and writes the registers, flags and stack slots of whichever function called
+it (`ldr x20, [sp, #0x250]; cmn x20, #1; ret`), and a sequence that ended in
+a call ends the routine in a jump to that callee (`b foo`, `br x8`), which
+returns to the caller. As a call, the flags its caller then tested were a
+trap, the callee-saved register it set kept the caller's old value, and its
+reads of the caller's frame became dozens of stack parameters. The CFG
+builder lifts each direct call of an arm64 routine whose symbol the image
+states so as the call's link write and the routine's straight-line body,
+then the call the routine ends in, if any (`machineOutlinedRoutineBody`,
+`CFGBuilder::rewriteMachineOutlinedCall`): BL moves no stack pointer, so the
+body's `[sp, #n]` is its caller's. A body that writes X30 or the stack
+pointer, transfers control before its last instruction or ends in a
+conditional transfer or a call, traps, runs into another function or past
+its symbol's size, or past `kMachineOutlinedRoutineInstructionLimit`
+instructions keeps the ordinary call. The corpus's 952 routines all fit (644
+end in `b`, 276 in `ret`, 32 in `br`) and all 3,432 of their calls are BL;
+the Darwin thread-local accessor `OUTLINED_FUNCTION_3` holds then meets the
+thunk call's rewrite (`liftDarwinThreadLocalCalls`). The 16 arm64 Rust images
+lose 1,964 placeholders and gain 48: stores the routines made of registers
+some path leaves unset, now in their callers, and the second word of a call
+whose record no proof takes yet.
 
 Such a call takes its arguments in Go's registers too, integer and floating
 (`goIntegerArgumentRegisters`, `goFloatArgumentRegisters`), as does every

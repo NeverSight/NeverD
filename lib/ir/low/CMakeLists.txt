@@ -132,6 +132,7 @@ add_neverd_component_library(NeverDIRLow
   CallRegisterEffects.cpp
   GoCallContract.cpp
   GoInlinedRoutine.cpp
+  MachineOutlinedRoutine.cpp
   CallStackOffsets.cpp
   CallRegisterUnread.cpp
   CircleRange.cpp

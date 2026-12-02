@@ -939,6 +939,10 @@ inline constexpr int
 inline constexpr int kDarwinThreadLocalCallsCopyDepthLimit = 8;
 inline constexpr int kDarwinThreadLocalCallsRoundLimit = 16;
 
+// lib/ir/low/MachineOutlinedRoutine.cpp: the instructions a machine-outlined
+// routine's body may hold before the transfer that ends it.
+inline constexpr unsigned kMachineOutlinedRoutineInstructionLimit = 64;
+
 // lib/ir/med/lower/LowToMedSourceCalls.cpp
 inline constexpr int
     kLowToMedSourceCallsLowToMedConverterBindSourceCallsParametersSizeLimit =

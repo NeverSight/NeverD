@@ -570,6 +570,94 @@ void CFGBuilder::rewriteGoInlinedRoutineCall(const BinaryImage &Img,
   CallTargets.erase(Target);
 }
 
+void CFGBuilder::rewriteMachineOutlinedCall(const BinaryImage &Img,
+                                            InsnRecord &Rec, va_t Next) {
+  if (Img.Arch != Arch::AArch64)
+    return;
+  if (MachineOutlinedRoutinesImage != &Img ||
+      MachineOutlinedRoutinesData != Img.Symbols.data() ||
+      MachineOutlinedRoutinesCount != Img.Symbols.size()) {
+    MachineOutlinedRoutines.clear();
+    MachineOutlinedBodies.clear();
+    for (const Symbol &Sym : Img.Symbols)
+      if (Sym.IsFunc && Sym.Origin == NameOrigin::Stated &&
+          isMachineOutlinedRoutineName(Sym.Name))
+        MachineOutlinedRoutines.emplace_back(
+            normalizeCodeAddress(Sym.Addr, Img.Arch, Img.Mode), Sym.Size);
+    llvm::sort(MachineOutlinedRoutines);
+    MachineOutlinedRoutinesImage = &Img;
+    MachineOutlinedRoutinesData = Img.Symbols.data();
+    MachineOutlinedRoutinesCount = Img.Symbols.size();
+  }
+  const va_t Target = *Rec.Immediate;
+  const auto Routine = llvm::lower_bound(MachineOutlinedRoutines,
+                                         std::make_pair(Target, uint64_t{0}));
+  if (Routine == MachineOutlinedRoutines.end() || Routine->first != Target)
+    return;
+  // Two symbols that name one routine must agree on its size.
+  const uint64_t Size =
+      std::next(Routine) != MachineOutlinedRoutines.end() &&
+              std::next(Routine)->first == Target
+          ? std::max(Routine->second, std::next(Routine)->second)
+          : Routine->second;
+  auto Found = MachineOutlinedBodies.find(Target);
+  if (Found == MachineOutlinedBodies.end())
+    Found = MachineOutlinedBodies
+                .emplace(Target,
+                         machineOutlinedRoutineBody(
+                             Img, Target, Size,
+                             [&](va_t Address) {
+                               return isKnownFunctionEntry(Address) ||
+                                      hasFunctionSymbolAtIndexed(Img, Address);
+                             }))
+                .first;
+  if (!Found->second)
+    return;
+  const MachineOutlinedBody &Body = *Found->second;
+  const auto Call = llvm::find_if(
+      Rec.Ops, [](const LowOp &Op) { return Op.Opcode == NdOp::CALL; });
+  if (Call == Rec.Ops.end())
+    return;
+  const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);
+  std::vector<LowOp> Ops;
+  // BL leaves the return address in the link register, where the routine's
+  // RET, or the call it moved in, returns through.
+  LowOp Link;
+  Link.Opcode = NdOp::COPY;
+  Link.Output = NdVar::reg(TRI.LinkRegister, TRI.PointerSize);
+  Link.addInput(NdVar::cst(Next, TRI.PointerSize));
+  Ops.push_back(Link);
+  Ops.insert(Ops.end(), Body.Ops.begin(), Body.Ops.end());
+  switch (Body.Exit) {
+  case MachineOutlinedBody::ExitKind::Return:
+    break;
+  case MachineOutlinedBody::ExitKind::Call: {
+    LowOp Moved = *Call;
+    Moved.Inputs[0] = NdVar::cst(Body.CallTarget, Moved.Inputs[0].Size);
+    Ops.push_back(Moved);
+    break;
+  }
+  case MachineOutlinedBody::ExitKind::IndirectCall: {
+    LowOp Moved;
+    Moved.Opcode = NdOp::INDIR_CALL;
+    Moved.Output = Call->Output;
+    Moved.addInput(Body.CallThrough);
+    Ops.push_back(Moved);
+    break;
+  }
+  }
+  for (size_t I = 0; I < Ops.size(); ++I) {
+    Ops[I].Addr = Rec.Addr;
+    Ops[I].Seq = static_cast<int>(I);
+  }
+  Rec.Ops = std::move(Ops);
+  Rec.IsCall = Rec.IsIndirect = Rec.IsBranch = Rec.IsCond = Rec.IsRet = false;
+  Rec.BranchTarget = InvalidVA;
+  Rec.Immediate.reset();
+  CallTargets.erase(Target);
+  classifyInsn(Rec);
+}
+
 void CFGBuilder::rewriteOwnInteriorCall(const BinaryImage &Img, InsnRecord &Rec,
                                         va_t Next) {
   const TargetRegInfo &TRI = getTargetRegInfo(Img.Arch);

@@ -58,7 +58,9 @@ NEVERD_SIGS_LOCAL_LABEL_PREFIX(".L")
 // Mach-O object spells with the reserved `_` in front, and after a rerun
 // numbers them `<round>_<n>`.  The number says nothing about the code another
 // build numbers alike, so no line is named after one and no reference names
-// one; the routine still ends the function before it.
+// one; the routine still ends the function before it.  The decompiler runs
+// such a routine in its callers' place (machineOutlinedRoutineBody), so a
+// prefix here names only routines the machine outliner synthesizes.
 NEVERD_SIGS_SYNTHESIZED_ROUTINE_PREFIX("OUTLINED_FUNCTION_")
 NEVERD_SIGS_SYNTAX_CHAR(SynthesizedNumberSeparator, '_')
 

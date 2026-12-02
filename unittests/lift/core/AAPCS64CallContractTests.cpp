@@ -44,6 +44,7 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -3979,6 +3980,172 @@ TEST(AAPCS64CallContract,
   const std::string Stale = Decompile(Kind::StaleTarget);
   ASSERT_FALSE(body(Stale, "current_id").empty()) << Stale;
   EXPECT_EQ(Reads(body(Stale, "current_id")), 0u) << Stale;
+}
+
+/// An AArch64 ELF image of the routines \p Code places at their addresses
+/// from Text, each named as its symbol table states with the size it states.
+BinaryImage
+outlinedImage(const std::vector<std::tuple<va_t, const char *, uint64_t,
+                                           std::vector<uint32_t>>> &Code) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::ELF;
+  Segment TextSeg = codeSegment(".text", Text, 0x400);
+  for (const auto &[At, Name, Size, Words] : Code) {
+    place(TextSeg, At, Words);
+    Symbol Function = Symbol::makeFunc(At, Size);
+    Function.Name = Name;
+    Function.Origin = NameOrigin::Stated;
+    Img.Symbols.push_back(std::move(Function));
+  }
+  Img.Segments.push_back(std::move(TextSeg));
+  return Img;
+}
+
+uint32_t bl(va_t At, va_t Target) {
+  return 0x94000000u | (static_cast<uint32_t>((Target - At) >> 2) & 0x3FFFFFF);
+}
+uint32_t b(va_t At, va_t Target) {
+  return 0x14000000u | (static_cast<uint32_t>((Target - At) >> 2) & 0x3FFFFFF);
+}
+
+TEST(AAPCS64CallContract, AMachineOutlinedRoutineRunsInItsCallersPlace) {
+  // LLVM's machine outliner moves a sequence several functions repeat into
+  // OUTLINED_FUNCTION_<n> and calls it with BL from where it ran; the
+  // routine keeps no convention.  The first reads its caller's stack slot
+  // into x20 and leaves the flags its caller tests; the second passes the
+  // caller's x19 on to the call it ends in, `b callee`; the third calls
+  // through a pointer it loads from the caller's x19, `br x8`.  Each call
+  // stands for its routine's body, so no flag or register reads garbage and
+  // no call names a routine.  A routine named otherwise, one that branches,
+  // one that writes x30 and one that moves the stack pointer stay calls.
+  constexpr va_t UseFlags = Text, UseThunk = Text + 0x40;
+  constexpr va_t UseIndirect = Text + 0x80, UseBranchy = Text + 0xC0;
+  constexpr va_t UseNamed = Text + 0x100, UseLink = Text + 0x140;
+  constexpr va_t UseStack = Text + 0x180, Callee = Text + 0x200;
+  constexpr va_t Flags = Text + 0x220, Thunk = Text + 0x240;
+  constexpr va_t Indirect = Text + 0x260, Branchy = Text + 0x280;
+  constexpr va_t Helper = Text + 0x2A0, Link = Text + 0x2C0;
+  constexpr va_t Stack = Text + 0x2E0;
+  constexpr uint32_t SaveFrame = 0xA9BE7BFDu;      // stp x29, x30, [sp, #-32]!
+  constexpr uint32_t RestoreFrame = 0xA8C27BFDu;   // ldp x29, x30, [sp], #32
+  constexpr uint32_t SaveX19 = 0xF9000BF3u;        // str x19, [sp, #16]
+  constexpr uint32_t RestoreX19 = 0xF9400BF3u;     // ldr x19, [sp, #16]
+  constexpr uint32_t SaveX20 = 0xF9000BF4u;        // str x20, [sp, #16]
+  constexpr uint32_t RestoreX20 = 0xF9400BF4u;     // ldr x20, [sp, #16]
+  constexpr uint32_t KeepX0 = 0xF9000FE0u;         // str x0, [sp, #24]
+  constexpr uint32_t X19FromX0 = 0xAA0003F3u;      // mov x19, x0
+  constexpr uint32_t X0FromX19 = 0xAA1303E0u;      // mov x0, x19
+  constexpr uint32_t ReadKept = 0xF9400FF4u;       // ldr x20, [sp, #24]
+  constexpr uint32_t CompareAllOnes = 0xB100069Fu; // cmn x20, #1
+  constexpr uint32_t SetIfEqual = 0x1A9F17E0u;     // cset w0, eq
+  constexpr uint32_t AddW20 = 0x0B140000u;         // add w0, w0, w20
+  // A caller that keeps x0 in its frame for the routine at \p Target.
+  const auto FlagsCaller = [&](va_t At, va_t Target) {
+    return std::vector<uint32_t>{
+        SaveFrame,  SaveX20, SetFrame,   KeepX0,       bl(At + 16, Target),
+        SetIfEqual, AddW20,  RestoreX20, RestoreFrame, Ret};
+  };
+  // A caller that holds x0 in x19 for the routine at \p Target.
+  const auto X19Caller = [&](va_t At, va_t Target) {
+    return std::vector<uint32_t>{
+        SaveFrame, SaveX19,    SetFrame,     X19FromX0, bl(At + 16, Target),
+        AddW0One,  RestoreX19, RestoreFrame, Ret};
+  };
+  const BinaryImage Img = outlinedImage({
+      {UseFlags, "use_flags", 40, FlagsCaller(UseFlags, Flags)},
+      {UseThunk, "use_thunk", 36, X19Caller(UseThunk, Thunk)},
+      {UseIndirect, "use_indirect", 36, X19Caller(UseIndirect, Indirect)},
+      {UseBranchy, "use_branchy", 36, X19Caller(UseBranchy, Branchy)},
+      {UseNamed, "use_named", 40, FlagsCaller(UseNamed, Helper)},
+      {UseLink, "use_link", 36, X19Caller(UseLink, Link)},
+      {UseStack, "use_stack", 36, X19Caller(UseStack, Stack)},
+      {Callee, "callee", 8, {0x8B010000u /* add x0, x0, x1 */, Ret}},
+      {Flags, "OUTLINED_FUNCTION_0", 12, {ReadKept, CompareAllOnes, Ret}},
+      {Thunk,
+       "OUTLINED_FUNCTION_1",
+       12,
+       {X0FromX19, 0x528000A1u /* mov w1, #5 */, b(Thunk + 8, Callee)}},
+      {Indirect,
+       "OUTLINED_FUNCTION_2",
+       12,
+       {0xF9400268u /* ldr x8, [x19] */, X0FromX19, br(8)}},
+      // No size: Mach-O states none, so the branch alone refuses it.
+      {Branchy,
+       "OUTLINED_FUNCTION_3",
+       0,
+       {0xB4000040u /* cbz x0, +8 */, 0xD2800020u /* mov x0, #1 */, Ret}},
+      {Helper, "stack_leaf", 12, {ReadKept, CompareAllOnes, Ret}},
+      {Link,
+       "OUTLINED_FUNCTION_4",
+       8,
+       {0xAA1303FEu /* mov x30, x19 */, b(Link + 4, Callee)}},
+      {Stack,
+       "OUTLINED_FUNCTION_5",
+       12,
+       {0xD10043FFu /* sub sp, sp, #16 */, 0x910043FFu /* add sp, sp, #16 */,
+        Ret}},
+  });
+  const std::string Source =
+      highC(Img, {UseFlags, UseThunk, UseIndirect, UseBranchy, UseNamed,
+                  UseLink, UseStack, Callee, Branchy, Helper, Link, Stack});
+  for (const char *Name : {"use_flags", "use_thunk", "use_indirect"}) {
+    const std::string Body = body(Source, Name);
+    ASSERT_FALSE(Body.empty()) << Name << "\n" << Source;
+    EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Name << "\n"
+                                                              << Source;
+    EXPECT_EQ(Body.find("OUTLINED_FUNCTION"), std::string::npos) << Name << "\n"
+                                                                 << Source;
+  }
+  EXPECT_NE(body(Source, "use_thunk").find("callee("), std::string::npos)
+      << Source;
+  for (const auto &[Name, Kept] :
+       {std::pair{"use_branchy", "OUTLINED_FUNCTION_3("},
+        std::pair{"use_named", "stack_leaf("},
+        std::pair{"use_link", "OUTLINED_FUNCTION_4("},
+        std::pair{"use_stack", "OUTLINED_FUNCTION_5("}}) {
+    const std::string Body = body(Source, Name);
+    ASSERT_FALSE(Body.empty()) << Name << "\n" << Source;
+    EXPECT_NE(Body.find(Kept), std::string::npos) << Name << "\n" << Source;
+  }
+}
+
+TEST(AAPCS64CallContract, ARecordItsCallReturnedIsProvenOnceThatCallIs) {
+  // pair_source() returns what an import gives in x0 and that plus 2 in x1;
+  // forward_pair() keeps both words of its call of it in x20 and x21 across
+  // another import's call and returns them, as a Rust function returns the
+  // slice its allocator's call gave.  Its x1 is a field only once its call
+  // of pair_source() returns the record, which a proof of pair_source()
+  // brings, so use_pair(), which adds both words forward_pair() returns,
+  // reads no garbage.
+  constexpr va_t Source = Text, Forward = Text + 0x20, Use = Text + 0x60;
+  const BinaryImage Img = makeImage(
+      {{Source,
+        {PushFrame, SetFrame, bl(Source + 8, Plt),
+         0x91000801 /* add x1, x0, #2 */, PopFrame, Ret}},
+       {Forward,
+        {0xA9BE7BFD /* stp x29, x30, [sp, #-32]! */,
+         0xF9000BF5 /* str x21, [sp, #16] */,
+         0xF9000FF4 /* str x20, [sp, #24] */, SetFrame,
+         bl(Forward + 0x10, Source), 0xAA0103F5 /* mov x21, x1 */,
+         0xAA0003F4 /* mov x20, x0 */, bl(Forward + 0x1C, Plt + 0x10),
+         0xAA1403E0 /* mov x0, x20 */, 0xAA1503E1 /* mov x1, x21 */,
+         0xF9400FF4 /* ldr x20, [sp, #24] */,
+         0xF9400BF5 /* ldr x21, [sp, #16] */,
+         0xA8C27BFD /* ldp x29, x30, [sp], #32 */, Ret}},
+       {Use,
+        {PushFrame, SetFrame, bl(Use + 8, Forward),
+         0x8B010000 /* add x0, x0, x1 */, PopFrame, Ret}},
+       {Plt, pltEntry(Plt, Got)},
+       {Plt + 0x10, pltEntry(Plt + 0x10, Got + 8)}},
+      {{Source, "pair_source"}, {Forward, "forward_pair"}, {Use, "use_pair"}},
+      {"neverd_test_source", "neverd_test_sink"});
+  const std::string Output = highC(Img, {Source, Forward, Use});
+  const std::string Body = body(Output, "use_pair");
+  ASSERT_FALSE(Body.empty()) << Output;
+  EXPECT_NE(Body.find("forward_pair("), std::string::npos) << Output;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Output;
 }
 
 } // namespace
