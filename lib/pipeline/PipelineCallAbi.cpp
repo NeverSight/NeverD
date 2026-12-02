@@ -2592,14 +2592,19 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       Convention && Convention->TargetSpillsSurviveLeafCalls
           ? findFrameLocalLeafCallees(Result.MedFuncs, Img.Arch)
           : std::set<va_t>{};
+  // What each callee of fixed arity nothing describes takes at most, as the
+  // run's calls and the bodies they reach show it.
+  const FixedArityBounds ArityBounds =
+      fixedArityBounds(SignatureBodies, Img.Arch, Img, AllFuncNames,
+                       &RelocationSymbols, CalleeRegArity);
   auto recover = [&](MedFunc &MF, std::vector<va_t> *Keys = nullptr) {
-    recoverCallAbi(MF, Img.Arch, AllFuncNames, &Img, &CalleeRegArity,
-                   &CalleeTotalArity, &CalleeFPArity, &CalleeFPReturnSize,
-                   &CalleeFPRegs, &CalleeHasSret, &CalleeIsVariadic,
-                   &CalleeConsumesVaList, &FrameLocalLeafCallees,
-                   &CalleeIntRegs, &VectorArgumentCallees, &PointerCallees,
-                   &Result.CallPrototypeArguments.get(), &RelocationSymbols,
-                   Keys, &CalleeFPScalarBytes, &StackArgumentCallees);
+    recoverCallAbi(
+        MF, Img.Arch, AllFuncNames, &Img, &CalleeRegArity, &CalleeTotalArity,
+        &CalleeFPArity, &CalleeFPReturnSize, &CalleeFPRegs, &CalleeHasSret,
+        &CalleeIsVariadic, &CalleeConsumesVaList, &FrameLocalLeafCallees,
+        &CalleeIntRegs, &VectorArgumentCallees, &PointerCallees,
+        &Result.CallPrototypeArguments.get(), &RelocationSymbols, Keys,
+        &CalleeFPScalarBytes, &StackArgumentCallees, &ArityBounds);
   };
   for (MedFunc &F : Result.MedFuncs)
     recover(F);

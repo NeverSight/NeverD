@@ -51,6 +51,7 @@ add_neverd_component_library(NeverDIRMed
   abi/MedABIPass.cpp
   abi/X86/MedABIPassI386.cpp
   abi/MedABIPassSupport.cpp
+  abi/MedFixedArityBounds.cpp
   abi/X86/MedABIPassWin64.cpp
   abi/X86/Win64CallStackInput.cpp
   abi/MedStackDeltaCache.cpp

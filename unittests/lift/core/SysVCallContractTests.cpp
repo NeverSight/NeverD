@@ -6344,20 +6344,24 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
   // so each of their calls passes RDI.  cross(flag, x) sets RDI on each side
   // and RSI on one only, as two cross-jumped calls of a variadic routine of
   // different arity do, each loading its count of vector registers into AL:
-  // the call keeps RSI.
+  // the call keeps RSI.  These three call an import of their own, which no
+  // call shows of fixed arity, so what pick's call leaves bounds none of
+  // them (fixedArityBounds).
   constexpr va_t Pick = Text, Both = Text + 0x40, Forward = Text + 0x80;
   constexpr va_t Cross = Text + 0xC0;
   constexpr va_t FlagStub = Text + 0x100, OtherStub = Text + 0x108;
+  constexpr va_t KeepStub = Text + 0x110;
   std::vector<uint8_t> Code(0x120, 0xCC);
   // The join: movabs rdx, C; cmp rbx, rdx; je call; xor eax, eax; pop rbx;
-  // ret; call: call flag_import; xor eax, eax; pop rbx; ret.
-  const auto Join = [&](std::vector<uint8_t> &Body, va_t Start) {
+  // ret; call: call the import; xor eax, eax; pop rbx; ret.
+  const auto Join = [&](std::vector<uint8_t> &Body, va_t Start,
+                        va_t Import = KeepStub) {
     Body.insert(Body.end(), {0x48, 0xBA, 0x03, 0x00, 0x00,
                              0x00, 0x00, 0x00, 0x00, 0x80, // movabs rdx, C
                              0x48, 0x39, 0xD3,             // cmp rbx, rdx
                              0x74, 0x04,                   // je call
                              0x31, 0xC0, 0x5B, 0xC3, 0xE8});
-    for (uint8_t B : rel32(Start + Body.size() + 4, FlagStub))
+    for (uint8_t B : rel32(Start + Body.size() + 4, Import))
       Body.push_back(B);
     Body.insert(Body.end(), {0x31, 0xC0, 0x5B, 0xC3});
   };
@@ -6369,7 +6373,7 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
                             0xE8};                  // other: call other
   for (uint8_t B : rel32(Pick + 0x13, OtherStub))
     P.push_back(B);
-  Join(P, Pick);
+  Join(P, Pick, FlagStub);
   put(Code, Pick, P);
   std::vector<uint8_t> B2 = {0x53, 0x48, 0x89, 0xF3,
                              0x85, 0xFF, 0x74, 0x06,  // je second
@@ -6399,7 +6403,9 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
   const BinaryImage Img = makeImportImage(
       std::move(Code),
       {{Pick, "pick"}, {Both, "both"}, {Forward, "forward"}, {Cross, "cross"}},
-      {{FlagStub, "neverd_flag_import"}, {OtherStub, "neverd_other_import"}});
+      {{FlagStub, "neverd_flag_import"},
+       {OtherStub, "neverd_other_import"},
+       {KeepStub, "neverd_keep_import"}});
   // The stub's jump through its slot is an indirect call, which makes the
   // run recover its calls' arguments as a run of the whole image does.
   const std::string Source =
@@ -6411,16 +6417,105 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
   for (const char *Name : {"both", "forward", "cross"}) {
     const std::string Body = body(Source, Name);
     ASSERT_FALSE(Body.empty()) << Source;
-    EXPECT_NE(Body.find("neverd_flag_import("), std::string::npos) << Source;
-    EXPECT_EQ(Body.find("neverd_flag_import()"), std::string::npos) << Source;
+    EXPECT_NE(Body.find("neverd_keep_import("), std::string::npos) << Source;
+    EXPECT_EQ(Body.find("neverd_keep_import()"), std::string::npos) << Source;
   }
   const std::string Crossed = body(Source, "cross");
-  const size_t Call = Crossed.find("neverd_flag_import(");
+  const size_t Call = Crossed.find("neverd_keep_import(");
   ASSERT_NE(Call, std::string::npos) << Source;
   EXPECT_NE(
       Crossed.substr(Call, Crossed.find(';', Call) - Call).find("_known ?"),
       std::string::npos)
       << Source;
+}
+
+TEST(SysVCallContract, EveryCallOfAFixedArityCalleeTakesWhatOneShows) {
+  // narrow(obj, flag) sets RSI on one way and calls another import on the
+  // other, then loads EAX from memory and calls an import nothing describes:
+  // a value no compiler knew in AL shows that import of fixed arity, and
+  // RSI, which one way leaves holding a leftover, none of its arguments.
+  // wide(obj) sets RDI, RSI and RDX on its one way before its own call of
+  // the import, which therefore passes RDI alone too.  narrow_open and
+  // wide_open do the same with a second import, but load zero into AL
+  // before each call, as calls of a variadic routine do: nothing shows that
+  // import of fixed arity, so wide_open keeps its three arguments.
+  constexpr va_t Narrow = Text, Wide = Text + 0x40, NarrowOpen = Text + 0x80;
+  constexpr va_t WideOpen = Text + 0xC0, TargetStub = Text + 0x100;
+  constexpr va_t OtherStub = Text + 0x108, OpenStub = Text + 0x110;
+  std::vector<uint8_t> Code(0x120, 0xCC);
+  const auto Call = [&](std::vector<uint8_t> &Body, va_t Start, va_t To) {
+    Body.push_back(0xE8);
+    for (uint8_t B : rel32(Start + Body.size() + 4, To))
+      Body.push_back(B);
+  };
+  // push rbx; mov rbx, rdi; test esi, esi; je other; mov esi, 7; jmp join;
+  // other: call other; join: (AL), mov rdi, rbx; call callee; xor eax, eax;
+  // pop rbx; ret.
+  const auto NarrowBody = [&](va_t Start, va_t Callee,
+                              std::initializer_list<uint8_t> SetAL) {
+    std::vector<uint8_t> Body = {0x53, 0x48, 0x89, 0xFB, 0x85, 0xF6, 0x74, 0x07,
+                                 0xBE, 0x07, 0x00, 0x00, 0x00, 0xEB, 0x05};
+    Call(Body, Start, OtherStub);
+    Body.insert(Body.end(), SetAL);
+    Body.insert(Body.end(), {0x48, 0x89, 0xDF});
+    Call(Body, Start, Callee);
+    Body.insert(Body.end(), {0x31, 0xC0, 0x5B, 0xC3});
+    return Body;
+  };
+  // push rbx; mov rbx, rdi; mov esi, 1; mov edx, 2; (AL), mov rdi, rbx;
+  // call callee; xor eax, eax; pop rbx; ret.
+  const auto WideBody = [&](va_t Start, va_t Callee,
+                            std::initializer_list<uint8_t> SetAL) {
+    std::vector<uint8_t> Body = {0x53, 0x48, 0x89, 0xFB, 0xBE, 0x01, 0x00,
+                                 0x00, 0x00, 0xBA, 0x02, 0x00, 0x00, 0x00};
+    Body.insert(Body.end(), SetAL);
+    Body.insert(Body.end(), {0x48, 0x89, 0xDF});
+    Call(Body, Start, Callee);
+    Body.insert(Body.end(), {0x31, 0xC0, 0x5B, 0xC3});
+    return Body;
+  };
+  const std::initializer_list<uint8_t> Load = {0x8B, 0x43,
+                                               0x10}; // mov eax, [rbx+0x10]
+  const std::initializer_list<uint8_t> Zero = {0x31, 0xC0}; // xor eax, eax
+  put(Code, Narrow, NarrowBody(Narrow, TargetStub, Load));
+  put(Code, Wide, WideBody(Wide, TargetStub, Load));
+  put(Code, NarrowOpen, NarrowBody(NarrowOpen, OpenStub, Zero));
+  put(Code, WideOpen, WideBody(WideOpen, OpenStub, Zero));
+  const BinaryImage Img = makeImportImage(std::move(Code),
+                                          {{Narrow, "narrow"},
+                                           {Wide, "wide"},
+                                           {NarrowOpen, "narrow_open"},
+                                           {WideOpen, "wide_open"}},
+                                          {{TargetStub, "neverd_target_import"},
+                                           {OtherStub, "neverd_other_import"},
+                                           {OpenStub, "neverd_open_import"}});
+  // The stub's jump through its slot is an indirect call, which makes the
+  // run recover its calls' arguments as a run of the whole image does.
+  const std::string Source =
+      liftEntries(Img, {Narrow, Wide, NarrowOpen, WideOpen, TargetStub});
+  // The arguments \p Name's body passes \p Callee.
+  const auto Arguments = [&](const char *Name, const char *Callee) -> int {
+    const std::string Body = body(Source, Name);
+    const std::string Open = std::string(Callee) + "(";
+    const size_t At = Body.find(Open);
+    if (At == std::string::npos)
+      return -1;
+    int Depth = 0, Count = 0;
+    for (size_t I = At + Open.size() - 1; I < Body.size(); ++I) {
+      const char Ch = Body[I];
+      if (Ch == '(' && Depth++ == 0 && Body[I + 1] != ')')
+        Count = 1;
+      else if (Ch == ')' && --Depth == 0)
+        return Count;
+      else if (Ch == ',' && Depth == 1)
+        ++Count;
+    }
+    return -1;
+  };
+  EXPECT_EQ(Arguments("narrow", "neverd_target_import"), 1) << Source;
+  EXPECT_EQ(Arguments("wide", "neverd_target_import"), 1) << Source;
+  EXPECT_EQ(Arguments("narrow_open", "neverd_open_import"), 2) << Source;
+  EXPECT_EQ(Arguments("wide_open", "neverd_open_import"), 3) << Source;
 }
 
 TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {
@@ -6485,10 +6580,13 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
   // routine do; zero() enters the call on each way by the edge a test
   // proves EAX zero, which GCC passes as the count; entry() leaves on one
   // way the AL it was entered with and loads zero on the other.  Each of
-  // their calls keeps RSI.
+  // their calls keeps RSI.  Those three call an import of their own, which
+  // no call shows of fixed arity, so what fixed() and mixed() leave bounds
+  // none of them (fixedArityBounds).
   constexpr va_t Fixed = Text, Cross = Text + 0x40, Zero = Text + 0x80;
   constexpr va_t Entry = Text + 0xC0, Mixed = Text + 0x100;
   constexpr va_t TargetStub = Text + 0x140, OtherStub = Text + 0x148;
+  constexpr va_t KeepStub = Text + 0x150;
   std::vector<uint8_t> Code(0x160, 0xCC);
   // push rbx; mov rbx, rdi; test esi, esi; je other (+Skip).
   const auto Prologue = [](uint8_t Skip) {
@@ -6499,10 +6597,11 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
     for (uint8_t B : rel32(Start + Body.size() + 4, To))
       Body.push_back(B);
   };
-  // mov rdi, rbx; call target; xor eax, eax; pop rbx; ret.
-  const auto Finish = [&](std::vector<uint8_t> &Body, va_t Start) {
+  // mov rdi, rbx; call the import; xor eax, eax; pop rbx; ret.
+  const auto Finish = [&](std::vector<uint8_t> &Body, va_t Start,
+                          va_t Import = KeepStub) {
     Body.insert(Body.end(), {0x48, 0x89, 0xDF});
-    Call(Body, Start, TargetStub);
+    Call(Body, Start, Import);
     Body.insert(Body.end(), {0x31, 0xC0, 0x5B, 0xC3});
   };
   // mov esi, 7; jmp join; other: call other.
@@ -6510,7 +6609,7 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
   F.insert(F.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xEB, 0x05});
   Call(F, Fixed, OtherStub);
   F.insert(F.end(), {0x8B, 0x43, 0x10}); // mov eax, [rbx+0x10]
-  Finish(F, Fixed);
+  Finish(F, Fixed, TargetStub);
   put(Code, Fixed, F);
   // mov esi, 7; mov eax, 1; jmp join; other: call other; xor eax, eax.
   std::vector<uint8_t> C = Prologue(0x0C);
@@ -6525,7 +6624,7 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
   M.insert(M.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00,
                      0xEB, 0x05});
   Call(M, Mixed, OtherStub);
-  Finish(M, Mixed);
+  Finish(M, Mixed, TargetStub);
   put(Code, Mixed, M);
   // mov esi, 7; mov eax, [rbx+0x10]; test eax, eax; je call; xor eax, eax;
   // pop rbx; ret; other: call other; test eax, eax; je call; xor eax, eax;
@@ -6551,19 +6650,21 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
                                            {Entry, "entry"},
                                            {Mixed, "mixed"}},
                                           {{TargetStub, "neverd_target_import"},
-                                           {OtherStub, "neverd_other_import"}});
+                                           {OtherStub, "neverd_other_import"},
+                                           {KeepStub, "neverd_keep_import"}});
   // The stub's jump through its slot is an indirect call, which makes the
   // run recover its calls' arguments as a run of the whole image does.
   const std::string Source =
       liftEntries(Img, {Fixed, Cross, Zero, Entry, Mixed, TargetStub});
-  // The arguments of the call of the target in \p Name's body.
-  const auto Arguments = [&](const char *Name) -> int {
+  // The arguments of the call of \p Callee in \p Name's body.
+  const auto Arguments = [&](const char *Name,
+                             const char *Callee = "neverd_keep_import") -> int {
     const std::string Body = body(Source, Name);
-    const size_t At = Body.find("neverd_target_import(");
+    const size_t At = Body.find(std::string(Callee) + "(");
     if (At == std::string::npos)
       return -1;
     int Depth = 0, Count = 0;
-    for (size_t I = At + strlen("neverd_target_import"); I < Body.size(); ++I) {
+    for (size_t I = At + strlen(Callee); I < Body.size(); ++I) {
       const char Ch = Body[I];
       if (Ch == '(' && Depth++ == 0 && Body[I + 1] != ')')
         Count = 1;
@@ -6575,7 +6676,8 @@ TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
     return -1;
   };
   for (const char *Name : {"fixed", "mixed"}) {
-    EXPECT_EQ(Arguments(Name), 1) << Name << "\n" << Source;
+    EXPECT_EQ(Arguments(Name, "neverd_target_import"), 1) << Name << "\n"
+                                                          << Source;
     EXPECT_EQ(body(Source, Name).find("__builtin_trap"), std::string::npos)
         << Name << "\n"
         << Source;

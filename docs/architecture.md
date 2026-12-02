@@ -14403,6 +14403,14 @@ that knowledge afresh there. sqlite's `vdbe.o` passed `sqlite3VdbeMemSetNull`,
 which takes one pointer, six values; checked against the amalgamation's
 prototypes, the 23 sqlite objects make 395 calls with an unknown value where
 they made 810, and pass no call fewer arguments than its prototype names.
+A callee of fixed arity takes the same arguments at every call of it, so
+once one call in the run shows a callee of fixed arity, the first register
+that some way into any call of that callee leaves holding a leftover ends
+the arguments of every call of it (`fixedArityBounds`, which keeps each
+callee by the name a call gives it, `fixedArityCalleeName`; callees the libc
+tables, a summary or a prototype describe keep what those say). The sqlite
+objects pass extra arguments at 589 calls where they did at 1,100, and none
+fewer than its prototype names.
 The named count of an AAPCS64, Windows ARM64 or AAPCS32 variadic
 routine comes from its register save area, which spills the argument registers
 from the first unnamed one to the last (`MedFunc::VariadicFirstRegister`).

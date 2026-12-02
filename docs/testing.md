@@ -9972,6 +9972,12 @@ where only that block leads on and the tested register is kept, and
 everything there where it is loaded afresh, while neither edge can be read
 where another way enters; and where a block may be entered unseen, only the
 call's own block answers.
+`SysVCallContract.EveryCallOfAFixedArityCalleeTakesWhatOneShows` calls one
+import nothing describes from two functions: where one call loads AL from
+memory and leaves RSI a leftover on one of its ways, the other call, which
+sets RDI, RSI and RDX on its only way, passes RDI alone too; a second import
+whose calls both load zero into AL keeps the three arguments of its wider
+call.
 `SysVCallContract.AWayThatLeavesOnlyLeftoversSetsNoPointerArgument` calls
 through a pointer, in a block of its own, after a join of two import calls
 and a load of RDX for a store: the call passes nothing. Where one side

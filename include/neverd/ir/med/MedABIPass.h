@@ -26,6 +26,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -166,6 +167,36 @@ private:
   mutable std::optional<std::vector<std::pair<va_t, size_t>>> Named;
 };
 
+/// The most integer register arguments each direct callee nothing describes
+/// takes, as the calls of a run show them (fixedArityBounds), by the name a
+/// call gives its callee (fixedArityCalleeName).
+using FixedArityBounds = std::map<std::string, int, std::less<>>;
+
+/// The name the direct call \p Call gives its callee, by which
+/// FixedArityBounds keeps it: the symbol a relocation names where a
+/// relocatable object's placeholder target defers to one, else the import's
+/// name, else the function's, else the target's address.
+std::string fixedArityCalleeName(const BinaryImage &Img,
+                                 const std::map<va_t, std::string> &FuncNames,
+                                 const RelocationSymbolIndex *RelocationSymbols,
+                                 const MedOp &Call);
+
+/// The integer register arguments each direct callee of the calls in
+/// \p Funcs that nothing describes takes at most, on System V x86-64.  A call
+/// whose setup leaves in AL a value no compiler knew (MedOp::NoVectorCount)
+/// shows its callee of fixed arity, and such a callee takes each of its
+/// arguments on every way into every call of it: a register that some way
+/// into any of its calls leaves holding only what an earlier call left there
+/// (leftOnlyByCallsOnSomeWay) is none of its arguments, nor any after it.
+/// A callee the libc tables or \p CalleeRegArity describe takes what they
+/// say and gets no bound, nor does Go code.
+FixedArityBounds
+fixedArityBounds(llvm::ArrayRef<const MedFunc *> Funcs, Arch TheArch,
+                 const BinaryImage &Img,
+                 const std::map<va_t, std::string> &FuncNames,
+                 const RelocationSymbolIndex *RelocationSymbols,
+                 const std::map<va_t, int> &CalleeRegArity);
+
 void recoverCallAbi(
     MedFunc &Func, Arch TheArch, const std::map<va_t, std::string> &FuncNames,
     const BinaryImage *Img = nullptr,
@@ -186,7 +217,8 @@ void recoverCallAbi(
     std::vector<va_t> *SummaryKeysRead = nullptr,
     const std::map<va_t, std::map<uint64_t, uint16_t>> *CalleeFPScalarBytes =
         nullptr,
-    const std::map<va_t, int> *StackArgumentCallees = nullptr);
+    const std::map<va_t, int> *StackArgumentCallees = nullptr,
+    const FixedArityBounds *ArityBounds = nullptr);
 
 /// The integer argument layout \p Func takes its register arguments in: its
 /// own register order (MedFunc::IntegerArgumentRegisters) where it has one,

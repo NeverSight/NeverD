@@ -269,11 +269,15 @@ typed call argument printed.
   1,787 with extras). Done: a direct call some way reaches with a value
   in AL no compiler knew, which no test for equality on that way pins,
   ends its arguments at a register some way leaves unset
-  (`MedOp::NoVectorCount`, `LowRunTimeBytes`; 810 to 395, no fewer).
+  (`MedOp::NoVectorCount`, `LowRunTimeBytes`; 810 to 395, no fewer),
+  and every call of such a callee in the run ends where any of them shows
+  a leftover (`fixedArityBounds`; extras 1,100 to 589, unknown values 395
+  to 275, no fewer).
   Open: run module recovery always (with the older every-way rule, fewer
   133 to 39 but calls with an unknown value 652 to 826; counting entry
-  values as unset changed nothing); one count per callee across its sites
-  (one misread site would truncate every site); pass-through wrappers
+  values as unset changed nothing; with the some-way rule and the bound
+  below, 133 to 39, extras 1,100 to 670 and unknown values 395 to 320);
+  pass-through wrappers
   (`statDisconnect` calls `sqlite3_free()`, `fts3UpdateMethod` a
   four-argument callee with none); a value computed from two run-time
   operands or a selection (needs an every-way analysis beside the
@@ -286,6 +290,10 @@ typed call argument printed.
   condition (`jrcxz`), `alwaysRunTime` through a call or an extension,
   `lastWrite` and `writes` on a partial write, a flag a constant sets,
   successors a branch cannot tell apart, the tag clamp for huge blocks.
+  `fixedArityBounds` guards without a failing test: the non-x86-64,
+  non-ELF and Go returns, a negative recovered arity, a callee a summary,
+  a prototype, a header or the libc tables describe at one of its calls,
+  and the relocation's name (sqlite exercises it, no unit test does).
   Oracle: tmp scripts compared each call's count with the amalgamation's
   prototypes (not in the repo); calls cut outside sqlite (pcre2, zlib,
   lzma, gmp/mpfr, tputs) keep at least their callees' arity.

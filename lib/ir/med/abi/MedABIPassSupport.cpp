@@ -1701,6 +1701,28 @@ const RelocationEntry *RelocationSymbolIndex::at(va_t Address) const {
              : nullptr;
 }
 
+bool leftOnlyByCallsOnSomeWay(const MedVar &V, uint64_t Reg,
+                              const ValuesLeftByCalls &Leftovers,
+                              MedDefSiteIndex &DefSites) {
+  std::vector<MedVar> Work{V};
+  std::set<std::tuple<int, int, int, uint64_t>> Seen;
+  while (!Work.empty()) {
+    const MedVar Value = Work.back();
+    Work.pop_back();
+    if (!Seen.emplace(static_cast<int>(Value.Kind), Value.Id, Value.SSAVer,
+                      Value.RegOff)
+             .second)
+      continue;
+    if (Leftovers.containsForRegister(Value, Reg))
+      return true;
+    const auto Site = DefSites.find(Value);
+    if (!Site.Ambiguous && Site.Phi && !Site.Phi->ExceptionalEntry)
+      for (const auto &[Pred, Arm] : Site.Phi->Args)
+        Work.push_back(Arm);
+  }
+  return false;
+}
+
 std::string relocCalleeName(const BinaryImage &Img, va_t InsnAddr,
                             const RelocationSymbolIndex *Index) {
   // The branch relocation sits at the instruction's displacement field: at
