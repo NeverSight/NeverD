@@ -748,8 +748,20 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       }
       // One the architecture reads as a plain operation is that operation.
       if (Registers.ReadIntrinsic) {
-        const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(
-            Values, {Op.Inputs[0].Offset, Read, Op.Output.Size, FloatingPlain});
+        IntrinsicUse Use;
+        Use.Which = Op.Inputs[0].Offset;
+        Use.Operands = Read;
+        Use.OutputBytes = Op.Output.Size;
+        Use.FloatingPlain = FloatingPlain;
+        Use.InstructionOps = Ops;
+        Use.Space = static_cast<uint8_t>(Op.MemoryAddressSpace);
+        Use.Load = [](void *Context, Value Address, unsigned Bytes,
+                      uint8_t Space) {
+          return static_cast<BlockEvaluator *>(Context)->loadAt(Address, Bytes,
+                                                                Space);
+        };
+        Use.LoadContext = this;
+        const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(Values, Use);
         Value Result = NoValue;
         if (Meaning.Kind == IntrinsicMeaning::IsValue) {
           Result = Meaning.V;
@@ -763,6 +775,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             Result = Values.bytes(Result, 0, Op.Output.Size);
         } else if (Meaning.Kind == IntrinsicMeaning::IsStore) {
           storeAt(Meaning.Address, Meaning.V, 0, Insn.Address);
+          continue;
+        } else if (Meaning.Kind == IntrinsicMeaning::IsNothing) {
           continue;
         }
         if (Result != NoValue) {
@@ -1448,11 +1462,10 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   // A function that reads or sets the floating environment sees what its
   // floating operations did to it, in their order.
   FloatingPlain = true;
-  if (Registers.TouchesFloatingEnvironment)
-    for (const LowOp &Op : F.Ops)
-      if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
-          Op.Inputs[0].isConst() &&
-          Registers.TouchesFloatingEnvironment(Op.Inputs[0].Offset)) {
+  if (Registers.TouchesFloatingEnvironment && F.Intrinsics)
+    for (const ExploredInstruction &Insn : F.Instructions)
+      if (Registers.TouchesFloatingEnvironment(
+              llvm::ArrayRef<LowOp>(F.Ops).slice(Insn.First, Insn.Count))) {
         FloatingPlain = false;
         break;
       }

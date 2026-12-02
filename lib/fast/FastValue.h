@@ -156,6 +156,19 @@ private:
   Value simplifiedBool(NdOp Opcode, Value A, Value B);
   /// \p V as a difference Left - Right, when it is one.
   bool asDifference(Value V, Value &Left, Value &Right);
+  /// Bit \p Bit of \p V as a truth value or a constant of one byte, where
+  /// the operations that made \p V say which, looking \p Depth deep; NoValue
+  /// otherwise.
+  Value truthBit(Value V, unsigned Bit, unsigned Depth);
+  /// The outcomes of comparing \p P with \p Q for which the truth value
+  /// \p V holds, as a mask of RelationLess, RelationEqual, RelationGreater
+  /// and RelationUnordered, where \p V is made of floating comparisons of
+  /// that one pair; -1 otherwise. \p P and \p Q are set by the first
+  /// comparison found, the lower value first, where they are NoValue.
+  int relationMask(Value V, Value &P, Value &Q, unsigned Depth);
+  /// The comparison of \p P with \p Q that holds for the outcomes in
+  /// \p Mask, written with the fewest operations.
+  Value relation(int Mask, Value P, Value Q);
   void grow();
 
   unsigned AddressBytes = 8;

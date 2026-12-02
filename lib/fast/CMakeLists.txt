@@ -22,6 +22,7 @@ add_neverd_component_library(NeverDFast
   RISCV/FastRISCVIntrinsics.cpp
   RISCV/FastRISCVJumpTables.cpp
   RISCV/FastRISCVRegisters.cpp
+  X86/FastX86Intrinsics.cpp
   X86/FastX86JumpTables.cpp
   X86/FastX86Registers.cpp
   X86/FastX86WindowsImports.cpp

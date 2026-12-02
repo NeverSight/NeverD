@@ -15449,7 +15449,7 @@ widths and floating formats. `lib/fast` owns everything after LowIR, and
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its `FastX86Registers`, `FastAArch64Registers`, `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters`, or `FastRISCVRegisters` and `FastRISCVIntrinsics` | Each block read once into values, statements and the registers it leaves changed. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64 and RISC-V, its reader of intrinsics: `FastX86Registers` and `FastX86Intrinsics`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics` | Each block read once into values, statements and the registers it leaves changed. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables` | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -15460,10 +15460,13 @@ Everything outside the architecture directories is the same for every
 architecture. An architecture gives the route a register model: the register
 file cut into cells as wide as its registers, four bytes on 32-bit x86,
 32-bit ARM, 32-bit MIPS, 32-bit PowerPC and 32-bit RISC-V and eight
-elsewhere, bound to the convention of `TargetRegInfo`, with the
+elsewhere, bound to the convention of `TargetRegInfo` as far as the cells
+hold its registers, with the
 link register where a call leaves its return address in one and the register
 that carries the address of a result where the convention keeps one for that
-(AArch64 `x8`). It may add three things. A reader of lifter intrinsics that
+(AArch64 `x8`). A register the cells leave out, as 32-bit PowerPC's floating
+registers, carries nothing the route reads: a function that reads or writes
+one is left out for that. It may add three things. A reader of lifter intrinsics that
 are plain operations: on AArch64 a load or store whose address is a base and
 a register or an offset from the instruction word, decoded by the lifter's
 own `AArch64AddressMemoryInstruction`, and the signing, authentication and
@@ -15472,9 +15475,19 @@ heading; on RISC-V each scalar floating instruction that C's operation means
 the same as, from the form and rounding field its intrinsic carries:
 arithmetic that rounds as C's environment does, a conversion that is exact
 in any mode, one to an integer that rounds toward zero or to an integral
-value first, and a comparison. A function that reads or sets the floating
-environment keeps all of them as intrinsics, since it sees the flags they
-raise in their order. The forms its compilers give a jump through a table, taken from one
+value first, and a comparison; on x86 each scalar SSE instruction whose
+intrinsic carries its whole effect, its operands and MXCSR in and its
+number below the MXCSR it leaves: arithmetic, square root, the minimum and
+maximum as the choice x86 makes, conversions between integers and formats,
+a conversion to an integer that rounds toward zero, rounding to an integral
+value to the nearest even, down or up, and a comparison, whose flags are
+the outcomes it holds for. Such an instruction's MXCSR is a value of its
+own that it gives back unchanged, and the write of it is nothing. A function
+that reads or sets the floating environment keeps all of them as
+intrinsics, since it sees the flags they raise in their order: on RISC-V by
+`fflags`, `frm` or `fcsr`, on x86 by `LDMXCSR`, `STMXCSR`, a save or restore
+of the whole floating state, or a read or write of MXCSR outside such an
+instruction. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses. And where the
 stack protector's value is: an address of a memory address space on x86,
@@ -15696,9 +15709,16 @@ type, one read whole from memory of a format's width, or a constant of
 eight bytes whose upper half no float widened with zeros has. Integer
 operations that clear, flip or copy the sign bit of a floating operation's
 value are `__builtin_fabs`, a negation and `__builtin_copysign`; floating
-comparisons are truth values, combined with `&&`, `||` and `!`. A 32-bit
-function's save of a floating register of eight bytes is left out as any
-save is.
+comparisons are truth values, combined with `&&`, `||` and `!`. A truth
+value made of floating comparisons of one pair of values is read as the
+outcomes it holds for, less, equal, greater or unordered, and written as the
+one comparison that holds for them, so that the flags a machine sets and its
+conditions read come out as `a < b`; a bit taken out of a word of truth
+values, as x86 takes each flag out of the word its comparison makes, is that
+truth value. A floating number read from memory the image never changes is
+written as the number, an infinity and C's NaN as `__builtin_inf` and
+`__builtin_nan`. A 32-bit function's save of a floating register of eight
+bytes is left out as any save is.
 
 The first pass reads a function again when its walk failed and another
 function was found never to return: a walk runs on past a call that is not

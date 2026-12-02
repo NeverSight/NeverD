@@ -636,6 +636,17 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
           case NdOp::FLOAT_MAXNUM:
             Function.Floating = true;
             break;
+          // A bitwise operation of a vector register, as x86's ANDPD and
+          // XORPD clear or flip the sign of a floating value with.
+          case NdOp::INT_AND:
+          case NdOp::INT_OR:
+          case NdOp::INT_XOR:
+            if (Op.Output.Size > 8)
+              Function.Floating = true;
+            break;
+          case NdOp::INTRINSIC:
+            Function.Intrinsics = true;
+            break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;
             if (ReturnPops)

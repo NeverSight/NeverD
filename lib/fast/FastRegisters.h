@@ -19,6 +19,7 @@
 #include "FastValue.h"
 
 #include "neverd/Common.h"
+#include "neverd/ir/low/LowIR.h"
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -48,6 +49,15 @@ struct IntrinsicUse {
   /// operation may be read as C's, which rounds and raises flags in that
   /// environment as the program's order leaves no trace of.
   bool FloatingPlain = true;
+  /// Every operation of the instruction the intrinsic belongs to, itself
+  /// among them.
+  llvm::ArrayRef<LowOp> InstructionOps;
+  /// The address space of the memory the intrinsic reads, and how to read
+  /// it: \p Bytes at \p Address, in the order the instruction reads.
+  uint8_t Space = 0;
+  Value (*Load)(void *Context, Value Address, unsigned Bytes,
+                uint8_t Space) = nullptr;
+  void *LoadContext = nullptr;
 };
 
 /// What an intrinsic is in plain operations, where it is one of them.
@@ -62,6 +72,8 @@ struct IntrinsicMeaning {
     IsLoad,
     /// It stores V at Address.
     IsStore,
+    /// It does nothing the text follows.
+    IsNothing,
   } Kind = Unknown;
   Value V = NoValue;
   Value Address = NoValue;
@@ -224,11 +236,11 @@ struct RegisterModel {
   /// or null where the architecture has none to read so.
   IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
                                     const IntrinsicUse &Use) = nullptr;
-  /// Whether the intrinsic \p Which reads or sets the floating environment:
-  /// the rounding mode, or the flags floating operations raise. A function
-  /// with one keeps its floating operations as the lifter wrote them. Null
-  /// where no intrinsic of the architecture does.
-  bool (*TouchesFloatingEnvironment)(uint64_t Which) = nullptr;
+  /// Whether the instruction lifted as \p Ops reads or sets the floating
+  /// environment itself: the rounding mode, or the flags floating operations
+  /// raise. A function with one keeps its floating operations as the lifter
+  /// wrote them. Null where no instruction of the architecture does.
+  bool (*TouchesFloatingEnvironment)(llvm::ArrayRef<LowOp> Ops) = nullptr;
   /// A callee nothing is known of may take the arguments it was passed
   /// off the stack as it returns, as several conventions of one platform
   /// have it; false where the platform's convention has every callee leave
@@ -375,7 +387,9 @@ IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
 IntrinsicMeaning readRISCVIntrinsic(ValueGraph &Values,
                                     const IntrinsicUse &Use);
-bool touchesRISCVFloatingEnvironment(uint64_t Which);
+bool touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
+IntrinsicMeaning readX86Intrinsic(ValueGraph &Values, const IntrinsicUse &Use);
+bool touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
 
 /// The register model of \p Image, for an architecture and format
 /// fastDecompileRefusal() accepts.

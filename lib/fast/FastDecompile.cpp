@@ -1278,9 +1278,7 @@ llvm::Error run(const BinaryImage &Image,
   if (Registers.SharedModuleAddress)
     Names.SharedModule = Registers.SharedModuleAddress(Image);
   Names.ReadsOwnTables = !supportsImmutableImageReads(Image);
-  if (Names.ReadsOwnTables || Registers.ReadsLiteralsAmongCode ||
-      Image.Format == BinaryFormat::ELF)
-    Names.RelocatedAt = relocatedAddresses(Image);
+  Names.RelocatedAt = relocatedAddresses(Image);
   // A jump table of addresses in an ELF image is read by what the loader
   // does to each entry.
   Names.RelativeAt = relativeAddresses(Image);

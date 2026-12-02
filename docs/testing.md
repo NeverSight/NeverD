@@ -16192,7 +16192,12 @@ zero. On AArch64: a register that keeps a double across a call, a floating
 constant returned, a choice of floating values read by a floating
 addition, and a register most of whose values are doubles beside one read
 as an integer. On ARM: the save of a floating register of eight bytes left
-out as any save is.
+out as any save is. On x86-64: SSE arithmetic, the maximum, conversions
+from and to integers, an addition of a number in memory the image never
+changes, a load of an infinity and a negation by a mask in such memory read
+as C's operations; the flags of a comparison read by `seta`, by a jump and
+by `setnp` with a conditional move written as one comparison each; and the
+floating instructions of a function that stores MXCSR kept as intrinsics.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests

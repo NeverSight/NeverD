@@ -64,8 +64,13 @@ bool signedInteger(FPValue V) { return V == FPValue::W || V == FPValue::L; }
 
 } // namespace
 
-bool neverd::fast::touchesRISCVFloatingEnvironment(uint64_t Which) {
-  return static_cast<Intrinsic>(Which) == Intrinsic::RISCVFPControl;
+bool neverd::fast::touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
+  return llvm::any_of(Ops, [](const LowOp &Op) {
+    return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+           Op.Inputs[0].isConst() &&
+           static_cast<Intrinsic>(Op.Inputs[0].Offset) ==
+               Intrinsic::RISCVFPControl;
+  });
 }
 
 IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,

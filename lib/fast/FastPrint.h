@@ -52,8 +52,8 @@ struct ImageNames {
   std::vector<va_t> ImportStubs;
   /// Whether the route reads a jump table's entries itself, because the
   /// loader's reads of immutable memory do not take the image's machine;
-  /// and then every address the loader writes at when it relocates the
-  /// image, ascending.
+  /// and every address the loader writes at when it relocates the image,
+  /// ascending.
   bool ReadsOwnTables = false;
   std::vector<va_t> RelocatedAt;
   /// For an ELF image, whose RelocatedAt is always there: what
@@ -282,6 +282,9 @@ private:
   Shown floatBody(Value V, unsigned Parent);
   /// The text of \p V as the floating result a function returns.
   void floatResult(Value V);
+  /// The bits \p V holds where it is a read at a constant address of
+  /// memory the image never changes, or of bytes of one: the file's.
+  std::optional<uint64_t> fixedBits(Value V) const;
   /// A floating constant of \p Bytes whose bits are \p Bits, under an
   /// operator of precedence \p Parent.
   Shown floatLiteral(uint64_t Bits, unsigned Bytes, unsigned Parent);

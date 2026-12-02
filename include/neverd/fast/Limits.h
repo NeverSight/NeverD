@@ -68,6 +68,14 @@ inline constexpr unsigned kMaxEvaluationRestarts = 80;
 /// one more; most functions need one.
 inline constexpr unsigned kMaxStackEffectRounds = 8;
 
+/// Operations looked through to find which truth value one bit of a word
+/// is: a flag shifted into a word of flags, and back out of it.
+inline constexpr unsigned kMaxTruthBitDepth = 8;
+/// Truth operations looked through to read a truth value as the outcomes
+/// of a floating comparison it holds for. Every such value the graph makes
+/// is at most three deep.
+inline constexpr unsigned kMaxRelationDepth = 4;
+
 /// Walks of a function's blocks spent finding the ones nothing reaches
 /// once blocks that only return are written where they are jumped to.
 inline constexpr unsigned kMaxUnreachedRounds = 4;

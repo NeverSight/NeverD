@@ -11,6 +11,8 @@
 
 #include "FastPrint.h"
 
+#include "FastImageBytes.h"
+
 #include "neverd/fast/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -1048,17 +1050,24 @@ FunctionPrinter::signIdiom(Value V, Value &X, Value &Y,
   const unsigned Bytes = N.Size;
   const uint64_t Sign = uint64_t(1) << (Bytes * 8 - 1);
   const uint64_t Magnitude = Sign - 1;
-  // V is Of under a mask of Mask: the operation with that constant.
+  // V is Of under a mask of Mask: the operation with that constant, or
+  // with memory the image never changes that holds it.
   const auto Masked = [&](Value Of, NdOp Opcode, uint64_t Mask, Value &Kept) {
     const ValueNode &M = Values.node(Of);
     if (M.Kind != ValueKind::Operation || M.Opcode != Opcode ||
         M.Size != Bytes || M.B == NoValue)
       return false;
-    const std::optional<uint64_t> Constant = Values.asConstant(M.B);
-    if (!Constant || *Constant != Mask || Values.node(M.A).Size != Bytes)
-      return false;
-    Kept = M.A;
-    return true;
+    for (const auto &[Operand, Other] :
+         {std::pair(M.B, M.A), std::pair(M.A, M.B)}) {
+      std::optional<uint64_t> Constant = Values.asConstant(Operand);
+      if (!Constant)
+        Constant = fixedBits(Operand);
+      if (Constant && *Constant == Mask && Values.node(Other).Size == Bytes) {
+        Kept = Other;
+        return true;
+      }
+    }
+    return false;
   };
   if (Masked(V, NdOp::INT_AND, Magnitude, X))
     return AbsoluteIdiom;
@@ -1104,8 +1113,13 @@ void FunctionPrinter::floatTypes() {
     return;
   for (Value V = 1; V < Nodes && !Any; ++V) {
     const ValueNode &N = Values.node(V);
-    Any = N.Kind == ValueKind::Operation &&
-          (producesFloat(N.Opcode) || readsFloat(N.Opcode));
+    if (N.Kind != ValueKind::Operation)
+      continue;
+    Value X = NoValue, Y = NoValue;
+    Any = producesFloat(N.Opcode) || readsFloat(N.Opcode) ||
+          ((N.Opcode == NdOp::INT_AND || N.Opcode == NdOp::INT_OR ||
+            N.Opcode == NdOp::INT_XOR) &&
+           signIdiom(V, X, Y) != NoSignIdiom);
   }
   if (!Any)
     return;
@@ -1157,9 +1171,15 @@ void FunctionPrinter::floatTypes() {
   FloatAbsorbed.assign(Nodes, 0);
   {
     llvm::SmallVector<Value, 4> Parts;
+    // A value of a floating operation, or what a register that carries
+    // floating arguments or results holds where the function starts.
     const auto Floating = [&](Value X) {
       const ValueNode &M = Values.node(X);
-      return M.Kind == ValueKind::Operation && producesFloat(M.Opcode);
+      if (M.Kind == ValueKind::Operation)
+        return producesFloat(M.Opcode);
+      return M.Kind == ValueKind::Entry &&
+             (M.A == Registers.FloatResult ||
+              llvm::is_contained(Registers.FloatArguments, M.A));
     };
     for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
       if (!FloatLive[V] || FloatAbsorbed[V])
@@ -1431,8 +1451,30 @@ FunctionPrinter::floatLiteral(uint64_t Bits, unsigned Bytes, unsigned Parent) {
       return T;
     }
   }
-  // An infinity, a NaN with its payload, or a format no literal spells:
-  // the bits.
+  // An infinity, and the NaN C's library makes, are its functions of them,
+  // negated where the sign is set; a NaN of another payload, or a format no
+  // literal spells, is the bits.
+  if (Bytes == 4 || Bytes == 8) {
+    const uint64_t Sign = uint64_t(1) << (Bytes * 8 - 1);
+    const uint64_t Magnitude = (Bytes == 4 ? Bits & 0xffffffffu : Bits) & ~Sign;
+    const uint64_t Infinity = Bytes == 4 ? 0x7f800000u : 0x7ff0000000000000u;
+    const uint64_t QuietNaN = Bytes == 4 ? 0x7fc00000u : 0x7ff8000000000000u;
+    if (Magnitude == Infinity || Magnitude == QuietNaN) {
+      const bool Negative = (Bits & Sign) != 0;
+      const bool Wrapped = Negative && PrecUnary < Parent;
+      if (Wrapped)
+        Out->push_back('(');
+      if (Negative)
+        Out->push_back('-');
+      Out->append(Magnitude == Infinity ? "__builtin_inf" : "__builtin_nan");
+      Out->append(floatSuffix(Bytes));
+      Out->append(Magnitude == Infinity ? "()" : "(\"\")");
+      if (Wrapped)
+        Out->push_back(')');
+      T.Prec = Negative && !Wrapped ? PrecUnary : PrecPrimary;
+      return T;
+    }
+  }
   Out->append("__builtin_bit_cast(");
   Out->append(floatTypeName(Bytes));
   Out->append(", ");
@@ -1494,6 +1536,10 @@ FunctionPrinter::Shown FunctionPrinter::floatValue(Value V, unsigned Parent,
       cellName(N.A);
       return T;
     case ValueKind::Load: {
+      // A number the image keeps in memory it never changes.
+      if ((Bytes == 4 || Bytes == 8) && N.Size == Bytes)
+        if (const std::optional<uint64_t> Bits = fixedBits(V))
+          return floatLiteral(*Bits, Bytes, Parent);
       const bool Wrapped = PrecUnary < Parent;
       if (Wrapped)
         Out->push_back('(');
@@ -1512,9 +1558,13 @@ FunctionPrinter::Shown FunctionPrinter::floatValue(Value V, unsigned Parent,
   if (N.Kind == ValueKind::Constant && N.Aux != ValueGraph::IsAddress &&
       N.Size == Bytes && Bytes <= 8)
     return floatLiteral(Values.constantBits(V), Bytes, Parent);
-  // Memory read as this format holds the same bits.
+  // Memory read as this format holds the same bits: a number, where the
+  // image never changes it.
   if (N.Kind == ValueKind::Load && N.Size == Bytes && TempOf[V] == 0 &&
       !(UseAssigned && Assigned.count(V))) {
+    if (Bytes == 4 || Bytes == 8)
+      if (const std::optional<uint64_t> Bits = fixedBits(V))
+        return floatLiteral(*Bits, Bytes, Parent);
     const bool Wrapped = PrecUnary < Parent;
     if (Wrapped)
       Out->push_back('(');
@@ -1525,6 +1575,25 @@ FunctionPrinter::Shown FunctionPrinter::floatValue(Value V, unsigned Parent,
     return T;
   }
   return Reinterpret();
+}
+
+std::optional<uint64_t> FunctionPrinter::fixedBits(Value V) const {
+  const ValueNode *N = &Values.node(V);
+  const unsigned Bytes = N->Size;
+  uint64_t Offset = 0;
+  if (N->Kind == ValueKind::Operation && N->Opcode == NdOp::SUBBYTES) {
+    const std::optional<uint64_t> Within = Values.asConstant(N->B);
+    if (!Within)
+      return std::nullopt;
+    Offset = *Within;
+    N = &Values.node(N->A);
+  }
+  if (N->Kind != ValueKind::Load || N->Aux != 0 || Bytes > 8)
+    return std::nullopt;
+  const std::optional<uint64_t> At = Values.asConstant(N->A);
+  if (!At)
+    return std::nullopt;
+  return unrelocatedBytes(Image, Names.RelocatedAt, *At + Offset, Bytes);
 }
 
 void FunctionPrinter::floatResult(Value V) {

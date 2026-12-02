@@ -109,6 +109,8 @@ std::string riscvText() {
 //             fmov d8, d0; bl one; fcmp d0, d8; b.eq sum; fmov x0, d8;
 //             add x0, x0, #1; b out; sum: fadd d1, d8, d8; fmov x0, d1;
 //             out: ldr d8, [sp, #16]; ldp x29, x30, [sp], #32; ret
+//   f_ne:     fcmp d0, d1; cset w0, ne; ret
+//   f_ge:     fcmp d0, d1; cset w0, ge; ret
 constexpr uint8_t AArch64Code[] = {
     0xfd, 0x7b, 0xbe, 0xa9, 0xfd, 0x03, 0x00, 0x91, 0xe8, 0x0b, 0x00, 0xfd,
     0x08, 0x40, 0x60, 0x1e, 0x06, 0x00, 0x00, 0x94, 0x00, 0x20, 0x68, 0x1e,
@@ -121,10 +123,13 @@ constexpr uint8_t AArch64Code[] = {
     0x80, 0x00, 0x00, 0x54, 0x00, 0x01, 0x66, 0x9e, 0x00, 0x04, 0x00, 0x91,
     0x03, 0x00, 0x00, 0x14, 0x01, 0x29, 0x68, 0x1e, 0x20, 0x00, 0x66, 0x9e,
     0xe8, 0x0b, 0x40, 0xfd, 0xfd, 0x7b, 0xc2, 0xa8, 0xc0, 0x03, 0x5f, 0xd6,
+    0x00, 0x20, 0x61, 0x1e, 0xe0, 0x07, 0x9f, 0x1a, 0xc0, 0x03, 0x5f, 0xd6,
+    0x00, 0x20, 0x61, 0x1e, 0xe0, 0xb7, 0x9f, 0x1a, 0xc0, 0x03, 0x5f, 0xd6,
 };
 
 constexpr va_t AArch64CheckVersion = 0x401000, AArch64One = 0x401028,
-               AArch64Pick = 0x401030, AArch64Mixed = 0x401048;
+               AArch64Pick = 0x401030, AArch64Mixed = 0x401048,
+               AArch64NotEqual = 0x401084, AArch64GreaterOrEqual = 0x401090;
 
 std::string aarch64Text() {
   BinaryImage Image;
@@ -139,7 +144,9 @@ std::string aarch64Text() {
   return fasttest::decompile(Image, {{AArch64CheckVersion, "checkver"},
                                      {AArch64One, "one"},
                                      {AArch64Pick, "pick"},
-                                     {AArch64Mixed, "mixed"}});
+                                     {AArch64Mixed, "mixed"},
+                                     {AArch64NotEqual, "f_ne"},
+                                     {AArch64GreaterOrEqual, "f_ge"}});
 }
 
 // The ARM image's code, at 0x401000, of the convention that passes floating
@@ -179,6 +186,109 @@ void expectHas(const std::string &Function,
   for (const char *Part : Parts)
     EXPECT_NE(Function.find(Part), std::string::npos) << Part << "\n"
                                                       << Function;
+}
+
+// The x86-64 image's code, at 0x401000:
+//
+//   f_add:    addsd xmm0, xmm1; ret
+//   f_less:   xor eax, eax; ucomisd xmm1, xmm0; seta al; ret
+//   f_max:    maxsd xmm0, xmm1; ret
+//   f_conv:   cvtsi2sd xmm0, edi; ret
+//   f_trunc:  cvttsd2si rax, xmm0; ret
+//   f_memory: addsd xmm0, qword ptr [rip + half]; ret
+//   f_env:    stmxcsr dword ptr [rsp - 4]; addsd xmm0, xmm1;
+//             mov eax, dword ptr [rsp - 4]; ret
+//   f_branch: ucomisd xmm0, xmm1; ja greater; mov eax, esi; ret;
+//             greater: mov eax, edi; ret
+//   f_equal:  xor eax, eax; ucomisd xmm0, xmm1; setnp al; mov ecx, 0;
+//             cmovne eax, ecx; ret
+//   f_neg:    xorpd xmm0, xmmword ptr [rip + sign]; ret
+//   f_inf:    movsd xmm0, qword ptr [rip + infinity]; ret
+//
+// and after it, at 0x401070, sign, the sign bits of two doubles; half,
+// 0.5; and infinity.
+constexpr uint8_t X86Code[] = {
+    0xf2, 0x0f, 0x58, 0xc1, 0xc3, 0x31, 0xc0, 0x66, 0x0f, 0x2e, 0xc8, 0x0f,
+    0x97, 0xc0, 0xc3, 0xf2, 0x0f, 0x5f, 0xc1, 0xc3, 0xf2, 0x0f, 0x2a, 0xc7,
+    0xc3, 0xf2, 0x48, 0x0f, 0x2c, 0xc0, 0xc3, 0xf2, 0x0f, 0x58, 0x05, 0x59,
+    0x00, 0x00, 0x00, 0xc3, 0x0f, 0xae, 0x5c, 0x24, 0xfc, 0xf2, 0x0f, 0x58,
+    0xc1, 0x8b, 0x44, 0x24, 0xfc, 0xc3, 0x66, 0x0f, 0x2e, 0xc1, 0x77, 0x03,
+    0x89, 0xf0, 0xc3, 0x89, 0xf8, 0xc3, 0x31, 0xc0, 0x66, 0x0f, 0x2e, 0xc1,
+    0x0f, 0x9b, 0xc0, 0xb9, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x45, 0xc1, 0xc3,
+    0x66, 0x0f, 0x57, 0x05, 0x14, 0x00, 0x00, 0x00, 0xc3, 0xf2, 0x0f, 0x10,
+    0x05, 0x23, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0xe0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x7f,
+};
+
+constexpr va_t X86Add = 0x401000, X86Less = 0x401005, X86Max = 0x40100f,
+               X86Conv = 0x401014, X86Trunc = 0x401019, X86Memory = 0x40101f,
+               X86Environment = 0x401028, X86Branch = 0x401036,
+               X86Equal = 0x401042, X86Negate = 0x401054,
+               X86Infinity = 0x40105d;
+
+std::string x86Text() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = X86Add;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(X86Code), std::end(X86Code));
+  return fasttest::decompile(Image, {{X86Add, "f_add"},
+                                     {X86Less, "f_less"},
+                                     {X86Max, "f_max"},
+                                     {X86Conv, "f_conv"},
+                                     {X86Trunc, "f_trunc"},
+                                     {X86Memory, "f_memory"},
+                                     {X86Environment, "f_env"},
+                                     {X86Branch, "f_branch"},
+                                     {X86Equal, "f_equal"},
+                                     {X86Negate, "f_neg"},
+                                     {X86Infinity, "f_inf"}});
+}
+
+// An SSE instruction that leaves MXCSR alone is C's operation: the minimum
+// and maximum are the choice x86 makes, the second operand where the first
+// is no smaller (larger) or either is a NaN.
+TEST(FastFloat, ReadsX86FloatingInstructionsAsCOperations) {
+  const std::string Text = x86Text();
+  expectHas(functionText(Text, "f_add"),
+            {"f_add(double xmm0_0, double xmm1_0)", "return xmm0_0 + xmm1_0;"});
+  expectHas(functionText(Text, "f_max"),
+            {"return xmm1_0 < xmm0_0 ? xmm0_0 : xmm1_0;"});
+  expectHas(functionText(Text, "f_conv"), {"return (double)(int32_t)rdi;"});
+  expectHas(functionText(Text, "f_trunc"), {"return (int64_t)xmm0_0;"});
+  // A number read from memory the image never changes is that number.
+  expectHas(functionText(Text, "f_memory"), {"return xmm0_0 + 0.5;"});
+  expectHas(functionText(Text, "f_inf"), {"return __builtin_inf();"});
+  // The sign bit flipped by a mask the image keeps is a negation.
+  expectHas(functionText(Text, "f_neg"), {"return -xmm0_0;"});
+  for (const char *Name :
+       {"f_add", "f_max", "f_conv", "f_trunc", "f_memory", "f_inf", "f_neg"}) {
+    const std::string Function = functionText(Text, Name);
+    EXPECT_EQ(Function.find("__neverd_x86"), std::string::npos) << Function;
+  }
+}
+
+// The flags of a comparison are the outcomes it holds for; the conditions
+// that read them are the one comparison they amount to.
+TEST(FastFloat, ReadsX86ComparisonFlagsAsComparisons) {
+  const std::string Text = x86Text();
+  expectHas(functionText(Text, "f_less"), {"return xmm0_0 < xmm1_0;"});
+  expectHas(functionText(Text, "f_branch"), {"if (xmm1_0 < xmm0_0) {"});
+  expectHas(functionText(Text, "f_equal"), {"return xmm0_0 == xmm1_0;"});
+}
+
+// A function that stores MXCSR sees the flags its floating instructions
+// raise, in their order: they stay intrinsics.
+TEST(FastFloat, KeepsX86FloatingInstructionsOfAFunctionThatReadsMXCSR) {
+  expectHas(functionText(x86Text(), "f_env"),
+            {"___mm_getcsr(&local_4);",
+             "__neverd_x86_fp_add_state(xmm0_0, xmm1_0, v1)"});
 }
 
 TEST(FastFloat, ReadsRISCVFloatingInstructionsAsCOperations) {
@@ -245,11 +355,20 @@ TEST(FastFloat, WritesFloatingRegistersAsFloatingVariables) {
   const std::string CheckVersion = functionText(Text, "checkver");
   expectHas(CheckVersion,
             {"checkver(double q0_0)", "double v1 = __float_result();",
-             "return v1 == q0_0;"});
+             "return q0_0 == v1;"});
   EXPECT_EQ(CheckVersion.find("__builtin_bit_cast"), std::string::npos)
       << CheckVersion;
   // A constant in the floating result register is a floating number.
   expectHas(functionText(Text, "one"), {"return 1.0;"});
+}
+
+// A condition that reads the flags of a floating comparison is the
+// comparison it amounts to: "not equal" holds where the two are unordered,
+// as C's != does, and "greater or equal", N == V, where neither is a NaN.
+TEST(FastFloat, ReadsAArch64ConditionsOfAComparisonAsComparisons) {
+  const std::string Text = aarch64Text();
+  expectHas(functionText(Text, "f_ne"), {"return q0_0 != q1_0;"});
+  expectHas(functionText(Text, "f_ge"), {"return q1_0 <= q0_0;"});
 }
 
 // A choice whose values are floating, read by a floating addition, is
@@ -277,7 +396,7 @@ TEST(FastFloat, LeavesOutTheSaveOfAFloatingRegisterWiderThanAnAddress) {
   const std::string Text = armText();
   const std::string Wide = functionText(Text, "wide");
   expectHas(Wide, {"wide(double s0_0)", "double v1 = __float_result();",
-                   "return v1 == s0_0;"});
+                   "return s0_0 == v1;"});
   EXPECT_EQ(Wide.find("local_"), std::string::npos) << Wide;
   expectHas(functionText(Text, "other"), {"return 1.0;"});
 }

@@ -38,6 +38,8 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   Model.Ranges.push_back({x86reg::CF, FlagsEnd, General, 1});
   Model.Ranges.push_back({FlagsEnd, End, General + 8, 8});
   Model.MatchJumpTable = matchX86JumpTable;
+  Model.ReadIntrinsic = readX86Intrinsic;
+  Model.TouchesFloatingEnvironment = touchesX86FloatingEnvironment;
   Model.UnfollowedBegin = x86reg::ST0;
   Model.UnfollowedEnd = x86reg::FPU_SW;
   Model.Unfollowed = "the x87 register stack";
