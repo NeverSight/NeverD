@@ -74,8 +74,8 @@ def build_drivers():
         invoke("git","checkout","--detach",rev,cwd=FORK)
         assert output("git","rev-parse","HEAD",cwd=FORK)==rev
         build=ROOT/"build-lld"
-        invoke("cmake","-S",FORK/"lld","-B",build,*cmake,"-DLLVM_DIR="+str(llvm),
-               "-DLLVM_TABLEGEN_EXE="+str(tablegen),"-DLLVM_PARALLEL_LINK_JOBS=1")
+        invoke("cmake","-S",FORK/"lld","-B",build,*cmake,"-DLLVM_DIR:PATH="+llvm.as_posix(),
+               "-DLLVM_TABLEGEN_EXE:FILEPATH="+tablegen.as_posix(),"-DLLVM_PARALLEL_LINK_JOBS=1")
         invoke("cmake","--build",build,"--parallel","4","--target","lld")
         dest=result/label; dest.mkdir()
         exe=dest/("ld.lld"+EXE)
