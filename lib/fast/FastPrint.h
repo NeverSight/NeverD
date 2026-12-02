@@ -231,6 +231,60 @@ private:
                    uint64_t Literal = 0, bool Address = false);
   /// What C makes of a variable declared with the type of \p Size bytes.
   Shown typed(unsigned Size, unsigned Prec) const;
+  /// Floating values: by value, the bytes of the floating format its text
+  /// is written in (4 float, 8 double, 10 the x87's extended long double),
+  /// or zero for one written as an integer; and by cell, the format of a
+  /// cell that holds only floating values of that format in the function,
+  /// written as a variable of its type.
+  std::vector<uint8_t> FloatOf;
+  std::vector<uint8_t> CellFloat;
+  std::vector<uint8_t> FloatWant;
+  std::vector<uint8_t> IntegerUse;
+  std::vector<uint8_t> FloatLive;
+  std::vector<Value> FloatWork;
+  std::vector<uint8_t> FloatState;
+  std::vector<uint8_t> CellState;
+  std::vector<std::pair<uint32_t, Value>> FloatMembers;
+  std::vector<uint32_t> FloatVotes;
+  /// By value: the change of a floating value's sign bit it is written as
+  /// (SignIdiom), and the values such a change is made of that the text
+  /// does not show for it.
+  std::vector<uint8_t> FloatIdiom;
+  std::vector<uint8_t> FloatAbsorbed;
+  enum SignIdiom : uint8_t {
+    NoSignIdiom,
+    /// The value without its sign: X with the sign bit cleared.
+    AbsoluteIdiom,
+    /// The value negated: X with the sign bit flipped.
+    NegatedIdiom,
+    /// X with the sign of Y, or of Y negated.
+    CopySignIdiom,
+    CopyNegatedSignIdiom
+  };
+  /// The change of a sign bit integer operations make \p V, of a value of
+  /// four or eight bytes, and what it changes: \p X, and the value \p Y
+  /// gives the sign; \p Parts gets the operations the change is made of
+  /// besides \p V.
+  SignIdiom signIdiom(Value V, Value &X, Value &Y,
+                      llvm::SmallVectorImpl<Value> *Parts = nullptr) const;
+  /// By cell: whether the text names it, and whether the heading takes it;
+  /// and the floating cells declared at the top of the body.
+  std::vector<uint8_t> CellNamed;
+  std::vector<uint8_t> Parameters;
+  std::vector<uint32_t> FloatDeclared;
+  /// Finds them for the function printed.
+  void floatTypes();
+  /// The text of \p V where a floating value of \p Bytes is wanted: what
+  /// holds the bits of a value of another type is reinterpreted, never
+  /// converted.
+  Shown floatValue(Value V, unsigned Parent, unsigned Bytes);
+  /// The text of the floating operation \p V.
+  Shown floatBody(Value V, unsigned Parent);
+  /// The text of \p V as the floating result a function returns.
+  void floatResult(Value V);
+  /// A floating constant of \p Bytes whose bits are \p Bits, under an
+  /// operator of precedence \p Parent.
+  Shown floatLiteral(uint64_t Bits, unsigned Bytes, unsigned Parent);
   void address(uint64_t Address, bool Whole);
   /// The text at \p Address when read-only memory holds a printable string
   /// there, quoted and escaped; empty otherwise.
@@ -253,7 +307,10 @@ private:
   /// the incoming value of such a register put in a frame slot that nothing
   /// else writes and that is read only to put the value back.
   void findSaves();
-  Shown memory(Value Address, unsigned Size, uint8_t Space);
+  /// A read or write of memory at \p Address, of \p Size bytes, as an
+  /// integer, or as the floating format of \p Float bytes where that is
+  /// not zero.
+  Shown memory(Value Address, unsigned Size, uint8_t Space, unsigned Float = 0);
   /// Whether \p Address, which names an import, is the slot the loader
   /// binds to it rather than a stub that jumps to it.
   bool isImportSlot(uint64_t Address) const;

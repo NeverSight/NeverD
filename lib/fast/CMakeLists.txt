@@ -19,6 +19,7 @@ add_neverd_component_library(NeverDFast
   MIPS/FastMIPSRegisters.cpp
   PowerPC/FastPowerPCJumpTables.cpp
   PowerPC/FastPowerPCRegisters.cpp
+  RISCV/FastRISCVIntrinsics.cpp
   RISCV/FastRISCVJumpTables.cpp
   RISCV/FastRISCVRegisters.cpp
   X86/FastX86JumpTables.cpp

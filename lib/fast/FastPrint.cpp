@@ -20,9 +20,82 @@
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 using namespace neverd;
 using namespace neverd::fast;
+
+namespace {
+
+/// The floating formats the text writes as C types: float, double, and the
+/// x87's extended format as the long double it is where that format is
+/// read.
+bool isFloatFormat(unsigned Bytes) {
+  return Bytes == 4 || Bytes == 8 || Bytes == 10;
+}
+
+const char *floatTypeName(unsigned Bytes) {
+  return Bytes == 4 ? "float" : Bytes == 8 ? "double" : "long double";
+}
+
+/// The suffix of the C library's name of a function on a format: none for
+/// double, f for float, l for long double.
+const char *floatSuffix(unsigned Bytes) {
+  return Bytes == 4 ? "f" : Bytes == 8 ? "" : "l";
+}
+
+/// Whether operation \p Op computes a floating value of its own width.
+bool producesFloat(NdOp Op) {
+  switch (Op) {
+  case NdOp::FLOAT_ADD:
+  case NdOp::FLOAT_SUB:
+  case NdOp::FLOAT_MULT:
+  case NdOp::FLOAT_DIV:
+  case NdOp::FLOAT_NEG:
+  case NdOp::FLOAT_ABS:
+  case NdOp::FLOAT_SQRT:
+  case NdOp::FLOAT_CEIL:
+  case NdOp::FLOAT_FLOOR:
+  case NdOp::FLOAT_ROUND:
+  case NdOp::FLOAT_ROUNDEVEN:
+  case NdOp::FLOAT_MIN:
+  case NdOp::FLOAT_MAX:
+  case NdOp::FLOAT_MINNUM:
+  case NdOp::FLOAT_MAXNUM:
+  case NdOp::FLOAT_FMA:
+  case NdOp::FLOAT_FLOAT2FLOAT:
+  case NdOp::FLOAT_INT2FLOAT:
+  case NdOp::FLOAT_UINT2FLOAT:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// Whether operation \p Op reads its operands as floating values.
+bool readsFloat(NdOp Op) {
+  switch (Op) {
+  case NdOp::FLOAT_INT2FLOAT:
+  case NdOp::FLOAT_UINT2FLOAT:
+    return false;
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_ISNAN:
+  case NdOp::FLOAT_TRUNC:
+  case NdOp::FLOAT_FLOAT2INT:
+  case NdOp::FLOAT_FLOAT2UINT:
+    return true;
+  default:
+    return producesFloat(Op);
+  }
+}
+
+} // namespace
 
 namespace {
 
@@ -133,7 +206,11 @@ void FunctionPrinter::type(unsigned Size, bool Signed) {
   typeName(*Out, Size, Signed);
 }
 
-void FunctionPrinter::cellName(uint32_t Cell) { Out->append(CellNames[Cell]); }
+void FunctionPrinter::cellName(uint32_t Cell) {
+  Out->append(CellNames[Cell]);
+  if (!Dry && Cell < CellNamed.size())
+    CellNamed[Cell] = 1;
+}
 
 void FunctionPrinter::temp(uint32_t Number) {
   Out->append(Registers.TemporaryPrefix);
@@ -304,21 +381,30 @@ const std::string *FunctionPrinter::importReadAt(const ValueNode &Read) const {
 }
 
 FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
-                                               uint8_t Space) {
+                                               uint8_t Space, unsigned Float) {
+  const auto Type = [&] {
+    if (Float)
+      Out->append(floatTypeName(Float));
+    else
+      type(Size);
+  };
   if (Space == 0 && Values.isStack(Address) && TempOf[Address] == 0) {
     const int64_t Offset = Values.stackOffset(Address);
     const auto Slot = SlotBytes.find(Offset);
-    const bool Whole = Slot != SlotBytes.end() && Slot->second.Bytes == Size;
+    // A slot is declared an integer: a floating access goes through a
+    // pointer of its type.
+    const bool Whole =
+        Slot != SlotBytes.end() && Slot->second.Bytes == Size && !Float;
     if (!Whole) {
       Out->append("*(");
-      type(Size);
+      Type();
       Out->append(" *)&");
     }
     slot(Offset);
     return typed(Size, Whole ? PrecPrimary : PrecUnary);
   }
   Out->append("*(");
-  type(Size);
+  Type();
   Out->append(" *)");
   if (Space != 0) {
     Out->append(Space == static_cast<uint8_t>(NdMemoryAddressSpace::X86FS)
@@ -508,6 +594,16 @@ FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent) {
   // and the guard do not differ.
   if (Protected && Touches[V] == IntactZero)
     return literal(0);
+  // A floating value read as an integer: its bits.
+  if (V < FloatOf.size() && FloatOf[V]) {
+    const unsigned Bytes = Values.node(V).Size;
+    Out->append("__builtin_bit_cast(");
+    type(Bytes);
+    Out->append(", ");
+    floatValue(V, PrecLowest, FloatOf[V]);
+    Out->push_back(')');
+    return typed(Bytes, PrecPrimary);
+  }
   if (const uint32_t Name = TempOf[V]) {
     temp(Name);
     return typed(Values.node(V).Size, PrecPrimary);
@@ -768,6 +864,55 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   case NdOp::INT_SLESS:
   case NdOp::INT_SLESSEQUAL:
     return comparison(N, /*Negated=*/false, Parent);
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL: {
+    // C's comparisons of floating numbers are these: false for a NaN,
+    // but != true.
+    const unsigned SizeL = Values.node(N.A).Size;
+    const unsigned SizeR = Values.node(N.B).Size;
+    if (!isFloatFormat(SizeL) || !isFloatFormat(SizeR))
+      break;
+    const bool Equality =
+        N.Opcode == NdOp::FLOAT_EQUAL || N.Opcode == NdOp::FLOAT_NOTEQUAL;
+    const unsigned Prec = Equality ? PrecEquality : PrecRelational;
+    const bool Wrapped = Open(Prec);
+    floatValue(N.A, Prec, SizeL);
+    Out->append(N.Opcode == NdOp::FLOAT_EQUAL      ? " == "
+                : N.Opcode == NdOp::FLOAT_NOTEQUAL ? " != "
+                : N.Opcode == NdOp::FLOAT_LESS     ? " < "
+                                                   : " <= ");
+    floatValue(N.B, Prec + 1, SizeR);
+    return Close(Wrapped, Prec, typed(1, Prec));
+  }
+  case NdOp::FLOAT_ISNAN: {
+    const unsigned SizeA = Values.node(N.A).Size;
+    if (!isFloatFormat(SizeA))
+      break;
+    Out->append("__builtin_isnan(");
+    floatValue(N.A, PrecLowest, SizeA);
+    Out->push_back(')');
+    return typed(1, PrecPrimary);
+  }
+  case NdOp::FLOAT_TRUNC:
+  case NdOp::FLOAT_FLOAT2INT:
+  case NdOp::FLOAT_FLOAT2UINT: {
+    // The integer part, as C converts a floating number to an integer.
+    const unsigned SizeA = Values.node(N.A).Size;
+    if (!isFloatFormat(SizeA) || N.Size > 8)
+      break;
+    const bool Signed = N.Opcode != NdOp::FLOAT_FLOAT2UINT;
+    const bool Wrapped = Open(PrecUnary);
+    Out->push_back('(');
+    type(N.Size, Signed);
+    Out->push_back(')');
+    floatValue(N.A, PrecUnary, SizeA);
+    Shown T = typed(N.Size, PrecUnary);
+    T.Signed = Signed || N.Size <= 2;
+    T.Ext = Signed ? Extension::Sign : Extension::Zero;
+    return Close(Wrapped, PrecUnary, T);
+  }
   case NdOp::BOOL_AND:
   case NdOp::BOOL_OR: {
     const unsigned Prec = N.Opcode == NdOp::BOOL_AND ? PrecAnd : PrecOr;
@@ -894,17 +1039,693 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   return typed(N.Size, PrecPrimary);
 }
 
+FunctionPrinter::SignIdiom
+FunctionPrinter::signIdiom(Value V, Value &X, Value &Y,
+                           llvm::SmallVectorImpl<Value> *Parts) const {
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Operation || (N.Size != 4 && N.Size != 8))
+    return NoSignIdiom;
+  const unsigned Bytes = N.Size;
+  const uint64_t Sign = uint64_t(1) << (Bytes * 8 - 1);
+  const uint64_t Magnitude = Sign - 1;
+  // V is Of under a mask of Mask: the operation with that constant.
+  const auto Masked = [&](Value Of, NdOp Opcode, uint64_t Mask, Value &Kept) {
+    const ValueNode &M = Values.node(Of);
+    if (M.Kind != ValueKind::Operation || M.Opcode != Opcode ||
+        M.Size != Bytes || M.B == NoValue)
+      return false;
+    const std::optional<uint64_t> Constant = Values.asConstant(M.B);
+    if (!Constant || *Constant != Mask || Values.node(M.A).Size != Bytes)
+      return false;
+    Kept = M.A;
+    return true;
+  };
+  if (Masked(V, NdOp::INT_AND, Magnitude, X))
+    return AbsoluteIdiom;
+  if (Masked(V, NdOp::INT_XOR, Sign, X))
+    return NegatedIdiom;
+  if (N.Opcode != NdOp::INT_OR || N.B == NoValue)
+    return NoSignIdiom;
+  for (const auto &[Low, High] : {std::pair(N.A, N.B), std::pair(N.B, N.A)}) {
+    Value Signs = NoValue;
+    if (!Masked(Low, NdOp::INT_AND, Magnitude, X) ||
+        !Masked(High, NdOp::INT_AND, Sign, Signs))
+      continue;
+    if (Parts) {
+      Parts->push_back(Low);
+      Parts->push_back(High);
+    }
+    const ValueNode &S = Values.node(Signs);
+    if (S.Kind == ValueKind::Operation && S.Opcode == NdOp::INT_NOT &&
+        S.Size == Bytes) {
+      if (Parts)
+        Parts->push_back(Signs);
+      Y = S.A;
+      return CopyNegatedSignIdiom;
+    }
+    Y = Signs;
+    return CopySignIdiom;
+  }
+  return NoSignIdiom;
+}
+
+void FunctionPrinter::floatTypes() {
+  const size_t Nodes = Values.size();
+  // Nothing is floating in a function without a floating operation: the
+  // tables stay empty, and every look into them asks for their size.
+  FloatOf.clear();
+  CellFloat.clear();
+  CellNamed.clear();
+  Parameters.clear();
+  // A function whose walk lifted no floating operation, and none of whose
+  // intrinsics was read as plain operations, has none.
+  bool Any = false;
+  if (!Function->Floating && !Body->ReadIntrinsics)
+    return;
+  for (Value V = 1; V < Nodes && !Any; ++V) {
+    const ValueNode &N = Values.node(V);
+    Any = N.Kind == ValueKind::Operation &&
+          (producesFloat(N.Opcode) || readsFloat(N.Opcode));
+  }
+  if (!Any)
+    return;
+  FloatOf.assign(Nodes, 0);
+  CellFloat.assign(Registers.CellCount, 0);
+  CellNamed.assign(Registers.CellCount, 0);
+  Parameters.assign(Registers.CellCount, 0);
+  // The values the text can show: those the statements and the cells
+  // blocks leave for later ones are made of. A value made and never used,
+  // as a register's whole width written with one of its parts, reads
+  // nothing.
+  FloatLive.assign(Nodes, 0);
+  FloatWork.clear();
+  const auto Root = [&](Value X) {
+    if (X != NoValue && X < Nodes && !FloatLive[X]) {
+      FloatLive[X] = 1;
+      FloatWork.push_back(X);
+    }
+  };
+  for (const Statement &S : Body->Statements) {
+    Root(S.A);
+    Root(S.B);
+    for (Value X : Body->operands(S))
+      Root(X);
+  }
+  for (uint32_t Id : Graph->Order)
+    for (const CellValue &Left : Body->outs(Body->Blocks[Id]))
+      if (Flow->liveOut(Id, Left.Cell))
+        Root(Left.V);
+  while (!FloatWork.empty()) {
+    const ValueNode &N = Values.node(FloatWork.back());
+    FloatWork.pop_back();
+    if (N.Kind == ValueKind::Operation) {
+      Root(N.A);
+      Root(N.B);
+      Root(N.C);
+    } else if (N.Kind == ValueKind::Load) {
+      Root(N.A);
+    } else if (N.Kind == ValueKind::Piece) {
+      Root(N.A);
+      Root(N.B);
+    }
+  }
+  // The sign bit of a value of a floating operation, as integer operations
+  // clear it, flip it or give it another's: the floating value C's function
+  // or operator makes. The operations the change is made of are not read
+  // for it.
+  FloatIdiom.assign(Nodes, 0);
+  FloatAbsorbed.assign(Nodes, 0);
+  {
+    llvm::SmallVector<Value, 4> Parts;
+    const auto Floating = [&](Value X) {
+      const ValueNode &M = Values.node(X);
+      return M.Kind == ValueKind::Operation && producesFloat(M.Opcode);
+    };
+    for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+      if (!FloatLive[V] || FloatAbsorbed[V])
+        continue;
+      Value X = NoValue, Y = NoValue;
+      Parts.clear();
+      const SignIdiom Kind = signIdiom(V, X, Y, &Parts);
+      if (Kind == NoSignIdiom ||
+          !(Floating(X) || (Y != NoValue && Floating(Y))))
+        continue;
+      FloatIdiom[V] = Kind;
+      for (Value Part : Parts)
+        FloatAbsorbed[Part] = 1;
+    }
+  }
+  // What each value is read as: the floating format an operation reads it
+  // in, and whether anything reads it as an integer.
+  FloatWant.assign(Nodes, 0);
+  IntegerUse.assign(Nodes, 0);
+  const auto AsInteger = [&](Value X) {
+    if (X != NoValue)
+      IntegerUse[X] = 1;
+  };
+  const auto AsFloat = [&](Value X) {
+    if (X == NoValue)
+      return;
+    const unsigned Bytes = Values.node(X).Size;
+    if (isFloatFormat(Bytes))
+      FloatWant[X] = static_cast<uint8_t>(Bytes);
+    else
+      IntegerUse[X] = 1;
+  };
+  for (Value V = 1; V < Nodes; ++V) {
+    const ValueNode &N = Values.node(V);
+    if (!FloatLive[V] || FloatAbsorbed[V])
+      continue;
+    if (FloatIdiom[V]) {
+      Value X = NoValue, Y = NoValue;
+      signIdiom(V, X, Y);
+      FloatOf[V] = static_cast<uint8_t>(N.Size);
+      AsFloat(X);
+      AsFloat(Y);
+      continue;
+    }
+    switch (N.Kind) {
+    case ValueKind::Load:
+      AsInteger(N.A);
+      break;
+    case ValueKind::Piece:
+      AsInteger(N.A);
+      AsInteger(N.B);
+      break;
+    case ValueKind::Operation: {
+      // A choice reads its condition; its two values are what it is.
+      if (N.Opcode == NdOp::SELECT) {
+        AsInteger(N.A);
+        break;
+      }
+      if (producesFloat(N.Opcode) && isFloatFormat(N.Size))
+        FloatOf[V] = static_cast<uint8_t>(N.Size);
+      const bool Floating = readsFloat(N.Opcode);
+      for (Value X : {N.A, N.B, N.C}) {
+        if (Floating)
+          AsFloat(X);
+        else
+          AsInteger(X);
+      }
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  // A transfer reads the integer argument and result cells as integers,
+  // and what it passes in the floating ones as it is; a store writes its
+  // value in that value's own type.
+  const size_t Integers = Registers.IntegerArguments.size();
+  const size_t Floats = Registers.FloatArguments.size();
+  for (const Statement &S : Body->Statements) {
+    AsInteger(S.A);
+    const llvm::ArrayRef<Value> Operands = Body->operands(S);
+    switch (S.Kind) {
+    case StatementKind::Store:
+      break;
+    case StatementKind::Call:
+    case StatementKind::TailCall:
+    case StatementKind::RunsInto:
+    case StatementKind::ComputedJump:
+      for (size_t K = 0; K < Operands.size(); ++K)
+        if (K < Integers || K >= Integers + Floats)
+          AsInteger(Operands[K]);
+      break;
+    case StatementKind::Return:
+      for (size_t K = 0; K < Operands.size(); ++K)
+        if (K != 2)
+          AsInteger(Operands[K]);
+      break;
+    default:
+      for (Value X : Operands)
+        AsInteger(X);
+      break;
+    }
+  }
+  // What is known of each value: nothing yet (zero), that it is an
+  // integer (one), or the bytes of the floating format it is. What only
+  // holds bits is floating where only floating operations read it; a
+  // constant reads as either.
+  std::vector<uint8_t> &State = FloatState;
+  State.assign(Nodes, 0);
+  // A choice between two values holds bits as they do.
+  const auto HoldsBits = [&](const ValueNode &N) {
+    return N.Kind == ValueKind::Entry || N.Kind == ValueKind::Load ||
+           N.Kind == ValueKind::Result || N.Kind == ValueKind::Clobbered ||
+           (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
+            isFloatFormat(N.Size));
+  };
+  for (Value V = 1; V < Nodes; ++V) {
+    if (!FloatLive[V])
+      continue;
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Constant)
+      continue;
+    if (FloatOf[V])
+      State[V] = FloatOf[V];
+    else if (!HoldsBits(N) || IntegerUse[V])
+      State[V] = 1;
+    else
+      State[V] = FloatWant[V];
+  }
+  // The groups of values the text writes as one type: a cell, of every
+  // value read from it and every value a block leaves in it for a later
+  // one, a call's floating result being a value of the cell that carries
+  // it; and a choice, of what it is and the two values it chooses from.
+  // A group is the type most of its values known to be of one are, where
+  // more are of it than of any other: what reads or writes it as another
+  // type sees its bits, so the type that needs the fewest such casts reads
+  // best. A value that holds bits and nothing else is known of takes the
+  // type of a group of it that has one.
+  const auto CarriesFloatResult = [&](const ValueNode &N) {
+    return N.Kind == ValueKind::Result && N.B == 2 &&
+           N.A < Body->Statements.size() &&
+           Body->Statements[N.A].Kind == StatementKind::Call &&
+           Registers.FloatResult != UINT32_MAX;
+  };
+  FloatMembers.clear();
+  for (Value V = 1; V < Nodes; ++V) {
+    if (!FloatLive[V])
+      continue;
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Entry && N.A < CellFloat.size())
+      FloatMembers.emplace_back(N.A, V);
+    else if (CarriesFloatResult(N))
+      FloatMembers.emplace_back(Registers.FloatResult, V);
+  }
+  for (uint32_t Id : Graph->Order)
+    for (const CellValue &Left : Body->outs(Body->Blocks[Id]))
+      if (Left.Cell < CellFloat.size() && Flow->liveOut(Id, Left.Cell))
+        FloatMembers.emplace_back(Left.Cell, Left.V);
+  const uint32_t Cells = static_cast<uint32_t>(CellFloat.size());
+  for (Value V = 1; V < Nodes; ++V) {
+    const ValueNode &N = Values.node(V);
+    if (FloatLive[V] && N.Kind == ValueKind::Operation &&
+        N.Opcode == NdOp::SELECT && isFloatFormat(N.Size)) {
+      FloatMembers.emplace_back(Cells + V, V);
+      FloatMembers.emplace_back(Cells + V, N.B);
+      FloatMembers.emplace_back(Cells + V, N.C);
+    }
+  }
+  // Votes by group: integers, then each floating format.
+  constexpr unsigned Kinds = 4;
+  const auto KindOf = [](uint8_t Known) -> unsigned {
+    return Known == 4 ? 1 : Known == 8 ? 2 : Known == 10 ? 3 : 0;
+  };
+  static constexpr uint8_t KnownOf[Kinds] = {1, 4, 8, 10};
+  std::vector<uint8_t> &Cell = CellState;
+  for (unsigned Round = 0; Round <= Nodes; ++Round) {
+    FloatVotes.assign(static_cast<size_t>(Cells + Nodes) * Kinds, 0);
+    for (const auto &[In, V] : FloatMembers)
+      if (State[V])
+        ++FloatVotes[static_cast<size_t>(In) * Kinds + KindOf(State[V])];
+    Cell.assign(Cells + Nodes, 0);
+    for (const auto &[In, V] : FloatMembers) {
+      const uint32_t *Votes = &FloatVotes[static_cast<size_t>(In) * Kinds];
+      unsigned Best = 0;
+      bool Tied = false;
+      for (unsigned K = 1; K < Kinds; ++K)
+        if (Votes[K] > Votes[Best]) {
+          Best = K;
+          Tied = false;
+        } else if (Votes[K] == Votes[Best]) {
+          Tied = true;
+        }
+      Cell[In] = Votes[Best] && !Tied ? KnownOf[Best] : 0;
+    }
+    bool Changed = false;
+    for (const auto &[In, V] : FloatMembers)
+      if (!State[V] && Cell[In] && HoldsBits(Values.node(V))) {
+        State[V] = Cell[In];
+        Changed = true;
+      }
+    if (!Changed)
+      break;
+  }
+  for (size_t In = 0; In < CellFloat.size(); ++In)
+    CellFloat[In] = isFloatFormat(Cell[In]) ? Cell[In] : 0;
+  // A value that holds bits is floating where that is all that is known
+  // of it, and the value of a cell is written as the cell is: the text
+  // names it by the cell. A call's floating result is written as a call
+  // of its own, and is what is known of it.
+  for (Value V = 1; V < Nodes; ++V) {
+    const ValueNode &N = Values.node(V);
+    if (!HoldsBits(N))
+      continue;
+    FloatOf[V] = isFloatFormat(State[V]) && State[V] == N.Size ? State[V] : 0;
+    if (N.Kind == ValueKind::Operation)
+      FloatOf[V] = isFloatFormat(Cell[Cells + V]) && Cell[Cells + V] == N.Size
+                       ? Cell[Cells + V]
+                       : 0;
+    if (N.Kind == ValueKind::Entry && N.A < CellFloat.size())
+      FloatOf[V] = CellFloat[N.A] == N.Size ? CellFloat[N.A] : 0;
+  }
+}
+
+FunctionPrinter::Shown
+FunctionPrinter::floatLiteral(uint64_t Bits, unsigned Bytes, unsigned Parent) {
+  Shown T;
+  if (Bytes == 4 || Bytes == 8) {
+    double Number = 0;
+    if (Bytes == 4) {
+      const uint32_t Narrow = static_cast<uint32_t>(Bits);
+      float Single = 0;
+      std::memcpy(&Single, &Narrow, sizeof Single);
+      Number = Single;
+    } else {
+      std::memcpy(&Number, &Bits, sizeof Number);
+    }
+    if (std::isfinite(Number)) {
+      // The shortest decimal that reads back as these very bits.
+      char Text[64] = {};
+      for (int Digits = 1; Digits <= 17; ++Digits) {
+        std::snprintf(Text, sizeof Text, "%.*g", Digits, Number);
+        uint64_t Back = 0;
+        if (Bytes == 4) {
+          const float Read = std::strtof(Text, nullptr);
+          uint32_t Narrow = 0;
+          std::memcpy(&Narrow, &Read, sizeof Narrow);
+          Back = Narrow;
+        } else {
+          const double Read = std::strtod(Text, nullptr);
+          std::memcpy(&Back, &Read, sizeof Back);
+        }
+        if (Back == (Bytes == 4 ? (Bits & 0xffffffffu) : Bits))
+          break;
+      }
+      std::string Spelled(Text);
+      if (Spelled.find_first_of(".e") == std::string::npos)
+        Spelled.append(".0");
+      if (Bytes == 4)
+        Spelled.push_back('f');
+      // A negative number is a minus applied to it.
+      const bool Negative = Spelled[0] == '-';
+      const bool Wrapped = Negative && PrecUnary < Parent;
+      if (Wrapped)
+        Out->push_back('(');
+      Out->append(Spelled);
+      if (Wrapped)
+        Out->push_back(')');
+      T.Prec = Negative && !Wrapped ? PrecUnary : PrecPrimary;
+      return T;
+    }
+  }
+  // An infinity, a NaN with its payload, or a format no literal spells:
+  // the bits.
+  Out->append("__builtin_bit_cast(");
+  Out->append(floatTypeName(Bytes));
+  Out->append(", ");
+  if (Bytes == 4)
+    Out->append("(uint32_t)");
+  else
+    Out->append("(uint64_t)");
+  literal(Bits);
+  Out->push_back(')');
+  T.Prec = PrecPrimary;
+  return T;
+}
+
+FunctionPrinter::Shown FunctionPrinter::floatValue(Value V, unsigned Parent,
+                                                   unsigned Bytes) {
+  const ValueNode &N = Values.node(V);
+  Shown T;
+  T.Prec = PrecPrimary;
+  // Bits of a value of another type, read as this one: as many as it has,
+  // the value's own made as wide or as narrow first.
+  const auto Reinterpret = [&]() {
+    Out->append("__builtin_bit_cast(");
+    Out->append(floatTypeName(Bytes));
+    Out->append(", ");
+    if (N.Size != Bytes) {
+      Out->push_back('(');
+      type(Bytes);
+      Out->push_back(')');
+      value(V, PrecUnary);
+    } else {
+      value(V, PrecLowest);
+    }
+    Out->push_back(')');
+    return T;
+  };
+  if (V < FloatOf.size() && FloatOf[V] == Bytes) {
+    if (const uint32_t Name = TempOf[V]) {
+      temp(Name);
+      return T;
+    }
+    if (UseAssigned)
+      if (const auto Register = Assigned.find(V); Register != Assigned.end()) {
+        const uint32_t Cell = Register->second - 1;
+        if (CellFloat[Cell] == Bytes) {
+          cellName(Cell);
+          return T;
+        }
+        Out->append("__builtin_bit_cast(");
+        Out->append(floatTypeName(Bytes));
+        Out->append(", ");
+        cellName(Cell);
+        Out->push_back(')');
+        return T;
+      }
+    switch (N.Kind) {
+    case ValueKind::Operation:
+      return floatBody(V, Parent);
+    case ValueKind::Entry:
+      cellName(N.A);
+      return T;
+    case ValueKind::Load: {
+      const bool Wrapped = PrecUnary < Parent;
+      if (Wrapped)
+        Out->push_back('(');
+      memory(N.A, N.Size, N.Aux, Bytes);
+      if (Wrapped)
+        Out->push_back(')');
+      T.Prec = Wrapped ? PrecPrimary : PrecUnary;
+      return T;
+    }
+    default:
+      T.Prec = body(V, Parent).Prec;
+      return T;
+    }
+  }
+  // Not a floating value of this format.
+  if (N.Kind == ValueKind::Constant && N.Aux != ValueGraph::IsAddress &&
+      N.Size == Bytes && Bytes <= 8)
+    return floatLiteral(Values.constantBits(V), Bytes, Parent);
+  // Memory read as this format holds the same bits.
+  if (N.Kind == ValueKind::Load && N.Size == Bytes && TempOf[V] == 0 &&
+      !(UseAssigned && Assigned.count(V))) {
+    const bool Wrapped = PrecUnary < Parent;
+    if (Wrapped)
+      Out->push_back('(');
+    memory(N.A, N.Size, N.Aux, Bytes);
+    if (Wrapped)
+      Out->push_back(')');
+    T.Prec = Wrapped ? PrecPrimary : PrecUnary;
+    return T;
+  }
+  return Reinterpret();
+}
+
+void FunctionPrinter::floatResult(Value V) {
+  // What the floating result register carries is floating where its format
+  // is known: a value of a floating type, one read whole from memory of a
+  // format's width, or a constant of eight bytes that no float of four
+  // widened with zeros is. Bits of another kind stay bits.
+  const ValueNode &N = Values.node(V);
+  unsigned Bytes = V < FloatOf.size() ? FloatOf[V] : 0;
+  if (!Bytes && N.Kind == ValueKind::Load && (N.Size == 4 || N.Size == 8))
+    Bytes = N.Size;
+  if (!Bytes && N.Kind == ValueKind::Constant &&
+      N.Aux != ValueGraph::IsAddress &&
+      (N.Size == 4 || (N.Size == 8 && Values.constantBits(V) >> 32)))
+    Bytes = N.Size;
+  if (Bytes)
+    floatValue(V, PrecLowest, Bytes);
+  else
+    value(V, PrecLowest);
+}
+
+FunctionPrinter::Shown FunctionPrinter::floatBody(Value V, unsigned Parent) {
+  const ValueNode &N = Values.node(V);
+  const unsigned Bytes = N.Size;
+  Shown T;
+  const auto Operand = [&](Value X, unsigned Prec) {
+    return floatValue(X, Prec, Values.node(X).Size);
+  };
+  if (V < FloatIdiom.size() && FloatIdiom[V]) {
+    Value X = NoValue, Y = NoValue;
+    const SignIdiom Kind = signIdiom(V, X, Y);
+    if (Kind == NegatedIdiom) {
+      const bool Wrapped = PrecUnary < Parent;
+      if (Wrapped)
+        Out->push_back('(');
+      Out->push_back('-');
+      Operand(X, PrecUnary + 1);
+      if (Wrapped)
+        Out->push_back(')');
+      T.Prec = Wrapped ? PrecPrimary : PrecUnary;
+      return T;
+    }
+    Out->append(Kind == AbsoluteIdiom ? "__builtin_fabs"
+                                      : "__builtin_copysign");
+    Out->append(floatSuffix(Bytes));
+    Out->push_back('(');
+    Operand(X, PrecLowest);
+    if (Kind != AbsoluteIdiom) {
+      Out->append(", ");
+      if (Kind == CopyNegatedSignIdiom) {
+        Out->push_back('-');
+        Operand(Y, PrecUnary + 1);
+      } else {
+        Operand(Y, PrecLowest);
+      }
+    }
+    Out->push_back(')');
+    T.Prec = PrecPrimary;
+    return T;
+  }
+  // The C library's function of the format, applied to the operands.
+  const auto Call = [&](const char *Name, std::initializer_list<Value> Args) {
+    Out->append(Name);
+    Out->append(floatSuffix(Bytes));
+    Out->push_back('(');
+    bool First = true;
+    for (Value X : Args) {
+      if (!First)
+        Out->append(", ");
+      First = false;
+      Operand(X, PrecLowest);
+    }
+    Out->push_back(')');
+    T.Prec = PrecPrimary;
+    return T;
+  };
+  switch (N.Opcode) {
+  case NdOp::FLOAT_ADD:
+  case NdOp::FLOAT_SUB:
+  case NdOp::FLOAT_MULT:
+  case NdOp::FLOAT_DIV: {
+    const bool Additive =
+        N.Opcode == NdOp::FLOAT_ADD || N.Opcode == NdOp::FLOAT_SUB;
+    const unsigned Prec = Additive ? PrecAdditive : PrecMultiplicative;
+    const bool Wrapped = Prec < Parent;
+    if (Wrapped)
+      Out->push_back('(');
+    Operand(N.A, Prec);
+    Out->append(N.Opcode == NdOp::FLOAT_ADD    ? " + "
+                : N.Opcode == NdOp::FLOAT_SUB  ? " - "
+                : N.Opcode == NdOp::FLOAT_MULT ? " * "
+                                               : " / ");
+    Operand(N.B, Prec + 1);
+    if (Wrapped)
+      Out->push_back(')');
+    T.Prec = Wrapped ? PrecPrimary : Prec;
+    return T;
+  }
+  case NdOp::FLOAT_NEG: {
+    const bool Wrapped = PrecUnary < Parent;
+    if (Wrapped)
+      Out->push_back('(');
+    Out->push_back('-');
+    // Above a unary operator, so that two minus signs stay apart.
+    Operand(N.A, PrecUnary + 1);
+    if (Wrapped)
+      Out->push_back(')');
+    T.Prec = Wrapped ? PrecPrimary : PrecUnary;
+    return T;
+  }
+  case NdOp::FLOAT_ABS:
+    return Call("__builtin_fabs", {N.A});
+  case NdOp::FLOAT_SQRT:
+    return Call("__builtin_sqrt", {N.A});
+  case NdOp::FLOAT_CEIL:
+    return Call("__builtin_ceil", {N.A});
+  case NdOp::FLOAT_FLOOR:
+    return Call("__builtin_floor", {N.A});
+  case NdOp::FLOAT_ROUND:
+    return Call("__builtin_round", {N.A});
+  case NdOp::FLOAT_ROUNDEVEN:
+    return Call("__builtin_roundeven", {N.A});
+  case NdOp::FLOAT_MINNUM:
+    return Call("__builtin_fmin", {N.A, N.B});
+  case NdOp::FLOAT_MAXNUM:
+    return Call("__builtin_fmax", {N.A, N.B});
+  case NdOp::FLOAT_MIN:
+  case NdOp::FLOAT_MAX: {
+    // The smaller or larger, a NaN of either and the zero of its sign:
+    // no C function of the library is this.
+    Out->append(N.Opcode == NdOp::FLOAT_MIN ? "__float_min" : "__float_max");
+    decimal(Bytes * 8);
+    Out->push_back('(');
+    Operand(N.A, PrecLowest);
+    Out->append(", ");
+    Operand(N.B, PrecLowest);
+    Out->push_back(')');
+    T.Prec = PrecPrimary;
+    return T;
+  }
+  case NdOp::FLOAT_FMA:
+    return Call("__builtin_fma", {N.A, N.B, N.C});
+  case NdOp::SELECT: {
+    const bool Wrapped = PrecTernary < Parent;
+    if (Wrapped)
+      Out->push_back('(');
+    operand(N.A, PrecTernary + 1, Need::Number);
+    Out->append(" ? ");
+    floatValue(N.B, PrecTernary + 1, Bytes);
+    Out->append(" : ");
+    floatValue(N.C, PrecTernary, Bytes);
+    if (Wrapped)
+      Out->push_back(')');
+    T.Prec = Wrapped ? PrecPrimary : PrecTernary;
+    return T;
+  }
+  case NdOp::FLOAT_FLOAT2FLOAT:
+  case NdOp::FLOAT_INT2FLOAT:
+  case NdOp::FLOAT_UINT2FLOAT: {
+    const bool Wrapped = PrecUnary < Parent;
+    if (Wrapped)
+      Out->push_back('(');
+    Out->push_back('(');
+    Out->append(floatTypeName(Bytes));
+    Out->push_back(')');
+    if (N.Opcode == NdOp::FLOAT_FLOAT2FLOAT)
+      Operand(N.A, PrecUnary);
+    else
+      operand(N.A, PrecUnary,
+              N.Opcode == NdOp::FLOAT_INT2FLOAT ? Need::Signed : Need::Zero);
+    if (Wrapped)
+      Out->push_back(')');
+    T.Prec = Wrapped ? PrecPrimary : PrecUnary;
+    return T;
+  }
+  default:
+    break;
+  }
+  T.Prec = body(V, Parent).Prec;
+  return T;
+}
+
 void FunctionPrinter::define(Value V) {
   if (TempOf[V] != 0)
     return;
   const ValueNode &N = Values.node(V);
   const uint32_t Name = newTemp();
   indent();
-  type(N.Size);
-  Out->push_back(' ');
-  temp(Name);
-  Out->append(" = ");
-  body(V, PrecLowest);
+  if (V < FloatOf.size() && FloatOf[V]) {
+    Out->append(floatTypeName(FloatOf[V]));
+    Out->push_back(' ');
+    temp(Name);
+    Out->append(" = ");
+    floatValue(V, PrecLowest, FloatOf[V]);
+  } else {
+    type(N.Size);
+    Out->push_back(' ');
+    temp(Name);
+    Out->append(" = ");
+    body(V, PrecLowest);
+  }
   Out->append(";\n");
   TempOf[V] = Name;
 }
@@ -1049,7 +1870,8 @@ void FunctionPrinter::arguments(const Statement &S) {
   bool First = true;
   // \p In is the cell an argument is passed in where the ones before it
   // do not say so.
-  auto Argument = [&](Value V, uint32_t In = UINT32_MAX) {
+  auto Argument = [&](Value V, uint32_t In = UINT32_MAX,
+                      bool FloatCell = false) {
     if (!First)
       Out->append(", ");
     First = false;
@@ -1058,7 +1880,11 @@ void FunctionPrinter::arguments(const Statement &S) {
       cellName(In);
       Out->append(" */ ");
     }
-    value(V, PrecLowest);
+    // A floating cell passes a floating value as it is.
+    if (FloatCell && V < FloatOf.size() && FloatOf[V])
+      floatValue(V, PrecLowest, FloatOf[V]);
+    else
+      value(V, PrecLowest);
   };
   if (Shape.ResultAddress) {
     // The address the result goes to comes first. Where the callee has no
@@ -1083,7 +1909,8 @@ void FunctionPrinter::arguments(const Statement &S) {
     LeftOut = false;
   }
   for (unsigned I = 0; I < Shape.Floats; ++I)
-    Argument(Operands[Registers.IntegerArguments.size() + I]);
+    Argument(Operands[Registers.IntegerArguments.size() + I], UINT32_MAX,
+             /*FloatCell=*/true);
   // The words passed on the stack, the one at the stack pointer first.
   for (unsigned K = 0; K < S.StackArguments; ++K)
     Argument(Operands[Operands.size() - S.StackArguments + K]);
@@ -1125,7 +1952,10 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
     for (unsigned K = 1; K < 3; ++K)
       if (ResultTemp[K]) {
         indent();
-        type(Registers.cellBytes(Cells[K]));
+        if (K == 2 && Cells[K] < CellFloat.size() && CellFloat[Cells[K]])
+          Out->append(floatTypeName(CellFloat[Cells[K]]));
+        else
+          type(Registers.cellBytes(Cells[K]));
         Out->push_back(' ');
         temp(ResultTemp[K]);
         Out->append(" = ");
@@ -1137,13 +1967,20 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
   if (Saves[Index] || Flow->storesUnread(Index))
     return;
   switch (S.Kind) {
-  case StatementKind::Store:
+  case StatementKind::Store: {
     indent();
-    memory(S.A, S.Size, S.Space);
+    // A floating value is written through a pointer of its type.
+    const unsigned Float =
+        S.B < FloatOf.size() && FloatOf[S.B] == S.Size ? FloatOf[S.B] : 0;
+    memory(S.A, S.Size, S.Space, Float);
     Out->append(" = ");
-    value(S.B, PrecLowest);
+    if (Float)
+      floatValue(S.B, PrecLowest, Float);
+    else
+      value(S.B, PrecLowest);
     Out->append(";\n");
     break;
+  }
   case StatementKind::Call:
     NameResults();
     indent();
@@ -1205,7 +2042,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index) {
       value(Body->operands(S)[0], PrecLowest);
     } else if (Flow->returnsFloat(S)) {
       Out->push_back(' ');
-      value(Body->operands(S)[2], PrecLowest);
+      floatResult(Body->operands(S)[2]);
     }
     Out->append(";\n");
     break;
@@ -1459,6 +2296,8 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
         Out->append("return ");
         if (A.V == NoValue)
           temp(A.Temp);
+        else if (!Integer)
+          floatResult(A.V);
         else
           value(A.V, PrecLowest);
         Out->append(";\n");
@@ -1486,8 +2325,11 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
       indent();
       cellName(A.Cell);
       Out->append(" = ");
+      // A floating cell is given a floating value as it is.
       if (A.V == NoValue)
         temp(A.Temp);
+      else if (A.Cell < CellFloat.size() && CellFloat[A.Cell])
+        floatValue(A.V, PrecLowest, CellFloat[A.Cell]);
       else
         value(A.V, PrecLowest);
       Out->append(";\n");
@@ -1540,6 +2382,31 @@ const Statement *FunctionPrinter::endOf(uint32_t Id) const {
 
 FunctionPrinter::Shown
 FunctionPrinter::comparison(const ValueNode &N, bool Negated, unsigned Parent) {
+  // Read without a sign, nothing is below zero: what is below one, or at
+  // most zero, is zero, and what is above zero, or at least one, is not.
+  if (N.Opcode == NdOp::INT_LESS || N.Opcode == NdOp::INT_LESSEQUAL) {
+    const bool Below = N.Opcode == NdOp::INT_LESS;
+    const std::optional<uint64_t> Left = Values.asConstant(N.A);
+    const std::optional<uint64_t> Right = Values.asConstant(N.B);
+    Value Tested = NoValue;
+    bool Zero = false;
+    if (!Left && Right && *Right == (Below ? 1u : 0u)) {
+      Tested = N.A;
+      Zero = true;
+    } else if (Left && !Right && *Left == (Below ? 0u : 1u)) {
+      Tested = N.B;
+    }
+    if (Tested != NoValue) {
+      const bool Wrapped = PrecEquality < Parent;
+      if (Wrapped)
+        Out->push_back('(');
+      operand(Tested, PrecEquality, Need::Number);
+      Out->append(Zero != Negated ? " == 0" : " != 0");
+      if (Wrapped)
+        Out->push_back(')');
+      return typed(1, Wrapped ? PrecPrimary : PrecEquality);
+    }
+  }
   // Written with a constant on the right, and negated by its opposite.
   const bool Signed =
       N.Opcode == NdOp::INT_SLESS || N.Opcode == NdOp::INT_SLESSEQUAL;
@@ -2305,8 +3172,14 @@ void FunctionPrinter::findSaves() {
   // or a value that is itself read.
   Used.assign(Nodes, 0);
   // Candidate saves: the one store to a slot, of a preserved register's
-  // incoming value.
-  llvm::DenseMap<int64_t, uint32_t> Slot;
+  // incoming value, and how wide it is: a floating register may be wider
+  // than an address.
+  struct SaveSlot {
+    uint32_t Statement;
+    unsigned Size;
+  };
+  llvm::DenseMap<int64_t, SaveSlot> Slot;
+  unsigned Widest = Registers.AddressBytes;
   // And the slots the module's address is stored in, as wide as the cell
   // the convention keeps it in: with a slot nothing reads, every such
   // store only keeps the module register for a load the values already
@@ -2341,10 +3214,12 @@ void FunctionPrinter::findSaves() {
           ModuleSlot.try_emplace(Values.stackOffset(S.A), true);
           continue;
         }
-        const auto [Known, New] = Slot.try_emplace(Values.stackOffset(S.A),
-                                                   Incoming ? I : NoStatement);
+        const auto [Known, New] =
+            Slot.try_emplace(Values.stackOffset(S.A),
+                             SaveSlot{Incoming ? I : NoStatement, S.Size});
         if (!New)
-          Known->second = NoStatement;
+          Known->second.Statement = NoStatement;
+        Widest = std::max<unsigned>(Widest, S.Size);
         // The address is read as a slot; the value, when it is no save.
         if (!Incoming)
           Used[S.B] = 1;
@@ -2379,14 +3254,18 @@ void FunctionPrinter::findSaves() {
   }
   Used[NoValue] = 0;
   // A slot that is read for anything, or overlaps another slot written or
-  // read, holds more than a saved register.
+  // read, holds more than a saved register. Exact names an access of the
+  // slot's own bytes, all of them, that is no such use: the save itself, or
+  // a load of it nothing reads, as a restore whose value the registers
+  // already give back.
   const unsigned Whole = Registers.AddressBytes;
-  auto Spoil = [&](int64_t Offset, unsigned Size, int64_t Except) {
-    for (int64_t At = Offset - int64_t(Whole - 1); At < Offset + int64_t(Size);
+  auto Spoil = [&](int64_t Offset, unsigned Size, bool Exact) {
+    for (int64_t At = Offset - int64_t(Widest - 1); At < Offset + int64_t(Size);
          ++At)
-      if (At != Except)
-        if (const auto Known = Slot.find(At); Known != Slot.end())
-          Known->second = NoStatement;
+      if (const auto Known = Slot.find(At);
+          Known != Slot.end() && At + int64_t(Known->second.Size) > Offset &&
+          !(Exact && At == Offset && Known->second.Size == Size))
+        Known->second.Statement = NoStatement;
   };
   // Any read of such a slot, and any other store that reaches into it,
   // shows the stores to it.
@@ -2400,8 +3279,7 @@ void FunctionPrinter::findSaves() {
     const ValueNode &N = Values.node(V);
     if (N.Kind == ValueKind::Load && N.Aux == 0 && Values.isStack(N.A)) {
       const int64_t Offset = Values.stackOffset(N.A);
-      Spoil(Offset, N.Size,
-            (Used[V] & 1) || N.Size != Whole ? INT64_MIN : Offset);
+      Spoil(Offset, N.Size, !(Used[V] & 1));
       if (!ModuleSlot.empty() && (Used[V] & 1))
         Shows(Offset, N.Size);
     }
@@ -2409,13 +3287,13 @@ void FunctionPrinter::findSaves() {
   for (const Statement &S : Body->Statements)
     if (S.Kind == StatementKind::Store && S.Space == 0 && Values.isStack(S.A)) {
       const int64_t Offset = Values.stackOffset(S.A);
-      Spoil(Offset, S.Size, S.Size == Whole ? Offset : INT64_MIN);
+      Spoil(Offset, S.Size, true);
       if (!ModuleSlot.empty() && !KeepsModule(S))
         Shows(Offset, S.Size);
     }
-  for (const auto &[Offset, Statement] : Slot)
-    if (Statement != NoStatement)
-      Saves[Statement] = 1;
+  for (const auto &[Offset, Save] : Slot)
+    if (Save.Statement != NoStatement)
+      Saves[Save.Statement] = 1;
   if (!ModuleSlot.empty())
     for (uint32_t I = 0; I < Body->Statements.size(); ++I) {
       const Statement &S = Body->Statements[I];
@@ -2487,6 +3365,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
 
   findSaves();
   findProtector();
+  floatTypes();
   // The blocks that write nothing and go on to one block: no statement of
   // theirs is written, no register they change is read later, and one way
   // leads on.
@@ -2530,6 +3409,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       break;
   }
   Dry = false;
+  std::fill(CellNamed.begin(), CellNamed.end(), 0);
   Text.append("// 0x");
   hex(F.Entry);
   Text.push_back('\n');
@@ -2537,10 +3417,15 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Text.push_back('(');
   bool First = true;
   auto Parameter = [&](uint32_t Cell) {
+    if (Cell < Parameters.size())
+      Parameters[Cell] = 1;
     if (!First)
       Text.append(", ");
     First = false;
-    type(Registers.cellBytes(Cell));
+    if (Cell < CellFloat.size() && CellFloat[Cell])
+      Text.append(floatTypeName(CellFloat[Cell]));
+    else
+      type(Registers.cellBytes(Cell));
     Text.push_back(' ');
     cellName(Cell);
   };
@@ -2606,11 +3491,24 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   for (const auto &[Offset, Use] : SlotBytes)
     if (Use.Named && Offset < 0)
       Declared.emplace_back(Offset, Use.Widest);
-  if (Declared.empty())
+  // And the registers it names that hold floating values, but those it
+  // takes as parameters.
+  FloatDeclared.clear();
+  for (uint32_t Cell = 0; Cell < CellFloat.size(); ++Cell)
+    if (CellFloat[Cell] && CellNamed[Cell] && !Parameters[Cell])
+      FloatDeclared.push_back(Cell);
+  if (Declared.empty() && FloatDeclared.empty())
     return;
   llvm::sort(Declared);
   std::string Body = Text.substr(BodyStart);
   Text.resize(BodyStart);
+  for (uint32_t Cell : FloatDeclared) {
+    Text.append("    ");
+    Text.append(floatTypeName(CellFloat[Cell]));
+    Text.push_back(' ');
+    Text.append(CellNames[Cell]);
+    Text.append(";\n");
+  }
   for (const auto &[Offset, Bytes] : Declared) {
     Text.append("    ");
     type(Bytes);

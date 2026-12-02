@@ -378,6 +378,11 @@ static bool isTruthValue(const ValueNode &N) {
   case NdOp::BOOL_OR:
   case NdOp::BOOL_XOR:
   case NdOp::BOOL_NOT:
+  case NdOp::FLOAT_EQUAL:
+  case NdOp::FLOAT_NOTEQUAL:
+  case NdOp::FLOAT_LESS:
+  case NdOp::FLOAT_LESSEQUAL:
+  case NdOp::FLOAT_ISNAN:
     return true;
   default:
     return false;
@@ -390,7 +395,8 @@ Value ValueGraph::simplifiedBool(NdOp Opcode, Value A, Value B) {
   // y < x.
   auto Match = [&](Value Order, Value Equality) -> Value {
     const ValueNode O = Nodes[Order], E = Nodes[Equality];
-    if (O.Kind != ValueKind::Operation || E.Kind != ValueKind::Operation)
+    if (O.Kind != ValueKind::Operation || E.Kind != ValueKind::Operation ||
+        (E.Opcode != NdOp::INT_EQUAL && E.Opcode != NdOp::INT_NOTEQUAL))
       return NoValue;
     bool SameOperands =
         (O.A == E.A && O.B == E.B) || (O.A == E.B && O.B == E.A);
@@ -497,6 +503,26 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       return operation(Opcode, Size, B, A);
     if (A == B)
       return Opcode == NdOp::INT_XOR ? constant(0, Size) : A;
+    // Truth values, or truth values widened alike, combine as truth values.
+    if (!KA && !KB) {
+      const NdOp Logical = Opcode == NdOp::INT_AND  ? NdOp::BOOL_AND
+                           : Opcode == NdOp::INT_OR ? NdOp::BOOL_OR
+                                                    : NdOp::BOOL_XOR;
+      const auto Truth = [&](Value V) -> Value {
+        if (Size == 1)
+          return isTruthValue(Nodes[V]) ? V : NoValue;
+        const ValueNode &N = Nodes[V];
+        return N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+                       Nodes[N.A].Size == 1 && isTruthValue(Nodes[N.A])
+                   ? N.A
+                   : NoValue;
+      };
+      const Value TruthA = Truth(A), TruthB = Truth(B);
+      if (TruthA != NoValue && TruthB != NoValue) {
+        const Value Both = operation(Logical, 1, TruthA, TruthB);
+        return Size == 1 ? Both : zeroExtended(Both, Size);
+      }
+    }
     if (KB && !KA) {
       if (*KB == 0)
         return Opcode == NdOp::INT_AND ? B : A;
@@ -521,6 +547,19 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
     if (KA && B != NoValue && C != NoValue && Nodes[B].Size == Size &&
         Nodes[C].Size == Size)
       return *KA ? B : C;
+    // By a truth value negated it is the other choice by the truth value.
+    if (B != NoValue && C != NoValue && ASize == 1 &&
+        isOperation(A, NdOp::BOOL_NOT) && isTruthValue(Nodes[Nodes[A].A]))
+      return operation(NdOp::SELECT, Size, Nodes[A].A, C, B);
+    // A choice by the same condition inside it is made the same way.
+    if (B != NoValue && C != NoValue) {
+      if (isOperation(B, NdOp::SELECT) && Nodes[B].A == A &&
+          Nodes[B].B != NoValue)
+        return operation(NdOp::SELECT, Size, A, Nodes[B].B, C);
+      if (isOperation(C, NdOp::SELECT) && Nodes[C].A == A &&
+          Nodes[C].C != NoValue)
+        return operation(NdOp::SELECT, Size, A, B, Nodes[C].C);
+    }
     if (B != NoValue && C != NoValue && Size <= 8 && ASize == 1 &&
         isTruthValue(Nodes[A])) {
       const std::optional<uint64_t> Then = asConstant(B), Else = asConstant(C);
@@ -627,9 +666,29 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
   }
 
   case NdOp::INT_LESS:
-    // Nothing is below zero.
+    // Nothing is below zero; a truth value is below one where it is false
+    // and above zero where it is true.
     if (KB && *KB == 0 && Size == 1)
       return constant(0, 1);
+    if (KB && !KA && *KB == 1 && Size == 1) {
+      const ValueNode &N = Nodes[A];
+      const Value Truth =
+          ASize == 1 && isTruthValue(N) ? A
+          : N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+                  Nodes[N.A].Size == 1 && isTruthValue(Nodes[N.A])
+              ? N.A
+              : NoValue;
+      if (Truth != NoValue)
+        return operation(NdOp::BOOL_NOT, 1, Truth);
+    }
+    if (KA && !KB && *KA == 0 && Size == 1 && B != NoValue) {
+      const ValueNode &N = Nodes[B];
+      if (Nodes[B].Size == 1 && isTruthValue(N))
+        return B;
+      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ZEXT &&
+          Nodes[N.A].Size == 1 && isTruthValue(Nodes[N.A]))
+        return N.A;
+    }
     if (A == B && Size == 1)
       return constant(0, 1);
     break;

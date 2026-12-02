@@ -220,6 +220,8 @@ struct FunctionBody {
   bool LeavesOutSigning = false;
   /// A check the register model says the text leaves out was left out.
   bool LeavesOutChecks = false;
+  /// An intrinsic was read as plain operations, which may be floating.
+  bool ReadIntrinsics = false;
   std::vector<Statement> Statements;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
@@ -237,6 +239,7 @@ struct FunctionBody {
     Equations.clear();
     LeavesOutSigning = false;
     LeavesOutChecks = false;
+    ReadIntrinsics = false;
     Module = NoValue;
     Statements.clear();
     Operands.clear();
@@ -525,6 +528,9 @@ private:
   /// the function's own returns, joins and loops.
   llvm::DenseMap<va_t, int32_t> TookOff;
   bool MovedStackPointer = false;
+  /// The function leaves the floating environment alone
+  /// (RegisterModel::TouchesFloatingEnvironment).
+  bool FloatingPlain = true;
   /// Records that the stack addresses \p A and \p B are one address: what
   /// the calls of unknown effect they were made after took off makes up
   /// for the distance between their offsets.

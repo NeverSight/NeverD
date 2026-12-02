@@ -24417,7 +24417,7 @@
       "limitations": [
         "A separate command beside the default decompile pipeline, which it never replaces. Its text is for reading: it is not recompilable, and no patch can be made from it.",
         "Other architectures, other formats, 32-bit x86, AArch64, ARM, MIPS, PowerPC and RISC-V images that are not ELF, MIPS images of the 32-bit conventions of 64-bit code and PowerPC images of the convention with function descriptors among them, and relocatable objects are refused. A function with x87 code, or with a computed jump that is neither a jump table bounded by a guard nor a jump to another function, is named with the reason and left out. A jump table found by a constant that the function keeps in a frame slot, or in a register a loop writes again, is read only where the function's own stores, calls and frame addresses bear the constant out; a callee and a store through a pointer are trusted to leave such a slot alone, as with a saved register, and a table whose index is kept in a slot that way is not read.",
-        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Outside 32-bit x86, arguments passed on the stack appear as the stores before the call; a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. A function that returns in two registers is written returning the first. No types beyond widths, no structures, and floating-point and vector operations are spelled as the lifter's operations and state intrinsics. On AArch64 the signing and authentication of pointers is left out, which the text says once. On 32-bit RISC-V a value of 64 bits is the two registers that carry it, and a register a call left unset before two it set is taken for the padding before such an argument and left out. On 32-bit ARM the same holds of a value of 64 bits; an instruction that sets the flags under a condition is a choice between values, and a register it reads only where the condition holds may show as a parameter the function does not take. On MIPS the traps of an access that is not aligned and of a 32-bit operation on a value that is not a word widened with its sign are left out, which the text says once; the lifter does not take the floating-point instructions of the 32-bit hard-float convention or a trap on a condition, so functions with them are left out. On RISC-V the slot the loader binds to a data import has no name, so a read of it is a read of memory and the stack protector stays in the text. On PowerPC the lifter does not take the floating-point and vector-scalar instructions or the moves of one field of the condition register, so functions with them are left out; a call through linkage code whose slot the caller's registers do not settle is a call of that code, and a function is left out when such a call is followed by bytes that are no instruction. On 32-bit x86 an argument is a word on the stack, named by its place above the return address, so a value of 64 bits or a floating one is the words that carry it; a function is passed a register only where its own code reads eax, edx or ecx, and a call of anything but such a function passes none; a routine of the C library catalog is passed at least as many words as the catalog counts arguments; a callee nothing is known of is taken to leave its arguments on the stack and is passed the words its caller's block stored there, which may run on into a variable of the frame right above them. A function is left out where its stack pointer then does not come back to where it started, where the returns of a function it calls take different amounts off the stack, or where it aligns its stack pointer, as a compiler's main does; one that restores its stack pointer from a frame register is not found out by its return, and after a call there of something unknown that does take words off, the slots named by the stack pointer are named that much too low until the stack pointer is restored. A jump table of addresses in an ELF image is read where every entry is settled once the image is loaded; one that only a mask bounds, as an interpreter's table of labels, is not, and its function is left out."
+        "Registers appear as variables under their own names; arguments and results follow the platform's C calling convention and each callee's own use of the argument registers. Outside 32-bit x86, arguments passed on the stack appear as the stores before the call; a call through a pointer lists only the argument registers its block set, and a variadic function of a PE image is shown taking all four argument registers. A function that returns in two registers is written returning the first. No types beyond widths and floating formats, and no structures: a value floating operations make or read is a float, double or long double, and a register or a choice of values is of the type most of its values are, its bits reinterpreted where it is read as another type. On RISC-V a floating instruction C has no operation for, and every floating instruction of a function that reads or sets the floating environment, stays an intrinsic; on x86 floating-point and vector operations are spelled as the lifter's state intrinsics. On AArch64 the signing and authentication of pointers is left out, which the text says once. On 32-bit RISC-V a value of 64 bits is the two registers that carry it, and a register a call left unset before two it set is taken for the padding before such an argument and left out. On 32-bit ARM the same holds of a value of 64 bits; an instruction that sets the flags under a condition is a choice between values, and a register it reads only where the condition holds may show as a parameter the function does not take. On MIPS the traps of an access that is not aligned and of a 32-bit operation on a value that is not a word widened with its sign are left out, which the text says once; the lifter does not take the floating-point instructions of the 32-bit hard-float convention or a trap on a condition, so functions with them are left out. On RISC-V the slot the loader binds to a data import has no name, so a read of it is a read of memory and the stack protector stays in the text. On PowerPC the lifter does not take the floating-point and vector-scalar instructions or the moves of one field of the condition register, so functions with them are left out; a call through linkage code whose slot the caller's registers do not settle is a call of that code, and a function is left out when such a call is followed by bytes that are no instruction. On 32-bit x86 an argument is a word on the stack, named by its place above the return address, so a value of 64 bits or a floating one is the words that carry it; a function is passed a register only where its own code reads eax, edx or ecx, and a call of anything but such a function passes none; a routine of the C library catalog is passed at least as many words as the catalog counts arguments; a callee nothing is known of is taken to leave its arguments on the stack and is passed the words its caller's block stored there, which may run on into a variable of the frame right above them. A function is left out where its stack pointer then does not come back to where it started, where the returns of a function it calls take different amounts off the stack, or where it aligns its stack pointer, as a compiler's main does; one that restores its stack pointer from a frame register is not found out by its return, and after a call there of something unknown that does take words off, the slots named by the stack pointer are named that much too low until the stack pointer is restored. A jump table of addresses in an ELF image is read where every entry is settled once the image is loaded; one that only a mask bounds, as an interpreter's table of labels, is not, and its function is left out."
       ],
       "tests": [
         {
@@ -25756,6 +25756,105 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86WindowsTests.cpp",
           "filter": "FastX86Windows.FollowsWhatAJumpThroughAnImportsSlotTakesOff",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.ReadsRISCVFloatingInstructionsAsCOperations",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.ReadsRISCVFloorAsTheFunctionsItIsMadeOf",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.KeepsRISCVFloatingInstructionsCDoesNotHave",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.CombinesFloatingComparisonsAsTruthValues",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.WritesAnUnsignedComparisonWithOneOrZeroAsATestOfZero",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.WritesFloatingRegistersAsFloatingVariables",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.WritesAChoiceOfFloatingValuesAsFloating",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.TypesARegisterAsMostOfWhatItHoldsIs",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.LeavesOutTheSaveOfAFloatingRegisterWiderThanAnAddress",
           "platforms": [
             "darwin",
             "linux",

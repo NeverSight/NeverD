@@ -607,6 +607,35 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               Part.CallNeverReturns = std::binary_search(
                   EndingCalls.begin(), EndingCalls.end(), Part.Address);
             break;
+          case NdOp::FLOAT_ADD:
+          case NdOp::FLOAT_SUB:
+          case NdOp::FLOAT_MULT:
+          case NdOp::FLOAT_DIV:
+          case NdOp::FLOAT_NEG:
+          case NdOp::FLOAT_ABS:
+          case NdOp::FLOAT_SQRT:
+          case NdOp::FLOAT_EQUAL:
+          case NdOp::FLOAT_NOTEQUAL:
+          case NdOp::FLOAT_LESS:
+          case NdOp::FLOAT_LESSEQUAL:
+          case NdOp::FLOAT_ISNAN:
+          case NdOp::FLOAT_INT2FLOAT:
+          case NdOp::FLOAT_UINT2FLOAT:
+          case NdOp::FLOAT_FLOAT2INT:
+          case NdOp::FLOAT_FLOAT2UINT:
+          case NdOp::FLOAT_FLOAT2FLOAT:
+          case NdOp::FLOAT_TRUNC:
+          case NdOp::FLOAT_CEIL:
+          case NdOp::FLOAT_FLOOR:
+          case NdOp::FLOAT_ROUND:
+          case NdOp::FLOAT_ROUNDEVEN:
+          case NdOp::FLOAT_FMA:
+          case NdOp::FLOAT_MIN:
+          case NdOp::FLOAT_MAX:
+          case NdOp::FLOAT_MINNUM:
+          case NdOp::FLOAT_MAXNUM:
+            Function.Floating = true;
+            break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;
             if (ReturnPops)

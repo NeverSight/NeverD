@@ -15441,7 +15441,7 @@ The route shares the loader, the decoder, the LowIR lifters, the scalar
 constant evaluator `lowScalarConstantResult`, the calling-convention register
 tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
-widths. `lib/fast` owns everything after LowIR, and
+widths and floating formats. `lib/fast` owns everything after LowIR, and
 `include/neverd/fast/Limits.h` owns its bounds:
 
 | Stage | Files | Owns |
@@ -15449,7 +15449,7 @@ widths. `lib/fast` owns everything after LowIR, and
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its `FastX86Registers`, `FastAArch64Registers`, `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters` or `FastRISCVRegisters` | Each block read once into values, statements and the registers it leaves changed. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its `FastX86Registers`, `FastAArch64Registers`, `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters`, or `FastRISCVRegisters` and `FastRISCVIntrinsics` | Each block read once into values, statements and the registers it leaves changed. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables` | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -15468,7 +15468,13 @@ are plain operations: on AArch64 a load or store whose address is a base and
 a register or an offset from the instruction word, decoded by the lifter's
 own `AArch64AddressMemoryInstruction`, and the signing, authentication and
 stripping of a pointer, which is written as the pointer and noted once in the
-heading. The forms its compilers give a jump through a table, taken from one
+heading; on RISC-V each scalar floating instruction that C's operation means
+the same as, from the form and rounding field its intrinsic carries:
+arithmetic that rounds as C's environment does, a conversion that is exact
+in any mode, one to an integer that rounds toward zero or to an integral
+value first, and a comparison. A function that reads or sets the floating
+environment keeps all of them as intrinsics, since it sees the flags they
+raise in their order. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses. And where the
 stack protector's value is: an address of a memory address space on x86,
@@ -15676,6 +15682,23 @@ A shift by a count that is not known to be less than the width C computes in
 is written with a test of the count first, on every architecture: C leaves
 such a shift undefined, while the operation leaves nothing of the value, or
 only its sign. Only ARM shifts by a count its instruction does not mask.
+
+The text writes floating values in C's floating types. A value a floating
+operation makes, or that only floating operations read, is a `float`,
+`double` or `long double` of its width; a register, and a choice between two
+values, is of the type most of the values known to be of one type in it
+are, which needs the fewest reinterpretations: each read or write of it as
+another type is a `__builtin_bit_cast` of the bits, never a conversion. A
+floating register the text names is declared at the top of the body unless
+the heading takes it. What the floating result register returns is written
+as a floating number where its format is certain: a value of a floating
+type, one read whole from memory of a format's width, or a constant of
+eight bytes whose upper half no float widened with zeros has. Integer
+operations that clear, flip or copy the sign bit of a floating operation's
+value are `__builtin_fabs`, a negation and `__builtin_copysign`; floating
+comparisons are truth values, combined with `&&`, `||` and `!`. A 32-bit
+function's save of a floating register of eight bytes is left out as any
+save is.
 
 The first pass reads a function again when its walk failed and another
 function was found never to return: a walk runs on past a call that is not

@@ -109,6 +109,8 @@ struct ExploredFunction {
   std::vector<va_t> ExceptionEntries;
   /// An operation reads or writes a register the route does not follow.
   bool UsesUnfollowed = false;
+  /// An operation reads or makes a floating value.
+  bool Floating = false;
   /// Why the function is left out; empty when every instruction lifted.
   std::string Refusal;
   /// The first place a call comes back to that could not be read, and why:
@@ -124,6 +126,7 @@ struct ExploredFunction {
     Ops.clear();
     ExceptionEntries.clear();
     UsesUnfollowed = false;
+    Floating = false;
     Refusal.clear();
     Unread = InvalidVA;
     UnreadWhy.clear();

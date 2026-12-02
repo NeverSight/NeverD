@@ -16180,10 +16180,23 @@ and the functions left out where nothing places the stack pointer after
 such a call, as a jump or a run into another function's entry does not,
 where the calls would have to take off less than nothing, and where a call
 reaches a routine that returns with the stack pointer moved.
+`FastFloatTests.cpp` covers floating code on small images of three
+machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
+multiply-add and a conversion that rounds toward zero read as C's
+operations; GCC's floor of a double read as `__builtin_copysign` of the
+integer it rounds down to converted back; an addition that rounds toward
+zero, and one in a function that reads the flags, kept as intrinsics; two
+floating comparisons combined by integer operations written with `&&` and
+`!`; and an unsigned comparison with one or with zero written as a test of
+zero. On AArch64: a register that keeps a double across a call, a floating
+constant returned, a choice of floating values read by a floating
+addition, and a register most of whose values are doubles beside one read
+as an integer. On ARM: the save of a floating register of eight bytes left
+out as any save is.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|PowerPC|RISCV|X86|X86Windows)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|Float|MIPS|PowerPC|RISCV|X86|X86Windows)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to

@@ -749,7 +749,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       // One the architecture reads as a plain operation is that operation.
       if (Registers.ReadIntrinsic) {
         const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(
-            Values, {Op.Inputs[0].Offset, Read, Op.Output.Size});
+            Values, {Op.Inputs[0].Offset, Read, Op.Output.Size, FloatingPlain});
         Value Result = NoValue;
         if (Meaning.Kind == IntrinsicMeaning::IsValue) {
           Result = Meaning.V;
@@ -767,6 +767,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         }
         if (Result != NoValue) {
           Body->LeavesOutSigning |= Meaning.LeavesOutSigning;
+          Body->ReadIntrinsics = true;
           if (!write(Op.Output, Result))
             return false;
           continue;
@@ -1444,6 +1445,17 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   NothingLeft = false;
   MovedStackPointer = false;
   TookOff.clear();
+  // A function that reads or sets the floating environment sees what its
+  // floating operations did to it, in their order.
+  FloatingPlain = true;
+  if (Registers.TouchesFloatingEnvironment)
+    for (const LowOp &Op : F.Ops)
+      if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+          Op.Inputs[0].isConst() &&
+          Registers.TouchesFloatingEnvironment(Op.Inputs[0].Offset)) {
+        FloatingPlain = false;
+        break;
+      }
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump
   // asked for is gone, the function would only be evaluated as it was

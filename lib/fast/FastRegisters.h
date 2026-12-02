@@ -44,6 +44,10 @@ struct IntrinsicUse {
   uint64_t Which = 0;
   llvm::ArrayRef<Value> Operands;
   unsigned OutputBytes = 0;
+  /// The function leaves the floating environment alone, so that a floating
+  /// operation may be read as C's, which rounds and raises flags in that
+  /// environment as the program's order leaves no trace of.
+  bool FloatingPlain = true;
 };
 
 /// What an intrinsic is in plain operations, where it is one of them.
@@ -220,6 +224,11 @@ struct RegisterModel {
   /// or null where the architecture has none to read so.
   IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
                                     const IntrinsicUse &Use) = nullptr;
+  /// Whether the intrinsic \p Which reads or sets the floating environment:
+  /// the rounding mode, or the flags floating operations raise. A function
+  /// with one keeps its floating operations as the lifter wrote them. Null
+  /// where no intrinsic of the architecture does.
+  bool (*TouchesFloatingEnvironment)(uint64_t Which) = nullptr;
   /// A callee nothing is known of may take the arguments it was passed
   /// off the stack as it returns, as several conventions of one platform
   /// have it; false where the platform's convention has every callee leave
@@ -364,6 +373,9 @@ bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape);
 IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
+IntrinsicMeaning readRISCVIntrinsic(ValueGraph &Values,
+                                    const IntrinsicUse &Use);
+bool touchesRISCVFloatingEnvironment(uint64_t Which);
 
 /// The register model of \p Image, for an architecture and format
 /// fastDecompileRefusal() accepts.
