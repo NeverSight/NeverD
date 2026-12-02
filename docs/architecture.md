@@ -15423,7 +15423,7 @@ state transport.
 ## Fast decompile route
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
-linked x86-64 ELF or PE image, or of a linked 32-bit x86, AArch64, 32-bit
+linked x86-64 or 32-bit x86 ELF or PE image, or of a linked AArch64, 32-bit
 ARM, MIPS, PowerPC or RISC-V ELF image, for reading; other architectures, other formats and relocatable
 objects are refused with a message that names what is read. The route is a separate command beside the
 default decompile pipeline. Neither calls the other and no pipeline option
@@ -15570,9 +15570,48 @@ A return may take the function's arguments off the stack with it, which
 only the instruction's bytes say (`ReturnPops`). The first pass keeps for
 each function what its returns take off, and what the functions it leaves
 for by a jump take off, since they return for it. The stack pointer after a
-call is where the call found it plus that; a callee nothing is known of is
-taken to take nothing off. Returns that disagree leave the caller's stack
-pointer unknown, and the caller is left out. Every return has to find the
+call is where the call found it plus that. Under the System V convention a
+callee nothing is known of is taken to take nothing off, and returns that
+disagree leave the caller's stack pointer unknown, so the caller is left
+out.
+
+A Windows routine may take its arguments off as it returns, as stdcall,
+fastcall and thiscall have it, and the model of 32-bit Windows says so
+(`CalleesMayTakeArguments`). An import takes off what the image and NeverD's
+declarations say (`x86WindowsImportPops`), in this order: a routine of the C
+library catalog nothing, a Windows API routine of the catalog its words;
+what the thunk or slot name its import library gives spells
+(`__imp__Sleep@4`, `stdcallArgumentBytes`); nothing where the slot's name
+spells no bytes (`__imp___p__iob`, `namesCdeclImportSlot`), as an import
+library whose names spell bytes leaves them out of a C routine's, where
+some name of the same library in the image spells them and the header
+library does not declare the routine to take something off, since a linker
+may bind a stdcall call to a name that spells none; or else what the header
+library that describes the image declares: its parameters in whole words
+where it is stdcall, nothing where the caller takes them. A function that
+leaves by a jump through an import's slot, or for an import's stub, takes
+off what the import does. A call that nothing says this of, of an import none of
+these declares, through a pointer, or of a function of the image whose
+returns disagree, leaves the stack pointer marked with the call: an address
+made after it lies above its offset by what the call took off, and frame
+slots made after different such calls lie an unknown distance apart. A
+call moves the stack pointer around a loop, which is then checked to bring
+it back. Each return, join of paths and loop needs the stack pointer in one
+place, which says what the calls took off, whole words and never less than
+nothing. A jump or a run into another function's entry says nothing of it:
+the walk may take an entry within the function, as of its epilogue, for
+another function's, and code reaches such an entry with its frame in
+place. The function is read again with
+those amounts and left out where they contradict each other or leave a call
+unknown, as they do in a function that restores its stack pointer from a
+frame register, or where the stack pointer is no known stack address at
+the call, as after the frame is aligned. A function left out because a
+return found the stack pointer moved, as a routine that makes its caller's
+frame does, moves its callers' stack pointer by what is not known; one that
+runs into such a function is still taken to return for it. The entries of
+a jump table of addresses are read by the loader's reader of 32-bit PE
+table slots (`readImmutablePE32JumpTableTarget`), which proves the slot's
+relocation and the bytes it names. Every return has to find the
 stack pointer where the function started, so a count that was wrong leaves
 the function out instead of moving its frame under the text. That holds of
 a function that keeps its stack pointer by counting. One that restores it

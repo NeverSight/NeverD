@@ -865,13 +865,15 @@ TEST(FastX86, PassesARegisterTheCallMustGiveBackWhereALoopPushesIt) {
   EXPECT_EQ(Function.find("local_"), std::string::npos) << Function;
 }
 
-TEST(FastX86, ReadsItsCodeInELFImagesOnly) {
+TEST(FastX86, ReadsItsCodeInELFAndPEImagesOnly) {
   EXPECT_EQ(fast::fastDecompileRefusal(fixtureImage()), std::nullopt);
   BinaryImage Other = fixtureImage();
   Other.Format = BinaryFormat::COFF;
+  EXPECT_EQ(fast::fastDecompileRefusal(Other), std::nullopt);
+  Other.Format = BinaryFormat::MachO;
   EXPECT_EQ(fast::fastDecompileRefusal(Other),
             std::optional<std::string>(
-                "fast decompile reads x86 code in ELF images only"));
+                "fast decompile reads x86 code in ELF and PE images only"));
 }
 
 } // namespace

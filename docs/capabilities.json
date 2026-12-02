@@ -25403,7 +25403,7 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
-          "filter": "FastX86.ReadsItsCodeInELFImagesOnly",
+          "filter": "FastX86.ReadsItsCodeInELFAndPEImagesOnly",
           "platforms": [
             "darwin",
             "linux",
@@ -25602,6 +25602,160 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastX86Tests.cpp",
           "filter": "FastX86.PassesARegisterTheCallMustGiveBackWhereALoopPushesIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.ReadsWhatACatalogRoutineTakesOff",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.ReadsTheCatalogWhereNoHeadersDescribeTheImage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.ReadsWhatAnImportTakesOffFromItsSlotName",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.ReadsAnImportWhoseSlotNameSpellsNoBytesAsLeavingThem",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.TrustsASlotNameWithoutBytesOnlyWhereNothingContradicts",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.ReadsWhatAnImportTakesOffFromTheWindowsHeaders",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.ReadsACRuntimeRoutineAsLeavingItsArguments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.FindsWhatAnUnknownCallTookOffFromTheReturn",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.FindsWhatUnknownCallsTookOffWherePathsMeet",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.FindsWhatAnUnknownCallTookOffFromItsLoop",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.TakesNoPlaceOfTheStackPointerFromLeavingForAnEntry",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.LeavesOutWhatNoPlaceOfTheStackPointerSettles",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.LeavesOutACallOfARoutineThatMovesTheStackPointer",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastX86WindowsTests.cpp",
+          "filter": "FastX86Windows.FollowsWhatAJumpThroughAnImportsSlotTakesOff",
           "platforms": [
             "darwin",
             "linux",

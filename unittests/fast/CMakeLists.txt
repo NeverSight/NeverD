@@ -6,5 +6,6 @@ add_neverd_unittest(NeverDFastDecompileTests
   FastPowerPCTests.cpp
   FastRISCVTests.cpp
   FastX86Tests.cpp
+  FastX86WindowsTests.cpp
   LINK_COMPONENTS Fast
 )

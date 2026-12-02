@@ -132,10 +132,10 @@ Value ValueGraph::constant(uint64_t Bits, unsigned Size, uint8_t Provenance) {
               0);
 }
 
-Value ValueGraph::stack(int64_t Offset, unsigned Size) {
+Value ValueGraph::stack(int64_t Offset, unsigned Size, uint32_t After) {
   const uint64_t Bits = static_cast<uint64_t>(Offset);
   return make(ValueKind::Stack, NdOp::NOP, Size, 0, static_cast<uint32_t>(Bits),
-              static_cast<uint32_t>(Bits >> 32), 0);
+              static_cast<uint32_t>(Bits >> 32), After);
 }
 
 Value ValueGraph::entry(uint32_t Cell, uint32_t Block, unsigned Size) {
@@ -456,7 +456,7 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
         break;
       const ValueNode N = Nodes[A];
       if (N.Kind == ValueKind::Stack && Size == N.Size)
-        return stack(stackOffset(A) + signedConstant(B), Size);
+        return stack(stackOffset(A) + signedConstant(B), Size, N.C);
       if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
           isConstant(N.B) && Size <= 8)
         if (const uint8_t Kind = addressSum(Nodes[N.B].Aux, Nodes[B].Aux);
@@ -475,7 +475,10 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       return operation(
           NdOp::INT_ADD, Size, A,
           constant(uint64_t{0} - *KB, Size, addressNegated(Nodes[B].Aux)));
-    if (isStack(A) && isStack(B) && Size == Nodes[A].Size)
+    // Two stack addresses made after the same calls of unknown effect lie
+    // a known distance apart.
+    if (isStack(A) && isStack(B) && Size == Nodes[A].Size &&
+        Nodes[A].C == Nodes[B].C)
       return constant(
           static_cast<uint64_t>(stackOffset(A) - stackOffset(B)) & Ones, Size);
     break;

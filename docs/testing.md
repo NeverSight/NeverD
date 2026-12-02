@@ -16160,11 +16160,24 @@ by a constant a loop writes again, with the function left out where the
 loop changes the register; and a jump table of addresses, read where the
 loader writes nothing over its entries or moves each with the image, and
 left out where an entry can be written, is bound to a symbol, is named by
-two relocations, or is no address of code.
+two relocations, or is no address of code. `FastX86WindowsTests.cpp` covers
+an image of 32-bit Windows code, whose imports may take their arguments off
+the stack: what an import takes off as the catalog, the decorated and the
+undecorated name of its slot and the Windows header library say, each in a
+function whose frame register restores its stack pointer and one that
+returns by counting, and the catalog alone where no header library
+describes the image, and a slot name without bytes trusted only from a
+library whose names spell them and where the headers do not contradict it;
+what a call nothing says that of took off, found from a return, from paths
+that meet and from a loop, through an import's slot, a stub and a pointer;
+and the functions left out where nothing places the stack pointer after
+such a call, as a jump or a run into another function's entry does not,
+where the calls would have to take off less than nothing, and where a call
+reaches a routine that returns with the stack pointer moved.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|PowerPC|RISCV|X86)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|MIPS|PowerPC|RISCV|X86|X86Windows)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to

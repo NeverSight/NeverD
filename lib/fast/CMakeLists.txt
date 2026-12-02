@@ -23,10 +23,12 @@ add_neverd_component_library(NeverDFast
   RISCV/FastRISCVRegisters.cpp
   X86/FastX86JumpTables.cpp
   X86/FastX86Registers.cpp
+  X86/FastX86WindowsImports.cpp
 
   LINK_COMPONENTS
   Decode
   IR
   LibC
   Loader
+  Types
 )

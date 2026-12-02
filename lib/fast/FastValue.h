@@ -39,7 +39,11 @@ enum class ValueKind : uint8_t {
   /// values after it.
   Constant,
   /// The stack pointer where the function starts, plus the signed 64-bit
-  /// constant in A and B.
+  /// constant in A and B. C is zero, or names a call of the function whose
+  /// effect on the stack pointer is not known: the address then lies
+  /// further up by what that call, and the calls before it that C's own
+  /// record names, took off the stack, which the constant counts as
+  /// nothing.
   Stack,
   /// What register cell A holds where block B starts.
   Entry,
@@ -87,7 +91,7 @@ public:
   size_t size() const { return Nodes.size(); }
 
   Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
-  Value stack(int64_t Offset, unsigned Size);
+  Value stack(int64_t Offset, unsigned Size, uint32_t After = 0);
   Value entry(uint32_t Cell, uint32_t Block, unsigned Size);
   Value load(Value Address, uint32_t Order, unsigned Size, uint8_t Space);
   Value result(uint32_t Statement, uint32_t Number, unsigned Size);
@@ -134,6 +138,9 @@ public:
   int64_t stackOffset(Value V) const {
     return static_cast<int64_t>(constantBits(V));
   }
+  /// The call of unknown effect on the stack pointer that the stack
+  /// address \p V was made after, or zero.
+  uint32_t stackAfter(Value V) const { return Nodes[V].C; }
   bool isOperation(Value V, NdOp Opcode) const {
     return Nodes[V].Kind == ValueKind::Operation && Nodes[V].Opcode == Opcode;
   }

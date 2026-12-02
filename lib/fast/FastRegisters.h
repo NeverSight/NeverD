@@ -21,10 +21,12 @@
 #include "neverd/Common.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace neverd {
@@ -218,6 +220,19 @@ struct RegisterModel {
   /// or null where the architecture has none to read so.
   IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
                                     const IntrinsicUse &Use) = nullptr;
+  /// A callee nothing is known of may take the arguments it was passed
+  /// off the stack as it returns, as several conventions of one platform
+  /// have it; false where the platform's convention has every callee leave
+  /// them. What such a callee took off is then found from where the
+  /// function's own returns, joins and loops need the stack pointer.
+  bool CalleesMayTakeArguments = false;
+  /// Where callees may take their arguments: what each import of \p Image
+  /// that something says it of takes off the stack as it returns, in
+  /// bytes, put in \p Pops at every address of \p Imports that names it,
+  /// a slot the loader binds it to or a stub that jumps through one.
+  void (*ImportPops)(const BinaryImage &Image,
+                     const llvm::DenseMap<va_t, std::string> &Imports,
+                     llvm::DenseMap<va_t, int> &Pops) = nullptr;
   /// The registers that carry arguments are not filled in order: a
   /// function of the image takes the ones its own code reads, as
   /// compilers pass the arguments of a function they see every call of.
@@ -324,6 +339,10 @@ inline Value jumpTarget(const ValueGraph &Values,
 
 /// The cells of each architecture's register file.
 RegisterModel x86RegisterModel(const BinaryImage &Image);
+/// RegisterModel::ImportPops of 32-bit Windows.
+void x86WindowsImportPops(const BinaryImage &Image,
+                          const llvm::DenseMap<va_t, std::string> &Imports,
+                          llvm::DenseMap<va_t, int> &Pops);
 RegisterModel aarch64RegisterModel(const BinaryImage &Image);
 RegisterModel armRegisterModel(const BinaryImage &Image);
 RegisterModel mipsRegisterModel(const BinaryImage &Image);

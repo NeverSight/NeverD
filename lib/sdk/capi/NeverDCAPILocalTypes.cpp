@@ -283,23 +283,15 @@ std::optional<uint16_t> peSubsystem(const Session &S) {
                    : std::nullopt;
 }
 
-/// The kinds of image the header libraries describe
-/// (HeaderLibraryImages.def).
-enum class HeaderImageKind : uint8_t {
-#define NEVERD_HEADER_IMAGE_KIND(Kind) Kind,
-#include "neverd/types/HeaderLibraryImages.def"
-};
+using types::HeaderImageKind;
 
 /// The kind of the session's image, as its headers tell it; none for an
 /// image no header library describes.
 std::optional<HeaderImageKind> headerImageKind(const Session &S) {
   if (const std::optional<uint16_t> Subsystem = peSubsystem(S))
-    switch (*Subsystem) {
-#define NEVERD_HEADER_PE_SUBSYSTEM(Subsystem, Kind)                            \
-  case Subsystem:                                                              \
-    return HeaderImageKind::Kind;
-#include "neverd/types/HeaderLibraryImages.def"
-    }
+    if (const std::optional<HeaderImageKind> Kind =
+            types::peHeaderImageKind(*Subsystem))
+      return Kind;
   if (const std::optional<LinuxLibC> LibC = linuxLibC(S.Img)) {
 #define NEVERD_HEADER_LINUX_LIBC(Library, Kind)                                \
   if (*LibC == LinuxLibC::Library)                                             \
@@ -324,16 +316,10 @@ std::optional<HeaderImageKind> headerImageKind(const Session &S) {
 /// The header libraries the session's image joins by its kind and
 /// architecture (HeaderLibraryImages.def), in the order the rows list them.
 std::vector<types::HeaderLibrary> imageLibraries(const Session &S) {
-  std::vector<types::HeaderLibrary> Libraries;
   const std::optional<HeaderImageKind> Kind = headerImageKind(S);
   if (!Kind)
-    return Libraries;
-#define NEVERD_HEADER_LIBRARY_IMAGE(ImageKind, Machine, Library)               \
-  if (*Kind == HeaderImageKind::ImageKind && S.Img.Arch == Arch::Machine &&    \
-      !llvm::is_contained(Libraries, types::HeaderLibrary::Library))           \
-    Libraries.push_back(types::HeaderLibrary::Library);
-#include "neverd/types/HeaderLibraryImages.def"
-  return Libraries;
+    return {};
+  return types::imageHeaderLibraries(*Kind, S.Img.Arch);
 }
 
 /// Whether \p Library's records lay out as the program's: its data model,
