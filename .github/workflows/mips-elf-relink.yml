@@ -164,6 +164,8 @@ jobs:
           python scripts/check_mips_relink_board.py build --root products/board-copy \
             --neverd build-check/bin/neverd$suffix --clang build-tools/bin/clang$suffix \
             --lld build-tools/bin/ld.lld$suffix
+          python scripts/check_mips_relink_static_pie.py build --root products/static-pie \
+            --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: mips-unwind-headers
@@ -237,6 +239,7 @@ jobs:
               python scripts/check_mips_elf_relink.py upgrade --root "$root-fp" --c-calls fp-compare "${args[@]}"
             fi
             if [[ "$release" == r23 ]]; then
+              python scripts/check_mips_relink_static_pie.py build --root "$root-static-pie" "${args[@]}"
               python scripts/check_mips_elf_relink.py upgrade --root "$root-second" --second-updates "${args[@]}"
             fi
             if [[ "$release" == r19 || "$release" == r20 || "$release" == r21 || "$release" == r22 || "$release" == r23 ]]; then
@@ -288,6 +291,8 @@ jobs:
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
             /usr/bin/python3 scripts/check_mips_relink_board.py execute --root "$dir/board-copy"
+            /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --root "$dir/static-pie"
+            /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --root "$dir/from-r23-static-pie"
             (cd "$dir" && sha256sum --strict --quiet -c \
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r22-originals.sha256" \
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r23-originals.sha256" \
@@ -323,6 +328,7 @@ jobs:
             products/*/from-r23-cxx/typed-cxx/*/second-execution.json
             products/*/entry-stack-execution.json
             products/*/board-copy/execution.json
+            products/*/static-pie/execution.json
             products/*/placements.json
             products/*/from-*/execution.json
             products/*/from-*/placements.json

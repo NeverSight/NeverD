@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 667e84d127aa07db15acd38278d66a7f80201e7ba9ec1ac592968237266dfffc -->
+<!-- i18n-source: ad538a02d209b8d6f304ffda57662fc3b1f27235fe91d7f2111d51ece492bff1 -->
 
 <div align="center">
 
@@ -62,7 +62,7 @@ CLI・統合側・AI エージェントは **純粋 C API** 経由で同じエ�
 
 > 表の全セルは実装済みですが、統合テストの深さは異なります。詳細は[アーキテクチャのカバレッジ表](architecture.md#support-and-test-depth)を参照してください。Mach-O i386 では、現代の macOS が旧式の i386 実行ファイルをリンクできないため、`thin` 再配置可能オブジェクトを使用します。
 
-**MIPS ELF** の逆アセンブル、制御フローの復元、C および LLVM 出力に対応しています。SDK は NeverSight 版 LLVM の Mips バックエンドで対応関数を再配置可能な ELF オブジェクトに再コンパイルし、元のバイト順と呼び出し規約（o32、n32、n64）を保持します。静的実行ファイルの元のオブジェクトとリンカースクリプトがあれば、`neverd patch --relink` で更新した関数を別のセクションに配置するか、元のサイズを上限として同じアドレスに配置できます。 [MIPS プロファイルとネイティブ出力（英語）](../mips.md)
+**MIPS ELF** の逆アセンブル、制御フローの復元、C および LLVM 出力に対応しています。SDK は NeverSight 版 LLVM の Mips バックエンドで対応関数を再配置可能な ELF オブジェクトに再コンパイルし、元のバイト順と呼び出し規約（o32、n32、n64）を保持します。固定アドレスの静的実行ファイルまたは静的 PIE の元のオブジェクトとリンカースクリプトがあれば、`neverd patch --relink` で更新した関数を別のセクションに配置するか、元のサイズを上限として同じアドレスに配置できます。 [MIPS プロファイルとネイティブ出力（英語）](../mips.md)
 
 実験的な整数 ELF ターゲットでは、厳密なリフト、制御フローグラフの復元、構造化 C、LLVM IR、および LLVM IR からの C 出力に対応しています。
 

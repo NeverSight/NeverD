@@ -244,6 +244,14 @@ as `*(.text.calc)` matches that section in any object. Link the
 original with the same LLD driver, object order and layout, for example
 `ld.lld -static -T base.ld -o app start.o calc.o`.
 
+For a static position-independent executable (PIE), link the original with
+`ld.lld -static -pie --no-dynamic-linker -T base.ld -o app start.o calc.o`.
+NeverD recognizes an `ET_DYN` executable with `DF_1_PIE`, no interpreter
+and no shared-library dependencies. It uses the same PIE options for both
+links. The manifest is the same for a fixed-address executable and a static
+PIE. In a PIE, `inplace` retains the function's address relative to the
+image base. Linux chooses the load address when it starts the process.
+
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=inplace -o app.inplace

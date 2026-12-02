@@ -662,14 +662,15 @@ def reserve_callee_slot(tools, build, profile):
     return replacement
 
 
+def tools_in(directory):
+    suffix = ".exe" if (directory / "ld.lld.exe").is_file() else ""
+    return argparse.Namespace(clang=directory / ("clang" + suffix), mc=directory / ("llvm-mc" + suffix),
+                              llc=directory / ("llc" + suffix), lld=directory / ("ld.lld" + suffix),
+                              readobj=directory / ("llvm-readobj" + suffix), objdump=directory / ("llvm-objdump" + suffix))
+
+
 def qualify_upgrade(args):
     """Reproduce a prior fork release's ELF and link the replacement with the current one."""
-    def tools_in(directory):
-        suffix = ".exe" if (directory / "ld.lld.exe").is_file() else ""
-        return argparse.Namespace(clang=directory / ("clang" + suffix), mc=directory / ("llvm-mc" + suffix),
-                                  llc=directory / ("llc" + suffix), lld=directory / ("ld.lld" + suffix),
-                                  readobj=directory / ("llvm-readobj" + suffix), objdump=directory / ("llvm-objdump" + suffix))
-
     old, new = tools_in(args.original_tools.resolve()), tools_in(args.tools.resolve())
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -1359,8 +1360,8 @@ def verify_linux_load_pages(image, path):
         previous_end = end_page
 
 
-def inspect_elf(image, profile, *, require_pic_marker=False, version=PRODUCT_VERSION):
-    verify_elf_profile(image, profile, "ET_EXEC")
+def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False, version=PRODUCT_VERSION):
+    verify_elf_profile(image, profile, file_type)
     if bool(image["e_entry"] & 1) != profile.compressed_entry:
         raise ValueError(f"{profile.name}: incorrect program entry ISA at {image['e_entry']:#x}")
 
