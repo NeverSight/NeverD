@@ -80,6 +80,11 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   Model.StackCellBegin = StackCell;
   Model.StackCellEnd = StackCell + 8;
   Model.EntryConstants.push_back({WordsCell + 1, 0x037F, X87Environment});
+  // _except_handler3 and _except_handler4 enter an __except body with the
+  // frame pointer 16 bytes above the registration record: past its link,
+  // handler, scope table and try level.
+  if (!Wide)
+    Model.FrameAboveRegistration = 0x10;
   Model.StackResultsReturned = !Wide;
   Model.CatalogReturnsOnStack =
       Wide ? +[](const libc::LibCArity &Arity) { return Arity.FpRetLongDouble; }

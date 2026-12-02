@@ -270,6 +270,10 @@ struct RegisterModel {
     uint8_t Environment;
   };
   llvm::SmallVector<EntryConstant, 1> EntryConstants;
+  /// Where 32-bit SEH's runtime puts the frame pointer it enters an
+  /// __except body with: these bytes above the registration record the
+  /// function put in fs:[0]. Zero where the platform has no such runtime.
+  int64_t FrameAboveRegistration = 0;
   /// Names the text gives cells in place of their registers' own: x87's
   /// stack registers by the order values are pushed on the empty stack.
   llvm::SmallVector<std::pair<uint32_t, std::string>, 8> CellNames;

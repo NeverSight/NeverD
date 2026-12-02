@@ -297,6 +297,11 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
       Image.ExceptionMetadata.findFunctionEntry(Entry);
   if (!Unwind || Unwind->Kind != RuntimeFunctionKind::Primary)
     Unwind = Image.ExceptionMetadata.findFunction(Entry);
+  // A 32-bit SEH registration is the frame of the function it starts, not
+  // of another function of the list that lies among its code.
+  if (Unwind && Unwind->Registration && Unwind->CodeRange.Begin != Entry &&
+      Unwind->FunctionEntry != Entry)
+    Unwind = nullptr;
   if (Unwind) {
     // A 32-bit SEH scope's filter and its __finally body lie among the
     // function's code but are routines the runtime, and for a __finally the
@@ -311,7 +316,10 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
           Routines.push_back(Scope.FilterVA);
         if (Scope.IsFinally)
           Routines.push_back(Scope.HandlerVA);
+        else if (Scope.HandlerVA)
+          Function.FrameEntries.push_back(Scope.HandlerVA);
       }
+    llvm::sort(Function.FrameEntries);
     visitExceptionEntryPoints(*Unwind, [&](va_t Address, ExceptionEntryKind) {
       if (!llvm::is_contained(Routines, Address))
         Function.ExceptionEntries.push_back(Address);

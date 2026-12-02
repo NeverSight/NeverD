@@ -513,6 +513,12 @@ private:
     uint32_t After;
   };
   std::vector<FrameSlot> Frame;
+  /// Starts an __except body of 32-bit SEH with the frame the function set
+  /// up (ExploredFunction::FrameEntries).
+  void enterFrame();
+  /// Whether the instruction right after \p Insn adds \p Bytes to the
+  /// stack pointer.
+  bool releasedNext(const ExploredInstruction &Insn, uint64_t Bytes) const;
   /// By operation of the function: nonzero when markUnseen found that
   /// nothing reads its result.
   std::vector<uint8_t> Unseen;

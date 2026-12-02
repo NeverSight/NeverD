@@ -121,6 +121,9 @@ struct ExploredFunction {
   /// Where unwinding enters the function, as its exception tables name them:
   /// handlers and the places a handler resumes at. Ascending.
   std::vector<va_t> ExceptionEntries;
+  /// Those of them the runtime enters with the frame the function set up,
+  /// as 32-bit SEH enters an __except body. Ascending.
+  std::vector<va_t> FrameEntries;
   /// An operation reads or writes a register the route does not follow.
   bool UsesUnfollowed = false;
   /// An operation reads or makes a floating value, or may, as a bitwise
@@ -141,6 +144,7 @@ struct ExploredFunction {
     Instructions.clear();
     Ops.clear();
     ExceptionEntries.clear();
+    FrameEntries.clear();
     UsesUnfollowed = false;
     Floating = false;
     Intrinsics = false;

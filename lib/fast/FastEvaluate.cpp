@@ -330,6 +330,86 @@ Value BlockEvaluator::address(Value V) const {
   return V;
 }
 
+bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
+                                  uint64_t Bytes) const {
+  const ExploredInstruction *Next = &Insn + 1;
+  if (Next >= Function->Instructions.data() + Function->Instructions.size() ||
+      Next->Address != Insn.Address + Insn.Size)
+    return false;
+  const auto IsStackPointer = [&](const NdVar &Var) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    return Var.isReg() && Var.Size == Registers.AddressBytes &&
+           Registers.locate(Var.Offset, Cell, Within) &&
+           Cell == Registers.StackPointer && Within == 0;
+  };
+  // The first write of the stack pointer adds the bytes to it as the call
+  // left it: LEAVE first gives it the frame register's value.
+  for (uint32_t K = Next->First; K != Next->First + Next->Count; ++K) {
+    const LowOp &Op = Function->Ops[K];
+    if (!IsStackPointer(Op.Output))
+      continue;
+    return Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+           IsStackPointer(Op.Inputs[0]) && Op.Inputs[1].isConst() &&
+           Op.Inputs[1].Offset == Bytes;
+  }
+  return false;
+}
+
+void BlockEvaluator::enterFrame() {
+  // An __except body of 32-bit SEH: the runtime enters it with the frame
+  // pointer at the registration record the function's first block put in
+  // fs:[0], less the record's place in the frame, and every slot of the
+  // frame that block stored and nothing else stores holds what the block
+  // stored there, as the stack pointer the body puts back does. A callee
+  // and a store through a pointer are taken to leave such a slot alone, as
+  // with a saved register.
+  const uint32_t First = Graph->Entry;
+  if (First == NoBlock || !Body->Blocks[First].Evaluated)
+    return;
+  const llvm::ArrayRef<Statement> Prologue =
+      Body->statements(Body->Blocks[First]);
+  Value Record = NoValue;
+  for (const Statement &S : Prologue)
+    if (S.Kind == StatementKind::Store &&
+        S.Space == static_cast<uint8_t>(NdMemoryAddressSpace::X86FS) &&
+        Values.asConstant(S.A) == std::optional<uint64_t>(0) &&
+        S.Size == Registers.AddressBytes && Values.isStack(S.B) &&
+        !Values.stackAfter(S.B)) {
+      Record = S.B;
+      break;
+    }
+  if (Record == NoValue)
+    return;
+  EntryFacts[Registers.FramePointer] = Values.stack(
+      Values.stackOffset(Record) + Registers.FrameAboveRegistration,
+      Registers.AddressBytes);
+  // How many of the function's stores write the slot's bytes.
+  const auto Stores = [&](int64_t Offset, int64_t End) {
+    unsigned Count = 0;
+    for (uint32_t Id = 0; Id < Body->Blocks.size(); ++Id) {
+      const BlockBody &Other = Body->Blocks[Id];
+      if (!Other.Evaluated || Id == Current)
+        continue;
+      for (const Statement &S : Body->statements(Other))
+        if (S.Kind == StatementKind::Store && S.Space == 0 &&
+            Values.isStack(S.A)) {
+          const int64_t At = Values.stackOffset(S.A);
+          Count += At < End && Offset < At + S.Size;
+        }
+    }
+    return Count;
+  };
+  for (const Statement &S : Prologue) {
+    if (S.Kind != StatementKind::Store || S.Space != 0 ||
+        !Values.isStack(S.A) || Values.stackAfter(S.A))
+      continue;
+    const int64_t Offset = Values.stackOffset(S.A);
+    if (Stores(Offset, Offset + S.Size) == 1)
+      Frame.push_back({Offset, S.B, 0});
+  }
+}
+
 void BlockEvaluator::memoryChanged(bool StackOnly) {
   if (!StackOnly)
     Frame.clear();
@@ -1000,6 +1080,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             if (const auto Found = TookOff.find(Insn.Address);
                 Found != TookOff.end())
               Takes = Found->second;
+          // A call the caller follows at once by releasing exactly the
+          // words it listed for it is of a routine that leaves its
+          // arguments: the caller would release them twice otherwise.
+          if (Takes == CallFacts::UnknownPops && Made.StackArguments &&
+              releasedNext(Insn, uint64_t(Made.StackArguments) *
+                                     Registers.AddressBytes))
+            Takes = 0;
           const Value Top = cell(Registers.StackPointer);
           if (Takes == CallFacts::UnknownPops) {
             // A stack pointer that is no known stack address cannot be
@@ -1186,6 +1273,12 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     if (B.PredCount == 1 && Body->Blocks[Graph->Preds[B.FirstPred]].Evaluated)
       SinglePred = Graph->Preds[B.FirstPred];
   }
+  if (B.ExceptionEntry && Registers.FrameAboveRegistration &&
+      Registers.FramePointer != UINT32_MAX &&
+      std::binary_search(Function->FrameEntries.begin(),
+                         Function->FrameEntries.end(),
+                         Function->Instructions[B.First].Address))
+    enterFrame();
   Out.AssumedCount =
       static_cast<uint32_t>(Body->Assumed.size()) - Out.FirstAssumed;
   Out.FirstKnown = static_cast<uint32_t>(Body->Known.size());

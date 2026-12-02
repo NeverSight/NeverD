@@ -16190,7 +16190,11 @@ where the calls would have to take off less than nothing, and where a call
 reaches a routine that returns with the stack pointer moved; and a function
 of 32-bit structured exception handling whose `__finally` body, which it
 calls itself, and a filter lie among its code, read without walking either
-as a path of its own.
+as a path of its own; one whose `__except` body puts back the stack pointer
+the function saved and calls a routine nothing is known of, read with the
+frame the runtime enters it with, and its filter read as a function of its
+own; and a call whose caller releases the word it pushed for it right
+after, read as leaving its arguments.
 `FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add and a conversion that rounds toward zero read as C's

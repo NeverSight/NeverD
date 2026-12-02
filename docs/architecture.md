@@ -15665,7 +15665,10 @@ slots made after different such calls lie an unknown distance apart. A
 call moves the stack pointer around a loop, which is then checked to bring
 it back. Each return, join of paths and loop needs the stack pointer in one
 place, which says what the calls took off, whole words and never less than
-nothing. A jump or a run into another function's entry says nothing of it:
+nothing; and a call the caller follows at once by releasing exactly the
+words it listed for it took off nothing, since the caller would release
+them twice otherwise. A jump or a run into another function's entry says
+nothing of it:
 the walk may take an entry within the function, as of its epilogue, for
 another function's, and code reaches such an entry with its frame in
 place. The function is read again with
@@ -15875,8 +15878,14 @@ from where it enters: each place the loader's exception tables name inside
 the function, but a 32-bit SEH scope's filter and `__finally` body, which
 lie among the function's code but are routines the runtime, and for a
 `__finally` the function itself, calls and that return to their caller. An
-`__except` body puts back its stack pointer from the frame, which the route
-does not follow, so a function with one is left out for that. The second pass reads each function with those facts
+`__except` body starts with the frame pointer the runtime gives it, 16
+bytes above the registration record the function's first block put in
+`fs:[0]`, and with each frame slot only that block stores holding what it
+stored there, as the slot the function saved its stack pointer in does,
+which the body puts back; a callee and a store through a pointer are taken
+to leave such a slot alone, as with a saved register. A registration is the
+frame of the function it starts only, not of another function of the list
+that lies among its code. The second pass reads each function with those facts
 and writes its text.
 
 The route refuses instead of guessing. A function with an instruction that
