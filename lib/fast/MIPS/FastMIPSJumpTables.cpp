@@ -10,6 +10,10 @@
 ///
 ///   base + sext(load32(table + index * 4))    offsets from a base
 ///   base + load32(table + index * 4)          the same in 32-bit code
+///   base + load64(table + index * 8)          offsets as wide as an
+///                                             address, as GCC's .gpdword
+///                                             entries from $gp in 64-bit
+///                                             code
 ///   load(table + index * width)               addresses
 ///
 //===----------------------------------------------------------------------===//
@@ -26,5 +30,6 @@ bool neverd::fast::matchMIPSJumpTable(const ValueGraph &Values,
     return false;
   return Shape.Entries == JumpTableShape::Entry::Address ||
          (Shape.Entries == JumpTableShape::Entry::SignedOffset &&
-          Shape.EntryBytes == 4 && Shape.Shift == 0);
+          (Shape.EntryBytes == 4 || Shape.EntryBytes == AddressBytes) &&
+          Shape.Shift == 0);
 }

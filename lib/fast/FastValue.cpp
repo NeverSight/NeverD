@@ -826,12 +826,16 @@ Value ValueGraph::operation(NdOp Opcode, unsigned Size, Value A, Value B,
       if (*KB == Ones && Opcode != NdOp::INT_XOR)
         return Opcode == NdOp::INT_AND ? A : B;
       // A mask that keeps every bit a zero-extended value can have set
-      // keeps the value.
+      // keeps the value; one that keeps exactly the bits of a value widened
+      // with its sign makes it the value widened with zeros.
       if (Opcode == NdOp::INT_AND && isOperation(A, NdOp::INT_ZEXT)) {
         const uint64_t Inner = maskOf(Nodes[Nodes[A].A].Size);
         if ((*KB & Inner) == Inner)
           return A;
       }
+      if (Opcode == NdOp::INT_AND && isOperation(A, NdOp::INT_SEXT) &&
+          *KB == maskOf(Nodes[Nodes[A].A].Size))
+        return zeroExtended(Nodes[A].A, Size);
     }
     break;
 

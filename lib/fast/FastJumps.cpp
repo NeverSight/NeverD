@@ -22,6 +22,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/bit.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
@@ -218,26 +219,47 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
     Narrow = Values.node(Narrow).A;
   const unsigned NarrowBits = Values.node(Narrow).Size * 8;
   const uint64_t SignWeight = uint64_t(1) << (NarrowBits - 1);
-  // The index may be the low bytes of a wider value, which it equals while
-  // that value fits in them.
-  const Value Whole = Values.isOperation(Narrow, NdOp::SUBBYTES) &&
-                              Values.asConstant(Values.node(Narrow).B) ==
-                                  std::optional<uint64_t>(0)
-                          ? Values.node(Narrow).A
-                          : NoValue;
+  // The index may be the low bytes of a wider value, or the bits a mask of
+  // its low bits keeps, which it equals while that value fits in them.
+  Value Whole = NoValue;
+  unsigned WholeFits = NarrowBits;
+  if (Values.isOperation(Narrow, NdOp::SUBBYTES) &&
+      Values.asConstant(Values.node(Narrow).B) == std::optional<uint64_t>(0)) {
+    Whole = Values.node(Narrow).A;
+  } else if (Values.isOperation(Narrow, NdOp::INT_AND)) {
+    const std::optional<uint64_t> Mask =
+        Values.asConstant(Values.node(Narrow).B);
+    if (Mask && *Mask && !(*Mask & (*Mask + 1))) {
+      Whole = Values.node(Narrow).A;
+      WholeFits = static_cast<unsigned>(llvm::popcount(*Mask));
+    }
+  }
   enum { Other, Same, Signed, Wider };
+  // The low bytes of an index its form bounds below their weight, widened
+  // either way, are the index: a test of the low word of a register whose
+  // byte a mask keeps tests that byte.
+  const std::optional<uint64_t> Fits = boundByForm(Narrow, 0);
+  const auto LowOfIndex = [&](Value V, bool Signs) {
+    const unsigned Bytes = Values.node(V).Size;
+    if (!Fits || Bytes >= Values.node(Narrow).Size ||
+        *Fits >= uint64_t(1) << (Bytes * 8 - (Signs ? 1 : 0)))
+      return false;
+    return V == Values.bytes(Narrow, 0, Bytes);
+  };
   auto Is = [&](Value V) {
     if (Whole != NoValue && V == Whole)
       return Wider;
     while (Values.isOperation(V, NdOp::INT_ZEXT))
       V = Values.node(V).A;
-    if (V == Narrow)
+    if (V == Narrow || LowOfIndex(V, false))
       return Same;
     if (!Values.isOperation(V, NdOp::INT_SEXT))
       return Other;
     V = Values.node(V).A;
     while (Values.isOperation(V, NdOp::INT_ZEXT))
       V = Values.node(V).A;
+    if (LowOfIndex(V, true))
+      return Same;
     return V == Narrow ? Signed : Other;
   };
   const bool Strict = C.Opcode == NdOp::INT_LESS;
@@ -253,8 +275,8 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
     Bound = Strict ? *Left : *Left - 1;
   if (Bound && Tested == Signed && *Bound >= SignWeight)
     return std::nullopt;
-  if (Bound && Tested == Wider && NarrowBits < 64 &&
-      *Bound >= uint64_t(1) << NarrowBits)
+  if (Bound && Tested == Wider && WholeFits < 64 &&
+      *Bound >= uint64_t(1) << WholeFits)
     return std::nullopt;
   return Bound;
 }
@@ -291,8 +313,11 @@ void Resolver::leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves,
 }
 
 std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
-  if (const std::optional<uint64_t> Bound = boundByForm(Index, 0))
-    return Bound;
+  // A mask too wide to bound a table, as one that keeps a register's low
+  // word, leaves a guard to.
+  const std::optional<uint64_t> ByForm = boundByForm(Index, 0);
+  if (ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
+    return ByForm;
   // Guards on the only way into the block. Each branch passed on the way
   // back either bounds the index, or tests something the index does not
   // come from, or is carried further back until the block before shows
@@ -304,7 +329,7 @@ std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
   };
   llvm::SmallVector<Guard, 4> Pending, Still;
   llvm::SmallVector<Value, 8> Leaves, Tested;
-  std::optional<uint64_t> Best;
+  std::optional<uint64_t> Best = ByForm;
   for (unsigned Step = 0; Step < fast::limits::kMaxGuardChain; ++Step) {
     const fast::Block &G = Graph.Blocks[Block];
     if (G.PredCount != 1)

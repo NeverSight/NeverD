@@ -16129,7 +16129,10 @@ the instruction after a transfer,
 the text's own variables beside `v0` and `v1`, an address read from the
 global offset table through `t9` and `gp`, a call that links under a
 condition and one that always links, and the alignment traps left out with
-their note. `FastPowerPCTests.cpp` covers an image of 64-bit little-endian
+their note; and an image of 64-bit code whose switches go through tables of
+offsets from `gp`, each bounded by its guard: of an argument's low word, of
+a word a 32-bit addition makes, and of a masked byte's low word widened
+with its sign. `FastPowerPCTests.cpp` covers an image of 64-bit little-endian
 PowerPC code, whose loader facts the test fills in as the loader would, and
 one of 32-bit code in both byte orders: data read by the module register, a
 call through linkage code that keeps that register and the load that brings

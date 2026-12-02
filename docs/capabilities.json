@@ -25083,6 +25083,17 @@
         {
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.ReadsA64BitJumpTableOfOffsetsFromGP",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastPowerPCTests.cpp",
           "filter": "FastPowerPC.ReadsDataByTheModuleRegister",
           "platforms": [

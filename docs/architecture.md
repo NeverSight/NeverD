@@ -15499,7 +15499,9 @@ constants; one with `FLDCW`, `FNSTCW`, `FNINIT`, `FLDENV`, `FNSTENV`,
 `FRSTOR`, `FNSAVE` or a save or restore of the whole floating state keeps
 them. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
-instructions from a label, beside byte offsets and addresses. And where the
+instructions from a label, beside byte offsets and addresses; on MIPS
+offsets of four bytes from a base and, in 64-bit code, offsets as wide as
+an address from gp, as GCC's `.gpdword` entries are. And where the
 stack protector's value is: an address of a memory address space on x86,
 a variable of another image on AArch64, ARM, MIPS and RISC-V, a fixed place
 below what the thread's register holds on PowerPC. A RISC-V jump
@@ -15873,14 +15875,19 @@ from where it enters. The second pass reads each function with those facts
 and writes its text.
 
 The route refuses instead of guessing. A function with an instruction that
-does not decode or lift, with x87 code, or with a computed jump it cannot
-resolve is named in the output with the reason and left out; the other
+does not decode or lift, with x87 code whose register stack does not agree,
+or with a computed jump it cannot resolve is named in the output with the
+reason and left out; the other
 functions are still written. A jump table is read only as far as a guard on a
 single-predecessor chain bounds its index, and only from memory that is
 read-only after relocation. The guard may test the index itself, the value it
 widens with zeros, the value it widens with its sign where the bound leaves
-the sign clear, or a wider value whose low bytes it is where the bound fits in
-them; an index read from a frame slot is what the predecessor stored there,
+the sign clear, a wider value whose low bytes it is, or whose low bits a mask
+of them keeps, where the bound fits in them, or the index's own low bytes
+widened either way where the index's form bounds it below their weight, as
+a guard of a register's low word does of a masked byte; a mask too wide to
+bound a table, as one that keeps a register's low word, leaves the bound to
+a guard. An index read from a frame slot is what the predecessor stored there,
 by the rule a block reads back its own slots. The loader's reads of immutable
 memory take the images of some machines only. For the others the route reads
 a table's offsets itself, from bytes the file gives a segment that is never
