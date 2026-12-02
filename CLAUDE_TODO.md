@@ -279,6 +279,13 @@ typed call argument printed.
   false, the direct-call restriction in LowToMed (MedABIPass checks it
   too), a load straight into the register. Oracle: tmp scripts compared
   each call's count with the amalgamation's prototypes (not in the repo).
+- Rust x86-64 Darwin: a caller reads an `Option<u64>`'s value word before
+  testing its tag and masks the result with it (`call parse_u64_digits;
+  sub r15, rdx; setae cl; and cl, al`), so no edge guards the read and the
+  unset-half proof cannot apply even where callers are complete (they are
+  not on Mach-O, whose export trie names every global). About 60 such
+  reads per Darwin x86-64 Rust image, beside unresolved `jmp rax` tables in
+  gimli's `Attribute::value` (11 per image).
 - Go's `runtime.asmcgocall` passes the C function it calls RDX (the old
   stack pointer) and R8 (`g.m`) besides its one argument (CX on Win64, DI
   on System V): call recovery keeps registers its stack switch set. The
