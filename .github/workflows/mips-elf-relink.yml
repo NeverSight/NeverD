@@ -172,6 +172,8 @@ jobs:
             --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
           python scripts/check_mips_relink_lto.py build --lto-function --root products/lto-functions \
             --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
+          python scripts/check_mips_relink_lto.py build --mixed-archive --lto-function --root products/lto-mixed \
+            --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: mips-unwind-headers
@@ -254,6 +256,8 @@ jobs:
                   --archive-tools build-tools/bin --archive-format "$format" --tools current-tools \
                   --neverd "build-check/bin/neverd$suffix"
               done
+              python scripts/check_mips_relink_lto.py build --mixed-archive --root "$root-lto-mixed" \
+                --archive-tools build-tools/bin --tools current-tools --neverd "build-check/bin/neverd$suffix"
             fi
             if ((generation >= 23)); then
               python scripts/check_mips_relink_static_pie.py build --second-updates --root "$root-static-pie" "${args[@]}"
@@ -322,6 +326,8 @@ jobs:
             done
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-archives"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-functions"
+            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-mixed"
+            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r24-lto-mixed"
             (cd "$dir" && sha256sum --strict --quiet -c \
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r22-originals.sha256" \
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r23-originals.sha256" \
@@ -358,6 +364,7 @@ jobs:
             products/*/static-pie-archive/execution.json
             products/*/lto-archives/execution.json
             products/*/lto-functions/execution.json
+            products/*/lto-mixed/execution.json
             products/*/placements.json
             products/*/from-*/execution.json
             products/*/from-*/placements.json

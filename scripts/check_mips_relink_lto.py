@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from check_mips_elf_relink import (ABIS, MODES, STATIC_PIE_LINK_FLAGS, Profile, c_target_flags, calculator,
+from check_mips_elf_relink import (ABIS, FIXTURES, MODES, STATIC_PIE_LINK_FLAGS, Profile, c_target_flags, calculator,
                                    compile_arithmetic_object, digest, encode, run, tools_in)
 from check_mips_relink_static_pie import execute_profile, startup_with_pc
 
@@ -16,6 +16,28 @@ def compile_bitcode(compiler, lto, source, output, work):
     with (work / output).open("rb") as stream:
         if stream.read(4) != b"BC\xc0\xde":
             raise ValueError(f"{output} is not LLVM bitcode")
+
+
+def build_library(work, compiler, lto, member, args):
+    compile_bitcode(compiler, lto, "extern void missing(void); void unused(void) { missing(); }", "unused.o", work)
+    extracted = [("start.o", f"library.a({member})", "add_nine")]
+    if args.mixed_archive:
+        other = "thin" if lto == "full" else "full"
+        compile_bitcode(compiler, lto, "unsigned twice_plus_two(unsigned x) { return 2u * x + 2; }", "first.o", work)
+        compile_bitcode(compiler, other, "unsigned half_plus_eight(unsigned x) { return (x >> 1) + 8; }", "second.o", work)
+        # Both bitcode members precede the native caller that makes them live.
+        members = ["second.o", "unused.o", "first.o", member]
+        extracted.extend([(f"library.a({member})", "library.a(first.o)", "twice_plus_two"),
+                          (f"library.a({member})", "library.a(second.o)", "half_plus_eight")])
+    else:
+        compile_bitcode(compiler, lto, "unsigned add_nine(unsigned x) { return x + 9; }", member, work)
+        members = [member, "unused.o"]
+    ar = compiler[0].with_name("llvm-ar" + compiler[0].suffix)
+    fmt = "gnu" if args.archive_format == "gnu-no-index" else args.archive_format
+    operation = "rcSD" if args.archive_format == "gnu-no-index" else "rcsD"
+    (work / "library.a").unlink(missing_ok=True)
+    run([ar, "--format=" + fmt, operation, "library.a", *members], cwd=work)
+    return sorted(extracted)
 
 
 def build_profile(profile, tools, archive_tools, args, work, root):
@@ -36,10 +58,14 @@ def build_profile(profile, tools, archive_tools, args, work, root):
     encode(work / "build.json", manifest)
     compiler = [tools.clang, *c_target_flags(replace(profile, c_pic=True))]
     archive_compiler = [archive_tools.clang, *compiler[1:]]
-    ar = archive_tools.clang.with_name("llvm-ar" + archive_tools.clang.suffix)
-    fmt = "gnu" if args.archive_format == "gnu-no-index" else args.archive_format
-    operation = "rcSD" if args.archive_format == "gnu-no-index" else "rcsD"
     member = "add.o" if args.archive_format == "gnu" else "retained arithmetic member.o"
+    if args.mixed_archive:
+        bridge = (FIXTURES / "lto_archive_calls.s").read_text()
+        # n32 and n64 both preserve the complete 64-bit return address.
+        adjust, save, restore = ("addiu", "sw", "lw") if profile.abi == "o32" else ("daddiu", "sd", "ld")
+        bridge = bridge.replace("ADJUST", adjust).replace("SAVE", save).replace("RESTORE", restore)
+        run([archive_tools.mc, "-filetype=obj", f"-triple={profile.triple}", f"-mcpu={profile.cpu}",
+             f"-target-abi={profile.abi}", "-o", member, "-"], source=bridge, cwd=work)
     results = {}
     for lto in ("full", "thin"):
         if args.lto_function:
@@ -48,11 +74,7 @@ def build_profile(profile, tools, archive_tools, args, work, root):
                           f'{{ return x * 2u + {adjustment}u; }} const unsigned neighbor = 12345;')
                 compile_bitcode(compiler, lto, source, "function.bc", work)
                 run([tools.lld, "-r", "-o", output, "function.bc"], cwd=work)
-        for filename, source in ((member, "unsigned add_nine(unsigned x) { return x + 9; }"),
-                               ("unused.o", "extern void missing(void); void unused(void) { missing(); }")):
-            compile_bitcode(archive_compiler, lto, source, filename, work)
-        (work / "library.a").unlink(missing_ok=True)
-        run([ar, "--format=" + fmt, operation, "library.a", member, "unused.o"], cwd=work)
+        expected = build_library(work, archive_compiler, lto, member, args)
 
         for shape, flags in (("fixed", ["-static"]), ("pie", STATIC_PIE_LINK_FLAGS)):
             variant = f"{lto}-{shape}"
@@ -61,8 +83,9 @@ def build_profile(profile, tools, archive_tools, args, work, root):
             original = out / "original.elf"
             run([tools.lld, *flags, "-T", "base.ld", "--why-extract=members.tsv",
                  "-o", original, *manifest["objects"]], cwd=work)
-            selected = [line.split("\t")[1:] for line in (work / "members.tsv").read_text().splitlines()[1:]]
-            if selected != [[f"library.a({member})", "add_nine"]]:
+            rows = (work / "members.tsv").read_text().splitlines()[1:]
+            selected = sorted(tuple(line.split("\t")) for line in rows)
+            if selected != expected:
                 raise ValueError(f"{profile.name}: {variant} selected {selected}")
             hashes = {"original": digest(original)}
             for mode in MODES:
@@ -88,9 +111,11 @@ def main():
         command.add_argument("--root", type=Path, required=True)
     build.add_argument("--tools", type=Path, required=True)
     build.add_argument("--archive-tools", type=Path,
-                       help="Use this fork's Clang and llvm-ar to build the retained bitcode library")
+                       help="Use this fork's Clang, llvm-mc and llvm-ar to build the retained library")
     build.add_argument("--archive-format", choices=("gnu", "gnu-no-index", "bsd", "darwin"), default="gnu")
     build.add_argument("--neverd", type=Path, required=True)
+    build.add_argument("--mixed-archive", action="store_true",
+                       help="Exercise a native archive member that calls Full LTO and ThinLTO members")
     build.add_argument("--lto-function", action="store_true",
                        help="Compile the selected function with LTO and retain its ld.lld -r object")
     args = parser.parse_args()

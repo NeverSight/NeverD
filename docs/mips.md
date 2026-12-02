@@ -245,7 +245,11 @@ external members, so supply a regular archive at the original link. The
 The r23 and r24 fork linkers also accept GNU archives without a symbol index
 and the BSD and Darwin archive formats. Both modes preserve the linker's
 member selection, including when two members share the same name.
-Regular archives can also contain Clang Full LTO and ThinLTO bitcode.
+A regular archive can contain native MIPS objects, Clang Full LTO bitcode
+and ThinLTO bitcode together. Both patch modes have run with a native
+archive member that calls one member of each bitcode kind. The fixture
+places both callees before the caller and leaves an unreferenced member
+with an undefined symbol in the archive.
 Both modes have run with r24 bitcode members in indexed and unindexed GNU
 archives and in BSD and Darwin archives, on all six ABI and byte-order
 combinations. The archive stays in the same position for both links.
