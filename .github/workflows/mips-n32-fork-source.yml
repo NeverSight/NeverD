@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  LLVM_REVISION: 35acfd29fb2f0486ddbafc5986eeb470557f7591
+  LLVM_REVISION: 3e8a1e981c575c24ceb983aa0d8157ad2b0bce05
 jobs:
   test:
     strategy:
@@ -70,11 +70,16 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
           evidence = Path("mips16-evidence")
-          expected = str(Path("lld/test/ELF/lto/mips-n32.ll"))
-          assert expected in json.loads((evidence / "lld-inventory.json").read_bytes())
-          cases = [c for c in ElementTree.parse(evidence / "lld-results.xml").iter("testcase")
-                   if c.get("name", "").endswith("mips-n32.ll")]
-          assert len(cases) == 1 and all(cases[0].find(k) is None for k in ("failure", "error", "skipped"))
+          suites = {
+              "lld/test/ELF/lto/mips-n32.ll": ("lld-inventory.json", "lld-results.xml"),
+              "llvm/test/LTO/Mips/bare-n32.ll": ("inventory.json", "results.xml"),
+              "llvm/test/CodeGen/Mips/o32-i64-gpr64.ll": ("inventory.json", "results.xml"),
+          }
+          for path, (inventory, xml) in suites.items():
+              assert str(Path(path)) in json.loads((evidence / inventory).read_bytes())
+              cases = [c for c in ElementTree.parse(evidence / xml).iter("testcase")
+                       if c.get("name") == Path(path).name]
+              assert len(cases) == 1 and all(cases[0].find(k) is None for k in ("failure", "error", "skipped"))
           PYTHON
       - name: Preserve the tested macOS compiler and linker
         if: runner.os == 'macOS'
