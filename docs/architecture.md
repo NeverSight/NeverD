@@ -1221,6 +1221,18 @@ a bounds check in DMD's code went on past the call and every variable it
 joined carried a `_known` flag and a trap. Over the corpus 722 placeholders
 went and none came, most in DMD's demangler and Go's runtime, at the same
 CPU time.
+The screen decodes the range unwind or symbol metadata gives the callee, and
+declined where no metadata gave one or a byte did not decode. A Mach-O image
+states no function's size, so the next function's start ends the range
+there (`InternalNoReturnIndex::screenedEnd`): one that runs into data only
+declines more proofs, one cut short only asks for a proof the lift decides.
+ld64 pads a function to the next one's alignment with zero bytes, the last
+of which no x86 instruction fits in before the next function: every
+instruction a zero byte begins adds, so the screen stops there. Rust's
+`handle_rt_panic` ends `call std::process::abort` and one zero byte, its
+callers' paths went on into the jump tables behind them, and
+`lang_start_internal` was refused for a decode failure in each Darwin
+x86-64 Rust image.
 For a call whose callee nothing describes (an indirect call through a value
 no summary, prototype or import names), call recovery takes no incoming
 register above the highest argument register the call's setup writes and

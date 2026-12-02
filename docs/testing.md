@@ -5925,6 +5925,11 @@ operand storage counts against the memo's byte budget, including retained
 allocations after the active operand list shrinks.
 `CalleeSignatureMemo.NoReturnNamesFollowTheAdoptedImage` checks name-index reuse
 and replacement across image and symbol inventories.
+`InternalNoReturn.ZeroPaddingBeforeTheNextFunctionReturnsNothing` screens a
+callee that ends in a call of a routine stated never to return and zero
+bytes up to the next function, the last of which begins no instruction that
+fits, with sized symbols and as a Mach-O image with none: the call of it
+ends its caller's block.
 `InternalNoReturn.RegisterPreservationReusesOnlyImageNames` compares cached and
 live lookup on PE/ELF call chains and keeps resolver/declaration callbacks out
 of nested register proofs. Both tests analyze synthetic bytes without executing

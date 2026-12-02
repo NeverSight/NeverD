@@ -98,7 +98,10 @@ private:
   };
 
   /// The end of the code range unwind or symbol metadata gives the function
-  /// at \p Target, where that range is screened, else InvalidVA.
+  /// at \p Target, where that range is screened, else InvalidVA.  In a
+  /// Mach-O image, which states no function's size, the next function's
+  /// start ends it: a range that runs into data only declines more proofs,
+  /// and one cut short only asks for a proof the lift then decides.
   va_t screenedEnd(va_t Target) const;
   /// Decodes the screened code range of the function at \p Target in order,
   /// handing each instruction to \p Visit until it answers false.  False
@@ -140,6 +143,9 @@ private:
   const libc::NoReturnTargetIndex *NoReturnTargets;
   const detail::AbsoluteRelocationRootIndex *Roots;
   const ExecutableCodeOwnerIndex *CodeOwners;
+  /// A Mach-O image's function starts, sorted: it states no function's
+  /// size, so the next start ends a screened range (screenedEnd).
+  std::vector<va_t> MachOFunctionStarts;
   mutable std::mutex Mutex;
   mutable std::map<std::pair<va_t, unsigned>, bool> Proofs;
   mutable std::map<va_t, bool> Screens;
