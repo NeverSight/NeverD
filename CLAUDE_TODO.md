@@ -258,15 +258,24 @@ typed call argument printed.
 - Undescribed external callees in relocatable objects (sqlite's `.o`
   files: vdbe 504 of 510 placeholders, fts5 427, parse 373) and gawk's
   libgmp/libmpfr imports (about 170) take every argument register some
-  definition reaches: `sqlite3VdbeMemSetNull(Mem *)` passes six. A System V
-  call to a variadic routine sets AL to a constant on every way into it
-  (all 17 `sqlite3VdbeError` and 5 `sqlite3_log` sites in vdbe.o; non-
-  variadic sites almost never), so a call where no way sets AL to a
-  constant calls a fixed-arity routine, whose arguments end at the first
-  register some way leaves unset (`leftGarbageOnSomeWay`), and its sites
-  agree on one count. `LowByteConstantsAtCalls` answers only "one constant
-  on every way" and cannot show that no way sets one; cross-jumped variadic
-  calls may load different counts.
+  definition reaches: `sqlite3VdbeMemSetNull(Mem *)` passes six. Without
+  an indirect call in the run, HighC's own scan gives a call its arguments
+  instead (PipelineHighIR.cpp gates `recoverModuleCallAbi`; the LLVM route
+  always runs it), and drops pass-through and cross-jumped ones:
+  `statDisconnect` calls `sqlite3_free()` with none, `sqlite3_complete` a
+  shared `sqlite3_strnicmp()` with none. Against the amalgamation's
+  prototypes, the 23 sqlite objects make 133 calls with too few arguments
+  and 810 with placeholders; with the gate removed, 39 and 1,055 (1,398 to
+  1,787 with extras). Done: a direct call whose ways leave a call result
+  or a load in AL ends its arguments at a register some way leaves unset
+  (`MedOp::NoVectorCount`, 810 to 652, no fewer). Open: run module recovery
+  always (a separate change, with the oracle); one count per callee across
+  its sites (one misread site would truncate every site); a computed AL
+  value (sqlite: 730 of 6,771 sites) still counts as maybe a constant.
+  Guards without a failing test: the exceptional entry, `AcrossBlocks`
+  false, the direct-call restriction in LowToMed (MedABIPass checks it
+  too), a load straight into the register. Oracle: tmp scripts compared
+  each call's count with the amalgamation's prototypes (not in the repo).
 - Go's `runtime.asmcgocall` passes the C function it calls RDX (the old
   stack pointer) and R8 (`g.m`) besides its one argument (CX on Win64, DI
   on System V): call recovery keeps registers its stack switch set. The

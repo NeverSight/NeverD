@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -6467,6 +6468,100 @@ TEST(SysVCallContract, AWayThatLeavesOnlyLeftoversSetsNoPointerArgument) {
   const std::string Kept = body(Source, "keep");
   ASSERT_FALSE(Kept.empty()) << Source;
   EXPECT_EQ(Kept.find("))();"), std::string::npos) << Source;
+}
+
+TEST(SysVCallContract, ACallThatLoadsNoVectorCountTakesWhatEveryWaySets) {
+  // Each function sets RSI on one way and calls another import on the
+  // other, then calls an import nothing describes with RDI set.  fixed()
+  // loads EAX from memory before that call, so no way loads AL with a count
+  // of vector registers: the callee is of fixed arity, which a compiler
+  // passes each of its arguments on every way, and RSI is none.  cross()
+  // loads a different count on each way, as two cross-jumped calls of a
+  // variadic routine do; zero() enters the call on one way by the edge a
+  // test proves EAX zero, which GCC passes as the count, and with a load in
+  // it on the other; entry() leaves on one way the AL it was entered with.
+  // Each of their calls keeps RSI.
+  constexpr va_t Fixed = Text, Cross = Text + 0x40, Zero = Text + 0x80;
+  constexpr va_t Entry = Text + 0xC0;
+  constexpr va_t TargetStub = Text + 0x100, OtherStub = Text + 0x108;
+  std::vector<uint8_t> Code(0x120, 0xCC);
+  // push rbx; mov rbx, rdi; test esi, esi; je other (+Skip).
+  const auto Prologue = [](uint8_t Skip) {
+    return std::vector<uint8_t>{0x53, 0x48, 0x89, 0xFB, 0x85, 0xF6, 0x74, Skip};
+  };
+  const auto Call = [&](std::vector<uint8_t> &Body, va_t Start, va_t To) {
+    Body.push_back(0xE8);
+    for (uint8_t B : rel32(Start + Body.size() + 4, To))
+      Body.push_back(B);
+  };
+  // mov rdi, rbx; call target; xor eax, eax; pop rbx; ret.
+  const auto Finish = [&](std::vector<uint8_t> &Body, va_t Start) {
+    Body.insert(Body.end(), {0x48, 0x89, 0xDF});
+    Call(Body, Start, TargetStub);
+    Body.insert(Body.end(), {0x31, 0xC0, 0x5B, 0xC3});
+  };
+  // mov esi, 7; jmp join; other: call other.
+  std::vector<uint8_t> F = Prologue(0x07);
+  F.insert(F.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xEB, 0x05});
+  Call(F, Fixed, OtherStub);
+  F.insert(F.end(), {0x8B, 0x43, 0x10}); // mov eax, [rbx+0x10]
+  Finish(F, Fixed);
+  put(Code, Fixed, F);
+  // mov esi, 7; mov eax, 1; jmp join; other: call other; xor eax, eax.
+  std::vector<uint8_t> C = Prologue(0x0C);
+  C.insert(C.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xB8, 0x01, 0x00, 0x00, 0x00,
+                     0xEB, 0x07});
+  Call(C, Cross, OtherStub);
+  C.insert(C.end(), {0x31, 0xC0});
+  Finish(C, Cross);
+  put(Code, Cross, C);
+  // mov esi, 7; mov eax, [rbx+0x10]; test eax, eax; je call; done: xor
+  // eax, eax; pop rbx; ret; other: call other; mov eax, [rbx+0x18]; call:
+  // the call.  The way that sets RSI enters it with EAX tested zero.
+  std::vector<uint8_t> Z = Prologue(0x10);
+  Z.insert(Z.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0x8B, 0x43, 0x10, 0x85, 0xC0,
+                     0x74, 0x0C, 0x31, 0xC0, 0x5B, 0xC3});
+  Call(Z, Zero, OtherStub);
+  Z.insert(Z.end(), {0x8B, 0x43, 0x18});
+  Finish(Z, Zero);
+  put(Code, Zero, Z);
+  std::vector<uint8_t> E = Prologue(0x07);
+  E.insert(E.end(), {0xBE, 0x07, 0x00, 0x00, 0x00, 0xEB, 0x05});
+  Call(E, Entry, OtherStub);
+  Finish(E, Entry);
+  put(Code, Entry, E);
+  const BinaryImage Img = makeImportImage(
+      std::move(Code),
+      {{Fixed, "fixed"}, {Cross, "cross"}, {Zero, "zero"}, {Entry, "entry"}},
+      {{TargetStub, "neverd_target_import"},
+       {OtherStub, "neverd_other_import"}});
+  // The stub's jump through its slot is an indirect call, which makes the
+  // run recover its calls' arguments as a run of the whole image does.
+  const std::string Source =
+      liftEntries(Img, {Fixed, Cross, Zero, Entry, TargetStub});
+  // The arguments of the call of the target in \p Name's body.
+  const auto Arguments = [&](const char *Name) -> int {
+    const std::string Body = body(Source, Name);
+    const size_t At = Body.find("neverd_target_import(");
+    if (At == std::string::npos)
+      return -1;
+    int Depth = 0, Count = 0;
+    for (size_t I = At + strlen("neverd_target_import"); I < Body.size(); ++I) {
+      const char Ch = Body[I];
+      if (Ch == '(' && Depth++ == 0 && Body[I + 1] != ')')
+        Count = 1;
+      else if (Ch == ')' && --Depth == 0)
+        return Count;
+      else if (Ch == ',' && Depth == 1)
+        ++Count;
+    }
+    return -1;
+  };
+  EXPECT_EQ(Arguments("fixed"), 1) << Source;
+  EXPECT_EQ(body(Source, "fixed").find("__builtin_trap"), std::string::npos)
+      << Source;
+  for (const char *Name : {"cross", "zero", "entry"})
+    EXPECT_EQ(Arguments(Name), 2) << Name << "\n" << Source;
 }
 
 } // namespace

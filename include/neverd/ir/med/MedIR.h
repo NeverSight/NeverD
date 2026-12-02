@@ -314,9 +314,13 @@ struct MedOp {
   /// its argument and its temporary stack space. Other ST values survive.
   uint8_t X87ClobberedSlots = 0;
   /// The vector register count the call's own setup loads for a variadic
-  /// callee (CallArgumentConvention::VariadicVectorCountRegister), or -1
-  /// where it loads no constant one.
+  /// callee (CallArgumentConvention::VariadicVectorCountRegister), -1 where
+  /// it loads no constant one, or NoVectorCount where every way into a
+  /// direct call leaves a call's result or a load in that register
+  /// (LowByteConstantsAtCalls::holdsRunTimeValue): no count, so a callee of
+  /// fixed arity.
   int8_t VariadicVectorCount = -1;
+  static constexpr int8_t NoVectorCount = -2;
   /// Where a positional convention passes a floating argument in its slot's
   /// vector register instead: bit K for register argument K, Inputs[1 + K].
   uint8_t CalleeVectorSlots = 0;

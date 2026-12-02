@@ -4364,7 +4364,12 @@ void recoverCallAbi(
           // takes its first on every call, a variadic one its first named
           // parameter, so where some way leaves only a leftover there the
           // call takes none (gawk's `mpfr_set_erangeflag` after a branch only
-          // one side of which sets RDI, with a call on the other).
+          // one side of which sets RDI, with a call on the other).  Nor any
+          // register past it where the call's setup loads no count of vector
+          // registers (MedOp::NoVectorCount): a call of a callee of fixed
+          // arity passes each of its arguments on every way, so a register
+          // some way leaves holding a leftover passes none (vdbe.o's
+          // `sqlite3VdbeMemSetNull`, which takes one pointer).
           const uint64_t Register = IntParamRegs[IntPartSlots[I]];
           const bool LeftOnlyGarbage =
               !LeftByCall && !CI.IsIndirect && CalleeRegArgs < 0 &&
@@ -4372,7 +4377,8 @@ void recoverCallAbi(
               !CI.ArgumentsInCalleeRegisterOrder && !UseExternalArity &&
               !UseVariableArity && !IntegerSummary && !HeaderVariadic &&
               (leftOnlyGarbage(Argument, Register) ||
-               (IntPartSlots[I] == 0 &&
+               ((IntPartSlots[I] == 0 ||
+                 Op.VariadicVectorCount == MedOp::NoVectorCount) &&
                 leftGarbageOnSomeWay(Argument, Register)));
           // An unresolved SysV call has no proof that it consumes a slot
           // supplied only on some edges. Keep it in its machine position
