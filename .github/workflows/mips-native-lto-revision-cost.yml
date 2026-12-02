@@ -77,6 +77,7 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DLLVM_USE_LINKER=lld); fi
           cmake -S fork/llvm -B linker -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DLLVM_ENABLE_PROJECTS=lld -DLLVM_TARGETS_TO_BUILD=Mips -DLLVM_FORCE_VC_REVISION="$LLVM_REV" \
+            -DLLVM_FORCE_VC_REPOSITORY=https://github.com/NeverSight/llvm-project \
             -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ASSERTIONS=ON \
             -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
             -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
@@ -87,7 +88,8 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           mkdir old
           cp -L "linker/bin/ld.lld$suffix" "old/ld.lld$suffix"
-          "old/ld.lld$suffix" --version | grep -F "$LLVM_REV"
+          "old/ld.lld$suffix" --version | tee old/version.txt
+          grep -F "$LLVM_REV" old/version.txt
       - name: Rebuild just the affected sources at the corrected fork revision
         shell: bash
         run: |
@@ -98,7 +100,8 @@ jobs:
           cmake --build linker --parallel 4 --target lld
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          "linker/bin/ld.lld$suffix" --version | grep -F "$LLVM_CANDIDATE"
+          "linker/bin/ld.lld$suffix" --version | tee linker/version.txt
+          grep -F "$LLVM_CANDIDATE" linker/version.txt
       - name: Measure native and bitcode archive links in balanced order
         run: |
           set -euo pipefail
