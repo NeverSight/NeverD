@@ -1584,6 +1584,97 @@ TEST(SBFCallXContexts, GenericCallerPathStopsBeforeAnEarlierCallee) {
   }
 }
 
+TEST(SBFCallXContexts, UnknownWriteGuardsPermitOnlyImmutableTargetLoads) {
+  constexpr unsigned TableAddress = 0x10000;
+  constexpr size_t Count = kCallXContextSpecializationsPerEntry + 2;
+  for (bool UseImage : {false, true}) {
+    SCOPED_TRACE(UseImage);
+    std::vector<test::EncodedInstruction> Text;
+    std::vector<size_t> Calls, Literals;
+    for (size_t I = 0; I < Count; ++I) {
+      const auto Input = test::loadImm64(3, kInputStart);
+      Text.insert(Text.end(), Input.begin(), Input.end());
+      Text.push_back(encode(Opcode::LD_DW_REG, 3, 3));
+      Text.push_back(encode(Opcode::MOV64_REG, 1, 10));
+      Text.push_back(encode(Opcode::ADD64_IMM, 1, 0, 0, -64));
+      Text.push_back(encode(Opcode::MOV64_IMM, 2));
+      if (UseImage) {
+        Text.push_back(
+            encode(Opcode::MOV64_IMM, 4, 0, 0, TableAddress + 8 * I));
+      } else {
+        Text.push_back(encode(Opcode::MOV64_REG, 4, 1));
+        Literals.push_back(Text.size());
+        const auto Literal = test::loadImm64(5, 0);
+        Text.insert(Text.end(), Literal.begin(), Literal.end());
+        Text.push_back(encode(Opcode::ST_DW_REG, 4, 5));
+      }
+      Calls.push_back(Text.size());
+      Text.push_back({});
+    }
+    Text.push_back(encode(Opcode::EXIT));
+    const size_t Callee = Text.size();
+    Text.push_back(encode(Opcode::MOV64_REG, 6, 4));
+    Text.push_back(encode(Opcode::CALL_IMM, 0, 0, 0,
+                          getSyscallInfo(Syscall::Memset)->Hash));
+    Text.push_back(encode(Opcode::LD_DW_REG, 7, 6));
+    const size_t SiteSlot = Text.size();
+    Text.push_back(encode(Opcode::CALL_REG, 7));
+    Text.push_back(encode(Opcode::EXIT));
+    const size_t FirstTarget = Text.size();
+    std::vector<uint8_t> Table(Count * sizeof(uint64_t));
+    for (size_t I = 0; I < Count; ++I) {
+      const uint64_t Address = kBytecodeStart + Text.size() * kInstructionSize;
+      llvm::support::endian::write64le(Table.data() + 8 * I, Address);
+      if (!UseImage) {
+        const auto Literal = test::loadImm64(5, Address);
+        std::copy(Literal.begin(), Literal.end(), Text.begin() + Literals[I]);
+      }
+      Text[Calls[I]] = encode(Opcode::CALL_IMM, 0, 1, 0, Callee - Calls[I] - 1);
+      Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, I));
+      Text.push_back(encode(Opcode::EXIT));
+    }
+    auto Image = test::makeImage(Text, Table);
+    Image.Sections[1].VA = TableAddress;
+    Image.SBF->RodataVM = {TableAddress, Table.size()};
+    auto Program = analyze(Image);
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    auto Report = recoverCallXContexts(*Program);
+    ASSERT_TRUE(static_cast<bool>(Report))
+        << llvm::toString(Report.takeError());
+    bool Guarded = false, SawCaller = false;
+    for (const auto &Site : Report->Contexts) {
+      if (Site.CallXSlot != SiteSlot || Site.CallerSlot != Calls.back())
+        continue;
+      SawCaller = true;
+      if (!UseImage)
+        EXPECT_FALSE(Site.TargetSlot);
+      if (UseImage && Site.TargetSlot && Site.InputExpression &&
+          !Site.InputExpressionValues.empty()) {
+        EXPECT_EQ(Site.TargetSlot, FirstTarget + (Count - 1) * 2);
+        const auto Guard =
+            Report->InputExpressions[*Site.InputExpression].MemoryGuard;
+        ASSERT_TRUE(Guard);
+        EXPECT_TRUE(Report->InputMemoryGuards[*Guard].WritesUnknownMemory);
+        Guarded = true;
+      }
+    }
+    EXPECT_TRUE(SawCaller);
+    EXPECT_EQ(Guarded, UseImage);
+    if (UseImage) {
+      const auto JSON = callXContextReportJSON(*Program, *Report);
+      EXPECT_EQ(JSON.getInteger("schema"), 20);
+      const auto *Guards = JSON.getArray("input_memory_guards");
+      ASSERT_NE(Guards, nullptr);
+      EXPECT_TRUE(std::any_of(Guards->begin(), Guards->end(),
+                              [](const llvm::json::Value &Value) {
+                                return Value.getAsObject()->getBoolean(
+                                           "may_write_unknown_memory") == true;
+                              }));
+    }
+  }
+}
+
 TEST(SBFCallXContexts, GenericTargetLoadsUseTheCorrectMemorySnapshot) {
   for (bool CaptureBeforeWrite : {false, true}) {
     SCOPED_TRACE(CaptureBeforeWrite);
@@ -1898,8 +1989,14 @@ TEST(SBFCallXContexts, GenericTargetInputsComposeLoadedReturns) {
           ++GenericLeafReturns;
         }
         if (Summary.EntrySlot == Helpers.front()) {
-          EXPECT_EQ(Summary.ReturnValueExpression.has_value(),
-                    Writes != Write::BeforeLoad);
+          ASSERT_TRUE(Summary.ReturnValueExpression);
+          if (Writes == Write::BeforeLoad) {
+            const auto &Root =
+                Report->InputExpressions[*Summary.ReturnValueExpression];
+            ASSERT_TRUE(Root.MemoryGuard);
+            EXPECT_TRUE(Report->InputMemoryGuards[*Root.MemoryGuard]
+                            .WritesUnknownMemory);
+          }
           ++GenericHelperReturns;
         }
       }

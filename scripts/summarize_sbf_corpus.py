@@ -123,8 +123,21 @@ def make_contract_report(before, after, before_path, after_path):
         {r["file"]: counts for r in report["artifacts"]
          if (counts := callx_site_coverage(r)) is not None} for report in reports]
     paired = measurements[0].keys() & measurements[1].keys()
-    if any(measurements[0][f]["sites"] != measurements[1][f]["sites"] for f in paired):
-        raise ValueError("same worker reported different CALLX site denominators for a sample")
+    inventory, unreachable = {}, {}
+    for report, measured in zip(reports, measurements):
+        for row in report["artifacts"]:
+            if row["integrity"] != "passed":
+                continue
+            file = row["file"]
+            stage = row["requests"]["callx-contexts"]["stages"].get("cfg_medir", {})
+            coverage = stage.get("details", {}).get("coverage", {}) if stage.get("state") == "passed" else {}
+            # Context queries can time out after MedIR has counted every site.
+            for count in (coverage.get("unresolved_indirect_calls"), measured.get(file, {}).get("sites")):
+                if count is not None and inventory.setdefault(file, count) != count:
+                    raise ValueError("same worker reported different CALLX site denominators for " + file)
+            dead = coverage.get("callx_sites_proven_unreachable_from_program_entry")
+            if dead is not None and unreachable.setdefault(file, dead) != dead:
+                raise ValueError("same worker reported different entry reachability for " + file)
 
     def ratio(rows):
         if not rows:
@@ -144,6 +157,16 @@ def make_contract_report(before, after, before_path, after_path):
     for label, measured in zip(labels, measurements):
         lines.append(f"| {label} | {len(measured)} | {ratio(measured.values())} | {len(paired)} | "
                      f"{ratio([measured[f] for f in paired])} |")
+    lines += ["", f"已核实 {len(inventory)}/{identity['expected_artifacts']} 个样本的静态清单，"
+              f"共 {sum(inventory.values())} 个待分析位点。"]
+    if unreachable:
+        lines.append(f"其中 {len(unreachable)} 个样本有入口可达性检查，"
+                     f"已证明 {sum(unreachable.values())} 个位点从程序入口不可达。")
+    for label, measured in zip(labels, measurements):
+        pending = sum(n for f, n in inventory.items() if f not in measured)
+        unknown = sum(r["sites"] - r["with_target"] for r in measured.values())
+        lines.append(f"{label}模式已测位点中有 {unknown} 个尚无目标证据，"
+                     f"已核实清单中另有 {pending} 个位点缺少查询结果。")
     lines += ["", "动态调用保留回退。使用条件结果前须验证实际输入、堆映射及宿主运行时契约。", "",
               f"| 样本 | {labels[0]} | {labels[1]} |", "| --- | ---: | ---: |"]
     after_rows = {row["file"]: row for row in after["artifacts"]}

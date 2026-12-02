@@ -14,6 +14,8 @@
 
 #include "neverd/sbf/SBFIR.h"
 
+#include "llvm/ADT/STLExtras.h"
+
 namespace neverd::sbf {
 
 llvm::StringRef analysisStageName(AnalysisStage Stage) {
@@ -96,6 +98,19 @@ llvm::json::Object analysisCoverage(const SBFProgram &Program) {
   Counts["syscalls"] = static_cast<int64_t>(Syscalls);
   Counts["unregistered_syscalls"] = static_cast<int64_t>(UnknownSyscalls);
   Counts["unresolved_indirect_calls"] = static_cast<int64_t>(Indirect);
+  if (Reachable) {
+    // LowIR has already followed all direct calls and their continuations
+    // from the loader entry. A reachable unresolved edge can enter a block
+    // outside that closure. An ordinary return resumes at a call continuation.
+    const bool Closed =
+        !Invalid && !UnresolvedCalls && !UnsupportedCalls &&
+        llvm::none_of(Program.Low.Edges, [&](const CFGEdge &Edge) {
+          return Program.Low.Blocks[Edge.From].Reachable && !Edge.To &&
+                 Edge.Kind != EdgeKind::Return && Edge.Kind != EdgeKind::Fault;
+        });
+    Counts["callx_sites_proven_unreachable_from_program_entry"] =
+        static_cast<int64_t>(Closed ? Indirect : 0);
+  }
   Counts["unsupported_calls"] = static_cast<int64_t>(UnsupportedCalls);
   Counts["unresolved_calls"] = static_cast<int64_t>(UnresolvedCalls);
   Counts["diagnostics"] = static_cast<int64_t>(Program.Low.Diagnostics.size());

@@ -238,6 +238,14 @@ class SbfCorpusTests(unittest.TestCase):
                    "sampled_rss_bytes_per_request": 8 << 30, "output_bytes": 512 << 20}
         before = {"identity": {"manifest_sha256": "manifest", "worker_sha256": "worker",
                                "expected_artifacts": 3, "budgets": budgets}, "artifacts": rows}
+        # MedIR finishes for one sample even if neither contextual query does.
+        extra = copy.deepcopy(rows[0])
+        extra.update(name="d", file="d.so", sha256="d")
+        extra["requests"]["callx-contexts"] = {"process_state": "timeout", "stages": {
+            "cfg_medir": {"state": "passed", "details": {"coverage": {
+                "unresolved_indirect_calls": 5, "callx_sites_proven_unreachable_from_program_entry": 5}}}}}
+        rows.append(extra)
+        before["identity"]["expected_artifacts"] = len(rows)
         after = copy.deepcopy(before)
         after["identity"]["callx_heap_precondition"] = "zero_initial_heap_word"
         after["identity"]["callx_runtime_precondition"] = "catalogued_never_syscalls_do_not_return"
@@ -250,8 +258,16 @@ class SbfCorpusTests(unittest.TestCase):
         report, missing = make_contract_report(before, after, "default.json", "conditional.json")
         self.assertIn("| 默认 | 2 | 6/14 | 1 | 3/7 |", report)
         self.assertIn("| zero_initial_heap_word + catalogued_never_syscalls_do_not_return | 2 | 6/14 | 1 | 3/7 |", report)
+        self.assertIn("已核实 4/4 个样本的静态清单，共 26 个待分析位点", report)
+        self.assertIn("已证明 5 个位点从程序入口不可达", report)
+        self.assertIn("8 个尚无目标证据，已核实清单中另有 12 个位点缺少查询结果", report)
         self.assertEqual([(row[0], row[3]) for row in missing],
-                         [("a", "timeout"), ("b", "missing_site_counts")])
+                         [("a", "timeout"), ("b", "missing_site_counts"), ("d", "timeout"), ("d", "timeout")])
+        mismatched = copy.deepcopy(after)
+        coverage = mismatched["artifacts"][0]["requests"]["callx-contexts"]["stages"]["cfg_medir"]["details"]["coverage"]
+        coverage["unresolved_indirect_calls"] = 6
+        with self.assertRaisesRegex(ValueError, "different CALLX site denominators"):
+            make_contract_report(before, mismatched, "default.json", "conditional.json")
         with self.assertRaisesRegex(ValueError, "analysis conditions differ"):
             comparable(before, after)
         runtime_only = copy.deepcopy(before)

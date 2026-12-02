@@ -857,6 +857,36 @@ struct CheckedCountIndex {
   bool operator==(const CheckedCountIndex &) const = default;
 };
 
+// Only the checked account walk constructs this cursor. Most CFG states and
+// summaries have none. Engaged copies own independent spill maps so meeting or
+// invalidating one predecessor cannot change another.
+class CheckedCursor {
+public:
+  CheckedCursor() = default;
+  CheckedCursor(const CheckedCursor &Other)
+      : Value(Other ? std::make_unique<CheckedCountIndex>(*Other) : nullptr) {}
+  CheckedCursor(CheckedCursor &&) noexcept = default;
+  CheckedCursor &operator=(CheckedCursor Other) noexcept {
+    Value = std::move(Other.Value);
+    return *this;
+  }
+
+  explicit operator bool() const { return static_cast<bool>(Value); }
+  CheckedCountIndex *operator->() { return Value.get(); }
+  const CheckedCountIndex *operator->() const { return Value.get(); }
+  CheckedCountIndex &operator*() { return *Value; }
+  const CheckedCountIndex &operator*() const { return *Value; }
+  void emplace() { Value = std::make_unique<CheckedCountIndex>(); }
+  void reset() { Value.reset(); }
+  bool operator==(const CheckedCursor &Other) const {
+    return Value && Other.Value ? *Value == *Other.Value
+                                : !Value && !Other.Value;
+  }
+
+private:
+  std::unique_ptr<CheckedCountIndex> Value;
+};
+
 struct ContextState {
   std::array<ProvenValueSet, kRegisterCount> Registers{};
   ScratchState Scratch;
@@ -887,7 +917,7 @@ struct ContextState {
   // the later zero-index initialization still has to identify its stored
   // array base with the returned value and the current heap word.
   std::optional<RegisterValue> CertifiedArrayAllocation;
-  std::optional<CheckedCountIndex> CheckedIndex;
+  CheckedCursor CheckedIndex;
   std::optional<CompletedArrayPrefix> CompletedPrefix;
   std::array<ProvenValueSet, kRegisterCount> Origins{};
   ScratchState OriginScratch;
@@ -2355,7 +2385,8 @@ uint64_t stateBytes(const ContextState &State) {
                    State.InputWrites.Writes.capacity() * sizeof(MemoryWrite) +
                    State.DefinedCaptures.capacity() * sizeof(uint64_t);
   if (State.CheckedIndex)
-    Bytes += State.CheckedIndex->CurrentSpills.retainedByteEstimate() +
+    Bytes += sizeof(CheckedCountIndex) +
+             State.CheckedIndex->CurrentSpills.retainedByteEstimate() +
              State.CheckedIndex->NextSpills.retainedByteEstimate() +
              State.CheckedIndex->EarlierSpills.retainedByteEstimate() +
              State.CheckedIndex->ArrayBaseSpills.retainedByteEstimate() +
@@ -2918,8 +2949,9 @@ private:
   std::vector<uint16_t> InputExpressionRegisters;
   std::vector<uint8_t> InputExpressionPaths;
   using MemoryGuardKey =
-      std::tuple<bool, std::vector<std::tuple<RegisterValue::Kind, uint64_t,
-                                              int64_t, uint64_t>>>;
+      std::tuple<bool, bool,
+                 std::vector<std::tuple<RegisterValue::Kind, uint64_t, int64_t,
+                                        uint64_t>>>;
   std::map<MemoryGuardKey, size_t> MemoryGuardIndex;
   std::vector<MemoryEffects> InputMemoryGuards;
   size_t InstantiatedTargetInputExpressions = 0;
@@ -4175,6 +4207,63 @@ llvm::ArrayRef<RegisterValue> possibleValues(const ProvenValueSet &Values) {
                           : Values.values();
 }
 
+// Each store alternative starts from the same memory. Its last consumer can
+// take ownership, including the common singleton transfer. Keep the descriptor
+// bytes and complete typed values in their respective join domains.
+void applyStoreAlternatives(
+    const MedInstruction &Store, const RegisterState &Registers,
+    const ProvenValueSet &BaseValues, const ProvenValueSet &StoredValues,
+    ScratchState &Scratch, const ProgramImage &Image,
+    llvm::function_ref<bool(const StoredRegisterMemory &, const RegisterValue &,
+                            unsigned)>
+        CertifiedDisjoint = nullptr) {
+  const auto Bases = possibleValues(BaseValues);
+  const auto Values = possibleValues(StoredValues);
+  std::optional<ScratchState> Output;
+  for (const auto &Base : Bases)
+    for (const auto &Value : Values) {
+      const bool Last = &Base == &Bases.back() && &Value == &Values.back();
+      MachineState Variant{Registers, Last ? std::move(Scratch) : Scratch};
+      Variant.Registers[Store.Dst] = Base;
+      if (Store.Form == OperandForm::StoreReg)
+        Variant.Registers[Store.Src] = Value;
+      applyTransfer(Store, Variant, Image, ScratchLoadPolicy::ProvenValues,
+                    CertifiedDisjoint);
+      if (Output) {
+        Output->Memory.meet(Variant.Scratch.Memory);
+        Output->Values.joinValues(Variant.Scratch.Values);
+      } else {
+        Output = std::move(Variant.Scratch);
+      }
+    }
+  Scratch = std::move(*Output);
+  Scratch.Memory.clear();
+}
+
+// Spill markers carry one must-fact, including a report-local expression ID.
+// A missing marker performs the same alias invalidation as an unknown store.
+void storeSpillMarker(MedInstruction Store, const ProvenValueSet &BaseValues,
+                      std::optional<uint64_t> Marker,
+                      StoredRegisterMemory &Spills, const ProgramImage &Image) {
+  Store.Form = OperandForm::StoreReg;
+  Store.Src = Store.Dst == 0 ? 1 : 0;
+  const auto Bases = possibleValues(BaseValues);
+  std::optional<StoredRegisterMemory> Output;
+  for (const auto &Base : Bases) {
+    MachineState Spill;
+    Spill.Registers[Store.Dst] = Base;
+    if (Marker)
+      Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, *Marker, 0};
+    Spill.Scratch.Values = &Base == &Bases.back() ? std::move(Spills) : Spills;
+    applyTransfer(Store, Spill, Image, ScratchLoadPolicy::ProvenValues);
+    if (Output)
+      Output->meet(Spill.Scratch.Values);
+    else
+      Output = std::move(Spill.Scratch.Values);
+  }
+  Spills = std::move(*Output);
+}
+
 ProvenValueSet
 registerResult(const MedInstruction &Instruction,
                const std::array<ProvenValueSet, kRegisterCount> &Input,
@@ -4268,10 +4357,16 @@ void ContextFlow::addMemoryAccessEffects(MemoryEffects &Effects,
 
 llvm::Expected<std::optional<size_t>>
 ContextFlow::inputMemoryGuard(MemoryEffects Effects) {
-  if (!Effects.WritesFrames && Effects.Writes.empty())
+  if (!Effects.Unknown && !Effects.WritesFrames && Effects.Writes.empty())
     return std::optional<size_t>{};
-  MemoryGuardKey Key{Effects.WritesFrames, {}};
-  auto &Writes = std::get<1>(Key);
+  // An unbounded write invalidates every runtime cell. All such guards
+  // share one representation, independent of previously accumulated writes.
+  if (Effects.Unknown) {
+    Effects.WritesFrames = false;
+    Effects.Writes.clear();
+  }
+  MemoryGuardKey Key{Effects.Unknown, Effects.WritesFrames, {}};
+  auto &Writes = std::get<2>(Key);
   for (const auto &Write : Effects.Writes)
     Writes.emplace_back(Write.Address.ValueKind, Write.Address.Value,
                         Write.Address.Offset, Write.Size);
@@ -4781,8 +4876,6 @@ llvm::Expected<std::optional<size_t>> ContextFlow::composeReturnExpression(
             Entry[R] = OriginEntry[R].singleton();
           Effects.include(InputMemoryGuards[*Node.MemoryGuard], Entry, Program);
         }
-        if (Effects.Unknown)
-          return std::optional<size_t>{};
         auto Guard = inputMemoryGuard(std::move(Effects));
         if (!Guard)
           return Guard.takeError();
@@ -4804,34 +4897,17 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
   if (Instruction.Op == Operation::Store) {
     addMemoryAccessEffects(State.InputWrites, Instruction, State,
                            Instruction.Dst);
-    MedInstruction Store = Instruction;
-    Store.Form = OperandForm::StoreReg;
-    Store.Src = Store.Dst == 0 ? 1 : 0;
-    RegisterValue Value;
+    std::optional<uint64_t> Marker;
     if (Instruction.Form == OperandForm::StoreReg &&
         Instruction.Width == kDoubleWordBitWidth &&
         State.Registers[Instruction.Src].unknown() &&
         State.Origins[Instruction.Src].unknown() &&
         State.InputExpressions[Instruction.Src])
-      Value = {RegisterValue::Kind::Constant,
-               *State.InputExpressions[Instruction.Src], 0};
-    if (State.InputSpills.empty() &&
-        Value.ValueKind == RegisterValue::Kind::Unknown)
+      Marker = *State.InputExpressions[Instruction.Src];
+    if (!Marker && State.InputSpills.empty())
       return llvm::Error::success();
-    std::optional<StoredRegisterMemory> Output;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst])) {
-      MachineState Spill;
-      Spill.Registers[Store.Dst] = Base;
-      Spill.Registers[Store.Src] = Value;
-      Spill.Scratch.Values = State.InputSpills;
-      applyTransfer(Store, Spill, Program.ExecutableImage,
-                    ScratchLoadPolicy::ProvenValues);
-      if (!Output)
-        Output = std::move(Spill.Scratch.Values);
-      else
-        Output->meet(Spill.Scratch.Values);
-    }
-    State.InputSpills = std::move(*Output);
+    storeSpillMarker(Instruction, State.Registers[Instruction.Dst], Marker,
+                     State.InputSpills, Program.ExecutableImage);
   }
   if (!Instruction.Semantics.WritesDestination)
     return llvm::Error::success();
@@ -4881,8 +4957,7 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
                     Instruction.Form == OperandForm::DstSrc &&
                     Instruction.Width == kDoubleWordBitWidth;
   const bool Load = Instruction.Op == Operation::Load &&
-                    Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth &&
-                    !State.InputWrites.Unknown;
+                    Instruction.Semantics.MemoryWidth == kDoubleWordBitWidth;
   const bool Affine =
       (Instruction.Op == Operation::Add || Instruction.Op == Operation::Sub) &&
       Instruction.Form == OperandForm::DstImm &&
@@ -4904,6 +4979,13 @@ ContextFlow::transferInputExpression(const MedInstruction &Instruction,
       !loadOrigin(Instruction, State).unknown())
     return llvm::Error::success();
   if (Load) {
+    // Only an immutable image read can be recovered after an unknown write.
+    // An established frame address cannot later bind to the image.
+    if (State.InputWrites.Unknown && !State.Registers[Source].unknown() &&
+        llvm::all_of(State.Registers[Source].values(), [](RegisterValue Base) {
+          return Base.ValueKind == RegisterValue::Kind::StackAddress;
+        }))
+      return llvm::Error::success();
     const auto Address =
         substituteOrigins(RegisterValue{RegisterValue::Kind::StackAddress,
                                         Source + 1, Instruction.Offset},
@@ -6798,24 +6880,9 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
           return;
         }
       }
-      MedInstruction Store = Instruction;
-      Store.Form = OperandForm::StoreReg;
-      Store.Src = Store.Dst == 0 ? 1 : 0;
-      std::optional<StoredRegisterMemory> Output;
-      for (const auto &Base : possibleValues(State.Registers[Store.Dst])) {
-        MachineState Spill;
-        Spill.Registers[Store.Dst] = Base;
-        if (Stores)
-          Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, 1, 0};
-        Spill.Scratch.Values = Spills;
-        applyTransfer(Store, Spill, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!Output)
-          Output = std::move(Spill.Scratch.Values);
-        else
-          Output->meet(Spill.Scratch.Values);
-      }
-      Spills = std::move(*Output);
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       Stores ? std::optional<uint64_t>(1) : std::nullopt,
+                       Spills, Program.ExecutableImage);
     };
     UpdateSpills(State.CheckedIndex->CurrentSpills, StoresCurrent);
     UpdateSpills(State.CheckedIndex->NextSpills, StoresNext);
@@ -6926,24 +6993,10 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
         Instruction.Width == kDoubleWordBitWidth &&
         (CountCarriersBefore & registerBit(Instruction.Src));
     if (StoresCount || !State.ValidatedAccountCountSpills.empty()) {
-      MedInstruction Store = Instruction;
-      Store.Form = OperandForm::StoreReg;
-      Store.Src = Store.Dst == 0 ? 1 : 0;
-      std::optional<StoredRegisterMemory> Output;
-      for (const auto &Base : possibleValues(State.Registers[Store.Dst])) {
-        MachineState Spill;
-        Spill.Registers[Store.Dst] = Base;
-        if (StoresCount)
-          Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, 1, 0};
-        Spill.Scratch.Values = State.ValidatedAccountCountSpills;
-        applyTransfer(Store, Spill, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!Output)
-          Output = std::move(Spill.Scratch.Values);
-        else
-          Output->meet(Spill.Scratch.Values);
-      }
-      State.ValidatedAccountCountSpills = std::move(*Output);
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       StoresCount ? std::optional<uint64_t>(1) : std::nullopt,
+                       State.ValidatedAccountCountSpills,
+                       Program.ExecutableImage);
     }
   }
   const bool Copy = Instruction.Op == Operation::Mov &&
@@ -6969,24 +7022,10 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
         Instruction.Width == kDoubleWordBitWidth &&
         (State.NonzeroRegisters & registerBit(Instruction.Src));
     if (StoresNonzero || !State.NonzeroSpills.empty()) {
-      MedInstruction Store = Instruction;
-      Store.Form = OperandForm::StoreReg;
-      Store.Src = Store.Dst == 0 ? 1 : 0;
-      std::optional<StoredRegisterMemory> Output;
-      for (const auto &Base : possibleValues(State.Registers[Store.Dst])) {
-        MachineState Spill;
-        Spill.Registers[Store.Dst] = Base;
-        if (StoresNonzero)
-          Spill.Registers[Store.Src] = {RegisterValue::Kind::Constant, 1, 0};
-        Spill.Scratch.Values = State.NonzeroSpills;
-        applyTransfer(Store, Spill, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!Output)
-          Output = std::move(Spill.Scratch.Values);
-        else
-          Output->meet(Spill.Scratch.Values);
-      }
-      State.NonzeroSpills = std::move(*Output);
+      storeSpillMarker(Instruction, State.Registers[Instruction.Dst],
+                       StoresNonzero ? std::optional<uint64_t>(1)
+                                     : std::nullopt,
+                       State.NonzeroSpills, Program.ExecutableImage);
     }
   }
   const bool Positive =
@@ -7072,24 +7111,9 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
     MedInstruction Store = Instruction;
     if (Store.Form == OperandForm::StoreReg)
       Store.Src = Store.Dst == 0 ? 1 : 0;
-    std::optional<ScratchState> OriginOutput;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst]))
-      for (const auto &Origin : possibleValues(StoredOrigin)) {
-        MachineState Variant{Registers, State.OriginScratch};
-        Variant.Registers[Store.Dst] = Base;
-        if (Store.Form == OperandForm::StoreReg)
-          Variant.Registers[Store.Src] = Origin;
-        applyTransfer(Store, Variant, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues);
-        if (!OriginOutput)
-          OriginOutput = std::move(Variant.Scratch);
-        else {
-          OriginOutput->Memory.meet(Variant.Scratch.Memory);
-          OriginOutput->Values.joinValues(Variant.Scratch.Values);
-        }
-      }
-    State.OriginScratch = std::move(*OriginOutput);
-    State.OriginScratch.Memory.clear();
+    applyStoreAlternatives(Store, Registers, State.Registers[Instruction.Dst],
+                           StoredOrigin, State.OriginScratch,
+                           Program.ExecutableImage);
   } else if (Instruction.Call != CallKind::None) {
     const bool Mutates = Instruction.Call != CallKind::Syscall ||
                          !Instruction.Syscall ||
@@ -7109,7 +7133,7 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
                                     DestinationOrigin, Length.Value, Program);
     else if (Mutates)
       State.Postconditions.clear();
-    MachineState OriginMemory{Registers, State.OriginScratch};
+    MachineState OriginMemory{Registers, std::move(State.OriginScratch)};
     applyTransfer(Instruction, OriginMemory, Program.ExecutableImage,
                   ScratchLoadPolicy::ProvenValues);
     State.OriginScratch = std::move(OriginMemory.Scratch);
@@ -7245,25 +7269,10 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
              (WritesCompletedBox &&
               Prefix->writeInsideAllocation(ProvenValueSet(Cell), 0, Width));
     };
-    std::optional<ScratchState> Output;
-    for (const auto &Base : possibleValues(State.Registers[Instruction.Dst]))
-      for (const auto &Value :
-           possibleValues(State.Registers[Instruction.Src])) {
-        MachineState Variant{Registers, State.Scratch};
-        Variant.Registers[Instruction.Dst] = Base;
-        if (Instruction.Form == OperandForm::StoreReg)
-          Variant.Registers[Instruction.Src] = Value;
-        applyTransfer(Instruction, Variant, Program.ExecutableImage,
-                      ScratchLoadPolicy::ProvenValues, CertifiedDisjoint);
-        if (!Output)
-          Output = std::move(Variant.Scratch);
-        else {
-          Output->Memory.meet(Variant.Scratch.Memory);
-          Output->Values.joinValues(Variant.Scratch.Values);
-        }
-      }
-    State.Scratch = std::move(*Output);
-    State.Scratch.Memory.clear();
+    applyStoreAlternatives(Instruction, Registers,
+                           State.Registers[Instruction.Dst],
+                           State.Registers[Instruction.Src], State.Scratch,
+                           Program.ExecutableImage, CertifiedDisjoint);
 
     SeedEmptyPrefix();
     return;
@@ -7304,7 +7313,7 @@ void ContextFlow::transferValues(const MedInstruction &Instruction,
               Prefix->writeInLaterAllocation(State.Registers[1], 0,
                                              Length.Value, Cell, Width));
     };
-    MachineState Scalar{Registers, State.Scratch};
+    MachineState Scalar{Registers, std::move(State.Scratch)};
     applyTransfer(Instruction, Scalar, Program.ExecutableImage,
                   ScratchLoadPolicy::ProvenValues, CertifiedDisjoint);
     State.Scratch = std::move(Scalar.Scratch);
@@ -8090,7 +8099,10 @@ llvm::Expected<ProvenValueSet> ContextFlow::evaluateInputExpression(
       Witness.Inputs = Values;
       const auto &Instruction = *Index.find(Node.InstructionSlot);
       if (Instruction.Op == Operation::Load) {
-        if (Node.MemoryGuard) {
+        if (Node.MemoryGuard && InputMemoryGuards[*Node.MemoryGuard].Unknown) {
+          // The loaded bytes must come from the immutable program image.
+          Values = loadTypedValue(Instruction, Values, {});
+        } else if (Node.MemoryGuard) {
           const auto &Effects = InputMemoryGuards[*Node.MemoryGuard];
           const uint64_t Bytes = EntryMemory.Values.retainedByteEstimate();
           if (auto Error = retain(Bytes))
@@ -11781,7 +11793,7 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
       State.CheckedIndex =
           State.ValidatedInputCountWordIntact && State.ValidatedInputHasAccount
               ? std::move(CheckedIndexAfter)
-              : std::nullopt;
+              : CheckedCursor{};
       if (State.CheckedIndex && !State.ValidatedInputLayoutIntact) {
         State.CheckedIndex->clearCursor();
         State.CheckedIndex->clearPrefix();
@@ -12513,7 +12525,7 @@ llvm::Expected<bool> ContextFlow::callTarget(FunctionContext &Context,
     State.ValidatedAccountCountSpills = std::move(CountSpillsAfter);
   State.CheckedIndex = CountWordIntactAfter && InputHasAccountBefore
                            ? std::move(CheckedIndexAfter)
-                           : std::nullopt;
+                           : CheckedCursor{};
   if (State.CheckedIndex && !InputLayoutIntactAfter) {
     State.CheckedIndex->clearCursor();
     State.CheckedIndex->clearPrefix();
@@ -14172,6 +14184,7 @@ llvm::Expected<CallXContextReport> ContextFlow::run() {
   for (const auto &Guard : InputMemoryGuards) {
     CallXInputMemoryGuard Output;
     Output.WritesCalleeFrames = Guard.WritesFrames;
+    Output.WritesUnknownMemory = Guard.Unknown;
     for (const auto &Write : Guard.Writes) {
       CallXMemoryWrite Effect;
       Effect.Size = Write.Size;

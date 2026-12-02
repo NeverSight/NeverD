@@ -194,6 +194,7 @@ struct CallXMemoryWrite {
 /// a may-write footprint, never a claim that formal pointers cannot alias.
 struct CallXInputMemoryGuard {
   bool WritesCalleeFrames = false;
+  bool WritesUnknownMemory = false;
   std::vector<CallXMemoryWrite> Writes;
 };
 
