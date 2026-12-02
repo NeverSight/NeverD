@@ -11,14 +11,22 @@ from check_mips_elf_relink import (ABIS, MODES, STATIC_PIE_LINK_FLAGS, Profile, 
 from check_mips_relink_static_pie import execute_profile, startup_with_pc
 
 
-def build_profile(profile, tools, neverd, work, root):
+def compile_bitcode(compiler, lto, source, output, work):
+    run([*compiler, "-flto=" + lto, "-x", "c", "-", "-c", "-o", output], source=source, cwd=work)
+    with (work / output).open("rb") as stream:
+        if stream.read(4) != b"BC\xc0\xde":
+            raise ValueError(f"{output} is not LLVM bitcode")
+
+
+def build_profile(profile, tools, neverd, work, root, lto_function):
     # The final exit code checks both the bitcode callee and the three native calls.
     total = "    addu $4, $16, $2"
     start = startup_with_pc(profile).replace(total, total + "\n    bal add_nine\n    nop\n    addiu $4, $2, -9")
     run([tools.mc, "-filetype=obj", f"-triple={profile.triple}", f"-mcpu={profile.cpu}",
          f"-target-abi={profile.abi}", "-o", "start.o", "-"], source=start, cwd=work)
-    for name, updated in (("calc.o", False), ("changed.o", True)):
-        compile_arithmetic_object(tools, work, profile, name, calculator(profile, updated), pic=True)
+    if not lto_function:
+        for name, updated in (("calc.o", False), ("changed.o", True)):
+            compile_arithmetic_object(tools, work, profile, name, calculator(profile, updated), pic=True)
     (work / "base.ld").write_text("ENTRY(_start)\n")
     (work / "section.ld").write_text("ENTRY(_start)\nSECTIONS { .calc.update ALIGN(0x1000) :"
                                      " { *(.text.calc) } } INSERT AFTER .text;\n")
@@ -30,11 +38,15 @@ def build_profile(profile, tools, neverd, work, root):
     ar = tools.clang.with_name("llvm-ar" + tools.clang.suffix)
     results = {}
     for lto in ("full", "thin"):
+        if lto_function:
+            for output, adjustment in (("calc.o", 3), ("changed.o", 7)):
+                source = ('__attribute__((noinline,section(".text.calc"))) unsigned calc(unsigned x) '
+                          f'{{ return x * 2u + {adjustment}u; }} const unsigned neighbor = 12345;')
+                compile_bitcode(compiler, lto, source, "function.bc", work)
+                run([tools.lld, "-r", "-o", output, "function.bc"], cwd=work)
         for member, source in (("add.o", "unsigned add_nine(unsigned x) { return x + 9; }"),
                                ("unused.o", "extern void missing(void); void unused(void) { missing(); }")):
-            run([*compiler, "-flto=" + lto, "-x", "c", "-", "-c", "-o", member], source=source, cwd=work)
-            if not (work / member).read_bytes().startswith(b"BC\xc0\xde"):
-                raise ValueError(f"{profile.name}: {member} is not LLVM bitcode")
+            compile_bitcode(compiler, lto, source, member, work)
         (work / "library.a").unlink(missing_ok=True)
         run([ar, "rcsD", "library.a", "add.o", "unused.o"], cwd=work)
 
@@ -72,6 +84,8 @@ def main():
         command.add_argument("--root", type=Path, required=True)
     build.add_argument("--tools", type=Path, required=True)
     build.add_argument("--neverd", type=Path, required=True)
+    build.add_argument("--lto-function", action="store_true",
+                       help="Compile the selected function with LTO and retain its ld.lld -r object")
     args = parser.parse_args()
     root = args.root.resolve()
     programs = root / "programs.json"
@@ -81,7 +95,8 @@ def main():
         records = {}
         for profile in profiles:
             with tempfile.TemporaryDirectory() as tmp:
-                records[profile.name] = build_profile(profile, tools, args.neverd.absolute(), Path(tmp), root)
+                records[profile.name] = build_profile(profile, tools, args.neverd.absolute(), Path(tmp), root,
+                                                      args.lto_function)
         encode(programs, records)
     else:
         hashes = json.loads(programs.read_bytes())

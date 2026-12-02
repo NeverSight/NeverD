@@ -252,6 +252,11 @@ consume in either byte order. Their own linkers reject that bitcode when
 combined with native n32 objects.
 [n32 LTO support in the LLVM fork](https://github.com/NeverSight/llvm-project/commit/76f4fac4781bfba671631ffabcb21ccd9bd58125).
 
+When the selected function itself uses Full LTO or ThinLTO, run the fork's
+`ld.lld -r -o calc.o calc.bc` during the original build. Keep that relocatable
+ELF object and generate the replacement the same way. Use the corrected
+fork linker for this step on n32 as well.
+
 Write file-specific selectors with the same relative
 path as the object argument, for example `"../objects/unit.o"(.text.calc)`.
 Objects from different directories can share a basename. A selector such
