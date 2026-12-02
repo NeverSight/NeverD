@@ -652,22 +652,32 @@ bool NdOpEmulator::stepWithAArch64LSE2OrderedSCTLR(const LowOp &Op,
 bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
                             OrderedAlignment Alignment,
                             std::optional<AArch64ScalarCPAControl> CPAChecks) {
-  if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
-    return false;
   if (X87ContextKnown && Op.Output.isReg() &&
       ((Op.Output.Size == 10 && Op.Output.Offset >= x86reg::ST0 &&
         Op.Output.Offset <= x86reg::ST7) ||
        Op.Output.Offset == x86reg::FPU_CW ||
        Op.Output.Offset == x86reg::FPU_SW))
     return false;
+  if (Op.Opcode == NdOp::INTRINSIC) {
+    // These register-only executors validate their operands and memory tags.
+    if (Op.NumInputs && Op.Inputs[0].isConst()) {
+      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+      if (const auto *Read = riscv::counterRead(Id))
+        return executeRISCVCounter(Op, *Read);
+      if (Id == Intrinsic::RISCVHPMRead)
+        return executeRISCVHPMCounter(Op);
+      if (const auto Form = ppc::vmxBinaryForm(Id))
+        return executePowerPCVMX(Op, *Form);
+    }
+    if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
+      return false;
+  }
   // Consumer-side validation is mandatory because callers may construct a
   // LowOp directly without first running the instruction-boundary verifier.
   // Never approximate an invalid address-space tag as ordinary memory.
   if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
     return false;
   // Ordinary scalar operations can bypass the architectural-state frame.
-  // Exclude intrinsics before checking scalar state so a counter read goes
-  // directly to its reader as the scalar opcode switch grows.
   if (Op.Opcode != NdOp::INTRINSIC &&
       Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
       !MIPSReservationGranule && UnknownBits.empty()) {
@@ -676,13 +686,6 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
     default:
       break;
     }
-  }
-  // A counter read needs only its reader and destination. Keep the full
-  // architectural-state frame off this path, as for scalar arithmetic above.
-  if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs && Op.Inputs[0].isConst()) {
-    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-    if (const auto *Read = riscv::counterRead(Id))
-      return executeRISCVCounter(Op, *Read);
   }
   return stepWithState(Op, Following, Alignment, CPAChecks);
 }
@@ -1246,8 +1249,8 @@ bool NdOpEmulator::stepWithState(
           Id == Intrinsic::EVEXExpandLoad || Id == Intrinsic::AesEnc ||
           Id == Intrinsic::AesEncLast || Id == Intrinsic::AesDec ||
           Id == Intrinsic::AesDecLast || Id == Intrinsic::Pclmulqdq ||
-          isX86AtomicIntrinsic(Id) || ppc::vmxBinaryForm(Id) ||
-          Id == Intrinsic::RISCVFloating || Id == Intrinsic::RISCVFPControl)
+          isX86AtomicIntrinsic(Id) || Id == Intrinsic::RISCVFloating ||
+          Id == Intrinsic::RISCVFPControl)
         return executeIntrinsic(Op);
     }
     // Opaque intrinsic (SSE/NEON vector op, etc.): it cannot alter control

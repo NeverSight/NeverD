@@ -405,6 +405,93 @@ TEST(RISCVCounter, SamplesOncePerReadAcrossRV32Rollover) {
   }
 }
 
+TEST(RISCVCounter, HPMUsesTheSelectedPlatformSourceOncePerRead) {
+  using namespace cycle_fixture;
+  for (Arch A : {Arch::RISCV32, Arch::RISCV64}) {
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = isRISCV64(A) ? Bitness::Bits64 : Bitness::Bits32;
+    Img.RISCV.Zihpm = true;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    NdOpEmulator Emu(Img);
+    unsigned Reads = 0, Seen = 0;
+    bool Available = true;
+    constexpr uint64_t Value = 0x87654321fedcba00;
+    Emu.setRISCVHPMReader([&](unsigned Index) -> std::optional<uint64_t> {
+      ++Reads;
+      Seen = Index;
+      if (!Available)
+        return std::nullopt;
+      return Value + Index;
+    });
+    for (unsigned Index = 3; Index <= 31; ++Index) {
+      for (uint32_t Form : ReadFormBits) {
+        for (uint32_t Base : {FirstHPM, FirstHPMHigh, HPMDiscard}) {
+          const bool High = Base == FirstHPMHigh;
+          if (High && isRISCV64(A))
+            continue;
+          const uint32_t Word = (Base | Form) + ((Index - 3) << CSRBit);
+          uint8_t Code[4];
+          llvm::support::endian::write32le(Code, Word);
+          DecodedInsn Insn;
+          ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, Insn), 4);
+          std::vector<LowOp> Ops;
+          ASSERT_NO_THROW(D.liftToLow(Insn, Ops));
+          ASSERT_EQ(Ops.size(), 1u);
+          const LowOp &Op = Ops.front();
+          unsigned Before = Reads;
+          LowOp Bad = Op;
+          Bad.Inputs[1] = Op.Output;
+          EXPECT_FALSE(Emu.step(Bad));
+          Bad = Op;
+          Bad.Inputs[1].Offset += UINT64_C(1) << 32;
+          EXPECT_FALSE(Emu.step(Bad));
+          Bad = Op;
+          Bad.Inputs[1].Size = 1;
+          EXPECT_FALSE(Emu.step(Bad));
+          Bad = Op;
+          Bad.Inputs[0].Offset += UINT64_C(1) << 16;
+          EXPECT_FALSE(Emu.step(Bad));
+          Bad = Op;
+          Bad.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+          EXPECT_FALSE(Emu.step(Bad));
+          Bad = Op;
+          Bad.MemoryOrdering = NdMemoryOrdering::Acquire;
+          EXPECT_FALSE(Emu.step(Bad));
+          EXPECT_EQ(Reads, Before);
+          ASSERT_TRUE(Emu.step(Op));
+          EXPECT_EQ(Reads, Before + 1);
+          EXPECT_EQ(Seen, Index);
+          if (Base != HPMDiscard) {
+            const uint64_t Sample = Value + Index;
+            EXPECT_EQ(Emu.getRegister(integerreg::gpr(High ? 11 : 10)),
+                      High           ? Sample >> 32
+                      : isRISCV64(A) ? Sample
+                                     : uint32_t(Sample));
+          } else {
+            EXPECT_EQ(Emu.getRegister(integerreg::gpr(0)).value_or(0), 0u);
+          }
+          Available = false;
+          for (bool Strict : {false, true}) {
+            Emu.setStrictMode(Strict);
+            Emu.setRegister(integerreg::gpr(10), 9);
+            Emu.setRegister(integerreg::gpr(11), 7);
+            EXPECT_FALSE(Emu.step(Op));
+            EXPECT_EQ(Emu.getRegister(integerreg::gpr(10)), 9u);
+            EXPECT_EQ(Emu.getRegister(integerreg::gpr(11)), 7u);
+          }
+          EXPECT_EQ(Reads, Before + 3);
+          Available = true;
+          NdOpEmulator NoHPM(Img);
+          NoHPM.setRISCVCycleReader([] { return 1u; });
+          EXPECT_FALSE(NoHPM.step(Op));
+        }
+      }
+    }
+  }
+}
+
 TEST(RISCVCounter, FloatingStatusAndCountersHaveIndependentState) {
   for (Arch A : {Arch::RISCV32D, Arch::RISCV64D}) {
     BinaryImage Img;
@@ -587,6 +674,12 @@ TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
       EXPECT_FALSE(Emu.step(Malformed));
       Malformed = Ops.front();
       Malformed.MemoryOrdering = NdMemoryOrdering::Acquire;
+      EXPECT_FALSE(Emu.step(Malformed));
+      Malformed = Ops.front();
+      Malformed.MemoryAddressSpace = NdMemoryAddressSpace::X86FS;
+      EXPECT_FALSE(Emu.step(Malformed));
+      Malformed = Ops.front();
+      Malformed.NumInputs = 2;
       EXPECT_FALSE(Emu.step(Malformed));
       EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(Form.Dst)), Original);
       Emu.setRegister(integerreg::ppc::XER, 0x80000000);

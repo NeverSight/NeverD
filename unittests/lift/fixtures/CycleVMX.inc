@@ -16,15 +16,26 @@ constexpr CounterWords Counters[] = {
 };
 // Differences from CSRRS in assembled CSRRS, CSRRC, CSRRSI, CSRRCI.
 constexpr uint32_t ReadFormBits[] = {0, 0x1000, 0x4000, 0x5000};
+constexpr uint32_t FirstHPM = 0xc0302573;      // csrr a0,hpmcounter3
+constexpr uint32_t FirstHPMHigh = 0xc83025f3;  // csrr a1,hpmcounter3h
+constexpr uint32_t LastHPM = 0xc1f02573;       // csrr a0,hpmcounter31
+constexpr uint32_t LastHPMHigh = 0xc9f02673;   // csrr a2,hpmcounter31h
+constexpr uint32_t FirstHPMAgain = 0xc8302673; // csrr a2,hpmcounter3h
+constexpr unsigned CSRBit = 20;
+constexpr uint32_t HPMDiscard = 0xc0302073; // csrr zero,hpmcounter3
 constexpr uint32_t Other[] = {
-    0xc0302573, // csrr a0,hpmcounter3
     0xc0052573, // csrrs a0,cycle,a0 (attempted write)
     0xc0001573, // csrrw a0,cycle,zero (attempted write)
     0xc0005073, // csrrwi zero,cycle,0 (attempted write)
     0xc0053073, // csrrc zero,cycle,a0 (attempted write)
     0xc000e573, // csrrsi a0,cycle,1 (attempted write)
     0xc00ff073, // csrrci zero,cycle,31 (attempted write)
-    0xc0307573, // csrrci a0,hpmcounter3,0 (unmodelled counter)
+    0xc2002573, // adjacent unassigned CSR
+    0xca002573, // adjacent unassigned upper-half CSR
+    0xc0301573, // csrrw a0,hpmcounter3,zero
+    0xc1f05073, // csrrwi zero,hpmcounter31,0
+    0xc83f3573, // csrrc a0,hpmcounter3h,t5
+    0xc1f0e073, // csrrsi zero,hpmcounter31,1
 };
 constexpr uint32_t ReadFCSR = 0x00302673;    // frcsr a2
 constexpr uint32_t Retry = 0xfec59ae3;       // bne a1,a2,.-12
@@ -78,6 +89,12 @@ constexpr VectorBinary Operations[] = {
     {0x10431102, 2, 3, 2, 1, Operation::SMax},        // vmaxsb v2,v3,v2
     {0x10431142, 2, 3, 2, 2, Operation::SMax},        // vmaxsh v2,v3,v2
     {0x10431182, 2, 3, 2, 4, Operation::SMax},        // vmaxsw v2,v3,v2
+    {0x104310c0, 2, 3, 2, 8, Operation::Add},         // vaddudm v2,v3,v2
+    {0x104314c0, 2, 3, 2, 8, Operation::Sub},         // vsubudm v2,v3,v2
+    {0x104312c2, 2, 3, 2, 8, Operation::UMin},        // vminud v2,v3,v2
+    {0x104310c2, 2, 3, 2, 8, Operation::UMax},        // vmaxud v2,v3,v2
+    {0x104313c2, 2, 3, 2, 8, Operation::SMin},        // vminsd v2,v3,v2
+    {0x104311c2, 2, 3, 2, 8, Operation::SMax},        // vmaxsd v2,v3,v2
     {0x13fffa82, 31, 31, 31, 4, Operation::UMin},     // vminuw v31,v31,v31
 };
 // Expected byte for v3=0xcc and v2=0xaa. All forms write v2.
@@ -102,13 +119,9 @@ constexpr uint32_t Other[] = {
     0x10431200, // vaddubs (saturating)
     0x10431240, // vadduhs (saturating halfword)
     0x10431280, // vadduws (saturating word)
-    0x104310c0, // vaddudm (doubleword lanes)
     0x10431600, // vsububs (saturating)
     0x10431640, // vsubuhs
     0x10431680, // vsubuws
-    0x104314c0, // vsubudm (doubleword lanes)
-    0x104313c2, // vminsd (doubleword lanes)
-    0x104310c2, // vmaxud (doubleword lanes)
     0x10431584, // vnand
     0x10431544, // vorc
     0x10431684, // veqv

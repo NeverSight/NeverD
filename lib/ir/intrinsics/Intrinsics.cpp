@@ -68,6 +68,7 @@ struct CNameTable {
   C(Intrinsic::Id, "neverd_ppc_" Mnemonic);                                    \
   C(Intrinsic::RecordId, "neverd_ppc_" Mnemonic "_record");
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.def"
+#define NEVERD_RISCV_HPM(Id, Value, Name) C(Intrinsic::Id, Name);
 #define NEVERD_RISCV_COUNTER(Id, Value, Word, Kind, High, Name)                \
   C(Intrinsic::Id, "neverd_riscv_" Name);
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
@@ -178,6 +179,7 @@ struct SideEffectTable {
 #define NEVERD_INTEGER_MEMORY_INTRINSIC(Id, Value, Name)                       \
   SIDEEFFECT(Intrinsic::Id);
 #include "neverd/ir/intrinsics/IntegerMemory.def"
+#define NEVERD_RISCV_HPM(Id, ...) SIDEEFFECT(Intrinsic::Id);
 #define NEVERD_RISCV_COUNTER(Id, ...) SIDEEFFECT(Intrinsic::Id);
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
     SIDEEFFECT(Intrinsic::Syscall);

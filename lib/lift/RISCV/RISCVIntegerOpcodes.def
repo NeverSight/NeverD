@@ -28,6 +28,7 @@ NEVERD_RISCV_OPCODE(System, 0x73)
 // CSRRS, CSRRC, CSRRSI and CSRRCI differ in funct3[2] and funct3[0].
 // Match rs1/uimm = 0, the CSR address and funct3[1], regardless of rd.
 NEVERD_RISCV_OPCODE(CounterReadMask, 0xffffa07f)
+NEVERD_RISCV_OPCODE(CSRSetClearBit, 0x2)
 
 // Zbkb 1.0 register packing. PACK on RV32 and PACKW on RV64 also
 // encode Zbb ZEXT.H when rs2 is x0.

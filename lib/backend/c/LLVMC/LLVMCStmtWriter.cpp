@@ -5124,6 +5124,28 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
          << ";\n";
       return true;
     }
+    if (IA->getAsmString() == riscv::HPMReadAsm &&
+        IA->getConstraintString() == riscv::HPMReadConstraints &&
+        Call.arg_size() == 1) {
+      const auto *CSR =
+          llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(0));
+      const auto Read =
+          CSR && CSR->getType()->isIntegerTy(16)
+              ? riscv::hpmCounter(CSR->getZExtValue(), Opts.TheArch)
+              : std::nullopt;
+      if (Read) {
+        if (!IA->hasSideEffects() ||
+            !Call.getType()->isIntegerTy(
+                getTargetRegInfo(Opts.TheArch).PointerSize * 8))
+          throw std::invalid_argument(
+              "invalid RISC-V HPM counter read assembly");
+        emitIndent(Indent);
+        if (!Call.use_empty())
+          OS << Name << " = ";
+        OS << riscv::hpmSource(*Read, !Call.use_empty()) << ";\n";
+        return true;
+      }
+    }
     const riscv::CounterRead *Read = nullptr;
 #define NEVERD_RISCV_COUNTER(Id, Value, Word, Kind, High, Text)                \
   if (IA->getAsmString() == Text " $0")                                        \

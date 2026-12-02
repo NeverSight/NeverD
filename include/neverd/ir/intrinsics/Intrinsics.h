@@ -571,6 +571,7 @@ enum class Intrinsic : uint16_t {
   Id = Value, RecordId = RecordValue,
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.def"
 
+#define NEVERD_RISCV_HPM(Id, Value, Name) Id = Value,
 #define NEVERD_RISCV_COUNTER(Id, Value, ...) Id = Value,
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
 #define NEVERD_PPC_VMX(Id, Value, ...) Id = Value,
