@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  LLVM_REVISION: 3e8a1e981c575c24ceb983aa0d8157ad2b0bce05
+  LLVM_REVISION: 4b5f0952d9f5fc1b66682c1fb44a1dae4472bd1d
 jobs:
   test:
     strategy:
@@ -74,6 +74,7 @@ jobs:
               "lld/test/ELF/lto/mips-n32.ll": ("lld-inventory.json", "lld-results.xml"),
               "llvm/test/LTO/Mips/bare-n32.ll": ("inventory.json", "results.xml"),
               "llvm/test/CodeGen/Mips/o32-i64-gpr64.ll": ("inventory.json", "results.xml"),
+              "llvm/test/CodeGen/Mips/mixed-function-isa.ll": ("inventory.json", "results.xml"),
           }
           for path, (inventory, xml) in suites.items():
               assert str(Path(path)) in json.loads((evidence / inventory).read_bytes())
