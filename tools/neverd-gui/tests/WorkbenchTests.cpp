@@ -5397,6 +5397,41 @@ private slots:
     QVERIFY(!SourceDefaults::instance().fast());
   }
 
+  void theDeclarationsFoldFromTheGutterBothWays() {
+    // The includes and declarations above the definition open from the
+    // gutter's triangle on their summary, and fold back from the triangle on
+    // their first line, as a block does.
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "code-numbers.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    bench.window->disassembly()->navigate(Base + 0x140);
+    QTRY_COMPARE(bench.window->disassembly()->currentFunction(),
+                 std::optional<Address>(Base + 0x140));
+    bench.action(ActionId::ViewPseudocode)->trigger();
+    auto *view = bench.codeView(QStringLiteral("source"));
+    QVERIFY(view);
+    auto *code = view->text();
+    QTRY_VERIFY(settled(code) && code->complete());
+    QVERIFY(code->hasPrelude());
+    QVERIFY(code->preludeFolded());
+    QCOMPARE(CodeTextTestAccess::foldOf(*code, 0), QStringLiteral("prelude"));
+    QVERIFY(CodeTextTestAccess::shownLines(*code).front().contains(
+        QStringLiteral("includes and declarations")));
+    QTest::mouseClick(code->viewport(), Qt::LeftButton, {},
+                      CodeTextTestAccess::foldTriangle(*code, 0));
+    QVERIFY(!code->preludeFolded());
+    QVERIFY(CodeTextTestAccess::shownLines(*code).front().startsWith(
+        QStringLiteral("#include")));
+    QCOMPARE(CodeTextTestAccess::foldOf(*code, 0), QStringLiteral("prelude"));
+    QTest::mouseClick(code->viewport(), Qt::LeftButton, {},
+                      CodeTextTestAccess::foldTriangle(*code, 0));
+    QVERIFY(code->preludeFolded());
+    QVERIFY(CodeTextTestAccess::shownLines(*code).front().contains(
+        QStringLiteral("includes and declarations")));
+  }
+
   void fastPseudocodeGivesWayWhereItHasNoText() {
     SourceDefaults::instance().setFast(true);
     const QScopeGuard full([] { SourceDefaults::instance().setFast(false); });

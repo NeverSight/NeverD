@@ -478,7 +478,10 @@ navigate using explicit instruction mappings. C opens at the function: the inclu
 declarations before its definition fold into one line. Recognized library
 operations in C can fold into one-line summaries too. Click a summary or press
 Keypad + on it to expand it; Keypad - folds the declarations again, and the
-context menu expands or collapses either kind. Hovering a type or macro the code
+context menu expands or collapses either kind. The declarations, and an LLVM
+view's attributes and metadata, also carry the gutter's fold triangle on
+their first line, as a brace block does: a click there opens them or folds
+them back. Hovering a type or macro the code
 declares, such as an unaligned access type, shows its declaration, and
 double-clicking it goes there. Hovering the name of an import a call names
 shows its type, as Hex-Rays' hint does, without the name the code already

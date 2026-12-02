@@ -67,4 +67,7 @@ one for every window, and says what made the content, why an item fell back
 and why an input cannot have it. The profile's "Workbench chrome" section
 records NeverD's values for that toggle. The rule that a control holding a view, such as a padlock, stands at the
 end of the view's row, and that a less exact mode starts off, came the same
-night from the user's look at that window.
+night from the user's look at that window. The rule in section 1.7 that every region that folds folds back from
+the same gutter marker as the code's blocks, and its checklist item, came on
+2026-12-02 from the declarations of the pseudocode window, which opened on a
+click and had no way back with the mouse.

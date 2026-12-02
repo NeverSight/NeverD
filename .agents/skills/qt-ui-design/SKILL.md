@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.18"
+  version: "1.19"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Section 1.10: a control that holds a view on its subject, such as a padlock, stands at the end of the view's row, apart from the toggles and menus that change what the view shows; a mode whose result is less exact starts off and says its cost where it is turned on"
+  changelog: "Section 1.7: everything that folds folds back where it opened, with the same gutter marker as the code's own blocks; section 1.10: a control that holds a view stands at the end of its row, and a less exact mode starts off"
 ---
 # Qt UI Design
 
@@ -265,6 +265,7 @@ A screen looks calm when each part is only as loud as its job. It looks wrong, a
 - A divider is a hairline in the middle of its room. Its grab area may be wider than the line, but is never painted whole: a band beside a field, in the field's own gray, merges with the field.
 - Neighbors of one color merge. Check every seam for two shapes of the same color meeting.
 - Line up what adjacent panes show first: their first rows share a text line, and the rows below start level. Rows that miss each other by a few pixels read as clutter even when every control is drawn well.
+- Let everything that folds fold back where it opened. A text whose blocks show a triangle in the gutter gives the same triangle to every other region that folds (a header of declarations, a trailer of metadata), on the region's first line, folded or open. A summary that opens on a click but leaves no marker behind traps the person in the open state, with only a key or a menu to know about.
 
 **Judge on the user's screen.**
 - Render the real UI with the user's font size, scale and window size before judging spacing or wrapping. A headless platform's default font can be two points smaller than the desktop's, and everything then looks roomier than it is.
@@ -511,6 +512,7 @@ Apply section 4 constraints first if the target is embedded.
 - [ ] Conversation windows: is the window two columns parted by fill, without a title band or an idle status bar; do rows, cards and the composer step up in corner size; is there a type scale with one large line on an empty page; is the conversation one centered column that shows who spoke by position; and does the open row take a quiet fill so the accent stays on the main button?
 - [ ] Kept lists: can every project or recent entry be removed from its own menu; does the confirmation say what stays and how it comes back; and does an entry whose folder is gone stay listed with its reason, a retry and the same removal, instead of an error at every start?
 - [ ] Foreign text: is every label that shows a name, a path, a symbol or generated text in the plain format, is that checked in CI, and does a window that needs no network have an engine without one?
+- [ ] Folds: does every region that folds, not only the code's own blocks, show the gutter's triangle on its first line in both states, so a click folds back what a click opened?
 - [ ] Modes: is a mode that makes a view another way a toggle beside the view's selector, one for every window of that kind, off at start where its result is less exact; does the status line say what made the content and why an item fell back; is the toggle disabled with its reason where the input cannot have the mode; does every edit carry the kind of text it was taken from; and does a padlock or other control that holds the view stand at the row's end, apart from the toggles?
 - [ ] AI features: are latency patterns, uncertainty, and consent handled per section 3?
 ---

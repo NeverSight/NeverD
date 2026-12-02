@@ -1683,6 +1683,23 @@ void CodeText::rebuildLines(bool append) {
         lines_[block.line].block = block.id;
         lines_[block.line].blockFolded = block.folded;
       }
+  // The includes and declarations above the definition, and an LLVM view's
+  // attributes and metadata below it, fold from the gutter as a block does:
+  // a click on the triangle opens the summary and folds the open lines
+  // back, on their first line.
+  if (folding) {
+    const auto markRegion = [this](const char *id, int sourceLine) {
+      const int line = library_.displayLine(sourceLine);
+      if (line < 0 || line >= lines_.size() || !lines_[line].block.isEmpty())
+        return;
+      lines_[line].block = QString::fromLatin1(id);
+      lines_[line].blockFolded = library_.isFolded(QLatin1String(id));
+    };
+    if (hasPrelude())
+      markRegion(PreludeRegion, 0);
+    if (hasEpilogue())
+      markRegion(EpilogueRegion, epilogueLine());
+  }
   if (folding)
     for (const auto &[begin, end] : library_.foldedRanges()) {
       auto it =

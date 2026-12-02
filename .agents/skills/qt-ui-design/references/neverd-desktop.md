@@ -197,6 +197,12 @@ judge each change in the real window.
   not shift (`DockTabBar` in `Docking.cpp`). Access-key underlines appear only
   while Alt is held or a menu opened from the keyboard is showing
   (`WorkbenchStyle`), as on Windows and GNOME.
+- The code views fold the includes and declarations (`PreludeRegion`) and an
+  LLVM view's attributes and metadata (`EpilogueRegion`) from the gutter's
+  triangle on their first line, as brace blocks fold (`CodeText::rebuildLines`
+  marks them; a click goes through `setRegionFolded`). On 2026-12-02 the user
+  showed that after opening the declarations by clicking their summary there
+  was no way to fold them back with the mouse, and asked for the triangle.
 - The pseudocode window's Fast toggle (`codeFastMode`, icon `source_fast`, a
   lightning bolt in the transformation accent) sits right after the
   representation selector, and the padlock (`codeLock`) stands at the row's
