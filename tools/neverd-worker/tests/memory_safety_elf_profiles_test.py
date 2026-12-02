@@ -5,7 +5,9 @@ import argparse
 import ctypes
 import json
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import tempfile
 
 from memory_safety_scan_test import cli_report, observations, sdk_reports
@@ -71,6 +73,17 @@ def verify_arithmetic(cli, host, directory, name, temporary):
         }, (name, report)
         indexed = audit["indexed_read_output"]
         assert indexed["reads"] == 0 and indexed["verdict"] == "UNKNOWN", (name, report)
+
+    # Keep the forwarded physical FPR alive through source-call recovery.
+    # A partial lift can still write an LLVM module containing only the leaf.
+    module_path = temporary.with_suffix(".ll")
+    subprocess.run([cli, "lift", "--no-opt", image, "-o", module_path],
+                   check=True, capture_output=True, timeout=90)
+    module = module_path.read_text(encoding="utf-8")
+    assert "neverd.not-lifted" not in module, (name, module)
+    for function in ("sample", "twice"):
+        assert re.search(rf"^define [^\n]*double @{function}\(", module, re.MULTILINE), name
+    assert re.search(r"\bcall double @twice\(double ", module), name
 
     original = image.read_bytes()
     endian = "little" if name.endswith("el") else "big"
