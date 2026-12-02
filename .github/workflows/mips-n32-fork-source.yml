@@ -1,0 +1,106 @@
+name: LLVM fork n32 LTO source tests
+on:
+  push:
+    branches: [codex/verify-mips-n32-lto]
+permissions:
+  contents: read
+env:
+  LLVM_REVISION: 76f4fac4781bfba671631ffabcb21ccd9bd58125
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 210
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/llvm-project
+          ref: ${{ env.LLVM_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ninja-build clang lld
+      - if: runner.os == 'macOS'
+        run: brew install ninja
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Checkout the Windows compiler bootstrap
+        if: runner.os == 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/NeverD
+          ref: b7cb838ec8de29d3d4908e88683fdd3078084cf3
+          path: neverd-host-tools
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Select Clang compatible with the MSVC standard library
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./neverd-host-tools/scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
+
+      - name: Run the fork's MIPS qualification suite
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$LLVM_REVISION"
+          python .github/workflows/test-neverd-mips16.py
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          from xml.etree import ElementTree
+          evidence = Path("mips16-evidence")
+          expected = "lld/test/ELF/lto/mips-n32.ll"
+          assert expected in json.loads((evidence / "lld-inventory.json").read_bytes())
+          cases = [c for c in ElementTree.parse(evidence / "lld-results.xml").iter("testcase")
+                   if c.get("name", "").endswith("mips-n32.ll")]
+          assert len(cases) == 1 and all(cases[0].find(k) is None for k in ("failure", "error", "skipped"))
+          PYTHON
+      - name: Preserve the tested macOS compiler and linker
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build-mips16 --target llvm-ar clang-resource-headers --parallel 4
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib,json,subprocess,tarfile
+          root=Path.cwd()
+          build=root/'build-mips16'
+          evidence=root/'mips16-evidence'
+          names=['clang','ld.lld','llc','llvm-ar','llvm-mc','llvm-objdump','llvm-readobj','FileCheck']
+          commit=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip()
+          assert json.loads((evidence/'complete.json').read_bytes())['source']==commit
+          for name in ['clang','ld.lld']:
+              assert commit in subprocess.check_output([build/'bin'/name,'--version'],text=True)
+          resource=Path(subprocess.check_output([build/'bin/clang','-print-resource-dir'],text=True).strip())
+          assert resource.parent==build/'lib/clang' and (resource/'include/stddef.h').is_file()
+          paths=[build/'bin'/n for n in names]+sorted(x for x in (resource/'include').rglob('*') if x.is_file())
+          manifest={}
+          archive=evidence/'mac-fork-tools.tar.gz'
+          with tarfile.open(archive,'w:gz',compresslevel=1,dereference=True) as tar:
+              for path in paths:
+                  name=path.relative_to(build).as_posix()
+                  assert name not in manifest
+                  tar.add(path,arcname=name,recursive=False)
+                  with path.open('rb') as f:manifest[name]=hashlib.file_digest(f,'sha256').hexdigest()
+          with archive.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
+          (evidence/'mac-fork-tools.json').write_text(json.dumps(dict(source=commit,tree=tree,archive=digest,files=manifest),sort_keys=True)+'\n')
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: mips-source-tests-${{ runner.os }}
+          path: mips16-evidence/
+          if-no-files-found: error
