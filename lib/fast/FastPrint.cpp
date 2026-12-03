@@ -2927,10 +2927,37 @@ bool FunctionPrinter::arm(Arm Kind, uint32_t To, uint32_t Next,
 
 bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   const Block &G = Graph->Blocks[X];
-  const Arm Then = armOf(X, G.Taken, Next);
+  Arm Then = armOf(X, G.Taken, Next);
   // The other way runs into the next function when the block says so,
   // which its last statement already wrote.
-  const Arm Else = G.Next == NoBlock ? Arm::None : armOf(X, G.Next, Next);
+  Arm Else = G.Next == NoBlock ? Arm::None : armOf(X, G.Next, Next);
+  // A way that only passes blocks that write nothing, which nothing else
+  // leads to, on to where the choice goes on is no arm: control runs off
+  // the end of what is written, and the blocks passed are written by this.
+  const auto Passes = [&](uint32_t To) {
+    for (uint32_t From = X, Step = 0; Step < limits::kMaxPassedBlocks;
+         From = To, To = Forward[To], ++Step) {
+      if (To == Next)
+        return true;
+      if (Forward[To] == NoBlock || Emitted[To] || Structure->Placed[To] ||
+          Structure->OnlyFrom[To] != From || Structure->HeadsLoop[To] ||
+          !Structure->after(To).empty())
+        return false;
+    }
+    return false;
+  };
+  const auto Pass = [&](uint32_t To) {
+    for (; To != Next; To = Forward[To])
+      Emitted[To] = 1;
+  };
+  if (Then == Arm::Inline && Passes(G.Taken)) {
+    Pass(G.Taken);
+    Then = Arm::Falls;
+  }
+  if (Else == Arm::Inline && Passes(G.Next)) {
+    Pass(G.Next);
+    Else = Arm::Falls;
+  }
   auto Simple = [](Arm Kind) {
     return Kind == Arm::Continue || Kind == Arm::Break || Kind == Arm::Goto ||
            Kind == Arm::Leaves;

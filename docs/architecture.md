@@ -16038,7 +16038,10 @@ no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
 
 A block that only returns is written again wherever a jump would go to it,
 with the returned value itself where the jumping block computes it, and a
-block nothing then reaches is not written. The text leaves a function's stack
+block nothing then reaches is not written. A way out of a choice that only
+passes blocks that write nothing, which nothing else leads to, on to where
+the choice goes on is no arm: `if (c) { } else { x(); }` is written
+`if (!c) { x(); }`, and an empty `else` is not written. The text leaves a function's stack
 protector out and says so in a note: the guard stored in a frame slot where
 the function starts, the comparisons of that slot with the guard, and the
 calls that report an overwritten guard. It does so only when nothing else

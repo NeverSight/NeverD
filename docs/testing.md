@@ -16102,7 +16102,9 @@ mask of the index and a guard of the low byte of a count of bits, a table
 whose address a register keeps around a loop after another loop counts in
 that register, a jump and a read through a slot bound to a function of the
 image by its name, a jump to a callback kept across a loop, arithmetic on
-the address of a frame slot, calls and jumps to other
+the address of a frame slot, a choice whose way taken or way run into only
+passes a block that writes nothing, written with no empty arm and no block
+written again under a label, calls and jumps to other
 functions, a path that ends at a function that never returns or returns only
 through itself, a variadic function and its caller, the casts that make an
 expression exact in C, frame-slot declarations, a stack protector that is

@@ -113,6 +113,10 @@ inline constexpr unsigned kMaxUnreachedRounds = 4;
 /// returns, which the text writes in place of the jump.
 inline constexpr unsigned kMaxReturnChain = 4;
 
+/// Blocks that write nothing followed from a way out of a choice to where
+/// the choice goes on, which make that way no arm of the text.
+inline constexpr unsigned kMaxPassedBlocks = 4;
+
 /// Statements nested inside one another in the text before a block is
 /// written at the outer level under a label instead.
 inline constexpr unsigned kMaxNesting = 64;

@@ -972,6 +972,55 @@ constexpr uint8_t BoundSlotCode[] = {
     0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x2e, 0x0f,
 };
 
+// Two choices, one way of each a block that only jumps on to where the
+// choice goes on, at 0x401000:
+//
+//   emptythen: test %edi, %edi; jne 1f; call g; jmp 2f; 1: jmp 2f; 2: ret
+//   emptyelse: test %edi, %edi; jne 3f; jmp 4f; 3: call g; 4: call g; ret
+//   g:         ret
+constexpr uint8_t PassingArmCode[] = {
+    0x85, 0xff, 0x75, 0x07, 0xe8, 0x16, 0x00, 0x00, 0x00, 0xeb, 0x02,
+    0xeb, 0x00, 0xc3, 0x85, 0xff, 0x75, 0x02, 0xeb, 0x05, 0xe8, 0x06,
+    0x00, 0x00, 0x00, 0xe8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0xc3,
+};
+
+std::string decompilePassingArms() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(PassingArmCode), std::end(PassingArmCode));
+  return fasttest::decompile(
+      Image,
+      {{0x401000, "emptythen"}, {0x40100e, "emptyelse"}, {0x40101f, "g"}});
+}
+
+TEST(FastDecompile, WritesNoArmThatOnlyPassesBlocksWritingNothing) {
+  const std::string Text = decompilePassingArms();
+  EXPECT_NE(Text.find("3 functions, 0 left out"), std::string::npos) << Text;
+  // The way taken is no arm: the choice says when the other is.
+  const std::string Then = functionText(Text, "emptythen");
+  EXPECT_NE(Then.find("if ((uint32_t)rdi == 0) {\n        g();"),
+            std::string::npos)
+      << Text;
+  // The way run into is no arm either: no else is written.
+  const std::string Else = functionText(Text, "emptyelse");
+  EXPECT_NE(
+      Else.find("if ((uint32_t)rdi != 0) {\n        g();\n    }\n    g();"),
+      std::string::npos)
+      << Text;
+  for (const std::string *Function : {&Then, &Else}) {
+    EXPECT_EQ(Function->find("else {"), std::string::npos) << Text;
+    EXPECT_EQ(Function->find("{\n    }"), std::string::npos) << Text;
+    // And no block passed is written again elsewhere.
+    EXPECT_EQ(Function->find("L_"), std::string::npos) << Text;
+  }
+}
+
 std::string decompileBoundSlot() {
   BinaryImage Image;
   Image.Arch = Arch::X64;
