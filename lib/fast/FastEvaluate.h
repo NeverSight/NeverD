@@ -638,6 +638,16 @@ private:
   /// For each slot taken to hold a constant, by block: whether every path
   /// enters the block past a block that stores the constant there.
   llvm::SmallVector<std::vector<uint8_t>, 2> SlotCovered;
+  /// What a check of alignment that passed says of the stack pointer the
+  /// function started with: its residue modulo two to the power Bits, Bits
+  /// zero where nothing is known. Where the block being evaluated stands,
+  /// and by block, where each ended.
+  struct StackResidue {
+    uint8_t Bits = 0;
+    uint64_t Residue = 0;
+  };
+  StackResidue Residue;
+  std::vector<StackResidue> ResidueOut;
   /// What assumed each entry of FunctionBody::Assumed.
   enum class AssumedBy : uint8_t { StackPointer, FramePointer, Module, Given };
   std::vector<AssumedBy> AssumedWhy;

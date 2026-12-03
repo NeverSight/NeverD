@@ -417,6 +417,77 @@ TEST(FastDecompile, LeavesOutACheckOfAlignmentTheAddressPasses) {
   }
 }
 
+// An image at 0x401000 of stores to a frame that SSE wants aligned to
+// sixteen bytes, each function sub $40, %rsp first and add $40, %rsp; ret
+// last:
+//
+//   f_twice:    movaps %xmm0, (%rsp); movaps %xmm1, 16(%rsp)
+//   f_apart:    movaps %xmm0, (%rsp); movaps %xmm1, 8(%rsp)
+//   f_later:    movaps %xmm0, (%rsp); test %edi, %edi; je 1f;
+//               movaps %xmm1, 16(%rsp); 1:
+//   f_branches: test %edi, %edi; je 2f; movaps %xmm0, (%rsp); jmp 3f;
+//               2: movaps %xmm1, 16(%rsp); 3:
+//
+// and f_wide: sub $36, %rsp; movaps %xmm0, (%rsp); movaps %xmm1, 16(%rsp);
+// add $36, %rsp; ret, whose frame lies a word and a half off the others'.
+constexpr uint8_t ResidueCode[] = {
+    0x48, 0x83, 0xec, 0x28, 0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24,
+    0x10, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0x48, 0x83, 0xec, 0x28, 0x0f, 0x29,
+    0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x28, 0xc3,
+    0x48, 0x83, 0xec, 0x28, 0x0f, 0x29, 0x04, 0x24, 0x85, 0xff, 0x74, 0x05,
+    0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0x48, 0x83,
+    0xec, 0x28, 0x85, 0xff, 0x74, 0x06, 0x0f, 0x29, 0x04, 0x24, 0xeb, 0x05,
+    0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0x48, 0x83,
+    0xec, 0x24, 0x0f, 0x29, 0x04, 0x24, 0x0f, 0x29, 0x4c, 0x24, 0x10, 0x48,
+    0x83, 0xc4, 0x24, 0xc3,
+};
+
+std::string decompileResidues() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(ResidueCode), std::end(ResidueCode));
+  return fasttest::decompile(Image, {{0x401000, "f_twice"},
+                                     {0x401012, "f_apart"},
+                                     {0x401024, "f_later"},
+                                     {0x40103a, "f_branches"},
+                                     {0x401052, "f_wide"}});
+}
+
+size_t occurrences(const std::string &Text, const std::string &Part) {
+  size_t Count = 0;
+  for (size_t At = Text.find(Part); At != std::string::npos;
+       At = Text.find(Part, At + Part.size()))
+    ++Count;
+  return Count;
+}
+
+// A check of a frame address that passed says what the stack pointer the
+// function started with is modulo the alignment, on every path past it: a
+// later check of a frame address that every path reaches past it is then
+// decided by the two addresses' difference. It is nothing where the
+// difference passes, and stays where it fails, as it then must; checks on
+// two ways that neither reaches past the other each stay.
+TEST(FastDecompile, LeavesOutACheckOfAFrameAddressAnEarlierCheckDecides) {
+  const std::string Text = decompileResidues();
+  const std::string Check = "__neverd_require_aligned(";
+  EXPECT_EQ(occurrences(functionText(Text, "f_twice"), Check), 1u)
+      << functionText(Text, "f_twice");
+  EXPECT_EQ(occurrences(functionText(Text, "f_apart"), Check), 2u)
+      << functionText(Text, "f_apart");
+  EXPECT_EQ(occurrences(functionText(Text, "f_later"), Check), 1u)
+      << functionText(Text, "f_later");
+  EXPECT_EQ(occurrences(functionText(Text, "f_branches"), Check), 2u)
+      << functionText(Text, "f_branches");
+  EXPECT_EQ(occurrences(functionText(Text, "f_wide"), Check), 1u)
+      << functionText(Text, "f_wide");
+}
+
 TEST(FastDecompile, EndsAPathAtACallThatNeverReturns) {
   const std::string Text = decompile(fixtureImage());
   // die only traps, so it never returns, and the caller's path through it

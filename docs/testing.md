@@ -16099,7 +16099,11 @@ what a callee may return as passed or only through itself, or a value too
 large for the byte the caller keeps of it, a check of alignment left out for
 an address of the image and one sixteen times an index past it, and kept for
 an address of the image that fails it, a pointer, four times an index past
-an address, a frame address and an address in a segment, jump tables whose guards lie
+an address, a frame address and an address in a segment, a check of a frame
+address left out where an earlier check that every path passes decides it,
+in the same block, in a block it reaches and on a frame half a word off, and
+kept where it decides that it fails or where two ways each check, jump
+tables whose guards lie
 on several ways in, as the larger of two bounds, an equality of a choice, a
 clamp and a test that rules out the top value bound them, past a check of the
 index against a length, a mask too wide for a table and a loop that leaves
