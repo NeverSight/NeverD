@@ -409,6 +409,7 @@ TEST(FastMIPS, ReadsFPXXCodeAsItsEvenRegistersMeanUnderEitherMode) {
 //   negated: neg.d $f0, $f12
 //   branchy: c.lt.d $f12, $f13; bc1t 1f; mov.d $f0, $f12;
 //            add.d $f0, $f12, $f13; 1:
+//   unknown: mtc1 $a0, $f0; sdc1 $f0, 0($a1)
 //
 // each then jr $ra; nop.
 constexpr uint8_t FloatingCode[] = {
@@ -423,6 +424,8 @@ constexpr uint8_t FloatingCode[] = {
     0x07, 0x60, 0x20, 0x46, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
     0x3c, 0x60, 0x2d, 0x46, 0x02, 0x00, 0x01, 0x45, 0x06, 0x60, 0x20, 0x46,
     0x00, 0x60, 0x2d, 0x46, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x84, 0x44, 0x00, 0x00, 0xa0, 0xf4, 0x08, 0x00, 0xe0, 0x03,
+    0x00, 0x00, 0x00, 0x00,
 };
 
 std::string decompileFloating() {
@@ -445,12 +448,13 @@ std::string decompileFloating() {
                                      {0x401040, "widened"},
                                      {0x401050, "sensed"},
                                      {0x401060, "negated"},
-                                     {0x40106c, "branchy"}});
+                                     {0x40106c, "branchy"},
+                                     {0x401084, "unknown"}});
 }
 
 TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
   const std::string Text = decompileFloating();
-  EXPECT_NE(Text.find("8 functions, 0 left out"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("9 functions, 0 left out"), std::string::npos) << Text;
   const auto Has = [&](const char *Function, const char *Line) {
     EXPECT_NE(functionText(Text, Function).find(Line), std::string::npos)
         << Function << " lacks " << Line << "\n"
@@ -471,6 +475,15 @@ TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
   Has("branchy", "__neverd_mips_fp_c_lt_d(0, w12_0, w13_0);");
   Has("branchy", "return __builtin_bit_cast(double, w12_0) + "
                  "__builtin_bit_cast(double, w13_0);");
+  // A word written to a floating register leaves its upper half
+  // unpredictable: said where something reads it, and nowhere else.
+  for (const char *Function : {"whole", "widened"})
+    EXPECT_EQ(functionText(Text, Function).find("__neverd_mips_unpredictable"),
+              std::string::npos)
+        << Function << "\n"
+        << Text;
+  Has("unknown", "uint64_t u1 = __neverd_mips_unpredictable();");
+  Has("unknown", "(uint64_t)(uint32_t)u1 << 32 | (uint32_t)a0;");
 }
 
 // n64 floating code of Release 6 at 0x401000, little-endian:

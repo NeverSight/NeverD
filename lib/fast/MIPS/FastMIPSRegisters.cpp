@@ -56,6 +56,11 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
       "The trap of a memory access whose address is not aligned is left "
       "out, and so is\n// the check that the operands of a 32-bit operation "
       "are words widened with their\n// sign.";
+  // A word written to a floating register of eight bytes leaves the rest
+  // of it unpredictable, which a later write of that half often replaces.
+  Model.OnlyGivesValue = [](uint64_t Which) {
+    return static_cast<Intrinsic>(Which) == Intrinsic::MIPSUnpredictable;
+  };
   // The result registers are v0 and v1.
   Model.TemporaryPrefix = "u";
   // Code that may be loaded anywhere takes every address it needs from

@@ -3543,6 +3543,23 @@ void FunctionPrinter::findSaves() {
     }
   }
   Used[NoValue] = 0;
+  // An intrinsic that only gives a value says nothing where nothing reads
+  // a result of it.
+  if (Registers.OnlyGivesValue) {
+    const auto GivesOnlyValue = [&](uint32_t I) {
+      const Statement &S = Body->Statements[I];
+      return S.Kind == StatementKind::Intrinsic &&
+             Registers.OnlyGivesValue(S.Target);
+    };
+    for (uint32_t I = 0; I < Body->Statements.size(); ++I)
+      if (GivesOnlyValue(I))
+        Saves[I] = 1;
+    for (Value V = 1; V < Nodes; ++V)
+      if (const ValueNode &N = Values.node(V);
+          Used[V] && N.Kind == ValueKind::Result &&
+          N.A < Body->Statements.size() && GivesOnlyValue(N.A))
+        Saves[N.A] = 0;
+  }
   // A slot that is read for anything, or overlaps another slot written or
   // read, holds more than a saved register. Exact names an access of the
   // slot's own bytes, all of them, that is no such use: the save itself, or

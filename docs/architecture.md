@@ -15605,7 +15605,11 @@ loader only moves with the image. Every memory access traps on an address
 that is not aligned, and every 32-bit operation of 64-bit code wants words
 widened with their sign; the lifter writes those checks at each instruction,
 and the text leaves them out and says so once in its heading, as a model's
-`LeavesOutCheck` and `LeftOutNote` tell it. And the result registers are
+`LeavesOutCheck` and `LeftOutNote` tell it. A word written to a floating
+register leaves the rest of it unpredictable, which a later write of that
+half often replaces: the value is an intrinsic that only gives a value, as
+a model's `OnlyGivesValue` tells, and the text leaves out a statement of one
+whose results nothing reads. And the result registers are
 `v0` and `v1`, so the text's own variables are `u1`, `u2` and on. A transfer
 carries the instruction after it along: the decoder gives both as one unit,
 lifted in the order they run, and the walk keeps where the second starts. A

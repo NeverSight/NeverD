@@ -383,7 +383,9 @@ private:
   std::vector<uint8_t> FallenInto;
   std::vector<uint8_t> Dead;
   std::vector<uint8_t> Touches;
-  /// By statement: nonzero for a store that only saves a register.
+  /// By statement: nonzero for one the text leaves out, a store that only
+  /// saves a register or an intrinsic that only gives a value nothing
+  /// reads.
   std::vector<uint8_t> Saves;
   std::vector<uint8_t> Used;
   std::string CastText;

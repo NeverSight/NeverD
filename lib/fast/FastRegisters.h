@@ -169,6 +169,11 @@ struct RegisterModel {
   /// where the text writes every check.
   bool (*LeavesOutCheck)(uint64_t Intrinsic) = nullptr;
   const char *LeftOutNote = nullptr;
+  /// Says of a lifter intrinsic, by its number, that it only gives a
+  /// value and has no effect of its own, as a value the architecture
+  /// leaves unpredictable: the text leaves out a statement of one whose
+  /// results nothing reads. Null where the architecture has none.
+  bool (*OnlyGivesValue)(uint64_t Intrinsic) = nullptr;
   /// What the names of the text's own variables start with, before their
   /// number: a letter no register of the machine is named with a number
   /// after.

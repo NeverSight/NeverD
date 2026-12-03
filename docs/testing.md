@@ -16173,7 +16173,9 @@ the same: an addition, a multiply-add of Release 2 with its product rounded
 first, a conversion to a word toward zero, one to a long to the nearest
 even, and one from a word, while an addition of a function that reads FCSR,
 a negation of Release 2 and a comparison stay intrinsics, and a branch on
-the comparison reads only the condition codes; and Release 6's fused
+the comparison reads only the condition codes; the unpredictable upper half
+a word leaves in a floating register is said where a store reads it, and
+nowhere else; and Release 6's fused
 multiply-adds, beside its comparisons, which take the integer formats and
 stay intrinsics. `FastX86Tests.cpp` also covers code of 32-bit x86 that returns values of two
 registers: a callee whose result a caller keeps whole, given by the call as
