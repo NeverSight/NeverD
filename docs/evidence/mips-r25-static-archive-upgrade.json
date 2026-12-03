@@ -43,7 +43,13 @@
     "successful_updates": 324,
     "expected_abi_refusals": 324,
     "executions": 486,
-    "runtime_sha256": "edcf0303c09ebd6079eebddbc5f6276f187e07d4132de02ca583d171f5616f2b"
+    "runtime_sha256": "edcf0303c09ebd6079eebddbc5f6276f187e07d4132de02ca583d171f5616f2b",
+    "same_version_default_control": {
+      "classic_profiles": 18,
+      "identical_original_and_updated_ELFs_against_previous_fixture": 54,
+      "expected_abi_refusals_per_fixture_revision": 36,
+      "record_sha256": "c4e00c720031f521ec03dd2aba815d3f624fe6e1ceadf9876bb69c80978572f9"
+    }
   },
   "glibc": {
     "distribution_version": "Ubuntu 2.39-0ubuntu8cross2",
@@ -66,7 +72,116 @@
     "calls": "Every original and both updates call ffs from the selected PIC archive member. Each checks ffs(8) == 4 and ffs(calc()) == 1 before returning calc().",
     "independent_links": 36,
     "executions": 54,
-    "runtime_sha256": "9a3c5225601b387b07a531c03f8e98b789d6f4c88433a1710a92dccf9640d733"
+    "runtime_sha256": "9a3c5225601b387b07a531c03f8e98b789d6f4c88433a1710a92dccf9640d733",
+    "successive_member_selection": {
+      "profiles": 18,
+      "archive_encodings": [
+        "native",
+        "Full LTO",
+        "ThinLTO"
+      ],
+      "patched_outputs_equal_to_independent_link": 126,
+      "rejected_updates_preserving_contents_and_permissions": 54,
+      "linux_user_executions": 144,
+      "startup_source": "extern int abs(int), calc(void);\nextern __attribute__((noreturn)) void finish(int);\nvolatile int pick_second, negative = -41;\n__attribute__((noreturn,section(\".text.start\"))) void _start(void) {\n  if (abs(negative) != 41) finish(119);\n  finish(calc());\n}\n",
+      "function_source": "extern int regular_path(int), EXTRA(int);\n__attribute__((noinline,section(\".text.calc\"))) int calc(void) {\n  return regular_path(WHICH) + EXTRA(ARG);\n}\n",
+      "definitions": {
+        "original": [
+          "abs",
+          0,
+          -1
+        ],
+        "firstabs": [
+          "abs",
+          1,
+          -3
+        ],
+        "firstffs": [
+          "ffs",
+          1,
+          8
+        ],
+        "nextabs": [
+          "abs",
+          1,
+          -4
+        ],
+        "nextffs": [
+          "ffs",
+          1,
+          16
+        ]
+      },
+      "compile": "Compile the startup and original with r25. Use the candidate for both replacement rounds. Compile with the fixture target flags and -fno-builtin.",
+      "link_order": [
+        "start.o",
+        "finish.o",
+        "retained.a",
+        "selected function object",
+        "libc.a"
+      ],
+      "layouts": {
+        "original": "ENTRY(_start)",
+        "first_section": "ENTRY(_start)\nSECTIONS { .calc.one ALIGN(0x1000) : { *(.text.calc) } } INSERT AFTER .text;",
+        "second_section": "ENTRY(_start)\nSECTIONS { .calc.two ALIGN(0x4000) : { *(.text.calc) } } INSERT AFTER .text;"
+      },
+      "stages": {
+        "original": {
+          "exit": 42,
+          "ffs_selected": false
+        },
+        "S": {
+          "exit": 77,
+          "ffs_selected": true
+        },
+        "I": {
+          "exit": 76,
+          "ffs_selected": false
+        },
+        "SS_keep": {
+          "exit": 78,
+          "ffs_selected": true
+        },
+        "SS_drop": {
+          "exit": 77,
+          "ffs_selected": false
+        },
+        "SI_keep": {
+          "exit": 78,
+          "ffs_selected": true
+        },
+        "IS_add": {
+          "exit": 78,
+          "ffs_selected": true
+        },
+        "II_keep": {
+          "exit": 77,
+          "ffs_selected": false
+        }
+      },
+      "stage_key": "S places the update in a separate section. I keeps the original function range. Suffixes describe the selection of ffs in the updated link.",
+      "refusals": [
+        {
+          "stage": "II_add",
+          "reason": "relink changed the entry or load layout",
+          "profiles": 18
+        },
+        {
+          "stage": "I_add",
+          "reason": "relink changed the entry or load layout",
+          "profiles": 18
+        },
+        {
+          "stage": "SI_drop",
+          "reason": "relink changed other loaded bytes",
+          "profiles": 18
+        }
+      ],
+      "refusal_invariant": "The independent links kept the address, size and section of calc. They changed the load layout or loaded bytes outside calc.",
+      "products_sha256": "1725e88bb5e8b3ebc917847fc87c0e0d0fe7242fe00b84e0cd3ecd655640f3a1",
+      "runtime_sha256": "b01d6943ce103b19a171c7550480b8522fa933c0f7b193b156ca4d05db8e15a3",
+      "case_manifest_sha256": "18bca4c3442ba2b2bb2bb711f06546c41d142b6ade4a9f811ea6b56d747f117f"
+    }
   },
   "packages": {
     "n32-be": {

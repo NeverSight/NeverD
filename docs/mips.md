@@ -284,6 +284,14 @@ archives, selecting `ffs.o` introduced an executable-stack requirement and
 both modes rejected the update. Each retained musl archive was built from
 source with r25. Its selected `ffs.lo` ran with a non-executable stack in
 every original and update.
+
+A second run started with only `abs` selected from each musl archive.
+A section update could introduce `ffs`, then either mode could update the
+function while keeping `ffs`. A subsequent section update could also remove
+it. Inplace updates that introduced or removed the member were rejected
+even when the function kept its address, size and section. The independent
+links changed the load layout or bytes outside the function. All four
+two-update mode orders ran on Linux.
 [Archive identities and execution records](evidence/mips-r25-static-archive-upgrade.json).
 
 The integer fixture also replaces a MIPS16 function in both byte orders of
