@@ -2798,7 +2798,7 @@ FunctionPrinter::Arm FunctionPrinter::armOf(uint32_t From, uint32_t To,
 uint32_t FunctionPrinter::returnAt(uint32_t Id) const {
   // Through the blocks that write nothing, as far as a block that only
   // returns.
-  for (unsigned Step = 0; Step < limits::kMaxGuardChain; ++Step) {
+  for (unsigned Step = 0; Step < limits::kMaxReturnChain; ++Step) {
     if (onlyReturns(Id))
       return Id;
     Id = Forward[Id];

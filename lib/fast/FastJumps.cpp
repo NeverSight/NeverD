@@ -20,6 +20,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
@@ -63,6 +64,37 @@ private:
   std::optional<uint64_t> boundByForm(Value V, unsigned Depth);
   /// The bound on \p Index that \p Condition holding, or failing, gives.
   std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index);
+  /// A branch on the way to a jump table, and whether its condition holds
+  /// on that way.
+  struct Guard {
+    Value Condition;
+    bool Holds;
+  };
+  /// Whether \p Test is understood as a guard of \p Index: it bounds it,
+  /// tightening \p Best, rules out one value, adding it to \p Excluded, or
+  /// bounds nothing, as a test of equality or one of order between two
+  /// values neither of which is a number. A test of order against a number
+  /// not read is not: it might be the tighter bound.
+  bool readGuard(const Guard &Test, Value Index, std::optional<uint64_t> &Best,
+                 llvm::SmallVectorImpl<uint64_t> &Excluded);
+  /// A block on the way back from a jump table, and its index there.
+  struct Passed {
+    uint32_t Block;
+    Value Index;
+    bool operator==(const Passed &Other) const {
+      return Block == Other.Block && Index == Other.Index;
+    }
+  };
+  /// The bound the guards on every way into \p Block give \p Index, a value
+  /// of the block: the largest any of them lets through. \p Pending are the
+  /// tests of the index not read yet, \p Best and \p Excluded what those
+  /// read so far give, \p Path the blocks gone back through to this one.
+  std::optional<uint64_t> guardsBack(Value Index, uint32_t Block,
+                                     llvm::SmallVector<Guard, 4> Pending,
+                                     std::optional<uint64_t> Best,
+                                     llvm::SmallVector<uint64_t, 4> Excluded,
+                                     llvm::SmallVectorImpl<Passed> &Path,
+                                     unsigned &Budget);
   /// The registers, reads and results \p V is computed from.
   void leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves, unsigned Depth);
   /// The \p Bytes of a table's entry at \p At that is an offset, read from
@@ -202,6 +234,22 @@ std::optional<uint64_t> Resolver::boundByForm(Value V, unsigned Depth) {
       return Mask;
   if (N.Opcode == NdOp::INT_ZEXT)
     return boundByForm(N.A, Depth + 1);
+  // A choice is no larger than the larger value it chooses from, each as
+  // it is where it is chosen: a clamp to the last case makes it so.
+  if (N.Opcode == NdOp::SELECT && N.B != NoValue && N.C != NoValue) {
+    const auto Either = [&](Value Arm, bool Chosen) {
+      if (const std::optional<uint64_t> Bits = Values.asConstant(Arm))
+        return Bits;
+      if (const std::optional<uint64_t> Bound = boundFrom(N.A, Chosen, Arm))
+        return Bound;
+      return boundByForm(Arm, Depth + 1);
+    };
+    const std::optional<uint64_t> First = Either(N.B, true);
+    const std::optional<uint64_t> Second =
+        First ? Either(N.C, false) : std::nullopt;
+    if (First && Second)
+      return std::max(*First, *Second);
+  }
   return std::nullopt;
 }
 
@@ -318,49 +366,150 @@ std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
   const std::optional<uint64_t> ByForm = boundByForm(Index, 0);
   if (ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
     return ByForm;
-  // Guards on the only way into the block. Each branch passed on the way
-  // back either bounds the index, or tests something the index does not
-  // come from, or is carried further back until the block before shows
-  // which: a test of the index that is not understood might be the tighter
-  // one, and a table read past its end names code that is not its cases.
-  struct Guard {
-    Value Condition;
-    bool Holds;
+  unsigned Budget = fast::limits::kMaxGuardSteps;
+  llvm::SmallVector<Passed, 8> Path;
+  return guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
+}
+
+bool Resolver::readGuard(const Guard &Test, Value Index,
+                         std::optional<uint64_t> &Best,
+                         llvm::SmallVectorImpl<uint64_t> &Excluded) {
+  const auto Tighten = [&](std::optional<uint64_t> Bound) {
+    if (Bound)
+      Best = Best ? std::min(*Best, *Bound) : *Bound;
+    return Bound.has_value();
   };
-  llvm::SmallVector<Guard, 4> Pending, Still;
-  llvm::SmallVector<Value, 8> Leaves, Tested;
-  std::optional<uint64_t> Best = ByForm;
-  for (unsigned Step = 0; Step < fast::limits::kMaxGuardChain; ++Step) {
-    const fast::Block &G = Graph.Blocks[Block];
-    if (G.PredCount != 1)
+  if (Tighten(boundFrom(Test.Condition, Test.Holds, Index)))
+    return true;
+  const ValueNode &C = Values.node(Test.Condition);
+  if (C.Kind != ValueKind::Operation)
+    return false;
+  // A test of order between values neither of which is a number, as a
+  // check of an index against a length: a table's bound is a number.
+  if (C.Opcode == NdOp::INT_LESS || C.Opcode == NdOp::INT_LESSEQUAL ||
+      C.Opcode == NdOp::INT_SLESS || C.Opcode == NdOp::INT_SLESSEQUAL)
+    return !Values.asConstant(C.A) && !Values.asConstant(C.B);
+  if (C.Opcode != NdOp::INT_EQUAL && C.Opcode != NdOp::INT_NOTEQUAL)
+    return false;
+  // Equality and its opposite: compilers bound a table's index by order,
+  // so neither is the tighter bound where it does not bound the index.
+  const bool Equal = (C.Opcode == NdOp::INT_EQUAL) == Test.Holds;
+  Value Side = C.A;
+  std::optional<uint64_t> K = Values.asConstant(C.B);
+  if (!K && (K = Values.asConstant(C.A)))
+    Side = C.B;
+  if (!K)
+    return true;
+  const unsigned Bytes = Values.node(Side).Size;
+  const uint64_t Mask =
+      Bytes >= 8 ? ~uint64_t(0) : (uint64_t(1) << (Bytes * 8)) - 1;
+  // What bounds Value at Most, read as a test of order.
+  const auto AtMost = [&](Value V, uint64_t Most) {
+    return boundFrom(Values.operation(NdOp::INT_LESSEQUAL, 1, V,
+                                      Values.constant(Most & Mask, Bytes)),
+                     true, Index);
+  };
+  if (!Equal) {
+    // A value the index is not.
+    if (const ValueNode &S = Values.node(Side);
+        S.Kind != ValueKind::Operation || S.Opcode != NdOp::INT_AND)
+      if (AtMost(Side, *K) == std::optional<uint64_t>(*K))
+        Excluded.push_back(*K);
+    return true;
+  }
+  if (Tighten(AtMost(Side, *K)))
+    return true;
+  const ValueNode &S = Values.node(Side);
+  if (S.Kind != ValueKind::Operation)
+    return true;
+  // Bits a mask keeps all clear: the value is no larger than the rest.
+  if (S.Opcode == NdOp::INT_AND && *K == 0)
+    if (const std::optional<uint64_t> Kept = Values.asConstant(S.B)) {
+      Tighten(AtMost(S.A, ~*Kept));
+      return true;
+    }
+  // A choice equal to K: either way it chose, as that way bounds the index.
+  if (S.Opcode == NdOp::SELECT && S.B != NoValue && S.C != NoValue) {
+    std::optional<uint64_t> Largest;
+    for (const bool Chosen : {true, false}) {
+      const Value Arm = Chosen ? S.B : S.C;
+      std::optional<uint64_t> Bound;
+      if (const std::optional<uint64_t> Bits = Values.asConstant(Arm)) {
+        // That way gives K only where it chooses K, which its condition
+        // then bounds.
+        if ((*Bits & Mask) != (*K & Mask))
+          continue;
+        Bound = boundFrom(S.A, Chosen, Index);
+      } else {
+        Bound = AtMost(Arm, *K);
+        // The index moved by a constant, equal to K.
+        const ValueNode &M = Values.node(Arm);
+        if (!Bound && M.Kind == ValueKind::Operation &&
+            (M.Opcode == NdOp::INT_ADD || M.Opcode == NdOp::INT_SUB))
+          if (const std::optional<uint64_t> By = Values.asConstant(M.B))
+            Bound =
+                AtMost(M.A, M.Opcode == NdOp::INT_ADD ? *K - *By : *K + *By);
+      }
+      if (!Bound)
+        return true;
+      Largest = Largest ? std::max(*Largest, *Bound) : *Bound;
+    }
+    Tighten(Largest);
+  }
+  return true;
+}
+
+std::optional<uint64_t> Resolver::guardsBack(
+    Value Index, uint32_t Block, llvm::SmallVector<Guard, 4> Pending,
+    std::optional<uint64_t> Best, llvm::SmallVector<uint64_t, 4> Excluded,
+    llvm::SmallVectorImpl<Passed> &Path, unsigned &Budget) {
+  // Each branch passed on the way back either bounds the index, or tests
+  // something the index does not come from, or is carried further back
+  // until the block before shows which: a test of the index that is not
+  // understood might be the tighter one, and a table read past its end
+  // names code that is not its cases. Every way into a block that several
+  // lead to must bound it, and a bound too large for a table is none.
+  const fast::Block &G = Graph.Blocks[Block];
+  if (G.PredCount == 0 || Path.size() >= fast::limits::kMaxGuardChain)
+    return std::nullopt;
+  Path.push_back({Block, Index});
+  const auto Leave = llvm::make_scope_exit([&] { Path.pop_back(); });
+  std::optional<uint64_t> Largest;
+  for (uint32_t K = 0; K < G.PredCount; ++K) {
+    if (Budget == 0)
       return std::nullopt;
-    const uint32_t Pred = Graph.Preds[G.FirstPred];
+    --Budget;
+    const uint32_t Pred = Graph.Preds[G.FirstPred + K];
     const BlockBody &P = Body.Blocks[Pred];
     if (!P.Evaluated || Pred == Block)
       return std::nullopt;
     Memo.clear();
-    Index = pullBack(Index, Block, Pred, 0);
-    if (Index == NoValue)
+    const Value Back = pullBack(Index, Block, Pred, 0);
+    if (Back == NoValue)
       return std::nullopt;
-    for (Guard &Carried : Pending)
+    // A way that comes back around a loop to a block already passed, with
+    // the index the same there, lets through no more than that block's
+    // other ways do: it adds nothing.
+    if (llvm::is_contained(Path, Passed{Pred, Back}))
+      continue;
+    llvm::SmallVector<Guard, 4> Tests(Pending.begin(), Pending.end());
+    for (Guard &Carried : Tests)
       if ((Carried.Condition = pullBack(Carried.Condition, Block, Pred, 0)) ==
           NoValue)
         return std::nullopt;
     const llvm::ArrayRef<Statement> Statements = Body.statements(P);
     if (!Statements.empty() && Statements.back().Kind == StatementKind::Branch)
-      Pending.push_back(
-          {Statements.back().A, Graph.Blocks[Pred].Taken == Block});
-    if (const std::optional<uint64_t> Bound = boundByForm(Index, 0))
-      Best = Best ? std::min(*Best, *Bound) : *Bound;
-    Leaves.clear();
-    leavesOf(Index, Leaves, 0);
-    Still.clear();
-    for (const Guard &Test : Pending) {
-      if (const std::optional<uint64_t> Bound =
-              boundFrom(Test.Condition, Test.Holds, Index)) {
-        Best = Best ? std::min(*Best, *Bound) : *Bound;
+      Tests.push_back({Statements.back().A, Graph.Blocks[Pred].Taken == Block});
+    std::optional<uint64_t> Bound = Best;
+    llvm::SmallVector<uint64_t, 4> Ruled(Excluded.begin(), Excluded.end());
+    if (const std::optional<uint64_t> ByForm = boundByForm(Back, 0))
+      Bound = Bound ? std::min(*Bound, *ByForm) : *ByForm;
+    llvm::SmallVector<Value, 8> Leaves, Tested;
+    leavesOf(Back, Leaves, 0);
+    llvm::SmallVector<Guard, 4> Still;
+    for (const Guard &Test : Tests) {
+      if (readGuard(Test, Back, Bound, Ruled))
         continue;
-      }
       Tested.clear();
       leavesOf(Test.Condition, Tested, 0);
       if (llvm::any_of(Tested, [&](Value Leaf) {
@@ -368,12 +517,18 @@ std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
           }))
         Still.push_back(Test);
     }
-    if (Best && Still.empty())
-      return Best;
-    Pending.assign(Still.begin(), Still.end());
-    Block = Pred;
+    if (!Bound || *Bound >= fast::limits::kMaxJumpTableEntries ||
+        !Still.empty())
+      Bound = guardsBack(Back, Pred, Still, Bound, Ruled, Path, Budget);
+    if (!Bound)
+      return std::nullopt;
+    // Values ruled out at the top of the bound lower it.
+    while (*Bound && llvm::is_contained(Ruled, *Bound))
+      --*Bound;
+    Largest = Largest ? std::max(*Largest, *Bound) : *Bound;
   }
-  return std::nullopt;
+  // Every way came back around a loop: none lets a value through.
+  return Largest ? Largest : std::optional<uint64_t>(0);
 }
 
 bool Resolver::scalesIndex(Value V, unsigned Depth) {
@@ -412,7 +567,7 @@ std::optional<uint64_t> Resolver::offsetEntry(va_t At, unsigned Bytes) const {
 }
 
 bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
-  if (Depth > fast::limits::kMaxGuardChain)
+  if (Depth > fast::limits::kMaxCalleePointerChain)
     return false;
   const ValueNode N = Values.node(V);
   switch (N.Kind) {

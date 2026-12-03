@@ -43,9 +43,17 @@ inline constexpr size_t kMaxTableEntryReadWork = size_t{1} << 16;
 /// address below it are the same wherever its image is loaded.
 inline constexpr unsigned kImageAlignmentBits = 12;
 
-/// Blocks, each the only predecessor of the next, searched backwards from a
-/// jump table for the guard that bounds its index.
-inline constexpr unsigned kMaxGuardChain = 4;
+/// Blocks searched backwards along one way into a jump table for the guard
+/// that bounds its index.
+inline constexpr unsigned kMaxGuardChain = 8;
+
+/// Steps back over all the ways into a jump table together, where the
+/// search follows each way into a block several lead to.
+inline constexpr unsigned kMaxGuardSteps = 64;
+
+/// Blocks searched backwards through every way into them for where a
+/// computed jump's destination was loaded, to find it is another function.
+inline constexpr unsigned kMaxCalleePointerChain = 4;
 
 /// Operations nested in a jump's destination or index that the search for
 /// a guard looks through.
@@ -100,6 +108,10 @@ inline constexpr unsigned kMaxRelationDepth = 4;
 /// Walks of a function's blocks spent finding the ones nothing reaches
 /// once blocks that only return are written where they are jumped to.
 inline constexpr unsigned kMaxUnreachedRounds = 4;
+
+/// Blocks that write nothing followed from a jump to a block that only
+/// returns, which the text writes in place of the jump.
+inline constexpr unsigned kMaxReturnChain = 4;
 
 /// Statements nested inside one another in the text before a block is
 /// written at the outer level under a label instead.

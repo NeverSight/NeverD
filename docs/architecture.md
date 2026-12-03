@@ -15934,9 +15934,25 @@ The route refuses instead of guessing. A function with an instruction that
 does not decode or lift, with x87 code whose register stack does not agree,
 or with a computed jump it cannot resolve is named in the output with the
 reason and left out; the other
-functions are still written. A jump table is read only as far as a guard on a
-single-predecessor chain bounds its index, and only from memory that is
-read-only after relocation. The guard may test the index itself, the value it
+functions are still written. A jump table is read only as far as the guards
+on every way into its block bound its index, to the largest bound any way
+lets through, and only from memory that is read-only after relocation. The
+search goes back along each way, through blocks several ways lead to, for at
+most `kMaxGuardChain` blocks along one way and `kMaxGuardSteps` steps in all;
+a way that reaches the function's entry or a limit unbounded leaves the table
+unread, and a bound too large for a table, as a mask of a register's low word
+gives, is none. A way that comes back around a loop to a block it passed
+with the index the same there lets through no more than that block's other
+ways, and adds nothing. A test of the index that is not understood is carried back until the
+block before shows what it tests, since it might be the tighter bound. A test
+of equality bounds the index where its side is the index, the index moved by
+a number, a choice whose arms the index or its condition bounds, as Rust
+matches an enum with a niche, or the bits a mask clears; one that bounds
+nothing is passed over, and so is a test of order between two values neither
+of which is a number, as a check of the index against a length. A test that
+the index is not a value lowers a bound that ends at that value, and an
+index chosen between itself and a number, as a clamp to the last case, is
+bounded by both arms where each is chosen. The guard may test the index itself, the value it
 widens with zeros, the value it widens with its sign where the bound leaves
 the sign clear, a wider value whose low bytes it is, or whose low bits a mask
 of them keeps, where the bound fits in them, or the index's own low bytes
