@@ -97,6 +97,9 @@ struct Statement {
   bool PushesNextAddress = false;
   /// A call that does not come back.
   bool NeverReturns = false;
+  /// A call: an instruction of the function reads an integer result it
+  /// returns.
+  bool ResultRead = false;
   /// Whether running it changes memory, which ends its memory order.
   bool ChangesMemory = false;
   /// For a statement with a register snapshot: the argument positions
@@ -109,6 +112,9 @@ struct Statement {
   /// other than the one that wrote it. A value put in an argument cell and
   /// read by nothing before a call is there for the call.
   uint16_t ArgumentsUnread = 0;
+  /// Of the inherited ones: those the block has neither read nor written
+  /// before it.
+  uint16_t ArgumentsUntouched = 0;
   /// The same of the cell that carries a result's address, where the
   /// convention has one: ResultAddressUse bits.
   uint8_t ResultAddress = 0;
@@ -180,12 +186,16 @@ struct BlockBody {
   /// undefined and nothing wrote since.
   uint16_t ArgumentsSet = 0;
   uint16_t ArgumentsLost = 0;
+  /// Of the set ones: those whose cell nothing read since the write; and
+  /// the positions it neither read, wrote nor lost to a call.
+  uint16_t ArgumentsUnreadOut = 0;
+  uint16_t ArgumentsUntouched = 0;
   /// The calls whose results the integer result cell, its second half and
   /// the floating result cell hold where it ends, or NoStatement.
   uint32_t ResultOf[3] = {NoStatement, NoStatement, NoStatement};
-  /// What the block did last to the integer result cell and to the
-  /// floating one: ResultUse bits.
-  uint8_t ResultUses[2] = {0, 0};
+  /// What the block did last to the integer result cell, to the floating
+  /// one and to the integer one's second half: ResultUse bits.
+  uint8_t ResultUses[3] = {0, 0, 0};
   /// The memory order where it ends.
   uint32_t OrderOut = 0;
   bool Evaluated = false;
@@ -222,6 +232,8 @@ struct FunctionBody {
   bool LeavesOutChecks = false;
   /// An intrinsic was read as plain operations, which may be floating.
   bool ReadIntrinsics = false;
+  /// A call's second integer result was read in the block that made it.
+  bool ReadSecondResults = false;
   std::vector<Statement> Statements;
   std::vector<Value> Operands;
   std::vector<CellValue> Outs;
@@ -240,6 +252,7 @@ struct FunctionBody {
     LeavesOutSigning = false;
     LeavesOutChecks = false;
     ReadIntrinsics = false;
+    ReadSecondResults = false;
     Module = NoValue;
     Statements.clear();
     Operands.clear();
@@ -472,21 +485,33 @@ private:
   bool startsAnother(va_t Address) const;
   /// By cell: its argument position plus one, or zero.
   std::vector<uint8_t> ArgumentPosition;
+  /// By cell: its place among the result cells as ResultUses numbers them,
+  /// or NoResult.
+  static constexpr uint8_t NoResult = 0xFF;
+  std::vector<uint8_t> ResultPlace;
   /// By argument position: the instruction that last wrote the cell.
   uint32_t WrittenBy[16] = {};
   /// Argument positions the block wrote and then read from another
-  /// instruction.
+  /// instruction, and those it read or wrote at all.
   uint16_t ReadSinceWritten = 0;
+  uint16_t ArgumentsTouched = 0;
   uint32_t Instruction = 0;
   /// Brings the two operands of an integer operation to the width it
   /// works at.
   void level(const LowOp &Op, Value &A, Value &B);
   void noteRead(uint32_t Cell);
   void noteWrite(uint32_t Cell);
-  /// The integer and the floating result cell: ResultUse bits of the block
-  /// so far, and the instruction that last wrote each.
-  uint8_t ResultUses[2] = {0, 0};
-  uint32_t ResultWriter[2] = {0, 0};
+  /// The integer result cell, the floating one and the integer one's
+  /// second half: ResultUse bits of the block so far, and the instruction
+  /// that last wrote each.
+  uint8_t ResultUses[3] = {0, 0, 0};
+  uint32_t ResultWriter[3] = {0, 0, 0};
+  /// The cell of each, as ResultUses numbers them.
+  uint32_t resultCell(unsigned K) const {
+    return K == 0   ? Registers.IntegerResult
+           : K == 1 ? Registers.FloatResult
+                    : Registers.IntegerResultHigh;
+  }
   /// The cell that carries a result's address: the instruction that last
   /// wrote it, and whether another has read it since.
   uint32_t AddressWriter = 0;
@@ -513,6 +538,12 @@ private:
     uint32_t After;
   };
   std::vector<FrameSlot> Frame;
+  /// Starts an __except body of 32-bit SEH with the frame the function set
+  /// up (ExploredFunction::FrameEntries).
+  void enterFrame();
+  /// Whether the instruction right after \p Insn adds \p Bytes to the
+  /// stack pointer.
+  bool releasedNext(const ExploredInstruction &Insn, uint64_t Bytes) const;
   /// By operation of the function: nonzero when markUnseen found that
   /// nothing reads its result.
   std::vector<uint8_t> Unseen;
@@ -528,9 +559,22 @@ private:
   /// the function's own returns, joins and loops.
   llvm::DenseMap<va_t, int32_t> TookOff;
   bool MovedStackPointer = false;
-  /// The function leaves the floating environment alone
+  /// The floating environments the function reads or sets itself
   /// (RegisterModel::TouchesFloatingEnvironment).
-  bool FloatingPlain = true;
+  uint8_t FloatingTouched = 0;
+  /// The cell the model takes as a constant where the function starts, in
+  /// a function that leaves its environment alone, and its bits; UINT32_MAX
+  /// where there is none.
+  uint32_t ConstantCell = UINT32_MAX;
+  uint64_t ConstantBits = 0;
+  /// The function names a register of the unfollowed range, which a read
+  /// of a register stack's cell is checked against.
+  bool StackNamed = false;
+  /// The function returns a value of two registers, which its returns give
+  /// back whole.
+  bool ReturnsPair = false;
+  /// The instruction being read.
+  va_t InstructionAt = 0;
   /// Records that the stack addresses \p A and \p B are one address: what
   /// the calls of unknown effect they were made after took off makes up
   /// for the distance between their offsets.

@@ -161,6 +161,27 @@ class WarmLaunchAnalysis(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.entry_bounds(row)
 
+    def test_observer_delays_and_slow_child_lifetimes_select_different_launches(self):
+        pairs = []
+        for i in range(100):
+            spawn = 100 if i < 2 else 1
+            observer = 100 if 2 <= i < 5 else 0
+            main = 43 if 5 <= i < 10 else 3
+            lifetime = 2 + main + 1
+            row = dict(spawn_to_birth_ms=spawn, pre_main_ms=spawn + 2, main_ms=main,
+                       teardown_ms=1, exit_to_observer_ms=observer, lifetime_ms=lifetime,
+                       wall_ms=spawn + lifetime + observer)
+            pairs.append((row, row))
+        result = report.summarize_group({"one": pairs}, True, 8)
+        wall = result["slow_tail_minus_typical_ms"]["after"]
+        self.assertEqual(wall["main_ms"], 0)
+        self.assertGreater(wall["spawn_to_birth_ms"], 0)
+        self.assertGreater(wall["exit_to_observer_ms"], 0)
+        child = result["slow_lifetime_tail_minus_typical_ms"]["after"]
+        self.assertEqual(child["main_ms"], 40)
+        self.assertEqual(child["lifetime_ms"],
+                         child["birth_to_main_ms"] + child["main_ms"] + child["teardown_ms"])
+
     def test_difference_of_percentiles_preserves_pairing(self):
         pairs = [({"wall_ms": v}, {"wall_ms": 19 - v}) for v in range(20)]
         stats = report.summarize_group({"one": pairs, "two": pairs}, False, 80)["metrics"]["wall_ms"]
@@ -168,6 +189,20 @@ class WarmLaunchAnalysis(unittest.TestCase):
         self.assertEqual(stats["by_round"], {"one": 0, "two": 0})
         self.assertLess(stats["p95_difference_ci95"][0], 0)
         self.assertGreater(stats["p95_difference_ci95"][1], 0)
+
+    def test_zero_read_comparison_keeps_both_sides_of_the_same_pair(self):
+        def row(wall, reads):
+            return dict(wall_ms=wall, exit_bytes_read=reads)
+        cases = [(row(100, 1), row(2, 0)), (row(3, 0), row(90, 2)), (row(4, 0), row(7, 0))]
+        result = report.summarize_group({"one": cases}, False, 8)
+        self.assertEqual(result["metrics"]["wall_ms"]["before"]["p95"], 100)
+        self.assertEqual(result["metrics"]["wall_ms"]["after"]["p95"], 90)
+        self.assertEqual(result["exit_reads"],
+                         {"before_nonzero": 1, "after_nonzero": 1, "both_zero_pairs": 1,
+                          "both_zero_wall_p95_ms": {"before": 4, "after": 7}})
+        none = report.summarize_group({"one": cases[:2]}, False, 8)["exit_reads"]
+        self.assertEqual(none["both_zero_pairs"], 0)
+        self.assertNotIn("both_zero_wall_p95_ms", none)
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS process lifetime counters required")
@@ -279,6 +314,8 @@ int main(void) { read_fixture("READ_IN_MAIN"); delay("main"); return 0; }
                                  entry_counters=True, entry_files=files.items())
             self.assertLess(row["birth_ticks"], row["entry_ticks"])
             self.assertGreater(row["pid"], 0)
+            self.assertGreaterEqual(row["exit_bytes_read"], row["bytes_read"])
+            self.assertGreaterEqual(row["exit_pageins"], row["pageins"])
             self.assertEqual(row["page_size"], os.sysconf("SC_PAGE_SIZE"))
             summary = report.entry_tail([row])["file_pages"]["slowest_mean"]
             for name, stats in row["file_pages"].items():

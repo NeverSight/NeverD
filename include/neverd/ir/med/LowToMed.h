@@ -15,6 +15,7 @@
 #ifndef NEVERD_IR_MED_LOWTOMED_H
 #define NEVERD_IR_MED_LOWTOMED_H
 
+#include "neverd/Limits.h"
 #include "neverd/ir/FloatingCallArguments.h"
 #include "neverd/ir/IntegerCallArguments.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -538,6 +539,11 @@ private:
       *ObjCBlockCaptureReceivers = nullptr;
 
   std::vector<StackSlot> StackSlots;
+  /// How far a slot of this function's frame may lie from its entry stack
+  /// pointer: limits::kMaxFrameSize, or as far as the stack pointer itself
+  /// moves by a constant of at least that plus limits::kMaxFrameSize
+  /// (analyzeStack).
+  int64_t FrameBound = limits::kMaxFrameSize;
 
   std::map<std::pair<uint64_t, uint16_t>, int> RegVarMap;
   /// LowIR temporary offsets are reused by each instruction.  Width is part of

@@ -1433,6 +1433,11 @@ the first left. Both C pass zero there, and the LLVM route's gives the first
 caller no parameter. `MedVariadic.X64NamedRegistersComeOnlyFromAStoredGpOffset`
 (`NeverDMedVariadicTests`) counts the named registers only from a store of
 that word, whole or in halves, into the frame.
+`AVariadicCallInARunOfRecoveryPassesNoFilledRegister` decompiles the same
+calls beside a function that calls through a pointer, so that call-ABI
+recovery gives each call its arguments: `dsum(2, 1.5, x)` and `dsum(1, d)`
+pass no integer register recovery filled before their doubles, and
+`sum(6, ..., 0)` still passes the zero its call sets.
 
 `X86_64_CallAbi.AScalarArgumentPassesOnlyItsLowLane` runs the C of both routes
 for callers that convert an int with `cvtsi2sd` or `cvtsi2ss` and scale it
@@ -9769,11 +9774,15 @@ function, beside another caller that tests its integer.
 header library as the debug context: a wrapper's double whose only reader
 is `sin` must be its result, with no trap and no zero for the call.
 `AnAlignmentPushReadsNoArgumentItsSlotHides` requires a GCC alignment push
-of R8 to leave R8 no parameter, beside pushes that must keep it: popped back;
-addressed through a call operand, a store, an exchange, R10 or a return; read
+of R8 to leave R8 no parameter, also where the slot is popped back into R8
+just before the return, beside pushes that must keep it: addressed through
+a call operand, a store, an exchange, R10 or a return; read
 by a callee as its first stack argument, also on a longer path that a single
 pass over the blocks meets after the call; made at either of two depths; and
 seen by a call made at either of two depths.
+`AnAlignmentSlotPoppedBeforeReturningReadsNothing` pushes RDX for alignment
+and pops the slot into RAX before returning, then calls that from a function
+that pushes RCX and pops it into RDX: neither takes the pushed register.
 `APushedArgumentReachesOnlyAnImportThatMayReadIt` drops a push before `kill`,
 whose prototype takes no stack argument, and keeps one that `printf` may read
 as its eighth argument. `CallRegisterUnread.APushedArgumentIsReadWhereACallMayReadItsSlot`
@@ -9910,10 +9919,12 @@ registers are read from the machine.
 and its `AAPCS64CallContract` counterpart run a function that stores the
 frame pointer it was entered with and compare the stored value with the
 caller's own frame address.
-`SysVCallContract.AFrameBeyondTheLimitIsRefused` and
+`SysVCallContract.AFrameBeyondWhatAStackPointerMayMoveIsRefused` and
 `AAPCS64CallContract.AFrameSizeBuiltInARegisterBeyondTheLimitIsRefused`
-refuse a frame of 32 MiB by name, moved by an immediate or by a constant a
-register holds, and convert a frame just inside the limit.
+convert a frame of 32 MiB, as Go's reflect call trampolines reserve, moved
+by an immediate or by a constant a register holds, and a frame just inside
+the ordinary bound; they refuse by name a stack pointer moved by almost
+2 GiB.
 `TheVectorCountSetBeforeABranchReachesTheVariadicCall` passes a variadic
 callee no vector register where AL was cleared before the branch to the
 call's block, or tested zero by that branch.
@@ -9978,6 +9989,10 @@ memory and leaves RSI a leftover on one of its ways, the other call, which
 sets RDI, RSI and RDX on its only way, passes RDI alone too; a second import
 whose calls both load zero into AL keeps the three arguments of its wider
 call.
+`SysVCallContract.ACallThroughAFunctionPointerTakesWhatItsRoutineTakes`
+calls through a pointer variable that starts at a routine taking one double,
+after a join where one way converts a parameter into XMM1 and the other calls
+an import: the call passes the double in XMM0 alone, with no guarded XMM1.
 `SysVCallContract.AWayThatLeavesOnlyLeftoversSetsNoPointerArgument` calls
 through a pointer, in a block of its own, after a join of two import calls
 and a load of RDX for a store: the call passes nothing. Where one side
@@ -16084,7 +16099,17 @@ expression exact in C, frame-slot declarations, a stack protector that is
 left out with a note, the reason given for a function that is left out, what
 a call passes to such a function and what its caller then takes, a caller
 written again once the text of the function it calls takes more than the
-first pass counted, a name that starts with a digit, that the text is
+first pass counted, a name that starts with a digit, two moves under one
+condition whose inner choice is made as the outer one says, a jump through a
+pointer passed the register every path to it set, a floating result read
+only as bits declared as bits, functions that return nothing because no
+caller reads what they leave, a zeroing of the register after the call
+reading nothing, or because they only jump to such a function, and functions
+that return their value where a caller reads it in a later block or around a
+loop or hands it back, where a word of data holds their address, a register
+written in part before a call of a function read later that does not make a
+parameter of what that function does not take, or where the image's dynamic
+table names them, that the text is
 the same for any number of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the
 frame-slot declarations. `NeverDSessionCAPITests` pages the `fast`
@@ -16102,8 +16127,10 @@ saved link register that is left out, a load and a store addressed by two
 registers, the address of a result passed in its own register, a stack
 protector kept in a variable of another image, a stub written as its import,
 a floating result read through a work register, jump tables that count
-instructions, the parameters a variadic function names, and that a function
-is written the same whatever its worker read before it. On the RISC-V image:
+instructions, the parameters a variadic function names, that a function
+is written the same whatever its worker read before it, and that a result
+left in its register across a branch for a call that takes it there is
+returned. On the RISC-V image:
 a saved link register that is left out although the return goes to its
 masked value, a far call made by two instructions and the end of a path at
 such a call of something that never returns, a computed jump named
@@ -16125,7 +16152,20 @@ the instruction after a transfer,
 the text's own variables beside `v0` and `v1`, an address read from the
 global offset table through `t9` and `gp`, a call that links under a
 condition and one that always links, and the alignment traps left out with
-their note. `FastPowerPCTests.cpp` covers an image of 64-bit little-endian
+their note; and an image of 64-bit code whose switches go through tables of
+offsets from `gp`, each bounded by its guard: of an argument's low word, of
+a word a 32-bit addition makes, and of a masked byte's low word widened
+with its sign. `FastX86Tests.cpp` also covers code of 32-bit x86 that returns values of two
+registers: a callee whose result a caller keeps whole, given by the call as
+one value and returned as wide as it is, one whose halves a caller passes on
+as the two words another function takes, and callees that set edx to what
+nothing reads, after whose calls a byte written into edx, words pushed past
+those a callee takes only to keep the stack aligned, and a callee's edx read
+again before it returns show no such value. It also covers a callee that
+returns nothing although a later call is passed the registers after its
+result register, which that call skips.
+
+`FastPowerPCTests.cpp` covers an image of 64-bit little-endian
 PowerPC code, whose loader facts the test fills in as the loader would, and
 one of 32-bit code in both byte orders: data read by the module register, a
 call through linkage code that keeps that register and the load that brings
@@ -16137,7 +16177,8 @@ the thread's register, an arithmetic shift by a count of the instruction, a
 call of an import through linkage code that reads the caller's table
 register, and a path that ends at such a call of something that never
 returns although what follows it is no instruction, beside the same function
-left out where the call comes back. `FastX86Tests.cpp` covers an image of
+left out where the call comes back, and a floating argument of 32-bit code
+read from its floating register. `FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store
 kept where the word is read back, where the call only shows the word and a
@@ -16157,7 +16198,8 @@ through stubs the loader knows: of a routine the catalog counts the
 arguments of, of one a call shows more words for than it has arguments, and
 of one with floating arguments; a jump table found by the register that
 holds the image's table of addresses; x87 code that only a jump table
-leads to, left out for it; a jump table read by a constant the function
+leads to, read with its registers named in the order control reaches them;
+a jump table read by a constant the function
 keeps in a frame slot, and the same function left out where another value
 is stored to the slot, where the address of a word below it is passed on,
 where the slot is a word a call is passed, where it is not stored on every
@@ -16179,8 +16221,15 @@ that meet and from a loop, through an import's slot, a stub and a pointer;
 and the functions left out where nothing places the stack pointer after
 such a call, as a jump or a run into another function's entry does not,
 where the calls would have to take off less than nothing, and where a call
-reaches a routine that returns with the stack pointer moved.
-`FastFloatTests.cpp` covers floating code on small images of three
+reaches a routine that returns with the stack pointer moved; and a function
+of 32-bit structured exception handling whose `__finally` body, which it
+calls itself, and a filter lie among its code, read without walking either
+as a path of its own; one whose `__except` body puts back the stack pointer
+the function saved and calls a routine nothing is known of, read with the
+frame the runtime enters it with, and its filter read as a function of its
+own; and a call whose caller releases the word it pushed for it right
+after, read as leaving its arguments.
+`FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add and a conversion that rounds toward zero read as C's
 operations; GCC's floor of a double read as `__builtin_copysign` of the
@@ -16196,8 +16245,22 @@ out as any save is. On x86-64: SSE arithmetic, the maximum, conversions
 from and to integers, an addition of a number in memory the image never
 changes, a load of an infinity and a negation by a mask in such memory read
 as C's operations; the flags of a comparison read by `seta`, by a jump and
-by `setnp` with a conditional move written as one comparison each; and the
-floating instructions of a function that stores MXCSR kept as intrinsics.
+by `setnp` with a conditional move written as one comparison each; the
+floating instructions of a function that stores MXCSR kept as intrinsics;
+and a function that returns a long double on the x87 stack left out. On
+32-bit x86: x87 arithmetic on long doubles and a whole number loaded as its
+literal; registers named in the order control reaches them where the path
+lifted first traps with a value left on the stack; what a call leaves on
+the stack returned, by the catalog, by the callee's own reading and, of a
+call nothing is known of, by what follows it in its block and past it,
+where a path ends at the next call; comparisons read through the status
+word by SAHF and by a mask, and through FUCOMIP; FISTP rounding to the
+nearest even, past a branch too, and toward zero after GCC's OR of the
+control word's high byte; a control word the function reads itself kept,
+and a wait kept where it sets one; and the functions left out where a
+register the stack does not hold is read, where paths meet or returns
+leave with different counts, where the function leaves with two values or
+calls with one, and where it uses the MMX registers.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests

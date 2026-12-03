@@ -311,6 +311,58 @@ typed call argument printed.
   Oracle: tmp scripts compared each call's count with the amalgamation's
   prototypes (not in the repo); calls cut outside sqlite (pcre2, zlib,
   lzma, gmp/mpfr, tputs) keep at least their callees' arity.
+- Go's reflect call trampolines (`runtime.call16777216` to
+  `runtime.call1073741824`, 19 per Go image) convert: a function whose
+  stack pointer moves by `kMaxFrameSize` or more by a constant, up to
+  `kMaxStackPointerMove`, takes that move plus `kMaxFrameSize` as its
+  frame's bound (`LowToMedConverter::FrameBound`); every other function
+  keeps the 16 MiB bound past which a register that once held a frame
+  address is data. Their HighC declares the whole frame, as the original
+  reserves it.
+- HighC calls of a System V variadic routine that saves its vector
+  registers no longer print the integer registers call-ABI recovery fills
+  with zero before the doubles (`MedCallInfo::ZeroFilledIntegerArg`; lua's
+  `lua_pushfstring(L, "%f", n)`, sqlite's `sqlite3_str_appendf`, gawk,
+  bash: 28 calls). Guard without a failing test: only a callee of the run
+  drops them (one outside it keeps its zeros, as HighC prints no
+  definition of it to leave them off). Still open: recovery also fills the
+  vector registers up
+  to the count AL loads, or all eight where no constant count shows (no
+  corpus call prints one); and AL loaded from a register an equality test
+  pinned to zero on the edge into the call (`test r14d, r14d; jne; mov
+  eax, r14d`, sqlite's `sqlite3DropIndex`) gives no count, so recovery
+  fills there though the call passes no double. Removing HighIR's call
+  recovery gate (`PipelineHighIR.cpp`) now breaks only
+  `OptStress86HighC/x64o86_vargp2` (the X86_64_CallAbi tests pass since
+  the fill change): its variadic callee prints with all fourteen register
+  parameters (va_arg inlined, so no forwarder), and recovery passes RCX,
+  which holds the caller's undefined entry value on the first iteration
+  and an accumulator later, behind a trap, as the LLVM route's C does
+  too. HighIR's own scan never took it. Passing zero where such a value
+  is unknown was tried and dropped: lua's `sub_18110(L, "%s:%d: %s", ...)`
+  reads the guarded value for `%d`, so zero would hide imprecision. The
+  real fix reads which save-area slots the callee's inlined va_arg loads
+  (gp_offset 8 and 16 here): RCX's is never loaded. These tests decompile
+  in a spawned CLI: check gate changes by running the test binary with
+  `LD_LIBRARY_PATH` at a private library.
+- Calls through a function-pointer variable pass no more vector arguments
+  than the routine the variable starts at takes, unless it is variadic
+  (`recoverCallAbi`): gawk's `make_number`, which starts at a routine
+  taking one double, passed the vector registers after XMM0 too, guarded
+  where an earlier call left them on some way (gawk 354 to 212). Tried and
+  rejected: ending HighIR's scan of such a call's setup at the routine's
+  integer arity as well, and taking the routine's floating arity for the
+  integer cap. gawk's lint warnings call through a variable that starts at
+  a variadic routine (slot 0xdb198), and both cut their four arguments to
+  the format alone. Guards without a failing test: the variadic exception
+  and the restriction to indirect calls (a direct call of a stub whose slot
+  the loader starts at the image's own routine also borrows its arity).
+  Seen on the way: a routine that spills the argument registers under a
+  test of AL but never starts a va_list is no variadic routine to MedIR,
+  so its spills read all six registers, and a call through a variable that
+  starts at one passes the caller's untouched incoming registers as
+  arguments. Compilers emit the save area only for va_start, so no real
+  image is known to have that shape.
 - Rust x86-64 Darwin: a caller reads an `Option<u64>`'s value word before
   testing its tag and masks the result with it (`call parse_u64_digits;
   sub r15, rdx; setae cl; and cl, al`), so no edge guards the read and the
@@ -328,13 +380,16 @@ typed call argument printed.
   for a cycle on ordinary paths; the assumption would have to be limited to
   exceptional edges, which `NoReturnCalleeProver::neverReturns` cannot see,
   and the CFG builder asks no proof past the depth limit at all.
-- lua's parser helpers take four registers where they take one or two
-  (`checknext`, `luaX_next`: about 150 placeholders in liblua): `llex` keeps
-  its entry RDX and RCX in loop-carried values that reach `lexerror`'s
-  argument registers on the ways a cross-jumped call leaves them unset, so
-  its summary reads both, and each caller forwards them through its tail
-  call. A read that reaches only such a call's partially set argument
-  should not make the caller's own parameter.
+- Done (12-02): lua's parser helpers took four registers where they take
+  one or two. The cause was not `lexerror`: `save` pushes RDX to align its
+  call and pops the slot into RAX just before it returns, and `skip_sep`
+  pushes RCX and pops it into RDX, so the pop counted as a read of the
+  pushed register (`summarizeIncomingStackReads`) and the lexer's chain
+  passed both on. A load nothing reads before the block returns no longer
+  counts (`loadReadOnlyByReturn`); liblua 232 placeholders to 31, no other
+  image changed. Guards without a failing test: a read of the popped value
+  before the return, and a call or intrinsic between the pop and the
+  return.
 - Go's `runtime.asmcgocall` passes the C function it calls RDX (the old
   stack pointer) and R8 (`g.m`) besides its one argument (CX on Win64, DI
   on System V): call recovery keeps registers its stack switch set. The

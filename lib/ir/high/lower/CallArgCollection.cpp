@@ -1879,6 +1879,19 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
                              Unset.begin(), Unset.end());
           }
         }
+        // Recovery fills the integer registers a variadic routine that saves
+        // its vector registers takes as parameters past those the call sets
+        // (MedCallInfo::ZeroFilledIntegerArg).  No value comes in them: as
+        // this collection leaves them for such a callee below, they are
+        // unknown, which a call of `T f(named, ...)` leaves off and a call
+        // by the routine's parameters passes as zero.
+        if (VariadicCallee && CI->ZeroFilledIntegerArg >= 0)
+          for (size_t K = static_cast<size_t>(CI->ZeroFilledIntegerArg);
+               K < static_cast<size_t>(
+                       std::max(0, CI->IntegerRegisterArgCount)) &&
+               K < FromABI.size();
+               ++K)
+            FromABI[K] = HighExpr::makeUndef(TRI.PointerSize);
         return BoundKnownCalleeArity(std::move(FromABI));
       }
     }

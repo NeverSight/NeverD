@@ -6,7 +6,8 @@
 ///
 /// \file
 /// The cells of the x86 register file: as wide as a general register for
-/// those, one byte for each flag, eight bytes for the rest.
+/// those, one byte for each flag, the ten bytes of each register of the x87
+/// stack, two for its status and control words, eight bytes for the rest.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -14,6 +15,7 @@
 
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -36,13 +38,60 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
   const uint32_t General = static_cast<uint32_t>(x86reg::CF / Width);
   Model.Ranges.push_back({0, x86reg::CF, 0, static_cast<uint8_t>(Width)});
   Model.Ranges.push_back({x86reg::CF, FlagsEnd, General, 1});
-  Model.Ranges.push_back({FlagsEnd, End, General + 8, 8});
+  // The x87 stack's registers, sixteen bytes apart, ten of each used; its
+  // status and control words; and eight bytes for the rest.
+  const uint64_t StackEnd = x86reg::ST0 + 8 * x86reg::FPURegStride;
+  const uint64_t WordsEnd = x86reg::ExtendedGPRBase;
+  static_assert((x86reg::ST0 - (x86reg::CF + 8)) % 8 == 0 &&
+                    x86reg::FPU_SW == StackEnd &&
+                    x86reg::FPU_CW == x86reg::FPU_SW + 2 &&
+                    (WordsEnd - StackEnd) % 2 == 0 &&
+                    (x86reg::X87ContextHandle + 8 - WordsEnd) % 8 == 0,
+                "the x87 registers lie where the cells cut the file");
+  const uint32_t StackCell =
+      General + 8 + static_cast<uint32_t>((x86reg::ST0 - FlagsEnd) / 8);
+  const uint32_t WordsCell = StackCell + 8;
+  Model.Ranges.push_back({FlagsEnd, x86reg::ST0, General + 8, 8});
+  // Each register of the stack is a cell of the ten bytes it holds; the
+  // rest of its slot holds nothing.
+  for (int Slot = 0; Slot < 8; ++Slot) {
+    Model.Ranges.push_back({x86reg::stReg(Slot),
+                            x86reg::stReg(Slot) + x86reg::FPURegSize,
+                            StackCell + static_cast<uint32_t>(Slot),
+                            static_cast<uint8_t>(x86reg::FPURegSize)});
+    Model.CellNames.emplace_back(StackCell + static_cast<uint32_t>(Slot),
+                                 x87StackName(static_cast<unsigned>(Slot)));
+  }
+  Model.Ranges.push_back({StackEnd, WordsEnd, WordsCell, 2});
+  Model.Ranges.push_back(
+      {WordsEnd, End,
+       WordsCell + static_cast<uint32_t>((WordsEnd - StackEnd) / 2), 8});
   Model.MatchJumpTable = matchX86JumpTable;
   Model.ReadIntrinsic = readX86Intrinsic;
   Model.TouchesFloatingEnvironment = touchesX86FloatingEnvironment;
+  // A function that uses the x87 stack has its registers named in the
+  // order control reaches them; one that reads a register of it where it
+  // pushed nothing is left out. The control word starts as C's
+  // environment has it: rounding to the nearest, every exception masked.
   Model.UnfollowedBegin = x86reg::ST0;
-  Model.UnfollowedEnd = x86reg::FPU_SW;
+  Model.UnfollowedEnd = StackEnd;
   Model.Unfollowed = "the x87 register stack";
+  Model.RebaseStack = rebaseX87Stack;
+  Model.StackCellBegin = StackCell;
+  Model.StackCellEnd = StackCell + 8;
+  Model.EntryConstants.push_back({WordsCell + 1, 0x037F, X87Environment});
+  // _except_handler3 and _except_handler4 enter an __except body with the
+  // frame pointer 16 bytes above the registration record: past its link,
+  // handler, scope table and try level.
+  if (!Wide)
+    Model.FrameAboveRegistration = 0x10;
+  Model.StackResultsReturned = !Wide;
+  Model.CatalogReturnsOnStack =
+      Wide ? +[](const libc::LibCArity &Arity) { return Arity.FpRetLongDouble; }
+           : +[](const libc::LibCArity &Arity) {
+               return Arity.FpRetLongDouble ||
+                      libc::floatReturnBytes(Arity) != 0;
+             };
   // The System V thread control block keeps the stack protector's value
   // at fs:0x28, with 32-bit registers at gs:0x14.
   if (Image.Format == BinaryFormat::ELF) {
@@ -56,6 +105,12 @@ RegisterModel neverd::fast::x86RegisterModel(const BinaryImage &Image) {
       Model.ProtectorFailureOwn = "__stack_chk_fail_local";
   }
   Model.bindConvention();
+  // A callee gives back the control word as it found it.
+  Model.CallPreserved[WordsCell + 1] = 1;
+  // The 32-bit conventions return a floating value on the x87 stack,
+  // pushed on it empty: in ST0's slot, as its registers are named.
+  if (!Wide)
+    Model.FloatResult = StackCell;
   // The 32-bit conventions pass arguments on the stack, and a callee may
   // take them off it as it returns: the stack pointer after a call is
   // where the call found it, plus what the callee is known to take off.

@@ -68,7 +68,10 @@ class Clock:
         self.continuous_ticks.restype = ctypes.c_uint64
         self.lib.warm_ms_per_tick.restype = ctypes.c_double
         self.lib.warm_host_ticks.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
-        self.lib.warm_wait_exit.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)]
+        # Retained five-field clock helpers only sampled timing and instructions.
+        self.exit_fields = 7 if hasattr(self.lib, "warm_wait_exit_with_io") else 5
+        self.wait_exit = getattr(self.lib, "warm_wait_exit_with_io", self.lib.warm_wait_exit)
+        self.wait_exit.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)]
         self.ms = self.lib.warm_ms_per_tick()
 
     def ticks(self):
@@ -78,8 +81,8 @@ class Clock:
         return tuple(values)
 
     def exit_record(self, pid):
-        values = (ctypes.c_uint64 * 5)()
-        if self.lib.warm_wait_exit(pid, values):
+        values = (ctypes.c_uint64 * self.exit_fields)()
+        if self.wait_exit(pid, values):
             raise OSError(ctypes.get_errno(), "could not read the child's exit record")
         return tuple(values)
 
@@ -146,7 +149,7 @@ def launch(clock, args, env, errors, packet_size, sample_entry=False, *, entry_p
                 packet += chunk
                 if len(packet) > packet_size:
                     raise ValueError("unexpected entry-probe packet")
-            birth, exit_at, cpu, instructions, observed = clock.exit_record(pid)
+            birth, exit_at, cpu, instructions, observed, *io = clock.exit_record(pid)
         except BaseException:
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -160,18 +163,20 @@ def launch(clock, args, env, errors, packet_size, sample_entry=False, *, entry_p
         raise ChildProcessError(f"CLI wait status {status}: {detail}")
     if not start <= birth <= exit_at <= observed or len(packet) != packet_size:
         raise ValueError("invalid child timing or marker count")
-    return (start, birth, exit_at, cpu, instructions, observed), packet, sample
+    return (start, birth, exit_at, cpu, instructions, observed, *io), packet, sample
 
 
 def observe(clock, args, env, marked, errors, *, entry_counters=False, entry_files=()):
     if marked and entry_counters:
         return observe_entry(clock, args, env, errors, entry_files)
     timing, packet, _ = launch(clock, args, env, errors, 16 if marked else 0)
-    start, birth, exit_at, cpu, instructions, observed = timing
+    start, birth, exit_at, cpu, instructions, observed, *io = timing
     ms = clock.ms
     row = {"wall_ms": (observed - start) * ms, "spawn_to_birth_ms": (birth - start) * ms,
            "lifetime_ms": (exit_at - birth) * ms, "exit_to_observer_ms": (observed - exit_at) * ms,
            "cpu_ms": cpu * ms, "instructions": instructions}
+    if io:
+        row.update(exit_bytes_read=io[0], exit_pageins=io[1])
     if marked:
         entry, leave = struct.unpack("=QQ", packet)
         if not birth <= entry <= leave <= exit_at:
@@ -208,7 +213,7 @@ def observe_entry(clock, args, env, errors, entry_files=()):
             clock, args, env, errors, 48, sample_entry=True, entry_probe=at_entry)
         absolute_after = clock.lib.warm_clock()
         offset_upper = clock.continuous_ticks() - absolute_after
-    start, birth, exit_at, _, _, observed = timing
+    start, birth, exit_at, _, _, observed, *io = timing
     entry, entry_cpu, entry_runnable, gate, resumed, leave = struct.unpack("=6Q", packet)
     seen, kernel_birth, cpu, runnable, ins, pageins, reads, faults, cow, threads = counters
     if not (kernel_birth == birth and start <= birth <= entry <= gate <= seen <= resumed
@@ -229,6 +234,8 @@ def observe_entry(clock, args, env, errors, entry_files=()):
             "pageins": pageins, "bytes_read": reads, "faults": faults, "cow_faults": cow}
     row.update(pid=pid, birth_ticks=birth, entry_ticks=entry, ms_per_tick=ms,
                continuous_minus_absolute_ticks=[offset_lower, offset_upper])
+    if io:
+        row.update(exit_bytes_read=io[0], exit_pageins=io[1])
     if watched:
         row["file_pages"] = macos_file_pages.changes(before, after)
         row["page_size"] = os.sysconf("SC_PAGE_SIZE")

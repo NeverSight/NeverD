@@ -303,6 +303,101 @@ assembly and path counts while emitting valid object bytes. Use dynamic
 instruction counts to identify extra work and target timing for a latency
 claim. [LLVM change and measurements](https://github.com/NeverSight/llvm-project/pull/21)
 
+### Adding state to a hot path
+
+Feature work pays here too. The fast route's x87 support (2026-12-02) first
+cost x86-64 about 3% and AArch64, which has no x87 code, about 1%. A
+same-base A/B and a sampler found these causes.
+
+- **A field on a per-instruction record is paid by every architecture.**
+  Four x87 fields took `ExploredInstruction` from 40 to 48 bytes, and the
+  walk copies and sorts one per instruction. Ten bits were needed, so three
+  bit-fields went into the struct's padding byte (the rebase moves the top
+  it names from along with the names, and keeps no shift), and a
+  `static_assert` now holds the size.
+- **Build a side result only once it is known to be wanted.** The slice of
+  a bitwise operation built both operands' slices and then checked whether
+  either was a number, so most of the work was thrown away.
+  `ValueGraph::operation`'s share went from 2.29% to 1.71%, below the base,
+  once the slices were built only where a side can be a number (a
+  constant, or a bitwise, shift, widening or part operation). The text is
+  identical.
+- **A fact in an entry block travels through every block.** A constant
+  given to each function's entry block is merged at every join and kept
+  wherever no block writes it. Give it only to the functions that can read
+  it.
+- **A cross-unit accessor called per instruction shows in a profile.** Two
+  calls per lifted instruction to read the decoder's x87 top took 0.16%.
+  The top changes only when an instruction lifts, so the walk carries it
+  and reads it once after each lift.
+
+### A whole-function analysis in the first pass
+
+The fast route's two-register results (2026-12-02) first cost 32-bit images
+7 to 16% and 64-bit ones nothing. The first pass ran a new analysis, which
+bytes of each value something reads, over every value and every tracked
+register of every function. Four changes brought it to 1.5 to 3%, with the
+same text:
+
+- **Taint first, from what the question starts at.** Only values made from
+  a call's second result, and the registers that carry one between blocks,
+  can answer. A forward taint pass over the values and the blocks comes
+  first; the demand loops then run over that list and those registers
+  only.
+- **Ask whether there is anything to find before allocating.** A second
+  result read in its own block is recorded by the evaluator as it makes
+  one; one carried out of its block matters only where the register is
+  live there. Without either the function returns at once.
+- **Count the reads a decision adds.** Telling the second pass a function
+  returns a pair grew one function's parameters, and its 21 callers were
+  read again. A first-pass walk from what each return leaves back to the
+  registers the function was passed grows the facts before the second pass,
+  so nothing is read again. Count reads per pass and per round with a
+  temporary counter before guessing at a profile's spread.
+- **A hook on every register access is a hot path.** Widening a loop over
+  the result cells from two to three in the evaluator's read and write
+  hooks showed; a per-cell table of places makes it one load.
+
+### Paying for a feature in the same push
+
+The fast route's void inference (2026-12-02) cost every architecture 1 to
+2% of CPU. Most of the variants tried to trim it changed the figure by
+less than the scatter of the runs. These steps found where the cost was,
+and what paid for it:
+
+- **Rebuild the base at the change's parent.** A baseline one commit
+  behind charged the feature with half a percent of its predecessor's
+  cost.
+- **Look at what runs on the pinned core and its sibling.** Another
+  session's compiler on the pinned core made one pair of profiles read
+  +9% on one image and -4.5% on another. Run
+  `ps -eo pcpu,psr,comm --sort=-pcpu` first, and pin to a core whose
+  sibling is quiet too.
+- **Split presence from work with a switch.** A variant with the feature
+  built in but switched off by an environment variable gave the same text
+  as the base and cost 0 to 0.9%: the cost of the code being there,
+  through layout and inlining. Switching it on added the work's 0.2 to
+  1.9%.
+- **Inclusive time misleads where inlining changes.** One more line made
+  `ValueGraph::constant` stop being inlined, and its inclusive samples
+  went from 119 to 219 with no work added: the calls of `intern` it had
+  been inlined into were now counted under it. Compare totals, or a group
+  of functions, across such a change.
+- **Pay with a lever from the same profile.** Two changes paid for the
+  feature, with the text identical on 24 images. `RegisterModel::locate`,
+  `cellBytes` and `cellOffset` walked the cell ranges and divided by a
+  width that is no constant, once for each operand the evaluator touched.
+  Per-byte and per-cell tables, filled once with the convention, make each
+  a load. The value index now keeps the high half of each node's hash
+  beside it, which tells most nodes apart without loading them. With the
+  feature, the route ran 0.3 to 2.1% faster than the base on 12 of 13
+  images, and as fast on the other.
+
+The SIGPROF sampler loses its output, or its process, when `taskset` itself
+runs under `LD_PRELOAD`: the profiling timer of `taskset` survives the
+exec and may fire before the program installs its handler. Run
+`taskset -c N env LD_PRELOAD=... program`, never the preload in front.
+
 ## 6. Prove the fast path exact
 
 - **Bound a non-monotone solve by the step that breaks it.** The module

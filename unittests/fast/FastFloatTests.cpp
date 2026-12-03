@@ -10,9 +10,10 @@
 /// a choice between two values is floating where most of what it is made
 /// of is; a register of eight bytes a 32-bit function saves is left out as
 /// any saved register is; RISC-V's floating instructions are C's operations
-/// where they mean the same and intrinsics where they do not; and the sign
-/// bit of a floating value, as integer operations change it, is C's
-/// function of it.
+/// where they mean the same and intrinsics where they do not; the sign bit
+/// of a floating value, as integer operations change it, is C's function of
+/// it; and x87's register stack is read in the order control reaches its
+/// instructions, its values long doubles.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -206,7 +207,9 @@ void expectHas(const std::string &Function,
 //   f_inf:    movsd xmm0, qword ptr [rip + infinity]; ret
 //
 // and after it, at 0x401070, sign, the sign bits of two doubles; half,
-// 0.5; and infinity.
+// 0.5; and infinity; then
+//
+//   f_long:   fld tbyte ptr [rdi]; ret
 constexpr uint8_t X86Code[] = {
     0xf2, 0x0f, 0x58, 0xc1, 0xc3, 0x31, 0xc0, 0x66, 0x0f, 0x2e, 0xc8, 0x0f,
     0x97, 0xc0, 0xc3, 0xf2, 0x0f, 0x5f, 0xc1, 0xc3, 0xf2, 0x0f, 0x2a, 0xc7,
@@ -220,13 +223,14 @@ constexpr uint8_t X86Code[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0xe0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x7f,
+    0xdb, 0x2f, 0xc3,
 };
 
 constexpr va_t X86Add = 0x401000, X86Less = 0x401005, X86Max = 0x40100f,
                X86Conv = 0x401014, X86Trunc = 0x401019, X86Memory = 0x40101f,
                X86Environment = 0x401028, X86Branch = 0x401036,
                X86Equal = 0x401042, X86Negate = 0x401054,
-               X86Infinity = 0x40105d;
+               X86Infinity = 0x40105d, X86LongDouble = 0x401090;
 
 std::string x86Text() {
   BinaryImage Image;
@@ -248,7 +252,236 @@ std::string x86Text() {
                                      {X86Branch, "f_branch"},
                                      {X86Equal, "f_equal"},
                                      {X86Negate, "f_neg"},
-                                     {X86Infinity, "f_inf"}});
+                                     {X86Infinity, "f_inf"},
+                                     {X86LongDouble, "f_long"}});
+}
+
+// The 32-bit x86 image's code, at 0x401000, of x87 instructions; the
+// slots of the imports sin, which the catalog says returns a floating
+// value, and mystery, of which nothing is known, are at 0x403000:
+//
+//   x_add:      fld qword ptr [esp+4]; fadd qword ptr [esp+12]; ret
+//   x_trap:     fld qword ptr [esp+4]; cmp dword ptr [esp+12], 0; je 1f;
+//               fld1; ud2; 1: ret
+//   x_sin:      sub esp, 12; fld qword ptr [esp+16]; fstp qword ptr [esp];
+//               call dword ptr [sin]; add esp, 12; ret
+//   x_one:      fld1; ret
+//   x_call_one: call x_one; ret
+//   x_inferred: call dword ptr [mystery]; fadd st(0), st(0); ret
+//   x_across:   call dword ptr [mystery]; cmp dword ptr [esp+4], 0; je 1f;
+//               fchs; 1: ret
+//   x_less:     fld qword ptr [esp+4]; fld qword ptr [esp+12]; fucompp;
+//               fnstsw ax; test ah, 0x45; sete al; movzx eax, al; ret
+//   x_ge:       fld qword ptr [esp+12]; fld qword ptr [esp+4]; fucompp;
+//               fnstsw ax; sahf; setae al; movzx eax, al; ret
+//   x_greater:  fld qword ptr [esp+12]; fld qword ptr [esp+4];
+//               fucomip st, st(1); fstp st(0); seta al; movzx eax, al; ret
+//   x_toint:    sub esp, 8; fld qword ptr [esp+12]; fnstcw word ptr [esp+6];
+//               movzx eax, word ptr [esp+6]; or ah, 0x0c;
+//               mov word ptr [esp+4], ax; fldcw word ptr [esp+4];
+//               fistp dword ptr [esp]; fldcw word ptr [esp+6];
+//               mov eax, dword ptr [esp]; add esp, 8; ret
+//   x_round:    sub esp, 4; fld qword ptr [esp+8]; fistp dword ptr [esp];
+//               mov eax, dword ptr [esp]; add esp, 4; ret
+//   x_bad:      fld1; fadd st(0), st(1); ret
+//   x_unequal:  cmp dword ptr [esp+4], 0; je 1f; fld1; 1: ret
+//   x_two:      fld1; fldz; ret
+//   x_callfull: fld1; call x_one; faddp st(1), st; ret
+//   x_mmx:      movd mm0, dword ptr [esp+4]; movd eax, mm0; ret
+//   x_later:    call dword ptr [mystery]; cmp dword ptr [esp+4], 0; je 2f;
+//               call x_one; cmp dword ptr [esp+8], 0; jne 1f; fchs;
+//               1: fstp st(0); 2: xor eax, eax; ret
+//   x_leaves:   cmp dword ptr [esp+4], 0; je 1f; fld1; ret; 1: ret
+//   x_getcw:    sub esp, 4; fnstcw word ptr [esp]; movzx eax, word ptr [esp];
+//               add esp, 4; ret
+//   x_setcw:    fld qword ptr [esp+4]; fldcw word ptr [esp+12]; fchs; ret
+//   x_round2:   cmp dword ptr [esp+12], 0; je 1f; fld qword ptr [esp+4];
+//               sub esp, 4; fistp dword ptr [esp]; pop eax; ret;
+//               1: xor eax, eax; ret
+constexpr uint8_t X87Code[] = {
+    0xdd, 0x44, 0x24, 0x04, 0xdc, 0x44, 0x24, 0x0c, 0xc3, 0xdd, 0x44, 0x24,
+    0x04, 0x83, 0x7c, 0x24, 0x0c, 0x00, 0x74, 0x04, 0xd9, 0xe8, 0x0f, 0x0b,
+    0xc3, 0x83, 0xec, 0x0c, 0xdd, 0x44, 0x24, 0x10, 0xdd, 0x1c, 0x24, 0xff,
+    0x15, 0x00, 0x30, 0x40, 0x00, 0x83, 0xc4, 0x0c, 0xc3, 0xd9, 0xe8, 0xc3,
+    0xe8, 0xf8, 0xff, 0xff, 0xff, 0xc3, 0xff, 0x15, 0x04, 0x30, 0x40, 0x00,
+    0xd8, 0xc0, 0xc3, 0xff, 0x15, 0x04, 0x30, 0x40, 0x00, 0x83, 0x7c, 0x24,
+    0x04, 0x00, 0x74, 0x02, 0xd9, 0xe0, 0xc3, 0xdd, 0x44, 0x24, 0x04, 0xdd,
+    0x44, 0x24, 0x0c, 0xda, 0xe9, 0xdf, 0xe0, 0xf6, 0xc4, 0x45, 0x0f, 0x94,
+    0xc0, 0x0f, 0xb6, 0xc0, 0xc3, 0xdd, 0x44, 0x24, 0x0c, 0xdd, 0x44, 0x24,
+    0x04, 0xda, 0xe9, 0xdf, 0xe0, 0x9e, 0x0f, 0x93, 0xc0, 0x0f, 0xb6, 0xc0,
+    0xc3, 0xdd, 0x44, 0x24, 0x0c, 0xdd, 0x44, 0x24, 0x04, 0xdf, 0xe9, 0xdd,
+    0xd8, 0x0f, 0x97, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3, 0x83, 0xec, 0x08, 0xdd,
+    0x44, 0x24, 0x0c, 0xd9, 0x7c, 0x24, 0x06, 0x0f, 0xb7, 0x44, 0x24, 0x06,
+    0x80, 0xcc, 0x0c, 0x66, 0x89, 0x44, 0x24, 0x04, 0xd9, 0x6c, 0x24, 0x04,
+    0xdb, 0x1c, 0x24, 0xd9, 0x6c, 0x24, 0x06, 0x8b, 0x04, 0x24, 0x83, 0xc4,
+    0x08, 0xc3, 0x83, 0xec, 0x04, 0xdd, 0x44, 0x24, 0x08, 0xdb, 0x1c, 0x24,
+    0x8b, 0x04, 0x24, 0x83, 0xc4, 0x04, 0xc3, 0xd9, 0xe8, 0xd8, 0xc1, 0xc3,
+    0x83, 0x7c, 0x24, 0x04, 0x00, 0x74, 0x02, 0xd9, 0xe8, 0xc3, 0xd9, 0xe8,
+    0xd9, 0xee, 0xc3, 0xd9, 0xe8, 0xe8, 0x4b, 0xff, 0xff, 0xff, 0xde, 0xc1,
+    0xc3, 0x0f, 0x6e, 0x44, 0x24, 0x04, 0x0f, 0x7e, 0xc0, 0xc3, 0xff, 0x15,
+    0x04, 0x30, 0x40, 0x00, 0x83, 0x7c, 0x24, 0x04, 0x00, 0x74, 0x10, 0xe8,
+    0x2d, 0xff, 0xff, 0xff, 0x83, 0x7c, 0x24, 0x08, 0x00, 0x75, 0x02, 0xd9,
+    0xe0, 0xdd, 0xd8, 0x31, 0xc0, 0xc3, 0x83, 0x7c, 0x24, 0x04, 0x00, 0x74,
+    0x03, 0xd9, 0xe8, 0xc3, 0xc3, 0x83, 0xec, 0x04, 0xd9, 0x3c, 0x24, 0x0f,
+    0xb7, 0x04, 0x24, 0x83, 0xc4, 0x04, 0xc3, 0xdd, 0x44, 0x24, 0x04, 0xd9,
+    0x6c, 0x24, 0x0c, 0xd9, 0xe0, 0xc3, 0x83, 0x7c, 0x24, 0x0c, 0x00, 0x74,
+    0x0c, 0xdd, 0x44, 0x24, 0x04, 0x83, 0xec, 0x04, 0xdb, 0x1c, 0x24, 0x58,
+    0xc3, 0x31, 0xc0, 0xc3,
+};
+
+constexpr va_t X87Add = 0x401000, X87Trap = 0x401009, X87Sin = 0x401019,
+               X87One = 0x40102d, X87CallOne = 0x401030, X87Inferred = 0x401036,
+               X87Across = 0x40103f, X87Less = 0x40104f,
+               X87GreaterOrEqual = 0x401065, X87Greater = 0x401079,
+               X87ToInt = 0x40108c, X87Round = 0x4010b6, X87Bad = 0x4010c7,
+               X87Unequal = 0x4010cc, X87Two = 0x4010d6, X87CallFull = 0x4010db,
+               X87MMX = 0x4010e5, X87Later = 0x4010ee, X87Leaves = 0x40110e,
+               X87GetControl = 0x401119, X87SetControl = 0x401127,
+               X87RoundLater = 0x401132;
+
+std::string x87Text() {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = X87Add;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(X87Code), std::end(X87Code));
+  constexpr uint8_t Slots[8] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "sin", 0x403000);
+  fasttest::bindImport(Image, "mystery", 0x403004);
+  return fasttest::decompile(
+      Image, {{X87Add, "x_add"},           {X87Trap, "x_trap"},
+              {X87Sin, "x_sin"},           {X87One, "x_one"},
+              {X87CallOne, "x_call_one"},  {X87Inferred, "x_inferred"},
+              {X87Across, "x_across"},     {X87Less, "x_less"},
+              {X87GreaterOrEqual, "x_ge"}, {X87Greater, "x_greater"},
+              {X87ToInt, "x_toint"},       {X87Round, "x_round"},
+              {X87Bad, "x_bad"},           {X87Unequal, "x_unequal"},
+              {X87Two, "x_two"},           {X87CallFull, "x_callfull"},
+              {X87MMX, "x_mmx"},           {X87Later, "x_later"},
+              {X87Leaves, "x_leaves"},     {X87GetControl, "x_getcw"},
+              {X87SetControl, "x_setcw"},  {X87RoundLater, "x_round2"}});
+}
+
+// x87's instructions are C's operations on long double, the format of its
+// registers: a double loaded is widened to it, and a whole number loaded
+// is its literal.
+TEST(FastFloat, ReadsX87InstructionsAsCOperations) {
+  const std::string Text = x87Text();
+  expectHas(functionText(Text, "x_add"),
+            {"return (long double)*(double *)&stack_4 + (long double)*(double "
+             "*)&stack_c;"});
+  expectHas(functionText(Text, "x_one"), {"return 1.0L;"});
+}
+
+// The lifter names x87's registers by where the top lies in the order it
+// lifts the instructions; the text names them in the order control reaches
+// them. The path that pushes 1.0 and traps is lifted first, and leaves the
+// top one lower than where the other path starts.
+TEST(FastFloat, NamesX87RegistersInTheOrderControlReachesThem) {
+  expectHas(
+      functionText(x87Text(), "x_trap"),
+      {"st0 = (long double)*(double *)&stack_4;", "return st0;", "__ud2();"});
+}
+
+// A function returns the floating value the x87 stack holds where it
+// leaves, which a call of one the catalog or its own reading says returns
+// one there leaves on it, where nothing else of the function uses the
+// stack.
+TEST(FastFloat, ReturnsWhatACallLeavesOnTheX87Stack) {
+  const std::string Text = x87Text();
+  for (const char *Name : {"x_sin", "x_call_one"})
+    expectHas(functionText(Text, Name),
+              {"long double v1 = __float_result();", "return v1;"});
+}
+
+// Of a call nothing is known of, what follows on any path says whether it
+// left a floating value on the x87 stack: an instruction there reads or
+// pops more than the stack held where the call was made.
+TEST(FastFloat, ReadsAResultACallLeavesOnTheX87StackFromWhatFollows) {
+  const std::string Text = x87Text();
+  expectHas(functionText(Text, "x_inferred"),
+            {"long double v1 = __float_result();", "return v1 + v1;"});
+  const std::string Across = functionText(Text, "x_across");
+  expectHas(Across, {"return -st0;", "return st0;"});
+  EXPECT_EQ(Across.find("__fwait"), std::string::npos) << Across;
+  // A path that reaches another call ends there: what follows that call
+  // reads the value it leaves, not one the first left.
+  expectHas(functionText(Text, "x_later"), {"mystery();", "x_one();"});
+}
+
+// x87's comparisons, read through its status word as the flags SAHF makes
+// of it or tested in it as a mask, or through FUCOMIP's flags, are C's
+// comparisons of the doubles widened, which widening keeps.
+TEST(FastFloat, ReadsX87ComparisonsAsComparisons) {
+  const std::string Text = x87Text();
+  expectHas(functionText(Text, "x_less"),
+            {"return *(double *)&stack_4 < *(double *)&stack_c;"});
+  expectHas(functionText(Text, "x_ge"),
+            {"return *(double *)&stack_c <= *(double *)&stack_4;"});
+  expectHas(functionText(Text, "x_greater"),
+            {"return *(double *)&stack_c < *(double *)&stack_4;"});
+}
+
+// FISTP rounds as the control word says: to the nearest even integer as
+// C's environment has it, toward zero where the function sets the rounding
+// field's bits first, as GCC's OR of the control word's high byte does.
+TEST(FastFloat, ReadsX87ConversionsByTheRoundingTheyUse) {
+  const std::string Text = x87Text();
+  const std::string ToInt = functionText(Text, "x_toint");
+  expectHas(ToInt, {"local_8 = (int32_t)(long double)v1;",
+                    "__neverd_x87_write_control(local_2);"});
+  EXPECT_EQ(ToInt.find("roundeven"), std::string::npos) << ToInt;
+  // C's control word holds where the function starts and until it writes
+  // the control word: past a branch too.
+  for (const char *Name : {"x_round", "x_round2"})
+    expectHas(functionText(Text, Name),
+              {"(int32_t)__builtin_roundevenl((long double)v1)"});
+  // A control word the function reads for itself is the one it runs with,
+  // which nothing says is C's.
+  expectHas(functionText(Text, "x_getcw"),
+            {"uint16_t v1 = __neverd_x87_read_control();", "return v1;"});
+  // One that sets the control word may unmask an exception, which a wait
+  // then raises: the wait stays.
+  expectHas(functionText(Text, "x_setcw"),
+            {"__neverd_x87_write_control(stack_c);", "__fwait();"});
+}
+
+// Where the x87 stack holds no value a register is read for, holds values
+// a call is made with, more than one value or different counts where the
+// function leaves, or different counts where paths meet, the function is
+// left out for it; so is one that
+// uses the MMX registers, which name x87's registers by themselves. A
+// 64-bit function that returns a long double, on that stack, is left out
+// too: its text returns what the convention returns a double in.
+TEST(FastFloat, LeavesOutX87CodeTheStackDoesNotAgreeWith) {
+  const std::string Text = x87Text();
+  for (const char *Reason :
+       {"// x_bad at 0x4010C7 is left out: it reads the x87 register stack "
+        "where it holds only 1 value, at 0x4010C9",
+        "// x_unequal at 0x4010CC is left out: the x87 stack holds 0 and 1 "
+        "values where paths meet at 0x4010D5",
+        "// x_two at 0x4010D6 is left out: it leaves with the x87 stack "
+        "holding 2 values",
+        "// x_callfull at 0x4010DB is left out: the x87 stack holds 1 value "
+        "at the call at 0x4010DD",
+        "// x_mmx at 0x4010E5 is left out: it uses the MMX registers, which "
+        "are x87's, at 0x4010E5",
+        "// x_leaves at 0x40110E is left out: it leaves with the x87 stack "
+        "holding 0 values at 0x401118 and 1 elsewhere"})
+    EXPECT_NE(Text.find(Reason), std::string::npos) << Reason << "\n" << Text;
+  const std::string Wide = x86Text();
+  EXPECT_NE(Wide.find("// f_long at 0x401090 is left out: it returns a value "
+                      "on the x87 register stack, which the text does not "
+                      "write"),
+            std::string::npos)
+      << Wide;
 }
 
 // An SSE instruction that leaves MXCSR alone is C's operation: the minimum

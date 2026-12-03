@@ -3685,8 +3685,10 @@ TEST(SysVCallContract, AnAlignmentPushReadsNoArgumentItsSlotHides) {
   // aligned pushes R8 to keep its stack aligned for the call and drops the
   // slot after it, as GCC does: nothing reads the slot, so R8 is no
   // parameter, and neither are RSI..RCX, which only R8's position made ones.
-  // Each other function's slot may be read, so R8 stays its parameter:
-  // popped pops it back; escaped hands its address to sink, stored writes
+  // popped pops it back into R8 just before it returns, where nothing reads
+  // it, so R8 is none of its parameters either.  Each other function's slot
+  // may be read, so R8 stays its parameter: escaped hands its address to
+  // sink, stored writes
   // it through RDI, xchged swaps it into memory, chained passes it to viar10
   // in R10 and returned returns it; stacked and ordered call seven, which
   // reads the slot as its first stack argument.  ordered pushes on its
@@ -3826,7 +3828,7 @@ TEST(SysVCallContract, AnAlignmentPushReadsNoArgumentItsSlotHides) {
             ViaR10, Chained, Ordered, Merged, Joined, Returned, Xchged});
   // A function that reads only R8 declares just it.
   EXPECT_EQ(declaredParameters(Source, "aligned"), 1u) << Source;
-  EXPECT_EQ(declaredParameters(Source, "popped"), 5u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "popped"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "escaped"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "stacked"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "stored"), 5u) << Source;
@@ -3836,6 +3838,34 @@ TEST(SysVCallContract, AnAlignmentPushReadsNoArgumentItsSlotHides) {
   EXPECT_EQ(declaredParameters(Source, "joined"), 5u) << Source;
   EXPECT_EQ(declaredParameters(Source, "returned"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "xchged"), 5u) << Source;
+}
+
+TEST(SysVCallContract, AnAlignmentSlotPoppedBeforeReturningReadsNothing) {
+  // save(ls, c) pushes RDX to align its call to helper and pops the slot
+  // into RAX before it returns, as GCC does where it returns no value (lua's
+  // `save`): the popped value goes nowhere, so save neither returns RDX nor
+  // takes it.  outer(ls, c) calls save between a push of RCX and a pop of
+  // that slot into RDX, and takes only what it passes on.
+  constexpr va_t Helper = Text, Save = Text + 0x10, Outer = Text + 0x20;
+  std::vector<uint8_t> Code(0x30, 0xCC);
+  put(Code, Helper, {0x89, 0xF8, 0xC3}); // mov eax, edi; ret
+  // push rdx; mov [rdi], esi; call helper; pop rax; ret.
+  std::vector<uint8_t> S = {0x52, 0x89, 0x37, 0xE8};
+  for (uint8_t B : rel32(Save + 0x08, Helper))
+    S.push_back(B);
+  S.insert(S.end(), {0x58, 0xC3});
+  put(Code, Save, S);
+  // push rcx; call save; pop rdx; ret.
+  std::vector<uint8_t> O = {0x51, 0xE8};
+  for (uint8_t B : rel32(Outer + 0x06, Save))
+    O.push_back(B);
+  O.insert(O.end(), {0x5A, 0xC3});
+  put(Code, Outer, O);
+  const BinaryImage Img = makeImportImage(
+      Code, {{Helper, "helper"}, {Save, "save"}, {Outer, "outer"}}, {});
+  const std::string Source = liftEntries(Img, {Helper, Save, Outer});
+  EXPECT_EQ(declaredParameters(Source, "save"), 2u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "outer"), 2u) << Source;
 }
 
 TEST(SysVCallContract, APushedArgumentReachesOnlyAnImportThatMayReadIt) {
@@ -6016,24 +6046,36 @@ TEST(SysVCallContract, TheVectorCountSetBeforeABranchReachesTheVariadicCall) {
   }
 }
 
-TEST(SysVCallContract, AFrameBeyondTheLimitIsRefused) {
+TEST(SysVCallContract, AFrameBeyondWhatAStackPointerMayMoveIsRefused) {
   // big reserves 32 MiB with one `sub rsp`, as Go's reflect call
-  // trampolines from runtime.call16777216 up do, and reads an argument
-  // above it.  No stage follows a frame that large: the function is
-  // refused by name, not read with a stack pointer nothing tracks.  edge,
-  // whose frame is just inside the limit, converts.
-  constexpr va_t Big = Text, Edge = Text + 0x20;
-  std::vector<uint8_t> Code(0x40, 0xCC);
-  put(Code, Big,
-      {0x55,                                     // push rbp
-       0x48, 0x89, 0xE5,                         // mov rbp, rsp
-       0x48, 0x81, 0xEC, 0x00, 0x00, 0x00, 0x02, // sub rsp, 0x2000000
-       0x48, 0x8B, 0x84, 0x24, 0x10, 0x00, 0x00,
-       0x02,                                     // mov rax, [rsp+0x2000010]
-       0x48, 0x89, 0x04, 0x24,                   // mov [rsp], rax
-       0x48, 0x81, 0xC4, 0x00, 0x00, 0x00, 0x02, // add rsp, 0x2000000
-       0x5D,                                     // pop rbp
-       0xC3});                                   // ret
+  // trampolines from runtime.call16777216 up do, copies its first stack
+  // argument to the frame's bottom, passes that slot's address to an import
+  // and returns what the slot holds: its frame's bound follows its stack
+  // pointer, so it converts with a frame that holds the slot.  huge moves its
+  // stack pointer by almost 2 GiB, further than a stack pointer may move: no
+  // stage follows a frame that large, so it is refused by name, not read with a
+  // stack pointer nothing tracks.  edge, whose frame is just inside the
+  // ordinary bound, converts.
+  constexpr va_t Big = Text, Edge = Text + 0x30, Huge = Text + 0x50,
+                 ExtStub = Text + 0x70;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  std::vector<uint8_t> BigCode = {
+      0x55,                                     // push rbp
+      0x48, 0x89, 0xE5,                         // mov rbp, rsp
+      0x48, 0x81, 0xEC, 0x00, 0x00, 0x00, 0x02, // sub rsp, 0x2000000
+      0x48, 0x8B, 0x84, 0x24, 0x10, 0x00, 0x00,
+      0x02,                   // mov rax, [rsp+0x2000010]
+      0x48, 0x89, 0x04, 0x24, // mov [rsp], rax
+      0x48, 0x89, 0xE7,       // mov rdi, rsp
+      0xE8};                  // call ext
+  for (uint8_t B : rel32(Big + BigCode.size() + 4, ExtStub))
+    BigCode.push_back(B);
+  BigCode.insert(BigCode.end(), {0x48, 0x8B, 0x04, 0x24, // mov rax, [rsp]
+                                 0x48, 0x81, 0xC4, 0x00, 0x00, 0x00,
+                                 0x02,   // add rsp, 0x2000000
+                                 0x5D,   // pop rbp
+                                 0xC3}); // ret
+  put(Code, Big, BigCode);
   put(Code, Edge,
       {0x55,                                     // push rbp
        0x48, 0x89, 0xE5,                         // mov rbp, rsp
@@ -6043,21 +6085,42 @@ TEST(SysVCallContract, AFrameBeyondTheLimitIsRefused) {
        0x48, 0x81, 0xC4, 0xF0, 0xFF, 0xFF, 0x00, // add rsp, 0xfffff0
        0x5D,                                     // pop rbp
        0xC3});                                   // ret
+  put(Code, Huge,
+      {0x55,                                     // push rbp
+       0x48, 0x89, 0xE5,                         // mov rbp, rsp
+       0x48, 0x81, 0xEC, 0xF0, 0xFF, 0xFF, 0x7F, // sub rsp, 0x7ffffff0
+       0x48, 0x89, 0x3C, 0x24,                   // mov [rsp], rdi
+       0x48, 0x81, 0xC4, 0xF0, 0xFF, 0xFF, 0x7F, // add rsp, 0x7ffffff0
+       0x5D,                                     // pop rbp
+       0xC3});                                   // ret
   const BinaryImage Img =
-      makeImportImage(Code, {{Big, "big"}, {Edge, "edge"}}, {});
+      makeImportImage(Code, {{Big, "big"}, {Edge, "edge"}, {Huge, "huge"}},
+                      {{ExtStub, "neverd_ext"}});
   for (const auto &[Entry, Converts] :
-       {std::pair{Big, false}, std::pair{Edge, true}}) {
+       {std::pair{Big, true}, std::pair{Edge, true}, std::pair{Huge, false}}) {
     SCOPED_TRACE(Entry);
     llvm::LLVMContext Ctx;
     PipelineOptions Opts;
     Opts.EmitDumpOutput = false;
-    Opts.OnlyFunctionEntries = {Entry};
+    Opts.OnlyFunctionEntries = {Entry, ExtStub};
     const PipelineResult Result = Pipeline().run(Img, Ctx, Opts);
     EXPECT_EQ(Result.Success, Converts) << Result.Error;
     if (!Converts)
       EXPECT_NE(Result.Error.find("Stack frame larger than"), std::string::npos)
           << Result.Error;
   }
+  const std::string Source = liftEntries(Img, {Big, ExtStub});
+  const std::string Body = body(Source, "big");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("neverd_ext("), std::string::npos) << Body;
+  EXPECT_NE(Body.find("stack_storage.var_m2000008 = arg6;"), std::string::npos)
+      << Body;
+  EXPECT_NE(Body.find("neverd_ext((uintptr_t)&stack_storage.var_m2000008"),
+            std::string::npos)
+      << Body;
+  EXPECT_NE(Body.find("return stack_storage.var_m2000008;"), std::string::npos)
+      << Body;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
 }
 
 TEST(SysVCallContract, TheFramePointerAFunctionOnlyStoresIsItsCallersFrame) {
@@ -6427,6 +6490,82 @@ TEST(SysVCallContract, AWayThatLeavesOnlyACallsLeftoverSetsNoArgument) {
       Crossed.substr(Call, Crossed.find(';', Call) - Call).find("_known ?"),
       std::string::npos)
       << Source;
+}
+
+/// Adds a data word the loader starts at \p Routine at \p Slot: a
+/// function-pointer variable (collectPointerVariableCallees).
+void addPointerVariable(BinaryImage &Img, va_t Slot, va_t Routine) {
+  Segment Data;
+  Data.Name = ".data";
+  Data.VA = Slot;
+  Data.Size = Data.FileSz = 8;
+  Data.Data.resize(8);
+  for (unsigned B = 0; B < 8; ++B)
+    Data.Data[B] = static_cast<uint8_t>(Routine >> (8 * B));
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Img.Segments.push_back(std::move(Data));
+  Img.CodePtrRelocSlots.insert(Slot);
+}
+
+/// How many arguments the call through a cast function pointer in \p Body
+/// passes, counted at its top level; -1 where \p Body makes no such call.
+int castCallArguments(const std::string &Body) {
+  const size_t Cast = Body.find("(*)())");
+  if (Cast == std::string::npos)
+    return -1;
+  const size_t Call = Body.find(")(", Cast + 6);
+  if (Call == std::string::npos)
+    return -1;
+  if (Body.compare(Call + 1, 2, "()") == 0)
+    return 0;
+  int Depth = 0, Commas = 0;
+  for (size_t I = Call + 1; I < Body.size(); ++I) {
+    if (Body[I] == '(')
+      ++Depth;
+    else if (Body[I] == ')' && --Depth == 0)
+      break;
+    else if (Body[I] == ',' && Depth == 1)
+      ++Commas;
+  }
+  return Commas + 1;
+}
+
+TEST(SysVCallContract, ACallThroughAFunctionPointerTakesWhatItsRoutineTakes) {
+  // A pointer variable starts at twice, which takes a double alone, as
+  // gawk's `make_number` starts at `r_make_number`.  caller converts its
+  // parameter into XMM1 on one way and calls an import on the other, which
+  // leaves XMM1 holding whatever it left, then calls through the pointer
+  // with a double in XMM0: the call passes that double alone, not XMM1.
+  constexpr va_t Twice = Text, Caller = Text + 0x10, OtherStub = Text + 0x60;
+  constexpr va_t Slot = 0x404000;
+  std::vector<uint8_t> Code(0x70, 0xCC);
+  put(Code, Twice, {0xF2, 0x0F, 0x58, 0xC0, 0xC3}); // addsd xmm0, xmm0; ret
+  std::vector<uint8_t> C = {0x53,                   // push rbx
+                            0x48, 0x89, 0xF3,       // mov rbx, rsi
+                            0x85, 0xFF,             // test edi, edi
+                            0x74, 0x06,             // je other
+                            0xF2, 0x0F, 0x2A, 0xCF, // cvtsi2sd xmm1, edi
+                            0xEB, 0x05,             // jmp join
+                            0xE8};                  // other: call other
+  for (uint8_t B : rel32(Caller + C.size() + 4, OtherStub))
+    C.push_back(B);
+  C.insert(C.end(), {0xF2, 0x0F, 0x10, 0x03, // join: movsd xmm0, [rbx]
+                     0xFF, 0x15});           // call [slot]
+  for (uint8_t B : rel32(Caller + C.size() + 4, Slot))
+    C.push_back(B);
+  C.insert(C.end(), {0x5B,   // pop rbx
+                     0xC3}); // ret
+  put(Code, Caller, C);
+  BinaryImage Img =
+      makeImportImage(std::move(Code), {{Twice, "twice"}, {Caller, "caller"}},
+                      {{OtherStub, "neverd_other_import"}});
+  addPointerVariable(Img, Slot, Twice);
+  const std::string Source = liftEntries(Img, {Twice, Caller});
+  const std::string Body = body(Source, "caller");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_EQ(Body.find("_known ?"), std::string::npos) << Source;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Source;
+  EXPECT_EQ(castCallArguments(Body), 1) << Source;
 }
 
 TEST(SysVCallContract, EveryCallOfAFixedArityCalleeTakesWhatOneShows) {

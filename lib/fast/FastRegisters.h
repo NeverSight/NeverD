@@ -31,12 +31,18 @@
 #include <vector>
 
 namespace neverd {
+namespace libc {
+struct LibCArity;
+} // namespace libc
 
 struct BinaryImage;
 struct TargetRegInfo;
 
 namespace fast {
 
+struct CallFacts;
+struct ExploredFunction;
+struct FunctionGraph;
 struct JumpTableShape;
 
 /// One use of an intrinsic of the lifter: which one, its operands after
@@ -45,10 +51,11 @@ struct IntrinsicUse {
   uint64_t Which = 0;
   llvm::ArrayRef<Value> Operands;
   unsigned OutputBytes = 0;
-  /// The function leaves the floating environment alone, so that a floating
-  /// operation may be read as C's, which rounds and raises flags in that
+  /// The floating environments the function reads or sets itself, as
+  /// TouchesFloatingEnvironment's bits: a floating operation of one it
+  /// leaves alone may be read as C's, which rounds and raises flags in that
   /// environment as the program's order leaves no trace of.
-  bool FloatingPlain = true;
+  uint8_t FloatingTouched = 0;
   /// Every operation of the instruction the intrinsic belongs to, itself
   /// among them.
   llvm::ArrayRef<LowOp> InstructionOps;
@@ -198,6 +205,19 @@ struct RegisterModel {
   uint32_t IntegerResult = UINT32_MAX;
   uint32_t IntegerResultHigh = UINT32_MAX;
   uint32_t FloatResult = UINT32_MAX;
+  /// Whether the machine keeps the low byte of a value first in memory.
+  /// Where the convention returns a value of two registers, the integer
+  /// result cell then holds its low half and IntegerResultHigh its high
+  /// half; a big-endian machine returns them the other way round.
+  bool LittleEndian = true;
+  /// Whether a function may return one value in the integer result cell
+  /// and IntegerResultHigh together: a value of 64 bits where registers
+  /// have four bytes.
+  bool returnsPairs() const {
+    return IntegerResult != UINT32_MAX && IntegerResultHigh != UINT32_MAX &&
+           AddressBytes == 4 && cellBytes(IntegerResult) == 4 &&
+           cellBytes(IntegerResultHigh) == 4;
+  }
   /// A run of the register file the route does not follow, with what it
   /// holds; empty when it follows all of it. On x86 the x87 register
   /// stack: the lifter numbers its registers in the order instructions are
@@ -236,11 +256,51 @@ struct RegisterModel {
   /// or null where the architecture has none to read so.
   IntrinsicMeaning (*ReadIntrinsic)(ValueGraph &Values,
                                     const IntrinsicUse &Use) = nullptr;
-  /// Whether the instruction lifted as \p Ops reads or sets the floating
-  /// environment itself: the rounding mode, or the flags floating operations
-  /// raise. A function with one keeps its floating operations as the lifter
-  /// wrote them. Null where no instruction of the architecture does.
-  bool (*TouchesFloatingEnvironment)(llvm::ArrayRef<LowOp> Ops) = nullptr;
+  /// Moves the names of a register stack's registers in \p Function's
+  /// operations from the order its walk lifted them in to the order control
+  /// reaches them in, setting \p ReturnsOnStack where the function returns
+  /// a value on the stack; false, with \p Why, where control leaves the
+  /// stack at different depths. Null where the architecture has no such
+  /// stack; then a function that uses its registers is left out.
+  bool (*RebaseStack)(ExploredFunction &Function, const FunctionGraph &Graph,
+                      const CallFacts *Facts, bool &ReturnsOnStack,
+                      std::string &Why) = nullptr;
+  /// Whether an import the C library catalog describes so returns its
+  /// value on the register stack.
+  bool (*CatalogReturnsOnStack)(const libc::LibCArity &Arity) = nullptr;
+  /// The cells of the register stack, from StackCellBegin to StackCellEnd:
+  /// a function that reads one where nothing it pushed lies there, what it
+  /// was entered with or what a call left unknown, is left out.
+  uint32_t StackCellBegin = UINT32_MAX;
+  uint32_t StackCellEnd = UINT32_MAX;
+  /// Cells whose value where the function starts is taken as a constant, in
+  /// a function that names a register of the unfollowed range and leaves
+  /// the environment of the bits Environment alone: x87's control word, as
+  /// C's environment has it.
+  struct EntryConstant {
+    uint32_t Cell;
+    uint64_t Bits;
+    uint8_t Environment;
+  };
+  llvm::SmallVector<EntryConstant, 1> EntryConstants;
+  /// Where 32-bit SEH's runtime puts the frame pointer it enters an
+  /// __except body with: these bytes above the registration record the
+  /// function put in fs:[0]. Zero where the platform has no such runtime.
+  int64_t FrameAboveRegistration = 0;
+  /// Names the text gives cells in place of their registers' own: x87's
+  /// stack registers by the order values are pushed on the empty stack.
+  llvm::SmallVector<std::pair<uint32_t, std::string>, 8> CellNames;
+  /// Whether a function's value on the register stack is the floating
+  /// result its text returns, as FloatResult names its place. Where it is
+  /// not, a function that returns a value there is left out; its callers
+  /// still read what it leaves.
+  bool StackResultsReturned = false;
+  /// The floating environments the instruction lifted as \p Ops reads or
+  /// sets itself, as bits, one for each the architecture has: the rounding
+  /// mode, or the flags floating operations raise. A function with one keeps
+  /// that environment's floating operations as the lifter wrote them. Null
+  /// where no instruction of the architecture does.
+  uint8_t (*TouchesFloatingEnvironment)(llvm::ArrayRef<LowOp> Ops) = nullptr;
   /// A callee nothing is known of may take the arguments it was passed
   /// off the stack as it returns, as several conventions of one platform
   /// have it; false where the platform's convention has every callee leave
@@ -307,36 +367,39 @@ struct RegisterModel {
   /// The cell holding register-file byte \p Offset and the byte's place in
   /// the cell; false when the register file has no such byte.
   bool locate(uint64_t Offset, uint32_t &Cell, unsigned &Within) const {
-    for (const CellRange &Range : Ranges)
-      if (Offset < Range.End) {
-        if (Offset < Range.Begin)
-          return false;
-        const uint64_t Distance = Offset - Range.Begin;
-        Cell =
-            Range.FirstCell + static_cast<uint32_t>(Distance / Range.CellBytes);
-        Within = static_cast<unsigned>(Distance % Range.CellBytes);
-        return true;
-      }
-    return false;
+    if (Offset >= ByteCells.size())
+      return locateInRanges(Offset, Cell, Within);
+    const uint32_t Packed = ByteCells[Offset];
+    if (Packed == NoByteCell)
+      return false;
+    Cell = Packed >> 8;
+    Within = Packed & 0xff;
+    return true;
   }
 
   unsigned cellBytes(uint32_t Cell) const {
-    for (const CellRange &Range : Ranges)
-      if (Cell < Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes)
-        return Range.CellBytes;
-    return 0;
+    return Cell < CellWidths.size() ? CellWidths[Cell] : 0;
   }
 
   /// The register-file offset of the first byte of \p Cell.
   uint64_t cellOffset(uint32_t Cell) const {
-    for (const CellRange &Range : Ranges)
-      if (Cell < Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes)
-        return Range.Begin + uint64_t(Cell - Range.FirstCell) * Range.CellBytes;
-    return 0;
+    return Cell < CellOffsets.size() ? CellOffsets[Cell] : 0;
   }
 
   /// Fills the roles from Target and Convention once Ranges is set.
   void bindConvention();
+
+private:
+  /// locate() among the ranges, for a byte past the table.
+  bool locateInRanges(uint64_t Offset, uint32_t &Cell, unsigned &Within) const;
+
+  /// By byte of the register file up to kMaxRegisterTableBytes, its cell
+  /// above its place in the cell's eight low bits, or NoByteCell; by cell,
+  /// its width and its first byte. bindConvention() fills them from Ranges.
+  static constexpr uint32_t NoByteCell = UINT32_MAX;
+  std::vector<uint32_t> ByteCells;
+  std::vector<uint8_t> CellWidths;
+  std::vector<uint64_t> CellOffsets;
 };
 
 /// The address a computed transfer goes to, as the text names it:
@@ -387,9 +450,18 @@ IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
 IntrinsicMeaning readRISCVIntrinsic(ValueGraph &Values,
                                     const IntrinsicUse &Use);
-bool touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
+uint8_t touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
 IntrinsicMeaning readX86Intrinsic(ValueGraph &Values, const IntrinsicUse &Use);
-bool touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
+/// x86's floating environments: MXCSR, SSE's, and x87's control word.
+enum : uint8_t { X86SSEEnvironment = 1, X87Environment = 2 };
+uint8_t touchesX86FloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
+bool rebaseX87Stack(ExploredFunction &Function, const FunctionGraph &Graph,
+                    const CallFacts *Facts, bool &ReturnsOnStack,
+                    std::string &Why);
+/// The name of x87's register \p Slot once rebaseX87Stack has named the
+/// registers: st0 for the first value pushed on the empty stack, st1 for
+/// the next, and on.
+std::string x87StackName(unsigned Slot);
 
 /// The register model of \p Image, for an architecture and format
 /// fastDecompileRefusal() accepts.

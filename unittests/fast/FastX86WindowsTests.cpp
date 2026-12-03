@@ -22,6 +22,9 @@
 
 #include "FastTestImage.h"
 
+#include "neverd/loader/ExceptionFunction.h"
+#include "neverd/loader/LanguageEHRegistration.h"
+
 #include <cstdint>
 #include <iterator>
 #include <string>
@@ -399,6 +402,167 @@ TEST(FastX86Windows, FollowsWhatAJumpThroughAnImportsSlotTakesOff) {
   EXPECT_NE(
       functionText(Text, "calls_stub_mystery").find("v1 = nd_mystery(9);"),
       std::string::npos)
+      << Text;
+}
+
+// A function of 32-bit structured exception handling, at 0x401000, whose
+// __finally body the function calls itself on its way out, as MSVC writes
+// it, and which the scope table names too, beside a filter of another scope
+// whose __except body lies past the function:
+//
+//   f_finally: push ebp; mov ebp, esp; push 1; call g; add esp, 4;
+//              call fin; mov esp, ebp; pop ebp; ret
+//   fin:       mov eax, 7; ret
+//   flt:       mov eax, 1; ret
+//   g:         ret
+constexpr uint8_t FinallyCode[] = {
+    0x55, 0x89, 0xe5, 0x6a, 0x01, 0xe8, 0x18, 0x00, 0x00, 0x00, 0x83, 0xc4,
+    0x04, 0xe8, 0x04, 0x00, 0x00, 0x00, 0x89, 0xec, 0x5d, 0xc3, 0xb8, 0x07,
+    0x00, 0x00, 0x00, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0xc3,
+};
+constexpr va_t FinallyFunction = 0x401000, FinallyBody = 0x401016,
+               FinallyFilter = 0x40101c, FinallyCallee = 0x401022;
+
+std::string decompileFinally() {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.Entry = FinallyFunction;
+  fasttest::mapBytes(Image, ".text", FinallyFunction,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(FinallyCode), std::end(FinallyCode));
+  ExceptionFunction Unwind;
+  Unwind.CodeRange = {FinallyFunction, FinallyCallee};
+  RegistrationChainInfo Chain;
+  RegistrationScopeRecord Scope;
+  Scope.EnclosingLevel = -2;
+  Scope.HandlerVA = FinallyBody;
+  Scope.IsFinally = true;
+  Chain.Scopes.push_back(Scope);
+  RegistrationScopeRecord Filtered;
+  Filtered.EnclosingLevel = -2;
+  Filtered.FilterVA = FinallyFilter;
+  Filtered.HandlerVA = FinallyCallee;
+  Chain.Scopes.push_back(Filtered);
+  Unwind.Registration = Chain;
+  Image.ExceptionMetadata.Functions.push_back(Unwind);
+  Image.ExceptionMetadata.rebuildIndex();
+  return fasttest::decompile(Image, {{FinallyFunction, "f_finally"},
+                                     {FinallyBody, "fin"},
+                                     {FinallyCallee, "g"}});
+}
+
+// A __finally body, and a filter, are routines the runtime calls, and the
+// function itself for a __finally, that return to their caller: no path of
+// the function's own goes through them, though they lie among its code.
+TEST(FastX86Windows, ReadsA32BitFinallyBodyAsARoutineOfItsOwn) {
+  const std::string Text = decompileFinally();
+  EXPECT_FALSE(leftOut(Text, "f_finally")) << Text;
+  const std::string Function = functionText(Text, "f_finally");
+  EXPECT_NE(Function.find("uint32_t v1 = fin();\n    return v1;"),
+            std::string::npos)
+      << Function;
+  EXPECT_NE(functionText(Text, "fin").find("return 7;"), std::string::npos)
+      << Text;
+}
+
+// A function of 32-bit structured exception handling, at 0x401000, as MSVC
+// lays out _except_handler4's frame, whose filter sends unwinding to an
+// __except body that puts back the stack pointer the function saved and
+// goes on to its way out; and a function that releases the word it pushed
+// for a call of an import nothing is known of right after the call:
+//
+//   f_except:   push ebp; mov ebp, esp; push -2; push 0x402000;
+//               push 0x401100; mov eax, fs:[0]; push eax; sub esp, 8;
+//               push ebx; push esi; push edi; lea eax, [ebp-0x10];
+//               mov fs:[0], eax; mov [ebp-0x18], esp; mov [ebp-4], 0;
+//               push [ebp+8]; call g; add esp, 4; mov [ebp-4], -2;
+//               mov eax, 1;
+//         done: mov ecx, [ebp-0x10]; mov fs:[0], ecx; pop edi; pop esi;
+//               pop ebx; mov esp, ebp; pop ebp; ret
+//   flt:        mov eax, 1; ret
+//   exc:        mov esp, [ebp-0x18]; mov [ebp-4], -2; push 1;
+//               call [nd_unknown]; add esp, 4; mov eax, 2; jmp done
+//   g:          ret
+//   f_released: push ebp; mov ebp, esp; push 1; call [nd_unknown]; add esp, 4;
+//               leave; ret
+constexpr uint8_t ExceptCode[] = {
+    0x55, 0x89, 0xe5, 0x6a, 0xfe, 0x68, 0x00, 0x20, 0x40, 0x00, 0x68, 0x00,
+    0x11, 0x40, 0x00, 0x64, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x50, 0x83, 0xec,
+    0x08, 0x53, 0x56, 0x57, 0x8d, 0x45, 0xf0, 0x64, 0xa3, 0x00, 0x00, 0x00,
+    0x00, 0x89, 0x65, 0xe8, 0xc7, 0x45, 0xfc, 0x00, 0x00, 0x00, 0x00, 0xff,
+    0x75, 0x08, 0xe8, 0x42, 0x00, 0x00, 0x00, 0x83, 0xc4, 0x04, 0xc7, 0x45,
+    0xfc, 0xfe, 0xff, 0xff, 0xff, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x8b, 0x4d,
+    0xf0, 0x64, 0x89, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x5f, 0x5e, 0x5b, 0x89,
+    0xec, 0x5d, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0x8b, 0x65, 0xe8,
+    0xc7, 0x45, 0xfc, 0xfe, 0xff, 0xff, 0xff, 0x6a, 0x01, 0xff, 0x15, 0x00,
+    0x30, 0x40, 0x00, 0x83, 0xc4, 0x04, 0xb8, 0x02, 0x00, 0x00, 0x00, 0xeb,
+    0xcd, 0xc3, 0x55, 0x89, 0xe5, 0x6a, 0x01, 0xff, 0x15, 0x00, 0x30, 0x40,
+    0x00, 0x83, 0xc4, 0x04, 0xc9, 0xc3,
+};
+constexpr va_t ExceptFunction = 0x401000, ExceptFilter = 0x401057,
+               ExceptBody = 0x40105d, ExceptCallee = 0x401079,
+               Released = 0x40107a, UnknownSlot = 0x403000;
+
+std::string decompileExcept() {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  Image.Base = Base;
+  Image.Entry = ExceptFunction;
+  fasttest::mapBytes(Image, ".text", ExceptFunction,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(ExceptCode), std::end(ExceptCode));
+  constexpr uint8_t Slot[4] = {};
+  fasttest::mapBytes(Image, ".idata", UnknownSlot,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slot), std::end(Slot));
+  fasttest::bindImport(Image, "nd_unknown", UnknownSlot);
+  ExceptionFunction Unwind;
+  Unwind.CodeRange = {ExceptFunction, ExceptCallee};
+  RegistrationChainInfo Chain;
+  RegistrationScopeRecord Scope;
+  Scope.EnclosingLevel = -2;
+  Scope.FilterVA = ExceptFilter;
+  Scope.HandlerVA = ExceptBody;
+  Chain.Scopes.push_back(Scope);
+  Unwind.Registration = Chain;
+  Image.ExceptionMetadata.Functions.push_back(Unwind);
+  Image.ExceptionMetadata.rebuildIndex();
+  return fasttest::decompile(Image, {{ExceptFunction, "f_except"},
+                                     {ExceptFilter, "flt"},
+                                     {ExceptCallee, "g"},
+                                     {Released, "f_released"}});
+}
+
+// The runtime enters an __except body with the frame pointer 16 bytes
+// above the registration record the function put in fs:[0], and the slot
+// the function saved its stack pointer in, which only its first block
+// writes, holds that stack pointer: the body that puts it back is read,
+// after the function's own way out.
+TEST(FastX86Windows, ReadsA32BitExceptBodyWithTheFrameItIsEnteredWith) {
+  const std::string Text = decompileExcept();
+  EXPECT_FALSE(leftOut(Text, "f_except")) << Text;
+  EXPECT_NE(functionText(Text, "f_except").find("// unwinding enters here"),
+            std::string::npos)
+      << Text;
+  // The filter, a function of its own here, lies among the function's
+  // code, but the registration is not its frame.
+  EXPECT_NE(functionText(Text, "flt").find("return 1;"), std::string::npos)
+      << Text;
+}
+
+// A caller that releases exactly the words it pushed for a call, right
+// after it, says the routine called leaves its arguments: it would release
+// them twice otherwise.
+TEST(FastX86Windows, ReadsACallWhoseCallerReleasesItsWordsAsLeavingThem) {
+  const std::string Text = decompileExcept();
+  EXPECT_FALSE(leftOut(Text, "f_released")) << Text;
+  EXPECT_NE(functionText(Text, "f_released").find("nd_unknown(1)"),
+            std::string::npos)
       << Text;
 }
 

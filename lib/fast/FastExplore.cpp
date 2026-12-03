@@ -19,8 +19,10 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
+#include "neverd/loader/LanguageEHRegistration.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
@@ -287,6 +289,7 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   // read before it. Named for its first user; it does nothing for other
   // targets.
   Dec.resetX86FpuState();
+  StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
 
   // The tables' handlers are reached by unwinding, which no instruction of
   // the function names.
@@ -294,9 +297,32 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
       Image.ExceptionMetadata.findFunctionEntry(Entry);
   if (!Unwind || Unwind->Kind != RuntimeFunctionKind::Primary)
     Unwind = Image.ExceptionMetadata.findFunction(Entry);
+  // A 32-bit SEH registration is the frame of the function it starts, not
+  // of another function of the list that lies among its code.
+  if (Unwind && Unwind->Registration && Unwind->CodeRange.Begin != Entry &&
+      Unwind->FunctionEntry != Entry)
+    Unwind = nullptr;
   if (Unwind) {
+    // A 32-bit SEH scope's filter and its __finally body lie among the
+    // function's code but are routines the runtime, and for a __finally the
+    // function itself, calls and that return to it: no path of the
+    // function's goes through them. An __except body takes the function's
+    // own paths on once unwinding has put back its stack pointer.
+    llvm::SmallVector<va_t, 4> Routines;
+    if (Unwind->Registration)
+      for (const RegistrationScopeRecord &Scope :
+           Unwind->Registration->Scopes) {
+        if (Scope.FilterVA)
+          Routines.push_back(Scope.FilterVA);
+        if (Scope.IsFinally)
+          Routines.push_back(Scope.HandlerVA);
+        else if (Scope.HandlerVA)
+          Function.FrameEntries.push_back(Scope.HandlerVA);
+      }
+    llvm::sort(Function.FrameEntries);
     visitExceptionEntryPoints(*Unwind, [&](va_t Address, ExceptionEntryKind) {
-      Function.ExceptionEntries.push_back(Address);
+      if (!llvm::is_contained(Routines, Address))
+        Function.ExceptionEntries.push_back(Address);
     });
     llvm::sort(Function.ExceptionEntries);
     Function.ExceptionEntries.erase(
@@ -449,9 +475,14 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
       const InstructionRelocations Relocations =
           instructionRelocations(Image, DI);
       try {
+        Insn.StackIn = StackTop;
         Dec.liftUnitToLow(Unit, Ops, Relocations.Addresses,
                           Relocations.Scalars);
+        if (UnfollowedBegin != UnfollowedEnd)
+          StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
+        Insn.StackOut = StackTop;
       } catch (const UnliftedInstruction &Failure) {
+        StackTop = static_cast<uint8_t>(Dec.getX86FpuTop() & 7);
         if (AfterCall && Following == 0) {
           Ops.resize(Insn.First);
           LeaveUnread(Failure.what());
@@ -563,6 +594,10 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             for (uint8_t Input = 0; Input < Op.NumInputs; ++Input)
               Function.UsesUnfollowed |= Unfollowed(Op.Inputs[Input]);
           }
+          // A value of ten bytes is x87's, a floating value however it is
+          // moved.
+          if (Op.Output.Size == 10)
+            Function.Floating = true;
           switch (Op.Opcode) {
           case NdOp::BRANCH:
             Part.Leaves = Transfer::Jump;
@@ -646,6 +681,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             break;
           case NdOp::INTRINSIC:
             Function.Intrinsics = true;
+            Part.Intrinsic = 1;
             break;
           case NdOp::RETURN:
             Part.Leaves = Transfer::Return;

@@ -3735,26 +3735,32 @@ int main(void) {
 
 TEST(AAPCS64CallContract, AFrameSizeBuiltInARegisterBeyondTheLimitIsRefused) {
   // A frame beyond an immediate's reach is subtracted through a register,
-  // as Go's runtime.call16777216 does: mov x27, #0x10; movk x27, #0x100,
-  // lsl #16; sub x20, sp, x27; mov sp, x20.  The block's constant moves the
-  // stack pointer further than a frame may span, so the function is
-  // refused by name.
-  const BinaryImage Image =
-      makeImage({{Text,
-                  {0xD280021Bu, // mov x27, #0x10
-                   0xF2A0201Bu, // movk x27, #0x100, lsl #16
-                   0xCB3B63F4u, // sub x20, sp, x27
-                   0x9100029Fu, // mov sp, x20
-                   0xF94003E0u, // ldr x0, [sp]
-                   0x8B3B63F4u, // add x20, sp, x27
-                   0x9100029Fu, // mov sp, x20
-                   Ret}}},
-                {{Text, "big"}}, {});
-  llvm::LLVMContext Context;
-  const auto Result = run(Image, Context, {Text});
-  EXPECT_FALSE(Result.Success);
-  EXPECT_NE(Result.Error.find("Stack frame larger than"), std::string::npos)
-      << Result.Error;
+  // as Go's runtime.call16777216 does: mov x27, #0x10; movk x27, #N, lsl
+  // #16; sub x20, sp, x27; mov sp, x20.  One of 32 MiB is a frame the
+  // stack pointer may move to, and converts; one of 2 GiB moves the stack
+  // pointer further than it may, and the function is refused by name.
+  for (const auto &[High, Converts] :
+       {std::pair{0xF2A0401Bu, true},   // movk x27, #0x200, lsl #16
+        std::pair{0xF2B0001Bu, false}}) // movk x27, #0x8000, lsl #16
+  {
+    SCOPED_TRACE(Converts);
+    const BinaryImage Image = makeImage({{Text,
+                                          {0xD280021Bu, // mov x27, #0x10
+                                           High,
+                                           0xCB3B63F4u, // sub x20, sp, x27
+                                           0x9100029Fu, // mov sp, x20
+                                           0xF94003E0u, // ldr x0, [sp]
+                                           0x8B3B63F4u, // add x20, sp, x27
+                                           0x9100029Fu, // mov sp, x20
+                                           Ret}}},
+                                        {{Text, "big"}}, {});
+    llvm::LLVMContext Context;
+    const auto Result = run(Image, Context, {Text});
+    EXPECT_EQ(Result.Success, Converts) << Result.Error;
+    if (!Converts)
+      EXPECT_NE(Result.Error.find("Stack frame larger than"), std::string::npos)
+          << Result.Error;
+  }
 }
 
 TEST(AAPCS64CallContract, TheFramePointerAFunctionOnlyStoresIsItsCallersFrame) {

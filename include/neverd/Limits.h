@@ -593,8 +593,18 @@ constexpr size_t kMaxSSAFunctionOps = 400000;
 /// block.  Past this a function lowers to mutable statements only.
 constexpr size_t kMaxSSABuildOps = 4000000;
 
-/// Maximum estimated stack frame size.
+/// Maximum estimated stack frame size, and the bound past which a register
+/// that once held a frame address holds data instead (LowToMedStack).
 constexpr int64_t kMaxFrameSize = 16 * 1024 * 1024; // 16 MiB
+
+/// How far a function's own stack pointer may move by a constant before its
+/// analysis refuses it: Go's reflect call trampolines reserve frames up to
+/// 1 GiB (`runtime.call1073741824`).  A function whose stack pointer moves
+/// by kMaxFrameSize or more takes that move plus kMaxFrameSize as its
+/// frame's bound (LowToMedConverter::FrameBound); any other keeps
+/// kMaxFrameSize.
+constexpr int64_t kMaxStackPointerMove =
+    (int64_t(1) << 30) + (int64_t(1) << 20); // 1 GiB + 1 MiB
 
 /// Operations, graph edges and retained-word visits in the necessary AArch64
 /// indirect-tail frame guard. Exhaustion retains the original indirect branch.

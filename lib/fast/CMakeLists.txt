@@ -26,6 +26,7 @@ add_neverd_component_library(NeverDFast
   X86/FastX86JumpTables.cpp
   X86/FastX86Registers.cpp
   X86/FastX86WindowsImports.cpp
+  X86/FastX87.cpp
 
   LINK_COMPONENTS
   Decode

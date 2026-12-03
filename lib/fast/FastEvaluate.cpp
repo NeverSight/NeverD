@@ -63,13 +63,18 @@ bool isPure(NdOp Opcode) {
 BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
                                ValueGraph &Graph)
     : Registers(Registers), Values(Graph), Cells(Registers.CellCount),
-      ArgumentPosition(Registers.CellCount, 0) {
+      ArgumentPosition(Registers.CellCount, 0),
+      ResultPlace(Registers.CellCount, NoResult) {
   Values.setAddressBytes(Registers.AddressBytes);
+  Values.setLittleEndian(Registers.LittleEndian);
   uint8_t Position = 0;
   for (uint32_t Cell : Registers.IntegerArguments)
     ArgumentPosition[Cell] = ++Position;
   for (uint32_t Cell : Registers.FloatArguments)
     ArgumentPosition[Cell] = ++Position;
+  for (unsigned K = 0; K < 3; ++K)
+    if (const uint32_t Cell = resultCell(K); Cell < Registers.CellCount)
+      ResultPlace[Cell] = static_cast<uint8_t>(K);
   for (uint32_t Cell = 0; Cell < 64 && Cell < Registers.CellCount; ++Cell)
     if (!Registers.CallPreserved[Cell])
       Unpreserved |= uint64_t(1) << Cell;
@@ -98,11 +103,23 @@ void BlockEvaluator::settle(uint32_t Cell) {
     // otherwise whatever the callee left.
     const unsigned Width = Registers.cellBytes(Cell);
     const uint32_t By = lostBy(Cell);
-    if (Cell == Registers.IntegerResult)
+    const bool Integer =
+        Cell == Registers.IntegerResult || Cell == Registers.IntegerResultHigh;
+    if (Integer && Body->Statements[By].Kind == StatementKind::Call &&
+        Body->Statements[By].Size == 2 * Width) {
+      // A half of the one value of two registers the call returned: the
+      // integer result cell holds the low half where the machine keeps the
+      // low byte first.
+      const bool Low =
+          (Cell == Registers.IntegerResult) == Registers.LittleEndian;
+      S.V =
+          Values.bytes(Values.result(By, 0, 2 * Width), Low ? 0 : Width, Width);
+    } else if (Cell == Registers.IntegerResult) {
       S.V = Values.result(By, 0, Width);
-    else if (Cell == Registers.IntegerResultHigh)
+    } else if (Cell == Registers.IntegerResultHigh) {
       S.V = Values.result(By, 1, Width);
-    else if (Cell == Registers.FloatResult)
+      Body->ReadSecondResults = true;
+    } else if (Cell == Registers.FloatResult)
       S.V = Values.result(By, 2, Width);
     else
       S.V = Values.clobbered(By, Cell, Width);
@@ -156,18 +173,25 @@ bool BlockEvaluator::startsAnother(va_t Address) const {
 void BlockEvaluator::noteRead(uint32_t Cell) {
   if (Cell == Registers.ResultAddress && AddressWriter != Instruction)
     AddressRead = true;
-  for (unsigned K = 0; K < 2; ++K)
-    if (Cell == (K ? Registers.FloatResult : Registers.IntegerResult)) {
-      uint8_t &Use = ResultUses[K];
-      if (!(Use & (ResultWritten | ResultLeftByCall)))
-        Use |= ResultReadFirst;
-      else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction)
-        Use |= ResultReadSince;
-    }
+  if (const uint8_t K = ResultPlace[Cell]; K != NoResult) {
+    uint8_t &Use = ResultUses[K];
+    if (!(Use & (ResultWritten | ResultLeftByCall)))
+      Use |= ResultReadFirst;
+    else if (!(Use & ResultWritten) || ResultWriter[K] != Instruction)
+      Use |= ResultReadSince;
+    // An instruction reads an integer result a call left.
+    if (K != 1)
+      if (const uint32_t Lost = lostTick(Cell);
+          Lost != 0 && !(Cells[Cell].Touched && Cells[Cell].Stamp > Lost))
+        if (Statement &Call = Body->Statements[lostBy(Cell)];
+            Call.Kind == StatementKind::Call)
+          Call.ResultRead = true;
+  }
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)
     return;
   const uint16_t Bit = uint16_t(1) << (Position - 1);
+  ArgumentsTouched |= Bit;
   // The instruction that writes a register may read it back to finish the
   // write.
   if (Cells[Cell].Stamp > lostTick(Cell) &&
@@ -180,14 +204,14 @@ void BlockEvaluator::noteWrite(uint32_t Cell) {
     AddressWriter = Instruction;
     AddressRead = false;
   }
-  for (unsigned K = 0; K < 2; ++K)
-    if (Cell == (K ? Registers.FloatResult : Registers.IntegerResult)) {
-      ResultUses[K] = (ResultUses[K] & ResultReadFirst) | ResultWritten;
-      ResultWriter[K] = Instruction;
-    }
+  if (const uint8_t K = ResultPlace[Cell]; K != NoResult) {
+    ResultUses[K] = (ResultUses[K] & ResultReadFirst) | ResultWritten;
+    ResultWriter[K] = Instruction;
+  }
   const uint8_t Position = ArgumentPosition[Cell];
   if (Position == 0)
     return;
+  ArgumentsTouched |= uint16_t(1) << (Position - 1);
   WrittenBy[Position - 1] = Instruction;
   ReadSinceWritten &= ~(uint16_t(1) << (Position - 1));
 }
@@ -221,6 +245,18 @@ Value BlockEvaluator::read(const NdVar &Var) {
   const unsigned Width = Registers.cellBytes(Cell);
   for (unsigned K = 0; K * Width < Within + Var.Size; ++K)
     noteRead(Cell + K);
+  // A register of the register stack holds what the function pushed: not
+  // what it was entered with, nor what a call left unknown.
+  if (StackNamed && Cell >= Registers.StackCellBegin &&
+      Cell < Registers.StackCellEnd) {
+    const ValueNode &Held = Values.node(cell(Cell));
+    if ((Held.Kind == ValueKind::Entry && Held.B == Graph->Entry) ||
+        Held.Kind == ValueKind::Clobbered) {
+      fail(std::string("it reads ") + Registers.Unfollowed +
+           " where it pushed nothing, at " + hex(InstructionAt));
+      return NoValue;
+    }
+  }
   if (Within + Var.Size <= Width) {
     settle(Cell);
     CellState &S = Cells[Cell];
@@ -316,6 +352,86 @@ Value BlockEvaluator::address(Value V) const {
       Values.node(N.A).Size == Registers.AddressBytes)
     return N.A;
   return V;
+}
+
+bool BlockEvaluator::releasedNext(const ExploredInstruction &Insn,
+                                  uint64_t Bytes) const {
+  const ExploredInstruction *Next = &Insn + 1;
+  if (Next >= Function->Instructions.data() + Function->Instructions.size() ||
+      Next->Address != Insn.Address + Insn.Size)
+    return false;
+  const auto IsStackPointer = [&](const NdVar &Var) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    return Var.isReg() && Var.Size == Registers.AddressBytes &&
+           Registers.locate(Var.Offset, Cell, Within) &&
+           Cell == Registers.StackPointer && Within == 0;
+  };
+  // The first write of the stack pointer adds the bytes to it as the call
+  // left it: LEAVE first gives it the frame register's value.
+  for (uint32_t K = Next->First; K != Next->First + Next->Count; ++K) {
+    const LowOp &Op = Function->Ops[K];
+    if (!IsStackPointer(Op.Output))
+      continue;
+    return Op.Opcode == NdOp::INT_ADD && Op.NumInputs == 2 &&
+           IsStackPointer(Op.Inputs[0]) && Op.Inputs[1].isConst() &&
+           Op.Inputs[1].Offset == Bytes;
+  }
+  return false;
+}
+
+void BlockEvaluator::enterFrame() {
+  // An __except body of 32-bit SEH: the runtime enters it with the frame
+  // pointer at the registration record the function's first block put in
+  // fs:[0], less the record's place in the frame, and every slot of the
+  // frame that block stored and nothing else stores holds what the block
+  // stored there, as the stack pointer the body puts back does. A callee
+  // and a store through a pointer are taken to leave such a slot alone, as
+  // with a saved register.
+  const uint32_t First = Graph->Entry;
+  if (First == NoBlock || !Body->Blocks[First].Evaluated)
+    return;
+  const llvm::ArrayRef<Statement> Prologue =
+      Body->statements(Body->Blocks[First]);
+  Value Record = NoValue;
+  for (const Statement &S : Prologue)
+    if (S.Kind == StatementKind::Store &&
+        S.Space == static_cast<uint8_t>(NdMemoryAddressSpace::X86FS) &&
+        Values.asConstant(S.A) == std::optional<uint64_t>(0) &&
+        S.Size == Registers.AddressBytes && Values.isStack(S.B) &&
+        !Values.stackAfter(S.B)) {
+      Record = S.B;
+      break;
+    }
+  if (Record == NoValue)
+    return;
+  EntryFacts[Registers.FramePointer] = Values.stack(
+      Values.stackOffset(Record) + Registers.FrameAboveRegistration,
+      Registers.AddressBytes);
+  // How many of the function's stores write the slot's bytes.
+  const auto Stores = [&](int64_t Offset, int64_t End) {
+    unsigned Count = 0;
+    for (uint32_t Id = 0; Id < Body->Blocks.size(); ++Id) {
+      const BlockBody &Other = Body->Blocks[Id];
+      if (!Other.Evaluated || Id == Current)
+        continue;
+      for (const Statement &S : Body->statements(Other))
+        if (S.Kind == StatementKind::Store && S.Space == 0 &&
+            Values.isStack(S.A)) {
+          const int64_t At = Values.stackOffset(S.A);
+          Count += At < End && Offset < At + S.Size;
+        }
+    }
+    return Count;
+  };
+  for (const Statement &S : Prologue) {
+    if (S.Kind != StatementKind::Store || S.Space != 0 ||
+        !Values.isStack(S.A) || Values.stackAfter(S.A))
+      continue;
+    const int64_t Offset = Values.stackOffset(S.A);
+    if (Stores(Offset, Offset + S.Size) == 1)
+      Frame.push_back({Offset, S.B, 0});
+  }
 }
 
 void BlockEvaluator::memoryChanged(bool StackOnly) {
@@ -428,6 +544,7 @@ void BlockEvaluator::snapshotArguments(Statement &S) {
   // The cells the convention passes arguments in, then the stack pointer,
   // above which the remaining arguments lie.
   S.FirstOperand = static_cast<uint32_t>(Body->Operands.size());
+  S.ArgumentsUntouched = static_cast<uint16_t>(~ArgumentsTouched);
   unsigned Position = 0;
   auto Take = [&](uint32_t Cell) {
     const CellState &State = Cells[Cell];
@@ -536,6 +653,14 @@ void BlockEvaluator::snapshotResults(Statement &S) {
   for (uint32_t Cell : {Registers.IntegerResult, Registers.IntegerResultHigh,
                         Registers.FloatResult})
     Body->Operands.push_back(Cell == UINT32_MAX ? NoValue : cell(Cell));
+  // A function that returns a value of two registers gives back both
+  // halves as its integer result.
+  if (ReturnsPair) {
+    Value &Integer = Body->Operands[S.FirstOperand];
+    const Value Second = Body->Operands[S.FirstOperand + 1];
+    Integer = Registers.LittleEndian ? Values.joined(Second, Integer)
+                                     : Values.joined(Integer, Second);
+  }
   Body->Operands.push_back(cell(Registers.StackPointer));
   S.OperandCount =
       static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
@@ -648,6 +773,7 @@ void BlockEvaluator::level(const LowOp &Op, Value &A, Value &B) {
 
 bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
   Temps.clear();
+  InstructionAt = Insn.Address;
   const llvm::ArrayRef<LowOp> Ops =
       llvm::ArrayRef<LowOp>(Function->Ops).slice(Insn.First, Insn.Count);
   for (size_t Index = 0; Index < Ops.size(); ++Index) {
@@ -752,7 +878,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         Use.Which = Op.Inputs[0].Offset;
         Use.Operands = Read;
         Use.OutputBytes = Op.Output.Size;
-        Use.FloatingPlain = FloatingPlain;
+        Use.FloatingTouched = FloatingTouched;
         Use.InstructionOps = Ops;
         Use.Space = static_cast<uint8_t>(Op.MemoryAddressSpace);
         Use.Load = [](void *Context, Value Address, unsigned Bytes,
@@ -924,6 +1050,11 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         S.NeverReturns = Calls && Insn.CallNeverReturns;
         S.Size =
             static_cast<uint8_t>(Registers.cellBytes(Registers.IntegerResult));
+        // What returns a value of two registers returns it whole.
+        if (Calls && Facts && S.A == NoValue && Registers.returnsPairs() &&
+            (S.ThroughSlot ? Facts->SlotPairResults : Facts->PairResults)
+                .count(S.Target))
+          S.Size = static_cast<uint8_t>(2 * S.Size);
         snapshotArguments(S);
       }
       if (Calls && Registers.ArgumentsOnStack)
@@ -951,9 +1082,8 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         }
         WideLostTick = Now;
         WideLostBy = Id;
-        for (unsigned K = 0; K < 2; ++K) {
-          const uint32_t Cell =
-              K ? Registers.FloatResult : Registers.IntegerResult;
+        for (unsigned K = 0; K < 3; ++K) {
+          const uint32_t Cell = resultCell(K);
           if (Cell != UINT32_MAX &&
               (Cell < 64 ? (Written >> Cell) & 1
                          : !Registers.CallPreserved[Cell]))
@@ -987,6 +1117,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             if (const auto Found = TookOff.find(Insn.Address);
                 Found != TookOff.end())
               Takes = Found->second;
+          // A call the caller follows at once by releasing exactly the
+          // words it listed for it is of a routine that leaves its
+          // arguments: the caller would release them twice otherwise.
+          if (Takes == CallFacts::UnknownPops && Made.StackArguments &&
+              releasedNext(Insn, uint64_t(Made.StackArguments) *
+                                     Registers.AddressBytes))
+            Takes = 0;
           const Value Top = cell(Registers.StackPointer);
           if (Takes == CallFacts::UnknownPops) {
             // A stack pointer that is no known stack address cannot be
@@ -1063,7 +1200,8 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Current = Id;
   Tick = 0;
   ReadSinceWritten = 0;
-  ResultUses[0] = ResultUses[1] = 0;
+  ArgumentsTouched = 0;
+  ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
   LastCall = NoStatement;
   std::fill(std::begin(LostTick), std::end(LostTick), 0);
   WideLostTick = 0;
@@ -1089,6 +1227,12 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       EntryFacts[Registers.EntryAddress] = Values.constant(
           Function->Entry, Registers.cellBytes(Registers.EntryAddress),
           ValueGraph::IsAddress);
+    // A cell the model takes as a constant where the function starts, as
+    // C's floating environment has it, in a function that leaves that
+    // alone: it holds it until an instruction writes it.
+    if (ConstantCell != UINT32_MAX)
+      EntryFacts[ConstantCell] =
+          Values.constant(ConstantBits, Registers.cellBytes(ConstantCell));
   } else {
     Scratch.clear();
     bool First = true, Pending = false;
@@ -1167,6 +1311,12 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     if (B.PredCount == 1 && Body->Blocks[Graph->Preds[B.FirstPred]].Evaluated)
       SinglePred = Graph->Preds[B.FirstPred];
   }
+  if (B.ExceptionEntry && Registers.FrameAboveRegistration &&
+      Registers.FramePointer != UINT32_MAX &&
+      std::binary_search(Function->FrameEntries.begin(),
+                         Function->FrameEntries.end(),
+                         Function->Instructions[B.First].Address))
+    enterFrame();
   Out.AssumedCount =
       static_cast<uint32_t>(Body->Assumed.size()) - Out.FirstAssumed;
   Out.FirstKnown = static_cast<uint32_t>(Body->Known.size());
@@ -1197,6 +1347,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Out.OrderOut = Order;
   Out.ResultUses[0] = ResultUses[0];
   Out.ResultUses[1] = ResultUses[1];
+  Out.ResultUses[2] = ResultUses[2];
 
   // The cells written since the last call, or written before it and kept
   // by it; a cell the call redefined is the call's.
@@ -1225,6 +1376,10 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
     Passes(Cell);
   for (uint32_t Cell : Registers.FloatArguments)
     Passes(Cell);
+  Out.ArgumentsUnreadOut =
+      static_cast<uint16_t>(Out.ArgumentsSet & ~ReadSinceWritten);
+  Out.ArgumentsUntouched = static_cast<uint16_t>(
+      ~(ArgumentsTouched | Out.ArgumentsSet | Out.ArgumentsLost));
   const uint32_t ResultCells[3] = {Registers.IntegerResult,
                                    Registers.IntegerResultHigh,
                                    Registers.FloatResult};
@@ -1236,6 +1391,15 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
             ? lostBy(Cell)
             : NoStatement;
   }
+  // The halves of a value of two registers a call left are values of the
+  // block's like any other: a later block reads each as its half.
+  for (unsigned K = 0; K < 2; ++K)
+    if (const uint32_t By = Out.ResultOf[K];
+        By != NoStatement && Body->Statements[By].Kind == StatementKind::Call &&
+        Body->Statements[By].Size == 2 * Registers.cellBytes(ResultCells[K])) {
+      Body->Outs.push_back({ResultCells[K], cell(ResultCells[K])});
+      Out.ResultOf[K] = NoStatement;
+    }
   for (uint32_t Cell : Touched) {
     const CellState &S = Cells[Cell];
     if (S.Stamp != 0 && S.Stamp > lostTick(Cell)) {
@@ -1461,13 +1625,24 @@ bool BlockEvaluator::evaluate(const ExploredFunction &F, const FunctionGraph &G,
   TookOff.clear();
   // A function that reads or sets the floating environment sees what its
   // floating operations did to it, in their order.
-  FloatingPlain = true;
+  FloatingTouched = 0;
   if (Registers.TouchesFloatingEnvironment && F.Intrinsics)
     for (const ExploredInstruction &Insn : F.Instructions)
-      if (Registers.TouchesFloatingEnvironment(
-              llvm::ArrayRef<LowOp>(F.Ops).slice(Insn.First, Insn.Count))) {
-        FloatingPlain = false;
-        break;
+      if (Insn.Intrinsic)
+        FloatingTouched |= Registers.TouchesFloatingEnvironment(
+            llvm::ArrayRef<LowOp>(F.Ops).slice(Insn.First, Insn.Count));
+  // The constant is of the register stack's environment, which only a
+  // function that names a register of that stack reads: every block of
+  // another would carry it for nothing.
+  StackNamed = F.UsesUnfollowed;
+  ReturnsPair =
+      Known && Registers.returnsPairs() && Known->PairResults.count(F.Entry);
+  ConstantCell = UINT32_MAX;
+  if (F.UsesUnfollowed)
+    for (const RegisterModel::EntryConstant &Known : Registers.EntryConstants)
+      if (!(FloatingTouched & Known.Environment)) {
+        ConstantCell = Known.Cell;
+        ConstantBits = Known.Bits;
       }
   // An assumption that fails is dropped and the function evaluated again:
   // at most once for each of them. Where the last of what a computed jump

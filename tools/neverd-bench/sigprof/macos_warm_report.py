@@ -53,10 +53,12 @@ def tail_and_middle(records, rank):
     return tail, typical
 
 
-def tail_components(records):
-    tail, typical = tail_and_middle(records, "wall_ms")
+def tail_components(records, rank="wall_ms"):
+    tail, typical = tail_and_middle(records, rank)
     fields = ["pre_main_ms", "main_ms", "teardown_ms", "exit_to_observer_ms", "wall_ms",
               "spawn_to_birth_ms"]
+    if rank == "lifetime_ms":
+        fields.append(rank)
     excess = {key: statistics.mean(row[key] for row in tail)
               - statistics.mean(row[key] for row in typical) for key in fields}
     excess["birth_to_main_ms"] = excess["pre_main_ms"] - excess["spawn_to_birth_ms"]
@@ -124,13 +126,27 @@ def summarize_group(cohorts, marked, draws):
         if len(groups) > 1 and field in ("wall_ms", "lifetime_ms", "cpu_ms", "birth_to_main_ms"):
             metric["p95_difference_ci95"] = paired_p95(groups, field, draws)
         report["metrics"][field] = metric
+    if not marked and "exit_bytes_read" in pairs[0][0]:
+        zero_read = [(a, b) for a, b in pairs if a["exit_bytes_read"] == b["exit_bytes_read"] == 0]
+        reads = {"before_nonzero": sum(a["exit_bytes_read"] > 0 for a, _ in pairs),
+                 "after_nonzero": sum(b["exit_bytes_read"] > 0 for _, b in pairs),
+                 "both_zero_pairs": len(zero_read)}
+        if zero_read:
+            reads["both_zero_wall_p95_ms"] = {
+                key: percentile([p[i]["wall_ms"] for p in zero_read], 0.95)
+                for i, key in enumerate(("before", "after"))
+            }
+        report["exit_reads"] = reads
     if marked and "runnable_at_stop_ms" in pairs[0][0]:
         report["entry_tail"] = {key: entry_tail([p[i] for p in pairs])
                                 for i, key in enumerate(("before", "after"))}
     elif marked:
-        report["slow_tail_minus_typical_ms"] = {
-            key: tail_components([p[i] for p in pairs]) for i, key in enumerate(("before", "after"))
-        }
+        arms = {key: [p[i] for p in pairs] for i, key in enumerate(("before", "after"))}
+        report["slow_tail_minus_typical_ms"] = {key: tail_components(rows) for key, rows in arms.items()}
+        if "lifetime_ms" in pairs[0][0]:
+            report["slow_lifetime_tail_minus_typical_ms"] = {
+                key: tail_components(rows, "lifetime_ms") for key, rows in arms.items()
+            }
     return report
 
 

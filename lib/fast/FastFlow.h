@@ -42,8 +42,22 @@ public:
                const CallFacts *Facts);
 
   /// The arguments the function itself reads as passed: the argument cells
-  /// live where it starts.
+  /// live where it starts. While the facts of the functions of the image
+  /// are still to come, what it passes one of those is left out: it reads
+  /// that only where the function called takes it (laterFrom()).
   ArgumentShape parameters(const FunctionGraph &Graph) const;
+  /// Whether the transfer \p S goes to a function of the image whose facts
+  /// are still to come, as they are in the first pass.
+  bool later(const Statement &S) const;
+  /// For such a transfer: what the value it passes at argument position
+  /// \p Position is made from of what the function itself was passed.
+  /// Integer argument positions from bit 0, floating ones from bit 8, and
+  /// bit 16 for the address of a result.
+  uint32_t laterFrom(const FunctionBody &Body, const Statement &S,
+                     unsigned Position) const;
+  /// Whether laterFrom() can find anything: some argument the function
+  /// does not read itself may be passed on to such a function.
+  bool defersAny() const { return !Held.empty(); }
   /// The argument positions of \p S, a statement with a register snapshot,
   /// that hold what the function itself was passed there: integer positions
   /// from bit 0, floating ones from bit 8.
@@ -117,8 +131,20 @@ public:
   /// instruction wrote and nothing read since, and no path left the like
   /// in the integer one: a register written to be read again was a place
   /// to work in.
+  /// Where a register stack carries the floating result, its reading says
+  /// which: the result is there where the function leaves with the stack
+  /// holding a value, and nowhere else.
   bool returnsInteger(const Statement &S) const;
   bool returnsFloat(const Statement &S) const;
+  /// Where the floating result cell is a register stack's: whether the
+  /// function leaves with that stack holding a value (1) or empty (0), as
+  /// the stack's reading found; -1 where nothing says.
+  void setStackResult(int8_t Holds) { StackResult = Holds; }
+  bool returnsOnStack() const { return StackResult == 1; }
+  /// Whether the function returns nothing: no caller reads what it leaves
+  /// in the result cells.
+  void setReturnsNothing(bool Nothing) { ReturnsNothing = Nothing; }
+  bool returnsNothing() const { return ReturnsNothing; }
 
   /// The argument positions, numbered as a statement's ArgumentsWritten
   /// numbers them, whose cells the transfer \p S reads. Where the callee's
@@ -133,16 +159,20 @@ public:
   /// Calls \p Visit with each value \p S reads; with \p Written set, with
   /// each value its text names, which for a call are the arguments it
   /// lists.
+  /// With \p Deferring set, what a transfer passes a function whose facts
+  /// are still to come in the registers it set is not visited.
   template <typename Fn>
   void forEachUse(const FunctionBody &Body, const Statement &S, Fn Visit,
-                  bool Written = false) const {
+                  bool Written = false, bool Deferring = false) const {
     const llvm::ArrayRef<Value> Operands = Body.operands(S);
     const auto Passed = [&] {
       // The address of the result, where the transfer passes one.
       if (Registers.ResultAddress != UINT32_MAX && arguments(S).ResultAddress)
         Visit(Operands[Registers.IntegerArguments.size() +
                        Registers.FloatArguments.size()]);
-      return Written ? listed(S) : passed(S);
+      return Written                 ? listed(S)
+             : Deferring && later(S) ? uint16_t(0)
+                                     : passed(S);
     };
     switch (S.Kind) {
     case StatementKind::Store:
@@ -193,6 +223,30 @@ public:
     }
   }
 
+  /// A call's second integer result passed on: that of call statement
+  /// From, as argument Position of transfer statement To, in a register
+  /// or in a word on the stack.
+  struct PassedResult {
+    uint32_t From;
+    uint32_t To;
+    uint8_t Position;
+    bool Stack;
+  };
+  /// The calls whose second integer result the function reads a byte of,
+  /// by the index of each call's statement, into \p Calls: through what a
+  /// statement reads, what later blocks read of each register, and the
+  /// bytes of its operands each value takes. A write of part of the cell
+  /// keeps the rest of what the call left, which is read only where the
+  /// value it makes is read there; a choice reads only its condition, and
+  /// a store to a frame slot nothing reads nothing of what it stores. What
+  /// a transfer passes is read only where the callee takes it, which may be
+  /// known only later: the second results each argument of a transfer to a
+  /// known destination carries, from its own block or as a block before it
+  /// left them, go to \p Passed instead.
+  void secondResultsRead(const FunctionGraph &Graph, const FunctionBody &Body,
+                         llvm::SmallVectorImpl<uint32_t> &Calls,
+                         llvm::SmallVectorImpl<PassedResult> &Passed) const;
+
   /// Whether each of \p Slots, which the evaluation of \p Body took to
   /// hold a constant, does by the values the function has: every store
   /// to the slot, or to a part of it, is of the whole slot and of that
@@ -220,8 +274,12 @@ private:
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Fills what laterFrom() and the first pass's parameters() read.
+  void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
 
   const RegisterModel &Registers;
+  int8_t StackResult = -1;
+  bool ReturnsNothing = false;
   const ValueGraph &Values;
   const CallFacts *Facts = nullptr;
   /// The block the function starts at, and whether what each block reads
@@ -238,6 +296,30 @@ private:
   std::vector<uint64_t> Leaves;
   std::vector<uint64_t> LiveOut;
   std::vector<uint64_t> LiveIn;
+  /// Where the facts of the functions of the image are still to come:
+  /// the argument cells live where the function starts that it does not
+  /// read where no path has changed them, each as its bit in laterFrom()'s
+  /// mask and its tracked index; by block, Held[Block *
+  /// HeldArguments.size() + K] the tracked cells that may hold, where the
+  /// block starts, something made from argument K as the function was
+  /// passed it; and what the function reads of its arguments other than in
+  /// what it passes such a function.
+  bool Deferred = false;
+  std::vector<std::pair<uint32_t, uint32_t>> HeldArguments;
+  std::vector<uint64_t> Held;
+  std::vector<uint64_t> HeldOut;
+  uint32_t OwnReads = 0;
+  /// By block, while the facts of later functions are to come: what its
+  /// statements read but in what a transfer passes one of those, and the
+  /// cells a path to where it starts, and to where it ends, may have
+  /// written or lost to a call.
+  std::vector<uint64_t> ReadsNow;
+  std::vector<uint64_t> ChangedIn;
+  std::vector<uint64_t> ChangedOut;
+  /// By statement of LaterBody, the body analyzed while those facts are to
+  /// come: whether it goes to such a function.
+  const FunctionBody *LaterBody = nullptr;
+  std::vector<uint8_t> LaterStatement;
   /// By block: nothing of the function runs after it.
   std::vector<uint8_t> Last;
   std::vector<uint64_t> WrittenOut;
@@ -251,6 +333,9 @@ private:
   /// wrote after its last call.
   std::vector<uint16_t> SetIn;
   std::vector<uint16_t> SetOut;
+  /// Of those, the positions nothing read since the write on any path.
+  std::vector<uint16_t> UnreadIn;
+  std::vector<uint16_t> UnreadOut;
   std::vector<uint64_t> Reads;
   std::vector<uint64_t> Writes;
   std::vector<uint64_t> CallWrites;

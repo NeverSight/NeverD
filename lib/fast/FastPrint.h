@@ -27,6 +27,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstdint>
@@ -288,6 +289,10 @@ private:
   /// A floating constant of \p Bytes whose bits are \p Bits, under an
   /// operator of precedence \p Parent.
   Shown floatLiteral(uint64_t Bits, unsigned Bytes, unsigned Parent);
+  /// The literal of type \p Bytes of the floating number \p V is, a
+  /// constant or memory the image never changes, where it is a whole
+  /// number every format holds exactly.
+  std::optional<std::string> wholeLiteral(Value V, unsigned Bytes);
   void address(uint64_t Address, bool Whole);
   /// The text at \p Address when read-only memory holds a printable string
   /// there, quoted and escaped; empty otherwise.
@@ -388,6 +393,10 @@ private:
   std::vector<uint32_t> Uses;
   std::vector<uint32_t> LastOrder;
   std::vector<uint32_t> TempOf;
+  /// The call results declared as bits though a floating cell carries
+  /// them out of their block, by name: what they are assigned to reads
+  /// their bits.
+  llvm::DenseSet<uint32_t> BitTemps;
   std::vector<uint8_t> Needs;
   std::vector<uint8_t> Reads;
   std::vector<uint8_t> Depth;
@@ -405,6 +414,15 @@ private:
     uint8_t Widest = 0;
     /// The text names it.
     bool Named = false;
+    /// It lies inside a wider slot that starts lower, at Container, and is
+    /// written as part of that one.
+    bool Inside = false;
+    /// It overlaps another slot that neither holds: it is written as bytes
+    /// of the array of bytes the slots that overlap so make together, from
+    /// Container on, Span bytes as the slot at Container records.
+    bool Array = false;
+    uint32_t Span = 0;
+    int64_t Container = 0;
   };
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.
@@ -432,6 +450,9 @@ private:
     uint32_t Number;
   };
   std::vector<Assignment> Pending;
+  /// Writes the name that \p A, an assignment of a carried call result,
+  /// gives its cell.
+  void carriedTemp(const Assignment &A);
   /// While the transfer that ends a block prints: values the assignments
   /// before it put in registers, by value, as cell plus one.
   llvm::DenseMap<Value, uint32_t> Assigned;

@@ -903,8 +903,6 @@ void detectRegisterParams(
 // Common: stack locals and frame size computation
 //===----------------------------------------------------------------------===//
 
-constexpr int64_t kMaxFrameSize = limits::kMaxFrameSize;
-
 void collectStackLocals(
     MedFunc &Func, const std::vector<LowToMedConverter::StackSlot> &Slots) {
   for (const auto &Slot : Slots) {
@@ -917,11 +915,12 @@ void collectStackLocals(
   }
 }
 
-void computeFrameBounds(
-    MedFunc &Func, const std::vector<LowToMedConverter::StackSlot> &Slots) {
+void computeFrameBounds(MedFunc &Func,
+                        const std::vector<LowToMedConverter::StackSlot> &Slots,
+                        int64_t FrameBound) {
   Func.FrameSize = 0;
   Func.FrameHeadroom = 0;
-  constexpr uint64_t MaxFrame = static_cast<uint64_t>(kMaxFrameSize);
+  const uint64_t MaxFrame = static_cast<uint64_t>(FrameBound);
   for (const auto &Slot : Slots) {
     if (Slot.Offset >= 0) {
       uint64_t Start = static_cast<uint64_t>(Slot.Offset);
@@ -955,10 +954,10 @@ void computeFrameBounds(
         std::max(Func.FrameHeadroom, static_cast<int64_t>(UpperExtent));
   }
 
-  if (Func.FrameSize > kMaxFrameSize) {
+  if (Func.FrameSize > FrameBound) {
     syncWarning() << "low_to_med: clamping oversized FrameSize "
-                  << Func.FrameSize << " to " << kMaxFrameSize << "\n";
-    Func.FrameSize = kMaxFrameSize;
+                  << Func.FrameSize << " to " << FrameBound << "\n";
+    Func.FrameSize = FrameBound;
   }
 }
 
@@ -2161,7 +2160,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
 
   // --- Common: collect stack locals and compute frame size ---
   collectStackLocals(Func, StackSlots);
-  computeFrameBounds(Func, StackSlots);
+  computeFrameBounds(Func, StackSlots, FrameBound);
 }
 
 } // namespace neverd

@@ -147,9 +147,9 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
   // A function that moves its stack pointer further than a frame may span
   // is refused: no stage follows such a frame, and reading on with a stack
   // pointer nothing tracks prints wrong code.
-  auto RefuseFrameBeyondLimit = [] {
+  auto RefuseFrameBeyondLimit = [](int64_t Bound) {
     throw LowToMedConversionError("Stack frame larger than " +
-                                  std::to_string(limits::kMaxFrameSize) +
+                                  std::to_string(Bound) +
                                   " bytes is not supported");
   };
   // \p Bits as the signed value of an operand \p Bytes wide: a 32-bit
@@ -191,6 +191,43 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
     }
     return std::nullopt;
   };
+
+  // A frame may lie as far from the entry stack pointer as the stack
+  // pointer itself moves by a constant, from kMaxFrameSize up to
+  // kMaxStackPointerMove, and kMaxFrameSize beyond: Go's reflect call
+  // trampolines reserve 16 MiB (runtime.call16777216, which also pushes) up
+  // to 1 GiB and copy their arguments to its bottom through registers.  Any
+  // other function keeps kMaxFrameSize, past which a register that once held a
+  // frame address holds data.
+  FrameBound = limits::kMaxFrameSize;
+  for (const auto &Blk : Low.Blocks)
+    for (size_t K = 0; K < Blk.Ops.size(); ++K) {
+      const LowOp &Op = Blk.Ops[K];
+      if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB) ||
+          Op.NumInputs < 2 ||
+          FlagArithPairs.count(
+              {Op.Addr, VnKey(Op.Inputs[0]), VnKey(Op.Inputs[1])}))
+        continue;
+      for (uint8_t I = 0; I < 2; ++I) {
+        const NdVar &By = Op.Inputs[1 - I];
+        if ((Op.Opcode == NdOp::INT_SUB && I != 0) ||
+            !IsImplicitFrameBase(Op.Inputs[I]))
+          continue;
+        size_t Budget = Blk.Ops.size();
+        const std::optional<uint64_t> Moved =
+            ConstantBefore(Blk, K, By, Budget);
+        if (!Moved)
+          continue;
+        const int64_t Move =
+            AsWideAsItsOperand(*Moved, By.isConst() ? Op.Output.Size : By.Size);
+        if (Move == std::numeric_limits<int64_t>::min() ||
+            (Move < 0 ? -Move : Move) > limits::kMaxStackPointerMove)
+          RefuseFrameBeyondLimit(limits::kMaxStackPointerMove);
+        const int64_t Distance = Move < 0 ? -Move : Move;
+        if (Distance >= limits::kMaxFrameSize)
+          FrameBound = std::max(FrameBound, Distance + limits::kMaxFrameSize);
+      }
+    }
 
   for (const auto &Blk : Low.Blocks) {
     FrameDefsInBlock.clear();
@@ -268,14 +305,14 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
           // vectorized kernels stay in the KB range), so legitimate frame
           // associations are untouched (#387a residual: the COPY-only clear
           // missed non-COPY data redefinitions of a reused EA-scratch temp).
-          if (Total > limits::kMaxFrameSize || Total < -limits::kMaxFrameSize) {
+          if (Total > FrameBound || Total < -FrameBound) {
             // From the stack pointer itself this is no stale association:
             // the function moves or addresses its stack further than a frame
             // may span, as Go's reflect call trampolines do with frames of
             // 16 MiB to 1 GiB.  No stage follows such a frame, and reading on
             // with a stack pointer nothing tracks prints wrong code.
             if (IsImplicitFrameBase(Op.Inputs[I]))
-              RefuseFrameBeyondLimit();
+              RefuseFrameBeyondLimit(FrameBound);
             continue;
           }
 
@@ -320,8 +357,8 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
                       Op.Inputs[Other], Budget)) {
                 const int64_t By =
                     AsWideAsItsOperand(*Moved, Op.Inputs[Other].Size);
-                if (By > limits::kMaxFrameSize || By < -limits::kMaxFrameSize)
-                  RefuseFrameBeyondLimit();
+                if (By > FrameBound || By < -FrameBound)
+                  RefuseFrameBeyondLimit(FrameBound);
               }
             }
             ClearOutput(Op);
@@ -369,8 +406,7 @@ void LowToMedConverter::analyzeStack(const LowFunc &Low) {
         if (FrameAlign && Slop > 0 &&
             Base >= std::numeric_limits<int64_t>::min() + Slop) {
           const int64_t Aligned = Base - Slop;
-          if (Aligned >= -limits::kMaxFrameSize &&
-              Aligned <= limits::kMaxFrameSize) {
+          if (Aligned >= -FrameBound && Aligned <= FrameBound) {
             if (IsTrackableOutput(Op)) {
               AddrMap[VnKey(Op.Output)] = Aligned;
               FrameDefsInBlock.insert(VnKey(Op.Output));

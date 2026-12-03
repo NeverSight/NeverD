@@ -28,6 +28,10 @@ inline constexpr size_t kMinParallelFunctions = 16;
 /// index doubles as a function needs more.
 inline constexpr size_t kInitialValueIndexSlots = 1024;
 
+/// Bytes of a register file found by table: the cell of each byte below
+/// this is looked up directly, and a byte above it among the cells' ranges.
+inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 16;
+
 /// Entries a jump table may have. A guard that allows more is taken for
 /// something other than a table's bound.
 inline constexpr uint64_t kMaxJumpTableEntries = 4096;
@@ -67,10 +71,27 @@ inline constexpr unsigned kMaxEvaluationRestarts = 80;
 /// unknown effect on the stack pointer took off. Each time finds at least
 /// one more; most functions need one.
 inline constexpr unsigned kMaxStackEffectRounds = 8;
+/// Blocks followed past a call to find whether what comes after it reads a
+/// floating value the call left on x87's register stack. A compiler uses
+/// the value within a few blocks of the call; a path still unread past
+/// these tells nothing.
+inline constexpr unsigned kMaxStackResultBlocks = 64;
+/// Values looked through to find the second integer results an argument of
+/// a call carries. A compiler passes such a result on as it is, or a few
+/// operations from it; an argument made of more says nothing of one.
+inline constexpr unsigned kMaxPassedResultNodes = 64;
+
+/// Operations looked through in each choice by a condition for choices by
+/// the same condition, which it makes as the condition holds there. A run
+/// of instructions under one condition nests them a few operations deep.
+inline constexpr unsigned kMaxAssumedOperations = 16;
 
 /// Operations looked through to find which truth value one bit of a word
 /// is: a flag shifted into a word of flags, and back out of it.
 inline constexpr unsigned kMaxTruthBitDepth = 8;
+/// Bits of a mask tested together as truth values: a word of flags is
+/// tested for a few of them, as x87's condition codes are.
+inline constexpr unsigned kMaxTruthBits = 8;
 /// Truth operations looked through to read a truth value as the outcomes
 /// of a floating comparison it holds for. Every such value the graph makes
 /// is at most three deep.

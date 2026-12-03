@@ -3694,6 +3694,19 @@ void recoverCallAbi(
             KnownFPCallee = true;
           }
         }
+        // A call through a function-pointer variable passes no more vector
+        // arguments than the routine the variable starts at takes
+        // (UseVariableArity), unless that routine is variadic and its arity
+        // open.  Only the count carries over: a vector register the caller
+        // leaves unset is still no argument, as for any indirect call.
+        // gawk's `make_number`, which starts at a routine taking one double,
+        // passed the vector registers after XMM0 too, unknown on the ways
+        // where an earlier call had left them.
+        if (CI.IsIndirect && UseVariableArity && !OpenVariadicArity &&
+            CalleeFPArity)
+          if (auto AIt = CalleeFPArity->find(VariableEntry);
+              AIt != CalleeFPArity->end())
+            FPLimit = std::min(FPLimit, AIt->second);
         // A variadic callee that saves the vector registers (System V) reads
         // as many as the call's AL counts.  Past them a register holds what
         // earlier code left there, which the call passes on no more than
@@ -4549,15 +4562,21 @@ void recoverCallAbi(
       // are none (the callee skips saving them), and with no vector argument
       // after them the integer registers the call leaves unset are none
       // either: nothing past them needs their places.
+      // The first integer position so filled, which a C call of the
+      // routine's `...` passes none of (MedCallInfo::ZeroFilledIntegerArg).
+      std::optional<size_t> IntegerFill;
       if (!CI.IsIndirect && CalleeHasFP && VectorArgumentCallees &&
           VectorArgumentCallees->count(CI.TargetAddr)) {
         int Vectors = CalleeFPArity->at(CI.TargetAddr);
         if (Op.VariadicVectorCount >= 0 && StackPart.empty())
           Vectors = std::min<int>(Vectors, Op.VariadicVectorCount);
-        if (Vectors > 0 || !FoundFP.empty() || !StackPart.empty())
+        if ((Vectors > 0 || !FoundFP.empty() || !StackPart.empty()) &&
+            static_cast<int>(IntPart.size()) < IntCap) {
+          IntegerFill = IntPart.size();
           while (static_cast<int>(IntPart.size()) < IntCap)
             IntPart.push_back(
                 MedVar::makeConst(0, static_cast<uint16_t>(TRI.PointerSize)));
+        }
         const uint16_t VectorBytes =
             TRI.FPABIRegWidth ? TRI.FPABIRegWidth
                               : static_cast<uint16_t>(TRI.VecRegStride);
@@ -4658,6 +4677,9 @@ void recoverCallAbi(
             CI.StackArgumentOffsets.clear();
         }
       }
+      if (IntegerFill && *IntegerFill < IntPart.size())
+        CI.ZeroFilledIntegerArg =
+            static_cast<int>(CI.Args.size() + *IntegerFill);
       for (auto &A : IntPart)
         CI.Args.push_back(A);
       for (auto &A : FoundFP)

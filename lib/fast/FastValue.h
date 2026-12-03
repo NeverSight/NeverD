@@ -21,6 +21,8 @@
 #include "neverd/Common.h"
 #include "neverd/ir/NdOps.h"
 
+#include "llvm/ADT/ArrayRef.h"
+
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -89,6 +91,13 @@ public:
 
   const ValueNode &node(Value V) const { return Nodes[V]; }
   size_t size() const { return Nodes.size(); }
+  /// Where the image's functions lie, from \p First to \p Last: the
+  /// constants made inside it are kept apart, in the order they were made.
+  void watch(uint64_t First, uint64_t Last) {
+    WatchFirst = First;
+    WatchSize = Last - First + 1;
+  }
+  llvm::ArrayRef<Value> watched() const { return Watched; }
 
   Value constant(uint64_t Bits, unsigned Size, uint8_t Provenance = 0);
   Value stack(int64_t Offset, unsigned Size, uint32_t After = 0);
@@ -127,6 +136,8 @@ public:
   /// Bytes of an address of the image the values are computed for: a
   /// constant keeps what it is to the image only at this width.
   void setAddressBytes(unsigned Bytes) { AddressBytes = Bytes; }
+  /// Whether the machine keeps the low byte of a value first in memory.
+  void setLittleEndian(bool Little) { LittleEndian = Little; }
 
   /// A constant of at most eight bytes read as a signed number of its own
   /// width.
@@ -169,12 +180,25 @@ private:
   /// The comparison of \p P with \p Q that holds for the outcomes in
   /// \p Mask, written with the fewest operations.
   Value relation(int Mask, Value P, Value Q);
+  /// \p V with every choice by the truth value \p Cond inside it made as
+  /// \p Holds says, and \p Cond itself that truth value, through at most
+  /// \p Budget operations.
+  Value assumed(Value V, Value Cond, bool Holds, unsigned &Budget);
   void grow();
 
   unsigned AddressBytes = 8;
+  bool LittleEndian = true;
+  /// assumed() is rewriting: a choice it makes is not rewritten again.
+  bool Assuming = false;
   std::vector<ValueNode> Nodes;
-  /// Open-addressed index of the pure nodes, by content.
-  std::vector<Value> Index;
+  uint64_t WatchFirst = 0;
+  uint64_t WatchSize = 0;
+  std::vector<Value> Watched;
+  /// Open-addressed index of the pure nodes, by content. A slot holds a
+  /// node in its low half and the high half of the node's hash above it,
+  /// which tells most other nodes apart without reading them; zero is an
+  /// empty slot.
+  std::vector<uint64_t> Index;
   size_t IndexUsed = 0;
 };
 

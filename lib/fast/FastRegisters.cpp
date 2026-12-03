@@ -11,11 +11,30 @@
 
 #include "FastRegisters.h"
 
+#include "neverd/ArchSupport.h"
+#include "neverd/fast/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include <algorithm>
+
 using namespace neverd;
 using namespace neverd::fast;
+
+bool RegisterModel::locateInRanges(uint64_t Offset, uint32_t &Cell,
+                                   unsigned &Within) const {
+  for (const CellRange &Range : Ranges)
+    if (Offset < Range.End) {
+      if (Offset < Range.Begin)
+        return false;
+      const uint64_t Distance = Offset - Range.Begin;
+      Cell =
+          Range.FirstCell + static_cast<uint32_t>(Distance / Range.CellBytes);
+      Within = static_cast<unsigned>(Distance % Range.CellBytes);
+      return true;
+    }
+  return false;
+}
 
 void RegisterModel::bindConvention() {
   CellCount = 0;
@@ -25,6 +44,30 @@ void RegisterModel::bindConvention() {
         static_cast<uint32_t>((Range.End - Range.Begin) / Range.CellBytes);
   CallPreserved.assign(CellCount, 0);
   TruthValued.assign(CellCount, 0);
+  // Each operand the evaluator reads or writes is found by these: what the
+  // ranges say of each byte and cell, read once here.
+  ByteCells.clear();
+  const uint64_t TableBytes =
+      std::min(Ranges.empty() ? uint64_t{0} : Ranges.back().End,
+               limits::kMaxRegisterTableBytes);
+  ByteCells.assign(TableBytes, NoByteCell);
+  for (uint64_t Offset = 0; Offset < TableBytes; ++Offset) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    if (locateInRanges(Offset, Cell, Within))
+      ByteCells[Offset] = Cell << 8 | Within;
+  }
+  CellWidths.assign(CellCount, 0);
+  CellOffsets.assign(CellCount, 0);
+  for (uint32_t Cell = 0; Cell < CellCount; ++Cell)
+    for (const CellRange &Range : Ranges)
+      if (Cell <
+          Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes) {
+        CellWidths[Cell] = Range.CellBytes;
+        CellOffsets[Cell] =
+            Range.Begin + uint64_t(Cell - Range.FirstCell) * Range.CellBytes;
+        break;
+      }
 
   const auto CellOf = [&](uint64_t Offset) {
     uint32_t Cell = UINT32_MAX;
@@ -79,7 +122,10 @@ void RegisterModel::bindConvention() {
       TruthValued[Cell] = 1;
 }
 
-RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
+namespace {
+
+/// The model of the image's machine, as each machine's file makes it.
+RegisterModel machineModel(const BinaryImage &Image) {
   switch (Image.Arch) {
   case Arch::X64:
   case Arch::X86:
@@ -108,4 +154,12 @@ RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
   }
   // fastDecompileRefusal() turns every other image away first.
   return RegisterModel();
+}
+
+} // namespace
+
+RegisterModel neverd::fast::registerModel(const BinaryImage &Image) {
+  RegisterModel Model = machineModel(Image);
+  Model.LittleEndian = archLittleEndian(Image.Arch);
+  return Model;
 }

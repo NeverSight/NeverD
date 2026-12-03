@@ -92,10 +92,24 @@ struct ExploredInstruction {
   bool Threaded = false;
   /// What it calls returns with the module register as it found it.
   bool KeepsModule = false;
+  /// Where the lifter's register stack started and ended for it, x87's
+  /// TOP, as the instruction's operations now name its registers: the
+  /// lifter names one by where it lies from the top, counting the top in
+  /// the order the walk lifted the instructions, so a name holds for the
+  /// order of the walk until rebaseX87Stack moves it to the order of
+  /// control, and these with it.
+  uint8_t StackIn : 3 = 0;
+  uint8_t StackOut : 3 = 0;
+  /// One of its operations is an intrinsic.
+  uint8_t Intrinsic : 1 = 0;
   /// A return: the bytes it takes off the stack beside the address it
   /// returns to.
   uint16_t Pops = 0;
 };
+// Every instruction a walk reads is one of these, copied and sorted: the
+// x87 fields above fill what was padding.
+static_assert(sizeof(ExploredInstruction) <= 40,
+              "an explored instruction grew past forty bytes");
 
 /// What a walk from one entry found.
 struct ExploredFunction {
@@ -107,6 +121,9 @@ struct ExploredFunction {
   /// Where unwinding enters the function, as its exception tables name them:
   /// handlers and the places a handler resumes at. Ascending.
   std::vector<va_t> ExceptionEntries;
+  /// Those of them the runtime enters with the frame the function set up,
+  /// as 32-bit SEH enters an __except body. Ascending.
+  std::vector<va_t> FrameEntries;
   /// An operation reads or writes a register the route does not follow.
   bool UsesUnfollowed = false;
   /// An operation reads or makes a floating value, or may, as a bitwise
@@ -127,6 +144,7 @@ struct ExploredFunction {
     Instructions.clear();
     Ops.clear();
     ExceptionEntries.clear();
+    FrameEntries.clear();
     UsesUnfollowed = false;
     Floating = false;
     Intrinsics = false;
@@ -268,6 +286,9 @@ private:
   const llvm::DenseSet<va_t> *AlsoNeverReturn = nullptr;
   uint64_t UnfollowedBegin = 0;
   uint64_t UnfollowedEnd = 0;
+  /// The decoder's x87 TOP after the instruction lifted last, which no
+  /// instruction but a lifted one changes.
+  uint8_t StackTop = 0;
   Decoder Dec;
   bool Ready = false;
   /// The image has code of more than one instruction mode, and says which
