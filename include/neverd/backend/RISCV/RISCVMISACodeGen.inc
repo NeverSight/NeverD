@@ -11,10 +11,11 @@ inline constexpr char MISAModuleFlag[] = "neverd.riscv.misa-write";
 inline constexpr char MISAFeatures[] = NEVERD_MISA_FEATURES;
 inline constexpr char MISACBegin[] =
     "#if defined(__clang__)\n"
-    "#pragma clang attribute push(__attribute__((target(\"arch="
-    NEVERD_MISA_FEATURES "\"))), apply_to = function)\n"
-    "#else\n#pragma GCC push_options\n#pragma GCC target(\"arch="
-    NEVERD_MISA_FEATURES "\")\n#endif\n";
+    "#pragma clang attribute "
+    "push(__attribute__((target(\"arch=" NEVERD_MISA_FEATURES
+    "\"))), apply_to = function)\n"
+    "#else\n#pragma GCC push_options\n#pragma GCC "
+    "target(\"arch=" NEVERD_MISA_FEATURES "\")\n#endif\n";
 inline constexpr char MISACEnd[] =
     "#if defined(__clang__)\n#pragma clang attribute pop\n"
     "#else\n#pragma GCC pop_options\n#endif\n";
