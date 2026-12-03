@@ -282,6 +282,15 @@ consume in either byte order. Their own linkers reject that bitcode when
 combined with native n32 objects.
 [n32 LTO support in the LLVM fork](https://github.com/NeverSight/llvm-project/commit/76f4fac4781bfba671631ffabcb21ccd9bd58125).
 
+For retained r24 bitcode, a three-host Release comparison measured the whole
+patch command against r24 LLD. It timed both the stock candidate and a
+diagnostic LLD built with the r24 symbol-table reader. The 10,368 timed
+updates exclude 864 warmups. With stock LLD on Linux, a `section` update
+used 0.073 ms more CPU (0.20%, paired 95% interval 0.020 to 0.313 ms).
+The wall-time intervals for both modes included zero on Linux, macOS and
+Windows. All 216 Linux process exits matched, including executables from
+each host. [r24 inputs and native timing samples](https://github.com/NeverSight/NeverD/actions/runs/47020603089).
+
 When the selected function itself uses Full LTO or ThinLTO, run the fork's
 `ld.lld -r -o calc.o calc.bc` during the original build. Keep that relocatable
 ELF object and generate the replacement the same way. Use the corrected
