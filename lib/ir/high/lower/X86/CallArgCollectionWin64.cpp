@@ -62,7 +62,8 @@ bool preferScannedCallArg(const ExprPtr &Scanned, const ExprPtr &Hinted,
 /// `mov [rsp+20h], esi` then sit in the predecessor after the last helper
 /// CALL (GetLength/cstr) and must be collected here; a leftover `Find` nKey
 /// in r9 is before those helpers, so it stays out.
-void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred) {
+void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred,
+                              std::vector<std::optional<MedVar>> &FoundSource) {
   std::vector<ExprPtr> &Found = C.Found;
   for (int J = static_cast<int>(Pred.Ops.size()) - 1; J >= 0; --J) {
     const MedOp &Prev = Pred.Ops[static_cast<size_t>(J)];
@@ -75,10 +76,13 @@ void takePredecessorRegisters(CallArgContext &C, const MedBlock &Pred) {
     const int ArgIdx = C.IntegerSlot(Prev.Output.RegOff);
     if (ArgIdx < 0 || ArgIdx >= C.MaxArgs || Found[ArgIdx])
       continue;
-    if (Prev.Opcode == NdOp::COPY && Prev.NumInputs >= 1)
+    if (Prev.Opcode == NdOp::COPY && Prev.NumInputs >= 1) {
+      FoundSource[ArgIdx] = Prev.Inputs[0];
       Found[ArgIdx] = C.FromWindowValue(Prev.Inputs[0], Pred.Ops, J - 1);
-    else
+    } else {
+      FoundSource[ArgIdx] = Prev.Output;
       Found[ArgIdx] = C.OpToExpr(Prev);
+    }
     if (!Found[ArgIdx] || Found[ArgIdx]->Kind == ExprKind::Undef)
       Found[ArgIdx] = C.FromWindowValue(Prev.Output, Pred.Ops, J - 1);
   }
@@ -266,6 +270,7 @@ const CallArgPolicy Win64CallArgPolicy = {
     .TheArch = Arch::X64,
     .Format = BinaryFormat::COFF,
     .ReadsPredecessorWindow = true,
+    .RequireIndirectTailSetup = true,
     .TakePredecessorRegisters = takePredecessorRegisters,
     .RecoverCallOnlySetup = recoverCallOnlySetup,
     .ExtendWrittenArgs = extendWrittenArgs,

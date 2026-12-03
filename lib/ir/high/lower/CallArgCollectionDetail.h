@@ -190,9 +190,13 @@ struct CallArgPolicy {
   /// A call alone in a block that has one predecessor can take setup
   /// stores from the end of that predecessor.
   bool ReadsPredecessorWindow = false;
+  /// An unprototyped indirect call may extend its recovered register list
+  /// only with observed setup writes.
+  bool RequireIndirectTailSetup = false;
   /// Takes the register-argument writes at the end of that predecessor.
-  void (*TakePredecessorRegisters)(CallArgContext &C,
-                                   const MedBlock &Pred) = nullptr;
+  void (*TakePredecessorRegisters)(
+      CallArgContext &C, const MedBlock &Pred,
+      std::vector<std::optional<MedVar>> &FoundSource) = nullptr;
   /// The call's own block writes no argument register: recover what it
   /// passes, and set \p FillLast, the highest position to fill from the
   /// registers reaching the call.

@@ -699,7 +699,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
 
   const int MaxArgs = limits::kMaxCallArgs;
   std::vector<ExprPtr> Found(MaxArgs);
-  // The value the block's own write leaves in each argument register.
+  // The value an observed setup write leaves in each argument register.
   std::vector<std::optional<MedVar>> FoundSource(MaxArgs);
 
   const auto &TRI = getTargetRegInfo(TargetArch);
@@ -985,7 +985,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       ExtraWindows.push_back(
           {&Pred->Ops, static_cast<int>(Pred->Ops.size()) - 1});
       if (Policy->TakePredecessorRegisters)
-        Policy->TakePredecessorRegisters(Ctx, *Pred);
+        Policy->TakePredecessorRegisters(Ctx, *Pred, FoundSource);
     }
   }
 
@@ -1733,11 +1733,12 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       // Win64's four home positions do not establish an untyped call's
       // arity. The MedIR list includes reaching arguments across blocks;
       // only an observed setup may extend it with another register.
-      const bool UntypedWin64 = CI->IsIndirect && TargetArch == Arch::X64 &&
-                                Format == BinaryFormat::COFF && !KnownImport &&
-                                !CI->ArgumentsFromPrototype &&
-                                !SummarizedCallee && !Call.SourceCallHint;
-      if (CompleteSetup || EmptyClobberPrefix || CalleeOrder || UntypedWin64 ||
+      const bool RequireTailSetup =
+          Policy && Policy->RequireIndirectTailSetup && CI->IsIndirect &&
+          !KnownImport && !CI->ArgumentsFromPrototype && !SummarizedCallee &&
+          !Call.SourceCallHint;
+      if (CompleteSetup || EmptyClobberPrefix || CalleeOrder ||
+          RequireTailSetup ||
           (SetupConvention
                ? Recovered || TargetLimit < static_cast<size_t>(MaxArgs)
                : !CI->Args.empty())) {
@@ -1789,10 +1790,11 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
                  Source->SSAVer == Target.SSAVer;
         };
         size_t End = FromABI.size();
-        while (!CompleteSetup && !KnownImport && !CalleeOrder &&
-               End < SetupLimit && Found[End] &&
-               Found[End]->Kind != ExprKind::Undef && !HoldsTarget(End) &&
-               (!UntypedWin64 || End >= ParamRegs.size() || FoundSource[End]))
+        while (
+            !CompleteSetup && !KnownImport && !CalleeOrder &&
+            End < SetupLimit && Found[End] &&
+            Found[End]->Kind != ExprKind::Undef && !HoldsTarget(End) &&
+            (!RequireTailSetup || End >= ParamRegs.size() || FoundSource[End]))
           ++End;
         // COPY transport found by this scan is no fresh argument setup.
         if (HeuristicRegisterTail && End <= ParamRegs.size())

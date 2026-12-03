@@ -9077,6 +9077,77 @@ TEST(SummarizedCallArguments, LiveRegistersAfterALeftoverSetNoWin64Position) {
   }
 }
 
+TEST(SummarizedCallArguments, Win64SetupSurvivesACallBlockSplit) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  for (bool Split : {false, true}) {
+    SCOPED_TRACE(Split);
+    MedFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "split_setup";
+    Function.CC = CallingConv::Win64;
+    Function.Blocks.resize(Split ? 2 : 1);
+    MedBlock &Setup = Function.Blocks.front();
+    Setup.Id = 0;
+    Setup.StartAddr = Function.Entry;
+    for (auto Reg : {x86reg::RCX, x86reg::RDX, x86reg::R8, x86reg::R9}) {
+      MedOp Move;
+      Move.Opcode = NdOp::COPY;
+      Move.Addr = Setup.StartAddr + Setup.Ops.size();
+      Move.Output.Kind = MedVar::Reg;
+      Move.Output.RegOff = Reg;
+      Move.Output.Id = static_cast<int>(Setup.Ops.size()) + 1;
+      Move.Output.SSAVer = 1;
+      Move.Output.Size = 8;
+      Move.Output.TheArch = Arch::X64;
+      Move.addInput(MedVar::makeConst(10 * Move.Output.Id, 8));
+      Setup.Ops.push_back(Move);
+    }
+    MedBlock &Body = Function.Blocks.back();
+    if (Split) {
+      Body.Id = 1;
+      Body.StartAddr = Function.Entry + 4;
+      Body.Preds = {Setup.Id};
+      Setup.Succs = {Body.Id};
+    }
+    // HighIR may extend this recovered prefix with actual setup writes.
+    MedCallInfo Info;
+    Info.IsIndirect = true;
+    Info.BlockId = Body.Id;
+    Info.OpIdx = static_cast<int>(Body.Ops.size());
+    Info.Args = {MedVar::makeConst(10, 8), MedVar::makeConst(20, 8)};
+    Function.CallInfos.push_back(Info);
+    MedOp Call;
+    Call.Addr = Function.Entry + 4;
+    Call.Opcode = NdOp::INDIR_CALL;
+    Call.addInput(MedVar::makeConst(0x3000, 8));
+    Body.Ops.push_back(Call);
+    MedOp Return;
+    Return.Addr = Call.Addr + 1;
+    Return.Opcode = NdOp::RETURN;
+    Body.Ops.push_back(Return);
+    MedToHighConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto High = Converter.convert(Function, Arch::X64);
+    unsigned Calls = 0;
+    walkStmts(High.Body, [&](const HighStmt &S) {
+      forEachExpr(S, [&](const ExprPtr &E) {
+        if (E && E->Kind == ExprKind::Call && E->IsIndirectCall) {
+          ++Calls;
+          ASSERT_EQ(E->Operands.size(), 4u);
+          for (size_t I = 0; I < E->Operands.size(); ++I) {
+            ASSERT_EQ(E->Operands[I]->Kind, ExprKind::Const);
+            EXPECT_EQ(E->Operands[I]->ConstVal, 10 * (I + 1));
+          }
+        }
+      });
+    });
+    EXPECT_EQ(Calls, 1u);
+  }
+}
+
 TEST(SummarizedCallArguments, IndirectSetupCannotRegrowAClobberedTail) {
   BinaryImage Image;
   Image.Arch = Arch::X64;
