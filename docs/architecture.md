@@ -16012,7 +16012,17 @@ bits does of the count, which is no larger than the bits counted; a mask too
 wide to bound a table, as one that keeps a register's low word, leaves the
 bound to a guard. The index's form, as a mask or a clamp, bounds a table only
 where the guards do not bound it tighter: a compiler may test a masked value
-and size the table by the test. An index read from a frame slot is what the
+and size the table by the test. Where neither bounds it, the table is read as
+far as the values the index is carried from allow, through the registers the
+blocks before leave, where each is a constant or the integer result of a call
+to a function that returns only constants and what such functions return, as
+a compiler that knows a callee's results leaves a table of them unguarded:
+widened with zeros, widened with its sign where the value leaves the sign
+clear, or its low bytes where the value fits in them. What each function
+returns is settled after the first pass (`CallFacts::ResultBounds`): through a
+way it leaves by a jump or by running on into another function, that one's;
+one whose results come back to itself, or that any way leaves with something
+else, has none. An index read from a frame slot is what the
 predecessor stored there,
 by the rule a block reads back its own slots. The loader's reads of immutable
 memory take the images of some machines only. For the others the route reads

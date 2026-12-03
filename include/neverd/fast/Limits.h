@@ -62,6 +62,12 @@ inline constexpr unsigned kMaxGuardExpressionDepth = 32;
 /// Times a function is read again after its jump tables named new code.
 inline constexpr unsigned kMaxJumpTableRounds = 16;
 
+/// Values looked at to find what a value may be where it is read: the
+/// constants and call results it is carried from through the registers of
+/// the blocks before. A compiler joins a few constants, or a call's result
+/// kept across a loop.
+inline constexpr unsigned kMaxSourceValues = 64;
+
 /// Frame slots a function may be evaluated as holding a constant in, for
 /// computed jumps that are read by one, and how deep in a jump's
 /// destination the slots and registers it is computed from are looked

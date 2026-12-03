@@ -24468,6 +24468,28 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.ReadsATableByWhatACalleeReturns",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.LeavesOutATableByWhatACalleeMayReturnAnything",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
           "filter": "FastDecompile.EndsAPathAtACallThatNeverReturns",
           "platforms": [
             "darwin",

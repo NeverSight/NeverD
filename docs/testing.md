@@ -16092,7 +16092,11 @@ Legacy cancellation tests retain the API continuation across cancellation, neste
 `NeverDFastDecompileTests` runs the fast decompile route on small
 hand-assembled images, one for each architecture, whose code and
 instructions are listed in the tests. On the x86-64 image it asserts the text
-of straight code, a loop, a guarded jump table, jump tables whose guards lie
+of straight code, a loop, a guarded jump table, jump tables no guard bounds
+read by what a callee returns that returns only constants, also through a
+function that jumps to it, and by constants a join carries, and left out by
+what a callee may return as passed or only through itself, or a value too
+large for the byte the caller keeps of it, jump tables whose guards lie
 on several ways in, as the larger of two bounds, an equality of a choice, a
 clamp and a test that rules out the top value bound them, past a check of the
 index against a length, a mask too wide for a table and a loop that leaves

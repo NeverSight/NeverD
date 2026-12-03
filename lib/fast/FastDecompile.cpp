@@ -165,6 +165,15 @@ struct Summary {
   /// makes a call whose callee is not one of Callees.
   uint64_t Writes = 0;
   bool CallsUnknown = false;
+  /// What it returns in the integer result cell, where every way it leaves
+  /// gives a constant there or what a function of the image returns: the
+  /// largest constant, those functions, and the fewest bytes the values
+  /// pass through on the way, as sourcesOf counts them.
+  bool ResultSourced = false;
+  uint64_t ResultLargest = 0;
+  std::vector<va_t> ResultCallees;
+  uint8_t ResultNarrowest = 8;
+  uint8_t ResultNarrowestSigned = 8;
   bool Read = false;
   /// It was not read because its walk failed. The walk of a function runs
   /// on past a call that is not yet known never to return, into whatever
@@ -269,6 +278,9 @@ public:
   /// Fills what \p Out says of whether the function returns anything, for
   /// a function summarize() read.
   void resultEvidence(Summary &Out) const;
+  /// Fills what \p Out says of what the function returns in its integer
+  /// result cell, for a function summarize() read.
+  void resultSources(Summary &Out);
   /// The functions the walk shows the function last walked to call or
   /// jump to, as Summary keeps them: what is known of a function that is
   /// left out for what it does.
@@ -435,7 +447,7 @@ bool Worker::read(va_t Entry, const CallFacts &Facts, const Refused *Known) {
       continue;
     }
     resolveComputedJumps(Image, Registers, Names, Graph, Body, Values, Entry,
-                         Jumps);
+                         Jumps, &Facts);
     NewCases.clear();
     NewTargets.clear();
     bool Again = false;
@@ -1143,6 +1155,52 @@ void Worker::pairEvidence(Summary &Out) const {
   Unique(Out.SlotHighFrom);
   if (Out.HighSet)
     Out.HighArguments = highArguments();
+}
+
+void Worker::resultSources(Summary &Out) {
+  Out.ResultSourced = false;
+  Out.ResultLargest = 0;
+  Out.ResultCallees.clear();
+  llvm::SmallVector<uint64_t, 8> Constants;
+  llvm::SmallVector<uint32_t, 4> Calls;
+  unsigned Narrowest = 8, NarrowestSigned = 8;
+  bool Leaves = false;
+  for (const Statement &S : Body.Statements) {
+    switch (S.Kind) {
+    case StatementKind::Return:
+      if (!sourcesOf(Registers, Graph, Body, Values, Body.operands(S)[0],
+                     Constants, Calls, Narrowest, NarrowestSigned))
+        return;
+      Leaves = true;
+      break;
+    // What a function it jumps or runs into returns, it returns.
+    case StatementKind::TailCall:
+    case StatementKind::RunsInto:
+      if (S.ThroughSlot || S.A != NoValue)
+        return;
+      Out.ResultCallees.push_back(S.Target);
+      Leaves = true;
+      break;
+    case StatementKind::ComputedJump:
+      if (S.Jump != JumpKind::Table)
+        return;
+      break;
+    default:
+      break;
+    }
+  }
+  if (!Leaves)
+    return;
+  for (uint64_t Constant : Constants)
+    Out.ResultLargest = std::max(Out.ResultLargest, Constant);
+  for (uint32_t Call : Calls)
+    Out.ResultCallees.push_back(Body.Statements[Call].Target);
+  llvm::sort(Out.ResultCallees);
+  Out.ResultCallees.erase(llvm::unique(Out.ResultCallees),
+                          Out.ResultCallees.end());
+  Out.ResultNarrowest = static_cast<uint8_t>(Narrowest);
+  Out.ResultNarrowestSigned = static_cast<uint8_t>(NarrowestSigned);
+  Out.ResultSourced = true;
 }
 
 void Worker::resultEvidence(Summary &Out) const {
@@ -1930,6 +1988,7 @@ llvm::Error run(const BinaryImage &Image,
               W.stackEffect(Summaries[I], true);
               W.pairEvidence(Summaries[I]);
               W.resultEvidence(Summaries[I]);
+              W.resultSources(Summaries[I]);
             } else {
               Summaries[I] = Summary();
               Summaries[I].WalkFailed = W.walkFailed();
@@ -2565,6 +2624,34 @@ llvm::Error run(const BinaryImage &Image,
     for (size_t I = 0; I < Count; ++I)
       if (Void[I])
         Facts.VoidResults.insert(Entries[I]);
+  }
+
+  // The largest number each function returns in its integer result cell,
+  // where it returns only constants and what such functions return: one
+  // that returns what another does is known once that one is, and one
+  // whose results come back to itself never is.
+  for (bool Grew = true; Grew;) {
+    Grew = false;
+    for (size_t I = 0; I < Count; ++I) {
+      const Summary &S = Summaries[I];
+      if (!S.Read || !S.ResultSourced || Facts.ResultBounds.count(Entries[I]))
+        continue;
+      uint64_t Largest = S.ResultLargest;
+      bool Known = true;
+      for (va_t Callee : S.ResultCallees) {
+        const auto Bound = Facts.ResultBounds.find(Callee);
+        if (Bound == Facts.ResultBounds.end()) {
+          Known = false;
+          break;
+        }
+        Largest = std::max(Largest, Bound->second);
+      }
+      if (!Known ||
+          !sourcesFit(Largest, S.ResultNarrowest, S.ResultNarrowestSigned))
+        continue;
+      Facts.ResultBounds[Entries[I]] = Largest;
+      Grew = true;
+    }
   }
 
   // The second pass: the text.

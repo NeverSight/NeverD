@@ -38,9 +38,11 @@ class Resolver {
 public:
   Resolver(const BinaryImage &Image, const RegisterModel &Registers,
            const ImageNames &Names, const FunctionGraph &Graph,
-           const FunctionBody &Body, ValueGraph &Values, va_t FunctionEntry)
+           const FunctionBody &Body, ValueGraph &Values, va_t FunctionEntry,
+           const CallFacts *Facts)
       : Image(Image), Registers(Registers), Names(Names), Graph(Graph),
-        Body(Body), Values(Values), FunctionEntry(FunctionEntry) {}
+        Body(Body), Values(Values), FunctionEntry(FunctionEntry), Facts(Facts) {
+  }
 
   void resolve(uint32_t Index, ResolvedJump &Jump);
 
@@ -62,6 +64,11 @@ private:
   /// block's end is reached.
   std::optional<uint64_t> boundOf(Value Index, uint32_t Block);
   std::optional<uint64_t> boundByForm(Value V, unsigned Depth);
+  /// The largest value \p Index can be where every value it is carried
+  /// from is a constant or what a function returns that only returns
+  /// constants, as a compiler that knows a callee's results leaves a table
+  /// of them unguarded.
+  std::optional<uint64_t> boundBySources(Value Index);
   /// The blocks and registers isCalleePointer has gone back through.
   llvm::SmallVector<std::pair<uint32_t, uint32_t>, 8> CalleePath;
   /// The bound on \p Index that \p Condition holding, or failing, gives.
@@ -124,10 +131,14 @@ private:
   const FunctionBody &Body;
   ValueGraph &Values;
   va_t FunctionEntry;
+  const CallFacts *Facts;
   llvm::DenseMap<Value, Value> Memo;
 };
 
-Value Resolver::atEnd(uint32_t Block, uint32_t Cell) {
+/// What register cell \p Cell holds where \p Block ends, in the values of
+/// that block.
+Value cellAtEnd(const RegisterModel &Registers, const FunctionBody &Body,
+                ValueGraph &Values, uint32_t Block, uint32_t Cell) {
   const BlockBody &B = Body.Blocks[Block];
   for (const CellValue &Out : Body.outs(B))
     if (Out.Cell == Cell)
@@ -148,6 +159,10 @@ Value Resolver::atEnd(uint32_t Block, uint32_t Cell) {
     if (Fact.Cell == Cell)
       return Fact.V;
   return Values.entry(Cell, Block, Width);
+}
+
+Value Resolver::atEnd(uint32_t Block, uint32_t Cell) {
+  return cellAtEnd(Registers, Body, Values, Block, Cell);
 }
 
 Value Resolver::storedBy(uint32_t Block, int64_t Offset, unsigned Size,
@@ -397,7 +412,32 @@ std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
       guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
   if (!ByGuards && ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
     return ByForm;
+  if (!ByGuards)
+    return boundBySources(Index);
   return ByGuards;
+}
+
+std::optional<uint64_t> Resolver::boundBySources(Value Index) {
+  llvm::SmallVector<uint64_t, 8> Constants;
+  llvm::SmallVector<uint32_t, 4> Calls;
+  unsigned Narrowest = 8, NarrowestSigned = 8;
+  if (!sourcesOf(Registers, Graph, Body, Values, Index, Constants, Calls,
+                 Narrowest, NarrowestSigned))
+    return std::nullopt;
+  uint64_t Largest = 0;
+  for (uint64_t Constant : Constants)
+    Largest = std::max(Largest, Constant);
+  for (uint32_t Call : Calls) {
+    if (!Facts)
+      return std::nullopt;
+    const auto Known = Facts->ResultBounds.find(Body.Statements[Call].Target);
+    if (Known == Facts->ResultBounds.end())
+      return std::nullopt;
+    Largest = std::max(Largest, Known->second);
+  }
+  if (!sourcesFit(Largest, Narrowest, NarrowestSigned))
+    return std::nullopt;
+  return Largest;
 }
 
 bool Resolver::readGuard(const Guard &Test, Value Index,
@@ -883,18 +923,93 @@ bool neverd::fast::matchGeneralJumpTable(const ValueGraph &Values,
   return true;
 }
 
-void neverd::fast::resolveComputedJumps(const BinaryImage &Image,
-                                        const RegisterModel &Registers,
-                                        const ImageNames &Names,
-                                        const FunctionGraph &Graph,
-                                        const FunctionBody &Body,
-                                        ValueGraph &Values, va_t FunctionEntry,
-                                        std::vector<ResolvedJump> &Jumps) {
+void neverd::fast::resolveComputedJumps(
+    const BinaryImage &Image, const RegisterModel &Registers,
+    const ImageNames &Names, const FunctionGraph &Graph,
+    const FunctionBody &Body, ValueGraph &Values, va_t FunctionEntry,
+    std::vector<ResolvedJump> &Jumps, const CallFacts *Facts) {
   Jumps.clear();
-  Resolver R(Image, Registers, Names, Graph, Body, Values, FunctionEntry);
+  Resolver R(Image, Registers, Names, Graph, Body, Values, FunctionEntry,
+             Facts);
   for (uint32_t I = 0; I < Body.Statements.size(); ++I)
     if (Body.Statements[I].Kind == StatementKind::ComputedJump) {
       Jumps.emplace_back();
       R.resolve(I, Jumps.back());
     }
+}
+
+bool neverd::fast::sourcesOf(const RegisterModel &Registers,
+                             const FunctionGraph &Graph,
+                             const FunctionBody &Body, ValueGraph &Values,
+                             Value V,
+                             llvm::SmallVectorImpl<uint64_t> &Constants,
+                             llvm::SmallVectorImpl<uint32_t> &Calls,
+                             unsigned &Narrowest, unsigned &NarrowestSigned) {
+  llvm::SmallVector<Value, 16> Work{V};
+  llvm::SmallVector<Value, 16> Seen;
+  unsigned Budget = fast::limits::kMaxSourceValues;
+  while (!Work.empty()) {
+    const Value Next = Work.pop_back_val();
+    if (llvm::is_contained(Seen, Next))
+      continue;
+    if (Next == NoValue || Budget-- == 0)
+      return false;
+    Seen.push_back(Next);
+    const ValueNode &N = Values.node(Next);
+    switch (N.Kind) {
+    case ValueKind::Constant:
+      Constants.push_back(Values.constantBits(Next));
+      break;
+    case ValueKind::Result: {
+      // The integer result of a call to a known destination.
+      const Statement &S = Body.Statements[N.A];
+      if (N.B != 0 || S.Kind != StatementKind::Call || S.ThroughSlot ||
+          S.A != NoValue)
+        return false;
+      Calls.push_back(N.A);
+      break;
+    }
+    case ValueKind::Entry: {
+      // What the blocks before leave in the register; where paths start,
+      // what the function was entered with, which may be anything.
+      const Block &B = Graph.Blocks[N.B];
+      if (B.Dominator == NoBlock)
+        return false;
+      for (uint32_t Pred : Graph.preds(B))
+        Work.push_back(cellAtEnd(Registers, Body, Values, Pred, N.A));
+      break;
+    }
+    case ValueKind::Operation:
+      // Widening with zeros changes no value; widening with the sign
+      // changes one with the sign set; keeping the low bytes changes one
+      // they do not hold.
+      if (N.Opcode == NdOp::INT_ZEXT) {
+        Work.push_back(N.A);
+        break;
+      }
+      if (N.Opcode == NdOp::INT_SEXT) {
+        NarrowestSigned =
+            std::min<unsigned>(NarrowestSigned, Values.node(N.A).Size);
+        Work.push_back(N.A);
+        break;
+      }
+      if (N.Opcode == NdOp::SUBBYTES &&
+          Values.asConstant(N.B) == std::optional<uint64_t>(0)) {
+        Narrowest = std::min<unsigned>(Narrowest, N.Size);
+        Work.push_back(N.A);
+        break;
+      }
+      return false;
+    default:
+      return false;
+    }
+  }
+  return true;
+}
+
+bool neverd::fast::sourcesFit(uint64_t Largest, unsigned Narrowest,
+                              unsigned NarrowestSigned) {
+  return (Narrowest >= 8 || Largest < uint64_t(1) << (8 * Narrowest)) &&
+         (NarrowestSigned >= 8 || Largest < uint64_t(1)
+                                                << (8 * NarrowestSigned - 1));
 }

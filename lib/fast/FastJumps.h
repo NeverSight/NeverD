@@ -20,7 +20,10 @@
 #include "FastGraph.h"
 #include "FastPrint.h"
 #include "FastRegisters.h"
+#include "FastSummary.h"
 #include "FastValue.h"
+
+#include "llvm/ADT/SmallVector.h"
 
 #include <cstdint>
 #include <string>
@@ -92,14 +95,32 @@ bool matchPowerPCJumpTable(const ValueGraph &Values, unsigned AddressBytes,
 bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape);
 
+/// What the values \p V may be where it is read, carried through the
+/// registers the blocks before leave: Constants, and the integer results
+/// of calls of the function to a known destination, by statement in
+/// Calls. False where it may be anything else, as what a register held
+/// where the function started. \p Narrowest is the fewest low bytes of
+/// those values kept on the way, and \p NarrowestSigned the fewest widened
+/// with their sign: a value as large as their weight, or as half of it, is
+/// not the value read. May add values to \p Values.
+bool sourcesOf(const RegisterModel &Registers, const FunctionGraph &Graph,
+               const FunctionBody &Body, ValueGraph &Values, Value V,
+               llvm::SmallVectorImpl<uint64_t> &Constants,
+               llvm::SmallVectorImpl<uint32_t> &Calls, unsigned &Narrowest,
+               unsigned &NarrowestSigned);
+/// Whether \p Largest, the largest of the values sourcesOf found, passes
+/// through what it found them to pass through unchanged.
+bool sourcesFit(uint64_t Largest, unsigned Narrowest, unsigned NarrowestSigned);
 /// Classifies the computed jumps of \p Body, the function at
-/// \p FunctionEntry, into \p Jumps, one entry for each. May add values to
+/// \p FunctionEntry, into \p Jumps, one entry for each. \p Facts, where
+/// given, says what the functions it calls return. May add values to
 /// \p Values.
 void resolveComputedJumps(const BinaryImage &Image,
                           const RegisterModel &Registers,
                           const ImageNames &Names, const FunctionGraph &Graph,
                           const FunctionBody &Body, ValueGraph &Values,
-                          va_t FunctionEntry, std::vector<ResolvedJump> &Jumps);
+                          va_t FunctionEntry, std::vector<ResolvedJump> &Jumps,
+                          const CallFacts *Facts = nullptr);
 
 } // namespace fast
 } // namespace neverd

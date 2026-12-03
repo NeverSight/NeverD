@@ -96,6 +96,10 @@ struct CallFacts {
   /// The functions, by entry, that return nothing: no caller reads what
   /// they leave in the result cells.
   llvm::DenseSet<va_t> VoidResults;
+  /// By function entry: the largest number a function returns in its
+  /// integer result cell, for the functions that return there only
+  /// constants and what such functions return.
+  llvm::DenseMap<va_t, uint64_t> ResultBounds;
   /// During the first pass: the functions whose facts are still to come,
   /// by entry. What a call passes one of them is settled once its
   /// parameters are known, not guessed from the call.
