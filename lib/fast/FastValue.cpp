@@ -20,6 +20,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <cassert>
+#include <cstring>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -62,10 +63,17 @@ uint64_t hashOf(const ValueNode &N) {
   return H ^ (H >> 32);
 }
 
+static_assert(sizeof(ValueNode) == 16,
+              "a node is compared as two words with no padding between");
+
 bool sameNode(const ValueNode &L, const ValueNode &R) {
-  return L.Kind == R.Kind && L.Opcode == R.Opcode && L.Size == R.Size &&
-         L.Aux == R.Aux && L.A == R.A && L.B == R.B && L.C == R.C;
+  uint64_t Left[2], Right[2];
+  std::memcpy(Left, &L, sizeof Left);
+  std::memcpy(Right, &R, sizeof Right);
+  return Left[0] == Right[0] && Left[1] == Right[1];
 }
+
+constexpr uint64_t HashHalf = ~uint64_t{0} << 32;
 
 } // namespace
 
@@ -78,22 +86,22 @@ void ValueGraph::clear(size_t Expected) {
   size_t Slots = limits::kInitialValueIndexSlots;
   while (Slots < Expected * 2)
     Slots *= 2;
-  Index.assign(Slots, NoValue);
+  Index.assign(Slots, 0);
   IndexUsed = 0;
 }
 
 void ValueGraph::grow() {
-  std::vector<Value> Old;
+  std::vector<uint64_t> Old;
   Old.swap(Index);
-  Index.assign(Old.size() * 2, NoValue);
+  Index.assign(Old.size() * 2, 0);
   const size_t Mask = Index.size() - 1;
-  for (Value V : Old) {
-    if (V == NoValue)
+  for (uint64_t Held : Old) {
+    if (Held == 0)
       continue;
-    size_t Slot = hashOf(Nodes[V]) & Mask;
-    while (Index[Slot] != NoValue)
+    size_t Slot = hashOf(Nodes[static_cast<Value>(Held)]) & Mask;
+    while (Index[Slot] != 0)
       Slot = (Slot + 1) & Mask;
-    Index[Slot] = V;
+    Index[Slot] = Held;
   }
 }
 
@@ -101,15 +109,15 @@ Value ValueGraph::intern(const ValueNode &Node) {
   if ((IndexUsed + 1) * 2 > Index.size())
     grow();
   const size_t Mask = Index.size() - 1;
-  size_t Slot = hashOf(Node) & Mask;
-  while (Index[Slot] != NoValue) {
-    if (sameNode(Nodes[Index[Slot]], Node))
-      return Index[Slot];
-    Slot = (Slot + 1) & Mask;
-  }
+  const uint64_t Hash = hashOf(Node);
+  size_t Slot = Hash & Mask;
+  for (uint64_t Held; (Held = Index[Slot]) != 0; Slot = (Slot + 1) & Mask)
+    if ((Held & HashHalf) == (Hash & HashHalf) &&
+        sameNode(Nodes[static_cast<Value>(Held)], Node))
+      return static_cast<Value>(Held);
   const Value V = static_cast<Value>(Nodes.size());
   Nodes.push_back(Node);
-  Index[Slot] = V;
+  Index[Slot] = (Hash & HashHalf) | V;
   ++IndexUsed;
   return V;
 }

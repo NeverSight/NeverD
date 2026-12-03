@@ -355,6 +355,41 @@ same text:
   the result cells from two to three in the evaluator's read and write
   hooks showed; a per-cell table of places makes it one load.
 
+### Paying for a feature in the same push
+
+The fast route's void inference (2026-12-02) cost every architecture 1 to
+2% of CPU. Most of the variants tried to trim it changed the figure by
+less than the scatter of the runs. These steps found where the cost was,
+and what paid for it:
+
+- **Rebuild the base at the change's parent.** A baseline one commit
+  behind charged the feature with half a percent of its predecessor's
+  cost.
+- **Look at what runs on the pinned core and its sibling.** Another
+  session's compiler on the pinned core made one pair of profiles read
+  +9% on one image and -4.5% on another. Run
+  `ps -eo pcpu,psr,comm --sort=-pcpu` first, and pin to a core whose
+  sibling is quiet too.
+- **Split presence from work with a switch.** A variant with the feature
+  built in but switched off by an environment variable gave the same text
+  as the base and cost 0 to 0.9%: the cost of the code being there,
+  through layout and inlining. Switching it on added the work's 0.2 to
+  1.9%.
+- **Inclusive time misleads where inlining changes.** One more line made
+  `ValueGraph::constant` stop being inlined, and its inclusive samples
+  went from 119 to 219 with no work added: the calls of `intern` it had
+  been inlined into were now counted under it. Compare totals, or a group
+  of functions, across such a change.
+- **Pay with a lever from the same profile.** Two changes paid for the
+  feature, with the text identical on 24 images. `RegisterModel::locate`,
+  `cellBytes` and `cellOffset` walked the cell ranges and divided by a
+  width that is no constant, once for each operand the evaluator touched.
+  Per-byte and per-cell tables, filled once with the convention, make each
+  a load. The value index now keeps the high half of each node's hash
+  beside it, which tells most nodes apart without loading them. With the
+  feature, the route ran 0.3 to 2.1% faster than the base on 12 of 13
+  images, and as fast on the other.
+
 The SIGPROF sampler loses its output, or its process, when `taskset` itself
 runs under `LD_PRELOAD`: the profiling timer of `taskset` survives the
 exec and may fire before the program installs its handler. Run

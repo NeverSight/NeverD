@@ -28,6 +28,10 @@ inline constexpr size_t kMinParallelFunctions = 16;
 /// index doubles as a function needs more.
 inline constexpr size_t kInitialValueIndexSlots = 1024;
 
+/// Bytes of a register file found by table: the cell of each byte below
+/// this is looked up directly, and a byte above it among the cells' ranges.
+inline constexpr uint64_t kMaxRegisterTableBytes = uint64_t{1} << 16;
+
 /// Entries a jump table may have. A guard that allows more is taken for
 /// something other than a table's bound.
 inline constexpr uint64_t kMaxJumpTableEntries = 4096;

@@ -194,8 +194,11 @@ private:
   uint64_t WatchFirst = 0;
   uint64_t WatchSize = 0;
   std::vector<Value> Watched;
-  /// Open-addressed index of the pure nodes, by content.
-  std::vector<Value> Index;
+  /// Open-addressed index of the pure nodes, by content. A slot holds a
+  /// node in its low half and the high half of the node's hash above it,
+  /// which tells most other nodes apart without reading them; zero is an
+  /// empty slot.
+  std::vector<uint64_t> Index;
   size_t IndexUsed = 0;
 };
 

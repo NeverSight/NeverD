@@ -367,36 +367,39 @@ struct RegisterModel {
   /// The cell holding register-file byte \p Offset and the byte's place in
   /// the cell; false when the register file has no such byte.
   bool locate(uint64_t Offset, uint32_t &Cell, unsigned &Within) const {
-    for (const CellRange &Range : Ranges)
-      if (Offset < Range.End) {
-        if (Offset < Range.Begin)
-          return false;
-        const uint64_t Distance = Offset - Range.Begin;
-        Cell =
-            Range.FirstCell + static_cast<uint32_t>(Distance / Range.CellBytes);
-        Within = static_cast<unsigned>(Distance % Range.CellBytes);
-        return true;
-      }
-    return false;
+    if (Offset >= ByteCells.size())
+      return locateInRanges(Offset, Cell, Within);
+    const uint32_t Packed = ByteCells[Offset];
+    if (Packed == NoByteCell)
+      return false;
+    Cell = Packed >> 8;
+    Within = Packed & 0xff;
+    return true;
   }
 
   unsigned cellBytes(uint32_t Cell) const {
-    for (const CellRange &Range : Ranges)
-      if (Cell < Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes)
-        return Range.CellBytes;
-    return 0;
+    return Cell < CellWidths.size() ? CellWidths[Cell] : 0;
   }
 
   /// The register-file offset of the first byte of \p Cell.
   uint64_t cellOffset(uint32_t Cell) const {
-    for (const CellRange &Range : Ranges)
-      if (Cell < Range.FirstCell + (Range.End - Range.Begin) / Range.CellBytes)
-        return Range.Begin + uint64_t(Cell - Range.FirstCell) * Range.CellBytes;
-    return 0;
+    return Cell < CellOffsets.size() ? CellOffsets[Cell] : 0;
   }
 
   /// Fills the roles from Target and Convention once Ranges is set.
   void bindConvention();
+
+private:
+  /// locate() among the ranges, for a byte past the table.
+  bool locateInRanges(uint64_t Offset, uint32_t &Cell, unsigned &Within) const;
+
+  /// By byte of the register file up to kMaxRegisterTableBytes, its cell
+  /// above its place in the cell's eight low bits, or NoByteCell; by cell,
+  /// its width and its first byte. bindConvention() fills them from Ranges.
+  static constexpr uint32_t NoByteCell = UINT32_MAX;
+  std::vector<uint32_t> ByteCells;
+  std::vector<uint8_t> CellWidths;
+  std::vector<uint64_t> CellOffsets;
 };
 
 /// The address a computed transfer goes to, as the text names it:
