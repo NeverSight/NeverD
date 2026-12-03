@@ -162,6 +162,7 @@ void NdOpEmulator::forgetReservations() {
 
 void NdOpEmulator::reset() {
   forgetReservations();
+  RISCVMISA.reset();
   RISCVFCSR.reset();
   PowerPCVSCRSat.reset();
   UnknownBits.clear();
@@ -677,6 +678,9 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
       if (Id == Intrinsic::RISCVHPMRead)
         return executeRISCVHPMCounter(Op);
       switch (Id) {
+#define NEVERD_RISCV_MISA_UPDATE(Name, ...) case Intrinsic::Name:
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+        return executeMISAUpdate(Op, Id);
 #define NEVERD_RISCV_MACHINE_READ(Name, Value, Text)                           \
   case Intrinsic::Name:                                                        \
     return executeRISCVMachineCSR<Intrinsic::Name>(Op);
@@ -1176,6 +1180,7 @@ bool NdOpEmulator::stepWithState(
     if (!StepOverCalls)
       return false;
     clobberVolatileRegisters();
+    RISCVMISA.reset();
     RISCVFCSR.reset();
     PowerPCVSCRSat.reset();
     return true;

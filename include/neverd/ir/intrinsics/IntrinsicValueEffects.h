@@ -116,6 +116,9 @@ constexpr bool intrinsicHasDiscardableStateRead(Intrinsic Id, uint8_t NumInputs,
 /// instruction has side effects or no C name of its own.
 constexpr bool intrinsicReadsSystemRegister(Intrinsic Id) {
   switch (Id) {
+  case Intrinsic::RISCVSwapMISA:
+  case Intrinsic::RISCVSetMISA:
+  case Intrinsic::RISCVClearMISA:
 #define NEVERD_RISCV_MACHINE_READ(Name, ...) case Intrinsic::Name:
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
 #define NEVERD_RISCV_HPM(Name, ...) case Intrinsic::Name:

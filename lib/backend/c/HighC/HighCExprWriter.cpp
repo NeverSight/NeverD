@@ -2389,9 +2389,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         };
         switch (Form->Operation) {
         case ppc::VMXOperation::UAddSat:
-          return ppc::PPCVaddubsAsm.source(Lanes, exprStr(*E.Operands[0]),
-                                           exprStr(*E.Operands[1]),
-                                           &E != StatementCall);
+          return ppc::vmxStatusAssembly(E.IntrinsicId)
+              ->source(Lanes, exprStr(*E.Operands[0]), exprStr(*E.Operands[1]),
+                       &E != StatementCall);
         case ppc::VMXOperation::Add:
           return Render("(", " + ");
         case ppc::VMXOperation::Sub:
@@ -2423,7 +2423,9 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
       const bool Signed = Form->Operation == ppc::VMXOperation::SMin ||
                           Form->Operation == ppc::VMXOperation::SMax ||
                           Form->Operation == ppc::VMXOperation::SAvg;
-      if (Form->LaneBytes == 1 && !Signed)
+      // Native VMX assembly takes whole vector registers at every lane width.
+      if (Form->Operation == ppc::VMXOperation::UAddSat ||
+          (Form->LaneBytes == 1 && !Signed))
         return Binary(Bytes);
       return "__builtin_bit_cast(" + Bytes + ", " +
              Binary(typeToC(ppc::vmxVectorType(Form->LaneBytes, Signed))) + ")";
@@ -2474,6 +2476,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                    riscv::fpIntegerC(riscv::fpBytes(Asm->Result, XLen))) +
                ", " + Result + ")";
       return Result;
+    }
+    if (riscv::isMISAUpdate(E.IntrinsicId)) {
+      if (!isRISCV(Opts.TheArch) || E.Operands.size() != 2 || !E.Operands[0] ||
+          !E.Operands[1] || E.Operands[1]->Kind != ExprKind::Const ||
+          !riscv::validMISAOffset(E.Operands[1]->ConstVal))
+        throw std::runtime_error("invalid RISC-V misa update");
+      return riscv::misaAssembly(E.IntrinsicId)
+          ->source(E.Operands[1]->ConstVal, exprStr(*E.Operands[0]),
+                   &E != StatementCall);
     }
     if (riscv::isMachineCSRRead(E.IntrinsicId)) {
       if (E.Operands.size() == 1 && E.Operands[0] &&

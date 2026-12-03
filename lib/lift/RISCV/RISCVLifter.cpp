@@ -487,8 +487,31 @@ bool liftSystem(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
   if (P.Zicntr && liftCounterRead(S, A, W, Rd))
     return true;
   const unsigned CSR = W >> opcode::CSRShift;
-  if (R1 != 0 || !(F & opcode::CSRSetClearBit))
-    return false;
+  if (R1 != 0 || !(F & opcode::CSRSetClearBit)) {
+    if (CSR != MISARegister || !P.hasZicsr())
+      return false;
+    Intrinsic Update;
+    switch (F & ~opcode::CSRImmediateBit) {
+    case opcode::CSRSwap:
+      Update = Rd ? Intrinsic::RISCVSwapMISA : Intrinsic::RISCVWriteMISA;
+      break;
+    case opcode::CSRSet:
+      Update = Intrinsic::RISCVSetMISA;
+      break;
+    case opcode::CSRClear:
+      Update = Intrinsic::RISCVClearMISA;
+      break;
+    default:
+      return false;
+    }
+    NdVar Out = Rd ? S.reg(Rd) : NdVar{};
+    if (!Rd && Update != Intrinsic::RISCVWriteMISA)
+      Out = S.makeTemp(S.Width);
+    const auto Source = (F & opcode::CSRImmediateBit) ? S.imm(R1) : S.read(R1);
+    S.emitIntrinsic(Update, Out,
+                    {Source, NdVar::scalar(S.Addr % sizeof(uint32_t), 1)});
+    return true;
+  }
   Intrinsic Id;
   if (P.Zihpm && hpmCounter(CSR, A))
     Id = Intrinsic::RISCVHPMRead;

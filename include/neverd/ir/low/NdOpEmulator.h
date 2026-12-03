@@ -23,6 +23,7 @@
 #define NEVERD_IR_LOW_NDOP_EMULATOR_H
 
 #include "neverd/ir/X86/X86LegacySegments.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/MIPS/MIPSSystemContext.h"
@@ -123,6 +124,7 @@ public:
       std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVMachineCSRReader = std::move(Read);
     MachineIDsOnly = true;
+    RISCVMISA.reset();
   }
   /// Sample a supported machine CSR at the current privilege on each read.
   /// This replaces the reader installed by either machine CSR setter.
@@ -130,6 +132,19 @@ public:
       std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVMachineCSRReader = std::move(Read);
     MachineIDsOnly = false;
+    RISCVMISA.reset();
+  }
+  /// Seed an accessible hart's misa. Legalize proposes its WARL configuration
+  /// without committing it, or returns nullopt for a denied write. The emulator
+  /// checks the following PC before committing. A seeded value also serves
+  /// reads, until a reset, unknown call, or replacement machine CSR reader.
+  using MISALegalizer = std::function<std::optional<riscv::MISAValue>(
+      riscv::MISAValue Old, uint64_t Requested)>;
+  void setRISCVMISA(riscv::MISAValue Initial, MISALegalizer Legalize) {
+    if (isRISCV32(Img.Arch))
+      Initial.Bits = uint32_t(Initial.Bits);
+    RISCVMISA = Initial;
+    LegalizeMISA = std::move(Legalize);
   }
   void setRISCVCycleReader(std::function<std::optional<uint64_t>()> Read) {
     setRISCVCounterReader(riscv::Counter::Cycle, std::move(Read));
@@ -388,6 +403,9 @@ private:
   bool MachineIDsOnly = true;
   std::function<std::optional<uint64_t>(unsigned)> RISCVMachineCSRReader;
 
+  std::optional<riscv::MISAValue> RISCVMISA;
+  MISALegalizer LegalizeMISA;
+
   std::optional<uint64_t> findScalarOperand(const NdVar &Op) const {
     auto Truncate = [&](uint64_t Value) {
       if (Op.Size == 0 || Op.Size >= sizeof(Value))
@@ -471,6 +489,7 @@ private:
   bool executeBool(const LowOp &Op);
   bool executeMisc(const LowOp &Op);
   bool executeRISCVCounter(const LowOp &Op, const riscv::CounterRead &Read);
+  bool executeMISAUpdate(const LowOp &Op, Intrinsic Id);
   bool executeRISCVHPMCounter(const LowOp &Op);
   template <Intrinsic Read>
   LLVM_LIBRARY_VISIBILITY bool executeRISCVMachineCSR(const LowOp &Op);

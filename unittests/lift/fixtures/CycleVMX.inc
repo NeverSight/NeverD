@@ -38,6 +38,23 @@ constexpr MachineCSR MachineCSRs[] = {
 };
 constexpr unsigned CSRBit = 20;
 constexpr uint32_t HPMDiscard = 0xc0302073; // csrr zero,hpmcounter3
+// With a0=0x12 and misa low bits=0x25, compare the proposed WARL value.
+struct MISAUpdateCase {
+  uint32_t Word;
+  Intrinsic Id;
+  unsigned RequestedLow;
+};
+constexpr MISAUpdateCase MISAUpdates[] = {
+    {0x30101073, Intrinsic::RISCVWriteMISA, 0},    // csrw misa,zero
+    {0x30105073, Intrinsic::RISCVWriteMISA, 0},    // csrwi misa,0
+    {0x30151573, Intrinsic::RISCVSwapMISA, 0x12},  // csrrw a0,misa,a0
+    {0x301fd573, Intrinsic::RISCVSwapMISA, 31},    // csrrwi a0,misa,31
+    {0x30152573, Intrinsic::RISCVSetMISA, 0x37},   // csrrs a0,misa,a0
+    {0x30153073, Intrinsic::RISCVClearMISA, 0x25}, // csrrc zero,misa,a0
+    {0x3010e573, Intrinsic::RISCVSetMISA, 0x25},   // csrrsi a0,misa,1
+    {0x3010f073, Intrinsic::RISCVClearMISA, 0x24}, // csrrci zero,misa,1
+};
+constexpr uint32_t ClearMISAMask = 0x30153573; // csrrc a0,misa,a0
 constexpr uint32_t Other[] = {
     0xc0052573, // csrrs a0,cycle,a0 (attempted write)
     0xc0001573, // csrrw a0,cycle,zero (attempted write)
@@ -49,12 +66,6 @@ constexpr uint32_t Other[] = {
     0xf1205073, // csrrwi zero,marchid,0
     0xf1312073, // csrrs zero,mimpid,sp
     0xf140f573, // csrrci a0,mhartid,1
-    0x30101073, // csrw misa,zero
-    0x30105073, // csrwi misa,0
-    0x30152573, // csrrs a0,misa,a0
-    0x30153073, // csrrc zero,misa,a0
-    0x3010e573, // csrrsi a0,misa,1
-    0x3010f073, // csrrci zero,misa,1
     0x30002573, // csrr a0,mstatus
     0x30202573, // csrr a0,medeleg
     0xf1602573, // next CSR is outside the machine information group
@@ -141,6 +152,10 @@ constexpr VectorBinary Operations[] = {
     {0x10431502, 2, 3, 2, 1, Operation::SAvg},        // vavgsb v2,v3,v2
     {0x10431542, 2, 3, 2, 2, Operation::SAvg},        // vavgsh v2,v3,v2
     {0x10431582, 2, 3, 2, 4, Operation::SAvg},        // vavgsw v2,v3,v2
+    {0x10431240, 2, 3, 2, 2, Operation::UAddSat},     // vadduhs v2,v3,v2
+    {0x13fffa40, 31, 31, 31, 2, Operation::UAddSat},  // vadduhs v31,v31,v31
+    {0x10431280, 2, 3, 2, 4, Operation::UAddSat},     // vadduws v2,v3,v2
+    {0x13fffa80, 31, 31, 31, 4, Operation::UAddSat},  // vadduws v31,v31,v31
     {0x10431200, 2, 3, 2, 1, Operation::UAddSat},     // vaddubs v2,v3,v2
     {0x1000fa00, 0, 0, 31, 1, Operation::UAddSat},    // vaddubs v0,v0,v31
     {0x13fffa00, 31, 31, 31, 1, Operation::UAddSat},  // vaddubs v31,v31,v31
@@ -165,8 +180,6 @@ constexpr LogicalForm Logical[] = {
 };
 constexpr uint32_t Other[] = {
     0x10431001, // same register fields, different low bit
-    0x10431240, // vadduhs (saturating halfword)
-    0x10431280, // vadduws (saturating word)
     0x10431600, // vsububs (saturating)
     0x10431640, // vsubuhs
     0x10431680, // vsubuws

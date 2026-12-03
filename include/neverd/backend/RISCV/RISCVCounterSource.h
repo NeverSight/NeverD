@@ -26,6 +26,56 @@ namespace neverd::riscv {
   inline constexpr char HPMHighSuffix[] = HighSuffix;
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
 
+#define NEVERD_RISCV_MISA_ASM(Align, Half, Zero, Tied, Input)                  \
+  inline constexpr char MISAAlign[] = Align, MISAHalfword[] = Half,            \
+                        MISAZero[] = Zero, MISATied[] = Tied,                  \
+                        MISAInput[] = Input;
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+
+struct MISAAssembly {
+  Intrinsic Id;
+  const char *Mnemonic;
+
+  bool readsOld() const { return Id != Intrinsic::RISCVWriteMISA; }
+  const char *constraints() const { return readsOld() ? MISATied : MISAInput; }
+
+  std::string text(bool Halfword, bool LLVM) const {
+    const char *Sep = LLVM ? "\n\t" : "\\n\\t";
+    const char *Reg = LLVM ? "$0" : "%0";
+    std::string Text = MISAAlign;
+    if (Halfword)
+      Text += std::string(Sep) + MISAHalfword;
+    return Text + Sep + Mnemonic + " " + (readsOld() ? Reg : MISAZero) + ", " +
+           MISAName + ", " + Reg;
+  }
+
+  std::string source(bool Halfword, const std::string &Operand,
+                     bool Used) const {
+    const std::string Input = "(__UINTPTR_TYPE__)(" + Operand + ")";
+    const std::string Asm =
+        "__asm__ volatile (\"" + text(Halfword, false) + "\"";
+    if (!readsOld())
+      return Asm + " :: \"r\"(" + Input + ") : \"memory\")";
+    // A writable tied register cannot become x0, even for a known zero mask.
+    return "(__extension__ ({ __UINTPTR_TYPE__ __nd_misa = " + Input + "; " +
+           Asm + " : \"+r\"(__nd_misa) :: \"memory\"); " +
+           (Used ? "__nd_misa; " : "") + "}))";
+  }
+};
+
+inline constexpr MISAAssembly MISAForms[] = {
+#define NEVERD_RISCV_MISA_UPDATE(Id, Value, Name, Mnemonic)                    \
+  {Intrinsic::Id, #Mnemonic},
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+};
+
+inline const MISAAssembly *misaAssembly(Intrinsic Id) {
+  for (const auto &Form : MISAForms)
+    if (Form.Id == Id)
+      return &Form;
+  return nullptr;
+}
+
 inline std::string counterSource(const llvm::Twine &Instruction,
                                  const char *Local) {
   return (llvm::Twine("(__extension__ ({ __UINTPTR_TYPE__ ") + Local +

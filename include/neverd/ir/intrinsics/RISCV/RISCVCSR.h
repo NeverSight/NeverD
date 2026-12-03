@@ -11,6 +11,32 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
 namespace neverd::riscv {
+#define NEVERD_RISCV_MISA_REGISTER(Value, Name)                                \
+  inline constexpr unsigned MISARegister = Value;                              \
+  inline constexpr char MISAName[] = #Name;
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+
+/// A legal hart configuration. IALIGN may depend on extensions outside misa.
+struct MISAValue {
+  uint64_t Bits;
+  bool RequiresWordAlignment;
+};
+
+constexpr bool isMISAUpdate(Intrinsic Id) {
+  switch (Id) {
+#define NEVERD_RISCV_MISA_UPDATE(Name, ...) case Intrinsic::Name:
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+    return true;
+  default:
+    return false;
+  }
+}
+
+// CSR instructions are four bytes, so the following PC has the same offset.
+constexpr bool validMISAOffset(uint64_t Offset) {
+  return Offset == 0 || Offset == sizeof(uint16_t);
+}
+
 struct MachineID {
   const char *Name;
   bool IsWord;

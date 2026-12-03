@@ -5094,22 +5094,24 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
   auto *IA = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
   if (!IA)
     return false;
-  if (isPowerPC(Opts.TheArch) &&
-      IA->getAsmString() == ppc::PPCVaddubsAsm.LLVM) {
-    auto *Bytes = llvm::FixedVectorType::get(
-        llvm::Type::getInt8Ty(Call.getContext()), ppc::VectorBytes);
+  if (const auto *Native = isPowerPC(Opts.TheArch)
+                               ? ppc::vmxStatusAssembly(IA->getAsmString())
+                               : nullptr) {
+    auto *Lane =
+        llvm::IntegerType::get(Call.getContext(), Native->LaneBytes * 8);
+    auto *Vector =
+        llvm::FixedVectorType::get(Lane, ppc::VectorBytes / Native->LaneBytes);
     if (!IA->hasSideEffects() ||
-        IA->getConstraintString() != ppc::PPCVaddubsAsm.Constraints ||
-        Call.getType() != Bytes || Call.arg_size() != 2 ||
-        Call.getArgOperand(0)->getType() != Bytes ||
-        Call.getArgOperand(1)->getType() != Bytes)
-      throw std::invalid_argument("invalid PowerPC saturating byte add");
+        IA->getConstraintString() != Native->Constraints ||
+        Call.getType() != Vector || Call.arg_size() != 2 ||
+        Call.getArgOperand(0)->getType() != Vector ||
+        Call.getArgOperand(1)->getType() != Vector)
+      throw std::invalid_argument("invalid PowerPC saturating vector add");
     emitIndent(Indent);
     if (!Call.use_empty())
       OS << Name << " = ";
-    OS << ppc::PPCVaddubsAsm.source(
-              typeToCLLVM(Bytes), valueStr(Call.getArgOperand(0)),
-              valueStr(Call.getArgOperand(1)), !Call.use_empty())
+    OS << Native->source(typeToCLLVM(Vector), valueStr(Call.getArgOperand(0)),
+                         valueStr(Call.getArgOperand(1)), !Call.use_empty())
        << ";\n";
     return true;
   }
@@ -5173,6 +5175,29 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
                             XLen)
          << ";\n";
       return true;
+    }
+    if (llvm::StringRef(IA->getAsmString()).starts_with(riscv::MISAAlign)) {
+      for (const auto &Asm : riscv::MISAForms) {
+        for (bool Halfword : {false, true}) {
+          if (IA->getAsmString() != Asm.text(Halfword, true))
+            continue;
+          const unsigned Bits = getTargetRegInfo(Opts.TheArch).PointerSize * 8;
+          if (!IA->hasSideEffects() ||
+              IA->getConstraintString() != Asm.constraints() ||
+              Call.arg_size() != 1 ||
+              !Call.getArgOperand(0)->getType()->isIntegerTy(Bits) ||
+              !(Asm.readsOld() ? Call.getType()->isIntegerTy(Bits)
+                               : Call.getType()->isVoidTy()))
+            throw std::invalid_argument("invalid RISC-V misa update assembly");
+          emitIndent(Indent);
+          if (!Call.use_empty())
+            OS << Name << " = ";
+          OS << Asm.source(Halfword, valueStr(Call.getArgOperand(0)),
+                           !Call.use_empty())
+             << ";\n";
+          return true;
+        }
+      }
     }
     if (IA->getAsmString() == riscv::CSRReadAsm &&
         IA->getConstraintString() == riscv::CSRReadConstraints &&

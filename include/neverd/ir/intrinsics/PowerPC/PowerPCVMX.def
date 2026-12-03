@@ -66,6 +66,11 @@ NEVERD_PPC_VMX_NATIVE(PPCVavgsw, 18061, 0x10000582, vavgsw, 4, SAvg)
 NEVERD_PPC_VMX_SAT(PPCVaddubs, 18064, 0x10000200, vaddubs, 1, UAddSat, "v",
                    "vscr")
 
+NEVERD_PPC_VMX_SAT(PPCVadduhs, 18065, 0x10000240, vadduhs, 2, UAddSat, "v",
+                   "vscr")
+NEVERD_PPC_VMX_SAT(PPCVadduws, 18066, 0x10000280, vadduws, 4, UAddSat, "v",
+                   "vscr")
+
 #undef NEVERD_PPC_VMX_SAT
 #undef NEVERD_PPC_VMX_NATIVE
 #undef NEVERD_PPC_VMX

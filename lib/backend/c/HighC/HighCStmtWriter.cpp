@@ -15,6 +15,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
+#include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64PointerC.h"
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
@@ -1815,8 +1816,9 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       emitIndent(Indent);
       if (Stmt.Val->Kind == ExprKind::Call &&
           (Stmt.Val->SourceCallHint ||
-           Stmt.Val->IntrinsicId == Intrinsic::PPCVaddubs ||
+           ppc::vmxStatusAssembly(Stmt.Val->IntrinsicId) ||
            riscv::isMachineCSRRead(Stmt.Val->IntrinsicId) ||
+           riscv::isMISAUpdate(Stmt.Val->IntrinsicId) ||
            Stmt.Val->IntrinsicId == Intrinsic::RISCVHPMRead ||
            aarch64PointerCRequiresDiscard(Stmt.Val->IntrinsicId))) {
         OS << callStatementText(*Stmt.Val) << "\n";
