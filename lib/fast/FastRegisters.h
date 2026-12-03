@@ -453,7 +453,11 @@ bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape);
 IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
+/// MIPS's reader for code of the legacy NaN encoding, and for that of the
+/// 2008 one, whose conversions to an integer saturate as LowIR's do.
 IntrinsicMeaning readMIPSIntrinsic(ValueGraph &Values, const IntrinsicUse &Use);
+IntrinsicMeaning readMIPSIntrinsicNaN2008(ValueGraph &Values,
+                                          const IntrinsicUse &Use);
 uint8_t touchesMIPSFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
 IntrinsicMeaning readRISCVIntrinsic(ValueGraph &Values,
                                     const IntrinsicUse &Use);

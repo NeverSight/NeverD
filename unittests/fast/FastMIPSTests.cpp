@@ -428,7 +428,7 @@ constexpr uint8_t FloatingCode[] = {
     0x00, 0x00, 0x00, 0x00,
 };
 
-std::string decompileFloating() {
+std::string decompileFloating(uint32_t ELFFlags = 0) {
   BinaryImage Image;
   Image.Arch = Arch::MIPS64EL;
   Image.Bits = Bitness::Bits64;
@@ -438,6 +438,7 @@ std::string decompileFloating() {
   Image.MIPS.emplace();
   Image.MIPS->HasABIFlags = true;
   Image.MIPS->FPABI = 1;
+  Image.MIPS->ELFFlags = ELFFlags;
   fasttest::mapBytes(Image, ".text", 0x401000,
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(FloatingCode), std::end(FloatingCode));
@@ -463,8 +464,10 @@ TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
   Has("sum", "return *(double *)a0 + *(double *)(a0 + 8);");
   // The product rounded before the sum.
   Has("fused", "return w13_0 * w14_0 + w12_0;");
-  Has("whole", "return (int32_t)w12_0;");
-  Has("rounded", "return (int64_t)__builtin_roundeven(w12_0);");
+  // Legacy code gives the largest integer for a NaN and every value out of
+  // range, as no LowIR conversion does.
+  Has("whole", "__neverd_mips_fp_trunc_w_d(w12_0);");
+  Has("rounded", "__neverd_mips_fp_round_l_d(w12_0);");
   Has("widened", "return (double)(int32_t)a0;");
   // A function that reads FCSR sees the flags its floating instructions
   // raise, in their order.
@@ -484,6 +487,15 @@ TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
         << Text;
   Has("unknown", "uint64_t u1 = __neverd_mips_unpredictable();");
   Has("unknown", "(uint64_t)(uint32_t)u1 << 32 | (uint32_t)a0;");
+  // Code of the 2008 NaN encoding saturates, as LowIR's conversions do.
+  const std::string NaN2008 = decompileFloating(llvm::ELF::EF_MIPS_NAN2008);
+  EXPECT_NE(functionText(NaN2008, "whole").find("return (int32_t)w12_0;"),
+            std::string::npos)
+      << NaN2008;
+  EXPECT_NE(functionText(NaN2008, "rounded")
+                .find("return (int64_t)__builtin_roundeven(w12_0);"),
+            std::string::npos)
+      << NaN2008;
 }
 
 // n64 floating code of Release 6 at 0x401000, little-endian:
@@ -491,13 +503,15 @@ TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
 //   fused6:    mov.d $f0, $f14; maddf.d $f0, $f12, $f13
 //   lessened6: mov.d $f0, $f14; msubf.d $f0, $f12, $f13
 //   ordered6:  cmp.lt.d $f0, $f12, $f13
+//   whole6:    trunc.w.d $f0, $f12; mfc1 $v0, $f0
 //
 // each then jr $ra; nop.
 constexpr uint8_t Release6FloatingCode[] = {
-    0x06, 0x70, 0x20, 0x46, 0x18, 0x60, 0x2d, 0x46, 0x09, 0x00, 0xe0,
-    0x03, 0x00, 0x00, 0x00, 0x00, 0x06, 0x70, 0x20, 0x46, 0x19, 0x60,
-    0x2d, 0x46, 0x09, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x04,
-    0x60, 0xad, 0x46, 0x09, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x06, 0x70, 0x20, 0x46, 0x18, 0x60, 0x2d, 0x46, 0x09, 0x00, 0xe0, 0x03,
+    0x00, 0x00, 0x00, 0x00, 0x06, 0x70, 0x20, 0x46, 0x19, 0x60, 0x2d, 0x46,
+    0x09, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x04, 0x60, 0xad, 0x46,
+    0x09, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x60, 0x20, 0x46,
+    0x00, 0x00, 0x02, 0x44, 0x09, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
 };
 
 TEST(FastMIPS, ReadsRelease6MultiplyAddsFusedAndKeepsItsComparisons) {
@@ -515,10 +529,15 @@ TEST(FastMIPS, ReadsRelease6MultiplyAddsFusedAndKeepsItsComparisons) {
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(Release6FloatingCode),
                      std::end(Release6FloatingCode));
-  const std::string Text = fasttest::decompile(
-      Image,
-      {{0x401000, "fused6"}, {0x401010, "lessened6"}, {0x401020, "ordered6"}});
-  EXPECT_NE(Text.find("3 functions, 0 left out"), std::string::npos) << Text;
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "fused6"},
+                                                       {0x401010, "lessened6"},
+                                                       {0x401020, "ordered6"},
+                                                       {0x40102c, "whole6"}});
+  EXPECT_NE(Text.find("4 functions, 0 left out"), std::string::npos) << Text;
+  // Release 6 code uses the 2008 NaN encoding.
+  EXPECT_NE(functionText(Text, "whole6").find("return (int32_t)w12_0;"),
+            std::string::npos)
+      << Text;
   EXPECT_NE(functionText(Text, "fused6")
                 .find("return __builtin_fma(w12_0, w13_0, w14_0);"),
             std::string::npos)

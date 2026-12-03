@@ -14,9 +14,12 @@
 /// - Arithmetic and the square root.
 /// - Conversions between the formats and from an integer, which round in
 ///   the program's mode where they round at all.
-/// - Conversions to an integer that round toward zero, as C's do, or that
-///   round to an integral value first in a fixed way: down, up or to the
-///   nearest even.
+/// - In code of the 2008 NaN encoding, conversions to an integer that round
+///   toward zero, as C's do, or that round to an integral value first in a
+///   fixed way: down, up or to the nearest even. These saturate, as LowIR's
+///   conversions do outside x86, and give zero for a NaN. Legacy code gives
+///   the largest integer for a NaN and for every value out of range, which
+///   no LowIR conversion does, so there they stay intrinsics.
 /// - The multiply-adds that do not negate: Release 6's, fused, and the
 ///   earlier ones, which round the product before they add.
 ///
@@ -87,8 +90,10 @@ neverd::fast::touchesMIPSFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
   });
 }
 
-IntrinsicMeaning neverd::fast::readMIPSIntrinsic(ValueGraph &Values,
-                                                 const IntrinsicUse &Use) {
+namespace {
+
+IntrinsicMeaning readFloating(ValueGraph &Values, const IntrinsicUse &Use,
+                              bool Saturates) {
   IntrinsicMeaning Meaning;
   const auto Id = static_cast<Intrinsic>(Use.Which);
   if (Use.FloatingTouched || !mips::isScalarFPArithmetic(Id))
@@ -156,7 +161,7 @@ IntrinsicMeaning neverd::fast::readMIPSIntrinsic(ValueGraph &Values,
   default:
     break;
   }
-  if (Function < RoundLong || Function > FloorWord)
+  if (!Saturates || Function < RoundLong || Function > FloorWord)
     return Meaning;
   // ROUND, TRUNC, CEIL and FLOOR to a long or a word: the value made
   // integral in the instruction's own way, then the integer toward zero,
@@ -176,4 +181,17 @@ IntrinsicMeaning neverd::fast::readMIPSIntrinsic(ValueGraph &Values,
     break;
   }
   return Is(Values.operation(NdOp::FLOAT_FLOAT2INT, Bytes, Integral));
+}
+
+} // namespace
+
+IntrinsicMeaning neverd::fast::readMIPSIntrinsic(ValueGraph &Values,
+                                                 const IntrinsicUse &Use) {
+  return readFloating(Values, Use, /*Saturates=*/false);
+}
+
+IntrinsicMeaning
+neverd::fast::readMIPSIntrinsicNaN2008(ValueGraph &Values,
+                                       const IntrinsicUse &Use) {
+  return readFloating(Values, Use, /*Saturates=*/true);
 }

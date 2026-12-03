@@ -15506,7 +15506,10 @@ value first, and a comparison; on MIPS each scalar floating instruction of
 COP1 and COP1X that C's operation means the same as: arithmetic and the
 square root, which round in FCSR's mode as C's do in their environment's,
 conversions between the formats and from an integer, one to an integer that
-rounds toward zero or to an integral value first, and the multiply-adds
+rounds toward zero or to an integral value first in code of the 2008 NaN
+encoding, where it saturates as LowIR's conversions do (legacy code gives
+the largest integer for a NaN and every value out of range, and keeps its
+intrinsic), and the multiply-adds
 that do not negate, Release 6's fused and the earlier ones with the product
 rounded before the sum, while the absolute value, negation and the
 multiply-adds that negate stay intrinsics before Release 6, where they are
