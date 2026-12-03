@@ -694,6 +694,38 @@ TEST(RISCVCSR, MISAUpdatesRespectWARLAndTheFollowingInstructionAlignment) {
     EXPECT_EQ(uint32_t(*LowWord), 0x87654321u);
     Emu.reset();
     EXPECT_FALSE(Emu.step(Read));
+
+    const auto &ID = cycle_fixture::MachineCSRs[1];
+    const LowOp ReadID = Lift(ID.Word, 0x1000);
+    for (bool IDsOnly : {false, true}) {
+      unsigned Observations = 0;
+      auto Observe = [&](unsigned CSR) {
+        ++Observations;
+        return CSR;
+      };
+      if (IDsOnly)
+        Emu.setRISCVMachineIDReader(Observe);
+      else
+        Emu.setRISCVMachineCSRReader(Observe);
+      Emu.setRISCVMISA(Old, [](riscv::MISAValue, uint64_t Requested) {
+        return riscv::MISAValue{Requested, false};
+      });
+      ASSERT_TRUE(Emu.step(ReadID));
+      EXPECT_EQ(Emu.getRegister(A0), ID.CSR);
+
+      NdOpEmulator Copy = Emu;
+      Copy.setRegister(A0, 4);
+      ASSERT_TRUE(Copy.step(Clear));
+      ASSERT_TRUE(Copy.step(Read));
+      EXPECT_EQ(Copy.getRegister(A0), Old.Bits & ~UINT64_C(4));
+      ASSERT_TRUE(Emu.step(Read));
+      EXPECT_EQ(Emu.getRegister(A0), Old.Bits);
+
+      Emu.reset();
+      EXPECT_EQ(Emu.step(Read), !IDsOnly);
+      ASSERT_TRUE(Emu.step(ReadID));
+      EXPECT_EQ(Observations, IDsOnly ? 2u : 3u);
+    }
   }
 }
 

@@ -153,6 +153,37 @@ predicatedInstructionEnd(llvm::ArrayRef<LowOp> Ops,
 
 } // namespace
 
+std::optional<uint64_t>
+NdOpEmulator::ConfiguredMISA::operator()(unsigned CSR) const {
+  if (CSR == riscv::MISARegister)
+    return Value.Bits;
+  return Fallback ? Fallback(CSR) : std::nullopt;
+}
+
+void NdOpEmulator::setRISCVMISA(riscv::MISAValue Initial,
+                                MISALegalizer Legalize) {
+  if (isRISCV32(Img.Arch))
+    Initial.Bits = uint32_t(Initial.Bits);
+  if (auto *State = RISCVMachineCSRReader.target<ConfiguredMISA>()) {
+    State->Value = Initial;
+    State->Legalize = std::move(Legalize);
+    return;
+  }
+  MachineCSRReader Next =
+      ConfiguredMISA{Initial, std::move(Legalize), {}, MachineIDsOnly};
+  Next.target<ConfiguredMISA>()->Fallback.swap(RISCVMachineCSRReader);
+  RISCVMachineCSRReader.swap(Next);
+  MachineIDsOnly = false;
+}
+
+void NdOpEmulator::forgetRISCVMISA() {
+  if (auto *State = RISCVMachineCSRReader.target<ConfiguredMISA>()) {
+    MachineIDsOnly = State->FallbackIDsOnly;
+    auto Prior = std::move(State->Fallback);
+    RISCVMachineCSRReader.swap(Prior);
+  }
+}
+
 void NdOpEmulator::forgetReservations() {
   IntegerReservationKnown = false;
   IntegerReservation.reset();
@@ -162,7 +193,7 @@ void NdOpEmulator::forgetReservations() {
 
 void NdOpEmulator::reset() {
   forgetReservations();
-  RISCVMISA.reset();
+  forgetRISCVMISA();
   RISCVFCSR.reset();
   PowerPCVSCRSat.reset();
   UnknownBits.clear();
@@ -678,9 +709,6 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
       if (Id == Intrinsic::RISCVHPMRead)
         return executeRISCVHPMCounter(Op);
       switch (Id) {
-#define NEVERD_RISCV_MISA_UPDATE(Name, ...) case Intrinsic::Name:
-#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
-        return executeMISAUpdate(Op, Id);
 #define NEVERD_RISCV_MACHINE_READ(Name, Value, Text)                           \
   case Intrinsic::Name:                                                        \
     return executeRISCVMachineCSR<Intrinsic::Name>(Op);
@@ -690,6 +718,8 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
       }
       if (const auto Form = ppc::vmxBinaryForm(Id))
         return executePowerPCVMX(Op, *Form);
+      if (riscv::isMISAUpdate(Id))
+        return executeMISAUpdate(Op, Id);
     }
     if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
       return false;
@@ -1180,7 +1210,7 @@ bool NdOpEmulator::stepWithState(
     if (!StepOverCalls)
       return false;
     clobberVolatileRegisters();
-    RISCVMISA.reset();
+    forgetRISCVMISA();
     RISCVFCSR.reset();
     PowerPCVSCRSat.reset();
     return true;

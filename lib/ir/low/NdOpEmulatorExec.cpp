@@ -785,20 +785,12 @@ bool NdOpEmulator::executeRISCVMachineCSR(const LowOp &Op) {
   if (Op.NumInputs != 2 || !hasRISCVObservationOutput(Op, Img))
     return false;
   const auto &CSR = Op.Inputs[1];
-  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t))
+  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) ||
+      !RISCVMachineCSRReader ||
+      (Read != Intrinsic::RISCVMachineIDRead && MachineIDsOnly))
     return false;
   const auto *Info = riscv::machineCSR<Read>(CSR.Offset, Img.Arch);
   if (!Info)
-    return false;
-  if constexpr (Read == Intrinsic::RISCVMachineCSRRead) {
-    if (RISCVMISA) {
-      writeOutput(Op.Output, RISCVMISA->Value.Bits);
-      return true;
-    }
-    if (MachineIDsOnly)
-      return false;
-  }
-  if (!RISCVMachineCSRReader)
     return false;
   const auto Value = RISCVMachineCSRReader(static_cast<unsigned>(CSR.Offset));
   if (!Value)
@@ -820,10 +812,11 @@ namespace {
 } // namespace
 
 bool NdOpEmulator::executeMISAUpdate(const LowOp &Op, Intrinsic Id) {
+  auto *State = RISCVMachineCSRReader.target<ConfiguredMISA>();
   const unsigned XLen = Img.getPointerSize();
   const bool ReadOld = Id != Intrinsic::RISCVWriteMISA;
-  if (!isRISCV(Img.Arch) || !RISCVMISA || !RISCVMISA->Legalize ||
-      Op.NumInputs != 3 || Op.Inputs[0].Size != sizeof(Intrinsic) ||
+  if (!isRISCV(Img.Arch) || !State || !State->Legalize || Op.NumInputs != 3 ||
+      Op.Inputs[0].Size != sizeof(Intrinsic) ||
       Op.Inputs[0].Offset != unsigned(Id) ||
       Op.MemoryOrdering != NdMemoryOrdering::None ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -838,7 +831,7 @@ bool NdOpEmulator::executeMISAUpdate(const LowOp &Op, Intrinsic Id) {
       !Site.isConst() || Site.Size != 1 || !riscv::validMISAOffset(Site.Offset))
     return false;
 
-  const auto Old = RISCVMISA->Value;
+  const auto Old = State->Value;
   if (Site.Offset && Old.RequiresWordAlignment)
     return false;
   uint64_t Requested = readOperand(Source);
@@ -848,7 +841,7 @@ bool NdOpEmulator::executeMISAUpdate(const LowOp &Op, Intrinsic Id) {
     Requested = Old.Bits & ~Requested;
   if (XLen == sizeof(uint32_t))
     Requested = uint32_t(Requested);
-  auto Next = RISCVMISA->Legalize(Old, Requested);
+  auto Next = State->Legalize(Old, Requested);
   if (!Next)
     return false;
   if (!Site.Offset || !Next->RequiresWordAlignment) {
@@ -876,7 +869,7 @@ bool NdOpEmulator::executeMISAUpdate(const LowOp &Op, Intrinsic Id) {
         }
       }
     }
-    RISCVMISA->Value = *Next;
+    State->Value = *Next;
   }
   if (ReadOld)
     writeOutput(Op.Output, Old.Bits);

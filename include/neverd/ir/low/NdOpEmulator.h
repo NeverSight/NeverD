@@ -124,7 +124,6 @@ public:
       std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVMachineCSRReader = std::move(Read);
     MachineIDsOnly = true;
-    RISCVMISA.reset();
   }
   /// Sample a supported machine CSR at the current privilege on each read.
   /// This replaces the reader installed by either machine CSR setter.
@@ -132,7 +131,6 @@ public:
       std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVMachineCSRReader = std::move(Read);
     MachineIDsOnly = false;
-    RISCVMISA.reset();
   }
   /// Seed an accessible hart's misa. Legalize proposes its WARL configuration
   /// without committing it, or returns nullopt for a denied write. The emulator
@@ -140,11 +138,7 @@ public:
   /// reads, until a reset, unknown call, or replacement machine CSR reader.
   using MISALegalizer = std::function<std::optional<riscv::MISAValue>(
       riscv::MISAValue Old, uint64_t Requested)>;
-  void setRISCVMISA(riscv::MISAValue Initial, MISALegalizer Legalize) {
-    if (isRISCV32(Img.Arch))
-      Initial.Bits = uint32_t(Initial.Bits);
-    RISCVMISA.emplace(ConfiguredMISA{Initial, std::move(Legalize)});
-  }
+  void setRISCVMISA(riscv::MISAValue Initial, MISALegalizer Legalize);
   void setRISCVCycleReader(std::function<std::optional<uint64_t>()> Read) {
     setRISCVCounterReader(riscv::Counter::Cycle, std::move(Read));
   }
@@ -371,6 +365,7 @@ private:
   bool executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form);
   bool executeIntegerMemory(const LowOp &Op, Intrinsic Id);
   void forgetReservations();
+  void forgetRISCVMISA();
   std::optional<uint32_t> MIPSReservationGranule;
   bool MIPSReservationKnown = false;
   struct MIPSLinkedAccess {
@@ -400,13 +395,19 @@ private:
   std::optional<uint8_t> RISCVFCSR;
   std::optional<bool> PowerPCVSCRSat;
   bool MachineIDsOnly = true;
-  std::function<std::optional<uint64_t>(unsigned)> RISCVMachineCSRReader;
+  using MachineCSRReader = std::function<std::optional<uint64_t>(unsigned)>;
+  MachineCSRReader RISCVMachineCSRReader;
 
+  // A writable hart is itself a CSR reader. Only configuring one gives an
+  // emulator this additional state; ordinary reads use their original callback.
   struct ConfiguredMISA {
     riscv::MISAValue Value;
     MISALegalizer Legalize;
+    MachineCSRReader Fallback;
+    bool FallbackIDsOnly;
+
+    std::optional<uint64_t> operator()(unsigned CSR) const;
   };
-  std::optional<ConfiguredMISA> RISCVMISA;
 
   std::optional<uint64_t> findScalarOperand(const NdVar &Op) const {
     auto Truncate = [&](uint64_t Value) {
