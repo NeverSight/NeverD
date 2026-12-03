@@ -1,0 +1,352 @@
+{
+  "subject": "Source-backed whole-ELF updates using archives retained from the r25 fork",
+  "fork": {
+    "original": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "update": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "source_validation": "https://github.com/NeverSight/NeverD/actions/runs/47088712292"
+  },
+  "macos_artifacts_sha256": {
+    "cli": "ceac5022de8e03bcfccb20d8198a4ac84e9317ca5108d4c6fde3f216a523c3b4",
+    "library": "2b29190ee61384cba3b15885aa4594705bea439c066414db437c1aee831b938c",
+    "prior_compiler": "827466320d54657235b6354268def8cf9e928fd297b8d7a7c2e3a770036323d4",
+    "compiler": "0de9e65a01da2e9ecebe1bafb7a4ab74f20d1a24ba8dd397dd001a2d7f93e284",
+    "prior_linker": "26f0332fc7dc16c34e158252b94be2d8c82dccb598089f39ef2257bb9683a60e",
+    "linker": "a78af0ce9d98b5d2bd90295337a2e8dbe80d7f1addc1d316f2263f941ca88a76"
+  },
+  "target_runtime": {
+    "kind": "QEMU Linux user emulation",
+    "image": "sha256:bfb7e3f976258fbdfe3cbb8aa73f6e211349f8e327306e490f2c8a6c0c1d8a6c",
+    "exit_codes": {
+      "original": 41,
+      "section": 73,
+      "inplace": 73
+    }
+  },
+  "floating_archive": {
+    "fixture": "scripts/check_mips_relink_float_archive.py",
+    "build_arguments": [
+      "--mixed-members",
+      "--mips16",
+      "--original-tools",
+      "<r25 bin>",
+      "--tools",
+      "<candidate bin>"
+    ],
+    "classic_profiles": 54,
+    "mips16_o32_r1_r2_profiles": 108,
+    "member_encodings": [
+      "native",
+      "Full LTO",
+      "ThinLTO"
+    ],
+    "independent_links": 324,
+    "successful_updates": 324,
+    "expected_abi_refusals": 324,
+    "executions": 486,
+    "runtime_sha256": "edcf0303c09ebd6079eebddbc5f6276f187e07d4132de02ca583d171f5616f2b"
+  },
+  "glibc": {
+    "distribution_version": "Ubuntu 2.39-0ubuntu8cross2",
+    "positive": "Existing archive selection preserves a non-executable stack in the original and both updates.",
+    "negative": "A replacement that first calls ffs selects ffs.o. Its executable-stack request conflicts with the existing layout. The candidate LLD rejects the direct link. The CLI reports the same conflict and preserves the existing output bytes and mode.",
+    "independent_links": 36,
+    "expected_refusals": 36,
+    "executions": 54,
+    "runtime_sha256": "154cb047ff333b6af5a75d8d41d294dcbe4e3d8bdd9137c3da1241c9cfaa92fa"
+  },
+  "musl": {
+    "version": "1.2.5",
+    "source": {
+      "source": "https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5.orig.tar.gz",
+      "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+      "dsc": "https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5-3.1~deb13u1.dsc",
+      "dsc_sha256": "972970614ed9159b04343b7f85bdf16f565b4a903f05d97e57dc730c7b0b8066",
+      "size": 1080786
+    },
+    "calls": "Every original and both updates call ffs from the selected PIC archive member. Each checks ffs(8) == 4 and ffs(calc()) == 1 before returning calc().",
+    "independent_links": 36,
+    "executions": 54,
+    "runtime_sha256": "9a3c5225601b387b07a531c03f8e98b789d6f4c88433a1710a92dccf9640d733"
+  },
+  "packages": {
+    "n32-be": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsn32-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "fd98ba4971e665321a280eb6796314957509f05c0e93be27cfe45f6af6a36749",
+        "archive_sha256": "58fd0ceb7f7a481103797114498070d2a2f04afdb060825593f79c319638d695",
+        "bytes": 5272656,
+        "members": 1994
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips64-linux-muslabin32",
+          "-march=mips64r2",
+          "-mabi=n32",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "cd3a78e1b008029fdfcc025ad10257a384340af09fb0fe55b13a5f6bb473a96c",
+        "bytes": 3007676,
+        "members": 1410,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "4abb9116b5c6841b4be79ac37522684318acafba82e4f9b0379188b0205497db"
+      }
+    },
+    "n32-le": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsn32el-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "228763476687e77fdb2573173e4eb41ea67e7af5eda62dc3e0d0613fc8b6ec6a",
+        "archive_sha256": "9baa021c7dbeaf13fe64f46faec4604d145c265a4d90307f5d786c974526840e",
+        "bytes": 5274932,
+        "members": 1994
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips64el-linux-muslabin32",
+          "-march=mips64r2",
+          "-mabi=n32",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "260fdf84dadaf30c8119304e688343c1d065985cac77c1f7b7f769aab0f2a258",
+        "bytes": 3009268,
+        "members": 1410,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "a3fd3e90bc084fe2191cb931ec5e86e8b35f42fb49c8cbfec5dd80bc189a937e"
+      }
+    },
+    "n64-be": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips64-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "19fe192fe95299d2a9f6116f04ee4bd3f927786c5aa2e314f7ed4e22dab3a546",
+        "archive_sha256": "29332c46924651d182c74dca4ae9e01f977253b5f03e7f1b8aeccec6e3b4f059",
+        "bytes": 6660170,
+        "members": 1994
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips64-linux-muslabi64",
+          "-march=mips64r2",
+          "-mabi=64",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "ad154bf03d4918f0c76b381b5a1cd262e4d7538fe9a0076d3c329cbf8ae23dd6",
+        "bytes": 3767790,
+        "members": 1346,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "824253169e16059cd993f0caad3d6734ad52b3cd5eb94ebd51283fb9cb9a242f"
+      }
+    },
+    "n64-le": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips64el-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "fc339bb4434a349e44871181b29290c888c4e29f129f90adf6f3fabb443d2607",
+        "archive_sha256": "c28ac9c5c65d12bd2b47ad27f679e50a9c7f14f659688d8bf0401135ed206d9b",
+        "bytes": 6663346,
+        "members": 1994
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips64el-linux-muslabi64",
+          "-march=mips64r2",
+          "-mabi=64",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "684bebf61edc2193d1978a37f8ce210ad7043683eb90f73e50e084e3dc1ba519",
+        "bytes": 3769398,
+        "members": 1346,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "f8f1f552ea6c5c2e1cc25f2f019adf39b997fc65f96325bfb72a2c21c52d020c"
+      }
+    },
+    "o32-be": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "71ecabdde0c3fd17fd3394df36692b0f46e78532437edcc790362131f8c78093",
+        "archive_sha256": "4b1960c202fb1fc1c9bd45bcd5ced0762bb8ebf5ebaeee5909722f6ee5d2357b",
+        "bytes": 4882978,
+        "members": 1988
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mips-linux-musl",
+          "-march=mips32r2",
+          "-mabi=32",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "e6294880311d9ce6b6a082441fd2ef5007fcac02841dcfd057858d9504cf7da2",
+        "bytes": 2815174,
+        "members": 1410,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "01b907cf1eb392e0d4f0aac0ab3e97ce6355e7f4c514a6c135160dcd2308544e"
+      }
+    },
+    "o32-le": {
+      "glibc": {
+        "package": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsel-cross_2.39-0ubuntu8cross2_all.deb",
+        "package_sha256": "8ecc06ee54a05945b990107ae9f319aaed6495c00397de4394a27f997f770ec1",
+        "archive_sha256": "8f39c158356b4bd1434653a524e1c6525c10128aa3d26fe93c5f943e42884c02",
+        "bytes": 4887258,
+        "members": 1988
+      },
+      "musl": {
+        "clang_flags": [
+          "--target=mipsel-linux-musl",
+          "-march=mips32r2",
+          "-mabi=32",
+          "-fuse-ld=lld"
+        ],
+        "archive_sha256": "b15ba7f479d46bc200a889eb494b38db00f49ddca57637326d48cdf92722226c",
+        "bytes": 2816882,
+        "members": 1410,
+        "ffs_member": "ffs.lo",
+        "ffs_sha256": "267d3830380a3c559bfbf7f30bace27ab12447e980ca361152b2385ad8a99fae"
+      }
+    }
+  },
+  "macos_private_input_read_experiment": {
+    "method": "Only the private staged input reader changes. Same Release flags, CLI link and library. Rotate executable paths, alternate command order within each phase and verify every output against an independent link. CPU includes both linkers. Deltas are variant minus existing stream per complete command.",
+    "small_mappable": {
+      "commands": 1728,
+      "warmups": 144,
+      "phase_pairs": 24,
+      "paired_median_delta_ms": {
+        "section/cpu": {
+          "estimate": -0.069,
+          "bootstrap_95_percent": [
+            -0.288,
+            0.216
+          ]
+        },
+        "section/wall": {
+          "estimate": 0.025,
+          "bootstrap_95_percent": [
+            -2.051,
+            2.247
+          ]
+        },
+        "inplace/cpu": {
+          "estimate": 0.015,
+          "bootstrap_95_percent": [
+            -0.326,
+            0.388
+          ]
+        },
+        "inplace/wall": {
+          "estimate": 1.433,
+          "bootstrap_95_percent": [
+            -2.03,
+            2.879
+          ]
+        }
+      },
+      "raw_sha256": "e5b2dd5c32bb259b49fcd46fbbaf18922b49af420dff7a2fb77c7b75f4c853d0"
+    },
+    "large_mappable": {
+      "commands": 1728,
+      "warmups": 144,
+      "phase_pairs": 24,
+      "paired_median_delta_ms": {
+        "section/cpu": {
+          "estimate": -1.899,
+          "bootstrap_95_percent": [
+            -2.25,
+            -1.437
+          ]
+        },
+        "section/wall": {
+          "estimate": 6.324,
+          "bootstrap_95_percent": [
+            2.88,
+            8.286
+          ]
+        },
+        "inplace/cpu": {
+          "estimate": -2.039,
+          "bootstrap_95_percent": [
+            -2.751,
+            -1.502
+          ]
+        },
+        "inplace/wall": {
+          "estimate": 5.267,
+          "bootstrap_95_percent": [
+            3.791,
+            6.254
+          ]
+        }
+      },
+      "raw_sha256": "7323cf642fcbdf6b990c7252414e159edfc11af78b8660aed24d9571290c5322"
+    },
+    "small_eager": {
+      "commands": 1728,
+      "warmups": 144,
+      "phase_pairs": 24,
+      "paired_median_delta_ms": {
+        "section/cpu": {
+          "estimate": -0.012,
+          "bootstrap_95_percent": [
+            -0.329,
+            0.402
+          ]
+        },
+        "section/wall": {
+          "estimate": 0.401,
+          "bootstrap_95_percent": [
+            -1.417,
+            1.544
+          ]
+        },
+        "inplace/cpu": {
+          "estimate": -0.136,
+          "bootstrap_95_percent": [
+            -0.541,
+            0.134
+          ]
+        },
+        "inplace/wall": {
+          "estimate": -0.589,
+          "bootstrap_95_percent": [
+            -1.689,
+            0.29
+          ]
+        }
+      },
+      "raw_sha256": "b717632b5b29431fe79216927d5c5a4789127ae1d2da0b9f597e87057fb946b8"
+    },
+    "large_eager": {
+      "commands": 1728,
+      "warmups": 144,
+      "phase_pairs": 24,
+      "paired_median_delta_ms": {
+        "section/cpu": {
+          "estimate": -3.092,
+          "bootstrap_95_percent": [
+            -3.548,
+            -2.283
+          ]
+        },
+        "section/wall": {
+          "estimate": -3.203,
+          "bootstrap_95_percent": [
+            -6.432,
+            -1.025
+          ]
+        },
+        "inplace/cpu": {
+          "estimate": -2.148,
+          "bootstrap_95_percent": [
+            -2.773,
+            -1.546
+          ]
+        },
+        "inplace/wall": {
+          "estimate": -3.052,
+          "bootstrap_95_percent": [
+            -4.794,
+            -1.481
+          ]
+        }
+      },
+      "raw_sha256": "dd9a21639ae7ad0a7fd73be8f12b512ededd3f33c6f1263af5195d0198114411"
+    }
+  }
+}

@@ -234,7 +234,7 @@ jobs:
           python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx all-encodings --second-updates --root products/unwind \
             --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
             --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
-      - name: Relink original r13 through r24 executables with the current fork
+      - name: Relink original r13 through r25 executables with the current fork
         env:
           LLVM_R13: 24ced447e1718432292dc9d54b6eb229323409d1
           LLVM_R14: 6c769154fbe9db2fe9e2e2dc1b04bebfe64e1312
@@ -248,6 +248,7 @@ jobs:
           LLVM_R22: c1cc128e790dbd381c80d93c0fea2d79261cfa09
           LLVM_R23: 0ccdf2738499c52055a83cc962cd71bc2356b499
           LLVM_R24: 57cbd6a13f0d5a926416ad79ba38318bc2498637
+          LLVM_R25: a18ac53d7f062522d6667c2f6afc2236764e8c29
         run: |
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
@@ -256,10 +257,11 @@ jobs:
           for tool in clang llc ld.lld llvm-ar llvm-mc llvm-objdump llvm-readobj; do
             cp -L "build-tools/bin/$tool$suffix" "current-tools/$tool$suffix"
           done
-          for release in r24 r23 r22 r21 r20 r19 r18 r17 r16 r15 r14 r13; do
+          for release in r25 r24 r23 r22 r21 r20 r19 r18 r17 r16 r15 r14 r13; do
             generation=${release#r}
             c_calls=
             case "$release" in
+              r25) revision="$LLVM_R25"; c_calls=fp-select ;;
               r24) revision="$LLVM_R24"; c_calls=fp-select ;;
               r23) revision="$LLVM_R23"; c_calls=fp-select ;;
               r22) revision="$LLVM_R22"; c_calls=fp-select ;;
@@ -297,6 +299,10 @@ jobs:
             fi
             if [[ "$release" == r21 ]]; then
               python scripts/check_mips_elf_relink.py upgrade --root "$root-fp" --c-calls fp-compare "${args[@]}"
+            fi
+            if [[ "$release" == r25 ]]; then
+              python scripts/check_mips_relink_float_archive.py build --mixed-members --mips16 \
+                --root "$root-float-archive" "${args[@]}"
             fi
             if [[ "$release" == r24 ]]; then
               python scripts/check_mips_relink_lto.py build --mixed-archive --lto-function --abis o32 n64 \
@@ -377,7 +383,7 @@ jobs:
             done
             /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/static-pie"
             /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/static-pie-archive"
-            for release in r23 r24; do
+            for release in r23 r24 r25; do
               /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/from-$release-static-pie"
               /usr/bin/python3 scripts/check_mips_relink_static_pie.py execute --second-updates --root "$dir/from-$release-static-pie-archive"
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$dir/from-$release-second"
@@ -389,6 +395,7 @@ jobs:
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-functions"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-mixed"
             /usr/bin/python3 scripts/check_mips_relink_float_archive.py execute --mixed-members --mips16 --root "$dir/lto-float-archive"
+            /usr/bin/python3 scripts/check_mips_relink_float_archive.py execute --mixed-members --mips16 --root "$dir/from-r25-float-archive"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r24-lto-mixed"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --abis o32 n64 --root "$dir/from-r24-lto-original"
             (cd "$dir" && sha256sum --strict --quiet -c \
@@ -398,13 +405,13 @@ jobs:
               "$GITHUB_WORKSPACE/scripts/fixtures/mips_relink/r24-originals.sha256")
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute --with-cleanups --with-cxx all-encodings --second-updates --root "$dir/unwind"
             /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-r19-cxx"
-            for release in r20 r21 r22 r23 r24; do
+            for release in r20 r21 r22 r23 r24 r25; do
               generation=${release#r}
               cxx_args=(--original-clang-version "$dir/from-$release/clang.txt")
               if ((generation >= 23)); then cxx_args+=(--second-updates); fi
               /usr/bin/python3 scripts/check_mips_relink_unwind.py execute-cxx-upgrade --root "$dir/from-$release-cxx" "${cxx_args[@]}"
             done
-            for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c" "$dir/from-r20-c" "$dir/from-r21-c" "$dir/from-r21-fp" "$dir/from-r22-c" "$dir/from-r23-c" "$dir/from-r24-c"; do
+            for root in "$dir" "$dir/from-r13" "$dir/from-r14" "$dir/from-r15" "$dir/from-r15-c" "$dir/from-r16-c" "$dir/from-r17-c" "$dir/from-r18-c" "$dir/from-r19-c" "$dir/from-r20-c" "$dir/from-r21-c" "$dir/from-r21-fp" "$dir/from-r22-c" "$dir/from-r23-c" "$dir/from-r24-c" "$dir/from-r25-c"; do
               /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$root"
             done
             /usr/bin/python3 scripts/check_mips_elf_relink.py execute --root "$dir/from-r14-partial" --partial-link
@@ -431,6 +438,7 @@ jobs:
             products/*/lto-archives/execution.json
             products/*/lto-functions/execution.json
             products/*/lto-mixed/execution.json
+            products/*/lto-float-archive/execution.json
             products/*/placements.json
             products/*/from-*/execution.json
             products/*/from-*/placements.json

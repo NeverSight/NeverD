@@ -272,6 +272,20 @@ For o32 MIPS32 R1 and R2, the floating-point archive test also compiles the
 caller, callee or both in MIPS16 mode. It compares both words of two different
 doubles and checks each function's ISA marker. A freestanding double-return
 helper built for the selected ISA keeps an R1 input at R1 through the link.
+The archive fixture accepts `--original-tools` to reproduce an existing ELF
+with the fork that built it. Retained r25 inputs covered 54 classic profiles
+and 108 o32 MIPS16 profiles. Both modes matched 324 independent links and
+preserved the existing output for 324 incompatible updates. The 486 Linux
+executions checked the original and both updated functions.
+
+Whole C library archives were also tested in all six ABI and byte-order
+combinations with native, Full LTO and ThinLTO inputs. In the Ubuntu glibc
+archives, selecting `ffs.o` introduced an executable-stack requirement and
+both modes rejected the update. Each retained musl archive was built from
+source with r25. Its selected `ffs.lo` ran with a non-executable stack in
+every original and update.
+[Archive identities and execution records](evidence/mips-r25-static-archive-upgrade.json).
+
 The integer fixture also replaces a MIPS16 function in both byte orders of
 o32 on the QEMU 4KEmR1. It executes both patch modes with a classic entry
 and with a MIPS16 entry. The hard-float archive fixture runs on the 74Kf.

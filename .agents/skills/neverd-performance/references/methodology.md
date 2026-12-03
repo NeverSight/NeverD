@@ -276,6 +276,22 @@ compute-bound change, so the suffix check stayed. Revisit the choice if a
 supported input produces incorrect IR or a new comparison shows a repeatable
 gain. [Release comparison](https://github.com/NeverSight/NeverD/pull/2603)
 
+### Timing a command that reads files and launches a linker
+
+Measure elapsed time and CPU for the full process tree. Keep semantic checks
+outside the timed interval and verify every output against an independent
+link. Alternate the order, rotate the executable paths and include both
+small objects and archives with realistic member counts.
+
+On macOS, mapping the private MIPS relink inputs saved about 2 ms of CPU
+per update with 4.9–6.7 MB glibc archives. Elapsed time increased by 6.3 ms
+in `section` and 5.3 ms in `inplace`. A sized eager read reduced elapsed
+time by 3.2 and 3.1 ms in the same workloads. On small inputs, both
+variants' intervals included zero. Keep the host, input size, read strategy
+and both timing intervals with the decision. Test other supported hosts
+before adopting a change to shared file-reading code.
+[Archive inputs and paired results](../../../../docs/evidence/mips-r25-static-archive-upgrade.json).
+
 ### Comparing definition-file layouts
 
 Compile the same translation unit twice at the same path with its Release
