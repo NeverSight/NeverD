@@ -144,12 +144,13 @@ def main():
         for abi in ABIS:
             for little in (False, True):
                 profile = Profile(abi, little, release=release, c_pic=True)
-                directory = root / profile.name
+                name = f"r{release}-{profile.name}"
+                directory = root / name
                 if args.action == "build":
                     build(profile, tools_in(args.tools.resolve()), args.neverd.resolve(),
                           directory, args.sysroots.resolve())
                 else:
-                    results[profile.name] = execute(profile, directory)
+                    results[name] = execute(profile, directory)
     if args.action == "execute":
         encode(root / "execution.json", results)
 
