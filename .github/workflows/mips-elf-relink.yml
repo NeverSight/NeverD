@@ -22,7 +22,7 @@ jobs:
             multilib=
             if [[ "$arch" == *n32* ]]; then multilib=n32; fi
             gcc_arch=${arch/n32/64}
-            packages+=("libc6-dev-$arch-cross" "linux-libc-dev-$arch-cross"
+            packages+=("libc6-$arch-cross" "libc6-dev-$arch-cross" "linux-libc-dev-$arch-cross"
                        "lib${multilib}gcc-12-dev-$gcc_arch-cross" "lib${multilib}stdc++-12-dev-$gcc_arch-cross")
           done
           (cd packages && apt-get download "${packages[@]}")
@@ -39,7 +39,13 @@ jobs:
             cp -L "$target"/lib/{crt1.o,crti.o,crtn.o,libc.a} \
               "$gcc"/{crtbeginT.o,crtend.o,libgcc.a,libgcc_eh.a,libsupc++.a} "$target/cxx/"
             (cd "$target/cxx" && sha256sum *.a *.o > SHA256SUMS)
-            runtimes+=("$target/cxx")
+            loader=ld.so.1
+            if [[ "$target" == *r6* ]]; then loader=ld-linux-mipsn8.so.1; fi
+            loaders=("$target"/lib*/"$loader")
+            test "${#loaders[@]}" -eq 1
+            mkdir -p "$target/dynamic"
+            cp -L "${loaders[0]}" "$target/lib/libc.so.6" "$target/dynamic/"
+            runtimes+=("$target/cxx" "$target/dynamic")
           done
           tar --exclude='*/include/c++' -chzf "$GITHUB_WORKSPACE/mips-unwind-headers.tar.gz" \
             -- "${headers[@]}" "${runtimes[@]}"
@@ -197,6 +203,8 @@ jobs:
           suffix=
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
+          python scripts/check_mips_relink_dynamic.py build --root products/interpreted \
+            --sysroots unwind-inputs --tools build-tools/bin --neverd build-check/bin/neverd$suffix
           python scripts/check_mips_relink_unwind.py build --with-cleanups --with-cxx all-encodings --second-updates --root products/unwind \
             --llvm toolchain-src --headers unwind-inputs --neverd build-check/bin/neverd$suffix \
             --clang build-tools/bin/clang$suffix --lld build-tools/bin/ld.lld$suffix
@@ -329,6 +337,7 @@ jobs:
           for host in Linux macOS Windows; do
             dir="products/relink-$host"
             test "$(cat "$dir/neverd.txt")" = "$(git rev-parse HEAD)"
+            /usr/bin/python3 scripts/check_mips_relink_dynamic.py execute --root "$dir/interpreted"
             /usr/bin/python3 scripts/check_mips_relink_board.py execute --root "$dir/board-copy"
             for lto in full thin; do
               /usr/bin/python3 scripts/check_mips_relink_board.py execute --gp64-o32 --root "$dir/board-$lto"

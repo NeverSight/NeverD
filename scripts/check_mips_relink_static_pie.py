@@ -78,13 +78,20 @@ def build_profile(args, profile, old, new, work, out):
         if digest(product) != digest(direct):
             raise ValueError(f"{profile.name}: {mode} static PIE differs from independent LLD output")
 
-    # These are real links of the same PIC objects. A PIE flag alone does not
-    # establish that the target can start without a dynamic interpreter or DSO.
+    # Exercise both runtime contracts on the same set of PIC objects.
     shared = work / "libowned.so"
     run([old.lld, "-shared", "-soname", shared.name, "-o", shared, "calc.o"], cwd=work)
     interpreter = work / "interpreter.elf"
     run([old.lld, "-pie", "--dynamic-linker=/lib/ld.so.1", "-T", "base.ld", "-o", interpreter,
          *manifest["objects"]], cwd=work)
+    for mode in MODES:
+        layout = manifest["sectionLayout" if mode == "section" else "layout"]
+        run([new.lld, "-pie", "--dynamic-linker=/lib/ld.so.1", "-T", layout, "-o", direct,
+             startup_input, "updated.o"], cwd=work)
+        product = work / f"interpreted-{mode}.elf"
+        patch(mode, product, input_elf=interpreter)
+        if digest(product) != digest(direct):
+            raise ValueError(f"{profile.name}: {mode} interpreted PIE differs from direct LLD output")
     needed = work / "needed.elf"
     run([old.lld, "-pie", "--no-dynamic-linker", "--no-as-needed", "-T", "base.ld", "-o", needed,
          *manifest["objects"], shared.name], cwd=work)
@@ -96,8 +103,8 @@ def build_profile(args, profile, old, new, work, out):
             if (digest(previous), stat.S_IMODE(previous.stat().st_mode)) != saved:
                 raise ValueError(f"{profile.name}: rejected {input_elf.name} changed the previous {mode} output")
 
-    for rejected, error in ((shared, "requires a static PIE"), (interpreter, "requires a static ELF"),
-                            (needed, "requires no shared libraries"), (out / "inplace.elf", "do not reproduce")):
+    for rejected, error in ((shared, "requires a static PIE"), (needed, "requires no shared libraries"),
+                            (out / "inplace.elf", "do not reproduce")):
         reject(rejected, error)
     if args.archive_tool:
         # Keep the extracted ELF objects identical across archive encodings.

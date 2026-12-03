@@ -1,6 +1,6 @@
 **Sprachen**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0fce956f1121ad1ed6716b2c3d8631730bfbb2028b8144e0cf2ae72f031b1754 -->
+<!-- i18n-source: d34999f236ebcadfbd44dd4fa2c9bf56c6ffcd1c924dffce76acc62f1dc3e7c9 -->
 
 <div align="center">
 
@@ -72,7 +72,7 @@ Verwendung, unterstützte Verträge und Grenzen stehen in den Leitfäden zu [EVM
 
 > Jede Zelle der Matrix ist implementiert, die Tiefe der Integrationstests variiert jedoch. Siehe die [Architektur-Abdeckungsmatrix](architecture.md#support-and-test-depth). Mach-O i386 verwendet relocatable `thin`-Objekte, weil modernes macOS historische i386-Executables nicht linken kann.
 
-**MIPS-ELF-Dateien** lassen sich disassemblieren und als C oder LLVM-IR ausgeben. NeverD rekonstruiert dabei den Kontrollfluss. Das SDK übersetzt unterstützte Funktionen mit dem Mips-Backend des NeverSight-LLVM-Forks in verschiebbare ELF-Objektdateien und erhält Byte-Reihenfolge sowie Aufrufkonvention (o32, n32 oder n64). Liegen die ursprünglichen Objektdateien und das Linkerskript eines statisch gelinkten Programms mit fester Ladeadresse oder eines statischen PIE vor, kann `neverd patch --relink` die aktualisierte Funktion in eine eigene Sektion legen oder sie innerhalb ihres bisherigen Größenlimits an derselben Adresse belassen. [MIPS-Profile und native Ausgabe (Englisch)](../mips.md)
+**MIPS-ELF-Dateien** lassen sich disassemblieren und als C oder LLVM-IR ausgeben. NeverD rekonstruiert dabei den Kontrollfluss. Das SDK übersetzt unterstützte Funktionen mit dem Mips-Backend des NeverSight-LLVM-Forks in verschiebbare ELF-Objektdateien und erhält Byte-Reihenfolge sowie Aufrufkonvention (o32, n32 oder n64). Liegen die ursprünglichen Objektdateien, Bibliotheken und das Linkerskript vor, unterstützt der Relink statisch und dynamisch gelinkte Programme mit fester Ladeadresse sowie PIEs. Dabei kann `neverd patch --relink` die aktualisierte Funktion in eine eigene Sektion legen oder sie innerhalb ihres bisherigen Größenlimits an derselben Adresse belassen. [MIPS-Profile und native Ausgabe (Englisch)](../mips.md)
 
 Die experimentellen Integer-ELF-Ziele unterstützen striktes Lifting, die Rekonstruktion des Kontrollflussgraphen sowie die Ausgabe von strukturiertem C, LLVM-IR und aus LLVM-IR erzeugtem C.
 

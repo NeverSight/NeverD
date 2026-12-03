@@ -200,12 +200,12 @@ byte addresses and tags pointers to compressed functions. The native checks
 cover n64 addresses above 4 GiB. Direct calls check alignment and the jump
 region selected by PC+4, including mode exchanges. Fixed-address emission
 reports jumps that require a veneer and references that require linker-owned
-GOT, GP or TLS state. For a static executable built from available
+GOT, GP or TLS state. For an executable built from available
 relocatable objects, `neverd patch --relink` uses LLD to resolve the program
 again. The `section` mode moves the selected function to a named output
 section. The `inplace` mode checks its address, file offset, size and the
 surrounding loaded bytes. Both modes first reproduce the entire input ELF
-from its original link inputs. See the [manifest and CLI examples](#relinking-a-static-mips-elf).
+from its original link inputs. See the [manifest and CLI examples](#relinking-a-mips-elf-executable).
 
 GNU binutils linked 48 rebuilt microMIPS64 objects across Releases 2, 3 and 5,
 both byte orders, n32 and n64. GNU sim checked 288 returned values. A second
@@ -217,10 +217,12 @@ classic n64 and microMIPS o32 inputs. Each 95% interval for the r9/r8 time
 ratio included 1.
 [ELF execution and performance results](evidence/mips-llvm-r9-micromips64.json).
 
-### Relinking a static MIPS ELF
+<a id="relinking-a-static-mips-elf"></a>
+
+### Relinking a MIPS ELF executable
 
 `neverd patch --relink` takes a linked executable, the original MIPS
-objects and static libraries in link order, a rebuilt object and the original LLD
+objects and libraries in link order, a rebuilt object and the original LLD
 script. It first reproduces the input ELF byte for byte. It then substitutes
 the rebuilt object at the same position and links the complete program. The
 original and rebuilt objects must each define the named global function with
@@ -322,6 +324,22 @@ For a second update, use the object and linker that produced the first
 update. Use its actual layout as `layout`, including the section script
 if the first update moved the function. Either mode can follow either
 first update.
+
+For a dynamically linked executable, include the original MIPS shared
+libraries in `objects` at their link positions. The selected function and
+its replacement still come from standalone relocatable objects. The original
+ELF supplies the interpreter path, fixed-address or PIE mode, runtime search
+path and immediate-binding or origin flags. The product must preserve the
+interpreter, ordered library dependencies, search path and dynamic flags.
+Both links use private snapshots of the same inputs. Keep the target runtime
+libraries available when running the resulting executable.
+
+The interpreted-program qualifier links against glibc and a shared library
+that uses thread-local storage. It checks fixed-address executables and PIEs
+for o32, n32 and n64 in both byte orders on MIPS Releases 2 and 6. It uses
+the appropriate target interpreter for each ABI, checks both patch modes
+against independent LLD output and runs the program with lazy and immediate
+binding.
 
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section

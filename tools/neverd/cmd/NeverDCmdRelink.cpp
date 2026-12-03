@@ -31,6 +31,7 @@
 #include <cinttypes>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -149,19 +150,23 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
   return M;
 }
 
-Expected<std::unique_ptr<ObjectFile>> mipsObject(MemoryBufferRef Bytes,
-                                                 uint16_t Type) {
+Expected<std::unique_ptr<ObjectFile>>
+mipsObject(MemoryBufferRef Bytes, uint16_t Type, bool AllowShared = false) {
   auto Obj = ObjectFile::createObjectFile(Bytes);
   if (!Obj)
     return Obj.takeError();
   const auto *ELFObj = dyn_cast<ELFObjectFileBase>(Obj->get());
-  // The load headers below distinguish a self-contained PIE from a DSO.
+  // The program headers below identify the executable's runtime.
   if (!ELFObj || ELFObj->getEMachine() != ELF::EM_MIPS ||
-      (ELFObj->getEType() != Type &&
-       !(Type == ELF::ET_EXEC && ELFObj->getEType() == ELF::ET_DYN)))
+      (ELFObj->getEType() != Type && !((Type == ELF::ET_EXEC || AllowShared) &&
+                                       ELFObj->getEType() == ELF::ET_DYN))) {
+    if (AllowShared)
+      return createStringError(
+          "expected a MIPS relocatable object or shared library");
     return createStringError(Type == ELF::ET_REL
                                  ? "expected a MIPS ELF relocatable object"
-                                 : "expected a static MIPS ELF executable");
+                                 : "expected a MIPS ELF executable");
+  }
   return Obj;
 }
 
@@ -221,11 +226,115 @@ struct LoadSegment {
   }
 };
 
+struct InterpretedLink {
+  StringRef Interpreter;
+  SmallVector<std::pair<int64_t, StringRef>, 0> Names;
+  uint64_t Flags = 0, Flags1 = 0;
+  bool BindNow = false;
+  bool operator==(const InterpretedLink &) const = default;
+
+  SmallVector<std::string> linkerOptions() const {
+    SmallVector<std::string> Args{("--dynamic-linker=" + Interpreter).str()};
+    for (const auto &[Tag, Name] : Names) {
+      if (Tag == ELF::DT_RPATH)
+        Args.push_back("--disable-new-dtags");
+      if (Tag == ELF::DT_RPATH || Tag == ELF::DT_RUNPATH)
+        Args.push_back(("--rpath=" + Name).str());
+    }
+    if (BindNow || (Flags & ELF::DF_BIND_NOW) || (Flags1 & ELF::DF_1_NOW))
+      Args.append({"-z", "now"});
+    if ((Flags & ELF::DF_ORIGIN) || (Flags1 & ELF::DF_1_ORIGIN))
+      Args.append({"-z", "origin"});
+    return Args;
+  }
+};
+
 struct LoadLayout {
   std::vector<LoadSegment> Segments;
   bool MapsLinuxProgramHeaders = false;
-  bool StaticPIE = false;
+  bool PIE = false;
+  std::unique_ptr<InterpretedLink> Runtime;
 };
+
+template <typename ELFT>
+Expected<InterpretedLink>
+readInterpretedLink(const ELFFile<ELFT> &File,
+                    const typename ELFT::Phdr &Dynamic, StringRef Interpreter,
+                    ArrayRef<LoadSegment> Loads) {
+  auto Contents = File.getSegmentContents(Dynamic);
+  if (!Contents)
+    return Contents.takeError();
+  using Dyn = typename ELFT::Dyn;
+  if (Contents->size() % sizeof(Dyn))
+    return createStringError("invalid ELF dynamic table size");
+
+  InterpretedLink Link;
+  Link.Interpreter = Interpreter;
+  SmallVector<std::pair<int64_t, uint64_t>, 8> Offsets;
+  uint64_t StringAddress = 0, StringSize = 0;
+  bool Terminated = false;
+  for (ArrayRef<uint8_t> Bytes = *Contents; !Bytes.empty();
+       Bytes = Bytes.drop_front(sizeof(Dyn))) {
+    Dyn D;
+    std::memcpy(&D, Bytes.data(), sizeof(D));
+    if (D.d_tag == ELF::DT_NULL) {
+      Terminated = true;
+      break;
+    }
+    switch (D.d_tag) {
+    case ELF::DT_STRTAB:
+      StringAddress = D.d_un.d_ptr;
+      break;
+    case ELF::DT_STRSZ:
+      StringSize = D.d_un.d_val;
+      break;
+    case ELF::DT_FLAGS:
+      Link.Flags = D.d_un.d_val;
+      break;
+    case ELF::DT_FLAGS_1:
+      Link.Flags1 = D.d_un.d_val;
+      break;
+    case ELF::DT_BIND_NOW:
+      Link.BindNow = true;
+      break;
+    case ELF::DT_NEEDED:
+    case ELF::DT_USED:
+    case ELF::DT_FILTER:
+    case ELF::DT_AUXILIARY:
+    case ELF::DT_SONAME:
+    case ELF::DT_RPATH:
+    case ELF::DT_RUNPATH:
+      Offsets.emplace_back(D.d_tag, D.d_un.d_val);
+      break;
+    }
+  }
+  if (!Terminated)
+    return createStringError("unterminated ELF dynamic table");
+  if (Offsets.empty())
+    return Link;
+
+  // The runtime follows DT_STRTAB through a load segment even if the
+  // executable has no section header for its dynamic strings.
+  for (const LoadSegment &L : Loads) {
+    if (StringAddress < L.Address ||
+        !rangeInBounds(StringAddress - L.Address, StringSize, L.FileSize))
+      continue;
+    StringRef Strings(reinterpret_cast<const char *>(
+                          File.base() + L.Offset + (StringAddress - L.Address)),
+                      StringSize);
+    for (auto [Tag, Offset] : Offsets) {
+      if (Offset >= Strings.size())
+        return createStringError("ELF dynamic string offset is out of range");
+      StringRef Tail = Strings.drop_front(Offset);
+      const size_t End = Tail.find('\0');
+      if (End == StringRef::npos)
+        return createStringError("unterminated ELF dynamic string");
+      Link.Names.emplace_back(Tag, Tail.take_front(End));
+    }
+    return Link;
+  }
+  return createStringError("ELF dynamic string table is outside load segments");
+}
 
 template <typename ELFT>
 Error checkStaticPIE(const ELFFile<ELFT> &File, const typename ELFT::Phdr &P) {
@@ -274,17 +383,25 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
   if (!Headers)
     return Headers.takeError();
   LoadLayout Layout;
+  Layout.PIE = Header.e_type == ELF::ET_DYN;
+  const typename ELFT::Phdr *Dynamic = nullptr;
+  StringRef Interpreter;
   for (const auto &P : *Headers) {
-    if (P.p_type == ELF::PT_INTERP)
-      return createStringError("relink requires a static ELF");
+    if (P.p_type == ELF::PT_INTERP) {
+      auto Contents = File.getSegmentContents(P);
+      if (!Contents)
+        return Contents.takeError();
+      StringRef Path = toStringRef(*Contents);
+      if (!Interpreter.empty() || Path.size() < 2 || Path.front() == '\0' ||
+          Path.back() != '\0')
+        return createStringError("invalid or duplicate ELF interpreter");
+      Interpreter = Path.take_front(Path.find('\0'));
+      continue;
+    }
     if (P.p_type == ELF::PT_DYNAMIC) {
-      if (Header.e_type != ELF::ET_DYN)
-        return createStringError("relink requires a static ELF");
-      if (Layout.StaticPIE)
-        return createStringError("multiple static PIE dynamic segments");
-      if (Error E = checkStaticPIE(File, P))
-        return std::move(E);
-      Layout.StaticPIE = true;
+      if (Dynamic)
+        return createStringError("multiple ELF dynamic segments");
+      Dynamic = &P;
       continue;
     }
     if (P.p_type != ELF::PT_LOAD)
@@ -303,8 +420,22 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
     Layout.Segments.push_back({P.p_offset, P.p_vaddr, P.p_paddr, P.p_filesz,
                                P.p_memsz, P.p_align, P.p_flags});
   }
-  if (Header.e_type == ELF::ET_DYN && !Layout.StaticPIE)
+  if (!Interpreter.empty()) {
+    if (!Dynamic)
+      return createStringError("interpreted executable lacks PT_DYNAMIC");
+    auto Link =
+        readInterpretedLink(File, *Dynamic, Interpreter, Layout.Segments);
+    if (!Link)
+      return Link.takeError();
+    Layout.Runtime = std::make_unique<InterpretedLink>(std::move(*Link));
+  } else if (Dynamic) {
+    if (!Layout.PIE)
+      return createStringError("dynamic executable lacks an interpreter");
+    if (Error E = checkStaticPIE(File, *Dynamic))
+      return std::move(E);
+  } else if (Layout.PIE) {
     return createStringError("ET_DYN relink requires a static PIE");
+  }
   return Layout;
 }
 
@@ -455,8 +586,12 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
       Old.ABIVersion != New.ABIVersion ||
       Old.Function.Other != New.Function.Other)
     return createStringError("relink changed the MIPS target or function ABI");
-  if (Old.Layout.StaticPIE != New.Layout.StaticPIE)
+  if (Old.Layout.PIE != New.Layout.PIE ||
+      bool(Old.Layout.Runtime) != bool(New.Layout.Runtime))
     return createStringError("relink changed the executable type");
+  if (Old.Layout.Runtime && *Old.Layout.Runtime != *New.Layout.Runtime)
+    return createStringError("relink changed the dynamic interpreter, "
+                             "libraries, search path or binding flags");
   if (Old.Layout.MapsLinuxProgramHeaders && !New.Layout.MapsLinuxProgramHeaders)
     return createStringError(
         "relink removed the readable Linux AT_PHDR mapping");
@@ -505,7 +640,8 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
   return Error::success();
 }
 
-Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function) {
+Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function,
+                                      bool AllowShared = false) {
   auto Buffer = readFile(Path);
   if (!Buffer)
     return Buffer.takeError();
@@ -524,7 +660,7 @@ Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function) {
     // LLD selects members from the same archive snapshot in both links.
     return (*Buffer)->getBufferSize();
   }
-  auto Obj = mipsObject(**Buffer, ELF::ET_REL);
+  auto Obj = mipsObject(**Buffer, ELF::ET_REL, AllowShared);
   if (!Obj)
     return createFileError(Path, Obj.takeError());
   if (!Function.empty()) {
@@ -556,10 +692,19 @@ Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
 
 Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
                 const std::vector<std::string> &Objects, StringRef Directory,
-                size_t WorkBytes, bool StaticPIE) {
-  SmallVector<StringRef> Args{Driver, "-static", "-T", Layout, "-o", Output};
-  if (StaticPIE)
-    Args.append({"-pie", "--no-dynamic-linker"});
+                size_t WorkBytes, const LoadLayout &Original) {
+  SmallVector<StringRef> Args{Driver};
+  if (!Original.Runtime)
+    Args.push_back("-static");
+  Args.append({"-T", Layout, "-o", Output});
+  if (Original.PIE)
+    Args.push_back("-pie");
+  SmallVector<std::string> RuntimeOptions;
+  if (Original.Runtime) {
+    RuntimeOptions = Original.Runtime->linkerOptions();
+    llvm::append_range(Args, RuntimeOptions);
+  } else if (Original.PIE)
+    Args.push_back("--no-dynamic-linker");
   // On small native links, starting LLD's worker pool costs more than it saves.
   // Keep the original argument contract for other driver names.
   const StringRef Name = sys::path::filename(Driver);
@@ -707,7 +852,8 @@ Error relink(StringRef Output) {
     Objects.push_back(std::move(Argument));
     const bool IsSelected = Name == M->Original;
     auto Size =
-        checkedLinkInputSize(pathToUTF8(Staged), IsSelected ? M->Function : "");
+        checkedLinkInputSize(pathToUTF8(Staged), IsSelected ? M->Function : "",
+                             !IsSelected && Old->Layout.Runtime);
     if (!Size)
       return Size.takeError();
     if (IsSelected) {
@@ -721,7 +867,7 @@ Error relink(StringRef Output) {
     const size_t WorkBytes = std::max(Input.getBufferSize(),
                                       SaturatingAdd(OtherBytes, SelectedBytes));
     return linkImage(Linker, Layout, Candidate, Objects, pathToUTF8(Directory),
-                     WorkBytes, Old->Layout.StaticPIE);
+                     WorkBytes, Old->Layout);
   };
   if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;
