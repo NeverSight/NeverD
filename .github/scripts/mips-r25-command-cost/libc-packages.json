@@ -1,0 +1,44 @@
+{
+  "n32-be": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsn32-cross_2.39-0ubuntu8cross2_all.deb",
+    "package": "fd98ba4971e665321a280eb6796314957509f05c0e93be27cfe45f6af6a36749",
+    "sha256": "58fd0ceb7f7a481103797114498070d2a2f04afdb060825593f79c319638d695",
+    "size": 5272656,
+    "member": "./usr/mips64-linux-gnuabin32/lib/libc.a"
+  },
+  "n32-le": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsn32el-cross_2.39-0ubuntu8cross2_all.deb",
+    "package": "228763476687e77fdb2573173e4eb41ea67e7af5eda62dc3e0d0613fc8b6ec6a",
+    "sha256": "9baa021c7dbeaf13fe64f46faec4604d145c265a4d90307f5d786c974526840e",
+    "size": 5274932,
+    "member": "./usr/mips64el-linux-gnuabin32/lib/libc.a"
+  },
+  "n64-be": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips64-cross_2.39-0ubuntu8cross2_all.deb",
+    "package": "19fe192fe95299d2a9f6116f04ee4bd3f927786c5aa2e314f7ed4e22dab3a546",
+    "sha256": "29332c46924651d182c74dca4ae9e01f977253b5f03e7f1b8aeccec6e3b4f059",
+    "size": 6660170,
+    "member": "./usr/mips64-linux-gnuabi64/lib/libc.a"
+  },
+  "n64-le": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips64el-cross_2.39-0ubuntu8cross2_all.deb",
+    "package": "fc339bb4434a349e44871181b29290c888c4e29f129f90adf6f3fabb443d2607",
+    "sha256": "c28ac9c5c65d12bd2b47ad27f679e50a9c7f14f659688d8bf0401135ed206d9b",
+    "size": 6663346,
+    "member": "./usr/mips64el-linux-gnuabi64/lib/libc.a"
+  },
+  "o32-be": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mips-cross_2.39-0ubuntu8cross2_all.deb",
+    "package": "71ecabdde0c3fd17fd3394df36692b0f46e78532437edcc790362131f8c78093",
+    "sha256": "4b1960c202fb1fc1c9bd45bcd5ced0762bb8ebf5ebaeee5909722f6ee5d2357b",
+    "size": 4882978,
+    "member": "./usr/mips-linux-gnu/lib/libc.a"
+  },
+  "o32-le": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/c/cross-toolchain-base-mipsen/libc6-dev-mipsel-cross_2.39-0ubuntu8cross2_all.deb",
+    "package": "8ecc06ee54a05945b990107ae9f319aaed6495c00397de4394a27f997f770ec1",
+    "sha256": "8f39c158356b4bd1434653a524e1c6525c10128aa3d26fe93c5f943e42884c02",
+    "size": 4887258,
+    "member": "./usr/mipsel-linux-gnu/lib/libc.a"
+  }
+}
