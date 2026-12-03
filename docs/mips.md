@@ -291,7 +291,10 @@ function while keeping `ffs`. A subsequent section update could also remove
 it. Inplace updates that introduced or removed the member were rejected
 even when the function kept its address, size and section. The independent
 links changed the load layout or bytes outside the function. All four
-two-update mode orders ran on Linux.
+two-update mode orders ran on Linux. The same 144 executables returned their expected
+values on 10 emulated Malta boots. Linux 4.19.249 used 4, 16 and 64 KiB
+pages. Linux 6.12.40 used 4 and 64 KiB pages. Each configuration ran in
+both byte orders.
 [Archive identities and execution records](evidence/mips-r25-static-archive-upgrade.json).
 
 The integer fixture also replaces a MIPS16 function in both byte orders of
@@ -395,6 +398,11 @@ matched a direct LLD link and 140 invalid requests produced the expected
 diagnostic. Linux-user ran 736 processes. Four additional Linux 6.1.128
 Malta boots ran 344 microMIPS cases and 336 classic controls using the
 supplemental software CPU models.
+
+A macOS Release build of NeverD linked against the candidate fork SDK repeated
+all 950 CLI commands. Its 654 files matched the independently built inputs
+and outputs byte for byte. The resulting programs passed 736 Linux-user
+executions and another 736 executions across six emulated Linux kernel boots.
 
 Retained r25 objects and linker scripts reproduced 28 original fixed-address
 and PIE executables across 14 compressed configurations. All four sequences

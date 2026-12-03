@@ -49,6 +49,14 @@
       "identical_original_and_updated_ELFs_against_previous_fixture": 54,
       "expected_abi_refusals_per_fixture_revision": 36,
       "record_sha256": "c4e00c720031f521ec03dd2aba815d3f624fe6e1ceadf9876bb69c80978572f9"
+    },
+    "candidate_sdk_replay": {
+      "consumer": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+      "sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+      "cli_sha256": "8fff964e07daab43bd7a2db10123e44453ffbe9acd033ad53c4368483c9ea2c4",
+      "library_sha256": "d9dce50078ad7f1bb10450f4e901baad7a1bfb465b8742c924e00c9387b56c35",
+      "target_executions": 486,
+      "runtime_sha256": "edcf0303c09ebd6079eebddbc5f6276f187e07d4132de02ca583d171f5616f2b"
     }
   },
   "glibc": {
@@ -180,7 +188,81 @@
       "refusal_invariant": "The independent links kept the address, size and section of calc. They changed the load layout or loaded bytes outside calc.",
       "products_sha256": "1725e88bb5e8b3ebc917847fc87c0e0d0fe7242fe00b84e0cd3ecd655640f3a1",
       "runtime_sha256": "b01d6943ce103b19a171c7550480b8522fa933c0f7b193b156ca4d05db8e15a3",
-      "case_manifest_sha256": "18bca4c3442ba2b2bb2bb711f06546c41d142b6ade4a9f811ea6b56d747f117f"
+      "case_manifest_sha256": "18bca4c3442ba2b2bb2bb711f06546c41d142b6ade4a9f811ea6b56d747f117f",
+      "linux_full_system": {
+        "machine": "QEMU Malta",
+        "kernel_page_kib": {
+          "6.12.40": [
+            4,
+            64
+          ],
+          "4.19.249": [
+            4,
+            16,
+            64
+          ]
+        },
+        "boots": 10,
+        "process_exits": 720,
+        "programs": 144,
+        "reports": {
+          "6.12.40-4k": {
+            "kernel": {
+              "be": "6d664277bb858a98749f2b1186ae2d0cf641135ae998b05440ef4e9c7e50f286",
+              "le": "e80d1efca047f98ea7633186526b25f06ea67e12d15f01b294f7a59ac8822b72"
+            },
+            "serial_log_sha256": {
+              "be": "90e2271beab53231e422f11309c1f4c8e1083f1d1cf8a93bb60392deebc5a83b",
+              "le": "385330b8209c08fc4d229b12091542a1f41f3c2c77fbc7f067075f9f24506d10"
+            },
+            "exits": 144
+          },
+          "6.12.40-64k": {
+            "kernel": {
+              "be": "37669c08e87c74fcb529f7defc2565633422b7e5b3be1953137b92433acc832f",
+              "le": "75d9fdc71277533d37604de5cd9e6be1d6c36426acd6e1e1989276ff17aa08dc"
+            },
+            "serial_log_sha256": {
+              "be": "e3f198ae97aa6253463858200e769b1fc1f5496c9bb5a6682e09817e95aa3e21",
+              "le": "01690edfec6999301ce2702b99c423ccfa4e598ffd790db14d17624334873657"
+            },
+            "exits": 144
+          },
+          "4.19.249-16k": {
+            "kernel": {
+              "be": "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b",
+              "le": "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382"
+            },
+            "serial_log_sha256": {
+              "be": "dfcb4fa94194bb0781c4279ad33112a159c66e782958ea9589fd4facac94280c",
+              "le": "d00dd8396c1b3571ae95a6884dc7db1e6f8a49425d2a019819785422b5bf09a0"
+            },
+            "exits": 144
+          },
+          "4.19.249-4k": {
+            "kernel": {
+              "be": "3b557be44333e771888027c2ba78429ef23b941884b03793679407ada305ddf4",
+              "le": "050177af79a19e4b064b34b793ba8e66bd0b34d6b740d57fb548700facee3914"
+            },
+            "serial_log_sha256": {
+              "be": "89ab9d0ad65549b89776e6e222cf8eb1cb9eb61883bff3b86440deee10df026d",
+              "le": "aea5d2ca76f43b52de005bfd6f274024f69eb7370e4880154cddcf48f328bc07"
+            },
+            "exits": 144
+          },
+          "4.19.249-64k": {
+            "kernel": {
+              "be": "0948f4950962b7c2b0feade8cd5c4cff16913d8e0a7c9860d049a242f5c5d9d1",
+              "le": "9b7015457fe8c52fbb77358096d974e83d587b3286f12bb33d3fa5b07a98d1fe"
+            },
+            "serial_log_sha256": {
+              "be": "b405630bf0272f0f4b8bf78ec38e1812716437af294bd98de2d10fda88171ba6",
+              "le": "8ef24478f72514b7436d33c7fb61168e126090feed9dc7f0146fbc4197f44607"
+            },
+            "exits": 144
+          }
+        }
+      }
     }
   },
   "packages": {

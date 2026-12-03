@@ -346,5 +346,86 @@
     "build_inventory_sha256": "25875da497845392c132ba9350c1f24e90c72e65dea3134a2fb298a42323c0c8",
     "products_sha256": "1e64135bff429c329a55d060459a58c23d967b727095e655d9f8be913806656d",
     "execution_sha256": "69883a7bb0ce85831ab6fa444112ce86253e8d267f4d329919ce36a904aadd71"
+  },
+  "candidate_sdk_replay": {
+    "consumer": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+    "fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "sdk_build": "https://github.com/NeverSight/NeverD/actions/runs/47088730230",
+    "tools_build": "https://github.com/NeverSight/NeverD/actions/runs/47088712292",
+    "macos_sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "macos_cli_sha256": "8fff964e07daab43bd7a2db10123e44453ffbe9acd033ad53c4368483c9ea2c4",
+    "macos_library_sha256": "d9dce50078ad7f1bb10450f4e901baad7a1bfb465b8742c924e00c9387b56c35",
+    "profiles": 26,
+    "cli_commands": 950,
+    "successful_updates": 810,
+    "expected_refusals": 140,
+    "byte_identical_files": 654,
+    "inventory_sha256": "759b047dd9684b4ed52d763d3eb61d5848f3b55f461290805ecd1b4d0752aabb",
+    "linux_user_executions": 736,
+    "linux_user_results_sha256": "456220f48bddbc647e203e0b815ee1958cc666c42d1846052147a805ccae36ee",
+    "linux_system_executions": 736,
+    "linux_kernel_boots": 6,
+    "boards": {
+      "mips16/be": {
+        "cpu": "74Kf",
+        "version": "6.1.128",
+        "page": 4096,
+        "kernel": "1320a9779a9b311c2f59942ba474d1bee71c4384173a8252e3097554d5d19c22",
+        "kernel_config": "12d407aad46855900f0df89c4affbc7c0657b439538f4ff7f2cb26cfbe279d86",
+        "emulator": "7a3cf6008ae6ac79b96b342dc677bdc6cc88d13f8d3e35f40306af90d98f2bae",
+        "serial": "346c72c6d5c1c1f1502293a9d1f6738a3d2502268d50bb076c2fb70489addf2d",
+        "processes": 28
+      },
+      "mips16/le": {
+        "cpu": "74Kf",
+        "version": "6.1.128",
+        "page": 4096,
+        "kernel": "4b3e5c79463eb6b1d6b4721d68d8e340388e88c62f71c39140a99c085c4c9c8a",
+        "kernel_config": "88f1787c515b5b81380c5680f359bc9a7a32566d2705b6ea266cc30bd008c611",
+        "emulator": "2998433e293dfdd0a6ba2a2cf0bf773453e1243f73e5913a55dd29b707a529ec",
+        "serial": "3365b4ece8b331cfde950b7610b0ceeb89ad2cc21702aba309d35d99844878e7",
+        "processes": 28
+      },
+      "wide-r2/be": {
+        "cpu": "microMIPS64R2-linux-test",
+        "version": "6.1.128",
+        "page": 4096,
+        "kernel": "5f72a7ba0ab53e8e3667eba456f90ac29de8fd8920937008264ec3f6899e8c15",
+        "kernel_config": "746fcd3f9824d364f450bc4e5d1baff3406a079a7cd2cf0a9bcdedb91914b849",
+        "emulator": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+        "serial": "ff164f28e0c3d8fa7be7993ff3b0b89a8661d78b546701cb063e27828a6a278f",
+        "processes": 172
+      },
+      "wide-r2/le": {
+        "cpu": "microMIPS64R2-linux-test",
+        "version": "6.1.128",
+        "page": 4096,
+        "kernel": "98413412a2a9476ad2645b49b3ea79bc906c32d066f488fb0196c923a33d4b4c",
+        "kernel_config": "12742a5eedac7f1372d876ec438e63beffc244ce157a904736002603813c4cff",
+        "emulator": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+        "serial": "dccbeb63cb9beaa86e4739f4c15acc9ea069da628bd70d546864bba39436b651",
+        "processes": 172
+      },
+      "wide-r6/be": {
+        "cpu": "microMIPS64R6-linux-test",
+        "version": "6.1.128",
+        "page": 4096,
+        "kernel": "0d0502a08d1ca95a3534d60bd30d6de659ed00f5f476c30f45855cfa21c6e230",
+        "kernel_config": "92440fe389c649ea02f852343bc90f0e311d9baae6ee0a76b43ee65667f3c0b9",
+        "emulator": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+        "serial": "7f2582ced5884642c3e8577c872619c56598503f69f11e44b5a9e2ea80f05dfc",
+        "processes": 168
+      },
+      "wide-r6/le": {
+        "cpu": "microMIPS64R6-linux-test",
+        "version": "6.1.128",
+        "page": 4096,
+        "kernel": "3949d387523dbc0766fd432eb666c24052efd998ddcb4598991631c3866715a8",
+        "kernel_config": "21f0ebe060820e3d889ffd4cb4a43030889b5fe88d5dac828e85772466cfffaf",
+        "emulator": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+        "serial": "5d7486dbdac530673bd7e3106972762ef63a509dad6622b2558dd33ea234b0f0",
+        "processes": 168
+      }
+    }
   }
 }
