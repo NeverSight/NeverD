@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Complete CLI source selection over independently encoded x64 PE/ELF calls."""
+"""Check source selection over independently encoded PE, ELF and Mach-O inputs."""
 import argparse
 import json
 from pathlib import Path
@@ -48,20 +48,28 @@ def bodies(count, cycle=False, stale=None, incoming=False):
     return bytes(code), sizes
 
 
-def image_pe(code, sizes):
+def image_pe(code, sizes, machine=0x8664):
     raw_size = (len(code) + 511) & ~511
     pdata_rva = (0x1000 + raw_size + 4095) & ~4095
-    pdata = b''.join(struct.pack('<III', 0x1000 + i * STRIDE,
-                                0x1000 + i * STRIDE + size,
-                                pdata_rva + 0x1000 + (8 if size == 6 else 0))
-                     for i, size in enumerate(sizes))
+    if machine == 0xAA64:
+        assert all(0 < size <= STRIDE and size % 4 == 0 for size in sizes)
+        # ARM64 packed leaf records: flag 1, then length in 4-byte units.
+        pdata = b''.join(struct.pack('<II', 0x1000 + i * STRIDE,
+                                     1 | ((size // 4) << 2))
+                         for i, size in enumerate(sizes))
+    else:
+        assert machine == 0x8664
+        pdata = b''.join(struct.pack('<III', 0x1000 + i * STRIDE,
+                                    0x1000 + i * STRIDE + size,
+                                    pdata_rva + 0x1000 + (8 if size == 6 else 0))
+                         for i, size in enumerate(sizes))
     pdata_size = (len(pdata) + 511) & ~511
     assert pdata_size <= 0x1000
     data = bytearray(0x200 + raw_size + pdata_size + 0x200)
     data[:2] = b'MZ'
     struct.pack_into('<I', data, 0x3c, 0x80)
     data[0x80:0x84] = b'PE\0\0'
-    struct.pack_into('<HHIIIHH', data, 0x84, 0x8664, 3, 0, 0, 0, 0xf0, 0x22)
+    struct.pack_into('<HHIIIHH', data, 0x84, machine, 3, 0, 0, 0, 0xf0, 0x22)
     optional = 0x98
     struct.pack_into('<H', data, optional, 0x20b)
     struct.pack_into('<I', data, optional + 4, raw_size)
@@ -83,10 +91,10 @@ def image_pe(code, sizes):
     return bytes(data), 0x180001000
 
 
-def image_elf(code, sizes):
+def image_elf(code, sizes, machine=62):
     data = bytearray(0x1000)
     data[:7] = b'\x7fELF\x02\x01\x01'
-    struct.pack_into('<HHIQQQIHHHHHH', data, 16, 2, 62, 1, 0x401000, 64,
+    struct.pack_into('<HHIQQQIHHHHHH', data, 16, 2, machine, 1, 0x401000, 64,
                      0, 0, 64, 56, 1, 64, 0, 0)
     struct.pack_into('<IIQQQQQQ', data, 64, 1, 5, 0, 0x400000, 0x400000,
                      len(data) + len(code), len(data) + len(code), 0x1000)
@@ -118,6 +126,75 @@ def image_elf(code, sizes):
     return bytes(data), 0x401000
 
 
+def image_macho(code, sizes, arm64):
+    base, text_off = 0x100000000, 0x1000
+    entry = base + text_off
+    symoff = (text_off + len(code) + 7) & ~7
+    strings = bytearray(b'\0')
+    symbols = bytearray()
+    for index in range(len(sizes)):
+        address = entry + index * STRIDE
+        symbols.extend(struct.pack('<IBBHQ', len(strings), 0x0F, 1, 0, address))
+        strings.extend(f'sub_{address:X}'.encode() + b'\0')
+    stroff = symoff + len(symbols)
+    load = (
+        struct.pack('<II16sQQQQIIII', 0x19, 152, b'__TEXT',
+                    base, 0x2000, 0, text_off + len(code), 5, 5, 1, 0)
+        + struct.pack('<16s16sQQIIIIIIII', b'__text', b'__TEXT', entry, len(code),
+                      text_off, 2, 0, 0, 0x80000400, 0, 0, 0)
+        + struct.pack('<IIQQ', 0x80000028, 24, text_off, 0)
+        + struct.pack('<6I', 2, 24, symoff, len(sizes), stroff, len(strings))
+    )
+    cpu, subtype = (0x0100000C, 0) if arm64 else (0x01000007, 3)
+    header = struct.pack('<8I', 0xFEEDFACF, cpu, subtype, 2, 3, len(load), 1, 0)
+    data = (header + load).ljust(text_off, b'\0') + code
+    return data.ljust(symoff, b'\0') + symbols + strings, entry
+
+
+def native_leaf_bodies(arch):
+    def body(value):
+        if arch == 'arm64':
+            return struct.pack('<II', 0xD2800000 | (value << 5), 0xD65F03C0)
+        if arch == 'rv64':
+            return struct.pack('<II', (value << 20) | 0x513, 0x00008067)
+        assert arch == 'x64'
+        return b'\xb8' + struct.pack('<I', value) + b'\xc3'
+
+    leaves = [body(value) for value in (37, 41, 53)]
+    return b''.join(leaf.ljust(STRIDE, b'\0') for leaf in leaves), [len(leaf) for leaf in leaves]
+
+
+def portable_selection_fixtures():
+    return (
+        ('pe-arm64.exe', 'arm64', lambda c, s: image_pe(c, s, 0xAA64)),
+        ('elf-arm64.elf', 'arm64', lambda c, s: image_elf(c, s, 183)),
+        ('elf-rv64.elf', 'rv64', lambda c, s: image_elf(c, s, 243)),
+        ('macho-x64', 'x64', lambda c, s: image_macho(c, s, False)),
+        ('macho-arm64', 'arm64', lambda c, s: image_macho(c, s, True)),
+    )
+
+
+def check_portable_selectors(args, directory):
+    for basename, arch, make_image in portable_selection_fixtures():
+        image, root = make_image(*native_leaf_bodies(arch))
+        path = directory / basename
+        path.write_bytes(image)
+        selected = f'sub_{root:X}'
+        for command in (['decompile'], ['export', '--format=decompile'],
+                        ['export', '--format=ir']):
+            output = directory / 'portable-output'
+            views = []
+            for selector in (hex(root), f'{root:X}', selected):
+                output.unlink(missing_ok=True)
+                run([str(args.neverd), command[0], str(path), *command[1:],
+                     '--no-debug', '--func=' + selector, '-o', str(output)])
+                views.append(output.read_bytes())
+            assert views[0] and views[0] == views[1] == views[2], (basename, command, views)
+            if command[-1] != '--format=ir':
+                text = views[0].decode('utf-8')
+                assert definitions(text) == {selected}, (basename, command, text)
+
+
 def definitions(source):
     return set(re.findall(r'^\S[^\n]*\b(sub_[0-9A-F]+)\([^\n]*\) \{',
                           source, re.MULTILINE))
@@ -143,6 +220,18 @@ def check(args, directory, kind, make_image):
         if not success:
             assert text == 'existing output must survive\n', text
         return text, result
+
+    def export_source(path, selector, fmt):
+        output = directory / 'export-output'
+        run([str(args.neverd), 'export', str(path), '--no-debug',
+             '--format=' + fmt, '--func=' + selector, '-o', str(output)])
+        return output.read_bytes()
+
+    def export_views(path, entry, fmt):
+        selectors = (hex(entry), f'{entry:X}', f'sub_{entry:X}')
+        views = [export_source(path, selector, fmt) for selector in selectors]
+        assert views[0] and views[0] == views[1] == views[2], views
+        return views[0]
 
     path, entry = fixture(3)
     names = {f'sub_{entry + STRIDE * i:X}' for i in range(3)}
@@ -173,6 +262,14 @@ def check(args, directory, kind, make_image):
         assert views[0] == views[1] == views[2], views
         assert definitions(views[0]) == {f'sub_{root:X}'}, views[0]
         assert f'sub_{root + 2 * STRIDE:X}' in views[0], views[0]
+        exported = export_views(sibling, root, 'decompile').decode('utf-8')
+        assert definitions(exported) == {f'sub_{root:X}'}, exported
+        assert f'sub_{root + 2 * STRIDE:X}' in exported, exported
+        export_views(sibling, root, 'ir')
+    else:
+        exported = export_views(path, entry, 'decompile').decode('utf-8')
+        assert definitions(exported) == {f'sub_{entry:X}'}, exported
+        export_views(path, entry, 'ir')
     if args.compiler:
         harness = directory / 'harness.c'
         harness.write_text(text + f'\nint main(void) {{ return sub_{entry:X}() != 39; }}\n')
@@ -239,6 +336,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='neverd-callee-source-') as name:
         for kind, maker in (('exe', image_pe), ('elf', image_elf)):
             check(args, Path(name), kind, maker)
+        check_portable_selectors(args, Path(name))
     if not args.compiler:
         print('SKIP: compiled C controls require --compiler')
 
