@@ -1,11 +1,11 @@
-name: LLVM fork n32 LTO source tests
+name: LLVM fork MIPS16 dynamic TLS source tests
 on:
   push:
-    branches: [codex/verify-mips-n32-lto]
+    branches: [codex/verify-mips16-dynamic-tls]
 permissions:
   contents: read
 env:
-  LLVM_REVISION: a18ac53d7f062522d6667c2f6afc2236764e8c29
+  LLVM_REVISION: 57b005c9e6d71aaa757007f17d2c079dae269838
 jobs:
   test:
     strategy:
@@ -71,6 +71,10 @@ jobs:
           from xml.etree import ElementTree
           evidence = Path("mips16-evidence")
           suites = {
+              "lld/test/ELF/mips16-dynamic-tls.s": ("lld-inventory.json", "lld-results.xml"),
+              "llvm/test/CodeGen/Mips/tls16.ll": ("inventory.json", "results.xml"),
+              "llvm/test/CodeGen/Mips/tls16_2.ll": ("inventory.json", "results.xml"),
+              "llvm/test/MC/Mips/mips16-dynamic-tls-addend.s": ("inventory.json", "results.xml"),
               "lld/test/ELF/lto/mips-n32.ll": ("lld-inventory.json", "lld-results.xml"),
               "llvm/test/CodeGen/Mips/mips16-hf-register-transport.ll": ("inventory.json", "results.xml"),
               "lld/test/ELF/lto/mips16-fp-call-abi.ll": ("lld-inventory.json", "lld-results.xml"),
