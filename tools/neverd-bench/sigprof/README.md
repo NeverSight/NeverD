@@ -151,6 +151,36 @@ its command on a worker with a larger stack, so `main_ms` includes waiting
 for that worker to finish. The optional exit read and page-in counters cover
 the full process lifetime.
 
+Add `--join-trace` to the warm-launch command to investigate time spent
+after the worker's start routine returns. The marked CLI records the
+pthreads created by the initial thread, its join, the worker's terminate
+hook, and the native wait and wake on the same exit gate. The terminate
+hook runs after thread-specific destructors. The stock CLI continues to
+supply the complete-command timing. [Darwin thread exit](https://github.com/apple-oss-distributions/libpthread/blob/libpthread-536/src/pthread.c)
+
+`slowest_main_worker_joins` ranks launches by time inside `main` and gives
+the total, observed joins and matched wakes for each side's slowest five
+percent. A wake is matched only for a single worker, a single successful
+wait and wake on its gate, and an initial thread observed blocked in that
+wait. The actual wake is inside the wake syscall. The wait can return on
+another core before that syscall returns. The report bounds the interval
+from wake to wait return and subtracts an upper bound on the initial
+thread's CPU to obtain `post_wake_off_cpu_lower_ms`. Further blocking can
+also contribute to that time. If the worker finishes before the initial
+thread enters the join, the record retains the return-to-join interval.
+[Darwin join wait](https://github.com/apple-oss-distributions/libpthread/blob/libpthread-536/src/pthread_cancelable.c#L269-L335)
+
+Attributing off-CPU time to scheduling requires separate evidence. On Darwin,
+a process's runnable-time counter includes its retired threads. Once the
+worker has retired, only the initial thread can add to that counter in a
+single-worker command. Take the first counter reading after the matched wake
+and before the wait returns. For the closing reading, hold the initial
+thread blocked after its measured return. Bracket both readings with thread
+counts and verify the same sole thread. Subtract the entire interval after
+the wait plus the wait's thread CPU from the increase to bound time spent
+ready. Include launches without this proof in the denominator with a zero
+lower bound. [XNU thread retirement](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/thread.c#L1061-L1077) · [XNU task timers](https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.140.69/osfmk/kern/task.c#L6703-L6744)
+
 The stock CLI's exit record includes process-wide disk bytes read and page-ins.
 The full-command P95 includes every timed launch. The `exit_reads` result also
 gives the P95 for matched pairs in which both commands read zero disk bytes.
