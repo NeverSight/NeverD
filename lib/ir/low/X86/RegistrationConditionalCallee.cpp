@@ -340,8 +340,20 @@ proveBoundSEHCalleeImpl(const BinaryImage &Image, const BinaryImage &CallImage,
     Effect.JumpResumes.push_back(Resume);
   for (const auto &[Begin, End] : Inputs.Reads)
     Effect.Reads.push_back({int32_t(Base + Begin), int32_t(Base + End)});
-  for (const auto &[Begin, End] : Inputs.Writes)
+  for (const auto &[Begin, End] : Inputs.Writes) {
     Effect.Writes.push_back({int32_t(Base + Begin), int32_t(Base + End)});
+    // A full borrowed word must have a checked write and a common normal
+    // result. A nonlocal resumption carries its own frame state.
+    if (End - Begin == 4 && Inputs.JumpResumes.empty() &&
+        !Inputs.NormalReturnWords.empty()) {
+      if (!registration_abi::chargeCalleeWork(Inputs.Work,
+                                              Inputs.NormalReturnWords.size()))
+        return std::nullopt;
+      if (auto It = Inputs.NormalReturnWords.find(Begin);
+          It != Inputs.NormalReturnWords.end())
+        Effect.NormalReturnWords.emplace(int32_t(Base + Begin), It->second);
+    }
+  }
   if (Inputs.NativeFramePrivate) {
     RegistrationSEHBoundCall Native;
     Native.Address = Op.Addr;

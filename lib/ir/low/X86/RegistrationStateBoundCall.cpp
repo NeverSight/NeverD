@@ -103,6 +103,12 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
             invalidateJumpCaptures(*CallException,
                                    FrameValue::frame(Write.Begin), Width);
           }
+          for (const auto &[Offset, Value] : Effect->NormalReturnWords) {
+            if (!charge(After.Frame.memoryAccessWork(FrameValue::frame(Offset),
+                                                     4, true)))
+              return false;
+            After.Frame.store(Offset, 4, FrameValue::constant(Value));
+          }
           for (const auto &Resume : Effect->JumpResumes) {
             const auto Capture =
                 llvm::find_if(After.JumpCaptures, [&](const auto &Item) {

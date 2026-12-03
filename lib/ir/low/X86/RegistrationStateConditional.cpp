@@ -28,6 +28,7 @@ bool RegistrationStateSolver::stopRefusedConditional(const LowOp *Op) {
   // withdraw partial receipts instead of spending its budget on later paths.
   Result = {};
   Conditional->ReturnValues.clear();
+  Conditional->NormalReturnWords.clear();
   Conditional->ReturnInitializedBytes.clear();
   std::string Message = "conditional registration proof refused";
   if (Op)
@@ -260,12 +261,31 @@ bool RegistrationStateSolver::conditionalReturn(const Domain &State,
       return false;
     const auto Value =
         State.Frame.Registers[x86reg::RAX / x86reg::GeneralRegStride];
+    const bool FirstReturn = Conditional->ReturnValues.empty();
     const auto [It, New] = Conditional->ReturnValues.emplace(
         std::make_pair(Op.Addr, Op.Seq), Value);
     if (!New)
       It->second = join(It->second, Value);
-    if (!KnownCxx)
+    if (!KnownCxx) {
+      // Include repeated visits to a return after its incoming state widens.
+      auto &Words = Conditional->NormalReturnWords;
+      if (!FirstReturn && Words.empty())
+        return true;
+      for (const auto &[Offset, Input] : Conditional->ObjectCells) {
+        if (!charge(State.Frame.memoryAccessWork(FrameValue::frame(Offset), 4) +
+                    1))
+          return false;
+        const auto Word = State.Frame.load(Offset, 4);
+        if (FirstReturn) {
+          if (Word.Constant && Word == FrameValue::constant(*Word.Constant))
+            Words.emplace(Offset, *Word.Constant);
+        } else if (auto Known = Words.find(Offset);
+                   Known != Words.end() &&
+                   Word != FrameValue::constant(Known->second))
+          Words.erase(Known);
+      }
       return true;
+    }
     std::set<int32_t> Initialized;
     // Only caller-owned borrowed bytes survive as an invocation result.
     // Each visit and each distinct normal return intersects these facts;
