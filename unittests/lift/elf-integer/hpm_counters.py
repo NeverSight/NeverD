@@ -87,6 +87,8 @@ def run_firmware(args, work, profile, double_abi, leaves, harness, entry, extens
     def execute(source, route, optimization):
         binary = work / f"{profile}-{abi}-{route}{optimization}.elf"
         compile_flags = [*flags, f"-Wl,-T,{script}"]
+        if harness == "misa-write-firmware.S" and route != "original" and optimization == "-O2":
+            compile_flags += ["-mrelax", "-ffunction-sections"]
         if source.suffix == ".c":
             compile_flags.append("-Werror=unused-value")
         compile_elf(args, work, profile, source, binary, "_start", optimization, [obj],

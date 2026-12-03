@@ -46,8 +46,13 @@ struct MISAAssembly {
     std::string Text = MISAAlign;
     if (Halfword)
       Text += std::string(Sep) + MISAHalfword;
-    return Text + Sep + Mnemonic + " " + (readsOld() ? Reg : MISAZero) + ", " +
-           MISAName + ", " + Reg;
+    Text += std::string(Sep) + Mnemonic + " " + (readsOld() ? Reg : MISAZero) +
+            ", " + MISAName + ", " + Reg;
+    // A halfword-site write cannot raise IALIGN. Restore the word boundary
+    // for the compiler's next instruction, label or function.
+    if (Halfword)
+      Text += std::string(Sep) + MISAHalfword;
+    return Text;
   }
 
   std::string source(bool Halfword, const std::string &Operand,
