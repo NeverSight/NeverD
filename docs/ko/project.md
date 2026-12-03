@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0fce956f1121ad1ed6716b2c3d8631730bfbb2028b8144e0cf2ae72f031b1754 -->
+<!-- i18n-source: 6e0fecd1eeb9b03aa5846e38331bfdbc640b308c41d6e7656eebdd6409e2e19e -->
 
 <div align="center">
 
@@ -72,7 +72,7 @@ CLI, 통합, AI 에이전트는 **순수 C API**로 동일한 엔진 **`libnever
 
 > 표의 모든 셀은 구현되어 있지만 통합 테스트 깊이는 서로 다릅니다. 자세한 내용은 [아키텍처 범위 표](architecture.md#support-and-test-depth)를 참고하세요. 현대 macOS는 과거 i386 실행 파일을 링크할 수 없으므로 Mach-O i386에는 `thin` 재배치 가능 객체를 사용합니다.
 
-**MIPS ELF**의 디스어셈블, 제어 흐름 복원, C 및 LLVM 출력을 지원합니다. SDK는 NeverSight LLVM의 Mips 백엔드로 지원 대상 함수를 재배치 가능한 ELF 오브젝트로 다시 컴파일하며 원래 바이트 순서와 호출 규약(o32, n32, n64)을 유지합니다. 고정 주소 정적 실행 파일이나 정적 PIE의 원래 오브젝트와 링커 스크립트가 있으면 `neverd patch --relink`로 수정한 함수를 별도 섹션에 배치하거나 원래 크기 한도 안에서 같은 주소에 유지할 수 있습니다. [MIPS 프로필 및 네이티브 출력(영문)](../mips.md)
+**MIPS ELF**의 디스어셈블, 제어 흐름 복원, C 및 LLVM 출력을 지원합니다. SDK는 NeverSight LLVM의 Mips 백엔드로 지원 대상 함수를 재배치 가능한 ELF 오브젝트로 다시 컴파일하며 원래 바이트 순서와 호출 규약(o32, n32, n64)을 유지합니다. 고정 주소 실행 파일과 PIE는 정적 링크와 동적 링크를 모두 지원합니다. 원래 오브젝트, 라이브러리 및 링커 스크립트가 있으면 `neverd patch --relink`로 수정한 함수를 별도 섹션에 배치하거나 원래 크기 한도 안에서 같은 주소에 유지할 수 있습니다. 공유 라이브러리를 갱신하려면 매니페스트에 `"shared": true`를 지정합니다. [MIPS 프로필 및 네이티브 출력(영문)](../mips.md)
 
 실험적 정수 ELF 대상은 엄격한 명령어 리프팅, 제어 흐름 그래프 복원, 구조화된 C 출력, LLVM IR 출력 및 LLVM IR에서 생성한 C 출력을 지원합니다.
 
