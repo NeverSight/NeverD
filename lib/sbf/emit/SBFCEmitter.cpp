@@ -26,7 +26,6 @@
 
 #include <cstddef>
 #include <limits>
-#include <map>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -89,12 +88,11 @@ llvm::Expected<std::string> emitC(const SBFProgram &Program,
         "sbf: cannot emit C for an empty MedIR",
         llvm::inconvertibleErrorCode());
 
-  std::map<size_t, const MedInstruction *> BySlot;
-  for (const MedInstruction &Instruction : Program.Med.Instructions)
-    BySlot[Instruction.Slot] = &Instruction;
+  const MedInstructionIndex BySlot(Program.Med,
+                                   Program.Low.Instructions.size());
   std::optional<StructuredControlFlow> Structured =
       Options.PreferStructuredControlFlow
-          ? buildStructuredControlFlow(Program)
+          ? buildStructuredControlFlow(Program, BySlot)
           : std::optional<StructuredControlFlow>{};
   if (Structured && Structured->MaximumDepth > kMaximumCStructuredNestingDepth)
     Structured.reset();
@@ -471,18 +469,13 @@ llvm::Expected<std::string> emitC(const SBFProgram &Program,
 
   OS << "  for (;;) {\n    switch (pc) {\n";
   for (size_t Slot = 0; Slot < Program.Low.Instructions.size(); ++Slot) {
-    if (Program.Low.Instructions[Slot].IsContinuation) {
+    const MedInstruction *Instruction = BySlot.find(Slot);
+    if (Program.Low.Instructions[Slot].IsContinuation || !Instruction) {
       OS << "      case " << Slot << ": return "
          << cSourceStatusName(FaultCode::InvalidInstruction) << ";\n";
       continue;
     }
-    auto It = BySlot.find(Slot);
-    if (It == BySlot.end()) {
-      OS << "      case " << Slot << ": return "
-         << cSourceStatusName(FaultCode::InvalidInstruction) << ";\n";
-      continue;
-    }
-    emitInstruction(OS, *It->second, Program);
+    emitInstruction(OS, *Instruction, Program);
   }
   OS << "      default: return "
      << cSourceStatusName(FaultCode::ExecutionOverrun) << ";\n    }\n  }\n}\n";

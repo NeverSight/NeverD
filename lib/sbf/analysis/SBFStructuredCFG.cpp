@@ -6,6 +6,8 @@
 
 #include "neverd/sbf/analysis/SBFStructuredCFG.h"
 
+#include "neverd/sbf/analysis/SBFDataflow.h"
+
 #include "llvm/ADT/BitVector.h"
 
 #include <algorithm>
@@ -36,7 +38,7 @@ bool isConditional(Operation Op) {
 
 class Structurer {
 public:
-  explicit Structurer(const SBFProgram &Program)
+  Structurer(const SBFProgram &Program, const MedInstructionIndex &BySlot)
       : Program(Program), Terminators(Program.Low.Blocks.size()),
         IfRegions(Program.Low.Blocks.size(), kNoIndex),
         LoopRegions(Program.Low.Blocks.size(), kNoIndex),
@@ -46,7 +48,7 @@ public:
         DirectLoopBlocks(Program.High.Regions.size()),
         NestedLoopBlocks(Program.High.Regions.size()),
         ValidatedLoops(Program.High.Regions.size()) {
-    buildIndices();
+    buildIndices(BySlot);
   }
 
   std::optional<StructuredControlFlow> build() {
@@ -140,25 +142,22 @@ private:
     Index = Index == kNoIndex ? Value : kAmbiguousIndex;
   }
 
-  void buildIndices() {
-    std::vector<const MedInstruction *> BySlot(Program.Low.Instructions.size());
-    for (const MedInstruction &Instruction : Program.Med.Instructions) {
-      if (Instruction.Slot >= BySlot.size() || BySlot[Instruction.Slot]) {
+  void buildIndices(const MedInstructionIndex &BySlot) {
+    const size_t SlotCount = Program.Low.Instructions.size();
+    for (const MedInstruction &Instruction : Program.Med.Instructions)
+      if (Instruction.Slot >= SlotCount ||
+          BySlot.find(Instruction.Slot) != &Instruction) {
         IndicesValid = false;
-        continue;
+        return;
       }
-      BySlot[Instruction.Slot] = &Instruction;
-    }
     for (size_t Index = 0; Index < Program.Low.Blocks.size(); ++Index) {
       const BasicBlock &Block = Program.Low.Blocks[Index];
       if (Block.ID != Index || Block.StartSlot > Block.EndSlot ||
-          Block.EndSlot > BySlot.size()) {
+          Block.EndSlot > SlotCount) {
         IndicesValid = false;
         continue;
       }
-      for (size_t Slot = Block.StartSlot; Slot < Block.EndSlot; ++Slot)
-        if (BySlot[Slot])
-          Terminators[Index] = BySlot[Slot];
+      Terminators[Index] = BySlot.lastInBlock(Block);
     }
 
     for (const CFGEdge &Edge : Program.Low.Edges) {
@@ -471,7 +470,15 @@ private:
 
 std::optional<StructuredControlFlow>
 buildStructuredControlFlow(const SBFProgram &Program) {
-  return Structurer(Program).build();
+  const MedInstructionIndex BySlot(Program.Med,
+                                   Program.Low.Instructions.size());
+  return buildStructuredControlFlow(Program, BySlot);
+}
+
+std::optional<StructuredControlFlow>
+buildStructuredControlFlow(const SBFProgram &Program,
+                           const MedInstructionIndex &BySlot) {
+  return Structurer(Program, BySlot).build();
 }
 
 } // namespace neverd::sbf

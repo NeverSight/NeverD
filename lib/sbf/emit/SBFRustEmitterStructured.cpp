@@ -25,43 +25,24 @@ using namespace rust_emitter_detail;
 
 namespace {
 
-const MedInstruction *
-blockTerminator(const BasicBlock &Block,
-                const std::map<size_t, const MedInstruction *> &BySlot) {
-  const MedInstruction *Last = nullptr;
+bool emitStructuredBlock(llvm::raw_ostream &OS, const BasicBlock &Block,
+                         const MedInstructionIndex &BySlot,
+                         const MedInstruction &Terminator,
+                         llvm::StringRef Indent) {
+  OS << Indent << "// block_" << Block.ID << "\n";
   for (size_t Slot = Block.StartSlot; Slot < Block.EndSlot; ++Slot) {
-    auto It = BySlot.find(Slot);
-    if (It != BySlot.end())
-      Last = It->second;
-  }
-  return Last;
-}
-
-bool emitStructuredBlock(llvm::raw_ostream &OS, const SBFProgram &Program,
-                         const std::map<size_t, const MedInstruction *> &BySlot,
-                         size_t BlockID, llvm::StringRef Indent) {
-  if (BlockID >= Program.Low.Blocks.size())
-    return false;
-  const BasicBlock &Block = Program.Low.Blocks[BlockID];
-  const MedInstruction *Terminator = blockTerminator(Block, BySlot);
-  if (!Terminator)
-    return false;
-
-  OS << Indent << "// block_" << BlockID << "\n";
-  for (size_t Slot = Block.StartSlot; Slot < Block.EndSlot; ++Slot) {
-    auto It = BySlot.find(Slot);
-    if (It == BySlot.end())
+    const MedInstruction *Instruction = BySlot.find(Slot);
+    if (!Instruction)
       continue;
-    const MedInstruction &Instruction = *It->second;
-    const bool IsTerminator = &Instruction == Terminator;
-    if (IsTerminator && (Instruction.Op == Operation::Jump ||
-                         Instruction.BranchTarget.has_value()))
+    const bool IsTerminator = Instruction == &Terminator;
+    if (IsTerminator && (Instruction->Op == Operation::Jump ||
+                         Instruction->BranchTarget.has_value()))
       continue;
-    if (Instruction.Op == Operation::Exit) {
+    if (Instruction->Op == Operation::Exit) {
       OS << Indent << "return Ok(" << reg(kReturnRegister) << ");\n";
       continue;
     }
-    if (!emitLinearInstruction(OS, Instruction, Indent))
+    if (!emitLinearInstruction(OS, *Instruction, Indent))
       return false;
   }
   return true;
@@ -98,7 +79,7 @@ struct EmitAction {
 namespace rust_emitter_detail {
 
 bool emitStructuredNodes(llvm::raw_ostream &OS, const SBFProgram &Program,
-                         const std::map<size_t, const MedInstruction *> &BySlot,
+                         const MedInstructionIndex &BySlot,
                          const StructuredControlFlow &Plan,
                          llvm::StringRef Indent) {
   if (Plan.Entry == StructuredNode::NoNode)
@@ -129,20 +110,18 @@ bool emitStructuredNodes(llvm::raw_ostream &OS, const SBFProgram &Program,
       if (Node.Block >= Program.Low.Blocks.size())
         return false;
       const BasicBlock &Block = Program.Low.Blocks[Node.Block];
-      const MedInstruction *Terminator = blockTerminator(Block, BySlot);
+      const MedInstruction *Terminator = BySlot.lastInBlock(Block);
       if (!Terminator)
         return false;
       if (Node.Kind == StructuredNodeKind::Block) {
-        if (!emitStructuredBlock(OS, Program, BySlot, Node.Block,
-                                 CurrentIndent))
+        if (!emitStructuredBlock(OS, Block, BySlot, *Terminator, CurrentIndent))
           return false;
         NodeIndex = Node.Next;
         continue;
       }
 
       if (Node.Kind == StructuredNodeKind::If) {
-        if (!emitStructuredBlock(OS, Program, BySlot, Node.Block,
-                                 CurrentIndent))
+        if (!emitStructuredBlock(OS, Block, BySlot, *Terminator, CurrentIndent))
           return false;
         OS << CurrentIndent << "if " << comparison(*Terminator) << " {\n";
         Work.push_back({EmitActionKind::Sequence, Node.Next, Action.Depth});
@@ -159,7 +138,7 @@ bool emitStructuredNodes(llvm::raw_ostream &OS, const SBFProgram &Program,
       OS << CurrentIndent << "loop {\n";
       const std::string Inner =
           displayedIndent(Indent, Action.Depth + 1, MaximumDepth);
-      if (!emitStructuredBlock(OS, Program, BySlot, Node.Block, Inner))
+      if (!emitStructuredBlock(OS, Block, BySlot, *Terminator, Inner))
         return false;
       if (Node.ConditionTrueEntersBody)
         OS << Inner << "if !(" << comparison(*Terminator) << ") { break; }\n";

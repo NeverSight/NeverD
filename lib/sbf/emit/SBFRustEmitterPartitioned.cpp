@@ -17,10 +17,9 @@
 
 namespace neverd::sbf::rust_emitter_detail {
 
-void emitPartitionedProgram(
-    llvm::raw_ostream &OS, const SBFProgram &Program,
-    const std::map<size_t, const MedInstruction *> &BySlot,
-    const SourcePartition &Partition) {
+void emitPartitionedProgram(llvm::raw_ostream &OS, const SBFProgram &Program,
+                            const MedInstructionIndex &BySlot,
+                            const SourcePartition &Partition) {
   emitCallHelpers(OS, Program);
   emitMemoryHelpers(OS, Program);
   OS << "#[allow(dead_code)]\nstruct NdCallStack {\n"
@@ -38,11 +37,10 @@ void emitPartitionedProgram(
     bool NeedsFaultCheck = false;
     bool NeedsFallthroughPC = false;
     for (size_t Slot : Region.Slots) {
-      const auto Found = BySlot.find(Slot);
-      if (Program.Low.Instructions[Slot].IsContinuation ||
-          Found == BySlot.end())
+      const MedInstruction *Found = BySlot.find(Slot);
+      if (Program.Low.Instructions[Slot].IsContinuation || !Found)
         continue;
-      const auto &Instruction = *Found->second;
+      const auto &Instruction = *Found;
       const bool HasNext = Instruction.Slot + Instruction.SlotWidth <
                            Program.Low.Instructions.size();
       NeedsFaultCheck |=
@@ -75,16 +73,15 @@ void emitPartitionedProgram(
       OS << "        pc = pc.wrapping_add(1);\n";
     OS << "        match current_pc {\n";
     for (size_t Slot : Region.Slots) {
-      const auto Found = BySlot.find(Slot);
-      if (Program.Low.Instructions[Slot].IsContinuation ||
-          Found == BySlot.end()) {
+      const MedInstruction *Found = BySlot.find(Slot);
+      if (Program.Low.Instructions[Slot].IsContinuation || !Found) {
         OS << "            " << Slot
            << " => { machine.pc = current_pc; return "
               "Err("
            << rustSourceErrorName(FaultCode::InvalidInstruction) << "); },\n";
         continue;
       }
-      emitInstruction(OS, *Found->second, Program, true);
+      emitInstruction(OS, *Found, Program, true);
     }
     OS << "            _ => { machine.pc = current_pc; "
           "return "

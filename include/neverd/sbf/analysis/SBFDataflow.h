@@ -379,8 +379,11 @@ struct MachineState {
 class MedInstructionIndex {
 public:
   explicit MedInstructionIndex(const MedIR &IR);
+  /// Index only slots addressable in the corresponding LowIR.
+  MedInstructionIndex(const MedIR &IR, size_t SlotCount);
 
   const MedInstruction *find(size_t Slot) const;
+  const MedInstruction *lastInBlock(const BasicBlock &Block) const;
 
 private:
   std::vector<const MedInstruction *> BySlot;

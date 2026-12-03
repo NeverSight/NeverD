@@ -23,6 +23,8 @@
 
 namespace neverd::sbf {
 
+class MedInstructionIndex;
+
 enum class StructuredNodeKind : uint8_t { Block, If, Loop };
 
 struct StructuredNode {
@@ -56,6 +58,11 @@ struct StructuredControlFlow {
 /// so host stack depth is independent of input nesting.
 std::optional<StructuredControlFlow>
 buildStructuredControlFlow(const SBFProgram &Program);
+
+/// Reuse the calling emitter's slot index for the same program.
+std::optional<StructuredControlFlow>
+buildStructuredControlFlow(const SBFProgram &Program,
+                           const MedInstructionIndex &BySlot);
 
 } // namespace neverd::sbf
 

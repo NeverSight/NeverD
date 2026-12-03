@@ -259,6 +259,25 @@ TEST(SBFAnalyzer, UsesOneResolvedAuthorityForEveryExpertRuntimeFact) {
             0u);
 }
 
+TEST(SBFAnalyzer, BoundedSlotIndexFindsTheLastInstructionBeforeTheBlockEnd) {
+  MedIR IR;
+  IR.Instructions.resize(3);
+  IR.Instructions[0].Slot = 3;
+  IR.Instructions[1].Slot = 0;
+  IR.Instructions[2].Slot = std::numeric_limits<size_t>::max();
+  const MedInstructionIndex Index(IR, 4);
+  EXPECT_EQ(Index.find(1), nullptr);
+  EXPECT_EQ(Index.find(IR.Instructions[2].Slot), nullptr);
+
+  BasicBlock Block;
+  Block.EndSlot = 3;
+  EXPECT_EQ(Index.lastInBlock(Block), &IR.Instructions[1]);
+  Block.StartSlot = 1;
+  EXPECT_EQ(Index.lastInBlock(Block), nullptr);
+  Block.EndSlot = 4;
+  EXPECT_EQ(Index.lastInBlock(Block), &IR.Instructions[0]);
+}
+
 TEST(SBFAnalyzer, CombinesLDDWAndRetainsTheContinuationSlot) {
   EncodedInstruction Low = encode(Opcode::LDDW, 3, 0, 0, 0x55667788);
   EncodedInstruction High{};

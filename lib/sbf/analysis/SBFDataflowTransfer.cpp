@@ -343,6 +343,13 @@ void applyCall(const MedInstruction &Instruction, MachineState &State,
   }
 }
 
+size_t medInstructionSlotCount(const MedIR &IR) {
+  size_t Slots = 0;
+  for (const MedInstruction &Instruction : IR.Instructions)
+    Slots = std::max(Slots, Instruction.Slot + 1);
+  return Slots;
+}
+
 } // namespace
 
 //===----------------------------------------------------------------------===//
@@ -363,17 +370,27 @@ RegisterValue offsetMemoryAccess(RegisterValue Base, int64_t Displacement) {
   return Base;
 }
 
-MedInstructionIndex::MedInstructionIndex(const MedIR &IR) {
-  size_t Slots = 0;
+MedInstructionIndex::MedInstructionIndex(const MedIR &IR)
+    : MedInstructionIndex(IR, medInstructionSlotCount(IR)) {}
+
+MedInstructionIndex::MedInstructionIndex(const MedIR &IR, size_t SlotCount)
+    : BySlot(SlotCount) {
   for (const MedInstruction &Instruction : IR.Instructions)
-    Slots = std::max(Slots, Instruction.Slot + 1);
-  BySlot.assign(Slots, nullptr);
-  for (const MedInstruction &Instruction : IR.Instructions)
-    BySlot[Instruction.Slot] = &Instruction;
+    if (Instruction.Slot < SlotCount)
+      BySlot[Instruction.Slot] = &Instruction;
 }
 
 const MedInstruction *MedInstructionIndex::find(size_t Slot) const {
   return Slot < BySlot.size() ? BySlot[Slot] : nullptr;
+}
+
+const MedInstruction *
+MedInstructionIndex::lastInBlock(const BasicBlock &Block) const {
+  size_t End = std::min(Block.EndSlot, BySlot.size());
+  while (End > Block.StartSlot)
+    if (const MedInstruction *Instruction = BySlot[--End])
+      return Instruction;
+  return nullptr;
 }
 
 bool consumesScratchFacts(const MedInstruction &Instruction) {

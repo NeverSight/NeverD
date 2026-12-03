@@ -17,10 +17,9 @@
 
 namespace neverd::sbf::c_emitter_detail {
 
-void emitPartitionedProgram(
-    llvm::raw_ostream &OS, const SBFProgram &Program,
-    const std::map<size_t, const MedInstruction *> &BySlot,
-    const SourcePartition &Partition) {
+void emitPartitionedProgram(llvm::raw_ostream &OS, const SBFProgram &Program,
+                            const MedInstructionIndex &BySlot,
+                            const SourcePartition &Partition) {
   emitCallHelpers(OS, Program);
   emitMemoryHelpers(OS, Program);
   OS << "typedef struct nd_machine {\n"
@@ -52,9 +51,8 @@ void emitPartitionedProgram(
           "  for (;;) {\n    switch (pc) {\n";
     for (size_t Index = 0; Index < Region.Slots.size(); ++Index) {
       const size_t Slot = Region.Slots[Index];
-      const auto Found = BySlot.find(Slot);
-      if (Program.Low.Instructions[Slot].IsContinuation ||
-          Found == BySlot.end()) {
+      const MedInstruction *Found = BySlot.find(Slot);
+      if (Program.Low.Instructions[Slot].IsContinuation || !Found) {
         OS << "      case " << Slot
            << ": machine->pc = pc; machine->depth = depth; return "
            << cSourceStatusName(FaultCode::InvalidInstruction) << ";\n";
@@ -65,8 +63,8 @@ void emitPartitionedProgram(
       // In particular an LDDW must skip its continuation's trapping case.
       const bool FallThrough =
           Index + 1 < Region.Slots.size() &&
-          Slot + Found->second->SlotWidth == Region.Slots[Index + 1];
-      emitInstruction(OS, *Found->second, Program, true, FallThrough);
+          Slot + Found->SlotWidth == Region.Slots[Index + 1];
+      emitInstruction(OS, *Found, Program, true, FallThrough);
     }
     OS << "      default: machine->pc = pc; machine->depth = depth; return "
        << cSourceStatusName(SourceStatus::Ok) << ";\n    }\n  }\n}\n\n";

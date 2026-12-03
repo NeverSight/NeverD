@@ -18,6 +18,7 @@
 #ifndef NEVERD_SBF_EMIT_SBFRUSTEMITTERDETAIL_H
 #define NEVERD_SBF_EMIT_SBFRUSTEMITTERDETAIL_H
 
+#include "neverd/sbf/analysis/SBFDataflow.h"
 #include "neverd/sbf/analysis/SBFStructuredCFG.h"
 #include "neverd/sbf/emit/SBFRustEmitter.h"
 #include "neverd/sbf/emit/SBFSourcePartition.h"
@@ -28,7 +29,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -63,15 +63,14 @@ void emitCallHelpers(llvm::raw_ostream &OS, const SBFProgram &Program);
 /// No following instruction executes before that check.
 void emitMemoryHelpers(llvm::raw_ostream &OS, const SBFProgram &Program);
 
-void emitPartitionedProgram(
-    llvm::raw_ostream &OS, const SBFProgram &Program,
-    const std::map<size_t, const MedInstruction *> &BySlot,
-    const SourcePartition &Partition);
+void emitPartitionedProgram(llvm::raw_ostream &OS, const SBFProgram &Program,
+                            const MedInstructionIndex &BySlot,
+                            const SourcePartition &Partition);
 
 /// Render a validated structured control-flow plan. Returns false when the
 /// plan contains a node this backend cannot render.
 bool emitStructuredNodes(llvm::raw_ostream &OS, const SBFProgram &Program,
-                         const std::map<size_t, const MedInstruction *> &BySlot,
+                         const MedInstructionIndex &BySlot,
                          const StructuredControlFlow &Plan,
                          llvm::StringRef Indent);
 
