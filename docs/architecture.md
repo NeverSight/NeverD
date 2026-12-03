@@ -20584,6 +20584,19 @@ other terms through the ordinary walk. CLI and GUI source toggles reach the
 same implementation without an additional enable flag. Matching shifts commute
 with pointwise AND, OR and XOR, including arithmetic sign fill. The source
 simplifier can cancel equivalent shifted terms while retaining unrelated addends.
+Two equally weighted masked copies of a word and a subtracted mask can be
+combined one machine limb at a time. When the subtracted weight is the same or
+twice as large, each input bit contributes zero, one or two copies of the common
+weight with either sign. Empty coefficient classes disappear, including bits
+above the range observed by an even multiplier. A bit with weight two can
+be shared by two unit fields. A doubled carrier masked after a left shift
+uses the same per-bit weights as a mask applied before the shift. The same derivation handles
+the difference of two masked fields. A bounded search over a free word can
+finish at this reduced form while nested carriers still receive the normal walk.
+For a wide balanced result, the checker can read both emitted expressions and
+prove equality over every bit of the carrier, including masks applied after a
+constant left shift. If this independent proof exhausts its allowance, the
+requested verification assignments still run.
 For opposed masks of the same logically shifted word, disjoint fields merge
 and doubling an identical live field removes one shift bit. If the union covers
 every live bit, the unmasked shifted word supplies one copy and the intersection

@@ -12,7 +12,9 @@
 #include "neverd/symbolic/SymWordProof.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 
+#include <array>
 #include <bit>
 #include <map>
 #include <vector>
@@ -310,6 +312,23 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
       const bool SameCarrier =
           (Inputs.size() == 1 && Inputs[0] == Carrier) ||
           (Ctx.op(Carrier) == SymOp::And && Inputs == Ctx.operands(Carrier));
+      // A literal shift moved inside an AND observes the original carrier
+      // one position lower. Inspect both the actual mask and the full scalar.
+      if (!SameCarrier && Inputs.size() == 1 &&
+          Ctx.op(Inputs[0]) == SymOp::Mul && Ctx.numOperands(Inputs[0]) == 2 &&
+          Ctx.operand(Inputs[0], 1) == Carrier &&
+          Ctx.isConst(Ctx.operand(Inputs[0], 0))) {
+        if (!Resources.charge(3 * Words))
+          return false;
+        const auto Factor = Ctx.constValue(Ctx.operand(Inputs[0], 0));
+        if (Factor.isPowerOf2()) {
+          const auto Shift = Factor.logBase2();
+          if (!append(Current.Scale.shl(Shift),
+                      Ctx.constValue(Ops[0]).lshr(Shift)))
+            return false;
+          continue;
+        }
+      }
       if (!(SameCarrier ? append(Current.Scale, Ctx.constValue(Ops[0]))
                         : bitwise(R, Current.Scale)))
         return false;
@@ -402,6 +421,157 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
     return false;
   MaskResources Resources(Budget, MaxBytes);
   return proveMaskIdentity(Ctx, Before, After, Carrier, Resources);
+}
+
+SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
+                           size_t MaxBytes, SymRef *ProvedCarrier) {
+  if (Ctx.op(E) != SymOp::Add ||
+      (Ctx.numOperands(E) != 2 && Ctx.numOperands(E) != 3))
+    return E;
+  // Read K*(X&A) + K*(X&B) - L*(X&C), with L equal to K or 2*K.
+  // An absent scale is the implicit unit in a bare masked term.
+  const unsigned Count = Ctx.numOperands(E);
+  std::array<SymRef, 3> Masks, Scales, Carriers;
+  for (unsigned I = 0; I != Count; ++I) {
+    auto Term = Ctx.operand(E, I);
+    if (Ctx.op(Term) == SymOp::Mul && Ctx.numOperands(Term) == 2 &&
+        Ctx.isConst(Ctx.operand(Term, 0))) {
+      Scales[I] = Ctx.operand(Term, 0);
+      Term = Ctx.operand(Term, 1);
+    }
+    if (Ctx.op(Term) != SymOp::And || Ctx.numOperands(Term) != 2 ||
+        !Ctx.isConst(Ctx.operand(Term, 0)))
+      return E;
+    Masks[I] = Ctx.operand(Term, 0);
+    Carriers[I] = Ctx.operand(Term, 1);
+  }
+  const unsigned Width = Ctx.width(E);
+  const size_t Words = llvm::APInt::getNumWords(Width);
+  MaskResources Resources(Budget, MaxBytes);
+  unsigned Left = 0, Right = 1, Sub = Count - 1;
+  const bool ShiftInside =
+      !llvm::all_equal(llvm::ArrayRef(Carriers).take_front(Count));
+  if (ShiftInside) {
+    // The one different view must be (2*X)&M. Choose the two equal
+    // carriers first, then read M one bit to the right in the limb loop.
+    if (Count != 3)
+      return E;
+    if (Carriers[0] == Carriers[2])
+      std::swap(Right, Sub);
+    else if (Carriers[1] == Carriers[2])
+      std::swap(Left, Sub);
+    const auto Shift = Carriers[Sub];
+    if (Carriers[Left] != Carriers[Right] || Scales[Left] != Scales[Right] ||
+        Ctx.op(Shift) != SymOp::Mul || Ctx.numOperands(Shift) != 2 ||
+        Ctx.operand(Shift, 1) != Carriers[Left] ||
+        !Ctx.isConst(Ctx.operand(Shift, 0)))
+      return E;
+    const auto Factor = Ctx.constWords(Ctx.operand(Shift, 0));
+    if (Factor.front() != 2 || !Resources.charge(Factor.size() - 1) ||
+        !llvm::all_of(Factor.drop_front(),
+                      [](uint64_t Limb) { return Limb == 0; }))
+      return E;
+  } else if (Count == 3 && Scales[Left] != Scales[Right]) {
+    if (Scales[0] == Scales[2])
+      std::swap(Right, Sub);
+    else if (Scales[1] == Scales[2])
+      std::swap(Left, Sub);
+    else
+      return E;
+  }
+  const auto Carrier = Carriers[Left];
+  if (!ShiftInside && Scales[Left] == Scales[Sub])
+    return E;
+  if (!Resources.charge(Words, 3 * Words * sizeof(uint64_t)))
+    return E;
+  auto scale = [&](unsigned I) {
+    return Scales[I] ? Ctx.constValue(Scales[I]) : llvm::APInt(Width, 1);
+  };
+  const llvm::APInt K = scale(Left);
+  auto L = -scale(Sub);
+  if (ShiftInside)
+    L <<= 1;
+  const bool Doubled = L != K;
+  if (Doubled && (Count == 2 || L != K.shl(1)))
+    return E;
+  const unsigned Live = Width - K.countr_zero();
+  const size_t LiveWords = llvm::APInt::getNumWords(Live);
+  const unsigned LastBits = 1 + (Live - 1) % 64;
+  if (!Resources.charge((Count + 1) * LiveWords))
+    return E;
+  // Each carrier bit has a signed coefficient in {-2,-1,0,1,2} times K.
+  // Classify 64 independent positions at once. Addition of their weighted
+  // contributions reconstructs the modular word, including arithmetic carries.
+  // Store the masks for +K, -K, +2K and -2K in that order.
+  std::array<llvm::SmallVector<uint64_t, 4>, 4> Digits;
+  const auto A = Ctx.constWords(Masks[Left]), B = Ctx.constWords(Masks[Right]),
+             C = Ctx.constWords(Masks[Sub]);
+  for (size_t I = 0; I != LiveWords; ++I) {
+    const uint64_t Second = Count == 3 ? B[I] : 0;
+    uint64_t Opposed = C[I];
+    if (ShiftInside)
+      Opposed = (Opposed >> 1) | (I + 1 < C.size() ? C[I + 1] << 63 : 0);
+    const uint64_t Both = A[I] & Second, Once = A[I] ^ Second;
+    const uint64_t Absent = Opposed & ~(A[I] | Second);
+    const bool Last = I + 1 == LiveWords;
+    const uint64_t Unit = Last ? UINT64_MAX >> (64 - LastBits) : UINT64_MAX;
+    const uint64_t Twice = Last ? Unit >> 1 : Unit;
+    const uint64_t Values[] = {
+        ((Once & ~Opposed) | (Doubled ? 0 : Both & Opposed)) & Unit,
+        (Doubled ? Once & Opposed : Absent) & Unit, (Both & ~Opposed) & Twice,
+        Doubled ? Absent & Twice : 0};
+    for (unsigned D = 0; D != Digits.size(); ++D) {
+      if (!Values[D])
+        continue;
+      auto &Mask = Digits[D];
+      if (Mask.empty()) {
+        if (!Resources.charge(0, 2 * Words * sizeof(uint64_t)))
+          return E;
+        Mask.reserve(Words);
+      }
+      // Short coefficient fields do not need a zero-filled high suffix.
+      if (!Resources.charge(I + 1 - Mask.size()))
+        return E;
+      Mask.resize(I);
+      Mask.push_back(Values[D]);
+    }
+  }
+  // A coefficient of two can also be read as the overlap of two unit
+  // fields. Sharing those bits with an existing unit field removes a multiply.
+  const bool Overlap =
+      K.isOne() && !Digits[0].empty() && !Digits[2].empty() &&
+      Budget.canConsume(
+          Digits[2].size() +
+          Words * llvm::count_if(Digits,
+                                 [](const auto &D) { return !D.empty(); })) &&
+      Resources.charge(Digits[2].size());
+  if (Overlap) {
+    if (Digits[0].size() < Digits[2].size())
+      Digits[0].resize(Digits[2].size());
+    for (size_t I = 0; I != Digits[2].size(); ++I)
+      Digits[0][I] |= Digits[2][I];
+  }
+
+  llvm::SmallVector<SymRef, 4> Terms;
+  for (unsigned D = 0; D != Digits.size(); ++D) {
+    if (Digits[D].empty())
+      continue;
+    if (!Resources.charge(Words))
+      return E;
+    const llvm::APInt Mask(Width, Digits[D]);
+    const unsigned Shift = Overlap && D == 2 ? 0 : D / 2;
+    auto Field = Mask.isMask(Live - Shift)
+                     ? Carrier
+                     : Ctx.mkAnd(Carrier, Ctx.mkConst(Mask));
+    const auto Weight = K.shl(Shift);
+    Terms.push_back(Ctx.mkMul(Ctx.mkConst(D % 2 ? -Weight : Weight), Field));
+  }
+  auto Candidate = Terms.empty() ? Ctx.mkZero(Width) : Ctx.mkAdd(Terms);
+  if (readingScore(Ctx, Candidate) >= readingScore(Ctx, E))
+    return E;
+  if (ProvedCarrier)
+    *ProvedCarrier = Carrier;
+  return Candidate;
 }
 
 SymRef factorShiftedMaskDifference(SymContext &Ctx, SymRef E,
@@ -596,6 +766,12 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
           ::neverd::symbolic::detail::limits::
               kSymMBAMaskedSumSolveWeightedMasksOptsMaxTableBytesLimit)
     return E;
+  if (auto Balanced = foldBalancedMaskSum(Ctx, E, Budget, Opts.MaxTableBytes);
+      Balanced != E) {
+    Rep.Outcome = MBAOutcome::Rewritten;
+    Rep.Evidence = MBAEvidence::Derivation;
+    return Balanced;
+  }
   if (auto Factored = factorShiftedMaskDifference(Ctx, E, Budget,
                                                   Opts.MaxTableBytes, false);
       Factored != E) {

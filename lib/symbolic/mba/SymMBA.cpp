@@ -2074,14 +2074,38 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       ++Cache.ReusedCompletions;
       return Result;
     }
-  // A wide field of a free word has no opaque descendants to recover.
-  // Read its disjoint, doubled or signed difference directly before building
-  // corner and polynomial tables for the two copies of the same shift.
-  // Unbounded requests still refine the factored reading through the walk.
+  // A reduced sum of literal fields over a free word has no opaque
+  // descendants to recover. Unbounded requests still refine the reading.
+  SymRef Carrier;
+  const auto Balanced =
+      Ctx.op(E) == SymOp::Add
+          ? foldBalancedMaskSum(Ctx, E, Budget, Opts.MaxTableBytes, &Carrier)
+          : E;
+  auto agreesWithRoot = [&](SymRef Answer) {
+    if (Carrier && Answer == Balanced && Ctx.width(E) > 64 &&
+        Opts.VerifySamples) {
+      // Spend at most the word visits of checking these terms on the requested
+      // assignments. A full-word equality covers every such assignment.
+      const size_t Words = llvm::APInt::getNumWords(Ctx.width(E));
+      const size_t OutputTerms =
+          Answer != Carrier && Ctx.op(Answer) == SymOp::Add
+              ? Ctx.numOperands(Answer)
+              : 1;
+      const size_t Terms = 1 + Ctx.numOperands(E) + OutputTerms;
+      WorkBudget Proof(llvm::SaturatingMultiply(
+          Words * Terms, static_cast<size_t>(Opts.VerifySamples)));
+      if (proveMaskedSumIdentity(Ctx, E, Answer, Carrier, Proof,
+                                 Opts.MaxTableBytes))
+        return true;
+    }
+    return agreeOnSamples(Ctx, E, Answer, Opts.VerifySamples);
+  };
   if (Ctx.width(E) > 64 && !Budget.unlimited() && Ctx.op(E) == SymOp::Add) {
-    const auto Factored =
-        factorShiftedMaskDifference(Ctx, E, Budget, Opts.MaxTableBytes, true);
-    if (Factored != E && agreeOnSamples(Ctx, E, Factored, Opts.VerifySamples)) {
+    const auto Factored = Carrier && Ctx.isVar(Carrier)
+                              ? Balanced
+                              : factorShiftedMaskDifference(
+                                    Ctx, E, Budget, Opts.MaxTableBytes, true);
+    if (Factored != E && agreesWithRoot(Factored)) {
       Result.Expr = Factored;
       Result.SizeAfter = readingCost(Ctx, Factored);
       Result.NumAtoms = 1;
@@ -2094,21 +2118,20 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       return Result;
     }
   }
-  // Recognize a full-word Boolean choice before its opaque predicate can
-  // consume the shared deep-walk allowance. Keep simplifying its descendants
-  // through the existing path without losing the completed root derivation.
+  // Recover a word choice or balanced mask sum before opaque descendants
+  // spend the allowance. The retained expressions still get the normal walk.
   size_t ControlStorage = Opts.MaxTableBytes;
-  const auto Choice =
+  const auto Folded =
       Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor
           ? foldConditionalControls(Ctx, E, Budget, ControlStorage)
-          : E;
-  if (Choice != E) {
+          : Balanced;
+  if (Folded != E) {
     auto Inner = Opts;
     Inner.MaxWork = Budget.unlimited()
                         ? Opts.MaxWork
                         : Opts.MaxWork - (Budget.used() - WorkStart);
     Inner.MaxTableBytes = ControlStorage;
-    const auto Finished = run(Ctx, Choice, Inner, Cache, Budget);
+    const auto Finished = run(Ctx, Folded, Inner, Cache, Budget);
     Result.Expr = Finished.Expr;
     Result.SizeAfter = readingCost(Ctx, Result.Expr);
     Result.Changed = Result.Expr != E;
@@ -2118,9 +2141,8 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                           ? MBAEvidence::Samples
                           : MBAEvidence::Derivation;
     Result.Work = Budget.used() - WorkStart;
-    const bool Verified =
-        agreeOnSamples(Ctx, E, Result.Expr, Opts.VerifySamples);
-    assert(Verified && "word choice disagreed with its source");
+    const bool Verified = agreesWithRoot(Result.Expr);
+    assert(Verified && "word derivation disagreed with its source");
     if (!Verified)
       return MBAResult{.Expr = E,
                        .SizeBefore = Result.SizeBefore,

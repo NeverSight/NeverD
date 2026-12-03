@@ -63,6 +63,17 @@ def masked_elf():
     return elf(code)
 
 
+def balanced_fields_elf():
+    # U = x ^ y ^ z. Keep one copy of each of the two unit fields,
+    # subtracting two copies of their intersection in 32-bit arithmetic.
+    a, b = 0xd6abf15b, 0x69f349b2
+    code = (bytes.fromhex("89f8 31f0 31d0 89c1 89c2 25") + struct.pack("<I", a)
+            + bytes.fromhex("81e1") + struct.pack("<I", b)
+            + bytes.fromhex("81e2") + struct.pack("<I", a & b)
+            + bytes.fromhex("01c8 01d2 29d0 c3"))
+    return elf(code), f"((x ^ y ^ z) & {a ^ b}U)"
+
+
 def frame_elf():
     # Store all three incoming registers. The unused middle store leaves an
     # empty source block; the two surviving homes feed (z|~x)+z+1+(z&~x).
@@ -918,6 +929,8 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
             assert code.count("*") < int(kind.rsplit("-", 1)[1]) // 2, text
         elif kind.startswith("residue-"):
             assert "*" not in code and "<<" not in code, text
+        elif kind == "balanced-fields":
+            assert code.count("&") <= 1 and code.count("^") <= 2, text
         elif kind == "masked":
             assert code.count("^") <= 2, text
         elif kind == "frame":
@@ -974,6 +987,8 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
                     code = source_operations(ordinary)
                     if kind.startswith(("residue-", "multiple-residual-", "carry-product-", "carry-cofactor-", "power-group-", "high-perturbation-", "mixed-perturbation-", "truncated-perturbation-", "affine-perturbation-", "view-perturbation-", "dynamic-perturbation-", "spliced-perturbation-", "rotated-perturbation-", "shifted-perturbation-", "funnel-perturbation-")) or kind in ("affine-residue-neighbor", "prefix-residue-neighbor", "coarse-residue-neighbor", "distributed-residue-neighbor", "carry-mask-product-313", "sparse-mask-product-389"):
                         assert "*" in code, ordinary
+                    elif kind == "balanced-fields":
+                        assert code.count("&") >= 3, ordinary
                     elif kind == "masked":
                         assert code.count("^") >= 3, ordinary
                     elif kind == "frame":
@@ -1154,6 +1169,7 @@ if __name__ == "__main__":
             ("affine", affine_elf(), "182U*x + 73U*y + 211U*z + 37U"),
             ("quadratic", quadratic_elf(), "11U*x*x + 73U*x*y + 182U*y + 211U*z + 37U"),
             ("masked", masked_elf(), "(37U*((x ^ ~0x39U)&(y ^ 0x6dU))|0x55U)+z"),
+            ("balanced-fields", *balanced_fields_elf()),
             ("frame", frame_elf(), "2U*z-x"),
             ("weighted", weighted_elf(), f"37U*((x^y)&{WEIGHTED_UNION}U)+z"),
             ("bitwise", bitwise_elf(), f"37U*(x^y^{VIEW_KEY}U)+z"),
