@@ -879,9 +879,11 @@ class Session:
         )
         return _decode_json("disassembly", value)
 
-    def decompile(self, address: int) -> str:
+    def decompile(self, address: int, *, image_view: bool = False) -> str:
+        """Return C for one function. An image view may refer to mapped storage by address."""
         value = self._owned_string(
-            "neverd_decompile", _unsigned("address", address, 64)
+            "neverd_decompile_image_view" if image_view else "neverd_decompile",
+            _unsigned("address", address, 64),
         )
         if not value:
             raise NeverDError(

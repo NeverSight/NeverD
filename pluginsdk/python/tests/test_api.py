@@ -796,6 +796,22 @@ class SessionTests(unittest.TestCase):
                 )
                 self.assertEqual(actual, "function body\n")
 
+    def test_decompile_selects_owned_image_view_only_when_requested(self) -> None:
+        from neverd_plugin import Session
+
+        host = mock.Mock()
+        host.owned_string.side_effect = ["standalone", "image"]
+        session = Session(object(), _native=_FakeNativeBridge(), _host=host)
+        self.assertEqual(session.decompile(0x401000), "standalone")
+        self.assertEqual(session.decompile(0x401000, image_view=True), "image")
+        self.assertEqual(
+            host.owned_string.call_args_list,
+            [
+                mock.call("neverd_decompile", mock.ANY, 0x401000),
+                mock.call("neverd_decompile_image_view", mock.ANY, 0x401000),
+            ],
+        )
+
     def test_default_host_is_lazy_and_cached(self) -> None:
         import neverd_plugin.api as api_module
         from neverd_plugin import Session
