@@ -1,5 +1,12 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-03T01:02:00Z
+
+- [Dev comparison](https://github.com/NeverSight/NeverD/compare/70df45ec...c963c581): 89 commits ahead; changed-path listing reached the API cap of 300. Read the register-cell cache and range fallback and the packed value-index lookup, collision comparison, and rehash in [c963c581](https://github.com/NeverSight/NeverD/commit/c963c581c9eeaa18b8729820f7b0cd8f5f31a0ca), and compared the shared PPC32 test fixture against [75b72819](https://github.com/NeverSight/NeverD/commit/75b72819b0436ca9c573e05e9612f2d3f1991fa3). Preserved test assertions do not establish an identical workload. No newly proven source defect or code fix in this pass; architecture-wide lowering and other changed paths were not audited.
+- GitHub snapshot since 2026-12-02T00:59:18Z: 56 open issues and two open product PRs; no indexed issue openings or closures; 12 product PR openings, 10 merges, and no unmerged closures after excluding documentation PR #2861. Indexed counts are not an event ledger. [#2867](https://github.com/NeverSight/NeverD/pull/2867) still reports the original XCPT4 failures; [#2869](https://github.com/NeverSight/NeverD/pull/2869) needs the published LLVM SDK and combined qualification. Neither had a requested reviewer in the sampled PR metadata. Recent merges include [#2870](https://github.com/NeverSight/NeverD/pull/2870) and [#2872](https://github.com/NeverSight/NeverD/pull/2872).
+- Existing evidence: [Linux selected](https://github.com/NeverSight/NeverD/actions/runs/46916759033/job/143588602328) on `75b72819`: 55,320 fresh passes, 1,473 skipped, six failures (three FastPowerPC, three XCPT4). Existing Windows MSVC [job](https://github.com/NeverSight/NeverD/actions/runs/46931323718/job/143642288270) on `787fdb1f` built the affected SBF component but stopped before product tests. [Newest workflow](https://github.com/NeverSight/NeverD/actions/runs/47001823565) was building on each of its three hosts; exact compiled source and outcomes pending. No builds, tests, benchmarks, or CI dispatch in this static review.
+- Suggested priorities: (1) Recheck PPC32 and original XCPT4 on exact dev with unchanged assertions. (2) Qualify the full Windows build and tests on the intended Windows 10 / VS2022 setup. (3) Isolate the register/value performance change with `8caeab22` versus `c963c581`, identical outputs and quiet-core A/A comparisons; the author's combined timing against `9004d9a0` is not independent evidence.
+
 ## Current snapshot — 2026-12-02T00:59:18Z
 
 - Sampled the [dev comparison](https://github.com/NeverSight/NeverD/compare/d634db1b8aa0303ea44d31d7343db007d6859aaa...70df45ec4717c53acd60778f0bf69f067b9c07f1) (326 commits ahead; changed paths capped at 300). Read the Darwin LLVM thread-local helper and its call-site assertions in [4001b3e1](https://github.com/NeverSight/NeverD/commit/4001b3e11268d61d446e71e8bea0caae4aefb300), and the all-returns proof, callers and guard conditions for Windows x64 register-pair recovery in [8b3e835d](https://github.com/NeverSight/NeverD/commit/8b3e835d126e1f8eaeaac895f5d9b1916ff4ab7a). The helper keeps the Darwin descriptor load behind a no-inline call. Register-pair recovery requires a caller read and proof across returns; report author-supplied timing separately from tests. Fast PowerPC implementation and corpus coverage were not fully audited.
@@ -3011,3 +3018,7 @@ Bounded static review of the LoongArch dependency change and adjacent call-analy
 ## 2026-12-02 — static review
 
 - 2026-12-02T00:59:18Z: Sampled Darwin TLS and Windows x64 return recovery; confirmed the previously observed report assertion mismatch by static inspection. 56 open issues, no open product PRs. Prioritize exact-build casing, XCPT4, paging and fast PowerPC verification. No product code or execution in this snapshot.
+
+## 2026-12-03 — static review
+
+Reviewed the fast register lookup and value-hash changes, the PPC32 regressions, and scoped CI evidence. No product code changes or local execution.
