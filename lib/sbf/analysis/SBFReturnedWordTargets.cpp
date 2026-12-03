@@ -11,6 +11,7 @@
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/StableHashing.h"
 #include "llvm/Support/Endian.h"
 
 #include <array>
@@ -39,6 +40,25 @@ struct Use {
   uint64_t Offset;
   bool Word;
   bool RequireLoad = false;
+  bool operator==(const Use &) const = default;
+};
+
+struct QueryPoint {
+  size_t Entry, Block, End;
+  Use Operand;
+  bool operator==(const QueryPoint &) const = default;
+
+  size_t cacheIndex() const {
+    return llvm::stable_hash_combine(End, Operand.Register, Operand.Offset,
+                                     Operand.Word) %
+           kCallXReturnedWordCacheEntries;
+  }
+};
+
+struct CachedTerms {
+  QueryPoint Point{};
+  Terms Values;
+  uint32_t QueryID = 0;
 };
 
 bool include(Terms &Into, Term T) {
@@ -56,11 +76,12 @@ public:
             const std::map<size_t, size_t> &Entries,
             llvm::ArrayRef<size_t> Offsets, llvm::ArrayRef<size_t> Successors,
             llvm::ArrayRef<uint8_t> MayReturn, DirectGuestCallee Direct,
-            size_t &Visits)
+            size_t &Visits, size_t CacheEntries)
       : Program(Program), Index(Index), Entries(Entries), Offsets(Offsets),
         Successors(Successors), MayReturn(MayReturn), Direct(Direct),
         Visits(Visits), PredOffsets(Offsets.size()),
-        Predecessors(Successors.size()), Marks(MayReturn.size()) {
+        Predecessors(Successors.size()), Marks(MayReturn.size()),
+        Cache(CacheEntries) {
     for (size_t To : Successors)
       ++PredOffsets[To + 1];
     std::partial_sum(PredOffsets.begin(), PredOffsets.end(),
@@ -86,6 +107,7 @@ private:
   Answer values(Answer Words) const;
   Answer addresses(Answer Bases, uint64_t Offset) const;
   Answer before(size_t Entry, size_t Block, size_t End, Use U);
+  Answer reachingTerms(size_t Entry, size_t Block, size_t End, Use U);
   Answer atCall(size_t Entry, size_t Block, size_t Call, size_t Child, Use U);
   bool accepts(const MedBlock &Block, size_t Next, Use U, Term T);
 
@@ -99,6 +121,8 @@ private:
   std::vector<size_t> PredOffsets, Predecessors;
   std::vector<uint32_t> Marks;
   std::vector<size_t> Queue;
+  std::vector<CachedTerms> Cache;
+  uint32_t QueryID = 0;
   uint32_t Generation = 0;
   size_t Stop = 0;
   unsigned Depth = 0;
@@ -239,6 +263,24 @@ Answer WordQuery::atCall(size_t Entry, size_t Block, size_t Call, size_t Child,
 }
 
 Answer WordQuery::before(size_t Entry, size_t Block, size_t End, Use U) {
+  if (Cache.empty())
+    return reachingTerms(Entry, Block, End, U);
+  const QueryPoint Point{Entry, Block, End, U};
+  auto &Saved = Cache[Point.cacheIndex()];
+  if (Saved.QueryID == QueryID && Saved.Point == Point)
+    return step() ? Answer(Saved.Values) : std::nullopt;
+  auto Result = reachingTerms(Entry, Block, End, U);
+  // A failed lookup can depend on the remaining recursion or visit budget.
+  // Only a completed proof can be reused at another join in this query.
+  if (Result) {
+    Saved.Point = Point;
+    Saved.Values = *Result;
+    Saved.QueryID = QueryID;
+  }
+  return Result;
+}
+
+Answer WordQuery::reachingTerms(size_t Entry, size_t Block, size_t End, Use U) {
   if (Depth == kCallXReturnedWordDepthLimit)
     return std::nullopt;
   ++Depth;
@@ -354,6 +396,8 @@ Answer WordQuery::before(size_t Entry, size_t Block, size_t End, Use U) {
 }
 
 std::optional<uint64_t> WordQuery::target(size_t Entry, size_t Slot) {
+  // The normal-return witness belongs to this query, including on cache hits.
+  ++QueryID;
   Stop = std::min(kCallXContextInstructionVisitBudget,
                   Visits + kCallXReturnedWordVisitLimit);
   UsedReturn = false;
@@ -391,7 +435,7 @@ void recoverReturnedWordTargets(
   // Live recursion retains at most one exit list and the scalar/word
   // alternatives during each nested return, actual-argument and CFG join.
   constexpr size_t FrameStorage =
-      8 * sizeof(Answer) +
+      9 * sizeof(Answer) + sizeof(QueryPoint) +
       sizeof(llvm::SmallVector<size_t, kCallXReturnedWordExitLimit>);
   const uint64_t Bytes =
       Sites.size() * sizeof(CallXContextEvidence *) +
@@ -412,13 +456,20 @@ void recoverReturnedWordTargets(
       Pending.push_back(&Site);
   if (Pending.empty())
     return;
+  const uint64_t Available = kCallXContextRetainedByteBudget - Retained - Bytes;
+  const size_t CacheEntries =
+      kCallXReturnedWordCacheEntries * sizeof(CachedTerms) <= Available
+          ? kCallXReturnedWordCacheEntries
+          : 0;
+  PeakRetained = std::max(PeakRetained, Retained + Bytes +
+                                            CacheEntries * sizeof(CachedTerms));
   const auto Key = [](const CallXContextEvidence *Site) {
     return std::pair{Site->CalleeEntrySlot, Site->CallXSlot};
   };
   llvm::sort(Pending, [&](auto *A, auto *B) { return Key(A) < Key(B); });
   Visits += Setup;
   WordQuery Query(Program, Index, Entries, Offsets, Successors, MayReturn,
-                  Direct, Visits);
+                  Direct, Visits, CacheEntries);
   size_t I = 0;
   while (I < Pending.size() && Visits < kCallXContextInstructionVisitBudget) {
     const auto [Entry, Slot] = Key(Pending[I]);

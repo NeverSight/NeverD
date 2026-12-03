@@ -1124,8 +1124,10 @@ on the object can exclude a concrete return alternative. A read from a
 numeric address requires a complete word in the relocated, data-visible
 image. All contributing paths must yield the same target address. An
 overlapping or unknown write, an unresolved alternative, or exhausted work
-leaves the original evidence in place. These proofs use the remaining
-context-query budget and retain their invocation scope.
+leaves the original evidence in place. At a control-flow join, the query can
+reuse completed results for the same invocation, program point, register and
+requested value or memory word. Each site retains its own normal-return
+witness and uses the remaining context-query budget.
 
 `proven_target_set` evidence records complete sets of two to four literal
 in-range raw addresses separately from `proven_target`. Existing singleton
