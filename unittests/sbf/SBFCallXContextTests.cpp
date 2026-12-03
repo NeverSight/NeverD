@@ -6859,9 +6859,9 @@ TEST(SBFCallXContexts, ConditionalCapturedFieldsCrossFunctionReturns) {
 }
 
 TEST(SBFCallXContexts, ReturnedMethodWordRequiresItsGuardAndLastStore) {
-  enum class Consumer { Guarded, Masked, Unguarded, MayOverwrite };
-  for (auto Use : {Consumer::Guarded, Consumer::Masked, Consumer::Unguarded,
-                   Consumer::MayOverwrite}) {
+  enum class Consumer { Guarded, Masked, Joined, Unguarded, MayOverwrite };
+  for (auto Use : {Consumer::Guarded, Consumer::Masked, Consumer::Joined,
+                   Consumer::Unguarded, Consumer::MayOverwrite}) {
     SCOPED_TRACE(static_cast<int>(Use));
     std::vector<test::EncodedInstruction> Text =
         test::loadImm64(4, kInputStart);
@@ -6877,6 +6877,11 @@ TEST(SBFCallXContexts, ReturnedMethodWordRequiresItsGuardAndLastStore) {
     }
     const size_t Guard = Text.size();
     Text.push_back({});
+    if (Use == Consumer::Joined)
+      for (unsigned I = 0; I < 10; ++I) {
+        Text.push_back(encode(Opcode::JSET64_IMM, 6, 0, 1, 16));
+        Text.push_back(encode(Opcode::MOV64_REG, 8, 6));
+      }
     if (Use == Consumer::MayOverwrite)
       Text.push_back(encode(Opcode::ST_B_IMM, 6, 0, 0, 8));
     Text.push_back(encode(Opcode::LD_DW_REG, 2, 0, 31));
@@ -6925,7 +6930,8 @@ TEST(SBFCallXContexts, ReturnedMethodWordRequiresItsGuardAndLastStore) {
         << llvm::toString(Program.takeError());
     // V3 also permits two disjoint regions in one 4 GiB window.
     Program->Config.AlignedMemoryMapping = false;
-    const bool Guarded = Use == Consumer::Guarded || Use == Consumer::Masked;
+    const bool Guarded = Use == Consumer::Guarded || Use == Consumer::Masked ||
+                         Use == Consumer::Joined;
     auto Report = recoverCallXContexts(*Program);
     ASSERT_TRUE(static_cast<bool>(Report))
         << llvm::toString(Report.takeError());

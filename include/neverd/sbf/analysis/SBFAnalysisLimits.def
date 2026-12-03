@@ -80,6 +80,7 @@ SBF_ANALYSIS_LIMIT(CallXContextValueAlternatives, 4)
 SBF_ANALYSIS_LIMIT(CallXReturnedWordVisitLimit, 2'048)
 SBF_ANALYSIS_LIMIT(CallXReturnedWordDepthLimit, 64)
 SBF_ANALYSIS_LIMIT(CallXReturnedWordExitLimit, 16)
+SBF_ANALYSIS_LIMIT(CallXReturnedWordCacheEntries, 64)
 
 SBF_ANALYSIS_DIAGNOSTIC(CallXContextWorkBudgetDiagnostic,
                         "SBF CALLX context instruction work budget exhausted")
