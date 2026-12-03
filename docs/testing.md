@@ -16165,7 +16165,10 @@ condition and one that always links, and the alignment traps left out with
 their note; and an image of 64-bit code whose switches go through tables of
 offsets from `gp`, each bounded by its guard: of an argument's low word, of
 a word a 32-bit addition makes, and of a masked byte's low word widened
-with its sign. `FastX86Tests.cpp` also covers code of 32-bit x86 that returns values of two
+with its sign; and o32 FPXX code read as FR=1, where a function that names
+an odd-numbered floating register is left out, as all floating code is
+without a floating ABI or where the image uses the odd single-precision
+registers. `FastX86Tests.cpp` also covers code of 32-bit x86 that returns values of two
 registers: a callee whose result a caller keeps whole, given by the call as
 one value and returned as wide as it is, one whose halves a caller passes on
 as the two words another function takes, and callees that set edx to what

@@ -15602,7 +15602,12 @@ lifted in the order they run, and the walk keeps where the second starts. A
 call that links under a condition is lifted, like an ARM conditional
 instruction, as a jump over the call; a condition written with constants, as
 of the call that always links, is no test, in a guard and in the jump an
-instruction ends with.
+instruction ends with. The model keeps each floating register as eight
+bytes, as FR=1 has it, and asks the decoder to read o32 FPXX code so
+(`Decoder::setMIPSFPXXAsFR1`): code of that ABI that leaves the odd
+single-precision registers alone means the same under either FR mode, and
+an instruction of it that names an odd-numbered register, whose meaning is
+the mode's, is not lifted.
 
 PowerPC, of 32-bit and of 64-bit code in either byte order, is read under
 the convention without function descriptors; the one with them is refused.

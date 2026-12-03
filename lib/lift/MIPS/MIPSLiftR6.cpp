@@ -194,9 +194,24 @@ bool MIPSLifter::liftR6Compact(State &S, uint32_t Word,
 }
 
 bool MIPSLifter::liftScalarFloat(State &S, uint32_t Word) const {
+  const size_t Before = S.Ops.size();
+  bool Odd = false;
+  if (!liftScalarFloatOperation(S, Word, Odd))
+    return false;
+  if (!EvenFPRsOnly || !Odd)
+    return true;
+  // An odd-numbered FPR of FPXX code is a register of its own under FR=1
+  // and the upper half of a pair under FR=0: its meaning is the mode's.
+  S.Ops.resize(Before);
+  return false;
+}
+
+bool MIPSLifter::liftScalarFloatOperation(State &S, uint32_t Word,
+                                          bool &Odd) const {
   const unsigned Op = Word >> 26, Fmt = Word >> 21 & 31, FT = Word >> 16 & 31,
                  FS = Word >> 11 & 31, FD = Word >> 6 & 31, Fn = Word & 63;
-  const auto FPR = [](unsigned R, uint16_t Bytes) {
+  const auto FPR = [&Odd](unsigned R, uint16_t Bytes) {
+    Odd |= (R & 1) != 0;
     return NdVar::reg(mipsreg::w(R), Bytes);
   };
   const auto ReadFPR = [&](unsigned R, uint16_t Bytes) {

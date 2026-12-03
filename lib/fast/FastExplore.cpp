@@ -198,7 +198,14 @@ FunctionExplorer::FunctionExplorer(const BinaryImage &Image,
                                    const ExecutableCodeOwnerIndex &Owners,
                                    const libc::NoReturnTargetIndex &NoReturn)
     : Image(Image), Entries(SortedEntries), Owners(Owners), NoReturn(NoReturn),
-      Ready(Dec.init(Image)) {}
+      Ready(initDecoder()) {}
+
+bool FunctionExplorer::initDecoder() {
+  // The route keeps a floating register in one cell of eight bytes, as FR=1
+  // has it, and reads FPXX code so, which means the same under either mode.
+  Dec.setMIPSFPXXAsFR1(true);
+  return Dec.init(Image);
+}
 
 bool FunctionExplorer::startsAnotherFunction(va_t Address) {
   if (Address == Current)
@@ -271,7 +278,7 @@ void FunctionExplorer::explore(va_t Entry, ExploredFunction &Function) {
   // still reading in the light of an earlier one: it starts afresh.
   if (Following != 0) {
     Dec.reset();
-    Ready = Dec.init(Image);
+    Ready = initDecoder();
     Following = 0;
   }
   Function.Entry = Entry;

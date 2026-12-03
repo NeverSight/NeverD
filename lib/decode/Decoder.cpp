@@ -290,8 +290,11 @@ void Decoder::configureFor(const BinaryImage &Img) {
         MIPSISARevision == 6 || MIPSHistoricalISA || MIPS->hasClassicDSP64() ||
         (MIPSISARevision == 5 && CurrentMode == InstructionMode::MicroMIPS);
     MIPS->setMSAEnabled(Img.MIPS && Img.MIPS->HasMSA && MIPSISARevision == 5);
-    MIPS->setScalarFPEnabled(Img.MIPS && Img.MIPS->hasScalarFPABI(Img.Arch),
-                             Img.MIPS && Img.MIPS->hasScalarFP32ABI(Img.Arch));
+    const bool FPXX = MIPSFPXXAsFR1 && Img.MIPS && isMIPSO32(Img.Arch) &&
+                      Img.MIPS->hasScalarFPXXABI();
+    MIPS->setScalarFPEnabled(
+        (Img.MIPS && Img.MIPS->hasScalarFPABI(Img.Arch)) || FPXX,
+        Img.MIPS && Img.MIPS->hasScalarFP32ABI(Img.Arch), FPXX);
   }
   if (AArch64)
     AArch64->setPreserveImmediateMemory(

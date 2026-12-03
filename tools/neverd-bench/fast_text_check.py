@@ -298,13 +298,18 @@ static const int arguments_[] = {UC_MIPS_REG_A0, UC_MIPS_REG_A1,
    exceptions lead it to: a function it faults in is counted and not
    compared, where any other machine's run is refused. */
 #define MACHINE_TOLERATES_EMULATOR_FAULTS 1
+#if @BITS@ == 32 && @MIPS_FR@
+/* FPXX and FP64 code of 32-bit registers keep a double in one floating
+   register too, on a processor whose floating unit can. */
+#define MACHINE_MODEL UC_CPU_MIPS32_P5600
+#endif
 static void machine_setup_(void) {
   /* Floating-point instructions run rather than trap. A register is as
      wide as the machine's. */
   uint64_t status = 0;
   uc_reg_read(uc_, UC_MIPS_REG_CP0_STATUS, &status);
   status |= 1u << 29;
-#if @BITS@ == 64
+#if @BITS@ == 64 || @MIPS_FR@
   /* The 64-bit convention keeps a double in one floating register. */
   status |= 1u << 26;
 #endif
@@ -2180,6 +2185,27 @@ def read_elf(path):
     return machine, slots
 
 
+def mips_one_register_doubles(path):
+    """Whether a 32-bit MIPS image's floating ABI, as its .MIPS.abiflags
+    says, keeps a double in one floating register (FR=1): FPXX, which means
+    the same under either mode, and FP64."""
+    with open(path, "rb") as source:
+        data = source.read()
+    if data[:4] != b"\x7fELF" or data[4] != 1 or \
+            struct.unpack_from("<H" if data[5] == 1 else ">H", data,
+                               18)[0] != 8:
+        return False
+    order = "<" if data[5] == 1 else ">"
+    table = struct.unpack_from(order + "I", data, 32)[0]
+    entry, count = struct.unpack_from(order + "HH", data, 46)
+    for index in range(count):
+        kind, offset = struct.unpack_from(order + "I8xI", data,
+                                          table + index * entry + 4)
+        if kind == 0x7000002a:  # SHT_MIPS_ABIFLAGS
+            return data[offset + 7] in (5, 6, 7)
+    return False
+
+
 def thumb_functions(path):
     """The addresses of the functions of Thumb code a 32-bit ARM ELF image
     has symbols for, ascending: such a symbol's value has its lowest bit
@@ -2355,6 +2381,7 @@ def run_check(compiler, image, funcs, texts, chosen, work, trials, machine,
             ("CALL_SLOT", str(machine.relocations[2])),
             ("ABSOLUTE", str(machine.relocations[3])),
             ("BITS", str(machine.bits)),
+            ("MIPS_FR", "1" if mips_one_register_doubles(image) else "0"),
             ("THUMB", "".join("0x%x, " % a for a in thumb_functions(image))),
             ("MODULE", "0x%x" % module_address(image))):
         harness = harness.replace("@%s@" % key, value)

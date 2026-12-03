@@ -380,6 +380,7 @@ readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
     Profile.ISARevision = Bytes[3];
     Profile.HasABIFlags = true;
     Profile.FPABI = Bytes[7];
+    Profile.OddSingleRegisters = Read32(16) & 1;
   }
   if (Historical && Historical < 3 &&
       ((Flags & EF_MIPS_FP64) || Profile.FPABI == 4 || Profile.FPABI == 6 ||

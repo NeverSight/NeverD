@@ -64,9 +64,13 @@ public:
     HasDSPR2 = Rev2;
   }
   void setMSAEnabled(bool Enabled) { HasMSA = Enabled; }
-  void setScalarFPEnabled(bool Enabled, bool PairedRegisters = false) {
+  /// \p EvenRegistersOnly: FPXX code, read as FR=1, means the same under
+  /// either FR mode only in the even-numbered FPRs.
+  void setScalarFPEnabled(bool Enabled, bool PairedRegisters = false,
+                          bool EvenRegistersOnly = false) {
     HasScalarFP = Enabled;
     FP32Registers = Enabled && PairedRegisters;
+    EvenFPRsOnly = Enabled && EvenRegistersOnly;
   }
   void setMIPS16Enabled(bool Enabled) { HasMIPS16 = Enabled; }
   void setMIPS16E2Enabled(bool Enabled) { HasMIPS16E2 = Enabled; }
@@ -135,6 +139,9 @@ private:
   static bool isR6ConditionalCompact(uint32_t Word);
   bool liftR6Compact(State &S, uint32_t Word, bool ForbiddenFollower) const;
   bool liftScalarFloat(State &S, uint32_t Word) const;
+  /// The scalar floating instruction \p Word, setting \p Odd where it names
+  /// an odd-numbered FPR.
+  bool liftScalarFloatOperation(State &S, uint32_t Word, bool &Odd) const;
   bool liftRelease6(State &S, uint32_t Word) const;
   bool liftHistoricalSystem(State &S, uint32_t Word) const;
   bool liftNonControl(State &S, Encoding Code, va_t BasePC) const;
@@ -167,6 +174,7 @@ private:
   bool HasMSA = false;
   bool HasScalarFP = false;
   bool FP32Registers = false;
+  bool EvenFPRsOnly = false;
   bool HasMIPS16 = false;
   bool HasMIPS16E2 = false;
   // Share the final capability byte so historical timing does not grow the

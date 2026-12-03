@@ -3182,7 +3182,13 @@ parameter locations do not establish this fixed call contract.
 Integer/pointer/void signatures do not require a floating-point profile. An
 unspecified, soft-float or FPXX profile still does not authorize floating
 arguments, floating results or FPR accesses. Call descriptors are checked in
-either case.
+either case. A reader that keeps each FPR as eight bytes, as the fast
+decompile route does, may ask the decoder to read o32 FPXX code that leaves
+the odd single-precision registers alone as FR=1
+(`Decoder::setMIPSFPXXAsFR1`, `MIPSImageMetadata::hasScalarFPXXABI`): such
+code means the same under either mode, and an instruction that names an
+odd-numbered FPR is then not lifted. The default pipeline does not ask, so
+FPXX establishes no FPR mode for it.
 For a variadic call, supply the prototype and the promoted types of the
 unnamed arguments at its original call occurrence. O32 passes even named
 floating arguments of a variadic call in the integer argument slots. N32 and

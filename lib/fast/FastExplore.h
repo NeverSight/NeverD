@@ -271,6 +271,8 @@ private:
   /// Whether \p Address starts another function: an entry of the image that
   /// is neither this function's own nor a part the image gives to it.
   bool startsAnotherFunction(va_t Address);
+  /// Sets the decoder up for the image, as the route reads it.
+  bool initDecoder();
   /// The lowest such start above \p Address, or InvalidVA.
   va_t boundaryAfter(va_t Address);
   /// Makes [CodeBegin, CodeEnd) a run of code that holds \p Address, as the

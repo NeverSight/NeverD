@@ -63,6 +63,9 @@ struct MIPSImageMetadata {
   /// GNU MIPS FP ABI tag, when supplied by .MIPS.abiflags. Integer analysis
   /// does not establish support for these floating-point calling conventions.
   std::optional<uint8_t> FPABI;
+  /// MIPS_AFL_FLAGS1_ODDSPREG: the code uses odd-numbered single-precision
+  /// registers.
+  bool OddSingleRegisters = false;
   /// Linker-supplied GP on ordinary entry to fixed-address non-PIC code.
   /// Stored at GPR width, including sign extension for n32.
   std::optional<uint64_t> EntryGP;
@@ -98,6 +101,13 @@ struct MIPSImageMetadata {
 
   /// An explicit scalar hard-float ABI with 64-bit FPRs (FR=1).
   bool hasScalarFP64ABI(bool Wide) const { return FPABI == (Wide ? 1 : 6); }
+  /// o32 FPXX code that leaves the odd single-precision registers alone
+  /// means the same under either FR mode, so a reader may take it as FR=1.
+  /// It establishes no FR mode: the scalar FPR profile above excludes it.
+  bool hasScalarFPXXABI() const {
+    return FPABI == 5 && !OddSingleRegisters && ISARevision >= 1 &&
+           ISARevision != 6 && !HistoricalISA;
+  }
 
   /// The o32 hard-double ABI uses 32-bit FPRs, pairing even/odd registers
   /// for doubles. FPXX does not establish the runtime FR mode.

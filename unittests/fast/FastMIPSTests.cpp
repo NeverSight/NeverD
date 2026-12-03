@@ -228,6 +228,35 @@ std::string decompile64() {
 }
 
 // The instruction after a return or a call runs before the transfer does.
+// o32 FPXX code at 0x401000, little-endian, of an image whose floating ABI
+// is FPXX and leaves the odd single-precision registers alone:
+//
+//   twice: ldc1 $f0, 0($a0); add.d $f0, $f0, $f0; jr $ra; nop
+//   odd:   lwc1 $f1, 0($a0); mfc1 $v0, $f1; jr $ra; nop
+constexpr uint8_t FPXXCode[] = {
+    0x00, 0x00, 0x80, 0xd4, 0x00, 0x00, 0x20, 0x46, 0x08, 0x00, 0xe0,
+    0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x81, 0xc4, 0x00, 0x08,
+    0x02, 0x44, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+};
+
+std::string decompileFPXX(std::optional<uint8_t> FloatingABI,
+                          bool OddSingles = false) {
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS32EL;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.MIPS.emplace();
+  Image.MIPS->HasABIFlags = true;
+  Image.MIPS->FPABI = FloatingABI;
+  Image.MIPS->OddSingleRegisters = OddSingles;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(FPXXCode), std::end(FPXXCode));
+  return fasttest::decompile(Image, {{0x401000, "twice"}, {0x401010, "odd"}});
+}
+
 TEST(FastMIPS, RunsTheInstructionAfterATransferBeforeIt) {
   const std::string Text = decompile();
   const std::string Callee = functionText(Text, "add_one");
@@ -341,4 +370,31 @@ TEST(FastMIPS, ReadsA64BitJumpTableOfOffsetsFromGP) {
   // is that word widened with zeros.
   const std::string Wide = functionText(Text, "f_wide");
   EXPECT_NE(Wide.find("return (uint32_t)a0 - 4;"), std::string::npos) << Wide;
+}
+
+// FPXX code means the same under either FR mode, so the route reads it as
+// FR=1, where a double is one register of eight bytes; a register of odd
+// number is a register of its own under FR=1 and half of a pair under
+// FR=0, so a function that names one is left out.
+TEST(FastMIPS, ReadsFPXXCodeAsItsEvenRegistersMeanUnderEitherMode) {
+  const std::string Text = decompileFPXX(5);
+  EXPECT_NE(Text.find("2 functions, 1 left out"), std::string::npos) << Text;
+  const std::string Twice = functionText(Text, "twice");
+  EXPECT_NE(Twice.find("uint64_t u1 = *(uint64_t *)a0;"), std::string::npos)
+      << Text;
+  EXPECT_NE(Twice.find("__neverd_mips_fp_add_d(u1, u1)"), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("// odd at 0x401010 is left out: unlifted instruction "
+                      "at 0x401010: lwc1"),
+            std::string::npos)
+      << Text;
+  // Without a floating ABI the floating registers have no meaning to read,
+  // and FPXX code that uses the odd single-precision registers means what
+  // the mode makes it.
+  const std::string Unknown = decompileFPXX(std::nullopt);
+  EXPECT_NE(Unknown.find("2 functions, 2 left out"), std::string::npos)
+      << Unknown;
+  const std::string OddSingles = decompileFPXX(5, true);
+  EXPECT_NE(OddSingles.find("2 functions, 2 left out"), std::string::npos)
+      << OddSingles;
 }

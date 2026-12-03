@@ -189,6 +189,12 @@ public:
   /// (x87ContextOwnsStack). configureFor sets it from the image; a decoder
   /// initialized from an architecture alone keeps typed values unless told.
   void setX87ContextOwnership(bool Owned);
+  /// Read o32 FPXX code that leaves the odd single-precision registers alone
+  /// as FR=1, which it means the same under, where an image's floating ABI
+  /// is FPXX (MIPSImageMetadata::hasScalarFPXXABI). Set before init: without
+  /// it, FPXX code keeps its floating instructions unlifted, for a pipeline
+  /// whose floating call ABI does not take FPXX.
+  void setMIPSFPXXAsFR1(bool On) { MIPSFPXXAsFR1 = On; }
   bool selectMode(const BinaryImage &Img, va_t Addr,
                   std::optional<InstructionMode> IncomingMode = {});
   InstructionMode currentMode() const { return CurrentMode; }
@@ -457,6 +463,7 @@ private:
   bool MIPSNeedsDecodeGuard = false;
   bool Strict = true;
   bool Detail = true;
+  bool MIPSFPXXAsFR1 = false;
   bool Text = true;
 
   std::unique_ptr<X86Lifter> X86;
