@@ -267,6 +267,9 @@ For o32 MIPS32 R1 and R2, the floating-point archive test also compiles the
 caller, callee or both in MIPS16 mode. It compares both words of two different
 doubles and checks each function's ISA marker. A freestanding double-return
 helper built for the selected ISA keeps an R1 input at R1 through the link.
+The integer fixture also replaces a MIPS16 function in both byte orders of
+o32 on the QEMU 4KEmR1. It executes both patch modes with a classic entry
+and with a MIPS16 entry. The hard-float archive fixture runs on the 74Kf.
 For o32 and n64 in both byte orders, the cross-version test starts with
 the complete ELF produced by r24. It keeps the r24 startup object, original
 function object and mixed archive. The old linker reproduces that ELF, then

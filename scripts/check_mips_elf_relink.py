@@ -30,7 +30,7 @@ SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
                    "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade",
                    "fp-select": "fp-select-upgrade"}
-PRODUCT_VERSION = 25
+PRODUCT_VERSION = 26
 O32_FP_FLAGS = {"fpxx": ("-mfpxx",), "fp64": ("-mfp64", "-modd-spreg"),
                 "fp64a": ("-mfp64", "-mno-odd-spreg")}
 FP_INPUTS = ("caller.o", "start.o", "compare.o", "calc.o")
@@ -267,6 +267,11 @@ def profiles(version=PRODUCT_VERSION):
                 yield profile
                 if version >= 5 and abi == "o32":
                     yield replace(profile, gp64_o32=True)
+
+            if version >= 26 and abi == "o32":
+                r1 = Profile(abi, little, "mips16", release=1, shrinking=True)
+                yield r1
+                yield replace(r1, compressed_entry=True)
 
             if version >= 4:
                 workloads = ("pic-hard", "pic-soft", "small-data", "tls", "tls-ie")
@@ -1196,6 +1201,7 @@ def qualify(args):
             for mode in MODES:
                 patch(mode, out / f"{mode}.elf")
                 if (profile.c_call or profile.entry_alias or profile.dwarf_version or profile.tls_model
+                        or (profile.isa == "mips16" and profile.release == 1)
                         or profile.linkage in ("init-arrays", "large-segments", "callback-table",
                                                "relocation-bounds", "branch-slots", "entry-stack")):
                     reference = build / "reference.elf"
@@ -1473,7 +1479,8 @@ def execute_image(path, image, profile, expected):
     elif profile.isa == "micromips":
         cpu = "M14Kc"
     elif profile.isa == "mips16":
-        cpu = "74Kf"
+        # The R1 integer fixture can run on a MIPS16 R1 core without an FPU.
+        cpu = "4KEmR1" if profile.release == 1 and profile.shrinking else "74Kf"
     path.chmod(0o755)
     if profile.linkage == "entry-stack":
         from mips_elf_runtime import run_entry_stack
