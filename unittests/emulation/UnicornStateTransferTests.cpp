@@ -195,6 +195,22 @@ TEST_P(UnicornStateTransfer, FailedScalarReadRetainsAllInputAndAllowsRetry) {
     expectCaptured(Before);
   }
 }
+TEST_P(UnicornStateTransfer, ReadsPStateOnlyForUserCapture) {
+  const auto Before = State;
+  FailureRegister = UC_ARM64_REG_PSTATE;
+  WriteFailureRegister = UC_ARM64_REG_PSTATE;
+  if (GetParam()) {
+    EXPECT_EQ(llvm::toString(step()), uc_strerror(UC_ERR_RESOURCE));
+    EXPECT_EQ(State.UserMode, Before.UserMode);
+    EXPECT_EQ(State.Registers, Before.Registers);
+    EXPECT_EQ(State.Vectors, Before.Vectors);
+  }
+  ASSERT_EQ(llvm::toString(step()), "");
+  expectCaptured(Before);
+  EXPECT_EQ(FailureRegister.load(),
+            GetParam() ? UC_ARM64_REG_INVALID : UC_ARM64_REG_PSTATE);
+  EXPECT_EQ(WriteFailureRegister.load(), UC_ARM64_REG_PSTATE);
+}
 TEST_P(UnicornStateTransfer, CapturesDeclaredWidthsWithoutStaleUpperBits) {
   const auto Before = State;
   ASSERT_EQ(llvm::toString(step()), "");

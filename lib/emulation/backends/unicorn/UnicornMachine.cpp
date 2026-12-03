@@ -525,10 +525,13 @@ public:
 #undef NEVERD_SCALAR_REGISTER
   }
   llvm::Error write(uc_engine *Engine) {
-    return check(uc_reg_write_batch(Engine, IDs, Values.data(), Values.size()));
+    return check(
+        uc_reg_write_batch(Engine, IDs, Values.data(), StateRegisterCount));
   }
-  llvm::Error read(uc_engine *Engine) {
-    return check(uc_reg_read_batch(Engine, IDs, Values.data(), Values.size()));
+  llvm::Error read(uc_engine *Engine, uint64_t *PState) {
+    Values.back() = PState;
+    return check(uc_reg_read_batch(Engine, IDs, Values.data(),
+                                   StateRegisterCount + (PState != nullptr)));
   }
 
 private:
@@ -543,10 +546,13 @@ private:
 #undef NEVERD_ID_X64
 #undef NEVERD_VECTOR_REGISTER
 #undef NEVERD_SCALAR_REGISTER
+      // The EL0 transport also reads PSTATE to verify the execution mode.
+      UC_ARM64_REG_PSTATE,
   };
-  static_assert(std::size(IDs) ==
-                std::tuple_size_v<decltype(AArch64MachineState::Registers)> +
-                    std::tuple_size_v<decltype(AArch64MachineState::Vectors)>);
+  static constexpr int StateRegisterCount =
+      std::tuple_size_v<decltype(AArch64MachineState::Registers)> +
+      std::tuple_size_v<decltype(AArch64MachineState::Vectors)>;
+  static_assert(std::size(IDs) == StateRegisterCount + 1);
   std::array<void *, std::size(IDs)> Values{};
 };
 class UnicornAArch64Machine final : public AArch64Machine {
@@ -620,16 +626,13 @@ public:
     // The engine may write only a narrow register or fail after a prefix.
     // Zero the private packet and publish nothing until every read succeeds.
     AArch64MachineState Captured;
-    if (auto E = AArch64RegisterPacket(Captured).read(CPU.Engine))
+    uint64_t Mode = 0;
+    if (auto E = AArch64RegisterPacket(Captured).read(
+            CPU.Engine, CPU.UserMode ? &Mode : nullptr))
       return E;
     auto Next = Captured;
     Next.UserMode = State.UserMode;
     normalizeAArch64State(Next);
-    uint64_t Mode = 0;
-    if (CPU.UserMode) {
-      if (auto E = check(uc_reg_read(CPU.Engine, UC_ARM64_REG_PSTATE, &Mode)))
-        return E;
-    }
     if (Control.interrupted())
       return diagnostic::interrupted(diagnostic::UnicornRun, Control);
     if (CPU.UserMode &&
