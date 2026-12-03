@@ -69,6 +69,12 @@ private:
   struct Guard {
     Value Condition;
     bool Holds;
+    /// Whether it tests something the index comes from: then the table is
+    /// not read until the test is, as it might be the tighter bound. A test
+    /// of other values is carried back too, in case the index comes to be
+    /// among them where both are copies of one value, but it holds nothing
+    /// up.
+    bool OfIndex;
   };
   /// Whether \p Test is understood as a guard of \p Index: it bounds it,
   /// tightening \p Best, rules out one value, adding it to \p Excluded, or
@@ -326,6 +332,18 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
   if (Bound && Tested == Wider && WholeFits < 64 &&
       *Bound >= uint64_t(1) << WholeFits)
     return std::nullopt;
+  // An index made by shifting a value right by a number is bounded by what
+  // bounds that value, shifted alike: a compiler may test the value before
+  // the shift that makes the index.
+  if (!Bound && Tested == Other &&
+      Values.isOperation(Narrow, NdOp::INT_RIGHT)) {
+    const ValueNode &Shift = Values.node(Narrow);
+    const std::optional<uint64_t> By = Values.asConstant(Shift.B);
+    if (By && *By < NarrowBits)
+      if (const std::optional<uint64_t> Before =
+              boundFrom(Condition, Holds, Shift.A))
+        return *Before >> *By;
+  }
   return Bound;
 }
 
@@ -492,14 +510,19 @@ std::optional<uint64_t> Resolver::guardsBack(
     // other ways do: it adds nothing.
     if (llvm::is_contained(Path, Passed{Pred, Back}))
       continue;
-    llvm::SmallVector<Guard, 4> Tests(Pending.begin(), Pending.end());
-    for (Guard &Carried : Tests)
-      if ((Carried.Condition = pullBack(Carried.Condition, Block, Pred, 0)) ==
-          NoValue)
+    llvm::SmallVector<Guard, 4> Tests;
+    for (const Guard &Carried : Pending) {
+      const Value Before = pullBack(Carried.Condition, Block, Pred, 0);
+      if (Before != NoValue)
+        Tests.push_back({Before, Carried.Holds, Carried.OfIndex});
+      else if (Carried.OfIndex)
         return std::nullopt;
+    }
+    const size_t Fresh = Tests.size();
     const llvm::ArrayRef<Statement> Statements = Body.statements(P);
     if (!Statements.empty() && Statements.back().Kind == StatementKind::Branch)
-      Tests.push_back({Statements.back().A, Graph.Blocks[Pred].Taken == Block});
+      Tests.push_back(
+          {Statements.back().A, Graph.Blocks[Pred].Taken == Block, false});
     std::optional<uint64_t> Bound = Best;
     llvm::SmallVector<uint64_t, 4> Ruled(Excluded.begin(), Excluded.end());
     if (const std::optional<uint64_t> ByForm = boundByForm(Back, 0))
@@ -507,18 +530,22 @@ std::optional<uint64_t> Resolver::guardsBack(
     llvm::SmallVector<Value, 8> Leaves, Tested;
     leavesOf(Back, Leaves, 0);
     llvm::SmallVector<Guard, 4> Still;
-    for (const Guard &Test : Tests) {
+    bool Open = false;
+    for (size_t T = 0; T < Tests.size(); ++T) {
+      Guard Test = Tests[T];
       if (readGuard(Test, Back, Bound, Ruled))
         continue;
-      Tested.clear();
-      leavesOf(Test.Condition, Tested, 0);
-      if (llvm::any_of(Tested, [&](Value Leaf) {
-            return llvm::is_contained(Leaves, Leaf);
-          }))
-        Still.push_back(Test);
+      if (T >= Fresh) {
+        Tested.clear();
+        leavesOf(Test.Condition, Tested, 0);
+        Test.OfIndex = llvm::any_of(Tested, [&](Value Leaf) {
+          return llvm::is_contained(Leaves, Leaf);
+        });
+      }
+      Open |= Test.OfIndex;
+      Still.push_back(Test);
     }
-    if (!Bound || *Bound >= fast::limits::kMaxJumpTableEntries ||
-        !Still.empty())
+    if (!Bound || *Bound >= fast::limits::kMaxJumpTableEntries || Open)
       Bound = guardsBack(Back, Pred, Still, Bound, Ruled, Path, Budget);
     if (!Bound)
       return std::nullopt;

@@ -50,7 +50,7 @@ struct NativeMemorySnapshot {
 };
 
 /// Resolve a read from the stopped register state at each observation. Register
-/// 0..30 selects x0..x30; 31 selects SP, never the architectural zero register.
+/// is the AArch64Register index of X0..X30, SP or TPIDR_EL0.
 /// Offset is signed and address arithmetic must not wrap. No entry-time mapping
 /// or pointer lifetime is inferred.
 struct NativeRegisterMemoryRead {
