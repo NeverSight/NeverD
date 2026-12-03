@@ -689,7 +689,9 @@ TEST(RISCVCSR, MISAUpdatesRespectWARLAndTheFollowingInstructionAlignment) {
     Single.addInput(NdVar::reg(FP, 8));
     Single.addInput(NdVar::scalar(0, 1));
     ASSERT_TRUE(Emu.step(Single));
-    EXPECT_EQ(Emu.getRegister(A0), 0x87654321u);
+    const auto LowWord = Emu.getRegister(A0);
+    ASSERT_TRUE(LowWord);
+    EXPECT_EQ(uint32_t(*LowWord), 0x87654321u);
     Emu.reset();
     EXPECT_FALSE(Emu.step(Read));
   }
