@@ -427,5 +427,123 @@
         "processes": 168
       }
     }
+  },
+  "same_process_dso_reload": {
+    "fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "macos_sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "macos_cli_sha256": "8fff964e07daab43bd7a2db10123e44453ffbe9acd033ad53c4368483c9ea2c4",
+    "test_source_sha256": {
+      "scripts/fixtures/mips_relink/dynamic/reload.c": "739acec0739420c61adb25208c7610cf3c7d43493a2c75495a6e8cc18ea7142e",
+      "scripts/mips_relink_shared_library.py": "a9b2a541c6db8c6500f33d44416e5e48af6eab31629635bf2bdcdcc5e102373a"
+    },
+    "original_consumer_source_sha256": "234a4113a851a85b67ade6cced26306544612e06598647ff03308ebb3a659379",
+    "formatted_consumers_with_identical_bytes": 26,
+    "profiles": 26,
+    "bindings": [
+      "RTLD_LAZY",
+      "RTLD_NOW"
+    ],
+    "operations": [
+      "Start both threads, open the provider and original library, and call the original in each thread.",
+      "Rename the pending DSO to the active pathname, then call the old handle twice in each thread.",
+      "Close the old handle and open the active pathname. Check the new function and fresh per-thread library TLS against the retained provider counters, or verify the expected missing symbol version."
+    ],
+    "patch_commands": 950,
+    "old_cases_replayed": 736,
+    "same_process_executions": 208,
+    "by_product": {
+      "section": 52,
+      "inplace": 52,
+      "unchanged_library": 52,
+      "incompatible_version": 52
+    },
+    "execution_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11",
+    "build_inventory_sha256": "1b744f1b8338701feab06c7524342014cdc49f39d6ad12d7e6fc37a3f912cae0",
+    "old_files_unmodified": 628,
+    "extended_inventories": 26,
+    "new_consumers": 26,
+    "retained_archive_reader": {
+      "archive_sha256": "ba621d7261eb5bbdc3c4c94c18c78bc90af4cc570fedc14a7f1ef9766d3c5eeb",
+      "files": 654,
+      "processes": 736,
+      "execution_sha256": "456220f48bddbc647e203e0b815ee1958cc666c42d1846052147a805ccae36ee"
+    },
+    "linux_system": {
+      "version": "6.1.128",
+      "board": "Malta",
+      "page_bytes": 4096,
+      "boots": 6,
+      "processes": 208,
+      "boards": {
+        "mips16/be": {
+          "cpu": "74Kf",
+          "kernel": "1320a9779a9b311c2f59942ba474d1bee71c4384173a8252e3097554d5d19c22",
+          "kernel_config": "12d407aad46855900f0df89c4affbc7c0657b439538f4ff7f2cb26cfbe279d86",
+          "emulator": "7a3cf6008ae6ac79b96b342dc677bdc6cc88d13f8d3e35f40306af90d98f2bae",
+          "serial": "4c02d6a5b1f585517c2bd6a889067e06a45ab9bd8ceae8a9cb1c1e67653bd5ff",
+          "processes": 8
+        },
+        "mips16/le": {
+          "cpu": "74Kf",
+          "kernel": "4b3e5c79463eb6b1d6b4721d68d8e340388e88c62f71c39140a99c085c4c9c8a",
+          "kernel_config": "88f1787c515b5b81380c5680f359bc9a7a32566d2705b6ea266cc30bd008c611",
+          "emulator": "2998433e293dfdd0a6ba2a2cf0bf773453e1243f73e5913a55dd29b707a529ec",
+          "serial": "7c10f432287e286491b5dbf678668f461dcc8c9aae94352e2dc375c890f980bb",
+          "processes": 8
+        },
+        "wide-r2/be": {
+          "cpu": "microMIPS64R2-linux-test",
+          "kernel": "5f72a7ba0ab53e8e3667eba456f90ac29de8fd8920937008264ec3f6899e8c15",
+          "kernel_config": "746fcd3f9824d364f450bc4e5d1baff3406a079a7cd2cf0a9bcdedb91914b849",
+          "emulator": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+          "serial": "cf409a4be7d0bd17083cdf40983e2c182e438ad481bf07cab4432ea0694407d1",
+          "processes": 48
+        },
+        "wide-r2/le": {
+          "cpu": "microMIPS64R2-linux-test",
+          "kernel": "98413412a2a9476ad2645b49b3ea79bc906c32d066f488fb0196c923a33d4b4c",
+          "kernel_config": "12742a5eedac7f1372d876ec438e63beffc244ce157a904736002603813c4cff",
+          "emulator": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+          "serial": "a32439f7cc59dd9b1ad34a21f82d6dd734c9f4020123e3b6e1ce4ef5af49d9ec",
+          "processes": 48
+        },
+        "wide-r6/be": {
+          "cpu": "microMIPS64R6-linux-test",
+          "kernel": "0d0502a08d1ca95a3534d60bd30d6de659ed00f5f476c30f45855cfa21c6e230",
+          "kernel_config": "92440fe389c649ea02f852343bc90f0e311d9baae6ee0a76b43ee65667f3c0b9",
+          "emulator": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+          "serial": "2259360063018be5d6e7370c94dbdd165fe1803f93a3ec04c3747150cfa433a6",
+          "processes": 48
+        },
+        "wide-r6/le": {
+          "cpu": "microMIPS64R6-linux-test",
+          "kernel": "3949d387523dbc0766fd432eb666c24052efd998ddcb4598991631c3866715a8",
+          "kernel_config": "21f0ebe060820e3d889ffd4cb4a43030889b5fe88d5dac828e85772466cfffaf",
+          "emulator": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+          "serial": "997e59c06a6af810f9bb46373319ed60b98379d67480835124fb2a6232fdb279",
+          "processes": 48
+        }
+      }
+    },
+    "live_cli_publication": {
+      "host": "macOS arm64",
+      "guest": "MIPS Linux-user with a read-only bind mount of the publishing filesystem",
+      "method": "The same source-built two-thread consumer waits on stdin at publication. The host runs NeverD with the active library as both input and output, checks an open descriptor and the pathname, then lets the original process finish its old-handle and reopen checks.",
+      "profiles": 26,
+      "bindings": [
+        "RTLD_LAZY",
+        "RTLD_NOW"
+      ],
+      "section_updates": 52,
+      "inplace_updates": 52,
+      "section_version_refusals": 52,
+      "inplace_missing_function_refusals": 52,
+      "guest_processes": 208,
+      "independent_link_comparisons": 104,
+      "original_handle_calls_after_each_command_per_thread": 2,
+      "linux_user_image": "sha256:bfb7e3f976258fbdfe3cbb8aa73f6e211349f8e327306e490f2c8a6c0c1d8a6c",
+      "publication_gate_source_sha256": "aa77cb4415e8930c9ecee73d6ac0a508e2e3b177c1db6f1a9e756519b54f7d65",
+      "command_and_runtime_results_sha256": "d8c099fc1b2f87c16bcb114e9782cbb1722399ac87b9cef8900d9dd64a0e2a21"
+    }
   }
 }

@@ -1,8 +1,10 @@
 """Relink a versioned MIPS DSO and run its original glibc consumer with each product."""
 
 import json
+from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 from check_mips_elf_relink import MODES, check_linux_page_updates, checked_mips_symbol, digest, encode, run
 
@@ -46,12 +48,13 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     consumer = work / "consumer"
     run([linker, "-pie", "--dynamic-linker", f"/{libdir}/{loader}", "-rpath", f"$ORIGIN:$ORIGIN/../../{libdir}",
          "-T", "consumer.ld", "-o", consumer, "start.o", "entry.o", "threaded.o", "calc.o", soname, "libc.so.6", loader], cwd=work)
-    late_consumer = directory / "dlopen-consumer"
-    run([*compiler, "-isystem", include_dir, source.with_name("dlopen.c"), "-o", "dlopen.o"], cwd=work)
-    run([linker, "-e", "__start", "--dynamic-linker", f"/{libdir}/{loader}", "-rpath", f"$ORIGIN/../{libdir}",
-         "-o", late_consumer, "start.o", "entry.o", "dlopen.o", "libc.so.6", loader], cwd=work)
-    hashes = {"consumer": digest(consumer), "dlopen-consumer": digest(late_consumer),
-              "provider": digest(work / TLS_PROVIDER)}
+    hashes = {"consumer": digest(consumer), "provider": digest(work / TLS_PROVIDER)}
+    for name in ("dlopen", "reload"):
+        target = directory / (name + "-consumer")
+        run([*compiler, "-isystem", include_dir, source.with_name(name + ".c"), "-o", name + ".o"], cwd=work)
+        run([linker, "-e", "__start", "--dynamic-linker", f"/{libdir}/{loader}", "-rpath", f"$ORIGIN/../{libdir}",
+             "-o", target, "start.o", "entry.o", name + ".o", "libc.so.6", loader], cwd=work)
+        hashes[target.name] = digest(target)
     for case in ("original", *MODES, "incompatible"):
         dest = directory / case
         dest.mkdir(exist_ok=True)
@@ -97,6 +100,27 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     encode(directory / "hashes.json", hashes)
 
 
+def execute_reload(qemu, cpu, root, consumer, original, updated, binding,
+                   original_delta, next_delta, expected_hash):
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        active, pending, provider = work / original.name, work / "next.so", work / TLS_PROVIDER
+        shutil.copyfile(original, active)
+        shutil.copyfile(updated, pending)
+        shutil.copyfile(original.with_name(TLS_PROVIDER), provider)
+        result = subprocess.run([qemu, "-cpu", cpu, "-L", root, "-U", "LD_BIND_NOW", consumer,
+                                 active, pending, provider, binding, str(original_delta),
+                                 "missing" if next_delta is None else str(next_delta)],
+                                capture_output=True, timeout=60)
+        code, output = ((72, b"MIPS reload version unavailable\n") if next_delta is None
+                        else (0, b"MIPS reloaded TLS\n"))
+        if (result.returncode, result.stdout, result.stderr) != (code, output, b""):
+            raise ValueError(f"{updated}/reload/{binding}: {result.returncode}, {result.stdout!r}, {result.stderr!r}")
+        if pending.exists() or digest(active) != expected_hash:
+            raise ValueError(f"{updated}/reload/{binding} did not install the expected image")
+        return result.returncode
+
+
 def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic"):
     from elftools.elf.elffile import ELFFile
     from elftools.elf.enums import ENUM_RELOC_TYPE_MIPS
@@ -105,15 +129,21 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic"):
     hashes = json.loads((directory / "hashes.json").read_text(encoding="utf-8"))
     results = {}
     late_consumer = directory / "dlopen-consumer"
-    if digest(late_consumer) != hashes["dlopen-consumer"]:
-        raise ValueError(f"{late_consumer} differs from the build host")
-    late_consumer.chmod(late_consumer.stat().st_mode | 0o111)
-    with late_consumer.open("rb") as f:
-        image = ELFFile(f)
-        dynamic, = image.iter_segments(type="PT_DYNAMIC")
-        stack, = image.iter_segments(type="PT_GNU_STACK")
-        if [tag.needed for tag in dynamic.iter_tags("DT_NEEDED")] != ["libc.so.6", loader] or stack["p_flags"] & 1:
-            raise ValueError(f"{late_consumer} must start with only glibc and its interpreter")
+    reload_consumer = directory / "reload-consumer"
+    # Older retained artifact inventories contain only the first consumer.
+    has_reload = reload_consumer.name in hashes
+    if reload_consumer.exists() != has_reload:
+        raise ValueError(f"{reload_consumer} does not match the build inventory")
+    for executable in ([late_consumer, reload_consumer] if has_reload else [late_consumer]):
+        if digest(executable) != hashes[executable.name]:
+            raise ValueError(f"{executable} differs from the build host")
+        executable.chmod(executable.stat().st_mode | 0o111)
+        with executable.open("rb") as f:
+            image = ELFFile(f)
+            dynamic, = image.iter_segments(type="PT_DYNAMIC")
+            stack, = image.iter_segments(type="PT_GNU_STACK")
+            if [tag.needed for tag in dynamic.iter_tags("DT_NEEDED")] != ["libc.so.6", loader] or stack["p_flags"] & 1:
+                raise ValueError(f"{executable} must start with only glibc and its interpreter")
     original_delta, updated_delta = weight_deltas(isa)
     for mode in ("original", *MODES, "incompatible"):
         case = directory / mode
@@ -152,7 +182,8 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic"):
                     or tls["st_info"]["type"] != "STT_TLS" or tls["st_size"] != 4 or not expected_tls <= relocs
                     or expected_version not in versions or image.get_section(exported["st_shndx"]).name != section):
                 raise ValueError(f"{library} has an unexpected runtime interface")
-        expected = 33 + (original_delta if mode == "original" else updated_delta)
+        delta = original_delta if mode == "original" else updated_delta
+        expected = 33 + delta
         for binding, policy in (("lazy", ["-U", "LD_BIND_NOW"]), ("now", ["-E", "LD_BIND_NOW=1"])):
             result = subprocess.run([qemu, "-cpu", cpu, "-L", root, *policy, consumer, "MIPS"],
                                     capture_output=True, timeout=60)
@@ -171,4 +202,9 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic"):
             if (late.returncode, late.stdout, late.stderr) != (code, output, b""):
                 raise ValueError(f"{case}/dlopen/{binding}: {late.returncode}, {late.stdout!r}, {late.stderr!r}")
             results[f"dlopen/{mode}/{binding}"] = late.returncode
+            if has_reload:
+                next_delta = None if mode == "incompatible" else delta
+                results[f"reload/{mode}/{binding}"] = execute_reload(
+                    qemu, cpu, root, reload_consumer, directory / "original" / soname,
+                    library, binding, original_delta, next_delta, hashes[mode])
     return results

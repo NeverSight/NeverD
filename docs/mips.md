@@ -426,6 +426,24 @@ opening the library with `dlopen`. Both threads call the versioned function
 and check their own TLS state with lazy and immediate binding. The same
 consumer checks a missing version through `dlvsym`.
 
+A third consumer keeps both threads and the TLS provider alive while it
+renames the updated library over the original pathname. Each thread calls
+the old handle twice after publication. On reopening the library, each
+thread checks the new function, freshly initialized library TLS and the
+provider counters it accumulated before the reload. All 26 profiles passed
+with lazy and immediate binding. The 208 Linux-user runs included 52 each
+for section updates, inplace updates, identical replacements and incompatible
+symbol versions. Six Malta Linux 6.1.128 boots repeated all 208 checks and
+matched the output streams and exit status for every process. The current
+reader also ran the original 736 cases from the earlier artifact archive. [Same-process results](evidence/mips-micromips-interpreted-2026-12-03.json).
+
+The macOS SDK client also updated the active library directly while the
+two Linux-user threads held its original handle. All 104 publications
+across both modes matched independent links. Another 104 requests were
+refused while the original pathname and open descriptor still referred
+to the same file. Both threads completed their old-handle and reopen
+checks in all 208 processes. [Live CLI results](evidence/mips-micromips-interpreted-2026-12-03.json).
+
 For versioned microMIPS libraries produced by r25, both update modes also
 worked in all four two-update sequences. The 12 configurations covered
 Release 2 and Release 6 across o32, n32 and n64 in both byte orders. All 72
