@@ -56,6 +56,31 @@ TEST(ExceptionInfoIndex, RebuildKeepsAnIndexInOrderAndPlacesChangedRanges) {
   EXPECT_EQ(Info.FunctionIndex, (std::vector<size_t>{0, 2, 4, 1, 3, 5}));
 }
 
+TEST(ExceptionInfoIndex, PrimaryEntriesAgreeForOrderedAndUnorderedRecords) {
+  ExceptionInfo Info;
+  const auto Add = [&](va_t Begin, RuntimeFunctionKind Kind,
+                       ExceptionParseStatus Status) {
+    ExceptionFunction F;
+    F.CodeRange = {Begin, Begin + 0x10};
+    F.Kind = Kind;
+    F.ParseStatus = Status;
+    Info.Functions.push_back(F);
+  };
+  Add(0x1000, RuntimeFunctionKind::Primary, ExceptionParseStatus::Complete);
+  Add(0x1000, RuntimeFunctionKind::Primary, ExceptionParseStatus::Complete);
+  Add(0x2000, RuntimeFunctionKind::Primary, ExceptionParseStatus::Malformed);
+  Add(0x3000, RuntimeFunctionKind::Primary, ExceptionParseStatus::Complete);
+  Add(0x4000, RuntimeFunctionKind::Primary, ExceptionParseStatus::Partial);
+  const std::vector<va_t> Expected{0x1000, 0x3000, 0x4000};
+
+  Info.rebuildIndex();
+  EXPECT_EQ(Info.PrimaryFunctionEntries, Expected);
+  std::swap(Info.Functions[3], Info.Functions[4]);
+  Info.rebuildIndex();
+  EXPECT_EQ(Info.PrimaryFunctionEntries, Expected);
+  EXPECT_EQ(Info.findFunction(0x3008), &Info.Functions[4]);
+}
+
 TEST(COFFExceptionParser, EmptySEHTableMayEndAtTheMappedBoundary) {
   for (uint32_t Count : {0u, 1u}) {
     SCOPED_TRACE(Count);

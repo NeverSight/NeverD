@@ -182,7 +182,9 @@ struct ExceptionInfo {
       if (Entry <= F.CodeRange.Begin)
         PrimaryFunctionEntries.push_back(Entry);
     }
-    std::sort(PrimaryFunctionEntries.begin(), PrimaryFunctionEntries.end());
+    if (!std::is_sorted(PrimaryFunctionEntries.begin(),
+                        PrimaryFunctionEntries.end()))
+      std::sort(PrimaryFunctionEntries.begin(), PrimaryFunctionEntries.end());
     PrimaryFunctionEntries.erase(std::unique(PrimaryFunctionEntries.begin(),
                                              PrimaryFunctionEntries.end()),
                                  PrimaryFunctionEntries.end());
