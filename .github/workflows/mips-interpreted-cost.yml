@@ -1,0 +1,94 @@
+name: MIPS relink client cost on fixed installations
+on:
+  push:
+    branches: [codex/measure-mips-interpreted-overhead]
+    paths:
+      - .github/scripts/mips-interpreted-cost/**
+      - .github/workflows/mips-interpreted-cost.yml
+permissions:
+  contents: read
+  actions: read
+env:
+  BASE: aa8b2992153136324a79148ac20c18d319bb5a82
+  CANDIDATE: 472e9a33396ea2dacda2ff0c608d58e612db33eb
+  FORK: a18ac53d7f062522d6667c2f6afc2236764e8c29
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-interpreted-cost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 472e9a33396ea2dacda2ff0c608d58e612db33eb
+          fetch-depth: 2
+          path: project
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 4f4a9ba9bcbd621359a2e032e5378e402b70e3c0
+          path: fixtures
+          sparse-checkout: |
+            .github/scripts/mips-archive-cost
+            .github/scripts/mips-lto-cost
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47014218214
+          name: mips-source-tests-macOS
+          path: fork-tools
+      - name: Build both Release clients with the same configuration
+        working-directory: project
+        run: |
+          set -euo pipefail
+          command -v ninja || brew install ninja
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          for label in base candidate; do
+            revision=$BASE
+            if [[ "$label" == candidate ]]; then revision=$CANDIDATE; fi
+            git checkout --detach "$revision"
+            test "$(git rev-parse HEAD:third_party/llvm-project)" = "$FORK"
+            git submodule update --init --depth 1 third_party/capstone third_party/unicorn signatures
+            cmake -S . -B build-cost -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+              -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF
+            python scripts/build.py build-cost --config Release --parallel 4 --target neverd
+            mkdir -p "../install/$label"
+            cp -L build-cost/bin/{neverd,libneverd.dylib} build-cost/neverd-build-receipt.json "../install/$label/"
+          done
+      - name: Measure the two clients on fixed paths
+        run: python .github/scripts/mips-interpreted-cost/measure.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: interpreted-client-cost
+          path: results/
+          if-no-files-found: error
+  execute:
+    needs: measure
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-interpreted-cost
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: interpreted-client-cost
+          path: results
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes qemu-user
+          /usr/bin/python3 .github/scripts/mips-interpreted-cost/measure.py --execute
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: interpreted-client-runtime
+          path: results/execution.json
+          if-no-files-found: error
