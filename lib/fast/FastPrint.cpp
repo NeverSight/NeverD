@@ -3534,6 +3534,41 @@ void FunctionPrinter::findSaves() {
       V = Only;
     }
   };
+  // A word gathered from the incoming values of flags, as PowerPC's mfcr
+  // gathers the bits of the condition register, holds what they held as a
+  // register's incoming value does: a store of it saves them.
+  llvm::SmallVector<Value, 16> GatherWork;
+  llvm::SmallDenseSet<Value, 32> GatherSeen;
+  const auto GathersFlags = [&](Value V, uint32_t Id) {
+    GatherWork.assign(1, V);
+    GatherSeen.clear();
+    bool Flag = false;
+    for (unsigned Budget = limits::kMaxGatheredNodes; !GatherWork.empty();) {
+      const Value X = GatherWork.pop_back_val();
+      if (!GatherSeen.insert(X).second)
+        continue;
+      if (Budget-- == 0)
+        return false;
+      const ValueNode &N = Values.node(X);
+      if (N.Kind == ValueKind::Constant)
+        continue;
+      if (N.Kind == ValueKind::Entry) {
+        if (N.B != Id || N.A >= Registers.TruthValued.size() ||
+            !Registers.TruthValued[N.A] || Flow->writtenOnEntry(Id, N.A))
+          return false;
+        Flag = true;
+        continue;
+      }
+      if (N.Kind != ValueKind::Operation ||
+          (N.Opcode != NdOp::INT_OR && N.Opcode != NdOp::INT_AND &&
+           N.Opcode != NdOp::INT_ZEXT && N.Opcode != NdOp::INT_LEFT))
+        return false;
+      for (const Value Operand : {N.A, N.B, N.C})
+        if (Operand != NoValue)
+          GatherWork.push_back(Operand);
+    }
+    return Flag;
+  };
   for (uint32_t Id : Graph->Order) {
     const BlockBody &B = Body->Blocks[Id];
     for (uint32_t I = B.FirstStatement;
@@ -3553,7 +3588,9 @@ void FunctionPrinter::findSaves() {
               Stored.A == Registers.LinkRegister) &&
              !Flow->writtenOnEntry(Id, Stored.A)) ||
             (Registers.LinksFrames && Stored.Kind == ValueKind::Stack &&
-             Values.stackOffset(S.B) == 0 && S.Size == Registers.AddressBytes);
+             Values.stackOffset(S.B) == 0 &&
+             S.Size == Registers.AddressBytes) ||
+            (Stored.Kind == ValueKind::Operation && GathersFlags(S.B, Id));
         if (KeepsModule(S)) {
           ModuleSlot.try_emplace(Values.stackOffset(S.A), true);
           continue;

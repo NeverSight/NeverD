@@ -117,6 +117,11 @@ inline constexpr unsigned kMaxReturnChain = 4;
 /// the choice goes on, which make that way no arm of the text.
 inline constexpr unsigned kMaxPassedBlocks = 4;
 
+/// Values looked at in a word stored to the frame, to find that it only
+/// gathers the incoming values of flags, as a save of the condition register
+/// does: one value for each flag, its mask, widening and shift, and the joins.
+inline constexpr unsigned kMaxGatheredNodes = 256;
+
 /// Statements nested inside one another in the text before a block is
 /// written at the outer level under a label instead.
 inline constexpr unsigned kMaxNesting = 64;

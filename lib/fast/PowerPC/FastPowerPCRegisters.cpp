@@ -100,6 +100,14 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
     };
   }
   Model.bindConvention();
+  // Each bit of the condition register holds a truth value, as a flag does,
+  // though the register file sets no range of flags apart for them.
+  for (unsigned Bit = 0; Bit < 32; ++Bit) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    if (Model.locate(integerreg::ppc::crBit(Bit), Cell, Within))
+      Model.TruthValued[Cell] = 1;
+  }
   // The convention gives one register to the thread, r13 with 64-bit
   // registers and r2 with 32-bit ones: no function changes it. The value
   // a function guards its frame with lies at a fixed place below what it

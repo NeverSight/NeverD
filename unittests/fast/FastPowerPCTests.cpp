@@ -461,6 +461,59 @@ TEST(FastPowerPC, ReadsItsCodeInELFImagesOnly) {
 
 // The convention passes a floating value in a floating register, which a
 // function of 32-bit code reads and stores as any register.
+// Big-endian 32-bit code that saves the condition register at 0x20000:
+//
+//   savecr: stwu 1, -16(1); mfcr 12; stw 12, 8(1); cmpwi 2, 3, 0; li 3, 1;
+//           bgt 2, 1f; li 3, 2; 1: lwz 12, 8(1); mtcrf 32, 12;
+//           addi 1, 1, 16; blr
+//   keepcr: mflr 0; stwu 1, -16(1); stw 0, 20(1); mfcr 12; stw 12, 8(1);
+//           addi 3, 1, 8; bl ext; lwz 0, 20(1); addi 1, 1, 16; mtlr 0; blr
+//   ext:    blr
+constexpr va_t SaveText = 0x20000;
+constexpr uint8_t SaveConditionCode[] = {
+    0x94, 0x21, 0xff, 0xf0, 0x7d, 0x80, 0x00, 0x26, 0x91, 0x81, 0x00, 0x08,
+    0x2d, 0x03, 0x00, 0x00, 0x38, 0x60, 0x00, 0x01, 0x41, 0x89, 0x00, 0x08,
+    0x38, 0x60, 0x00, 0x02, 0x81, 0x81, 0x00, 0x08, 0x7d, 0x82, 0x01, 0x20,
+    0x38, 0x21, 0x00, 0x10, 0x4e, 0x80, 0x00, 0x20, 0x7c, 0x08, 0x02, 0xa6,
+    0x94, 0x21, 0xff, 0xf0, 0x90, 0x01, 0x00, 0x14, 0x7d, 0x80, 0x00, 0x26,
+    0x91, 0x81, 0x00, 0x08, 0x38, 0x61, 0x00, 0x08, 0x48, 0x00, 0x00, 0x15,
+    0x80, 0x01, 0x00, 0x14, 0x38, 0x21, 0x00, 0x10, 0x7c, 0x08, 0x03, 0xa6,
+    0x4e, 0x80, 0x00, 0x20, 0x4e, 0x80, 0x00, 0x20,
+};
+
+TEST(FastPowerPC, LeavesOutASaveOfTheConditionRegister) {
+  BinaryImage Image;
+  Image.Arch = Arch::PPC32;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = SaveText;
+  Image.Entry = SaveText;
+  fasttest::mapBytes(Image, ".text", SaveText,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SaveConditionCode),
+                     std::end(SaveConditionCode));
+  const std::string Text =
+      fasttest::decompile(Image, {{SaveText, "savecr"},
+                                  {SaveText + 0x2c, "keepcr"},
+                                  {SaveText + 0x58, "ext"}});
+  EXPECT_NE(Text.find("3 functions, 0 left out"), std::string::npos) << Text;
+  // The bits mfcr gathers, stored where only their restore reads them, are
+  // a save as a register's incoming value stored so is.
+  const std::string Saved = functionText(Text, "savecr");
+  EXPECT_EQ(Saved.find("cr0_lt"), std::string::npos) << Text;
+  EXPECT_EQ(Saved.find("local_"), std::string::npos) << Text;
+  EXPECT_NE(Saved.find("uint8_t u1 = (int32_t)r3 > 0;"), std::string::npos)
+      << Text;
+  // A slot whose own address is a value may be read where the text does
+  // not show: its store stays.
+  const std::string Kept = functionText(Text, "keepcr");
+  EXPECT_NE(Kept.find("local_8 = u7 | (cr7_gt & 1) << 2 | (cr7_eq & 1) << 1 | "
+                      "cr7_so & 1;"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Kept.find("return &local_8;"), std::string::npos) << Text;
+}
+
 TEST(FastPowerPC, ReadsAFloatingArgumentOf32BitCode) {
   const std::string Function = functionText(decompile32(), "stores_double");
   EXPECT_NE(Function.find("stores_double(uint32_t r3, uint64_t f1)"),
