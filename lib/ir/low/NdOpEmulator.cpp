@@ -491,8 +491,11 @@ void NdOpEmulator::writeOutputBytes(const NdVar &Output,
         std::fill(Existing->second.begin() + Value.size(),
                   Existing->second.begin() + Output.Size, 0);
       uint64_t Low = 0;
-      std::memcpy(&Low, Existing->second.data(),
-                  std::min(Existing->second.size(), sizeof(Low)));
+      // Wide register writes replace a full scalar word in the mirror.
+      if (Existing->second.size() >= sizeof(Low))
+        std::memcpy(&Low, Existing->second.data(), sizeof(Low));
+      else
+        std::memcpy(&Low, Existing->second.data(), Existing->second.size());
       Registers[Output.Offset] = Low;
       return;
     }
@@ -700,29 +703,10 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
        Op.Output.Offset == x86reg::FPU_CW ||
        Op.Output.Offset == x86reg::FPU_SW))
     return false;
-  if (Op.Opcode == NdOp::INTRINSIC) {
-    // These register-only executors validate their operands and memory tags.
-    if (Op.NumInputs && Op.Inputs[0].isConst()) {
-      const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
-      if (const auto *Read = riscv::counterRead(Id))
-        return executeRISCVCounter(Op, *Read);
-      if (Id == Intrinsic::RISCVHPMRead)
-        return executeRISCVHPMCounter(Op);
-      switch (Id) {
-#define NEVERD_RISCV_MACHINE_READ(Name, Value, Text)                           \
-  case Intrinsic::Name:                                                        \
-    return executeRISCVMachineCSR<Intrinsic::Name>(Op);
-#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
-      default:
-        break;
-      }
-      if (const auto Form = ppc::vmxBinaryForm(Id))
-        return executePowerPCVMX(Op, *Form);
-    }
-    if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
-      return false;
-  } else if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-             !MIPSReservationGranule && UnknownBits.empty()) {
+  if (Op.Opcode == NdOp::INTRINSIC)
+    return stepIntrinsic(Op, Following, Alignment, CPAChecks);
+  if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+      !MIPSReservationGranule && UnknownBits.empty()) {
     // Ordinary scalar operations can bypass the architectural-state frame.
     switch (Op.Opcode) {
 #include "NdOpEmulatorScalarCases.inc"
@@ -730,9 +714,33 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
       break;
     }
   }
-  // Callers can construct LowOps directly. Reject unknown address spaces
-  // before handing the remaining operations to the stateful path.
-  if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
+  return stepWithState(Op, Following, Alignment, CPAChecks);
+}
+
+// Keep the target-specific intrinsic tables out of the ordinary scalar path.
+LLVM_ATTRIBUTE_NOINLINE bool
+NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
+                            OrderedAlignment Alignment,
+                            std::optional<AArch64ScalarCPAControl> CPAChecks) {
+  // These register-only executors validate their operands and memory tags.
+  if (Op.NumInputs && Op.Inputs[0].isConst()) {
+    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (const auto *Read = riscv::counterRead(Id))
+      return executeRISCVCounter(Op, *Read);
+    if (Id == Intrinsic::RISCVHPMRead)
+      return executeRISCVHPMCounter(Op);
+    switch (Id) {
+#define NEVERD_RISCV_MACHINE_READ(Name, Value, Text)                           \
+  case Intrinsic::Name:                                                        \
+    return executeRISCVMachineCSR<Intrinsic::Name>(Op);
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+    default:
+      break;
+    }
+    if (const auto Form = ppc::vmxBinaryForm(Id))
+      return executePowerPCVMX(Op, *Form);
+  }
+  if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
     return false;
   return stepWithState(Op, Following, Alignment, CPAChecks);
 }
@@ -741,6 +749,9 @@ bool NdOpEmulator::stepWithState(
     const LowOp &Op, llvm::ArrayRef<LowOp> Following,
     OrderedAlignment Alignment,
     std::optional<AArch64ScalarCPAControl> CPAChecks) {
+  // Callers can construct LowOps with an unknown address space directly.
+  if (!isKnownMemoryAddressSpace(Op.MemoryAddressSpace))
+    return false;
   if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs && Op.Inputs[0].isConst()) {
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
     if (const auto D = ppc::fixedPoint(Id))

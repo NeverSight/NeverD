@@ -476,6 +476,9 @@ private:
   stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
            OrderedAlignment Alignment = OrderedAlignment::Natural,
            std::optional<AArch64ScalarCPAControl> CPAChecks = std::nullopt);
+  bool stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
+                     OrderedAlignment Alignment,
+                     std::optional<AArch64ScalarCPAControl> CPAChecks);
   bool stepWithState(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
                      OrderedAlignment Alignment,
                      std::optional<AArch64ScalarCPAControl> CPAChecks);
