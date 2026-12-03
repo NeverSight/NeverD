@@ -352,7 +352,10 @@ against independent LLD output and runs the program with lazy and immediate
 binding.
 
 The same qualifier updates a versioned library in both modes and runs the
-same consumer against each result. An alternate library provides the
+same consumer against each result. The consumer starts a second glibc thread
+and checks that local, exported and imported TLS retain independent values.
+Its library uses both general-dynamic and initial-exec TLS from another
+versioned library. An alternate library provides the
 function under a different version. The relink command preserves the
 previous output on that error, and glibc reports the missing version when
 given the alternate library directly.
