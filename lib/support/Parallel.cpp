@@ -19,7 +19,7 @@
 
 #include <stdexcept>
 
-#if defined(__linux__) && defined(__GLIBC__)
+#if defined(__linux__)
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -74,24 +74,24 @@ bool hasSpareWorkerStack() {
     return false;
   Base = reinterpret_cast<uintptr_t>(Info.AllocationBase);
 #elif defined(__APPLE__)
+  const auto Thread = pthread_self();
+  const auto Size = pthread_get_stacksize_np(Thread);
+  if (Size < kDecompilerCallerStackHeadroom)
+    return false;
   const auto High =
-      reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(pthread_self()));
-  const auto Size = pthread_get_stacksize_np(pthread_self());
+      reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(Thread));
   if (High < Size)
     return false;
   Base = High - Size;
 #elif defined(__linux__)
-#if defined(__GLIBC__)
-  // glibc reads /proc/self/maps to discover the initial thread's stack.
-  // Its current soft limit can already rule out lending that stack. Other
-  // pthreads have independent reservations, even with a small process limit.
+  // Discovering the initial stack can require reading /proc/self/maps (glibc)
+  // or probing mapped pages (musl). Only that thread uses the process limit.
   if (::syscall(SYS_gettid) == ::getpid()) {
     struct rlimit Limit;
     if (::getrlimit(RLIMIT_STACK, &Limit) == 0 &&
         Limit.rlim_cur < kDecompilerCallerStackHeadroom)
       return false;
   }
-#endif
   pthread_attr_t Attr;
   if (pthread_getattr_np(pthread_self(), &Attr) != 0)
     return false;
@@ -121,24 +121,25 @@ struct TaskScope {
 void runTaskWorkers(unsigned Count, void (*Body)(void *), void *Context) {
   if (!Count)
     return;
-  if (InPipelineTask) {
-    // The outer callback may retain a large frame. Drain nested work on a
-    // fresh native stack without waiting for occupied TBB workers.
-    const auto Caller = std::this_thread::get_id();
-    auto Nested = [&] {
-      if (std::this_thread::get_id() == Caller || !hasWorkerStack())
-        throw std::runtime_error("cannot allocate a fresh nested worker stack");
-      TaskScope Scope;
-      Body(Context);
-    };
-    runWithLargeStackThreads(1, Nested);
-    return;
-  }
-  const bool ReuseCaller = hasSpareWorkerStack();
+  const bool ReuseCaller = !InPipelineTask && hasSpareWorkerStack();
   if (Count == 1 && ReuseCaller) {
     // A serial outer loop occupies no pool worker. Its independent inner
     // batches can use the scheduler, which checks their remaining headroom.
     Body(Context);
+    return;
+  }
+  if (InPipelineTask || Count == 1) {
+    // A single worker can drain the queue directly on the requested stack.
+    // Nested work needs a fresh stack even when the outer callback has one.
+    const auto Caller = std::this_thread::get_id();
+    auto Run = [&] {
+      if (std::this_thread::get_id() == Caller || !hasWorkerStack())
+        throw std::runtime_error(
+            "cannot allocate a fresh pipeline worker stack");
+      TaskScope Scope;
+      Body(Context);
+    };
+    runWithLargeStackThreads(1, Run);
     return;
   }
   // Keep workers available between synchronous pipeline phases.
