@@ -140,6 +140,19 @@ TEST(MedConstantPropagation,
       }
 }
 
+TEST(MedConstantPropagation, LoopPhiCanSupplyTheOnlyLiteral) {
+  const auto Seed = MedVar::makeConst(
+      0x123000, 8, ConstantAddressProvenance::DataAddress, 0x120000);
+  for (bool HasLiteral : {false, true}) {
+    auto Func = loop(Seed);
+    block(Func, 0).Ops.clear();
+    block(Func, 1).Phis.front().Args.front().second =
+        HasLiteral ? Seed : variable(9);
+    EXPECT_EQ(propagateInvariantConstants(Func), HasLiteral);
+    EXPECT_EQ(result(Func), HasLiteral ? Seed : variable(2));
+  }
+}
+
 TEST(MedConstantPropagation, UnknownAndUnseededArmsInvalidateProvisionalFacts) {
   for (bool ReverseBlocks : {false, true}) {
     auto Func = loop(MedVar::makeConst(73, 8));
