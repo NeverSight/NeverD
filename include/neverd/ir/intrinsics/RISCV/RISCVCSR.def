@@ -15,14 +15,45 @@ NEVERD_RISCV_MACHINE_READ(RISCVMachineCSRRead, 18063,
 #undef NEVERD_RISCV_MACHINE_READ
 #endif
 
+#if defined(NEVERD_RISCV_MISA_REGISTER) || defined(NEVERD_RISCV_MACHINE_CSR)
+#ifndef NEVERD_RISCV_MISA_REGISTER
+#define NEVERD_RISCV_MISA_REGISTER(Value, Name)                                \
+  NEVERD_RISCV_MACHINE_CSR(Value, Name, false, RISCVMachineCSRRead)
+#endif
+NEVERD_RISCV_MISA_REGISTER(0x301, misa)
+#undef NEVERD_RISCV_MISA_REGISTER
+#endif
+
 #ifdef NEVERD_RISCV_MACHINE_CSR
-NEVERD_RISCV_MACHINE_CSR(0x301, misa, false, RISCVMachineCSRRead)
 NEVERD_RISCV_MACHINE_CSR(0xf11, mvendorid, true, RISCVMachineIDRead)
 NEVERD_RISCV_MACHINE_CSR(0xf12, marchid, false, RISCVMachineIDRead)
 NEVERD_RISCV_MACHINE_CSR(0xf13, mimpid, false, RISCVMachineIDRead)
 NEVERD_RISCV_MACHINE_CSR(0xf14, mhartid, false, RISCVMachineIDRead)
 NEVERD_RISCV_MACHINE_CSR(0xf15, mconfigptr, false, RISCVMachineIDRead)
 #undef NEVERD_RISCV_MACHINE_CSR
+#endif
+
+// A CSRRW with rd=x0 has a different read contract even when a result dies.
+#ifdef NEVERD_RISCV_MISA_UPDATE
+NEVERD_RISCV_MISA_UPDATE(RISCVWriteMISA, 18067, write, csrrw)
+NEVERD_RISCV_MISA_UPDATE(RISCVSwapMISA, 18068, swap, csrrw)
+NEVERD_RISCV_MISA_UPDATE(RISCVSetMISA, 18069, set, csrrs)
+NEVERD_RISCV_MISA_UPDATE(RISCVClearMISA, 18070, clear, csrrc)
+#undef NEVERD_RISCV_MISA_UPDATE
+#endif
+
+// MISA extension bits with private LowIR state and the size of the FP file.
+#ifdef NEVERD_RISCV_MISA_STATE
+NEVERD_RISCV_MISA_STATE(1u << ('A' - 'A'), 1u << ('D' - 'A'), 1u << ('F' - 'A'),
+                        32)
+#undef NEVERD_RISCV_MISA_STATE
+#endif
+
+#ifdef NEVERD_RISCV_MISA_ASM
+// C.NOP occupies the extra halfword only at an original halfword-offset site.
+NEVERD_RISCV_MISA_ASM(".p2align 2", ".2byte 0x0001", "zero", "=r,0,~{memory}",
+                      "r,~{memory}")
+#undef NEVERD_RISCV_MISA_ASM
 #endif
 
 #ifdef NEVERD_RISCV_CSR_ASM

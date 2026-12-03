@@ -55,6 +55,8 @@ VMX_TYPES = {
     "vmaxsh": ("short", 2, "__builtin_elementwise_max(a, b)", signed_lanes(max, 16)),
     "vmaxsw": ("int", 4, "__builtin_elementwise_max(a, b)", signed_lanes(max, 32)),
     "vaddubs": ("unsigned char", 1, None, lambda a, b: min(255, a + b)),
+    "vadduhs": ("unsigned short", 2, None, lambda a, b: min(0xffff, a + b)),
+    "vadduws": ("unsigned int", 4, None, lambda a, b: min(0xffffffff, a + b)),
     "vaddubm": ("unsigned char", 1, "a + b", operator.add),
     "vadduhm": ("unsigned short", 2, "a + b", operator.add),
     "vadduwm": ("unsigned int", 4, "a + b", operator.add),
@@ -155,21 +157,26 @@ def check_vector(binary, profile, lane_bytes, mixed, op, saturation=False, disca
             cpu.reg_write(ppc_const.UC_PPC_REG_2, toc)
     cases = vector_cases(lane_bytes, order, mixed, op)
     if saturation:
-        # Exercise exactly 255 and a single overflowing lane at either end
-        # with all four combinations of the old SAT and NJ bits.
+        # Isolate one overflowing lane at either end, or sum to exactly MAX.
+        lanes = 16 // lane_bytes
+        maximum = (1 << (8 * lane_bytes)) - 1
+        def pack(values):
+            return b"".join(v.to_bytes(lane_bytes, order) for v in values)
         edges = []
-        for overflowing in (None, 0, 15):
-            left, right = bytes([127] * 16), bytearray([128] * 16)
+        for overflowing in (None, 0, lanes - 1):
+            left, right = [maximum // 2] * lanes, [maximum // 2 + 1] * lanes
             if overflowing is not None:
                 right[overflowing] += 1
-            edges.extend([(left + right, bytes([255] * 16))] * 4)
+            edges.extend([(pack(left + right), bytes([255] * 16))] * 4)
         cases = itertools.chain(edges, cases)
     for block, (inputs, expect) in enumerate(cases):
         if saturation:
             left, right = inputs[:16], inputs[16:]
             old = (block & 1) | (((block >> 1) & 1) << 16)
             inputs += old.to_bytes(4, order) * 4
-            status = old | any(a + b > 255 for a, b in zip(left, right))
+            status = old | any(int.from_bytes(left[i:i+lane_bytes], order) +
+                               int.from_bytes(right[i:i+lane_bytes], order) > maximum
+                               for i in range(0, 16, lane_bytes))
             if discard:
                 expect = bytes(a | b for a, b in zip(left, right))
             expect += status.to_bytes(16, order)
@@ -326,9 +333,9 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
             "  __builtin_unreachable();\n}\n")
     else:
         mixed = name in ("mixed", "mixed-sub")
-        discard = name == "vaddubs-discard"
-        first = {"mixed": "vadduhm", "mixed-sub": "vsubuhm", "vaddubs-discard": "vaddubs"}.get(name, name)
-        saturation = first == "vaddubs"
+        discard = name.endswith("-discard")
+        first = {"mixed": "vadduhm", "mixed-sub": "vsubuhm"}.get(name, name.removesuffix("-discard"))
+        saturation = first in ("vaddubs", "vadduhs", "vadduws")
         scalar, lane_bytes, expression, op = VMX_TYPES[first]
         types = f"typedef {scalar} Vec __attribute__((vector_size(16)));\n"
         params, values = "Vec a, Vec b", "in[0], in[1]"
@@ -342,7 +349,7 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
         # the requested VMX opcode and keep the compiler's ordinary vector ABI.
         if saturation:
             returned = "a | b" if discard else "result"
-            body = ('Vec result; __asm__ volatile ("vaddubs %0,%1,%2" : "=v"(result) '
+            body = (f'Vec result; __asm__ volatile ("{first} %0,%1,%2" : "=v"(result) '
                     f': "v"(a), "v"(b) : "vscr"); return {returned};')
         elif expression is None:
             body = f'Vec result; __asm__ ("{first} %0,%1,%2" : "=v"(result) : "v"(a), "v"(b)); return result;'
@@ -448,7 +455,7 @@ def main():
             else:
                 abis = (False, True) if args.elfv1_ld and profile.startswith("powerpc64") else (False,)
                 for elfv1 in abis:
-                    for name in (*VMX_TYPES, "mixed", "mixed-sub", "vaddubs-discard"):
+                    for name in (*VMX_TYPES, "mixed", "mixed-sub", "vaddubs-discard", "vadduhs-discard", "vadduws-discard"):
                         check_profile(args, work, profile, name, words, elfv1)
                     check_profile(args, work, profile, "vaddubm", words, elfv1, unused_vector=True)
 

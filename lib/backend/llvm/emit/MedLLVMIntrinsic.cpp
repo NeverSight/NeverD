@@ -157,8 +157,9 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
         return refuseUnhandled();
       // A dead vector destination still updates the sticky VSCR[SAT] bit.
       auto *Type = llvm::FunctionType::get(Lanes, {Lanes, Lanes}, false);
-      auto *Asm = llvm::InlineAsm::get(Type, ppc::PPCVaddubsAsm.LLVM,
-                                       ppc::PPCVaddubsAsm.Constraints, true);
+      const auto *Native = ppc::vmxStatusAssembly(IC);
+      auto *Asm =
+          llvm::InlineAsm::get(Type, Native->LLVM, Native->Constraints, true);
       Result = Builder.CreateCall(Asm, {Left, Right});
       break;
     }
@@ -269,6 +270,26 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
             {llvm::ConstantAsMetadata::get(Builder.getInt32(unsigned(IC))),
              llvm::ConstantAsMetadata::get(Builder.getInt32(Selector))}));
     return Builder.CreateBitCast(Call, Builder.getIntNTy(Op.Output.Size * 8));
+  }
+  if (riscv::isMISAUpdate(IC)) {
+    const auto &Asm = *riscv::misaAssembly(IC);
+    const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;
+    if (PortableBody || !isRISCV(TargetArch) || Op.NumInputs != 3 ||
+        Op.Inputs[1].Size != Bytes || !Op.Inputs[2].isConst() ||
+        Op.Inputs[2].Size != 1 ||
+        !riscv::validMISAOffset(Op.Inputs[2].ConstVal) ||
+        Op.Output.Size != (Asm.readsOld() ? Bytes : 0))
+      return refuseUnhandled();
+    auto *Word = Builder.getIntNTy(Bytes * 8);
+    llvm::Type *Result =
+        Asm.readsOld() ? static_cast<llvm::Type *>(Word) : Builder.getVoidTy();
+    auto *FT = llvm::FunctionType::get(Result, {Word}, false);
+    auto *Input = getVar(Op.Inputs[1], Builder);
+    if (Input->getType()->isPointerTy())
+      Input = Builder.CreatePtrToInt(Input, Word);
+    auto *Native = llvm::InlineAsm::get(
+        FT, Asm.text(Op.Inputs[2].ConstVal, true), Asm.constraints(), true);
+    return Builder.CreateCall(Native, {Input});
   }
   if (IC == I::RISCVHPMRead || riscv::isMachineCSRRead(IC)) {
     const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;

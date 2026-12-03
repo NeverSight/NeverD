@@ -1421,6 +1421,8 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
           Check(ID.Word | Form, C.Zicsr || C.Zicntr || C.Zihpm);
           Check(ID.Discard | Form, C.Zicsr || C.Zicntr || C.Zihpm);
         }
+      for (const auto &Update : cycle_fixture::MISAUpdates)
+        Check(Update.Word, C.Zicsr || C.Zicntr || C.Zihpm);
       for (uint32_t Word : cycle_fixture::Other)
         Check(Word, false);
       Check(zicond_fixture::Eqz, C.Zicond);

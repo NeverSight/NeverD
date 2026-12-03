@@ -63,6 +63,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
+#include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/c/FloatingPointContract.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
@@ -588,6 +589,10 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   collectLabelTables(Mod);
   collectImageDataUses(Mod);
   writeIncludes(Mod);
+  const bool WritesMISA =
+      isRISCV(Opts.TheArch) && Mod.getModuleFlag(riscv::MISAModuleFlag);
+  if (WritesMISA)
+    OS << riscv::MISACBegin;
   const auto HeaderTag = [this](llvm::StringRef Name) -> const char * {
     const auto It = HeaderCallRecordTags.find(Name.str());
     return It == HeaderCallRecordTags.end() ? nullptr : It->second.c_str();
@@ -635,6 +640,8 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
       (spellsInt128Keyword(Records) || spellsInt128Keyword(Rest)))
     OS << "#define __int128 _BitInt(128)\n\n";
   OS << Records << Rest;
+  if (WritesMISA)
+    OS << riscv::MISACEnd;
   if (isMIPS(Opts.TheArch) &&
       (mips::modulePreservesDSPControl(Mod, Img ? Img : Opts.Image,
                                        Opts.TheArch) ||

@@ -23,6 +23,7 @@
 #define NEVERD_IR_LOW_NDOP_EMULATOR_H
 
 #include "neverd/ir/X86/X86LegacySegments.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 #include "neverd/ir/low/LowIR.h"
 #include "neverd/ir/low/MIPS/MIPSSystemContext.h"
@@ -131,6 +132,13 @@ public:
     RISCVMachineCSRReader = std::move(Read);
     MachineIDsOnly = false;
   }
+  /// Seed an accessible hart's misa. Legalize proposes its WARL configuration
+  /// without committing it, or returns nullopt for a denied write. The emulator
+  /// checks the following PC before committing. A seeded value also serves
+  /// reads, until a reset, unknown call, or replacement machine CSR reader.
+  using MISALegalizer = std::function<std::optional<riscv::MISAValue>(
+      riscv::MISAValue Old, uint64_t Requested)>;
+  void setRISCVMISA(riscv::MISAValue Initial, MISALegalizer Legalize);
   void setRISCVCycleReader(std::function<std::optional<uint64_t>()> Read) {
     setRISCVCounterReader(riscv::Counter::Cycle, std::move(Read));
   }
@@ -357,6 +365,7 @@ private:
   bool executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form);
   bool executeIntegerMemory(const LowOp &Op, Intrinsic Id);
   void forgetReservations();
+  void forgetRISCVMISA();
   std::optional<uint32_t> MIPSReservationGranule;
   bool MIPSReservationKnown = false;
   struct MIPSLinkedAccess {
@@ -386,7 +395,19 @@ private:
   std::optional<uint8_t> RISCVFCSR;
   std::optional<bool> PowerPCVSCRSat;
   bool MachineIDsOnly = true;
-  std::function<std::optional<uint64_t>(unsigned)> RISCVMachineCSRReader;
+  using MachineCSRReader = std::function<std::optional<uint64_t>(unsigned)>;
+  MachineCSRReader RISCVMachineCSRReader;
+
+  // A writable hart is itself a CSR reader. Only configuring one gives an
+  // emulator this additional state; ordinary reads use their original callback.
+  struct ConfiguredMISA {
+    riscv::MISAValue Value;
+    MISALegalizer Legalize;
+    MachineCSRReader Fallback;
+    bool FallbackIDsOnly;
+
+    std::optional<uint64_t> operator()(unsigned CSR) const;
+  };
 
   std::optional<uint64_t> findScalarOperand(const NdVar &Op) const {
     auto Truncate = [&](uint64_t Value) {
@@ -455,6 +476,9 @@ private:
   stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
            OrderedAlignment Alignment = OrderedAlignment::Natural,
            std::optional<AArch64ScalarCPAControl> CPAChecks = std::nullopt);
+  bool stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
+                     OrderedAlignment Alignment,
+                     std::optional<AArch64ScalarCPAControl> CPAChecks);
   bool stepWithState(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
                      OrderedAlignment Alignment,
                      std::optional<AArch64ScalarCPAControl> CPAChecks);
@@ -471,6 +495,7 @@ private:
   bool executeBool(const LowOp &Op);
   bool executeMisc(const LowOp &Op);
   bool executeRISCVCounter(const LowOp &Op, const riscv::CounterRead &Read);
+  bool executeMISAUpdate(const LowOp &Op, Intrinsic Id);
   bool executeRISCVHPMCounter(const LowOp &Op);
   template <Intrinsic Read>
   LLVM_LIBRARY_VISIBILITY bool executeRISCVMachineCSR(const LowOp &Op);
