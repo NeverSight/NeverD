@@ -383,6 +383,11 @@ NEVERD_API int neverd_call_summaries_held(neverd_session_t Sess);
 NEVERD_API const char *neverd_decompile(neverd_session_t Sess,
                                         neverd_va_t FuncEntry);
 
+/// C for inspecting the loaded image. Mapped data of unknown extent retains
+/// its original address. Free with neverd_free_string.
+NEVERD_API const char *neverd_decompile_image_view(neverd_session_t Sess,
+                                                   neverd_va_t FuncEntry);
+
 /// Complete ordinary C for one original outgoing stack-word observation.
 /// Use "v6" for direct-mapped RAM or "v6-window" for saved stack bytes.
 /// The state-aware definition has the suffix _from_precall_v6. An entry with

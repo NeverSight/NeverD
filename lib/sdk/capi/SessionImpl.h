@@ -390,6 +390,7 @@ struct Session {
   enum class SourceRoute : uint8_t {
     HighC,
     PlainC,
+    ImageViewC,
     LLVMC,
     LLVMCNoOpt,
     Cpp,
