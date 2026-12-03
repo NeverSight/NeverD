@@ -111,7 +111,7 @@ def measure(products, clients, drivers, libraries=None, smoke=False):
                     times = {}
                     for cell in order:
                         reader, driver = CELLS[cell]
-                        producer = "candidate" if cohort == "matching" and reader == "eager" else "r25"
+                        producer = "candidate" if cohort == "matching" and driver == "candidate" else "r25"
                         directory, args, dest, expected = refs[producer][tag, mode, size][driver]
                         slot = slots[rotation.index(cell)]
                         select_directory(slot)
