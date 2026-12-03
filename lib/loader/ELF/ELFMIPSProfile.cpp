@@ -139,8 +139,10 @@ readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
   Profile.HasMicroMIPS = Flags & EF_MIPS_MICROMIPS;
   Profile.HasMIPS16 = Flags & EF_MIPS_ARCH_ASE_M16;
   const bool Compressed = Profile.HasMicroMIPS || Profile.HasMIPS16;
-  if (R1 && (Compressed || (Flags & EF_MIPS_NAN2008)))
-    return profileError("Release 1 requires classic encoding and legacy NaNs");
+  if (R1 && (Profile.HasMicroMIPS || (WideO32 && Profile.HasMIPS16) ||
+             (Flags & EF_MIPS_NAN2008)))
+    return profileError(
+        "Release 1 requires legacy NaNs and classic or MIPS32 MIPS16 encoding");
   if (R1 && !WideISA && (Flags & EF_MIPS_FP64))
     return profileError("MIPS32 Release 1 requires 32-bit floating registers");
   if (R6 && Profile.HasMIPS16)
@@ -315,8 +317,9 @@ readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
     if (llvm::support::endian::read16<ELFT::Endianness>(Bytes.data()) != 0)
       return profileError("unsupported .MIPS.abiflags version");
     const uint32_t ASE = Read32(12);
-    if (R1 && (ASE || (!WideISA && (Bytes[5] > 1 || Bytes[7] == 4 ||
-                                    Bytes[7] == 6 || Bytes[7] == 7))))
+    if (R1 && ((ASE & ~uint32_t(llvm::Mips::AFL_ASE_MIPS16)) ||
+               (!WideISA && (Bytes[5] > 1 || Bytes[7] == 4 || Bytes[7] == 6 ||
+                             Bytes[7] == 7))))
       return profileError(
           "unsupported Release 1 extension or FP register width");
     if (Historical && ASE)

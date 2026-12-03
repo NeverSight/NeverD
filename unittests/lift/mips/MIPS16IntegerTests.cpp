@@ -100,6 +100,37 @@ TEST_P(MIPS16Integer, DivisionCapturesEveryCompactRegisterPair) {
           }
 }
 
+TEST_P(MIPS16Integer, ReleaseOneDecodesAndLiftsCompactImmediates) {
+  BinaryImage Image;
+  Image.Arch = GetParam();
+  Image.Bits = Bitness::Bits32;
+  Image.Mode = InstructionMode::MIPS16;
+  Image.MIPS.emplace();
+  Image.MIPS->ISARevision = 1;
+  Image.MIPS->HasMIPS16 = true;
+
+  Decoder D;
+  ASSERT_TRUE(D.init(Image));
+  for (auto Decode : {&Decoder::decodeOne, &Decoder::decodeOneLight,
+                      &Decoder::decodeOneForLift}) {
+    const auto Code = bytes(0x6a81, 0, 2, GetParam()); // li $v0, 129
+    DecodedInsn I;
+    ASSERT_EQ((D.*Decode)(Code.data(), Code.size(), 0x10002, I), 2);
+    EXPECT_EQ((D.*Decode)(Code.data(), 1, 0x10002, I), 0);
+  }
+  const auto Code = bytes(0xf010, 0x6a00, 4, GetParam()); // li $v0, 0x8000
+  DecodedInsn I;
+  ASSERT_EQ(D.decodeOneForLift(Code.data(), Code.size(), 0x10002, I), 4);
+  std::vector<LowOp> Ops;
+  D.liftToLow(I, Ops);
+  NdOpEmulator E(Image);
+  E.setStrictMode(true);
+  for (const LowOp &Op : Ops)
+    ASSERT_TRUE(E.step(Op));
+  EXPECT_EQ(E.getRegister(mipsreg::r(2)), 0x8000u);
+  EXPECT_FALSE(E.skips().any());
+}
+
 TEST_P(MIPS16Integer, LiteralFieldsAndTruncationsHaveIndependentExpectations) {
   Decoder Decode;
   ASSERT_TRUE(Decode.init(GetParam(), InstructionMode::MIPS16));
