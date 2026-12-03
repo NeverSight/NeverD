@@ -13,6 +13,7 @@
 #ifndef NEVERD_LIB_LIFT_INTEGERLIFTSTATE_H
 #define NEVERD_LIB_LIFT_INTEGERLIFTSTATE_H
 
+#include "neverd/Common.h"
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/LiftCommon.h"
 
@@ -56,12 +57,21 @@ struct IntegerLiftState : LiftStateBase {
     return Out;
   }
   NdVar rotate(NdVar V, NdVar Shift, bool Right = false) {
-    NdVar Mask = NdVar::scalar(V.Size * 8 - 1, V.Size);
-    NdVar Count = op(NdOp::INT_AND, Shift, Mask);
-    // Both shift counts must be in range, including when Count is zero.
-    NdVar Inverse =
-        op(NdOp::INT_AND, op(NdOp::INT_SUB, NdVar::scalar(0, V.Size), Count),
-           Mask);
+    const unsigned Bits = V.Size * kBitsPerByte;
+    const NdVar Mask = NdVar::scalar(Bits - 1, V.Size);
+    NdVar Count, Inverse;
+    if (Shift.isConst()) {
+      const unsigned Amount = Shift.Offset & Mask.Offset;
+      if (Amount == 0)
+        return V;
+      Count = NdVar::scalar(Amount, V.Size);
+      Inverse = NdVar::scalar(Bits - Amount, V.Size);
+    } else {
+      Count = op(NdOp::INT_AND, Shift, Mask);
+      // Keep the inverse shift in range even when the register count is zero.
+      Inverse = op(NdOp::INT_AND,
+                   op(NdOp::INT_SUB, NdVar::scalar(0, V.Size), Count), Mask);
+    }
     return op(NdOp::INT_OR, op(NdOp::INT_LEFT, V, Right ? Inverse : Count),
               op(NdOp::INT_RIGHT, V, Right ? Count : Inverse));
   }
