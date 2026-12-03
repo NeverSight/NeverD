@@ -353,13 +353,16 @@ registerMemoryReads(const llvm::json::Value &Value, bool AtInstruction) {
         if (!Text)
           return invalid(Name);
         if (*Text == "sp")
-          Read.Register = 31;
+          Read.Register = unsigned(AArch64Register::SP);
+        else if (*Text == "tpidr_el0")
+          Read.Register = unsigned(AArch64Register::TPIDR_EL0);
         else {
           auto Index = *Text;
           if (!Index.consume_front("x") || Index.empty() ||
               Index.find_first_not_of("0123456789") != llvm::StringRef::npos ||
               (Index.size() > 1 && Index.front() == '0') ||
-              Index.getAsInteger(10, Read.Register) || Read.Register > 30)
+              Index.getAsInteger(10, Read.Register) ||
+              Read.Register > unsigned(AArch64Register::X30))
             return invalid(Name);
         }
       } else if (Name == field::ObservationOffset) {

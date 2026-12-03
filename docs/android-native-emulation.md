@@ -159,8 +159,10 @@ point. An unreadable range fails before executing that watched instruction.
 
 `read_register_memory` adds bounded reads from pointers that change during
 execution, for example `[{"register":"x1","offset":-8,"size":32}]`.
-The register is exactly `x0`–`x30` or `sp`; `offset` is an optional signed
-64-bit JSON integer, defaulting to zero. `size` is a positive byte count.
+The register is one of `x0`–`x30`, `sp` or `tpidr_el0`.
+Use `tpidr_el0` to read thread-local storage relative to the current guest
+thread pointer at that instruction or at the final stop. `offset` is an optional
+signed 64-bit JSON integer that defaults to zero. `size` is a positive byte count.
 Each address is resolved from that record's stopped register state, with
 checked addition/subtraction and range bounds. The complete range must be
 readable then; no entry mapping, null-pointer fallback or partial read is

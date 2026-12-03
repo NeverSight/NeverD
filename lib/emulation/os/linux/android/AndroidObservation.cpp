@@ -18,6 +18,11 @@
 
 namespace neverd::emulation::android_model {
 namespace {
+bool isMemoryBaseRegister(uint32_t Register) {
+  return Register <= unsigned(AArch64Register::SP) ||
+         Register == unsigned(AArch64Register::TPIDR_EL0);
+}
+
 std::optional<uint64_t> registerAddress(uint64_t Base, int64_t Offset) {
   const uint64_t Magnitude =
       Offset < 0 ? 0 - uint64_t(Offset) : uint64_t(Offset);
@@ -61,7 +66,8 @@ finalMemorySnapshotBytes(const AndroidNativeOptions &Options,
                  Options.ObserveMemoryOnFailure || Options.ObserveMemoryAtStop))
       return failure(diagnostic::SnapshotLimits);
   for (const auto &Read : Options.ReadRegisterMemory)
-    if (Read.PC || Read.Register > 31 || !Reserve(Read.Size, true))
+    if (Read.PC || !isMemoryBaseRegister(Read.Register) ||
+        !Reserve(Read.Size, true))
       return failure(diagnostic::SnapshotLimits);
   return Available - Remaining;
 }
@@ -79,11 +85,7 @@ void captureStoppedMemory(ExecutionBackend &CPU,
     for (const auto &Read : Options.ReadMemory)
       Capture(Read.Address, Read.Size);
   for (const auto &Read : Options.ReadRegisterMemory) {
-    const auto Reg =
-        Read.Register == 31
-            ? CPURegister::AArch64SP
-            : CPURegister(unsigned(CPURegister::AArch64X0) + Read.Register);
-    auto Base = CPU.readRegister(Reg);
+    auto Base = CPU.readRegister(cpuRegister(AArch64Register(Read.Register)));
     auto Address =
         Base ? registerAddress((*Base)[0], Read.Offset) : std::nullopt;
     if (Address) {
@@ -113,7 +115,7 @@ validateExecutionObservation(const NativeExecutionObservationOptions &Options) {
     if (!Read.Size || Read.Address > UINT64_MAX - Read.Size)
       return failure(diagnostic::SnapshotLimits);
   for (const auto &Read : Options.ReadRegisterMemory)
-    if (!Read.Size || Read.Register > 31 ||
+    if (!Read.Size || !isMemoryBaseRegister(Read.Register) ||
         (Read.PC && !Unique.contains(*Read.PC)))
       return failure(diagnostic::ObservationOptions);
   return llvm::Error::success();
@@ -195,8 +197,18 @@ llvm::Expected<NativeExecutionObservation> captureExecutionObservation(
   for (const auto &Read : Options.ReadRegisterMemory) {
     if (Read.PC && *Read.PC != PC)
       continue;
-    const uint64_t Base =
-        Read.Register == 31 ? Out.SP : Out.Registers[Read.Register];
+    const auto Reg = AArch64Register(Read.Register);
+    uint64_t Base;
+    if (Read.Register < Out.Registers.size())
+      Base = Out.Registers[Read.Register];
+    else if (Reg == AArch64Register::SP)
+      Base = Out.SP;
+    else {
+      auto Value = CPU.readRegister(cpuRegister(Reg));
+      if (!Value)
+        return Value.takeError();
+      Base = (*Value)[0];
+    }
     auto Address = registerAddress(Base, Read.Offset);
     if (!Address)
       return failure(diagnostic::ObservationMemory);
