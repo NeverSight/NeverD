@@ -1,12 +1,12 @@
-name: LLVM fork n32 LTO SDK packages
+name: LLVM fork MIPS16 dynamic TLS SDK packages
 on:
   push:
-    branches: [codex/verify-mips-r25-sdk]
+    branches: [codex/verify-mips-r26-sdk]
     paths: ['.github/workflows/mips-n32-fork-sdk.yml']
 permissions:
   contents: read
 env:
-  LLVM_REVISION: a18ac53d7f062522d6667c2f6afc2236764e8c29
+  LLVM_REVISION: 57b005c9e6d71aaa757007f17d2c079dae269838
 jobs:
   build:
     name: build ${{ matrix.name }}
