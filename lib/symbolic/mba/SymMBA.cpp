@@ -2100,7 +2100,9 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     }
     return agreeOnSamples(Ctx, E, Answer, Opts.VerifySamples);
   };
-  if (Ctx.width(E) > 64 && !Budget.unlimited() && Ctx.op(E) == SymOp::Add) {
+  if (!Budget.unlimited() && Ctx.op(E) == SymOp::Add &&
+      (Ctx.width(E) > 64 ||
+       (Ctx.numOperands(E) > 3 && Carrier && Ctx.isVar(Carrier)))) {
     const auto Factored = Carrier && Ctx.isVar(Carrier)
                               ? Balanced
                               : factorShiftedMaskDifference(
@@ -2131,13 +2133,29 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                         ? Opts.MaxWork
                         : Opts.MaxWork - (Budget.used() - WorkStart);
     Inner.MaxTableBytes = ControlStorage;
-    const auto Finished = run(Ctx, Folded, Inner, Cache, Budget);
+    // If even one pass over the retained mask and word cannot fit, spend
+    // the remaining search on the carrier. Reapply the exact mask after
+    // the nested walk; a sample-only inner result cannot certify the root.
+    const bool WalkCarrier =
+        Carrier && Ctx.numOperands(E) > 3 && Ctx.op(Folded) == SymOp::And &&
+        Ctx.numOperands(Folded) == 2 && Ctx.operand(Folded, 1) == Carrier &&
+        !Budget.canConsume(2 * size_t(llvm::APInt::getNumWords(Ctx.width(E))));
+    const auto Finished =
+        run(Ctx, WalkCarrier ? Carrier : Folded, Inner, Cache, Budget);
     Result.Expr = Finished.Expr;
+    if (WalkCarrier) {
+      Result.Expr = Folded;
+      if (Finished.Changed && Finished.Evidence == MBAEvidence::Derivation) {
+        auto Refined = Ctx.mkAnd(Ctx.operand(Folded, 0), Finished.Expr);
+        if (readingScore(Ctx, Refined) <= readingScore(Ctx, Folded))
+          Result.Expr = Refined;
+      }
+    }
     Result.SizeAfter = readingCost(Ctx, Result.Expr);
     Result.Changed = Result.Expr != E;
     Result.NumAtoms = Finished.NumAtoms;
     Result.Outcome = Result.Changed ? MBAOutcome::Rewritten : Finished.Outcome;
-    Result.Evidence = Finished.Evidence == MBAEvidence::Samples
+    Result.Evidence = !WalkCarrier && Finished.Evidence == MBAEvidence::Samples
                           ? MBAEvidence::Samples
                           : MBAEvidence::Derivation;
     Result.Work = Budget.used() - WorkStart;

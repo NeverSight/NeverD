@@ -20644,10 +20644,19 @@ be shared by two unit fields. A doubled carrier masked after a left shift
 uses the same per-bit weights as a mask applied before the shift. The same derivation handles
 the difference of two masked fields. A bounded search over a free word can
 finish at this reduced form while nested carriers still receive the normal walk.
+Larger sums can redistribute overlapping fields across many positive and
+negative copies of the same word. When their weights have equal magnitude,
+the simplifier counts the signed contributions at every bit. It reads two
+consecutive limbs together and combines pairs of masks into parity and carry
+rows. Only the nonempty signed powers of two appear in the result. At a tight
+work limit, a single surviving AND can spend the remaining search on its
+carrier and retain a fully derived improvement under the same mask.
 For a wide balanced result, the checker can read both emitted expressions and
 prove equality over every bit of the carrier, including masks applied after a
 constant left shift. If this independent proof exhausts its allowance, the
-requested verification assignments still run.
+requested verification assignments still run. For many equal-magnitude weights,
+the independent checker compares separate unsigned membership counts on the
+two sides and checks every observable bit of those counts.
 For opposed masks of the same logically shifted word, disjoint fields merge
 and doubling an identical live field removes one shift bit. If the union covers
 every live bit, the unmasked shifted word supplies one copy and the intersection
@@ -20683,6 +20692,8 @@ proof queries. Enumeration records the grammar operation and its operand
 indices for each new sampled behaviour. On a target match it builds pending
 representatives in discovery order before offering the candidate. An
 unsuccessful search can discard its recipes without interning those nodes.
+Representatives of the same cost occupy a continuous range. The enumerator
+stores the start of each cost range and visits its indices in discovery order.
 For machine words, the cost bound or the remaining work can make the current
 tier the last one reachable. The search screens those candidates at one grid
 point in operand rows and checks survivors against the full grid. Neutral and

@@ -20,10 +20,10 @@ using namespace neverd::symbolic;
 namespace {
 
 llvm::APInt randomWord(unsigned Width, std::mt19937_64 &Random) {
-  llvm::APInt Result(Width, 0);
-  for (unsigned Bit = 0; Bit < Width; Bit += 64)
-    Result |= llvm::APInt(Width, Random()).shl(Bit);
-  return Result;
+  llvm::SmallVector<uint64_t, 8> Words(llvm::APInt::getNumWords(Width));
+  for (auto &Word : Words)
+    Word = Random();
+  return llvm::APInt(Width, Words);
 }
 
 SymRef partition(SymContext &C, SymRef Carrier, const llvm::APInt &Scale,
@@ -787,5 +787,117 @@ TEST(SymMBAWeightedMask, AlternatingMasksFinishBelowTheirBoundedAllowance) {
     const auto Witness = llvm::APInt::getOneBitSet(Width, Width / 2);
     EXPECT_NE(C.eval(Out.Expr, {Witness}), C.eval(Ref, {Witness}));
     EXPECT_EQ(C.eval(Out.Expr, {Witness}), C.eval(Input, {Witness}));
+  }
+}
+
+TEST(SymMBAWeightedMask, SignedMaskCountsMatchEveryInputAtEightBits) {
+  constexpr unsigned Width = 8;
+  SymContext C;
+  auto X = C.mkVar("x", Width);
+  std::mt19937_64 Random(88031);
+  for (unsigned Count : {4u, 7u, 8u, 15u, 16u, 31u}) {
+    for (unsigned Scale : {1u, 5u, 12u, 251u}) {
+      llvm::SmallVector<SymRef, 32> Terms;
+      for (unsigned I = 0; I != Count; ++I) {
+        auto Mask = C.mkConst(Width, 1 + Random() % 254);
+        auto Weight = C.mkConst(Width, I % 3 ? Scale : -Scale);
+        Terms.push_back(C.mkMul(Weight, C.mkAnd(Mask, X)));
+      }
+      const auto Input = C.mkAdd(Terms);
+      detail::WorkBudget Enough(4096);
+      const auto Result = detail::foldBalancedMaskSum(C, Input, Enough, 16384);
+      for (unsigned I = 0; I != 256; ++I) {
+        const llvm::APInt Word(Width, I);
+        EXPECT_EQ(C.eval(Input, {Word}), C.eval(Result, {Word}))
+            << Count << " fields at scale " << Scale << " for " << I;
+      }
+    }
+  }
+}
+
+TEST(SymMBAWeightedMask, RedistributedOverlapsCancelAcrossWordBoundaries) {
+  for (unsigned Width : {127u, 128u, 129u, 191u, 192u, 193u, 4097u, 65536u}) {
+    SCOPED_TRACE(Width);
+    std::mt19937_64 Random(88639);
+    SymContext C;
+    const auto X = C.mkVar("x", Width), Y = C.mkVar("y", Width);
+    const auto Expected = randomWord(Width, Random);
+    std::vector<llvm::APInt> Positive, Negative;
+    for (unsigned I = 0; I != 7; ++I)
+      Negative.push_back(randomWord(Width, Random));
+    Positive = Negative;
+    Positive.push_back(Expected);
+    // Exchange bits independently between fields. The sum at every input bit
+    // survives, while neither list retains the original partition.
+    for (auto *Side : {&Positive, &Negative}) {
+      for (size_t I = 0; I != 2 * Side->size(); ++I) {
+        auto &A = (*Side)[I % Side->size()];
+        auto &B = (*Side)[(I + 1) % Side->size()];
+        auto Exchange = (A ^ B) & randomWord(Width, Random);
+        A ^= Exchange;
+        B ^= Exchange;
+      }
+    }
+    auto sum = [&](SymRef Word, SymRef LastWord) {
+      llvm::SmallVector<SymRef, 16> Terms;
+      for (const auto &M : Positive)
+        Terms.push_back(C.mkAnd(Word, C.mkConst(M)));
+      for (size_t I = 0; I != Negative.size(); ++I) {
+        const auto Field = C.mkAnd(I ? Word : LastWord, C.mkConst(Negative[I]));
+        Terms.push_back(C.mkNeg(Field));
+      }
+      return C.mkAdd(Terms);
+    };
+    const auto Input = sum(X, X);
+    MBAOptions Opts;
+    Opts.MaxWork = 10000;
+    const auto Answer = simplifyMBADeep(C, Input, Opts);
+    EXPECT_EQ(Answer.Expr, C.mkAnd(X, C.mkConst(Expected)));
+    EXPECT_EQ(Answer.Evidence, MBAEvidence::Derivation);
+    EXPECT_LT(Answer.Work, Opts.MaxWork);
+    detail::WorkBudget Tiny(1), NoTable(10000), Foreign(10000);
+    EXPECT_EQ(detail::foldBalancedMaskSum(C, Input, Tiny, 16384), Input);
+    EXPECT_EQ(detail::foldBalancedMaskSum(C, Input, NoTable, 0), Input);
+    const auto Mixed = sum(X, Y);
+    EXPECT_EQ(detail::foldBalancedMaskSum(C, Mixed, Foreign, 16384), Mixed);
+
+    if (Width == 4097) {
+      const auto Hidden = C.mkAdd(C.mkOr(X, Y), C.mkAnd(X, Y));
+      const auto Nested = sum(Hidden, Hidden);
+      detail::WorkBudget Measure(10000);
+      ASSERT_NE(
+          detail::foldBalancedMaskSum(C, Nested, Measure, Opts.MaxTableBytes),
+          Nested);
+      MBAOptions Tight = Opts;
+      Tight.MaxWork = Measure.used() + 64;
+      const auto Refined = simplifyMBADeep(C, Nested, Tight);
+      EXPECT_EQ(Refined.Expr, C.mkAnd(C.mkAdd(X, Y), C.mkConst(Expected)));
+      EXPECT_EQ(Refined.Evidence, MBAEvidence::Derivation);
+      EXPECT_LE(Refined.Work, Tight.MaxWork);
+    }
+
+    detail::WorkBudget Verify(2 * 1024 * 1024);
+    EXPECT_TRUE(
+        detail::proveMaskedSumIdentity(C, Input, Answer.Expr, X, Verify));
+    auto HiddenHigh = Expected;
+    HiddenHigh.flipBit(Width - 1);
+    const auto Even = C.mkConst(Width, 12);
+    const auto ScaledInput = C.mkMul(Even, Input);
+    auto masked = [&](const llvm::APInt &M) {
+      return C.mkMul(Even, C.mkAnd(X, C.mkConst(M)));
+    };
+    detail::WorkBudget Top(2 * 1024 * 1024), Observable(2 * 1024 * 1024);
+    EXPECT_TRUE(detail::proveMaskedSumIdentity(C, ScaledInput,
+                                               masked(HiddenHigh), X, Top));
+    HiddenHigh.flipBit(Width - 3);
+    EXPECT_FALSE(detail::proveMaskedSumIdentity(
+        C, ScaledInput, masked(HiddenHigh), X, Observable));
+
+    Negative.front().flipBit(64);
+    const auto Perturbed = sum(X, X);
+    const auto Kept = simplifyMBADeep(C, Perturbed, Opts);
+    const auto Bit = llvm::APInt::getOneBitSet(Width, 64);
+    EXPECT_EQ(C.eval(Kept.Expr, {Bit, Bit}), C.eval(Perturbed, {Bit, Bit}));
+    EXPECT_NE(C.eval(Kept.Expr, {Bit, Bit}), C.eval(Answer.Expr, {Bit, Bit}));
   }
 }
