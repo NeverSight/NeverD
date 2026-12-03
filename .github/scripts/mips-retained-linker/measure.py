@@ -31,7 +31,7 @@ def timed(command, directory):
     return {"wall":wall, "cpu":cpu}
 
 
-def measure(archive, base, candidate, cli, products, smoke):
+def measure(archive, base, candidate, cli, products, smoke, stock=False):
     shapes = sorted(s for s in qualify.read(products/"products.json")["cases"]
                     if s.endswith(("o32-be","n64-le")))
     assert len(shapes) == 8
@@ -84,6 +84,9 @@ def measure(archive, base, candidate, cli, products, smoke):
                         rows.append(dict(name=cell[0],mode=cell[1],phase=epoch*12+phase,slots=rotation,order=sequence,times=samples))
             print("Verified timing rotation",epoch+1,flush=True)
     assert (len(rows),warmups)==((4,12) if smoke else (576,144))
+    if stock:
+        products=products/"stock"
+        products.mkdir(exist_ok=True)
     raw=products/"times.json";qualify.write(raw,rows)
     qualify.write(products/"measurement.json",dict(controller=os.getenv("GITHUB_SHA"),measured=3*len(rows),warmup=warmups,
          source=qualify.digest(Path(__file__)),samples=qualify.digest(raw),old=qualify.digest(base),candidate=qualify.digest(candidate),
@@ -95,8 +98,9 @@ def measure(archive, base, candidate, cli, products, smoke):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--smoke",action="store_true")
+    parser.add_argument("--stock",action="store_true",help="measure the complete candidate SDK toolchain")
     args=parser.parse_args()
     name="ld.lld"+qualify.EXE
     measure(qualify.ROOT/".github/scripts/mips-lto-cost/inputs.zip",qualify.ROOT/"drivers/original"/name,
-            qualify.ROOT/"drivers/retained"/name,qualify.CONSUMER/"build-check/bin"/("neverd"+qualify.EXE),
-            qualify.ROOT/"products",args.smoke)
+            qualify.ROOT/"drivers"/("current" if args.stock else "retained")/name,qualify.CONSUMER/"build-check/bin"/("neverd"+qualify.EXE),
+            qualify.ROOT/"products",args.smoke,args.stock)

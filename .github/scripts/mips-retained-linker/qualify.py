@@ -14,8 +14,8 @@ ROOT = Path(os.environ.get("GITHUB_WORKSPACE", Path.cwd())).resolve()
 FORK = ROOT / "fork"
 CONSUMER = ROOT / "consumer"
 OLD = "57cbd6a13f0d5a926416ad79ba38318bc2498637"
-NEW = "0afaa67ec93f3460fbffed6b31dab8dc24df8c21"
-SOURCE = "b0f3ae040e20ead70137b8569e789dac1f4cf1fa"
+NEW = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
+SOURCE = "3acb09a91e14a67573fe0cfcb41f8e324d11d0e9"
 EXE = ".exe" if os.name == "nt" else ""
 ARCHIVES = {
     "Darwin": ("neverd-llvm-macos-arm64.tar.xz","f474eba9eea34034cc5c840d409af30de84fb69f36a68eab74aea7615526d58b"),
@@ -45,7 +45,7 @@ def llvm_library(prefix, component):
 
 def unpack_current_sdk():
     pins = read(Path(__file__).with_name("native-sdk.json"))
-    assert pins["source"] == NEW and pins["run"] == 46935217293
+    assert pins["source"] == NEW and pins["run"] == 47014235756
     pin = pins["packages"][platform.system()]
     archive = ROOT / "candidate-sdk" / pin["filename"]
     assert digest(archive) == pin["sha256"]
