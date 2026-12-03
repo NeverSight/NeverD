@@ -91,7 +91,9 @@ jobs:
           - {os: macos-15, cc: clang, cxx: clang++}
           - {os: windows-latest, cc: clang-cl, cxx: clang-cl}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 220
+    # Switching to r24 rebuilds Clang and LLVM users of DataLayout and Triple.
+    # Allow the cold macOS build to finish all historical releases.
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 300 || 220 }}
     env:
       LLVM_FORK_URL: https://github.com/NeverSight/llvm-project
     defaults:
