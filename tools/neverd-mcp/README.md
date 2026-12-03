@@ -73,6 +73,12 @@ and page continuation. All addresses are exact hexadecimal strings. Results keep
 the worker's `revision`, status, page continuation and original addresses, and
 no `structuredContent` copy of the text. Use `expected_revision` when continuing
 a page; an analysis-triggering query can publish a newer revision.
+
+Immediate search examines instruction operands. While `building` is true,
+repeat the query, using `next_address` as `from` when present. `decoded_bytes`
+and `progress_address` report indexing progress. `undecoded_ranges` identifies
+coverage gaps even on the last page. Use a byte search for encoded values in data.
+
 `resources/list` provides metadata and the first function page.
 `resources/templates/list` describes parametrized function, disassembly, C/IR
 and xref resources; resources return the worker's complete JSON, project ID
