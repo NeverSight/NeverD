@@ -948,6 +948,22 @@ def qualify_named_inputs(args, build, out, profile, expected):
             search_dirs = [str(lld.parent)]
             if caller.drive == lld.drive:
                 search_dirs.append(os.path.relpath(lld.parent, caller))
+            if os.name == "posix" and profile == Profile("o32", False):
+                # The directory before ".." is a symlink. Keep the executable's
+                # name and resolve its parent from the caller's directory.
+                installation = Path(replay) / "tool install"
+                (installation / "entry").mkdir(parents=True)
+                (installation / "bin").mkdir()
+                (installation / "bin" / lld.name).symlink_to(lld)
+                (caller / "tools").symlink_to(installation / "entry", target_is_directory=True)
+                search_dir = "tools/../bin"
+                # A relative lookup may fit the OS limit even when prefixing
+                # the working directory would make the executable path too long.
+                limit = os.pathconf(caller, "PC_PATH_MAX")
+                if limit > 0:
+                    padding = (limit - len(os.fsencode(search_dir + "/" + lld.name)) - 1) // 2
+                    search_dir = "./" * padding + search_dir
+                search_dirs.append(search_dir)
             command = [neverd, "patch", os.path.relpath(out / "original.elf", caller),
                        "--relink=" + os.path.relpath(manifest, caller)]
             result = caller / "更新 app.elf"

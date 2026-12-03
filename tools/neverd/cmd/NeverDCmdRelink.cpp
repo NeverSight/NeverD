@@ -542,9 +542,15 @@ Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
   auto Path = sys::findProgramByName(Option);
   if (!Path)
     return createFileError(Option, Path.getError());
-  SmallString<128> Absolute(*Path);
-  if (auto EC = sys::fs::make_absolute(Absolute))
+  if (sys::path::is_absolute(*Path))
+    return *Path;
+  // The linker runs from the staged input directory. Resolve its directory
+  // here while preserving the executable name used to select LLD's driver.
+  StringRef Parent = sys::path::parent_path(*Path);
+  SmallString<128> Absolute;
+  if (auto EC = sys::fs::real_path(Parent.empty() ? "." : Parent, Absolute))
     return createFileError(*Path, EC);
+  sys::path::append(Absolute, sys::path::filename(*Path));
   return std::string(Absolute);
 }
 
