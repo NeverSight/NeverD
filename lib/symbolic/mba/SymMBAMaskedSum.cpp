@@ -13,10 +13,13 @@
 
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <array>
 #include <bit>
+#include <limits>
 #include <map>
+#include <tuple>
 #include <vector>
 
 namespace neverd::symbolic::detail {
@@ -213,6 +216,65 @@ checkBitwiseView(const SymContext &Ctx, SymRef R, SymRef Carrier,
   return std::pair(std::move(Zero), std::move(One));
 }
 
+// Representatives with one absolute weight can be checked by comparing separate
+// unsigned sums of mask memberships on the two sides. Carry each input mask
+// through binary count planes, independently of the full-adder reconstruction.
+std::optional<bool> equalMaskMultiplicities(llvm::ArrayRef<MaskTerm> Terms,
+                                            unsigned Width,
+                                            MaskResources &Resources) {
+  if (Terms.size() <= 4 || Width <= 64)
+    return std::nullopt;
+  const size_t StorageWords = llvm::APInt::getNumWords(Width);
+  if (!Resources.charge(StorageWords, StorageWords * sizeof(uint64_t)))
+    return std::nullopt;
+  const auto &Weight = Terms.front().Coefficient;
+  const auto Opposite = -Weight;
+  const unsigned Live = Width - Weight.countr_zero();
+  if (!Live || llvm::any_of(Terms, [&](const MaskTerm &T) {
+        return T.Coefficient != Weight && T.Coefficient != Opposite;
+      }))
+    return std::nullopt;
+
+  const size_t Depth = std::bit_width(Terms.size());
+  const size_t Words = llvm::APInt::getNumWords(Live);
+  struct Input {
+    const uint64_t *Mask;
+    bool Negative;
+  };
+  using Counts = std::array<uint64_t, 2>;
+  if (!Resources.product(Words,
+                         llvm::SaturatingMultiply(Terms.size(), Depth + 2)) ||
+      !Resources.array(Terms.size(), sizeof(Input)) ||
+      !Resources.array(Depth, sizeof(Counts)))
+    return std::nullopt;
+  llvm::SmallVector<Input, 16> Inputs;
+  for (const auto &T : Terms)
+    Inputs.push_back({T.Mask.getRawData(), T.Coefficient != Weight});
+  llvm::SmallVector<Counts, 8> Planes(Depth);
+  for (size_t I = 0; I != Words; ++I) {
+    llvm::fill(Planes, Counts{});
+    for (const auto &Field : Inputs) {
+      uint64_t Carry = Field.Mask[I];
+      for (size_t J = 0; Carry; ++J) {
+        auto &Plane = Planes[J][Field.Negative];
+        const uint64_t Next = Plane & Carry;
+        Plane ^= Carry;
+        Carry = Next;
+      }
+    }
+    // At input bit B only the low Live-B count bits can affect the result.
+    // This also handles equal counts modulo a partial top limb.
+    const unsigned Left = Live - unsigned(64 * I);
+    for (size_t J = 0; J != std::min<size_t>(Depth, Left); ++J) {
+      const auto Bits = llvm::maskTrailingOnes<uint64_t>(
+          std::min(64u, Left - static_cast<unsigned>(J)));
+      if ((Planes[J][0] ^ Planes[J][1]) & Bits)
+        return false;
+    }
+  }
+  return true;
+}
+
 // Read a proposed equality independently of the coefficient-group builder.
 // Sums, constant scaling and pointwise bitwise views of this exact carrier are
 // affine in its individual bits. Other words must cancel by exact identity.
@@ -345,6 +407,8 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
   for (const auto &[Index, Coefficient] : Residuals)
     if (!Resources.charge(Words) || !Coefficient.isZero())
       return false;
+  if (auto Equal = equalMaskMultiplicities(Terms, Width, Resources))
+    return *Equal;
   // A word is the sum of its one-bit basis vectors. The certified grammar
   // above distributes over that sum, even when arithmetic carries occur.
   // Check the actual shifted contribution, including its modular overflow,
@@ -412,6 +476,213 @@ bool isMissingUnionBits(const SymContext &Ctx, SymRef Missing, SymRef Mask,
          View->first == Ctx.constValue(Mask) && View->second.isZero();
 }
 
+using MaskDigit = llvm::SmallVector<uint64_t, 4>;
+
+SymRef buildMaskDigits(SymContext &Ctx, SymRef E, SymRef Carrier,
+                       const llvm::APInt &K, unsigned Live,
+                       llvm::MutableArrayRef<MaskDigit> Digits,
+                       MaskResources &Resources, WorkBudget &Budget,
+                       SymRef *ProvedCarrier, bool DisjointDigits) {
+  const unsigned Width = Ctx.width(E);
+  const size_t Words = llvm::APInt::getNumWords(Width);
+  // A coefficient of two can also be read as the overlap of two unit
+  // fields. Sharing those bits with an existing unit field removes a multiply.
+  const bool Share =
+      Digits.size() > 2 && K.isOne() && !Digits[0].empty() &&
+      !Digits[2].empty() &&
+      Budget.canConsume(
+          Digits[2].size() +
+          Words * llvm::count_if(Digits,
+                                 [](const auto &D) { return !D.empty(); })) &&
+      Resources.charge(Digits[2].size()) &&
+      (DisjointDigits ||
+       llvm::none_of(llvm::zip(Digits[0], Digits[2]), [](const auto &Pair) {
+         return (std::get<0>(Pair) & std::get<1>(Pair)) != 0;
+       }));
+  if (Share) {
+    if (Digits[0].size() < Digits[2].size())
+      Digits[0].resize(Digits[2].size());
+    for (size_t I = 0; I != Digits[2].size(); ++I)
+      Digits[0][I] |= Digits[2][I];
+  }
+
+  llvm::SmallVector<SymRef, 4> Terms;
+  for (unsigned D = 0; D != Digits.size(); ++D) {
+    if (Digits[D].empty())
+      continue;
+    if (!Resources.charge(Words))
+      return E;
+    const llvm::APInt Mask(Width, Digits[D]);
+    const unsigned Shift = Share && D == 2 ? 0 : D / 2;
+    auto Field = Mask.isMask(Live - Shift)
+                     ? Carrier
+                     : Ctx.mkAnd(Carrier, Ctx.mkConst(Mask));
+    const auto Weight = K.shl(Shift);
+    Terms.push_back(Ctx.mkMul(Ctx.mkConst(D % 2 ? -Weight : Weight), Field));
+  }
+  auto Candidate = Terms.empty() ? Ctx.mkZero(Width) : Ctx.mkAdd(Terms);
+  if (readingScore(Ctx, Candidate) >= readingScore(Ctx, E))
+    return E;
+  if (ProvedCarrier)
+    *ProvedCarrier = Carrier;
+  return Candidate;
+}
+
+// Fold two consecutive limbs together. Both halves share one set of field
+// descriptors, one carry tree and one output-table extension per digit.
+using MaskCountPair = std::array<uint64_t, 2>;
+
+// A full adder consumes two masks and the low parity accumulated so far.
+// Each emitted carry contributes twice as much as the input row.
+template <typename Read>
+MaskCountPair reduceMaskPairs(size_t Count, Read ReadMask,
+                              llvm::MutableArrayRef<MaskCountPair> Carries) {
+  MaskCountPair Parity = Count % 2 ? ReadMask(Count - 1) : MaskCountPair{};
+  for (size_t T = 0; T != Count / 2; ++T) {
+    const auto A = ReadMask(2 * T), B = ReadMask(2 * T + 1);
+    for (size_t Lane = 0; Lane != Parity.size(); ++Lane) {
+      const auto Either = A[Lane] ^ B[Lane];
+      Carries[T][Lane] = (A[Lane] & B[Lane]) | (Parity[Lane] & Either);
+      Parity[Lane] ^= Either;
+    }
+  }
+  return Parity;
+}
+
+SymRef foldMaskCounts(SymContext &Ctx, SymRef E, WorkBudget &Budget,
+                      size_t MaxBytes, SymRef *ProvedCarrier) {
+  const auto Ops = Ctx.operands(E);
+  struct Field {
+    const uint64_t *Mask;
+    uint64_t Flip;
+  };
+  if (!Budget.canConsume(Ops.size()) ||
+      Ops.size() > MaxBytes / (sizeof(Field) + sizeof(MaskCountPair)))
+    return E;
+
+  const unsigned Width = Ctx.width(E);
+  const size_t Words = llvm::APInt::getNumWords(Width);
+  llvm::SmallVector<Field, 8> Fields;
+  SymRef Carrier, First, OtherScale;
+  bool HasOther = false;
+  for (SymRef R : Ops) {
+    SymRef Scale;
+    if (Ctx.op(R) == SymOp::Mul && Ctx.numOperands(R) == 2 &&
+        Ctx.isConst(Ctx.operand(R, 0))) {
+      Scale = Ctx.operand(R, 0);
+      R = Ctx.operand(R, 1);
+    }
+    if (Ctx.op(R) != SymOp::And || Ctx.numOperands(R) != 2 ||
+        !Ctx.isConst(Ctx.operand(R, 0)))
+      return E;
+    const auto Word = Ctx.operand(R, 1);
+    if (Fields.empty()) {
+      Carrier = Word;
+      First = Scale;
+    }
+    if (Word != Carrier)
+      return E;
+    if (Scale != First) {
+      if (HasOther && Scale != OtherScale)
+        return E;
+      OtherScale = Scale;
+      HasOther = true;
+    }
+    Fields.push_back({Ctx.constWords(Ctx.operand(R, 0)).data(),
+                      Scale == First ? UINT64_C(0) : UINT64_MAX});
+  }
+  if (!HasOther)
+    return E;
+  auto value = [&](SymRef Scale) {
+    return Scale ? Ctx.constValue(Scale) : llvm::APInt(Width, 1);
+  };
+  auto K = value(First);
+  if (-K != value(OtherScale))
+    return E;
+  if (K.isNegative()) {
+    K.negate();
+    for (auto &F : Fields)
+      F.Flip = ~F.Flip;
+  }
+  const unsigned Negatives =
+      llvm::count_if(Fields, [](const Field &F) { return F.Flip != 0; });
+  const unsigned Live = Width - K.countr_zero();
+  const size_t LiveWords = llvm::APInt::getNumWords(Live);
+  const unsigned Depth = std::bit_width(static_cast<unsigned>(Fields.size()));
+  MaskResources Resources(Budget, MaxBytes);
+  // One field visit supplies both limbs to the same full adder. Charge the
+  // scan before reading any mask words and reserve storage for emitted digits.
+  if (!Resources.array(Fields.size(), sizeof(Field) + sizeof(MaskCountPair)) ||
+      !Resources.product(llvm::divideCeil(LiveWords, size_t(2)),
+                         Fields.size()) ||
+      !Resources.charge(0, (Depth * 2) * sizeof(MaskDigit)))
+    return E;
+
+  llvm::SmallVector<MaskCountPair, 8> Carries(Fields.size() / 2);
+  llvm::SmallVector<MaskDigit, 8> Masks(2 * Depth);
+  for (size_t I = 0; I < LiveWords; I += 2) {
+    // At an odd tail the repeated limb is outside the live width and is
+    // discarded below. This keeps both reads within the literal's storage.
+    const size_t Next = std::min(I + 1, LiveWords - 1);
+    auto readField = [&](size_t T) -> MaskCountPair {
+      const auto &F = Fields[T];
+      return {F.Mask[I] ^ F.Flip, F.Mask[Next] ^ F.Flip};
+    };
+    size_t Count = Fields.size();
+    auto Parity = reduceMaskPairs(Count, readField, Carries);
+    std::array<MaskCountPair, std::numeric_limits<unsigned>::digits> Difference;
+    MaskCountPair Sign{};
+    for (unsigned J = 0; J != Depth; ++J) {
+      // Complementing each negative mask adds one at every position.
+      // Subtract their count. The final borrow is the sign of each column.
+      const bool Offset = (Negatives >> J) & 1;
+      for (size_t Lane = 0; Lane != Parity.size(); ++Lane) {
+        const auto P = Parity[Lane];
+        Difference[J][Lane] = (Offset ? ~P : P) ^ Sign[Lane];
+        Sign[Lane] = Offset ? ~P | Sign[Lane] : ~P & Sign[Lane];
+      }
+      Count /= 2;
+      if (Count)
+        Parity = reduceMaskPairs(
+            Count, [&](size_t T) { return Carries[T]; }, Carries);
+    }
+    auto Carry = Sign;
+    const unsigned BitsLeft = Live - unsigned(64 * I);
+    for (unsigned J = 0; J != std::min(Depth, BitsLeft); ++J) {
+      MaskCountPair Magnitude;
+      for (unsigned Lane = 0; Lane != Magnitude.size(); ++Lane) {
+        const auto Flipped = Difference[J][Lane] ^ Sign[Lane];
+        const unsigned Left = BitsLeft - J;
+        const unsigned Kept =
+            Left > 64 * Lane ? std::min(64u, Left - 64 * Lane) : 0;
+        Magnitude[Lane] =
+            (Flipped ^ Carry[Lane]) & llvm::maskTrailingOnes<uint64_t>(Kept);
+        Carry[Lane] &= Flipped;
+      }
+      if (!(Magnitude[0] | Magnitude[1]))
+        continue;
+      for (unsigned S = 0; S != 2; ++S) {
+        const uint64_t Lo = Magnitude[0] & (S ? Sign[0] : ~Sign[0]);
+        const uint64_t Hi = Magnitude[1] & (S ? Sign[1] : ~Sign[1]);
+        if (!(Lo | Hi))
+          continue;
+        auto &Mask = Masks[2 * J + S];
+        if (Mask.empty()) {
+          if (!Resources.charge(0, 2 * Words * sizeof(uint64_t)))
+            return E;
+          Mask.reserve(LiveWords);
+        }
+        Mask.resize(I + 1 + (Hi != 0));
+        Mask[I] = Lo;
+        if (Hi)
+          Mask[I + 1] = Hi;
+      }
+    }
+  }
+  return buildMaskDigits(Ctx, E, Carrier, K, Live, Masks, Resources, Budget,
+                         ProvedCarrier, false);
+}
+
 } // namespace
 
 bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
@@ -425,8 +696,11 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
 
 SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
                            size_t MaxBytes, SymRef *ProvedCarrier) {
-  if (Ctx.op(E) != SymOp::Add ||
-      (Ctx.numOperands(E) != 2 && Ctx.numOperands(E) != 3))
+  if (Ctx.op(E) != SymOp::Add)
+    return E;
+  if (Ctx.numOperands(E) > 3)
+    return foldMaskCounts(Ctx, E, Budget, MaxBytes, ProvedCarrier);
+  if (Ctx.numOperands(E) < 2)
     return E;
   // Read K*(X&A) + K*(X&B) - L*(X&C), with L equal to K or 2*K.
   // An absent scale is the implicit unit in a bare masked term.
@@ -503,7 +777,7 @@ SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
   // Classify 64 independent positions at once. Addition of their weighted
   // contributions reconstructs the modular word, including arithmetic carries.
   // Store the masks for +K, -K, +2K and -2K in that order.
-  std::array<llvm::SmallVector<uint64_t, 4>, 4> Digits;
+  std::array<MaskDigit, 4> Digits;
   const auto A = Ctx.constWords(Masks[Left]), B = Ctx.constWords(Masks[Right]),
              C = Ctx.constWords(Masks[Sub]);
   for (size_t I = 0; I != LiveWords; ++I) {
@@ -536,42 +810,8 @@ SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
       Mask.push_back(Values[D]);
     }
   }
-  // A coefficient of two can also be read as the overlap of two unit
-  // fields. Sharing those bits with an existing unit field removes a multiply.
-  const bool Overlap =
-      K.isOne() && !Digits[0].empty() && !Digits[2].empty() &&
-      Budget.canConsume(
-          Digits[2].size() +
-          Words * llvm::count_if(Digits,
-                                 [](const auto &D) { return !D.empty(); })) &&
-      Resources.charge(Digits[2].size());
-  if (Overlap) {
-    if (Digits[0].size() < Digits[2].size())
-      Digits[0].resize(Digits[2].size());
-    for (size_t I = 0; I != Digits[2].size(); ++I)
-      Digits[0][I] |= Digits[2][I];
-  }
-
-  llvm::SmallVector<SymRef, 4> Terms;
-  for (unsigned D = 0; D != Digits.size(); ++D) {
-    if (Digits[D].empty())
-      continue;
-    if (!Resources.charge(Words))
-      return E;
-    const llvm::APInt Mask(Width, Digits[D]);
-    const unsigned Shift = Overlap && D == 2 ? 0 : D / 2;
-    auto Field = Mask.isMask(Live - Shift)
-                     ? Carrier
-                     : Ctx.mkAnd(Carrier, Ctx.mkConst(Mask));
-    const auto Weight = K.shl(Shift);
-    Terms.push_back(Ctx.mkMul(Ctx.mkConst(D % 2 ? -Weight : Weight), Field));
-  }
-  auto Candidate = Terms.empty() ? Ctx.mkZero(Width) : Ctx.mkAdd(Terms);
-  if (readingScore(Ctx, Candidate) >= readingScore(Ctx, E))
-    return E;
-  if (ProvedCarrier)
-    *ProvedCarrier = Carrier;
-  return Candidate;
+  return buildMaskDigits(Ctx, E, Carrier, K, Live, Digits, Resources, Budget,
+                         ProvedCarrier, true);
 }
 
 SymRef factorShiftedMaskDifference(SymContext &Ctx, SymRef E,

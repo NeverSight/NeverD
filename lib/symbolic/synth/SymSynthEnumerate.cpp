@@ -46,15 +46,17 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/xxhash.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <iterator>
 #include <limits>
+#include <ranges>
 #include <type_traits>
-#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -140,6 +142,8 @@ void appendSignature(const Signature &Sig, std::vector<Word> &Words,
                    Value.getRawData() + Value.getNumWords());
   }
 }
+
+using TermRange = std::ranges::iota_view<size_t, size_t>;
 
 /// The terms built so far, one per distinct behaviour, grouped by cost.
 ///
@@ -252,23 +256,28 @@ public:
     return Behaviour(Flat.data() + I * BehaviourWords, BehaviourWords);
   }
 
-  llvm::ArrayRef<size_t> atCost(size_t Cost) const {
-    auto It = ByCost.find(Cost);
-    return It == ByCost.end() ? llvm::ArrayRef<size_t>()
-                              : llvm::ArrayRef<size_t>(It->second);
+  TermRange atCost(size_t Cost) const {
+    auto It = llvm::lower_bound(
+        Tiers, Cost, [](const Tier &T, size_t C) { return T.Cost < C; });
+    if (It == Tiers.end() || It->Cost != Cost)
+      return {0, 0};
+    auto Next = std::next(It);
+    return {It->Begin, Next == Tiers.end() ? size() : Next->Begin};
   }
 
   size_t size() const { return Nodes.size() + Pending.size(); }
-  size_t numCosts() const { return Costs.size(); }
-  size_t costAt(size_t I) const { return Costs[I]; }
+  size_t numCosts() const { return Tiers.size(); }
+  size_t costAt(size_t I) const { return Tiers[I].Cost; }
 
 private:
+  struct Tier {
+    size_t Cost, Begin;
+  };
   void add(size_t Cost) {
-    const size_t Index = Nodes.size() + Pending.size() - 1;
-    std::vector<size_t> &Tier = ByCost[Cost];
-    if (Tier.empty())
-      Costs.push_back(Cost);
-    Tier.push_back(Index);
+    // New representatives arrive in cost order. Replaying pending recipes
+    // moves them to Nodes in the same order and leaves these ranges intact.
+    if (Tiers.empty() || Tiers.back().Cost != Cost)
+      Tiers.push_back({Cost, size() - 1});
   }
 
   struct Recipe {
@@ -282,10 +291,7 @@ private:
   std::vector<SymRef> Nodes;
   size_t PriorRows = 0;
   std::vector<Word> Flat;
-  /// Term indices by cost, in the order they were built, so that the search
-  /// visits them the same way on every run.
-  std::unordered_map<size_t, std::vector<size_t>> ByCost;
-  std::vector<size_t> Costs;
+  llvm::SmallVector<Tier, 8> Tiers;
   llvm::DenseMap<uint64_t, size_t> ByHash;
   std::vector<size_t> Previous;
 };
@@ -420,13 +426,17 @@ SearchOutcome enumerateColumns(SymContext &Ctx, const SynthProblem &P,
   // of the bank rather than off the terminal list, because a terminal that
   // behaved like an earlier one was never recorded and the two orderings would
   // then disagree.
-  llvm::SmallVector<size_t, 8> LiteralTerms;
+  // terminalsOf emits leaves before literals. Skipping duplicate behaviours
+  // preserves this order, so the surviving literals form one suffix.
+  size_t FirstLiteral = Bank.size();
   llvm::SmallVector<bool, 16> Overshift(Bank.size());
   for (size_t I : Bank.atCost(1))
     if (Ctx.isConst(Bank.node(I))) {
-      LiteralTerms.push_back(I);
+      FirstLiteral = std::min(FirstLiteral, I);
       Overshift[I] = Ctx.constValue(Bank.node(I)).uge(P.Width);
     }
+
+  const TermRange LiteralTerms(FirstLiteral, Bank.size());
 
   // Source and destination are disjoint rows in the bank. A probe may read
   // one complete point, including all of its words at arbitrary widths.
@@ -531,7 +541,7 @@ SearchOutcome enumerateColumns(SymContext &Ctx, const SynthProblem &P,
     for (unsigned I = 0; I < kNumGramOps; ++I) {
       const GramOp Op = GramOp(I);
       if (isUnaryGramOp(Op) &&
-          !Visit(Op, Bank.atCost(Cost - 1), llvm::ArrayRef<size_t>{}, false))
+          !Visit(Op, Bank.atCost(Cost - 1), TermRange{0, 0}, false))
         return false;
     }
     for (unsigned I = 0; I < kNumGramOps; ++I) {
@@ -548,8 +558,7 @@ SearchOutcome enumerateColumns(SymContext &Ctx, const SynthProblem &P,
         const size_t Right = Cost - 1 - Left;
         if ((FixedAmount && Right != 1) || (Symmetric && Left > Right))
           continue;
-        const auto Rhs = FixedAmount ? llvm::ArrayRef<size_t>(LiteralTerms)
-                                     : Bank.atCost(Right);
+        const auto Rhs = FixedAmount ? LiteralTerms : Bank.atCost(Right);
         if (!Visit(Op, Bank.atCost(Left), Rhs, Symmetric && Left == Right))
           return false;
       }
@@ -558,41 +567,41 @@ SearchOutcome enumerateColumns(SymContext &Ctx, const SynthProblem &P,
   };
 
   auto visitTier = [&](size_t Cost, auto &&Visit) {
-    return visitGroups(Cost, [&](GramOp Op, llvm::ArrayRef<size_t> Lhs,
-                                 llvm::ArrayRef<size_t> Rhs, bool Triangular) {
-      if (isUnaryGramOp(Op)) {
-        for (size_t A : Lhs)
-          if (!Visit(Op, llvm::ArrayRef(A), Cost))
-            return false;
-      } else {
-        for (size_t I = 0; I < Lhs.size(); ++I)
-          for (size_t B : Rhs.drop_front(Triangular ? I : 0)) {
-            const size_t Args[] = {Lhs[I], B};
-            if (!Visit(Op, Args, Cost))
-              return false;
+    return visitGroups(
+        Cost, [&](GramOp Op, TermRange Lhs, TermRange Rhs, bool Triangular) {
+          if (isUnaryGramOp(Op)) {
+            for (size_t A : Lhs)
+              if (!Visit(Op, llvm::ArrayRef(A), Cost))
+                return false;
+          } else {
+            for (size_t I = 0; I < Lhs.size(); ++I)
+              for (size_t J = Triangular ? I : 0; J < Rhs.size(); ++J) {
+                const size_t Args[] = {Lhs[I], Rhs[J]};
+                if (!Visit(Op, Args, Cost))
+                  return false;
+              }
           }
-      }
-      return true;
-    });
+          return true;
+        });
   };
 
   auto isLastTier = [&](size_t Cost, size_t Left) {
     if (Cost == Opts.MaxCost)
       return true;
-    return !visitGroups(Cost, [&](GramOp Op, llvm::ArrayRef<size_t> Lhs,
-                                  llvm::ArrayRef<size_t> Rhs, bool Triangular) {
-      size_t Rows = Lhs.size(), Cols = isUnaryGramOp(Op) ? 1 : Rhs.size();
-      if (Triangular) {
-        // N * (N+1) / 2 pairs, halving the even factor first.
-        Cols = (Rows + 1) / (Rows % 2 ? 2 : 1);
-        if (Rows % 2 == 0)
-          Rows /= 2;
-      }
-      if (Rows && Cols > (Left - 1) / Rows)
-        return false;
-      Left -= Rows * Cols;
-      return true;
-    });
+    return !visitGroups(
+        Cost, [&](GramOp Op, TermRange Lhs, TermRange Rhs, bool Triangular) {
+          size_t Rows = Lhs.size(), Cols = isUnaryGramOp(Op) ? 1 : Rhs.size();
+          if (Triangular) {
+            // N * (N+1) / 2 pairs, halving the even factor first.
+            Cols = (Rows + 1) / (Rows % 2 ? 2 : 1);
+            if (Rows % 2 == 0)
+              Rows /= 2;
+          }
+          if (Rows && Cols > (Left - 1) / Rows)
+            return false;
+          Left -= Rows * Cols;
+          return true;
+        });
   };
 
   for (size_t Cost = 2;; ++Cost) {
@@ -622,8 +631,8 @@ SearchOutcome enumerateColumns(SymContext &Ctx, const SynthProblem &P,
       } else {
         llvm::SmallVector<Word, 16> Inputs, Results;
         const size_t Pt = Packed ? HashWords - 1 : Points - 1;
-        visitGroups(Cost, [&](GramOp Op, llvm::ArrayRef<size_t> Lhs,
-                              llvm::ArrayRef<size_t> Rhs, bool Triangular) {
+        visitGroups(Cost, [&](GramOp Op, TermRange Lhs, TermRange Rhs,
+                              bool Triangular) {
           const bool Unary = isUnaryGramOp(Op);
           const auto Indices = Unary ? Lhs : Rhs;
           if (Lhs.empty() || Indices.empty())
@@ -632,8 +641,9 @@ SearchOutcome enumerateColumns(SymContext &Ctx, const SynthProblem &P,
           // whole row against the fixed left operand with the same word
           // semantics as a full signature. A work cutoff limits the row itself.
           Inputs.clear();
-          for (size_t I : Indices.take_front(Left - Visited))
-            Inputs.push_back(Bank.behaviour(I)[Pt]);
+          for (size_t I = 0, N = std::min(Indices.size(), Left - Visited);
+               I != N; ++I)
+            Inputs.push_back(Bank.behaviour(Indices[I])[Pt]);
           Results.resize_for_overwrite(Inputs.size());
           auto probeRow = [&](size_t A, size_t Start) {
             const size_t Count =
