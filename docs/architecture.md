@@ -15813,7 +15813,11 @@ number read from memory the image never changes is written as the number,
 an infinity and C's NaN as `__builtin_inf` and `__builtin_nan`, and a whole
 number widened as the wider type's literal of it, as `1.0L`. A 32-bit
 function's save of a floating register of eight bytes is left out as any
-save is. Frame slots that overlap are named once: a slot inside a wider one
+save is. A save stays where the slot's own address is a value, passed,
+returned, stored or the operand of an atomic operation, as the
+`lock add $0, (%rsp)` that orders memory reads and writes the word a push
+saved; a frame pointer and a variable index added to it point at no slot.
+Frame slots that overlap are named once: a slot inside a wider one
 that starts where it does is part of it, written as an element of it as an
 array of the access's type, and slots that overlap otherwise are bytes of
 one array, as the words a frame keeps for one call's arguments and

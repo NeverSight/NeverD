@@ -1021,6 +1021,47 @@ TEST(FastDecompile, WritesNoArmThatOnlyPassesBlocksWritingNothing) {
   }
 }
 
+// A register save whose slot an atomic operation touches, and one whose
+// slot a frame pointer points at, at 0x401000:
+//
+//   fenced: push %rbx; lock addl $0, (%rsp); pop %rbx; ret
+//   framed: push %rbp; mov %rsp, %rbp; sub $16, %rsp; movslq %edi, %rdi;
+//           lea -16(%rbp,%rdi,8), %rdi; call g; leave; ret
+//   g:      mov %rdi, %rax; ret
+constexpr uint8_t SaveSlotCode[] = {
+    0x53, 0xf0, 0x83, 0x04, 0x24, 0x00, 0x5b, 0xc3, 0x55, 0x48, 0x89, 0xe5,
+    0x48, 0x83, 0xec, 0x10, 0x48, 0x63, 0xff, 0x48, 0x8d, 0x7c, 0xfd, 0xf0,
+    0xe8, 0x02, 0x00, 0x00, 0x00, 0xc9, 0xc3, 0x48, 0x89, 0xf8, 0xc3,
+};
+
+TEST(FastDecompile, KeepsASaveWhoseSlotsOwnAddressIsAValue) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SaveSlotCode), std::end(SaveSlotCode));
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "fenced"}, {0x401008, "framed"}, {0x40101f, "g"}});
+  EXPECT_NE(Text.find("3 functions, 0 left out"), std::string::npos) << Text;
+  // The atomic operation reads the slot: the save is part of the text.
+  const std::string Fenced = functionText(Text, "fenced");
+  EXPECT_NE(Fenced.find("local_8 = rbx;\n    __atomic_add(&local_8, 0);"),
+            std::string::npos)
+      << Text;
+  // A base and a variable index point at neither: the slot the frame
+  // pointer points at still only saves rbp.
+  const std::string Framed = functionText(Text, "framed");
+  EXPECT_EQ(Framed.find("local_8 = rbp;"), std::string::npos) << Text;
+  EXPECT_NE(
+      Framed.find("g((uint64_t)&local_8 + (uint64_t)(int32_t)rdi * 8 - 0x10)"),
+      std::string::npos)
+      << Text;
+}
+
 std::string decompileBoundSlot() {
   BinaryImage Image;
   Image.Arch = Arch::X64;

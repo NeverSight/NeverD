@@ -3507,6 +3507,33 @@ void FunctionPrinter::findSaves() {
            S.B == Body->Module &&
            S.Size == Registers.cellBytes(Registers.ModuleSave);
   };
+  // A slot whose own address is a value, passed, returned, stored or
+  // computed with, may be read where the text does not show. The address a
+  // load or store goes to is no such value. A value made of one other and
+  // constants, as a frame address offset or masked, points where that one
+  // does; one made of two values, as a base and a variable index, points at
+  // neither.
+  llvm::SmallVector<int64_t, 8> Escaping;
+  const auto Follow = [&](Value V) {
+    while (V != NoValue) {
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Stack) {
+        Escaping.push_back(Values.stackOffset(V));
+        return;
+      }
+      if (N.Kind != ValueKind::Operation && N.Kind != ValueKind::Piece)
+        return;
+      Value Only = NoValue;
+      for (const Value Operand :
+           {N.A, N.B, N.Kind == ValueKind::Piece ? NoValue : N.C})
+        if (Operand != NoValue && !Values.isConstant(Operand)) {
+          if (Only != NoValue)
+            return;
+          Only = Operand;
+        }
+      V = Only;
+    }
+  };
   for (uint32_t Id : Graph->Order) {
     const BlockBody &B = Body->Blocks[Id];
     for (uint32_t I = B.FirstStatement;
@@ -3540,9 +3567,18 @@ void FunctionPrinter::findSaves() {
         // The address is read as a slot; the value, when it is no save.
         if (!Incoming)
           Used[S.B] = 1;
+        Follow(S.B);
         continue;
       }
-      Flow->forEachUse(*Body, S, [&](Value V) { Used[V] |= 1; });
+      if (S.Kind == StatementKind::Store) {
+        Flow->forEachUse(*Body, S, [&](Value V) { Used[V] |= 1; });
+        Follow(S.B);
+        continue;
+      }
+      Flow->forEachUse(*Body, S, [&](Value V) {
+        Used[V] |= 1;
+        Follow(V);
+      });
     }
     for (const CellValue &Out : Body->outs(B))
       if (Flow->liveOut(Id, Out.Cell))
@@ -3625,6 +3661,11 @@ void FunctionPrinter::findSaves() {
       if (!ModuleSlot.empty() && !KeepsModule(S))
         Shows(Offset, S.Size);
     }
+  // A slot whose own address is a value saves no register.
+  for (auto &[Offset, Save] : Slot)
+    for (const int64_t At : Escaping)
+      if (At >= Offset && At < Offset + int64_t(Save.Size))
+        Save.Statement = NoStatement;
   for (const auto &[Offset, Save] : Slot)
     if (Save.Statement != NoStatement)
       Saves[Save.Statement] = 1;
