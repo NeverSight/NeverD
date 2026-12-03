@@ -1,0 +1,61 @@
+name: Compare nested HighIR fall-through storage
+on:
+  push:
+    branches: [codex/measure-highir-fallthrough-arms]
+    paths:
+      - .github/workflows/measure-highir-fallthrough-arms.yml
+      - .github/scripts/compare-native-fallthrough-export.py
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Compare the complete exporter (${{ matrix.host }})
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: windows-latest, cc: cl, cxx: cl}
+          - {host: macos-15, cc: clang, cxx: clang++}
+          - {host: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      SCCACHE_GHA_ENABLED: 'true'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build clang-18 lld-18 g++-14
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Compare the two original Release builds and run the normal candidate CTest entries
+        run: |
+          cp .github/scripts/compare-native-fallthrough-export.py "$RUNNER_TEMP/compare-fallthrough.py"
+          python "$RUNNER_TEMP/compare-fallthrough.py" 1f37901e5be092dbac385f75379f187d453337af 45910d1fdf3df9771b5ce73506b462afc20c2455
+      - name: Preserve builds, peak memory, timings and original assertions
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-fallthrough-${{ runner.os }}
+          path: reports/
+          if-no-files-found: warn
