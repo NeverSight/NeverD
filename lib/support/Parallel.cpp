@@ -19,6 +19,9 @@
 
 #include <stdexcept>
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #if defined(__linux__)
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -64,13 +67,25 @@ bool hasWorkerStack() {
 #endif
 }
 
+// Inspect this small native frame. AddressSanitizer may place an address-taken
+// local on a separate allocation, and inlining could select a large caller
+// frame.
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
 bool hasSpareWorkerStack() {
-  const char Marker = 0;
-  const auto Cursor = reinterpret_cast<uintptr_t>(&Marker);
+#ifdef _MSC_VER
+  const void *Frame = _AddressOfReturnAddress();
+#else
+  const void *Frame = __builtin_frame_address(0);
+#endif
+  const auto Cursor = reinterpret_cast<uintptr_t>(Frame);
   uintptr_t Base = 0;
 #ifdef _WIN32
   MEMORY_BASIC_INFORMATION Info{};
-  if (!VirtualQuery(&Marker, &Info, sizeof(Info)) || !Info.AllocationBase)
+  if (!VirtualQuery(Frame, &Info, sizeof(Info)) || !Info.AllocationBase)
     return false;
   Base = reinterpret_cast<uintptr_t>(Info.AllocationBase);
 #elif defined(__APPLE__)
@@ -80,7 +95,7 @@ bool hasSpareWorkerStack() {
     return false;
   const auto High =
       reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(Thread));
-  if (High < Size)
+  if (High < Size || Cursor >= High)
     return false;
   Base = High - Size;
 #elif defined(__linux__)
@@ -105,6 +120,9 @@ bool hasSpareWorkerStack() {
   if (Result != 0)
     return false;
   Base = reinterpret_cast<uintptr_t>(Address);
+  // A caller can be running on a different userspace stack.
+  if (Cursor < Base || Cursor - Base >= Size)
+    return false;
 #else
   return false;
 #endif
