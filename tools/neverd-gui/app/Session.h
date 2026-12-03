@@ -122,6 +122,9 @@ public:
   }
 
   bool connected() const { return connected_; }
+  bool reportsInstructionIR() const {
+    return capabilities_.contains(QStringLiteral("instruction_ir"));
+  }
   bool reportsUnwindFrames() const {
     return capabilities_.contains(QLatin1String(unwind_info::kOperation));
   }

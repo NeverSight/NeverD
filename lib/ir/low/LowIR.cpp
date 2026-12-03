@@ -13,6 +13,7 @@
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/SourceCallOccurrence.h"
 #include "neverd/ir/low/X86/X86CompactShape.h"
@@ -574,7 +575,7 @@ llvm::Error validateLowInstructionBoundaries(
     if (Boundary.OpCount > NumOps - ExpectedFirstOp)
       return invalid("instruction boundary op slice is out of range");
     const uint64_t OpEnd = ExpectedFirstOp + Boundary.OpCount;
-    const auto Ops = detail::checkedInstructionOperations(Block, Boundary);
+    const auto Ops = checkedInstructionOperations(Block, Boundary);
     if (!Ops)
       return invalid("instruction boundary covers an op from another address");
     for (const LowOp &Op : *Ops) {

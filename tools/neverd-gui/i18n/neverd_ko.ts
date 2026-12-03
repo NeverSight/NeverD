@@ -4,6 +4,14 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Inspect instruction LowIR…</source>
+        <translation>명령어 LowIR 살펴보기…</translation>
+    </message>
+    <message>
+        <source>Show the selected instruction&apos;s LowIR operations</source>
+        <translation>선택한 명령어의 LowIR 연산 표시</translation>
+    </message>
+    <message>
         <source>Model Security Scan...</source>
         <translation>모델 보안 검사...</translation>
     </message>
@@ -1946,6 +1954,10 @@
 </context>
 <context>
     <name>WorkerTransport</name>
+    <message>
+        <source>Could not start analysis worker %1 (%2).</source>
+        <translation>분석 워커 %1을(를) 시작할 수 없습니다(%2).</translation>
+    </message>
     <message>
         <source>Analysis worker exited (%1). Restart to continue.</source>
         <translation>분석 프로세스가 종료되었습니다(%1). 계속하려면 재시작하세요.</translation>
@@ -11779,6 +11791,77 @@ Your previous graph is still available.</source>
     <message>
         <source>Adapter matrices</source>
         <translation>어댑터 행렬</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionIRDialog</name>
+    <message>
+        <source>Step</source>
+        <translation>단계</translation>
+    </message>
+    <message>
+        <source>Copy JSON</source>
+        <translation>JSON 복사</translation>
+    </message>
+    <message>
+        <source>Instruction LowIR</source>
+        <translation>명령어 LowIR</translation>
+    </message>
+    <message>
+        <source>Source address</source>
+        <translation>원본 주소</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>연산</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>출력</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>입력</translation>
+    </message>
+    <message>
+        <source>Operations</source>
+        <translation>연산 목록</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>디스어셈블리에서 명령어를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Loading instruction LowIR…</source>
+        <translation>명령어 LowIR을 불러오는 중…</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction report.</source>
+        <translation>엔진이 잘못된 명령어 보고서를 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>Function %1</source>
+        <translation>함수 %1</translation>
+    </message>
+    <message>
+        <source>Incomplete function lift</source>
+        <translation>함수의 IR 변환이 완료되지 않음</translation>
+    </message>
+    <message>
+        <source>Analysis only</source>
+        <translation>분석 전용</translation>
+    </message>
+    <message>
+        <source>Block %1</source>
+        <translation>기본 블록 %1</translation>
+    </message>
+    <message>
+        <source>Unit %1 · delay slot %2</source>
+        <translation>실행 단위 %1 · 지연 슬롯 %2</translation>
+    </message>
+    <message>
+        <source>No LowIR operations</source>
+        <translation>LowIR 연산 없음</translation>
     </message>
 </context>
 </TS>

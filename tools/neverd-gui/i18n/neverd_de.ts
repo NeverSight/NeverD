@@ -4,6 +4,14 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Inspect instruction LowIR…</source>
+        <translation>Befehls-LowIR untersuchen…</translation>
+    </message>
+    <message>
+        <source>Show the selected instruction&apos;s LowIR operations</source>
+        <translation>LowIR-Operationen des ausgewählten Befehls anzeigen</translation>
+    </message>
+    <message>
         <source>Model Security Scan...</source>
         <translation>Modell-Sicherheitsprüfung...</translation>
     </message>
@@ -1946,6 +1954,10 @@
 </context>
 <context>
     <name>WorkerTransport</name>
+    <message>
+        <source>Could not start analysis worker %1 (%2).</source>
+        <translation>Der Analyseprozess %1 konnte nicht gestartet werden (%2).</translation>
+    </message>
     <message>
         <source>Analysis worker exited (%1). Restart to continue.</source>
         <translation>Analyseprozess beendet (%1). Starten Sie ihn neu, um fortzufahren.</translation>
@@ -11815,6 +11827,77 @@ Ihr vorheriger Graph ist weiterhin verfügbar.</translation>
     <message>
         <source>Adapter matrices</source>
         <translation>Adaptermatrizen</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionIRDialog</name>
+    <message>
+        <source>Step</source>
+        <translation>Schritt</translation>
+    </message>
+    <message>
+        <source>Copy JSON</source>
+        <translation>JSON kopieren</translation>
+    </message>
+    <message>
+        <source>Instruction LowIR</source>
+        <translation>Befehls-LowIR</translation>
+    </message>
+    <message>
+        <source>Source address</source>
+        <translation>Quelladresse</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>Operation</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Ausgabe</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Eingaben</translation>
+    </message>
+    <message>
+        <source>Operations</source>
+        <translation>Operationen</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>Wählen Sie einen Befehl in der Disassemblierung aus.</translation>
+    </message>
+    <message>
+        <source>Loading instruction LowIR…</source>
+        <translation>Befehls-LowIR wird geladen…</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction report.</source>
+        <translation>Die Engine hat einen ungültigen Befehlsbericht geliefert.</translation>
+    </message>
+    <message>
+        <source>Function %1</source>
+        <translation>Funktion %1</translation>
+    </message>
+    <message>
+        <source>Incomplete function lift</source>
+        <translation>Funktion unvollständig in IR übersetzt</translation>
+    </message>
+    <message>
+        <source>Analysis only</source>
+        <translation>Nur zur Analyse</translation>
+    </message>
+    <message>
+        <source>Block %1</source>
+        <translation>Block %1</translation>
+    </message>
+    <message>
+        <source>Unit %1 · delay slot %2</source>
+        <translation>Einheit %1 · Delay-Slot %2</translation>
+    </message>
+    <message>
+        <source>No LowIR operations</source>
+        <translation>Keine LowIR-Operationen</translation>
     </message>
 </context>
 </TS>

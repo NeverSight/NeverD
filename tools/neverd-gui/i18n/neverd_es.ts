@@ -4,6 +4,14 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Inspect instruction LowIR…</source>
+        <translation>Inspeccionar la LowIR de la instrucción…</translation>
+    </message>
+    <message>
+        <source>Show the selected instruction&apos;s LowIR operations</source>
+        <translation>Mostrar las operaciones LowIR de la instrucción seleccionada</translation>
+    </message>
+    <message>
         <source>Model Security Scan...</source>
         <translation>Análisis de seguridad del modelo...</translation>
     </message>
@@ -1946,6 +1954,10 @@
 </context>
 <context>
     <name>WorkerTransport</name>
+    <message>
+        <source>Could not start analysis worker %1 (%2).</source>
+        <translation>No se pudo iniciar el proceso de análisis %1 (%2).</translation>
+    </message>
     <message>
         <source>Analysis worker exited (%1). Restart to continue.</source>
         <translation>El proceso de análisis finalizó (%1). Reinícielo para continuar.</translation>
@@ -11815,6 +11827,77 @@ Su grafo anterior sigue disponible.</translation>
     <message>
         <source>Adapter matrices</source>
         <translation>Matrices del adaptador</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionIRDialog</name>
+    <message>
+        <source>Step</source>
+        <translation>Paso</translation>
+    </message>
+    <message>
+        <source>Copy JSON</source>
+        <translation>Copiar JSON</translation>
+    </message>
+    <message>
+        <source>Instruction LowIR</source>
+        <translation>LowIR de la instrucción</translation>
+    </message>
+    <message>
+        <source>Source address</source>
+        <translation>Dirección de origen</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>Operación</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>Salida</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>Entradas</translation>
+    </message>
+    <message>
+        <source>Operations</source>
+        <translation>Operaciones</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>Seleccione una instrucción en el desensamblado.</translation>
+    </message>
+    <message>
+        <source>Loading instruction LowIR…</source>
+        <translation>Cargando la LowIR de la instrucción…</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction report.</source>
+        <translation>El motor devolvió un informe de instrucción no válido.</translation>
+    </message>
+    <message>
+        <source>Function %1</source>
+        <translation>Función %1</translation>
+    </message>
+    <message>
+        <source>Incomplete function lift</source>
+        <translation>Traducción de la función a IR incompleta</translation>
+    </message>
+    <message>
+        <source>Analysis only</source>
+        <translation>Solo para análisis</translation>
+    </message>
+    <message>
+        <source>Block %1</source>
+        <translation>Bloque %1</translation>
+    </message>
+    <message>
+        <source>Unit %1 · delay slot %2</source>
+        <translation>Unidad %1 · ranura de retardo %2</translation>
+    </message>
+    <message>
+        <source>No LowIR operations</source>
+        <translation>Sin operaciones LowIR</translation>
     </message>
 </context>
 </TS>

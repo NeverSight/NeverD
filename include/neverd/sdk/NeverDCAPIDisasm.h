@@ -171,6 +171,19 @@ NEVERD_API const char *neverd_function_disasm_json(neverd_session_t Sess,
                                                    int MaxInsns,
                                                    unsigned Options);
 
+/// Inspect an exact physical instruction start in a recovered native function.
+/// The schema_version=1 object contains function, address, architecture,
+/// lift_complete, analysis_only, and occurrences. Each occurrence carries its
+/// listing row, block, mode, unit_address, unit_size, and the unit's ordered
+/// LowIR operations. A delayed transfer includes delay_slot
+/// {addr,size,first_op,op_count} when queried at either physical start. A
+/// retained instruction may have zero ops. Returns NULL with neverd_last_error
+/// for an unavailable instruction or view. The caller frees a successful result
+/// with neverd_free_string().
+NEVERD_API const char *neverd_instruction_ir_json(neverd_session_t Sess,
+                                                  neverd_va_t Entry,
+                                                  neverd_va_t Address);
+
 /// Native references of up to \p MaxFunctions functions whose entries
 /// are at or above \p FirstEntry, in ascending entry order, from the same
 /// LowIR lift as NEVERD_DISASM_FLOW.  The address cursor stays valid when lazy

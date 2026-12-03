@@ -64,6 +64,13 @@ def run(cli, worker=None):
             assert "cli_returns_42" in json.dumps(functions), functions
             instructions = command("disasm", binary, "--func", "cli_returns_42", "--json", json_output=True)
             assert int(instructions[0]["addr"], 16) == added, instructions
+            view = command("disasm", binary, "--func", "cli_returns_42", "--instruction",
+                           hex(added), "--json", json_output=True)
+            row, = view["occurrences"]
+            assert row["bytes"] == instructions[0]["bytes"] and row["operations"], row
+            error = command("disasm", binary, "--func", "cli_returns_42", "--instruction",
+                            hex(added + 1), success=False)
+            assert "no recovered instruction starts" in error.stderr, error.stderr
             text = command("decompile", binary, "--func", "cli_returns_42", "--json", json_output=True)
             source = "".join(p["text"] for p in text["pages"])
             assert "cli_returns_42" in source and "42" in source, source

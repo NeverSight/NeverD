@@ -21,7 +21,7 @@ only when `NEVERD_BUILD_GUI=ON`. To add the workbench to an engine build, use:
 
 ```sh
 cmake -S . -B build -DNEVERD_BUILD_GUI=ON -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform
-cmake --build build --target neverd-gui
+python3 scripts/build.py build --target neverd neverd-gui
 ```
 
 For fast desktop development, build against a matching existing shared engine:
@@ -31,10 +31,18 @@ cmake -S tools/neverd-gui -B build-gui -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.0/platform \
   -DNEVERD_ENGINE_LIBRARY=/path/to/libneverd.so
-cmake --build build-gui
+python3 scripts/build.py build-gui
 ctest --test-dir build-gui --output-on-failure
 build-gui/bin/neverd-gui /absolute/path/to/binary
 ```
+
+`neverd` is the command-line analyzer and `neverd-gui` opens the graphical
+workbench. On Windows these executables are `neverd.exe` and `neverd-gui.exe`.
+On macOS, open `bin/neverd-gui.app` in Finder or run `bin/neverd-gui FILE`
+from Terminal. The development app links to the matching `bin/neverd-worker`.
+After `cmake --install`, the prefix's `bin/neverd-gui` launches the installed
+bundle with its own Qt plugins.
+The portable macOS app carries its worker inside the bundle.
 
 Requires C++20, CMake 3.24+, Qt 6.12+ Core, Gui, Widgets, Network, Svg, Sql
 (with its SQLite driver), Concurrent and LinguistTools, the GuiPrivate and
@@ -274,6 +282,13 @@ prologues and recovered chunks. It names slots through either proven base
 (`var_s10`, `[rsp+48h+var_30]`); overwritten or conflicting frame aliases stay
 unformatted. Each slot is as wide as its widest observed access. Older engines
 and 32-bit code retain the existing bounded listing interpretation.
+
+Press **Shift+V** on a native instruction, or right-click it and choose
+**Inspect instruction LowIR…**, to see its bytes and ordered LowIR
+operations. The inspector follows the cursor
+in its listing or graph. The [instruction navigation guide](gui-instruction-navigation.md#inspect-the-lowir-of-one-native-instruction)
+describes execution units, delay slots and the complete JSON report.
+
 An instruction that other code refers to, whether a branch reaches it or an
 address is taken (as a C++ catch funclet returns the address its parent
 continues at), lists under its `loc_` label with those references.
@@ -1909,7 +1924,7 @@ development bundle with:
 ```sh
 python3 tools/neverd-gui/package_macos.py --build-dir build-gui \
   --engine /absolute/path/to/libneverd.dylib \
-  --qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app
+  --qt-dir /path/to/Qt/6.12.0/macos --output dist/neverd-gui.app
 ```
 
 This produces an ad-hoc signed development application, not a notarized

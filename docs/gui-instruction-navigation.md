@@ -58,3 +58,53 @@ queries preserve unknown/boundary diagnostics in every frontend. Tests cover
 branch disagreement, partial writes and zero extension, temporary lifetimes,
 independent roots, calls, BSF undefined results, signed immediates, multiple
 operands per instruction, reverse paging, long scans and CLI/worker agreement.
+
+## Inspect the LowIR of one native instruction
+
+In the desktop workbench, select an instruction in the disassembly listing or
+graph and press **Shift+V**. Its context menu also has **Inspect instruction
+LowIR…**. The same command is under
+**View → Intermediate representations**. The inspector follows the selection in
+the view that opened it. Its heading shows the assembly, address, bytes and
+function. **Operations** lists each step, opcode, output and inputs. Hover an
+operand to see its storage and byte width. A delay slot can add a source
+address column, and instructions recovered in several blocks have an
+expandable group for each occurrence. **JSON** shows the complete report.
+**Copy JSON** copies it directly from either tab.
+
+```console
+neverd disasm program.elf --func main --instruction 0x401024 --json
+```
+
+Supply the address of an instruction in the selected function. The JSON lists
+its original bytes, mnemonic and operands alongside the ordered operations in
+the recovered LowIR. This includes targets resolved from the surrounding code.
+The same query is available as `neverd_instruction_ir_json(session, entry, pc)`
+in C and `session.instruction_ir(entry, pc)` in Python.
+
+Each entry in `occurrences` identifies its block, instruction mode and execution
+unit. For a MIPS transfer with a delay slot, either instruction start returns
+the complete unit. The row's `addr` and `bytes` identify the selected physical
+instruction. The slot's `first_op` and `op_count` locate its operations in
+execution order, including when the transfer follows the slot.
+
+Operands carry a storage space, byte width and hexadecimal offset or constant
+value. Register names, constant address provenance, atomic ordering and
+segment overrides appear where the IR records them. A negative operation
+sequence denotes a synthetic operation. An empty operation list is valid for a
+retained instruction. Unreached padding, interior bytes and unsupported
+instructions produce a diagnostic. If recovery rejects the entire function,
+the diagnostic includes the recorded reason and failing addresses when available.
+The function's `lift_complete` field reports whether all reached instructions
+were lifted. `analysis_only` is set when the pipeline marks the recovered
+function as tentative.
+
+The cross-target check assembles a small function for 17 target and object
+format combinations. It checks its addition, constant operand, instruction
+address and encoding size through the CLI. It also queries a PowerPC64 ELFv2
+function through both its global and local entries. Run it with a cross-target
+`llvm-mc` and `ld.lld` on the path.
+
+```sh
+python3 tools/neverd/tests/instruction_ir_matrix.py --neverd build-release/bin/neverd
+```

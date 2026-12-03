@@ -70,6 +70,7 @@
 #include "neverd/backend/c/render/HighC/HighCIntrinsicRender.h"
 #include "neverd/backend/c/render/SyscallHelpers.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
+#include "neverd/ir/NdMemoryNames.h"
 #include "neverd/ir/SourceABI.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
@@ -171,24 +172,6 @@ void validateAtomicIntegerWidth(const TypeRef &Type) {
         "HighC atomic access requires a supported machine width");
 }
 
-const char *memoryOrderingName(NdMemoryOrdering Ordering) {
-  switch (Ordering) {
-  case NdMemoryOrdering::None:
-    return "plain";
-  case NdMemoryOrdering::Relaxed:
-    return "relaxed";
-  case NdMemoryOrdering::Acquire:
-    return "acquire";
-  case NdMemoryOrdering::Release:
-    return "release";
-  case NdMemoryOrdering::AcquireRelease:
-    return "acq_rel";
-  case NdMemoryOrdering::SequentiallyConsistent:
-    return "seq_cst";
-  }
-  llvm_unreachable("unknown NeverD memory ordering");
-}
-
 const char *atomicOrderingToken(NdMemoryOrdering Ordering) {
   switch (Ordering) {
   case NdMemoryOrdering::Relaxed:
@@ -233,18 +216,6 @@ void validateAtomicStoreOrdering(NdMemoryOrdering Ordering) {
   if (Ordering == NdMemoryOrdering::Acquire ||
       Ordering == NdMemoryOrdering::AcquireRelease)
     llvm::report_fatal_error("acquire ordering is invalid on a store");
-}
-
-const char *memoryAddressSpaceName(NdMemoryAddressSpace AddressSpace) {
-  switch (AddressSpace) {
-  case NdMemoryAddressSpace::Default:
-    return "default";
-  case NdMemoryAddressSpace::X86FS:
-    return "fs";
-  case NdMemoryAddressSpace::X86GS:
-    return "gs";
-  }
-  llvm::report_fatal_error("unknown NeverD memory address space");
 }
 
 unsigned cMemoryAddressSpace(NdMemoryAddressSpace AddressSpace) {

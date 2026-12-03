@@ -78,6 +78,7 @@ bool readable(const QString &operation) {
                                         "call_sites",
                                         "stack_frame",
                                         "register_flow",
+                                        "instruction_ir",
                                         "local_types",
                                         "local_type",
                                         "local_types_source",

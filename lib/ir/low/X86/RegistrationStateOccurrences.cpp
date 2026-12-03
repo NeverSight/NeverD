@@ -4,10 +4,10 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "../LowInstructionSlice.h"
 #include "RegistrationStateSolver.h"
 
 #include "neverd/Limits.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/lift/X86/X86Regs.h"
 
 #include <algorithm>
@@ -33,7 +33,7 @@ void RegistrationStateSolver::collectOccurrences() {
       if (Boundary.OpCount) {
         if (!charge(Boundary.OpCount))
           break;
-        if (!detail::checkedInstructionOperations(Block, Boundary)) {
+        if (!checkedInstructionOperations(Block, Boundary)) {
           InvalidBlocks[Index.at(Block.Id)] = true;
           CompleteChainOperations = false;
         }

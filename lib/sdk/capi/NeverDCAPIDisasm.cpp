@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "BytecodeOperands.h"
+#include "FunctionAuditReason.h"
 #include "InstructionFlow.h"
 #include "JSONText.h"
 #include "SessionImpl.h"
@@ -17,7 +18,9 @@
 #include "neverd/Limits.h"
 #include "neverd/decode/NativeOperands.h"
 #include "neverd/evm/analysis/EVMAnalyzer.h"
+#include "neverd/ir/NdMemoryNames.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
 #include "neverd/sbf/analysis/SBFFunctionBody.h"
 #include "neverd/sdk/Limits.h"
@@ -33,6 +36,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <iterator>
 #include <map>
 #include <optional>
 
@@ -235,6 +239,114 @@ llvm::json::Object nativeInstructionRow(Session *S, const DecodedInsn &DI,
   return Obj;
 }
 
+const LowFunc *recoveredFunction(Session &S, va_t Entry) {
+  if (!S.Loaded || S.Img.Arch == Arch::EVM || S.Img.Arch == Arch::SBF) {
+    S.setError("function disassembly requires a loaded native image");
+    return nullptr;
+  }
+  // A partial LowIR view can still have exact instruction boundaries.
+  const bool Prepared = neverd_prepare_function_view(&S, Entry, "cfg");
+  Entry = S.Img.ppc64GlobalEntry(Entry);
+  const LowFunc *Function = S.findLowFunc(Entry);
+  if (Prepared && !Function)
+    S.setError(missingPipelineFunctionReason(
+        S.PipeResult, Entry,
+        "no recovered native function at " + vaHex(Entry)));
+  return Function;
+}
+
+std::optional<llvm::json::Object>
+recoveredInstructionRow(Session &S, va_t Address, uint16_t Size,
+                        InstructionMode Mode, unsigned Options,
+                        InstructionFlowScratch &Scratch) {
+  const auto *Bytes = S.Img.readVA(Address, Size);
+  if (!Bytes || !Size || !S.Dec.selectMode(S.Img, Address, Mode)) {
+    S.setError("recovered instruction has no matching readable bytes or mode");
+    return std::nullopt;
+  }
+  DecodedInsn Instruction;
+  if (S.Dec.decodeOne(Bytes, Size, Address, Instruction) != Size) {
+    S.setError("recovered instruction boundary disagrees with the decoder");
+    return std::nullopt;
+  }
+  return nativeInstructionRow(&S, Instruction, Bytes, Size, Options, Scratch);
+}
+
+llvm::json::Object irOperand(const NdVar &Value,
+                             const TargetRegInfo &Registers) {
+  llvm::json::Object Row{{"offset", vaHex(Value.Offset)}, {"size", Value.Size}};
+  switch (Value.Space) {
+  case VnodeSpace::REG:
+    Row["space"] = "register";
+    if (Registers.GetRegName)
+      if (const char *Name = Registers.GetRegName(Value.Offset, Value.Size))
+        Row["name"] = std::string(Name);
+    break;
+  case VnodeSpace::TEMP:
+    Row["space"] = "temporary";
+    break;
+  case VnodeSpace::CONST:
+    Row["space"] = "constant";
+    switch (Value.Provenance) {
+    case ConstantAddressProvenance::Unknown:
+      break;
+    case ConstantAddressProvenance::Scalar:
+      Row["provenance"] = "scalar";
+      break;
+    case ConstantAddressProvenance::AddressFragment:
+      Row["provenance"] = "address_fragment";
+      break;
+    case ConstantAddressProvenance::Address:
+      Row["provenance"] = "address";
+      break;
+    case ConstantAddressProvenance::DataAddress:
+      Row["provenance"] = "data_address";
+      break;
+    case ConstantAddressProvenance::CodeAddress:
+      Row["provenance"] = "code_address";
+      break;
+    }
+    if (Value.AddressOwnerVA != InvalidVA)
+      Row["owner_address"] = vaHex(Value.AddressOwnerVA);
+    break;
+  case VnodeSpace::RAM:
+    Row["space"] = "ram";
+    break;
+  case VnodeSpace::STACK:
+    Row["space"] = "stack";
+    break;
+  }
+  return Row;
+}
+
+llvm::json::Object irOperation(const LowOp &Op,
+                               const TargetRegInfo &Registers) {
+  llvm::json::Array Inputs;
+  for (const NdVar &Input : llvm::ArrayRef(Op.Inputs).take_front(Op.NumInputs))
+    Inputs.push_back(irOperand(Input, Registers));
+  llvm::json::Object Row{{"addr", vaHex(Op.Addr)},
+                         {"sequence", Op.Seq},
+                         {"opcode", ndOpName(Op.Opcode)},
+                         {"inputs", std::move(Inputs)},
+                         {"output", nullptr}};
+  if (Op.Output.Size)
+    Row["output"] = irOperand(Op.Output, Registers);
+  if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs && Op.Inputs[0].isConst())
+    Row["intrinsic"] =
+        std::string(intrinsicName(static_cast<Intrinsic>(Op.Inputs[0].Offset)));
+  if (Op.MemoryOrdering != NdMemoryOrdering::None)
+    Row["ordering"] = memoryOrderingName(Op.MemoryOrdering);
+  if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    Row["address_space"] = memoryAddressSpaceName(Op.MemoryAddressSpace);
+  if (Op.ConsumesX87Argument)
+    Row["consumes_x87_argument"] = true;
+  if (Op.X87ScratchSlots)
+    Row["x87_scratch_slots"] = Op.X87ScratchSlots;
+  if (Op.X87ImportArguments)
+    Row["x87_import_arguments"] = Op.X87ImportArguments;
+  return Row;
+}
+
 bool prepareFunctionReferences(Session &S, va_t Entry) {
   if (S.FunctionReferences && S.FunctionReferences->Entry == Entry &&
       S.FunctionReferences->Revision == S.FunctionListRevision)
@@ -410,20 +522,11 @@ const char *neverd_function_disasm_json(neverd_session_t Sess,
   if (!S)
     return nullptr;
   S->clearError();
-  if (!S->Loaded || S->Img.Arch == Arch::EVM || S->Img.Arch == Arch::SBF) {
-    S->setError("function disassembly requires a loaded native image");
+  const LowFunc *Function = recoveredFunction(*S, Entry);
+  if (!Function)
     return nullptr;
-  }
-  // A listing reads the instructions LowIR recovered and no further stage.
-  if (!neverd_prepare_function_view(Sess, Entry, "cfg") &&
-      !S->findLowFunc(Entry))
-    return nullptr;
-  const LowFunc *Function = S->findLowFunc(Entry);
-  if (!Function) {
-    S->setError("no recovered native function at " + vaHex(Entry));
-    return nullptr;
-  }
-  if ((Options & NEVERD_DISASM_FLOW) && !prepareFunctionReferences(*S, Entry))
+  if ((Options & NEVERD_DISASM_FLOW) &&
+      !prepareFunctionReferences(*S, Function->Entry))
     return nullptr;
   struct PhysicalInstruction {
     const LowInstructionBoundary *Owner;
@@ -432,15 +535,7 @@ const char *neverd_function_disasm_json(neverd_session_t Sess,
   std::map<va_t, PhysicalInstruction> Boundaries;
   for (const LowBlock &Block : Function->Blocks)
     for (const LowInstructionBoundary &Boundary : Block.InstructionBoundaries) {
-      // A tail call into another function's entry is modeled at that entry
-      // as a synthetic one-byte `call; ret` whose operations carry no
-      // instruction sequence: it owns none of that function's bytes.
-      if (Boundary.Control == LowInstructionControl::TailCall &&
-          Boundary.OpCount &&
-          Boundary.FirstOp + Boundary.OpCount <= Block.Ops.size() &&
-          std::all_of(Block.Ops.begin() + Boundary.FirstOp,
-                      Block.Ops.begin() + Boundary.FirstOp + Boundary.OpCount,
-                      [](const LowOp &Op) { return Op.Seq < 0; }))
+      if (isSyntheticTailCall(Block, Boundary))
         continue;
       Boundary.forEachPhysicalInstruction([&](va_t Address, uint16_t Size) {
         Boundaries.emplace(Address, PhysicalInstruction{&Boundary, Size});
@@ -454,19 +549,11 @@ const char *neverd_function_disasm_json(neverd_session_t Sess,
     const auto &Boundary = *At->second.Owner;
     const va_t Address = At->first;
     const uint16_t Size = At->second.Size;
-    const auto *Bytes = S->Img.readVA(Address, Size);
-    if (!Bytes || !Size || !S->Dec.selectMode(S->Img, Address, Boundary.Mode)) {
-      S->setError(
-          "recovered instruction has no matching readable bytes or mode");
+    auto Decoded = recoveredInstructionRow(*S, Address, Size, Boundary.Mode,
+                                           Options, Scratch);
+    if (!Decoded)
       return nullptr;
-    }
-    DecodedInsn Instruction;
-    if (S->Dec.decodeOne(Bytes, Size, Address, Instruction) != Size) {
-      S->setError("recovered instruction boundary disagrees with the decoder");
-      return nullptr;
-    }
-    auto Row =
-        nativeInstructionRow(S, Instruction, Bytes, Size, Options, Scratch);
+    auto &Row = *Decoded;
     if (Options & NEVERD_DISASM_FLOW) {
       // Recovered coverage can replace the raw listing, but it must not
       // replace settled function-level address facts with isolated lifts.
@@ -513,6 +600,88 @@ const char *neverd_function_disasm_json(neverd_session_t Sess,
                            ? llvm::json::Value(nullptr)
                            : llvm::json::Value(vaHex(At->first))},
       {"lift_complete", Function->hasCompleteInstructionLift()}}));
+}
+
+const char *neverd_instruction_ir_json(neverd_session_t Sess, neverd_va_t Entry,
+                                       neverd_va_t Address) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return nullptr;
+  S->clearError();
+  const LowFunc *Function = recoveredFunction(*S, Entry);
+  if (!Function)
+    return nullptr;
+  if (llvm::is_contained(Function->UnsupportedInstructionAddresses, Address)) {
+    S->setError("unsupported instruction at " + vaHex(Address));
+    return nullptr;
+  }
+  if (llvm::is_contained(Function->DecodeFailureAddresses, Address)) {
+    S->setError("instruction decode failed at " + vaHex(Address));
+    return nullptr;
+  }
+
+  const auto &Registers = getTargetRegInfo(S->Img.Arch);
+  llvm::json::Array Occurrences;
+  InstructionFlowScratch Scratch;
+  for (const LowBlock &Block : Function->Blocks) {
+    if (Address < Block.StartAddr || Address >= Block.EndAddr)
+      continue;
+    // Physical ranges can overlap between blocks. Within a block, execution
+    // unit boundaries are ordered and contiguous.
+    const auto &Units = Block.InstructionBoundaries;
+    const auto End = std::upper_bound(
+        Units.begin(), Units.end(), Address,
+        [](va_t PC, const auto &Unit) { return PC < Unit.Address; });
+    if (End == Units.begin())
+      continue;
+    const auto &Unit = *std::prev(End);
+    uint16_t Size = 0;
+    Unit.forEachPhysicalInstruction([&](va_t Start, uint16_t Bytes) {
+      if (Start == Address)
+        Size = Bytes;
+    });
+    if (!Size || isSyntheticTailCall(Block, Unit))
+      continue;
+    auto Ops = checkedInstructionOperations(Block, Unit);
+    if (!Ops) {
+      S->setError("inconsistent LowIR operation ownership at " +
+                  vaHex(Address));
+      return nullptr;
+    }
+    auto Row =
+        recoveredInstructionRow(*S, Address, Size, Unit.Mode, 0, Scratch);
+    if (!Row)
+      return nullptr;
+    (*Row)["block"] = Block.Id;
+    (*Row)["mode"] = getInstructionModeName(Unit.Mode);
+    (*Row)["unit_address"] = vaHex(Unit.Address);
+    (*Row)["unit_size"] = Unit.Size;
+    if (const auto &Slot = Unit.DelaySlot)
+      (*Row)["delay_slot"] =
+          llvm::json::Object{{"addr", vaHex(Unit.Address + Slot->Offset)},
+                             {"size", Slot->Size},
+                             {"first_op", Slot->FirstOp},
+                             {"op_count", Slot->OpCount}};
+    llvm::json::Array Operations;
+    for (const LowOp &Op : *Ops)
+      Operations.push_back(irOperation(Op, Registers));
+    (*Row)["operations"] = std::move(Operations);
+    Occurrences.push_back(std::move(*Row));
+  }
+  if (Occurrences.empty()) {
+    S->setError("no recovered instruction starts at " + vaHex(Address) +
+                " in function " + vaHex(Function->Entry));
+    return nullptr;
+  }
+  S->clearError();
+  return dupStr(jsonToString(llvm::json::Object{
+      {"schema_version", 1},
+      {"function", vaHex(Function->Entry)},
+      {"address", vaHex(Address)},
+      {"architecture", getArchName(S->Img.Arch)},
+      {"analysis_only", Function->AnalysisOnly},
+      {"lift_complete", Function->hasCompleteInstructionLift()},
+      {"occurrences", std::move(Occurrences)}}));
 }
 
 const char *neverd_code_refs_json(neverd_session_t Sess, neverd_va_t FirstEntry,

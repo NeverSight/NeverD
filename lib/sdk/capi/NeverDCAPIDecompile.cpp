@@ -35,6 +35,7 @@
 #include "neverd/ir/high/HighIRPrint.h"
 #include "neverd/ir/high/HighVariableEdits.h"
 #include "neverd/ir/high/SEHFinallyBodies.h"
+#include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/COFFException.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -118,15 +119,12 @@ std::set<std::pair<va_t, int>> instructionOrigins(const LowFunc &F) {
   std::set<std::pair<va_t, int>> Origins;
   for (const auto &B : F.Blocks)
     for (const auto &Boundary : B.InstructionBoundaries) {
-      if (Boundary.FirstOp > B.Ops.size() ||
-          Boundary.OpCount > B.Ops.size() - Boundary.FirstOp)
+      const auto Ops = checkedInstructionOperations(B, Boundary);
+      if (!Boundary.Size || !Ops)
         continue;
-      for (uint64_t I = Boundary.FirstOp;
-           I < Boundary.FirstOp + Boundary.OpCount; ++I) {
-        const auto &Op = B.Ops[I];
-        if (Op.Seq >= 0 && Op.Addr == Boundary.Address && Boundary.Size > 0)
+      for (const LowOp &Op : *Ops)
+        if (Op.Seq >= 0)
           Origins.emplace(Op.Addr, Op.Seq);
-      }
     }
   return Origins;
 }

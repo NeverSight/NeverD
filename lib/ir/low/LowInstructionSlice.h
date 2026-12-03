@@ -1,4 +1,4 @@
-//===- LowInstructionSlice.h - Checked operation ownership ------*- C++ -*-===//
+//===- LowInstructionSlice.h - Execution-unit guard effects ----*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -65,40 +65,6 @@ inline bool hasInstructionGuard(llvm::ArrayRef<LowOp> Ops, va_t NextAddress,
     }
   }
   return HasEffect;
-}
-
-/// Check only the supplied operation slice. Complete block coverage, control
-/// semantics and instruction modes require validateLowInstructionBoundaries.
-inline std::optional<llvm::ArrayRef<LowOp>>
-checkedInstructionOperations(const LowBlock &Block,
-                             const LowInstructionBoundary &Instruction) {
-  if (Instruction.FirstOp > Block.Ops.size() ||
-      Instruction.OpCount > Block.Ops.size() - Instruction.FirstOp)
-    return std::nullopt;
-  const auto Ops = llvm::ArrayRef<LowOp>(Block.Ops).slice(Instruction.FirstOp,
-                                                          Instruction.OpCount);
-  if (const auto &Slot = Instruction.DelaySlot) {
-    const bool Lengths =
-        Instruction.Mode == InstructionMode::MIPS16
-            ? (Slot->Offset == 2 || Slot->Offset == 4) && Slot->Size == 2
-        : Instruction.Mode == InstructionMode::MicroMIPS
-            ? (Slot->Offset == 2 || Slot->Offset == 4) &&
-                  (Slot->Size == 2 || Slot->Size == 4)
-            : Slot->Offset == 4 && Slot->Size == 4;
-    if (!Lengths || Instruction.Size != Slot->Offset + Slot->Size ||
-        Slot->FirstOp > Ops.size() ||
-        Slot->OpCount > Ops.size() - Slot->FirstOp)
-      return std::nullopt;
-  }
-  for (size_t I = 0; I < Ops.size(); ++I) {
-    va_t Address = Instruction.Address;
-    if (const auto &Slot = Instruction.DelaySlot;
-        Slot && I >= Slot->FirstOp && I - Slot->FirstOp < Slot->OpCount)
-      Address += Slot->Offset;
-    if (Ops[I].Addr != Address)
-      return std::nullopt;
-  }
-  return Ops;
 }
 
 } // namespace neverd::detail

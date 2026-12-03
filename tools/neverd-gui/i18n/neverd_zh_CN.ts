@@ -4,6 +4,14 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Inspect instruction LowIR…</source>
+        <translation>查看指令 LowIR…</translation>
+    </message>
+    <message>
+        <source>Show the selected instruction&apos;s LowIR operations</source>
+        <translation>查看所选指令对应的 LowIR 操作</translation>
+    </message>
+    <message>
         <source>Model Security Scan...</source>
         <translation>模型安全扫描...</translation>
     </message>
@@ -1946,6 +1954,10 @@
 </context>
 <context>
     <name>WorkerTransport</name>
+    <message>
+        <source>Could not start analysis worker %1 (%2).</source>
+        <translation>无法启动分析进程 %1（%2）。</translation>
+    </message>
     <message>
         <source>Analysis worker exited (%1). Restart to continue.</source>
         <translation>分析进程已退出（%1）。请重启以继续。</translation>
@@ -11779,6 +11791,77 @@ Your previous graph is still available.</source>
     <message>
         <source>Adapter matrices</source>
         <translation>适配器矩阵</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionIRDialog</name>
+    <message>
+        <source>Step</source>
+        <translation>步骤</translation>
+    </message>
+    <message>
+        <source>Copy JSON</source>
+        <translation>复制 JSON</translation>
+    </message>
+    <message>
+        <source>Instruction LowIR</source>
+        <translation>指令 LowIR</translation>
+    </message>
+    <message>
+        <source>Source address</source>
+        <translation>源地址</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>操作</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>输出</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>输入</translation>
+    </message>
+    <message>
+        <source>Operations</source>
+        <translation>操作列表</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>请在反汇编视图中选择一条指令。</translation>
+    </message>
+    <message>
+        <source>Loading instruction LowIR…</source>
+        <translation>正在加载指令 LowIR…</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction report.</source>
+        <translation>引擎返回的指令报告无效。</translation>
+    </message>
+    <message>
+        <source>Function %1</source>
+        <translation>函数 %1</translation>
+    </message>
+    <message>
+        <source>Incomplete function lift</source>
+        <translation>函数未完整提升</translation>
+    </message>
+    <message>
+        <source>Analysis only</source>
+        <translation>仅供分析</translation>
+    </message>
+    <message>
+        <source>Block %1</source>
+        <translation>基本块 %1</translation>
+    </message>
+    <message>
+        <source>Unit %1 · delay slot %2</source>
+        <translation>执行单元 %1 · 延迟槽 %2</translation>
+    </message>
+    <message>
+        <source>No LowIR operations</source>
+        <translation>没有 LowIR 操作</translation>
     </message>
 </context>
 </TS>

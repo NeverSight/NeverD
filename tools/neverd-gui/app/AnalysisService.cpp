@@ -64,6 +64,7 @@ AnalysisService::~AnalysisService() {
 
 bool AnalysisService::handles(const QString &operation) {
   return operation == QLatin1String("prepare_views") ||
+         operation == QLatin1String("instruction_ir") ||
          operation == QLatin1String("decompile") ||
          operation == QLatin1String("cfg") ||
          operation == QLatin1String("cfg_summary") ||

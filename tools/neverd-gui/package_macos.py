@@ -289,11 +289,15 @@ def agent_inputs(build: Path, bundle: Path) -> list[tuple[str, Path, Path]]:
     cache = build / "CMakeCache.txt"
     # NEVERD_AGENT_ENABLED records the build's decision; caches written before
     # NEVERD_BUILD_AGENT took AUTO kept it as a boolean option.
-    if not cache.is_file() or not re.search(
-            r"^(?:NEVERD_AGENT_ENABLED:INTERNAL|NEVERD_BUILD_AGENT:BOOL)=(?:ON|TRUE|1)$",
-            cache.read_text(encoding="utf-8"), flags=re.MULTILINE | re.IGNORECASE):
+    if not cache.is_file():
         return []
-    package = build / "agent-ui"
+    options = cache.read_text(encoding="utf-8")
+    if not re.search(
+            r"^(?:NEVERD_AGENT_ENABLED:INTERNAL|NEVERD_BUILD_AGENT:BOOL)=(?:ON|TRUE|1)$",
+            options, flags=re.MULTILINE | re.IGNORECASE):
+        return []
+    desktop = build / "tools/neverd-gui" if "CMAKE_PROJECT_NAME:STATIC=NeverD" in options.splitlines() else build
+    package = desktop / "agent-ui"
     manifest = package / "plugin.json"
     declaration = json.loads(manifest.read_text(encoding="utf-8"))
     library = declaration["components"][0]["entry"]["library"]
@@ -368,7 +372,7 @@ def main() -> None:
             relative = Path(framework_relative(dependency))
             copy_dependency(Path(dependency), relative, frameworks, origins)
             run("install_name_tool", "-change", dependency, "@rpath/" + str(relative), frameworks / "libneverd.dylib")
-    plist = {"CFBundleName": "NeverD", "CFBundleDisplayName": "NeverD", "CFBundleExecutable": "neverd-gui",
+    plist = {"CFBundleName": "neverd-gui", "CFBundleDisplayName": "neverd-gui", "CFBundleExecutable": "neverd-gui",
              "CFBundleIdentifier": "dev.neversight.neverd", "CFBundlePackageType": "APPL",
              "CFBundleShortVersionString": "3389.0.1", "CFBundleVersion": "3389.0.1", "NSHighResolutionCapable": True,
              # neverd:// links clicked anywhere open in the workbench, which LaunchServices hands them.
@@ -394,6 +398,18 @@ def main() -> None:
     run(args.qt_dir / "bin/macdeployqt", bundle,
         *("-executable=" + str(executable) for executable in executables), "-libpath=" + str(args.qt_dir / "lib"),
         "-libpath=" + str(frameworks))
+    # The workbench embeds its own catalogs. Standard Qt controls load their
+    # translations from QLibraryInfo, which must also resolve inside this app.
+    qt_translations = Path(output(args.qt_dir / "bin/qmake", "-query", "QT_INSTALL_TRANSLATIONS").strip())
+    translations = resources / "translations"
+    translations.mkdir(exist_ok=True)
+    for catalog in sorted((source / "i18n").glob("neverd_*.ts")):
+        qt_catalog = qt_translations / ("qtbase_" + catalog.stem.removeprefix("neverd_") + ".qm")
+        if qt_catalog.is_file():
+            shutil.copy2(qt_catalog, translations / qt_catalog.name)
+    (resources / "qt.conf").write_text(
+        "[Paths]\nLibraries = Frameworks\nPlugins = PlugIns\nQmlImports = Resources/qml\n"
+        "Translations = Resources/translations\n", encoding="utf-8")
     if args.qt_platform_plugin:
         destination = bundle / "Contents/PlugIns/platforms/libqcocoa.dylib"
         if not destination.is_file() or destination.is_symlink():

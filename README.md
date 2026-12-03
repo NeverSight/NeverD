@@ -393,7 +393,7 @@ setting as `neverd_session_set_arm_function_mode()`.
 |---------|---------|
 | `info` / `dashboard` / `headers` | Metadata and overview |
 | `funcs` | Discovered functions |
-| `disasm` | Disassemble (`--func` name or hex) |
+| `disasm` | Disassemble a function by name or address with `--func`. Add `--instruction` and a hexadecimal address to inspect its recovered LowIR. |
 | `sym-explore` | Bounded native LowIR path exploration (`--func`; JSON output) |
 | `scan --gguf` | [Inspect local models, compare tensors and verify a separate GGUF rebuild](docs/model-scan.md) |
 | `scan` | [Check object lifetime, initialization, bounds and format strings (JSON)](docs/memory-safety-scan.md) |
