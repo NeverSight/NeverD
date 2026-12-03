@@ -593,7 +593,7 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
   if (Wrapped)
     Out->push_back('(');
   const size_t AtL = Out->size();
-  Shown TL = value(L, Prec);
+  Shown TL = frameOperand(L, Prec);
   const size_t EndL = Out->size();
   Out->push_back(' ');
   Out->append(Operator);
@@ -601,7 +601,7 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
   const size_t AtR = Out->size();
   Shown TR;
   if (R != NoValue) {
-    TR = value(R, Prec + 1);
+    TR = frameOperand(R, Prec + 1);
   } else if (Address) {
     address(Literal, /*Whole=*/false);
     TR = typed(Registers.AddressBytes, PrecUnary);
@@ -636,6 +636,33 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
     Out->push_back(')');
   T.Prec = static_cast<uint8_t>(Wrapped ? PrecPrimary : Prec);
   return T;
+}
+
+bool FunctionPrinter::frameAddress(Value V) const {
+  return Values.isStack(V) && TempOf[V] == 0 &&
+         !(UseAssigned && Assigned.count(V)) &&
+         !(V < FloatOf.size() && FloatOf[V]);
+}
+
+FunctionPrinter::Shown FunctionPrinter::frameOperand(Value V, unsigned Prec) {
+  // The address of a frame slot, as the machine computes on it: a number as
+  // wide as an address. C moves a pointer to a slot wider than a byte by
+  // whole slots and takes no bits of a pointer, and a pointer moved as the
+  // machine's address would not wrap where the machine's does.
+  if (!frameAddress(V))
+    return value(V, Prec);
+  const auto Slot = SlotBytes.find(Values.stackOffset(V));
+  const bool Inside = Slot != SlotBytes.end() && Slot->second.Inside;
+  Out->push_back('(');
+  type(Registers.AddressBytes);
+  Out->push_back(')');
+  // Under a cast, the bytes of a wider slot are one operand.
+  if (Inside)
+    Out->push_back('(');
+  value(V, Inside ? PrecLowest : PrecUnary);
+  if (Inside)
+    Out->push_back(')');
+  return typed(Registers.AddressBytes, PrecUnary);
 }
 
 FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent) {
@@ -738,7 +765,10 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const unsigned Offset = N.C;
     if (N.Size != 4 && N.Size != 8) {
       Out->append("__with_bytes(");
-      operand(N.A, PrecLowest, Need::Zero);
+      if (frameAddress(N.A))
+        frameOperand(N.A, PrecLowest);
+      else
+        operand(N.A, PrecLowest, Need::Zero);
       Out->append(", ");
       decimal(Offset);
       Out->append(", ");
@@ -756,7 +786,10 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
         (Width >= 8 ? ~uint64_t(0) : (uint64_t(1) << (Width * 8)) - 1)
         << (Offset * 8);
     Out->push_back('(');
-    operand(N.A, PrecBitAnd, Need::Number);
+    if (frameAddress(N.A))
+      frameOperand(N.A, PrecBitAnd);
+    else
+      operand(N.A, PrecBitAnd, Need::Number);
     Out->append(" & 0x");
     hex(All & ~Piece);
     Out->append(") | ");
@@ -868,9 +901,12 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
         N.Opcode == NdOp::INT_DIV || N.Opcode == NdOp::INT_SDIV;
     const Need Each = Signed ? Need::Signed : Need::Zero;
     const bool Wrapped = Open(PrecMultiplicative);
-    const Shown TL = operand(N.A, PrecMultiplicative, Each);
+    const Shown TL = frameAddress(N.A) ? frameOperand(N.A, PrecMultiplicative)
+                                       : operand(N.A, PrecMultiplicative, Each);
     Out->append(Quotient ? " / " : " % ");
-    const Shown TR = operand(N.B, PrecMultiplicative + 1, Each);
+    const Shown TR = frameAddress(N.B)
+                         ? frameOperand(N.B, PrecMultiplicative + 1)
+                         : operand(N.B, PrecMultiplicative + 1, Each);
     Shown T = usual(TL, TR);
     T.Ext = Signed ? Extension::Sign : Extension::Zero;
     return Close(Wrapped, PrecMultiplicative, T);
@@ -880,7 +916,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = Open(Prec);
     const bool Guarded = Tested();
     const size_t At = Out->size();
-    Shown T = value(N.A, PrecShift);
+    Shown T = frameOperand(N.A, PrecShift);
     // C shifts in the left operand's type alone.
     if (T.Bytes < Natural)
       T = cast(At, Out->size(), N.Size, false, T);
@@ -895,7 +931,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = Open(Prec);
     const bool Guarded = Tested();
     const size_t At = Out->size();
-    Shown T = operand(N.A, PrecShift, Need::Zero);
+    Shown T = frameAddress(N.A) ? frameOperand(N.A, PrecShift)
+                                : operand(N.A, PrecShift, Need::Zero);
     // A narrower type shifts to the same number while the count stays
     // inside it.
     const std::optional<uint64_t> Count = Values.asConstant(N.B);
@@ -910,7 +947,8 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   }
   case NdOp::INT_ASHR: {
     const bool Wrapped = Open(PrecShift);
-    Shown T = operand(N.A, PrecShift, Need::SignedWide);
+    Shown T = frameAddress(N.A) ? frameOperand(N.A, PrecShift)
+                                : operand(N.A, PrecShift, Need::SignedWide);
     Out->append(" >> ");
     if (CountBelowWidth()) {
       operand(N.B, PrecShift + 1, Need::Zero);
@@ -1014,7 +1052,7 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     const bool Wrapped = Open(PrecUnary);
     Out->push_back(N.Opcode == NdOp::INT_NEG2 ? '-' : '~');
     const size_t At = Out->size();
-    Shown T = value(N.A, PrecUnary);
+    Shown T = frameOperand(N.A, PrecUnary);
     if (T.Bytes < Natural)
       T = cast(At, Out->size(), N.Size, false, T);
     return Close(Wrapped, PrecUnary, Computed(T));
@@ -1080,13 +1118,16 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
     // The high part moved up past the low one, in a type that holds both.
     const bool Wrapped = Open(PrecBitOr);
     const size_t At = Out->size();
-    Shown TH = operand(N.A, PrecShift, Need::Zero);
+    Shown TH = frameAddress(N.A) ? frameOperand(N.A, PrecShift)
+                                 : operand(N.A, PrecShift, Need::Zero);
     if (TH.Bytes < Natural || (TH.Signed && N.Size * 8 > 31))
       TH = cast(At, Out->size(), Natural, false, TH);
     Out->append(" << ");
     decimal(LowBytes * 8);
     Out->append(" | ");
-    const Shown TL = operand(N.B, PrecBitOr + 1, Need::Zero);
+    const Shown TL = frameAddress(N.B)
+                         ? frameOperand(N.B, PrecBitOr + 1)
+                         : operand(N.B, PrecBitOr + 1, Need::Zero);
     Shown T = usual(TH, TL);
     return Close(Wrapped, PrecBitOr, T);
   }

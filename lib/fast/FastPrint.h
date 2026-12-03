@@ -227,6 +227,11 @@ private:
   /// (the address \p Literal with \p Address set) when \p R names no
   /// value, for an operation of \p Size bytes whose low bytes follow from
   /// its operands' low bytes.
+  /// Whether \p V is written as the address of a frame slot.
+  bool frameAddress(Value V) const;
+  /// \p V as an operand of arithmetic, at \p Prec: the address of a frame
+  /// slot as a number as wide as an address.
+  Shown frameOperand(Value V, unsigned Prec);
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
                    unsigned Parent, unsigned Size, NdOp Opcode,
                    uint64_t Literal = 0, bool Address = false);

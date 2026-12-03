@@ -15824,12 +15824,14 @@ the address of its table of addresses and MIPS code does with `gp`. The
 reader then looks at what the destination is computed from, back through
 what the blocks before the jump leave in a register: for a register that
 held an address of the image where a loop starts and that the loop writes,
-and for a slot to which every store of a constant is of the same one. Where it finds any, the function is
-evaluated again with them taken to hold the constant (`Assumptions`): the
-register where a loop starts, the slot in every block that the block of its
-store comes before on every path. Both are checked against the values the
-function then has. A register's constant has to come back on every edge
-that closes its loop, as the stack pointer's does; one that does not is
+and for a slot to which every store of a constant is of the same one. Where it
+finds any, the function is evaluated again with them taken to hold the
+constant (`Assumptions`): the register where a loop starts with an address of
+the image in it, which is all a jump asks for, so that a count the register
+holds in another loop does not give it up; the slot in every block that the
+block of its store comes before on every path. Both are checked against the
+values the function then has. A register's constant has to come back on every
+edge that closes its loop, as the stack pointer's does; one that does not is
 dropped and the function evaluated without it. A slot has to pass
 `FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
 whole slot and of that constant; a block that stores through a computed
@@ -15962,9 +15964,13 @@ it widens with zeros, the value it widens with its sign where the bound leaves
 the sign clear, a wider value whose low bytes it is, or whose low bits a mask
 of them keeps, where the bound fits in them, or the index's own low bytes
 widened either way where the index's form bounds it below their weight, as a
-guard of a register's low word does of a masked byte; a mask too wide to bound
-a table, as one that keeps a register's low word, leaves the bound to a guard.
-An index read from a frame slot is what the predecessor stored there,
+guard of a register's low word does of a masked byte, or a guard of a count of
+bits does of the count, which is no larger than the bits counted; a mask too
+wide to bound a table, as one that keeps a register's low word, leaves the
+bound to a guard. The index's form, as a mask or a clamp, bounds a table only
+where the guards do not bound it tighter: a compiler may test a masked value
+and size the table by the test. An index read from a frame slot is what the
+predecessor stored there,
 by the rule a block reads back its own slots. The loader's reads of immutable
 memory take the images of some machines only. For the others the route reads
 a table's offsets itself, from bytes the file gives a segment that is never
@@ -15984,11 +15990,14 @@ on into what follows it and is refused there. A computed call
 or jump whose destination is a constant, as after a pair of instructions that
 first make a far address in a register, is the direct call or jump it stands
 for; where such a call goes to something that never returns, the function is
-walked again with its path ending there. Any other computed jump is a jump to another function only when the
-frame has been given back and the destination is a call result, a pointer
-loaded from an unscaled address, or an incoming register. A jump to the stub
-of an import leaves the function whether or not the stub is one of the
-functions written.
+walked again with its path ending there. Any other computed jump is a jump to
+another function only when the frame has been given back and the destination
+is a call result, a pointer loaded from an unscaled address, or an incoming
+register, which a register may hold on every way into the jump, for at most
+`kMaxCalleePointerChain` blocks back; a way that comes back around a loop that
+leaves the register alone brings what the loop's other ways bring. A jump to
+the stub of an import leaves the function whether or not the stub is one of
+the functions written.
 
 The value graph keeps what a constant is to the image: a number, an address or
 an address negated. An address moved by a number is an address and two
@@ -16002,7 +16011,11 @@ otherwise compute something else: a 64-bit operation on two narrower texts, a
 comparison that needs the other signedness, or a value narrower than `int`
 whose carry C would keep. Registers are variables under their own names and
 are assigned where a block ends; a frame slot is declared with the width it
-is read and written at.
+is read and written at. The address of a frame slot, where arithmetic takes
+it, is written as a number as wide as an address, `(uint64_t)&local_20 +
+x`: C would move a pointer to a slot wider than a byte by whole slots, takes
+no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
+32-bit machine's address does.
 
 A block that only returns is written again wherever a jump would go to it,
 with the returned value itself where the jumping block computes it, and a
@@ -16073,7 +16086,11 @@ written as a call of that function followed by `return;`.
 
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the
-text needs it, `&__imp_name`.
+text needs it, `&__imp_name`. A slot the dynamic linker binds by name to a
+function the image defines, as a stub in `.plt.got` jumps through, is read
+the same way: a module loaded before may define the name too, so a jump
+through the slot calls the name, and a read of it is `&name`, not for
+certain the image's own function.
 
 Call arguments come from facts, in this order: the callee's own parameters,
 the C library catalog for an import, and for a stub of an import that the

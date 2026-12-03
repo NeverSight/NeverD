@@ -34,6 +34,7 @@
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/ReadOnlyBytes.h"
 #include "neverd/support/Parallel.h"
@@ -1773,6 +1774,17 @@ llvm::Error run(const BinaryImage &Image,
           !Slot.Name.empty())
         Names.Imports.try_emplace(Address, Slot.Name);
   }
+  // The slots the dynamic linker binds by name to a function the image
+  // defines, as the stubs of .plt.got jump through: a module loaded before
+  // may define the name too, so a call through one calls the name, as
+  // through an import's slot, and not for certain the image's own function.
+  if (Image.Format == BinaryFormat::ELF)
+    for (const RelocationEntry &R : Image.Relocations)
+      if (R.ELF && R.ELF->Symbol && R.ELF->Symbol->isDefined() &&
+          R.ELF->Symbol->isFunction() && !R.SymbolName.empty() &&
+          (!R.HasExplicitAddend || R.Addend == 0) &&
+          elf_loader::isELFSlotBinding(Image.Arch, R.Type))
+        Names.Imports.try_emplace(R.Address, R.SymbolName);
   // The stubs among them: the addresses that are code.
   for (const auto &[Address, Name] : Names.Imports)
     if (const Segment *Seg = Image.getSegmentFor(Address);

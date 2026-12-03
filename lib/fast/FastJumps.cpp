@@ -62,6 +62,8 @@ private:
   /// block's end is reached.
   std::optional<uint64_t> boundOf(Value Index, uint32_t Block);
   std::optional<uint64_t> boundByForm(Value V, unsigned Depth);
+  /// The blocks and registers isCalleePointer has gone back through.
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 8> CalleePath;
   /// The bound on \p Index that \p Condition holding, or failing, gives.
   std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index);
   /// A branch on the way to a jump table, and whether its condition holds
@@ -291,8 +293,12 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
   enum { Other, Same, Signed, Wider };
   // The low bytes of an index its form bounds below their weight, widened
   // either way, are the index: a test of the low word of a register whose
-  // byte a mask keeps tests that byte.
-  const std::optional<uint64_t> Fits = boundByForm(Narrow, 0);
+  // byte a mask keeps tests that byte, and a test of the low byte of a
+  // count of bits tests the count, which is no larger than the bits counted.
+  std::optional<uint64_t> Fits = boundByForm(Narrow, 0);
+  if (!Fits && (Values.isOperation(Narrow, NdOp::POPCOUNT) ||
+                Values.isOperation(Narrow, NdOp::LZCOUNT)))
+    Fits = uint64_t(Values.node(Values.node(Narrow).A).Size) * 8;
   const auto LowOfIndex = [&](Value V, bool Signs) {
     const unsigned Bytes = Values.node(V).Size;
     if (!Fits || Bytes >= Values.node(Narrow).Size ||
@@ -379,14 +385,19 @@ void Resolver::leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves,
 }
 
 std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
-  // A mask too wide to bound a table, as one that keeps a register's low
-  // word, leaves a guard to.
+  // The guards on the ways in may let through less than the index's form
+  // does, as a test of a masked value does, and the table holds no more
+  // than both let through. The form alone bounds a table no guard search
+  // bounds; a mask too wide to bound a table, as one that keeps a
+  // register's low word, leaves a guard to.
   const std::optional<uint64_t> ByForm = boundByForm(Index, 0);
-  if (ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
-    return ByForm;
   unsigned Budget = fast::limits::kMaxGuardSteps;
   llvm::SmallVector<Passed, 8> Path;
-  return guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
+  const std::optional<uint64_t> ByGuards =
+      guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
+  if (!ByGuards && ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
+    return ByForm;
+  return ByGuards;
 }
 
 bool Resolver::readGuard(const Guard &Test, Value Index,
@@ -627,13 +638,28 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
     const fast::Block &G = Graph.Blocks[Block];
     if (G.PredCount == 0 || G.ExceptionEntry)
       return false;
+    // A way that comes back around a loop to a register already passed,
+    // which the loop leaves alone, brings back what the loop's other ways
+    // bring: it adds nothing.
+    CalleePath.emplace_back(Block, N.A);
+    bool Holds = true;
     for (uint32_t Pred : Graph.preds(G)) {
-      if (!Body.Blocks[Pred].Evaluated)
-        return false;
-      if (!isCalleePointer(atEnd(Pred, N.A), Pred, Depth + 1))
-        return false;
+      if (!Body.Blocks[Pred].Evaluated) {
+        Holds = false;
+        break;
+      }
+      const Value Before = atEnd(Pred, N.A);
+      const ValueNode &W = Values.node(Before);
+      if (W.Kind == ValueKind::Entry &&
+          llvm::is_contained(CalleePath, std::make_pair(W.B, W.A)))
+        continue;
+      if (!isCalleePointer(Before, Pred, Depth + 1)) {
+        Holds = false;
+        break;
+      }
     }
-    return true;
+    CalleePath.pop_back();
+    return Holds;
   }
   default:
     return false;

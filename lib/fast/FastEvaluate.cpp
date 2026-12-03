@@ -1281,11 +1281,15 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
                                      Fact.V == Body->Module &&
                                      (Fact.Cell == Registers.ModuleRegister ||
                                       Fact.Cell == Registers.ModuleSave);
-        // A constant in a cell that a computed jump is read by: what
-        // writes the cell in the loop may write the same again.
-        const bool AssumeGivenCell = Fact.Cell < 64 &&
-                                     ((GivenCells >> Fact.Cell) & 1) &&
-                                     Values.isConstant(Fact.V);
+        // An address of the image in a cell that a computed jump is read
+        // by: what writes the cell in the loop may write the same again.
+        // Only an address is taken so, as only one is asked for: a count
+        // the cell holds in another loop changes there, which would give
+        // the cell up for the jump too.
+        const bool AssumeGivenCell =
+            Fact.Cell < 64 && ((GivenCells >> Fact.Cell) & 1) &&
+            Values.isConstant(Fact.V) &&
+            Values.node(Fact.V).Aux == ValueGraph::IsAddress;
         AssumedBy Why;
         if (AssumeItsModule) {
           Why = AssumedBy::Module;
