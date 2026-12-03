@@ -1,4 +1,4 @@
-name: MIPS full release SDK comparison
+name: MIPS matched producer and release SDK comparison
 on:
   push:
     branches: [codex/mips-release-client-timing]

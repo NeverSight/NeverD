@@ -21,16 +21,17 @@ from stock_lld import CLIENT, EXE, NEW, OLD, PACKAGES, digest, output, run
 HERE = Path(__file__).resolve().parent
 CELLS = {
     "a": ("old", "r25"),
-    "b": ("old", "candidate"),
+    "b": ("eager", "candidate"),
     "c": ("new", "candidate"),
     "d": ("eager", "candidate"),
 }
+PRODUCERS = {"a": "r25", "b": "r25", "c": "candidate", "d": "candidate"}
 TERMS = {
-    "linker-only": ("b", "a"),
-    "stock-release-update": ("c", "a"),
-    "updated-private-reader": ("d", "a"),
-    "new-sdk-and-cli": ("c", "b"),
-    "reader-on-new-sdk": ("d", "c"),
+    "retained-reader-upgrade": ("b", "a"),
+    "matched-stock-releases": ("c", "a"),
+    "matched-private-reader": ("d", "a"),
+    "fresh-vs-retained-on-r26": ("d", "b"),
+    "reader-on-matched-r26": ("d", "c"),
 }
 
 
@@ -249,17 +250,26 @@ def summarize(rows, phases):
 def measure(products, clients, drivers, libraries=None, smoke=False):
     clock = Clock()
     calibration = clock.check(products)
-    rows, bindings = [], []
+    rows, bindings, startup = [], [], []
     warmups = 0
-    rng = random.Random(26125)
+    rng = random.Random(53191)
     with TemporaryDirectory(prefix="neverd-sdk-cost-") as raw:
         root = Path(raw)
-        cases = prepare(
-            root / "inputs",
-            root / "direct",
-            drivers,
-            libraries or fetch_libraries(root),
-        )
+        libraries = libraries or fetch_libraries(root)
+        cases = {}
+        for producer in ("r25", "candidate"):
+            inputs = prepare(
+                root / producer / "inputs",
+                root / producer / "direct",
+                drivers,
+                libraries,
+                producer,
+            )
+            for key, references in inputs.items():
+                for cell, (_, linker) in CELLS.items():
+                    if producer == PRODUCERS[cell]:
+                        cases.setdefault(key, {})[cell] = references[linker]
+        assert len(cases) == 72 and all(set(v) == set(CELLS) for v in cases.values())
         ranks = {k: i for i, k in enumerate(sorted(cases))}
         keys = sorted(cases)
         if smoke:
@@ -298,8 +308,7 @@ def measure(products, clients, drivers, libraries=None, smoke=False):
                     times = {}
                     for cell in order:
                         slot = slots[rotation.index(cell)]
-                        _, version = CELLS[cell]
-                        directory, args, dest, expected = cases[key][version]
+                        directory, args, dest, expected = cases[key][cell]
                         if os.name != "nt":
                             os.environ[
                                 "DYLD_LIBRARY_PATH"
@@ -339,6 +348,34 @@ def measure(products, clients, drivers, libraries=None, smoke=False):
                                 times=times,
                             )
                         )
+            # The same slots now run commands that exit before opening a MIPS
+            # input. Keep their samples outside the full patch measurements.
+            for j in range(1 if smoke else 12):
+                for i, program in enumerate(("neverd", "ld.lld")):
+                    order = ORDERS[(epoch + j + i) % 4]
+                    times = {}
+                    for cell in order:
+                        slot = slots[rotation.index(cell)]
+                        if os.name != "nt":
+                            key = (
+                                "DYLD_LIBRARY_PATH"
+                                if sys.platform == "darwin"
+                                else "LD_LIBRARY_PATH"
+                            )
+                            os.environ[key] = str(slot)
+                        times[cell] = clock.measure(
+                            [slot / (program + EXE), "--version"], slot
+                        )
+                        assert not EXE or times[cell]["processes"] == 1
+                    startup.append(
+                        dict(
+                            epoch=epoch,
+                            sample=j,
+                            program=program,
+                            order=order,
+                            times=times,
+                        )
+                    )
             print("Completed release SDK rotation", rotation, flush=True)
     for p in products.glob("*/*/*/*/original.elf"):
         write(
@@ -346,6 +383,7 @@ def measure(products, clients, drivers, libraries=None, smoke=False):
             {kind: digest(p.with_name(kind + ".elf")) for kind in ("original", *MODES)},
         )
     write(products / "timings.json", rows)
+    write(products / "startup.json", startup)
     phases = 1 if smoke else 24
     assert (len(rows) * 4, warmups, len(bindings)) == (
         (16, 16, 4) if smoke else (6912, 1152, 16)
@@ -362,11 +400,14 @@ def measure(products, clients, drivers, libraries=None, smoke=False):
             matrix=CELLS,
             calibration=calibration,
             retained=digest(HERE / "inputs.zip"),
+            fresh=digest(HERE / "fresh.zip"),
+            producers=PRODUCERS,
             libraries=read(HERE / "libc-packages.json"),
             phases=phases,
             commands=len(rows) * 4,
             warmups=warmups,
             raw=digest(products / "timings.json"),
+            startup=digest(products / "startup.json"),
             results={} if smoke else summarize(rows, phases),
         ),
     )

@@ -107,13 +107,14 @@ def fetch_libraries(root):
     return libs
 
 
-def prepare(work, products, drivers, libraries):
+def prepare(work, products, drivers, libraries, producer="r25"):
     cases = {}
-    package = HERE / "inputs.zip"
-    assert digest(package) == (HERE / "inputs.sha256").read_text().split()[0]
+    stem, revision = {"r25": ("inputs", OLD), "candidate": ("fresh", NEW)}[producer]
+    package = HERE / (stem + ".zip")
+    assert digest(package) == (HERE / (stem + ".sha256")).read_text().split()[0]
     with ZipFile(package) as src:
         data = json.loads(src.read("inputs.json"))
-        assert data["revision"] == OLD
+        assert data["revision"] == revision
         for key, case in data["cases"].items():
             for size in ("small", "large"):
                 directory = work / size / key
@@ -130,8 +131,10 @@ def prepare(work, products, drivers, libraries):
                 write(directory / "build.json", manifest)
                 result = directory / "result.elf"
                 original = directory / "original.elf"
-                orig_hash = direct(drivers["r25"], manifest, "original", original, directory)
+                orig_hash = direct(drivers[producer], manifest, "original", original, directory)
                 for release, driver in drivers.items():
+                    if producer == "candidate" and release != producer:
+                        continue
                     out = products / size / release / key
                     out.mkdir(parents=True)
                     shutil.copy2(original, out / original.name)
@@ -139,9 +142,9 @@ def prepare(work, products, drivers, libraries):
                     for mode in MODES:
                         hashes[mode] = direct(driver, manifest, mode, out / (mode + ".elf"), directory)
                         args = ["patch", original, "--relink=build.json", "--mode=" + mode,
-                                "--original-linker-path=" + str(drivers["r25"]), "-o", result]
+                                "--original-linker-path=" + str(drivers[producer]), "-o", result]
                         cases.setdefault((key, mode, size), {})[release] = directory, args, result, hashes[mode]
-                    if size == "small" and release == "r25":
+                    if size == "small" and release == producer:
                         assert hashes == case["reference"]
                     write(out / "hashes.json", hashes)
     assert len(cases) == 72
