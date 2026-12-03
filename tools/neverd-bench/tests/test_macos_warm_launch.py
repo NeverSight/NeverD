@@ -190,6 +190,31 @@ class WarmLaunchAnalysis(unittest.TestCase):
         self.assertLess(stats["p95_difference_ci95"][0], 0)
         self.assertGreater(stats["p95_difference_ci95"][1], 0)
 
+    def test_longest_main_keeps_its_matched_launch_and_bounds_off_cpu_time(self):
+        def row(round_number, pair, main, cpu, **counters):
+            return dict(round=round_number, condition="busy", pair=pair,
+                        pre_main_ms=10, main_ms=main, teardown_ms=1,
+                        spawn_to_birth_ms=1, exit_to_observer_ms=0, wall_ms=main + 11,
+                        cpu_ms=cpu, **counters)
+        rounds = {
+            "0/busy": [(row(0, 2, 70, 6), row(0, 2, 3, 8, exit_bytes_read=0))],
+            "1/busy": [(row(1, 0, 1, 3), row(1, 0, 2, 5)),
+                       (row(1, 2, 18, 12, exit_pageins=4), row(1, 2, 1400, 36, exit_bytes_read=4096))],
+        }
+        result = report.summarize_group(rounds, True, 8)["longest_main_pair"]
+        self.assertEqual(result["before"]["round"], 0)
+        self.assertEqual(result["before"]["condition"], "busy")
+        self.assertEqual(result["before"]["pair"], 2)
+        self.assertEqual(result["before"]["after"], {
+            "main_ms": 3, "process_cpu_ms": 8, "main_off_cpu_lower_bound_ms": 0, "exit_bytes_read": 0})
+        self.assertEqual(result["after"], {
+            "round": 1, "condition": "busy", "pair": 2,
+            "before": {"main_ms": 18, "process_cpu_ms": 12, "main_off_cpu_lower_bound_ms": 6,
+                       "exit_pageins": 4},
+            "after": {"main_ms": 1400, "process_cpu_ms": 36, "main_off_cpu_lower_bound_ms": 1364,
+                      "exit_bytes_read": 4096},
+        })
+
     def test_zero_read_comparison_keeps_both_sides_of_the_same_pair(self):
         def row(wall, reads):
             return dict(wall_ms=wall, exit_bytes_read=reads)

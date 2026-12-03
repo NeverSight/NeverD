@@ -108,6 +108,21 @@ def entry_tail(records):
     return result
 
 
+def longest_main_pair(pairs, side):
+    pair = max(pairs, key=lambda pair: pair[side]["main_ms"])
+    result = {field: pair[side][field] for field in ("round", "condition", "pair")}
+    for label, row in zip(("before", "after"), pair):
+        main, cpu = row["main_ms"], row["cpu_ms"]
+        # Lifetime CPU summed over threads bounds the time during this
+        # call for which at least one thread in the process was running.
+        result[label] = {"main_ms": main, "process_cpu_ms": cpu,
+                         "main_off_cpu_lower_bound_ms": max(0, main - cpu)}
+        for field in ("exit_bytes_read", "exit_pageins"):
+            if field in row:
+                result[label][field] = row[field]
+    return result
+
+
 def summarize_group(cohorts, marked, draws):
     groups = list(cohorts.values())
     pairs = [pair for group in groups for pair in group]
@@ -143,6 +158,10 @@ def summarize_group(cohorts, marked, draws):
     elif marked:
         arms = {key: [p[i] for p in pairs] for i, key in enumerate(("before", "after"))}
         report["slow_tail_minus_typical_ms"] = {key: tail_components(rows) for key, rows in arms.items()}
+        if "cpu_ms" in pairs[0][0]:
+            report["longest_main_pair"] = {
+                label: longest_main_pair(pairs, i) for i, label in enumerate(("before", "after"))
+            }
         if "lifetime_ms" in pairs[0][0]:
             report["slow_lifetime_tail_minus_typical_ms"] = {
                 key: tail_components(rows, "lifetime_ms") for key, rows in arms.items()

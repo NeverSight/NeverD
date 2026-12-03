@@ -141,6 +141,16 @@ and `teardown_ms` to locate excess time inside the process. The wall-time
 ranking also accounts for time before child birth and after exit while the
 parent waits to run. The two rankings can select different launches.
 
+For each side, `longest_main_pair` gives the raw `round`, `condition` and
+`pair` of its longest call to `main`, with the measurements for both launches.
+The `main_off_cpu_lower_bound_ms` field subtracts whole-process CPU time
+from elapsed time in `main` and clamps the result at zero. For at least
+that long, every thread in the process was off CPU during the call.
+Both waiting for a CPU and blocking can contribute. The CLI normally runs
+its command on a worker with a larger stack, so `main_ms` includes waiting
+for that worker to finish. The optional exit read and page-in counters cover
+the full process lifetime.
+
 The stock CLI's exit record includes process-wide disk bytes read and page-ins.
 The full-command P95 includes every timed launch. The `exit_reads` result also
 gives the P95 for matched pairs in which both commands read zero disk bytes.
