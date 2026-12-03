@@ -86,7 +86,10 @@ bool hasSpareWorkerStack() {
 #elif defined(__linux__)
   // Discovering the initial stack can require reading /proc/self/maps (glibc)
   // or probing mapped pages (musl). Only that thread uses the process limit.
-  if (::syscall(SYS_gettid) == ::getpid()) {
+  // A pthread keeps its allocated stack across fork. A cached negative only
+  // skips this rejection; the actual stack is always checked before lending.
+  thread_local const bool InitialThread = ::syscall(SYS_gettid) == ::getpid();
+  if (InitialThread) {
     struct rlimit Limit;
     if (::getrlimit(RLIMIT_STACK, &Limit) == 0 &&
         Limit.rlim_cur < kDecompilerCallerStackHeadroom)
