@@ -210,6 +210,23 @@ TEST_F(NdOpEmulatorTest, SubpieceExtract) {
   EXPECT_EQ(Emu.getRegister(8).value_or(0), 0xCAFEu);
 }
 
+TEST_F(NdOpEmulatorTest, SubpieceWritePreservesWideDestinationBytes) {
+  NdOpEmulator Emu(Img);
+  Emu.setRegister(0, UINT64_C(0xdeadbeefcafe1234));
+  std::vector<uint8_t> Expected(16, 0xa5);
+  Emu.setRegisterBytes(8, Expected);
+
+  LowOp Sub;
+  Sub.Opcode = NdOp::SUBBYTES;
+  Sub.Output = NdVar::reg(8, 2);
+  Sub.addInput(NdVar::reg(0, 8));
+  Sub.addInput(NdVar::cst(2, 4));
+  ASSERT_TRUE(Emu.step(Sub));
+  Expected[0] = 0xfe;
+  Expected[1] = 0xca;
+  EXPECT_EQ(Emu.getRegisterBytes(8), Expected);
+}
+
 TEST_F(NdOpEmulatorTest, ScalarLowSliceRequiresTheRequestedBytes) {
   LowOp Slice;
   Slice.Opcode = NdOp::SUBBYTES;
@@ -431,6 +448,22 @@ TEST_F(NdOpEmulatorTest, CopiesAndConcatenationsPreserveUnknownSourceBytes) {
       EXPECT_TRUE(E.step(Copy));
       EXPECT_FALSE(E.getRegisterBytes(Copy.Output.Offset));
     }
+}
+
+TEST_F(NdOpEmulatorTest, ScalarExtensionsReadTheSourceWidthBeforeWriting) {
+  NdOpEmulator E(Img);
+  E.setStrictMode(true);
+  for (NdOp Code : {NdOp::COPY, NdOp::INT_ZEXT, NdOp::INT_SEXT}) {
+    LowOp Op;
+    Op.Opcode = Code;
+    Op.Output = NdVar::reg(8, 8);
+    Op.addInput(NdVar::reg(8, 4));
+    E.setRegister(8, UINT64_C(0x1122334480000001));
+    ASSERT_TRUE(E.step(Op));
+    EXPECT_EQ(E.getRegister(8), Code == NdOp::INT_SEXT
+                                    ? UINT64_C(0xffffffff80000001)
+                                    : UINT64_C(0x80000001));
+  }
 }
 
 TEST_F(NdOpEmulatorTest, NarrowReshapesOnlyObserveTheRetainedBytes) {

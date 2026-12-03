@@ -426,6 +426,8 @@ private:
                                                 unsigned Alignment, bool Write);
   std::optional<std::vector<uint8_t>>
   loadX86FPStateMemory(const LowOp &Op, uint16_t Bytes, unsigned Alignment);
+  /// Write an at-most-64-bit result when no wide or unknown state is present.
+  void writeScalarOutput(const NdVar &Output, uint64_t Value);
   void writeOutput(const NdVar &Output, uint64_t Value, uint64_t Unknown = 0);
   void writeOutputWithState(const NdVar &Output, uint64_t Value,
                             uint64_t Unknown);

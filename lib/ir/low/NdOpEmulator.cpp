@@ -382,16 +382,9 @@ insertScalarRegister(ScalarRegisterMap &Registers,
                      uint64_t Value) {
   Registers.emplace_hint(Position, Offset, Value);
 }
-} // namespace
 
-void NdOpEmulator::writeOutput(const NdVar &Output, uint64_t Value,
-                               uint64_t Unknown) {
-  if (!Output.isReg() && !Output.isTemp())
-    return;
-  if (Unknown || !UnknownBits.empty() || Output.Size > sizeof(Value) ||
-      !WideRegisters.empty())
-    return writeOutputWithState(Output, Value, Unknown);
-
+void storeScalarRegister(ScalarRegisterMap &Registers, const NdVar &Output,
+                         uint64_t Value) {
   // Repeated scalar writes use the existing register slot. A first write can
   // insert at the position established by the same tree search.
   auto Position = Registers.lower_bound(Output.Offset);
@@ -401,6 +394,23 @@ void NdOpEmulator::writeOutput(const NdVar &Output, uint64_t Value,
     return;
   }
   Position->second = mergedScalarValue(Output, Value, Position->second);
+}
+
+} // namespace
+
+void NdOpEmulator::writeOutput(const NdVar &Output, uint64_t Value,
+                               uint64_t Unknown) {
+  if (!Output.isReg() && !Output.isTemp())
+    return;
+  if (Unknown || !UnknownBits.empty() || Output.Size > sizeof(Value) ||
+      !WideRegisters.empty())
+    return writeOutputWithState(Output, Value, Unknown);
+  storeScalarRegister(Registers, Output, Value);
+}
+
+void NdOpEmulator::writeScalarOutput(const NdVar &Output, uint64_t Value) {
+  if (Output.isReg() || Output.isTemp())
+    storeScalarRegister(Registers, Output, Value);
 }
 
 LLVM_ATTRIBUTE_NOINLINE void

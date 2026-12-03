@@ -2808,7 +2808,7 @@ bool NdOpEmulator::executeCopy(const LowOp &Op) {
       Op.Output.Size <= sizeof(uint64_t) && WideRegisters.empty() &&
       UnknownBits.empty()) {
     if (auto Value = findScalarOperand(Op.Inputs[0])) {
-      writeOutput(Op.Output, *Value);
+      writeScalarOutput(Op.Output, *Value);
       return true;
     }
   }
@@ -2826,7 +2826,7 @@ bool NdOpEmulator::executeSubBytes(const LowOp &Op) {
     auto Value = findScalarOperand(Source);
     if (!Value)
       return false;
-    writeOutput(Op.Output, *Value);
+    writeScalarOutput(Op.Output, *Value);
     return true;
   }
   if (!knownOperandBytes(Offset, 0, Offset.Size))
@@ -2846,9 +2846,24 @@ bool NdOpEmulator::executeSubBytes(const LowOp &Op) {
   return true;
 }
 
+static uint64_t signExtendedScalar(uint64_t Value, unsigned Bytes) {
+  if (Bytes && Bytes < sizeof(Value))
+    return llvm::SignExtend64(Value, Bytes * kBitsPerByte);
+  return Value;
+}
+
 bool NdOpEmulator::executeReshape(const LowOp &Op) {
   if (Op.NumInputs < 1)
     return false;
+  const NdVar &Source = Op.Inputs[0];
+  if (Op.Opcode == NdOp::INT_SEXT && Op.NumInputs == 1 &&
+      Source.Size <= sizeof(uint64_t) && Op.Output.Size <= sizeof(uint64_t) &&
+      WideRegisters.empty() && UnknownBits.empty()) {
+    if (const auto Value = findScalarOperand(Source)) {
+      writeScalarOutput(Op.Output, signExtendedScalar(*Value, Source.Size));
+      return true;
+    }
+  }
   // Pure reshaping cannot establish missing source bytes. Propagate unknown
   // state so a later masked consumer can decide whether it observes the value.
   // In particular, packing a four-register source group must not invent zeros
@@ -2919,16 +2934,9 @@ bool NdOpEmulator::executeReshape(const LowOp &Op) {
   case NdOp::INT_ZEXT:
     writeOutput(Op.Output, Val);
     return true;
-  case NdOp::INT_SEXT: {
-    if (Op.Inputs[0].Size > 0 && Op.Inputs[0].Size < 8) {
-      int Bits = Op.Inputs[0].Size * 8;
-      int64_t Signed = static_cast<int64_t>(Val << (64 - Bits)) >> (64 - Bits);
-      writeOutput(Op.Output, static_cast<uint64_t>(Signed));
-    } else {
-      writeOutput(Op.Output, Val);
-    }
+  case NdOp::INT_SEXT:
+    writeOutput(Op.Output, signExtendedScalar(Val, Source.Size));
     return true;
-  }
   case NdOp::INT_NEGATE:
     writeOutput(Op.Output, ~Val);
     return true;
