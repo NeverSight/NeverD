@@ -11,6 +11,8 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "SBFRegisterTrace.h"
+
 #include "neverd/loader/Loader.h"
 #include "neverd/sbf/analysis/SBFAnalysisReport.h"
 #include "neverd/sbf/analysis/SBFAnalyzer.h"
@@ -46,8 +48,13 @@ llvm::cl::opt<std::string> Input(llvm::cl::Positional, llvm::cl::Required,
                                  llvm::cl::desc("input SBF ELF"));
 llvm::cl::opt<std::string>
     Kind("kind", llvm::cl::Required,
-         llvm::cl::desc(
-             "analysis, llvm, c, rust, callx-contexts or callx-entry-closure"));
+         llvm::cl::desc("analysis, llvm, c, rust, callx-contexts, "
+                        "callx-entry-closure or callx-trace"));
+llvm::cl::opt<std::string> Registers("trace-registers",
+                                     llvm::cl::desc("LiteSVM .regs file"));
+llvm::cl::opt<std::string>
+    TraceProgram("trace-program-id",
+                 llvm::cl::desc("Expected trace program ID"));
 llvm::cl::opt<std::string> Owner("loader", llvm::cl::Required);
 llvm::cl::opt<std::string> Chain("cluster", llvm::cl::Required);
 llvm::cl::opt<std::string> Stop("stop-after", llvm::cl::init("solana"));
@@ -98,8 +105,9 @@ int fail(llvm::StringRef Stage, llvm::Error Error) {
 }
 
 int run() {
+  const bool Trace = Kind == "callx-trace";
   if (Kind != "analysis" && Kind != "llvm" && Kind != "c" && Kind != "rust" &&
-      Kind != "callx-contexts" && Kind != "callx-entry-closure") {
+      Kind != "callx-contexts" && Kind != "callx-entry-closure" && !Trace) {
     llvm::errs() << "unknown output kind\n";
     return 1;
   }
@@ -109,11 +117,24 @@ int run() {
     llvm::errs() << "unsupported CALLX contract for this request kind\n";
     return 1;
   }
+  if (Trace && (Registers.empty() || TraceProgram.empty())) {
+    llvm::errs()
+        << "callx-trace requires --trace-registers and --trace-program-id\n";
+    return 1;
+  }
+  if (!Trace &&
+      (Registers.getNumOccurrences() || TraceProgram.getNumOccurrences())) {
+    llvm::errs() << "trace arguments require --kind=callx-trace\n";
+    return 1;
+  }
   const auto LoaderID = parseLoader(Owner);
   const auto ClusterID = parseCluster(Chain);
   const auto LastStage = parseAnalysisStage(Stop);
+  const auto RequiredStage =
+      Trace ? AnalysisStage::Verification : AnalysisStage::Solana;
   if (!LoaderID || !ClusterID || !LastStage ||
-      (Kind != "analysis" && *LastStage != AnalysisStage::Solana)) {
+      (Kind != "analysis" && Stop.getNumOccurrences() &&
+       *LastStage != RequiredStage)) {
     llvm::errs() << "invalid profile/stage combination\n";
     return 1;
   }
@@ -147,7 +168,7 @@ int run() {
          {"relocations", static_cast<int64_t>(Image->Relocations.size())}});
 
   AnalyzeOptions Options;
-  Options.StopAfter = *LastStage;
+  Options.StopAfter = Kind == "analysis" ? *LastStage : RequiredStage;
   Options.ScratchFlowByteLimit = ScratchFlowBytes;
   Options.Profile.OwningLoader = *LoaderID;
   Options.Profile.OnCluster = *ClusterID;
@@ -184,6 +205,15 @@ int run() {
   event(Kind, "started");
   llvm::json::Object OutputDetails;
   auto Text = [&]() -> llvm::Expected<std::string> {
+    if (Trace) {
+      auto Witness = checkRegisterTrace(
+          *Program, Image->Raw, std::filesystem::u8path(Registers.getValue()),
+          TraceProgram.getValue(), MaxInput);
+      if (!Witness)
+        return Witness.takeError();
+      return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(*Witness)))
+          .str();
+    }
     if (Kind == "callx-entry-closure") {
       auto Proof = proveCallXEntryClosure(*Program, NeverReturningSyscalls);
       if (!Proof)

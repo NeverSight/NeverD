@@ -44,6 +44,34 @@ Native objects are removed after recording their size and hash, including with
 `--retain-sources` and when compiler result collection fails. Sources and Rust
 probe inputs are kept only when explicitly requested.
 
+### Check a recorded invocation
+
+Use `callx-trace` to compare a trusted LiteSVM register trace with NeverD's
+relocated image. Supply the ELF loaded by the producer and the expected
+deployment program ID. A corpus manifest records hashes for both the trimmed
+asset and the zero-padded on-chain executable. When the producer loaded the
+padded file, use that file here.
+
+```sh
+build-sbf-qualification/bin/neverd-sbf-corpus "$ELF" \
+  --kind=callx-trace --loader=loader-v3 --cluster=mainnet-beta \
+  --trace-registers="$REGS" --trace-program-id="$PROGRAM_ID" \
+  --max-input-bytes=67108864 --max-output-bytes=536870912 \
+  --output=observed-callx.json
+```
+
+The reader accepts little-endian LiteSVM captures with matching `.regs`,
+`.insns`, `.exec.sha256` and `.program_id` files. The input budget covers the
+ELF and all four files together. It checks the program ID, ELF digest, register
+digest in the filename, first PC and every recorded instruction against verified
+LowIR. A CALLX contributes an observed edge when its decoded source register
+selects the next recorded PC. The last row can record a CALLX without a successor.
+The report includes that slot separately.
+
+Each edge describes its invocation. Keep the producer's input, runtime profile
+and transaction outcome alongside the trace. The default and conditional static
+coverage reports have their own denominators. [LiteSVM trace format](https://github.com/LiteSVM/litesvm/blob/v0.14.0/crates/litesvm/src/register_tracing.rs)
+
 ### Repeated runs and artifact ownership
 
 On POSIX, opt into an owned workspace for repeated qualification:

@@ -136,6 +136,8 @@ set_tests_properties(NeverDSBFCorpusRunnerTests PROPERTIES
 
 add_neverd_unittest(NeverDSBFProgramImageTests
   SBFProgramImageTests.cpp
+  SBFRegisterTraceTests.cpp
+  ${CMAKE_SOURCE_DIR}/tools/neverd-sbf-corpus/SBFRegisterTrace.cpp
 
   LINK_COMPONENTS
   Loader
@@ -143,6 +145,7 @@ add_neverd_unittest(NeverDSBFProgramImageTests
 )
 
 target_include_directories(NeverDSBFProgramImageTests PRIVATE
+  ${CMAKE_SOURCE_DIR}/tools/neverd-sbf-corpus
   ${CMAKE_SOURCE_DIR}/include
   ${LLVM_INCLUDE_DIRS}
 )
