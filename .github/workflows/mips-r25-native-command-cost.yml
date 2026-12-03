@@ -11,84 +11,8 @@ permissions:
 env:
   SCCACHE_GHA_ENABLED: 'true'
 jobs:
-  build:
-    name: Build native release and caller-thread tools
-    runs-on: ubuntu-24.04
-    timeout-minutes: 260
-    env:
-      CC: clang-18
-      CXX: clang++-18
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts/mips-r25-command-cost
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: 3d8b0efb91897ec916f716fc30c46d49f570991f
-          path: consumer
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: NeverSight/llvm-project
-          ref: 57b005c9e6d71aaa757007f17d2c079dae269838
-          path: fork
-          fetch-depth: 2
-          persist-credentials: false
-          sparse-checkout: |
-            cmake
-            llvm
-            lld
-            libunwind/include
-            third-party
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          github-token: ${{ github.token }}
-          run-id: 47088730230
-          name: neverd-llvm-linux-x86_64
-          path: candidate-sdk
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.12'
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y ninja-build clang-18 lld-18 g++-14
-      - name: Check CPU accounting for the child and grandchild
-        working-directory: .github/scripts/mips-r25-command-cost
-        run: python -B -c "from pathlib import Path; from command_time import Clock; print(Clock().check(Path.cwd()))"
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.16.0
-      - name: Build the public Release CLI against its pinned r25 SDK
-        working-directory: consumer
-        run: |
-          set -euo pipefail
-          git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
-          args=(-DNEVERD_LLVM_PREBUILT=ON)
-          if [[ "$RUNNER_OS" == Linux ]]; then args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14'); fi
-          cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_TESTING=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF \
-            -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache "${args[@]}"
-          python scripts/build.py build-check --config Release --parallel 4 --target neverd
-      - name: Build both stock LLDs using their own SDKs
-        run: python -B .github/scripts/mips-r25-command-cost/stock_lld.py
-      - name: Build and identify the isolated entry object
-        run: python -B .github/scripts/mips-r25-command-cost/entry_cost.py build
-      - name: Preserve executable modes and SDK identities for both replicas
-        run: |
-          tar -czf entry-tools.tar.gz drivers/r25 drivers/candidate release-clients/old release-clients/eager release-clients/caller products/toolchains.json products/clients.json
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: entry-tools
-          path: entry-tools.tar.gz
-          if-no-files-found: error
   measure:
     name: Measure complete release and same-SDK entry costs (${{ matrix.replica }})
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     strategy:
@@ -104,6 +28,8 @@ jobs:
           sparse-checkout: .github/scripts/mips-r25-command-cost
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
+          github-token: ${{ github.token }}
+          run-id: 47210081612
           name: entry-tools
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -112,6 +38,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y strace
+          echo "c714a134a9b9e1b64c8a44657143ba5f6a4d67dc432f9590309063a621ad0410  entry-tools.tar.gz" | sha256sum -c -
           tar -xzf entry-tools.tar.gz
           python -B .github/scripts/mips-r25-command-cost/entry_cost.py "$BALANCED_REPLICA"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

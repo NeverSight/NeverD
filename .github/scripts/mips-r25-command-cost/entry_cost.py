@@ -158,10 +158,14 @@ def trace(clients, drivers, directory):
                     )
                     assert digest(work / "updated.elf") == expected
                     lines = tracefile.read_text().splitlines()
-                    actual = [s for s in lines if 'execve("' in s and '/ld.lld"' in s]
-                    assert len(actual) == 2 and all(
-                        "--threads=1" in s for s in actual
-                    ), actual
+                    actual = [
+                        (call[1], s)
+                        for s in lines
+                        if (call := re.search(r'\bexecve\("([^"]*/ld\.lld)"', s))
+                    ]
+                    assert [path for path, _ in actual] == [
+                        str(drivers["r25"]), str(drivers["candidate"])
+                    ] and all('"--threads=1"' in s for _, s in actual), actual
                     samples[client] = dict(
                         thread_starts=sum(
                             bool(re.search(r"clone3?\(", s))
