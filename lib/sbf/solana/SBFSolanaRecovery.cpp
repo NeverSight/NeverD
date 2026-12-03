@@ -14,8 +14,8 @@
 
 #include "neverd/sbf/solana/SBFSolanaRecovery.h"
 
+#include "SBFAnchorNameIndex.h"
 #include "SBFSolanaRecoveryDetail.h"
-#include "SBFWordKey.h"
 
 #include "neverd/sbf/SBFConstants.h"
 #include "neverd/sbf/SBFIR.h"
@@ -27,6 +27,8 @@
 #include "llvm/Support/Endian.h"
 
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -39,15 +41,25 @@ using namespace solana_recovery_detail;
 namespace solana_recovery_detail {
 
 void Recovery::scanReadOnlyData() {
-  // Index both tables by their leading word so a region scan costs one hash
-  // probe per offset instead of one comparison per table entry.
+  const auto Regions = llvm::make_filter_range(
+      Program.ExecutableImage.regions(), [](const ProgramRegion &Region) {
+        return Region.DataVisible &&
+               Region.Bytes.size() >= kAnchorDiscriminatorLength;
+      });
+  if (Regions.empty())
+    return;
+
+  // Most bytes cannot start a known pubkey. Check the first byte before
+  // probing by the leading word and comparing the full key.
   llvm::DenseMap<WordKey, llvm::SmallVector<const KnownAddressInfo *, 1>>
       AddressesByFirstWord;
+  std::array<bool, std::numeric_limits<uint8_t>::max() + 1> AddressFirstBytes{};
   for (const KnownAddressInfo &Info : knownAddressInfos()) {
     // The all-zero System Program address would match every zero run in
     // read-only data, so it is only recognized when code references it.
     if (!Info.Decoded || Info.Key.isZero())
       continue;
+    AddressFirstBytes[Info.Key.Bytes.front()] = true;
     AddressesByFirstWord[wordKey(llvm::support::endian::read64le(
                              Info.Key.Bytes.data()))]
         .push_back(&Info);
@@ -56,16 +68,13 @@ void Recovery::scanReadOnlyData() {
   // A discriminator is only eight bytes, so one probe is the whole comparison.
   // Anchor derives them by truncating SHA-256, which makes an accidental match
   // as unlikely as a collision in that hash.
-  llvm::DenseSet<WordKey> NamedWords;
-  for (const AnchorNameInfo &Info : anchorNameInfos())
-    NamedWords.insert(wordKey(Info.Discriminator.toWord()));
+  const auto &KnownNames = anchorNamesByWord();
+  llvm::DenseSet<WordKey> IdlWords;
   if (Options.Idl)
     for (const AnchorIdlItem &Item : Options.Idl->Items)
-      NamedWords.insert(wordKey(Item.Discriminator.toWord()));
+      IdlWords.insert(wordKey(Item.Discriminator.toWord()));
 
-  for (const ProgramRegion &Region : Program.ExecutableImage.regions()) {
-    if (!Region.DataVisible || Region.Bytes.size() < kAnchorDiscriminatorLength)
-      continue;
+  for (const ProgramRegion &Region : Regions) {
     const size_t LastWord = Region.Bytes.size() - kAnchorDiscriminatorLength;
     const bool HoldsKey = Region.Bytes.size() >= kPubkeyByteCount;
     const size_t LastKey =
@@ -75,7 +84,8 @@ void Recovery::scanReadOnlyData() {
       const uint64_t Word =
           llvm::support::endian::read64le(Region.Bytes.data() + Offset);
 
-      if (NamedWords.contains(wordKey(Word))) {
+      const WordKey Key = wordKey(Word);
+      if (KnownNames.contains(Key) || (Options.Idl && IdlWords.contains(Key))) {
         RecoveredDiscriminator Found;
         Found.Address = Region.Address + Offset;
         Found.Value = AnchorDiscriminator::fromWord(Word);
@@ -87,9 +97,10 @@ void Recovery::scanReadOnlyData() {
         }
       }
 
-      if (!HoldsKey || Offset > LastKey)
+      if (!HoldsKey || Offset > LastKey ||
+          !AddressFirstBytes[Region.Bytes[Offset]])
         continue;
-      const auto Addresses = AddressesByFirstWord.find(wordKey(Word));
+      const auto Addresses = AddressesByFirstWord.find(Key);
       if (Addresses == AddressesByFirstWord.end())
         continue;
       const llvm::ArrayRef<uint8_t> Window =

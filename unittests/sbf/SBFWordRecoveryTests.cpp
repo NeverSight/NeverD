@@ -59,6 +59,27 @@ TEST(SBFSolanaRecovery, SuppliedIDLCanNameEveryDiscriminatorWord) {
   }
 }
 
+TEST(SBFSolanaRecovery, ReadOnlyDictionaryOverridesStayWithTheirIDL) {
+  const AnchorNameInfo &BuiltIn = anchorNameInfos().front();
+  const auto Image = test::makeImage({test::encode(Opcode::EXIT)},
+                                     BuiltIn.Discriminator.Bytes);
+  AnchorIdl Idl;
+  Idl.Items.push_back(
+      {BuiltIn.Namespace, "custom_name", BuiltIn.Discriminator});
+
+  for (bool HasIdl : {true, false, true}) {
+    AnalyzeOptions Options;
+    Options.Idl = HasIdl ? &Idl : nullptr;
+    auto Program = analyze(Image, Options);
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    const auto &Found = Program->High.Solana.Discriminators;
+    ASSERT_EQ(Found.size(), 1u);
+    EXPECT_EQ(Found.front().Name, HasIdl ? "custom_name" : BuiltIn.Name.str());
+    EXPECT_EQ(Found.front().Value, BuiltIn.Discriminator);
+  }
+}
+
 TEST(SBFAnchor, ReservedScalarWordsHaveNoBuiltInName) {
   EXPECT_EQ(findAnchorName(AnchorDiscriminator::fromWord(
                 std::numeric_limits<uint64_t>::max())),

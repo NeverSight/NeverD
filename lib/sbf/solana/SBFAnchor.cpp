@@ -6,7 +6,7 @@
 
 #include "neverd/sbf/solana/SBFAnchor.h"
 
-#include "SBFWordKey.h"
+#include "SBFAnchorNameIndex.h"
 
 #include "neverd/sbf/SBFConstants.h"
 
@@ -155,7 +155,7 @@ llvm::ArrayRef<AnchorNameInfo> anchorNameInfos() {
   return Table;
 }
 
-const AnchorNameInfo *findAnchorName(const AnchorDiscriminator &Value) {
+const llvm::DenseMap<WordKey, const AnchorNameInfo *> &anchorNamesByWord() {
   // The dictionary is large enough that a scan per lookup would dominate
   // recovery, so it is indexed once. Building the index requires the table to
   // be injective, which SBFAnchorTests checks against the same derivation.
@@ -166,8 +166,11 @@ const AnchorNameInfo *findAnchorName(const AnchorDiscriminator &Value) {
     return Index;
   }();
 
-  auto It = ByWord.find(wordKey(Value.toWord()));
-  return It == ByWord.end() ? nullptr : It->second;
+  return ByWord;
+}
+
+const AnchorNameInfo *findAnchorName(const AnchorDiscriminator &Value) {
+  return anchorNamesByWord().lookup(wordKey(Value.toWord()));
 }
 
 llvm::ArrayRef<AnchorErrorRangeInfo> anchorErrorRangeInfos() {
