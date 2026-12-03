@@ -192,6 +192,28 @@ TEST(TaskScheduler, NestedCallbacksRetainIndependentLargeFrames) {
 }
 
 #if NEVERD_USE_TBB
+TEST(TaskScheduler, SerialWorkerOnSmallCallerJoinsAndRethrows) {
+  auto Caller = [] {
+    const auto CallingThread = std::this_thread::get_id();
+    unsigned Completed = 0;
+    auto Work = [&] {
+      EXPECT_NE(std::this_thread::get_id(), CallingThread);
+      EXPECT_EQ(nestedLargeStack(), 163200u);
+      ++Completed;
+      throw Failure{37};
+    };
+    try {
+      neverd::runPipelineWorkers(1, Work);
+      FAIL() << "exception was lost";
+    } catch (const Failure &F) {
+      EXPECT_EQ(F.Value, 37u);
+    }
+    EXPECT_EQ(Completed, 1u);
+  };
+  // An explicitly sized worker has less stack than a caller may lend.
+  neverd::runWithLargeStackThreads(1, Caller);
+}
+
 TEST(TaskScheduler, LargeCallerReusesAvailableHeadroom) {
   const auto Main = [](int, char *[]) {
     const auto Caller = std::this_thread::get_id();
