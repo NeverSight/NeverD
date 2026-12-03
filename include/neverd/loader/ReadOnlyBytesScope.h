@@ -24,9 +24,12 @@ struct VectorFixupIndex;
 /// ordinary scans. Budgeted instruction indexes may share a complete sorted
 /// inventory within this scope. Readers retain their validators and full
 /// budget charges, including each instruction index's construction cost.
+/// \p AnyFormat indexes the fixups of a linked image of any format: a reader
+/// of immutable bytes then visits only those near the bytes it reads, which
+/// are all the ordinary scan finds to conflict with them.
 class ReadOnlyBytesScope {
 public:
-  explicit ReadOnlyBytesScope(const BinaryImage &Image);
+  explicit ReadOnlyBytesScope(const BinaryImage &Image, bool AnyFormat = false);
   ~ReadOnlyBytesScope();
   ReadOnlyBytesScope(const ReadOnlyBytesScope &) = delete;
   ReadOnlyBytesScope &operator=(const ReadOnlyBytesScope &) = delete;

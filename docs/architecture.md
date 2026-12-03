@@ -7941,7 +7941,8 @@ query are not retained. Active stack owners retain their own work counters
 and contracts. No cached refusal supplies a callee ABI or call effect.
 
 Each LowIR worker also scopes an optional `ReadOnlyBytesScope` to its immutable
-image build. It sorts the three vector fixup inventories once and uses overlap
+image build; the [fast route](#fast-decompile-route) scopes one for a linked
+image of any format. It sorts the three vector fixup inventories once and uses overlap
 lookups for subsequent storage reads. Duplicate, partial and type-zero records
 retain their reader-specific checks; mapping and operand validation still use
 the ordinary readers. Budgeted queries charge the same full logical scans.
@@ -15467,7 +15468,11 @@ constant evaluator `lowScalarConstantResult`, the calling-convention register
 tables of `TargetRegInfo`, the C library catalog and the no-return index. It
 builds no MedIR or HighIR, proves no frame and recovers no types beyond
 widths and floating formats. `lib/fast` owns everything after LowIR, and
-`include/neverd/fast/Limits.h` owns its bounds:
+`include/neverd/fast/Limits.h` owns its bounds. Each worker holds a
+`ReadOnlyBytesScope` over the image, whatever its format, so a read of a
+jump table's entries or of other immutable bytes visits only the
+relocations near them; it answers as the ordinary scan of every relocation
+does:
 
 | Stage | Files | Owns |
 | --- | --- | --- |

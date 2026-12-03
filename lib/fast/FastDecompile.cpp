@@ -37,6 +37,7 @@
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/ReadOnlyBytesScope.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/DenseSet.h"
@@ -195,8 +196,9 @@ public:
          const libc::NoReturnTargetIndex &NoReturn,
          const RegisterModel &Registers, const ImageNames &Names,
          const llvm::DenseSet<va_t> &NeverReturns)
-      : Image(Image), Entries(Entries), Registers(Registers), Names(Names),
-        NeverReturns(NeverReturns), Explorer(Image, Entries, Owners, NoReturn),
+      : Image(Image), Reads(Image, /*AnyFormat=*/true), Entries(Entries),
+        Registers(Registers), Names(Names), NeverReturns(NeverReturns),
+        Explorer(Image, Entries, Owners, NoReturn),
         Evaluator(Registers, Values), Flow(Registers, Values),
         Printer(Image, Registers, Values, Names) {
     // A code address held as a value may carry the low bits a jump
@@ -299,6 +301,9 @@ public:
 
 private:
   const BinaryImage &Image;
+  /// The relocations of the image by address, for the loader's reads of its
+  /// immutable bytes on this worker's thread, as a jump table's are.
+  ReadOnlyBytesScope Reads;
   llvm::ArrayRef<va_t> Entries;
   const RegisterModel &Registers;
   const ImageNames &Names;

@@ -18673,6 +18673,10 @@ The same matrix compares scoped vector-fixup lookup with ordinary reads and
 requires identical work charges. Scope tests cover nested and foreign images,
 fresh reads after image mutation, type-zero padding versus raw byte storage,
 and the exact retention ceiling and its ordinary-scan fallback.
+`AnyFormatScopeAnswersAsTheOrdinaryScan` scopes an x86-64 ELF image with
+three relocations and requires the scoped and ordinary answers to agree for
+every byte around them: a relocation of eight bytes reaches the byte seven
+past its start and not the one eight past it.
 Cold and warm scoped instruction indexes also replay their full construction
 charges; a short construction cannot poison a later adequately funded reader.
 `CxxEAXHelperBudgetsOnlyCandidateFixupIndexes` checks short/wide caller prefixes

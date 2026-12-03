@@ -21,7 +21,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <utility>
+#include <vector>
 
 namespace neverd {
 namespace {
@@ -147,6 +149,50 @@ TEST(ImmutableImageScalar, ELFRelroRangeKeepsScalarsButNotRelocatedPointers) {
   Image.Sections.front().Name = ".data.rel.ro";
   Image.Sections.push_back(Image.Sections.front());
   EXPECT_FALSE(readImmutableImageScalar(Image, ReadVA, 1));
+}
+
+// A scope may index the relocations of a linked image of any format. A
+// read of immutable bytes then visits only the relocations near it, and
+// answers as the ordinary scan of every relocation does: a relocation of
+// eight bytes that starts seven below a byte reaches it, one eight below
+// does not.
+TEST(ImmutableImageScalar, AnyFormatScopeAnswersAsTheOrdinaryScan) {
+  auto Image = codeImage();
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.BaseRelocations.clear();
+  Image.Segments.front().Flags = SegmentFlags::Readable;
+  Image.Sections.front().Flags = SegmentFlags::Readable;
+  Image.Sections.front().Name = ".rodata";
+  for (const va_t At : {ReadVA - 8, ReadVA + 1, ReadVA + 24}) {
+    RelocationEntry Relocation;
+    Relocation.Address = At;
+    Image.Relocations.push_back(Relocation);
+  }
+  const auto Answers = [&] {
+    std::vector<std::optional<uint64_t>> Out;
+    for (va_t At = ReadVA - 9; At <= ReadVA + 40; ++At)
+      Out.push_back(readImmutableImageScalar(Image, At, 1));
+    return Out;
+  };
+  const std::vector<std::optional<uint64_t>> Plain = Answers();
+  {
+    ReadOnlyBytesScope Scope(Image, /*AnyFormat=*/true);
+    EXPECT_EQ(Answers(), Plain);
+  }
+  const auto At = [&](va_t Address) { return Plain[Address - (ReadVA - 9)]; };
+  EXPECT_TRUE(At(ReadVA - 9));
+  EXPECT_FALSE(At(ReadVA - 8));
+  EXPECT_FALSE(At(ReadVA - 1));
+  EXPECT_TRUE(At(ReadVA) == std::optional<uint64_t>(0xb8));
+  EXPECT_FALSE(At(ReadVA + 1));
+  EXPECT_FALSE(At(ReadVA + 8));
+  EXPECT_TRUE(At(ReadVA + 9));
+  EXPECT_TRUE(At(ReadVA + 23));
+  EXPECT_FALSE(At(ReadVA + 24));
+  EXPECT_FALSE(At(ReadVA + 31));
+  EXPECT_TRUE(At(ReadVA + 32));
 }
 
 TEST(ImmutableImageScalar, NamesAndSectionFlagsCannotProtectWritableMappings) {

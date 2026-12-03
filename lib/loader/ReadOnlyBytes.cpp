@@ -89,12 +89,14 @@ bool visitVectorFixups(
 }
 } // namespace
 
-ReadOnlyBytesScope::ReadOnlyBytesScope(const BinaryImage &Image)
+ReadOnlyBytesScope::ReadOnlyBytesScope(const BinaryImage &Image, bool AnyFormat)
     : Previous(ActiveVectorFixups) {
   if (Previous && &Previous->Image == &Image)
     return;
-  if (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
-      Image.Format != BinaryFormat::COFF || Image.IsRelocatable)
+  if (Image.IsRelocatable ||
+      (!AnyFormat &&
+       (Image.Arch != Arch::X86 || Image.Bits != Bitness::Bits32 ||
+        Image.Format != BinaryFormat::COFF)))
     return;
   size_t Count = 0;
   for (size_t Size : {Image.BaseRelocations.size(), Image.Relocations.size(),
