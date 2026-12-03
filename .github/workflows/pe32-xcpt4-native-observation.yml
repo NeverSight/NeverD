@@ -40,6 +40,8 @@ jobs:
         run: python scripts/observe_xcpt4_nested_faults.py
       - name: Observe the two original SEH searches and their caller words
         run: python scripts/observe_xcpt4_scope_order.py
+      - name: Read application data, import identities and page protections at main and both nested cases
+        run: python scripts/observe_xcpt4_main_environment.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: ${{ always() }}
         with:
@@ -51,6 +53,7 @@ jobs:
             xcpt4-stdio-dispatch.json
             xcpt4-nested-faults.json
             xcpt4-scope-order.json
+            xcpt4-main-environment.json
           if-no-files-found: error
           retention-days: 14
 
