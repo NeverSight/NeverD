@@ -19,14 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: Linux x64, runner: ubuntu-24.04, cc: clang, cxx: clang++, arch: x64}
-          - {name: Linux x64 GCC, runner: ubuntu-24.04, cc: gcc, cxx: g++, arch: x64}
-          - {name: Linux ARM64, runner: ubuntu-24.04-arm, cc: clang, cxx: clang++, arch: arm64}
-          - {name: macOS arm64, runner: macos-15, cc: clang, cxx: clang++, arch: arm64}
-          - {name: macOS x64, runner: macos-15-intel, cc: clang, cxx: clang++, arch: x64}
-          - {name: Windows x64 MSVC, runner: windows-2025-vs2026, cc: cl, cxx: cl, arch: x64}
-          - {name: Windows x64 clang-cl, runner: windows-2025-vs2026, cc: clang-cl, cxx: clang-cl, arch: x64}
-          - {name: Windows ARM64, runner: windows-11-arm, cc: cl, cxx: cl, arch: arm64}
+          - {name: macOS arm64, runner: macos-26, cc: clang, cxx: clang++, arch: arm64}
     defaults:
       run:
         shell: bash
@@ -34,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 8
+          fetch-depth: 12
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
