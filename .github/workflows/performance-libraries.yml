@@ -49,6 +49,10 @@ jobs:
         if: runner.os == 'Windows'
         with:
           arch: ${{ matrix.arch }}
+      - name: Select the pinned Clang for the Visual Studio STL
+        if: matrix.cxx == 'clang-cl'
+        shell: pwsh
+        run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
       - name: Verify fork refresh and build receipts
         run: python -m unittest scripts.tests.test_fork_dependencies -v
       - name: Test enabled and disabled libraries, including installed binaries
