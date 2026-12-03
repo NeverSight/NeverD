@@ -6858,6 +6858,121 @@ TEST(SBFCallXContexts, ConditionalCapturedFieldsCrossFunctionReturns) {
     }
 }
 
+TEST(SBFCallXContexts, ReturnedMethodWordRequiresItsGuardAndLastStore) {
+  enum class Consumer { Guarded, Masked, Unguarded, MayOverwrite };
+  for (auto Use : {Consumer::Guarded, Consumer::Masked, Consumer::Unguarded,
+                   Consumer::MayOverwrite}) {
+    SCOPED_TRACE(static_cast<int>(Use));
+    std::vector<test::EncodedInstruction> Text =
+        test::loadImm64(4, kInputStart);
+    Text.push_back(encode(Opcode::LD_DW_REG, 1, 4));
+    Text.push_back(encode(Opcode::LD_DW_REG, 2, 4, 8));
+    Text.push_back(encode(Opcode::LD_DW_REG, 6, 4, 16));
+    Text.push_back(encode(Opcode::MOV64_IMM, 3, 0, 0, kRodataStartV3));
+    const size_t Call = Text.size();
+    Text.push_back({});
+    if (Use == Consumer::Masked) {
+      Text.push_back(encode(Opcode::MOV64_REG, 7, 0));
+      Text.push_back(encode(Opcode::AND64_IMM, 7, 0, 0, 1));
+    }
+    const size_t Guard = Text.size();
+    Text.push_back({});
+    if (Use == Consumer::MayOverwrite)
+      Text.push_back(encode(Opcode::ST_B_IMM, 6, 0, 0, 8));
+    Text.push_back(encode(Opcode::LD_DW_REG, 2, 0, 31));
+    Text.push_back(encode(Opcode::LD_DW_REG, 2, 2));
+    if (Use == Consumer::Masked)
+      Text.push_back(encode(Opcode::JEQ64_IMM, 2, 0, 1));
+    const size_t Dispatch = Text.size();
+    Text.push_back(encode(Opcode::CALL_REG, 2));
+    const size_t Done = Text.size();
+    Text.push_back(encode(Opcode::EXIT));
+    const size_t Wrapper = Text.size();
+    Text.push_back(encode(Opcode::JEQ64_IMM, 2, 0, 2));
+    const size_t Construct = Text.size();
+    Text.push_back({});
+    Text.push_back(encode(Opcode::EXIT));
+    Text.push_back(encode(Opcode::MOV64_IMM, 0));
+    Text.push_back(encode(Opcode::EXIT));
+    const size_t Factory = Text.size();
+    Text.push_back(encode(Opcode::MOV64_REG, 0, 1));
+    Text.push_back(encode(Opcode::ST_DW_REG, 0, 3, 32));
+    Text.push_back(encode(Opcode::ST_W_IMM, 0, 0, 40, 7));
+    Text.push_back(encode(Opcode::ADD64_IMM, 0, 0, 0, 1));
+    Text.push_back(encode(Opcode::EXIT));
+    const size_t First = Text.size();
+    Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 42));
+    Text.push_back(encode(Opcode::EXIT));
+    const size_t Second = Text.size();
+    Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 43));
+    Text.push_back(encode(Opcode::EXIT));
+    Text[Call] = encode(Opcode::CALL_IMM, 0, 1, 0, Wrapper - Call - 1);
+    Text[Construct] =
+        encode(Opcode::CALL_IMM, 0, 1, 0, Factory - Construct - 1);
+    Text[Guard] =
+        Use == Consumer::Unguarded
+            ? encode(Opcode::MOV64_REG, 6, 6)
+            : encode(Opcode::JEQ64_IMM, Use == Consumer::Masked ? 7 : 0, 0,
+                     Done - Guard - 1);
+
+    std::vector<uint8_t> Table(16);
+    llvm::support::endian::write64le(Table.data(),
+                                     kBytecodeStart + First * kInstructionSize);
+    llvm::support::endian::write64le(
+        Table.data() + 8, kBytecodeStart + Second * kInstructionSize);
+    auto Program = analyze(test::makeImage(Text, Table));
+    ASSERT_TRUE(static_cast<bool>(Program))
+        << llvm::toString(Program.takeError());
+    // V3 also permits two disjoint regions in one 4 GiB window.
+    Program->Config.AlignedMemoryMapping = false;
+    const bool Guarded = Use == Consumer::Guarded || Use == Consumer::Masked;
+    auto Report = recoverCallXContexts(*Program);
+    ASSERT_TRUE(static_cast<bool>(Report))
+        << llvm::toString(Report.takeError());
+    checkSummaryReferences(*Report);
+    bool Proved = false;
+    for (const auto &Site : Report->Contexts) {
+      if (Site.CalleeEntrySlot != 0 || Site.CallXSlot != Dispatch)
+        continue;
+      if (Guarded)
+        Proved |= Site.ReturnedWordTarget && Site.TargetSlot == First;
+      else
+        EXPECT_FALSE(Site.TargetSlot);
+    }
+    EXPECT_EQ(Proved, Guarded);
+    if (Proved)
+      EXPECT_EQ(callXContextReportJSON(*Program, *Report).getInteger("schema"),
+                21);
+    for (unsigned Trial : {0u, 1u, 2u}) {
+      ExecutionEnvironment Env;
+      std::vector<uint8_t> Input(24), External(8);
+      llvm::support::endian::write64le(Input.data(), kHeapStart);
+      llvm::support::endian::write64le(Input.data() + 8, Trial);
+      llvm::support::endian::write64le(Input.data() + 16,
+                                       kHeapStart + (Trial == 2 ? 32 : 48));
+      llvm::support::endian::write64le(External.data(), kRodataStartV3 + 8);
+      Env.Memory.push_back({kInputStart, Input, false, "arguments"});
+      Env.Memory.push_back(
+          {kHeapStart, std::vector<uint8_t>(64), true, "object"});
+      Env.Memory.push_back({31, External, false, "alternate field"});
+      auto Raw = executeRaw(*Program, std::move(Env));
+      ASSERT_TRUE(static_cast<bool>(Raw)) << llvm::toString(Raw.takeError());
+      ASSERT_EQ(Raw->Status, ExecutionStatus::Returned) << Raw->Error;
+      const bool Skip = Trial == 0 && Use != Consumer::Unguarded;
+      const bool Alternate =
+          Trial == 0 || (Use == Consumer::MayOverwrite && Trial == 2);
+      EXPECT_EQ(Raw->ReturnValue, Skip ? 0u : Alternate ? 43u : 42u);
+      const auto Step = llvm::find_if(
+          Raw->Trace, [&](const auto &S) { return S.Slot == Dispatch; });
+      ASSERT_EQ(Step == Raw->Trace.end(), Skip);
+      if (!Skip) {
+        ASSERT_NE(std::next(Step), Raw->Trace.end());
+        EXPECT_EQ(std::next(Step)->Slot, Alternate ? Second : First);
+      }
+    }
+  }
+}
+
 TEST(SBFCallXContexts, NonzeroReturnsRestoreOnlyTheirOwnStoredFields) {
   for (unsigned Mode = 0; Mode < 7; ++Mode)
     for (bool ReverseEdges : {false, true}) {

@@ -12,6 +12,7 @@
 
 #include "SBFCallXMemoryEffects.h"
 #include "SBFCompletedAccountArray.h"
+#include "SBFReturnedWordTargets.h"
 
 #include "neverd/sbf/analysis/SBFAnalysisLimits.h"
 #include "neverd/sbf/analysis/SBFCallXContexts.h"
@@ -2755,6 +2756,17 @@ private:
            Program.isSyscallRegistered(
                static_cast<uint32_t>(Instruction.Immediate));
   }
+  // A folded CALLX target can depend on the incoming MedIR register
+  // facts. A proof quantified over all invocation inputs uses direct calls.
+  std::optional<size_t> directGuestCallee(const MedInstruction &I) const {
+    if (I.Op != Operation::Call || I.Call != CallKind::Internal ||
+        !I.CallTarget || hasRegisteredLegacyRuntime(I))
+      return std::nullopt;
+    auto It = ByEntry.find(*I.CallTarget);
+    if (It == ByEntry.end() || !Index.find(*I.CallTarget))
+      return std::nullopt;
+    return It->second;
+  }
   std::optional<size_t> rawTargetSlot(va_t Address) const {
     return rawCallXTargetSlot(Address, Program.Low.TextAddress,
                               Program.Low.Instructions.size());
@@ -2979,16 +2991,6 @@ llvm::Error ContextFlow::computeReturnReachability() {
   MayReturnFromBlock.assign(Count, false);
   std::vector<uint8_t> TailReturns(Count);
   std::vector<size_t> RemainingCalls(Count), ReverseOffsets(Count + 1);
-  const auto DirectCallee =
-      [&](const MedInstruction &Instruction) -> std::optional<size_t> {
-    if (Instruction.Call != CallKind::Internal || !Instruction.CallTarget ||
-        hasRegisteredLegacyRuntime(Instruction))
-      return std::nullopt;
-    const auto It = ByEntry.find(*Instruction.CallTarget);
-    if (It == ByEntry.end() || !Index.find(*Instruction.CallTarget))
-      return std::nullopt;
-    return It->second;
-  };
   for (const auto &Block : Program.Med.Blocks) {
     if (auto Error = visit())
       return Error;
@@ -3000,7 +3002,7 @@ llvm::Error ContextFlow::computeReturnReachability() {
         continue;
       if (auto Error = visit())
         return Error;
-      if (const auto Entry = DirectCallee(*Instruction)) {
+      if (const auto Entry = directGuestCallee(*Instruction)) {
         ++RemainingCalls[Block.ID];
         ++ReverseOffsets[*Entry + 1];
       } else if (Options.AssumeNeverReturningSyscalls &&
@@ -3036,7 +3038,7 @@ llvm::Error ContextFlow::computeReturnReachability() {
         continue;
       if (auto Error = visit())
         return Error;
-      if (const auto Entry = DirectCallee(*Instruction))
+      if (const auto Entry = directGuestCallee(*Instruction))
         Reverse[Next[*Entry]++] = {Block.ID, true};
     }
     for (size_t E = Offsets[Block.ID]; E < Offsets[Block.ID + 1]; ++E) {
@@ -14188,6 +14190,15 @@ llvm::Expected<CallXContextReport> ContextFlow::run() {
       return llvm::make_error<llvm::StringError>(
           kCallXContextOutputBudgetDiagnostic, llvm::inconvertibleErrorCode());
   }
+  recoverReturnedWordTargets(
+      Program, Index, ByEntry, Offsets, Successors, MayReturnFromBlock,
+      [&](const MedInstruction &I) { return directGuestCallee(I); },
+      Report.Contexts, Visits, RetainedBytes, PeakRetainedBytes,
+      [&](CallXContextEvidence &Site, uint64_t Address) {
+        classifyTarget(
+            Site, RegisterValue{RegisterValue::Kind::Constant, Address}, {});
+        Site.ReturnedWordTarget = true;
+      });
   Report.InstructionVisits = Visits;
   Report.CheckedReplayInstructionVisits = CheckedReplayInstructionVisits;
   Report.DeferredCheckedReplays = DeferredCheckedReplays;

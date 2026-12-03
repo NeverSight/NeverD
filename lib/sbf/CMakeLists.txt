@@ -14,6 +14,7 @@ add_neverd_component_library(NeverDSBF
   analysis/SBFDataflowTransfer.cpp
   analysis/SBFFunctionBody.cpp
   analysis/SBFInstructionValidation.cpp
+  analysis/SBFReturnedWordTargets.cpp
   analysis/SBFStructuredCFG.cpp
   analysis/SBFVerifier.cpp
   emit/SBFCEmitter.cpp

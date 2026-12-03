@@ -222,6 +222,7 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
   std::map<size_t, std::set<size_t>> Targets;
   std::map<size_t, std::set<std::vector<va_t>>> TargetSets;
   std::map<size_t, std::set<std::pair<size_t, size_t>>> TargetInputExpressions;
+  bool HasReturnedWord = false;
   size_t ProvenContexts = 0;
   size_t ProvenTargetSetContexts = 0;
   size_t ProvenTargetSetCallerContexts = 0;
@@ -241,6 +242,7 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
   };
   for (const CallXContextEvidence &Evidence : Report.Contexts) {
     ++ContextCounts[Evidence.CallXSlot];
+    HasReturnedWord |= Evidence.ReturnedWordTarget;
     const auto Address = [&](size_t Slot) {
       return addressText(Program.Low.TextAddress + Slot * kInstructionSize);
     };
@@ -258,7 +260,8 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
         {"result", resultName(Evidence.Result)},
         {"dynamic_fallback_required", true}};
     Row["evidence_scope"] =
-        Evidence.EntryPrefixOnly         ? "direct_caller_entry_prefix"
+        Evidence.ReturnedWordTarget      ? "normal_return_word"
+        : Evidence.EntryPrefixOnly       ? "direct_caller_entry_prefix"
         : Evidence.CallerSeededFirstCall ? "caller_seeded_first_call_path"
         : !Evidence.InputExpressionValues.empty()
             ? "instantiated_generic_summary_inputs"
@@ -547,7 +550,9 @@ llvm::json::Object callXContextReportJSON(const SBFProgram &Program,
                              : Report.AssumesValidContiguousInput ? 17
                                                                   : 16;
   llvm::json::Object Result{
-      {"schema", HasUnknownWriteGuard ? 20 : ContractSchema},
+      {"schema", HasReturnedWord        ? 21
+                 : HasUnknownWriteGuard ? 20
+                                        : ContractSchema},
       {"captured_addresses", std::move(Captures)},
       {"distinct_captures_prove_no_alias", false},
       {"frame_coordinates",

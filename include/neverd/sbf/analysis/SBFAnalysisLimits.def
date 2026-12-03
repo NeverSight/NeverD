@@ -75,6 +75,12 @@ SBF_ANALYSIS_LIMIT(CallXContextSpecializationsPerEntry, 4)
 // Overflow widens that value to unknown; it never truncates a target set.
 SBF_ANALYSIS_LIMIT(CallXContextValueAlternatives, 4)
 
+// Optional reaching-word proofs share the context limits above. A complex
+// invocation leaves its original evidence in place so other uses can proceed.
+SBF_ANALYSIS_LIMIT(CallXReturnedWordVisitLimit, 2'048)
+SBF_ANALYSIS_LIMIT(CallXReturnedWordDepthLimit, 64)
+SBF_ANALYSIS_LIMIT(CallXReturnedWordExitLimit, 16)
+
 SBF_ANALYSIS_DIAGNOSTIC(CallXContextWorkBudgetDiagnostic,
                         "SBF CALLX context instruction work budget exhausted")
 SBF_ANALYSIS_DIAGNOSTIC(CallXContextOutputBudgetDiagnostic,
