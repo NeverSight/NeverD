@@ -502,7 +502,7 @@ std::optional<uint64_t> Resolver::guardsBack(
   if (G.PredCount == 0 || Path.size() >= fast::limits::kMaxGuardChain)
     return std::nullopt;
   Path.push_back({Block, Index});
-  const auto Leave = llvm::make_scope_exit([&] { Path.pop_back(); });
+  const auto Leave = llvm::scope_exit([&] { Path.pop_back(); });
   std::optional<uint64_t> Largest;
   for (uint32_t K = 0; K < G.PredCount; ++K) {
     if (Budget == 0)
