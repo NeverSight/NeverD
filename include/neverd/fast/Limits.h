@@ -42,6 +42,10 @@ inline constexpr size_t kMaxTableEntryReadWork = size_t{1} << 16;
 /// An image is loaded at a multiple of two to this power, so the bits of an
 /// address below it are the same wherever its image is loaded.
 inline constexpr unsigned kImageAlignmentBits = 12;
+/// Operations looked through to find the low bits of an address that a
+/// check of its alignment tests: an address of the image and a few offsets
+/// and scaled indices added to it.
+inline constexpr unsigned kMaxAlignmentDepth = 6;
 
 /// Blocks searched backwards along one way into a jump table for the guard
 /// that bounds its index.

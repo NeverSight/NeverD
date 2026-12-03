@@ -1069,6 +1069,20 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           return false;
         Read.push_back(V);
       }
+      // A check of alignment that the address's own low bits pass is
+      // nothing: an image is loaded at a multiple of its alignment, so an
+      // address of it has the same low bits wherever it lies. One of a
+      // segment's address depends on the segment's base.
+      if (static_cast<Intrinsic>(Op.Inputs[0].Offset) ==
+              Intrinsic::RequireAligned &&
+          Read.size() == 2 &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default)
+        if (const std::optional<uint64_t> Alignment =
+                Values.asConstant(Read[1]);
+            Alignment && llvm::isPowerOf2_64(*Alignment) &&
+            Values.knownTrailingZeros(Read[0], limits::kMaxAlignmentDepth) >=
+                llvm::Log2_64(*Alignment))
+          continue;
       // One the architecture reads as a plain operation is that operation.
       if (Registers.ReadIntrinsic) {
         IntrinsicUse Use;

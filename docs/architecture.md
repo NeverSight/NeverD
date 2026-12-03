@@ -15624,7 +15624,14 @@ loader only moves with the image. Every memory access traps on an address
 that is not aligned, and every 32-bit operation of 64-bit code wants words
 widened with their sign; the lifter writes those checks at each instruction,
 and the text leaves them out and says so once in its heading, as a model's
-`LeavesOutCheck` and `LeftOutNote` tell it. A word written to a floating
+`LeavesOutCheck` and `LeftOutNote` tell it. On every machine, a check of
+alignment that the address's own low bits pass is nothing and is left out
+without a note (`ValueGraph::knownTrailingZeros`): those of a number below
+its lowest one, those of an address of the image below the alignment the
+image is loaded at, and what sums, masks, products and shifts of them keep,
+as a table of the image indexed by sixteen times a count. A check of a
+pointer, of a frame address, which only the convention aligns, or of an
+address a segment's base is added to stays. A word written to a floating
 register leaves the rest of it unpredictable, which a later write of that
 half often replaces: the value is an intrinsic that only gives a value, as
 a model's `OnlyGivesValue` tells, and the text leaves out a statement of one

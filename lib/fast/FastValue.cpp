@@ -487,6 +487,46 @@ static bool isTruthValue(const ValueNode &N) {
   }
 }
 
+unsigned ValueGraph::knownTrailingZeros(Value V, unsigned Depth) const {
+  const ValueNode &N = Nodes[V];
+  const unsigned Width = N.Size * 8u;
+  if (N.Kind == ValueKind::Constant) {
+    const uint64_t Bits = constantBits(V);
+    const unsigned Zeros = Bits ? unsigned(llvm::countr_zero(Bits)) : 64u;
+    return std::min(N.Aux == NotAddress
+                        ? Zeros
+                        : std::min(Zeros, fast::limits::kImageAlignmentBits),
+                    Width);
+  }
+  if (Depth == 0 || N.Kind != ValueKind::Operation)
+    return 0;
+  const auto Of = [&](Value Operand) {
+    return Operand == NoValue ? 0u : knownTrailingZeros(Operand, Depth - 1);
+  };
+  switch (N.Opcode) {
+  case NdOp::INT_ADD:
+  case NdOp::INT_SUB:
+    return std::min(Of(N.A), Of(N.B));
+  case NdOp::INT_AND:
+    return std::min(std::max(Of(N.A), Of(N.B)), Width);
+  case NdOp::INT_MULT:
+    return std::min(Of(N.A) + Of(N.B), Width);
+  case NdOp::INT_LEFT:
+    if (const std::optional<uint64_t> Count = asConstant(N.B);
+        Count && *Count < Width)
+      return std::min(Of(N.A) + unsigned(*Count), Width);
+    return 0;
+  case NdOp::INT_ZEXT:
+    return Of(N.A) == Nodes[N.A].Size * 8u ? Width : Of(N.A);
+  case NdOp::SUBBYTES:
+    return asConstant(N.B) == std::optional<uint64_t>(0)
+               ? std::min(Of(N.A), Width)
+               : 0;
+  default:
+    return 0;
+  }
+}
+
 Value ValueGraph::truthBit(Value V, unsigned Bit, unsigned Depth) {
   const ValueNode N = Nodes[V];
   if (Bit >= N.Size * 8u)

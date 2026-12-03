@@ -155,6 +155,12 @@ public:
   bool isOperation(Value V, NdOp Opcode) const {
     return Nodes[V].Kind == ValueKind::Operation && Nodes[V].Opcode == Opcode;
   }
+  /// How many of the lowest bits of \p V are known to be zero wherever the
+  /// image is loaded, looking \p Depth operations deep: all of a number's
+  /// below its lowest one, those of an address of the image below the
+  /// alignment the image is loaded at, and what sums, masks, products and
+  /// shifts of these keep.
+  unsigned knownTrailingZeros(Value V, unsigned Depth) const;
   /// The outcomes a floating comparison of two values may have, as masks
   /// of them say which hold.
   enum : int {

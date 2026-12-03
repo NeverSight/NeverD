@@ -353,6 +353,70 @@ TEST(FastDecompile, LeavesOutATableByWhatACalleeMayReturnAnything) {
         << Text;
 }
 
+// An image at 0x401000 of stores that SSE wants aligned to sixteen bytes,
+// each then ret, with sixteen bytes of data at 0x402008 and 0x402010:
+//
+//   f_aligned:  movaps %xmm0, 0x402010
+//   f_odd:      movaps %xmm0, 0x402008
+//   f_pointer:  movaps %xmm0, (%rdi)
+//   f_scaled:   lea 0x402010, %rax; shl $4, %rsi; movaps %xmm0, (%rax,%rsi)
+//   f_scaled4:  the same with shl $2
+//   f_frame:    sub $24, %rsp; movaps %xmm0, (%rsp); add $24, %rsp
+//   f_segment:  movaps %xmm0, %fs:0x10
+constexpr uint8_t AlignCode[] = {
+    0x0f, 0x29, 0x05, 0x09, 0x10, 0x00, 0x00, 0xc3, 0x0f, 0x29, 0x05,
+    0xf9, 0x0f, 0x00, 0x00, 0xc3, 0x0f, 0x29, 0x07, 0xc3, 0x48, 0x8d,
+    0x05, 0xf5, 0x0f, 0x00, 0x00, 0x48, 0xc1, 0xe6, 0x04, 0x0f, 0x29,
+    0x04, 0x30, 0xc3, 0x48, 0x8d, 0x05, 0xe5, 0x0f, 0x00, 0x00, 0x48,
+    0xc1, 0xe6, 0x02, 0x0f, 0x29, 0x04, 0x30, 0xc3, 0x48, 0x83, 0xec,
+    0x18, 0x0f, 0x29, 0x04, 0x24, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x64,
+    0x0f, 0x29, 0x04, 0x25, 0x10, 0x00, 0x00, 0x00, 0xc3,
+};
+
+std::string decompileAligned() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(AlignCode), std::end(AlignCode));
+  static constexpr uint8_t Data[32] = {};
+  fasttest::mapBytes(Image, ".data", 0x402000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Data), std::end(Data));
+  return fasttest::decompile(Image, {{0x401000, "f_aligned"},
+                                     {0x401008, "f_odd"},
+                                     {0x401010, "f_pointer"},
+                                     {0x401014, "f_scaled"},
+                                     {0x401024, "f_scaled4"},
+                                     {0x401034, "f_frame"},
+                                     {0x401041, "f_segment"}});
+}
+
+// A check of alignment is nothing where the address's own low bits pass
+// it: an address of the image, whose low bits are the same wherever it is
+// loaded, and one sixteen times an index past it. It stays where they fail
+// it, where they are not known, as of a pointer, or of a frame, which only
+// the convention aligns, and where a segment's base is added.
+TEST(FastDecompile, LeavesOutACheckOfAlignmentTheAddressPasses) {
+  const std::string Text = decompileAligned();
+  for (const char *Name : {"f_aligned", "f_scaled"}) {
+    const std::string Function = functionText(Text, Name);
+    EXPECT_EQ(Function.find("__neverd_require_aligned"), std::string::npos)
+        << Function;
+  }
+  for (const char *Name :
+       {"f_odd", "f_pointer", "f_scaled4", "f_frame", "f_segment"}) {
+    const std::string Function = functionText(Text, Name);
+    EXPECT_NE(Function.find("__neverd_require_aligned("), std::string::npos)
+        << Name << "\n"
+        << Function;
+  }
+}
+
 TEST(FastDecompile, EndsAPathAtACallThatNeverReturns) {
   const std::string Text = decompile(fixtureImage());
   // die only traps, so it never returns, and the caller's path through it
