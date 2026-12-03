@@ -1287,8 +1287,7 @@ private:
     bool IsIndirect = false;
     bool IsOpaqueTerminator = false;
     bool IsResumableTerminator = false;
-    /// The first non-padding byte after a tentatively deferred breakpoint.
-    va_t ResumeTable = InvalidVA;
+    bool HasDeferredResume = false;
     bool IsInstructionGuard = false;
     /// A direct CALL to a known no-return libc function
     /// (longjmp/abort/exit/...). An unconditional call terminates control flow;
@@ -1445,7 +1444,8 @@ private:
   /// owned continuations retain their decode/coverage failure.
   bool codeFollowsTrap(const Decoder &Dec, va_t Next, va_t *Table = nullptr);
   bool DeferTrapTables = false;
-  bool SawDeferredTrap = false;
+  /// Only tentative PE breakpoints need a candidate storage address.
+  std::map<va_t, va_t> DeferredTrapTables;
 
   /// Rewrite an unconditional-branch instruction record into an explicit
   /// CALL + RETURN pair (tail call to another function).

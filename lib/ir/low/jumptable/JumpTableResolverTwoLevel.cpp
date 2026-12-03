@@ -1492,13 +1492,14 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
   // A comparison can consume the index load only after its definition. The
   // outer guard has its own reaching-value proof below. Charging the squared
   // size of the entire function prefix here rejects ordinary large switches.
-  const auto FirstLoad = Insns.lower_bound(Ops[IdxLoadIdx].Addr);
-  if (!consumeProducts(
-          {{1, orderedLookupWork(Insns.size())}, {Insns.size(), 1}}))
+  if (!consumeEvidence(orderedLookupWork(Insns.size())))
     return false;
+  const auto FirstLoad = Insns.lower_bound(Ops[IdxLoadIdx].Addr);
   size_t PrefixRecordCount = 0;
   size_t PrefixOpCount = 0;
   for (auto It = FirstLoad; It != Insns.end() && It->first <= Rec.Addr; ++It) {
+    if (!consumeEvidence())
+      return false;
     ++PrefixRecordCount;
     if (It->second.Ops.size() >
         std::numeric_limits<size_t>::max() - PrefixOpCount) {
@@ -1507,10 +1508,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
     }
     PrefixOpCount += It->second.Ops.size();
   }
-  if (!consumeProducts({{1, orderedLookupWork(Insns.size())},
-                        {PrefixRecordCount, 1},
-                        {PrefixOpCount, 3},
-                        {1, 2}}))
+  if (!consumeProducts({{PrefixRecordCount, 1}, {PrefixOpCount, 3}, {1, 2}}))
     return false;
   std::vector<LowOp> Pre;
   Pre.reserve(PrefixOpCount);

@@ -664,6 +664,29 @@ TEST(ResumableTrapBoundary, LocalRVAsAloneDoNotProveADataTable) {
   EXPECT_EQ(Function.DecodeFailureAddresses, (std::vector<va_t>{Entry + 16}));
 }
 
+TEST(ResumableTrapBoundary, LocalLookingWordsCanBeRealContinuationCode) {
+  for (BinaryFormat Format :
+       {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {
+    for (bool Object : {false, true}) {
+      auto Image = image(Arch::X64, Format);
+      Image.IsRelocatable = Object;
+      auto &Text = Image.Segments.front();
+      Text.Data.assign(15, 0x90);
+      // int3; or al, 0; add [rax], al; add al, 0; add [rax], al; ret.
+      // Read as two little-endian RVAs, the bytes after int3 name local code.
+      Text.Data.insert(Text.Data.end(), {0xcc, 12, 0, 0, 0, 4, 0, 0, 0, 0xc3});
+      Text.Size = Text.FileSz = Text.Data.size();
+      Image.KnownCodeRanges = {{Entry, Entry + Text.Size}};
+      const auto Function = build(Image);
+      ASSERT_TRUE(Function.hasCompleteLiftCoverage());
+      EXPECT_TRUE(Function.JumpTables.empty());
+      ASSERT_FALSE(Function.Blocks.empty());
+      EXPECT_EQ(Function.Blocks.back().EndAddr, Entry + Text.Size);
+      EXPECT_EQ(Function.DecodedInstructionCount, 21u);
+    }
+  }
+}
+
 TEST(ResumableTrapBoundary, LongOwnedNopsDoNotHideMalformedContinuation) {
   for (unsigned Count : {1u, 65u, 256u})
     for (bool Missing : {false, true}) {

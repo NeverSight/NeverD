@@ -636,16 +636,15 @@ bool CFGBuilder::codeFollowsTrap(const Decoder &Dec, va_t Next, va_t *Table) {
     // Give the resolver a chance to prove an inline RVA table before a
     // speculative debugger continuation decodes its entries as instructions.
     // These bytes only defer the edge. They cannot themselves suppress it.
-    if (Table && Owned && Img.Arch == Arch::X64 && Img.isCOFF() &&
-        !Seg->isWritable() && Next % 4 == 0 && Available >= 8) {
+    if (Table && Owned && !Seg->isWritable() && Next % sizeof(uint32_t) == 0 &&
+        Available >= 2 * sizeof(uint32_t)) {
       auto LocalRVA = [&](size_t At) {
         uint64_t RVA = readLE<uint32_t>(Seg->Data.data() + Offset + At);
         return Next >= Img.Base && RVA < Next - Img.Base &&
                Img.Base + RVA >= CurrentFuncEntry;
       };
-      if (LocalRVA(0) && LocalRVA(4)) {
+      if (LocalRVA(0) && LocalRVA(sizeof(uint32_t))) {
         *Table = Next;
-        SawDeferredTrap = true;
         return false;
       }
     }
@@ -1423,8 +1422,10 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   StageReplayedI386GOTPCKeys.clear();
   CurrentI386GOTOFFAmbiguityKeys.clear();
   PublishedReachableInsns.clear();
-  SawDeferredTrap = false;
-  DeferTrapTables = Img.Arch == Arch::X64 && Img.isCOFF();
+  DeferredTrapTables.clear();
+  DeferTrapTables = Img.Arch == Arch::X64 && Img.isCOFF() &&
+                    !Img.IsRelocatable &&
+                    Img.getPointerSize() == sizeof(uint64_t);
   PublishedBlockStarts.clear();
   DecodedInstructionCount = 0;
   LiftedInstructionCount = 0;
@@ -1655,18 +1656,17 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   // Reopening one edge can revoke another owner's proof, so check the
   // remaining candidates again against the updated graph.
   DeferTrapTables = false;
-  std::vector<va_t> Pending;
-  if (SawDeferredTrap)
-    for (const auto &[Addr, Rec] : Insns)
-      if (Rec.ResumeTable != InvalidVA)
-        Pending.push_back(Addr);
-  while (!Pending.empty()) {
-    const size_t Before = Pending.size();
-    std::erase_if(Pending, [&](va_t Trap) {
+  size_t TrapOwnerWork = limits::kMaxJumpTableEvidenceWork;
+  while (!DeferredTrapTables.empty()) {
+    const size_t Before = DeferredTrapTables.size();
+    std::erase_if(DeferredTrapTables, [&](const auto &Candidate) {
+      const auto [Trap, Table] = Candidate;
       auto &Rec = Insns.at(Trap);
-      if (resolvedJumpTableOwnsStorageAddress(Rec.ResumeTable).value_or(false))
+      if (resolvedJumpTableOwnsStorageAddress(Table, &PublishedReachableInsns,
+                                              &TrapOwnerWork)
+              .value_or(false))
         return false;
-      Rec.ResumeTable = InvalidVA;
+      Rec.HasDeferredResume = false;
       const va_t Next = Trap + Rec.Size;
       if (codeFollowsTrap(Dec, Next)) {
         Rec.IsRet = false;
@@ -1676,7 +1676,7 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
       }
       return true;
     });
-    if (Before == Pending.size())
+    if (Before == DeferredTrapTables.size())
       break;
     exploreAddressTakenRoots(Img, Dec);
     splitBlocks();
@@ -3017,10 +3017,14 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       if (!Rec.IsBranch && !Rec.IsRet && Dec.isFunctionTerminator(DI)) {
         Rec.IsOpaqueTerminator = true;
         Rec.IsResumableTerminator = Dec.isResumableTrap(DI);
+        va_t Table = InvalidVA;
         Rec.IsRet =
             !Rec.IsResumableTerminator || codeRangeEndsAt(Rec.Addr, Next) ||
-            !codeFollowsTrap(Dec, Next,
-                             DeferTrapTables ? &Rec.ResumeTable : nullptr);
+            !codeFollowsTrap(Dec, Next, DeferTrapTables ? &Table : nullptr);
+        if (Table != InvalidVA) {
+          Rec.HasDeferredResume = true;
+          DeferredTrapTables.emplace(Rec.Addr, Table);
+        }
       }
 
       // operator[]= returns the stored element, so bind to it directly rather
@@ -6275,7 +6279,7 @@ void CFGBuilder::multiStageResolve(const BinaryImage &Img, Decoder &Dec,
         return !FrameReleasingJumps->count(Rec.Addr);
       }
       return (Rec.IsResumableTerminator && Rec.IsRet &&
-              Rec.ResumeTable == InvalidVA) ||
+              !Rec.HasDeferredResume) ||
              (Rec.IsBranch && !Rec.IsIndirect && !Rec.IsCall &&
               Rec.BranchTarget == InvalidVA);
     };

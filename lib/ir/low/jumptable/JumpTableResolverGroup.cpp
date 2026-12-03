@@ -475,7 +475,7 @@ struct CFGBuilder::FiniteJumpTableSourceSnapshot {
            L.IsIndirect == R.IsIndirect &&
            L.IsOpaqueTerminator == R.IsOpaqueTerminator &&
            L.IsResumableTerminator == R.IsResumableTerminator &&
-           L.ResumeTable == R.ResumeTable &&
+           L.HasDeferredResume == R.HasDeferredResume &&
            L.IsInstructionGuard == R.IsInstructionGuard &&
            L.IsNoReturnCall == R.IsNoReturnCall &&
            L.BranchTarget == R.BranchTarget && L.Immediate == R.Immediate &&
