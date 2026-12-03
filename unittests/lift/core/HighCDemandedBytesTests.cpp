@@ -59,10 +59,10 @@ int sext_hi(int a) {
 // bit of the AND, so the C computes it with no unknown value.
 TEST_F(HighCDemandedBytes, AnAndWithAComparisonReadsNoUnsetByte) {
   expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu"}, R"C(
-int getpid(void);
+int toupper(int);
 int in_range(int a) {
   int r;
-  if (getpid() == 0)
+  if (toupper('a') == 0)
     a = 0;
   __asm__("cmp $5, %1\n\t"
           "setg %%cl\n\t"
