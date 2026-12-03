@@ -19,6 +19,12 @@
 
 #include <stdexcept>
 
+#if defined(__linux__) && defined(__GLIBC__)
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 namespace neverd {
 namespace {
 
@@ -75,6 +81,17 @@ bool hasSpareWorkerStack() {
     return false;
   Base = High - Size;
 #elif defined(__linux__)
+#if defined(__GLIBC__)
+  // glibc reads /proc/self/maps to discover the initial thread's stack.
+  // Its current soft limit can already rule out lending that stack. Other
+  // pthreads have independent reservations, even with a small process limit.
+  if (::syscall(SYS_gettid) == ::getpid()) {
+    struct rlimit Limit;
+    if (::getrlimit(RLIMIT_STACK, &Limit) == 0 &&
+        Limit.rlim_cur < kDecompilerCallerStackHeadroom)
+      return false;
+  }
+#endif
   pthread_attr_t Attr;
   if (pthread_getattr_np(pthread_self(), &Attr) != 0)
     return false;
@@ -90,8 +107,7 @@ bool hasSpareWorkerStack() {
 #endif
   // These supported hosts grow stacks downward. Reserve another full worker
   // stack below the caller's live frames, plus room for scheduler frames.
-  return Cursor > Base &&
-         Cursor - Base >= kDecompilerWorkerStackSize + 64 * 1024;
+  return Cursor > Base && Cursor - Base >= kDecompilerCallerStackHeadroom;
 }
 
 struct TaskScope {

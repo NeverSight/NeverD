@@ -48,6 +48,9 @@ inline constexpr std::size_t kDecompilerMainStackSize = 128 * 1024 * 1024;
 /// worker stack so recursive pipeline phases have headroom without reserving a
 /// full decompiler-main stack for every core.
 inline constexpr std::size_t kDecompilerWorkerStackSize = 8 * 1024 * 1024;
+/// Leave space for scheduler frames when an outer caller lends its stack.
+inline constexpr std::size_t kDecompilerCallerStackHeadroom =
+    kDecompilerWorkerStackSize + 64 * 1024;
 
 namespace detail {
 
