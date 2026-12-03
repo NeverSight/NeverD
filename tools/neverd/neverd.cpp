@@ -298,10 +298,11 @@ static int realMain(int Argc, char *Argv[]) {
   // same one-function PE path as a known hex address.  The hint is checked
   // against the loaded name table below; normal loading remains authoritative.
   neverd_va_t NameHint = 0;
-  // State-source recovery and callee closure need the full PE relocation,
-  // function and exception inventory even when selecting one entry.
-  if (!ExportFunc.empty() && !Devirtualize && !DecompileCallees &&
-      !X64Continuation.getNumOccurrences()) {
+  // Decompiling one body still needs the image's other function boundaries,
+  // exception ranges and relocations, just as a worker's single-function
+  // query does. Select the body after loading that inventory.
+  if (!ExportFunc.empty() && !DecompileCmd && !Devirtualize &&
+      !DecompileCallees && !X64Continuation.getNumOccurrences()) {
     StringRef FuncRef(ExportFunc.getValue());
     if (FuncRef.consume_front("0x") || FuncRef.consume_front("0X")) {
       uint64_t Addr = 0;
