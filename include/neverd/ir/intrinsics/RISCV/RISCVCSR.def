@@ -10,15 +10,18 @@
 #ifdef NEVERD_RISCV_MACHINE_READ
 NEVERD_RISCV_MACHINE_READ(RISCVMachineIDRead, 18062,
                           "neverd_riscv_machine_id_read")
+NEVERD_RISCV_MACHINE_READ(RISCVMachineCSRRead, 18063,
+                          "neverd_riscv_machine_csr_read")
 #undef NEVERD_RISCV_MACHINE_READ
 #endif
 
 #ifdef NEVERD_RISCV_MACHINE_CSR
-NEVERD_RISCV_MACHINE_CSR(0xf11, mvendorid, true)
-NEVERD_RISCV_MACHINE_CSR(0xf12, marchid, false)
-NEVERD_RISCV_MACHINE_CSR(0xf13, mimpid, false)
-NEVERD_RISCV_MACHINE_CSR(0xf14, mhartid, false)
-NEVERD_RISCV_MACHINE_CSR(0xf15, mconfigptr, false)
+NEVERD_RISCV_MACHINE_CSR(0x301, misa, false, RISCVMachineCSRRead)
+NEVERD_RISCV_MACHINE_CSR(0xf11, mvendorid, true, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xf12, marchid, false, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xf13, mimpid, false, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xf14, mhartid, false, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xf15, mconfigptr, false, RISCVMachineIDRead)
 #undef NEVERD_RISCV_MACHINE_CSR
 #endif
 

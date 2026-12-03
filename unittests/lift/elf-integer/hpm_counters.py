@@ -13,7 +13,7 @@ COUNTERS = range(3, 32)
 FORMS = {"csrrs": "zero", "csrrc": "zero", "csrrsi": "0", "csrrci": "0"}
 
 
-MACHINE_IDS = ("mvendorid", "marchid", "mimpid", "mhartid", "mconfigptr")
+MACHINE_CSRS = ("misa", "mvendorid", "marchid", "mimpid", "mhartid", "mconfigptr")
 
 
 def function(name, body):
@@ -41,11 +41,12 @@ def check_profile(args, work, profile, double_abi=False):
                  "read_3_csrrs", "_zicsr_zihpm", ["-cpu", f"rv{profile[-2:]},pmu-mask=0xfffffff8"])
 
 
-def check_machine_ids(args, work, profile, double_abi=False):
+def check_machine_csrs(args, work, profile, double_abi=False):
     leaves = [function(f"read_{csr}_{form}", f"{form} a0,{csr},{src}")
-              for csr in MACHINE_IDS for form, src in FORMS.items()]
-    leaves.extend(function(f"discard_{csr}", f"csrr zero,{csr}") for csr in MACHINE_IDS)
-    (work / "machine-ids.inc").write_text("#define MACHINE_IDS " + ",".join(MACHINE_IDS) + "\n")
+              for csr in MACHINE_CSRS for form, src in FORMS.items()]
+    leaves.extend(function(f"discard_{csr}_{form}", f"{form} zero,{csr},{src}")
+                  for csr in MACHINE_CSRS for form, src in FORMS.items())
+    (work / "machine-csrs.inc").write_text("#define MACHINE_CSRS " + ",".join(MACHINE_CSRS) + "\n")
     bits = profile[-2:]
     architecture = "0x80001234" if bits == "32" else "0x8000000000001234"
     cpu = f"rv{bits},mvendorid=0x80000231,marchid={architecture},mimpid=0x5678"
@@ -97,9 +98,9 @@ def main():
     for name in ("neverd", "clang", "ld"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--qemu-dir", type=Path, help="directory containing qemu-system-riscv32 and riscv64")
-    parser.add_argument("--machine-ids", action="store_true", help="exercise machine information CSRs")
+    parser.add_argument("--machine-csrs", "--machine-ids", action="store_true", help="exercise machine CSR reads")
     args = parser.parse_args()
-    check = check_machine_ids if args.machine_ids else check_profile
+    check = check_machine_csrs if args.machine_csrs else check_profile
     with tempfile.TemporaryDirectory(prefix="neverd-zihpm-") as directory:
         for profile in ("riscv32", "riscv64"):
             for double_abi in (False, True):

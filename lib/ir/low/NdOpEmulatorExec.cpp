@@ -71,7 +71,7 @@ llvm::APInt shiftInteger(NdOp Opcode, const llvm::APInt &Value,
 template <typename T>
 void applyVMXLanes(std::array<uint8_t, ppc::VectorBytes> &Output,
                    llvm::ArrayRef<uint8_t> Left, llvm::ArrayRef<uint8_t> Right,
-                   ppc::VMXOperation Operation) {
+                   ppc::VMXOperation Operation, std::optional<bool> &VSCRSat) {
   using namespace llvm::support::endian;
   using SignedT = std::make_signed_t<T>;
   auto Apply = [&](auto Combine) {
@@ -86,6 +86,18 @@ void applyVMXLanes(std::array<uint8_t, ppc::VectorBytes> &Output,
     Output = Result;
   };
   switch (Operation) {
+  case ppc::VMXOperation::UAddSat: {
+    bool Saturated = false;
+    Apply([&](T A, T B) {
+      bool Overflow;
+      const T Sum = llvm::SaturatingAdd(A, B, &Overflow);
+      Saturated |= Overflow;
+      return Sum;
+    });
+    if (Saturated)
+      VSCRSat = true;
+    return;
+  }
   case ppc::VMXOperation::Add:
     return Apply(std::plus<>{});
   case ppc::VMXOperation::Sub:
@@ -768,21 +780,29 @@ bool NdOpEmulator::executeRISCVHPMCounter(const LowOp &Op) {
   return true;
 }
 
-bool NdOpEmulator::executeRISCVMachineID(const LowOp &Op) {
+template <Intrinsic Read>
+bool NdOpEmulator::executeRISCVMachineCSR(const LowOp &Op) {
   if (Op.NumInputs != 2 || !hasRISCVObservationOutput(Op, Img))
     return false;
   const auto &CSR = Op.Inputs[1];
-  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) || !RISCVMachineIDReader)
+  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) ||
+      !RISCVMachineCSRReader ||
+      (Read != Intrinsic::RISCVMachineIDRead && MachineIDsOnly))
     return false;
-  const auto *Info = riscv::machineID(CSR.Offset, Img.Arch);
+  const auto *Info = riscv::machineCSR<Read>(CSR.Offset, Img.Arch);
   if (!Info)
     return false;
-  const auto Value = RISCVMachineIDReader(static_cast<unsigned>(CSR.Offset));
+  const auto Value = RISCVMachineCSRReader(static_cast<unsigned>(CSR.Offset));
   if (!Value)
     return false;
   writeOutput(Op.Output, Info->IsWord ? uint32_t(*Value) : *Value);
   return true;
 }
+
+#define NEVERD_RISCV_MACHINE_READ(Name, Value, Text)                           \
+  template bool NdOpEmulator::executeRISCVMachineCSR<Intrinsic::Name>(         \
+      const LowOp &Op);
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
 
 bool NdOpEmulator::executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form) {
   if (!isPowerPC(Img.Arch) || MIPSReservationGranule || Op.NumInputs != 3 ||
@@ -793,34 +813,49 @@ bool NdOpEmulator::executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form) {
       (!Op.Output.isReg() && !Op.Output.isTemp()) ||
       Op.Output.Size != ppc::VectorBytes ||
       Op.Inputs[1].Size != ppc::VectorBytes ||
-      Op.Inputs[2].Size != ppc::VectorBytes ||
-      !knownOperandBytes(Op.Inputs[1], 0, ppc::VectorBytes) ||
-      !knownOperandBytes(Op.Inputs[2], 0, ppc::VectorBytes))
+      Op.Inputs[2].Size != ppc::VectorBytes)
     return false;
-  std::array<uint8_t, ppc::VectorBytes> Result;
-  auto Apply = [&](llvm::ArrayRef<uint8_t> Left,
-                   llvm::ArrayRef<uint8_t> Right) {
-    switch (Form.LaneBytes) {
-    case sizeof(uint8_t):
-      return applyVMXLanes<uint8_t>(Result, Left, Right, Form.Operation);
-    case sizeof(uint16_t):
-      return applyVMXLanes<uint16_t>(Result, Left, Right, Form.Operation);
-    case sizeof(uint32_t):
-      return applyVMXLanes<uint32_t>(Result, Left, Right, Form.Operation);
-    case sizeof(uint64_t):
-      return applyVMXLanes<uint64_t>(Result, Left, Right, Form.Operation);
-    default:
-      llvm_unreachable("invalid VMX lane width");
+  using Vector = std::array<uint8_t, ppc::VectorBytes>;
+  auto Read = [&](const NdVar &Operand,
+                  Vector &Constant) -> llvm::ArrayRef<uint8_t> {
+    if (Operand.isConst()) {
+      Constant.fill(0);
+      llvm::support::endian::write64le(Constant.data(), Operand.Offset);
+      return Constant;
     }
+    if ((!Operand.isReg() && !Operand.isTemp()) ||
+        (!UnknownBits.empty() && UnknownBits.contains(Operand.Offset)))
+      return {};
+    const auto It = WideRegisters.find(Operand.Offset);
+    if (It == WideRegisters.end())
+      return {};
+    return It->second;
   };
-  const NdVar &Left = Op.Inputs[1], &Right = Op.Inputs[2];
-  // A known 16-byte register or temporary has a wide byte view. Compute the
-  // whole result before writing a destination that may name either input.
-  if (Left.isConst() || Right.isConst())
-    Apply(readOperandBytes(Left), readOperandBytes(Right));
-  else
-    Apply(WideRegisters.find(Left.Offset)->second,
-          WideRegisters.find(Right.Offset)->second);
+  Vector ConstantLeft, ConstantRight, Result;
+  const auto Left = Read(Op.Inputs[1], ConstantLeft);
+  const auto Right = Read(Op.Inputs[2], ConstantRight);
+  if (Left.size() < ppc::VectorBytes || Right.size() < ppc::VectorBytes)
+    return false;
+  // Finish reading both operands before writing an overlapping destination.
+  switch (Form.LaneBytes) {
+  case sizeof(uint8_t):
+    applyVMXLanes<uint8_t>(Result, Left, Right, Form.Operation, PowerPCVSCRSat);
+    break;
+  case sizeof(uint16_t):
+    applyVMXLanes<uint16_t>(Result, Left, Right, Form.Operation,
+                            PowerPCVSCRSat);
+    break;
+  case sizeof(uint32_t):
+    applyVMXLanes<uint32_t>(Result, Left, Right, Form.Operation,
+                            PowerPCVSCRSat);
+    break;
+  case sizeof(uint64_t):
+    applyVMXLanes<uint64_t>(Result, Left, Right, Form.Operation,
+                            PowerPCVSCRSat);
+    break;
+  default:
+    llvm_unreachable("invalid VMX lane width");
+  }
   writeOutputBytes(Op.Output, Result);
   return true;
 }

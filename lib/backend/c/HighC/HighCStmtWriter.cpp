@@ -19,6 +19,7 @@
 #include "neverd/ir/high/HighSwiftErrorProjection.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/high/MsvcTypeName.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ExceptionInfo.h"
@@ -1814,7 +1815,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       emitIndent(Indent);
       if (Stmt.Val->Kind == ExprKind::Call &&
           (Stmt.Val->SourceCallHint ||
-           Stmt.Val->IntrinsicId == Intrinsic::RISCVMachineIDRead ||
+           Stmt.Val->IntrinsicId == Intrinsic::PPCVaddubs ||
+           riscv::isMachineCSRRead(Stmt.Val->IntrinsicId) ||
            Stmt.Val->IntrinsicId == Intrinsic::RISCVHPMRead ||
            aarch64PointerCRequiresDiscard(Stmt.Val->IntrinsicId))) {
         OS << callStatementText(*Stmt.Val) << "\n";

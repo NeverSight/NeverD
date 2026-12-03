@@ -31,6 +31,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/Support/Compiler.h"
 
 #include <array>
 #include <cstdint>
@@ -100,6 +101,9 @@ public:
 
   void setRegister(uint64_t RegOff, uint64_t Value);
 
+  /// VSCR[SAT] can become known on saturation even if its old value is unknown.
+  void setPowerPCVSCRSat(bool Value) { PowerPCVSCRSat = Value; }
+  std::optional<bool> getPowerPCVSCRSat() const { return PowerPCVSCRSat; }
   /// Seed a concrete hart's floating environment for scalar F/D execution.
   void setRISCVFCSR(uint8_t Value) { RISCVFCSR = Value; }
   std::optional<uint8_t> getRISCVFCSR() const { return RISCVFCSR; }
@@ -117,7 +121,15 @@ public:
   /// Observe a machine ID CSR by number. An inaccessible register has no value.
   void setRISCVMachineIDReader(
       std::function<std::optional<uint64_t>(unsigned)> Read) {
-    RISCVMachineIDReader = std::move(Read);
+    RISCVMachineCSRReader = std::move(Read);
+    MachineIDsOnly = true;
+  }
+  /// Sample a supported machine CSR at the current privilege on each read.
+  /// This replaces the reader installed by either machine CSR setter.
+  void setRISCVMachineCSRReader(
+      std::function<std::optional<uint64_t>(unsigned)> Read) {
+    RISCVMachineCSRReader = std::move(Read);
+    MachineIDsOnly = false;
   }
   void setRISCVCycleReader(std::function<std::optional<uint64_t>()> Read) {
     setRISCVCounterReader(riscv::Counter::Cycle, std::move(Read));
@@ -372,7 +384,9 @@ private:
       RISCVCounterReaders;
   std::function<std::optional<uint64_t>(unsigned)> RISCVHPMReader;
   std::optional<uint8_t> RISCVFCSR;
-  std::function<std::optional<uint64_t>(unsigned)> RISCVMachineIDReader;
+  std::optional<bool> PowerPCVSCRSat;
+  bool MachineIDsOnly = true;
+  std::function<std::optional<uint64_t>(unsigned)> RISCVMachineCSRReader;
 
   std::optional<uint64_t> findScalarOperand(const NdVar &Op) const {
     auto Truncate = [&](uint64_t Value) {
@@ -456,7 +470,8 @@ private:
   bool executeMisc(const LowOp &Op);
   bool executeRISCVCounter(const LowOp &Op, const riscv::CounterRead &Read);
   bool executeRISCVHPMCounter(const LowOp &Op);
-  bool executeRISCVMachineID(const LowOp &Op);
+  template <Intrinsic Read>
+  LLVM_LIBRARY_VISIBILITY bool executeRISCVMachineCSR(const LowOp &Op);
   bool executeIntrinsic(const LowOp &Op);
   bool executeRISCVFloating(const LowOp &Op);
   bool executeX86Crypto(const LowOp &Op);

@@ -492,7 +492,7 @@ TEST(RISCVCounter, HPMUsesTheSelectedPlatformSourceOncePerRead) {
   }
 }
 
-TEST(RISCVCSR, MachineIDsObserveOneAccessibleValueAtXLEN) {
+TEST(RISCVCSR, MachineCSRsObserveOneAccessibleValueAtXLEN) {
   for (Arch A :
        {Arch::RISCV32, Arch::RISCV64, Arch::RISCV32D, Arch::RISCV64D}) {
     BinaryImage Img;
@@ -503,7 +503,7 @@ TEST(RISCVCSR, MachineIDsObserveOneAccessibleValueAtXLEN) {
     ASSERT_TRUE(D.init(Img));
     NdOpEmulator Emu(Img);
     unsigned Reads = 0;
-    for (const auto &ID : cycle_fixture::MachineIDs) {
+    for (const auto &ID : cycle_fixture::MachineCSRs) {
       for (uint32_t Word : {ID.Word, ID.Discard}) {
         uint8_t Code[4];
         llvm::support::endian::write32le(Code, Word);
@@ -513,16 +513,26 @@ TEST(RISCVCSR, MachineIDsObserveOneAccessibleValueAtXLEN) {
         ASSERT_NO_THROW(D.liftToLow(Insn, Ops));
         ASSERT_EQ(Ops.size(), 1u);
         const LowOp &Op = Ops.front();
-        const uint64_t Value = UINT64_C(0xabcdef0183450000) + ID.CSR;
+        uint64_t Value = UINT64_C(0xabcdef0183450000) + ID.CSR;
         bool Accessible = true;
-        Emu.setRISCVMachineIDReader(
-            [&](unsigned CSR) -> std::optional<uint64_t> {
-              EXPECT_EQ(CSR, ID.CSR);
-              ++Reads;
-              return Accessible ? std::optional(Value) : std::nullopt;
-            });
+        auto Read = [&](unsigned CSR) -> std::optional<uint64_t> {
+          EXPECT_EQ(CSR, ID.CSR);
+          ++Reads;
+          return Accessible ? std::optional(Value) : std::nullopt;
+        };
+        const bool ISA = ID.CSR == cycle_fixture::MISA.CSR;
+        Emu.setRISCVMachineIDReader(Read);
         const unsigned Before = Reads;
+        if (ISA) {
+          EXPECT_FALSE(Emu.step(Op));
+          EXPECT_EQ(Reads, Before);
+        }
+        Emu.setRISCVMachineCSRReader(Read);
         LowOp Bad = Op;
+        Bad.Inputs[0].Offset = unsigned(ISA ? Intrinsic::RISCVMachineIDRead
+                                            : Intrinsic::RISCVMachineCSRRead);
+        EXPECT_FALSE(Emu.step(Bad));
+        Bad = Op;
         Bad.Inputs[1].Offset |= UINT64_C(1) << 32;
         EXPECT_FALSE(Emu.step(Bad));
         Bad = Op;
@@ -542,7 +552,21 @@ TEST(RISCVCSR, MachineIDsObserveOneAccessibleValueAtXLEN) {
         EXPECT_EQ(Reads, Before + 2);
         EXPECT_EQ(Emu.getRegister(integerreg::gpr(10)), 7u);
         EXPECT_EQ(Emu.getRegister(integerreg::gpr(0)).value_or(0), 0u);
-        Emu.setRISCVMachineIDReader({});
+        if (ISA) {
+          // A hart may report zero. A fresh sample must distinguish that from
+          // an unavailable CSR and from the previous nonzero value.
+          Accessible = true;
+          Value = 0;
+          EXPECT_TRUE(Emu.step(Op));
+          EXPECT_EQ(Reads, Before + 3);
+          if (Word == ID.Word)
+            EXPECT_EQ(Emu.getRegister(integerreg::gpr(10)), 0u);
+        } else {
+          Emu.setRISCVMachineIDReader(Read);
+          Accessible = true;
+          EXPECT_TRUE(Emu.step(Op));
+        }
+        Emu.setRISCVMachineCSRReader({});
         EXPECT_FALSE(Emu.step(Op));
       }
     }
@@ -652,6 +676,40 @@ TEST(PowerPCVMX, ConstantsAndWideViewsRespectTheOperandWidth) {
   }
 }
 
+TEST(PowerPCVMX, SaturationStateSurvivesRejectedOperandsAndIsClobberedByCalls) {
+  BinaryImage Img;
+  Img.Arch = Arch::PPC64LE;
+  Img.Bits = Bitness::Bits64;
+  NdOpEmulator Emu(Img);
+  const auto Reg = NdVar::reg(ppc::vr(2), ppc::VectorBytes);
+  const std::vector<uint8_t> Bytes(ppc::VectorBytes, 0xff);
+  Emu.setRegisterBytes(Reg.Offset, Bytes);
+  Emu.setPowerPCVSCRSat(false);
+
+  LowOp Add;
+  Add.Opcode = NdOp::INTRINSIC;
+  Add.Output = Reg;
+  Add.addInput(NdVar::cst(uint64_t(Intrinsic::PPCVaddubs), sizeof(Intrinsic)));
+  Add.addInput(Reg);
+  Add.addInput(NdVar::ram(Reg.Offset, Reg.Size));
+  EXPECT_FALSE(Emu.step(Add));
+  EXPECT_EQ(Emu.getPowerPCVSCRSat(), false);
+  EXPECT_EQ(Emu.getRegisterBytes(Reg.Offset), Bytes);
+
+  Add.Inputs[2] = Reg;
+  ASSERT_TRUE(Emu.step(Add));
+  ASSERT_EQ(Emu.getPowerPCVSCRSat(), true);
+  Emu.setCallPreservedRegisters({Reg.Offset});
+  LowOp Call;
+  Call.Opcode = NdOp::CALL;
+  ASSERT_TRUE(Emu.step(Call));
+  EXPECT_EQ(Emu.getRegisterBytes(Reg.Offset), Bytes);
+  EXPECT_EQ(Emu.getPowerPCVSCRSat(), std::nullopt);
+  Emu.setPowerPCVSCRSat(false);
+  Emu.reset();
+  EXPECT_EQ(Emu.getPowerPCVSCRSat(), std::nullopt);
+}
+
 TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
   for (Arch A : {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE,
                  Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
@@ -692,6 +750,10 @@ TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
       const bool Subtract = Form.Op == Op::Sub || Form.Op == Op::SubCarry;
       const bool CarryOnly = Form.Op == Op::AddCarry || Form.Op == Op::SubCarry;
       for (unsigned Lane = 0; Lane < Left.size(); Lane += Form.LaneBytes) {
+        if (Form.Op == Op::UAddSat) {
+          Expected[Lane] = std::min(255, Left[Lane] + Right[Lane]);
+          continue;
+        }
         if (Form.Op == Op::SAvg || Form.Op == Op::UAvg) {
           auto Value = [&](const std::vector<uint8_t> &V) -> int64_t {
             uint64_t Bits = 0;
@@ -753,10 +815,30 @@ TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
       Malformed.NumInputs = 2;
       EXPECT_FALSE(Emu.step(Malformed));
       EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(Form.Dst)), Original);
+      EXPECT_FALSE(Emu.getPowerPCVSCRSat().has_value());
       Emu.setRegister(integerreg::ppc::XER, 0x80000000);
       Emu.setRegister(integerreg::ppc::crBit(0), 1);
       ASSERT_TRUE(Emu.step(Ops.front()));
       EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(Form.Dst)), Expected);
+      if (Form.Op == Op::UAddSat) {
+        ASSERT_EQ(Emu.getPowerPCVSCRSat(), true);
+        // A nonoverflowing operation must retain a set, clear or unknown SAT.
+        std::fill(Left.begin(), Left.end(), 127);
+        Emu.setRegisterBytes(ppc::vr(Form.A), Left);
+        Emu.setRegisterBytes(ppc::vr(Form.B), Left);
+        ASSERT_TRUE(Emu.step(Ops.front()));
+        EXPECT_EQ(Emu.getPowerPCVSCRSat(), true);
+        Emu.setPowerPCVSCRSat(false);
+        Emu.setRegisterBytes(ppc::vr(Form.A), Left);
+        Emu.setRegisterBytes(ppc::vr(Form.B), Left);
+        ASSERT_TRUE(Emu.step(Ops.front()));
+        EXPECT_EQ(Emu.getPowerPCVSCRSat(), false);
+        NdOpEmulator Unknown(Img);
+        Unknown.setRegisterBytes(ppc::vr(Form.A), Left);
+        Unknown.setRegisterBytes(ppc::vr(Form.B), Left);
+        ASSERT_TRUE(Unknown.step(Ops.front()));
+        EXPECT_FALSE(Unknown.getPowerPCVSCRSat().has_value());
+      }
       EXPECT_EQ(Emu.getRegister(integerreg::ppc::XER), 0x80000000u);
       EXPECT_EQ(Emu.getRegister(integerreg::ppc::crBit(0)), 1u);
     }

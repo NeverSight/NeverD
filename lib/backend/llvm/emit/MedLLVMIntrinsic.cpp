@@ -19,6 +19,7 @@
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
 #include "neverd/backend/PowerPC/PowerPCFloatingSource.h"
 #include "neverd/backend/PowerPC/PowerPCVMXBuiltin.h"
+#include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
@@ -151,6 +152,16 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
     auto *Right = Builder.CreateBitCast(getVar(Op.Inputs[2], Builder), Lanes);
     llvm::Value *Result;
     switch (Form->Operation) {
+    case ppc::VMXOperation::UAddSat: {
+      if (PortableBody)
+        return refuseUnhandled();
+      // A dead vector destination still updates the sticky VSCR[SAT] bit.
+      auto *Type = llvm::FunctionType::get(Lanes, {Lanes, Lanes}, false);
+      auto *Asm = llvm::InlineAsm::get(Type, ppc::PPCVaddubsAsm.LLVM,
+                                       ppc::PPCVaddubsAsm.Constraints, true);
+      Result = Builder.CreateCall(Asm, {Left, Right});
+      break;
+    }
     case ppc::VMXOperation::Add:
       Result = Builder.CreateAdd(Left, Right);
       break;
@@ -259,14 +270,14 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
              llvm::ConstantAsMetadata::get(Builder.getInt32(Selector))}));
     return Builder.CreateBitCast(Call, Builder.getIntNTy(Op.Output.Size * 8));
   }
-  if (IC == I::RISCVHPMRead || IC == I::RISCVMachineIDRead) {
+  if (IC == I::RISCVHPMRead || riscv::isMachineCSRRead(IC)) {
     const unsigned Bytes = getTargetRegInfo(TargetArch).PointerSize;
     if (Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
         Op.Inputs[1].Size != sizeof(uint16_t) || Op.Output.Size != Bytes)
       return refuseUnhandled();
     const uint64_t Number = Op.Inputs[1].ConstVal;
     if (IC == I::RISCVHPMRead ? !riscv::hpmCounter(Number, TargetArch)
-                              : !riscv::machineID(Number, TargetArch))
+                              : !riscv::machineCSR(Number, TargetArch, IC))
       return refuseUnhandled();
     auto *CSR = Builder.getInt16(Number);
     auto *Ty = llvm::FunctionType::get(Builder.getIntNTy(Bytes * 8),

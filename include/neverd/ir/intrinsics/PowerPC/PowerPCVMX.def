@@ -9,6 +9,10 @@
 /// NEVERD_PPC_VMX_NATIVE uses the instruction stem to name a target builtin.
 //===----------------------------------------------------------------------===//
 
+#ifndef NEVERD_PPC_VMX_SAT
+#define NEVERD_PPC_VMX_SAT(Id, Value, Word, Stem, Bytes, Op, Reg, Status)      \
+  NEVERD_PPC_VMX(Id, Value, Word, #Stem, Bytes, Op)
+#endif
 #ifndef NEVERD_PPC_VMX_NATIVE
 #define NEVERD_PPC_VMX_NATIVE(Id, Value, Word, Stem, Bytes, Op)                \
   NEVERD_PPC_VMX(Id, Value, Word, #Stem, Bytes, Op)
@@ -59,5 +63,9 @@ NEVERD_PPC_VMX_NATIVE(PPCVavgsb, 18059, 0x10000502, vavgsb, 1, SAvg)
 NEVERD_PPC_VMX_NATIVE(PPCVavgsh, 18060, 0x10000542, vavgsh, 2, SAvg)
 NEVERD_PPC_VMX_NATIVE(PPCVavgsw, 18061, 0x10000582, vavgsw, 4, SAvg)
 
+NEVERD_PPC_VMX_SAT(PPCVaddubs, 18064, 0x10000200, vaddubs, 1, UAddSat, "v",
+                   "vscr")
+
+#undef NEVERD_PPC_VMX_SAT
 #undef NEVERD_PPC_VMX_NATIVE
 #undef NEVERD_PPC_VMX
