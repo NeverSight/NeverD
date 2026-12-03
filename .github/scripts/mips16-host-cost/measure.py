@@ -107,59 +107,94 @@ for variant, cases in oracles.items():
 if len(cells) != 36:
     raise ValueError("Missing benchmark configuration")
 
-# Use the same installed LLD pathname for all four measurements. Rotating the
-# order over four phases balances first, last and immediately preceding calls.
-installed = work / "installed"
-installed.mkdir()
-active = installed / "ld.lld"
-swap = installed / "next"
+# Use byte-identical LLDs on separate inodes for the two installation policies.
+# Changing the link count of the replaced file must not touch the installed one.
+fixed = {}
+replaced = {}
+for label, tool in tools.items():
+    installed = work / "installed" / label
+    installed.mkdir(parents=True)
+    fixed[label] = installed / "ld.lld"
+    os.link(tool.lld, fixed[label])
+    rotating = work / "replaced" / label
+    rotating.mkdir(parents=True)
+    replaced[label] = rotating / "ld.lld"
+    shutil.copy2(tool.lld, replaced[label])
+    assert relink.digest(replaced[label]) == relink.digest(tool.lld)
+    assert not os.path.samefile(fixed[label], replaced[label])
+active = work / "replaced/ld.lld"
+swap = active.with_name("next")
+def drivers(policy, producer, update):
+    if policy == "installed":
+        return tools[producer].lld, fixed[update]
+    os.link(replaced[update], swap)
+    os.replace(swap, active)
+    swap.unlink(missing_ok=True)
+    return replaced[producer], active
+
+def summarize(rows, by_encoding=False):
+    summary = {}
+    for policy in ("installed", "replaced"):
+        for mode in relink.MODES:
+            for encoding in (("all", *fixture.ENCODINGS) if by_encoding else ("all",)):
+                selected = [r for r in rows if r["installation"] == policy and r["mode"] == mode
+                            and (encoding == "all" or r["case"].endswith("/" + encoding))]
+                for metric, column in (("cpu",0), ("wall",1)):
+                    for compare, variant in (("matched","b"), ("retained","c"), ("repeat-baseline","d")):
+                        differences, bases = [], []
+                        for phase in range(24):
+                            times = [r["milliseconds"] for r in selected if r["phase"] == phase]
+                            assert len(times) == (18 if encoding == "all" else 6)
+                            baseline = [r["a"][column] if variant == "d" else
+                                        (r["a"][column] + r["d"][column]) / 2 for r in times]
+                            bases.append(stats.mean(baseline))
+                            differences.append(stats.mean(r[variant][column] - prior
+                                                          for r,prior in zip(times, baseline)))
+                        rng = random.Random(69037)
+                        bootstrap = sorted(stats.median(rng.choices(differences,k=24)) for _ in range(4096))
+                        summary["/".join((policy,mode,encoding,metric,compare))] = dict(
+                            ms=stats.median(differences), ci95=[bootstrap[102],bootstrap[-103]],
+                            baseline_ms=stats.median(bases))
+    return summary
+
+# Alternate the two installation policies within each cell, and use the same
+# Williams design for the four variants under either installation policy.
 orders = ("abdc", "bcad", "cdba", "dacb")
 rng = random.Random(20261203)
 samples = []
-for phase in range(-2, 24):
+previous = {"installed":None, "replaced":None}
+for phase in range(-2,24):
     schedule = list(enumerate(cells))
     rng.shuffle(schedule)
-    for ix, (case, mode) in schedule:
-        order = orders[(phase + ix) % len(orders)]
-        observed = {}
-        for variant in order:
-            producer, update = variants[variant]
-            directory = work / producer / case
-            actual = "a" if variant == "d" else variant
-            os.link(tools[update].lld, swap)
-            os.replace(swap, active)
-            swap.unlink(missing_ok=True)
-            cmd = [cli, "patch", products / actual / case / "original.elf", "--mode=" + mode,
-                   "--relink=build.json", "--original-linker-path=" + str(tools[producer].lld),
-                   "--linker-path=" + str(active), "-o", "timed.elf"]
-            observed[variant] = measure(cmd, directory)
-            if relink.digest(directory / "timed.elf") != oracles[actual][case][mode]:
-                raise ValueError(f"Incorrect {variant} result for {case}/{mode}")
-            if phase == -2 and variant == "c":
-                shutil.copy2(directory / "timed.elf", products / actual / case / (mode + ".elf"))
-        if phase >= 0:
-            samples.append(dict(phase=phase, case=case, mode=mode, order=order, milliseconds=observed))
-    if phase in (7, 15, 23):
-        print("Finished measurement phase", phase + 1, flush=True)
+    for ix,(case,mode) in schedule:
+        order = orders[(phase + ix) % 4]
+        policies = ("installed","replaced") if (phase + ix) % 2 else ("replaced","installed")
+        for position, policy in enumerate(policies):
+            before = previous[policy]
+            observed = {}
+            for variant in order:
+                producer,update = variants[variant]
+                original,driver = drivers(policy, producer, update)
+                directory = work / producer / case
+                actual = "a" if variant == "d" else variant
+                cmd = [cli, "patch", products / actual / case / "original.elf", "--mode=" + mode,
+                       "--relink=build.json", "--original-linker-path=" + str(original),
+                       "--linker-path=" + str(driver), "-o", "timed.elf"]
+                observed[variant] = measure(cmd, directory)
+                if relink.digest(directory / "timed.elf") != oracles[actual][case][mode]:
+                    raise ValueError((policy, variant, case, mode))
+                previous[policy] = update
+            if phase >= 0:
+                samples.append(dict(phase=phase,case=case,mode=mode,order=order,position=position,
+                                    installation=policy,previous=before,milliseconds=observed))
+    if phase in (0,7,15,23):
+        print("Completed", phase+1, "timed phases", flush=True)
 relink.encode(products / "samples.json", samples)
-summary = {}
-for mode in relink.MODES:
-    for metric, column in (("cpu", 0), ("wall", 1)):
-        for compare, variant in (("matched", "b"), ("retained", "c"), ("repeat-baseline", "d")):
-            phases = []
-            for phase in range(24):
-                block = [r["milliseconds"] for r in samples if r["phase"] == phase and r["mode"] == mode]
-                if len(block) != 18:
-                    raise ValueError("Incomplete measurement block")
-                delta = [r[variant][column] - (r["a"][column] if variant == "d" else
-                         (r["a"][column] + r["d"][column]) / 2) for r in block]
-                phases.append(stats.mean(delta))
-            rng = random.Random(69037)
-            bootstrap = sorted(stats.median(rng.choices(phases, k=24)) for _ in range(4096))
-            summary[f"{mode}/{metric}/{compare}"] = dict(ms=stats.median(phases), ci95=[bootstrap[102], bootstrap[-103]])
-reviewed = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=project, text=True).strip()
-relink.encode(products / "measurement.json", dict(old=OLD, new=NEW, consumer=reviewed, cli=relink.digest(cli),
-              tools={k: [relink.digest(t.clang), relink.digest(t.lld)] for k,t in tools.items()},
-              samples=relink.digest(products / "samples.json"), commands=4*len(samples), warmups=2*36*4,
-              cases=len(cells), summary=summary))
-print(summary, flush=True)
+summary = summarize(samples, by_encoding=True)
+reviewed = subprocess.check_output(["git","rev-parse","HEAD"], cwd=project, text=True).strip()
+relink.encode(products / "measurement.json", dict(
+    old=OLD,new=NEW,consumer=reviewed,cli=relink.digest(cli),library=relink.digest(cli.with_name("libneverd.dylib")),
+    tools={k:[relink.digest(t.clang),relink.digest(t.lld)] for k,t in tools.items()},
+    samples=relink.digest(products / "samples.json"), commands=4*len(samples),warmups=2*36*4*2,cases=len(cells),
+    summary=summary,method=relink.digest(Path(__file__))))
+print(json.dumps({k:v for k,v in summary.items() if "/all/cpu/" in k}, indent=2), flush=True)

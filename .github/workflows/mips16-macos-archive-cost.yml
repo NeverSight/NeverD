@@ -1,7 +1,7 @@
-name: Measure native and retained MIPS archive updates on macOS
+name: Compare installed and replaced MIPS linkers on macOS
 on:
   push:
-    branches: [codex/mips-macos-retained-link-cost]
+    branches: [codex/measure-mips-linker-installation]
     paths:
       - .github/workflows/mips16-macos-archive-cost.yml
       - .github/scripts/mips16-host-cost/**
@@ -13,11 +13,10 @@ env:
   SDK_DIGEST: c8c2af5f7cbf64854a89c6d217db259d47305f0e0aa79ec726fc81cb771b07b7
 jobs:
   measure:
-    name: Time the Release CLI with both fork toolchains
+    name: Compare the same CLI and both installations
     runs-on: macos-15
     timeout-minutes: 180
     env:
-      SCCACHE_GHA_ENABLED: 'true'
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -33,66 +32,19 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
-        with:
-          version: v0.16.0
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
-          run-id: 47014235756
-          name: neverd-llvm-macos-arm64
-          path: candidate-sdk
-      - name: Build the pinned Release CLI
-        working-directory: consumer
-        run: |
-          test "$(git rev-parse HEAD)" = "$PRODUCT"
-          git submodule update --init --depth 1 third_party/capstone third_party/unicorn signatures
-          brew install ninja
-          mirror=$(python -c 'from pathlib import Path; print(Path("../candidate-sdk").resolve().as_uri())')
-          (cd ../candidate-sdk && shasum -a 256 -c neverd-llvm-macos-arm64.tar.xz.sha256)
-          cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-            -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25 \
-            -DNEVERD_LLVM_PREBUILT_BASE_URL="$mirror" -DNEVERD_LLVM_PREBUILT_SHA256="$SDK_DIGEST" \
-            -DNEVERD_ENABLE_Z3=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF -DNEVERD_ENABLE_WEB_ANALYSIS=OFF \
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-          python scripts/build.py build-check --config Release --parallel 4 --target neverd
-      - run: python .github/scripts/mips16-host-cost/stage.py
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
+          run-id: 47020687003
           name: mips16-sdk-client-macOS
-          path: sdk-client/
-          if-no-files-found: error
+          path: sdk-client
+      - run: python .github/scripts/mips16-host-cost/restore.py
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
           run-id: 46935210231
           name: mips-source-tests-macOS
           path: source-old
-      - name: Wait for the tested macOS source tools
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python - <<'PY'
-          import json, subprocess, time
-          base = "repos/NeverSight/NeverD/actions/runs/47014218214"
-          def fetch(path):
-              return json.loads(subprocess.check_output(["gh", "api", base + path], timeout=60))
-          for attempt in range(120):
-              try:
-                  run = fetch("")
-                  assert run["head_sha"] == "9385b7392d52861606bb5eb97df18f17335495d0" and run["event"] == "push"
-                  job, = (j for j in fetch("/jobs?per_page=50")["jobs"] if j["name"] == "test (macos-15)")
-                  files = fetch("/artifacts?per_page=50")["artifacts"]
-                  if job["conclusion"] == "success" and any(a["name"] == "mips-source-tests-macOS" and not a["expired"] and a["workflow_run"]["head_sha"] == run["head_sha"] for a in files):
-                      break
-                  if job["conclusion"] not in (None, "success") or run["status"] == "completed":
-                      raise RuntimeError((run["html_url"], job["conclusion"]))
-              except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as service_error:
-                  print(type(service_error).__name__, flush=True)
-              time.sleep(40)
-          else:
-              raise TimeoutError("The pinned source run did not supply its tested macOS tools")
-          PY
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
@@ -100,9 +52,11 @@ jobs:
           name: mips-source-tests-macOS
           path: source-new
       - run: python .github/scripts/mips16-host-cost/measure.py
+        env:
+          DYLD_LIBRARY_PATH: ${{ github.workspace }}/consumer/build-check/bin
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: mips-archive-cost
+          name: installed-cost
           path: cost-products/
           if-no-files-found: error
   execute:
@@ -118,7 +72,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: mips-archive-cost
+          name: installed-cost
           path: products
       - run: |
           sudo apt-get update -qq
@@ -128,6 +82,6 @@ jobs:
           done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: mips-archive-cost-runtime
+          name: installed-cost-runtime
           path: products/*/execution.json
           if-no-files-found: error
