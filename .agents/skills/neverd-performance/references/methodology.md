@@ -283,6 +283,14 @@ outside the timed interval and verify every output against an independent
 link. Alternate the order, rotate the executable paths and include both
 small objects and archives with realistic member counts.
 
+For an LLVM fork upgrade, record the linker, CLI and the SDK library the
+host loader actually selected. The stock Linux r25 and r26 CLI executables
+had identical bytes and loaded different `libneverd.so` builds. Compare an
+update of retained objects with an update built entirely by the new fork.
+Keep CPU and elapsed results for each input size and placement. A faster
+large archive can hide a regression on small inputs.
+[Linux release comparison](https://github.com/NeverSight/NeverD/actions/runs/47171334217/job/144485206879).
+
 On macOS, mapping the private MIPS relink inputs saved about 2 ms of CPU
 per update with 4.9–6.7 MB glibc archives. Elapsed time increased by 6.3 ms
 in `section` and 5.3 ms in `inplace`. A sized eager read reduced elapsed

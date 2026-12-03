@@ -545,5 +545,188 @@
       },
       "raw_sha256": "dd9a21639ae7ad0a7fd73be8f12b512ededd3f33c6f1263af5195d0198114411"
     }
+  },
+  "release_sdk_consumers": {
+    "consumer_commit": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+    "linux_run": "https://github.com/NeverSight/NeverD/actions/runs/47171334217/job/144485206879",
+    "matching_producer_method": "https://github.com/NeverSight/NeverD/tree/1228f6ab107eb2f234e15ac23da5bd0bc2f65591/.github/scripts/mips-r25-command-cost",
+    "commands_per_host_and_experiment": 6912,
+    "excluded_warmups": 1152,
+    "balanced_phases": 24,
+    "verified_loader_bindings": 16,
+    "program_executions_per_report": 432,
+    "comparison": "Updated CLI with sized reads of private inputs and the r26 SDK and linker versus the stock r25 release. Each tuple gives the median and the lower and upper limits of the paired 95% bootstrap interval in milliseconds. CPU is first and elapsed time second. A positive difference means the update took longer.",
+    "inputs": "All six ABI and byte-order combinations with native, Full LTO and ThinLTO archives. Retained rows use r25 objects for each release. Matching-producer rows use each release's own inputs.",
+    "linux_sdk": {
+      "unchanged_archives": 119,
+      "total_archives": 124,
+      "stock_cli_sha256": "0c24c406076d862a625f3c47aa7a038b7507efca446232d9abd38b93b40f354a",
+      "old_library_sha256": "7e5b67b7125df116ce71746a7b45fe317723da45613194bb280915c07a0d9257",
+      "new_library_sha256": "23537a2c739ab5ea52ad73dd5517036828bba73aa29649cb7e68a8433e1f3240"
+    },
+    "results": {
+      "macos_retained": {
+        "timings_sha256": "c5f1f80cb7bbd2219a86792d681a6a0bab57ff5e8f26e6b3c2d67290bda9bcd0",
+        "execution_sha256": "42aa04e2b94fc0e6fc7d0f0a00c73475766a35eaa8106ae3e7a12a996ff590ce",
+        "delta_ms": {
+          "small_section": [
+            [
+              -0.213,
+              -0.592,
+              0.465
+            ],
+            [
+              -0.157,
+              -1.574,
+              1.922
+            ]
+          ],
+          "small_inplace": [
+            [
+              -0.041,
+              -0.313,
+              0.517
+            ],
+            [
+              -0.355,
+              -1.729,
+              1.337
+            ]
+          ],
+          "large_section": [
+            [
+              -2.256,
+              -2.746,
+              -1.474
+            ],
+            [
+              -4.732,
+              -7.156,
+              -2.617
+            ]
+          ],
+          "large_inplace": [
+            [
+              -1.901,
+              -2.467,
+              -1.438
+            ],
+            [
+              -3.117,
+              -4.169,
+              -2.134
+            ]
+          ]
+        }
+      },
+      "macos_matching_producers": {
+        "timings_sha256": "b92d2ca1c8ccbcd473deb9a4d555ecbf565f60d5e52594d5cde502674b005121",
+        "execution_sha256": "b12f9bfa5b1cc6bf84f69d3822aa234287da995527e80985d1318025e000549a",
+        "delta_ms": {
+          "small_section": [
+            [
+              -0.114,
+              -0.332,
+              0.182
+            ],
+            [
+              -0.463,
+              -1.174,
+              0.363
+            ]
+          ],
+          "small_inplace": [
+            [
+              -0.247,
+              -0.694,
+              -0.001
+            ],
+            [
+              -0.952,
+              -2.345,
+              0.199
+            ]
+          ],
+          "large_section": [
+            [
+              -2.64,
+              -2.905,
+              -2.264
+            ],
+            [
+              -3.451,
+              -4.621,
+              -2.06
+            ]
+          ],
+          "large_inplace": [
+            [
+              -2.485,
+              -3.147,
+              -1.979
+            ],
+            [
+              -3.386,
+              -5.53,
+              -2.098
+            ]
+          ]
+        }
+      },
+      "linux_retained": {
+        "timings_sha256": "7a452e43b02fb8105317bd3fd1643a5ffbd712d25d668bdcf4703bfa04da874c",
+        "execution_sha256": "42aa04e2b94fc0e6fc7d0f0a00c73475766a35eaa8106ae3e7a12a996ff590ce",
+        "delta_ms": {
+          "small_section": [
+            [
+              0.537,
+              0.216,
+              0.607
+            ],
+            [
+              0.491,
+              0.265,
+              0.672
+            ]
+          ],
+          "small_inplace": [
+            [
+              0.688,
+              0.328,
+              0.792
+            ],
+            [
+              0.674,
+              0.28,
+              0.797
+            ]
+          ],
+          "large_section": [
+            [
+              -2.833,
+              -3.064,
+              -2.473
+            ],
+            [
+              -3.214,
+              -3.405,
+              -2.838
+            ]
+          ],
+          "large_inplace": [
+            [
+              -3.017,
+              -3.134,
+              -2.688
+            ],
+            [
+              -3.348,
+              -3.612,
+              -2.944
+            ]
+          ]
+        }
+      }
+    }
   }
 }
