@@ -1,0 +1,197 @@
+{
+  "fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+  "consumer": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+  "release_sdk": "neverd-llvm-v23.0.0-r25",
+  "source_backed_modes": [
+    "section",
+    "inplace"
+  ],
+  "abi": [
+    "o32",
+    "n32",
+    "n64"
+  ],
+  "endian": [
+    "big",
+    "little"
+  ],
+  "isa_releases": [
+    2,
+    6
+  ],
+  "producer": {
+    "clang": "bfd52dacff40affa560d830a5ede66609bbfbde2c58cd2132660377954f42280",
+    "lld": "f058db52c1494a2491501c41061c589f3df84f03e0805ed1388f0b1546bcacd7",
+    "neverd": "ceac5022de8e03bcfccb20d8198a4ac84e9317ca5108d4c6fde3f216a523c3b4",
+    "client_library": "2b29190ee61384cba3b15885aa4594705bea439c066414db437c1aee831b938c",
+    "test_source": {
+      "check_mips_relink_dynamic.py": "a7c702c8efd1213a5ce86d7c007aedd2dc465b0d5beaaccab1c5b276fca7fca3",
+      "mips_relink_shared_library.py": "fe65d975dd9c9696d4cd3b389776317fad34fd7c5fb9cff2613f758628ff8956",
+      "check_mips_elf_relink.py": "23934226bbc1821ef55bf7c769ea9fddf3dc9d283714d31d6c4bcfd4db0e5371"
+    }
+  },
+  "build": {
+    "profiles": 26,
+    "files": 654,
+    "patch_commands": 950,
+    "successful": 810,
+    "expected_refusals": 140,
+    "section_per_page": 84,
+    "inplace_per_page": 78,
+    "linux_page_bytes": [
+      4096,
+      8192,
+      16384,
+      32768,
+      65536
+    ],
+    "command_inventory_sha256": "24c6f255da8643fdfb41135493545ef8bf62c6da5743a304d3a71a0885888df4",
+    "classic_archive": "f941507ff28a076384c8b8ed7ded8079184d2d59388e3959e670c5d25f2ba7f5",
+    "micro_archive": "736e6f5058294ce003af9fc8fe509bc440e2aeed895c32bf911396b5cf5e8863"
+  },
+  "linux_user": {
+    "executions": 736,
+    "method": "Real target glibc interpreters and pthreads under QEMU Linux-user",
+    "cases": 26,
+    "results_sha256": "456220f48bddbc647e203e0b815ee1958cc666c42d1846052147a805ccae36ee",
+    "qemu": "qemu 1:8.2.2+ds-0ubuntu1.18",
+    "unicorn_revision": "c3b31533f0707790afbb294427d6a99d7232259a",
+    "six_local_interpreters": {
+      "qemu-mips": "7dc001e82aa825e8651b822a205327aa37aa0401ccc9f540cc4d4e333330c88d",
+      "qemu-mips64": "04fbc47b56b84ef81ad90eafee9625823ee421ba2af65e277fd646fc999653ee",
+      "qemu-mips64el": "debef7c0db1990a866cdba9fc293fed2b32c312ec07637924e11f73d4becdf63",
+      "qemu-mipsel": "8471f99c01e9aaf2f8753615d8c51949e63e561231d183424acb9396fdadb639",
+      "qemu-mipsn32": "4ec624f3ff0fcea7ffdf0f632b44cbf90716d6eb53e810df93135541d899bc89",
+      "qemu-mipsn32el": "5778b7fff19636567448b2b2781cf4a81f4ea9f7f5fb19385923990ace19e955"
+    }
+  },
+  "linux_system": {
+    "boots": 4,
+    "executions": 680,
+    "microMIPS": 344,
+    "classic_controls": 336,
+    "page_bytes": 4096,
+    "version": "6.1.128",
+    "source_sha256": "874d67d3181570e69ac6b33853f0448f05fc90d4cf3e4baaadc4a9cede7c50f3",
+    "boards": {
+      "wide-r2/be": {
+        "cpu": "microMIPS64R2-linux-test",
+        "emulator": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+        "kernel": "5f72a7ba0ab53e8e3667eba456f90ac29de8fd8920937008264ec3f6899e8c15",
+        "kernel_config": "746fcd3f9824d364f450bc4e5d1baff3406a079a7cd2cf0a9bcdedb91914b849",
+        "page": 4096,
+        "processes": 172,
+        "serial": "ff164f28e0c3d8fa7be7993ff3b0b89a8661d78b546701cb063e27828a6a278f",
+        "observed": "b8da796927590e3b3683f63ed3a64a1ee95327fd99354b55669932aa0b1539f0"
+      },
+      "wide-r2/le": {
+        "cpu": "microMIPS64R2-linux-test",
+        "emulator": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+        "kernel": "98413412a2a9476ad2645b49b3ea79bc906c32d066f488fb0196c923a33d4b4c",
+        "kernel_config": "12742a5eedac7f1372d876ec438e63beffc244ce157a904736002603813c4cff",
+        "page": 4096,
+        "processes": 172,
+        "serial": "dccbeb63cb9beaa86e4739f4c15acc9ea069da628bd70d546864bba39436b651",
+        "observed": "991431d0956e0b362ac6705caea8becb23b8bcccf607f0b1cfa2bbaef4cc4425"
+      },
+      "wide-r6/be": {
+        "cpu": "microMIPS64R6-linux-test",
+        "emulator": "bf2e9eb5fdda139be5ab358d3e38341c4a4fad1d7385c5bd77c48d885640299b",
+        "kernel": "0d0502a08d1ca95a3534d60bd30d6de659ed00f5f476c30f45855cfa21c6e230",
+        "kernel_config": "92440fe389c649ea02f852343bc90f0e311d9baae6ee0a76b43ee65667f3c0b9",
+        "page": 4096,
+        "processes": 168,
+        "serial": "7f2582ced5884642c3e8577c872619c56598503f69f11e44b5a9e2ea80f05dfc",
+        "observed": "13c90c0dcaea3b7695aabc1620742c95196d547fbcb7044619520ea1d44355c3"
+      },
+      "wide-r6/le": {
+        "cpu": "microMIPS64R6-linux-test",
+        "emulator": "fe2a321b9e0c4f0519b5cb1c940459e2d71f798669f54242925b0a8faf0f8699",
+        "kernel": "3949d387523dbc0766fd432eb666c24052efd998ddcb4598991631c3866715a8",
+        "kernel_config": "21f0ebe060820e3d889ffd4cb4a43030889b5fe88d5dac828e85772466cfffaf",
+        "page": 4096,
+        "processes": 168,
+        "serial": "5d7486dbdac530673bd7e3106972762ef63a509dad6622b2558dd33ea234b0f0",
+        "observed": "235706f941b26297feb2a8d99bfad794f1b46cd1059eef1117833abd9acf51eb"
+      }
+    }
+  },
+  "compact_o32_r2": {
+    "r2-o32-le-micromips/fixed": {
+      "original": {
+        "size": 6,
+        "address": 132304
+      },
+      "section": {
+        "size": 6,
+        "address": 131972
+      },
+      "inplace": {
+        "size": 6,
+        "address": 132304
+      },
+      "larger-section": {
+        "size": 8,
+        "address": 131972
+      }
+    },
+    "r2-o32-le-micromips/pie": {
+      "original": {
+        "size": 6,
+        "address": 66752
+      },
+      "section": {
+        "size": 6,
+        "address": 66428
+      },
+      "inplace": {
+        "size": 6,
+        "address": 66752
+      },
+      "larger-section": {
+        "size": 8,
+        "address": 66428
+      }
+    },
+    "r2-o32-be-micromips/fixed": {
+      "original": {
+        "size": 6,
+        "address": 132304
+      },
+      "section": {
+        "size": 6,
+        "address": 131972
+      },
+      "inplace": {
+        "size": 6,
+        "address": 132304
+      },
+      "larger-section": {
+        "size": 8,
+        "address": 131972
+      }
+    },
+    "r2-o32-be-micromips/pie": {
+      "original": {
+        "size": 6,
+        "address": 66752
+      },
+      "section": {
+        "size": 6,
+        "address": 66428
+      },
+      "inplace": {
+        "size": 6,
+        "address": 66752
+      },
+      "larger-section": {
+        "size": 8,
+        "address": 66428
+      }
+    }
+  },
+  "observations": [
+    "All processes matched their expected exit and output, including loader refusal for the missing symbol version. The Linux-user and full-system runs agreed on their 680 common invocations.",
+    "The supplemental QEMU models are software CPU models. The expanded test uses real glibc executable and shared-library bytes from the LLVM fork."
+  ]
+}

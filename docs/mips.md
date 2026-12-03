@@ -353,9 +353,26 @@ binding.
 The qualifier relinks each executable and shared library with 4, 8, 16, 32
 and 64 KiB `linuxPageSize` manifests. Each result must match its direct LLD
 link byte for byte.
-The o32 matrix also calls a MIPS16 function on Release 2 and a microMIPS
-function on Release 6 from ordinary MIPS code, in both byte orders. It checks
-the ISA marker of the updated function in each executable and shared library.
+The default matrix also calls a MIPS16 o32 function on Release 2 and a
+microMIPS o32 function on Release 6 from classic MIPS code. The CI build
+uses `--all-micromips` to include microMIPS o32, n32 and n64 on both releases
+in both byte orders. It checks the ISA marker of the updated function in each
+executable and shared library. To run all 26 profiles, pass
+`--micro-qemu-dir` to the qualifier's `execute` command and supply the
+six Linux-user interpreters built by
+`scripts/fixtures/mips_relink/build_micro_qemu_user.py`. The builder verifies
+the Ubuntu source archive and the CPU model and decoder from the recorded
+Unicorn revision.
+
+On microMIPS32 Release 2, changing the fixture's addition from +5 to +6
+keeps the function at six bytes. Changing it to +9 requires eight bytes.
+Both byte orders ran the fitting update in place and ran the larger update
+in its own section. An attempted in-place update with the eight-byte
+function preserved the previous output. Across the 26 profiles, 810 updates
+matched a direct LLD link and 140 invalid requests produced the expected
+diagnostic. Linux-user ran 736 processes. Four additional Linux 6.1.128
+Malta boots ran 344 microMIPS cases and 336 classic controls using the
+supplemental software CPU models. [Command and execution results](evidence/mips-micromips-interpreted-2026-12-03.json).
 
 The same qualifier updates a versioned library in both modes and runs the
 same consumer against each result. The consumer starts a second glibc thread

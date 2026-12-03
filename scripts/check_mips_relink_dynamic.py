@@ -23,6 +23,13 @@ def glibc_loader(profile):
     return libdir, basename
 
 
+def calc_update_deltas(profile):
+    # On microMIPS32 R2, +5 and +6 fit the six-byte function. +9 needs eight bytes.
+    if profile.isa == "micromips" and profile.abi == "o32" and profile.release == 2:
+        return 6, 9
+    return 9, None
+
+
 def build(profile, tools, cli, directory, sysroots):
     libdir, loader = glibc_loader(profile)
     interp = f"/{libdir}/{loader}"
@@ -40,8 +47,11 @@ def build(profile, tools, cli, directory, sysroots):
         for source, target in (("start.S", "start.o"), ("entry.c", "entry.o"),
                                ("app.c", "app.o"), ("library.c", "library.o")):
             run([*compiler, SOURCES / source, "-o", target], cwd=work)
-        for target, delta in (("calc.o", 5), ("updated.o", 9)):
-            run([*function_compiler, f"-DDELTA={delta}", SOURCES / "calc.c", "-o", target], cwd=work)
+        fitting, larger = calc_update_deltas(profile)
+        for target, value in (("calc.o", 5), ("updated.o", fitting)):
+            run([*function_compiler, f"-DDELTA={value}", SOURCES / "calc.c", "-o", target], cwd=work)
+        if larger is not None:
+            run([*function_compiler, f"-DDELTA={larger}", SOURCES / "calc.c", "-o", "larger.o"], cwd=work)
         run([tools.lld, "-shared", "--soname", SHARED, "-o", SHARED, "library.o",
              "libc.so.6", loader], cwd=work)
         shutil.copyfile(work / SHARED, runtime / SHARED)
@@ -62,19 +72,27 @@ def build(profile, tools, cli, directory, sysroots):
             original = dest / "original.elf"
             run([*linker, "-T", "base.ld", "-o", original, *objects], cwd=work)
             hashes = {"original": digest(original)}
-            for mode in MODES:
-                target = dest / f"{mode}.elf"
+            updates = [(mode, mode, "updated.o") for mode in MODES]
+            if larger is not None:
+                updates.append(("larger-section", "section", "larger.o"))
+            for name, mode, replacement in updates:
+                target = dest / f"{name}.elf"
                 direct = work / "direct.elf"
                 script = manifest["sectionLayout" if mode == "section" else "layout"]
+                update = {**manifest, "replacement": replacement}
                 run([*linker, "-T", script, "-o", direct,
-                     *("updated.o" if n == "calc.o" else n for n in objects)], cwd=work)
-                command = [cli, "patch", original, f"--relink={path}", f"--mode={mode}",
-                           f"--linker-path={tools.lld}", "-o", target]
-                hashes[mode] = digest(direct)
-                check_linux_page_updates(command, path, manifest, target, hashes[mode])
+                     *(replacement if n == "calc.o" else n for n in objects)], cwd=work)
+                patch = [cli, "patch", original, f"--relink={path}", f"--linker-path={tools.lld}", "-o", target]
+                command = [*patch, f"--mode={mode}"]
+                hashes[name] = digest(direct)
+                check_linux_page_updates(command, path, update, target, hashes[name])
+                if name == "larger-section":
+                    run([*patch, "--mode=inplace"], cwd=work, error="inplace function does not fit its original range")
+                    if digest(target) != hashes[name]:
+                        raise ValueError(f"{profile.name}/{kind} overwrote its growing section update")
                 encode(path, {**manifest, "replacement": SHARED})
                 run(command, cwd=work, error="expected a MIPS ELF relocatable object")
-                if digest(target) != hashes[mode]:
+                if digest(target) != hashes[name]:
                     raise ValueError(f"{profile.name}/{kind}/{mode} lost its previous output")
             encode(dest / "hashes.json", hashes)
         build_shared_library(compiler, tools.lld, cli, work, directory / "library",
@@ -83,22 +101,34 @@ def build(profile, tools, cli, directory, sysroots):
                              include_dir=sysroots / profile.linux_sysroot / "include")
 
 
-def execute(profile, directory):
+def execute(profile, directory, micro_qemu_dir=None):
     from elftools.elf.elffile import ELFFile
 
     libdir, loader = glibc_loader(profile)
-    if profile.release == 6:
+    qemu = profile.qemu
+    if profile.isa == "micromips":
+        if micro_qemu_dir is not None:
+            qemu = micro_qemu_dir / qemu
+        if profile.abi == "o32":
+            cpu = "microMIPS32R2-generic" if profile.release == 2 else "mips32r6-generic"
+        else:
+            cpu = f"microMIPS64R{profile.release}-linux-test"
+    elif profile.release == 6:
         cpu = "mips32r6-generic" if profile.abi == "o32" else "I6400"
     elif profile.isa == "mips16":
         cpu = "74Kf"
     else:
         cpu = "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
     results = {}
+    fitting, larger = calc_update_deltas(profile)
+    deltas = {"original": 5, **dict.fromkeys(MODES, fitting)}
+    if larger is not None:
+        deltas["larger-section"] = larger
     interpreter_path = directory / libdir / loader
     interpreter_path.chmod(interpreter_path.stat().st_mode | 0o111)
     for kind in ("fixed", "pie"):
         hashes = json.loads((directory / kind / "hashes.json").read_text(encoding="utf-8"))
-        for mode in ("original", *MODES):
+        for mode, delta in deltas.items():
             path = directory / kind / f"{mode}.elf"
             if digest(path) != hashes[mode]:
                 raise ValueError(f"{path} differs from the build host artifact")
@@ -115,36 +145,38 @@ def execute(profile, directory):
                 flags, = dynamic.iter_tags("DT_FLAGS")
                 calc, _ = checked_mips_symbol(image, image.get_section_by_name(".symtab"), "calc", profile.isa)
                 section = image.get_section(calc["st_shndx"]).name
+                expected_section = ".calc.update" if mode in ("section", "larger-section") else ".calc.base"
                 if (image["e_type"] != ("ET_DYN" if kind == "pie" else "ET_EXEC")
                         or image.little_endian != profile.little or image.elfclass != (64 if profile.abi == "n64" else 32)
                         or interpreter.get_interp_name() != f"/{libdir}/{loader}"
                         or needed != [SHARED, "libc.so.6", loader] or path_value != f"$ORIGIN/../{libdir}"
                         or not flags["d_val"] & 1 or bool(flags["d_val"] & 8) != (kind == "pie")
-                        or stack["p_flags"] & 1 or section != (".calc.update" if mode == "section" else ".calc.base")):
+                        or stack["p_flags"] & 1 or section != expected_section):
                     raise ValueError(f"{path} has an unexpected runtime contract")
             for binding in ("lazy", "now"):
                 policy = ["-E", "LD_BIND_NOW=1"] if binding == "now" else ["-U", "LD_BIND_NOW"]
-                result = subprocess.run([profile.qemu, "-cpu", cpu, "-L", directory, *policy, path, "MIPS"],
+                result = subprocess.run([qemu, "-cpu", cpu, "-L", directory, *policy, path, "MIPS"],
                                         capture_output=True, timeout=60)
-                expected = 23 if mode == "original" else 35
+                expected = 3 * (2 + delta) + 2
                 if (result.returncode != expected or result.stdout != b"MIPS dynamic runtime\n" or result.stderr):
                     raise ValueError(f"{path}/{binding} returned {result.returncode}, "
                                      f"stdout={result.stdout!r}, stderr={result.stderr!r}")
                 results[f"{kind}/{mode}/{binding}"] = result.returncode
-    results.update(execute_shared_library(profile.qemu, cpu, directory, SHARED, loader, isa=profile.isa))
+    results.update(execute_shared_library(qemu, cpu, directory, SHARED, loader, isa=profile.isa))
     return results
 
 
-def dynamic_profiles(releases):
+def dynamic_profiles(releases, all_micromips=False):
     for release in releases:
         for abi in ABIS:
             for little in (False, True):
                 profile = Profile(abi, little, release=release, c_pic=True)
                 name = f"r{release}-{profile.name}"
                 yield name, profile
-                if abi == "o32":
-                    isa = "mips16" if release == 2 else "micromips"
-                    yield f"{name}-{isa}", replace(profile, isa=isa)
+                if abi == "o32" and release == 2:
+                    yield f"{name}-mips16", replace(profile, isa="mips16")
+                if all_micromips or (abi == "o32" and release == 6):
+                    yield f"{name}-micromips", replace(profile, isa="micromips")
 
 
 def main():
@@ -154,19 +186,24 @@ def main():
     builder.add_argument("--tools", required=True, type=Path)
     builder.add_argument("--neverd", required=True, type=Path)
     builder.add_argument("--sysroots", required=True, type=Path)
-    for cmd in (builder, sub.add_parser("execute")):
+    builder.add_argument("--all-micromips", action="store_true", help="include microMIPS on all three ABIs")
+    runner = sub.add_parser("execute")
+    runner.add_argument("--micro-qemu-dir", type=Path,
+                        help="run all microMIPS profiles with the supplemental Linux-user interpreters")
+    for cmd in (builder, runner):
         cmd.add_argument("--root", required=True, type=Path)
         cmd.add_argument("--releases", nargs="+", type=int, choices=(2, 6), default=(2, 6))
     args = parser.parse_args()
     root = args.root.resolve()
     results = {}
     tools = tools_in(args.tools.resolve()) if args.action == "build" else None
-    for name, profile in dynamic_profiles(args.releases):
+    all_micromips = args.all_micromips if args.action == "build" else args.micro_qemu_dir is not None
+    for name, profile in dynamic_profiles(args.releases, all_micromips):
         directory = root / name
         if args.action == "build":
             build(profile, tools, args.neverd.resolve(), directory, args.sysroots.resolve())
         else:
-            results[name] = execute(profile, directory)
+            results[name] = execute(profile, directory, args.micro_qemu_dir)
     if args.action == "execute":
         encode(root / "execution.json", results)
 
