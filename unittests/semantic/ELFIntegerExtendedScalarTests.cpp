@@ -940,6 +940,40 @@ TEST(RISCVBitManipulation, WordInputsAndBitIndicesUseTheirArchitecturalWidths) {
       }
   }
 }
+TEST(RISCVBasicBitManipulation, ImmediateRotatesHaveConstantShiftCounts) {
+  using namespace rv_fixture;
+  for (Arch A : {Arch::RISCV32, Arch::RISCV64}) {
+    const bool Wide = A == Arch::RISCV64;
+    const unsigned Bits = Wide ? 64 : 32;
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = Wide ? Bitness::Bits64 : Bitness::Bits32;
+    Img.RISCV.Zbb = true;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    for (uint32_t Word : {Rori0, Wide ? Rori63 : Rori31}) {
+      SCOPED_TRACE(::testing::Message()
+                   << Bits << " bits, " << std::hex << Word);
+      uint8_t Code[4];
+      llvm::support::endian::write32le(Code, Word);
+      DecodedInsn I;
+      ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, I), 4);
+      std::vector<LowOp> Ops;
+      ASSERT_NO_THROW(D.liftToLow(I, Ops));
+      unsigned Shifts = 0;
+      for (const LowOp &Op : Ops) {
+        if (Op.Opcode != NdOp::INT_LEFT && Op.Opcode != NdOp::INT_RIGHT)
+          continue;
+        ++Shifts;
+        EXPECT_EQ(Op.Inputs[1],
+                  NdVar::scalar(Op.Opcode == NdOp::INT_LEFT ? 1 : Bits - 1,
+                                Bits / kBitsPerByte));
+      }
+      EXPECT_EQ(Shifts, Word == Rori0 ? 0u : 2u);
+    }
+  }
+}
+
 TEST(RISCVBasicBitManipulation, CountsLanesAliasesAndWordRotates) {
   using namespace rv_fixture;
   for (Arch A : {Arch::RISCV32, Arch::RISCV64}) {
@@ -970,6 +1004,7 @@ TEST(RISCVBasicBitManipulation, CountsLanesAliasesAndWordRotates) {
                         Wide ? std::countl_zero(X)
                              : std::countl_zero(uint32_t(X)));
       expectRISCVResult(Img, D, Cpop, X, 0, std::popcount(X));
+      expectRISCVResult(Img, D, Rori0, X, 0, X);
       expectRISCVResult(Img, D, Wide ? Rori63 : Rori31, X, 0,
                         Wide ? std::rotl(X, 1) : std::rotl(uint32_t(X), 1));
       for (uint64_t Y : {UINT64_C(0), X, UINT64_C(1) << (Bits - 1)}) {
@@ -1003,6 +1038,7 @@ TEST(RISCVBasicBitManipulation, CountsLanesAliasesAndWordRotates) {
         }
       }
       if (Wide) {
+        expectRISCVResult(Img, D, RoriW0, X, 0, llvm::SignExtend64<32>(X));
         expectRISCVResult(Img, D, RoriW31, X, 0,
                           llvm::SignExtend64<32>(std::rotl(uint32_t(X), 1)));
         expectRISCVResult(Img, D, CpopW, X, 0, std::popcount(uint32_t(X)));

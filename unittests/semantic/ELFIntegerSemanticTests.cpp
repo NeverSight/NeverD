@@ -199,9 +199,13 @@ TEST_P(ELFIntegerSemantic, ScalarInstructionsMatchUnicornAfterEveryStep) {
     Words.insert(Words.end(), {MultiplyWord, MultiplyWordRecord});
     Words.insert(Words.end(), std::begin(LogicalWordShifts),
                  std::end(LogicalWordShifts));
-    if (Wide)
+    Words.insert(Words.end(), std::begin(WordRotates), std::end(WordRotates));
+    if (Wide) {
+      Words.insert(Words.end(), std::begin(DoublewordRotates),
+                   std::end(DoublewordRotates));
       for (auto Form : PopulationForms)
         Words.push_back(Form.Word);
+    }
     // Read back stores through different addressing forms and widths.
     Words.insert(Words.end(), {0x3ba02080,   // li r29,0x2080
                                0x3bc00008,   // li r30,8
