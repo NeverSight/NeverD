@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the floating-point interface of archive members selected by a MIPS relink."""
 import argparse
+from dataclasses import replace
 import json
 from pathlib import Path
 import stat
@@ -16,9 +17,10 @@ EXITS = {"original": 41, "section": 73, "inplace": 73}
 SOURCES = FIXTURES / "float_archive"
 
 
-def build(profile, encoding, tools, cli, work, out):
+def build(profile, caller_encoding, tools, cli, work, out, *, callee_encoding=None, compressed=()):
     compiler = [tools.clang, *c_target_flags(profile), "-c"]
-    archive_compiler = compiler if encoding == "native" else [*compiler, "-flto=" + encoding]
+    if callee_encoding is None:
+        callee_encoding = caller_encoding
     run([*compiler, SOURCES / "start.c", "-o", "start.o"], cwd=work)
     finish = (FIXTURES / "entry_exit.s").read_text().replace("EXIT_ISA", ".set " + profile.cpu)
     run([*compiler, "-x", "assembler", "-", "-o", "finish.o"],
@@ -27,10 +29,17 @@ def build(profile, encoding, tools, cli, work, out):
     members = []
     for prefix, callee_fp in (("regular", "hard"), ("alternate", "soft")):
         names = ["-DVERIFY=" + prefix + "_path", "-DSELECT=" + prefix + "_pick"]
-        for source, fp in (("caller", "hard"), ("select", callee_fp)):
+        for source, fp, encoding in (("caller", "hard", caller_encoding),
+                                     ("select", callee_fp, callee_encoding)):
             obj = f"{prefix}-{source}.o"
-            run([*archive_compiler, *names, "-m" + fp + "-float", SOURCES / (source + ".c"), "-o", obj], cwd=work)
+            lto = [] if encoding == "native" else ["-flto=" + encoding]
+            mode = ["-mips16"] if source in compressed else []
+            run([*compiler, *lto, *mode, *names, "-m" + fp + "-float", SOURCES / (source + ".c"),
+                 "-o", obj], cwd=work)
             members.append(obj)
+    if "select" in compressed:
+        run([*compiler, SOURCES / "return_double.s", "-o", "return_double.o"], cwd=work)
+        members.append("return_double.o")
     ar = tools.clang.with_name("llvm-ar" + tools.clang.suffix)
     run([ar, "rcsD", "retained.a", *members], cwd=work)
 
@@ -59,7 +68,8 @@ def build(profile, encoding, tools, cli, work, out):
         run([tools.lld, "-static", "-T", layout, "-o", "direct.elf", *retained, "updated.o"], cwd=work)
         hashes[mode] = digest(output)
         if hashes[mode] != digest(work / "direct.elf"):
-            raise ValueError(f"{profile.name} {encoding} {mode} differs from the independent link")
+            raise ValueError(f"{profile.name} {caller_encoding}/{callee_encoding} {mode} "
+                             "differs from the independent link")
 
         # Selecting the other member joins a hard-float caller to a soft-float callee.
         before = stat.S_IMODE(output.stat().st_mode)
@@ -68,13 +78,29 @@ def build(profile, encoding, tools, cli, work, out):
             error="floating point ABI", cwd=work)
         run([*command, "-o", output], error="floating point ABI", cwd=work)
         if digest(output) != hashes[mode] or stat.S_IMODE(output.stat().st_mode) != before:
-            raise ValueError(f"{profile.name} {encoding} {mode} lost the prior output")
+            raise ValueError(f"{profile.name} {caller_encoding}/{callee_encoding} {mode} "
+                             "lost the prior output")
     return hashes
 
 
-def execute(profile, directory, hashes):
+def check_member_modes(image, compressed):
+    symtab = image.get_section_by_name(".symtab")
+    table = symtab.data()
+    expected = {"regular_path": "caller" in compressed, "regular_pick": "select" in compressed}
+    # Read st_other directly. The upper nibble carries the MIPS16 encoding.
+    found = {sym.name: (table[i * symtab["sh_entsize"] + 13] & 0xf0) == 0xf0
+             for i, sym in enumerate(symtab.iter_symbols()) if sym.name in expected}
+    order = "little" if image.little_endian else "big"
+    ases = int.from_bytes(image.get_section_by_name(".MIPS.abiflags").data()[12:16], order)
+    if found != expected or not ases & 0x400:
+        raise ValueError(f"Unexpected MIPS16 archive functions {found} or ASEs {ases:#x}")
+
+
+def execute(profile, directory, hashes, *, compressed=()):
     from elftools.elf.elffile import ELFFile
 
+    if compressed:
+        profile = replace(profile, isa="mips16", o32_fp_abi="fpxx")
     records = {}
     for mode, expected in EXITS.items():
         path = directory / (mode + ".elf")
@@ -83,13 +109,30 @@ def execute(profile, directory, hashes):
         path.chmod(0o755)
         with path.open("rb") as src:
             image = ELFFile(src)
-            placement = inspect_elf(image, profile)
+            placement = inspect_elf(image, profile, calc_isa="classic" if compressed else None)
+            if compressed:
+                check_member_modes(image, compressed)
             execute_image(path, image, profile, expected)
         records[mode] = {"sha256": hashes[mode], "exit": expected, "function": placement}
     if (records["section"]["function"]["section"] != ".calc.update"
             or records["inplace"]["function"] != records["original"]["function"]):
         raise ValueError(f"{profile.name} has an unexpected function location")
     return records
+
+
+def cases(pairs, mips16):
+    for abi in ABIS:
+        for little in (False, True):
+            profile = Profile(abi, little)
+            for caller, callee in pairs:
+                encoding = caller if caller == callee else f"{caller}-to-{callee}"
+                yield f"{profile.name}/{encoding}", profile, caller, callee, ()
+            if abi == "o32" and mips16:
+                for release in (1, 2):
+                    for members in (("caller",), ("select",), ("caller", "select")):
+                        for caller, callee in pairs:
+                            key = f"{profile.name}/mips16-r{release}-{'-'.join(members)}/{caller}-to-{callee}"
+                            yield key, replace(profile, release=release), caller, callee, members
 
 
 def main():
@@ -100,23 +143,25 @@ def main():
     build_parser.add_argument("--neverd", type=Path, required=True)
     for command in (build_parser, commands.add_parser("execute")):
         command.add_argument("--root", type=Path, required=True)
+        command.add_argument("--mixed-members", action="store_true",
+                             help="include every ordered pair of caller and callee object formats")
+        command.add_argument("--mips16", action="store_true",
+                             help="also exercise o32 MIPS16 caller and callee archive members on R1 and R2")
     args = parser.parse_args()
     root = args.root.resolve()
     receipt = root / "programs.json"
     tools = tools_in(args.tools.resolve()) if args.operation == "build" else None
     hashes = None if args.operation == "build" else json.loads(receipt.read_bytes())
     rows = {}
-    for abi in ABIS:
-        for little in (False, True):
-            profile = Profile(abi, little)
-            for encoding in ENCODINGS:
-                key = f"{profile.name}/{encoding}"
-                if args.operation == "build":
-                    with tempfile.TemporaryDirectory() as work:
-                        rows[key] = build(profile, encoding, tools, args.neverd.resolve(),
-                                          Path(work), root / key)
-                else:
-                    rows[key] = execute(profile, root / key, hashes[key])
+    pairs = [(caller, callee) for caller in ENCODINGS for callee in ENCODINGS
+             if args.mixed_members or caller == callee]
+    for key, profile, caller, callee, compressed in cases(pairs, args.mips16):
+        if args.operation == "build":
+            with tempfile.TemporaryDirectory() as work:
+                rows[key] = build(profile, caller, tools, args.neverd.resolve(), Path(work),
+                                  root / key, callee_encoding=callee, compressed=compressed)
+        else:
+            rows[key] = execute(profile, root / key, hashes[key], compressed=compressed)
     if hashes is not None and hashes.keys() != rows.keys():
         raise ValueError("The recorded and executed MIPS profiles differ")
     encode(receipt if hashes is None else root / "execution.json", rows)

@@ -38,7 +38,9 @@ For scalar classic MIPS32 and MIPS64, the ELF header identifies Release 1.
 For both classic and microMIPS, Releases 3 and 5 share the Release 2 header
 flags. Their ISA revision comes from `.MIPS.abiflags`. A scalar microMIPS
 record carries the microMIPS ASE bit. Without this record the loader admits
-the Release 2 subset. Release 1 uses its own instruction encodings in
+the Release 2 subset. MIPS32 Release 1/o32 also admits MIPS16e with legacy NaNs.
+The ELF header and any ABI record must agree on the MIPS16 capability.
+Release 1 uses its own instruction encodings in
 disassembly and lift.
 For example, the encoding later assigned to EHB acts as SSNOP on Release 1.
 ROTR requires Release 2 or a separately identified SmartMIPS extension.
@@ -258,6 +260,13 @@ archive member. A replacement can introduce a reference to a member the
 original program never used. If its hard-float caller and soft-float callee
 disagree on how to pass a `double`, both patch modes preserve the previous
 output and report the ABI conflict.
+The three CI hosts build all nine ordered pairs of native, Full LTO and ThinLTO
+caller and callee objects for each ABI and byte order. Linux runs every
+original ELF and both updates and checks the function placement.
+For o32 MIPS32 R1 and R2, the floating-point archive test also compiles the
+caller, callee or both in MIPS16 mode. It compares both words of two different
+doubles and checks each function's ISA marker. A freestanding double-return
+helper built for the selected ISA keeps an R1 input at R1 through the link.
 For o32 and n64 in both byte orders, the cross-version test starts with
 the complete ELF produced by r24. It keeps the r24 startup object, original
 function object and mixed archive. The old linker reproduces that ELF, then
@@ -1846,7 +1855,7 @@ See the [microMIPS64 Instruction Set Reference Manual, revision 6.05](https://do
 
 ## MIPS16e32 integer and control subset
 
-Linked MIPS32r2/o32 ELF can declare MIPS16 in the header and, when present,
+Linked MIPS32 R1 and R2 o32 ELF can declare MIPS16 in the header and, when present,
 `.MIPS.abiflags`. Function symbols use `STO_MIPS_MIPS16`; its overlapping
 microMIPS bit does not change the ISA family. Conflicting flags, symbols,
 entry tags or mode ranges are errors. MIPS16 and microMIPS cannot coexist in

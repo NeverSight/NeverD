@@ -186,7 +186,7 @@ jobs:
             --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
           python scripts/check_mips_relink_lto.py build --mixed-archive --lto-function --root products/lto-mixed \
             --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
-          python scripts/check_mips_relink_float_archive.py build --root products/lto-float-archive \
+          python scripts/check_mips_relink_float_archive.py build --mixed-members --mips16 --root products/lto-float-archive \
             --neverd "build-check/bin/neverd$suffix" --tools build-tools/bin
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -349,7 +349,7 @@ jobs:
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-archives"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-functions"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-mixed"
-            /usr/bin/python3 scripts/check_mips_relink_float_archive.py execute --root "$dir/lto-float-archive"
+            /usr/bin/python3 scripts/check_mips_relink_float_archive.py execute --mixed-members --mips16 --root "$dir/lto-float-archive"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r24-lto-mixed"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --abis o32 n64 --root "$dir/from-r24-lto-original"
             (cd "$dir" && sha256sum --strict --quiet -c \

@@ -1365,7 +1365,8 @@ def verify_linux_load_pages(image, path):
         previous_end = end_page
 
 
-def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False, version=PRODUCT_VERSION):
+def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False,
+                version=PRODUCT_VERSION, calc_isa=None):
     verify_elf_profile(image, profile, file_type)
     if bool(image["e_entry"] & 1) != profile.compressed_entry:
         raise ValueError(f"{profile.name}: incorrect program entry ISA at {image['e_entry']:#x}")
@@ -1383,7 +1384,7 @@ def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False
         isa = "micromips"
     else:
         isa = "classic"
-    if isa != profile.isa:
+    if isa != (profile.isa if calc_isa is None else calc_isa):
         raise ValueError(f"{profile.name}: incorrect calc ISA marker {other:#x}")
     if require_pic_marker and not other & 0x20:
         raise ValueError(f"{profile.name}: missing STO_MIPS_PIC on the partially linked calc")

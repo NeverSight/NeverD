@@ -193,8 +193,8 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
                        isMIPSCompressedMode(Mode))
                     : (Revision != 1 && Revision != 2 && Revision != 3 &&
                        Revision != 5 && Revision != 6)) ||
-        (Revision == 1 && isMIPSCompressedMode(Mode)) ||
-        (Revision != 2 && Mode == InstructionMode::MIPS16)) {
+        (Revision == 1 && Mode == InstructionMode::MicroMIPS) ||
+        (Revision > 2 && Mode == InstructionMode::MIPS16)) {
       syncError() << "unsupported MIPS instruction mode\n";
       return false;
     }
@@ -260,8 +260,9 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   MIPSISARevision = Revision;
   MIPSHistoricalISA = Historical;
   MIPSNeedsDecodeGuard =
-      NewMIPS && (Revision == 1 || Revision == 6 || Historical ||
-                  (Revision == 5 && Mode == InstructionMode::MicroMIPS));
+      NewMIPS &&
+      ((Revision == 1 && Mode != InstructionMode::MIPS16) || Revision == 6 ||
+       Historical || (Revision == 5 && Mode == InstructionMode::MicroMIPS));
   MIPSInvalidAddressBits = mipsInvalidAddressBits(TheArch, Mode);
   Detail = true;
   Text = true;
@@ -285,8 +286,8 @@ void Decoder::configureFor(const BinaryImage &Img) {
     MIPS->setDSPEnabled(Img.MIPS && Img.MIPS->HasDSP,
                         Img.MIPS && Img.MIPS->HasDSPR2);
     MIPSNeedsDecodeGuard =
-        MIPSISARevision == 1 || MIPSISARevision == 6 || MIPSHistoricalISA ||
-        MIPS->hasClassicDSP64() ||
+        (MIPSISARevision == 1 && CurrentMode != InstructionMode::MIPS16) ||
+        MIPSISARevision == 6 || MIPSHistoricalISA || MIPS->hasClassicDSP64() ||
         (MIPSISARevision == 5 && CurrentMode == InstructionMode::MicroMIPS);
     MIPS->setMSAEnabled(Img.MIPS && Img.MIPS->HasMSA && MIPSISARevision == 5);
     MIPS->setScalarFPEnabled(Img.MIPS && Img.MIPS->hasScalarFPABI(Img.Arch),
