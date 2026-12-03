@@ -1730,7 +1730,14 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       // value takes RAX, RBX and RCX, and RDX, System V's third, holds its
       // closure.
       const bool CalleeOrder = CI->ArgumentsInCalleeRegisterOrder;
-      if (CompleteSetup || EmptyClobberPrefix || CalleeOrder ||
+      // Win64's four home positions do not establish an untyped call's
+      // arity. The MedIR list includes reaching arguments across blocks;
+      // only an observed setup may extend it with another register.
+      const bool UntypedWin64 = CI->IsIndirect && TargetArch == Arch::X64 &&
+                                Format == BinaryFormat::COFF && !KnownImport &&
+                                !CI->ArgumentsFromPrototype &&
+                                !SummarizedCallee && !Call.SourceCallHint;
+      if (CompleteSetup || EmptyClobberPrefix || CalleeOrder || UntypedWin64 ||
           (SetupConvention
                ? Recovered || TargetLimit < static_cast<size_t>(MaxArgs)
                : !CI->Args.empty())) {
@@ -1784,7 +1791,8 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         size_t End = FromABI.size();
         while (!CompleteSetup && !KnownImport && !CalleeOrder &&
                End < SetupLimit && Found[End] &&
-               Found[End]->Kind != ExprKind::Undef && !HoldsTarget(End))
+               Found[End]->Kind != ExprKind::Undef && !HoldsTarget(End) &&
+               (!UntypedWin64 || End >= ParamRegs.size() || FoundSource[End]))
           ++End;
         // COPY transport found by this scan is no fresh argument setup.
         if (HeuristicRegisterTail && End <= ParamRegs.size())
