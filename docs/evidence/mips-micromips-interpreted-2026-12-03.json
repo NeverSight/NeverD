@@ -193,5 +193,106 @@
   "observations": [
     "All processes matched their expected exit and output, including loader refusal for the missing symbol version. The Linux-user and full-system runs agreed on their 680 common invocations.",
     "The supplemental QEMU models are software CPU models. The expanded test uses real glibc executable and shared-library bytes from the LLVM fork."
-  ]
+  ],
+  "retained_r25_repeated_updates": {
+    "original_fork": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "candidate_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "consumer": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+    "old_tools": [
+      "827466320d54657235b6354268def8cf9e928fd297b8d7a7c2e3a770036323d4",
+      "26f0332fc7dc16c34e158252b94be2d8c82dccb598089f39ef2257bb9683a60e"
+    ],
+    "new_tools": [
+      "bfd52dacff40affa560d830a5ede66609bbfbde2c58cd2132660377954f42280",
+      "f058db52c1494a2491501c41061c589f3df84f03e0805ed1388f0b1546bcacd7"
+    ],
+    "cli": "ceac5022de8e03bcfccb20d8198a4ac84e9317ca5108d4c6fde3f216a523c3b4",
+    "library": "2b29190ee61384cba3b15885aa4594705bea439c066414db437c1aee831b938c",
+    "executables": [
+      "ET_EXEC",
+      "ET_DYN (PIE)"
+    ],
+    "profiles": 14,
+    "originals": 28,
+    "first_updates": 60,
+    "second_updates": 116,
+    "exact_direct_links": {
+      "section": 88,
+      "inplace": 88
+    },
+    "rejected_inplace_growth": 4,
+    "linux_user_processes": {
+      "micromips": 352,
+      "mips16": 56
+    },
+    "bindings": [
+      "lazy",
+      "now"
+    ],
+    "mode_flags": {
+      "MIPS16": "0xf0",
+      "microMIPS": "0x80"
+    },
+    "six_to_eight_byte_updates": {
+      "r2-o32-be-micromips/fixed": [
+        {
+          "va": 132304,
+          "size": 6
+        },
+        {
+          "va": 132608,
+          "size": 8
+        },
+        {
+          "va": 132608,
+          "size": 8
+        }
+      ],
+      "r2-o32-be-micromips/pie": [
+        {
+          "va": 66752,
+          "size": 6
+        },
+        {
+          "va": 67072,
+          "size": 8
+        },
+        {
+          "va": 67072,
+          "size": 8
+        }
+      ],
+      "r2-o32-le-micromips/fixed": [
+        {
+          "va": 132304,
+          "size": 6
+        },
+        {
+          "va": 132608,
+          "size": 8
+        },
+        {
+          "va": 132608,
+          "size": 8
+        }
+      ],
+      "r2-o32-le-micromips/pie": [
+        {
+          "va": 66752,
+          "size": 6
+        },
+        {
+          "va": 67072,
+          "size": 8
+        },
+        {
+          "va": 67072,
+          "size": 8
+        }
+      ]
+    },
+    "raw_product_archive_sha256": "023e63d9d7d4d2fc35b2c5af7ddf6561ebec4030c66260567d07739ce100644c",
+    "input_hash_inventory_sha256": "ca4c04282ab163ac591d4ecc8f4d88a1e4332e5d8e719ff8fd5ad67b43a5fa4b",
+    "execution_sha256": "75a4ac58442192a20af1fcff85b3216d6e16131a4474e1fbc44ecdc7b845b061"
+  }
 }

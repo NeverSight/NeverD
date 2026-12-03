@@ -372,7 +372,17 @@ function preserved the previous output. Across the 26 profiles, 810 updates
 matched a direct LLD link and 140 invalid requests produced the expected
 diagnostic. Linux-user ran 736 processes. Four additional Linux 6.1.128
 Malta boots ran 344 microMIPS cases and 336 classic controls using the
-supplemental software CPU models. [Command and execution results](evidence/mips-micromips-interpreted-2026-12-03.json).
+supplemental software CPU models.
+
+Retained r25 objects and linker scripts reproduced 28 original fixed-address
+and PIE executables across 14 compressed configurations. All four sequences
+of two updates ran with lazy and immediate binding. The 88 section outputs
+and 88 inplace outputs matched independent links byte for byte. On microMIPS
+R2 o32, section mode moved a six-byte function into an eight-byte extent.
+Inplace mode then replaced the eight-byte function at the same address in both
+byte orders.
+The same replacement exceeded the original six-byte extent in all four
+fixed-address and PIE controls. [Command and execution results](evidence/mips-micromips-interpreted-2026-12-03.json).
 
 The same qualifier updates a versioned library in both modes and runs the
 same consumer against each result. The consumer starts a second glibc thread
