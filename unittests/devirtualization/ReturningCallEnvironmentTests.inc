@@ -508,7 +508,16 @@ TEST_F(PEFixedImageTest, ReturningCallResultObjectKeepsNullAndBoundedWrites) {
   Call.Profile =
       SpecializationX64CallProfile::ConditionalNormalReturnResultObjectV3;
   Call.PreservedFrameRanges = {{-112, -104}};
+  const auto TraceResult = [](const char *Name, const auto &Value) {
+    llvm::errs() << "RETURN-RESULT " << Name << " status=" << unsigned(Value.Status)
+                 << " blocks=" << Value.Residual.Blocks.size()
+                 << " returning=" << Value.ReturningCalls.size()
+                 << " ops=" << Value.EvaluatedOperations
+                 << " queries=" << Value.SolverQueries
+                 << " diagnostic=" << Value.Diagnostic << "\n";
+  };
   const auto R = specializeBinaryInterpreter(*Loaded, Base + 0x1000, O);
+  TraceResult("R", R);
   ASSERT_TRUE(R.complete()) << R.Diagnostic;
   ASSERT_EQ(R.ReturningCalls.size(), 1U);
   unsigned Branches = 0, Stores = 0, Returns = 0;
@@ -530,6 +539,7 @@ TEST_F(PEFixedImageTest, ReturningCallResultObjectKeepsNullAndBoundedWrites) {
       SpecializationX64CallProfile::ConditionalNormalReturnFrameSpansV2;
   const auto Missing =
       specializeBinaryInterpreter(*Loaded, Base + 0x1000, WithoutObject);
+  TraceResult("Missing", Missing);
   EXPECT_FALSE(Missing.complete());
   EXPECT_TRUE(Missing.Residual.Blocks.empty());
 
@@ -538,6 +548,7 @@ TEST_F(PEFixedImageTest, ReturningCallResultObjectKeepsNullAndBoundedWrites) {
   auto ZeroLoaded = load(machineExitFixture(ZeroSize));
   ASSERT_TRUE(bool(ZeroLoaded)) << llvm::toString(ZeroLoaded.takeError());
   const auto Zero = specializeBinaryInterpreter(*ZeroLoaded, Base + 0x1000, O);
+  TraceResult("Zero", Zero);
   EXPECT_FALSE(Zero.complete());
   EXPECT_TRUE(Zero.Residual.Blocks.empty());
 
@@ -547,6 +558,7 @@ TEST_F(PEFixedImageTest, ReturningCallResultObjectKeepsNullAndBoundedWrites) {
   ASSERT_TRUE(bool(UnknownLoaded)) << llvm::toString(UnknownLoaded.takeError());
   const auto Unknown =
       specializeBinaryInterpreter(*UnknownLoaded, Base + 0x1000, O);
+  TraceResult("Unknown", Unknown);
   EXPECT_FALSE(Unknown.complete());
   EXPECT_TRUE(Unknown.Residual.Blocks.empty());
 
@@ -557,6 +569,7 @@ TEST_F(PEFixedImageTest, ReturningCallResultObjectKeepsNullAndBoundedWrites) {
       << llvm::toString(OutOfRangeLoaded.takeError());
   const auto Outside =
       specializeBinaryInterpreter(*OutOfRangeLoaded, Base + 0x1000, O);
+  TraceResult("Outside", Outside);
   EXPECT_FALSE(Outside.complete());
   EXPECT_TRUE(Outside.Residual.Blocks.empty());
 }

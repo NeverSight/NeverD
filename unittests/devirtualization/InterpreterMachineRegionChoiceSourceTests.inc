@@ -13,6 +13,13 @@ TEST_F(InterpreterMachineRegionSourceTest,
   ASSERT_TRUE(bool(Wrapped)) << llvm::toString(Wrapped.takeError());
   EXPECT_LT(Wrapped->Source.Function.Blocks.size(), 7000U);
   Wrapped->Source.Function.Name = "generic_machine_region";
+  auto Prior = std::chrono::steady_clock::now();
+  const auto Mark = [&](const char *Stage) {
+    const auto Now = std::chrono::steady_clock::now();
+    llvm::errs() << "CHOICE-STAGE " << Stage << " "
+                 << std::chrono::duration<double>(Now - Prior).count() << "\n";
+    Prior = Now;
+  };
   LowToMedConverter Converter;
   std::map<va_t, SourceFunctionTypeHint> Hints{
       {Wrapped->Source.Function.Entry, Wrapped->Source.SourceABI}};
@@ -20,8 +27,11 @@ TEST_F(InterpreterMachineRegionSourceTest,
   Converter.setSourceEntryTypeHints(&Hints);
   auto Med = Converter.convert(Wrapped->Source.Function, Arch::X64);
   Med.SourceTypeHint = Wrapped->Source.SourceABI;
+  Mark("LowToMed");
   inferMedTypes(Med, Arch::X64);
+  Mark("inferMedTypes");
   ASSERT_TRUE(verifyMedFunc(Med, "large-choice-source-test"));
+  Mark("verifyMedFunc");
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM ? "LLVMC" : "HighC");
     std::string Source;
@@ -34,11 +44,16 @@ TEST_F(InterpreterMachineRegionSourceTest,
       llvm::LLVMContext Context;
       auto Module = MedLLVMEmitter().emit({Med}, Context);
       ASSERT_NE(Module, nullptr);
+      Mark("MedLLVMEmitter");
       ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+      Mark("LLVMVerify");
       ASSERT_TRUE(LLVMCEmitter().emit(*Module, OS, Options));
+      Mark("LLVMCEmitter");
     } else {
       auto High = MedToHighConverter().convert(Med, Arch::X64);
+      Mark("MedToHigh");
       ASSERT_TRUE(HighCEmitter().emit({High}, OS, Options));
+      Mark("HighCEmitter");
     }
     OS.flush();
     EXPECT_NE(Source.find("generic_machine_region"), std::string::npos);

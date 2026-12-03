@@ -35,6 +35,7 @@
 #include "llvm/Support/Error.h"
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <map>
 #include <set>

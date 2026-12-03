@@ -1,0 +1,69 @@
+name: Profile existing Windows analysis baselines
+on:
+  push:
+    branches: [codex/measure-x86-analysis-baselines]
+    paths:
+      - .github/workflows/measure-x86-analysis-baselines.yml
+      - .github/scripts/profile-analysis-baselines.py
+      - unittests/devirtualization/**
+permissions:
+  contents: read
+jobs:
+  test:
+    name: Profile original analysis tests (${{ matrix.host }})
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: windows-latest, cc: cl, cxx: cl}
+          - {host: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      SCCACHE_GHA_ENABLED: 'true'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build clang-18 lld-18 g++-14
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
+        with:
+          version: v0.16.0
+      - name: Build the focused Release targets
+        run: |
+          test "$(git rev-parse HEAD^)" = "bd157dba7f9d24444a3339ac82acd4efaa925ef4"
+          git diff --exit-code HEAD^ HEAD -- lib include scripts third_party
+          git submodule update --init --depth 1 third_party/capstone third_party/unicorn signatures
+          args=()
+          if [[ "$RUNNER_OS" == Linux ]]; then args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14'); fi
+          cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNEVERD_LLVM_PREBUILT=ON -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache "${args[@]}"
+          python scripts/build.py build-check --config Release --parallel 4 --target NeverDPEFixedImageTests NeverDInterpreterMachineStateTests
+      - name: Record both original assertion sets and the time spent in each exporter
+        run: python .github/scripts/profile-analysis-baselines.py
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: original-analysis-results-${{ runner.os }}
+          path: reports/
+          if-no-files-found: warn
+      - name: Require the original assertions
+        run: python -c "import json;from pathlib import Path;assert all(v['exit']==0 for v in json.loads(Path('reports/observations.json').read_bytes())['tests'])"

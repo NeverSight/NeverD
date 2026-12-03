@@ -46,6 +46,7 @@ protected:
 
   llvm::Expected<InterpreterMachineRegionSource>
   choiceSequence(unsigned Count) {
+    const auto Start = std::chrono::steady_clock::now();
     std::vector<uint8_t> Code;
     for (unsigned I = 0; I != Count; ++I)
       Code.insert(Code.end(), {0x31, 0xc0});
@@ -61,7 +62,12 @@ protected:
     if (!Result.complete())
       return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                      Result.Diagnostic.c_str());
-    return wrapInterpreterMachineRegionChoiceSourceX64V1(Result, Options);
+    const auto Mid = std::chrono::steady_clock::now();
+    auto Wrapped = wrapInterpreterMachineRegionChoiceSourceX64V1(Result, Options);
+    const auto End = std::chrono::steady_clock::now();
+    llvm::errs() << "CHOICE-STAGE specialize " << std::chrono::duration<double>(Mid - Start).count()
+                 << "\nCHOICE-STAGE wrap " << std::chrono::duration<double>(End - Mid).count() << "\n";
+    return Wrapped;
   }
 };
 
