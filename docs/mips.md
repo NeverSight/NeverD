@@ -350,6 +350,9 @@ for o32, n32 and n64 in both byte orders on MIPS Releases 2 and 6. It uses
 the appropriate target interpreter for each ABI, checks both patch modes
 against independent LLD output and runs the program with lazy and immediate
 binding.
+The qualifier relinks each executable and shared library with 4, 8, 16, 32
+and 64 KiB `linuxPageSize` manifests. Each result must match its direct LLD
+link byte for byte.
 The o32 matrix also calls a MIPS16 function on Release 2 and a microMIPS
 function on Release 6 from ordinary MIPS code, in both byte orders. It checks
 the ISA marker of the updated function in each executable and shared library.
@@ -365,6 +368,16 @@ given the alternate library directly. A second consumer starts a thread before
 opening the library with `dlopen`. Both threads call the versioned function
 and check their own TLS state with lazy and immediate binding. The same
 consumer checks a missing version through `dlvsym`.
+
+Linux 6.1.128 ran these files at 4, 16 and 64 KiB on Malta in both byte
+orders. Each page size covered all 16 configurations and 504 process runs,
+including 56 runs with original r25 consumers. Two Octeon III boots covered
+8 and 32 KiB on big-endian Release 2 for o32, n32 and n64, with 84 runs per
+page size. All 1,680 exits and output streams matched the reference results.
+The o32 and n32 glibc thread tests on the 64-bit Octeon kernel required
+`CONFIG_COMPAT_32BIT_TIME=y`. With it disabled, 28 invocations on the 8 KiB
+kernel aborted in glibc, including the original programs.
+[Kernel and process results](evidence/mips-interpreted-linux-pages-2026-12-03.json).
 
 Changing a MIPS16 library from initial-exec to dynamic TLS can move a
 function even when its machine-code size stays the same. In a tested o32

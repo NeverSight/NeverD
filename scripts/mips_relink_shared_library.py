@@ -4,7 +4,7 @@ import json
 import shutil
 import subprocess
 
-from check_mips_elf_relink import MODES, checked_mips_symbol, digest, encode, run
+from check_mips_elf_relink import MODES, check_linux_page_updates, checked_mips_symbol, digest, encode, run
 
 
 TLS_PROVIDER = "libstate.so.1"
@@ -40,7 +40,6 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                     replacement="weight-new.o", function="shared_weight", layout="library.ld",
                     sectionLayout="separate.ld", section=".weight.update", linuxPageSize=4096)
     path = work / "library.json"
-    encode(path, manifest)
     original = work / soname
     run([*link, "-T", "library.ld", "-o", original, "weight.o", *deps], cwd=work)
     (work / "consumer.ld").write_text("ENTRY(__start)\n", encoding="utf-8")
@@ -77,10 +76,9 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                 if digest(previous) != hashes["section"]:
                     raise ValueError("an incompatible version replaced the published library")
             else:
-                run([cli, "patch", original, f"--relink={path}", f"--mode={case}",
-                     f"--linker-path={linker}", "-o", target], cwd=work)
-                if digest(target) != digest(direct):
-                    raise ValueError(f"{case} library differs from its direct link")
+                patch = [cli, "patch", original, f"--relink={path}", f"--mode={case}",
+                         f"--linker-path={linker}", "-o", target]
+                check_linux_page_updates(patch, path, manifest, target, digest(direct))
         hashes[case] = digest(target)
     if isa == "mips16":
         # Moving the library's accesses from initial-exec to dynamic TLS changes
@@ -90,12 +88,9 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
              f"-DWEIGHT_DELTA={first_delta}", source, "-o", "weight.o"], cwd=work)
         initial_exec = work / "initial-exec.so"
         run([*link, "-T", "library.ld", "-o", initial_exec, "weight.o", *deps], cwd=work)
-        encode(path, manifest)
         migrated = work / "migrated.so"
         patch = [cli, "patch", initial_exec, f"--relink={path}", f"--linker-path={linker}", "-o", migrated]
-        run([*patch, "--mode=section"], cwd=work)
-        if digest(migrated) != hashes["section"]:
-            raise ValueError("MIPS16 TLS model change differs from the tested section update")
+        check_linux_page_updates([*patch, "--mode=section"], path, manifest, migrated, hashes["section"])
         run([*patch, "--mode=inplace"], cwd=work, error="inplace function does not fit its original range")
         if digest(migrated) != hashes["section"]:
             raise ValueError("refused MIPS16 TLS model change replaced the previous library")

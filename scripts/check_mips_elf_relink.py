@@ -982,6 +982,17 @@ def qualify_named_inputs(args, build, out, profile, expected):
             raise ValueError(f"{profile.name}: relink changed a read-only build input")
 
 
+def check_linux_page_updates(command, manifest_path, manifest, target, expected):
+    # The smallest page bounds the program header table. Larger pages can
+    # merge load segments that occupy separate pages on a 4 KiB kernel.
+    for page_size in (4096, 8192, 16384, 32768, 65536):
+        encode(manifest_path, {**manifest, "linuxPageSize": page_size})
+        target.unlink(missing_ok=True)
+        run(command, cwd=manifest_path.parent)
+        if digest(target) != expected:
+            raise ValueError(f"{target} differs from its direct link for a {page_size}-byte page")
+
+
 def check_linux_page_size(args, build, original, profile, manifest, patch, expected_inplace):
     # These callback segments occupy different 4 KiB pages in one 64 KiB page.
     for separate, name in ((False, "4k.ld"), (True, "4k-section.ld")):

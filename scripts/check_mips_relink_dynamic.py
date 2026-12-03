@@ -8,8 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
-from check_mips_elf_relink import (ABIS, FIXTURES, MODES, Profile, c_target_flags, checked_mips_symbol,
-                                  digest, encode, run, tools_in)
+from check_mips_elf_relink import (ABIS, FIXTURES, MODES, Profile, c_target_flags, check_linux_page_updates,
+                                  checked_mips_symbol, digest, encode, run, tools_in)
 from mips_relink_shared_library import build_shared_library, execute_shared_library
 
 
@@ -54,7 +54,6 @@ def build(profile, tools, cli, directory, sysroots):
         manifest = dict(objects=objects, original="calc.o", replacement="updated.o", function="calc",
                         layout="base.ld", sectionLayout="section.ld", section=".calc.update", linuxPageSize=4096)
         path = work / "manifest.json"
-        encode(path, manifest)
         for kind in ("fixed", "pie"):
             dest = directory / kind
             dest.mkdir(exist_ok=True)
@@ -71,13 +70,10 @@ def build(profile, tools, cli, directory, sysroots):
                      *("updated.o" if n == "calc.o" else n for n in objects)], cwd=work)
                 command = [cli, "patch", original, f"--relink={path}", f"--mode={mode}",
                            f"--linker-path={tools.lld}", "-o", target]
-                run(command, cwd=work)
-                hashes[mode] = digest(target)
-                if hashes[mode] != digest(direct):
-                    raise ValueError(f"{profile.name}/{kind}/{mode} differs from its direct link")
+                hashes[mode] = digest(direct)
+                check_linux_page_updates(command, path, manifest, target, hashes[mode])
                 encode(path, {**manifest, "replacement": SHARED})
                 run(command, cwd=work, error="expected a MIPS ELF relocatable object")
-                encode(path, manifest)
                 if digest(target) != hashes[mode]:
                     raise ValueError(f"{profile.name}/{kind}/{mode} lost its previous output")
             encode(dest / "hashes.json", hashes)
