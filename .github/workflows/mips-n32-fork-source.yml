@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  LLVM_REVISION: 0afaa67ec93f3460fbffed6b31dab8dc24df8c21
+  LLVM_REVISION: a18ac53d7f062522d6667c2f6afc2236764e8c29
 jobs:
   test:
     strategy:
@@ -72,6 +72,8 @@ jobs:
           evidence = Path("mips16-evidence")
           suites = {
               "lld/test/ELF/lto/mips-n32.ll": ("lld-inventory.json", "lld-results.xml"),
+              "llvm/test/CodeGen/Mips/mips16-hf-register-transport.ll": ("inventory.json", "results.xml"),
+              "lld/test/ELF/lto/mips16-fp-call-abi.ll": ("lld-inventory.json", "lld-results.xml"),
               "lld/test/ELF/lto/mips-fp-abi.ll": ("lld-inventory.json", "lld-results.xml"),
               "llvm/test/LTO/Mips/bare-n32.ll": ("inventory.json", "results.xml"),
               "llvm/test/CodeGen/Mips/o32-i64-gpr64.ll": ("inventory.json", "results.xml"),
