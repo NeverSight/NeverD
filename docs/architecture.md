@@ -16079,7 +16079,11 @@ written as a call of that function followed by `return;`.
 
 What the loader puts in the slot of an import is the import's address, so a
 read of the whole slot is written `&name`, and the slot itself, where the
-text needs it, `&__imp_name`.
+text needs it, `&__imp_name`. A slot the dynamic linker binds by name to a
+function the image defines, as a stub in `.plt.got` jumps through, is read
+the same way: a module loaded before may define the name too, so a jump
+through the slot calls the name, and a read of it is `&name`, not for
+certain the image's own function.
 
 Call arguments come from facts, in this order: the callee's own parameters,
 the C library catalog for an import, and for a stub of an import that the

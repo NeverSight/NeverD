@@ -793,6 +793,14 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
                 pieces[-1] = pieces[-1][:-1]
                 pieces.append("(*(word_t *)(BASE_ + 0x%xULL))" % slots[tok])
                 continue
+            # A function of the image, as what a slot bound to its name
+            # holds: its address.
+            own = re.fullmatch(r"sub_([0-9A-Fa-f]+)", tok)
+            if tok in names or own:
+                pieces[-1] = pieces[-1][:-1]
+                pieces.append("AT_(0x%xULL)" % (
+                    names[tok] if tok in names else int(own.group(1), 16)))
+                continue
         sub = re.fullmatch(r"sub_([0-9A-Fa-f]+)", tok)
         if tok in names or sub:
             addr = names[tok] if tok in names else int(sub.group(1), 16)

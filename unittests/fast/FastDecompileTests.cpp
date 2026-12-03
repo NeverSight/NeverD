@@ -951,6 +951,77 @@ TEST(FastDecompile, ReadsATableWhoseAddressALoopKeepsWhereAnotherCounts) {
   EXPECT_EQ(Based.find("0x5e"), std::string::npos) << Based;
 }
 
+// A function the image defines, and a slot the dynamic linker binds to its
+// name, as the stubs GCC puts in .plt.got jump through, at 0x401000:
+//
+//   own:      lea 1(%rdi), %eax; ret
+//   listed:   endbr64; jmp *slot(%rip)        (0x401010)
+//   unlisted: endbr64; jmp *slot(%rip)        (0x401020)
+//   tail:     endbr64; jmp unlisted           (0x401030)
+//   pointer:  mov slot(%rip), %rax; ret       (0x401040)
+//
+// The slot at 0x402000 holds own's address, bound by an R_X86_64_GLOB_DAT
+// record that names own.
+constexpr uint8_t BoundSlotCode[] = {
+    0x8d, 0x47, 0x01, 0xc3, 0x66, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xf3, 0x0f, 0x1e, 0xfa, 0xff, 0x25, 0xe6, 0x0f,
+    0x00, 0x00, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0xf3, 0x0f, 0x1e, 0xfa,
+    0xff, 0x25, 0xd6, 0x0f, 0x00, 0x00, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+    0xf3, 0x0f, 0x1e, 0xfa, 0xeb, 0xea, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0xb9, 0x0f, 0x00, 0x00, 0xc3,
+    0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x2e, 0x0f,
+};
+
+std::string decompileBoundSlot() {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(BoundSlotCode), std::end(BoundSlotCode));
+  constexpr uint8_t Slot[] = {0x00, 0x10, 0x40, 0, 0, 0, 0, 0};
+  fasttest::mapBytes(Image, ".got", 0x402000, SegmentFlags::Readable,
+                     std::begin(Slot), std::end(Slot));
+  ELFRelocationSymbol Own;
+  Own.SectionIndex = 1;
+  Own.Binding = llvm::ELF::STB_GLOBAL;
+  Own.Type = llvm::ELF::STT_FUNC;
+  Own.Value = 0x401000;
+  Own.Name = "own";
+  RelocationEntry Binding;
+  Binding.Address = 0x402000;
+  Binding.Type = llvm::ELF::R_X86_64_GLOB_DAT;
+  Binding.HasExplicitAddend = true;
+  Binding.SymbolName = "own";
+  Binding.ELF = ELFRelocationProvenance{};
+  Binding.ELF->Symbol = Own;
+  Image.Relocations.push_back(Binding);
+  return fasttest::decompile(Image, {{0x401000, "own"},
+                                     {0x401010, "listed"},
+                                     {0x401030, "tail"},
+                                     {0x401040, "pointer"}});
+}
+
+// A jump or a load through the slot is of own by its name: another module
+// may define the name first, so the slot is not read as own's address, and
+// what the route knows of own tells what a jump to it passes.
+TEST(FastDecompile, CallsThroughASlotBoundToAnOwnFunctionByItsName) {
+  const std::string Text = decompileBoundSlot();
+  EXPECT_NE(Text.find("4 functions, 0 left out"), std::string::npos) << Text;
+  EXPECT_NE(functionText(Text, "listed").find("return own(rdi);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "tail").find("return own(rdi);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "pointer").find("return &own;"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();
