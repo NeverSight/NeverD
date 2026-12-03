@@ -726,7 +726,132 @@
             ]
           ]
         }
+      },
+      "linux_retained_replication": {
+        "timings_sha256": "678fb0b5f0807f561ce95270e00538da0ed2f6f77cccb33340d41da0f339e2d7",
+        "execution_sha256": "b12f9bfa5b1cc6bf84f69d3822aa234287da995527e80985d1318025e000549a",
+        "delta_ms": {
+          "small_section": [
+            [
+              -0.231,
+              -0.421,
+              -0.048
+            ],
+            [
+              -0.235,
+              -0.412,
+              -0.002
+            ]
+          ],
+          "small_inplace": [
+            [
+              -0.185,
+              -0.236,
+              -0.031
+            ],
+            [
+              -0.12,
+              -0.224,
+              -0.011
+            ]
+          ],
+          "large_section": [
+            [
+              -2.854,
+              -3.176,
+              -2.706
+            ],
+            [
+              -3.141,
+              -3.489,
+              -2.975
+            ]
+          ],
+          "large_inplace": [
+            [
+              -3.055,
+              -3.155,
+              -2.876
+            ],
+            [
+              -3.446,
+              -3.664,
+              -3.286
+            ]
+          ]
+        }
+      },
+      "linux_matching_producers": {
+        "timings_sha256": "678fb0b5f0807f561ce95270e00538da0ed2f6f77cccb33340d41da0f339e2d7",
+        "execution_sha256": "b12f9bfa5b1cc6bf84f69d3822aa234287da995527e80985d1318025e000549a",
+        "delta_ms": {
+          "small_section": [
+            [
+              -0.494,
+              -0.64,
+              -0.337
+            ],
+            [
+              -0.528,
+              -0.6,
+              -0.281
+            ]
+          ],
+          "small_inplace": [
+            [
+              -0.574,
+              -0.69,
+              -0.142
+            ],
+            [
+              -0.472,
+              -0.605,
+              -0.067
+            ]
+          ],
+          "large_section": [
+            [
+              -3.299,
+              -3.573,
+              -3.218
+            ],
+            [
+              -3.315,
+              -3.682,
+              -3.085
+            ]
+          ],
+          "large_inplace": [
+            [
+              -3.382,
+              -3.694,
+              -3.116
+            ],
+            [
+              -3.507,
+              -3.713,
+              -3.23
+            ]
+          ]
+        }
       }
-    }
+    },
+    "independent_runs": {
+      "linux": {
+        "sdk-comparison": {
+          "url": "https://github.com/NeverSight/NeverD/actions/runs/47171334217/job/144485206879",
+          "artifact_sha256": "ebfc0ac445f72fd9ab288611ad94c888d80538987ccd4a454f2674151a437768",
+          "timed": 6912,
+          "elf": "42aa04e2b94fc0e6fc7d0f0a00c73475766a35eaa8106ae3e7a12a996ff590ce"
+        },
+        "matched-sdk-comparison": {
+          "url": "https://github.com/NeverSight/NeverD/actions/runs/47189145095/job/144549442056",
+          "artifact_sha256": "407da2a9fbaeefa62c32746b4258c29e0097b23e7041db3d1eb39a945bccf71a",
+          "timed": 6912,
+          "elf": "b12f9bfa5b1cc6bf84f69d3822aa234287da995527e80985d1318025e000549a"
+        }
+      }
+    },
+    "linux_replication": "The two Linux VMs ran identical CLI, shared-library and LLD binaries. When retaining r25 inputs, the two small-archive contrasts changed sign in both modes. Each 95% interval describes paired phases on its own VM. The experiments used different frequencies for the executable variants; their absolute effect on these timings has not been isolated."
   }
 }

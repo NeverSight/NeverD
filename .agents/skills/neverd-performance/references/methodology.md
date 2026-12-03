@@ -291,6 +291,14 @@ Keep CPU and elapsed results for each input size and placement. A faster
 large archive can hide a regression on small inputs.
 [Linux release comparison](https://github.com/NeverSight/NeverD/actions/runs/47171334217/job/144485206879).
 
+Two Linux runs using the same executable and library hashes found opposite
+CPU changes on small retained archives in both modes. When repeating a
+process benchmark, give each release the same number of timed and warmup
+starts. Rotate separate installations, include a same-release control, and
+measure CLI and linker startup independently. Report the intervals for each
+runner so a change in sign remains visible.
+[Independent Linux run](https://github.com/NeverSight/NeverD/actions/runs/47189145095/job/144549442056).
+
 On macOS, mapping the private MIPS relink inputs saved about 2 ms of CPU
 per update with 4.9–6.7 MB glibc archives. Elapsed time increased by 6.3 ms
 in `section` and 5.3 ms in `inplace`. A sized eager read reduced elapsed
