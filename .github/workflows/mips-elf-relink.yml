@@ -1,10 +1,11 @@
-name: MIPS ELF relink
+name: MIPS ELF relink and retained relocations with the r26 candidate
 
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   micro-runtime:
@@ -12,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: 16a3a01dfb59e52ea6f9b915698c112babd00186
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,9 +89,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18}
-          - {os: macos-15, cc: clang, cxx: clang++}
-          - {os: windows-latest, cc: clang-cl, cxx: clang-cl}
+          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64, sha256: 'b6effb3867abf27f68c682f6c89dee83cac955f79485fcc601c9a09df20e8054'}
+          - {os: macos-15, cc: clang, cxx: clang++, sdk: neverd-llvm-macos-arm64, sha256: '000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2'}
+          - {os: windows-latest, cc: clang-cl, cxx: clang-cl, sdk: neverd-llvm-windows-x64, sha256: 'ba2d2421b015c8c6714f31cee3ff9a563cf27fc391814e7e188eed9cec3fda8d'}
     runs-on: ${{ matrix.os }}
     # Switching to r24 rebuilds Clang and LLVM users of DataLayout and Triple.
     # Cold Linux and macOS jobs need more than 220 minutes through r13.
@@ -102,10 +104,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: 16a3a01dfb59e52ea6f9b915698c112babd00186
           persist-credentials: false
       - id: source
         name: Identify the NeverSight LLVM fork revision
-        run: echo "llvm=$(git rev-parse HEAD:third_party/llvm-project)" >> "$GITHUB_OUTPUT"
+        run: |
+          test "$(git rev-parse HEAD)" = "16a3a01dfb59e52ea6f9b915698c112babd00186"
+          test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
+          echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/llvm-project
@@ -143,7 +149,7 @@ jobs:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: |
-          test "$(git -C toolchain-src rev-parse HEAD)" = "$(git rev-parse HEAD:third_party/llvm-project)"
+          test "$(git -C toolchain-src rev-parse HEAD)" = "57b005c9e6d71aaa757007f17d2c079dae269838"
           git -C toolchain-src remote set-url origin "$LLVM_FORK_URL"
           args=()
           if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DLLVM_USE_LINKER=lld); fi
@@ -154,13 +160,21 @@ jobs:
             -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
             -DLLVM_PARALLEL_LINK_JOBS=1 "${args[@]}"
           cmake --build build-tools --parallel 4 --target clang llc llvm-mc llvm-ar llvm-objdump llvm-readobj lld
-      - name: Build the native CLI with the published fork SDK
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47088730230
+          name: ${{ matrix.sdk }}
+          path: candidate-sdk
+      - name: Build the native CLI with the authenticated r26 fork SDK
         env:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: |
           git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
-          args=()
+          mirror=$(python -c 'from pathlib import Path; print(Path("candidate-sdk").resolve().as_uri())')
+          args=("-DNEVERD_LLVM_PREBUILT_BASE_URL=$mirror" -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
+                "-DNEVERD_LLVM_PREBUILT_SHA256=${{ matrix.sha256 }}")
           if [[ "$RUNNER_OS" == Linux ]]; then
             args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14')
           fi
@@ -174,7 +188,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
           mkdir -p products
           git rev-parse HEAD > products/neverd.txt
-          git rev-parse HEAD:third_party/llvm-project > products/llvm.txt
+          git -C toolchain-src rev-parse HEAD > products/llvm.txt
           build-tools/bin/clang$suffix --version | tee products/clang.txt
           build-tools/bin/ld.lld$suffix --version | tee products/linker.txt
           grep -F "$LLVM_FORK_URL $(cat products/llvm.txt)" products/linker.txt
@@ -364,6 +378,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: 16a3a01dfb59e52ea6f9b915698c112babd00186
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
