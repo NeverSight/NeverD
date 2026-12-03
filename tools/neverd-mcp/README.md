@@ -61,7 +61,8 @@ declaration per type run, temporaries `tB_I` numbered `tN` in the order the
 whole function first names them, so every page of it reads them alike, and
 typed accesses into byte-array globals named by address (`g_8A180`), each
 listed with its type in the header's `legend`; `exact: true` returns the
-engine's spelling.
+engine's spelling. A matching x87 export, call and refresh read as one line
+marked with the synchronized handle. Use `exact: true` for the original calls.
 
 Tool results are shaped for a model's context. They omit the worker's transport
 envelope and the presentation data the workbench maps code with (line anchors,

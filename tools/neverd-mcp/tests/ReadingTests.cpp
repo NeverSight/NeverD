@@ -138,6 +138,24 @@ MCP_TEST(TemporariesAreNumberedAcrossTheWholeFunction) {
           "a page alone keeps the engine's names");
 }
 
+MCP_TEST(X87CallTransportFoldsOnlyMatchingCompletePairs) {
+  const std::string Before =
+      "    neverd_x87_export_context((uint64_t)(ctx));\n";
+  const std::string Call = "    value = get_value();\n";
+  const std::string After =
+      "    neverd_x87_refresh_context((uint64_t)(ctx));\n";
+  const auto View = readingView(Before + Call + After);
+  require(contains(View.Text, "get_value(); /* x87 sync ctx */"), View.Text);
+  require(!contains(View.Text, "neverd_x87_") &&
+              contains(View.Legend, "export"),
+          View.Legend);
+  const auto Partial = readingView(Before + Call);
+  require(contains(Partial.Text, "neverd_x87_export_context"), Partial.Text);
+  const auto Different = readingView(
+      Before + Call + "    neverd_x87_refresh_context((uint64_t)(other));\n");
+  require(!contains(Different.Text, "x87 sync"), Different.Text);
+}
+
 MCP_TEST(TextWithoutAbbreviationsHasNoLegend) {
   const std::string Text = "int main(void) {\n    return 0;\n}\n";
   const auto View = readingView(Text);
