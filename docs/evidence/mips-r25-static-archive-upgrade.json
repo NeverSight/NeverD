@@ -1039,5 +1039,101 @@
         }
       }
     }
+  },
+  "emitted_static_relocations": {
+    "fixture": "scripts/check_mips_relink_lto.py",
+    "fixture_sha256": "c40391ac32076b8a916191737240b9d922fe92b53995fdb18177830a3839725c",
+    "source_sha256": "3d13601bf247010957e6f4428797c47e2e4a62c414443ad6b8f647c872331e51",
+    "macos_release_cli_sha256": "cd214aaf8a0bf6d9eeac6bc0ecb756f4dc4d75cf7a57a701d859eb55adbccf2d",
+    "macos_sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "target_runtime_image": "sha256:bfb7e3f976258fbdfe3cbb8aa73f6e211349f8e327306e490f2c8a6c0c1d8a6c",
+    "original_without_manifest_support": {
+      "product": "b9c996fbcf17a976f0d298af81f6b07a5354b08a",
+      "expected_byte_reproduction_refusals": 12
+    },
+    "malformed_option_refusals": 8,
+    "cohorts": {
+      "retained": {
+        "independent_links": 48,
+        "expected_refusals": 48,
+        "executions": 72,
+        "checked_calls": 216,
+        "inventory": "f4cadd832630fee242f78ba56877fd0bef445ec89c262291f549bdd504260a11",
+        "runtime": "94582f0c615560451aed4aee2ffbee5b1b9fb936cf81905bb48cfc6046ea521c",
+        "relocations": "fdcf7b41225acbc15b2185fa489ee4ef7f901a1c0afe7b870b02f23e6d2785d1"
+      },
+      "matching": {
+        "independent_links": 48,
+        "expected_refusals": 48,
+        "executions": 72,
+        "checked_calls": 216,
+        "inventory": "df06c09814becfee4d954d1bebaf1742c2531433fe6c18fc2f44ecdd1d22f255",
+        "runtime": "6ec11e5db44b31922f5562d3e52b0639b4dcd7dfaaf9503304bbe55bb9d70ecc",
+        "relocations": "fdcf7b41225acbc15b2185fa489ee4ef7f901a1c0afe7b870b02f23e6d2785d1"
+      },
+      "retained-gc": {
+        "independent_links": 48,
+        "expected_refusals": 96,
+        "executions": 72,
+        "checked_calls": 216,
+        "inventory": "f058ba6b3bda2037bbdfc374753f073f09bbda67ad2f215f93a179a4e1dba68e",
+        "runtime": "c5c0b3ca31aeb9ca084f3f245efdf955a9054faa0525d5d73b1c92407626a5ac",
+        "relocations": "961c2d269fab28f7d945c20d10ba6f02e8108e686022e86f6f3cbad8a43f3f40"
+      },
+      "default": {
+        "independent_links": 48,
+        "expected_refusals": 0,
+        "executions": 72,
+        "checked_calls": 0,
+        "inventory": "83e9f2570c0c16634cf0f6df50e55b91bbbd95ed99fbdf9ac5e9d544b2d4398e",
+        "runtime": "e9a39fbe3005d43ec0d924ef6a29e5ba0be2022b0590ab78a067e0a0c90d5982",
+        "relocations": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+      }
+    },
+    "kernel_execution": {
+      "machine": "Malta",
+      "unique_elf_files": 240,
+      "test_cases": 288,
+      "boots": 6,
+      "processes": 720,
+      "kernels": {
+        "6.12.40-4k": {
+          "be": {
+            "kernel": "6d664277bb858a98749f2b1186ae2d0cf641135ae998b05440ef4e9c7e50f286",
+            "page": 4096,
+            "serial": "8ade4388c1bb8c769d9b84d8a05dc7353f602beea0a88c81435ba1e09c278a0a"
+          },
+          "le": {
+            "kernel": "e80d1efca047f98ea7633186526b25f06ea67e12d15f01b294f7a59ac8822b72",
+            "page": 4096,
+            "serial": "ff62e0d8356551e727714f52d5f52a12e58a4cb8348af604be7b5f794e9f0dd3"
+          }
+        },
+        "4.19.249-16k": {
+          "be": {
+            "kernel": "af4848c866af674a015f041bc556395e27283d554e20502438089a312fb6ab2b",
+            "page": 16384,
+            "serial": "c4c051551d9b832c4786cd21ffd4ea7d4ed49faca5ffa85dbc8c2c40c66752c9"
+          },
+          "le": {
+            "kernel": "3c8097efb8a35cd7792f5296d410826e68bdb57fe1aa02959e7f3ca6aeb5f382",
+            "page": 16384,
+            "serial": "1d35957ed9195912645d18c8742d748e8efb7967c5fffd2993a28ed8b794e011"
+          }
+        },
+        "6.12.40-64k": {
+          "be": {
+            "kernel": "37669c08e87c74fcb529f7defc2565633422b7e5b3be1953137b92433acc832f",
+            "page": 65536,
+            "serial": "7da2c745f9c8ba3ca68002b877f35240fc7a8b9a969c8e16a98f17a4ede95162"
+          },
+          "le": {
+            "kernel": "75d9fdc71277533d37604de5cd9e6be1d6c36426acd6e1e1989276ff17aa08dc",
+            "page": 65536,
+            "serial": "cecfe4785b0ed02590cf0ca077643cf0d6761e2b81e01e39a8550a435cada916"
+          }
+        }
+      }
+    }
   }
 }

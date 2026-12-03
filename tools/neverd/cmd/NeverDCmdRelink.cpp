@@ -53,6 +53,7 @@ struct LinkManifest {
   std::optional<uint64_t> LinuxPageSize;
   bool Shared = false;
   bool GCSections = false;
+  bool EmitRelocs = false;
 };
 
 Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
@@ -127,6 +128,7 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
       !Fields.map("function", M.Function) || !Fields.map("layout", M.Layout) ||
       !Fields.mapOptional("shared", M.Shared) ||
       !Fields.mapOptional("gcSections", M.GCSections) ||
+      !Fields.mapOptional("emitRelocs", M.EmitRelocs) ||
       (!Inplace && (!Fields.map("sectionLayout", M.SectionLayout) ||
                     !Fields.map("section", M.Section))))
     return createFileError(Path, Root.getError());
@@ -882,13 +884,16 @@ Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
 
 Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
                 const std::vector<std::string> &Objects, StringRef Directory,
-                size_t WorkBytes, const LoadLayout &Original, bool GCSections) {
+                size_t WorkBytes, const LoadLayout &Original,
+                const LinkManifest &Manifest) {
   SmallVector<StringRef> Args{Driver};
   if (!Original.Runtime)
     Args.push_back("-static");
   Args.append({"-T", Layout, "-o", Output});
-  if (GCSections)
+  if (Manifest.GCSections)
     Args.push_back("--gc-sections");
+  if (Manifest.EmitRelocs)
+    Args.push_back("--emit-relocs");
   if (Original.PIE)
     Args.push_back("-pie");
   SmallVector<std::string> RuntimeOptions;
@@ -1059,7 +1064,7 @@ Error relink(StringRef Output) {
     const size_t WorkBytes = std::max(Input.getBufferSize(),
                                       SaturatingAdd(OtherBytes, SelectedBytes));
     return linkImage(Linker, Layout, Candidate, Objects, pathToUTF8(Directory),
-                     WorkBytes, Old->Layout, M->GCSections);
+                     WorkBytes, Old->Layout, *M);
   };
   if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;

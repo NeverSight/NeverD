@@ -244,6 +244,15 @@ a build replaces the input pathname while the linker runs.
 ```
 
 Paths are relative to the manifest. Supply self-contained linker scripts.
+If the original link used LLD's `--emit-relocs`, set `"emitRelocs": true`
+so both links retain the static relocation records. The default is `false`.
+This option works with `gcSections`. For fixed-address executables and
+static PIEs, the tests check three calls to the updated function against
+both their relocation records and their encoded branch destinations. The
+calls use `.rel.text` on o32 and `.rela.text` on n32 and n64. Originals
+and both updates ran on big- and little-endian Malta Linux at page sizes
+of 4, 16 and 64 KiB. [Build and execution results](evidence/mips-r25-static-archive-upgrade.json).
+
 If the original link used LLD's `--gc-sections`, add `"gcSections": true`
 to the manifest. Both links then discard unreferenced input sections and
 honor `KEEP()` in the corresponding layout. The default is `false`.

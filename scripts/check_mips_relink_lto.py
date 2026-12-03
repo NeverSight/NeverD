@@ -101,8 +101,14 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
                 "function": "calc", "layout": "base.ld", "sectionLayout": "section.ld",
                 "section": ".calc.update", "linuxPageSize": 65536}
     if args.gc_sections:
-        encode(work / "without-gc.json", manifest)
         manifest["gcSections"] = True
+    if args.emit_relocs:
+        manifest["emitRelocs"] = True
+    omissions = []
+    for field, filename in (("gcSections", "without-gc.json"), ("emitRelocs", "without-relocs.json")):
+        if field in manifest:
+            encode(work / filename, {key: value for key, value in manifest.items() if key != field})
+            omissions.append("--relink=" + filename)
     encode(work / "build.json", manifest)
     c_flags = c_target_flags(replace(profile, c_pic=True))
     archive_compiler = [archive_tools.clang, *c_flags]
@@ -124,8 +130,12 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
                 compile_bitcode([producer.clang, *c_flags], lto, source, "function.bc", work)
                 run([producer.lld, "-r", "-o", output, "function.bc"], cwd=work)
         expected, members = build_library(work, archive_compiler, lto, member, args)
-        gc = ["--gc-sections"] if args.gc_sections else []
-        shapes = (("fixed", ["-static", *gc]), ("pie", [*STATIC_PIE_LINK_FLAGS, *gc]))
+        link_flags = []
+        if args.gc_sections:
+            link_flags.append("--gc-sections")
+        if args.emit_relocs:
+            link_flags.append("--emit-relocs")
+        shapes = (("fixed", ["-static", *link_flags]), ("pie", [*STATIC_PIE_LINK_FLAGS, *link_flags]))
         if args.refresh_member:
             for shape, flags in shapes:
                 run([original_tools.lld, *flags, "-T", "base.ld", "-o", f"stale-{shape}.elf",
@@ -157,12 +167,12 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
                 hashes[mode] = digest(output)
                 if hashes[mode] != digest(direct):
                     raise ValueError(f"{profile.name}: {variant} {mode} differs from independent LLD output")
-                if args.gc_sections:
+                for omission in omissions:
                     permissions = output.stat().st_mode
-                    run([args.neverd, "patch", original, "--relink=without-gc.json", *options],
+                    run([args.neverd, "patch", original, omission, *options],
                         cwd=work, error="original objects and layout do not reproduce the input ELF")
                     if digest(output) != hashes[mode] or output.stat().st_mode != permissions:
-                        raise ValueError(f"{profile.name}: omitting gcSections changed the existing output")
+                        raise ValueError(f"{profile.name}: {omission} changed the existing output")
                 if args.refresh_member:
                     permissions = output.stat().st_mode
                     run([args.neverd, "patch", f"stale-{shape}.elf", "--relink=build.json", *options], cwd=work,
@@ -173,6 +183,38 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
     return results
 
 
+def check_call_relocations(elf, abi, mode):
+    # The three BALs emitted by startup_with_pc retain PC16 references to calc.
+    # MIPS o32 stores these in REL, and n32 and n64 store them in RELA.
+    kind = "rel" if abi == "o32" else "rela"
+    relocs = elf.get_section_by_name(f".{kind}.text")
+    if relocs is None or relocs["sh_type"] != "SHT_" + kind.upper() or relocs["sh_flags"] & 2:
+        raise ValueError(f"{abi} {mode}: missing static .{kind}.text")
+    text = elf.get_section(relocs["sh_info"])
+    symbols = elf.get_section(relocs["sh_link"])
+    if text.name != ".text" or symbols["sh_type"] != "SHT_SYMTAB":
+        raise ValueError(f"{abi} {mode}: incorrect section link in {relocs.name}")
+    data = text.data()
+    calls = set()
+    for relocation in relocs.iter_relocations():
+        symbol = symbols.get_symbol(relocation["r_info_sym"])
+        if symbol.name != "calc":
+            continue
+        section = elf.get_section(symbol["st_shndx"])
+        address = relocation["r_offset"]
+        offset = address - text["sh_addr"]
+        if (relocation["r_info_type"] != 10 or not 0 <= offset <= len(data) - 4 or
+                section.name != (".calc.update" if mode == "section" else ".text")):
+            raise ValueError(f"{abi} {mode}: invalid R_MIPS_PC16 reference to calc at {address:#x}")
+        word = int.from_bytes(data[offset:offset + 4], "little" if elf.little_endian else "big")
+        displacement = (word & 0x7fff) - (word & 0x8000)
+        if word >> 16 != 0x0411 or address + 4 + 4 * displacement != symbol["st_value"]:
+            raise ValueError(f"{abi} {mode}: branch at {address:#x} misses the recorded calc symbol")
+        calls.add(address)
+    if len(calls) != 3:
+        raise ValueError(f"{abi} {mode}: expected three relocated calls to calc, found {len(calls)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
@@ -181,6 +223,8 @@ def main():
     for command in (build, execute):
         command.add_argument("--root", type=Path, required=True)
         command.add_argument("--abis", nargs="+", choices=tuple(ABIS), default=tuple(ABIS))
+        command.add_argument("--emit-relocs", action="store_true",
+                             help="Check final links that retain static relocations")
         command.add_argument("--gc-sections", action="store_true",
                              help="Check a link that discards unreferenced sections and honors a linker-script KEEP")
     build.add_argument("--tools", type=Path, required=True)
@@ -225,10 +269,14 @@ def main():
                     variant = f"{lto}-{shape}"
                     records[profile.name][variant] = execute_profile(
                         profile, root / variant / profile.name, hashes[profile.name][variant], static_pie=shape == "pie")
-                    if args.gc_sections:
+                    if args.gc_sections or args.emit_relocs:
                         for mode in ("original", *MODES):
                             with (root / variant / profile.name / (mode + ".elf")).open("rb") as stream:
                                 elf = ELFFile(stream)
+                                if args.emit_relocs:
+                                    check_call_relocations(elf, profile.abi, mode)
+                                if not args.gc_sections:
+                                    continue
                                 kept = elf.get_section_by_name(".gc_retained")
                                 if not kept or kept.data() != b"\x56\x78" or elf.get_section_by_name(".gc_unused"):
                                     raise ValueError(f"{profile.name}: {variant} {mode} collected the wrong sections")
