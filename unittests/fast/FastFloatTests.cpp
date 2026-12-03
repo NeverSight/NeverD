@@ -435,14 +435,14 @@ TEST(FastFloat, ReadsX87ComparisonsAsComparisons) {
 TEST(FastFloat, ReadsX87ConversionsByTheRoundingTheyUse) {
   const std::string Text = x87Text();
   const std::string ToInt = functionText(Text, "x_toint");
-  expectHas(ToInt, {"local_8 = (int32_t)(long double)v1;",
+  expectHas(ToInt, {"local_8 = __indefinite_int32((long double)v1);",
                     "__neverd_x87_write_control(local_2);"});
   EXPECT_EQ(ToInt.find("roundeven"), std::string::npos) << ToInt;
   // C's control word holds where the function starts and until it writes
   // the control word: past a branch too.
   for (const char *Name : {"x_round", "x_round2"})
     expectHas(functionText(Text, Name),
-              {"(int32_t)__builtin_roundevenl((long double)v1)"});
+              {"__indefinite_int32(__builtin_roundevenl((long double)v1))"});
   // A control word the function reads for itself is the one it runs with,
   // which nothing says is C's.
   expectHas(functionText(Text, "x_getcw"),
@@ -494,7 +494,9 @@ TEST(FastFloat, ReadsX86FloatingInstructionsAsCOperations) {
   expectHas(functionText(Text, "f_max"),
             {"return xmm1_0 < xmm0_0 ? xmm0_0 : xmm1_0;"});
   expectHas(functionText(Text, "f_conv"), {"return (double)(int32_t)rdi;"});
-  expectHas(functionText(Text, "f_trunc"), {"return (int64_t)xmm0_0;"});
+  // x86 gives the least integer for a value out of range or a NaN.
+  expectHas(functionText(Text, "f_trunc"),
+            {"return __indefinite_int64(xmm0_0);"});
   // A number read from memory the image never changes is that number.
   expectHas(functionText(Text, "f_memory"), {"return xmm0_0 + 0.5;"});
   expectHas(functionText(Text, "f_inf"), {"return __builtin_inf();"});
@@ -532,8 +534,11 @@ TEST(FastFloat, ReadsRISCVFloatingInstructionsAsCOperations) {
   // fnmsub is -(a*b)+c, rounded once.
   expectHas(functionText(Text, "f_fused"),
             {"return __builtin_fma(-fa0_0, fa1_0, fa2_0);"});
-  // A conversion that rounds toward zero is C's.
-  expectHas(functionText(Text, "f_trunc"), {"return (int32_t)fa0_0;"});
+  // A conversion that rounds toward zero, which saturates and gives the
+  // greatest integer for a NaN.
+  expectHas(functionText(Text, "f_trunc"),
+            {"return __builtin_isnan(fa0_0) ? 0x7fffffff : "
+             "__saturate_int32(fa0_0);"});
   for (const char *Name : {"f_add", "f_less", "f_fused", "f_trunc"}) {
     const std::string Function = functionText(Text, Name);
     EXPECT_EQ(Function.find("__neverd_riscv_floating"), std::string::npos)
@@ -543,16 +548,16 @@ TEST(FastFloat, ReadsRISCVFloatingInstructionsAsCOperations) {
 
 // GCC's floor of a double: rounded down to an integer and back where it
 // may have a fraction, the sign kept for a negative number made zero. The
-// integer is one a double converted to, which converts back exactly
-// whatever the rounding field says.
+// conversion to the integer is read. The one back, rounding down, stays as
+// the lifter wrote it: the integer is the greatest one for a NaN or a value
+// beyond its range, which a double does not hold and which rounding down
+// converts to another number than C's conversion does.
 TEST(FastFloat, ReadsRISCVFloorAsTheFunctionsItIsMadeOf) {
   const std::string Function = functionText(riscvText(), "f_floor");
-  expectHas(Function,
-            {"if (__builtin_fabs(fa0_0) < ",
-             "fa0_0 = __builtin_copysign((double)(int64_t)__builtin_floor("
-             "fa0_0), fa0_0);"});
-  EXPECT_EQ(Function.find("__neverd_riscv_floating"), std::string::npos)
-      << Function;
+  expectHas(Function, {"if (__builtin_fabs(fa0_0) < ",
+                       "__builtin_isnan(fa0_0) ? 0x7fffffffffffffff : "
+                       "__saturate_int64(__builtin_floor(fa0_0))",
+                       "__neverd_riscv_floating(0x15a, "});
 }
 
 // An addition that rounds toward zero is no C operation; nor is one of a

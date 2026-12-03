@@ -15502,7 +15502,8 @@ heading; on RISC-V each scalar floating instruction that C's operation means
 the same as, from the form and rounding field its intrinsic carries:
 arithmetic that rounds as C's environment does, a conversion that is exact
 in any mode, one to an integer that rounds toward zero or to an integral
-value first, and a comparison; on MIPS each scalar floating instruction of
+value first, with the greatest integer for a NaN where LowIR's conversion
+gives zero, and a comparison; on MIPS each scalar floating instruction of
 COP1 and COP1X that C's operation means the same as: arithmetic and the
 square root, which round in FCSR's mode as C's do in their environment's,
 conversions between the formats and from an integer, one to an integer that
@@ -15793,6 +15794,12 @@ operation makes, or that only floating operations read, is a `float`,
 values, is of the type most of the values known to be of one type in it
 are, which needs the fewest reinterpretations: each read or write of it as
 another type is a `__builtin_bit_cast` of the bits, never a conversion. A
+conversion of a floating value to an integer toward zero is written by what
+the machine gives where C leaves the result undefined, for a value the
+integer cannot hold and for a NaN: `__saturate_int32(x)` and its kin where
+it gives the nearest integer the type holds and zero for a NaN, as LowIR's
+conversion does outside x86, and `__indefinite_int32(x)` and its kin on
+x86, which gives the least signed or the greatest unsigned integer. A
 floating register the text names is declared at the top of the body unless
 the heading takes it. What the floating result register returns is written
 as a floating number where its format is certain: a value of a floating

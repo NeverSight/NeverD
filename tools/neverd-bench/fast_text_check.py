@@ -829,7 +829,9 @@ def transform(f, names, imports, machine, import_slots, takes,
                     re.fullmatch(r"__builtin_(bit_cast|(fabs|copysign|"
                                  r"floor|ceil|round|roundeven|trunc|sqrt|fma|"
                                  r"fmin|fmax|inf|nan)[fl]?|isnan)", clean) or \
-                    re.fullmatch(r"__float_(min|max)(32|64)", clean):
+                    re.fullmatch(r"__float_(min|max)(32|64)", clean) or \
+                    re.fullmatch(r"__(saturate|indefinite)_u?int(8|16|32|64)",
+                                 clean):
                 # The compiler's own functions, and those of the prelude.
                 pass
             elif tok == "__stack_chk_fail":
@@ -1063,6 +1065,49 @@ static inline float float_of_(uint64_t b) {
 #define float_argument_(b)                                                     \
   (FLOAT_BOX_ && ((b) & FLOAT_BOX_) != FLOAT_BOX_ ? __builtin_nanf("")         \
                                                   : float_of_(b))
+/* A floating value converted to an integer toward zero. C leaves a value
+   the type cannot hold, and a NaN, undefined; the machine does not.
+   Saturating, as every architecture but x86 converts: the nearest integer
+   the type holds, and zero for a NaN. Indefinite, as x86 converts: the
+   least signed or the greatest unsigned integer for every value whose
+   integer part the type cannot hold. Bounds are long double so that those
+   of 64 bits compare exactly. */
+#define SATURATE_(T, lo, hi, x)                                                \
+  (__extension__({                                                             \
+    __typeof__(x) v_ = (x);                                                    \
+    v_ != v_ ? (T)0 : v_ <= (lo) ? (T)(lo) : v_ >= (hi) ? (T)(hi) : (T)v_;    \
+  }))
+#define INDEFINITE_(T, below, above, bad, x)                                   \
+  (__extension__({                                                             \
+    __typeof__(x) v_ = (x);                                                    \
+    v_ > (below) && v_ < (above) ? (T)v_ : (T)(bad);                           \
+  }))
+#define __saturate_int8(x) SATURATE_(int8_t, -128.0L, 127.0L, x)
+#define __saturate_int16(x) SATURATE_(int16_t, -32768.0L, 32767.0L, x)
+#define __saturate_int32(x)                                                    \
+  SATURATE_(int32_t, -2147483648.0L, 2147483647.0L, x)
+#define __saturate_int64(x)                                                    \
+  SATURATE_(int64_t, -9223372036854775808.0L, 9223372036854775807.0L, x)
+#define __saturate_uint8(x) SATURATE_(uint8_t, 0.0L, 255.0L, x)
+#define __saturate_uint16(x) SATURATE_(uint16_t, 0.0L, 65535.0L, x)
+#define __saturate_uint32(x) SATURATE_(uint32_t, 0.0L, 4294967295.0L, x)
+#define __saturate_uint64(x)                                                   \
+  SATURATE_(uint64_t, 0.0L, 18446744073709551615.0L, x)
+#define __indefinite_int8(x) INDEFINITE_(int8_t, -129.0L, 128.0L, INT8_MIN, x)
+#define __indefinite_int16(x)                                                  \
+  INDEFINITE_(int16_t, -32769.0L, 32768.0L, INT16_MIN, x)
+#define __indefinite_int32(x)                                                  \
+  INDEFINITE_(int32_t, -2147483649.0L, 2147483648.0L, INT32_MIN, x)
+#define __indefinite_int64(x)                                                  \
+  INDEFINITE_(int64_t, -9223372036854775809.0L, 9223372036854775808.0L,      \
+              INT64_MIN, x)
+#define __indefinite_uint8(x) INDEFINITE_(uint8_t, -1.0L, 256.0L, UINT8_MAX, x)
+#define __indefinite_uint16(x)                                                 \
+  INDEFINITE_(uint16_t, -1.0L, 65536.0L, UINT16_MAX, x)
+#define __indefinite_uint32(x)                                                 \
+  INDEFINITE_(uint32_t, -1.0L, 4294967296.0L, UINT32_MAX, x)
+#define __indefinite_uint64(x)                                                 \
+  INDEFINITE_(uint64_t, -1.0L, 18446744073709551616.0L, UINT64_MAX, x)
 #ifndef __clang__
 #define __builtin_bit_cast(T, x)                                               \
   (__extension__({                                                             \

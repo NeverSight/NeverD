@@ -37,6 +37,8 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/RISCV/RISCVFloating.h"
 
+#include "llvm/Support/MathExtras.h"
+
 #include <optional>
 
 using namespace neverd;
@@ -181,10 +183,17 @@ IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,
     default:
       return Meaning;
     }
-    return Is(Values.operation(signedInteger(Form->Result)
-                                   ? NdOp::FLOAT_FLOAT2INT
-                                   : NdOp::FLOAT_FLOAT2UINT,
-                               Bytes, Integral));
+    // LowIR's conversion saturates and gives zero for a NaN; RISC-V gives
+    // the greatest integer the type holds for a NaN.
+    const bool Signed = signedInteger(Form->Result);
+    const Value Converted = Values.operation(Signed ? NdOp::FLOAT_FLOAT2INT
+                                                    : NdOp::FLOAT_FLOAT2UINT,
+                                             Bytes, Integral);
+    const uint64_t Greatest =
+        llvm::maskTrailingOnes<uint64_t>(8 * Bytes - (Signed ? 1 : 0));
+    return Is(Values.operation(NdOp::SELECT, Bytes,
+                               Values.operation(NdOp::FLOAT_ISNAN, 1, A),
+                               Values.constant(Greatest, Bytes), Converted));
   }
   case FPOperation::FromW:
   case FPOperation::FromWU:

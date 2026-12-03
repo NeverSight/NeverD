@@ -16260,9 +16260,11 @@ own; and a call whose caller releases the word it pushed for it right
 after, read as leaving its arguments.
 `FastFloatTests.cpp` covers floating code on small images of five
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
-multiply-add and a conversion that rounds toward zero read as C's
-operations; GCC's floor of a double read as `__builtin_copysign` of the
-integer it rounds down to converted back; an addition that rounds toward
+multiply-add read as C's operations, and a conversion that rounds toward
+zero read as a saturating one with the greatest integer for a NaN; GCC's
+floor of a double with its conversion to the integer read and the one back,
+rounding down, kept, since the integer may be one a double does not hold;
+an addition that rounds toward
 zero, and one in a function that reads the flags, kept as intrinsics; two
 floating comparisons combined by integer operations written with `&&` and
 `!`; and an unsigned comparison with one or with zero written as a test of
@@ -16285,7 +16287,7 @@ call nothing is known of, by what follows it in its block and past it,
 where a path ends at the next call; comparisons read through the status
 word by SAHF and by a mask, and through FUCOMIP; FISTP rounding to the
 nearest even, past a branch too, and toward zero after GCC's OR of the
-control word's high byte; a control word the function reads itself kept,
+control word's high byte, each written as x86's indefinite conversion; a control word the function reads itself kept,
 and a wait kept where it sets one; and the functions left out where a
 register the stack does not hold is read, where paths meet or returns
 leave with different counts, where the function leaves with two values or

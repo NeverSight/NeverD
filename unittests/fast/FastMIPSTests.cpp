@@ -489,11 +489,12 @@ TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
   Has("unknown", "(uint64_t)(uint32_t)u1 << 32 | (uint32_t)a0;");
   // Code of the 2008 NaN encoding saturates, as LowIR's conversions do.
   const std::string NaN2008 = decompileFloating(llvm::ELF::EF_MIPS_NAN2008);
-  EXPECT_NE(functionText(NaN2008, "whole").find("return (int32_t)w12_0;"),
-            std::string::npos)
+  EXPECT_NE(
+      functionText(NaN2008, "whole").find("return __saturate_int32(w12_0);"),
+      std::string::npos)
       << NaN2008;
   EXPECT_NE(functionText(NaN2008, "rounded")
-                .find("return (int64_t)__builtin_roundeven(w12_0);"),
+                .find("return __saturate_int64(__builtin_roundeven(w12_0));"),
             std::string::npos)
       << NaN2008;
 }
@@ -535,8 +536,9 @@ TEST(FastMIPS, ReadsRelease6MultiplyAddsFusedAndKeepsItsComparisons) {
                                                        {0x40102c, "whole6"}});
   EXPECT_NE(Text.find("4 functions, 0 left out"), std::string::npos) << Text;
   // Release 6 code uses the 2008 NaN encoding.
-  EXPECT_NE(functionText(Text, "whole6").find("return (int32_t)w12_0;"),
-            std::string::npos)
+  EXPECT_NE(
+      functionText(Text, "whole6").find("return __saturate_int32(w12_0);"),
+      std::string::npos)
       << Text;
   EXPECT_NE(functionText(Text, "fused6")
                 .find("return __builtin_fma(w12_0, w13_0, w14_0);"),

@@ -14,6 +14,7 @@
 #include "FastImageBytes.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/ir/FloatConversion.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/loader/BinaryImage.h"
@@ -1009,20 +1010,27 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   case NdOp::FLOAT_TRUNC:
   case NdOp::FLOAT_FLOAT2INT:
   case NdOp::FLOAT_FLOAT2UINT: {
-    // The integer part, as C converts a floating number to an integer.
+    // The integer part. C leaves a value the integer type cannot hold, and
+    // a NaN, undefined; the machine gives a result for each: x86 the value
+    // it calls indefinite, the least signed integer or the greatest
+    // unsigned one, and every other architecture the nearest integer the
+    // type holds, and zero for a NaN. The text names which.
     const unsigned SizeA = Values.node(N.A).Size;
     if (!isFloatFormat(SizeA) || N.Size > 8)
       break;
     const bool Signed = N.Opcode != NdOp::FLOAT_FLOAT2UINT;
-    const bool Wrapped = Open(PrecUnary);
+    Out->append(fpToIntegerPolicy(Image.Arch) == FPToIntegerPolicy::Saturate
+                    ? "__saturate_"
+                    : "__indefinite_");
+    Out->append(Signed ? "int" : "uint");
+    decimal(8 * N.Size);
     Out->push_back('(');
-    type(N.Size, Signed);
+    floatValue(N.A, PrecLowest, SizeA);
     Out->push_back(')');
-    floatValue(N.A, PrecUnary, SizeA);
-    Shown T = typed(N.Size, PrecUnary);
+    Shown T = typed(N.Size, PrecPrimary);
     T.Signed = Signed || N.Size <= 2;
     T.Ext = Signed ? Extension::Sign : Extension::Zero;
-    return Close(Wrapped, PrecUnary, T);
+    return T;
   }
   case NdOp::BOOL_AND:
   case NdOp::BOOL_OR: {
