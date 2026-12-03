@@ -652,6 +652,18 @@ TEST(ResumableTrapBoundary, LongOwnedNopsRetainRealContinuation) {
   }
 }
 
+TEST(ResumableTrapBoundary, LocalRVAsAloneDoNotProveADataTable) {
+  auto Image = image();
+  auto &Text = Image.Segments.front();
+  Text.Data.assign(13, 0x90);
+  Text.Data.insert(Text.Data.end(), {0xcc, 0x66, 0x90, 6, 0, 0, 0, 4, 0, 0, 0});
+  Text.Size = Text.FileSz = Text.Data.size();
+  Image.KnownCodeRanges = {{Entry, Entry + Text.Size}};
+  auto Function = build(Image);
+  EXPECT_FALSE(Function.hasCompleteLiftCoverage());
+  EXPECT_EQ(Function.DecodeFailureAddresses, (std::vector<va_t>{Entry + 16}));
+}
+
 TEST(ResumableTrapBoundary, LongOwnedNopsDoNotHideMalformedContinuation) {
   for (unsigned Count : {1u, 65u, 256u})
     for (bool Missing : {false, true}) {
