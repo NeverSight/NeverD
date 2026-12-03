@@ -4192,10 +4192,10 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
 
   // Remove the trailing goto of \p L.  A goto that itself carries an entered
   // label leaves an empty block behind so that label still exists.
-  auto popGoto = [&](std::vector<HighStmt> &L) {
+  auto popGoto = [&](std::vector<HighStmt> &L, size_t Begin = 0) {
     HighStmt &G = L.back();
     if (G.Addr != 0 && G.Addr != InvalidVA && usesOf(G.Addr) != 0 &&
-        (L.size() == 1 || L[L.size() - 2].Addr != G.Addr)) {
+        (L.size() - Begin == 1 || L[L.size() - 2].Addr != G.Addr)) {
       HighStmt Anchor;
       Anchor.Kind = StmtKind::Block;
       Anchor.Addr = G.Addr;
@@ -5577,10 +5577,15 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
   // statement that runs next after that construct is a fall-through.
   // T6: `if (c) { ...; goto F; } rest...` where F follows the whole list
   // becomes `if (c) { ... } else { rest... }`: the rest flows to F as well.
-  std::function<void(std::vector<HighStmt> &, va_t)> DropFallthrough =
-      [&](std::vector<HighStmt> &L, va_t Follow) {
+  // Visit a prospective arm in its original buffer. Once its own nested
+  // arms have been formed, only the statements that belong directly to it
+  // need moving. Eagerly moving each remaining suffix retains a full-sized
+  // buffer at every enclosing if in a chain.
+  std::function<void(std::vector<HighStmt> &, va_t, size_t)> DropFallthrough =
+      [&](std::vector<HighStmt> &L, va_t Follow, size_t Begin) {
+        size_t End = L.size();
         if (Follow != 0 && Follow != InvalidVA)
-          for (size_t I = 0; I + 1 < L.size(); ++I)
+          for (size_t I = Begin; I + 1 < End; ++I)
             if (L[I].Kind == StmtKind::If && L[I].Cond &&
                 L[I].ElseBody.empty() && !L[I].Body.empty() &&
                 EndsInJumpTo(L[I].Body, Follow, false)) {
@@ -5588,38 +5593,36 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
               popGoto(L[I].Body);
               --Uses[Follow];
               L[I].Kind = StmtKind::IfElse;
-              L[I].ElseBody.assign(std::make_move_iterator(L.begin() + I + 1),
-                                   std::make_move_iterator(L.end()));
-              L.erase(L.begin() + I + 1, L.end());
+              End = I + 1;
               if (L[I].Body.empty()) {
                 // `if (c) goto F; rest...`  ->  `if (!c) { rest... }`.
                 L[I].Kind = StmtKind::If;
                 L[I].Cond = HighExpr::makeUnary(NdOp::BOOL_NOT, L[I].Cond);
-                L[I].Body = std::move(L[I].ElseBody);
-                L[I].ElseBody.clear();
               }
               Changed = true;
               break;
             }
-        if (!L.empty() && L.back().Kind == StmtKind::Goto && Follow != 0 &&
-            Follow != InvalidVA && L.back().GotoTarget == Follow) {
+        if (End == L.size() && Begin < End && L.back().Kind == StmtKind::Goto &&
+            Follow != 0 && Follow != InvalidVA &&
+            L.back().GotoTarget == Follow) {
           --Uses[Follow];
-          popGoto(L);
+          popGoto(L, Begin);
+          End = L.size();
           Changed = true;
         }
-        for (size_t I = 0; I < L.size(); ++I) {
+        for (size_t I = Begin; I < End; ++I) {
           // The next statement starts a label only when it begins its
           // address group; otherwise a goto to that address lands earlier.
           va_t Next = Follow;
-          if (I + 1 < L.size())
+          if (I + 1 < End)
             Next = L[I + 1].Addr != L[I].Addr ? L[I + 1].Addr : InvalidVA;
           HighStmt &S = L[I];
           switch (S.Kind) {
           case StmtKind::If:
           case StmtKind::IfElse:
           case StmtKind::Block:
-            DropFallthrough(S.Body, Next);
-            DropFallthrough(S.ElseBody, Next);
+            DropFallthrough(S.Body, Next, 0);
+            DropFallthrough(S.ElseBody, Next, 0);
             break;
           case StmtKind::SEHTry: {
             // A __try body or __except handler that ends continues after the
@@ -5632,24 +5635,32 @@ bool reduceSingleUseGotos(std::vector<HighStmt> &Body, bool SpliceRegions,
                               return Clause.Kind == HighEHClauseKind::SEHExcept;
                             });
             const va_t After = ExceptOnly ? Next : InvalidVA;
-            DropFallthrough(S.Body, After);
+            DropFallthrough(S.Body, After, 0);
             for (auto &ClauseBody : S.EHClauseBodies)
-              DropFallthrough(ClauseBody, After);
+              DropFallthrough(ClauseBody, After, 0);
             break;
           }
           default:
-            DropFallthrough(S.Body, InvalidVA);
-            DropFallthrough(S.ElseBody, InvalidVA);
+            DropFallthrough(S.Body, InvalidVA, 0);
+            DropFallthrough(S.ElseBody, InvalidVA, 0);
             for (auto &C : S.Cases)
-              DropFallthrough(C.Body, InvalidVA);
-            DropFallthrough(S.DefaultBody, InvalidVA);
+              DropFallthrough(C.Body, InvalidVA, 0);
+            DropFallthrough(S.DefaultBody, InvalidVA, 0);
             for (auto &ClauseBody : S.EHClauseBodies)
-              DropFallthrough(ClauseBody, InvalidVA);
+              DropFallthrough(ClauseBody, InvalidVA, 0);
             break;
           }
         }
+        if (End < L.size()) {
+          DropFallthrough(L, Follow, End);
+          HighStmt &If = L[End - 1];
+          auto &Arm = If.Kind == StmtKind::If ? If.Body : If.ElseBody;
+          Arm.assign(std::make_move_iterator(L.begin() + End),
+                     std::make_move_iterator(L.end()));
+          L.erase(L.begin() + End, L.end());
+        }
       };
-  DropFallthrough(Body, InvalidVA);
+  DropFallthrough(Body, InvalidVA, 0);
   return Changed;
 }
 
