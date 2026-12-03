@@ -389,8 +389,9 @@ NEVERD_API int neverd_call_summaries_held(neverd_session_t Sess);
 NEVERD_API const char *neverd_decompile(neverd_session_t Sess,
                                         neverd_va_t FuncEntry);
 
-/// C for inspecting the loaded image. Mapped data of unknown extent retains
-/// its original address. Free with neverd_free_string.
+/// C for inspecting the loaded image. In a linked image, mapped data of
+/// unknown extent can retain its original virtual address. Free with
+/// neverd_free_string.
 NEVERD_API const char *neverd_decompile_image_view(neverd_session_t Sess,
                                                    neverd_va_t FuncEntry);
 

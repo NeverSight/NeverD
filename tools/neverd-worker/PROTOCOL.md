@@ -1206,8 +1206,9 @@ address checks the name against of the image's symbols (`neverd_names_prepare`).
 declaration hiding no prototype keeps the documents that did not read it, as the
 owner does.
 
-The single-function C reading view can reference data in the loaded image by
-its original virtual address when the full storage extent is unknown. The
+The single-function C reading view can reference data in a linked image by
+its original virtual address when the full storage extent is unknown. Overlapping
+accesses retain the same address. Relocatable objects have no linked address. The
 standalone C emitter still requires backing for an escaped object's full extent.
 
 Source pages with edit metadata carry `code_names`, half-open UTF-8 spans in

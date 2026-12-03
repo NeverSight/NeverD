@@ -11423,6 +11423,40 @@ TEST_F(SessionCAPITest,
   }
 }
 
+TEST_F(SessionCAPITest, ImageViewKeepsUnknownStorageOutOfStandaloneC) {
+  // lea rax, [rip + data]; ret. No symbol bounds the writable object.
+  std::string Code("\x48\x8d\x05", 3);
+  const uint32_t Delta = DataELFData - (DataELFEntry + 7);
+  for (unsigned I = 0; I < 4; ++I)
+    Code += static_cast<char>(Delta >> (8 * I));
+  Code += '\xc3';
+  const auto Path =
+      write("image-view.elf",
+            makeDataELF(
+                std::string(neverd::limits::kMaxSingleGlobalEmbedLen + 1, '\0'),
+                Code, /*Writable=*/true));
+  for (bool ViewFirst : {false, true}) {
+    ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+    ASSERT_EQ(neverd_rename_addr(Session, DataELFData, "large_object"), 0);
+    const auto CheckStandalone = [&] {
+      EXPECT_TRUE(takeString(neverd_decompile(Session, DataELFEntry)).empty());
+      EXPECT_NE(takeString(neverd_last_error(Session)).find("storage extent"),
+                std::string::npos);
+    };
+    if (!ViewFirst)
+      CheckStandalone();
+    const auto View =
+        takeString(neverd_decompile_image_view(Session, DataELFEntry));
+    ASSERT_NE(View.find("#define large_object"), std::string::npos) << View;
+    auto Page =
+        takeView(neverd_ir_view_json(Session, DataELFEntry, "c", 0, 2048));
+    EXPECT_EQ(Page.getString("text"), View);
+    CheckStandalone();
+    EXPECT_EQ(takeString(neverd_decompile_image_view(Session, DataELFEntry)),
+              View);
+  }
+}
+
 TEST_F(SessionCAPITest, CSourcePagesRetainCanonicalReturnAnchors) {
   for (bool AArch64 : {false, true}) {
     const uint64_t Base = AArch64 ? 0xffff800000400000ULL : 0x400000;
@@ -11435,7 +11469,7 @@ TEST_F(SessionCAPITest, CSourcePagesRetainCanonicalReturnAnchors) {
       const auto Original =
           takeString(std::strcmp(Stage, "llvmc") == 0
                          ? neverd_decompile_llvm(Session, Entry)
-                         : neverd_decompile(Session, Entry));
+                         : neverd_decompile_image_view(Session, Entry));
       ASSERT_FALSE(Original.empty());
       std::string Text;
       size_t Offset = 0, Mapped = 0;
@@ -11495,7 +11529,7 @@ TEST_F(SessionCAPITest, CSourcePagePublishesSpanOccurrencesOnTheOpeningLine) {
       << takeString(neverd_last_error(Session));
   auto &State = *neverd::sdk::toSession(Session);
   auto *Kept = State.findFunctionSource(
-      Entry, neverd::sdk::Session::SourceRoute::PlainC);
+      Entry, neverd::sdk::Session::SourceRoute::ImageViewC);
   ASSERT_NE(Kept, nullptr);
   ASSERT_TRUE(Kept->Map);
   const neverd::LowFunc *Low = State.findLowFunc(Entry);
@@ -11541,8 +11575,8 @@ TEST_F(SessionCAPITest, CSourcePagePublishesSpanOccurrencesOnTheOpeningLine) {
   // Replace the synthetic emission through its owner, which invalidates the
   // physical rows and serialized metadata cached by the first page above.
   const auto Map = *Kept->Map;
-  State.rememberFunctionSource(Entry, neverd::sdk::Session::SourceRoute::PlainC,
-                               Text, &Map);
+  State.rememberFunctionSource(
+      Entry, neverd::sdk::Session::SourceRoute::ImageViewC, Text, &Map);
   ASSERT_FALSE(Kept->View);
 
   const std::string Owned =
@@ -11599,8 +11633,8 @@ TEST_F(SessionCAPITest, CSourcePagePublishesSpanOccurrencesOnTheOpeningLine) {
   ASSERT_NE(Inner, Occurrences.end());
   auto NestedMap = *Kept->Map;
   NestedMap.Anchors.push_back({Entry, {InnerBegin, InnerEnd}, {*Inner}});
-  State.rememberFunctionSource(Entry, neverd::sdk::Session::SourceRoute::PlainC,
-                               Text, &NestedMap);
+  State.rememberFunctionSource(
+      Entry, neverd::sdk::Session::SourceRoute::ImageViewC, Text, &NestedMap);
   auto Nested = takeView(neverd_ir_view_json(Session, Entry, "c", 0, 2048));
   const auto *NestedRows = Nested.getArray("rows");
   ASSERT_NE(NestedRows, nullptr);
@@ -13752,14 +13786,14 @@ TEST_F(SessionCAPITest, SourcePagesReadTheFunctionsKeptEmission) {
   auto &State = *neverd::sdk::toSession(Session);
   using Route = neverd::sdk::Session::SourceRoute;
   const auto Decompile = [&](bool HighC) {
-    return takeString(HighC ? neverd_decompile(Session, Entry)
+    return takeString(HighC ? neverd_decompile_image_view(Session, Entry)
                             : neverd_decompile_llvm(Session, Entry));
   };
   std::string HighCText;
   for (const bool HighC : {true, false}) {
     const char *Stage = HighC ? "c" : "llvmc";
     SCOPED_TRACE(Stage);
-    const Route Kind = HighC ? Route::PlainC : Route::LLVMC;
+    const Route Kind = HighC ? Route::ImageViewC : Route::LLVMC;
     const std::string Original = Decompile(HighC);
     ASSERT_FALSE(Original.empty()) << takeString(neverd_last_error(Session));
     if (HighC)

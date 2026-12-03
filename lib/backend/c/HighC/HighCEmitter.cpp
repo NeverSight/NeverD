@@ -4264,13 +4264,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   std::vector<va_t> Values;
   HighExprSet ValueExpressions, SeenAddresses, SeenValues;
   const HighFunc *ValueFunction = nullptr;
-  // An escaping address needs backing for every byte its object owns. A
-  // missing or over-limit extent cannot fall back to a guessed scalar. This
-  // scan serves the whole unit, so the function refuses when it renders.
+  // An escaping pointer needs its full object. A linked image view can refer
+  // to the original storage. Other routes report an unknown extent when the
+  // function that exposes the pointer is rendered.
   const auto NoteEscapingStorage = [&](va_t Addr) {
     if (NoteWhole(Addr, nullptr, false))
       return;
-    if (Opts.AllowMappedImageReferences && isImageDataAddress(Addr)) {
+    if (Opts.AllowMappedImageReferences && !Opts.Image->IsRelocatable &&
+        isImageDataAddress(Addr)) {
       noteImageAddress(Addr);
       ImageObjects[Addr].UsesOriginalAddress = true;
     } else {
@@ -4649,6 +4650,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   va_t GroupBase = 0, GroupEnd = 0;
   unsigned GroupCount = 0;
   bool NeedsBacking = false;
+  bool GroupUsesOriginalAddress = false;
   // A backing that starts at a named object takes its name; the object is
   // only ever printed through the backing.  One that holds word-aligned
   // relocated pointer slots is words, so each slot can hold an address.
@@ -4666,8 +4668,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
                   makeSyntheticGlobalName(GroupBase) + "_bytes", "g"),
         {},
         {}};
-    for (auto Slot = NextSlot(GroupBase); Slot && *Slot < GroupEnd;
-         Slot = SlotAfter(*Slot)) {
+    // Every overlapping access must use the same bytes as an escaped
+    // pointer. An authenticated slot retains its external storage contract.
+    Backing.UsesOriginalAddress =
+        GroupUsesOriginalAddress && !Opts.Image->hasMachOAuthenticatedPointerIn(
+                                        GroupBase, GroupEnd - GroupBase);
+    for (auto Slot = Backing.UsesOriginalAddress ? std::nullopt
+                                                 : NextSlot(GroupBase);
+         Slot && *Slot < GroupEnd; Slot = SlotAfter(*Slot)) {
       if ((*Slot - GroupBase) % PointerBytes ||
           *Slot + PointerBytes > GroupEnd) {
         Backing.PointerSlots.clear();
@@ -4704,7 +4712,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
             " is less aligned in C than in the image");
       Backing.Align = std::max(Backing.Align, Align);
     }
-    Backing.Pad = GroupBase % Backing.Align;
+    Backing.Pad = Backing.UsesOriginalAddress ? 0 : GroupBase % Backing.Align;
     // A C library header's object is the header's, and the reads of its
     // members within it: its bytes are its address's, as aligned as the
     // header declares it.
@@ -4742,12 +4750,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       GroupCount = 0;
       GroupEnd = 0;
       NeedsBacking = false;
+      GroupUsesOriginalAddress = false;
     }
     if (!GroupCount)
       GroupBase = Addr;
     else
       NeedsBacking = true;
     GroupEnd = std::max(GroupEnd, End);
+    GroupUsesOriginalAddress |= Obj.UsesOriginalAddress;
     ++GroupCount;
     // An object less aligned in the image than an access there requires
     // keeps that residue in bytes padded to the alignment: the access
@@ -4861,6 +4871,12 @@ void HighCWriter::writeImageObjects() {
   for (const ImageBacking &Backing : ImageBackings) {
     if (!Backing.Words.empty() || Backing.Header || Backing.External)
       continue;
+    if (Backing.UsesOriginalAddress) {
+      OS << "#define " << Backing.Name << " ((unsigned char *)(uintptr_t)0x"
+         << llvm::utohexstr(Backing.Base)
+         << "ULL) /* original image, unknown extent */\n";
+      continue;
+    }
     if (Opts.EmitComments)
       OS << "/* neverd.image: 0x" << llvm::utohexstr(Backing.Base) << " .. 0x"
          << llvm::utohexstr(Backing.End) << backingReadable(Backing) << " */\n";
@@ -4903,15 +4919,6 @@ void HighCWriter::writeImageObjects() {
     // An object a C library header declares is the header's.
     if (imageBackingAddress(Addr) || !Obj.Header.empty())
       continue;
-    if (Obj.UsesOriginalAddress) {
-      // Direct accesses retain their observed type without defining a short
-      // replacement for the original storage.
-      const auto Access = Obj.WeakType ? NdType::makeInt(1, false) : Obj.Type;
-      OS << "#define " << Obj.Name << " (*(" << typeToC(NdType::makePtr(Access))
-         << ")(uintptr_t)0x" << llvm::utohexstr(Addr)
-         << "ULL) /* original image, unknown extent */\n";
-      continue;
-    }
     if (const auto Copy = CopiedObjects.find(Addr);
         Copy != CopiedObjects.end()) {
       OS << "extern " << declarationToC(Obj.Type, Obj.Name);
@@ -4929,6 +4936,15 @@ void HighCWriter::writeImageObjects() {
     if (Opts.Image->hasMachOAuthenticatedPointerIn(Addr, ObjectBytes)) {
       OS << "extern " << declarationToC(Obj.Type, Obj.Name) << ";"
          << kArm64eAuthenticatedStorageComment << "\n";
+      continue;
+    }
+    if (Obj.UsesOriginalAddress) {
+      // Direct accesses retain their observed type without defining a short
+      // replacement for the original storage.
+      const auto Access = Obj.WeakType ? NdType::makeInt(1, false) : Obj.Type;
+      OS << "#define " << Obj.Name << " (*(" << typeToC(NdType::makePtr(Access))
+         << ")(uintptr_t)0x" << llvm::utohexstr(Addr)
+         << "ULL) /* original image, unknown extent */\n";
       continue;
     }
     if (!Obj.String && !Obj.PointsTo && relocatedSlotInitializer(Addr, Obj)) {

@@ -1721,6 +1721,83 @@ TEST(PipelineOutcome, HighCRefusesOnlyTheFunctionKeepingAnUnbackedAddress) {
       << Preview;
 }
 
+TEST(PipelineOutcome, HighCImageViewPreservesStorageIdentityAcrossAliases) {
+  constexpr va_t Address = 0x180000;
+  const std::map<va_t, std::string> Names = {{Address, "shared_data"}};
+  for (Arch Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64,
+                            Arch::MIPS32, Arch::MIPS64EL}) {
+    for (BinaryFormat Format :
+         {BinaryFormat::ELF, BinaryFormat::COFF, BinaryFormat::MachO}) {
+      if (isMIPS(Architecture) && Format != BinaryFormat::ELF)
+        continue;
+      SCOPED_TRACE(testing::Message()
+                   << int(Architecture) << "/" << int(Format));
+      BinaryImage Image;
+      Image.Arch = Architecture;
+      Image.Format = Format;
+      const auto Width = getTargetRegInfo(Architecture).PointerSize;
+      Image.Bits = Width == 4 ? Bitness::Bits32 : Bitness::Bits64;
+      Segment Data;
+      Data.VA = Address;
+      Data.Size = Data.FileSz = limits::kMaxSingleGlobalEmbedLen + 1;
+      Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      Data.Data.resize(Data.Size);
+      Image.Segments.push_back(std::move(Data));
+      HighFunc Function =
+          convertedIdentity(sourceFunction(0x1200, "write_alias"));
+      HighStmt Return;
+      Return.Kind = StmtKind::Return;
+      Return.RetVal = HighExpr::makeConst(
+          Address, Width, ConstantAddressProvenance::DataAddress);
+      Function.ReturnType = NdType::makeInt(Width, false);
+      HighStmt Store;
+      Store.Kind = StmtKind::Store;
+      Store.StoreAddr = Return.RetVal;
+      Store.StoreVal = HighExpr::makeConst(17, 4);
+      HighStmt Inner = Store;
+      Inner.StoreAddr = HighExpr::makeConst(
+          Address + 1, Width, ConstantAddressProvenance::DataAddress);
+      Inner.StoreVal = HighExpr::makeConst(23, 1);
+      Function.Body = {Store, Inner, Return};
+      CEmitterOptions Options;
+      Options.TheArch = Architecture;
+      Options.Format = Format;
+      Options.Image = &Image;
+      Options.UserNames = &Names;
+      Options.AllowMappedImageReferences = true;
+      const auto Emit = [&] {
+        std::string Text;
+        llvm::raw_string_ostream OS(Text);
+        HighCEmitter().emit({Function}, OS, Options);
+        return Text;
+      };
+      const std::string View = Emit();
+      EXPECT_NE(View.find("#define shared_data"), std::string::npos) << View;
+      EXPECT_NE(View.find("(uintptr_t)0x180000ULL"), std::string::npos) << View;
+      EXPECT_EQ(View.find("unsigned char shared_data["), std::string::npos)
+          << View;
+      if (Architecture == Arch::AArch64 && Format == BinaryFormat::MachO) {
+        Image.MachOAuthenticatedPointers[Address] = {};
+        const std::string Signed = Emit();
+        EXPECT_NE(Signed.find("extern unsigned char shared_data["),
+                  std::string::npos)
+            << Signed;
+        EXPECT_EQ(Signed.find("(uintptr_t)0x180000ULL"), std::string::npos);
+        Function.Body = {Return};
+        const auto SignedSlot = Emit();
+        EXPECT_NE(SignedSlot.find("dyld-authenticated storage"),
+                  std::string::npos)
+            << SignedSlot;
+        EXPECT_EQ(SignedSlot.find("#define shared_data"), std::string::npos);
+        Function.Body = {Store, Inner, Return};
+        Image.MachOAuthenticatedPointers.clear();
+      }
+      Image.IsRelocatable = true;
+      EXPECT_THROW(Emit(), std::invalid_argument);
+    }
+  }
+}
+
 TEST(PipelineOutcome, HighIRWorkerFailuresAreContainedAfterJoining) {
   ScopedThreadCount Threads(2);
   PipelineResult Result;

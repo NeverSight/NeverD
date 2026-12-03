@@ -34,6 +34,7 @@
           "neverd_decompile_all",
           "neverd_decompile_all_ex",
           "neverd_decompile_functions",
+          "neverd_decompile_image_view",
           "neverd_decompile_llvm",
           "neverd_decompile_llvm_ex",
           "neverd_decompile_precall_v6",

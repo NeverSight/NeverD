@@ -204,7 +204,7 @@ TEST_F(SessionFunctionDiscovery, SourcePagesBoundThePageNotTheFunction) {
       takeString(neverd_ir_view_json(Session, Entry, "c", 0, 2048)).empty());
   auto &State = *neverd::sdk::toSession(Session);
   auto *Kept = State.findFunctionSource(
-      Entry, neverd::sdk::Session::SourceRoute::PlainC);
+      Entry, neverd::sdk::Session::SourceRoute::ImageViewC);
   ASSERT_NE(Kept, nullptr);
   ASSERT_TRUE(Kept->Map);
   ASSERT_FALSE(Kept->Map->Anchors.empty());

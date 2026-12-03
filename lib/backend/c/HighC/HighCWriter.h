@@ -2086,6 +2086,8 @@ public:
     /// The bytes are the image's own PE headers, the linker's `__ImageBase`
     /// (addImageBaseBacking): the unit declares them and defines none.
     bool External = false;
+    /// A view addresses the group's bytes in the linked image.
+    bool UsesOriginalAddress = false;
   };
   std::vector<ImageBacking> ImageBackings;
   /// The walk found the unit printing an address in the image's own PE

@@ -972,8 +972,8 @@ int neverd_prepare_function_view(neverd_session_t Sess, neverd_va_t FuncEntry,
 }
 
 static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
-                                  CSourceMap *SourceMap, bool PlainC = false,
-                                  bool ImageView = false) {
+                                  CSourceMap *SourceMap,
+                                  Session::SourceRoute Route) {
   if (!prepareFunction(Sess, FuncEntry, /*NeedHighIR=*/true))
     return dupStr(std::string());
   auto *S = toSession(Sess);
@@ -996,9 +996,7 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
     return dupStr(*Output);
   }
 
-  const auto Route = !PlainC     ? Session::SourceRoute::HighC
-                     : ImageView ? Session::SourceRoute::ImageViewC
-                                 : Session::SourceRoute::PlainC;
+  const bool PlainC = Route != Session::SourceRoute::HighC;
   if (const char *Cached = cachedSource(*S, FuncEntry, Route, SourceMap))
     return Cached;
 
@@ -1177,7 +1175,7 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   }
   Opts.FrameVariables = &FrameVariables;
   Opts.StructuredExceptionSyntax = !PlainC;
-  Opts.AllowMappedImageReferences = ImageView || !PlainC;
+  Opts.AllowMappedImageReferences = Route == Session::SourceRoute::ImageViewC;
   Opts.TheArch = S->Img.Arch;
   Opts.Format = S->Img.abiFormat();
   Opts.Image = &S->Img;
@@ -1231,13 +1229,13 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
 }
 
 const char *neverd_decompile(neverd_session_t Sess, neverd_va_t FuncEntry) {
-  return decompileHighC(Sess, FuncEntry, nullptr, true);
+  return decompileHighC(Sess, FuncEntry, nullptr, Session::SourceRoute::PlainC);
 }
 
 const char *neverd_decompile_image_view(neverd_session_t Sess,
                                         neverd_va_t FuncEntry) {
-  return decompileHighC(Sess, FuncEntry, nullptr, /*PlainC=*/true,
-                        /*ImageView=*/true);
+  return decompileHighC(Sess, FuncEntry, nullptr,
+                        Session::SourceRoute::ImageViewC);
 }
 
 const char *neverd_computed_strings_json(neverd_session_t Sess,
@@ -1552,7 +1550,8 @@ const Session::FunctionSource &dialectSource(neverd_session_t Sess, va_t Entry,
       Cached && Cached->Map)
     return *Cached;
   CSourceMap Map;
-  const char *Raw = decompileHighC(Sess, Entry, &Map);
+  const char *Raw =
+      decompileHighC(Sess, Entry, &Map, Session::SourceRoute::HighC);
   std::unique_ptr<const char, decltype(&neverd_free_string)> Owned(
       Raw, neverd_free_string);
   if (!Raw || !S.LastError.empty())
@@ -1871,8 +1870,7 @@ void writeSourcePage(llvm::raw_ostream &OS, neverd_session_t Sess,
       CSourceMap Map;
       std::unique_ptr<const char, decltype(&neverd_free_string)> Owned(
           Stage == "llvmc" ? decompileLlvmC(Sess, Entry, 0, &Map)
-                           : decompileHighC(Sess, Entry, &Map, /*PlainC=*/true,
-                                            /*ImageView=*/true),
+                           : decompileHighC(Sess, Entry, &Map, Route),
           neverd_free_string);
       if (!Owned || !S.LastError.empty())
         throw std::runtime_error(S.LastError.empty() ? "source emission failed"
