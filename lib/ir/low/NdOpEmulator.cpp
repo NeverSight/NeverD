@@ -718,8 +718,6 @@ bool NdOpEmulator::stepImpl(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
       }
       if (const auto Form = ppc::vmxBinaryForm(Id))
         return executePowerPCVMX(Op, *Form);
-      if (riscv::isMISAUpdate(Id))
-        return executeMISAUpdate(Op, Id);
     }
     if (isLowRawAnalysisOperation(Op) || isLowArchitecturalValue(Op))
       return false;
@@ -747,6 +745,8 @@ bool NdOpEmulator::stepWithState(
     const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
     if (const auto D = ppc::fixedPoint(Id))
       return executePowerPCFixedPoint(Op, *D, Following);
+    if (riscv::isMISAUpdate(Id))
+      return executeMISAUpdate(Op, Id);
   }
   if (MIPSReservationGranule) {
     if (Op.NumInputs > std::size(Op.Inputs))
