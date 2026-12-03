@@ -52,6 +52,7 @@ struct LinkManifest {
   std::string Original, Replacement, Function, Layout, SectionLayout, Section;
   std::optional<uint64_t> LinuxPageSize;
   bool Shared = false;
+  bool GCSections = false;
 };
 
 Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
@@ -125,6 +126,7 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
       !Fields.map("replacement", M.Replacement) ||
       !Fields.map("function", M.Function) || !Fields.map("layout", M.Layout) ||
       !Fields.mapOptional("shared", M.Shared) ||
+      !Fields.mapOptional("gcSections", M.GCSections) ||
       (!Inplace && (!Fields.map("sectionLayout", M.SectionLayout) ||
                     !Fields.map("section", M.Section))))
     return createFileError(Path, Root.getError());
@@ -876,11 +878,13 @@ Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
 
 Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
                 const std::vector<std::string> &Objects, StringRef Directory,
-                size_t WorkBytes, const LoadLayout &Original) {
+                size_t WorkBytes, const LoadLayout &Original, bool GCSections) {
   SmallVector<StringRef> Args{Driver};
   if (!Original.Runtime)
     Args.push_back("-static");
   Args.append({"-T", Layout, "-o", Output});
+  if (GCSections)
+    Args.push_back("--gc-sections");
   if (Original.PIE)
     Args.push_back("-pie");
   SmallVector<std::string> RuntimeOptions;
@@ -1051,7 +1055,7 @@ Error relink(StringRef Output) {
     const size_t WorkBytes = std::max(Input.getBufferSize(),
                                       SaturatingAdd(OtherBytes, SelectedBytes));
     return linkImage(Linker, Layout, Candidate, Objects, pathToUTF8(Directory),
-                     WorkBytes, Old->Layout);
+                     WorkBytes, Old->Layout, M->GCSections);
   };
   if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;

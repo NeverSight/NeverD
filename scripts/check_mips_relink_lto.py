@@ -83,17 +83,26 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
     # The final exit code checks both the bitcode callee and the three native calls.
     total = "    addu $4, $16, $2"
     start = startup_with_pc(profile).replace(total, total + "\n    bal add_nine\n    nop\n    addiu $4, $2, -9")
+    if args.gc_sections:
+        start += ('\n.section .gc_unused,"a",@progbits\n.byte 0x12, 0x34\n'
+                  '.section .gc_retained,"a",@progbits\n.byte 0x56, 0x78\n')
     run([original_tools.mc, "-filetype=obj", f"-triple={profile.triple}", f"-mcpu={profile.cpu}",
          f"-target-abi={profile.abi}", "-o", "start.o", "-"], source=start, cwd=work)
     if not args.lto_function:
         for name, updated, producer in (("calc.o", False, original_tools), ("changed.o", True, tools)):
             compile_arithmetic_object(producer, work, profile, name, calculator(profile, updated), pic=True)
-    (work / "base.ld").write_text("ENTRY(_start)\n")
-    (work / "section.ld").write_text("ENTRY(_start)\nSECTIONS { .calc.update ALIGN(0x1000) :"
+    base_layout = "ENTRY(_start)\n"
+    if args.gc_sections:
+        base_layout += "SECTIONS { .gc_retained : { KEEP(*(.gc_retained)) } } INSERT AFTER .text;\n"
+    (work / "base.ld").write_text(base_layout)
+    (work / "section.ld").write_text(base_layout + "SECTIONS { .calc.update ALIGN(0x1000) :"
                                      " { *(.text.calc) } } INSERT AFTER .text;\n")
     manifest = {"objects": ["start.o", "calc.o", "library.a"], "original": "calc.o", "replacement": "changed.o",
                 "function": "calc", "layout": "base.ld", "sectionLayout": "section.ld",
                 "section": ".calc.update", "linuxPageSize": 65536}
+    if args.gc_sections:
+        encode(work / "without-gc.json", manifest)
+        manifest["gcSections"] = True
     encode(work / "build.json", manifest)
     c_flags = c_target_flags(replace(profile, c_pic=True))
     archive_compiler = [archive_tools.clang, *c_flags]
@@ -115,7 +124,8 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
                 compile_bitcode([producer.clang, *c_flags], lto, source, "function.bc", work)
                 run([producer.lld, "-r", "-o", output, "function.bc"], cwd=work)
         expected, members = build_library(work, archive_compiler, lto, member, args)
-        shapes = (("fixed", ["-static"]), ("pie", STATIC_PIE_LINK_FLAGS))
+        gc = ["--gc-sections"] if args.gc_sections else []
+        shapes = (("fixed", ["-static", *gc]), ("pie", [*STATIC_PIE_LINK_FLAGS, *gc]))
         if args.refresh_member:
             for shape, flags in shapes:
                 run([original_tools.lld, *flags, "-T", "base.ld", "-o", f"stale-{shape}.elf",
@@ -142,15 +152,20 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
                 direct = work / "direct.elf"
                 run([tools.lld, *flags, "-T", layout, "-o", direct, "start.o", "changed.o", "library.a"], cwd=work)
                 output = out / (mode + ".elf")
-                options = ["--relink=build.json", f"--mode={mode}", *replay_args,
-                           f"--linker-path={tools.lld}", "-o", output]
-                run([args.neverd, "patch", original, *options], cwd=work)
+                options = [f"--mode={mode}", *replay_args, f"--linker-path={tools.lld}", "-o", output]
+                run([args.neverd, "patch", original, "--relink=build.json", *options], cwd=work)
                 hashes[mode] = digest(output)
                 if hashes[mode] != digest(direct):
                     raise ValueError(f"{profile.name}: {variant} {mode} differs from independent LLD output")
+                if args.gc_sections:
+                    permissions = output.stat().st_mode
+                    run([args.neverd, "patch", original, "--relink=without-gc.json", *options],
+                        cwd=work, error="original objects and layout do not reproduce the input ELF")
+                    if digest(output) != hashes[mode] or output.stat().st_mode != permissions:
+                        raise ValueError(f"{profile.name}: omitting gcSections changed the existing output")
                 if args.refresh_member:
                     permissions = output.stat().st_mode
-                    run([args.neverd, "patch", f"stale-{shape}.elf", *options], cwd=work,
+                    run([args.neverd, "patch", f"stale-{shape}.elf", "--relink=build.json", *options], cwd=work,
                         error="original objects and layout do not reproduce the input ELF")
                     if digest(output) != hashes[mode] or output.stat().st_mode != permissions:
                         raise ValueError(f"{profile.name}: stale archive inputs changed the {mode} output")
@@ -166,6 +181,8 @@ def main():
     for command in (build, execute):
         command.add_argument("--root", type=Path, required=True)
         command.add_argument("--abis", nargs="+", choices=tuple(ABIS), default=tuple(ABIS))
+        command.add_argument("--gc-sections", action="store_true",
+                             help="Check a link that discards unreferenced sections and honors a linker-script KEEP")
     build.add_argument("--tools", type=Path, required=True)
     build.add_argument("--original-tools", type=Path,
                        help="Build and reproduce the original ELF with this fork toolchain")
@@ -195,6 +212,8 @@ def main():
                 records[profile.name] = build_profile(profile, tools, archive_tools, args, Path(tmp), root, original_tools)
         encode(programs, records)
     else:
+        from elftools.elf.elffile import ELFFile
+
         hashes = json.loads(programs.read_bytes())
         if set(hashes) != {profile.name for profile in profiles}:
             raise ValueError("The built MIPS profiles differ from the requested execution profiles")
@@ -206,6 +225,13 @@ def main():
                     variant = f"{lto}-{shape}"
                     records[profile.name][variant] = execute_profile(
                         profile, root / variant / profile.name, hashes[profile.name][variant], static_pie=shape == "pie")
+                    if args.gc_sections:
+                        for mode in ("original", *MODES):
+                            with (root / variant / profile.name / (mode + ".elf")).open("rb") as stream:
+                                elf = ELFFile(stream)
+                                kept = elf.get_section_by_name(".gc_retained")
+                                if not kept or kept.data() != b"\x56\x78" or elf.get_section_by_name(".gc_unused"):
+                                    raise ValueError(f"{profile.name}: {variant} {mode} collected the wrong sections")
         encode(root / "execution.json", records)
 
 

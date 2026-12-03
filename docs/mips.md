@@ -244,6 +244,13 @@ a build replaces the input pathname while the linker runs.
 ```
 
 Paths are relative to the manifest. Supply self-contained linker scripts.
+If the original link used LLD's `--gc-sections`, add `"gcSections": true`
+to the manifest. Both links then discard unreferenced input sections and
+honor `KEEP()` in the corresponding layout. The default is `false`.
+The fixed-address and static PIE tests cover both modes, all six ABI and
+byte-order combinations, and archives containing native, Full LTO and ThinLTO
+members. They check the bytes retained by `KEEP()` and the absence of the
+discarded section in each original and update.
 List each ordinary static library in `objects` at its original position,
 for example `["crt.o", "app.o", "calc.o", "libc.a"]`. Both LLD invocations
 use the same archive and select its members as needed. Thin archives refer to

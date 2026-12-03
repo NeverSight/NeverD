@@ -305,6 +305,8 @@ jobs:
             if [[ "$release" == r25 ]]; then
               python scripts/check_mips_relink_float_archive.py build --mixed-members --mips16 \
                 --root "$root-float-archive" "${args[@]}"
+              python scripts/check_mips_relink_lto.py build --gc-sections --mixed-archive \
+                --root "$root-lto-gc" "${args[@]}"
               for format in gnu gnu-no-index bsd darwin; do
                 python scripts/check_mips_relink_lto.py build --refresh-member --archive-format "$format" \
                   --root "$root-lto-incremental-$format" --archive-tools build-tools/bin \
@@ -402,6 +404,7 @@ jobs:
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-archives"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-functions"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-mixed"
+            /usr/bin/python3 scripts/check_mips_relink_lto.py execute --gc-sections --root "$dir/from-r25-lto-gc"
             /usr/bin/python3 scripts/check_mips_relink_float_archive.py execute --mixed-members --mips16 --root "$dir/lto-float-archive"
             /usr/bin/python3 scripts/check_mips_relink_float_archive.py execute --mixed-members --mips16 --root "$dir/from-r25-float-archive"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r24-lto-mixed"
