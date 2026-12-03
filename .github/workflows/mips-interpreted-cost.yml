@@ -65,7 +65,7 @@ jobs:
             cp -L build-cost/bin/{neverd,libneverd.dylib} build-cost/neverd-build-receipt.json "../install/$label/"
           done
       - name: Measure the two clients on fixed paths
-        run: python .github/scripts/mips-interpreted-cost/measure.py
+        run: python .github/scripts/mips-interpreted-cost/balanced.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: interpreted-client-cost
