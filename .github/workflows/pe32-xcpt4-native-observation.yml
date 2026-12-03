@@ -36,6 +36,8 @@ jobs:
         run: python scripts/observe_xcpt4_onexit.py
       - name: Observe the original stdout call and two SEH filter decisions
         run: python scripts/observe_xcpt4_stdio_dispatch.py
+      - name: Record the original nested access violations and compare all case outcomes
+        run: python scripts/observe_xcpt4_nested_faults.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: ${{ always() }}
         with:
@@ -45,6 +47,7 @@ jobs:
             xcpt4-modules.json
             xcpt4-onexit.json
             xcpt4-stdio-dispatch.json
+            xcpt4-nested-faults.json
           if-no-files-found: error
           retention-days: 14
 
