@@ -73,7 +73,12 @@ TEST(MIPS16Decode, EncodingModeRequiresTheAdmittedMIPS32Revision) {
     Image.MIPS.emplace();
     Image.MIPS->HasMIPS16 = true;
     Decoder Decode;
-    for (unsigned Revision : {1u, 3u, 5u, 6u}) {
+    for (unsigned Revision : {1u, 2u}) {
+      Image.MIPS->ISARevision = Revision;
+      SCOPED_TRACE(Revision);
+      EXPECT_TRUE(Decode.init(Image));
+    }
+    for (unsigned Revision : {3u, 5u, 6u}) {
       Image.MIPS->ISARevision = Revision;
       EXPECT_FALSE(Decode.init(Image));
     }
