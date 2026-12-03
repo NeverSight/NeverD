@@ -16104,7 +16104,9 @@ only as bits declared as bits, functions that return nothing because no
 caller reads what they leave, a zeroing of the register after the call
 reading nothing, or because they only jump to such a function, and functions
 that return their value where a caller reads it in a later block or around a
-loop or hands it back, where a word of data holds their address, or where the image's dynamic
+loop or hands it back, where a word of data holds their address, a register
+written in part before a call of a function read later that does not make a
+parameter of what that function does not take, or where the image's dynamic
 table names them, that the text is
 the same for any number of workers, and that the texts given apart make the
 whole text, each statement's line anchored to its instruction below the

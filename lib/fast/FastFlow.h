@@ -42,8 +42,22 @@ public:
                const CallFacts *Facts);
 
   /// The arguments the function itself reads as passed: the argument cells
-  /// live where it starts.
+  /// live where it starts. While the facts of the functions of the image
+  /// are still to come, what it passes one of those is left out: it reads
+  /// that only where the function called takes it (laterFrom()).
   ArgumentShape parameters(const FunctionGraph &Graph) const;
+  /// Whether the transfer \p S goes to a function of the image whose facts
+  /// are still to come, as they are in the first pass.
+  bool later(const Statement &S) const;
+  /// For such a transfer: what the value it passes at argument position
+  /// \p Position is made from of what the function itself was passed.
+  /// Integer argument positions from bit 0, floating ones from bit 8, and
+  /// bit 16 for the address of a result.
+  uint32_t laterFrom(const FunctionBody &Body, const Statement &S,
+                     unsigned Position) const;
+  /// Whether laterFrom() can find anything: some argument the function
+  /// does not read itself may be passed on to such a function.
+  bool defersAny() const { return !Held.empty(); }
   /// The argument positions of \p S, a statement with a register snapshot,
   /// that hold what the function itself was passed there: integer positions
   /// from bit 0, floating ones from bit 8.
@@ -145,16 +159,20 @@ public:
   /// Calls \p Visit with each value \p S reads; with \p Written set, with
   /// each value its text names, which for a call are the arguments it
   /// lists.
+  /// With \p Deferring set, what a transfer passes a function whose facts
+  /// are still to come in the registers it set is not visited.
   template <typename Fn>
   void forEachUse(const FunctionBody &Body, const Statement &S, Fn Visit,
-                  bool Written = false) const {
+                  bool Written = false, bool Deferring = false) const {
     const llvm::ArrayRef<Value> Operands = Body.operands(S);
     const auto Passed = [&] {
       // The address of the result, where the transfer passes one.
       if (Registers.ResultAddress != UINT32_MAX && arguments(S).ResultAddress)
         Visit(Operands[Registers.IntegerArguments.size() +
                        Registers.FloatArguments.size()]);
-      return Written ? listed(S) : passed(S);
+      return Written                 ? listed(S)
+             : Deferring && later(S) ? uint16_t(0)
+                                     : passed(S);
     };
     switch (S.Kind) {
     case StatementKind::Store:
@@ -256,6 +274,8 @@ private:
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Fills what laterFrom() and the first pass's parameters() read.
+  void deferLaterReads(const FunctionGraph &Graph, const FunctionBody &Body);
 
   const RegisterModel &Registers;
   int8_t StackResult = -1;
@@ -276,6 +296,30 @@ private:
   std::vector<uint64_t> Leaves;
   std::vector<uint64_t> LiveOut;
   std::vector<uint64_t> LiveIn;
+  /// Where the facts of the functions of the image are still to come:
+  /// the argument cells live where the function starts that it does not
+  /// read where no path has changed them, each as its bit in laterFrom()'s
+  /// mask and its tracked index; by block, Held[Block *
+  /// HeldArguments.size() + K] the tracked cells that may hold, where the
+  /// block starts, something made from argument K as the function was
+  /// passed it; and what the function reads of its arguments other than in
+  /// what it passes such a function.
+  bool Deferred = false;
+  std::vector<std::pair<uint32_t, uint32_t>> HeldArguments;
+  std::vector<uint64_t> Held;
+  std::vector<uint64_t> HeldOut;
+  uint32_t OwnReads = 0;
+  /// By block, while the facts of later functions are to come: what its
+  /// statements read but in what a transfer passes one of those, and the
+  /// cells a path to where it starts, and to where it ends, may have
+  /// written or lost to a call.
+  std::vector<uint64_t> ReadsNow;
+  std::vector<uint64_t> ChangedIn;
+  std::vector<uint64_t> ChangedOut;
+  /// By statement of LaterBody, the body analyzed while those facts are to
+  /// come: whether it goes to such a function.
+  const FunctionBody *LaterBody = nullptr;
+  std::vector<uint8_t> LaterStatement;
   /// By block: nothing of the function runs after it.
   std::vector<uint8_t> Last;
   std::vector<uint64_t> WrittenOut;

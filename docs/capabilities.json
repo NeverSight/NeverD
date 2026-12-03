@@ -26149,6 +26149,17 @@
         },
         {
           "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastDecompileTests.cpp",
+          "filter": "FastDecompile.TakesWhatALaterFunctionIsPassedOnlyWhereItTakesIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
           "target": "NeverDSessionCAPITests",
           "source": "unittests/SessionCAPITests.cpp",
           "filter": "SessionCAPITest.FastViewPagesTheFastRouteWithoutAnalysis",

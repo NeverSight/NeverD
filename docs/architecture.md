@@ -15857,6 +15857,22 @@ were told, they are told and written again, with the stubs that stand for
 the function, until every heading and every call of it agree. What a
 function takes only grows, so this ends.
 
+Neither does the first pass take a value a function passes, in a register it
+set, to a callee whose facts are still to come for something the function
+reads. A register written in part, as `sete %cl` writes rcx, or under a
+condition, still holds the rest of what the function was passed, and every
+in-image callee is such a callee in the first pass. For each such value the
+summary keeps which of the function's own arguments it is made from. A
+forward walk from each argument the liveness found read follows the cells
+that hold something made from it. A block reading a cell no path to it
+changed reads the argument directly, and most functions read every argument
+that way, so the walk runs only for the rest. Once the first pass is done,
+those arguments are read where the callee takes the argument, as the second
+pass will tell its callers: a stub of the image's own definition as that
+definition, a stub of an import as the import. A function left out, a stub
+of an import nothing is known of, or a function that saves its argument
+registers for a variable list may take any.
+
 A function's name that starts with a digit, as a linker gives the code it
 adds, would read as a number: it is written with an underscore before it, in
 the heading and wherever the function is named, and with the function's

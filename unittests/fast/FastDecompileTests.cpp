@@ -685,6 +685,38 @@ TEST(FastDecompile, ReturnsWhatACallerMayRead) {
   EXPECT_NE(Outer.find("return inner("), std::string::npos) << Outer;
 }
 
+// A register written in part before a call of a function read later, at
+// 0x401000:
+//
+//   flag:    test %edi, %edi; sete %cl; movzbl %cl, %eax; push %rax;
+//            call consume; pop %rcx; add %ecx, %eax; ret
+//   consume: lea 1(%rdi), %eax; ret
+constexpr uint8_t PartCode[] = {
+    0x85, 0xff, 0x0f, 0x94, 0xc1, 0x0f, 0xb6, 0xc1, 0x50, 0xe8, 0x12, 0x00,
+    0x00, 0x00, 0x59, 0x01, 0xc8, 0xc3, 0x66, 0x66, 0x66, 0x66, 0x66, 0x2e,
+    0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8d, 0x47, 0x01, 0xc3,
+};
+
+// The first pass reads flag before it knows what consume takes, and cl
+// leaves the rest of rcx as flag was passed it: flag takes rcx only where
+// consume takes it, which consume does not.
+TEST(FastDecompile, TakesWhatALaterFunctionIsPassedOnlyWhereItTakesIt) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(PartCode), std::end(PartCode));
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "flag"}, {0x401020, "consume"}});
+  const std::string Flag = functionText(Text, "flag");
+  EXPECT_NE(Flag.find("flag(uint64_t rdi)"), std::string::npos) << Flag;
+  EXPECT_NE(Flag.find("consume(rdi)"), std::string::npos) << Flag;
+}
+
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();

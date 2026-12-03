@@ -78,6 +78,17 @@ struct Summary {
     bool ResultAddress;
   };
   std::vector<Forward> Forwards;
+  /// Each value it passes, in a register it set, to a function of the
+  /// image whose facts were still to come when it was read: the function,
+  /// the argument position, and what the value is made from of what the
+  /// function itself was passed, as FunctionFlow::laterFrom() numbers it.
+  /// It reads that only where the function called takes the argument.
+  struct LaterPass {
+    va_t Target;
+    uint8_t Position;
+    uint32_t From;
+  };
+  std::vector<LaterPass> LaterPasses;
   /// The functions it calls or jumps to, and the slots it does so through.
   std::vector<va_t> Callees;
   std::vector<va_t> SlotCallees;
@@ -883,6 +894,13 @@ void Worker::summarize(const CallFacts &Facts, Summary &Out) {
           if (Positions || Address)
             Out.Forwards.push_back(
                 {S.Target, S.ThroughSlot, Positions, Address});
+          if (Flow.defersAny() && Flow.later(S))
+            for (uint16_t Set = Flow.passed(S); Set; Set &= Set - 1) {
+              const unsigned Position = llvm::countr_zero(Set);
+              if (const uint32_t From = Flow.laterFrom(Body, S, Position))
+                Out.LaterPasses.push_back(
+                    {S.Target, static_cast<uint8_t>(Position), From});
+            }
         }
         break;
       default:
@@ -2131,6 +2149,67 @@ llvm::Error run(const BinaryImage &Image,
             Changed = true;
           }
       }
+    // What it passes a function whose facts came later, made from what it
+    // was passed, it reads where that function takes the argument, as the
+    // second pass will tell its callers: a stub of the image's own
+    // definition as that, one of an import as the import. One left out, a
+    // stub of an import nothing is known of, or one that saves its
+    // argument registers for a variable list may take any.
+    const unsigned Integers = Registers.IntegerArguments.size();
+    const auto Takes = [&](const ArgumentShape &Of, unsigned Position) {
+      return Position < Integers
+                 ? Position < Of.Integers && !((Of.Skipped >> Position) & 1)
+                 : Position - Integers < Of.Floats;
+    };
+    const auto LaterTakes = [&](va_t Target, unsigned Position) {
+      const auto Index = DefinedLike.find(Target);
+      if (Index == DefinedLike.end() || !Summaries[Index->second].Read)
+        return true;
+      const size_t Callee = Index->second;
+      if (Summaries[Callee].ThunkSlot == InvalidVA)
+        return SavesAll[Callee] || Takes(Shape[Callee], Position);
+      if (SameName[Callee] != NoFunction)
+        return SavesAll[SameName[Callee]] || Takes(Shape[Callee], Position);
+      const CalleeFacts *Import = Facts.find(Summaries[Callee].ThunkSlot, true);
+      return !Import || !Import->ArgumentsKnown || Import->Variadic ||
+             Takes(Import->Arguments, Position);
+    };
+    for (size_t I = 0; I < Count; ++I) {
+      if (SavesAll[I])
+        continue;
+      for (const Summary::LaterPass &L : Summaries[I].LaterPasses) {
+        if (!LaterTakes(L.Target, L.Position))
+          continue;
+        ArgumentShape &Own = Shape[I];
+        for (unsigned P = 0; P < 8; ++P) {
+          if (!((L.From >> P) & 1))
+            continue;
+          if (Own.Integers < P + 1) {
+            // Where the registers are not filled in order, those between
+            // are not passed.
+            if (Registers.TakesAnyArgumentRegister)
+              for (unsigned Q = Own.Integers; Q < P; ++Q)
+                if (!((L.From >> Q) & 1))
+                  Own.Skipped |= static_cast<uint8_t>(1u << Q);
+            Own.Integers = P + 1;
+            Changed = true;
+          }
+          if ((Own.Skipped >> P) & 1) {
+            Own.Skipped &= static_cast<uint8_t>(~(1u << P));
+            Changed = true;
+          }
+        }
+        for (unsigned P = 0; P < 8; ++P)
+          if (((L.From >> (8 + P)) & 1) && Own.Floats < P + 1) {
+            Own.Floats = P + 1;
+            Changed = true;
+          }
+        if (((L.From >> 16) & 1) && !Own.ResultAddress) {
+          Own.ResultAddress = true;
+          Changed = true;
+        }
+      }
+    }
   }
   // What a function writes includes what its callees write; a callee that
   // was not read, or is not known, may write anything.
