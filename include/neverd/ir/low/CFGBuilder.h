@@ -1287,6 +1287,8 @@ private:
     bool IsIndirect = false;
     bool IsOpaqueTerminator = false;
     bool IsResumableTerminator = false;
+    /// The first non-padding byte after a tentatively deferred breakpoint.
+    va_t ResumeTable = InvalidVA;
     bool IsInstructionGuard = false;
     /// A direct CALL to a known no-return libc function
     /// (longjmp/abort/exit/...). An unconditional call terminates control flow;
@@ -1441,7 +1443,9 @@ private:
   /// Whether a trap can resume in owned code, or a bounded look through
   /// unowned trap/NOP padding finds code before the next function. Invalid
   /// owned continuations retain their decode/coverage failure.
-  bool codeFollowsTrap(const Decoder &Dec, va_t Next);
+  bool codeFollowsTrap(const Decoder &Dec, va_t Next, va_t *Table = nullptr);
+  bool DeferTrapTables = false;
+  bool SawDeferredTrap = false;
 
   /// Rewrite an unconditional-branch instruction record into an explicit
   /// CALL + RETURN pair (tail call to another function).

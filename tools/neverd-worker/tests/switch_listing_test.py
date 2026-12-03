@@ -368,5 +368,24 @@ def run(worker):
                        "\u2191o" in row["text"] for row in rows), text
 
 
+def reachable_breakpoint(worker):
+    binary, *_, table_info, _ = fixture()
+    _, _, padding, _, _, _ = table_info
+    data = bytearray(binary)
+    # The default arm ends in a debugger breakpoint. Behind it come alignment
+    # and the two inline tables whose owner is reachable from the other arm.
+    ret = 0x200 + padding - 1 - SWITCH
+    assert data[ret] == 0xc3
+    data[ret] = 0xcc
+    with tempfile.TemporaryDirectory(prefix="neverd-trap-switch-") as directory:
+        path = Path(directory) / "reachable-trap.dll"
+        path.write_bytes(data)
+        with Client(worker) as client:
+            ok(client, "open", {"path": str(path), "analysis": False})
+            view = ok(client, "decompile", {"address": hex(TWO_LEVEL), "representation": "c", "limit": 512})
+            assert "switch (" in view["text"] and "case " in view["text"], view["text"]
+
+
 if __name__ == "__main__":
     run(sys.argv[1])
+    reachable_breakpoint(sys.argv[1])

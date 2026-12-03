@@ -1489,15 +1489,16 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
   // the machine branch rather than fall through to that generic strategy.
   ClaimCompositeOnExhaustion = true;
 
-  // Flatten the whole function prefix so the outer range guard and any
-  // comparison of the loaded index value are both visible.
+  // A comparison can consume the index load only after its definition. The
+  // outer guard has its own reaching-value proof below. Charging the squared
+  // size of the entire function prefix here rejects ordinary large switches.
+  const auto FirstLoad = Insns.lower_bound(Ops[IdxLoadIdx].Addr);
   if (!consumeProducts(
           {{1, orderedLookupWork(Insns.size())}, {Insns.size(), 1}}))
     return false;
   size_t PrefixRecordCount = 0;
   size_t PrefixOpCount = 0;
-  for (auto It = Insns.lower_bound(CurrentFuncEntry);
-       It != Insns.end() && It->first <= Rec.Addr; ++It) {
+  for (auto It = FirstLoad; It != Insns.end() && It->first <= Rec.Addr; ++It) {
     ++PrefixRecordCount;
     if (It->second.Ops.size() >
         std::numeric_limits<size_t>::max() - PrefixOpCount) {
@@ -1513,8 +1514,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
     return false;
   std::vector<LowOp> Pre;
   Pre.reserve(PrefixOpCount);
-  for (auto It = Insns.lower_bound(CurrentFuncEntry);
-       It != Insns.end() && It->first <= Rec.Addr; ++It)
+  for (auto It = FirstLoad; It != Insns.end() && It->first <= Rec.Addr; ++It)
     Pre.insert(Pre.end(), It->second.Ops.begin(), It->second.Ops.end());
 
   // Locate the index-table load in the function-prefix ops (by address and
@@ -1574,7 +1574,7 @@ bool CFGBuilder::tryTwoLevelIndexTable(const BinaryImage &Img,
       }
       return false;
     };
-    for (int I = 0; I < static_cast<int>(Pre.size()); ++I) {
+    for (int I = IdxLoadInPre + 1; I < static_cast<int>(Pre.size()); ++I) {
       const LowOp &Op = Pre[I];
       bool IsCompare =
           Op.Opcode == NdOp::INT_LESS || Op.Opcode == NdOp::INT_SLESS ||

@@ -586,7 +586,7 @@ std::set<va_t> frameReleasingIndirectJumps(const BinaryImage &Img,
 // CFGBuilder
 //===----------------------------------------------------------------------===//
 
-bool CFGBuilder::codeFollowsTrap(const Decoder &Dec, va_t Next) {
+bool CFGBuilder::codeFollowsTrap(const Decoder &Dec, va_t Next, va_t *Table) {
   const BinaryImage &Img = *CurrentImg;
   // Keep this decoder separate: a peek must not consume Thumb IT state.
   Decoder PeekDecoder;
@@ -633,6 +633,22 @@ bool CFGBuilder::codeFollowsTrap(const Decoder &Dec, va_t Next) {
     if (Offset >= Seg->Data.size())
       return Fail(/*Truncated=*/true);
     size_t Available = Seg->Data.size() - Offset;
+    // Give the resolver a chance to prove an inline RVA table before a
+    // speculative debugger continuation decodes its entries as instructions.
+    // These bytes only defer the edge. They cannot themselves suppress it.
+    if (Table && Owned && Img.Arch == Arch::X64 && Img.isCOFF() &&
+        !Seg->isWritable() && Next % 4 == 0 && Available >= 8) {
+      auto LocalRVA = [&](size_t At) {
+        uint64_t RVA = readLE<uint32_t>(Seg->Data.data() + Offset + At);
+        return Next >= Img.Base && RVA < Next - Img.Base &&
+               Img.Base + RVA >= CurrentFuncEntry;
+      };
+      if (LocalRVA(0) && LocalRVA(4)) {
+        *Table = Next;
+        SawDeferredTrap = true;
+        return false;
+      }
+    }
     if (!Owned && Next < RangeEnd)
       Available = std::min<uint64_t>(Available, RangeEnd - Next);
     if (!PeekDecoder.selectMode(Img, Next, Dec.currentMode()))
@@ -1407,6 +1423,8 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   StageReplayedI386GOTPCKeys.clear();
   CurrentI386GOTOFFAmbiguityKeys.clear();
   PublishedReachableInsns.clear();
+  SawDeferredTrap = false;
+  DeferTrapTables = Img.Arch == Arch::X64 && Img.isCOFF();
   PublishedBlockStarts.clear();
   DecodedInstructionCount = 0;
   LiftedInstructionCount = 0;
@@ -1615,23 +1633,56 @@ LowFunc CFGBuilder::buildOnce(const BinaryImage &Img, Decoder &Dec,
   rebuildBlocks(Func);
 
   size_t ScalarBranchWork = limits::kMaxScalarBranchEvidenceWork;
-  ScalarImageFacts ImageScalars;
-  recoverScalarConstantBranches(Img, Dec, Func, ScalarBranchWork, ImageScalars);
-  multiStageResolve(Img, Dec, Func);
-  // Jump-table exploration may add an incoming edge between a constant's
-  // definition and its use. Revalidate against that completed graph, and let
-  // the ordinary resolver reconsider any transfers whose proof was withdrawn.
-  while (recoverScalarConstantBranches(Img, Dec, Func, ScalarBranchWork,
-                                       ImageScalars))
-    multiStageResolve(Img, Dec, Func);
-
   size_t ComputedBranchWork = limits::kMaxComputedBranchEvidenceWork;
-  while (recoverComputedScalarBranches(Img, Dec, Func, ComputedBranchWork)) {
-    multiStageResolve(Img, Dec, Func);
+  ScalarImageFacts ImageScalars;
+  const auto ResolveBranches = [&] {
     recoverScalarConstantBranches(Img, Dec, Func, ScalarBranchWork,
                                   ImageScalars);
-  }
+    multiStageResolve(Img, Dec, Func);
+    // New edges can revoke an earlier proof of a reaching constant.
+    while (recoverScalarConstantBranches(Img, Dec, Func, ScalarBranchWork,
+                                         ImageScalars))
+      multiStageResolve(Img, Dec, Func);
+    while (recoverComputedScalarBranches(Img, Dec, Func, ComputedBranchWork)) {
+      multiStageResolve(Img, Dec, Func);
+      recoverScalarConstantBranches(Img, Dec, Func, ScalarBranchWork,
+                                    ImageScalars);
+    }
+  };
+  ResolveBranches();
 
+  // Removing a deferred edge is justified by a published storage owner.
+  // Reopening one edge can revoke another owner's proof, so check the
+  // remaining candidates again against the updated graph.
+  DeferTrapTables = false;
+  std::vector<va_t> Pending;
+  if (SawDeferredTrap)
+    for (const auto &[Addr, Rec] : Insns)
+      if (Rec.ResumeTable != InvalidVA)
+        Pending.push_back(Addr);
+  while (!Pending.empty()) {
+    const size_t Before = Pending.size();
+    std::erase_if(Pending, [&](va_t Trap) {
+      auto &Rec = Insns.at(Trap);
+      if (resolvedJumpTableOwnsStorageAddress(Rec.ResumeTable).value_or(false))
+        return false;
+      Rec.ResumeTable = InvalidVA;
+      const va_t Next = Trap + Rec.Size;
+      if (codeFollowsTrap(Dec, Next)) {
+        Rec.IsRet = false;
+        BlockStarts.insert(Next);
+        if (!ExploredAddrs.count(Next))
+          explore(Img, Dec, Next);
+      }
+      return true;
+    });
+    if (Before == Pending.size())
+      break;
+    exploreAddressTakenRoots(Img, Dec);
+    splitBlocks();
+    rebuildBlocks(Func);
+    ResolveBranches();
+  }
   if (usesAnalysisRecovery())
     recoverAnalysisTables(Img, Dec, Func);
 
@@ -2966,9 +3017,10 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr) {
       if (!Rec.IsBranch && !Rec.IsRet && Dec.isFunctionTerminator(DI)) {
         Rec.IsOpaqueTerminator = true;
         Rec.IsResumableTerminator = Dec.isResumableTrap(DI);
-        Rec.IsRet = !Rec.IsResumableTerminator ||
-                    codeRangeEndsAt(Rec.Addr, Next) ||
-                    !codeFollowsTrap(Dec, Next);
+        Rec.IsRet =
+            !Rec.IsResumableTerminator || codeRangeEndsAt(Rec.Addr, Next) ||
+            !codeFollowsTrap(Dec, Next,
+                             DeferTrapTables ? &Rec.ResumeTable : nullptr);
       }
 
       // operator[]= returns the stored element, so bind to it directly rather
@@ -6222,7 +6274,8 @@ void CFGBuilder::multiStageResolve(const BinaryImage &Img, Decoder &Dec,
         }
         return !FrameReleasingJumps->count(Rec.Addr);
       }
-      return (Rec.IsResumableTerminator && Rec.IsRet) ||
+      return (Rec.IsResumableTerminator && Rec.IsRet &&
+              Rec.ResumeTable == InvalidVA) ||
              (Rec.IsBranch && !Rec.IsIndirect && !Rec.IsCall &&
               Rec.BranchTarget == InvalidVA);
     };
