@@ -15990,11 +15990,14 @@ on into what follows it and is refused there. A computed call
 or jump whose destination is a constant, as after a pair of instructions that
 first make a far address in a register, is the direct call or jump it stands
 for; where such a call goes to something that never returns, the function is
-walked again with its path ending there. Any other computed jump is a jump to another function only when the
-frame has been given back and the destination is a call result, a pointer
-loaded from an unscaled address, or an incoming register. A jump to the stub
-of an import leaves the function whether or not the stub is one of the
-functions written.
+walked again with its path ending there. Any other computed jump is a jump to
+another function only when the frame has been given back and the destination
+is a call result, a pointer loaded from an unscaled address, or an incoming
+register, which a register may hold on every way into the jump, for at most
+`kMaxCalleePointerChain` blocks back; a way that comes back around a loop that
+leaves the register alone brings what the loop's other ways bring. A jump to
+the stub of an import leaves the function whether or not the stub is one of
+the functions written.
 
 The value graph keeps what a constant is to the image: a number, an address or
 an address negated. An address moved by a number is an address and two

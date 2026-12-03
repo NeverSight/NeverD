@@ -1022,6 +1022,40 @@ TEST(FastDecompile, CallsThroughASlotBoundToAnOwnFunctionByItsName) {
       << Text;
 }
 
+// A function that keeps the callback it is passed in rbx across a loop and
+// a chain of branches, and jumps to it once its frame is given back, at
+// 0x401000:
+//
+//   push %rbx; mov %rsi, %rbx; test %edi, %edi; je 2f;
+//   1: dec %edi; jne 1b;
+//   2: test %edx, %edx; je 3f; inc %edx;
+//   3: test %ecx, %ecx; je 4f; inc %ecx;
+//   4: mov %rbx, %rax; pop %rbx; jmp *%rax
+constexpr uint8_t CallbackTailCode[] = {
+    0x53, 0x48, 0x89, 0xf3, 0x85, 0xff, 0x74, 0x04, 0xff, 0xcf,
+    0x75, 0xfc, 0x85, 0xd2, 0x74, 0x02, 0xff, 0xc2, 0x85, 0xc9,
+    0x74, 0x02, 0xff, 0xc1, 0x48, 0x89, 0xd8, 0x5b, 0xff, 0xe0,
+};
+
+TEST(FastDecompile, JumpsToACallbackItKeptAcrossALoop) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(CallbackTailCode), std::end(CallbackTailCode));
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "calltail"}});
+  // rbx holds what the function was passed in rsi on the way in, and the
+  // loop brings back what it is entered with: the jump goes to the callback.
+  EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("rbx = rsi;"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return (*rbx)(); // jumps there"), std::string::npos)
+      << Text;
+}
+
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();

@@ -62,6 +62,8 @@ private:
   /// block's end is reached.
   std::optional<uint64_t> boundOf(Value Index, uint32_t Block);
   std::optional<uint64_t> boundByForm(Value V, unsigned Depth);
+  /// The blocks and registers isCalleePointer has gone back through.
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 8> CalleePath;
   /// The bound on \p Index that \p Condition holding, or failing, gives.
   std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index);
   /// A branch on the way to a jump table, and whether its condition holds
@@ -636,13 +638,28 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
     const fast::Block &G = Graph.Blocks[Block];
     if (G.PredCount == 0 || G.ExceptionEntry)
       return false;
+    // A way that comes back around a loop to a register already passed,
+    // which the loop leaves alone, brings back what the loop's other ways
+    // bring: it adds nothing.
+    CalleePath.emplace_back(Block, N.A);
+    bool Holds = true;
     for (uint32_t Pred : Graph.preds(G)) {
-      if (!Body.Blocks[Pred].Evaluated)
-        return false;
-      if (!isCalleePointer(atEnd(Pred, N.A), Pred, Depth + 1))
-        return false;
+      if (!Body.Blocks[Pred].Evaluated) {
+        Holds = false;
+        break;
+      }
+      const Value Before = atEnd(Pred, N.A);
+      const ValueNode &W = Values.node(Before);
+      if (W.Kind == ValueKind::Entry &&
+          llvm::is_contained(CalleePath, std::make_pair(W.B, W.A)))
+        continue;
+      if (!isCalleePointer(Before, Pred, Depth + 1)) {
+        Holds = false;
+        break;
+      }
     }
-    return true;
+    CalleePath.pop_back();
+    return Holds;
   }
   default:
     return false;

@@ -53,7 +53,7 @@ inline constexpr unsigned kMaxGuardSteps = 64;
 
 /// Blocks searched backwards through every way into them for where a
 /// computed jump's destination was loaded, to find it is another function.
-inline constexpr unsigned kMaxCalleePointerChain = 4;
+inline constexpr unsigned kMaxCalleePointerChain = 8;
 
 /// Operations nested in a jump's destination or index that the search for
 /// a guard looks through.

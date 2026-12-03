@@ -16101,7 +16101,8 @@ a test of a copy of the index made two blocks back, a guard tighter than the
 mask of the index and a guard of the low byte of a count of bits, a table
 whose address a register keeps around a loop after another loop counts in
 that register, a jump and a read through a slot bound to a function of the
-image by its name, calls and jumps to other
+image by its name, a jump to a callback kept across a loop, calls and jumps
+to other
 functions, a path that ends at a function that never returns or returns only
 through itself, a variadic function and its caller, the casts that make an
 expression exact in C, frame-slot declarations, a stack protector that is
