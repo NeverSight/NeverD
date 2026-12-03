@@ -661,7 +661,8 @@ def place_arguments(body, takes, machine, registers=None):
     return body
 
 
-def transform(f, names, imports, machine, slots, takes, registers=None):
+def transform(f, names, imports, machine, import_slots, takes,
+              registers=None):
     """The function as C, with f.facts and f.called filled in."""
     argregs = machine.arguments
     # The slots a word passed on the stack is read from: right above the
@@ -784,14 +785,16 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
         # The slot the loader binds to an import, and what the slot holds:
         # the import's address.
         if before == "&" and after != "(":
-            slot = slots.get(tok[6:]) if tok.startswith("__imp_") else None
+            slot = (import_slots.get(tok[6:]) if tok.startswith("__imp_")
+                    else None)
             if slot is not None:
                 pieces[-1] = pieces[-1][:-1]
                 pieces.append("AT_(0x%xULL)" % slot)
                 continue
-            if tok in slots:
+            if tok in import_slots:
                 pieces[-1] = pieces[-1][:-1]
-                pieces.append("(*(word_t *)(BASE_ + 0x%xULL))" % slots[tok])
+                pieces.append("(*(word_t *)(BASE_ + 0x%xULL))" %
+                              import_slots[tok])
                 continue
             # A function of the image, as what a slot bound to its name
             # holds: its address.
