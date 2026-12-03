@@ -15824,12 +15824,14 @@ the address of its table of addresses and MIPS code does with `gp`. The
 reader then looks at what the destination is computed from, back through
 what the blocks before the jump leave in a register: for a register that
 held an address of the image where a loop starts and that the loop writes,
-and for a slot to which every store of a constant is of the same one. Where it finds any, the function is
-evaluated again with them taken to hold the constant (`Assumptions`): the
-register where a loop starts, the slot in every block that the block of its
-store comes before on every path. Both are checked against the values the
-function then has. A register's constant has to come back on every edge
-that closes its loop, as the stack pointer's does; one that does not is
+and for a slot to which every store of a constant is of the same one. Where it
+finds any, the function is evaluated again with them taken to hold the
+constant (`Assumptions`): the register where a loop starts with an address of
+the image in it, which is all a jump asks for, so that a count the register
+holds in another loop does not give it up; the slot in every block that the
+block of its store comes before on every path. Both are checked against the
+values the function then has. A register's constant has to come back on every
+edge that closes its loop, as the stack pointer's does; one that does not is
 dropped and the function evaluated without it. A slot has to pass
 `FunctionFlow::slotsHold`: every store to it, or to a part of it, is of the
 whole slot and of that constant; a block that stores through a computed
