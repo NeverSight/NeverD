@@ -260,9 +260,9 @@ public:
     auto It = llvm::lower_bound(
         Tiers, Cost, [](const Tier &T, size_t C) { return T.Cost < C; });
     if (It == Tiers.end() || It->Cost != Cost)
-      return {0, 0};
+      return TermRange{};
     auto Next = std::next(It);
-    return {It->Begin, Next == Tiers.end() ? size() : Next->Begin};
+    return TermRange{It->Begin, Next == Tiers.end() ? size() : Next->Begin};
   }
 
   size_t size() const { return Nodes.size() + Pending.size(); }
