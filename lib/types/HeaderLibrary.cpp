@@ -6,9 +6,10 @@
 
 #include "neverd/types/HeaderLibrary.h"
 
+#include "CTypeParser.h"
+
 #include "neverd/support/Parallel.h"
 #include "neverd/types/TypeLayout.h"
-#include "neverd/types/TypeParse.h"
 #include "neverd/types/TypeRender.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -206,15 +207,13 @@ const TypeLibrary *headerLibrary(HeaderLibrary Library, std::string *Error) {
   std::call_once(Entry.Once, [&] {
     TypeLibrary Types(headerLibraryModel(Library));
     Types.setRecordABI(headerLibraryRecordABI(Library));
-    ParseOptions Options;
-    Options.Origin = TypeOrigin::Header;
     const auto Primary = headerLibrarySource(Library);
     const auto Extra = supplementSource(Library);
     TypeLibrary Supplement(headerLibraryModel(Library));
     Supplement.setRecordABI(headerLibraryRecordABI(Library));
-    ParseResult PrimaryResult, SupplementResult;
+    std::optional<SourceProblem> PrimaryError, SupplementError;
     if (Extra.empty()) {
-      PrimaryResult = parseCTypes(Primary, Types, Options);
+      PrimaryError = readFreshHeader(Primary, Types);
     } else {
       // The providers are parsed in independent type libraries before merging.
       const std::vector<uint64_t> Sizes{Primary.size(), Extra.size()};
@@ -223,24 +222,24 @@ const TypeLibrary *headerLibrary(HeaderLibrary Library, std::string *Error) {
           [&](auto Claim, size_t Count) {
             for (size_t I = Claim(); I < Count; I = Claim()) {
               if (I == 0)
-                PrimaryResult = parseCTypes(Primary, Types, Options);
+                PrimaryError = readFreshHeader(Primary, Types);
               else
-                SupplementResult = parseCTypes(Extra, Supplement, Options);
+                SupplementError = readFreshHeader(Extra, Supplement);
             }
           },
           Sizes.size());
     }
-    if (!PrimaryResult.ok()) {
-      const SourceProblem &First = PrimaryResult.Problems.front();
+    if (PrimaryError) {
+      const SourceProblem &First = *PrimaryError;
       Entry.Error = headerLibraryName(Library).str() + ":" +
                     std::to_string(First.Line) + ":" +
                     std::to_string(First.Column) + ": " + First.Message;
       return;
     }
     if (!Extra.empty()) {
-      if (!SupplementResult.ok()) {
-        Entry.Error = headerLibraryName(Library).str() + " supplement: " +
-                      SupplementResult.Problems.front().Message;
+      if (SupplementError) {
+        Entry.Error = headerLibraryName(Library).str() +
+                      " supplement: " + SupplementError->Message;
         return;
       }
       // Official declarations own every existing name. Compatibility sources

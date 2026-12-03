@@ -8,15 +8,16 @@
 // statements, no template instantiation, no preprocessor beyond #pragma pack
 // and macros that stand for words.  Records are laid out as they close, so a
 // record held by value must be defined before, as C requires.  Everything reads
-// into a copy of the library, which replaces it only when the whole source
-// reads without a problem.
+// into the requested library. Edits to an existing library can roll back;
+// a bundled header is published only after its complete input is accepted.
 //
 //===----------------------------------------------------------------------===//
+
+#include "CTypeParser.h"
 
 #include "CTypeName.h"
 
 #include "neverd/types/Limits.h"
-#include "neverd/types/TypeParse.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
@@ -28,6 +29,7 @@
 #include "llvm/Support/Allocator.h"
 #include "llvm/Support/StringSaver.h"
 
+#include <cassert>
 #include <utility>
 
 namespace neverd::types {
@@ -723,15 +725,16 @@ bool declspecWord(llvm::StringRef Word) {
 class Parser {
 public:
   Parser(TokenList Tokens, TypeLibrary &Library, const ParseOptions &Options,
-         ParseResult &Result)
-      : Parser(std::move(Tokens), Library, &Library, Options, Result) {}
+         ParseResult &Result, bool ReportNames = true)
+      : Parser(std::move(Tokens), Library, &Library, Options, Result,
+               ReportNames) {}
   struct ReadOnly {};
   /// A parse that reads \p Library and changes nothing in it: the prototypes
   /// the text declares are the parse's own (readPrototypes()), and one that
   /// would define a type says so (definesTypes()).
   Parser(TokenList Tokens, const TypeLibrary &Library, ReadOnly,
          const ParseOptions &Options, ParseResult &Result)
-      : Parser(std::move(Tokens), Library, nullptr, Options, Result) {}
+      : Parser(std::move(Tokens), Library, nullptr, Options, Result, true) {}
 
   const llvm::StringMap<std::shared_ptr<const FunctionDef>> &
   readPrototypes() const {
@@ -761,9 +764,10 @@ public:
 
 private:
   Parser(TokenList Tokens, const TypeLibrary &Library, TypeLibrary *Writes,
-         const ParseOptions &Options, ParseResult &Result)
+         const ParseOptions &Options, ParseResult &Result, bool ReportNames)
       : Tokens(std::move(Tokens)), Library(Library), Writes(Writes),
-        Options(Options), Result(Result), Cpp(Options.Lang == Language::Cpp) {}
+        Options(Options), Result(Result), ReportNames(ReportNames),
+        Cpp(Options.Lang == Language::Cpp) {}
 
   void defineType(LocalType Type) {
     if (!Writes) {
@@ -1028,12 +1032,9 @@ private:
     bool NoReturn = false;
   };
 
-  /// Notes \p Name in \p Names once, in source order: a system header's
-  /// library declares thousands, so \p Seen keeps them for lookup.
-  void note(std::vector<std::string> &Names, llvm::StringSet<> &Seen,
-            const std::string &Name) {
-    if (Seen.insert(Name).second)
-      Names.push_back(Name);
+  void noteType(const std::string &Name) {
+    if (ReportNames && NotedTypes.insert(Name).second)
+      Result.Types.push_back(Name);
   }
 
   /// Gives \p Name the prototype \p Function, as the text declares the
@@ -1047,21 +1048,23 @@ private:
   bool declareRoutine(const std::string &Name,
                       std::shared_ptr<const FunctionDef> Function, bool Alias,
                       const Token &At) {
-    const bool Own = OwnNames.count(Name);
+    auto [Entry, First] = RoutineNames.try_emplace(Name, !Alias);
+    const bool Own = !First && Entry->second;
     if (Alias && Own)
       return true;
     // An earlier declaration of the same standing: the routine's own, or
     // another assembler name's where no own one is.
-    if (NotedPrototypes.count(Name) && (Alias || Own))
+    if (!First && (Alias || Own))
       if (const FunctionDef *Earlier = prototypeNamed(Name);
           Earlier && !passesAlike(*Earlier, *Function)) {
         fail(At, "'" + Name + "' is declared again with another type");
         return false;
       }
     if (!Alias)
-      OwnNames.insert(Name);
+      Entry->second = true;
     declarePrototype(Name, std::move(Function));
-    note(Result.Prototypes, NotedPrototypes, Name);
+    if (ReportNames && First)
+      Result.Prototypes.push_back(Name);
     return true;
   }
 
@@ -1261,7 +1264,7 @@ private:
       else
         Local.Record = Type->Record;
       defineType(std::move(Local));
-      note(Result.Types, NotedTypes, Name);
+      noteType(Name);
       Named = makeNamed(Name, Kind);
     } else {
       defineTypedef(Name, Type, std::get<2>(*Naming));
@@ -1345,7 +1348,7 @@ private:
       Local.Target = Type;
     }
     defineType(std::move(Local));
-    note(Result.Types, NotedTypes, Name);
+    noteType(Name);
   }
 
   /// Reads a declaration's specifiers into \p Spec; false when none name a
@@ -1902,7 +1905,7 @@ private:
         Def->Defined = false;
         Declared.Record = std::move(Def);
         defineType(std::move(Declared));
-        note(Result.Types, NotedTypes, Name);
+        noteType(Name);
       }
       return makeNamed(Name, Kind);
     }
@@ -1948,7 +1951,7 @@ private:
     Local.Header = Header;
     Local.Record = std::move(Def);
     defineType(std::move(Local));
-    note(Result.Types, NotedTypes, Name);
+    noteType(Name);
     return makeNamed(Name, Kind);
   }
 
@@ -2114,7 +2117,7 @@ private:
         // A fixed underlying type completes an opaque C23 or C++ enum.
         // Include it in the declaration inventory when reading rendered C.
         if (Fixed)
-          note(Result.Types, NotedTypes, Name);
+          noteType(Name);
       }
       return makeNamed(Name, TypeKind::Enum);
     }
@@ -2175,7 +2178,7 @@ private:
     Local.Header = Header;
     Local.Enum = std::move(Def);
     defineType(std::move(Local));
-    note(Result.Types, NotedTypes, Name);
+    noteType(Name);
     return makeNamed(Name, TypeKind::Enum);
   }
 
@@ -2847,11 +2850,10 @@ private:
   bool DefinesTypes = false;
   const ParseOptions &Options;
   ParseResult &Result;
-  /// The names Result lists.
-  llvm::StringSet<> NotedTypes, NotedPrototypes;
-  /// The routines the text declares by their own names, which another's
-  /// assembler name does not describe.
-  llvm::StringSet<> OwnNames;
+  const bool ReportNames;
+  llvm::StringSet<> NotedTypes;
+  /// Each routine seen in this source, and whether it has its own declaration.
+  llvm::StringMap<bool> RoutineNames;
   const bool Cpp;
   bool Failed = false;
   /// Open extern "C" and namespace blocks.
@@ -2937,19 +2939,37 @@ ParseResult parseTypes(llvm::StringRef Source, TypeLibrary &Library,
   return Result;
 }
 
-ParseResult parseCTypes(llvm::StringRef Source, TypeLibrary &Library,
-                        const ParseOptions &Options) {
+static ParseResult readCDeclarations(llvm::StringRef Source,
+                                     TypeLibrary &Library,
+                                     const ParseOptions &Options,
+                                     bool ReportNames) {
   ParseResult Result;
   llvm::BumpPtrAllocator Storage;
   llvm::StringSaver Spellings(Storage);
   TokenList Tokens = Lexer(Source, Result.Problems, Spellings).run();
-  if (!Result.Problems.empty())
-    return Result;
+  if (Result.Problems.empty())
+    Parser(std::move(Tokens), Library, Options, Result, ReportNames).run();
+  return Result;
+}
+
+ParseResult parseCTypes(llvm::StringRef Source, TypeLibrary &Library,
+                        const ParseOptions &Options) {
   TypeLibrary::Trial Trial(Library);
-  Parser(std::move(Tokens), Library, Options, Result).run();
-  if (Result.Problems.empty() || Options.KeepGoing)
+  ParseResult Result = readCDeclarations(Source, Library, Options, true);
+  if (Result.ok() || Options.KeepGoing)
     Trial.keep();
   return Result;
+}
+
+std::optional<SourceProblem> readFreshHeader(llvm::StringRef Source,
+                                             TypeLibrary &Library) {
+  assert(!Library.size() && Library.prototypes().empty());
+  ParseOptions Options;
+  Options.Origin = TypeOrigin::Header;
+  ParseResult Result = readCDeclarations(Source, Library, Options, false);
+  if (!Result.ok())
+    return std::move(Result.Problems.front());
+  return std::nullopt;
 }
 
 FunctionDeclaration parseFunctionDeclaration(llvm::StringRef Source,
