@@ -485,16 +485,24 @@ TEST_F(PEFixedImageTest, ReturningCallFreshResultKeepsBothFeasibleBranches) {
 
 TEST_F(PEFixedImageTest, ReturningCallResultObjectKeepsNullAndBoundedWrites) {
   // The explicit result relation admits NULL and a 64-byte object. Only the
-  // nonnull branch writes within that object; the physical caller word must
-  // remain intact across the call and the write.
-  const std::vector<uint8_t> Code{0xba, 0x40, 0,    0,    0, // mov edx,64
-                                  0x48, 0x83, 0xec, 0x40,    // sub rsp,64
-                                  0xff, 0xd7,                // call rdi
-                                  0x48, 0x83, 0xc4, 0x40,    // add rsp,64
-                                  0x48, 0x85, 0xc0,          // test rax,rax
-                                  0x74, 0x04,                // je ret
-                                  0x48, 0x89, 0x48, 0x38,    // mov [rax+56],rcx
-                                  0xc3};                     // ret
+  // nonnull branch writes to the object. Its last in-bounds word must
+  // preserve the caller's local byte. A write past the end can change it
+  // when the object abuts the low end of the frame. The changed-byte path
+  // calls a handler for which this fixture supplies no returning contract.
+  const std::vector<uint8_t> Code{
+      0xba, 0x40, 0,    0,    0, // mov edx,64
+      0x48, 0x83, 0xec, 0x40,    // sub rsp,64
+      0xff, 0xd7,                // call rdi
+      0x48, 0x83, 0xc4, 0x40,    // add rsp,64
+      0xc6, 0x44, 0x24, 0x80, 0, // mov byte [rsp-128],0
+      0x48, 0x85, 0xc0,          // test rax,rax
+      0x74, 0x04,                // je check_local
+      0x48, 0x89, 0x48, 0x38,    // mov [rax+56],rcx
+      0x80, 0x7c, 0x24, 0x80, 0, // cmp byte [rsp-128],0
+      0x75, 0x01,                // jne changed
+      0xc3,                      // ret
+      0xff, 0xd6,                // changed: call rsi
+      0xc3};                     // ret
   auto Loaded = load(machineExitFixture(Code));
   ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
   auto O = returningCallOptions(Base + 0x1009, Base + 0x1100);
@@ -551,7 +559,7 @@ TEST_F(PEFixedImageTest, ReturningCallResultObjectKeepsNullAndBoundedWrites) {
   EXPECT_TRUE(Unknown.Residual.Blocks.empty());
 
   auto OutOfRange = Code;
-  OutOfRange[23] = 0x40;
+  OutOfRange[28] = 0x40; // mov [rax+64],rcx
   auto OutOfRangeLoaded = load(machineExitFixture(OutOfRange));
   ASSERT_TRUE(bool(OutOfRangeLoaded))
       << llvm::toString(OutOfRangeLoaded.takeError());
