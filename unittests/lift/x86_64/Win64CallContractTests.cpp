@@ -9058,7 +9058,22 @@ TEST(SummarizedCallArguments, LiveRegistersAfterALeftoverSetNoWin64Position) {
     Add(2, NdOp::RETURN, {}, {Returned});
     recoverCallAbi(Function, Arch::X64, {}, &Image);
     ASSERT_EQ(Function.CallInfos.size(), 3u);
-    EXPECT_EQ(Function.CallInfos.back().Args.size(), WrittenForCall ? 4u : 2u);
+    const size_t Expected = WrittenForCall ? 4u : 2u;
+    ASSERT_EQ(Function.CallInfos.back().Args.size(), Expected);
+    MedToHighConverter Converter;
+    Converter.setBinaryImage(&Image);
+    const auto High = Converter.convert(Function, Arch::X64);
+    unsigned IndirectCalls = 0;
+    walkStmts(High.Body, [&](const HighStmt &Statement) {
+      forEachExpr(Statement, [&](const ExprPtr &Expression) {
+        if (Expression && Expression->Kind == ExprKind::Call &&
+            Expression->IsIndirectCall) {
+          ++IndirectCalls;
+          EXPECT_EQ(Expression->Operands.size(), Expected);
+        }
+      });
+    });
+    EXPECT_EQ(IndirectCalls, 1u);
   }
 }
 
