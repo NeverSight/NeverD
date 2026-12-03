@@ -1387,14 +1387,8 @@ def verify_linux_load_pages(image, path):
         previous_end = end_page
 
 
-def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False,
-                version=PRODUCT_VERSION, calc_isa=None):
-    verify_elf_profile(image, profile, file_type)
-    if bool(image["e_entry"] & 1) != profile.compressed_entry:
-        raise ValueError(f"{profile.name}: incorrect program entry ISA at {image['e_entry']:#x}")
-
-    symtab = image.get_section_by_name(".symtab")
-    (index, symbol), = ((i, s) for i, s in enumerate(symtab.iter_symbols()) if s.name == "calc")
+def checked_mips_symbol(image, symtab, name, expected_isa):
+    (index, symbol), = ((i, s) for i, s in enumerate(symtab.iter_symbols()) if s.name == name)
     # MIPS16 uses the whole high nibble. Other functions can carry STO_MIPS_PIC
     # alongside their encoding, for example after a relocatable link.
     other_offset = 5 if image.elfclass == 64 else 13
@@ -1406,17 +1400,29 @@ def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False
         isa = "micromips"
     else:
         isa = "classic"
-    if isa != (profile.isa if calc_isa is None else calc_isa):
-        raise ValueError(f"{profile.name}: incorrect calc ISA marker {other:#x}")
+    if isa != expected_isa:
+        raise ValueError(f"{name} has ISA marker {other:#x}, expected {expected_isa}")
+    return symbol, other
+
+
+def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False,
+                version=PRODUCT_VERSION, calc_isa=None):
+    verify_elf_profile(image, profile, file_type)
+    if bool(image["e_entry"] & 1) != profile.compressed_entry:
+        raise ValueError(f"{profile.name}: incorrect program entry ISA at {image['e_entry']:#x}")
+
+    symtab = image.get_section_by_name(".symtab")
+    expected_isa = profile.isa if calc_isa is None else calc_isa
+    symbol, other = checked_mips_symbol(image, symtab, "calc", expected_isa)
     if require_pic_marker and not other & 0x20:
         raise ValueError(f"{profile.name}: missing STO_MIPS_PIC on the partially linked calc")
     section = image.get_section(symbol["st_shndx"])
     va, size = symbol["st_value"], symbol["st_size"]
     if profile.entry_alias:
-        (index, alias), = ((i, s) for i, s in enumerate(symtab.iter_symbols()) if s.name == "_start")
+        alias, alias_other = checked_mips_symbol(image, symtab, "_start", expected_isa)
         if (alias["st_info"]["bind"] != "STB_GLOBAL" or alias["st_info"]["type"] != "STT_FUNC"
                 or any(alias[key] != symbol[key] for key in ("st_value", "st_size", "st_shndx"))
-                or table[index * symtab["sh_entsize"] + other_offset] != other
+                or alias_other != other
                 or image["e_entry"] & ~1 != va):
             raise ValueError(f"{profile.name}: ELF entry and _start must both designate calc")
     if (symbol["st_info"]["type"] != "STT_FUNC" or not section["sh_flags"] & 4 or size <= 0

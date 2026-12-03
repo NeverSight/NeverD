@@ -350,6 +350,9 @@ for o32, n32 and n64 in both byte orders on MIPS Releases 2 and 6. It uses
 the appropriate target interpreter for each ABI, checks both patch modes
 against independent LLD output and runs the program with lazy and immediate
 binding.
+The o32 matrix also calls a MIPS16 function on Release 2 and a microMIPS
+function on Release 6 from ordinary MIPS code, in both byte orders. It checks
+the ISA marker of the updated function in each executable and shared library.
 
 The same qualifier updates a versioned library in both modes and runs the
 same consumer against each result. The consumer starts a second glibc thread
@@ -358,7 +361,10 @@ Its library uses both general-dynamic and initial-exec TLS from another
 versioned library. An alternate library provides the
 function under a different version. The relink command preserves the
 previous output on that error, and glibc reports the missing version when
-given the alternate library directly.
+given the alternate library directly. A second consumer starts a thread before
+opening the library with `dlopen`. Both threads call the versioned function
+and check their own TLS state with lazy and immediate binding. The same
+consumer checks a missing version through `dlvsym`.
 
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Rebuild interpreted MIPS executables and run them with their target glibc."""
 import argparse
+from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
-from check_mips_elf_relink import ABIS, FIXTURES, MODES, Profile, c_target_flags, digest, encode, run, tools_in
+from check_mips_elf_relink import (ABIS, FIXTURES, MODES, Profile, c_target_flags, checked_mips_symbol,
+                                  digest, encode, run, tools_in)
 from mips_relink_shared_library import build_shared_library, execute_shared_library
 
 
@@ -26,7 +28,8 @@ def build(profile, tools, cli, directory, sysroots):
     interp = f"/{libdir}/{loader}"
     runtime = directory / libdir
     runtime.mkdir(parents=True, exist_ok=True)
-    compiler = [tools.clang, *c_target_flags(profile), "-c"]
+    compiler = [tools.clang, *c_target_flags(replace(profile, isa="classic")), "-c"]
+    function_compiler = [tools.clang, *c_target_flags(profile), "-c"]
     search = f"$ORIGIN/../{libdir}"
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -34,10 +37,11 @@ def build(profile, tools, cli, directory, sysroots):
             source = sysroots / profile.linux_sysroot / "dynamic" / name
             shutil.copyfile(source, work / name)
             shutil.copyfile(source, runtime / name)
-        for source, target, flags in (("start.S", "start.o", []), ("app.c", "app.o", []),
-                                      ("library.c", "library.o", []), ("calc.c", "calc.o", ["-DDELTA=5"]),
-                                      ("calc.c", "updated.o", ["-DDELTA=9"])):
-            run([*compiler, *flags, SOURCES / source, "-o", target], cwd=work)
+        for source, target in (("start.S", "start.o"), ("entry.c", "entry.o"),
+                               ("app.c", "app.o"), ("library.c", "library.o")):
+            run([*compiler, SOURCES / source, "-o", target], cwd=work)
+        for target, delta in (("calc.o", 5), ("updated.o", 9)):
+            run([*function_compiler, f"-DDELTA={delta}", SOURCES / "calc.c", "-o", target], cwd=work)
         run([tools.lld, "-shared", "--soname", SHARED, "-o", SHARED, "library.o",
              "libc.so.6", loader], cwd=work)
         shutil.copyfile(work / SHARED, runtime / SHARED)
@@ -46,7 +50,7 @@ def build(profile, tools, cli, directory, sysroots):
                                        ("section.ld", ".calc.update", "BEFORE")):
             (work / layout).write_text(f"ENTRY(__start)\nSECTIONS {{ {section} : {{ *(.text.calc) }} }} "
                                        f"INSERT {place} .text;\n", encoding="utf-8")
-        objects = ["start.o", "app.o", "calc.o", SHARED, "libc.so.6", loader]
+        objects = ["start.o", "entry.o", "app.o", "calc.o", SHARED, "libc.so.6", loader]
         manifest = dict(objects=objects, original="calc.o", replacement="updated.o", function="calc",
                         layout="base.ld", sectionLayout="section.ld", section=".calc.update", linuxPageSize=4096)
         path = work / "manifest.json"
@@ -78,7 +82,9 @@ def build(profile, tools, cli, directory, sysroots):
                     raise ValueError(f"{profile.name}/{kind}/{mode} lost its previous output")
             encode(dest / "hashes.json", hashes)
         build_shared_library(compiler, tools.lld, cli, work, directory / "library",
-                             SOURCES / "library.c", SHARED, libdir, loader)
+                             SOURCES / "library.c", SHARED, libdir, loader,
+                             weight_compiler=function_compiler, isa=profile.isa,
+                             include_dir=sysroots / profile.linux_sysroot / "include")
 
 
 def execute(profile, directory):
@@ -87,6 +93,8 @@ def execute(profile, directory):
     libdir, loader = glibc_loader(profile)
     if profile.release == 6:
         cpu = "mips32r6-generic" if profile.abi == "o32" else "I6400"
+    elif profile.isa == "mips16":
+        cpu = "74Kf"
     else:
         cpu = "24Kf" if profile.abi == "o32" else "MIPS64R2-generic"
     results = {}
@@ -109,7 +117,7 @@ def execute(profile, directory):
                 search, = dynamic.iter_tags(tag)
                 path_value = search.runpath if kind == "pie" else search.rpath
                 flags, = dynamic.iter_tags("DT_FLAGS")
-                calc, = image.get_section_by_name(".symtab").get_symbol_by_name("calc")
+                calc, _ = checked_mips_symbol(image, image.get_section_by_name(".symtab"), "calc", profile.isa)
                 section = image.get_section(calc["st_shndx"]).name
                 if (image["e_type"] != ("ET_DYN" if kind == "pie" else "ET_EXEC")
                         or image.little_endian != profile.little or image.elfclass != (64 if profile.abi == "n64" else 32)
@@ -127,8 +135,20 @@ def execute(profile, directory):
                     raise ValueError(f"{path}/{binding} returned {result.returncode}, "
                                      f"stdout={result.stdout!r}, stderr={result.stderr!r}")
                 results[f"{kind}/{mode}/{binding}"] = result.returncode
-    results.update(execute_shared_library(profile.qemu, cpu, directory, SHARED, loader))
+    results.update(execute_shared_library(profile.qemu, cpu, directory, SHARED, loader, isa=profile.isa))
     return results
+
+
+def dynamic_profiles(releases):
+    for release in releases:
+        for abi in ABIS:
+            for little in (False, True):
+                profile = Profile(abi, little, release=release, c_pic=True)
+                name = f"r{release}-{profile.name}"
+                yield name, profile
+                if abi == "o32":
+                    isa = "mips16" if release == 2 else "micromips"
+                    yield f"{name}-{isa}", replace(profile, isa=isa)
 
 
 def main():
@@ -144,17 +164,13 @@ def main():
     args = parser.parse_args()
     root = args.root.resolve()
     results = {}
-    for release in args.releases:
-        for abi in ABIS:
-            for little in (False, True):
-                profile = Profile(abi, little, release=release, c_pic=True)
-                name = f"r{release}-{profile.name}"
-                directory = root / name
-                if args.action == "build":
-                    build(profile, tools_in(args.tools.resolve()), args.neverd.resolve(),
-                          directory, args.sysroots.resolve())
-                else:
-                    results[name] = execute(profile, directory)
+    tools = tools_in(args.tools.resolve()) if args.action == "build" else None
+    for name, profile in dynamic_profiles(args.releases):
+        directory = root / name
+        if args.action == "build":
+            build(profile, tools, args.neverd.resolve(), directory, args.sysroots.resolve())
+        else:
+            results[name] = execute(profile, directory)
     if args.action == "execute":
         encode(root / "execution.json", results)
 

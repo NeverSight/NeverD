@@ -4,13 +4,19 @@ import json
 import shutil
 import subprocess
 
-from check_mips_elf_relink import MODES, digest, encode, run
+from check_mips_elf_relink import MODES, checked_mips_symbol, digest, encode, run
 
 
 TLS_PROVIDER = "libstate.so.1"
 
 
-def build_shared_library(compiler, linker, cli, work, directory, source, soname, libdir, loader):
+def weight_deltas(isa):
+    # The microMIPS instruction for +5 is shorter than the one for +9.
+    return (9, 13) if isa == "micromips" else (5, 9)
+
+
+def build_shared_library(compiler, linker, cli, work, directory, source, soname, libdir, loader,
+                         *, weight_compiler, isa, include_dir):
     directory.mkdir(parents=True, exist_ok=True)
     run([*compiler, source.with_name("tls_state.c"), "-o", "state.o"], cwd=work)
     (work / "state.ld").write_text("VERSION { STATE_1.0 { global: other_counter; other_fixed; local: *; }; }\n",
@@ -18,8 +24,8 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     run([linker, "-shared", "--soname", TLS_PROVIDER, "-T", "state.ld",
          "-o", TLS_PROVIDER, "state.o"], cwd=work)
     run([*compiler, "-DWITH_IMPORTED_TLS", source.with_name("app.c"), "-o", "threaded.o"], cwd=work)
-    for name, delta in (("weight.o", 5), ("weight-new.o", 9)):
-        run([*compiler, "-ffunction-sections", "-DWITH_IMPORTED_TLS", f"-DWEIGHT_DELTA={delta}",
+    for name, delta in zip(("weight.o", "weight-new.o"), weight_deltas(isa)):
+        run([*weight_compiler, "-ffunction-sections", "-DWITH_IMPORTED_TLS", f"-DWEIGHT_DELTA={delta}",
              source, "-o", name], cwd=work)
     for name, version, placement in (
         ("library.ld", "ARITH_1.0", ".weight.base : { *(.text.shared_weight) }"),
@@ -40,8 +46,13 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     (work / "consumer.ld").write_text("ENTRY(__start)\n", encoding="utf-8")
     consumer = work / "consumer"
     run([linker, "-pie", "--dynamic-linker", f"/{libdir}/{loader}", "-rpath", f"$ORIGIN:$ORIGIN/../../{libdir}",
-         "-T", "consumer.ld", "-o", consumer, "start.o", "threaded.o", "calc.o", soname, "libc.so.6", loader], cwd=work)
-    hashes = {"consumer": digest(consumer), "provider": digest(work / TLS_PROVIDER)}
+         "-T", "consumer.ld", "-o", consumer, "start.o", "entry.o", "threaded.o", "calc.o", soname, "libc.so.6", loader], cwd=work)
+    late_consumer = directory / "dlopen-consumer"
+    run([*compiler, "-isystem", include_dir, source.with_name("dlopen.c"), "-o", "dlopen.o"], cwd=work)
+    run([linker, "-e", "__start", "--dynamic-linker", f"/{libdir}/{loader}", "-rpath", f"$ORIGIN/../{libdir}",
+         "-o", late_consumer, "start.o", "entry.o", "dlopen.o", "libc.so.6", loader], cwd=work)
+    hashes = {"consumer": digest(consumer), "dlopen-consumer": digest(late_consumer),
+              "provider": digest(work / TLS_PROVIDER)}
     for case in ("original", *MODES, "incompatible"):
         dest = directory / case
         dest.mkdir(exist_ok=True)
@@ -74,13 +85,24 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     encode(directory / "hashes.json", hashes)
 
 
-def execute_shared_library(qemu, cpu, root, soname, loader):
+def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic"):
     from elftools.elf.elffile import ELFFile
     from elftools.elf.enums import ENUM_RELOC_TYPE_MIPS
 
     directory = root / "library"
     hashes = json.loads((directory / "hashes.json").read_text(encoding="utf-8"))
     results = {}
+    late_consumer = directory / "dlopen-consumer"
+    if digest(late_consumer) != hashes["dlopen-consumer"]:
+        raise ValueError(f"{late_consumer} differs from the build host")
+    late_consumer.chmod(late_consumer.stat().st_mode | 0o111)
+    with late_consumer.open("rb") as f:
+        image = ELFFile(f)
+        dynamic, = image.iter_segments(type="PT_DYNAMIC")
+        stack, = image.iter_segments(type="PT_GNU_STACK")
+        if [tag.needed for tag in dynamic.iter_tags("DT_NEEDED")] != ["libc.so.6", loader] or stack["p_flags"] & 1:
+            raise ValueError(f"{late_consumer} must start with only glibc and its interpreter")
+    original_delta, updated_delta = weight_deltas(isa)
     for mode in ("original", *MODES, "incompatible"):
         case = directory / mode
         library, consumer = case / soname, case / "consumer"
@@ -97,7 +119,7 @@ def execute_shared_library(qemu, cpu, root, soname, loader):
             image = ELFFile(f)
             dynamic, = image.iter_segments(type="PT_DYNAMIC")
             symbols = image.get_section_by_name(".dynsym")
-            exported, = symbols.get_symbol_by_name("shared_weight")
+            exported, _ = checked_mips_symbol(image, symbols, "shared_weight", isa)
             tls, = symbols.get_symbol_by_name("published")
             needs = image.get_section_by_name(".gnu.version_r")
             requirements = {v.name: [a.name for a in aux] for v, aux in needs.iter_versions()}
@@ -118,15 +140,23 @@ def execute_shared_library(qemu, cpu, root, soname, loader):
                     or tls["st_info"]["type"] != "STT_TLS" or tls["st_size"] != 4 or not expected_tls <= relocs
                     or expected_version not in versions or image.get_section(exported["st_shndx"]).name != section):
                 raise ValueError(f"{library} has an unexpected runtime interface")
+        expected = 33 + (original_delta if mode == "original" else updated_delta)
         for binding, policy in (("lazy", ["-U", "LD_BIND_NOW"]), ("now", ["-E", "LD_BIND_NOW=1"])):
             result = subprocess.run([qemu, "-cpu", cpu, "-L", root, *policy, consumer, "MIPS"],
                                     capture_output=True, timeout=60)
             if mode == "incompatible":
                 valid = result.returncode != 0 and not result.stdout and b"ARITH_1.0" in result.stderr
             else:
-                valid = (result.returncode == (38 if mode == "original" else 42)
+                valid = (result.returncode == expected
                          and result.stdout == b"MIPS dynamic runtime\n" and not result.stderr)
             if not valid:
                 raise ValueError(f"{case}/{binding}: {result.returncode}, {result.stdout!r}, {result.stderr!r}")
             results[f"library/{mode}/{binding}"] = result.returncode
+            late = subprocess.run([qemu, "-cpu", cpu, "-L", root, "-U", "LD_BIND_NOW", late_consumer, library, binding],
+                                  capture_output=True, timeout=60)
+            code, output = ((72, b"MIPS version unavailable\n") if mode == "incompatible"
+                            else (expected, b"MIPS late TLS\n"))
+            if (late.returncode, late.stdout, late.stderr) != (code, output, b""):
+                raise ValueError(f"{case}/dlopen/{binding}: {late.returncode}, {late.stdout!r}, {late.stderr!r}")
+            results[f"dlopen/{mode}/{binding}"] = late.returncode
     return results
