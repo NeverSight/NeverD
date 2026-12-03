@@ -571,6 +571,52 @@ temporaryNumbers(std::string_view Function) {
   return Numbers;
 }
 
+// An export, one call and a refresh of the same handle read as one line.
+// Work between literals and comments. A partial page keeps any unpaired line.
+std::string foldX87Transport(std::string_view Code, bool &Folded) {
+  constexpr std::string_view Before = "neverd_x87_export_context((uint64_t)(";
+  constexpr std::string_view After = "neverd_x87_refresh_context((uint64_t)(";
+  constexpr std::string_view End = "));";
+  std::string Out;
+  for (std::size_t Start = 0; Start < Code.size();) {
+    const auto NL = Code.find('\n', Start);
+    const auto Line = Code.substr(Start, NL - Start);
+    const auto At = Line.find_first_not_of(" \t");
+    const auto Body = At == Line.npos ? std::string_view{} : Line.substr(At);
+    if (NL != Code.npos && Body.starts_with(Before) && Body.ends_with(End)) {
+      const auto Handle =
+          Body.substr(Before.size(), Body.size() - Before.size() - End.size());
+      const auto Next = Code.find('\n', NL + 1);
+      if (!Handle.empty() && identifierStart(Handle.front()) &&
+          std::all_of(Handle.begin(), Handle.end(), wordByte) &&
+          Next != Code.npos) {
+        const auto Call = Code.substr(NL + 1, Next - NL - 1);
+        const auto Last = Code.find('\n', Next + 1);
+        const auto Refresh =
+            Code.substr(Next + 1, Last == Code.npos ? Last : Last - Next - 1);
+        const std::string Indent(Line.substr(0, At));
+        if (Call.starts_with(Indent) && Call.ends_with(");") &&
+            Refresh == Indent + std::string(After) + std::string(Handle) +
+                           std::string(End)) {
+          Out.append(Call).append(" /* x87 sync ").append(Handle).append(" */");
+          Folded = true;
+          if (Last == Code.npos)
+            break;
+          Out += '\n';
+          Start = Last + 1;
+          continue;
+        }
+      }
+    }
+    Out.append(Line);
+    if (NL == Code.npos)
+      break;
+    Out += '\n';
+    Start = NL + 1;
+  }
+  return Out;
+}
+
 } // namespace
 
 ReadingView readingView(std::string_view Text, std::string_view Function) {
@@ -650,6 +696,7 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
   for (const auto &[Long, Number] : Numbers)
     Temporaries.emplace(Long, Number);
 
+  bool FoldedX87 = false;
   View = mergeDeclarations(foldFrames(View));
   bool UsedTypes = false, UsedFrame = false, UsedSlots = false,
        UsedTemporaries = false;
@@ -665,6 +712,8 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
     if (FrameNamesFree && SlotNamesFree)
       Bare = shortSlotNames(Bare, &UsedSlots);
     Bare = replaceIdentifiers(Bare, Temporaries, &UsedTemporaries);
+    if (Bare.find("neverd_x87_export_context(") != std::string::npos)
+      Bare = foldX87Transport(Bare, FoldedX87);
     return replaceIdentifiers(Bare, Short, &UsedTypes);
   });
 
@@ -682,6 +731,9 @@ ReadingView readingView(std::string_view Text, std::string_view Function) {
     It->second.push_back(globalName(Address) + (Declared.empty() ? "[]" : ""));
   }
   std::vector<std::string> Notes;
+  if (FoldedX87)
+    Notes.emplace_back("x87 sync H: export H before the call and refresh H "
+                       "afterwards; exact shows both");
   if (UsedTypes)
     Notes.push_back(std::string("iN/uN: intN_t/uintN_t") +
                     (Short.count("uintptr_t") ? ", uptr: uintptr_t" : ""));
