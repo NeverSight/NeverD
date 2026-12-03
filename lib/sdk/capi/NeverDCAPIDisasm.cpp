@@ -614,6 +614,30 @@ const char *neverd_pointer_refs_json(neverd_session_t Sess,
   return dupStr(jsonToString(llvm::json::Value(std::move(Result))));
 }
 
+const char *neverd_candidate_pointer_refs_json(neverd_session_t Sess,
+                                               neverd_va_t FirstSlot,
+                                               int MaxSlots) {
+  auto *S = toSession(Sess);
+  if (!S)
+    return nullptr;
+  S->clearError();
+  if (!S->Loaded) {
+    S->setError("no binary loaded");
+    return nullptr;
+  }
+  const auto &Table = candidateTablePointers(*S);
+  auto It = Table.lower_bound(FirstSlot);
+  llvm::json::Array Refs;
+  const size_t Limit = std::clamp(MaxSlots, 1, kMaxDataSlotsPerQuery);
+  for (; It != Table.end() && Refs.size() < Limit; ++It)
+    Refs.push_back(llvm::json::Array{vaHex(It->first), vaHex(It->second),
+                                     "candidate_offset"});
+  llvm::json::Object Page{{"refs", std::move(Refs)}};
+  Page["next_slot"] =
+      It != Table.end() ? llvm::json::Value(vaHex(It->first)) : nullptr;
+  return dupStr(jsonToString(llvm::json::Value(std::move(Page))));
+}
+
 int neverd_pointer_at(neverd_session_t Sess, neverd_va_t Address,
                       neverd_va_t *Slot, neverd_va_t *Target) {
   auto *S = toSession(Sess);

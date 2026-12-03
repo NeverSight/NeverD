@@ -152,7 +152,7 @@ void changed(Session &S) {
   S.DiscoveredFunctions.reset();
   S.ExceptionHandlersSettled = false;
   S.ProgramMainFound.reset();
-  S.ImageStrings.reset();
+  S.forgetImageStrings();
   S.EmbeddedELFObjects.reset();
   S.ImmediateIndex = {};
   S.imageChanged();

@@ -443,6 +443,11 @@ struct Session {
   /// The image's strings under the options last searched with
   /// (ImageStrings.h); kept until the next load.
   std::optional<ImageStringScan> ImageStrings;
+  std::optional<std::map<va_t, va_t>> CandidateTablePointers;
+  void forgetImageStrings() {
+    ImageStrings.reset();
+    CandidateTablePointers.reset();
+  }
   /// File-contained ELF metadata, read lazily and retired with image edits.
   std::optional<std::vector<EmbeddedELFObject>> EmbeddedELFObjects;
   /// Function entries the detector found on request

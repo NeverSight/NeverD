@@ -33,4 +33,6 @@ NEVERD_REFERENCE_KIND(EmbeddedOffset, "embedded_offset", 'e', false)
 // These must not be used as proven direct control-flow edges.
 NEVERD_REFERENCE_KIND(VirtualCall, "vcall", 'v', true)
 NEVERD_REFERENCE_KIND(VirtualSlot, "vslot", 'o', false)
+// A run of aligned pointers to catalogued data or function entries.
+NEVERD_REFERENCE_KIND(CandidateOffset, "candidate_offset", 'o', false)
 #undef NEVERD_REFERENCE_KIND

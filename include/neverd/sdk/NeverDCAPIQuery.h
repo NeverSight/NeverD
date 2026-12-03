@@ -150,8 +150,11 @@ NEVERD_API const char *neverd_string_encodings_json(void);
 /// with neverd_last_error() for malformed options or an EVM or SBF image.
 /// Computed references use the same settled register constants and independent
 /// entries as neverd_code_refs_json(). This query never starts decompilation.
-/// The first page (FirstEntry == 0) also contains mapped, validated embedded
-/// ELF relocation references, kind "embedded_offset". Their instruction field
+/// The first page also includes data slots referring to a string. Relocated
+/// pointers have kind "offset" and inferred pointers have kind
+/// "candidate_offset". Data slots have an empty instruction field. The first
+/// page (FirstEntry == 0) also contains mapped, validated embedded ELF
+/// relocation references, kind "embedded_offset". Their instruction field
 /// describes the object/section/relocation instead of outer machine code.
 /// Control-prefixed text keeps the original target in "to" and the printable
 /// text start in "string"; no instruction or address is rewritten.

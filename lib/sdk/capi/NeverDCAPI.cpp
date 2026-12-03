@@ -590,7 +590,7 @@ int finishSessionLoad(neverd_session_t Sess, Session &S, BinaryImage Image,
   S.SigDB.clear();
   S.DiscoveredFunctions.reset();
   S.ProgramMainFound.reset();
-  S.ImageStrings.reset();
+  S.forgetImageStrings();
   S.EmbeddedELFObjects.reset();
   if (ProjectState) {
     S.Annotations = std::move(ProjectState->Annotations);
