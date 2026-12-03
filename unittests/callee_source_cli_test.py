@@ -223,6 +223,7 @@ def check(args, directory, kind, make_image):
 
     def export_source(path, selector, fmt):
         output = directory / 'export-output'
+        output.unlink(missing_ok=True)
         run([str(args.neverd), 'export', str(path), '--no-debug',
              '--format=' + fmt, '--func=' + selector, '-o', str(output)])
         return output.read_bytes()
