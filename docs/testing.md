@@ -16206,7 +16206,8 @@ register, and a path that ends at such a call of something that never
 returns although what follows it is no instruction, beside the same function
 left out where the call comes back, a floating argument of 32-bit code
 read from its floating register, and a save of the condition register left
-out beside one kept where the slot's address is returned. `FastX86Tests.cpp` covers an image of
+out beside one kept where the slot's address is returned, and one of a
+single field of it, which 64-bit code stores as a word. `FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store
 kept where the word is read back, where the call only shows the word and a

@@ -15817,10 +15817,10 @@ save is. A save stays where the slot's own address is a value, passed,
 returned, stored or the operand of an atomic operation, as the
 `lock add $0, (%rsp)` that orders memory reads and writes the word a push
 saved; a frame pointer and a variable index added to it point at no slot.
-A word gathered from the incoming values of flags, as PowerPC's `mfcr`
-gathers the bits of the condition register, saves them as a register's
-incoming value saves it, and each bit of PowerPC's condition register is a
-truth value of its own. Frame slots that overlap are named once: a slot inside a wider one
+A word gathered from the incoming values of flags, as PowerPC's `mfcr` and
+`mfocrf` gather bits of the condition register, saves them as a register's
+incoming value saves it, also where 64-bit code stores its low four bytes,
+and each bit of PowerPC's condition register is a truth value of its own. Frame slots that overlap are named once: a slot inside a wider one
 that starts where it does is part of it, written as an element of it as an
 array of the access's type, and slots that overlap otherwise are bytes of
 one array, as the words a frame keeps for one call's arguments and

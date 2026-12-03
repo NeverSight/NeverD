@@ -24,9 +24,11 @@
 #include "neverd/loader/ELF/PowerPCABI.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/bit.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <array>
+#include <optional>
 
 namespace neverd::ppc {
 namespace {
@@ -45,6 +47,18 @@ namespace branch_option {
 
 struct State : IntegerLiftState {
   using IntegerLiftState::IntegerLiftState;
+  /// The draft of the instruction's undefined-output record, when one is
+  /// asked for, and whether the form lifted names all its undefined bits.
+  LowInstructionUndefinedEffects *UndefinedEffects = nullptr;
+  bool UndefinedAudited = false;
+  /// Bits \p BitOffset to \p BitOffset + \p BitCount of \p Output, as the
+  /// operations emitted so far leave it, are the ISA's to choose.
+  void recordUndefinedBits(NdVar Output, uint16_t BitOffset,
+                           uint16_t BitCount) {
+    if (UndefinedEffects && BitCount)
+      UndefinedEffects->Effects.push_back(
+          {Ops.size() - OpsStart, Output, BitOffset, BitCount, std::nullopt});
+  }
   NdVar special(uint64_t Offset) { return NdVar::reg(Offset, Width); }
   NdVar cr(unsigned Bit) { return NdVar::reg(crBit(Bit), 1); }
   NdVar bit(NdVar X, unsigned N) {
@@ -683,9 +697,20 @@ bool scalar(State &S, Arch A, uint32_t W) {
     S.result(T, Sum, Rc);
     return true;
   }
-  if (XO == opcode::MFCR && !Rc && !(W & 0x001ff800)) {
+  // MFOCRF and MTOCRF name one field of the condition register, and its bit
+  // in FXM sets them apart from MFCR and MTCRF. With any other number of
+  // fields named, the ISA leaves what they produce undefined.
+  const bool OneField = W & 0x00100000;
+  const unsigned Fields = W >> 12 & 255;
+  if (XO == opcode::MFCR && !Rc && !(W & 0x800) &&
+      (OneField ? llvm::has_single_bit(Fields) : !Fields)) {
+    // MFOCRF leaves the bits outside its field undefined: the lifted value
+    // selects zero there, as QEMU does, and the instruction's undefined-output
+    // record names those bits.
     NdVar Value = S.imm(0);
     for (unsigned B = 0; B < 32; ++B) {
+      if (OneField && !(Fields & (0x80 >> (B / 4))))
+        continue;
       // An incoming CR bit occupies a byte of LowIR storage. Only bit zero
       // can contribute, even when the other seven storage bits are unknown.
       NdVar Bit = S.op(NdOp::INT_AND, S.cr(B), NdVar::scalar(1, 1));
@@ -694,13 +719,23 @@ bool scalar(State &S, Arch A, uint32_t W) {
                S.op(NdOp::INT_LEFT, S.resize(Bit, S.Width), S.imm(crShift(B))));
     }
     S.result(T, Value, false);
+    S.UndefinedAudited = true;
+    if (OneField) {
+      // The field's four bits lie below bit 32 by four for each field
+      // before it; every other bit of RT is undefined.
+      const unsigned Low = crShift(4 * llvm::countl_zero<uint8_t>(Fields) + 3);
+      S.recordUndefinedBits(S.reg(T), 0, Low);
+      S.recordUndefinedBits(S.reg(T), Low + 4, 8 * S.Width - (Low + 4));
+    }
     return true;
   }
-  if (XO == opcode::MTCRF && !Rc && !(W & 0x00100800)) { // MTCRF
-    const unsigned Fields = W >> 12 & 255;
+  if (XO == opcode::MTCRF && !Rc && !(W & 0x800) &&
+      (!OneField || llvm::has_single_bit(Fields))) {
     for (unsigned B = 0; B < 32; ++B)
       if (Fields & (0x80 >> (B / 4)))
         S.emit(NdOp::COPY, S.cr(B), {S.bit(Src, crShift(B))});
+    // Every field written is defined, and every other one is kept.
+    S.UndefinedAudited = true;
     return true;
   }
   if ((XO & 31) == opcode::ISEL && !Rc) { // ISEL uses literal zero for RA=0.
@@ -860,17 +895,41 @@ IntegerControl control(Arch A, const cs_insn &I) {
                       I.address)
              : IntegerControl{};
 }
-void lift(Arch A, const cs_insn &I, std::vector<LowOp> &Ops) {
+void lift(Arch A, const cs_insn &I, std::vector<LowOp> &Ops,
+          LowInstructionUndefinedEffects *UndefinedEffects) {
   State S(I.address, I.size, Ops, isPowerPC64(A) ? 8 : 4);
+  std::optional<LowInstructionUndefinedEffects> Draft;
+  if (UndefinedEffects)
+    S.UndefinedEffects = &Draft.emplace();
+  // The record is published only for a lift that succeeds.
+  const auto Publish = [&] {
+    if (!Draft)
+      return;
+    Draft->OpCount = Ops.size() - S.OpsStart;
+    Draft->OperationDigest = lowUndefinedOperationDigest(
+        llvm::ArrayRef<LowOp>(Ops).drop_front(S.OpsStart));
+    if (S.UndefinedAudited) {
+      Draft->Coverage = LowUndefinedCoverage::Complete;
+    } else {
+      Draft->Effects.clear();
+      Draft->Diagnostic =
+          "instruction form has no complete undefined-output audit";
+    }
+    *UndefinedEffects = std::move(*Draft);
+  };
   if (I.size == 4 &&
-      scalar(S, A, readTargetEndian<uint32_t>(I.bytes, archLittleEndian(A))))
+      scalar(S, A, readTargetEndian<uint32_t>(I.bytes, archLittleEndian(A)))) {
+    Publish();
     return;
+  }
   if (I.size == prefix::InstructionBytes && isPowerPC64(A)) {
     const bool Little = archLittleEndian(A);
     if (prefixed(
             S, readTargetEndian<uint32_t>(I.bytes, Little),
-            readTargetEndian<uint32_t>(I.bytes + sizeof(uint32_t), Little)))
+            readTargetEndian<uint32_t>(I.bytes + sizeof(uint32_t), Little))) {
+      Publish();
       return;
+    }
   }
   Ops.resize(S.OpsStart);
   throw UnliftedInstruction(I.address, I.mnemonic, I.op_str);

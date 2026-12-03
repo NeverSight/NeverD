@@ -514,6 +514,37 @@ TEST(FastPowerPC, LeavesOutASaveOfTheConditionRegister) {
   EXPECT_NE(Kept.find("return &local_8;"), std::string::npos) << Text;
 }
 
+// Little-endian 64-bit code at 0x20000 that saves one field of the
+// condition register in the word the convention keeps for it:
+//
+//   mfocrf 12, 32; stw 12, 8(1); cmpwi 2, 3, 0; li 3, 1; bgt 2, 1f; li 3, 2;
+//   1: lwz 12, 8(1); mtocrf 32, 12; blr
+constexpr uint8_t SaveFieldCode[] = {
+    0x26, 0x00, 0x92, 0x7d, 0x08, 0x00, 0x81, 0x91, 0x00, 0x00, 0x03, 0x2d,
+    0x01, 0x00, 0x60, 0x38, 0x08, 0x00, 0x89, 0x41, 0x02, 0x00, 0x60, 0x38,
+    0x08, 0x00, 0x81, 0x81, 0x20, 0x01, 0x92, 0x7d, 0x20, 0x00, 0x80, 0x4e,
+};
+
+TEST(FastPowerPC, LeavesOutASaveOfOneFieldOfTheConditionRegister) {
+  BinaryImage Image;
+  Image.Arch = Arch::PPC64LE;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = SaveText;
+  Image.Entry = SaveText;
+  fasttest::mapBytes(Image, ".text", SaveText,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(SaveFieldCode), std::end(SaveFieldCode));
+  const std::string Text = fasttest::decompile(Image, {{SaveText, "savecr2"}});
+  EXPECT_NE(Text.find("1 functions, 0 left out"), std::string::npos) << Text;
+  // The field, stored as the low word of a 64-bit register where only its
+  // restore reads it, is saved as a register's incoming value is.
+  EXPECT_EQ(Text.find("cr2_lt"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("stack_8"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("uint8_t u1 = (int32_t)r3 > 0;"), std::string::npos)
+      << Text;
+}
+
 TEST(FastPowerPC, ReadsAFloatingArgumentOf32BitCode) {
   const std::string Function = functionText(decompile32(), "stores_double");
   EXPECT_NE(Function.find("stores_double(uint32_t r3, uint64_t f1)"),

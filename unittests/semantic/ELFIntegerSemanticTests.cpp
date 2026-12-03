@@ -149,22 +149,27 @@ TEST_P(ELFIntegerSemantic, ScalarInstructionsMatchUnicornAfterEveryStep) {
       Words.push_back(0x02734dbb); // divw s11,t1,t2
     }
   } else {
-    Words = {0x7d063a15, // add. r8,r6,r7
-             0x7d263850, // subf r9,r6,r7
-             0x7cca3a78, // xor r10,r6,r7
-             0x54cb287e, // rlwinm r11,r6,5,1,31
-             0x50cc6f04, // rlwimi r12,r6,13,28,2
-             0x7ccd3830, // slw r13,r6,r7
-             0x2d060001, // cmpwi cr2,r6,1
-             0x60ce0123, // ori r14,r6,0x123
-             0x3de6ffff, // addis r15,r6,-1
-             31u << 26 | 6 << 21 | 255 << 12 | 144 << 1, // mtcrf 255,r6
-             31u << 26 | 16 << 21 | 19 << 1,             // mfcr r16
-             31u << 26 | 6 << 21 | 17 << 16 | 7 << 11 |
-                 792 << 1, // sraw r17,r6,r7
-             Wide ? (31u << 26 | 18 << 21 | 6 << 16 |
-                     202 << 1) // addze r18,r6 observes CA
-                  : (31u << 26 | 18 << 21 | 1 << 16 | 339 << 1)}; // mfxer r18
+    Words = {
+        0x7d063a15,                                 // add. r8,r6,r7
+        0x7d263850,                                 // subf r9,r6,r7
+        0x7cca3a78,                                 // xor r10,r6,r7
+        0x54cb287e,                                 // rlwinm r11,r6,5,1,31
+        0x50cc6f04,                                 // rlwimi r12,r6,13,28,2
+        0x7ccd3830,                                 // slw r13,r6,r7
+        0x2d060001,                                 // cmpwi cr2,r6,1
+        0x60ce0123,                                 // ori r14,r6,0x123
+        0x3de6ffff,                                 // addis r15,r6,-1
+        31u << 26 | 6 << 21 | 255 << 12 | 144 << 1, // mtcrf 255,r6
+        31u << 26 | 16 << 21 | 19 << 1,             // mfcr r16
+        // One field of the condition register: the target's bits
+        // outside it are compared with what the lift selects for them.
+        31u << 26 | 3 << 21 | 1 << 20 | 0x20 << 12 | 19 << 1,  // mfocrf r3,cr2
+        31u << 26 | 7 << 21 | 1 << 20 | 0x08 << 12 | 144 << 1, // mtocrf cr4,r7
+        31u << 26 | 4 << 21 | 1 << 20 | 0x08 << 12 | 19 << 1,  // mfocrf r4,cr4
+        31u << 26 | 6 << 21 | 17 << 16 | 7 << 11 | 792 << 1,   // sraw r17,r6,r7
+        Wide ? (31u << 26 | 18 << 21 | 6 << 16 |
+                202 << 1) // addze r18,r6 observes CA
+             : (31u << 26 | 18 << 21 | 1 << 16 | 339 << 1)}; // mfxer r18
     if (Wide)
       Words.push_back(31u << 26 | 6 << 21 | 19 << 16 | 7 << 11 |
                       794 << 1); // srad r19,r6,r7

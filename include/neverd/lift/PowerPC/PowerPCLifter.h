@@ -13,6 +13,7 @@
 #define NEVERD_LIFT_POWERPC_POWERPCLIFTER_H
 
 #include "neverd/ir/low/LowIR.h"
+#include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/lift/IntegerControl.h"
 
 #include <capstone/capstone.h>
@@ -20,6 +21,10 @@
 
 namespace neverd::ppc {
 IntegerControl control(Arch Target, const cs_insn &Insn);
-void lift(Arch Target, const cs_insn &Insn, std::vector<LowOp> &Ops);
+/// Lifts \p Insn. Where \p UndefinedEffects is given, it is set on success:
+/// complete for a form whose architecturally undefined output bits the lift
+/// names, and missing, with no effects, for every other form.
+void lift(Arch Target, const cs_insn &Insn, std::vector<LowOp> &Ops,
+          LowInstructionUndefinedEffects *UndefinedEffects = nullptr);
 } // namespace neverd::ppc
 #endif // NEVERD_LIFT_POWERPC_POWERPCLIFTER_H

@@ -298,6 +298,19 @@ C and LLVM execute the native instruction for each occurrence and capture
 the CR0 comparison from the same multiply.
 [Power ISA, Book I, Fixed-Point Arithmetic Instructions](https://openpowerfoundation.org/specifications/isa/).
 
+`mfocrf` and `mtocrf` name one field of the condition register. `mtocrf`
+writes that field as `mtcrf` with its mask does. `mfocrf` places the
+field's four bits in the target register, and the ISA leaves every other bit
+of that register undefined. LowIR selects zero for those bits, as QEMU does,
+and the instruction's undefined-output record names them; the record is
+complete for `mfcr`, `mfocrf`, `mtcrf` and `mtocrf`, and missing, with no
+effects, for every other PowerPC form. Unlike the multiply, nothing rebuilt
+depends on the choice: compilers save a field with `mfocrf` and give back
+only that field. With any other number of fields named, what the two
+instructions produce is undefined, and neither is lifted. The semantic test
+runs both beside Unicorn on all four PowerPC profiles and compares every
+register after each.
+
 RISC-V atomics retain width and acquire/release bits. HighC and LLVM-derived C
 use target GNU inline assembly for ordering and reservation instructions. The
 LowIR emulator evaluates aligned ordinary memory under a single-hart model.

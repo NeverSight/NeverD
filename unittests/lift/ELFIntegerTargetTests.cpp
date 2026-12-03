@@ -24,6 +24,7 @@
 #include "neverd/ir/intrinsics/RISCV/RISCVFloating.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/ir/low/LowUndefinedEffects.h"
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
@@ -378,6 +379,74 @@ TEST(PowerPCFloating, ScalarArithmeticReadsTheEncodedFPRs) {
       EXPECT_EQ(Ops[0].Inputs[1], NdVar::reg(ppc::fpr(7), 8));
       EXPECT_EQ(Ops[0].Inputs[2], NdVar::reg(ppc::fpr(9), 8));
       EXPECT_EQ(Ops[0].Output, NdVar::reg(ppc::fpr(1), 8));
+    }
+  }
+}
+
+TEST(PowerPCConditionRegister, OneFieldReadNamesTheBitsOutsideItUndefined) {
+  for (Arch A : {Arch::PPC32, Arch::PPC64LE}) {
+    SCOPED_TRACE(isPowerPC64(A) ? "PPC64LE" : "PPC32");
+    BinaryImage Img;
+    Img.Arch = A;
+    Img.Bits = isPowerPC64(A) ? Bitness::Bits64 : Bitness::Bits32;
+    Decoder D;
+    ASSERT_TRUE(D.init(Img));
+    const unsigned Bits = isPowerPC64(A) ? 64 : 32;
+    const auto Decode = [&](uint32_t Word, DecodedInsn &I) {
+      uint8_t Code[4];
+      llvm::support::endian::write32(Code, Word,
+                                     archLittleEndian(A)
+                                         ? llvm::endianness::little
+                                         : llvm::endianness::big);
+      ASSERT_EQ(D.decodeOneForLift(Code, sizeof(Code), 0x1000, I), 4);
+    };
+    const auto Lift = [&](uint32_t Word,
+                          LowInstructionUndefinedEffects &Effects) {
+      DecodedInsn I;
+      Decode(Word, I);
+      std::vector<LowOp> Ops;
+      ASSERT_NO_THROW(D.liftToLow(I, Ops, {}, {}, &Effects));
+      EXPECT_EQ(Effects.OpCount, Ops.size());
+      EXPECT_EQ(Effects.OperationDigest, lowUndefinedOperationDigest(Ops));
+    };
+    // mfocrf r3, cr2: the field's bits, 20 to 23, are defined, and every
+    // other bit of r3 is the ISA's to choose.
+    LowInstructionUndefinedEffects OneField;
+    Lift(31u << 26 | 3 << 21 | 1 << 20 | 0x20 << 12 | 19 << 1, OneField);
+    EXPECT_EQ(OneField.Coverage, LowUndefinedCoverage::Complete);
+    ASSERT_EQ(OneField.Effects.size(), 2u);
+    for (const LowUndefinedEffect &Effect : OneField.Effects) {
+      EXPECT_EQ(Effect.Output, NdVar::reg(integerreg::gpr(3), Bits / 8));
+      EXPECT_EQ(Effect.AfterOp, OneField.OpCount);
+      EXPECT_FALSE(Effect.When);
+    }
+    EXPECT_EQ(OneField.Effects[0].BitOffset, 0u);
+    EXPECT_EQ(OneField.Effects[0].BitCount, 20u);
+    EXPECT_EQ(OneField.Effects[1].BitOffset, 24u);
+    EXPECT_EQ(OneField.Effects[1].BitCount, Bits - 24);
+    // mfcr r16 and mtocrf cr4, r7 leave nothing undefined.
+    for (const uint32_t Word :
+         {31u << 26 | 16 << 21 | 19 << 1,
+          31u << 26 | 7 << 21 | 1 << 20 | 0x08 << 12 | 144 << 1}) {
+      LowInstructionUndefinedEffects Defined;
+      Lift(Word, Defined);
+      EXPECT_EQ(Defined.Coverage, LowUndefinedCoverage::Complete);
+      EXPECT_TRUE(Defined.Effects.empty());
+    }
+    // A form the lift has no audit of says nothing: add r8, r6, r7.
+    LowInstructionUndefinedEffects Unaudited;
+    Lift(0x7d063a14, Unaudited);
+    EXPECT_EQ(Unaudited.Coverage, LowUndefinedCoverage::Missing);
+    EXPECT_TRUE(Unaudited.Effects.empty());
+    // With two fields named, what mfocrf gives and what mtocrf writes are
+    // undefined: neither is lifted.
+    for (const uint32_t Word :
+         {31u << 26 | 3 << 21 | 1 << 20 | 0x30 << 12 | 19 << 1,
+          31u << 26 | 7 << 21 | 1 << 20 | 0x30 << 12 | 144 << 1}) {
+      DecodedInsn I;
+      Decode(Word, I);
+      std::vector<LowOp> Ops;
+      EXPECT_THROW(D.liftToLow(I, Ops), UnliftedInstruction);
     }
   }
 }

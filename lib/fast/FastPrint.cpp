@@ -3535,8 +3535,8 @@ void FunctionPrinter::findSaves() {
     }
   };
   // A word gathered from the incoming values of flags, as PowerPC's mfcr
-  // gathers the bits of the condition register, holds what they held as a
-  // register's incoming value does: a store of it saves them.
+  // and mfocrf gather bits of the condition register, holds what they held
+  // as a register's incoming value does: a store of it saves them.
   llvm::SmallVector<Value, 16> GatherWork;
   llvm::SmallDenseSet<Value, 32> GatherSeen;
   const auto GathersFlags = [&](Value V, uint32_t Id) {
@@ -3559,9 +3559,11 @@ void FunctionPrinter::findSaves() {
         Flag = true;
         continue;
       }
+      // A word of 64-bit registers is stored as its low four bytes.
       if (N.Kind != ValueKind::Operation ||
           (N.Opcode != NdOp::INT_OR && N.Opcode != NdOp::INT_AND &&
-           N.Opcode != NdOp::INT_ZEXT && N.Opcode != NdOp::INT_LEFT))
+           N.Opcode != NdOp::INT_ZEXT && N.Opcode != NdOp::INT_LEFT &&
+           N.Opcode != NdOp::SUBBYTES))
         return false;
       for (const Value Operand : {N.A, N.B, N.C})
         if (Operand != NoValue)

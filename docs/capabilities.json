@@ -26249,6 +26249,28 @@
         {
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastPowerPCTests.cpp",
+          "filter": "FastPowerPC.LeavesOutASaveOfOneFieldOfTheConditionRegister",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDELFIntegerTargetTests",
+          "source": "unittests/lift/ELFIntegerTargetTests.cpp",
+          "filter": "PowerPCConditionRegister.OneFieldReadNamesTheBitsOutsideItUndefined",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastMIPSTests.cpp",
           "filter": "FastMIPS.ReadsFPXXCodeAsItsEvenRegistersMeanUnderEitherMode",
           "platforms": [

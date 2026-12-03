@@ -605,11 +605,11 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
   } else if (isRISCV(TargetArch) && Insn.Raw) {
     riscv::lift(TargetArch, RISCV, *Insn.Raw, Ops);
   } else if (isPowerPC(TargetArch) && Insn.Raw) {
-    ppc::lift(TargetArch, *Insn.Raw, Ops);
+    ppc::lift(TargetArch, *Insn.Raw, Ops, UndefinedEffects);
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }
-  if (UndefinedEffects && !X86)
+  if (UndefinedEffects && !X86 && !isPowerPC(TargetArch))
     UndefinedEffects->OpCount = Ops.size() - OpsStart;
 }
 
