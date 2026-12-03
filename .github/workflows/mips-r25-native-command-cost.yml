@@ -1,7 +1,7 @@
-name: MIPS balanced comparison of release SDKs
+name: MIPS Windows release comparison with retained native clients
 on:
   push:
-    branches: [codex/mips-release-client-timing]
+    branches: [codex/mips-windows-release-replication]
     paths:
       - .github/scripts/mips-r25-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
@@ -11,21 +11,36 @@ permissions:
 env:
   SCCACHE_GHA_ENABLED: 'true'
 jobs:
-  measure:
-    name: Compare equally frequent release consumers (${{ matrix.replica }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {replica: linux-1, os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64}
-          - {replica: linux-2, os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64}
-          - {replica: windows-1, os: windows-latest, cc: clang-cl, cxx: clang-cl, sdk: neverd-llvm-windows-x64}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 350
+  probe:
+    name: Verify the loaded DLL with a published Windows CLI
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-r25-command-cost
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 3 -o known.zip https://github.com/NeverSight/NeverD/releases/download/web-product-windows-x64-2026-10-15/neverd-web-windows-x64-5e126750ae75.zip
+          python -B .github/scripts/mips-r25-command-cost/windows_replication.py --probe known.zip
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: native-module-check
+          path: probe.json
+          if-no-files-found: error
+  build:
+    name: Build and retain the Windows r25 and r26 Release installations
+    runs-on: windows-latest
+    needs: probe
+    timeout-minutes: 300
     env:
-      CC: ${{ matrix.cc }}
-      CXX: ${{ matrix.cxx }}
-      BALANCED_REPLICA: ${{ matrix.replica }}
+      CC: clang-cl
+      CXX: clang-cl
     defaults:
       run:
         shell: bash
@@ -56,21 +71,15 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: 47088730230
-          name: ${{ matrix.sdk }}
+          name: neverd-llvm-windows-x64
           path: candidate-sdk
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y ninja-build clang-18 lld-18 g++-14
-      - if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
-      - if: runner.os == 'Windows'
-        shell: pwsh
+      - shell: pwsh
         run: ./consumer/scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
       - name: Check CPU accounting for the child and grandchild
         working-directory: .github/scripts/mips-r25-command-cost
@@ -84,7 +93,6 @@ jobs:
           set -euo pipefail
           git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
           args=(-DNEVERD_LLVM_PREBUILT=ON)
-          if [[ "$RUNNER_OS" == Linux ]]; then args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14'); fi
           cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF -DNEVERD_ENABLE_CPU_EMULATION=OFF \
             -DNEVERD_ENABLE_WEB_ANALYSIS=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache \
@@ -92,15 +100,56 @@ jobs:
           python scripts/build.py build-check --config Release --parallel 4 --target neverd
       - name: Build both stock LLDs using their own SDKs
         run: python -B .github/scripts/mips-r25-command-cost/stock_lld.py
-      - name: Build with the verified candidate SDK and measure both complete consumers
-        run: python -B .github/scripts/mips-r25-command-cost/balanced_release.py
+      - name: Build and identify all three release clients
+        run: python -B -c "import sys; sys.path.insert(0,'.github/scripts/mips-r25-command-cost'); from release_clients import build_clients; build_clients()"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: balanced-${{ matrix.replica }}
-          path: products/
+          name: windows-release-tools
+          path: |
+            release-clients/
+            drivers/
+            products/clients.json
+            products/toolchains.json
+          if-no-files-found: error
+  measure:
+    name: Measure Windows releases (${{ matrix.study }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        study: [retained, matching, balanced]
+    runs-on: windows-latest
+    timeout-minutes: 165
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/mips-r25-command-cost
+      - if: matrix.study == 'retained'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 97bcc9d89b4bef4f3e8ad53e71b72c752fa2a291
+          path: previous
+          sparse-checkout: .github/scripts/mips-r25-command-cost
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-release-tools
+          path: .
+      - shell: bash
+        env:
+          STUDY: ${{ matrix.study }}
+        run: python -B .github/scripts/mips-r25-command-cost/windows_replication.py --measure "$STUDY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: measured-${{ matrix.study }}
+          path: results/
           if-no-files-found: error
   execute:
-    name: Execute the actual ELF files from every release consumer
+    name: Execute the Windows-produced MIPS ELFs
     needs: measure
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -113,14 +162,14 @@ jobs:
             scripts
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: balanced-*
-          path: artifacts
+          pattern: measured-*
+          path: collected
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y qemu-user python3-pyelftools
-          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/balanced_release.py --execute artifacts
+          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/windows_replication.py --execute collected
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: original-and-updated-runtime
-          path: artifacts/execution.json
+          name: verified-mips-execution
+          path: collected/execution.json
           if-no-files-found: error
