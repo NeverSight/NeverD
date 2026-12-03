@@ -315,6 +315,9 @@ public:
   /// nothing. An evaluation that finds a cell of it not to hold around a
   /// loop evaluates again without that cell.
   void setAssumptions(const Assumptions *Given) { this->Given = Given; }
+  /// The operations the last evaluation read: those of the blocks it
+  /// reached whose result something may see.
+  uint64_t seenOperations() const { return SeenOperations; }
   /// The cells the last evaluation was given to assume and found not to
   /// hold.
   uint64_t droppedCells() const { return DroppedCells; }
@@ -422,10 +425,19 @@ private:
   bool evaluateOnce();
   bool evaluateBlock(uint32_t Id);
   bool evaluateInstruction(const ExploredInstruction &Insn);
-  /// Marks the operations of block \p Id whose result nothing can see: a
-  /// flag the block writes again before reading, a temporary only such
-  /// flags read. Most of an instruction's operations compute flags.
-  void markUnseen(uint32_t Id);
+  /// Marks the operations of every block whose result nothing can see: a
+  /// flag written again before it is read, on every path from where it is
+  /// written, and a temporary only such flags read. Most of an
+  /// instruction's operations compute flags.
+  void markAllUnseen();
+  /// Marks those of block \p Id, where the flags of \p FlagsOut may be read
+  /// after it, and returns the flags that may be read where it starts.
+  uint64_t markUnseen(uint32_t Id, uint64_t FlagsOut);
+  /// The flags that may be read after block \p Id: those its successors
+  /// may read where they start, every flag past an edge that closes a loop
+  /// or a computed jump, and those calls keep past a way out of the
+  /// function.
+  uint64_t flagsOut(uint32_t Id) const;
 
   Value read(const NdVar &Var);
   /// The address \p V is of the machine's width, where a lifter widened it.
@@ -578,6 +590,19 @@ private:
   /// By operation of the function: nonzero when markUnseen found that
   /// nothing reads its result.
   std::vector<uint8_t> Unseen;
+  /// By block: the flags that may be read where it starts, once
+  /// markAllUnseen() has reached it.
+  std::vector<uint64_t> FlagsIn;
+  std::vector<uint8_t> FlagsKnown;
+  /// The bytes of the register file the flags below cell 64 lie in: an
+  /// operand that covers more than one byte of them reads each flag it
+  /// covers.
+  uint64_t FlagBytesBegin = UINT64_MAX, FlagBytesEnd = 0;
+  /// The flags below cell 64 that calls keep.
+  uint64_t KeptFlags = 0;
+  /// The operations of the blocks markAllUnseen() last marked that it did
+  /// not mark.
+  uint64_t SeenOperations = 0;
   llvm::SmallVector<uint64_t, 16> LiveTemps;
   /// The instruction's temporaries, by offset, in the order written.
   llvm::SmallVector<std::pair<uint64_t, Value>, 16> Temps;

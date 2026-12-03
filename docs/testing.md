@@ -16102,8 +16102,11 @@ an address of the image that fails it, a pointer, four times an index past
 an address, a frame address and an address in a segment, a check of a frame
 address left out where an earlier check that every path passes decides it,
 in the same block, in a block it reaches and on a frame half a word off, and
-kept where it decides that it fails or where two ways each check, jump
-tables whose guards lie
+kept where it decides that it fails or where two ways each check, the
+flags of an addition left unevaluated before a return and before a jump to
+a block that reads none, as many operations in both, and those a later
+block reads kept, a second jump on one comparison and a carry around a
+loop, jump tables whose guards lie
 on several ways in, as the larger of two bounds, an equality of a choice, a
 clamp and a test that rules out the top value bound them, past a check of the
 index against a length, a mask too wide for a table and a loop that leaves

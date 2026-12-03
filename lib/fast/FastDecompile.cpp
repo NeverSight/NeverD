@@ -298,6 +298,7 @@ public:
   const ExploredFunction &function() const { return Function; }
   bool leavesOutSigning() const { return Body.LeavesOutSigning; }
   bool leavesOutChecks() const { return Body.LeavesOutChecks; }
+  uint64_t seenOperations() const { return Evaluator.seenOperations(); }
 
 private:
   const BinaryImage &Image;
@@ -2670,7 +2671,7 @@ llvm::Error run(const BinaryImage &Image,
   // And the addresses of the instructions each text was written from.
   std::vector<std::vector<va_t>> Read(Apart ? Count : 0);
   std::atomic<size_t> LeftOut{0};
-  std::atomic<uint64_t> Instructions{0}, Operations{0};
+  std::atomic<uint64_t> Instructions{0}, Operations{0}, Evaluated{0};
   std::atomic<bool> Signing{false}, Checks{false};
   // What each function's own text reads as passed. The first pass counted
   // what a function passes on to a callee whose facts were still to come
@@ -2690,7 +2691,7 @@ llvm::Error run(const BinaryImage &Image,
           Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
                    NeverReturns);
           size_t Left = 0;
-          uint64_t Insns = 0, Ops = 0;
+          uint64_t Insns = 0, Ops = 0, Seen = 0;
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
             const size_t I = Todo[Slot];
             // As every mention of the function spells it.
@@ -2711,6 +2712,7 @@ llvm::Error run(const BinaryImage &Image,
             }
             Insns += W.function().Instructions.size();
             Ops += W.function().Ops.size();
+            Seen += W.seenOperations();
             if (W.leavesOutSigning())
               Signing.store(true, std::memory_order_relaxed);
             if (W.leavesOutChecks())
@@ -2734,6 +2736,7 @@ llvm::Error run(const BinaryImage &Image,
             LeftOut += Left;
             Instructions += Insns;
             Operations += Ops;
+            Evaluated += Seen;
           }
         },
         fast::limits::kMinParallelFunctions);
@@ -2869,6 +2872,7 @@ llvm::Error run(const BinaryImage &Image,
     Stats->LeftOut = LeftOut;
     Stats->Instructions = Instructions;
     Stats->Operations = Operations;
+    Stats->Evaluated = Evaluated;
   }
   return llvm::Error::success();
 }

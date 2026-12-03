@@ -488,6 +488,79 @@ TEST(FastDecompile, LeavesOutACheckOfAFrameAddressAnEarlierCheckDecides) {
       << functionText(Text, "f_wide");
 }
 
+// An image at 0x401000 of flags that a later block reads, or not:
+//
+//   f_one:   add %esi, %edi; mov %edi, %eax; ret
+//   f_two:   add %esi, %edi; jmp 1f; 1: mov %edi, %eax; ret
+//   f_order: cmp %esi, %edi; je 2f; jl 3f; mov $1, %eax; ret;
+//            2: xor %eax, %eax; ret; 3: mov $-1, %eax; ret
+//   f_carry: clc; 4: mov (%rsi), %rax; adc (%rdx), %rax; mov %rax, (%rdi);
+//            lea 8(%rsi), %rsi; lea 8(%rdx), %rdx; lea 8(%rdi), %rdi;
+//            dec %ecx; jnz 4b; mov %rdi, %rax; ret
+constexpr uint8_t FlagCode[] = {
+    0x01, 0xf7, 0x89, 0xf8, 0xc3, 0x01, 0xf7, 0xeb, 0x00, 0x89, 0xf8,
+    0xc3, 0x39, 0xf7, 0x74, 0x08, 0x7c, 0x09, 0xb8, 0x01, 0x00, 0x00,
+    0x00, 0xc3, 0x31, 0xc0, 0xc3, 0xb8, 0xff, 0xff, 0xff, 0xff, 0xc3,
+    0xf8, 0x48, 0x8b, 0x06, 0x48, 0x13, 0x02, 0x48, 0x89, 0x07, 0x48,
+    0x8d, 0x76, 0x08, 0x48, 0x8d, 0x52, 0x08, 0x48, 0x8d, 0x7f, 0x08,
+    0xff, 0xc9, 0x75, 0xe7, 0x48, 0x89, 0xf8, 0xc3,
+};
+
+std::string
+decompileFlags(const std::vector<std::pair<va_t, std::string>> &Functions,
+               fast::FastDecompileStats *Stats = nullptr) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(FlagCode), std::end(FlagCode));
+  return fasttest::decompile(Image, Functions, Stats);
+}
+
+// A flag is evaluated only where something may read it. The flags a
+// return leaves are not, since a caller reads each flag as the call left
+// it, and neither are those of a block whose way on writes each again
+// before it reads it, or returns: the addition of f_two leaves as many
+// operations unevaluated before its jump as the one of f_one does before
+// its return, the jump itself evaluated.
+TEST(FastDecompile, EvaluatesAFlagOnlyWhereSomethingMayReadIt) {
+  fast::FastDecompileStats One, Two;
+  decompileFlags({{0x401000, "f_one"}}, &One);
+  decompileFlags({{0x401005, "f_two"}}, &Two);
+  ASSERT_EQ(One.Functions, 1u);
+  ASSERT_EQ(One.LeftOut, 0u);
+  ASSERT_EQ(Two.Functions, 1u);
+  ASSERT_EQ(Two.LeftOut, 0u);
+  EXPECT_LT(One.Evaluated, One.Operations);
+  EXPECT_LT(One.Operations, Two.Operations);
+  EXPECT_EQ(Two.Operations - Two.Evaluated, One.Operations - One.Evaluated);
+}
+
+// A flag that a block after the one that writes it reads is evaluated
+// where it is written: the second jump of f_order tests the comparison the
+// first one does, and the addition of f_carry takes the carry of the one
+// before it, each time round the loop.
+TEST(FastDecompile, KeepsAFlagABlockAfterTheOneThatWritesItReads) {
+  const std::string Text =
+      decompileFlags({{0x40100c, "f_order"}, {0x401021, "f_carry"}});
+  const std::string Order = functionText(Text, "f_order");
+  EXPECT_NE(Order.find("sf = (int32_t)((uint32_t)rdi - (uint32_t)rsi) < 0;"),
+            std::string::npos)
+      << Order;
+  EXPECT_NE(Order.find("of = __int_sbor8((uint32_t)rdi, (uint32_t)rsi);"),
+            std::string::npos)
+      << Order;
+  EXPECT_NE(Order.find("if (sf != of) {"), std::string::npos) << Order;
+  const std::string Carry = functionText(Text, "f_carry");
+  EXPECT_NE(Carry.find("cf = __int_carry8(v2, cf) || __int_carry8(v1, v3);"),
+            std::string::npos)
+      << Carry;
+}
+
 TEST(FastDecompile, EndsAPathAtACallThatNeverReturns) {
   const std::string Text = decompile(fixtureImage());
   // die only traps, so it never returns, and the caller's path through it

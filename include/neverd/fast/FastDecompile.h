@@ -42,6 +42,9 @@ struct FastDecompileStats {
   /// Instructions decoded and operations lifted in the functions kept.
   uint64_t Instructions = 0;
   uint64_t Operations = 0;
+  /// Of those operations, the ones evaluated: the rest compute what
+  /// nothing can see, as a flag that is written again before it is read.
+  uint64_t Evaluated = 0;
 };
 
 /// One function's text as fastDecompile() writes it, and the instructions

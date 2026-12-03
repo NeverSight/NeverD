@@ -79,6 +79,14 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
     if (const uint32_t Cell = resultCell(K); Cell < Registers.CellCount)
       ResultPlace[Cell] = static_cast<uint8_t>(K);
   for (uint32_t Cell = 0; Cell < 64 && Cell < Registers.CellCount; ++Cell)
+    if (Registers.TruthValued[Cell]) {
+      const uint64_t Begin = Registers.cellOffset(Cell);
+      FlagBytesBegin = std::min(FlagBytesBegin, Begin);
+      FlagBytesEnd = std::max(FlagBytesEnd, Begin + Registers.cellBytes(Cell));
+      if (Registers.CallPreserved[Cell])
+        KeptFlags |= uint64_t(1) << Cell;
+    }
+  for (uint32_t Cell = 0; Cell < 64 && Cell < Registers.CellCount; ++Cell)
     if (!Registers.CallPreserved[Cell])
       Unpreserved |= uint64_t(1) << Cell;
 }
@@ -863,12 +871,56 @@ void BlockEvaluator::snapshotResults(Statement &S) {
       static_cast<uint32_t>(Body->Operands.size()) - S.FirstOperand;
 }
 
-void BlockEvaluator::markUnseen(uint32_t Id) {
+void BlockEvaluator::markAllUnseen() {
+  const FunctionGraph &G = *Graph;
+  Unseen.assign(Function->Ops.size(), 0);
+  FlagsIn.assign(G.Blocks.size(), ~uint64_t(0));
+  FlagsKnown.assign(G.Blocks.size(), 0);
+  SeenOperations = 0;
+  // Backwards over the order, which reaches a block's successors before
+  // it but for the edges that close loops.
+  for (auto It = G.Order.rbegin(); It != G.Order.rend(); ++It) {
+    FlagsIn[*It] = markUnseen(*It, flagsOut(*It));
+    FlagsKnown[*It] = 1;
+  }
+}
+
+uint64_t BlockEvaluator::flagsOut(uint32_t Id) const {
+  const FunctionGraph &G = *Graph;
+  const Block &B = G.Blocks[Id];
+  const ExploredInstruction &Last =
+      Function->Instructions[B.First + B.Count - 1];
+  // What a block of the function may read where it starts; every flag for
+  // one not reached yet, which only an edge that closes a loop leads to.
+  const auto At = [&](uint32_t To) {
+    return To != NoBlock && FlagsKnown[To] ? FlagsIn[To] : ~uint64_t(0);
+  };
+  // A way out of the function, by a return, a jump or a fall into another
+  // function, a call that does not come back or a stop, passes on only
+  // what calls keep: a caller reads any other flag as the call left it,
+  // whatever the function wrote there. A computed jump may go anywhere.
+  switch (Last.Leaves) {
+  case Transfer::None:
+    return B.Next != NoBlock ? At(B.Next) : KeptFlags;
+  case Transfer::Jump:
+    return Last.LeavesFunction ? KeptFlags : At(B.Taken);
+  case Transfer::ConditionalJump:
+    return (Last.LeavesFunction ? KeptFlags : At(B.Taken)) | At(B.Next);
+  case Transfer::Return:
+  case Transfer::Stop:
+    return KeptFlags;
+  case Transfer::IndirectJump:
+    break;
+  }
+  return ~uint64_t(0);
+}
+
+uint64_t BlockEvaluator::markUnseen(uint32_t Id, uint64_t FlagsOut) {
   const Block &B = Graph->Blocks[Id];
-  // Backwards over the block. Where it ends every flag may be read; inside
-  // it a flag is dead from a write back to the read or write before it. A
-  // temporary lives within its instruction.
-  uint64_t LiveFlags = ~uint64_t(0);
+  // Backwards over the block. Where it ends the flags of FlagsOut may be
+  // read; inside it a flag is dead from a write back to the read or write
+  // before it. A temporary lives within its instruction.
+  uint64_t LiveFlags = FlagsOut;
   for (uint32_t I = B.First + B.Count; I-- > B.First;) {
     const ExploredInstruction &Insn = Function->Instructions[I];
     LiveTemps.clear();
@@ -894,6 +946,7 @@ void BlockEvaluator::markUnseen(uint32_t Id) {
         Unseen[K] = 1;
         continue;
       }
+      ++SeenOperations;
       for (uint8_t J = 0; J < Op.NumInputs; ++J) {
         const NdVar &In = Op.Inputs[J];
         if (In.isTemp()) {
@@ -905,10 +958,18 @@ void BlockEvaluator::markUnseen(uint32_t Id) {
           if (Registers.locate(In.Offset, Cell, Within) && Cell < 64 &&
               Registers.TruthValued[Cell])
             LiveFlags |= uint64_t(1) << Cell;
+          if (In.Size > 1 && In.Offset < FlagBytesEnd &&
+              In.Offset + In.Size > FlagBytesBegin)
+            for (uint64_t Byte = In.Offset + 1; Byte < In.Offset + In.Size;
+                 ++Byte)
+              if (Registers.locate(Byte, Cell, Within) && Cell < 64 &&
+                  Registers.TruthValued[Cell])
+                LiveFlags |= uint64_t(1) << Cell;
         }
       }
     }
   }
+  return LiveFlags;
 }
 
 void BlockEvaluator::level(const LowOp &Op, Value &A, Value &B) {
@@ -1587,7 +1648,6 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   Order =
       SinglePred != NoBlock ? Body->Blocks[SinglePred].OrderOut : ++NextOrder;
 
-  markUnseen(Id);
   Out.FirstStatement = static_cast<uint32_t>(Body->Statements.size());
   for (uint32_t I = B.First; I != B.First + B.Count; ++I) {
     Instruction = I + 1;
@@ -1796,7 +1856,7 @@ bool BlockEvaluator::evaluateOnce() {
   const FunctionGraph &G = *Graph;
   FunctionBody &B = *Body;
   BlockWritesKnown = false;
-  Unseen.assign(Function->Ops.size(), 0);
+  markAllUnseen();
   B.clear();
   B.Blocks.resize(G.Blocks.size());
   WrittenUpTo = 0;
