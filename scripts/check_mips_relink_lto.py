@@ -4,6 +4,7 @@ import argparse
 from dataclasses import replace
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 
 from check_mips_elf_relink import (ABIS, FIXTURES, MODES, STATIC_PIE_LINK_FLAGS, Profile, c_target_flags, calculator,
@@ -18,13 +19,52 @@ def compile_bitcode(compiler, lto, source, output, work):
             raise ValueError(f"{output} is not LLVM bitcode")
 
 
+def compile_second_member(compiler, lto, adjustment, work):
+    other = "thin" if lto == "full" else "full"
+    source = f"unsigned half_plus_eight(unsigned x) {{ return (x >> 1) + {adjustment}; }}"
+    compile_bitcode(compiler, other, source, "second.o", work)
+
+
+def write_members(ar, archive_format, members, work):
+    fmt = "gnu" if archive_format == "gnu-no-index" else archive_format
+    operation = "rcSD" if archive_format == "gnu-no-index" else "rcsD"
+    run([ar, "--format=" + fmt, operation, "library.a", *members], cwd=work)
+
+
+def member_hashes(ar, work, members, archive_format):
+    archive = work / "library.a"
+    listing = subprocess.check_output([ar, "t", archive], text=True, timeout=60).splitlines()
+    if listing != members:
+        raise ValueError(f"Unexpected archive member order {listing}")
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        run([ar, "x", archive], cwd=tmp)
+        for name in members:
+            expected = (work / name).read_bytes()
+            if archive_format == "darwin":
+                # llvm-ar includes the eight-byte alignment padding in the member size.
+                expected += b"\n" * (-len(expected) % 8)
+            if (Path(tmp) / name).read_bytes() != expected:
+                raise ValueError(f"Archived {name} differs from its compiler output")
+        return {name: digest(Path(tmp) / name) for name in members}
+
+
+def refresh_member(work, compiler, lto, members, archive_format):
+    ar = compiler[0].with_name("llvm-ar" + compiler[0].suffix)
+    original = member_hashes(ar, work, members, archive_format)
+    compile_second_member(compiler, lto, 8, work)
+    write_members(ar, archive_format, ["second.o"], work)
+    updated = member_hashes(ar, work, members, archive_format)
+    if {name for name in members if original[name] != updated[name]} != {"second.o"}:
+        raise ValueError("The archive did not retain the other members while replacing second.o")
+    return {"original": original, "updated": updated}
+
+
 def build_library(work, compiler, lto, member, args):
     compile_bitcode(compiler, lto, "extern void missing(void); void unused(void) { missing(); }", "unused.o", work)
     extracted = [("start.o", f"library.a({member})", "add_nine")]
     if args.mixed_archive:
-        other = "thin" if lto == "full" else "full"
         compile_bitcode(compiler, lto, "unsigned twice_plus_two(unsigned x) { return 2u * x + 2; }", "first.o", work)
-        compile_bitcode(compiler, other, "unsigned half_plus_eight(unsigned x) { return (x >> 1) + 8; }", "second.o", work)
+        compile_second_member(compiler, lto, 7 if args.refresh_member else 8, work)
         # Both bitcode members precede the native caller that makes them live.
         members = ["second.o", "unused.o", "first.o", member]
         extracted.extend([(f"library.a({member})", "library.a(first.o)", "twice_plus_two"),
@@ -33,11 +73,9 @@ def build_library(work, compiler, lto, member, args):
         compile_bitcode(compiler, lto, "unsigned add_nine(unsigned x) { return x + 9; }", member, work)
         members = [member, "unused.o"]
     ar = compiler[0].with_name("llvm-ar" + compiler[0].suffix)
-    fmt = "gnu" if args.archive_format == "gnu-no-index" else args.archive_format
-    operation = "rcSD" if args.archive_format == "gnu-no-index" else "rcsD"
     (work / "library.a").unlink(missing_ok=True)
-    run([ar, "--format=" + fmt, operation, "library.a", *members], cwd=work)
-    return sorted(extracted)
+    write_members(ar, args.archive_format, members, work)
+    return sorted(extracted), members
 
 
 def build_profile(profile, tools, archive_tools, args, work, root, original_tools=None):
@@ -76,9 +114,18 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
                           f'{{ return x * 2u + {adjustment}u; }} const unsigned neighbor = 12345;')
                 compile_bitcode([producer.clang, *c_flags], lto, source, "function.bc", work)
                 run([producer.lld, "-r", "-o", output, "function.bc"], cwd=work)
-        expected = build_library(work, archive_compiler, lto, member, args)
+        expected, members = build_library(work, archive_compiler, lto, member, args)
+        shapes = (("fixed", ["-static"]), ("pie", STATIC_PIE_LINK_FLAGS))
+        if args.refresh_member:
+            for shape, flags in shapes:
+                run([original_tools.lld, *flags, "-T", "base.ld", "-o", f"stale-{shape}.elf",
+                     *manifest["objects"]], cwd=work)
+            member_hashes = refresh_member(work, [tools.clang, *c_flags], lto, members, args.archive_format)
+            evidence = root / "members" / profile.name
+            evidence.mkdir(parents=True, exist_ok=True)
+            encode(evidence / (lto + ".json"), member_hashes)
 
-        for shape, flags in (("fixed", ["-static"]), ("pie", STATIC_PIE_LINK_FLAGS)):
+        for shape, flags in shapes:
             variant = f"{lto}-{shape}"
             out = root / variant / profile.name
             out.mkdir(parents=True, exist_ok=True)
@@ -95,11 +142,18 @@ def build_profile(profile, tools, archive_tools, args, work, root, original_tool
                 direct = work / "direct.elf"
                 run([tools.lld, *flags, "-T", layout, "-o", direct, "start.o", "changed.o", "library.a"], cwd=work)
                 output = out / (mode + ".elf")
-                run([args.neverd, "patch", original, "--relink=build.json", f"--mode={mode}",
-                     *replay_args, f"--linker-path={tools.lld}", "-o", output], cwd=work)
+                options = ["--relink=build.json", f"--mode={mode}", *replay_args,
+                           f"--linker-path={tools.lld}", "-o", output]
+                run([args.neverd, "patch", original, *options], cwd=work)
                 hashes[mode] = digest(output)
                 if hashes[mode] != digest(direct):
                     raise ValueError(f"{profile.name}: {variant} {mode} differs from independent LLD output")
+                if args.refresh_member:
+                    permissions = output.stat().st_mode
+                    run([args.neverd, "patch", f"stale-{shape}.elf", *options], cwd=work,
+                        error="original objects and layout do not reproduce the input ELF")
+                    if digest(output) != hashes[mode] or output.stat().st_mode != permissions:
+                        raise ValueError(f"{profile.name}: stale archive inputs changed the {mode} output")
             results[variant] = hashes
     return results
 
@@ -121,6 +175,8 @@ def main():
     build.add_argument("--neverd", type=Path, required=True)
     build.add_argument("--mixed-archive", action="store_true",
                        help="Exercise a native archive member that calls Full LTO and ThinLTO members")
+    build.add_argument("--refresh-member", action="store_true",
+                       help="Update one selected member of the mixed archive with the current fork")
     build.add_argument("--lto-function", action="store_true",
                        help="Compile the selected function with LTO and retain its ld.lld -r object")
     args = parser.parse_args()
@@ -128,6 +184,7 @@ def main():
     programs = root / "programs.json"
     profiles = [Profile(abi, little) for abi in args.abis for little in (False, True)]
     if args.operation == "build":
+        args.mixed_archive = args.mixed_archive or args.refresh_member
         tools = tools_in(args.tools.resolve())
         original_tools = tools_in(args.original_tools.resolve()) if args.original_tools else tools
         archive_tools = tools_in(args.archive_tools.resolve()) if args.archive_tools else original_tools

@@ -306,6 +306,22 @@ function object and mixed archive. The old linker reproduces that ELF, then
 the corrected fork links the rebuilt function in each patch mode. This
 covers a native function and a function compiled through `ld.lld -r` with
 Full LTO or ThinLTO.
+
+An incremental build can retain r25 archive members while replacing one
+with r26 `llvm-ar`. The macOS Release test rebuilt one of two bitcode
+callees with r26, alternating which callee used Full LTO and ThinLTO.
+The native caller and the other members kept their bytes and archive order.
+Across all six ABI and byte-order combinations, indexed GNU, unindexed GNU,
+BSD and Darwin archives produced 96 fixed-address or static PIE originals.
+All 192 updates matched independent LLD links. Under MIPS Linux user-mode
+emulation the originals returned 25 and both updates returned 37. The four
+archive formats yielded 72 distinct ELFs. Those files also ran 360 times
+across ten full-system Linux boots with 4, 16 and 64 KiB pages. The reported
+entry PC matched the linked entry for fixed executables and a page-aligned
+positive load bias for static PIEs. Reusing an ELF built before the archive
+edit failed the original-link check in all 192 attempts and preserved the
+existing output bytes and permissions.
+
 For n32, the linker must recognize the 32-bit ELF class of MIPS64 bitcode.
 The r23 and r24 compilers produce n32 bitcode that the corrected linker can
 consume in either byte order. Their own linkers reject that bitcode when

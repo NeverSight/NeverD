@@ -305,6 +305,11 @@ jobs:
             if [[ "$release" == r25 ]]; then
               python scripts/check_mips_relink_float_archive.py build --mixed-members --mips16 \
                 --root "$root-float-archive" "${args[@]}"
+              for format in gnu gnu-no-index bsd darwin; do
+                python scripts/check_mips_relink_lto.py build --refresh-member --archive-format "$format" \
+                  --root "$root-lto-incremental-$format" --archive-tools build-tools/bin \
+                  --tools current-tools --neverd "build-check/bin/neverd$suffix"
+              done
             fi
             if [[ "$release" == r24 ]]; then
               python scripts/check_mips_relink_lto.py build --mixed-archive --lto-function --abis o32 n64 \
@@ -392,6 +397,7 @@ jobs:
             done
             for format in gnu gnu-no-index bsd darwin; do
               /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r24-lto-$format"
+              /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/from-r25-lto-incremental-$format"
             done
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-archives"
             /usr/bin/python3 scripts/check_mips_relink_lto.py execute --root "$dir/lto-functions"
