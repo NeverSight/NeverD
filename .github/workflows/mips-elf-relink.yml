@@ -436,6 +436,7 @@ jobs:
           name: relink-execution
           path: |
             products/*/execution.json
+            products/*/interpreted*/execution.json
             products/*/unwind/unwind-execution.json
             products/*/unwind/cleanup/unwind-execution.json
             products/*/unwind/typed-cxx/*/execution.json
