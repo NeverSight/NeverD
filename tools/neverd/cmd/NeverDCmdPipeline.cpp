@@ -1441,7 +1441,7 @@ int runDecompile(neverd_session_t Sess) {
                                  Sess, Entry, LlvmRoute,
                                  OriginalCallState.getValue().c_str())
                : LlvmRoute ? neverd_decompile_llvm_ex(Sess, Entry, NoOpt)
-                           : neverd_decompile(Sess, Entry);
+                           : neverd_decompile_image_view(Sess, Entry);
     }
   } else {
     neverd_session_set_source_symbolic(Sess, SourceSymbolic ? 1 : 0);

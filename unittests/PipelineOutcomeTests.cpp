@@ -1710,6 +1710,15 @@ TEST(PipelineOutcome, HighCRefusesOnlyTheFunctionKeepingAnUnbackedAddress) {
   llvm::raw_string_ostream ViewOS(View);
   EXPECT_THROW(HighCEmitter().emit({Functions.back()}, ViewOS, Options),
                std::invalid_argument);
+  Options.AllowMappedImageReferences = true;
+  std::string Preview;
+  llvm::raw_string_ostream PreviewOS(Preview);
+  ASSERT_TRUE(HighCEmitter().emit({Functions.back()}, PreviewOS, Options));
+  EXPECT_NE(Preview.find("#define named_data"), std::string::npos) << Preview;
+  EXPECT_NE(Preview.find("(uintptr_t)0x100000ULL"), std::string::npos)
+      << Preview;
+  EXPECT_NE(Preview.find("keeps_address(void) {"), std::string::npos)
+      << Preview;
 }
 
 TEST(PipelineOutcome, HighIRWorkerFailuresAreContainedAfterJoining) {

@@ -4268,8 +4268,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // missing or over-limit extent cannot fall back to a guessed scalar. This
   // scan serves the whole unit, so the function refuses when it renders.
   const auto NoteEscapingStorage = [&](va_t Addr) {
-    if (!NoteWhole(Addr, nullptr, false))
+    if (NoteWhole(Addr, nullptr, false))
+      return;
+    if (Opts.AllowMappedImageReferences && isImageDataAddress(Addr)) {
+      noteImageAddress(Addr);
+      ImageObjects[Addr].UsesOriginalAddress = true;
+    } else {
       UnbackedEscapes.try_emplace(ValueFunction, Addr);
+    }
   };
   std::function<void(const HighExpr &, bool)> NoteValues =
       [&](const HighExpr &E, bool Addressing) {
@@ -4897,6 +4903,15 @@ void HighCWriter::writeImageObjects() {
     // An object a C library header declares is the header's.
     if (imageBackingAddress(Addr) || !Obj.Header.empty())
       continue;
+    if (Obj.UsesOriginalAddress) {
+      // Direct accesses retain their observed type without defining a short
+      // replacement for the original storage.
+      const auto Access = Obj.WeakType ? NdType::makeInt(1, false) : Obj.Type;
+      OS << "#define " << Obj.Name << " (*(" << typeToC(NdType::makePtr(Access))
+         << ")(uintptr_t)0x" << llvm::utohexstr(Addr)
+         << "ULL) /* original image, unknown extent */\n";
+      continue;
+    }
     if (const auto Copy = CopiedObjects.find(Addr);
         Copy != CopiedObjects.end()) {
       OS << "extern " << declarationToC(Obj.Type, Obj.Name);

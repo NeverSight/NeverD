@@ -1885,6 +1885,7 @@ public:
     bool CallSlot = false;
     /// The code uses its address as a value, not only to access it there.
     bool AddressTaken = false;
+    bool UsesOriginalAddress = false;
     /// The image relocates pointer slots inside it: each holds an address.
     bool HoldsPointers = false;
     /// A string referenced by its address alone: declared as its array, with

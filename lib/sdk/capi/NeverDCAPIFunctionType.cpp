@@ -234,7 +234,7 @@ currentDeclaration(neverd_session_t Sess, Session &S, va_t Entry,
     }
     neverd_free_string(Page);
     const auto *Source =
-        S.findFunctionSource(Entry, Session::SourceRoute::PlainC);
+        S.findFunctionSource(Entry, Session::SourceRoute::ImageViewC);
     if (!Source || !Source->Map) {
       S.setError("the decompiler supplied no source type identities");
       return std::nullopt;

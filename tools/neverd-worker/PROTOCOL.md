@@ -1206,6 +1206,10 @@ address checks the name against of the image's symbols (`neverd_names_prepare`).
 declaration hiding no prototype keeps the documents that did not read it, as the
 owner does.
 
+The single-function C reading view can reference data in the loaded image by
+its original virtual address when the full storage extent is unknown. The
+standalone C emitter still requires backing for an escaped object's full extent.
+
 Source pages with edit metadata carry `code_names`, half-open UTF-8 spans in
 the complete displayed document. An address target has `kind:"address"`,
 `address` and `original`; a local target has `kind:"local"`, `original` and

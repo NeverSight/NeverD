@@ -133,6 +133,9 @@ struct CEmitterOptions {
   /// explicitly, as the Itanium C projection already does. Platform C
   /// extensions such as MSVC SEH remain C syntax.
   bool StructuredExceptionSyntax = true;
+  /// An image view may reference mapped storage by its original address when
+  /// no extent can be established for a standalone definition.
+  bool AllowMappedImageReferences = false;
   /// LLVMC clients with a complete source contract can retain the module's
   /// function types and request prototypes for definitions as well as imports.
   /// Disables inferred-void and debug-signature projections in that route.

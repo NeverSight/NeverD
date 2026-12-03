@@ -36,7 +36,7 @@ Session::FunctionSource *source(Session &S, va_t Function,
     return nullptr;
   auto *Source =
       S.findFunctionSource(Function, llvm::StringRef(Representation) == "c"
-                                         ? Session::SourceRoute::PlainC
+                                         ? Session::SourceRoute::ImageViewC
                                          : Session::SourceRoute::LLVMC);
   if (!Source || !Source->Map) {
     S.setError("source emission has no exact mapping");
