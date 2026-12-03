@@ -14,6 +14,7 @@
 #include "neverd/ir/med/MedIR.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <algorithm>
@@ -40,9 +41,21 @@ struct ConstantKeyInfo : llvm::DenseMapInfo<Key> {
 Key key(const MedVar &Value) { return {Value.Kind, Value.Id, Value.SSAVer}; }
 
 enum class Knowledge { Pending, Constant, Varying };
+// Inputs remain in MedIR until the fixed point is complete and rewriting
+// begins.
+struct ConstantInputs {
+  const MedVar *Single = nullptr;
+  const PhiNode *Phi = nullptr;
+
+  size_t size() const { return Phi ? Phi->Args.size() : (Single != nullptr); }
+  const MedVar &operator[](size_t I) const {
+    return Phi ? Phi->Args[I].second : *Single;
+  }
+};
+
 struct ConstantNode {
   MedVar Output;
-  std::vector<MedVar> Inputs;
+  ConstantInputs Inputs;
   llvm::SmallVector<ConstantNode *, 1> Users;
   Knowledge State = Knowledge::Pending;
   MedVar Value;
@@ -101,6 +114,25 @@ std::optional<bool> selfComparisonConstant(NdOp Opcode, const MedVar &A,
 }
 
 namespace {
+bool transportsConstantInput(const MedOp &Op) {
+  const bool Plain = Op.RegistrationRoot == MedOp::RegistrationRootKind::None &&
+                     !Op.Dead && !Op.SourceCallHint &&
+                     Op.MemoryOrdering == NdMemoryOrdering::None &&
+                     Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+  const bool Copy = Plain && Op.Opcode == NdOp::COPY && Op.NumInputs == 1;
+  // A constant holds a word: a view into a wider value (a vector lane, a
+  // register pair, a double-word dividend) has none.
+  const bool Extend =
+      Plain && (Op.Opcode == NdOp::INT_ZEXT || Op.Opcode == NdOp::INT_SEXT) &&
+      Op.NumInputs == 1 && Op.Inputs[0].Size &&
+      Op.Inputs[0].Size < Op.Output.Size && Op.Output.Size <= 8;
+  const bool Slice =
+      Plain && Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+      Op.Inputs[1].isConst() && Op.Inputs[0].Size <= 8 &&
+      Op.Inputs[1].ConstVal + Op.Output.Size <= Op.Inputs[0].Size;
+  return Copy || Extend || Slice;
+}
+
 bool hasCompleteOrdinaryPredecessors(const MedBlock &Block,
                                      const std::set<int> &Incoming) {
   if (Block.Preds.empty() || Block.Preds.size() != Incoming.size())
@@ -141,6 +173,7 @@ bool propagateInvariantConstants(MedFunc &Func) {
   size_t Budget = ::neverd::limits::ir::
       kMedConstantPropagationPropagateInvariantConstantsBudget;
   size_t Definitions = 0;
+  bool HasLiteralInput = false;
   std::map<int, const MedBlock *> Blocks;
   std::map<int, std::set<int>> Incoming;
   for (const auto &Block : Func.Blocks) {
@@ -150,12 +183,29 @@ bool propagateInvariantConstants(MedFunc &Func) {
         Block.Id < 0 || !Blocks.emplace(Block.Id, &Block).second ||
         !Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
       return false;
+    for (const PhiNode &Phi : Block.Phis) {
+      if (Phi.Args.size() > Budget)
+        return false;
+      Budget -= Phi.Args.size();
+      if (!HasLiteralInput)
+        HasLiteralInput = llvm::any_of(
+            Phi.Args, [](const auto &Arg) { return Arg.second.isConst(); });
+    }
+    if (!HasLiteralInput)
+      HasLiteralInput = llvm::any_of(Block.Ops, [](const MedOp &Op) {
+        return Op.NumInputs && Op.Inputs[0].isConst() &&
+               transportsConstantInput(Op);
+      });
     for (int Successor : Block.Succs) {
       if (!Budget--)
         return false;
       Incoming[Successor].insert(Block.Id);
     }
   }
+  // Without a literal input, copies, width views and PHIs can only forward
+  // pending or varying values. No operand can change in this function.
+  if (!HasLiteralInput)
+    return false;
   for (const auto &[Id, Predecessors] : Incoming)
     if (!Blocks.count(Id))
       return false;
@@ -169,7 +219,7 @@ bool propagateInvariantConstants(MedFunc &Func) {
     auto It = DefinitionIndex.find(key(Value));
     return It == DefinitionIndex.end() ? nullptr : &Nodes[It->second];
   };
-  auto Add = [&](const MedVar &Output, std::vector<MedVar> Inputs, bool Valid) {
+  auto Add = [&](const MedVar &Output, ConstantInputs Inputs, bool Valid) {
     if (Output.isConst() || Output.Id < 0 || !Output.Size)
       return;
     auto [It, Inserted] =
@@ -179,12 +229,12 @@ bool propagateInvariantConstants(MedFunc &Func) {
     auto &Node = Nodes[It->second];
     if (!Inserted) {
       Node.State = Knowledge::Varying;
-      Node.Inputs.clear();
+      Node.Inputs = {};
       return;
     }
     Node.Output = Output;
-    Node.Inputs = std::move(Inputs);
-    if (!Valid || Output.Size > 8 || Node.Inputs.empty())
+    Node.Inputs = Inputs;
+    if (!Valid || Output.Size > 8 || Node.Inputs.size() == 0)
       Node.State = Knowledge::Varying;
   };
   for (const auto &Block : Func.Blocks) {
@@ -195,44 +245,22 @@ bool propagateInvariantConstants(MedFunc &Func) {
       const bool Complete =
           hasCompleteOrdinaryPredecessors(Block, Predecessors);
       for (const auto &Phi : Block.Phis) {
-        if (Phi.Args.size() > Budget)
-          return false;
-        Budget -= Phi.Args.size();
-        std::vector<MedVar> Values;
-        for (const auto &[Predecessor, Value] : Phi.Args)
-          Values.push_back(Value);
         // The dispatcher's entry brings a value no predecessor supplies.
-        Add(Phi.Output, std::move(Values),
+        Add(Phi.Output, {.Phi = &Phi},
             Complete && hasCompleteOrdinaryPhiArguments(Phi, Predecessors));
       }
     }
     for (const auto &Op : Block.Ops) {
       if (Op.NumInputs > Op.Inputs.size())
         return false;
-      const bool Plain =
-          Op.RegistrationRoot == MedOp::RegistrationRootKind::None &&
-          !Op.Dead && !Op.SourceCallHint &&
-          Op.MemoryOrdering == NdMemoryOrdering::None &&
-          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
-      const bool Copy = Plain && Op.Opcode == NdOp::COPY && Op.NumInputs == 1;
-      // A constant holds a word: a view into a wider value (a vector lane, a
-      // register pair, a double-word dividend) has none.
-      const bool Extend =
-          Plain &&
-          (Op.Opcode == NdOp::INT_ZEXT || Op.Opcode == NdOp::INT_SEXT) &&
-          Op.NumInputs == 1 && Op.Inputs[0].Size &&
-          Op.Inputs[0].Size < Op.Output.Size && Op.Output.Size <= 8;
-      const bool Slice =
-          Plain && Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
-          Op.Inputs[1].isConst() && Op.Inputs[0].Size <= 8 &&
-          Op.Inputs[1].ConstVal + Op.Output.Size <= Op.Inputs[0].Size;
-      const bool Tracked = Copy || Extend || Slice;
-      Add(Op.Output,
-          Tracked ? std::vector{Op.Inputs[0]} : std::vector<MedVar>{}, Tracked);
-      if ((Extend || Slice) && !Op.Output.isConst() && Op.Output.Id >= 0)
+      const bool Tracked = transportsConstantInput(Op);
+      Add(Op.Output, {.Single = Tracked ? &Op.Inputs[0] : nullptr}, Tracked);
+      if (Tracked && Op.Opcode != NdOp::COPY && !Op.Output.isConst() &&
+          Op.Output.Id >= 0)
         if (auto *Node = Find(Op.Output)) {
           Node->View = Op.Opcode;
-          Node->ViewOffset = Slice ? Op.Inputs[1].ConstVal : 0;
+          Node->ViewOffset =
+              Op.Opcode == NdOp::SUBBYTES ? Op.Inputs[1].ConstVal : 0;
         }
     }
   }
@@ -256,7 +284,8 @@ bool propagateInvariantConstants(MedFunc &Func) {
   };
   for (auto *Item : Ordered) {
     auto &Node = *Item;
-    for (const auto &Input : Node.Inputs) {
+    for (size_t I = 0; I < Node.Inputs.size(); ++I) {
+      const MedVar &Input = Node.Inputs[I];
       if (!Budget--)
         return false;
       if (!Input.isConst())
@@ -276,7 +305,8 @@ bool propagateInvariantConstants(MedFunc &Func) {
         continue;
       Knowledge State = Knowledge::Pending;
       MedVar Value;
-      for (const auto &Input : Node.Inputs) {
+      for (size_t I = 0; I < Node.Inputs.size(); ++I) {
+        const MedVar &Input = Node.Inputs[I];
         if (!Budget--)
           return false;
         if (Node.View == NdOp::COPY && Input.Size != Node.Output.Size) {
