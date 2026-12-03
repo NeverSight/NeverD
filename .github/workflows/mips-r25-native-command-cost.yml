@@ -1,7 +1,7 @@
-name: MIPS retained archive reader timing
+name: MIPS full release SDK comparison
 on:
   push:
-    branches: [codex/mips-staged-archive-cost]
+    branches: [codex/mips-release-client-timing]
     paths:
       - .github/scripts/mips-r25-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
@@ -12,7 +12,7 @@ env:
   SCCACHE_GHA_ENABLED: 'true'
 jobs:
   measure:
-    name: Measure both archive readers with stock LLD (${{ matrix.os }})
+    name: Compare the stock and candidate release consumers (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -20,7 +20,7 @@ jobs:
           - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64}
           - {os: windows-latest, cc: clang-cl, cxx: clang-cl, sdk: neverd-llvm-windows-x64}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
+    timeout-minutes: 350
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -90,15 +90,15 @@ jobs:
           python scripts/build.py build-check --config Release --parallel 4 --target neverd
       - name: Build both stock LLDs using their own SDKs
         run: python -B .github/scripts/mips-r25-command-cost/stock_lld.py
-      - name: Measure native archive readers with both linker versions
-        run: python -B .github/scripts/mips-r25-command-cost/staged_reader.py
+      - name: Build with the verified candidate SDK and measure both complete consumers
+        run: python -B .github/scripts/mips-r25-command-cost/release_clients.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cost-${{ runner.os }}
           path: products/
           if-no-files-found: error
   execute:
-    name: Run all updated ELF files under the target Linux ABI
+    name: Execute the actual ELF files from every release consumer
     needs: measure
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -116,7 +116,7 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y qemu-user python3-pyelftools
-          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/staged_reader.py --execute artifacts
+          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/release_clients.py --execute artifacts
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: original-and-updated-runtime
