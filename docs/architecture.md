@@ -15962,9 +15962,13 @@ it widens with zeros, the value it widens with its sign where the bound leaves
 the sign clear, a wider value whose low bytes it is, or whose low bits a mask
 of them keeps, where the bound fits in them, or the index's own low bytes
 widened either way where the index's form bounds it below their weight, as a
-guard of a register's low word does of a masked byte; a mask too wide to bound
-a table, as one that keeps a register's low word, leaves the bound to a guard.
-An index read from a frame slot is what the predecessor stored there,
+guard of a register's low word does of a masked byte, or a guard of a count of
+bits does of the count, which is no larger than the bits counted; a mask too
+wide to bound a table, as one that keeps a register's low word, leaves the
+bound to a guard. The index's form, as a mask or a clamp, bounds a table only
+where the guards do not bound it tighter: a compiler may test a masked value
+and size the table by the test. An index read from a frame slot is what the
+predecessor stored there,
 by the rule a block reads back its own slots. The loader's reads of immutable
 memory take the images of some machines only. For the others the route reads
 a table's offsets itself, from bytes the file gives a segment that is never

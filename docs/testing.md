@@ -16097,8 +16097,9 @@ on several ways in, as the larger of two bounds, an equality of a choice, a
 clamp and a test that rules out the top value bound them, past a check of the
 index against a length, a mask too wide for a table and a loop that leaves
 the index alone, a test of the value before the shift that makes the index,
-and a test of a copy of the index made two blocks back, calls and jumps to
-other
+a test of a copy of the index made two blocks back, a guard tighter than the
+mask of the index and a guard of the low byte of a count of bits, calls and
+jumps to other
 functions, a path that ends at a function that never returns or returns only
 through itself, a variadic function and its caller, the casts that make an
 expression exact in C, frame-slot declarations, a stack protector that is
