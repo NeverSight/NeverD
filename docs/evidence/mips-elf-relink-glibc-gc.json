@@ -359,5 +359,115 @@
     "gc_boots": 20,
     "gc_processes": 3048,
     "gc_same_process_reloads": 672
+  },
+  "guest_instructions": {
+    "method": "Two Linux-user QEMU 8.2.2 plugins count executed guest instructions on the same fixed or PIE process at the same guest path. The region counter relocates the linked function using the live text mapping and checks one real entry to both main image and calc. The counters swap inline and callback implementations between two seeds. Every instrumented output and exit also matched an uninstrumented run.",
+    "inputs": {
+      "gc": {
+        "archive": "4f145934be4eccb86023cd978dcd86976111db5568fae272ef17d5dfd6a61572",
+        "inventory": "e053076e217accd11c0b274770f2e71733313331162632180ae3e485fa42cf1c",
+        "outcomes": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      },
+      "plain": {
+        "archive": "2f2ecd3a853e04612e2eb3357ab3b4874e312a683bd7b3115a51fa0b50a22e49",
+        "inventory": "1b744f1b8338701feab06c7524342014cdc49f39d6ad12d7e6fc37a3f912cae0",
+        "outcomes": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      }
+    },
+    "counter_build_sha256": "622c277585352147c05223e816f03be1a46f30bfa085eaaf0b7c23ebedc5431b",
+    "reference_insn_plugin_sha256": "9f43ae39a9a0b6e6b6d7496ba9bb6ddbc65031e3588f7a03b6410e0d122eee2a",
+    "region_plugin_source_sha256": "12ed01ac1589a25ea27ec5473f4f757069723fc6efc5c72d69620fbd5630219d",
+    "region_plugin_sha256": "8a01664dbe0c77e1abc40f77f950efcd27bce003046b12791317477a0e50338f",
+    "measurement_sha256": "8c594646a25d2f4e3fd091322b806e02d5b4b39bffaa049b7d33cede10a5d4aa",
+    "profiles": 26,
+    "case_count": 320,
+    "executables_changed_by_gc": 160,
+    "instrumented_processes": 1280,
+    "control_processes": 1280,
+    "matched_gc_pairs": 640,
+    "function_count_differences": 0,
+    "whole_process_count_differences": 0,
+    "per_mode": {
+      "inplace": {
+        "cases": 104,
+        "whole_process_range": [
+          183292,
+          224594
+        ],
+        "function_range": [
+          2,
+          3
+        ]
+      },
+      "original": {
+        "cases": 104,
+        "whole_process_range": [
+          183292,
+          224594
+        ],
+        "function_range": [
+          2,
+          3
+        ]
+      },
+      "section": {
+        "cases": 104,
+        "whole_process_range": [
+          183292,
+          224594
+        ],
+        "function_range": [
+          2,
+          3
+        ]
+      },
+      "larger-section": {
+        "cases": 8,
+        "whole_process_range": [
+          215192,
+          215929
+        ],
+        "function_range": [
+          2,
+          2
+        ]
+      }
+    }
+  },
+  "private_input_reader": {
+    "parent": "b3ded3e6ab21275e5f0a649041982dc346de981c",
+    "source_sha256": "273a3ef98966d35619effd4ee92e3164371fefab38fa20a579fde33b0203d669",
+    "neverd_sha256": "63eea8fbee3711cc5d1c8435e503fc89921d49bcb850309bf4897b6510031a22",
+    "stream_neverd_sha256": "faca681bf8e1dc204ec2f35d463a2cbeae16e9c275b2d0dbc855f8ca209d8809",
+    "libneverd_sha256": "21b9f1fe249e989b4e610157aab15c7bc818c0519f9a7cfc707a325fe5804af7",
+    "sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "llvm_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "current_build_receipt_sha256": "8a07864f86ce7bb836219700cbbae7e3bdb8b8e2da4547e4c2fea084496c5a29",
+    "publication_cases_sha256": "cdf8f0b29017e44d73f28c47a44f100c57d26da7a9b4475a60967a88b81c909b",
+    "successful_publications_across_both_clients": 72,
+    "preserved_previous_outputs_across_both_clients": 288,
+    "static_direct_link_comparisons": 144,
+    "static_executions": 216,
+    "dynamic_direct_link_comparisons": 810,
+    "dynamic_expected_refusals": 302,
+    "dynamic_executions": 944,
+    "shared_library_reloads": 208,
+    "matched_dynamic_artifact_paths": 680,
+    "identical_dynamic_inventory_sha256": "e053076e217accd11c0b274770f2e71733313331162632180ae3e485fa42cf1c",
+    "dynamic_outcomes_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11",
+    "static": {
+      "retained": {
+        "programs": "254451bca3c8363898a6bbca5ca22308a4904e5f90cc76f655c3c22a9fc759d1",
+        "exec": "d25f517b0571e89bac2dd77e0553d5b660df1e0f51115f98c9e0743ef7b38b39"
+      },
+      "matching": {
+        "programs": "82d7297723c99d1669a5f91e3f41fbca371893e8791383348e6ef0936bdc6dc3",
+        "exec": "9e607315c6e471d61a305b1e22ad6a546289e9ba50c7369d2c867cc54c7c2286"
+      },
+      "default": {
+        "programs": "83e9f2570c0c16634cf0f6df50e55b91bbbd95ed99fbdf9ac5e9d544b2d4398e",
+        "exec": "e9a39fbe3005d43ec0d924ef6a29e5ba0be2022b0590ab78a067e0a0c90d5982"
+      }
+    }
   }
 }

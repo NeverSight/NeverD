@@ -267,7 +267,10 @@ R2 o32, n32 and n64 at 8 and 32 KiB with 108 runs per page size. Across
 the 20 kernel boots, all 3,048 exit statuses and output streams matched
 their controls, including 672 same-process library reloads. The three-host
 relink workflow builds and runs the dynamic matrix with garbage collection
-both enabled and disabled for R2 and R6.
+both enabled and disabled for R2 and R6. Two QEMU instruction counters
+also compared 160 fixed-address and PIE executables with their GC controls.
+Across 640 paired runs, the selected function and the entire process
+executed the same instruction counts for both link layouts.
 [Kernel, toolchain and ELF identities](evidence/mips-elf-relink-glibc-gc.json).
 
 List each ordinary static library in `objects` at its original position,
@@ -328,10 +331,13 @@ measured a small-archive cost when updating retained r25 objects `inplace`.
 Median elapsed time increased by 0.255 ms (paired 95% interval 0.174–0.529 ms)
 and 0.231 ms (0.111–0.645 ms). Both hosts were faster with the large archives
 in both modes. On macOS arm64 the small retained `inplace` elapsed-time
-interval included zero. Each host timed 6,912 complete CLI invocations and
-produced 864 MIPS executables that ran with the expected results. The comparison
-used the candidate r26 SDK and the CLI variant with sized reads of private
-link inputs. [Measurements by host, input age, archive size and mode](evidence/mips-r25-static-archive-upgrade.json).
+interval included zero. On Windows x64 a small retained `section` update
+took 1.174 ms longer (0.149–2.131 ms). Large retained updates took 8.54 ms
+less in `section` and 6.76 ms less in `inplace` on that host. Each host
+timed 6,912 complete CLI commands and executed 864 MIPS programs. All 864
+Windows-produced ELF hashes and exit statuses matched macOS. The candidate
+r26 CLI reads each private staged input into a size-matched buffer before
+running the linker. [Measurements by host, input age, archive size and mode](evidence/mips-r25-static-archive-upgrade.json).
 
 The integer fixture also replaces a MIPS16 function in both byte orders of
 o32 on the QEMU 4KEmR1. It executes both patch modes with a classic entry

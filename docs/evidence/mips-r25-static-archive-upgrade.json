@@ -991,6 +991,51 @@
               [-2.589, -4.683, -1.464]
             ]
           }
+        },
+        "windows": {
+          "host": "Windows-2025Server-10.0.26100-SP0",
+          "job": "https://github.com/NeverSight/NeverD/actions/runs/47200957899/job/144635301981",
+          "artifact_sha256": "8bcde74e91012458a9779a95948b05e2708b03cf382c560b59707596f7ff91ea",
+          "timings_sha256": "91862f1dccbd8590e6a846adb0af48e4837eaf43387cbdf22cc984d5104570d8",
+          "startup_sha256": "b7bc0477cd649f17b6c4fc44c1679620197267bd02c5df501c9d8bbad801f7e8",
+          "target_execution_sha256": "f47dab9db0ee35221de815a5d3f4033c75c2a98d8168e100ea58d7903daa1ed9",
+          "target_artifact_sha256": "c836bf412004e417b40a5bcdcdf52f57aac20cf95ba465b9845c15c113ac3325",
+          "target_execution_encoding": "Sorted keys, compact JSON for the balanced report in execution.json.",
+          "matched_macos_elf_and_exit": 864,
+          "delta_ms": {
+            "retained/small/section": [
+              [1.085, -0.217, 5.208],
+              [1.174, 0.149, 2.131]
+            ],
+            "retained/small/inplace": [
+              [-3.038, -7.595, -0.868],
+              [0.212, -1.541, 1.412]
+            ],
+            "retained/large/section": [
+              [-8.03, -10.634, -3.472],
+              [-8.535, -9.058, -6.092]
+            ],
+            "retained/large/inplace": [
+              [-8.247, -11.502, -6.727],
+              [-6.755, -8.927, -5.499]
+            ],
+            "matching/small/section": [
+              [3.472, 1.085, 7.812],
+              [-0.232, -0.916, 0.443]
+            ],
+            "matching/small/inplace": [
+              [-2.387, -5.642, 0.868],
+              [0.454, -0.385, 1.773]
+            ],
+            "matching/large/section": [
+              [-1.302, -11.285, 0.868],
+              [-7.301, -7.949, -4.782]
+            ],
+            "matching/large/inplace": [
+              [-7.812, -11.285, -4.34],
+              [-5.895, -7.37, -4.293]
+            ]
+          }
         }
       }
     }

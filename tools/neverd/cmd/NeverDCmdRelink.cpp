@@ -828,9 +828,13 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
 
 Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function,
                                       bool AllowShared = false) {
-  auto Buffer = readFile(Path);
+  // The staging copy is complete and private until this check returns. Read
+  // it into a sized buffer so large archives do not grow a streaming buffer.
+  auto Buffer = MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                      /*RequiresNullTerminator=*/true,
+                                      /*IsVolatile=*/true);
   if (!Buffer)
-    return Buffer.takeError();
+    return createFileError(Path, Buffer.getError());
   if (identify_magic((*Buffer)->getBuffer()) == file_magic::archive) {
     if (!Function.empty())
       return createFileError(
