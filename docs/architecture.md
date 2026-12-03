@@ -15630,8 +15630,14 @@ without a note (`ValueGraph::knownTrailingZeros`): those of a number below
 its lowest one, those of an address of the image below the alignment the
 image is loaded at, and what sums, masks, products and shifts of them keep,
 as a table of the image indexed by sixteen times a count. A check of a
-pointer, of a frame address, which only the convention aligns, or of an
-address a segment's base is added to stays. A word written to a floating
+frame address that passed says what the stack pointer the function started
+with is modulo its alignment, on every path past it, and a block learns
+that from the block every path to it passes (`BlockEvaluator::Residue`): a
+later check of a frame address is then decided by the two addresses'
+difference, nothing where it passes and kept where it fails, as it then
+must. The first check of a frame address on each path stays, since only the
+convention aligns the frame; so does a check of a pointer, or of an address
+a segment's base is added to. A word written to a floating
 register leaves the rest of it unpredictable, which a later write of that
 half often replaces: the value is an intrinsic that only gives a value, as
 a model's `OnlyGivesValue` tells, and the text leaves out a statement of one

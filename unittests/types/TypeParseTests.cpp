@@ -4,6 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "../../lib/types/CTypeParser.h"
 #include "TypeShape.h"
 
 #include "neverd/types/Limits.h"
@@ -1957,6 +1958,36 @@ TEST(TypeParse, AnEnumerationOfNoValuesReadsBackWithItsType) {
     EXPECT_TRUE(Class->Enum->Values.empty());
     EXPECT_EQ(Back.sizeOf(*makeNamed("QUERY", TypeKind::Typedef)), 4u);
   }
+}
+
+TEST(TypeParse, FreshHeaderKeepsAliasPrecedenceAndDuplicateDiagnostics) {
+  const llvm::StringRef Source = "typedef int result;\n"
+                                 "result first(int a) __asm__(\"second\");\n"
+                                 "double second(double b);\n"
+                                 "result third(int c) __asm__(\"second\");\n";
+  ParseOptions Options;
+  Options.Origin = TypeOrigin::Header;
+  TypeLibrary Edited, Fresh;
+  const auto Edit = parseCTypes(Source, Edited, Options);
+  ASSERT_TRUE(Edit.ok());
+  EXPECT_EQ(Edit.Prototypes,
+            (std::vector<std::string>{"first", "second", "third"}));
+  ASSERT_FALSE(readFreshHeader(Source, Fresh));
+  RenderOptions Show;
+  Show.Prototypes = true;
+  EXPECT_EQ(renderTypes(Fresh, {}, Show), renderTypes(Edited, {}, Show));
+
+  const std::string Bad = Source.str() + "int second(int conflicting);";
+  TypeLibrary Rejected, Unpublished;
+  const auto Problems = parseCTypes(Bad, Rejected, Options).Problems;
+  ASSERT_EQ(Problems.size(), 1u);
+  const auto Error = readFreshHeader(Bad, Unpublished);
+  ASSERT_TRUE(Error);
+  EXPECT_EQ(Error->Line, Problems[0].Line);
+  EXPECT_EQ(Error->Column, Problems[0].Column);
+  EXPECT_EQ(Error->Message, Problems[0].Message);
+  EXPECT_EQ(Rejected.size(), 0u);
+  EXPECT_TRUE(Rejected.prototypes().empty());
 }
 
 TEST(TypeParse, ARoutineTakesItsPrototypeUnderItsAssemblerName) {

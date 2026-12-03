@@ -1080,9 +1080,30 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         if (const std::optional<uint64_t> Alignment =
                 Values.asConstant(Read[1]);
             Alignment && llvm::isPowerOf2_64(*Alignment) &&
-            Values.knownTrailingZeros(Read[0], limits::kMaxAlignmentDepth) >=
-                llvm::Log2_64(*Alignment))
-          continue;
+            *Alignment <= limits::kMaxStackResidue) {
+          const unsigned Bits = llvm::Log2_64(*Alignment);
+          if (Values.knownTrailingZeros(Read[0], limits::kMaxAlignmentDepth) >=
+              Bits)
+            continue;
+          // One of a frame address after a check that passed of another:
+          // the difference of the two says whether it passes too. Where it
+          // does not, it fails for certain, and stays.
+          if (Values.isStack(Read[0]) && Values.stackAfter(Read[0]) == 0) {
+            const uint64_t Offset =
+                static_cast<uint64_t>(Values.stackOffset(Read[0]));
+            const uint64_t Mask = *Alignment - 1;
+            if (Residue.Bits >= Bits) {
+              if (((Residue.Residue + Offset) & Mask) == 0)
+                continue;
+            } else if (Residue.Bits == 0 ||
+                       ((0 - Offset) & ((uint64_t(1) << Residue.Bits) - 1)) ==
+                           Residue.Residue) {
+              // Where this one passes, the stack pointer is known so far.
+              Residue.Bits = static_cast<uint8_t>(Bits);
+              Residue.Residue = (0 - Offset) & Mask;
+            }
+          }
+        }
       // One the architecture reads as a plain operation is that operation.
       if (Registers.ReadIntrinsic) {
         IntrinsicUse Use;
@@ -1427,6 +1448,9 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   const Block &B = Graph->Blocks[Id];
   BlockBody &Out = Body->Blocks[Id];
   Current = Id;
+  // Every path here passed the block that dominates it, and what a check
+  // there found holds here too.
+  Residue = B.Dominator != NoBlock ? ResidueOut[B.Dominator] : StackResidue();
   Tick = 0;
   ReadSinceWritten = 0;
   ArgumentsTouched = 0;
@@ -1578,6 +1602,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
       static_cast<uint32_t>(Body->Statements.size()) - Out.FirstStatement;
   Out.LastCall = LastCall;
   Out.OrderOut = Order;
+  ResidueOut[Id] = Residue;
   Out.ResultUses[0] = ResultUses[0];
   Out.ResultUses[1] = ResultUses[1];
   Out.ResultUses[2] = ResultUses[2];
@@ -1783,6 +1808,7 @@ bool BlockEvaluator::evaluateOnce() {
   // Where each slot that is taken to hold a constant holds it: in the
   // blocks no path reaches from where paths start without passing a block
   // that stores it there.
+  ResidueOut.assign(G.Blocks.size(), StackResidue());
   SlotCovered.clear();
   if (Given)
     for (const Assumptions::Slot &Slot : Given->Slots) {

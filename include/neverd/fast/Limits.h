@@ -46,6 +46,10 @@ inline constexpr unsigned kImageAlignmentBits = 12;
 /// check of its alignment tests: an address of the image and a few offsets
 /// and scaled indices added to it.
 inline constexpr unsigned kMaxAlignmentDepth = 6;
+/// The largest alignment a check is followed for on the stack pointer the
+/// function started with: what a check that passed says of it, which a
+/// later check of a frame address is decided by.
+inline constexpr uint64_t kMaxStackResidue = 64;
 
 /// Blocks searched backwards along one way into a jump table for the guard
 /// that bounds its index.
