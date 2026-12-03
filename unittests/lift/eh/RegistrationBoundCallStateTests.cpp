@@ -141,7 +141,7 @@ TEST(RegistrationBoundCallState,
 
 TEST(RegistrationBoundCallState, BorrowedObjectsCannotExposeAdministration) {
   for (unsigned Protocol = 0; Protocol != 3; ++Protocol)
-    for (unsigned Mutation = 0; Mutation != 11; ++Mutation) {
+    for (unsigned Mutation = 0; Mutation != 13; ++Mutation) {
       SCOPED_TRACE(Protocol);
       SCOPED_TRACE(Mutation);
       const bool EH4 = Protocol != 0;
@@ -234,6 +234,13 @@ TEST(RegistrationBoundCallState, BorrowedObjectsCannotExposeAdministration) {
         case 10:
           Effect.Writes = {{0, 4}};
           break;
+        case 11:
+        case 12:
+          if (Mutation == 12)
+            Native.Arguments[0].Offset = -28;
+          Effect.SourceOnlyArguments = std::move(Native.Arguments);
+          Effect.NativeCall.reset();
+          break;
         }
         return Effect;
       };
@@ -241,16 +248,22 @@ TEST(RegistrationBoundCallState, BorrowedObjectsCannotExposeAdministration) {
                                      nullptr, nullptr, nullptr, nullptr, &Prove,
                                      &Runtime);
       const auto States = Solver.run();
-      const bool Valid = Mutation == 0 ||
-                         (!EH4 && (Mutation < 5 || Mutation == 8)) ||
-                         (Mutation == 9 && Protocol != 2);
+      const bool Valid =
+          Mutation == 0 || Mutation == 11 ||
+          (!EH4 && (Mutation < 5 || Mutation == 8 || Mutation == 12)) ||
+          (Mutation == 9 && Protocol != 2);
       EXPECT_EQ(States.Complete, Valid);
       EXPECT_EQ(States.SEHJumpResumptionsComplete, Valid);
       EXPECT_EQ(States.HasBoundSEHCallees, Valid);
       if (Valid) {
         EXPECT_EQ(States.SecurityCookiesComplete, EH4);
-        ASSERT_EQ(States.SEHBoundCalls.size(), 1u);
-        EXPECT_EQ(States.SEHBoundCalls.front().Address, 0x1180u);
+        if (Mutation >= 11) {
+          EXPECT_TRUE(States.SEHBoundCalls.empty());
+          EXPECT_FALSE(States.SEHBoundCallsComplete);
+        } else {
+          ASSERT_EQ(States.SEHBoundCalls.size(), 1u);
+          EXPECT_EQ(States.SEHBoundCalls.front().Address, 0x1180u);
+        }
         ASSERT_EQ(States.SEHJumpResumptions.size(), 1u);
       }
     }

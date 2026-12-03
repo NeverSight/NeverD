@@ -224,8 +224,13 @@ bool RegistrationStateSolver::checkConditionalMemory(
   if (End > INT32_MAX ||
       !llvm::any_of(Conditional->Objects, [&](const auto &Object) {
         return Object.Begin <= *Address.Offset && End <= Object.End;
-      }))
+      })) {
+    if (!KnownCxx && Conditional->StopOnRefusal && Conditional->Complete &&
+        Op.Opcode == NdOp::LOAD && Memory.AccessSize == 4 &&
+        *Address.Offset >= 8 && *Address.Offset % 4 == 0)
+      Conditional->MissingInputWord = *Address.Offset;
     return Refuse();
+  }
   if (Op.Opcode == NdOp::STORE && Transfer.read(*Memory.StoredValue).MayBeFrame)
     return Refuse();
   if (KnownCxx && Op.Opcode == NdOp::LOAD) {

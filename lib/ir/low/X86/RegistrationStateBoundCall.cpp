@@ -59,12 +59,14 @@ bool RegistrationStateSolver::transferBoundSEHCallee(
           if (!llvm::all_of(Effect->Reads, PrivateExtent) ||
               !llvm::all_of(Effect->Writes, PrivateExtent))
             return true;
-          if (Effect->NativeCall)
-            for (const auto &Argument : Effect->NativeCall->Arguments)
-              if (Argument.ArgumentKind ==
-                      RegistrationSEHBoundArgument::Kind::Object &&
-                  !PrivateObject(Argument.Offset, int64_t(Argument.Offset) + 4))
-                return true;
+          const auto &Arguments = Effect->NativeCall
+                                      ? Effect->NativeCall->Arguments
+                                      : Effect->SourceOnlyArguments;
+          for (const auto &Argument : Arguments)
+            if (Argument.ArgumentKind ==
+                    RegistrationSEHBoundArgument::Kind::Object &&
+                !PrivateObject(Argument.Offset, int64_t(Argument.Offset) + 4))
+              return true;
           Result.HasBoundSEHCallees = true;
           if (Effect->NativeCall) {
             const auto [It, New] = BoundCalls.emplace(
