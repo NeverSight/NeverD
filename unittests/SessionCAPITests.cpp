@@ -8606,6 +8606,35 @@ TEST_F(SessionCAPITest, LibSystemsTypesComeFromApplesHeaders) {
   EXPECT_EQ(Source.find("_GNU_SOURCE"), std::string::npos) << Source;
 }
 
+TEST_F(SessionCAPITest, DefaultHeadersKeepSessionEditsPrivate) {
+  const auto Fixture = std::filesystem::path(__FILE__).parent_path() / "types" /
+                       "fixtures" / "linux_libc_calls_x64";
+  const std::string Program = (Directory / "libc-headers.elf").string();
+  ASSERT_TRUE(std::filesystem::copy_file(Fixture, Program));
+  ASSERT_EQ(neverd_session_load(Session, Program.c_str()), 1);
+  const std::string Header =
+      takeString(neverd_local_type_json(Session, "FILE", nullptr));
+  ASSERT_FALSE(Header.empty());
+  EXPECT_FALSE(
+      takeString(neverd_local_types_forget(Session, R"(["FILE"])")).empty());
+  EXPECT_FALSE(takeString(neverd_local_types_declare(
+                              Session, "typedef int SessionOnly;", nullptr))
+                   .empty());
+
+  std::unique_ptr<void, decltype(&neverd_session_destroy)> Other(
+      neverd_session_create(), &neverd_session_destroy);
+  ASSERT_NE(Other.get(), nullptr);
+  ASSERT_EQ(neverd_session_load(Other.get(), Program.c_str()), 1);
+  EXPECT_EQ(takeString(neverd_local_type_json(Other.get(), "FILE", nullptr)),
+            Header);
+  EXPECT_EQ(neverd_local_type_json(Other.get(), "SessionOnly", nullptr),
+            nullptr);
+  EXPECT_EQ(neverd_local_type_json(Session, "FILE", nullptr), nullptr);
+  EXPECT_FALSE(
+      takeString(neverd_local_type_json(Session, "SessionOnly", nullptr))
+          .empty());
+}
+
 TEST_F(SessionCAPITest, TypeLibrariesAreChosenAndKeptWithTheProject) {
   // A glibc program joins glibc's library; the user may leave it out and
   // join musl's instead, which libraries.json keeps for the next session.

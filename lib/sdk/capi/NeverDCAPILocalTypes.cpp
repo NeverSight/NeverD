@@ -39,6 +39,10 @@
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 
+#include <map>
+#include <mutex>
+#include <tuple>
+
 #ifdef IMAGE_SUBSYSTEM_NATIVE
 #undef IMAGE_SUBSYSTEM_NATIVE
 #endif
@@ -324,10 +328,62 @@ std::vector<types::HeaderLibrary> imageLibraries(const Session &S) {
 
 /// Whether \p Library's records lay out as the program's: its data model,
 /// and the record ABI a program of the session's joins libraries of.
-bool compatibleLibrary(const Session &S, types::HeaderLibrary Library) {
-  return types::headerLibraryModel(Library) == S.LocalTypes->dataModel() &&
+bool compatibleLibrary(const types::TypeLibrary &Types,
+                       types::HeaderLibrary Library) {
+  return types::headerLibraryModel(Library) == Types.dataModel() &&
          types::headerLibraryRecordABI(Library) ==
-             types::libraryRecordABIOf(S.LocalTypes->recordABI());
+             types::libraryRecordABIOf(Types.recordABI());
+}
+
+void joinHeader(types::TypeLibrary &Types,
+                std::vector<Session::JoinedHeaders> &Joined,
+                types::HeaderLibrary Library, bool Added) {
+  if (llvm::any_of(Joined, [&](const Session::JoinedHeaders &Entry) {
+        return Entry.Library == Library;
+      }))
+    return;
+  Session::JoinedHeaders Entry{Library, {}, {}};
+  if (!compatibleLibrary(Types, Library)) {
+    if (!Added)
+      return;
+    Entry.Error = "its records lay out otherwise than the program's";
+  } else if (const auto *Headers =
+                 types::headerLibrary(Library, &Entry.Error)) {
+    Entry.Merge = types::mergeHeaderTypes(Types, *Headers, Library);
+  }
+  Joined.push_back(std::move(Entry));
+}
+
+struct ImageHeaderTypes {
+  types::TypeLibrary Types;
+  std::vector<Session::JoinedHeaders> Joined;
+};
+
+/// Only a newly created program library can start with this snapshot. The
+/// key contains its exact layout and the image's ordered, built-in providers.
+/// Each session owns its indexes and shares immutable type definitions.
+const ImageHeaderTypes &
+defaultHeaderTypes(const types::TypeLibrary &Empty,
+                   const std::vector<types::HeaderLibrary> &Providers) {
+  using Key = std::tuple<types::DataModel, types::RecordABI,
+                         std::vector<types::HeaderLibrary>>;
+  struct Entry {
+    std::once_flag Once;
+    std::optional<ImageHeaderTypes> Result;
+  };
+  static std::mutex Mutex;
+  static std::map<Key, Entry> Entries;
+  Entry &Cached = [&]() -> Entry & {
+    std::lock_guard Guard(Mutex);
+    return Entries[{Empty.dataModel(), Empty.recordABI(), Providers}];
+  }();
+  std::call_once(Cached.Once, [&] {
+    ImageHeaderTypes Built{Empty, {}};
+    for (auto Provider : Providers)
+      joinHeader(Built.Types, Built.Joined, Provider, false);
+    Cached.Result.emplace(std::move(Built));
+  });
+  return *Cached.Result;
 }
 
 /// Joins the header libraries that describe the session's image
@@ -336,30 +392,21 @@ bool compatibleLibrary(const Session &S, types::HeaderLibrary Library) {
 /// user added (libraries.json), each where its records lay out as the
 /// program's.  One the user added that lays out otherwise, as a
 /// libraries.json edited by hand may name, joins nothing and says why.
-void joinHeaders(Session &S) {
+void joinHeaders(Session &S, bool FreshLibrary = false) {
   S.LocalTypeEntryDeclaration = S.platformEntryDeclaration();
-  const auto join = [&](types::HeaderLibrary Library, bool Added) {
-    if (llvm::any_of(S.LocalTypeHeaders,
-                     [&](const Session::JoinedHeaders &Joined) {
-                       return Joined.Library == Library;
-                     }))
-      return;
-    Session::JoinedHeaders Joined{Library, {}, {}};
-    if (!compatibleLibrary(S, Library)) {
-      if (!Added)
-        return;
-      Joined.Error = "its records lay out otherwise than the program's";
-    } else if (const types::TypeLibrary *Headers =
-                   types::headerLibrary(Library, &Joined.Error)) {
-      Joined.Merge = types::mergeHeaderTypes(*S.LocalTypes, *Headers, Library);
-    }
-    S.LocalTypeHeaders.push_back(std::move(Joined));
-  };
-  for (types::HeaderLibrary Library : imageLibraries(S))
-    if (!llvm::is_contained(S.TypeLibraryChoice.Removed, Library))
-      join(Library, false);
+  const auto Providers = imageLibraries(S);
+  if (FreshLibrary && !Providers.empty() &&
+      S.TypeLibraryChoice.Removed.empty()) {
+    const auto &Defaults = defaultHeaderTypes(*S.LocalTypes, Providers);
+    *S.LocalTypes = Defaults.Types;
+    S.LocalTypeHeaders = Defaults.Joined;
+  } else {
+    for (auto Library : Providers)
+      if (!llvm::is_contained(S.TypeLibraryChoice.Removed, Library))
+        joinHeader(*S.LocalTypes, S.LocalTypeHeaders, Library, false);
+  }
   for (types::HeaderLibrary Library : S.TypeLibraryChoice.Added)
-    join(Library, true);
+    joinHeader(*S.LocalTypes, S.LocalTypeHeaders, Library, true);
   // The entry's type, where the image's subsystem says which it is and a
   // library joined to declare it.
   if (S.LocalTypeHeaders.empty())
@@ -602,7 +649,7 @@ types::TypeLibrary *localTypes(Session &S) {
       S.LocalTypes = libraryFor(S.Img);
       S.LocalTypesSource = "none";
     }
-    joinHeaders(S);
+    joinHeaders(S, /*FreshLibrary=*/!*Object);
     redeclare(S);
     return S.LocalTypes.get();
   }
@@ -1793,7 +1840,7 @@ const char *neverd_type_libraries_json(neverd_session_t Sess) {
         {"image", llvm::is_contained(Image, Library)},
         {"joined", Joined != nullptr}};
     if (Program)
-      Row["compatible"] = compatibleLibrary(*S, Library);
+      Row["compatible"] = compatibleLibrary(*S->LocalTypes, Library);
     if (Joined && !Joined->Error.empty()) {
       Row["error"] = jsonSafeText(Joined->Error);
     } else if (Joined) {
@@ -1854,7 +1901,7 @@ const char *neverd_type_libraries_set(neverd_session_t Sess, const char *Json) {
       S->setError(Name + " is one the program joins already");
       return nullptr;
     }
-    if (!compatibleLibrary(*S, Library)) {
+    if (!compatibleLibrary(*S->LocalTypes, Library)) {
       S->setError(Name + " lays its records out otherwise than the program");
       return nullptr;
     }
