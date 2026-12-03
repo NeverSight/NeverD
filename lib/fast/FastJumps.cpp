@@ -62,6 +62,8 @@ private:
   /// block's end is reached.
   std::optional<uint64_t> boundOf(Value Index, uint32_t Block);
   std::optional<uint64_t> boundByForm(Value V, unsigned Depth);
+  /// The blocks and registers isCalleePointer has gone back through.
+  llvm::SmallVector<std::pair<uint32_t, uint32_t>, 8> CalleePath;
   /// The bound on \p Index that \p Condition holding, or failing, gives.
   std::optional<uint64_t> boundFrom(Value Condition, bool Holds, Value Index);
   /// A branch on the way to a jump table, and whether its condition holds
@@ -69,6 +71,12 @@ private:
   struct Guard {
     Value Condition;
     bool Holds;
+    /// Whether it tests something the index comes from: then the table is
+    /// not read until the test is, as it might be the tighter bound. A test
+    /// of other values is carried back too, in case the index comes to be
+    /// among them where both are copies of one value, but it holds nothing
+    /// up.
+    bool OfIndex;
   };
   /// Whether \p Test is understood as a guard of \p Index: it bounds it,
   /// tightening \p Best, rules out one value, adding it to \p Excluded, or
@@ -285,8 +293,12 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
   enum { Other, Same, Signed, Wider };
   // The low bytes of an index its form bounds below their weight, widened
   // either way, are the index: a test of the low word of a register whose
-  // byte a mask keeps tests that byte.
-  const std::optional<uint64_t> Fits = boundByForm(Narrow, 0);
+  // byte a mask keeps tests that byte, and a test of the low byte of a
+  // count of bits tests the count, which is no larger than the bits counted.
+  std::optional<uint64_t> Fits = boundByForm(Narrow, 0);
+  if (!Fits && (Values.isOperation(Narrow, NdOp::POPCOUNT) ||
+                Values.isOperation(Narrow, NdOp::LZCOUNT)))
+    Fits = uint64_t(Values.node(Values.node(Narrow).A).Size) * 8;
   const auto LowOfIndex = [&](Value V, bool Signs) {
     const unsigned Bytes = Values.node(V).Size;
     if (!Fits || Bytes >= Values.node(Narrow).Size ||
@@ -326,6 +338,18 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
   if (Bound && Tested == Wider && WholeFits < 64 &&
       *Bound >= uint64_t(1) << WholeFits)
     return std::nullopt;
+  // An index made by shifting a value right by a number is bounded by what
+  // bounds that value, shifted alike: a compiler may test the value before
+  // the shift that makes the index.
+  if (!Bound && Tested == Other &&
+      Values.isOperation(Narrow, NdOp::INT_RIGHT)) {
+    const ValueNode &Shift = Values.node(Narrow);
+    const std::optional<uint64_t> By = Values.asConstant(Shift.B);
+    if (By && *By < NarrowBits)
+      if (const std::optional<uint64_t> Before =
+              boundFrom(Condition, Holds, Shift.A))
+        return *Before >> *By;
+  }
   return Bound;
 }
 
@@ -361,14 +385,19 @@ void Resolver::leavesOf(Value V, llvm::SmallVectorImpl<Value> &Leaves,
 }
 
 std::optional<uint64_t> Resolver::boundOf(Value Index, uint32_t Block) {
-  // A mask too wide to bound a table, as one that keeps a register's low
-  // word, leaves a guard to.
+  // The guards on the ways in may let through less than the index's form
+  // does, as a test of a masked value does, and the table holds no more
+  // than both let through. The form alone bounds a table no guard search
+  // bounds; a mask too wide to bound a table, as one that keeps a
+  // register's low word, leaves a guard to.
   const std::optional<uint64_t> ByForm = boundByForm(Index, 0);
-  if (ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
-    return ByForm;
   unsigned Budget = fast::limits::kMaxGuardSteps;
   llvm::SmallVector<Passed, 8> Path;
-  return guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
+  const std::optional<uint64_t> ByGuards =
+      guardsBack(Index, Block, {}, ByForm, {}, Path, Budget);
+  if (!ByGuards && ByForm && *ByForm < fast::limits::kMaxJumpTableEntries)
+    return ByForm;
+  return ByGuards;
 }
 
 bool Resolver::readGuard(const Guard &Test, Value Index,
@@ -492,14 +521,19 @@ std::optional<uint64_t> Resolver::guardsBack(
     // other ways do: it adds nothing.
     if (llvm::is_contained(Path, Passed{Pred, Back}))
       continue;
-    llvm::SmallVector<Guard, 4> Tests(Pending.begin(), Pending.end());
-    for (Guard &Carried : Tests)
-      if ((Carried.Condition = pullBack(Carried.Condition, Block, Pred, 0)) ==
-          NoValue)
+    llvm::SmallVector<Guard, 4> Tests;
+    for (const Guard &Carried : Pending) {
+      const Value Before = pullBack(Carried.Condition, Block, Pred, 0);
+      if (Before != NoValue)
+        Tests.push_back({Before, Carried.Holds, Carried.OfIndex});
+      else if (Carried.OfIndex)
         return std::nullopt;
+    }
+    const size_t Fresh = Tests.size();
     const llvm::ArrayRef<Statement> Statements = Body.statements(P);
     if (!Statements.empty() && Statements.back().Kind == StatementKind::Branch)
-      Tests.push_back({Statements.back().A, Graph.Blocks[Pred].Taken == Block});
+      Tests.push_back(
+          {Statements.back().A, Graph.Blocks[Pred].Taken == Block, false});
     std::optional<uint64_t> Bound = Best;
     llvm::SmallVector<uint64_t, 4> Ruled(Excluded.begin(), Excluded.end());
     if (const std::optional<uint64_t> ByForm = boundByForm(Back, 0))
@@ -507,18 +541,22 @@ std::optional<uint64_t> Resolver::guardsBack(
     llvm::SmallVector<Value, 8> Leaves, Tested;
     leavesOf(Back, Leaves, 0);
     llvm::SmallVector<Guard, 4> Still;
-    for (const Guard &Test : Tests) {
+    bool Open = false;
+    for (size_t T = 0; T < Tests.size(); ++T) {
+      Guard Test = Tests[T];
       if (readGuard(Test, Back, Bound, Ruled))
         continue;
-      Tested.clear();
-      leavesOf(Test.Condition, Tested, 0);
-      if (llvm::any_of(Tested, [&](Value Leaf) {
-            return llvm::is_contained(Leaves, Leaf);
-          }))
-        Still.push_back(Test);
+      if (T >= Fresh) {
+        Tested.clear();
+        leavesOf(Test.Condition, Tested, 0);
+        Test.OfIndex = llvm::any_of(Tested, [&](Value Leaf) {
+          return llvm::is_contained(Leaves, Leaf);
+        });
+      }
+      Open |= Test.OfIndex;
+      Still.push_back(Test);
     }
-    if (!Bound || *Bound >= fast::limits::kMaxJumpTableEntries ||
-        !Still.empty())
+    if (!Bound || *Bound >= fast::limits::kMaxJumpTableEntries || Open)
       Bound = guardsBack(Back, Pred, Still, Bound, Ruled, Path, Budget);
     if (!Bound)
       return std::nullopt;
@@ -600,13 +638,28 @@ bool Resolver::isCalleePointer(Value V, uint32_t Block, unsigned Depth) {
     const fast::Block &G = Graph.Blocks[Block];
     if (G.PredCount == 0 || G.ExceptionEntry)
       return false;
+    // A way that comes back around a loop to a register already passed,
+    // which the loop leaves alone, brings back what the loop's other ways
+    // bring: it adds nothing.
+    CalleePath.emplace_back(Block, N.A);
+    bool Holds = true;
     for (uint32_t Pred : Graph.preds(G)) {
-      if (!Body.Blocks[Pred].Evaluated)
-        return false;
-      if (!isCalleePointer(atEnd(Pred, N.A), Pred, Depth + 1))
-        return false;
+      if (!Body.Blocks[Pred].Evaluated) {
+        Holds = false;
+        break;
+      }
+      const Value Before = atEnd(Pred, N.A);
+      const ValueNode &W = Values.node(Before);
+      if (W.Kind == ValueKind::Entry &&
+          llvm::is_contained(CalleePath, std::make_pair(W.B, W.A)))
+        continue;
+      if (!isCalleePointer(Before, Pred, Depth + 1)) {
+        Holds = false;
+        break;
+      }
     }
-    return true;
+    CalleePath.pop_back();
+    return Holds;
   }
   default:
     return false;

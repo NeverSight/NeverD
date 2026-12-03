@@ -10098,6 +10098,50 @@ TEST(HighControlFlowSemantics, ImpliedGuardsPreserveSeparateObservations) {
   }
 }
 
+TEST(HighControlFlowSemantics,
+     NestedFallthroughArmsKeepOnlyTheirOwnStatements) {
+  constexpr unsigned Guards = 128;
+  constexpr va_t Join = 0x2000;
+  HighStmt Region;
+  Region.Kind = StmtKind::Block;
+  for (unsigned I = 0; I < Guards; ++I) {
+    Region.Body.push_back(assign(0, 1, I));
+    HighStmt Guard;
+    Guard.Kind = StmtKind::If;
+    Guard.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, local(0),
+                                     HighExpr::makeConst(I, 8));
+    if (I % 2 == 0)
+      Guard.Body.push_back(assign(0, 1, Guards + I));
+    Guard.Body.push_back(jump(0, Join));
+    Region.Body.push_back(std::move(Guard));
+  }
+  Region.Body.push_back(assign(0, 1, 2 * Guards));
+  HighFunc F;
+  F.Body.push_back(std::move(Region));
+  F.Body.push_back(result(Join, local(1)));
+
+  const auto RetainedSlots = [&] {
+    size_t Slots = F.Body.capacity();
+    walkStmts(F.Body, [&](const HighStmt &S) {
+      Slots += S.Body.capacity() + S.ElseBody.capacity();
+    });
+    return Slots;
+  };
+  const size_t OriginalSlots = RetainedSlots();
+  const auto Check = [&] {
+    for (unsigned I = 0; I <= Guards; ++I) {
+      const unsigned Expected = I % 2 == 0 ? Guards + I : I;
+      EXPECT_EQ(execute(F, I, true), Expected) << I;
+    }
+  };
+  Check();
+  ASSERT_TRUE(reduceSingleUseGotos(F.Body, /*SpliceRegions=*/true));
+  Check();
+  // An enclosing guard used to retain space for every subsequent statement
+  // even after its suffix had moved into a nested arm.
+  EXPECT_LE(RetainedSlots(), 4 * OriginalSlots);
+}
+
 TEST(HighControlFlowSemantics, GuardWithAnEarlyExitStillJoinsTheElseArm) {
   // { if (c & 1) { if (c & 2) { v = 1; goto F; } return 7; } v = 2; }
   // F: return v; -- the early return turns inside out, so the jump ends the

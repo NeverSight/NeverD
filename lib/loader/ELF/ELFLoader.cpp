@@ -431,7 +431,13 @@ llvm::Error ELFLoader::validateBuffer(llvm::MemoryBufferRef Buffer) {
 llvm::Expected<BinaryImage> ELFLoader::readBuffer(llvm::MemoryBufferRef Buffer,
                                                   bool ForAnalysis) {
   BinaryImage Img;
-  initializeImage(Buffer, Img, BinaryFormat::ELF, true, Progress);
+  if (ForAnalysis || Progress) {
+    initializeImage(Buffer, Img, BinaryFormat::ELF, true, Progress);
+  } else {
+    // validateBuffer discards the image. Its format checks use the raw bytes.
+    Img.Format = BinaryFormat::ELF;
+    copyImageBytes(llvm::arrayRefFromStringRef(Buffer.getBuffer()), Img.Raw);
+  }
   Img.ReadsStaticSymbols = ReadsStaticSymbols;
 
   if (Img.Raw.size() < llvm::ELF::EI_NIDENT)

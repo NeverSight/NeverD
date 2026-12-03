@@ -269,6 +269,8 @@ def main():
                                help="require the original ELFs to contain only this Clang producer (--version output)")
     for command in (build, execute, upgrade, check_upgrade):
         command.add_argument("--root", required=True, type=Path)
+        command.add_argument("--second-updates", action="store_true",
+                             help="check consecutive section and inplace C++ updates for every selected instruction mode")
     for command in (build, upgrade):
         command.add_argument("--llvm", required=True, type=Path, help="current LLVM headers and libunwind source tree")
         command.add_argument("--headers", required=True, type=Path, help="target Linux sysroots")
@@ -287,6 +289,8 @@ def main():
         command.add_argument("--with-cleanups", action="store_true",
                              help="include Release 6 frame walks and run exception cleanups for all profiles")
     args = parser.parse_args()
+    if args.action in ("build", "execute") and args.second_updates and not args.with_cxx:
+        parser.error(f"{args.action} --second-updates requires --with-cxx")
     if args.action in ("build", "upgrade-cxx"):
         # The relink CLI runs LLD in the manifest's input directory.
         # Keep the ld.lld driver name when the executable is a symlink to lld.
@@ -297,14 +301,17 @@ def main():
             cases = list(profiles)
             sdk = args.headers / target / "cxx"
             if args.keep_compressed_inputs:
-                build_typed_group(args, cases, sdk, original_tools=previous, original_fixture=args.original_fixture)
+                build_typed_group(args, cases, sdk, original_tools=previous, original_fixture=args.original_fixture,
+                                  second_updates=args.second_updates)
                 continue
             build_typed_group(args, [case for case in cases if case[0].isa == "classic"], sdk,
-                              original_tools=previous, original_fixture=args.original_fixture)
+                              original_tools=previous, original_fixture=args.original_fixture,
+                              second_updates=args.second_updates)
             # r19 compressed code needs the current exception tables and unwinder.
             # Preserve the original caller across the baseline rebuild and both updates.
             build_typed_group(args, [case for case in cases if case[0].isa != "classic"], sdk,
-                              caller_tools=(args.original_clang, args.original_llvm), original_fixture=args.original_fixture)
+                              caller_tools=(args.original_clang, args.original_llvm), original_fixture=args.original_fixture,
+                              second_updates=args.second_updates)
         return
     if args.action == "execute-cxx-upgrade":
         producer = None
@@ -314,7 +321,8 @@ def main():
                 raise ValueError("Expected the original Clang --version output")
             producer = lines[0]
         for profile, output in typed_profiles("all-encodings"):
-            execute_typed_cxx(args.root / output, profile, all_encodings=True, original_producer=producer)
+            execute_typed_cxx(args.root / output, profile, all_encodings=True, original_producer=producer,
+                              second_updates=args.second_updates)
         return
     if args.action == "build":
         build_all(args)
@@ -323,14 +331,15 @@ def main():
                 sdk = args.headers / target / "cxx"
                 if args.with_cxx == "mips16" and not sdk.is_dir():
                     sdk = args.headers / "mipsel-cxx"  # Original o32-only header bundles.
-                build_typed_group(args, list(profiles), sdk)
+                build_typed_group(args, list(profiles), sdk, second_updates=args.second_updates)
     else:
         execute_suite(args.root, include_r6=args.with_cleanups)
         if args.with_cleanups:
             execute_suite(args.root / "cleanup", include_r6=True, cleanup=True)
         if args.with_cxx:
             for profile, output in typed_profiles(args.with_cxx):
-                execute_typed_cxx(args.root / output, profile, all_encodings=args.with_cxx == "all-encodings")
+                execute_typed_cxx(args.root / output, profile, all_encodings=args.with_cxx == "all-encodings",
+                                  second_updates=args.second_updates)
 
 
 if __name__ == "__main__":

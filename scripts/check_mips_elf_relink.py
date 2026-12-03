@@ -23,11 +23,14 @@ ABIS = {
     "n64": ("mips64", "gnuabi64", 5058),
 }
 MODES = ("section", "inplace")
+STATIC_PIE_LINK_FLAGS = ("-static", "-pie", "--no-dynamic-linker")
+# The second replacement returns 2*x + 11 for each of the three startup calls.
+SECOND_UPDATE_EXITS = {f"after-{first}-{mode}": 49 for first in MODES for mode in MODES}
 SAVED_ASSEMBLY_FLAGS = ("-fintegrated-as", "-save-temps=obj")
 C_CALL_UPGRADES = {"direct": "c-call-upgrade", "saved-replacement": "c-call-upgrade-saved",
                    "pic-saved-replacement": "c-call-upgrade-pic", "fp-compare": "o32-fp-compare-upgrade",
                    "fp-select": "fp-select-upgrade"}
-PRODUCT_VERSION = 25
+PRODUCT_VERSION = 26
 O32_FP_FLAGS = {"fpxx": ("-mfpxx",), "fp64": ("-mfp64", "-modd-spreg"),
                 "fp64a": ("-mfp64", "-mno-odd-spreg")}
 FP_INPUTS = ("caller.o", "start.o", "compare.o", "calc.o")
@@ -264,6 +267,11 @@ def profiles(version=PRODUCT_VERSION):
                 yield profile
                 if version >= 5 and abi == "o32":
                     yield replace(profile, gp64_o32=True)
+
+            if version >= 26 and abi == "o32":
+                r1 = Profile(abi, little, "mips16", release=1, shrinking=True)
+                yield r1
+                yield replace(r1, compressed_entry=True)
 
             if version >= 4:
                 workloads = ("pic-hard", "pic-soft", "small-data", "tls", "tls-ie")
@@ -662,14 +670,15 @@ def reserve_callee_slot(tools, build, profile):
     return replacement
 
 
+def tools_in(directory):
+    suffix = ".exe" if (directory / "ld.lld.exe").is_file() else ""
+    return argparse.Namespace(clang=directory / ("clang" + suffix), mc=directory / ("llvm-mc" + suffix),
+                              llc=directory / ("llc" + suffix), lld=directory / ("ld.lld" + suffix),
+                              readobj=directory / ("llvm-readobj" + suffix), objdump=directory / ("llvm-objdump" + suffix))
+
+
 def qualify_upgrade(args):
     """Reproduce a prior fork release's ELF and link the replacement with the current one."""
-    def tools_in(directory):
-        suffix = ".exe" if (directory / "ld.lld.exe").is_file() else ""
-        return argparse.Namespace(clang=directory / ("clang" + suffix), mc=directory / ("llvm-mc" + suffix),
-                                  llc=directory / ("llc" + suffix), lld=directory / ("ld.lld" + suffix),
-                                  readobj=directory / ("llvm-readobj" + suffix), objdump=directory / ("llvm-objdump" + suffix))
-
     old, new = tools_in(args.original_tools.resolve()), tools_in(args.tools.resolve())
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -775,22 +784,23 @@ def qualify_upgrade(args):
     print(f"Relinked {len(results)} original-release programs with the new linker in both modes")
 
 
-def qualify_second_updates(args, build, out, profile, manifest, patch):
+def qualify_second_updates(args, build, out, profile, manifest, patch, *, static_pie=False):
     # The first update replaced calc.o under its original basename. Reproduce
     # that entire executable before changing the function a second time.
     current = build / "first" / "calc.o"
     current.parent.mkdir()
     shutil.copyfile(build / "updated.o", current)
     third = "third.o"
-    compile_arithmetic_object(args, build, profile, third, CALC.replace("ADJUST", "11"))
+    compile_arithmetic_object(args, build, profile, third, CALC.replace("ADJUST", "11"), pic=static_pie)
     objects = [current.relative_to(build).as_posix() if name == manifest["original"] else name
                for name in manifest["objects"]]
     newest = [build / (third if name == manifest["original"] else name) for name in manifest["objects"]]
     layouts = {"inplace": ("base.ld", ".text"), "section": ("section.ld", ".calc.update")}
     references = {}
+    link_flags = STATIC_PIE_LINK_FLAGS if static_pie else ("-static",)
     for script, _ in layouts.values():
         reference = build / "reference.elf"
-        run([args.lld, "-static", "-T", build / script, "-o", reference, *newest])
+        run([args.lld, *link_flags, "-T", build / script, "-o", reference, *newest])
         references[script] = digest(reference)
     results = {}
     for first in MODES:
@@ -809,11 +819,12 @@ def qualify_second_updates(args, build, out, profile, manifest, patch):
             if digest(output) != expected:
                 raise ValueError(f"{profile.name}: {key} differs from the independent second link")
             previous_mode = stat.S_IMODE(output.stat().st_mode)
-            encode(build / "manifest.json", {**second_manifest, "objects": manifest["objects"],
-                                             "original": manifest["original"]})
-            patch(mode, output, input_elf=previous, error="do not reproduce the input ELF")
-            if digest(output) != expected or stat.S_IMODE(output.stat().st_mode) != previous_mode:
-                raise ValueError(f"{profile.name}: stale link inputs replaced the {key} output")
+            for stale in ({"objects": manifest["objects"], "original": manifest["original"]},
+                          {"layout": moved_script}):
+                encode(build / "manifest.json", {**second_manifest, **stale})
+                patch(mode, output, input_elf=previous, error="do not reproduce the input ELF")
+                if digest(output) != expected or stat.S_IMODE(output.stat().st_mode) != previous_mode:
+                    raise ValueError(f"{profile.name}: stale link inputs replaced the {key} output")
             results[key] = expected
     return results
 
@@ -937,6 +948,22 @@ def qualify_named_inputs(args, build, out, profile, expected):
             search_dirs = [str(lld.parent)]
             if caller.drive == lld.drive:
                 search_dirs.append(os.path.relpath(lld.parent, caller))
+            if os.name == "posix" and profile == Profile("o32", False):
+                # The directory before ".." is a symlink. Keep the executable's
+                # name and resolve its parent from the caller's directory.
+                installation = Path(replay) / "tool install"
+                (installation / "entry").mkdir(parents=True)
+                (installation / "bin").mkdir()
+                (installation / "bin" / lld.name).symlink_to(lld)
+                (caller / "tools").symlink_to(installation / "entry", target_is_directory=True)
+                search_dir = "tools/../bin"
+                # A relative lookup may fit the OS limit even when prefixing
+                # the working directory would make the executable path too long.
+                limit = os.pathconf(caller, "PC_PATH_MAX")
+                if limit > 0:
+                    padding = (limit - len(os.fsencode(search_dir + "/" + lld.name)) - 1) // 2
+                    search_dir = "./" * padding + search_dir
+                search_dirs.append(search_dir)
             command = [neverd, "patch", os.path.relpath(out / "original.elf", caller),
                        "--relink=" + os.path.relpath(manifest, caller)]
             result = caller / "更新 app.elf"
@@ -1190,6 +1217,7 @@ def qualify(args):
             for mode in MODES:
                 patch(mode, out / f"{mode}.elf")
                 if (profile.c_call or profile.entry_alias or profile.dwarf_version or profile.tls_model
+                        or (profile.isa == "mips16" and profile.release == 1)
                         or profile.linkage in ("init-arrays", "large-segments", "callback-table",
                                                "relocation-bounds", "branch-slots", "entry-stack")):
                     reference = build / "reference.elf"
@@ -1359,8 +1387,9 @@ def verify_linux_load_pages(image, path):
         previous_end = end_page
 
 
-def inspect_elf(image, profile, *, require_pic_marker=False, version=PRODUCT_VERSION):
-    verify_elf_profile(image, profile, "ET_EXEC")
+def inspect_elf(image, profile, *, file_type="ET_EXEC", require_pic_marker=False,
+                version=PRODUCT_VERSION, calc_isa=None):
+    verify_elf_profile(image, profile, file_type)
     if bool(image["e_entry"] & 1) != profile.compressed_entry:
         raise ValueError(f"{profile.name}: incorrect program entry ISA at {image['e_entry']:#x}")
 
@@ -1377,7 +1406,7 @@ def inspect_elf(image, profile, *, require_pic_marker=False, version=PRODUCT_VER
         isa = "micromips"
     else:
         isa = "classic"
-    if isa != profile.isa:
+    if isa != (profile.isa if calc_isa is None else calc_isa):
         raise ValueError(f"{profile.name}: incorrect calc ISA marker {other:#x}")
     if require_pic_marker and not other & 0x20:
         raise ValueError(f"{profile.name}: missing STO_MIPS_PIC on the partially linked calc")
@@ -1466,7 +1495,8 @@ def execute_image(path, image, profile, expected):
     elif profile.isa == "micromips":
         cpu = "M14Kc"
     elif profile.isa == "mips16":
-        cpu = "74Kf"
+        # The R1 integer fixture can run on a MIPS16 R1 core without an FPU.
+        cpu = "4KEmR1" if profile.release == 1 and profile.shrinking else "74Kf"
     path.chmod(0o755)
     if profile.linkage == "entry-stack":
         from mips_elf_runtime import run_entry_stack
@@ -1592,8 +1622,7 @@ def execute(args):
             expected_results["section-grown"] = 161
         second_updates = version >= 10 and profile == Profile(profile.abi, profile.little)
         if second_updates:
-            # The three calls to 2*x + 11 return 11, 13 and 25.
-            expected_results.update({f"after-{first}-{mode}": 49 for first in MODES for mode in MODES})
+            expected_results.update(SECOND_UPDATE_EXITS)
         if hashes[profile.name].keys() != expected_results.keys():
             raise ValueError(f"{profile.name}: unexpected set of relink products")
         for case, expected in expected_results.items():

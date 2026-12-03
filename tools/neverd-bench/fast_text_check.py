@@ -661,7 +661,8 @@ def place_arguments(body, takes, machine, registers=None):
     return body
 
 
-def transform(f, names, imports, machine, slots, takes, registers=None):
+def transform(f, names, imports, machine, import_slots, takes,
+              registers=None):
     """The function as C, with f.facts and f.called filled in."""
     argregs = machine.arguments
     # The slots a word passed on the stack is read from: right above the
@@ -732,8 +733,8 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
     # A word passed on the stack is as wide as a register.
     for name in re.findall(r"\b%s\b" % SLOT, body):
         slots.setdefault(name, "word_t" if name in passed else "uint8_t")
-    body = re.sub(r"&(%s)\b(\[\d+\])?" % SLOT, r"((word_t)(uintptr_t)&\1\2)",
-                  body)
+    # A frame slot's address is the pointer C takes: the text computes on
+    # it as C does.
     body = re.sub(r"&g_([0-9a-f]+)\b", r"AT_(0x\1ULL)", body)
     body = rewrite_calls_through_pointers(body)
     if "goto *" in body:
@@ -784,14 +785,24 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
         # The slot the loader binds to an import, and what the slot holds:
         # the import's address.
         if before == "&" and after != "(":
-            slot = slots.get(tok[6:]) if tok.startswith("__imp_") else None
+            slot = (import_slots.get(tok[6:]) if tok.startswith("__imp_")
+                    else None)
             if slot is not None:
                 pieces[-1] = pieces[-1][:-1]
                 pieces.append("AT_(0x%xULL)" % slot)
                 continue
-            if tok in slots:
+            if tok in import_slots:
                 pieces[-1] = pieces[-1][:-1]
-                pieces.append("(*(word_t *)(BASE_ + 0x%xULL))" % slots[tok])
+                pieces.append("(*(word_t *)(BASE_ + 0x%xULL))" %
+                              import_slots[tok])
+                continue
+            # A function of the image, as what a slot bound to its name
+            # holds: its address.
+            own = re.fullmatch(r"sub_([0-9A-Fa-f]+)", tok)
+            if tok in names or own:
+                pieces[-1] = pieces[-1][:-1]
+                pieces.append("AT_(0x%xULL)" % (
+                    names[tok] if tok in names else int(own.group(1), 16)))
                 continue
         sub = re.fullmatch(r"sub_([0-9A-Fa-f]+)", tok)
         if tok in names or sub:

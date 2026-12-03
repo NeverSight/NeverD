@@ -16096,7 +16096,13 @@ of straight code, a loop, a guarded jump table, jump tables whose guards lie
 on several ways in, as the larger of two bounds, an equality of a choice, a
 clamp and a test that rules out the top value bound them, past a check of the
 index against a length, a mask too wide for a table and a loop that leaves
-the index alone, calls and jumps to other
+the index alone, a test of the value before the shift that makes the index,
+a test of a copy of the index made two blocks back, a guard tighter than the
+mask of the index and a guard of the low byte of a count of bits, a table
+whose address a register keeps around a loop after another loop counts in
+that register, a jump and a read through a slot bound to a function of the
+image by its name, a jump to a callback kept across a loop, arithmetic on
+the address of a frame slot, calls and jumps to other
 functions, a path that ends at a function that never returns or returns only
 through itself, a variadic function and its caller, the casts that make an
 expression exact in C, frame-slot declarations, a stack protector that is
@@ -16343,7 +16349,9 @@ image, on the same pseudo-random arguments and memory. Both sides must fault
 or not fault together, write the same memory and, where the text returns a
 value, return the same. A function the text calls runs as machine code on
 both sides, so this is the check of what the text says a call is passed and
-what it says survives the call.
+what it says survives the call. The rewrite takes the address of a frame slot as C
+does, a pointer of the slot's type, so the run checks the text's arithmetic on
+it.
 
 ```sh
 build-release/bin/neverd fast-decompile image -o image.c
