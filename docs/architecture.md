@@ -18553,7 +18553,8 @@ retain their existing boundaries.
 
 After a successful EL0 capture, an identical input packet may reuse the engine's
 registers while its address space, mapping generation and transport base remain
-unchanged. The comparison includes every scalar and vector field from the raw
+unchanged. The user-mode read packet includes PSTATE to verify that the engine
+stayed in EL0. The comparison includes every scalar and vector field from the raw
 capture; normalization remains owned by `normalizeAArch64State`. Any changed input,
 mapping change or failed step requires a complete install. Supervisor steps keep
 complete installs, and every step still captures the complete output packet.
