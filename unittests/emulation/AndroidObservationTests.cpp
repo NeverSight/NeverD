@@ -389,11 +389,13 @@ TEST_P(AndroidObservation, TerminalRegistersBelongToTheActualStoppedChild) {
     SCOPED_TRACE(Quantum);
     Options.InstructionQuantum = Quantum;
     A.ObserveCPUState = false;
+    A.ReadRegisterMemory.clear();
     const auto Before = run();
     ASSERT_EQ(Before.Stop, ProcessStopReason::UnsupportedService);
     A.ObserveCPUState = true;
-    const auto After = run();
-    sameWorkload(Before, After);
+    A.ReadRegisterMemory = {{unsigned(AArch64Register::TPIDR_EL0),
+                             android_model::thread_model::IdentityOffset, 8}};
+    auto After = run();
     ASSERT_TRUE(After.CPUState);
     ASSERT_TRUE(After.CPUState->Registers);
     EXPECT_NE(After.CPUState->ThreadID, 1000u);
@@ -406,6 +408,15 @@ TEST_P(AndroidObservation, TerminalRegistersBelongToTheActualStoppedChild) {
     for (const auto &R : *After.CPUState->Registers)
       if (R.Register == CPURegister::AArch64TPIDR_EL0)
         EXPECT_EQ(R.Value, (RegisterValue{Thread->TLS, 0}));
+    ASSERT_EQ(After.MemorySnapshots.size(), Before.MemorySnapshots.size() + 1);
+    const auto &Identity = After.MemorySnapshots.back();
+    EXPECT_EQ(Identity.Address,
+              Thread->TLS + android_model::thread_model::IdentityOffset);
+    ASSERT_EQ(Identity.Bytes.size(), 8u) << Identity.Diagnostic;
+    EXPECT_EQ(llvm::support::endian::read64le(Identity.Bytes.data()),
+              Thread->Handle);
+    After.MemorySnapshots.pop_back();
+    sameWorkload(Before, std::move(After));
   }
 }
 TEST_P(AndroidObservation, TerminalRegisterBudgetIsReservedBeforeExecution) {
@@ -483,6 +494,8 @@ TEST_P(AndroidObservation, ThreadIdentityAndQuantumOrderArePreserved) {
     auto Baseline = run();
     ASSERT_EQ(Baseline.ReturnValue, 126u) << Baseline.Diagnostic;
     observe(12);
+    Options.Android->ObserveExecution->ReadRegisterMemory = {
+        {unsigned(AArch64Register::TPIDR_EL0), 0, 8, Code}};
     auto R = run();
     ASSERT_EQ(R.ExecutionObservations.size(), 12u);
     EXPECT_FALSE(R.ExecutionObservationsTruncated);
@@ -491,6 +504,18 @@ TEST_P(AndroidObservation, ThreadIdentityAndQuantumOrderArePreserved) {
     for (const auto &O : R.ExecutionObservations) {
       PCs[O.ThreadID].push_back(O.PC);
       EXPECT_EQ(R.Trace[O.Instructions], O.PC);
+      ASSERT_EQ(O.Memory.size(), O.PC == Code ? 3u : 2u);
+      if (O.PC == Code) {
+        const auto Thread =
+            std::find_if(R.NativeThreads.begin(), R.NativeThreads.end(),
+                         [&](const auto &T) { return T.ID == O.ThreadID; });
+        ASSERT_NE(Thread, R.NativeThreads.end());
+        const auto &TLS = O.Memory.back();
+        EXPECT_EQ(TLS.Address, Thread->TLS);
+        ASSERT_EQ(TLS.Bytes.size(), 8u);
+        EXPECT_EQ(llvm::support::endian::read64le(TLS.Bytes.data()),
+                  Thread->TLS);
+      }
     }
     ASSERT_EQ(PCs.size(), 2u);
     for (const auto &[ID, Sequence] : PCs) {
@@ -735,15 +760,16 @@ TEST(AndroidObservationOptions, RegisterMemoryIsExplicitAndStrict) {
         Reads + "}}}");
   };
   auto Good = Parse(
-      R"([{"register":"x0","offset":-8,"size":8},{"register":"x30","offset":9223372036854775807,"size":"0x10"},{"register":"sp","offset":-9223372036854775808,"size":1}])");
+      R"([{"register":"x0","offset":-8,"size":8},{"register":"x30","offset":9223372036854775807,"size":"0x10"},{"register":"sp","offset":-9223372036854775808,"size":1},{"register":"tpidr_el0","size":8}])");
   ASSERT_TRUE(bool(Good)) << llvm::toString(Good.takeError());
   const auto &Reads = Good->Android->ObserveExecution->ReadRegisterMemory;
-  ASSERT_EQ(Reads.size(), 3u);
+  ASSERT_EQ(Reads.size(), 4u);
   EXPECT_EQ(Reads[0].Offset, -8);
   EXPECT_EQ(Reads[1].Register, 30u);
   EXPECT_EQ(Reads[1].Offset, INT64_MAX);
   EXPECT_EQ(Reads[2].Register, 31u);
   EXPECT_EQ(Reads[2].Offset, INT64_MIN);
+  EXPECT_EQ(Reads[3].Register, unsigned(AArch64Register::TPIDR_EL0));
   for (const char *Bad :
        {"null",
         "{}",
@@ -752,6 +778,8 @@ TEST(AndroidObservationOptions, RegisterMemoryIsExplicitAndStrict) {
         R"([{"register":"x31","size":8}])",
         R"([{"register":"x01","size":8}])",
         R"([{"register":"xzr","size":8}])",
+        R"([{"register":"x34","size":8}])",
+        R"([{"register":"tpidr_el1","size":8}])",
         R"([{"register":1,"size":8}])",
         R"([{"register":"x0","size":0}])",
         R"([{"register":"x0","size":-1}])",
