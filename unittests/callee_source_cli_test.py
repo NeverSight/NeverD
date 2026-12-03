@@ -130,11 +130,11 @@ def check(args, directory, kind, make_image):
         path.write_bytes(payload)
         return path, entry
 
-    def decompile(path, entry, callees=True, success=True, named=False):
+    def decompile(path, entry, callees=True, success=True, selector=None):
         output = directory / 'output.c'
         output.write_text('existing output must survive\n')
         command = [str(args.neverd), 'decompile', str(path), '--no-debug',
-                   '--func=' + (f'sub_{entry:X}' if named else hex(entry)),
+                   '--func=' + (selector or hex(entry)),
                    '-o', str(output)]
         if callees:
             command.append('--callees')
@@ -153,10 +153,26 @@ def check(args, directory, kind, make_image):
     text, _ = decompile(path, entry)
     assert definitions(text) == names, text
     assert 'neverd.not-decompiled' not in text, text
-    named, _ = decompile(path, entry, named=True)
+    named, _ = decompile(path, entry, selector=f'sub_{entry:X}')
     assert definitions(named) == names, named
     single, _ = decompile(path, entry, callees=False)
     assert definitions(single) == {f'sub_{entry:X}'}, single
+    if kind == 'exe':
+        # LEA returns a sibling whose only independent identity is in .pdata.
+        # It is declared as a code address even when only the caller is emitted.
+        code, sizes = bodies(3)
+        code = bytearray(code)
+        body = b'\x48\x8d\x05' + struct.pack('<i', 2 * STRIDE - 7) + b'\xc3'
+        code[:STRIDE] = body + b'\xcc' * (STRIDE - len(body))
+        sizes[0] = len(body)
+        pe, root = make_image(bytes(code), sizes)
+        sibling = directory / 'address-of-sibling.exe'
+        sibling.write_bytes(pe)
+        views = [decompile(sibling, root, callees=False, selector=spelling)[0]
+                 for spelling in (hex(root), f'{root:X}', f'sub_{root:X}')]
+        assert views[0] == views[1] == views[2], views
+        assert definitions(views[0]) == {f'sub_{root:X}'}, views[0]
+        assert f'sub_{root + 2 * STRIDE:X}' in views[0], views[0]
     if args.compiler:
         harness = directory / 'harness.c'
         harness.write_text(text + f'\nint main(void) {{ return sub_{entry:X}() != 39; }}\n')
