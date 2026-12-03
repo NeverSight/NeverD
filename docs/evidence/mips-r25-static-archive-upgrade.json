@@ -852,6 +852,147 @@
         }
       }
     },
-    "linux_replication": "The two Linux VMs ran identical CLI, shared-library and LLD binaries. When retaining r25 inputs, the two small-archive contrasts changed sign in both modes. Each 95% interval describes paired phases on its own VM. The experiments used different frequencies for the executable variants; their absolute effect on these timings has not been isolated."
+    "linux_replication": "The two Linux VMs ran identical CLI, shared-library and LLD binaries. When retaining r25 inputs, the two small-archive contrasts changed sign in both modes. Each 95% interval describes paired phases on its own VM. The experiments used different frequencies for the executable variants; their absolute effect on these timings has not been isolated.",
+    "equal_frequency": {
+      "method": "https://github.com/NeverSight/NeverD/blob/c60df697f2ae130858ebc82bb67ac55e7482cc19/.github/scripts/mips-r25-command-cost/balanced_release.py",
+      "consumer": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+      "fork": {
+        "old": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+        "new": "57b005c9e6d71aaa757007f17d2c079dae269838"
+      },
+      "retained_inputs_sha256": "0393ed873dd4599850018f1136992cfff01490c0235bdd357482baafa5fbecca",
+      "matching_inputs_sha256": "676cee14a6c0bbd92cc879db59babd9ad24ffb8c480a3797f63c95dd36baf405",
+      "commands_per_host": 6912,
+      "excluded_warmups_per_host": 2304,
+      "startup_controls_per_host": 384,
+      "target_executions_per_host": 864,
+      "design": "Two independent installations of each release rotate through four executable paths with equal invocation counts. Each phase covers six ABI and byte-order combinations and three archive types. Each cell reports [median, lower 95%, upper 95%] for the candidate minus r25 in milliseconds, first process-tree CPU and then elapsed time. Intervals resample the 12 paired phases within each host.",
+      "hosts": {
+        "linux-1": {
+          "host": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+          "job": "https://github.com/NeverSight/NeverD/actions/runs/47197748407/job/144580488985",
+          "artifact_sha256": "13cf5de6b1b4fb2e632b64f9a035218032fe50982ec1d7a9c42e467399c03a54",
+          "timings_sha256": "63031f4b4df6698608aaec1faf65b0e4e9dc18947e88cdef2f15f692848d8d21",
+          "startup_sha256": "9fb3d60482406e9b66c0c380262fc56441343a384072002ed56ba7461dcbfa49",
+          "target_execution_sha256": "8bf23cef978939b6169fde82ce3e516ef581dc0aed5d1cc6397c1e9541430ec8",
+          "delta_ms": {
+            "retained/small/section": [
+              [0.078, 0.047, 0.254],
+              [0.195, -0.331, 0.354]
+            ],
+            "retained/small/inplace": [
+              [0.146, -0.065, 0.254],
+              [0.255, 0.174, 0.529]
+            ],
+            "retained/large/section": [
+              [-1.646, -1.76, -1.489],
+              [-2.064, -2.443, -1.454]
+            ],
+            "retained/large/inplace": [
+              [-1.726, -1.914, -1.571],
+              [-1.801, -2.108, -1.604]
+            ],
+            "matching/small/section": [
+              [-0.034, -0.337, 0.264],
+              [-0.165, -0.509, 0.174]
+            ],
+            "matching/small/inplace": [
+              [-0.055, -0.223, -0.018],
+              [-0.215, -0.755, 0.021]
+            ],
+            "matching/large/section": [
+              [-1.98, -2.181, -1.627],
+              [-2.163, -2.519, -1.681]
+            ],
+            "matching/large/inplace": [
+              [-1.381, -1.925, -1.159],
+              [-1.216, -2.036, -0.969]
+            ]
+          }
+        },
+        "linux-2": {
+          "host": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+          "job": "https://github.com/NeverSight/NeverD/actions/runs/47197748407/job/144580488966",
+          "artifact_sha256": "13fdf021c5342d6418c1acbf2ae7b29cfce9d69c5ac62c9ca60e3cf5f8e66fe8",
+          "timings_sha256": "8159f22b0fefde2206d4334058abdc99b5490fe1681f72e92c09bb04ff9cc5da",
+          "startup_sha256": "9498f5cd7860d58c705c7b82fba7ba93ab1e6e3e9d1595f0fc609aa004d19cda",
+          "target_execution_sha256": "8bf23cef978939b6169fde82ce3e516ef581dc0aed5d1cc6397c1e9541430ec8",
+          "delta_ms": {
+            "retained/small/section": [
+              [0.175, -0.002, 0.225],
+              [0.072, -0.156, 0.174]
+            ],
+            "retained/small/inplace": [
+              [0.213, 0.125, 0.283],
+              [0.231, 0.111, 0.645]
+            ],
+            "retained/large/section": [
+              [-3.16, -3.497, -2.896],
+              [-3.396, -3.798, -2.883]
+            ],
+            "retained/large/inplace": [
+              [-3.141, -3.316, -2.965],
+              [-3.495, -3.559, -3.392]
+            ],
+            "matching/small/section": [
+              [0.117, 0.065, 0.277],
+              [0.106, -0.002, 0.357]
+            ],
+            "matching/small/inplace": [
+              [0.184, 0.085, 0.257],
+              [0.181, -0.113, 0.264]
+            ],
+            "matching/large/section": [
+              [-3.266, -3.34, -3.235],
+              [-3.339, -3.51, -3.235]
+            ],
+            "matching/large/inplace": [
+              [-3.322, -3.478, -3.025],
+              [-3.319, -3.499, -3.117]
+            ]
+          }
+        },
+        "macos": {
+          "host": "macOS-15.6.1-arm64-arm-64bit-Mach-O",
+          "timings_sha256": "cf43e75934c68d98d6862368618f8cb995cfd5f460e548597960ab7b31128884",
+          "startup_sha256": "ba1638d82661582191793004e93023e71aad860c15b5f9e88dd195e0f18c05ea",
+          "target_execution_sha256": "8bf23cef978939b6169fde82ce3e516ef581dc0aed5d1cc6397c1e9541430ec8",
+          "delta_ms": {
+            "retained/small/section": [
+              [0.029, -0.098, 0.581],
+              [0.612, -0.633, 0.898]
+            ],
+            "retained/small/inplace": [
+              [-0.388, -0.711, -0.06],
+              [0.105, -1.432, 0.71]
+            ],
+            "retained/large/section": [
+              [-2.373, -2.923, -1.468],
+              [-3.225, -4.983, -2.206]
+            ],
+            "retained/large/inplace": [
+              [-2.352, -3.065, -1.835],
+              [-3.581, -6.19, -2.27]
+            ],
+            "matching/small/section": [
+              [-0.588, -1.036, -0.122],
+              [-0.694, -2.142, 0.293]
+            ],
+            "matching/small/inplace": [
+              [-0.616, -0.853, 0.129],
+              [-0.527, -1.131, -0.072]
+            ],
+            "matching/large/section": [
+              [-2.654, -3.056, -2.428],
+              [-3.689, -5.316, -2.851]
+            ],
+            "matching/large/inplace": [
+              [-2.927, -3.222, -2.248],
+              [-2.589, -4.683, -1.464]
+            ]
+          }
+        }
+      }
+    }
   }
 }

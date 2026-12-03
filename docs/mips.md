@@ -313,6 +313,16 @@ pages. Linux 6.12.40 used 4 and 64 KiB pages. Each configuration ran in
 both byte orders.
 [Archive identities and execution records](evidence/mips-r25-static-archive-upgrade.json).
 
+In a release comparison with equal invocation counts, both Linux x86-64 hosts
+measured a small-archive cost when updating retained r25 objects `inplace`.
+Median elapsed time increased by 0.255 ms (paired 95% interval 0.174–0.529 ms)
+and 0.231 ms (0.111–0.645 ms). Both hosts were faster with the large archives
+in both modes. On macOS arm64 the small retained `inplace` elapsed-time
+interval included zero. Each host timed 6,912 complete CLI invocations and
+produced 864 MIPS executables that ran with the expected results. The comparison
+used the candidate r26 SDK and the CLI variant with sized reads of private
+link inputs. [Measurements by host, input age, archive size and mode](evidence/mips-r25-static-archive-upgrade.json).
+
 The integer fixture also replaces a MIPS16 function in both byte orders of
 o32 on the QEMU 4KEmR1. It executes both patch modes with a classic entry
 and with a MIPS16 entry. The hard-float archive fixture runs on the 74Kf.
