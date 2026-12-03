@@ -1,0 +1,78 @@
+name: Record the native CPU model available to the paging tests
+
+on:
+  push:
+    branches: [codex/linux-native-cpu-capabilities]
+
+permissions:
+  contents: read
+
+jobs:
+  model:
+    if: github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/codex/linux-native-cpu-capabilities'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read the runner and KVM feature descriptions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/model.c" <<'C'
+          #include <cpuid.h>
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <linux/kvm.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <sys/ioctl.h>
+          #include <unistd.h>
+
+          int main(void) {
+            unsigned int a, b, c, d;
+            if (!__get_cpuid(0x80000008, &a, &b, &c, &d))
+              return 1;
+            printf("runner_address_leaf=%08x\n", a);
+            int kvm = open("/dev/kvm", O_RDONLY | O_CLOEXEC);
+            if (kvm < 0) {
+              perror("open /dev/kvm");
+              return 1;
+            }
+            const unsigned int capacity = 256;
+            struct kvm_cpuid2 *features = calloc(1, sizeof(*features) +
+                                                  capacity * sizeof(features->entries[0]));
+            if (!features)
+              return 1;
+            features->nent = capacity;
+            if (ioctl(kvm, KVM_GET_SUPPORTED_CPUID, features) < 0) {
+              perror("KVM_GET_SUPPORTED_CPUID");
+              return 1;
+            }
+            int found = 0;
+            for (unsigned int i = 0; i < features->nent; ++i) {
+              const struct kvm_cpuid_entry2 *e = &features->entries[i];
+              if (e->function == 0x80000008) {
+                printf("kvm_address_leaf=%08x\n", e->eax);
+                ++found;
+              }
+            }
+            free(features);
+            close(kvm);
+            return found == 1 ? 0 : 1;
+          }
+          cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -O2 "$RUNNER_TEMP/model.c" -o "$RUNNER_TEMP/model"
+          {
+            uname -r
+            LC_ALL=C lscpu | grep -E '^(Vendor ID|Model name|Address sizes|Hypervisor vendor):'
+            sudo -n "$RUNNER_TEMP/model"
+            for parameter in /sys/module/kvm_intel/parameters/{allow_smaller_maxphyaddr,ept,nested}; do
+              if sudo -n test -r "$parameter"; then
+                printf '%s=' "$(basename "$parameter")"
+                sudo -n cat "$parameter"
+              fi
+            done
+          } | tee "$RUNNER_TEMP/native-cpu.txt"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-cpu
+          path: ${{ runner.temp }}/native-cpu.txt
+          if-no-files-found: error
