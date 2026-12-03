@@ -30,7 +30,7 @@ def calc_update_deltas(profile):
     return 9, None
 
 
-def build(profile, tools, cli, directory, sysroots):
+def build(profile, tools, cli, directory, sysroots, *, gc_sections=False):
     libdir, loader = glibc_loader(profile)
     interp = f"/{libdir}/{loader}"
     runtime = directory / libdir
@@ -44,6 +44,8 @@ def build(profile, tools, cli, directory, sysroots):
             source = sysroots / profile.linux_sysroot / "dynamic" / name
             shutil.copyfile(source, work / name)
             shutil.copyfile(source, runtime / name)
+        if gc_sections:
+            run([*compiler, SOURCES / "unused.S", "-o", "unused.o"], cwd=work)
         for source, target in (("start.S", "start.o"), ("entry.c", "entry.o"),
                                ("app.c", "app.o"), ("library.c", "library.o")):
             run([*compiler, SOURCES / source, "-o", target], cwd=work)
@@ -61,13 +63,18 @@ def build(profile, tools, cli, directory, sysroots):
             (work / layout).write_text(f"ENTRY(__start)\nSECTIONS {{ {section} : {{ *(.text.calc) }} }} "
                                        f"INSERT {place} .text;\n", encoding="utf-8")
         objects = ["start.o", "entry.o", "app.o", "calc.o", SHARED, "libc.so.6", loader]
+        if gc_sections:
+            objects.append("unused.o")
         manifest = dict(objects=objects, original="calc.o", replacement="updated.o", function="calc",
-                        layout="base.ld", sectionLayout="section.ld", section=".calc.update", linuxPageSize=4096)
+                        layout="base.ld", sectionLayout="section.ld", section=".calc.update",
+                        linuxPageSize=4096, gcSections=gc_sections)
         path = work / "manifest.json"
         for kind in ("fixed", "pie"):
             dest = directory / kind
             dest.mkdir(exist_ok=True)
             flags = ["-pie", "-z", "now"] if kind == "pie" else ["--disable-new-dtags"]
+            if gc_sections:
+                flags.append("--gc-sections")
             linker = [tools.lld, *flags, "-z", "origin", "--dynamic-linker", interp, "-rpath", search]
             original = dest / "original.elf"
             run([*linker, "-T", "base.ld", "-o", original, *objects], cwd=work)
@@ -97,11 +104,11 @@ def build(profile, tools, cli, directory, sysroots):
             encode(dest / "hashes.json", hashes)
         build_shared_library(compiler, tools.lld, cli, work, directory / "library",
                              SOURCES / "library.c", SHARED, libdir, loader,
-                             weight_compiler=function_compiler, isa=profile.isa,
+                             weight_compiler=function_compiler, isa=profile.isa, gc_sections=gc_sections,
                              include_dir=sysroots / profile.linux_sysroot / "include")
 
 
-def execute(profile, directory, micro_qemu_dir=None):
+def execute(profile, directory, micro_qemu_dir=None, *, gc_sections=False):
     from elftools.elf.elffile import ELFFile
 
     libdir, loader = glibc_loader(profile)
@@ -135,6 +142,8 @@ def execute(profile, directory, micro_qemu_dir=None):
             path.chmod(path.stat().st_mode | 0o111)
             with path.open("rb") as f:
                 image = ELFFile(f)
+                if gc_sections and image.get_section_by_name(".relink_unused") is not None:
+                    raise ValueError(f"{path} retained its unreferenced input section")
                 interpreter, = image.iter_segments(type="PT_INTERP")
                 dynamic, = image.iter_segments(type="PT_DYNAMIC")
                 stack, = image.iter_segments(type="PT_GNU_STACK")
@@ -162,7 +171,8 @@ def execute(profile, directory, micro_qemu_dir=None):
                     raise ValueError(f"{path}/{binding} returned {result.returncode}, "
                                      f"stdout={result.stdout!r}, stderr={result.stderr!r}")
                 results[f"{kind}/{mode}/{binding}"] = result.returncode
-    results.update(execute_shared_library(qemu, cpu, directory, SHARED, loader, isa=profile.isa))
+    results.update(execute_shared_library(qemu, cpu, directory, SHARED, loader,
+                                          isa=profile.isa, gc_sections=gc_sections))
     return results
 
 
@@ -192,6 +202,8 @@ def main():
                         help="run all microMIPS profiles with the supplemental Linux-user interpreters")
     for cmd in (builder, runner):
         cmd.add_argument("--root", required=True, type=Path)
+        cmd.add_argument("--gc-releases", nargs="+", type=int, choices=(2, 6), default=(),
+                         help="use --gc-sections for these ISA releases")
         cmd.add_argument("--releases", nargs="+", type=int, choices=(2, 6), default=(2, 6))
     args = parser.parse_args()
     root = args.root.resolve()
@@ -200,10 +212,12 @@ def main():
     all_micromips = args.all_micromips if args.action == "build" else args.micro_qemu_dir is not None
     for name, profile in dynamic_profiles(args.releases, all_micromips):
         directory = root / name
+        gc_sections = profile.release in args.gc_releases
         if args.action == "build":
-            build(profile, tools, args.neverd.resolve(), directory, args.sysroots.resolve())
+            build(profile, tools, args.neverd.resolve(), directory, args.sysroots.resolve(),
+                  gc_sections=gc_sections)
         else:
-            results[name] = execute(profile, directory, args.micro_qemu_dir)
+            results[name] = execute(profile, directory, args.micro_qemu_dir, gc_sections=gc_sections)
     if args.action == "execute":
         encode(root / "execution.json", results)
 

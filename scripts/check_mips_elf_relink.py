@@ -1021,6 +1021,14 @@ def check_linux_page_updates(command, manifest_path, manifest, target, expected)
         run(command, cwd=manifest_path.parent)
         if digest(target) != expected:
             raise ValueError(f"{target} differs from its direct link for a {page_size}-byte page")
+    if manifest.get("gcSections"):
+        permissions = target.stat().st_mode
+        without_gc = {k: v for k, v in manifest.items() if k != "gcSections"}
+        encode(manifest_path, without_gc)
+        run(command, cwd=manifest_path.parent, error="original objects and layout do not reproduce the input ELF")
+        if digest(target) != expected or target.stat().st_mode != permissions:
+            raise ValueError(f"{target} changed after omitting gcSections")
+        encode(manifest_path, {**manifest, "linuxPageSize": page_size})
 
 
 def check_linux_page_size(args, build, original, profile, manifest, patch, expected_inplace):

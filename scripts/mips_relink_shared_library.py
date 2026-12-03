@@ -18,7 +18,7 @@ def weight_deltas(isa):
 
 
 def build_shared_library(compiler, linker, cli, work, directory, source, soname, libdir, loader,
-                         *, weight_compiler, isa, include_dir):
+                         *, weight_compiler, isa, include_dir, gc_sections=False):
     directory.mkdir(parents=True, exist_ok=True)
     run([*compiler, source.with_name("tls_state.c"), "-o", "state.o"], cwd=work)
     (work / "state.ld").write_text("VERSION { STATE_1.0 { global: other_counter; other_fixed; local: *; }; }\n",
@@ -29,18 +29,31 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
     for name, delta in zip(("weight.o", "weight-new.o"), weight_deltas(isa)):
         run([*weight_compiler, "-ffunction-sections", "-DWITH_IMPORTED_TLS", f"-DWEIGHT_DELTA={delta}",
              source, "-o", name], cwd=work)
+    # Garbage collection can remove .text once its only function moves. The TLS
+    # relocations end the read-only load before the DSO's executable segment.
+    if gc_sections:
+        anchor = ".rel.dyn"
+        # LLD places the new executable segment. Aligning the symbol inside it
+        # keeps the ELF headers on a separate read-only page.
+        moved = ".weight.update : { . = ALIGN(256); . += 256; *(.text.shared_weight) }"
+    else:
+        anchor = ".text"
+        moved = ".weight.update ALIGN(256) : { . += 256; *(.text.shared_weight) }"
     for name, version, placement in (
         ("library.ld", "ARITH_1.0", ".weight.base : { *(.text.shared_weight) }"),
-        ("separate.ld", "ARITH_1.0", ".weight.update ALIGN(256) : { . += 256; *(.text.shared_weight) }"),
-        ("incompatible.ld", "ARITH_2.0", ".weight.update ALIGN(256) : { . += 256; *(.text.shared_weight) }"),
+        ("separate.ld", "ARITH_1.0", moved),
+        ("incompatible.ld", "ARITH_2.0", moved),
     ):
         (work / name).write_text(f"VERSION {{ {version} {{ global: shared_weight; published; local: *; }}; }}\n"
-                                 f"SECTIONS {{ {placement} }} INSERT AFTER .text;\n", encoding="utf-8")
+                                 f"SECTIONS {{ {placement} }} INSERT AFTER {anchor};\n", encoding="utf-8")
     deps = [TLS_PROVIDER, "libc.so.6", loader]
     link = [linker, "-shared", "--soname", soname, "-rpath", "$ORIGIN"]
+    if gc_sections:
+        deps.append("unused.o")
+        link.append("--gc-sections")
     manifest = dict(shared=True, objects=["weight.o", *deps], original="weight.o",
                     replacement="weight-new.o", function="shared_weight", layout="library.ld",
-                    sectionLayout="separate.ld", section=".weight.update", linuxPageSize=4096)
+                    sectionLayout="separate.ld", section=".weight.update", linuxPageSize=4096, gcSections=gc_sections)
     path = work / "library.json"
     original = work / soname
     run([*link, "-T", "library.ld", "-o", original, "weight.o", *deps], cwd=work)
@@ -121,7 +134,7 @@ def execute_reload(qemu, cpu, root, consumer, original, updated, binding,
         return result.returncode
 
 
-def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic"):
+def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc_sections=False):
     from elftools.elf.elffile import ELFFile
     from elftools.elf.enums import ENUM_RELOC_TYPE_MIPS
 
@@ -159,6 +172,8 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic"):
                 raise ValueError(f"{consumer} has no matching ABI requirement")
         with library.open("rb") as f:
             image = ELFFile(f)
+            if gc_sections and image.get_section_by_name(".relink_unused") is not None:
+                raise ValueError(f"{library} retained its unreferenced input section")
             dynamic, = image.iter_segments(type="PT_DYNAMIC")
             symbols = image.get_section_by_name(".dynsym")
             exported, _ = checked_mips_symbol(image, symbols, "shared_weight", isa)

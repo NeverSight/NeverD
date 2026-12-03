@@ -251,6 +251,15 @@ The fixed-address and static PIE tests cover both modes, all six ABI and
 byte-order combinations, and archives containing native, Full LTO and ThinLTO
 members. They check the bytes retained by `KEEP()` and the absence of the
 discarded section in each original and update.
+Interpreted fixed-address programs, dynamic PIEs and versioned shared
+libraries also support this option. The glibc tests exercise both update
+modes with lazy and immediate binding, including loading and reloading the
+updated library with live thread-local data. When moving the only live
+function out of `.text`, choose a linker-script anchor that survives garbage
+collection. The TLS library fixture inserts its code after `.rel.dyn` and
+aligns the function inside its output section, leaving LLD to place the
+executable segment on a separate page.
+
 List each ordinary static library in `objects` at its original position,
 for example `["crt.o", "app.o", "calc.o", "libc.a"]`. Both LLD invocations
 use the same archive and select its members as needed. Thin archives refer to
