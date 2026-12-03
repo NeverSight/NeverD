@@ -211,6 +211,7 @@ public:
       Evaluator.setModuleImage(&Image, Names.SharedModule);
     if (Registers.ReadsLiteralsAmongCode)
       Evaluator.setLiterals(&Image, Names.RelocatedAt);
+    Evaluator.setFixedBytes(&Image, Names.RelocatedAt);
     if (Registers.OwnAddressTable)
       if (const Section *Table =
               Image.getSectionByName(Registers.OwnAddressTable))

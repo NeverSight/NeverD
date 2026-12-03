@@ -15503,7 +15503,14 @@ the same as, from the form and rounding field its intrinsic carries:
 arithmetic that rounds as C's environment does, a conversion that is exact
 in any mode, one to an integer that rounds toward zero or to an integral
 value first, with the greatest integer for a NaN where LowIR's conversion
-gives zero, and a comparison; on MIPS each scalar floating instruction of
+gives zero unless the branch that is the only way into the block says the
+value is a number, as an ordered comparison of it that holds there does,
+alone, in a conjunction that holds or negated in a disjunction that fails;
+one back from such an integer, converted there or in the only block before,
+where that branch also says the number's magnitude is below a bound under
+which the format holds every integer the number may convert to: two to the
+power of the format's precision, or, for a number of a format no wider, the
+integer's range; and a comparison; on MIPS each scalar floating instruction of
 COP1 and COP1X that C's operation means the same as: arithmetic and the
 square root, which round in FCSR's mode as C's do in their environment's,
 conversions between the formats and from an integer, one to an integer that

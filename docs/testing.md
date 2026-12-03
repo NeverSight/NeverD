@@ -16262,8 +16262,18 @@ after, read as leaving its arguments.
 machines. On 64-bit RISC-V: an addition, a comparison, a fused negated
 multiply-add read as C's operations, and a conversion that rounds toward
 zero read as a saturating one with the greatest integer for a NaN; GCC's
-floor of a double with its conversion to the integer read and the one back,
-rounding down, kept, since the integer may be one a double does not hold;
+floor of a double, under its test that the magnitude is below 2^52, read
+with both conversions as C's; on a second image, the greatest integer for
+a NaN kept with no test, where the test fails on the way, tests another
+register, one written after it or one a call wrote since, or where another
+way leads to the conversion, also from the block the test is in, and
+dropped where two comparisons hold together, where one ordered comparison
+or an equality holds, and for a call's result tested, but not where a
+conjunction fails or a disjunction holds; the conversion back read where
+the format holds every integer the bounded number may convert to, for a
+double below 2^23 to a float, a double below 2^62 to a double, a float
+below 2^23 and an integer converted before the test, and kept for a double
+below 2^52 to a float, one below 2^64, and one bounded on one side only;
 an addition that rounds toward
 zero, and one in a function that reads the flags, kept as intrinsics; two
 floating comparisons combined by integer operations written with `&&` and

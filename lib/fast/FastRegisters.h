@@ -65,6 +65,15 @@ struct IntrinsicUse {
   Value (*Load)(void *Context, Value Address, unsigned Bytes,
                 uint8_t Space) = nullptr;
   void *LoadContext = nullptr;
+  /// Whether a test on the way to the instruction says \p V is a number,
+  /// no NaN: \p Below is then a bound made positive that a test says its
+  /// magnitude is less than, or zero.
+  bool (*Number)(void *Context, Value V, double &Below) = nullptr;
+  /// What \p V, a cell's value where the instruction's block starts, is:
+  /// what the only block before it computed and left in the cell, or \p V.
+  Value (*Carried)(void *Context, Value V) = nullptr;
+  /// What the two above are given.
+  void *FactsContext = nullptr;
 };
 
 /// What an intrinsic is in plain operations, where it is one of them.

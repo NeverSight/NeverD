@@ -39,6 +39,7 @@
 
 #include "llvm/Support/MathExtras.h"
 
+#include <cmath>
 #include <optional>
 
 using namespace neverd;
@@ -184,11 +185,15 @@ IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,
       return Meaning;
     }
     // LowIR's conversion saturates and gives zero for a NaN; RISC-V gives
-    // the greatest integer the type holds for a NaN.
+    // the greatest integer the type holds for a NaN, which a test on the
+    // way here may rule out.
     const bool Signed = signedInteger(Form->Result);
     const Value Converted = Values.operation(Signed ? NdOp::FLOAT_FLOAT2INT
                                                     : NdOp::FLOAT_FLOAT2UINT,
                                              Bytes, Integral);
+    double Below = 0;
+    if (Use.Number && Use.Number(Use.FactsContext, A, Below))
+      return Is(Converted);
     const uint64_t Greatest =
         llvm::maskTrailingOnes<uint64_t>(8 * Bytes - (Signed ? 1 : 0));
     return Is(Values.operation(NdOp::SELECT, Bytes,
@@ -199,18 +204,50 @@ IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,
   case FPOperation::FromWU:
   case FPOperation::FromL:
   case FPOperation::FromLU: {
-    // A double holds every integer of four bytes; and a format holds every
-    // integer a value of it, or of a narrower format, converts to, which
-    // C's conversion gives where the value is in the integer's range, and
-    // nowhere else: so do compilers round a value to an integral one and
-    // back.
-    const ValueNode &Integer = Values.node(A);
-    const bool FromFloat = Integer.Kind == ValueKind::Operation &&
-                           (Integer.Opcode == NdOp::FLOAT_FLOAT2INT ||
-                            Integer.Opcode == NdOp::FLOAT_FLOAT2UINT) &&
-                           (Integer.Opcode == NdOp::FLOAT_FLOAT2INT) ==
-                               signedInteger(Form->Inputs[0]) &&
-                           Values.node(Integer.A).Size <= Bytes;
+    // A double holds every integer of four bytes. Compilers round a value
+    // to an integral one and back where a test on the way has bounded it:
+    // a format holds every integer no larger than two to the power of its
+    // precision, and an integral value of a format no wider than its own,
+    // which converting to the integer keeps where the integer's range holds
+    // it. A NaN, or a value beyond the integer's range, converts to an
+    // integer the format need not hold. The integer may come from the only
+    // block before this one, converted ahead of the test, its NaN case one
+    // the test rules out here.
+    const ValueNode *Converted =
+        &Values.node(Use.Carried ? Use.Carried(Use.FactsContext, A) : A);
+    if (double Below = 0;
+        Converted->Kind == ValueKind::Operation &&
+        Converted->Opcode == NdOp::SELECT && Use.Number &&
+        Values.node(Converted->A).Kind == ValueKind::Operation &&
+        Values.node(Converted->A).Opcode == NdOp::FLOAT_ISNAN &&
+        Use.Number(Use.FactsContext, Values.node(Converted->A).A, Below))
+      Converted = &Values.node(Converted->C);
+    const ValueNode &Integer = *Converted;
+    const bool SignedInteger = signedInteger(Form->Inputs[0]);
+    const unsigned IntegerBits = 8 * fpBytes(Form->Inputs[0], XLen);
+    const auto Bounded = [&](Value Number) {
+      const ValueNode &Rounded = Values.node(Number);
+      if (Rounded.Kind == ValueKind::Operation &&
+          (Rounded.Opcode == NdOp::FLOAT_FLOOR ||
+           Rounded.Opcode == NdOp::FLOAT_CEIL ||
+           Rounded.Opcode == NdOp::FLOAT_ROUND ||
+           Rounded.Opcode == NdOp::FLOAT_ROUNDEVEN))
+        Number = Rounded.A;
+      double Bound = 0;
+      if (!Use.Number || !Use.Number(Use.FactsContext, Number, Bound) ||
+          Bound == 0)
+        return false;
+      if (Bound <= (Form->Result == FPValue::D ? 0x1p53 : 0x1p24))
+        return true;
+      return Values.node(Number).Size <= Bytes &&
+             Bound <= std::ldexp(1.0, IntegerBits - (SignedInteger ? 1 : 0));
+    };
+    const bool FromFloat =
+        Integer.Kind == ValueKind::Operation &&
+        (Integer.Opcode == NdOp::FLOAT_FLOAT2INT ||
+         Integer.Opcode == NdOp::FLOAT_FLOAT2UINT) &&
+        (Integer.Opcode == NdOp::FLOAT_FLOAT2INT) == SignedInteger &&
+        Bounded(Integer.A);
     const bool Exact = FromFloat || (Form->Result == FPValue::D &&
                                      fpBytes(Form->Inputs[0], XLen) == 4);
     if (!Exact && !roundsAsC(Field))

@@ -20,11 +20,14 @@
 #include "neverd/ir/low/LowIntrinsicOutputs.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/bit.h"
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <limits>
 #include <optional>
 
@@ -438,6 +441,201 @@ void BlockEvaluator::memoryChanged(bool StackOnly) {
   if (!StackOnly)
     Frame.clear();
   Order = ++NextOrder;
+}
+
+bool BlockEvaluator::carriedFrom(uint32_t From, Value Here, Value There) const {
+  const BlockBody &Before = Body->Blocks[From];
+  llvm::SmallVector<std::pair<Value, Value>, 8> Pairs{{Here, There}};
+  unsigned Budget = limits::kMaxCarriedNodes;
+  while (!Pairs.empty()) {
+    const auto [H, T] = Pairs.pop_back_val();
+    if (H == T)
+      continue;
+    if (H == NoValue || T == NoValue || Budget-- == 0)
+      return false;
+    const ValueNode &A = Values.node(H);
+    const ValueNode &B = Values.node(T);
+    if (A.Size != B.Size)
+      return false;
+    if (A.Kind == ValueKind::Entry && A.B == Current) {
+      // What the block before left in the cell, or what it held where that
+      // block starts where neither the block nor a call of it wrote it.
+      Value Carried = NoValue;
+      for (const CellValue &Out : Body->outs(Before))
+        if (Out.Cell == A.A)
+          Carried = Out.V;
+      if (Carried != NoValue) {
+        if (Carried != T)
+          return false;
+        continue;
+      }
+      const bool CallLeft =
+          A.A < 64 ? (Before.Lost >> A.A & 1) != 0
+                   : Before.WideLost && !Registers.CallPreserved[A.A];
+      if (!CallLeft) {
+        if (B.Kind != ValueKind::Entry || B.A != A.A || B.B != From)
+          return false;
+        continue;
+      }
+      // A call left the cell what it returns there, or what the callee
+      // left where the convention returns nothing in it.
+      const uint32_t ResultCells[3] = {Registers.IntegerResult,
+                                       Registers.IntegerResultHigh,
+                                       Registers.FloatResult};
+      const uint32_t *Number = llvm::find(ResultCells, A.A);
+      if (Number == std::end(ResultCells))
+        return false;
+      const uint32_t K = static_cast<uint32_t>(Number - ResultCells);
+      if (Before.ResultOf[K] == NoStatement || B.Kind != ValueKind::Result ||
+          B.A != Before.ResultOf[K] || B.B != K)
+        return false;
+      continue;
+    }
+    if (A.Kind != B.Kind || A.Opcode != B.Opcode)
+      return false;
+    if (A.Kind == ValueKind::Operation) {
+      Pairs.push_back({A.A, B.A});
+      Pairs.push_back({A.B, B.B});
+      Pairs.push_back({A.C, B.C});
+    } else if (A.Kind == ValueKind::Piece && A.C == B.C) {
+      Pairs.push_back({A.A, B.A});
+      Pairs.push_back({A.B, B.B});
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+uint32_t BlockEvaluator::onlyWayIn() const {
+  // A block evaluated before this one, which reaches it one way only and
+  // is the only way in: no path starts here, as one does where the function
+  // or unwinding enters.
+  const Block &Here = Graph->Blocks[Current];
+  const llvm::ArrayRef<uint32_t> Preds = Graph->preds(Here);
+  if (Preds.size() != 1 || Here.Dominator != Preds.front())
+    return NoBlock;
+  const uint32_t From = Preds.front();
+  const Block &Before = Graph->Blocks[From];
+  if (Before.OrderIndex == NoBlock || Before.OrderIndex >= Here.OrderIndex ||
+      (Before.Taken == Current) == (Before.Next == Current))
+    return NoBlock;
+  return From;
+}
+
+Value BlockEvaluator::carriedValue(Value V) const {
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Entry || N.B != Current)
+    return V;
+  const uint32_t From = onlyWayIn();
+  if (From == NoBlock)
+    return V;
+  for (const CellValue &Out : Body->outs(Body->Blocks[From]))
+    if (Out.Cell == N.A)
+      return Values.node(Out.V).Size == N.Size ? Out.V : V;
+  return V;
+}
+
+bool BlockEvaluator::numberFacts(Value V, double &Below) const {
+  Below = 0;
+  const uint32_t From = onlyWayIn();
+  if (From == NoBlock)
+    return false;
+  const Block &Before = Graph->Blocks[From];
+  const llvm::ArrayRef<Statement> Statements =
+      Body->statements(Body->Blocks[From]);
+  if (Statements.empty() || Statements.back().Kind != StatementKind::Branch)
+    return false;
+  // Whether an operand is the value read here as the block before had it,
+  // or its magnitude or negation, which are NaN where it is.
+  const auto Names = [&](Value Operand, bool Magnitude) {
+    const ValueNode &N = Values.node(Operand);
+    if (N.Kind == ValueKind::Operation &&
+        (N.Opcode == NdOp::FLOAT_ABS ||
+         (!Magnitude && N.Opcode == NdOp::FLOAT_NEG)))
+      return carriedFrom(From, V, N.A);
+    return !Magnitude && carriedFrom(From, V, Operand);
+  };
+  // The tests that hold on the way here: the branch's condition where its
+  // jump goes here, its negation where it runs on; and of each, the parts
+  // of a conjunction that holds and of a disjunction that does not. The
+  // graph writes truth values combined by integer operations as these.
+  llvm::SmallVector<std::pair<Value, bool>, 8> Tests{
+      {Statements.back().A, Before.Taken == Current}};
+  bool Number = false;
+  for (unsigned Budget = limits::kMaxConditionNodes;
+       !Tests.empty() && Budget != 0; --Budget) {
+    const auto [Test, Holds] = Tests.pop_back_val();
+    const ValueNode &C = Values.node(Test);
+    if (C.Kind != ValueKind::Operation)
+      continue;
+    switch (C.Opcode) {
+    case NdOp::BOOL_NOT:
+      Tests.push_back({C.A, !Holds});
+      break;
+    case NdOp::BOOL_AND:
+      if (Holds) {
+        Tests.push_back({C.A, true});
+        Tests.push_back({C.B, true});
+      }
+      break;
+    case NdOp::BOOL_OR:
+      if (!Holds) {
+        Tests.push_back({C.A, false});
+        Tests.push_back({C.B, false});
+      }
+      break;
+    // An ordered comparison that holds: neither operand is NaN. One that
+    // the magnitude is less than a bound: the bound.
+    case NdOp::FLOAT_LESS:
+      if (Holds && Names(C.A, /*Magnitude=*/true)) {
+        if (const std::optional<double> Bound = positiveBound(C.B);
+            Bound && (Below == 0 || *Bound < Below))
+          Below = *Bound;
+      }
+      [[fallthrough]];
+    case NdOp::FLOAT_LESSEQUAL:
+    case NdOp::FLOAT_EQUAL:
+      if (Holds && (Names(C.A, false) || Names(C.B, false)))
+        Number = true;
+      break;
+    // Unequal or unordered: where that fails, both are numbers.
+    case NdOp::FLOAT_NOTEQUAL:
+      if (!Holds && (Names(C.A, false) || Names(C.B, false)))
+        Number = true;
+      break;
+    default:
+      break;
+    }
+  }
+  if (!Number)
+    Below = 0;
+  return Number;
+}
+
+std::optional<double> BlockEvaluator::positiveBound(Value K) const {
+  // A constant, or bytes the image never changes.
+  std::optional<uint64_t> Fixed = Values.asConstant(K);
+  const ValueNode &Read = Values.node(K);
+  if (!Fixed && FixedImage && Read.Kind == ValueKind::Load && Read.Aux == 0)
+    if (const std::optional<uint64_t> At = Values.asConstant(Read.A))
+      Fixed = unrelocatedBytes(*FixedImage, FixedRelocations, *At, Read.Size);
+  if (!Fixed)
+    return std::nullopt;
+  double Bound = 0;
+  if (Read.Size == 8) {
+    std::memcpy(&Bound, &*Fixed, sizeof Bound);
+  } else if (Read.Size == 4) {
+    const uint32_t Narrow = static_cast<uint32_t>(*Fixed);
+    float Single = 0;
+    std::memcpy(&Single, &Narrow, sizeof Single);
+    Bound = Single;
+  } else {
+    return std::nullopt;
+  }
+  if (!(Bound > 0) || !std::isfinite(Bound))
+    return std::nullopt;
+  return Bound;
 }
 
 Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
@@ -887,6 +1085,14 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
                                                                 Space);
         };
         Use.LoadContext = this;
+        Use.Number = [](void *Context, Value V, double &Below) {
+          return static_cast<const BlockEvaluator *>(Context)->numberFacts(
+              V, Below);
+        };
+        Use.FactsContext = this;
+        Use.Carried = [](void *Context, Value V) {
+          return static_cast<const BlockEvaluator *>(Context)->carriedValue(V);
+        };
         const IntrinsicMeaning Meaning = Registers.ReadIntrinsic(Values, Use);
         Value Result = NoValue;
         if (Meaning.Kind == IntrinsicMeaning::IsValue) {

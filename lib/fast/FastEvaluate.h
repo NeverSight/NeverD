@@ -363,6 +363,15 @@ public:
     LiteralRelocations = RelocatedAt;
   }
 
+  /// The image, and every address the loader writes at when it relocates
+  /// it, ascending: a read at a constant address of bytes the image never
+  /// changes, as a bound a branch tests against, is their value.
+  void setFixedBytes(const BinaryImage *Image,
+                     llvm::ArrayRef<va_t> RelocatedAt) {
+    FixedImage = Image;
+    FixedRelocations = RelocatedAt;
+  }
+
   /// The image, for a model whose convention keeps an address of the
   /// function's module in a register where the function starts, or whose
   /// calls go through linkage code the image describes.
@@ -429,6 +438,25 @@ private:
   void setCell(uint32_t Cell, Value V, unsigned Part);
   Value entryValue(uint32_t Cell);
   Value loadAt(Value Address, unsigned Size, uint8_t Space);
+  /// Whether the branch that is the only way into the block being evaluated
+  /// says \p V, a value the block reads, is a number, no NaN: \p Below is
+  /// then a bound made positive that it says the number's magnitude is less
+  /// than, or zero.
+  bool numberFacts(Value V, double &Below) const;
+  /// What \p V, a cell's value where the block being evaluated starts, is:
+  /// what the only block before it computed and left in the cell, or \p V.
+  Value carriedValue(Value V) const;
+  /// The block that is the only way into the block being evaluated and was
+  /// evaluated before it, or NoBlock.
+  uint32_t onlyWayIn() const;
+  /// \p K as a positive finite number, where it is a constant or bytes the
+  /// image never changes.
+  std::optional<double> positiveBound(Value K) const;
+  /// Whether \p Here, a value of the block being evaluated, is \p There, a
+  /// value the block before it, \p From, made: the same operations of what
+  /// each cell holds where this block starts, which is what \p From left
+  /// in it.
+  bool carriedFrom(uint32_t From, Value Here, Value There) const;
   void storeAt(Value Address, Value V, uint8_t Space, va_t At);
   void memoryChanged(bool StackOnly);
   uint32_t addStatement(StatementKind Kind, va_t At);
@@ -479,6 +507,8 @@ private:
   va_t TableEnd = 0;
   const BinaryImage *LiteralImage = nullptr;
   llvm::ArrayRef<va_t> LiteralRelocations;
+  const BinaryImage *FixedImage = nullptr;
+  llvm::ArrayRef<va_t> FixedRelocations;
   const llvm::DenseMap<va_t, std::string> *FunctionEntries = nullptr;
   llvm::ArrayRef<va_t> ImportStubs;
   /// Whether \p Address starts a function other than the one evaluated.
