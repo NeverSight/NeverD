@@ -865,6 +865,36 @@ def qualify_cross_release_second_updates(old, new, neverd, root):
                                         profiles=results, objects={}))
 
 
+def qualify_publication_retry(build, original, expected, patch):
+    with tempfile.TemporaryDirectory(dir=build) as scratch:
+        directory = Path(scratch)
+        output = directory / "current.elf"
+        for mode in MODES:
+            # A normal Windows reader denies delete sharing. POSIX permits renaming
+            # an open file, so use a nonempty destination directory to reach the
+            # same failure after the linker and product checks have succeeded.
+            if os.name == "nt":
+                previous = output
+            else:
+                output.mkdir()
+                previous = output / "previous.elf"
+            shutil.copyfile(original, previous)
+            with previous.open("rb") as held:
+                patch(mode, output, error=f"cannot atomically replace output {output} with ")
+                if (hashlib.sha256(held.read()).hexdigest() != expected["original"]
+                        or digest(previous) != expected["original"]):
+                    raise ValueError(f"{mode}: a refused publication changed the previous ELF")
+            if set(directory.iterdir()) != {output}:
+                raise ValueError(f"{mode}: a refused publication left a temporary output")
+            if previous != output:
+                previous.unlink()
+                output.rmdir()
+            patch(mode, output)
+            if digest(output) != expected[mode] or set(directory.iterdir()) != {output}:
+                raise ValueError(f"{mode}: retry did not publish the expected ELF cleanly")
+            output.unlink()
+
+
 def qualify_republished_input(neverd, lld, directory, out, expected):
     # Publish the next build at the original name after the CLI has opened it.
     wrapper = directory / "publish-next-build"
@@ -1238,6 +1268,8 @@ def qualify(args):
                     if digest(reference) != digest(out / f"{mode}.elf"):
                         raise ValueError(f"{name}: {mode} output differs from the direct link")
             results[name] = {case: digest(out / f"{case}.elf") for case in ("original", *MODES)}
+            if profile == Profile(profile.abi, profile.little):
+                qualify_publication_retry(build, original, results[name], patch)
             if version >= 25 and profile.linkage == "entry-stack":
                 check_linux_entry_headers(build, profile, manifest, patch, results[name])
             if version >= 25 and profile.linkage == "callback-table":

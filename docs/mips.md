@@ -650,6 +650,10 @@ runner receives those executables after comparison with independent LLD
 links and a stale retry that checks their bytes and host file permissions.
 Both steps also check that a second hard link still names the original
 executable with its original permissions.
+The same six programs exercise a failed final rename in each mode. The host
+test holds the previous output open on Windows and uses a nonempty output
+directory on POSIX. It checks the previous ELF and temporary-file cleanup,
+then removes the obstruction and repeats the command with identical inputs.
 
 On Linux, `qualify --live-programs` starts the original ELF under QEMU
 user mode and waits for its ready byte. While that process waits on stdin,
