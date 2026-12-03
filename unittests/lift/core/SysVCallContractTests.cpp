@@ -6046,24 +6046,36 @@ TEST(SysVCallContract, TheVectorCountSetBeforeABranchReachesTheVariadicCall) {
   }
 }
 
-TEST(SysVCallContract, AFrameBeyondTheLimitIsRefused) {
+TEST(SysVCallContract, AFrameBeyondWhatAStackPointerMayMoveIsRefused) {
   // big reserves 32 MiB with one `sub rsp`, as Go's reflect call
-  // trampolines from runtime.call16777216 up do, and reads an argument
-  // above it.  No stage follows a frame that large: the function is
-  // refused by name, not read with a stack pointer nothing tracks.  edge,
-  // whose frame is just inside the limit, converts.
-  constexpr va_t Big = Text, Edge = Text + 0x20;
-  std::vector<uint8_t> Code(0x40, 0xCC);
-  put(Code, Big,
-      {0x55,                                     // push rbp
-       0x48, 0x89, 0xE5,                         // mov rbp, rsp
-       0x48, 0x81, 0xEC, 0x00, 0x00, 0x00, 0x02, // sub rsp, 0x2000000
-       0x48, 0x8B, 0x84, 0x24, 0x10, 0x00, 0x00,
-       0x02,                                     // mov rax, [rsp+0x2000010]
-       0x48, 0x89, 0x04, 0x24,                   // mov [rsp], rax
-       0x48, 0x81, 0xC4, 0x00, 0x00, 0x00, 0x02, // add rsp, 0x2000000
-       0x5D,                                     // pop rbp
-       0xC3});                                   // ret
+  // trampolines from runtime.call16777216 up do, copies its first stack
+  // argument to the frame's bottom, passes that slot's address to an import
+  // and returns what the slot holds: its frame's bound follows its stack
+  // pointer, so it converts with a frame that holds the slot.  huge moves its
+  // stack pointer by almost 2 GiB, further than a stack pointer may move: no
+  // stage follows a frame that large, so it is refused by name, not read with a
+  // stack pointer nothing tracks.  edge, whose frame is just inside the
+  // ordinary bound, converts.
+  constexpr va_t Big = Text, Edge = Text + 0x30, Huge = Text + 0x50,
+                 ExtStub = Text + 0x70;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  std::vector<uint8_t> BigCode = {
+      0x55,                                     // push rbp
+      0x48, 0x89, 0xE5,                         // mov rbp, rsp
+      0x48, 0x81, 0xEC, 0x00, 0x00, 0x00, 0x02, // sub rsp, 0x2000000
+      0x48, 0x8B, 0x84, 0x24, 0x10, 0x00, 0x00,
+      0x02,                   // mov rax, [rsp+0x2000010]
+      0x48, 0x89, 0x04, 0x24, // mov [rsp], rax
+      0x48, 0x89, 0xE7,       // mov rdi, rsp
+      0xE8};                  // call ext
+  for (uint8_t B : rel32(Big + BigCode.size() + 4, ExtStub))
+    BigCode.push_back(B);
+  BigCode.insert(BigCode.end(), {0x48, 0x8B, 0x04, 0x24, // mov rax, [rsp]
+                                 0x48, 0x81, 0xC4, 0x00, 0x00, 0x00,
+                                 0x02,   // add rsp, 0x2000000
+                                 0x5D,   // pop rbp
+                                 0xC3}); // ret
+  put(Code, Big, BigCode);
   put(Code, Edge,
       {0x55,                                     // push rbp
        0x48, 0x89, 0xE5,                         // mov rbp, rsp
@@ -6073,21 +6085,42 @@ TEST(SysVCallContract, AFrameBeyondTheLimitIsRefused) {
        0x48, 0x81, 0xC4, 0xF0, 0xFF, 0xFF, 0x00, // add rsp, 0xfffff0
        0x5D,                                     // pop rbp
        0xC3});                                   // ret
+  put(Code, Huge,
+      {0x55,                                     // push rbp
+       0x48, 0x89, 0xE5,                         // mov rbp, rsp
+       0x48, 0x81, 0xEC, 0xF0, 0xFF, 0xFF, 0x7F, // sub rsp, 0x7ffffff0
+       0x48, 0x89, 0x3C, 0x24,                   // mov [rsp], rdi
+       0x48, 0x81, 0xC4, 0xF0, 0xFF, 0xFF, 0x7F, // add rsp, 0x7ffffff0
+       0x5D,                                     // pop rbp
+       0xC3});                                   // ret
   const BinaryImage Img =
-      makeImportImage(Code, {{Big, "big"}, {Edge, "edge"}}, {});
+      makeImportImage(Code, {{Big, "big"}, {Edge, "edge"}, {Huge, "huge"}},
+                      {{ExtStub, "neverd_ext"}});
   for (const auto &[Entry, Converts] :
-       {std::pair{Big, false}, std::pair{Edge, true}}) {
+       {std::pair{Big, true}, std::pair{Edge, true}, std::pair{Huge, false}}) {
     SCOPED_TRACE(Entry);
     llvm::LLVMContext Ctx;
     PipelineOptions Opts;
     Opts.EmitDumpOutput = false;
-    Opts.OnlyFunctionEntries = {Entry};
+    Opts.OnlyFunctionEntries = {Entry, ExtStub};
     const PipelineResult Result = Pipeline().run(Img, Ctx, Opts);
     EXPECT_EQ(Result.Success, Converts) << Result.Error;
     if (!Converts)
       EXPECT_NE(Result.Error.find("Stack frame larger than"), std::string::npos)
           << Result.Error;
   }
+  const std::string Source = liftEntries(Img, {Big, ExtStub});
+  const std::string Body = body(Source, "big");
+  ASSERT_FALSE(Body.empty()) << Source;
+  EXPECT_NE(Body.find("neverd_ext("), std::string::npos) << Body;
+  EXPECT_NE(Body.find("stack_storage.var_m2000008 = arg6;"), std::string::npos)
+      << Body;
+  EXPECT_NE(Body.find("neverd_ext((uintptr_t)&stack_storage.var_m2000008"),
+            std::string::npos)
+      << Body;
+  EXPECT_NE(Body.find("return stack_storage.var_m2000008;"), std::string::npos)
+      << Body;
+  EXPECT_EQ(Body.find("__builtin_trap"), std::string::npos) << Body;
 }
 
 TEST(SysVCallContract, TheFramePointerAFunctionOnlyStoresIsItsCallersFrame) {

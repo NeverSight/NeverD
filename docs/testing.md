@@ -9919,10 +9919,12 @@ registers are read from the machine.
 and its `AAPCS64CallContract` counterpart run a function that stores the
 frame pointer it was entered with and compare the stored value with the
 caller's own frame address.
-`SysVCallContract.AFrameBeyondTheLimitIsRefused` and
+`SysVCallContract.AFrameBeyondWhatAStackPointerMayMoveIsRefused` and
 `AAPCS64CallContract.AFrameSizeBuiltInARegisterBeyondTheLimitIsRefused`
-refuse a frame of 32 MiB by name, moved by an immediate or by a constant a
-register holds, and convert a frame just inside the limit.
+convert a frame of 32 MiB, as Go's reflect call trampolines reserve, moved
+by an immediate or by a constant a register holds, and a frame just inside
+the ordinary bound; they refuse by name a stack pointer moved by almost
+2 GiB.
 `TheVectorCountSetBeforeABranchReachesTheVariadicCall` passes a variadic
 callee no vector register where AL was cleared before the branch to the
 call's block, or tested zero by that branch.

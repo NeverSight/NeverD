@@ -311,6 +311,14 @@ typed call argument printed.
   Oracle: tmp scripts compared each call's count with the amalgamation's
   prototypes (not in the repo); calls cut outside sqlite (pcre2, zlib,
   lzma, gmp/mpfr, tputs) keep at least their callees' arity.
+- Go's reflect call trampolines (`runtime.call16777216` to
+  `runtime.call1073741824`, 19 per Go image) convert: a function whose
+  stack pointer moves by `kMaxFrameSize` or more by a constant, up to
+  `kMaxStackPointerMove`, takes that move plus `kMaxFrameSize` as its
+  frame's bound (`LowToMedConverter::FrameBound`); every other function
+  keeps the 16 MiB bound past which a register that once held a frame
+  address is data. Their HighC declares the whole frame, as the original
+  reserves it.
 - HighC calls of a System V variadic routine that saves its vector
   registers no longer print the integer registers call-ABI recovery fills
   with zero before the doubles (`MedCallInfo::ZeroFilledIntegerArg`; lua's
@@ -324,11 +332,18 @@ typed call argument printed.
   pinned to zero on the edge into the call (`test r14d, r14d; jne; mov
   eax, r14d`, sqlite's `sqlite3DropIndex`) gives no count, so recovery
   fills there though the call passes no double. Removing HighIR's call
-  recovery gate (`PipelineHighIR.cpp`) still breaks
-  `OptStress86HighC/x64o86_vargp2`: its variadic callee prints with all
-  fourteen register parameters, and recovery passes RCX, which only the
-  first loop iteration sets, behind a trap. Its tests decompile in a
-  spawned CLI: check gate changes by running the test binary with
+  recovery gate (`PipelineHighIR.cpp`) now breaks only
+  `OptStress86HighC/x64o86_vargp2` (the X86_64_CallAbi tests pass since
+  the fill change): its variadic callee prints with all fourteen register
+  parameters (va_arg inlined, so no forwarder), and recovery passes RCX,
+  which holds the caller's undefined entry value on the first iteration
+  and an accumulator later, behind a trap, as the LLVM route's C does
+  too. HighIR's own scan never took it. Passing zero where such a value
+  is unknown was tried and dropped: lua's `sub_18110(L, "%s:%d: %s", ...)`
+  reads the guarded value for `%d`, so zero would hide imprecision. The
+  real fix reads which save-area slots the callee's inlined va_arg loads
+  (gp_offset 8 and 16 here): RCX's is never loaded. These tests decompile
+  in a spawned CLI: check gate changes by running the test binary with
   `LD_LIBRARY_PATH` at a private library.
 - Calls through a function-pointer variable pass no more vector arguments
   than the routine the variable starts at takes, unless it is variadic
