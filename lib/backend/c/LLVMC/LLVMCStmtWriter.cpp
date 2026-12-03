@@ -59,6 +59,7 @@
 #include "neverd/backend/MachineInstructionText.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
 #include "neverd/backend/PowerPC/PowerPCFloatingSource.h"
+#include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64ExclusiveC.h"
@@ -5093,6 +5094,25 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
   auto *IA = llvm::dyn_cast<llvm::InlineAsm>(Call.getCalledOperand());
   if (!IA)
     return false;
+  if (isPowerPC(Opts.TheArch) &&
+      IA->getAsmString() == ppc::PPCVaddubsAsm.LLVM) {
+    auto *Bytes = llvm::FixedVectorType::get(
+        llvm::Type::getInt8Ty(Call.getContext()), ppc::VectorBytes);
+    if (!IA->hasSideEffects() ||
+        IA->getConstraintString() != ppc::PPCVaddubsAsm.Constraints ||
+        Call.getType() != Bytes || Call.arg_size() != 2 ||
+        Call.getArgOperand(0)->getType() != Bytes ||
+        Call.getArgOperand(1)->getType() != Bytes)
+      throw std::invalid_argument("invalid PowerPC saturating byte add");
+    emitIndent(Indent);
+    if (!Call.use_empty())
+      OS << Name << " = ";
+    OS << ppc::PPCVaddubsAsm.source(
+              typeToCLLVM(Bytes), valueStr(Call.getArgOperand(0)),
+              valueStr(Call.getArgOperand(1)), !Call.use_empty())
+       << ";\n";
+    return true;
+  }
   if (Opts.TheArch == Arch::PPC32 || Opts.TheArch == Arch::PPC32LE)
     for (auto Id : {Intrinsic::PPCFAdd, Intrinsic::PPCFMul}) {
       const char *Mnemonic = ppc::doubleMnemonic(Id);
@@ -5162,8 +5182,8 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
       if (CSR && CSR->getType()->isIntegerTy(16)) {
         const uint64_t Number = CSR->getZExtValue();
         const auto Read = riscv::hpmCounter(Number, Opts.TheArch);
-        const auto *MachineID = riscv::machineID(Number, Opts.TheArch);
-        if (Read || MachineID) {
+        const auto *MachineCSR = riscv::machineCSR(Number, Opts.TheArch);
+        if (Read || MachineCSR) {
           if (!IA->hasSideEffects() ||
               !Call.getType()->isIntegerTy(
                   getTargetRegInfo(Opts.TheArch).PointerSize * 8))
@@ -5172,7 +5192,7 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
           if (!Call.use_empty())
             OS << Name << " = ";
           OS << (Read ? riscv::hpmSource(*Read, !Call.use_empty())
-                      : riscv::csrSource(MachineID->Name, !Call.use_empty(),
+                      : riscv::csrSource(MachineCSR->Name, !Call.use_empty(),
                                          "__nd_csr"))
              << ";\n";
           return true;

@@ -46,6 +46,7 @@
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
 #include "neverd/backend/PowerPC/PowerPCFloatingSource.h"
 #include "neverd/backend/PowerPC/PowerPCVMXBuiltin.h"
+#include "neverd/backend/PowerPC/PowerPCVMXSource.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
@@ -2387,6 +2388,10 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                  exprStr(*E.Operands[1]) + "))";
         };
         switch (Form->Operation) {
+        case ppc::VMXOperation::UAddSat:
+          return ppc::PPCVaddubsAsm.source(Lanes, exprStr(*E.Operands[0]),
+                                           exprStr(*E.Operands[1]),
+                                           &E != StatementCall);
         case ppc::VMXOperation::Add:
           return Render("(", " + ");
         case ppc::VMXOperation::Sub:
@@ -2470,13 +2475,13 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                ", " + Result + ")";
       return Result;
     }
-    if (E.IntrinsicId == Intrinsic::RISCVMachineIDRead) {
+    if (riscv::isMachineCSRRead(E.IntrinsicId)) {
       if (E.Operands.size() == 1 && E.Operands[0] &&
           E.Operands[0]->Kind == ExprKind::Const)
-        if (const auto *ID =
-                riscv::machineID(E.Operands[0]->ConstVal, Opts.TheArch))
-          return riscv::csrSource(ID->Name, &E != StatementCall, "__nd_csr");
-      throw std::runtime_error("invalid RISC-V machine ID read");
+        if (const auto *CSR = riscv::machineCSR(E.Operands[0]->ConstVal,
+                                                Opts.TheArch, E.IntrinsicId))
+          return riscv::csrSource(CSR->Name, &E != StatementCall, "__nd_csr");
+      throw std::runtime_error("invalid RISC-V machine CSR read");
     }
     if (E.IntrinsicId == Intrinsic::RISCVHPMRead) {
       if (E.Operands.size() == 1 && E.Operands[0] &&

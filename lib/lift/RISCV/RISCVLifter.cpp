@@ -492,8 +492,8 @@ bool liftSystem(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
   Intrinsic Id;
   if (P.Zihpm && hpmCounter(CSR, A))
     Id = Intrinsic::RISCVHPMRead;
-  else if (P.hasZicsr() && machineID(CSR, A))
-    Id = Intrinsic::RISCVMachineIDRead;
+  else if (const auto *Info = P.hasZicsr() ? machineCSR(CSR, A) : nullptr)
+    Id = Info->Read;
   else
     return false;
   S.emitIntrinsic(Id, Rd ? S.reg(Rd) : S.makeTemp(S.Width),

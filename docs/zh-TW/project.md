@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6e0fecd1eeb9b03aa5846e38331bfdbc640b308c41d6e7656eebdd6409e2e19e -->
+<!-- i18n-source: 7b12b31b1946f9383eae794dfba3f2172fe265d9259c9f33fd6855097d058ea4 -->
 
 <div align="center">
 
@@ -78,8 +78,8 @@ CLI、整合方與 AI 智慧體透過 **純 C API** 使用同一個引擎 **`lib
 
 | 目標 | 已驗證的 ELF 組態 |
 |---|---|
-| RISC-V | 小端序 RV32（ILP32、ILP32D） 和 RV64（LP64、LP64D）。依 ELF 標記選用 M、A、整數 C，或個別的 Zmmul、Zaamo、Zalrsc 和 Zca 擴充。ELF ISA 屬性也可啟用 Zba 1.0、Zbb 1.0、Zbs 1.0 與 Zicond 1.0。Zicntr 2.0 支援 `rdcycle`、`rdtime` 和 `rdinstret`，RV32 亦可分別讀取這三個計數器的高 32 位元。 Zbkb 1.0 支援 `pack` 與 `packh`，RV64 另支援 `packw`。 兩種位寬都支援 `brev8`，RV32 另支援 `zip` 和 `unzip`。 單獨宣告 Zbkb 也支援與 Zbb 共用的邏輯運算、循環位移與 `andn`、`orn`、`xnor`、`rev8`，包括 RV64 的字組循環位移。 Zcb 1.0 支援壓縮整數載入、儲存與算術指令。 Zihpm 2.0 支援讀取 `hpmcounter3` 至 `hpmcounter31`，RV32 也能讀取各計數器的高 32 位元。 Zicsr 支援讀取從 `mvendorid` 到 `mconfigptr` 的機器資訊 CSR。 |
-| PowerPC | 大端序及小端序的 PPC32 System V 和 PPC64 ELFv1/ELFv2。PPC32 支援透過 secure PLT 和傳統 BSS-PLT 進行跨模組呼叫。兩種 PPC64 ABI 均支援跨模組 PLT 呼叫及 TOC 切換。ELFv1 使用函式描述元，ELFv2 支援全域進入點與本地進入點。已驗證帶號及無號除法、傳回乘積高位字組的乘法、回報溢位的乘法，以及這些指令對 CR0 和 XER 的影響。PPC64 也支援 POWER10 帶前綴的整數加法、載入與儲存指令。VMX 的 `vaddubm`、`vadduhm` 和 `vadduwm` 分別將 8、16 與 32 位元的無號元素逐項相加，溢位時依元素寬度回繞。 對應的逐元素模減法為 `vsububm`、`vsubuhm` 與 `vsubuwm`。 `vaddcuw` 與 `vsubcuw` 分別傳回各無號字加法與減法的進位。 VMX 支援逐位邏輯指令 `vand`、`vandc`、`vor`、`vxor`、`vnor`。 VMX 也支援對有號或無號的位元組、半字及字逐元素取最小值與最大值。 POWER8 VMX 支援 64 位元元素的 `vaddudm`、`vsubudm`、`vminud`、`vmaxud`、`vminsd` 和 `vmaxsd`。 VMX 也能對帶號與無號的位元組、半字與字逐元素求平均值，結果向上取整。 |
+| RISC-V | 小端序 RV32（ILP32、ILP32D） 和 RV64（LP64、LP64D）。依 ELF 標記選用 M、A、整數 C，或個別的 Zmmul、Zaamo、Zalrsc 和 Zca 擴充。ELF ISA 屬性也可啟用 Zba 1.0、Zbb 1.0、Zbs 1.0 與 Zicond 1.0。Zicntr 2.0 支援 `rdcycle`、`rdtime` 和 `rdinstret`，RV32 亦可分別讀取這三個計數器的高 32 位元。 Zbkb 1.0 支援 `pack` 與 `packh`，RV64 另支援 `packw`。 兩種位寬都支援 `brev8`，RV32 另支援 `zip` 和 `unzip`。 單獨宣告 Zbkb 也支援與 Zbb 共用的邏輯運算、循環位移與 `andn`、`orn`、`xnor`、`rev8`，包括 RV64 的字組循環位移。 Zcb 1.0 支援壓縮整數載入、儲存與算術指令。 Zihpm 2.0 支援讀取 `hpmcounter3` 至 `hpmcounter31`，RV32 也能讀取各計數器的高 32 位元。 Zicsr 支援讀取從 `mvendorid` 到 `mconfigptr` 的機器資訊 CSR。 也支援讀取 `misa`。 |
+| PowerPC | 大端序及小端序的 PPC32 System V 和 PPC64 ELFv1/ELFv2。PPC32 支援透過 secure PLT 和傳統 BSS-PLT 進行跨模組呼叫。兩種 PPC64 ABI 均支援跨模組 PLT 呼叫及 TOC 切換。ELFv1 使用函式描述元，ELFv2 支援全域進入點與本地進入點。已驗證帶號及無號除法、傳回乘積高位字組的乘法、回報溢位的乘法，以及這些指令對 CR0 和 XER 的影響。PPC64 也支援 POWER10 帶前綴的整數加法、載入與儲存指令。VMX 的 `vaddubm`、`vadduhm` 和 `vadduwm` 分別將 8、16 與 32 位元的無號元素逐項相加，溢位時依元素寬度回繞。 對應的逐元素模減法為 `vsububm`、`vsubuhm` 與 `vsubuwm`。 `vaddcuw` 與 `vsubcuw` 分別傳回各無號字加法與減法的進位。 VMX 支援逐位邏輯指令 `vand`、`vandc`、`vor`、`vxor`、`vnor`。 VMX 也支援對有號或無號的位元組、半字及字逐元素取最小值與最大值。 POWER8 VMX 支援 64 位元元素的 `vaddudm`、`vsubudm`、`vminud`、`vmaxud`、`vminsd` 和 `vmaxsd`。 VMX 也能對帶號與無號的位元組、半字與字逐元素求平均值，結果向上取整。 `vaddubs` 對無號位元組執行飽和加法，並更新 VSCR[SAT]。 |
 
 這些架構設定的原生程式碼重寫仍待實作。 [RISC-V 與 PowerPC 支援範圍（英文）](../riscv-powerpc.md)
 

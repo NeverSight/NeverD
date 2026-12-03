@@ -190,6 +190,9 @@ struct SideEffectTable {
 #include "neverd/ir/intrinsics/RISCV/RISCVCounter.def"
     SIDEEFFECT(Intrinsic::Syscall);
     SIDEEFFECT(Intrinsic::RISCVFloating);
+#define NEVERD_PPC_VMX(...)
+#define NEVERD_PPC_VMX_SAT(Id, ...) SIDEEFFECT(Intrinsic::Id);
+#include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
     SIDEEFFECT(Intrinsic::PPCFAdd);
     SIDEEFFECT(Intrinsic::PPCFMul);
     SIDEEFFECT(Intrinsic::RISCVFPControl);

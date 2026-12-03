@@ -1416,7 +1416,7 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
              {cycle_fixture::FirstHPMHigh, cycle_fixture::LastHPMHigh})
           Check(Word | Form, C.Zihpm && isRISCV32(A));
       }
-      for (const auto &ID : cycle_fixture::MachineIDs)
+      for (const auto &ID : cycle_fixture::MachineCSRs)
         for (uint32_t Form : cycle_fixture::ReadFormBits) {
           Check(ID.Word | Form, C.Zicsr || C.Zicntr || C.Zihpm);
           Check(ID.Discard | Form, C.Zicsr || C.Zicntr || C.Zihpm);

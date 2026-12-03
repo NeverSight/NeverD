@@ -3,6 +3,7 @@
 
 import argparse
 import copy
+import itertools
 import operator
 from pathlib import Path
 import subprocess
@@ -53,6 +54,7 @@ VMX_TYPES = {
     "vmaxsb": ("signed char", 1, "__builtin_elementwise_max(a, b)", signed_lanes(max, 8)),
     "vmaxsh": ("short", 2, "__builtin_elementwise_max(a, b)", signed_lanes(max, 16)),
     "vmaxsw": ("int", 4, "__builtin_elementwise_max(a, b)", signed_lanes(max, 32)),
+    "vaddubs": ("unsigned char", 1, None, lambda a, b: min(255, a + b)),
     "vaddubm": ("unsigned char", 1, "a + b", operator.add),
     "vadduhm": ("unsigned short", 2, "a + b", operator.add),
     "vadduwm": ("unsigned int", 4, "a + b", operator.add),
@@ -136,7 +138,7 @@ def vector_cases(lane_bytes, order, mixed, op):
             yield left + right, total
 
 
-def check_vector(binary, profile, lane_bytes, mixed, op):
+def check_vector(binary, profile, lane_bytes, mixed, op, saturation=False, discard=False):
     cpu, symbols = machine(binary, profile, power8=True)
     # The 64-bit POWER8 also implements the 32-bit AltiVec ABI with MSR.SF clear.
     msr = cpu.reg_read(ppc_const.UC_PPC_REG_MSR)
@@ -151,7 +153,26 @@ def check_vector(binary, profile, lane_bytes, mixed, op):
             toc = int.from_bytes(cpu.mem_read(start + 8, 8), order)
             start = int.from_bytes(cpu.mem_read(start, 8), order)
             cpu.reg_write(ppc_const.UC_PPC_REG_2, toc)
-    for block, (inputs, expect) in enumerate(vector_cases(lane_bytes, order, mixed, op)):
+    cases = vector_cases(lane_bytes, order, mixed, op)
+    if saturation:
+        # Exercise exactly 255 and a single overflowing lane at either end
+        # with all four combinations of the old SAT and NJ bits.
+        edges = []
+        for overflowing in (None, 0, 15):
+            left, right = bytes([127] * 16), bytearray([128] * 16)
+            if overflowing is not None:
+                right[overflowing] += 1
+            edges.extend([(left + right, bytes([255] * 16))] * 4)
+        cases = itertools.chain(edges, cases)
+    for block, (inputs, expect) in enumerate(cases):
+        if saturation:
+            left, right = inputs[:16], inputs[16:]
+            old = (block & 1) | (((block >> 1) & 1) << 16)
+            inputs += old.to_bytes(4, order) * 4
+            status = old | any(a + b > 255 for a, b in zip(left, right))
+            if discard:
+                expect = bytes(a | b for a, b in zip(left, right))
+            expect += status.to_bytes(16, order)
         output = DATA + len(inputs)
         cpu.mem_write(DATA, inputs + bytes(x ^ 255 for x in expect))
         cpu.reg_write(ppc_const.UC_PPC_REG_1, STACK + 2048)
@@ -160,7 +181,7 @@ def check_vector(binary, profile, lane_bytes, mixed, op):
         cpu.reg_write(ppc_const.UC_PPC_REG_12, start)
         cpu.reg_write(ppc_const.UC_PPC_REG_LR, RETURN)
         cpu.emu_start(start, RETURN, count=1000)
-        if cpu.reg_read(ppc_const.UC_PPC_REG_PC) != RETURN or cpu.mem_read(output, 16) != expect:
+        if cpu.reg_read(ppc_const.UC_PPC_REG_PC) != RETURN or cpu.mem_read(output, len(expect)) != expect:
             raise RuntimeError(f"{profile} {binary.name}: wrong vector result for pair block {block}")
 
 
@@ -305,7 +326,9 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
             "  __builtin_unreachable();\n}\n")
     else:
         mixed = name in ("mixed", "mixed-sub")
-        first = {"mixed": "vadduhm", "mixed-sub": "vsubuhm"}.get(name, name)
+        discard = name == "vaddubs-discard"
+        first = {"mixed": "vadduhm", "mixed-sub": "vsubuhm", "vaddubs-discard": "vaddubs"}.get(name, name)
+        saturation = first == "vaddubs"
         scalar, lane_bytes, expression, op = VMX_TYPES[first]
         types = f"typedef {scalar} Vec __attribute__((vector_size(16)));\n"
         params, values = "Vec a, Vec b", "in[0], in[1]"
@@ -317,13 +340,21 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
             expression = f"(Vec)((Words)({expression}) + c)"
         # Clang may scalarize doubleword extrema with VSX disabled. Assemble
         # the requested VMX opcode and keep the compiler's ordinary vector ABI.
-        if expression is None:
+        if saturation:
+            returned = "a | b" if discard else "result"
+            body = ('Vec result; __asm__ volatile ("vaddubs %0,%1,%2" : "=v"(result) '
+                    f': "v"(a), "v"(b) : "vscr"); return {returned};')
+        elif expression is None:
             body = f'Vec result; __asm__ ("{first} %0,%1,%2" : "=v"(result) : "v"(a), "v"(b)); return result;'
         else:
             body = f"return {expression};"
         leaf.write_text(types + f"Vec probe({params}) {{ {body} }}\n")
+        call = f"*out = probe({values});"
+        if saturation:
+            call = ('__asm__ volatile ("mtvscr %0" : : "v"(in[2]) : "vscr"); ' + call +
+                    ' Vec status; __asm__ volatile ("mfvscr %0" : "=v"(status)); out[1] = status;')
         caller.write_text(types + f"extern Vec probe({params});\n"
-                          f"void check(const Vec *in, Vec *out) {{ *out = probe({values}); }}\n")
+                          f"void check(const Vec *in, Vec *out) {{ {call} }}\n")
     subprocess.run([args.clang, *compiler_flags(profile), *flags, "-O2", "-c", caller, "-o", obj],
                    check=True)
 
@@ -334,7 +365,7 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
             subprocess.run([args.qemu_dir / qemu if args.qemu_dir else qemu, binary],
                            check=True, timeout=30)
         else:
-            check_vector(binary, profile, lane_bytes, mixed, op)
+            check_vector(binary, profile, lane_bytes, mixed, op, saturation, discard)
 
     original = work / "original.elf"
     linked = work / "linked.elf"
@@ -351,7 +382,7 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
             order = "little" if elf.little_endian else "big"
             encodings = {int.from_bytes(text[i:i+4], order) & 0xfc0007ff for i in range(0, len(text), 4)}
             mnemonics = {words.get(word) for word in encodings}
-            for mnemonic in ((first, "vadduwm") if mixed else (name,)):
+            for mnemonic in ((first, "vadduwm") if mixed else (first,)):
                 if mnemonic not in mnemonics:
                     raise RuntimeError(f"{target}: compiler fixture contains no {mnemonic}")
     execute(linked)
@@ -363,6 +394,8 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
         native_c = route != "llvm" and (name.startswith("vavg") or name in ("vaddcuw", "vsubcuw"))
         for optimization in ("-O0", "-O2"):
             rebuild_flags = flags
+            if not rv and saturation and route != "llvm":
+                rebuild_flags = [*flags, "-Werror=unused-value"]
             if native_c:
                 dialect = "xl" if optimization == "-O0" else "gcc"
                 rebuild_flags = [*flags, "-faltivec-src-compat=" + dialect, "-flax-vector-conversions=none"]
@@ -415,7 +448,7 @@ def main():
             else:
                 abis = (False, True) if args.elfv1_ld and profile.startswith("powerpc64") else (False,)
                 for elfv1 in abis:
-                    for name in (*VMX_TYPES, "mixed", "mixed-sub"):
+                    for name in (*VMX_TYPES, "mixed", "mixed-sub", "vaddubs-discard"):
                         check_profile(args, work, profile, name, words, elfv1)
                     check_profile(args, work, profile, "vaddubm", words, elfv1, unused_vector=True)
 

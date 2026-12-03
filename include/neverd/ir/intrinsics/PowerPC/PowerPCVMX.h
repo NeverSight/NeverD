@@ -31,7 +31,8 @@ enum class VMXOperation : uint8_t {
   SMin,
   SMax,
   UAvg,
-  SAvg
+  SAvg,
+  UAddSat
 };
 
 struct VMXBinaryForm {
@@ -41,7 +42,7 @@ struct VMXBinaryForm {
 
 inline std::optional<VMXBinaryForm> vmxBinaryForm(Intrinsic Id) {
   constexpr unsigned First = static_cast<unsigned>(Intrinsic::PPCVaddubm);
-  constexpr unsigned Last = static_cast<unsigned>(Intrinsic::PPCVavgsw);
+  constexpr unsigned Last = static_cast<unsigned>(Intrinsic::PPCVaddubs);
   static constexpr auto Forms = [] {
     std::array<VMXBinaryForm, Last - First + 1> Table{};
 #define NEVERD_PPC_VMX(Name, Value, Word, Text, Bytes, Operation)              \

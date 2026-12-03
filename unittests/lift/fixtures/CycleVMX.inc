@@ -22,12 +22,14 @@ constexpr uint32_t LastHPM = 0xc1f02573;       // csrr a0,hpmcounter31
 constexpr uint32_t LastHPMHigh = 0xc9f02673;   // csrr a2,hpmcounter31h
 constexpr uint32_t FirstHPMAgain = 0xc8302673; // csrr a2,hpmcounter3h
 // csrr a0,CSR and csrr zero,CSR from the assembler.
-struct MachineID {
+struct MachineCSR {
   uint32_t Word, Discard;
   unsigned CSR;
   bool IsWord = false;
 };
-constexpr MachineID MachineIDs[] = {
+constexpr MachineCSR MISA{0x30102573, 0x30102073, 0x301};
+constexpr MachineCSR MachineCSRs[] = {
+    MISA,
     {0xf1102573, 0xf1102073, 0xf11, true}, // mvendorid
     {0xf1202573, 0xf1202073, 0xf12},       // marchid
     {0xf1302573, 0xf1302073, 0xf13},       // mimpid
@@ -47,7 +49,14 @@ constexpr uint32_t Other[] = {
     0xf1205073, // csrrwi zero,marchid,0
     0xf1312073, // csrrs zero,mimpid,sp
     0xf140f573, // csrrci a0,mhartid,1
-    0x30102573, // csrr a0,misa (separate, writable machine CSR)
+    0x30101073, // csrw misa,zero
+    0x30105073, // csrwi misa,0
+    0x30152573, // csrrs a0,misa,a0
+    0x30153073, // csrrc zero,misa,a0
+    0x3010e573, // csrrsi a0,misa,1
+    0x3010f073, // csrrci zero,misa,1
+    0x30002573, // csrr a0,mstatus
+    0x30202573, // csrr a0,medeleg
     0xf1602573, // next CSR is outside the machine information group
     0xc2002573, // adjacent unassigned CSR
     0xca002573, // adjacent unassigned upper-half CSR
@@ -74,7 +83,8 @@ enum class Operation {
   SMin,
   SMax,
   UAvg,
-  SAvg
+  SAvg,
+  UAddSat
 };
 struct VectorBinary {
   uint32_t Word;
@@ -131,6 +141,9 @@ constexpr VectorBinary Operations[] = {
     {0x10431502, 2, 3, 2, 1, Operation::SAvg},        // vavgsb v2,v3,v2
     {0x10431542, 2, 3, 2, 2, Operation::SAvg},        // vavgsh v2,v3,v2
     {0x10431582, 2, 3, 2, 4, Operation::SAvg},        // vavgsw v2,v3,v2
+    {0x10431200, 2, 3, 2, 1, Operation::UAddSat},     // vaddubs v2,v3,v2
+    {0x1000fa00, 0, 0, 31, 1, Operation::UAddSat},    // vaddubs v0,v0,v31
+    {0x13fffa00, 31, 31, 31, 1, Operation::UAddSat},  // vaddubs v31,v31,v31
     {0x13fffa82, 31, 31, 31, 4, Operation::UMin},     // vminuw v31,v31,v31
 };
 // Expected byte for v3=0xcc and v2=0xaa. All forms write v2.
@@ -152,7 +165,6 @@ constexpr LogicalForm Logical[] = {
 };
 constexpr uint32_t Other[] = {
     0x10431001, // same register fields, different low bit
-    0x10431200, // vaddubs (saturating)
     0x10431240, // vadduhs (saturating halfword)
     0x10431280, // vadduws (saturating word)
     0x10431600, // vsububs (saturating)

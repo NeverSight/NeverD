@@ -8,6 +8,7 @@
 #define NEVERD_IR_INTRINSICS_RISCV_RISCVCSR_H
 
 #include "neverd/Common.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 
 namespace neverd::riscv {
 struct MachineID {
@@ -15,19 +16,45 @@ struct MachineID {
   bool IsWord;
 };
 
-inline const MachineID *machineID(uint64_t CSR, Arch A) {
+struct MachineCSRRead : MachineID {
+  Intrinsic Read;
+};
+
+constexpr bool isMachineCSRRead(Intrinsic Id) {
+  switch (Id) {
+#define NEVERD_RISCV_MACHINE_READ(Name, Value, Text) case Intrinsic::Name:
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+    return true;
+  default:
+    return false;
+  }
+}
+
+template <Intrinsic Expected = Intrinsic::None>
+inline const MachineCSRRead *machineCSR(uint64_t CSR, Arch A) {
   if (!isRISCV(A))
     return nullptr;
   switch (CSR) {
-#define NEVERD_RISCV_MACHINE_CSR(Value, Name, IsWord)                          \
+#define NEVERD_RISCV_MACHINE_CSR(Value, Name, IsWord, Read)                    \
   case Value: {                                                                \
-    static constexpr MachineID ID{#Name, IsWord};                              \
+    if constexpr (Expected != Intrinsic::None && Expected != Intrinsic::Read)  \
+      return nullptr;                                                          \
+    static constexpr MachineCSRRead ID{{#Name, IsWord}, Intrinsic::Read};      \
     return &ID;                                                                \
   }
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
   default:
     return nullptr;
   }
+}
+
+inline const MachineCSRRead *machineCSR(uint64_t CSR, Arch A, Intrinsic Read) {
+  const auto *Info = machineCSR(CSR, A);
+  return Info && Info->Read == Read ? Info : nullptr;
+}
+
+inline const MachineID *machineID(uint64_t CSR, Arch A) {
+  return machineCSR<Intrinsic::RISCVMachineIDRead>(CSR, A);
 }
 } // namespace neverd::riscv
 
