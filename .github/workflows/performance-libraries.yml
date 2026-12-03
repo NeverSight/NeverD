@@ -32,6 +32,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12'
@@ -49,6 +52,28 @@ jobs:
         if: runner.os == 'Windows'
         with:
           arch: ${{ matrix.arch }}
+      - name: Check out the pinned scheduler dependency
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NeverSight/oneTBB
+          ref: d26e0502ca39f888c1266cbbf1e2c2226d31e41b
+          path: qualification-tbb
+          persist-credentials: false
+      - name: Measure paired native scheduler latency
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          set -euo pipefail
+          git show 28215156769c5e51933ffb62b35c272d7614b20e:lib/support/Parallel.cpp > base-scheduler.cpp
+          cmake -S unittests/acceleration/host-comparison -B build-comparison -G Ninja -DCMAKE_BUILD_TYPE=Release -DTBB_SOURCE="$PWD/qualification-tbb" -DBASE_SOURCE="$PWD/base-scheduler.cpp"
+          cmake --build build-comparison --target before after --parallel 3
+          python unittests/acceleration/host-comparison/run.py build-comparison scheduler-timings
+      - name: Save native scheduler measurements
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: timings-${{ matrix.name }}
+          path: scheduler-timings
       - name: Verify fork refresh and build receipts
         run: python -m unittest scripts.tests.test_fork_dependencies -v
       - name: Test enabled and disabled libraries, including installed binaries
