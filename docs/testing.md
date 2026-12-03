@@ -16275,7 +16275,9 @@ double below 2^23 to a float, a double below 2^62 to a double, a float
 below 2^23 and an integer converted before the test, and kept for a double
 below 2^52 to a float, one below 2^64, and one bounded on one side only;
 an addition that rounds toward
-zero, and one in a function that reads the flags, kept as intrinsics; two
+zero, and one in a function that reads the flags, kept as intrinsics; on
+32-bit RISC-V, comparisons of doubles, whose integer is four bytes, read as
+C's as one of floats is, and the classification kept; two
 floating comparisons combined by integer operations written with `&&` and
 `!`; and an unsigned comparison with one or with zero written as a test of
 zero. On AArch64: a register that keeps a double across a call, a floating

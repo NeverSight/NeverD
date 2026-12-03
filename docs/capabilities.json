@@ -25887,6 +25887,17 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastFloatTests.cpp",
+          "filter": "FastFloat.ReadsRISCVComparisonsOfDoublesWithRegistersOfFourBytes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastFloatTests.cpp",
           "filter": "FastFloat.KeepsRISCVFloatingInstructionsCDoesNotHave",
           "platforms": [
             "darwin",

@@ -40,7 +40,8 @@ RegisterModel neverd::fast::riscvRegisterModel(const BinaryImage &Image) {
   // A variable argument of two registers starts at an even one.
   Model.PadsArgumentPairs = Width == 4;
   Model.MatchJumpTable = matchRISCVJumpTable;
-  Model.ReadIntrinsic = readRISCVIntrinsic;
+  Model.ReadIntrinsic =
+      Width == 8 ? readRISCV64Intrinsic : readRISCV32Intrinsic;
   Model.TouchesFloatingEnvironment = touchesRISCVFloatingEnvironment;
   // A jump through a register goes to the address without its lowest bit.
   Model.JumpClears = 1;

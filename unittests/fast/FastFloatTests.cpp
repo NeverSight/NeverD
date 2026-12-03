@@ -252,6 +252,39 @@ std::string riscvBoundText() {
               {0x40131c, "f_rejoined"}});
 }
 
+// A 32-bit RISC-V image with both floating extensions, at 0x401000:
+//
+//   f_less:   flt.d a0, fa0, fa1; ret
+//   f_equal:  feq.d a0, fa0, fa1; ret
+//   f_atmost: fle.d a0, fa0, fa1; ret
+//   f_class:  fclass.d a0, fa0; ret
+//   f_single: flt.s a0, fa0, fa1; ret
+constexpr uint8_t RISCV32Code[] = {
+    0x53, 0x15, 0xb5, 0xa2, 0x67, 0x80, 0x00, 0x00, 0x53, 0x25,
+    0xb5, 0xa2, 0x67, 0x80, 0x00, 0x00, 0x53, 0x05, 0xb5, 0xa2,
+    0x67, 0x80, 0x00, 0x00, 0x53, 0x15, 0x05, 0xe2, 0x67, 0x80,
+    0x00, 0x00, 0x53, 0x15, 0xb5, 0xa0, 0x67, 0x80, 0x00, 0x00,
+};
+
+std::string riscv32Text() {
+  BinaryImage Image;
+  Image.Arch = Arch::RISCV32D;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.RISCV.Multiply = Image.RISCV.Atomic = true;
+  Image.RISCV.SingleFloat = Image.RISCV.DoubleFloat = true;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(RISCV32Code), std::end(RISCV32Code));
+  return fasttest::decompile(Image, {{0x401000, "f_less"},
+                                     {0x401008, "f_equal"},
+                                     {0x401010, "f_atmost"},
+                                     {0x401018, "f_class"},
+                                     {0x401020, "f_single"}});
+}
+
 // The AArch64 image's code, at 0x401000:
 //
 //   checkver: stp x29, x30, [sp, #-32]!; mov x29, sp; str d8, [sp, #16];
@@ -723,6 +756,18 @@ TEST(FastFloat, ReadsRISCVFloorAsTheFunctionsItIsMadeOf) {
 // format holds the integer only where its precision, or the double's
 // format and the integer's range together, say it does. Rounding down
 // otherwise converts some integers to another number than C does.
+// With registers of four bytes a comparison of doubles gives an integer of
+// four bytes, read as C's comparison as one of floats is. The
+// classification has no C operation and stays as the lifter wrote it.
+TEST(FastFloat, ReadsRISCVComparisonsOfDoublesWithRegistersOfFourBytes) {
+  const std::string Text = riscv32Text();
+  expectHas(functionText(Text, "f_less"), {"return fa0_0 < fa1_0;"});
+  expectHas(functionText(Text, "f_equal"), {"return fa0_0 == fa1_0;"});
+  expectHas(functionText(Text, "f_atmost"), {"return fa0_0 <= fa1_0;"});
+  expectHas(functionText(Text, "f_class"), {"__neverd_riscv_floating(0xe8, "});
+  expectHas(functionText(Text, "f_single"), {" : 0x7fc00000) < "});
+}
+
 TEST(FastFloat, ReadsARISCVConversionAsCOnlyWhereATestBoundsIt) {
   const std::string Text = riscvBoundText();
   const char *const Unbounded[] = {"f_unguarded", "f_outside", "f_other",

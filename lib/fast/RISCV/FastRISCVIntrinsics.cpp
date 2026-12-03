@@ -77,8 +77,12 @@ neverd::fast::touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
   });
 }
 
-IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,
-                                                  const IntrinsicUse &Use) {
+namespace {
+
+/// The reader, for registers of \p XLen bytes: the width of the forms'
+/// integers that the machine's registers hold.
+IntrinsicMeaning readFloating(ValueGraph &Values, const IntrinsicUse &Use,
+                              unsigned XLen) {
   IntrinsicMeaning Meaning;
   if (static_cast<Intrinsic>(Use.Which) != Intrinsic::RISCVFloating ||
       Use.FloatingTouched || Use.Operands.empty())
@@ -86,13 +90,6 @@ IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,
   const std::optional<uint64_t> Selector = Values.asConstant(Use.Operands[0]);
   if (!Selector)
     return Meaning;
-  // The form names the machine's own register width only through the
-  // sizes of its integer values, which the operands and output carry.
-  const unsigned XLen =
-      Use.OutputBytes == 8 || (Use.Operands.size() > 1 &&
-                               Values.node(Use.Operands[1]).Size == 8)
-          ? 8
-          : 4;
   const FPForm *Form = floatingForm(*Selector, XLen);
   if (!Form || Use.Operands.size() != Form->arity() + 1)
     return Meaning;
@@ -268,4 +265,16 @@ IntrinsicMeaning neverd::fast::readRISCVIntrinsic(ValueGraph &Values,
     return Meaning;
   }
   return Meaning;
+}
+
+} // namespace
+
+IntrinsicMeaning neverd::fast::readRISCV32Intrinsic(ValueGraph &Values,
+                                                    const IntrinsicUse &Use) {
+  return readFloating(Values, Use, 4);
+}
+
+IntrinsicMeaning neverd::fast::readRISCV64Intrinsic(ValueGraph &Values,
+                                                    const IntrinsicUse &Use) {
+  return readFloating(Values, Use, 8);
 }

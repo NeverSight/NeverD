@@ -468,8 +468,12 @@ IntrinsicMeaning readMIPSIntrinsic(ValueGraph &Values, const IntrinsicUse &Use);
 IntrinsicMeaning readMIPSIntrinsicNaN2008(ValueGraph &Values,
                                           const IntrinsicUse &Use);
 uint8_t touchesMIPSFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
-IntrinsicMeaning readRISCVIntrinsic(ValueGraph &Values,
-                                    const IntrinsicUse &Use);
+/// RISC-V's floating instructions, with integer registers of four bytes and
+/// of eight.
+IntrinsicMeaning readRISCV32Intrinsic(ValueGraph &Values,
+                                      const IntrinsicUse &Use);
+IntrinsicMeaning readRISCV64Intrinsic(ValueGraph &Values,
+                                      const IntrinsicUse &Use);
 uint8_t touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
 IntrinsicMeaning readX86Intrinsic(ValueGraph &Values, const IntrinsicUse &Use);
 /// x86's floating environments: MXCSR, SSE's, and x87's control word.
