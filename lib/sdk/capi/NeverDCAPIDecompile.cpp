@@ -978,22 +978,23 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
     return dupStr(std::string());
   auto *S = toSession(Sess);
 
-  if (S->PipeResult.EVM) {
-    auto Output = evm::emitC(*S->PipeResult.EVM);
+  if (S->PipeResult.EVM || S->PipeResult.SBF) {
+    // Both C views emit the same whole program, including when the caller
+    // selects another instruction. The pipeline owns its cached lifetime.
+    constexpr auto ProgramRoute = Session::SourceRoute::PlainC;
+    if (const char *Cached =
+            cachedSource(*S, S->Img.Entry, ProgramRoute, nullptr))
+      return Cached;
+    auto Output = S->PipeResult.EVM ? evm::emitC(*S->PipeResult.EVM)
+                                    : sbf::emitC(*S->PipeResult.SBF);
     if (!Output) {
       S->setError(llvm::toString(Output.takeError()));
       return dupStr(std::string());
     }
-    return dupStr(*Output);
-  }
-
-  if (S->PipeResult.SBF) {
-    auto Output = sbf::emitC(*S->PipeResult.SBF);
-    if (!Output) {
-      S->setError(llvm::toString(Output.takeError()));
-      return dupStr(std::string());
-    }
-    return dupStr(*Output);
+    if (Output->size() > kMaxCachedBytecodeSourceBytes)
+      return dupStr(*Output);
+    return keptSource(*S, S->Img.Entry, ProgramRoute, std::move(*Output),
+                      nullptr);
   }
 
   const bool PlainC = Route != Session::SourceRoute::HighC;

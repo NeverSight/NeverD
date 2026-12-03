@@ -142,6 +142,22 @@ TEST_F(EVMIntegrationTest, ExposesAllStagesAndBothSourceLanguages) {
             std::string::npos);
 }
 
+TEST_F(EVMIntegrationTest, BothCViewsFollowTheCurrentlyLoadedProgram) {
+  write("6001600055");
+  ASSERT_EQ(neverd_session_load(Session, Path.string().c_str()), 1);
+  const std::string First = takeString(neverd_decompile(Session, 0));
+  ASSERT_FALSE(First.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_EQ(takeString(neverd_decompile_image_view(Session, 2)), First);
+
+  write("6002600055");
+  ASSERT_EQ(neverd_session_load(Session, Path.string().c_str()), 1);
+  const std::string Second =
+      takeString(neverd_decompile_image_view(Session, 2));
+  ASSERT_FALSE(Second.empty()) << takeString(neverd_last_error(Session));
+  EXPECT_NE(First, Second);
+  EXPECT_EQ(takeString(neverd_decompile(Session, 0)), Second);
+}
+
 TEST_F(EVMIntegrationTest, OperandEnumsNamePushDataOfAtMost64Bits) {
   // PUSH2 0x0004; PUSH9 0x000000000000000004; STOP
   write("61000468000000000000000004"

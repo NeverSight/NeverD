@@ -140,6 +140,8 @@ inline constexpr unsigned kMaxSourcePatchEntryPadding = 1024;
 
 inline constexpr size_t kMaxFunctionLlvmModules = 8;
 inline constexpr size_t kMaxFunctionSources = 8;
+/// EVM and SBF emit an entire program for a single C view.
+inline constexpr size_t kMaxCachedBytecodeSourceBytes = 16u << 20;
 inline constexpr size_t kMaxSourceProjectionDiagnostics = 4096;
 inline constexpr size_t kMaxNativeSourceDependencyCalls = 1000000;
 inline constexpr size_t kMaxLLVMCommentSections = 6;

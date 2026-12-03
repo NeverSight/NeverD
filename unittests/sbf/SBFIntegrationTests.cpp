@@ -150,6 +150,12 @@ TEST_F(SBFIntegrationTest, ExposesAllStagesAndBothSourceLanguages) {
   const std::string C = takeString(neverd_decompile_all_ex(
       Session, Path.string().c_str(), NEVERD_OUTPUT_C, 0, 0));
   EXPECT_NE(C.find("neverd_sbf_program"), std::string::npos);
+  EXPECT_EQ(takeString(neverd_decompile(Session, neverd::sbf::kBytecodeStart)),
+            C);
+  EXPECT_EQ(takeString(neverd_decompile_image_view(
+                Session,
+                neverd::sbf::kBytecodeStart + neverd::sbf::kInstructionSize)),
+            C);
   const std::string Rust = takeString(neverd_decompile_all_ex(
       Session, Path.string().c_str(), NEVERD_OUTPUT_RUST, 0, 0));
   EXPECT_NE(Rust.find("pub fn neverd_sbf_program"), std::string::npos);
