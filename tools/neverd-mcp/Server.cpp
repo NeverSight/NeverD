@@ -432,9 +432,19 @@ Json Server::search(const Json &Arguments) {
     for (const auto &Item : Rest["items"])
       Found["items"].push_back(Item);
     Found["complete"] = member(Rest, "complete");
-    Found["next_address"] = member(Rest, "next_address");
+    // A building page can be empty. Resume from the last delivered match,
+    // while progress_address describes how far the decoder has searched.
+    if (!truthy(member(Rest, "building")) ||
+        member(Rest, "next_address").is_string())
+      Found["next_address"] = member(Rest, "next_address");
+    for (const char *Field :
+         {"building", "decoded_bytes", "progress_address", "undecoded_ranges"})
+      if (Rest.contains(Field))
+        Found[Field] = Rest.at(Field);
     if (member(Rest, "coverage") == "partial")
       Found["coverage"] = "partial";
+    if (truthy(member(Rest, "building")))
+      break;
   }
   if (!succeeded(Response) || member(Arguments, "kind") == "text" ||
       !member(member(Response, "payload"), "items").is_array())

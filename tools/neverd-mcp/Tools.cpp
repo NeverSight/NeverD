@@ -549,7 +549,9 @@ Ordered cfg(const Json &Payload, Ordered Out) {
 }
 
 Ordered search(const Json &Payload, Ordered Out, const std::string &Kind) {
-  copy(Payload, Out, {"complete", "next_address", "coverage"});
+  copy(Payload, Out,
+       {"complete", "next_address", "coverage", "building", "decoded_bytes",
+        "progress_address", "undecoded_ranges"});
   // A text match shows the text it is in; a code match, its function, and
   // for an immediate its instruction.
   const bool Text = Kind == "text", Immediate = Kind == "immediate";

@@ -857,6 +857,38 @@ MCP_TEST(ACancelledRequestIsNotAnswered) {
   require(Session.Queries == 1, "the cancelled call never ran");
 }
 
+MCP_TEST(ImmediateSearchKeepsTheLastHitWhileMoreCodeIsBeingScanned) {
+  FakeBackend Session;
+  Server Service(Session);
+  ready(Service);
+  Session.Replies.push_back(
+      {{"status", "ok"},
+       {"revision", "2"},
+       {"payload",
+        {{"complete", false},
+         {"next_address", "0x1000"},
+         {"items", Json::array({{{"address", "0x1000"}}})}}}});
+  Session.Response = {{"status", "ok"},
+                      {"revision", "2"},
+                      {"payload",
+                       {{"complete", false},
+                        {"building", true},
+                        {"next_address", nullptr},
+                        {"decoded_bytes", 256},
+                        {"progress_address", "0x1100"},
+                        {"items", Json::array()}}}};
+  const auto Result =
+      call(Service, "search",
+           {{"kind", "immediate"}, {"pattern", "42"}, {"limit", 2}});
+  const auto Page = Json::parse(text(Result));
+  require(Page.at("building") == true && Page.at("complete") == false &&
+              Page.at("next_address") == "0x1000" &&
+              Page.at("progress_address") == "0x1100" &&
+              Page.at("decoded_bytes") == 256 && Page.at("rows").size() == 1,
+          "an empty indexing step keeps the last match and publishes scan "
+          "progress");
+}
+
 MCP_TEST(SearchesNameTheCodeTheyFind) {
   FakeBackend Session;
   Server Service(Session);
@@ -901,6 +933,10 @@ MCP_TEST(SearchesNameTheCodeTheyFind) {
        {"payload",
         {{"complete", true},
          {"next_address", nullptr},
+         {"decoded_bytes", 4096},
+         {"undecoded_ranges", Json::array({{{"from", "0x3000"},
+                                            {"to", "0x3001"},
+                                            {"reason", "decode_failure"}}})},
          {"items", Json::array()}}}},
       {{"status", "ok"},
        {"revision", "4"},
@@ -921,12 +957,14 @@ MCP_TEST(SearchesNameTheCodeTheyFind) {
               Session.Calls[4].Revision == "4",
           "the steps and the page after them, then the function and "
           "instruction at that revision");
-  require(text(Result) ==
-              R"({"revision":"4","complete":true,"next_address":null,)"
-              R"("coverage":"partial",)"
-              R"("columns":["address","function","instruction"],)"
-              R"("rows":[["0x2bd7","main","mov edx, 0x40000000"]]})",
-          "an immediate shows its instruction: " + text(Result));
+  require(
+      text(Result) ==
+          R"({"revision":"4","complete":true,"next_address":null,)"
+          R"("coverage":"partial","building":false,"decoded_bytes":4096,)"
+          R"("undecoded_ranges":[{"from":"0x3000","reason":"decode_failure","to":"0x3001"}],)"
+          R"("columns":["address","function","instruction"],)"
+          R"("rows":[["0x2bd7","main","mov edx, 0x40000000"]]})",
+      "an immediate shows its instruction: " + text(Result));
   const Json Unbounded{{"kind", "bytes"}, {"pattern", "90"}, {"limit", 513}};
   require(rpcError(Service,
                    request("tools/call", {{"name", "search"},
