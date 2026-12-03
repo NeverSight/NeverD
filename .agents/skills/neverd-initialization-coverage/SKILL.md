@@ -106,6 +106,8 @@ Run the direct-read cases in `NeverDSafetyTests` and the native scan adapter tes
 
 When SDK loading dominates a macOS scan, group the signed library's `dyld_info -fixups` entries by source table. A catalog for another target can contribute launch work even when the scanner never queries it. For a change to its storage, compare its decoded rows, including absent and empty strings, and time its first real query as well as the full scan. [SDK load measurements](../../../tools/neverd-bench/sigprof/README.md#isolate-first-sdk-load-on-macos)
 
+For a copied macOS runtime, stage the CLI beside its matching SDK. Use a separate launch with `DYLD_PRINT_LIBRARIES=1` to verify the actual SDK path. Two SDKs can emit identical JSON. Time the ordinary launch with loader tracing disabled. If a baseline needs `DYLD_LIBRARY_PATH` to select its copy, record that setting and measure both versions in the original build layout with a clean loader environment as a control. [Relocated scan test](../../../tools/neverd/tests/macos_relocated_scan.py)
+
 When a real scan spends time screening internal callees for returns, count range decodes per callee. Replay the observed call order with a fresh proof index and compare every answer. Check the full CLI P95 on the same inputs, including a leaf with no internal calls.
 
 For PowerPC and RISC-V call discovery, compare decode success, instruction length, address and bytes with disassembly text and operand detail enabled and disabled. Include truncated prefixes, both PowerPC byte orders and compressed RISC-V. Check the native call targets and the full scan report on the linked programs. [ELF integer target tests](../../../unittests/lift/ELFIntegerTargetTests.cpp)

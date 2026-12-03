@@ -118,6 +118,13 @@ add_neverd_tool(neverd
 )
 neverd_stage_json_notice(neverd)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  # The CLI and SDK ship together in bin. A relocated CLI should load its
+  # sibling before searching CMake's original build directories.
+  set_property(TARGET neverd APPEND PROPERTY BUILD_RPATH "@loader_path")
+  set_property(TARGET neverd APPEND PROPERTY INSTALL_RPATH "@loader_path")
+endif()
+
 # Symbol downloads go through the system's HTTP client: WinHTTP on Windows,
 # and elsewhere libcurl, loaded only when a download is asked for.
 if(WIN32)
@@ -178,6 +185,13 @@ endif()
 if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_SKIP_RPATH AND NOT CMAKE_SKIP_BUILD_RPATH)
+      add_test(NAME NeverDRelocatedScanCLI
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_relocated_scan.py"
+                "$<TARGET_FILE:neverd>" "$<TARGET_FILE:neverd_shared>"
+                "${PROJECT_SOURCE_DIR}/unittests/safety/fixtures/elf-profiles/binaries/ownership/mips64n32-free-null")
+      set_tests_properties(NeverDRelocatedScanCLI PROPERTIES TIMEOUT 120 LABELS "CLI;Safety")
+    endif()
     set(_neverd_sections_worker)
     if(TARGET neverd-worker OR NEVERD_BUILD_WORKER OR NEVERD_BUILD_GUI)
       set(_neverd_sections_worker "$<TARGET_FILE:neverd-worker>")
