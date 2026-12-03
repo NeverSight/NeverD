@@ -1,7 +1,7 @@
-name: MIPS retained r25 native command cost
+name: MIPS compiler and linker version timing
 on:
   push:
-    branches: [codex/mips-r25-native-command-cost]
+    branches: [codex/mips-retained-cost-attribution]
     paths:
       - .github/scripts/mips-r25-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
@@ -90,8 +90,8 @@ jobs:
           python scripts/build.py build-check --config Release --parallel 4 --target neverd
       - name: Build both stock LLDs using their own SDKs
         run: python -B .github/scripts/mips-r25-command-cost/stock_lld.py
-      - name: Measure complete section and inplace updates
-        run: python -B .github/scripts/mips-r25-command-cost/measure.py
+      - name: Measure matched and crossed compiler and linker versions
+        run: python -B .github/scripts/mips-r25-command-cost/attribute.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cost-${{ runner.os }}
@@ -116,7 +116,7 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y qemu-user python3-pyelftools
-          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/measure.py --execute artifacts
+          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/attribute.py --execute artifacts
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: original-and-updated-runtime
