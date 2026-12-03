@@ -312,10 +312,23 @@ void MemoryProjection::commitProjection(GuestArchitecture Architecture,
   ProjectedRoots[Architecture] = Root;
   ProjectedUserMode = UserMode;
   ProjectedVariant = Variant;
-  // A watch overlay changes translation permissions, not RAM ownership. Keep
-  // the existing pins instead of copying every mapping on each private stop.
-  if (ProjectedSpace.lock() != Space || Generation != mappingGeneration())
-    ProjectedPages = mappings();
+  if (ProjectedSpace.lock() != Space || Generation != mappingGeneration()) {
+    std::vector<std::shared_ptr<const void>> Owners;
+    // Adjacent pages often borrow the same allocation. Keep a reference for
+    // each run of shared ownership, including caller-provided aliasing leases.
+    auto Pin = [&](const auto &Owner) {
+      if (Owners.empty() || Owners.back().owner_before(Owner) ||
+          Owner.owner_before(Owners.back()))
+        Owners.emplace_back(Owner);
+    };
+    for (const auto &[Address, Page] : mappings()) {
+      if (Page.IO)
+        Pin(Page.IO);
+      else
+        Pin(Page.Region);
+    }
+    ProjectedOwners = std::move(Owners);
+  }
   Generation = mappingGeneration();
   ProjectedSpace = Space;
 }

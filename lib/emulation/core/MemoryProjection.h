@@ -13,7 +13,9 @@
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <array>
+#include <memory>
 #include <optional>
+#include <vector>
 
 namespace neverd::emulation {
 struct MemoryRegistration {
@@ -193,8 +195,8 @@ private:
   std::map<GuestArchitecture, uint64_t> ProjectedRoots;
   std::optional<GuestArchitecture> ProjectedArchitecture;
   std::weak_ptr<AddressSpace> ProjectedSpace;
-  // Keep old allocations pinned until the transport retires the old mapping.
-  std::map<uint64_t, Page> ProjectedPages;
+  // Retain the RAM and device owners used by the last committed projection.
+  std::vector<std::shared_ptr<const void>> ProjectedOwners;
   RAMWriteTracking WriteTracking = RAMWriteTracking::Opaque;
   bool ParallelEnabled = false, ParallelRunning = false;
   bool InstructionActive = false;

@@ -19463,6 +19463,10 @@ User page-table projections encode x64 U/S at every paging level and ARM64 AP,
 UXN/PXN at the leaf. A user marker without RWX leaves the leaf inaccessible.
 Private monitor pages remain supervisor-only. Each projection records its
 privilege mode as well as address-space identity and mapping generation.
+Each CPU retains the RAM allocations and device descriptors of its last
+committed page tables until it publishes a replacement. Adjacent pages with
+the same shared owner need one reference. Separate caller leases for the same
+allocation retain their own lifetimes.
 
 Checked Unicorn user execution maps physical RAM and walks the same page-table
 images as the native adapters. Its x64 bootstrap executes a private SYSRET once

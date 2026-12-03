@@ -12,6 +12,8 @@
 
 #include "llvm/Support/Endian.h"
 
+#include <memory>
+
 namespace neverd::emulation {
 namespace {
 #define NEVERD_MEMORY_TEST_VALUE(Name, Value) constexpr uint64_t Name = Value;
@@ -227,6 +229,44 @@ TEST(ProjectionCache, AddressSpaceIdentityMattersWithMatchingGenerations) {
   llvm::cantFail(Memory->bind(First, x64::canonicalRange));
   EXPECT_NE(llvm::cantFail(buildX64PageTables(*Memory)), SecondRoot);
 }
+TEST(ProjectionCache, EachProcessorPinsRetiredRAMAndDeviceOwnersUntilRefresh) {
+  auto Memory = llvm::cantFail(MemoryProjection::create(Limit));
+  auto Space = Memory->addressSpace();
+  auto Peer = llvm::cantFail(MemoryProjection::create(Space));
+  auto Region = llvm::cantFail(Space->physicalMemory()->allocate(2 * PageSize));
+  // Independent caller leases can expose the same RAM allocation.
+  auto MapLease = [&](uint64_t Address) -> std::weak_ptr<void> {
+    auto Lease = std::make_shared<std::shared_ptr<MemoryRegion>>(Region);
+    llvm::cantFail(Space->mapRegion(Address, {Lease, Region.get()}, 0,
+                                    2 * PageSize, Read));
+    return Lease;
+  };
+  auto First = MapLease(Code);
+  auto Second = MapLease(Code + 2 * PageSize);
+  Region.reset();
+  GuestMMIOCallbacks IO;
+  IO.Validate = [](uint64_t, uint64_t, bool) { return llvm::Error::success(); };
+  IO.Read = [](uint64_t, unsigned) -> llvm::Expected<uint64_t> { return 0; };
+  IO.Write = [](uint64_t, unsigned, uint64_t) {
+    return llvm::Error::success();
+  };
+  llvm::cantFail(Space->mapMMIO(Data, 2 * PageSize, std::move(IO)));
+  std::weak_ptr<void> Device = Memory->devices().at(Data);
+
+  llvm::cantFail(buildX64PageTables(*Memory));
+  llvm::cantFail(buildAArch64PageTables(*Peer));
+  llvm::cantFail(Space->unmap(Code, 4 * PageSize));
+  llvm::cantFail(Space->unmapMMIO(Data, 2 * PageSize));
+  llvm::cantFail(buildX64PageTables(*Memory));
+  EXPECT_FALSE(First.expired());
+  EXPECT_FALSE(Second.expired());
+  EXPECT_FALSE(Device.expired());
+  llvm::cantFail(buildAArch64PageTables(*Peer));
+  EXPECT_TRUE(First.expired());
+  EXPECT_TRUE(Second.expired());
+  EXPECT_TRUE(Device.expired());
+  EXPECT_EQ(Space->physicalMemory()->allocatedBytes(), 0u);
+}
 TEST(ProjectionCache, FailedReplacementCannotRevalidatePartiallyWrittenTables) {
   for (auto FirstISA : {GuestArchitecture::X64, GuestArchitecture::AArch64}) {
     SCOPED_TRACE(unsigned(FirstISA));
@@ -234,8 +274,11 @@ TEST(ProjectionCache, FailedReplacementCannotRevalidatePartiallyWrittenTables) {
     auto Healthy = llvm::cantFail(AddressSpace::create(RAM, Limit));
     auto Sparse =
         llvm::cantFail(AddressSpace::create(RAM, (SparsePages + 1) * PageSize));
+    auto OldPage = llvm::cantFail(RAM->allocate(PageSize));
+    std::weak_ptr<MemoryRegion> OldPin = OldPage;
+    llvm::cantFail(Healthy->mapRegion(Code, std::move(OldPage), 0, PageSize,
+                                      Read | Execute));
     auto Page = llvm::cantFail(RAM->allocate(PageSize));
-    llvm::cantFail(Healthy->mapRegion(Code, Page, 0, PageSize, Read | Execute));
     for (uint64_t N = 1; N <= SparsePages; ++N)
       llvm::cantFail(
           Sparse->mapRegion(N * SparseStride, Page, 0, PageSize, Read | Write));
@@ -248,14 +291,18 @@ TEST(ProjectionCache, FailedReplacementCannotRevalidatePartiallyWrittenTables) {
     };
     llvm::cantFail(Build(FirstISA));
     llvm::cantFail(Memory->bind(Sparse, x64::canonicalRange));
+    llvm::cantFail(Healthy->unmap(Code, PageSize));
+    llvm::cantFail(Healthy->mapRegion(Code, Page, 0, PageSize, Read | Execute));
     const auto NextISA = FirstISA == GuestArchitecture::X64
                              ? GuestArchitecture::AArch64
                              : GuestArchitecture::X64;
     EXPECT_EQ(llvm::toString(Build(NextISA)), diagnostic::PageTables);
+    EXPECT_FALSE(OldPin.expired());
     llvm::cantFail(Memory->bind(Healthy, x64::canonicalRange));
     EXPECT_TRUE(Memory->needsProjection(FirstISA));
     llvm::cantFail(Build(FirstISA));
     EXPECT_FALSE(Memory->needsProjection(FirstISA));
+    EXPECT_TRUE(OldPin.expired());
     if (FirstISA == GuestArchitecture::AArch64)
       EXPECT_EQ(
           llvm::support::endian::read32le(Memory->data() + aarch64::VectorGPA),
