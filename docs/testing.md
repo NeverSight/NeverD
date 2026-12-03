@@ -16168,7 +16168,14 @@ a word a 32-bit addition makes, and of a masked byte's low word widened
 with its sign; and o32 FPXX code read as FR=1, where a function that names
 an odd-numbered floating register is left out, as all floating code is
 without a floating ABI or where the image uses the odd single-precision
-registers. `FastX86Tests.cpp` also covers code of 32-bit x86 that returns values of two
+registers; and floating instructions read as C's operations where they mean
+the same: an addition, a multiply-add of Release 2 with its product rounded
+first, a conversion to a word toward zero, one to a long to the nearest
+even, and one from a word, while an addition of a function that reads FCSR,
+a negation of Release 2 and a comparison stay intrinsics, and a branch on
+the comparison reads only the condition codes; and Release 6's fused
+multiply-adds, beside its comparisons, which take the integer formats and
+stay intrinsics. `FastX86Tests.cpp` also covers code of 32-bit x86 that returns values of two
 registers: a callee whose result a caller keeps whole, given by the call as
 one value and returned as wide as it is, one whose halves a caller passes on
 as the two words another function takes, and callees that set edx to what

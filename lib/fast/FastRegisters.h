@@ -448,6 +448,8 @@ bool matchRISCVJumpTable(const ValueGraph &Values, unsigned AddressBytes,
                          Value Destination, JumpTableShape &Shape);
 IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
+IntrinsicMeaning readMIPSIntrinsic(ValueGraph &Values, const IntrinsicUse &Use);
+uint8_t touchesMIPSFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);
 IntrinsicMeaning readRISCVIntrinsic(ValueGraph &Values,
                                     const IntrinsicUse &Use);
 uint8_t touchesRISCVFloatingEnvironment(llvm::ArrayRef<LowOp> Ops);

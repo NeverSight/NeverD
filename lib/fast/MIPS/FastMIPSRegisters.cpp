@@ -37,6 +37,8 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   Model.Ranges.push_back({mipsreg::VectorBase, mipsreg::w(mipsreg::VectorCount),
                           static_cast<uint32_t>(IntegerEnd / Width), 8});
   Model.MatchJumpTable = matchMIPSJumpTable;
+  Model.ReadIntrinsic = readMIPSIntrinsic;
+  Model.TouchesFloatingEnvironment = touchesMIPSFloatingEnvironment;
   // With registers of four bytes an argument of 64 bits is two of them
   // and starts at an even one, named or not.
   Model.PadsArgumentPairs = Width == 4;

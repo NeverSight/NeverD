@@ -380,10 +380,9 @@ TEST(FastMIPS, ReadsFPXXCodeAsItsEvenRegistersMeanUnderEitherMode) {
   const std::string Text = decompileFPXX(5);
   EXPECT_NE(Text.find("2 functions, 1 left out"), std::string::npos) << Text;
   const std::string Twice = functionText(Text, "twice");
-  EXPECT_NE(Twice.find("uint64_t u1 = *(uint64_t *)a0;"), std::string::npos)
+  EXPECT_NE(Twice.find("double u1 = *(double *)a0;"), std::string::npos)
       << Text;
-  EXPECT_NE(Twice.find("__neverd_mips_fp_add_d(u1, u1)"), std::string::npos)
-      << Text;
+  EXPECT_NE(Twice.find("return u1 + u1;"), std::string::npos) << Text;
   EXPECT_NE(Text.find("// odd at 0x401010 is left out: unlifted instruction "
                       "at 0x401010: lwc1"),
             std::string::npos)
@@ -397,4 +396,127 @@ TEST(FastMIPS, ReadsFPXXCodeAsItsEvenRegistersMeanUnderEitherMode) {
   const std::string OddSingles = decompileFPXX(5, true);
   EXPECT_NE(OddSingles.find("2 functions, 2 left out"), std::string::npos)
       << OddSingles;
+}
+
+// n64 floating code at 0x401000, little-endian, of Release 2:
+//
+//   sum:     ldc1 $f0, 0($a0); ldc1 $f2, 8($a0); add.d $f0, $f0, $f2
+//   fused:   madd.d $f0, $f12, $f13, $f14
+//   whole:   trunc.w.d $f0, $f12; mfc1 $v0, $f0
+//   rounded: round.l.d $f0, $f12; dmfc1 $v0, $f0
+//   widened: mtc1 $a0, $f0; cvt.d.w $f0, $f0
+//   sensed:  cfc1 $v0, $31; add.d $f0, $f12, $f13
+//   negated: neg.d $f0, $f12
+//   branchy: c.lt.d $f12, $f13; bc1t 1f; mov.d $f0, $f12;
+//            add.d $f0, $f12, $f13; 1:
+//
+// each then jr $ra; nop.
+constexpr uint8_t FloatingCode[] = {
+    0x00, 0x00, 0x80, 0xd4, 0x08, 0x00, 0x82, 0xd4, 0x00, 0x00, 0x22, 0x46,
+    0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x21, 0x68, 0x8e, 0x4d,
+    0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x60, 0x20, 0x46,
+    0x00, 0x00, 0x02, 0x44, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x60, 0x20, 0x46, 0x00, 0x00, 0x22, 0x44, 0x08, 0x00, 0xe0, 0x03,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x84, 0x44, 0x21, 0x00, 0x80, 0x46,
+    0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x42, 0x44,
+    0x00, 0x60, 0x2d, 0x46, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x07, 0x60, 0x20, 0x46, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x3c, 0x60, 0x2d, 0x46, 0x02, 0x00, 0x01, 0x45, 0x06, 0x60, 0x20, 0x46,
+    0x00, 0x60, 0x2d, 0x46, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+};
+
+std::string decompileFloating() {
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS64EL;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.MIPS.emplace();
+  Image.MIPS->HasABIFlags = true;
+  Image.MIPS->FPABI = 1;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(FloatingCode), std::end(FloatingCode));
+  return fasttest::decompile(Image, {{0x401000, "sum"},
+                                     {0x401014, "fused"},
+                                     {0x401020, "whole"},
+                                     {0x401030, "rounded"},
+                                     {0x401040, "widened"},
+                                     {0x401050, "sensed"},
+                                     {0x401060, "negated"},
+                                     {0x40106c, "branchy"}});
+}
+
+TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
+  const std::string Text = decompileFloating();
+  EXPECT_NE(Text.find("8 functions, 0 left out"), std::string::npos) << Text;
+  const auto Has = [&](const char *Function, const char *Line) {
+    EXPECT_NE(functionText(Text, Function).find(Line), std::string::npos)
+        << Function << " lacks " << Line << "\n"
+        << Text;
+  };
+  Has("sum", "return *(double *)a0 + *(double *)(a0 + 8);");
+  // The product rounded before the sum.
+  Has("fused", "return w13_0 * w14_0 + w12_0;");
+  Has("whole", "return (int32_t)w12_0;");
+  Has("rounded", "return (int64_t)__builtin_roundeven(w12_0);");
+  Has("widened", "return (double)(int32_t)a0;");
+  // A function that reads FCSR sees the flags its floating instructions
+  // raise, in their order.
+  Has("sensed", "__neverd_mips_fp_add_d(w12_0, w13_0);");
+  // Negation before Release 6 signals on a NaN, as C's never does.
+  Has("negated", "__neverd_mips_fp_neg_d(w12_0)");
+  // A branch on a comparison reads only the condition codes.
+  Has("branchy", "__neverd_mips_fp_c_lt_d(0, w12_0, w13_0);");
+  Has("branchy", "return __builtin_bit_cast(double, w12_0) + "
+                 "__builtin_bit_cast(double, w13_0);");
+}
+
+// n64 floating code of Release 6 at 0x401000, little-endian:
+//
+//   fused6:    mov.d $f0, $f14; maddf.d $f0, $f12, $f13
+//   lessened6: mov.d $f0, $f14; msubf.d $f0, $f12, $f13
+//   ordered6:  cmp.lt.d $f0, $f12, $f13
+//
+// each then jr $ra; nop.
+constexpr uint8_t Release6FloatingCode[] = {
+    0x06, 0x70, 0x20, 0x46, 0x18, 0x60, 0x2d, 0x46, 0x09, 0x00, 0xe0,
+    0x03, 0x00, 0x00, 0x00, 0x00, 0x06, 0x70, 0x20, 0x46, 0x19, 0x60,
+    0x2d, 0x46, 0x09, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x04,
+    0x60, 0xad, 0x46, 0x09, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+};
+
+TEST(FastMIPS, ReadsRelease6MultiplyAddsFusedAndKeepsItsComparisons) {
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS64EL;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.MIPS.emplace();
+  Image.MIPS->HasABIFlags = true;
+  Image.MIPS->FPABI = 1;
+  Image.MIPS->ISARevision = 6;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Release6FloatingCode),
+                     std::end(Release6FloatingCode));
+  const std::string Text = fasttest::decompile(
+      Image,
+      {{0x401000, "fused6"}, {0x401010, "lessened6"}, {0x401020, "ordered6"}});
+  EXPECT_NE(Text.find("3 functions, 0 left out"), std::string::npos) << Text;
+  EXPECT_NE(functionText(Text, "fused6")
+                .find("return __builtin_fma(w12_0, w13_0, w14_0);"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "lessened6")
+                .find("return __builtin_fma(-w12_0, w13_0, w14_0);"),
+            std::string::npos)
+      << Text;
+  // Release 6's comparisons take the integer formats.
+  EXPECT_NE(functionText(Text, "ordered6")
+                .find("__neverd_mips_fp_cmp_lt_d(w12_0, w13_0)"),
+            std::string::npos)
+      << Text;
 }

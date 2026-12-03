@@ -15474,7 +15474,7 @@ widths and floating formats. `lib/fast` owns everything after LowIR, and
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64 and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics` | Each block read once into values, statements and the registers it leaves changed. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics` | Each block read once into values, statements and the registers it leaves changed. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables` | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -15502,7 +15502,16 @@ heading; on RISC-V each scalar floating instruction that C's operation means
 the same as, from the form and rounding field its intrinsic carries:
 arithmetic that rounds as C's environment does, a conversion that is exact
 in any mode, one to an integer that rounds toward zero or to an integral
-value first, and a comparison; on x86 each scalar SSE instruction whose
+value first, and a comparison; on MIPS each scalar floating instruction of
+COP1 and COP1X that C's operation means the same as: arithmetic and the
+square root, which round in FCSR's mode as C's do in their environment's,
+conversions between the formats and from an integer, one to an integer that
+rounds toward zero or to an integral value first, and the multiply-adds
+that do not negate, Release 6's fused and the earlier ones with the product
+rounded before the sum, while the absolute value, negation and the
+multiply-adds that negate stay intrinsics before Release 6, where they are
+arithmetic unless FCSR's ABS2008 is set and signal on a NaN; on x86 each
+scalar SSE instruction whose
 intrinsic carries its whole effect, its operands and MXCSR in and its
 number below the MXCSR it leaves: arithmetic, square root, the minimum and
 maximum as the choice x86 makes, conversions between integers and formats,
@@ -15512,7 +15521,8 @@ the outcomes it holds for. Such an instruction's MXCSR is a value of its
 own that it gives back unchanged, and the write of it is nothing. A function
 that reads or sets the floating environment keeps all of them as
 intrinsics, since it sees the flags they raise in their order: on RISC-V by
-`fflags`, `frm` or `fcsr`, on x86 by `LDMXCSR`, `STMXCSR`, a save or restore
+`fflags`, `frm` or `fcsr`, on MIPS by `CFC1` or `CTC1` of anything but the
+condition codes a branch reads, on x86 by `LDMXCSR`, `STMXCSR`, a save or restore
 of the whole floating state, or a read or write of MXCSR outside such an
 instruction. x87's environment is apart: a function that leaves it alone
 starts with x87's control word as C's environment has it, `0x037F`, its
