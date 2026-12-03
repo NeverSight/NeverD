@@ -2074,13 +2074,18 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       ++Cache.ReusedCompletions;
       return Result;
     }
-  // A wide field of a free word has no opaque descendants to recover.
-  // Read its disjoint, doubled or signed difference directly before building
-  // corner and polynomial tables for the two copies of the same shift.
-  // Unbounded requests still refine the factored reading through the walk.
+  // A reduced sum of literal fields over a free word has no opaque
+  // descendants to recover. Unbounded requests still refine the reading.
+  SymRef Carrier;
+  const auto Balanced =
+      Ctx.op(E) == SymOp::Add
+          ? foldBalancedMaskSum(Ctx, E, Budget, Opts.MaxTableBytes, &Carrier)
+          : E;
   if (Ctx.width(E) > 64 && !Budget.unlimited() && Ctx.op(E) == SymOp::Add) {
-    const auto Factored =
-        factorShiftedMaskDifference(Ctx, E, Budget, Opts.MaxTableBytes, true);
+    const auto Factored = Carrier && Ctx.isVar(Carrier)
+                              ? Balanced
+                              : factorShiftedMaskDifference(
+                                    Ctx, E, Budget, Opts.MaxTableBytes, true);
     if (Factored != E && agreeOnSamples(Ctx, E, Factored, Opts.VerifySamples)) {
       Result.Expr = Factored;
       Result.SizeAfter = readingCost(Ctx, Factored);
@@ -2094,21 +2099,20 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       return Result;
     }
   }
-  // Recognize a full-word Boolean choice before its opaque predicate can
-  // consume the shared deep-walk allowance. Keep simplifying its descendants
-  // through the existing path without losing the completed root derivation.
+  // Recover a word choice or balanced mask sum before opaque descendants
+  // spend the allowance. The retained expressions still get the normal walk.
   size_t ControlStorage = Opts.MaxTableBytes;
-  const auto Choice =
+  const auto Folded =
       Ctx.op(E) == SymOp::Or || Ctx.op(E) == SymOp::Xor
           ? foldConditionalControls(Ctx, E, Budget, ControlStorage)
-          : E;
-  if (Choice != E) {
+          : Balanced;
+  if (Folded != E) {
     auto Inner = Opts;
     Inner.MaxWork = Budget.unlimited()
                         ? Opts.MaxWork
                         : Opts.MaxWork - (Budget.used() - WorkStart);
     Inner.MaxTableBytes = ControlStorage;
-    const auto Finished = run(Ctx, Choice, Inner, Cache, Budget);
+    const auto Finished = run(Ctx, Folded, Inner, Cache, Budget);
     Result.Expr = Finished.Expr;
     Result.SizeAfter = readingCost(Ctx, Result.Expr);
     Result.Changed = Result.Expr != E;
@@ -2120,7 +2124,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     Result.Work = Budget.used() - WorkStart;
     const bool Verified =
         agreeOnSamples(Ctx, E, Result.Expr, Opts.VerifySamples);
-    assert(Verified && "word choice disagreed with its source");
+    assert(Verified && "word derivation disagreed with its source");
     if (!Verified)
       return MBAResult{.Expr = E,
                        .SizeBefore = Result.SizeBefore,

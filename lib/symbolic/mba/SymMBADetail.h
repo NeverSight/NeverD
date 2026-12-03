@@ -560,6 +560,10 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             SymRef Carrier, WorkBudget &Budget,
                             size_t MaxBytes = MBAOptions{}.MaxTableBytes);
 
+/// Combine signed per-bit weights and identify the shared word on success.
+SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
+                           size_t MaxBytes, SymRef *ProvedCarrier = nullptr);
+
 /// Move a common logical shift outside a difference of two literal masks.
 /// Require a free source word when the caller will finish at this reading.
 SymRef factorShiftedMaskDifference(SymContext &Ctx, SymRef E,

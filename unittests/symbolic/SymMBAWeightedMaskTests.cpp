@@ -661,3 +661,110 @@ TEST(SymMBAWeightedMask, ShiftedDifferenceRequiresIdenticalWordsAndSafeRanges) {
               Input);
   }
 }
+
+TEST(SymMBAWeightedMask, BalancedFieldDigitsPreserveEveryCarrierBit) {
+  SymContext C;
+  auto X = C.mkVar("x", 8), Y = C.mkVar("y", 8);
+  auto field = [&](unsigned Scale, unsigned Mask, SymRef Word) {
+    return C.mkMul(C.mkConst(8, Scale), C.mkAnd(Word, C.mkConst(8, Mask)));
+  };
+  constexpr unsigned A = 0xb6, B = 0x6b;
+  for (unsigned K : {1u, 3u, 4u, 128u, 253u}) {
+    for (unsigned L : {K, 2 * K}) {
+      for (unsigned Mask = 0; Mask != 256; ++Mask) {
+        const auto Input =
+            C.mkSub(C.mkAdd(field(K, A, X), field(K, B, X)), field(L, Mask, X));
+        detail::WorkBudget Budget(256);
+        const auto Out = detail::foldBalancedMaskSum(C, Input, Budget, 4096);
+        // The grammar is affine in the eight independent carrier bits.
+        // Check its offset and every coefficient against unsigned arithmetic.
+        for (unsigned Word : {0u, 1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u, 255u})
+          ASSERT_EQ(C.evalU64(Out, {Word}),
+                    (K * ((Word & A) + (Word & B)) - L * (Word & Mask)) & 255)
+              << K << " " << L << " " << Mask;
+      }
+    }
+  }
+  auto Input =
+      C.mkSub(C.mkAdd(field(3, A, X), field(3, B, X)), field(6, A & B, X));
+  auto Reference = field(3, A ^ B, X);
+  detail::WorkBudget Full(256), Tiny(1), NoStorage(256), Foreign(256);
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, Input, Full, 4096), Reference);
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, Input, Tiny, 4096), Input);
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, Input, NoStorage, 0), Input);
+  // Removing one common bit from the subtrahend leaves two unit fields
+  // that overlap at that bit. Their sum needs no explicit multiplication.
+  const auto Common = A & B;
+  const auto Bit = Common & -Common;
+  const auto Overlap = C.mkSub(C.mkAdd(field(1, A, X), field(1, B, X)),
+                               field(2, Common ^ Bit, X));
+  detail::WorkBudget Enough(256);
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, Overlap, Enough, 4096),
+            C.mkAdd(field(1, (A ^ B) | Bit, X), field(1, Bit, X)));
+  auto ScaledWord = C.mkMul(C.mkConst(8, 2), X);
+  auto ShiftInside = C.mkSub(C.mkAdd(field(1, A, X), field(1, B, X)),
+                             field(1, ((A & B) << 1) | 1, ScaledWord));
+  detail::WorkBudget ShiftBudget(256), WrongBudget(256);
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, ShiftInside, ShiftBudget, 4096),
+            field(1, A ^ B, X));
+  auto WrongMultiplier =
+      C.mkSub(C.mkAdd(field(1, A, X), field(1, B, X)),
+              field(1, (A & B) << 1, C.mkMul(C.mkConst(8, 3), X)));
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, WrongMultiplier, WrongBudget, 4096),
+            WrongMultiplier);
+  auto Other =
+      C.mkSub(C.mkAdd(field(3, A, X), field(3, B, Y)), field(6, A & B, X));
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, Other, Foreign, 4096), Other);
+}
+
+TEST(SymMBAWeightedMask, ShiftInsideTheMaskChecksAllMultiplierLimbs) {
+  constexpr unsigned Width = 65;
+  SymContext C;
+  const auto X = C.mkVar("x", Width);
+  const auto Boundary = llvm::APInt::getOneBitSet(Width, 63);
+  const auto A = Boundary | 5, B = Boundary | 17;
+  const auto Sum = C.mkAdd(C.mkAnd(X, C.mkConst(A)), C.mkAnd(X, C.mkConst(B)));
+  const auto Mask = C.mkConst(((A & B) << 1) | 1);
+  const auto Twice = llvm::APInt(Width, 2);
+  auto subtractField = [&](const llvm::APInt &Factor) {
+    return C.mkSub(Sum, C.mkAnd(C.mkMul(C.mkConst(Factor), X), Mask));
+  };
+  const auto Good = subtractField(Twice);
+  const auto Bad = subtractField(Twice | llvm::APInt::getOneBitSet(Width, 64));
+  detail::WorkBudget Exact(100), Foreign(100);
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, Good, Exact, 4096),
+            C.mkAnd(X, C.mkConst(A ^ B)));
+  EXPECT_EQ(detail::foldBalancedMaskSum(C, Bad, Foreign, 4096), Bad);
+  const auto Witness = llvm::APInt(Width, 1);
+  EXPECT_NE(C.eval(Good, {Witness}), C.eval(Bad, {Witness}));
+}
+
+TEST(SymMBAWeightedMask, AlternatingMasksFinishBelowTheirBoundedAllowance) {
+  std::mt19937_64 Random(610139);
+  for (unsigned Width : {65u, 129u, 513u, 4097u, 65536u}) {
+    SCOPED_TRACE(Width);
+    SymContext C;
+    auto X = C.mkVar("x", Width);
+    auto A = randomWord(Width, Random), B = randomWord(Width, Random);
+    auto field = [&](unsigned K, const llvm::APInt &Mask) {
+      return C.mkMul(C.mkConst(Width, K), C.mkAnd(X, C.mkConst(Mask)));
+    };
+    auto Shared = A & B;
+    // An even scale cannot see this change at the non-native top boundary.
+    Shared.flipBit(Width - 1);
+    auto Input = C.mkSub(C.mkAdd(field(4, A), field(4, B)), field(8, Shared));
+    auto Ref = field(4, (A ^ B) & llvm::APInt::getLowBitsSet(Width, Width - 2));
+    MBAOptions Opts;
+    Opts.MaxWork = 10000;
+    auto Out = simplifyMBADeep(C, Input, Opts);
+    EXPECT_EQ(Out.Expr, Ref);
+    EXPECT_LT(Out.Work, Opts.MaxWork);
+    EXPECT_EQ(Out.Evidence, MBAEvidence::Derivation);
+    Shared.flipBit(Width / 2);
+    Input = C.mkSub(C.mkAdd(field(4, A), field(4, B)), field(8, Shared));
+    Out = simplifyMBADeep(C, Input, Opts);
+    const auto Witness = llvm::APInt::getOneBitSet(Width, Width / 2);
+    EXPECT_NE(C.eval(Out.Expr, {Witness}), C.eval(Ref, {Witness}));
+    EXPECT_EQ(C.eval(Out.Expr, {Witness}), C.eval(Input, {Witness}));
+  }
+}
