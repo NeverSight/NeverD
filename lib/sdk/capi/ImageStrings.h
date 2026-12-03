@@ -18,6 +18,7 @@
 #include "neverd/Common.h"
 #include "neverd/support/StringScan.h"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -59,6 +60,10 @@ std::string parseStringOptions(const char *Json, strings::ScanOptions &Options);
 /// image's symbols name wherever they lie and however short they are.
 const std::vector<ImageString> &
 imageStrings(Session &S, const strings::ScanOptions &Options);
+
+/// Navigation evidence from consecutive pointer-sized fields in initialized
+/// data. These candidates do not establish a relocation or a control edge.
+const std::map<va_t, va_t> &candidateTablePointers(Session &S);
 
 /// The string of \p Strings holding \p Address, if one does.
 const ImageString *stringHolding(const std::vector<ImageString> &Strings,

@@ -150,8 +150,9 @@ std::vector<Tool> catalog() {
            "Read imported symbols by module; filter matches name or module.",
            page({{"filter", Filter}})),
       tool("find_string_references", "string_references",
-           "Find the instructions, and their functions, that use strings "
-           "matching filter (text, function or address).",
+           "Find instructions and data slots referring to matching strings. "
+           "candidate_offset marks inferred pointer-table entries. Filter by "
+           "text, function or address.",
            page({{"filter", Filter}})),
       tool("find_call_paths", "call_paths",
            "Call paths from one function or import to another (name or 0x "

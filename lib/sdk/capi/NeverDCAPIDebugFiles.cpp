@@ -196,7 +196,7 @@ int neverd::sdk::reloadDebugInformation(Session &S, DebugInfoRequest Request,
   S.dropLocalTypes();
   S.DiscoveredFunctions.reset();
   S.ProgramMainFound.reset();
-  S.ImageStrings.reset();
+  S.forgetImageStrings();
   // Signature matches name addresses, which the image keeps; the routines
   // frames install as their personality are adopted into it again.
   if (S.SigDB.fileCount() != 0 || !S.SigDB.matches().empty())

@@ -40,8 +40,8 @@ started, is refused.
 
 Tools: `project_metadata`, `list_functions`, `read_disassembly`,
 `read_decompilation`, `read_bytes`, `list_xrefs`, `list_strings`, `read_cfg`,
-`list_imports`, `find_string_references` (the instructions and functions
-that use strings matching a filter, in one call), `find_call_paths` (call
+`list_imports`, `find_string_references` (instructions and data slots referring
+to matching strings), `find_call_paths` (call
 paths between functions or imports through waypoints, shortest first, as a
 path finder shows them), `list_call_tree` (what a function calls, or what
 calls it, to a depth) and `search` (hexadecimal bytes, text, or an
@@ -49,7 +49,10 @@ instruction's immediate value, in address order: 64 matches unless `limit`
 says otherwise, continued from `next_address`; a match in code names its
 function, and an immediate its instruction). `list_strings` and `list_imports` take a `filter`;
 `list_strings` cuts texts to `text_limit` bytes, 200 unless asked otherwise,
-with an ellipsis. Wherever a tool takes an `address`, a name the workbench
+with an ellipsis. In reference results, `candidate_offset` identifies an aligned
+field in a run of pointers to known strings or function entries. Loader-backed
+pointers retain kind `offset`. These candidates are used for navigation.
+Wherever a tool takes an `address`, a name the workbench
 shows, an import's name or a label also works; it is resolved first.
 `read_decompilation` starts at the function's definition and reports how many
 `prelude_lines` (includes, types and declarations that make the file compile)

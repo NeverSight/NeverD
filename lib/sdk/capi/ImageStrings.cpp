@@ -10,6 +10,7 @@
 
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/sdk/Limits.h"
+#include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -293,6 +294,60 @@ referredImageText(const BinaryImage &Img,
   if (!Start || Start->Columns < MinLength)
     return std::nullopt;
   return ReferredImageText{String, Start->UTF8};
+}
+
+const std::map<va_t, va_t> &candidateTablePointers(Session &S) {
+  if (S.CandidateTablePointers)
+    return *S.CandidateTablePointers;
+  std::map<va_t, va_t> Found;
+  const BinaryImage &Img = S.Img;
+  const unsigned Width = Img.getPointerSize();
+  if (!Img.IsRelocatable && (Width == 4 || Width == 8)) {
+    const auto &Strings = imageStrings(S, {});
+    const bool Little = archLittleEndian(Img.Arch);
+    const auto KnownTarget = [&](va_t Target) {
+      if (!Target)
+        return false;
+      const Section *Owner = Img.getSectionFor(Target);
+      if (!Owner || !Owner->isReadable() || Owner->IsImageHeader)
+        return false;
+      if (Owner->isExecutable())
+        return Target == Img.Entry || Img.hasKnownFunctionEntryAt(Target);
+      auto It = llvm::lower_bound(
+          Strings, Target,
+          [](const ImageString &Text, va_t VA) { return Text.Address < VA; });
+      return It != Strings.end() && It->Address == Target;
+    };
+    for (const Section &Section : Img.Sections) {
+      if (Section.IsImageHeader || !Section.isReadable() ||
+          Section.isExecutable())
+        continue;
+      const uint64_t Bytes = std::min(Section.Size, Section.FileSz);
+      const uint8_t *Data = Img.readVA(Section.VA, Bytes);
+      if (!Data || Bytes < Width)
+        continue;
+      std::optional<std::pair<va_t, va_t>> Previous;
+      for (uint64_t I = (0 - Section.VA) % Width; I <= Bytes - Width;
+           I += Width) {
+        const va_t Target = readPtr(Data + I, Width == 8, Little);
+        if (!KnownTarget(Target)) {
+          Previous.reset();
+          continue;
+        }
+        const va_t Slot = Section.VA + I;
+        if (Previous) {
+          Found.emplace(*Previous);
+          Found.emplace(Slot, Target);
+        }
+        Previous.emplace(Slot, Target);
+      }
+    }
+    // A loader-proved reference at the same slot wins over structural evidence.
+    for (const auto *Slots : {&Img.CodePtrRelocSlots, &Img.DataPtrRelocSlots})
+      for (va_t Slot : *Slots)
+        Found.erase(Slot);
+  }
+  return S.CandidateTablePointers.emplace(std::move(Found));
 }
 
 } // namespace neverd::sdk

@@ -69,6 +69,14 @@ def run(worker):
                     ("clean.exe", True, False, False)):
                 path = Path(directory) / name
                 data, base = image(wide, invalid, legacy)
+                if name == "clean.exe":
+                    data = bytearray(data)
+                    # Two adjacent full-width pointers to catalogued strings, and
+                    # an isolated pointer-shaped integer with the same value.
+                    data[0x660:0x66b] = b"first_name\0"
+                    data[0x680:0x68c] = b"second_name\0"
+                    struct.pack_into("<QQ", data, 0x620, base + 0x3060, base + 0x3080)
+                    struct.pack_into("<Q", data, 0x640, base + 0x3060)
                 path.write_bytes(data)
                 before = hashlib.sha256(data).hexdigest()
                 opened = client.call("open", {"path": str(path), "read_only": True})
@@ -93,6 +101,17 @@ def run(worker):
                 metadata = client.call("metadata")
                 assert metadata["status"] == "ok", metadata
                 assert metadata["payload"]["loader_diagnostics"] == payload["loader_diagnostics"]
+                if name == "clean.exe":
+                    for direction, address in (("from", 0x3020), ("to", 0x3060)):
+                        refs = client.call("xrefs", {"direction": direction, "address": hex(base + address)})
+                        assert refs["status"] == "ok", refs
+                        offsets = [(int(row["from"], 16), int(row["to"], 16))
+                                   for row in refs["payload"]["items"] if row["kind"] == "candidate_offset"]
+                        assert offsets == [(base + 0x3020, base + 0x3060)], offsets
+                    refs = client.call("string_references", {"filter": "first_name"})
+                    assert refs["status"] == "ok", refs
+                    assert any(row["kind"] == "candidate_offset" and int(row["address"], 16) == base + 0x3020
+                               for row in refs["payload"]["items"]), refs
                 assert hashlib.sha256(path.read_bytes()).hexdigest() == before
             print("real PE worker: legacy relocations, invalid dump metadata, diagnostic reset, mapped disassembly and source preservation passed")
 

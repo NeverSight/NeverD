@@ -719,6 +719,7 @@ struct Listing::Impl {
   UnwindFrameFunction unwindFrame = nullptr;
   FunctionChunksFunction functionChunks = nullptr;
   PointerRefsFunction pointerRefs = nullptr;
+  PointerRefsFunction candidatePointerRefs = nullptr;
   PointerRefsFunction metadataQuery = nullptr;
   MetadataVisitFunction metadataVisit = nullptr;
   FunctionPresentationFunction functionPresentation = nullptr;
@@ -996,6 +997,8 @@ struct Listing::Impl {
     functionChunks =
         engineSymbol<FunctionChunksFunction>("neverd_function_chunks_json");
     pointerRefs = engineSymbol<PointerRefsFunction>("neverd_pointer_refs_json");
+    candidatePointerRefs =
+        engineSymbol<PointerRefsFunction>("neverd_candidate_pointer_refs_json");
     metadataQuery =
         engineSymbol<PointerRefsFunction>("neverd_metadata_items_json");
     metadataVisit =
@@ -5256,19 +5259,24 @@ struct Listing::Impl {
     applyRecoveredReferences();
     // Each relocated data slot refers to its pointer. These storage facts
     // survive instruction recovery even for slots embedded inside code.
-    if (pointerRefs)
+    for (auto query : {pointerRefs, candidatePointerRefs}) {
+      if (!query)
+        continue;
       for (std::optional<std::uint64_t> cursor = 0; cursor;) {
-        const auto page = takeJson(pointerRefs(
+        const auto page = takeJson(query(
             session, *cursor, ::neverd::limits::worker::kListingPointerPage));
         cursor.reset();
         if (const auto rows = page.value("refs", Json()); rows.is_array())
           for (const auto &row : rows)
             if (row.is_array() && row.size() == 3)
-              references.push_back(
-                  {jsonAddress(row[1]), jsonAddress(row[0]), RefKind::Offset});
+              references.push_back({jsonAddress(row[1]), jsonAddress(row[0]),
+                                    query == pointerRefs
+                                        ? RefKind::Offset
+                                        : RefKind::CandidateOffset});
         if (const auto next = page.value("next_slot", Json()); next.is_string())
           cursor = jsonAddress(next);
       }
+    }
     indexState = IndexState::Ready;
     references.insert(references.end(), metadataReferences.begin(),
                       metadataReferences.end());
@@ -6773,6 +6781,16 @@ Json Listing::references(std::uint64_t address, const Json &payload) {
         for (const auto &ref : instruction.refs)
           refs.push_back(ref);
         address = instruction.address;
+      } else if (auto slot = d.pointerAt(address)) {
+        address = slot->slot;
+        refs.push_back({slot->target, RefKind::Offset});
+      } else if (d.candidatePointerRefs) {
+        const auto page =
+            takeJson(d.candidatePointerRefs(d.session, address, 1));
+        for (const auto &candidate : page.at("refs"))
+          if (jsonAddress(candidate[0]) == address)
+            refs.push_back(
+                {jsonAddress(candidate[1]), RefKind::CandidateOffset});
       }
       total = refs.size();
       for (std::size_t i = std::min(offset, total);
@@ -6960,13 +6978,15 @@ Json Listing::stringReferences(const Json &payload) {
     }
     std::optional<std::uint64_t>
     functionEntry(const StringReference &ref) const override {
-      if (ref.kind == RefKind::EmbeddedOffset)
+      if (ref.kind == RefKind::EmbeddedOffset ||
+          ref.kind == RefKind::CandidateOffset)
         return std::nullopt;
       const int f = d.functionIndexCoarse(ref.from);
       return f >= 0 ? std::optional(d.ownerOf(f).entry) : std::nullopt;
     }
     std::string_view functionName(const StringReference &ref) const override {
-      if (ref.kind == RefKind::EmbeddedOffset)
+      if (ref.kind == RefKind::EmbeddedOffset ||
+          ref.kind == RefKind::CandidateOffset)
         return {};
       const int f = d.functionIndexCoarse(ref.from);
       return f >= 0 ? std::string_view(d.ownerOf(f).name) : std::string_view();
@@ -6976,6 +6996,8 @@ Json Listing::stringReferences(const Json &payload) {
       if (embedded != d.embeddedDetails.end() &&
           embedded->first.first == address)
         return embedded->second.at("description").get<std::string>();
+      if (const int r = d.regionIndex(address); r >= 0 && !d.regions[r].exec)
+        return d.locationText(address);
       return d.instructionTextAt(address);
     }
 

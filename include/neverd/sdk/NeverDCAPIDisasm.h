@@ -245,6 +245,12 @@ NEVERD_API const char *neverd_pointer_refs_json(neverd_session_t Sess,
                                                 neverd_va_t FirstSlot,
                                                 int MaxSlots);
 
+/// Navigation-only candidate offsets, paged by slot as in
+/// neverd_pointer_refs_json.
+NEVERD_API const char *neverd_candidate_pointer_refs_json(neverd_session_t Sess,
+                                                          neverd_va_t FirstSlot,
+                                                          int MaxSlots);
+
 /// Whether \p Address lies in a data slot the loader relocated to hold a
 /// pointer.  Returns 1 and stores the slot's first address in \p Slot and the
 /// pointer in \p Target (either may be NULL), or returns 0.

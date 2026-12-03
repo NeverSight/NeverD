@@ -44,6 +44,10 @@ const char *neverd_string_refs_json(neverd_session_t Sess,
   }
   if (!S->synchronizeFunctions())
     return nullptr;
+  // Reading the candidate index may use the default string options. Acquire
+  // the requested string list afterwards, so its references stay valid.
+  const auto *Candidates =
+      FirstEntry == 0 ? &candidateTablePointers(*S) : nullptr;
   const std::vector<ImageString> &Strings = imageStrings(*S, Options);
   const unsigned MinLength = std::max(1u, Options.MinLength);
   const FunctionPage Page = functionPage(*S, FirstEntry, MaxFunctions);
@@ -88,7 +92,18 @@ const char *neverd_string_refs_json(neverd_session_t Sess,
   llvm::json::Array Refs;
   // The outer function cursor does not enumerate contained objects. Publish
   // their references once, on the first page, preserving original coordinates.
-  if (FirstEntry == 0) {
+  if (Candidates) {
+    const auto AppendSlot = [&](va_t Slot, va_t Target, llvm::StringRef Kind) {
+      if (const auto Text = referredImageText(Img, Strings, MinLength, Target))
+        Refs.push_back(llvm::json::Array{
+            vaHex(Slot), vaHex(Target), vaHex(Text->String->Address),
+            static_cast<int64_t>(Text->TextOffset), Kind.str(), nullptr, ""});
+    };
+    for (const auto &[Slot, Target] : *Candidates)
+      AppendSlot(Slot, Target, "candidate_offset");
+    for (va_t Slot : Img.DataPtrRelocSlots)
+      if (const auto Target = relocatedPointer(Img, Slot))
+        AppendSlot(Slot, *Target, "offset");
     auto Objects = embeddedObjects(*S);
     if (!Objects) {
       S->setError(llvm::toString(Objects.takeError()));
