@@ -3,6 +3,9 @@ typedef __UINT64_TYPE__ U64;
 extern U64 calc(U64 value);
 extern const volatile unsigned rom_words[];
 extern volatile unsigned ram_words[];
+#if BOARD_MIXED_CPU
+extern unsigned board_rotate(unsigned value);
+#endif
 
 int board_verify(void) {
     if (ram_words[0] || ram_words[1] || ram_words[2])
@@ -10,6 +13,10 @@ int board_verify(void) {
     if (rom_words[0] != 0x12345678U || rom_words[1] != 0xffffffe0U ||
         rom_words[2] != 0x13579bdfU)
         return 117;
+#if BOARD_MIXED_CPU
+    if (board_rotate(rom_words[0]) != 0xc091a2b3U)
+        return 120;
+#endif
 #if COPY_DATA
     for (unsigned i = 0; i < 3; ++i)
         ram_words[i] = rom_words[i];

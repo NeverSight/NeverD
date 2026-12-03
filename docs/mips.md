@@ -38,7 +38,9 @@ For scalar classic MIPS32 and MIPS64, the ELF header identifies Release 1.
 For both classic and microMIPS, Releases 3 and 5 share the Release 2 header
 flags. Their ISA revision comes from `.MIPS.abiflags`. A scalar microMIPS
 record carries the microMIPS ASE bit. Without this record the loader admits
-the Release 2 subset. Release 1 uses its own instruction encodings in
+the Release 2 subset. MIPS32 Release 1/o32 also admits MIPS16e with legacy NaNs.
+The ELF header and any ABI record must agree on the MIPS16 capability.
+Release 1 uses its own instruction encodings in
 disassembly and lift.
 For example, the encoding later assigned to EHB acts as SSNOP on Release 1.
 ROTR requires Release 2 or a separately identified SmartMIPS extension.
@@ -182,6 +184,8 @@ sources are identical to r23.
 [Windows process handling](https://github.com/NeverSight/llvm-project/pull/37) ·
 [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r24).
 
+The r25 fork links both Linux and bare-metal n32 bitcode as ELF32. It emits GP64 o32 doubleword returns and combines the ISA and floating-point ABI flags of selected archive members across native, Full LTO and ThinLTO inputs. The o32 linker uses floating-point adapters for calls between classic and MIPS16 functions. The same compatibility checks apply when relinking an existing static ELF from its original inputs. [MIPS fork changes](https://github.com/NeverSight/llvm-project/pull/39) · [Release archives](https://github.com/NeverSight/llvm-project/releases/tag/neverd-llvm-v23.0.0-r25).
+
 Selecting r7 limits
 native object output to classic profiles with a qualified ABI.
 
@@ -216,7 +220,7 @@ ratio included 1.
 ### Relinking a static MIPS ELF
 
 `neverd patch --relink` takes a linked executable, the original MIPS
-relocatable objects in link order, a rebuilt object and the original LLD
+objects and static libraries in link order, a rebuilt object and the original LLD
 script. It first reproduces the input ELF byte for byte. It then substitutes
 the rebuilt object at the same position and links the complete program. The
 original and rebuilt objects must each define the named global function with
@@ -236,13 +240,88 @@ a build replaces the input pathname while the linker runs.
 }
 ```
 
-Paths are relative to the manifest. Supply self-contained linker scripts and
-static ELF objects. Write file-specific selectors with the same relative
+Paths are relative to the manifest. Supply self-contained linker scripts.
+List each ordinary static library in `objects` at its original position,
+for example `["crt.o", "app.o", "calc.o", "libc.a"]`. Both LLD invocations
+use the same archive and select its members as needed. Thin archives refer to
+external members, so supply a regular archive at the original link. The
+`original` and `replacement` entries each name a standalone relocatable object.
+The r23 and r24 fork linkers also accept GNU archives without a symbol index
+and the BSD and Darwin archive formats. Both modes preserve the linker's
+member selection, including when two members share the same name.
+A regular archive can contain native MIPS objects, Clang Full LTO bitcode
+and ThinLTO bitcode together. Both patch modes have run with a native
+archive member that calls one member of each bitcode kind. The fixture
+places both callees before the caller and leaves an unreferenced member
+with an undefined symbol in the archive.
+Both modes have run with r24 bitcode members in indexed and unindexed GNU
+archives and in BSD and Darwin archives, on all six ABI and byte-order
+combinations. The archive stays in the same position for both links.
+The linker checks the floating-point calling convention of each selected
+archive member. A replacement can introduce a reference to a member the
+original program never used. If its hard-float caller and soft-float callee
+disagree on how to pass a `double`, both patch modes preserve the previous
+output and report the ABI conflict.
+The three CI hosts build all nine ordered pairs of native, Full LTO and ThinLTO
+caller and callee objects for each ABI and byte order. Linux runs every
+original ELF and both updates and checks the function placement.
+For o32 MIPS32 R1 and R2, the floating-point archive test also compiles the
+caller, callee or both in MIPS16 mode. It compares both words of two different
+doubles and checks each function's ISA marker. A freestanding double-return
+helper built for the selected ISA keeps an R1 input at R1 through the link.
+The integer fixture also replaces a MIPS16 function in both byte orders of
+o32 on the QEMU 4KEmR1. It executes both patch modes with a classic entry
+and with a MIPS16 entry. The hard-float archive fixture runs on the 74Kf.
+For o32 and n64 in both byte orders, the cross-version test starts with
+the complete ELF produced by r24. It keeps the r24 startup object, original
+function object and mixed archive. The old linker reproduces that ELF, then
+the corrected fork links the rebuilt function in each patch mode. This
+covers a native function and a function compiled through `ld.lld -r` with
+Full LTO or ThinLTO.
+For n32, the linker must recognize the 32-bit ELF class of MIPS64 bitcode.
+The r23 and r24 compilers produce n32 bitcode that the corrected linker can
+consume in either byte order. Their own linkers reject that bitcode when
+combined with native n32 objects.
+[n32 LTO support in the LLVM fork](https://github.com/NeverSight/llvm-project/commit/76f4fac4781bfba671631ffabcb21ccd9bd58125).
+
+For retained r24 bitcode, a three-host Release comparison measured the whole
+patch command against r24 LLD. It timed both the stock candidate and a
+diagnostic LLD built with the r24 symbol-table reader. The 10,368 timed
+updates exclude 864 warmups. With stock LLD on Linux, a `section` update
+used 0.073 ms more CPU (0.20%, paired 95% interval 0.020 to 0.313 ms).
+The wall-time intervals for both modes included zero on Linux, macOS and
+Windows. All 216 Linux process exits matched, including executables from
+each host. [r24 inputs and native timing samples](https://github.com/NeverSight/NeverD/actions/runs/47020603089).
+
+When the selected function itself uses Full LTO or ThinLTO, run the fork's
+`ld.lld -r -o calc.o calc.bc` during the original build. Keep that relocatable
+ELF object and generate the replacement the same way. Use the corrected
+fork linker for this step on n32 as well.
+
+For freestanding n32, Clang writes the same `mips64-unknown-none-elf`
+or `mips64el-unknown-none-elf` triple used for n64. Its IR data layout
+records 32-bit pointers. The fork uses that layout when linking native
+objects with bitcode or producing the standalone function object. The
+n32 result has ELF class 32 and the `EF_MIPS_ABI2` flag in both byte orders.
+
+Write file-specific selectors with the same relative
 path as the object argument, for example `"../objects/unit.o"(.text.calc)`.
 Objects from different directories can share a basename. A selector such
 as `*(.text.calc)` matches that section in any object. Link the
 original with the same LLD driver, object order and layout, for example
 `ld.lld -static -T base.ld -o app start.o calc.o`.
+
+For a static position-independent executable (PIE), link the original with
+`ld.lld -static -pie --no-dynamic-linker -T base.ld -o app start.o calc.o`.
+NeverD recognizes an `ET_DYN` executable with `DF_1_PIE`, no interpreter
+and no shared-library dependencies. It uses the same PIE options for both
+links. The manifest is the same for a fixed-address executable and a static
+PIE. In a PIE, `inplace` retains the function's address relative to the
+image base. Linux chooses the load address when it starts the process.
+For a second update, use the object and linker that produced the first
+update. Use its actual layout as `layout`, including the section script
+if the first update moved the function. Either mode can follow either
+first update.
 
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section
@@ -256,7 +335,9 @@ version recorded in `.comment`. Two builds of the same LLVM revision can
 record different repository URLs there. Use the original driver in that
 case as well. The second driver must produce a fresh ELF. If it exits
 successfully without writing one, both modes report an error and preserve
-any previous output. By default both links use `--linker-path`.
+any previous output. By default both links use `--linker-path`, which
+defaults to `ld.lld`. Relative linker paths and relative entries in `PATH`
+are resolved from the directory where you invoke NeverD.
 For small links, NeverD uses one worker with drivers named `ld.lld` or
 `ld.lld.exe`. It uses the driver's default parallelism for larger links.
 
@@ -323,6 +404,14 @@ INSERT AFTER .mdebug.abi32;
 The original linker must still reproduce the entire input ELF with this
 layout. The new linker keeps its own producer string. A longer string
 can still move the section table and fail the inplace check.
+The replacement object's source filename can also change the string table
+size. Rebuilding the translation unit with its original basename avoids
+that source of layout changes.
+For a static PIE originally linked with fork r23, compiling just the r24
+replacement with `-fno-ident` kept the original layout in all six tested
+ABI and byte-order combinations. Reserving space from the first link
+also worked with both compiler strings present. The relinker checks the
+actual loaded bytes in either case.
 
 In `section` mode, `sectionLayout` must place the function in the named
 executable output section at a range disjoint from its original range. The
@@ -352,6 +441,21 @@ all six ABI and byte-order combinations. Omitting the copy produces a
 distinct exit status. With the same RAM address, `section` also supports a
 replacement that moves the physical load address. `inplace` requires the
 original `PT_LOAD` layout, including `p_paddr`.
+
+The Full LTO and ThinLTO variants retain the board driver as bitcode in
+a static archive. They link the original and rebuilt functions into
+relocatable ELF objects before applying each update. Both board models
+also run o32 on a MIPS64R2 CPU. The driver passes a 64-bit argument and
+checks a result that carries into the high word, exercising the o32
+register pair in each byte order.
+
+The board suite also links an R1 driver with an R2 function that rotates
+a word loaded from ROM. The linked ELF must advertise R2 in its file
+header and in `.MIPS.abiflags` for either patch mode. This covers native
+archive members, Full LTO and ThinLTO. A dormant R6 archive member is
+valid in the same link. If a replacement calls it, both modes diagnose
+the incompatible ISA and preserve the prior output. When assembling a
+mixed-ISA text listing separately, select a CPU that supports its instructions.
 
 DWARF 4 and 5 fixtures exercise all three ABIs in both byte orders. The
 runner checks the function's debug address range against its linked symbol
@@ -536,6 +640,13 @@ process exits. Each boot read the page size from the guest auxiliary vector.
 [Retained r23 inputs](../scripts/fixtures/mips_relink/r23-originals.sha256)
 and [per-file hashes and kernel results](evidence/mips-elf-relink-r23-to-r24-linux.json).
 
+The r24-to-candidate C++ suite reproduces 52 original executables from
+26 configurations with the GNU and fork unwinders. It runs the originals,
+first updates and consecutive updates on both byte orders. All 520 process
+exits matched their expected values in 14 Linux 6.1.128 boots.
+[Published r24 build](https://github.com/NeverSight/NeverD/actions/runs/46610261494)
+and [original ELF hashes](../scripts/fixtures/mips_relink/r24-originals.sha256).
+
 The scalar arithmetic suite also reproduces the two first updates published
 by r23 and checks their file hashes. For each ABI and byte order, r24 updates
 each file in place and in a different section. All four second updates match
@@ -546,6 +657,19 @@ To run this qualification, use `upgrade --second-updates` with the two fork
 tool directories and then `execute` on its output.
 [Published r23 inputs](https://github.com/NeverSight/NeverD/actions/runs/46426526669)
 and [retained file hashes](../scripts/fixtures/mips_relink/r23-first-updates.sha256).
+
+The 42 executables from the Windows r24 job also ran on 14 emulated Linux
+boots. Malta covered both byte orders on Linux 4.19.249, 6.1.128 and 6.12.40.
+Octeon covered big-endian Linux 6.1.128 with 8 and 32 KiB pages. Across
+those boots all 294 processes returned the expected status. Linux user-mode
+emulation ran every executable at 4, 8, 16, 32 and 64 KiB, with a separate
+program checking `AT_PAGESZ` for each ABI, byte order and page size.
+
+Compared with the corresponding r23 programs, all 42 stages executed the
+same number of guest instructions in the process and in `calc`. Each file
+ran three times per release. The record includes whole-file hashes, function
+placements and the serial-log digest for each boot.
+[Retained-update execution and instruction counts](evidence/mips-elf-relink-r23-second-linux.json).
 
 On the big-endian Octeon EBB7304 model, Linux 6.1.128 ran the same 51
 classic programs with both 8 and 32 KiB pages. With
@@ -710,7 +834,9 @@ status on this kernel and 18 terminated with `SIGSEGV`. For each ABI, a
 failed on both kernels. Selecting the guest page size rejected that
 update and preserved the destination. The inplace update retained the
 original layout and ran. The same board's U-Boot rejected both
-little-endian kernel ELF files before Linux started. Full-system results
+little-endian kernel ELF files before Linux started. QMP reported a big-endian
+CPU on this board at reset, including with `OcteonCN73XX,big-endian=off`.
+Full-system results
 at 8 and 32 KiB cover the big-endian guest. The static C++ suite below
 also exercises those page sizes under little-endian QEMU user mode.
 [Octeon process results](evidence/mips-elf-relink-octeon-2026-11-29.json).
@@ -846,6 +972,47 @@ libsupc++ personality and both the fork's libunwind and GNU libgcc. Both
 layouts keep glibc's local entry symbol at its original address. The C++
 fixture requests a 64 KiB Linux page layout for both modes, including when
 the original executable was produced by an earlier fork release.
+
+The r23 upgrade exercises consecutive C++ updates with both unwinders
+across 26 configurations covering classic MIPS, MIPS16 and microMIPS.
+After either first placement, restoring the original function in its current
+or alternate slot returns 41. Moving the function and changing its catch
+type returns 181. All 312 successful second updates matched independent
+r24 links. The 104 inplace requests that would change a loaded exception
+table preserved the previous file and its permissions.
+
+NeverD Release builds using the r23 and r24 SDKs each ran 208 original and
+first-stage cases and all 312 second updates. The 364 distinct ELF files
+matched byte for byte between builds. For the six classic Release 2 ABI and
+byte-order combinations, each build produced 324 checked process exits in
+six Malta boots on Linux 4.19.249 and 6.12.40 with 4, 16 or 64 KiB pages.
+The 324 pairs of r23 and r24 executions had identical function and
+whole-process instruction counts.
+
+For the other 20 configurations, each build ran 160 original or first-stage
+programs and 240 second updates in 12 Linux 6.1.128 boots. Eight boots per
+build used the MIPS16, microMIPS32 or classic Release 6 CPU models. The
+four microMIPS64 boots used the supplemental CPU models for n32 and n64 in
+both byte orders.
+
+With r24 as both the original and replacement toolchain, the ordinary
+`build` and `execute` commands exercise the same 26 configurations using
+`--with-cxx all-encodings --second-updates`. The 208 original and first-stage
+ELFs matched an independent Linux CI build byte for byte. All 312 second
+updates matched direct r24 links. All 520 stages returned their expected
+values in 14 Linux 6.1.128 boots, including four on the supplemental
+microMIPS64 models. The 104 rejected inplace updates preserved the prior
+file and its permissions.
+
+Running the same commands with r23 as the original and replacement toolchain
+gave 520 ELF pairs with identical loadable bytes, segment layouts and entry
+addresses. On the same 14 kernel and CPU configurations, both releases returned
+the expected values in all 1,040 process executions. For the 312 second
+updates, two matched runs per release produced 624 pairs with equal whole-program
+and target-function instruction counts. QEMU user mode covered 16 configurations
+and the NeverSight Unicorn runtime covered ten. The host cost of running the
+relink command is measured separately.
+[File hashes, function placements and kernel results](evidence/mips-elf-relink-r24-typed-second-linux.json).
 
 All 26 C++ configurations also ran under full Linux kernels with both
 unwinders. We tested an r23 build and a build that retains the r22 original
@@ -1704,7 +1871,7 @@ See the [microMIPS64 Instruction Set Reference Manual, revision 6.05](https://do
 
 ## MIPS16e32 integer and control subset
 
-Linked MIPS32r2/o32 ELF can declare MIPS16 in the header and, when present,
+Linked MIPS32 R1 and R2 o32 ELF can declare MIPS16 in the header and, when present,
 `.MIPS.abiflags`. Function symbols use `STO_MIPS_MIPS16`; its overlapping
 microMIPS bit does not change the ISA family. Conflicting flags, symbols,
 entry tags or mode ranges are errors. MIPS16 and microMIPS cannot coexist in

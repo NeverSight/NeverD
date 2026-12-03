@@ -14,6 +14,8 @@
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/BinaryFormat/Magic.h"
+#include "llvm/Object/Archive.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
@@ -27,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <cinttypes>
+#include <cstring>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -152,8 +155,10 @@ Expected<std::unique_ptr<ObjectFile>> mipsObject(MemoryBufferRef Bytes,
   if (!Obj)
     return Obj.takeError();
   const auto *ELFObj = dyn_cast<ELFObjectFileBase>(Obj->get());
+  // The load headers below distinguish a self-contained PIE from a DSO.
   if (!ELFObj || ELFObj->getEMachine() != ELF::EM_MIPS ||
-      ELFObj->getEType() != Type)
+      (ELFObj->getEType() != Type &&
+       !(Type == ELF::ET_EXEC && ELFObj->getEType() == ELF::ET_DYN)))
     return createStringError(Type == ELF::ET_REL
                                  ? "expected a MIPS ELF relocatable object"
                                  : "expected a static MIPS ELF executable");
@@ -219,7 +224,40 @@ struct LoadSegment {
 struct LoadLayout {
   std::vector<LoadSegment> Segments;
   bool MapsLinuxProgramHeaders = false;
+  bool StaticPIE = false;
 };
+
+template <typename ELFT>
+Error checkStaticPIE(const ELFFile<ELFT> &File, const typename ELFT::Phdr &P) {
+  auto Contents = File.getSegmentContents(P);
+  if (!Contents)
+    return Contents.takeError();
+  using Dyn = typename ELFT::Dyn;
+  if (Contents->size() % sizeof(Dyn))
+    return createStringError("invalid static PIE dynamic table size");
+  bool PIE = false;
+  for (ArrayRef<uint8_t> Bytes = *Contents; !Bytes.empty();
+       Bytes = Bytes.drop_front(sizeof(Dyn))) {
+    Dyn Entry;
+    std::memcpy(&Entry, Bytes.data(), sizeof(Entry));
+    switch (Entry.d_tag) {
+    case ELF::DT_NULL:
+      if (!PIE)
+        return createStringError("ET_DYN relink requires a static PIE");
+      return Error::success();
+    case ELF::DT_FLAGS_1:
+      PIE |= (Entry.d_un.d_val & ELF::DF_1_PIE) != 0;
+      break;
+    case ELF::DT_NEEDED:
+    case ELF::DT_USED:
+    case ELF::DT_FILTER:
+    case ELF::DT_AUXILIARY:
+      return createStringError(
+          "static PIE relink requires no shared libraries");
+    }
+  }
+  return createStringError("unterminated static PIE dynamic table");
+}
 
 template <typename ELFT>
 Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
@@ -237,8 +275,18 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
     return Headers.takeError();
   LoadLayout Layout;
   for (const auto &P : *Headers) {
-    if (P.p_type == ELF::PT_INTERP || P.p_type == ELF::PT_DYNAMIC)
+    if (P.p_type == ELF::PT_INTERP)
       return createStringError("relink requires a static ELF");
+    if (P.p_type == ELF::PT_DYNAMIC) {
+      if (Header.e_type != ELF::ET_DYN)
+        return createStringError("relink requires a static ELF");
+      if (Layout.StaticPIE)
+        return createStringError("multiple static PIE dynamic segments");
+      if (Error E = checkStaticPIE(File, P))
+        return std::move(E);
+      Layout.StaticPIE = true;
+      continue;
+    }
     if (P.p_type != ELF::PT_LOAD)
       continue;
     if (P.p_filesz > P.p_memsz ||
@@ -255,6 +303,8 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
     Layout.Segments.push_back({P.p_offset, P.p_vaddr, P.p_paddr, P.p_filesz,
                                P.p_memsz, P.p_align, P.p_flags});
   }
+  if (Header.e_type == ELF::ET_DYN && !Layout.StaticPIE)
+    return createStringError("ET_DYN relink requires a static PIE");
   return Layout;
 }
 
@@ -405,6 +455,8 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
       Old.ABIVersion != New.ABIVersion ||
       Old.Function.Other != New.Function.Other)
     return createStringError("relink changed the MIPS target or function ABI");
+  if (Old.Layout.StaticPIE != New.Layout.StaticPIE)
+    return createStringError("relink changed the executable type");
   if (Old.Layout.MapsLinuxProgramHeaders && !New.Layout.MapsLinuxProgramHeaders)
     return createStringError(
         "relink removed the readable Linux AT_PHDR mapping");
@@ -453,10 +505,25 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
   return Error::success();
 }
 
-Expected<size_t> checkedObjectSize(StringRef Path, StringRef Function) {
+Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function) {
   auto Buffer = readFile(Path);
   if (!Buffer)
     return Buffer.takeError();
+  if (identify_magic((*Buffer)->getBuffer()) == file_magic::archive) {
+    if (!Function.empty())
+      return createFileError(
+          Path, createStringError("the selected function requires a "
+                                  "standalone MIPS relocatable object"));
+    auto Library = Archive::create((*Buffer)->getMemBufferRef());
+    if (!Library)
+      return createFileError(Path, Library.takeError());
+    if ((*Library)->isThin())
+      return createFileError(
+          Path, createStringError("thin archive members are external to the "
+                                  "staged link inputs"));
+    // LLD selects members from the same archive snapshot in both links.
+    return (*Buffer)->getBufferSize();
+  }
   auto Obj = mipsObject(**Buffer, ELF::ET_REL);
   if (!Obj)
     return createFileError(Path, Obj.takeError());
@@ -475,16 +542,24 @@ Expected<std::string> resolveLinker(const cl::opt<std::string> &Option) {
   auto Path = sys::findProgramByName(Option);
   if (!Path)
     return createFileError(Option, Path.getError());
-  SmallString<128> Absolute(*Path);
-  if (auto EC = sys::fs::make_absolute(Absolute))
+  if (sys::path::is_absolute(*Path))
+    return *Path;
+  // The linker runs from the staged input directory. Resolve its directory
+  // here while preserving the executable name used to select LLD's driver.
+  StringRef Parent = sys::path::parent_path(*Path);
+  SmallString<128> Absolute;
+  if (auto EC = sys::fs::real_path(Parent.empty() ? "." : Parent, Absolute))
     return createFileError(*Path, EC);
+  sys::path::append(Absolute, sys::path::filename(*Path));
   return std::string(Absolute);
 }
 
 Error linkImage(StringRef Driver, StringRef Layout, StringRef Output,
                 const std::vector<std::string> &Objects, StringRef Directory,
-                size_t WorkBytes) {
+                size_t WorkBytes, bool StaticPIE) {
   SmallVector<StringRef> Args{Driver, "-static", "-T", Layout, "-o", Output};
+  if (StaticPIE)
+    Args.append({"-pie", "--no-dynamic-linker"});
   // On small native links, starting LLD's worker pool costs more than it saves.
   // Keep the original argument contract for other driver names.
   const StringRef Name = sys::path::filename(Driver);
@@ -632,7 +707,7 @@ Error relink(StringRef Output) {
     Objects.push_back(std::move(Argument));
     const bool IsSelected = Name == M->Original;
     auto Size =
-        checkedObjectSize(pathToUTF8(Staged), IsSelected ? M->Function : "");
+        checkedLinkInputSize(pathToUTF8(Staged), IsSelected ? M->Function : "");
     if (!Size)
       return Size.takeError();
     if (IsSelected) {
@@ -646,7 +721,7 @@ Error relink(StringRef Output) {
     const size_t WorkBytes = std::max(Input.getBufferSize(),
                                       SaturatingAdd(OtherBytes, SelectedBytes));
     return linkImage(Linker, Layout, Candidate, Objects, pathToUTF8(Directory),
-                     WorkBytes);
+                     WorkBytes, Old->Layout.StaticPIE);
   };
   if (Error E = Link(OriginalDriver ? *OriginalDriver : *Driver, OriginalBytes))
     return E;
@@ -658,7 +733,8 @@ Error relink(StringRef Output) {
 
   if (Error E = copyInput(Source(M->Replacement), Selected))
     return E;
-  auto ReplacementBytes = checkedObjectSize(pathToUTF8(Selected), M->Function);
+  auto ReplacementBytes =
+      checkedLinkInputSize(pathToUTF8(Selected), M->Function);
   if (!ReplacementBytes)
     return ReplacementBytes.takeError();
   if (!Inplace)

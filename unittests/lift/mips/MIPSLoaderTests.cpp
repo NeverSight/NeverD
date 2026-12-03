@@ -967,6 +967,44 @@ TEST(MIPS16Loader, HeaderSymbolsAndABIFlagsRetainTheMIPS16Family) {
   }
 }
 
+TEST(MIPS16Loader, ReleaseOneAdmitsTheBaseASEAndChecksItsABIRecord) {
+  using namespace llvm::ELF;
+  for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL}) {
+    ELFBytes File(Target);
+    const uint32_t Flags =
+        EF_MIPS_ARCH_32 | EF_MIPS_ARCH_ASE_M16 | EF_MIPS_ABI_O32;
+    File.put(36, Flags, 4);
+    File.put(24, 0x10101, 4);
+    ELFLoader Loader;
+    auto Header = Loader.loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Header)) << llvm::toString(Header.takeError());
+    EXPECT_EQ(Header->MIPS->ISARevision, 1);
+    EXPECT_EQ(Header->instructionModeAt(0x10100), InstructionMode::MIPS16);
+    ELFBytes Wide(Target);
+    Wide.put(36,
+             EF_MIPS_ARCH_64 | EF_MIPS_32BITMODE | EF_MIPS_ABI_O32 |
+                 EF_MIPS_ARCH_ASE_M16,
+             4);
+    auto WideImage = Loader.loadBuffer(Wide.buffer());
+    EXPECT_FALSE(bool(WideImage));
+    llvm::consumeError(WideImage.takeError());
+    File.abiFlags();
+    File.Bytes[0xe3] = 1;
+    for (uint32_t ASE : {0x400u, 0u, 0x4400u, 0xc00u, 0x401u}) {
+      File.put(0xec, ASE, 4);
+      auto Img = Loader.loadBuffer(File.buffer());
+      if (ASE == llvm::Mips::AFL_ASE_MIPS16) {
+        ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+        EXPECT_EQ(Img->MIPS->ISARevision, 1);
+        EXPECT_TRUE(Img->MIPS->HasMIPS16);
+      } else {
+        EXPECT_FALSE(bool(Img));
+        llvm::consumeError(Img.takeError());
+      }
+    }
+  }
+}
+
 TEST(MIPS16Loader, E2RequiresMatchingExplicitABIRecords) {
   for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL}) {
     ELFBytes F(Target);
