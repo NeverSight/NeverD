@@ -732,8 +732,8 @@ def transform(f, names, imports, machine, slots, takes, registers=None):
     # A word passed on the stack is as wide as a register.
     for name in re.findall(r"\b%s\b" % SLOT, body):
         slots.setdefault(name, "word_t" if name in passed else "uint8_t")
-    body = re.sub(r"&(%s)\b(\[\d+\])?" % SLOT, r"((word_t)(uintptr_t)&\1\2)",
-                  body)
+    # A frame slot's address is the pointer C takes: the text computes on
+    # it as C does.
     body = re.sub(r"&g_([0-9a-f]+)\b", r"AT_(0x\1ULL)", body)
     body = rewrite_calls_through_pointers(body)
     if "goto *" in body:

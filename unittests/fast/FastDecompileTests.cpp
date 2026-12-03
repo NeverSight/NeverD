@@ -1056,6 +1056,43 @@ TEST(FastDecompile, JumpsToACallbackItKeptAcrossALoop) {
       << Text;
 }
 
+// A byte stored at a computed place in a frame slot of four bytes, and the
+// slot's address rounded down, at 0x401000:
+//
+//   sub $24, %rsp; movl $0, 8(%rsp); movslq %edi, %rdi;
+//   mov %sil, 8(%rsp,%rdi); lea 8(%rsp), %rax; and $-16, %rax;
+//   mov %rax, (%rdx); mov 8(%rsp), %eax; add $24, %rsp; ret
+constexpr uint8_t FrameBytesCode[] = {
+    0x48, 0x83, 0xec, 0x18, 0xc7, 0x44, 0x24, 0x08, 0x00, 0x00, 0x00,
+    0x00, 0x48, 0x63, 0xff, 0x40, 0x88, 0x74, 0x3c, 0x08, 0x48, 0x8d,
+    0x44, 0x24, 0x08, 0x48, 0x83, 0xe0, 0xf0, 0x48, 0x89, 0x02, 0x8b,
+    0x44, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x18, 0xc3,
+};
+
+TEST(FastDecompile, ComputesOnAFrameAddressAsTheMachineDoes) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(FrameBytesCode), std::end(FrameBytesCode));
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "framebytes"}});
+  // The machine computes on the address as a number: C would move a
+  // pointer to a slot of four bytes by fours, and takes no bits of one.
+  EXPECT_NE(Text.find("*(uint8_t *)((uint64_t)&local_18 + (int32_t)rdi + "
+                      "8) = (uint8_t)rsi;"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("*(uint64_t *)rdx = (uint64_t)&local_10 & "
+                      "0xfffffffffffffff0;"),
+            std::string::npos)
+      << Text;
+}
+
 TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   // Bytecode is not machine code the route reads.
   BinaryImage Other = fixtureImage();
