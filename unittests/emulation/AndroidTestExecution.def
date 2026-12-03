@@ -7,6 +7,10 @@
 NEVERD_ANDROID_TEST_EXECUTION(
     "OptimizationAndPacking", "AndroidFinalizers",
     "FiniteRegistryRejectsBeforeSuccessAndCanBeReused", 120, 1)
+// Four dispatch routes each have a 30-second guest deadline.
+NEVERD_ANDROID_TEST_EXECUTION(
+    "Compiled", "AndroidDevices",
+    "SustainedGPUCommandsPreserveTimeAndContextOwnership", 150, 0)
 // Eight workloads, each retaining its existing 30-second guest wall budget.
 NEVERD_ANDROID_TEST_EXECUTION(
     "Compiled", "AndroidDevices",

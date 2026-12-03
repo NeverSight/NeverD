@@ -24358,6 +24358,8 @@ O0/O2 relocation variants exercise direct, syscall and dynamic imports; the
 process-public GPU case compares complete C API and CLI reports. These bounded
 workloads use a 30-second execution deadline for the repeated hardware-backend
 exits at O0. They test the synchronous model, not hardware scheduling or shaders.
+Each Android test runs four dispatch routes. CTest gives the batch 150 seconds,
+including host setup and teardown.
 
 `AndroidBinder.GuestServicesExecuteSynchronousTransactionsAndReplies` runs
 ordinary and TF_ACCEPT_FDS requests with both data and guest-computed
