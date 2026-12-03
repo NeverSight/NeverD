@@ -1083,6 +1083,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           return static_cast<BlockEvaluator *>(Context)->loadAt(Address, Bytes,
                                                                 Space);
         };
+        Use.ReadRegister = [](void *Context, uint64_t Offset, unsigned Bytes) {
+          return static_cast<BlockEvaluator *>(Context)->read(
+              NdVar::reg(Offset, static_cast<uint16_t>(Bytes)));
+        };
         Use.LoadContext = this;
         Use.Number = [](void *Context, Value V, double &Below) {
           return static_cast<const BlockEvaluator *>(Context)->numberFacts(
@@ -1108,6 +1112,12 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
           storeAt(Meaning.Address, Meaning.V, 0, Insn.Address);
           continue;
         } else if (Meaning.Kind == IntrinsicMeaning::IsNothing) {
+          continue;
+        } else if (Meaning.Kind == IntrinsicMeaning::IsRegisterWrite) {
+          Body->ReadIntrinsics = true;
+          if (!write(NdVar::reg(Meaning.Register, Meaning.RegisterBytes),
+                     Meaning.V))
+            return false;
           continue;
         }
         if (Result != NoValue) {

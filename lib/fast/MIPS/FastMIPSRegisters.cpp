@@ -21,6 +21,7 @@
 #include "llvm/BinaryFormat/ELF.h"
 
 #include <cstdint>
+#include <string>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -39,6 +40,16 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   Model.Ranges.push_back({0, IntegerEnd, 0, static_cast<uint8_t>(Width)});
   Model.Ranges.push_back({mipsreg::VectorBase, mipsreg::w(mipsreg::VectorCount),
                           static_cast<uint32_t>(IntegerEnd / Width), 8});
+  // COP1's condition codes, which the lifter keeps inside its comparisons
+  // and its reads of FCCR: the reader writes and reads them here.
+  static_assert(mipsreg::w(mipsreg::VectorCount) <= MIPSConditionCodes,
+                "the condition codes follow the vector registers");
+  const uint32_t FirstCode = static_cast<uint32_t>(
+      IntegerEnd / Width +
+      (mipsreg::w(mipsreg::VectorCount) - mipsreg::VectorBase) / 8);
+  Model.Ranges.push_back({MIPSConditionCodes,
+                          MIPSConditionCodes + MIPSConditionCodeCount,
+                          FirstCode, 1});
   Model.MatchJumpTable = matchMIPSJumpTable;
   // Release 6 code uses the 2008 NaN encoding, and so does code whose
   // image says so, which the kernel runs with FCSR's NAN2008 set.
@@ -80,6 +91,16 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
     Model.ProtectorFailure = "__stack_chk_fail";
   }
   Model.bindConvention();
+  // Each condition code is a truth value of its own, named as the manuals
+  // name it.
+  for (unsigned Code = 0; Code < MIPSConditionCodeCount; ++Code) {
+    uint32_t Cell = 0;
+    unsigned Within = 0;
+    if (Model.locate(MIPSConditionCodes + Code, Cell, Within)) {
+      Model.TruthValued[Cell] = 1;
+      Model.CellNames.emplace_back(Cell, "fcc" + std::to_string(Code));
+    }
+  }
   // A function is called with its own address in t9, from which code that
   // may be loaded anywhere makes the addresses of its data.
   unsigned Within = 0;

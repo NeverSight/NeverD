@@ -26351,6 +26351,17 @@
           "runner": "gtest",
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastMIPSTests.cpp",
+          "filter": "FastMIPS.ReadsAComparisonAsTheConditionCodeItWrites",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastMIPSTests.cpp",
           "filter": "FastMIPS.ReadsRelease6MultiplyAddsFusedAndKeepsItsComparisons",
           "platforms": [
             "darwin",

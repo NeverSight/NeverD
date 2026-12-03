@@ -474,10 +474,9 @@ TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
   Has("sensed", "__neverd_mips_fp_add_d(w12_0, w13_0);");
   // Negation before Release 6 signals on a NaN, as C's never does.
   Has("negated", "__neverd_mips_fp_neg_d(w12_0)");
-  // A branch on a comparison reads only the condition codes.
-  Has("branchy", "__neverd_mips_fp_c_lt_d(0, w12_0, w13_0);");
-  Has("branchy", "return __builtin_bit_cast(double, w12_0) + "
-                 "__builtin_bit_cast(double, w13_0);");
+  // A branch on a comparison reads the condition code it writes.
+  Has("branchy", "if (!(w12_0 < w13_0)) {");
+  Has("branchy", "return w12_0 + w13_0;");
   // A word written to a floating register leaves its upper half
   // unpredictable: said where something reads it, and nowhere else.
   for (const char *Function : {"whole", "widened"})
@@ -497,6 +496,96 @@ TEST(FastMIPS, ReadsFloatingInstructionsAsCOperationsWhereTheyMeanTheSame) {
                 .find("return __saturate_int64(__builtin_roundeven(w12_0));"),
             std::string::npos)
       << NaN2008;
+}
+
+// n64 code at 0x401000 of Release 2, every function but the last but one
+// giving 0 where its branch is taken and 1 where it is not:
+//
+//   f_ule:     c.ule.s $f12, $f13; bc1f 1f; move $v0, $zero; li $v0, 1
+//   f_code:    c.olt.d $fcc3, $f12, $f13; bc1t $fcc3, 1f; the same
+//   f_un:      c.un.d $f12, $f13; bc1t 1f; the same
+//   f_movt:    li $v0, 7; c.eq.d $f12, $f13; movt $v0, $a0, $fcc0
+//   f_false:   c.f.d $f12, $f13; bc1t 1f; the same
+//   f_word:    c.lt.d $f12, $f13; cfc1 $v0, $25
+//   f_touched: cfc1 $v1, $31; c.lt.d $f12, $f13; bc1t 1f; the same
+//   f_paired:  c.olt.ps $f12, $f14; bc1t 1f; the same
+//
+// each then 1: jr $ra; nop, in the order written.
+constexpr uint8_t ConditionCode[] = {
+    0x37, 0x60, 0x0d, 0x46, 0x02, 0x00, 0x00, 0x45, 0x25, 0x10, 0x00, 0x00,
+    0x01, 0x00, 0x02, 0x24, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x34, 0x63, 0x2d, 0x46, 0x02, 0x00, 0x0d, 0x45, 0x25, 0x10, 0x00, 0x00,
+    0x01, 0x00, 0x02, 0x24, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x31, 0x60, 0x2d, 0x46, 0x02, 0x00, 0x01, 0x45, 0x25, 0x10, 0x00, 0x00,
+    0x01, 0x00, 0x02, 0x24, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x07, 0x00, 0x02, 0x24, 0x32, 0x60, 0x2d, 0x46, 0x01, 0x10, 0x81, 0x00,
+    0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x30, 0x60, 0x2d, 0x46,
+    0x02, 0x00, 0x01, 0x45, 0x25, 0x10, 0x00, 0x00, 0x01, 0x00, 0x02, 0x24,
+    0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x3c, 0x60, 0x2d, 0x46,
+    0x00, 0xc8, 0x42, 0x44, 0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0xf8, 0x43, 0x44, 0x3c, 0x60, 0x2d, 0x46, 0x02, 0x00, 0x01, 0x45,
+    0x25, 0x10, 0x00, 0x00, 0x01, 0x00, 0x02, 0x24, 0x08, 0x00, 0xe0, 0x03,
+    0x00, 0x00, 0x00, 0x00, 0x34, 0x60, 0xce, 0x46, 0x02, 0x00, 0x01, 0x45,
+    0x25, 0x10, 0x00, 0x00, 0x01, 0x00, 0x02, 0x24, 0x08, 0x00, 0xe0, 0x03,
+    0x00, 0x00, 0x00, 0x00,
+};
+
+std::string decompileConditions() {
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS64EL;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.MIPS.emplace();
+  Image.MIPS->HasABIFlags = true;
+  Image.MIPS->FPABI = 1;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(ConditionCode), std::end(ConditionCode));
+  return fasttest::decompile(Image, {{0x401000, "f_ule"},
+                                     {0x401018, "f_code"},
+                                     {0x401030, "f_un"},
+                                     {0x401048, "f_movt"},
+                                     {0x40105c, "f_false"},
+                                     {0x401074, "f_word"},
+                                     {0x401084, "f_touched"},
+                                     {0x4010a0, "f_paired"}});
+}
+
+// A comparison writes the condition code it names, as the comparison of
+// its operands that its condition's bits say: unordered, equal and less;
+// a branch, a conditional move and a read of FCCR read the codes. A
+// function that also reads FCSR keeps every floating instruction, the
+// comparisons with it.
+TEST(FastMIPS, ReadsAComparisonAsTheConditionCodeItWrites) {
+  const std::string Text = decompileConditions();
+  const auto Has = [&](const char *Function, const char *Line) {
+    EXPECT_NE(functionText(Text, Function).find(Line), std::string::npos)
+        << Function << " lacks " << Line << "\n"
+        << Text;
+  };
+  // Unordered, less or equal: not greater.
+  Has("f_ule", "if (!(__builtin_bit_cast(float, (uint32_t)w13_0) < "
+               "__builtin_bit_cast(float, (uint32_t)w12_0))) {");
+  Has("f_code", "if (!(w12_0 < w13_0)) {");
+  Has("f_un", "if (!__builtin_isnan(w12_0) && !__builtin_isnan(w13_0)) {");
+  Has("f_movt", "return w12_0 == w13_0 ? a0 : 7;");
+  Has("f_false", "return 1;");
+  // FCCR whole: the code the comparison wrote, and the codes the function
+  // was entered with.
+  Has("f_word", "return w12_0 < w13_0 | (fcc1 & 1) << 1 | ");
+  for (const char *Name : {"f_ule", "f_code", "f_un", "f_movt", "f_false"}) {
+    const std::string Function = functionText(Text, Name);
+    EXPECT_EQ(Function.find("__neverd_mips"), std::string::npos) << Function;
+    EXPECT_EQ(Function.find("fcc"), std::string::npos) << Function;
+  }
+  // A function that reads FCSR, or has a paired-single comparison, which
+  // writes two codes, keeps every floating instruction.
+  Has("f_touched", "__neverd_mips_fp_c_lt_d(0, w12_0, w13_0);");
+  Has("f_touched", "__neverd_mips_cfc1(0x19);");
+  Has("f_paired", "__neverd_mips_fp_c_olt_ps(0, w12_0, w14_0);");
+  Has("f_paired", "__neverd_mips_cfc1(0x19);");
 }
 
 // n64 floating code of Release 6 at 0x401000, little-endian:

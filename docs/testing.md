@@ -16180,9 +16180,14 @@ registers; and floating instructions read as C's operations where they mean
 the same: an addition, a multiply-add of Release 2 with its product rounded
 first, a conversion to a word toward zero and one to a long to the nearest
 even where the image uses the 2008 NaN encoding, kept as intrinsics where
-it uses the legacy one, and one from a word, while an addition of a function that reads FCSR,
-a negation of Release 2 and a comparison stay intrinsics, and a branch on
-the comparison reads only the condition codes; the unpredictable upper half
+it uses the legacy one, and one from a word, and a comparison that a branch
+reads as the condition code it writes, while an addition of a function that
+reads FCSR and a negation of Release 2 stay intrinsics; comparisons read as
+the codes they write for unordered-less-or-equal singles, code 3, unordered
+doubles, an equality a conditional move reads and the condition that never
+holds, FCCR read whole as the code written and those entered with, and every
+floating instruction kept in a function that reads FCSR or has a
+paired-single comparison; the unpredictable upper half
 a word leaves in a floating register is said where a store reads it, and
 nowhere else; and Release 6's fused
 multiply-adds and its conversion to a word, beside its comparisons, which

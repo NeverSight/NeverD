@@ -15519,9 +15519,17 @@ encoding, where it saturates as LowIR's conversions do (legacy code gives
 the largest integer for a NaN and every value out of range, and keeps its
 intrinsic), and the multiply-adds
 that do not negate, Release 6's fused and the earlier ones with the product
-rounded before the sum, while the absolute value, negation and the
-multiply-adds that negate stay intrinsics before Release 6, where they are
-arithmetic unless FCSR's ABS2008 is set and signal on a NaN; on x86 each
+rounded before the sum, and a comparison, which writes one of COP1's eight
+condition codes: the model keeps the codes as registers of its own past
+every register the lifter writes, each a truth value, a comparison is a
+write of its code with the comparison its condition's bits name
+(`IntrinsicMeaning::IsRegisterWrite`), and a read of FCCR, which the
+branches and conditional moves read the codes through, gathers them; a
+function with a paired-single comparison, which writes two codes, keeps
+them inside its intrinsics as one that reads or sets FCSR does; while the
+absolute value, negation and the multiply-adds that negate stay intrinsics
+before Release 6, where they are arithmetic unless FCSR's ABS2008 is set and
+signal on a NaN; on x86 each
 scalar SSE instruction whose
 intrinsic carries its whole effect, its operands and MXCSR in and its
 number below the MXCSR it leaves: arithmetic, square root, the minimum and

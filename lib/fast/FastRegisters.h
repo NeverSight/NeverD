@@ -64,6 +64,10 @@ struct IntrinsicUse {
   uint8_t Space = 0;
   Value (*Load)(void *Context, Value Address, unsigned Bytes,
                 uint8_t Space) = nullptr;
+  /// What the \p Bytes of the register file at \p Offset hold before the
+  /// instruction, which LoadContext is given too.
+  Value (*ReadRegister)(void *Context, uint64_t Offset,
+                        unsigned Bytes) = nullptr;
   void *LoadContext = nullptr;
   /// Whether a test on the way to the instruction says \p V is a number,
   /// no NaN: \p Below is then a bound made positive that a test says its
@@ -90,9 +94,14 @@ struct IntrinsicMeaning {
     IsStore,
     /// It does nothing the text follows.
     IsNothing,
+    /// It writes V to the RegisterBytes of the register file at Register,
+    /// as a register of the model's own that the lifter keeps out of view.
+    IsRegisterWrite,
   } Kind = Unknown;
   Value V = NoValue;
   Value Address = NoValue;
+  uint64_t Register = 0;
+  uint8_t RegisterBytes = 0;
   uint8_t AccessBytes = 0;
   bool Signed = false;
   /// The intrinsic signs, authenticates or strips a pointer, and V is the
@@ -464,6 +473,11 @@ IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
                                       const IntrinsicUse &Use);
 /// MIPS's reader for code of the legacy NaN encoding, and for that of the
 /// 2008 one, whose conversions to an integer saturate as LowIR's do.
+/// Where the MIPS model keeps COP1's eight condition codes, one byte each,
+/// past every register the lifter writes: a comparison writes one, and the
+/// branches read them through FCCR.
+inline constexpr uint64_t MIPSConditionCodes = 0x400;
+inline constexpr unsigned MIPSConditionCodeCount = 8;
 IntrinsicMeaning readMIPSIntrinsic(ValueGraph &Values, const IntrinsicUse &Use);
 IntrinsicMeaning readMIPSIntrinsicNaN2008(ValueGraph &Values,
                                           const IntrinsicUse &Use);

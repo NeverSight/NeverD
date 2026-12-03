@@ -23,10 +23,16 @@
 /// - The multiply-adds that do not negate: Release 6's, fused, and the
 ///   earlier ones, which round the product before they add.
 ///
-/// Comparisons, which set a condition the branches read, conversions that
-/// round in the program's mode to an integer or an integral value, the
-/// minimum and maximum, the reciprocal approximations and the paired-single
-/// forms have no such operation and stay intrinsics. So do the absolute
+/// - Comparisons, which set one of COP1's eight condition codes: the model
+///   keeps the codes as registers of its own, a comparison writes its code
+///   as the comparison of the operands its condition names, and a read of
+///   FCCR, through which the branches read the codes, gathers them.
+///
+/// Conversions that round in the program's mode to an integer or an
+/// integral value, the minimum and maximum, the reciprocal approximations
+/// and the paired-single forms have no such operation and stay intrinsics;
+/// so do the condition codes of a function with a paired-single comparison,
+/// which writes two of them. So do the absolute
 /// value, negation and the multiply-adds that negate before Release 6:
 /// there they are arithmetic unless FCSR's ABS2008 is set, and signal on a
 /// NaN, which C's sign operations never do; the lifter writes Release 6's
@@ -42,6 +48,10 @@
 #include "neverd/ir/NdOps.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSScalarFPOperations.h"
+
+#include "llvm/ADT/SmallVector.h"
+
+#include <optional>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -77,11 +87,18 @@ constexpr uint64_t ConditionCodes = 25;
 uint8_t
 neverd::fast::touchesMIPSFloatingEnvironment(llvm::ArrayRef<LowOp> Ops) {
   // A branch on a comparison reads the condition codes through FCCR, which
-  // say nothing of the mode or the flags.
+  // say nothing of the mode or the flags. A paired-single comparison writes
+  // two codes the reader leaves inside it: the codes are then the
+  // environment's too.
   return llvm::any_of(Ops, [](const LowOp &Op) {
     if (Op.Opcode != NdOp::INTRINSIC || !Op.NumInputs ||
-        !Op.Inputs[0].isConst() ||
-        !mips::isScalarFPControl(static_cast<Intrinsic>(Op.Inputs[0].Offset)))
+        !Op.Inputs[0].isConst())
+      return false;
+    const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+    if (mips::isScalarFPArithmetic(Id) &&
+        mips::scalarFPOperation(Id).writesCondition())
+      return mips::scalarFPOperation(Id).isPairedSingle();
+    if (!mips::isScalarFPControl(Id))
       return false;
     return static_cast<Intrinsic>(Op.Inputs[0].Offset) !=
                Intrinsic::MIPSReadFPControl ||
@@ -99,6 +116,30 @@ IntrinsicMeaning readFloating(ValueGraph &Values, const IntrinsicUse &Use,
   if (Use.FloatingTouched || !mips::isScalarFPArithmetic(Id))
     return Meaning;
   const mips::ScalarFPOperation &Op = mips::scalarFPOperation(Id);
+  if (Op.writesCondition() && !Op.isPairedSingle()) {
+    // A comparison writes its condition code: whether comparing fs with ft
+    // has an outcome its condition's bits name, unordered, equal and less.
+    // The fourth bit says whether it signals on a quiet NaN, which only a
+    // function that reads the flags sees, and such a function keeps every
+    // floating instruction.
+    const std::optional<uint64_t> Code =
+        Use.Operands.size() == 3 ? Values.asConstant(Use.Operands[0])
+                                 : std::nullopt;
+    if (!Code || *Code >= MIPSConditionCodeCount ||
+        Values.node(Use.Operands[1]).Size != Op.InputBytes ||
+        Values.node(Use.Operands[2]).Size != Op.InputBytes)
+      return Meaning;
+    const unsigned Condition = Op.Key & 15;
+    Meaning.Kind = IntrinsicMeaning::IsRegisterWrite;
+    Meaning.Register = MIPSConditionCodes + *Code;
+    Meaning.RegisterBytes = 1;
+    Meaning.V =
+        Values.relation((Condition & 4 ? ValueGraph::RelationLess : 0) |
+                            (Condition & 2 ? ValueGraph::RelationEqual : 0) |
+                            (Condition & 1 ? ValueGraph::RelationUnordered : 0),
+                        Use.Operands[1], Use.Operands[2]);
+    return Meaning;
+  }
   if (Op.writesCondition() || Op.isPairedSingle() ||
       Use.Operands.size() != Op.Arity || Use.OutputBytes != Op.OutputBytes)
     return Meaning;
@@ -185,13 +226,64 @@ IntrinsicMeaning readFloating(ValueGraph &Values, const IntrinsicUse &Use,
 
 } // namespace
 
+namespace {
+
+/// FCCR, read where the reader writes the condition codes: each code at its
+/// own bit from bit 0 up, gathered in pairs so that a test of one bit finds
+/// its code within a few operations. A code is a bit: kept to its lowest,
+/// it shows the graph that it sets no other, which a comparison's truth
+/// value shows of itself.
+IntrinsicMeaning readConditionCodes(ValueGraph &Values,
+                                    const IntrinsicUse &Use) {
+  IntrinsicMeaning Meaning;
+  if (static_cast<Intrinsic>(Use.Which) != Intrinsic::MIPSReadFPControl ||
+      Use.FloatingTouched || !Use.ReadRegister || Use.Operands.size() != 1 ||
+      Values.asConstant(Use.Operands[0]) !=
+          std::optional<uint64_t>(ConditionCodes) ||
+      Use.OutputBytes == 0)
+    return Meaning;
+  const unsigned Bytes = Use.OutputBytes;
+  llvm::SmallVector<Value, MIPSConditionCodeCount> Bits;
+  for (unsigned Code = 0; Code < MIPSConditionCodeCount; ++Code) {
+    Value Bit = Values.operation(
+        NdOp::INT_AND, Bytes,
+        Values.operation(
+            NdOp::INT_ZEXT, Bytes,
+            Use.ReadRegister(Use.LoadContext, MIPSConditionCodes + Code, 1)),
+        Values.constant(1, Bytes));
+    if (Code)
+      Bit = Values.operation(NdOp::INT_LEFT, Bytes, Bit,
+                             Values.constant(Code, Bytes));
+    Bits.push_back(Bit);
+  }
+  while (Bits.size() > 1) {
+    for (size_t I = 0; 2 * I < Bits.size(); ++I)
+      Bits[I] = 2 * I + 1 < Bits.size()
+                    ? Values.operation(NdOp::INT_OR, Bytes, Bits[2 * I],
+                                       Bits[2 * I + 1])
+                    : Bits[2 * I];
+    Bits.resize((Bits.size() + 1) / 2);
+  }
+  Meaning.Kind = IntrinsicMeaning::IsValue;
+  Meaning.V = Bits.front();
+  return Meaning;
+}
+
+} // namespace
+
 IntrinsicMeaning neverd::fast::readMIPSIntrinsic(ValueGraph &Values,
                                                  const IntrinsicUse &Use) {
+  if (const IntrinsicMeaning Codes = readConditionCodes(Values, Use);
+      Codes.Kind != IntrinsicMeaning::Unknown)
+    return Codes;
   return readFloating(Values, Use, /*Saturates=*/false);
 }
 
 IntrinsicMeaning
 neverd::fast::readMIPSIntrinsicNaN2008(ValueGraph &Values,
                                        const IntrinsicUse &Use) {
+  if (const IntrinsicMeaning Codes = readConditionCodes(Values, Use);
+      Codes.Kind != IntrinsicMeaning::Unknown)
+    return Codes;
   return readFloating(Values, Use, /*Saturates=*/true);
 }

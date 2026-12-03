@@ -572,17 +572,6 @@ Value ValueGraph::truthBit(Value V, unsigned Bit, unsigned Depth) {
   }
 }
 
-namespace {
-/// The outcomes a floating comparison of two values may have.
-enum : int {
-  RelationLess = 1,
-  RelationEqual = 2,
-  RelationGreater = 4,
-  RelationUnordered = 8,
-  RelationAll = 15
-};
-} // namespace
-
 int ValueGraph::relationMask(Value V, Value &P, Value &Q, unsigned Depth) {
   const ValueNode N = Nodes[V];
   if (N.Kind != ValueKind::Operation || N.Size != 1 || Depth == 0)

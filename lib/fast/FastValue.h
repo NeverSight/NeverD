@@ -155,6 +155,18 @@ public:
   bool isOperation(Value V, NdOp Opcode) const {
     return Nodes[V].Kind == ValueKind::Operation && Nodes[V].Opcode == Opcode;
   }
+  /// The outcomes a floating comparison of two values may have, as masks
+  /// of them say which hold.
+  enum : int {
+    RelationLess = 1,
+    RelationEqual = 2,
+    RelationGreater = 4,
+    RelationUnordered = 8,
+    RelationAll = 15
+  };
+  /// The comparison of \p P with \p Q that holds for the outcomes in
+  /// \p Mask, written with the fewest operations.
+  Value relation(int Mask, Value P, Value Q);
 
 private:
   Value intern(const ValueNode &Node);
@@ -177,9 +189,6 @@ private:
   /// that one pair; -1 otherwise. \p P and \p Q are set by the first
   /// comparison found, the lower value first, where they are NoValue.
   int relationMask(Value V, Value &P, Value &Q, unsigned Depth);
-  /// The comparison of \p P with \p Q that holds for the outcomes in
-  /// \p Mask, written with the fewest operations.
-  Value relation(int Mask, Value P, Value Q);
   /// \p V with every choice by the truth value \p Cond inside it made as
   /// \p Holds says, and \p Cond itself that truth value, through at most
   /// \p Budget operations.
