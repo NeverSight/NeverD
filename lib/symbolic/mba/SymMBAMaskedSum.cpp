@@ -312,6 +312,23 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
       const bool SameCarrier =
           (Inputs.size() == 1 && Inputs[0] == Carrier) ||
           (Ctx.op(Carrier) == SymOp::And && Inputs == Ctx.operands(Carrier));
+      // A literal shift moved inside an AND observes the original carrier
+      // one position lower. Inspect both the actual mask and the full scalar.
+      if (!SameCarrier && Inputs.size() == 1 &&
+          Ctx.op(Inputs[0]) == SymOp::Mul && Ctx.numOperands(Inputs[0]) == 2 &&
+          Ctx.operand(Inputs[0], 1) == Carrier &&
+          Ctx.isConst(Ctx.operand(Inputs[0], 0))) {
+        if (!Resources.charge(3 * Words))
+          return false;
+        const auto Factor = Ctx.constValue(Ctx.operand(Inputs[0], 0));
+        if (Factor.isPowerOf2()) {
+          const auto Shift = Factor.logBase2();
+          if (!append(Current.Scale.shl(Shift),
+                      Ctx.constValue(Ops[0]).lshr(Shift)))
+            return false;
+          continue;
+        }
+      }
       if (!(SameCarrier ? append(Current.Scale, Ctx.constValue(Ops[0]))
                         : bitwise(R, Current.Scale)))
         return false;

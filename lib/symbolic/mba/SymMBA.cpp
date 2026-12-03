@@ -2081,12 +2081,31 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
       Ctx.op(E) == SymOp::Add
           ? foldBalancedMaskSum(Ctx, E, Budget, Opts.MaxTableBytes, &Carrier)
           : E;
+  auto agreesWithRoot = [&](SymRef Answer) {
+    if (Carrier && Answer == Balanced && Ctx.width(E) > 64 &&
+        Opts.VerifySamples) {
+      // Spend at most the word visits of checking these terms on the requested
+      // assignments. A full-word equality covers every such assignment.
+      const size_t Words = llvm::APInt::getNumWords(Ctx.width(E));
+      const size_t OutputTerms =
+          Answer != Carrier && Ctx.op(Answer) == SymOp::Add
+              ? Ctx.numOperands(Answer)
+              : 1;
+      const size_t Terms = 1 + Ctx.numOperands(E) + OutputTerms;
+      WorkBudget Proof(llvm::SaturatingMultiply(
+          Words * Terms, static_cast<size_t>(Opts.VerifySamples)));
+      if (proveMaskedSumIdentity(Ctx, E, Answer, Carrier, Proof,
+                                 Opts.MaxTableBytes))
+        return true;
+    }
+    return agreeOnSamples(Ctx, E, Answer, Opts.VerifySamples);
+  };
   if (Ctx.width(E) > 64 && !Budget.unlimited() && Ctx.op(E) == SymOp::Add) {
     const auto Factored = Carrier && Ctx.isVar(Carrier)
                               ? Balanced
                               : factorShiftedMaskDifference(
                                     Ctx, E, Budget, Opts.MaxTableBytes, true);
-    if (Factored != E && agreeOnSamples(Ctx, E, Factored, Opts.VerifySamples)) {
+    if (Factored != E && agreesWithRoot(Factored)) {
       Result.Expr = Factored;
       Result.SizeAfter = readingCost(Ctx, Factored);
       Result.NumAtoms = 1;
@@ -2122,8 +2141,7 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
                           ? MBAEvidence::Samples
                           : MBAEvidence::Derivation;
     Result.Work = Budget.used() - WorkStart;
-    const bool Verified =
-        agreeOnSamples(Ctx, E, Result.Expr, Opts.VerifySamples);
+    const bool Verified = agreesWithRoot(Result.Expr);
     assert(Verified && "word derivation disagreed with its source");
     if (!Verified)
       return MBAResult{.Expr = E,

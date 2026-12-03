@@ -739,6 +739,27 @@ TEST(SymMBAWeightedMask, ShiftInsideTheMaskChecksAllMultiplierLimbs) {
   EXPECT_NE(C.eval(Good, {Witness}), C.eval(Bad, {Witness}));
 }
 
+TEST(SymMBAWeightedMask, ChecksShiftedMasksAgainstTheEmittedExpression) {
+  constexpr unsigned Width = 129;
+  SymContext C;
+  const auto X = C.mkVar("x", Width);
+  const auto Top = llvm::APInt::getOneBitSet(Width, Width - 1);
+  for (unsigned Shift : {1u, 63u, 64u, 65u, 128u}) {
+    SCOPED_TRACE(Shift);
+    const auto K = llvm::APInt::getOneBitSet(Width, Shift);
+    const auto Mask = Top | K | 1;
+    const auto Shifted = C.mkMul(C.mkConst(K), X);
+    const auto Before = C.mkAnd(Shifted, C.mkConst(Mask));
+    const auto After =
+        C.mkMul(C.mkConst(K), C.mkAnd(X, C.mkConst(Mask.lshr(Shift))));
+    const auto Wrong = C.mkAdd(After, C.mkConst(Top));
+    detail::WorkBudget Exact(4096), Damaged(4096), Tiny(1);
+    EXPECT_TRUE(detail::proveMaskedSumIdentity(C, Before, After, X, Exact));
+    EXPECT_FALSE(detail::proveMaskedSumIdentity(C, Before, Wrong, X, Damaged));
+    EXPECT_FALSE(detail::proveMaskedSumIdentity(C, Before, After, X, Tiny));
+  }
+}
+
 TEST(SymMBAWeightedMask, AlternatingMasksFinishBelowTheirBoundedAllowance) {
   std::mt19937_64 Random(610139);
   for (unsigned Width : {65u, 129u, 513u, 4097u, 65536u}) {
