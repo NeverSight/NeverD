@@ -396,6 +396,13 @@ opening the library with `dlopen`. Both threads call the versioned function
 and check their own TLS state with lazy and immediate binding. The same
 consumer checks a missing version through `dlvsym`.
 
+For versioned microMIPS libraries produced by r25, both update modes also
+worked in all four two-update sequences. The 12 configurations covered
+Release 2 and Release 6 across o32, n32 and n64 in both byte orders. All 72
+updates matched an independent link byte for byte. The original consumers
+started with each library and loaded it after creating a thread, for 336
+Linux executions with lazy and immediate binding. [Library results](evidence/mips-micromips-interpreted-2026-12-03.json).
+
 Linux 6.1.128 ran these files at 4, 16 and 64 KiB on Malta in both byte
 orders. Each page size covered all 16 configurations and 504 process runs,
 including 56 runs with original r25 consumers. Two Octeon III boots covered

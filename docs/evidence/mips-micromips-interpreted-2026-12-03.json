@@ -294,5 +294,57 @@
     "raw_product_archive_sha256": "023e63d9d7d4d2fc35b2c5af7ddf6561ebec4030c66260567d07739ce100644c",
     "input_hash_inventory_sha256": "ca4c04282ab163ac591d4ecc8f4d88a1e4332e5d8e719ff8fd5ad67b43a5fa4b",
     "execution_sha256": "75a4ac58442192a20af1fcff85b3216d6e16131a4474e1fbc44ecdc7b845b061"
+  },
+  "retained_versioned_micro_libraries": {
+    "original_compiler_and_linker": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "update_compiler_and_linker": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "update_tool_build": "https://github.com/NeverSight/NeverD/actions/runs/47088712292",
+    "public_cli_sha256": "ceac5022de8e03bcfccb20d8198a4ac84e9317ca5108d4c6fde3f216a523c3b4",
+    "libneverd_sha256": "2b29190ee61384cba3b15885aa4594705bea439c066414db437c1aee831b938c",
+    "profiles": [
+      "r2-n32-be-micromips",
+      "r2-n32-le-micromips",
+      "r2-n64-be-micromips",
+      "r2-n64-le-micromips",
+      "r2-o32-be-micromips",
+      "r2-o32-le-micromips",
+      "r6-n32-be-micromips",
+      "r6-n32-le-micromips",
+      "r6-n64-be-micromips",
+      "r6-n64-le-micromips",
+      "r6-o32-be-micromips",
+      "r6-o32-le-micromips"
+    ],
+    "original_libraries": 12,
+    "first_updates": 24,
+    "second_updates": 48,
+    "independent_byte_identical_links": 72,
+    "mode_sequences": [
+      "section/section",
+      "section/inplace",
+      "inplace/section",
+      "inplace/inplace"
+    ],
+    "version": "ARITH_1.0",
+    "unchanged_tls_provider": "STATE_1.0",
+    "original_programs_per_profile": [
+      "PIE linked to the versioned library",
+      "dlopen and dlvsym after pthread_create"
+    ],
+    "binding_modes": [
+      "lazy",
+      "immediate"
+    ],
+    "linux_user_executions": 336,
+    "startup_executions": 168,
+    "late_load_executions": 168,
+    "expected_exit": {
+      "original": 42,
+      "first": 46,
+      "second": 50
+    },
+    "build_inventory_sha256": "25875da497845392c132ba9350c1f24e90c72e65dea3134a2fb298a42323c0c8",
+    "products_sha256": "1e64135bff429c329a55d060459a58c23d967b727095e655d9f8be913806656d",
+    "execution_sha256": "69883a7bb0ce85831ab6fa444112ce86253e8d267f4d329919ce36a904aadd71"
   }
 }
