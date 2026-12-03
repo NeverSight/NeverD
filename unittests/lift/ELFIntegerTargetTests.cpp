@@ -1259,10 +1259,12 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
     bool Zicntr = false;
     bool Zbkb = false;
     bool Zihpm = false;
+    bool Zicsr = false;
   };
   const AttributeCase Cases[] = {
       {.Attribute = "", .Features = "+i"},
-      {.Attribute = "_zicsr2p0", .Features = "+i"},
+      {.Attribute = "_zicsr2p0", .Features = "+i,+zicsr", .Zicsr = true},
+      {.Attribute = "_zicntr2p0", .Features = "+i,+zicntr", .Zicntr = true},
       {.Attribute = "_zicntr2p0_zicsr2p0",
        .Features = "+i,+zicntr",
        .Zicntr = true},
@@ -1345,6 +1347,11 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
              {cycle_fixture::FirstHPMHigh, cycle_fixture::LastHPMHigh})
           Check(Word | Form, C.Zihpm && isRISCV32(A));
       }
+      for (const auto &ID : cycle_fixture::MachineIDs)
+        for (uint32_t Form : cycle_fixture::ReadFormBits) {
+          Check(ID.Word | Form, C.Zicsr || C.Zicntr || C.Zihpm);
+          Check(ID.Discard | Form, C.Zicsr || C.Zicntr || C.Zihpm);
+        }
       for (uint32_t Word : cycle_fixture::Other)
         Check(Word, false);
       Check(zicond_fixture::Eqz, C.Zicond);
@@ -1376,7 +1383,7 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
     for (const char *Version :
          {"_zmmul1p1", "_zba1p1", "_zbb1p1", "_zbs2p0", "_zicond1p1",
           "_zicond2p0", "_zicntr2p1", "_zicntr3p0", "_zihpm2p1", "_zihpm3p0",
-          "_zbkb1p1", "_zca1p0_zcb1p1", "_zcb1p0"}) {
+          "_zicsr2p1", "_zicsr3p0", "_zbkb1p1", "_zca1p0_zcb1p1", "_zcb1p0"}) {
       LinkedImage Unsupported(A);
       Unsupported.riscvAttributes(Base + Version);
       auto Bad = ELFLoader().loadBuffer(Unsupported.buffer());

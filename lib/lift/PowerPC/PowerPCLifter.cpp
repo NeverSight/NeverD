@@ -26,6 +26,8 @@
 
 #include "llvm/Support/MathExtras.h"
 
+#include <array>
+
 namespace neverd::ppc {
 namespace {
 using namespace integerreg::ppc;
@@ -365,6 +367,25 @@ NdVar populationCount(State &S, NdVar V, unsigned LaneBytes) {
 bool scalar(State &S, Arch A, uint32_t W) {
   const unsigned Op = W >> 26, T = W >> 21 & 31, RA = W >> 16 & 31,
                  RB = W >> 11 & 31;
+  if (Op == opcode::VMX) {
+    // The primary opcode already selects VMX. The low bits of the VX mask
+    // cover all remaining opcode bits and exclude the three register fields.
+    constexpr auto ExtendedMask = static_cast<uint16_t>(VXFormMask);
+    static constexpr auto Forms = [] {
+      std::array<Intrinsic, ExtendedMask + 1> Table{};
+#define NEVERD_PPC_VMX(Name, Value, Word, Text, ...)                           \
+  Table[Word & ExtendedMask] = Intrinsic::Name;
+#include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
+      return Table;
+    }();
+    const Intrinsic Id = Forms[W & ExtendedMask];
+    if (Id == Intrinsic::None)
+      return false;
+    S.emitIntrinsic(
+        Id, NdVar::reg(vr(T), VectorBytes),
+        {NdVar::reg(vr(RA), VectorBytes), NdVar::reg(vr(RB), VectorBytes)});
+    return true;
+  }
   const unsigned XO = W >> 1 & 1023;
   const unsigned Arithmetic = XO & ~opcode::OverflowEnable;
   const bool OE = XO & opcode::OverflowEnable;
@@ -478,22 +499,6 @@ bool scalar(State &S, Arch A, uint32_t W) {
     return true;
   }
   switch (Op) {
-  case opcode::VMX: {
-    Intrinsic Id;
-    switch (W & VXFormMask) {
-#define NEVERD_PPC_VMX(Name, Value, Word, Text, ...)                           \
-  case Word:                                                                   \
-    Id = Intrinsic::Name;                                                      \
-    break;
-#include "neverd/ir/intrinsics/PowerPC/PowerPCVMX.def"
-    default:
-      return false;
-    }
-    S.emitIntrinsic(
-        Id, NdVar::reg(vr(T), VectorBytes),
-        {NdVar::reg(vr(RA), VectorBytes), NdVar::reg(vr(RB), VectorBytes)});
-    return true;
-  }
 #define NEVERD_PPC_LOGICAL_IMM(Name, Encoding, Kind, Shift, Record)            \
   case Encoding:                                                               \
     S.result(                                                                  \

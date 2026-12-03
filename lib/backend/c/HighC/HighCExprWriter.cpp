@@ -45,6 +45,7 @@
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/PowerPC/PowerPCFixedPointSource.h"
 #include "neverd/backend/PowerPC/PowerPCFloatingSource.h"
+#include "neverd/backend/PowerPC/PowerPCVMXBuiltin.h"
 #include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RISCV/RISCVFloatingSource.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
@@ -2406,16 +2407,17 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           return Render("(", " ^ ");
         case ppc::VMXOperation::Nor:
           return Render("~(", " | ");
-          // Native carries keep their vector result in every AltiVec C dialect.
-#define NEVERD_PPC_VMX_CARRY(Op, Name)                                         \
-  case ppc::VMXOperation::Op:                                                  \
-    return Render("__builtin_altivec_" #Name "(", ", ");
-#include "neverd/backend/PowerPC/PowerPCVMXCarry.def"
+        case ppc::VMXOperation::AddCarry:
+        case ppc::VMXOperation::SubCarry:
+        case ppc::VMXOperation::UAvg:
+        case ppc::VMXOperation::SAvg:
+          return Render(ppc::vmxBuiltin(E.IntrinsicId).CallPrefix, ", ");
         }
         llvm_unreachable("unknown VMX binary operation");
       };
       const bool Signed = Form->Operation == ppc::VMXOperation::SMin ||
-                          Form->Operation == ppc::VMXOperation::SMax;
+                          Form->Operation == ppc::VMXOperation::SMax ||
+                          Form->Operation == ppc::VMXOperation::SAvg;
       if (Form->LaneBytes == 1 && !Signed)
         return Binary(Bytes);
       return "__builtin_bit_cast(" + Bytes + ", " +
@@ -2467,6 +2469,14 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                    riscv::fpIntegerC(riscv::fpBytes(Asm->Result, XLen))) +
                ", " + Result + ")";
       return Result;
+    }
+    if (E.IntrinsicId == Intrinsic::RISCVMachineIDRead) {
+      if (E.Operands.size() == 1 && E.Operands[0] &&
+          E.Operands[0]->Kind == ExprKind::Const)
+        if (const auto *ID =
+                riscv::machineID(E.Operands[0]->ConstVal, Opts.TheArch))
+          return riscv::csrSource(ID->Name, &E != StatementCall, "__nd_csr");
+      throw std::runtime_error("invalid RISC-V machine ID read");
     }
     if (E.IntrinsicId == Intrinsic::RISCVHPMRead) {
       if (E.Operands.size() == 1 && E.Operands[0] &&

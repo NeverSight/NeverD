@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute original and rebuilt Zihpm ELF functions against QEMU virt hardware counters."""
+"""Execute original and rebuilt CSR reads in QEMU system mode."""
 
 import argparse
 from pathlib import Path
@@ -13,33 +13,53 @@ COUNTERS = range(3, 32)
 FORMS = {"csrrs": "zero", "csrrc": "zero", "csrrsi": "0", "csrrci": "0"}
 
 
+MACHINE_IDS = ("mvendorid", "marchid", "mimpid", "mhartid", "mconfigptr")
+
+
+def function(name, body):
+    return (f".globl {name}\n.type {name},@function\n{name}:\n{body}\nret\n"
+            f".size {name},.-{name}\n")
+
+
 def make_callees(profile):
     functions = []
-
-    def function(name, body):
-        functions.append(f".globl {name}\n.type {name},@function\n{name}:\n{body}\nret\n"
-                         f".size {name},.-{name}\n")
-
     for index in COUNTERS:
         for form, operand in FORMS.items():
-            function(f"read_{index}_{form}", f"{form} a0,hpmcounter{index},{operand}")
+            functions.append(function(f"read_{index}_{form}", f"{form} a0,hpmcounter{index},{operand}"))
             if profile == "riscv32":
-                function(f"high_{index}_{form}", f"{form} a0,hpmcounter{index}h,{operand}")
+                functions.append(function(f"high_{index}_{form}", f"{form} a0,hpmcounter{index}h,{operand}"))
     if profile == "riscv32":
-        function("wide_counter", "1: csrr a1,hpmcounter3h\ncsrr a0,hpmcounter3\n"
-                 "csrr a2,hpmcounter3h\nbne a1,a2,1b")
-    function("discard_counter", "csrr zero,hpmcounter3")
+        functions.append(function("wide_counter", "1: csrr a1,hpmcounter3h\ncsrr a0,hpmcounter3\n"
+                 "csrr a2,hpmcounter3h\nbne a1,a2,1b"))
+    functions.append(function("discard_counter", "csrr zero,hpmcounter3"))
     return ".text\n" + "".join(functions)
 
 
 def check_profile(args, work, profile, double_abi=False):
+    (work / "hpm-indices.inc").write_text("#define HPM_INDICES " + ",".join(map(str, COUNTERS)) + "\n")
+    run_firmware(args, work, profile, double_abi, make_callees(profile), "hpm-firmware.S",
+                 "read_3_csrrs", "_zicsr_zihpm", ["-cpu", f"rv{profile[-2:]},pmu-mask=0xfffffff8"])
+
+
+def check_machine_ids(args, work, profile, double_abi=False):
+    leaves = [function(f"read_{csr}_{form}", f"{form} a0,{csr},{src}")
+              for csr in MACHINE_IDS for form, src in FORMS.items()]
+    leaves.extend(function(f"discard_{csr}", f"csrr zero,{csr}") for csr in MACHINE_IDS)
+    (work / "machine-ids.inc").write_text("#define MACHINE_IDS " + ",".join(MACHINE_IDS) + "\n")
+    bits = profile[-2:]
+    architecture = "0x80001234" if bits == "32" else "0x8000000000001234"
+    cpu = f"rv{bits},mvendorid=0x80000231,marchid={architecture},mimpid=0x5678"
+    run_firmware(args, work, profile, double_abi, ".text\n" + "".join(leaves),
+                 "machine-id-firmware.S", "read_mvendorid_csrrs", "_zicsr", ["-cpu", cpu, "-smp", "2"])
+
+
+def run_firmware(args, work, profile, double_abi, leaves, harness, entry, extensions, cpu_options):
     bits = profile[-2:]
     isa = "ifd" if double_abi else "i"
     abi = ("ilp32" if bits == "32" else "lp64") + ("d" if double_abi else "")
-    flags = [f"-march=rv{bits}{isa}_zicsr_zihpm", f"-mabi={abi}", "-mno-relax"]
-    leaf, firmware, obj = work / "leaves.S", Path(__file__).with_name("hpm-firmware.S"), work / "firmware.o"
-    leaf.write_text(make_callees(profile))
-    (work / "hpm-indices.inc").write_text("#define HPM_INDICES " + ",".join(map(str, COUNTERS)) + "\n")
+    flags = [f"-march=rv{bits}{isa}{extensions}", f"-mabi={abi}", "-mno-relax"]
+    leaf, firmware, obj = work / "leaves.S", Path(__file__).with_name(harness), work / "firmware.o"
+    leaf.write_text(leaves)
     (work / "string.h").write_text("#include <stddef.h>\nvoid *memcpy(void *, const void *, size_t);\n")
     subprocess.run([args.clang, *compiler_flags(profile), *flags, "-I", work, "-c", firmware, "-o", obj],
                    check=True)
@@ -56,14 +76,14 @@ def check_profile(args, work, profile, double_abi=False):
                     compile_flags)
         qemu = "qemu-system-" + profile
         subprocess.run([args.qemu_dir / qemu if args.qemu_dir else qemu,
-                        "-machine", "virt", "-cpu", f"rv{bits},pmu-mask=0xfffffff8",
+                        "-machine", "virt", *cpu_options,
                         "-bios", "none", "-display", "none", "-monitor", "none", "-serial", "none",
                         "-kernel", binary], check=True, timeout=30)
         print(f"{profile} {abi} {route} {optimization} executed", flush=True)
 
     execute(leaf, "original", "-O2")
     original = work / "counters.elf"
-    compile_elf(args, work, profile, leaf, original, "read_3_csrrs", extra_flags=flags)
+    compile_elf(args, work, profile, leaf, original, entry, extra_flags=flags)
     for route, command in (("highc", ["decompile"]), ("llvmc", ["decompile", "--llvm"]),
                            ("llvm", ["lift"])):
         output = work / ("counters.ll" if route == "llvm" else "counters.c")
@@ -77,11 +97,13 @@ def main():
     for name in ("neverd", "clang", "ld"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--qemu-dir", type=Path, help="directory containing qemu-system-riscv32 and riscv64")
+    parser.add_argument("--machine-ids", action="store_true", help="exercise machine information CSRs")
     args = parser.parse_args()
+    check = check_machine_ids if args.machine_ids else check_profile
     with tempfile.TemporaryDirectory(prefix="neverd-zihpm-") as directory:
         for profile in ("riscv32", "riscv64"):
             for double_abi in (False, True):
-                check_profile(args, Path(directory), profile, double_abi)
+                check(args, Path(directory), profile, double_abi)
 
 
 if __name__ == "__main__":

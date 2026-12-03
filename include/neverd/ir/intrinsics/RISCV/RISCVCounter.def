@@ -30,10 +30,9 @@ NEVERD_RISCV_HPM(RISCVHPMRead, 18055, "neverd_riscv_hpm_read")
 #undef NEVERD_RISCV_HPM
 #endif
 
-#ifdef NEVERD_RISCV_HPM_ASM
-NEVERD_RISCV_HPM_ASM("csrr $0, $1", "=r,i", "csrr %0, hpmcounter",
-                     "csrr zero, hpmcounter", "h")
-#undef NEVERD_RISCV_HPM_ASM
+#ifdef NEVERD_RISCV_HPM_NAME
+NEVERD_RISCV_HPM_NAME("hpmcounter", "h")
+#undef NEVERD_RISCV_HPM_NAME
 #endif
 
 #ifdef NEVERD_RISCV_COUNTER_FIELD

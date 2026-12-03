@@ -6,7 +6,13 @@
 /// \file
 /// VX-form fixed fields omit vD, vA and vB.
 /// NEVERD_PPC_VMX(Id, Value, Word, Mnemonic, LaneBytes, Operation)
+/// NEVERD_PPC_VMX_NATIVE uses the instruction stem to name a target builtin.
 //===----------------------------------------------------------------------===//
+
+#ifndef NEVERD_PPC_VMX_NATIVE
+#define NEVERD_PPC_VMX_NATIVE(Id, Value, Word, Stem, Bytes, Op)                \
+  NEVERD_PPC_VMX(Id, Value, Word, #Stem, Bytes, Op)
+#endif
 
 NEVERD_PPC_VMX(PPCVaddubm, 18018, 0x10000000, "vaddubm", 1, Add)
 NEVERD_PPC_VMX(PPCVadduhm, 18025, 0x10000040, "vadduhm", 2, Add)
@@ -16,8 +22,8 @@ NEVERD_PPC_VMX(PPCVsububm, 18027, 0x10000400, "vsububm", 1, Sub)
 NEVERD_PPC_VMX(PPCVsubuhm, 18028, 0x10000440, "vsubuhm", 2, Sub)
 NEVERD_PPC_VMX(PPCVsubuwm, 18029, 0x10000480, "vsubuwm", 4, Sub)
 
-NEVERD_PPC_VMX(PPCVaddcuw, 18030, 0x10000180, "vaddcuw", 4, AddCarry)
-NEVERD_PPC_VMX(PPCVsubcuw, 18031, 0x10000580, "vsubcuw", 4, SubCarry)
+NEVERD_PPC_VMX_NATIVE(PPCVaddcuw, 18030, 0x10000180, vaddcuw, 4, AddCarry)
+NEVERD_PPC_VMX_NATIVE(PPCVsubcuw, 18031, 0x10000580, vsubcuw, 4, SubCarry)
 
 NEVERD_PPC_VMX(PPCVand, 18032, 0x10000404, "vand", 1, And)
 NEVERD_PPC_VMX(PPCVandc, 18033, 0x10000444, "vandc", 1, AndComplement)
@@ -46,4 +52,12 @@ NEVERD_PPC_VMX(PPCVmaxud, 18052, 0x100000c2, "vmaxud", 8, UMax)
 NEVERD_PPC_VMX(PPCVminsd, 18053, 0x100003c2, "vminsd", 8, SMin)
 NEVERD_PPC_VMX(PPCVmaxsd, 18054, 0x100001c2, "vmaxsd", 8, SMax)
 
+NEVERD_PPC_VMX_NATIVE(PPCVavgub, 18056, 0x10000402, vavgub, 1, UAvg)
+NEVERD_PPC_VMX_NATIVE(PPCVavguh, 18057, 0x10000442, vavguh, 2, UAvg)
+NEVERD_PPC_VMX_NATIVE(PPCVavguw, 18058, 0x10000482, vavguw, 4, UAvg)
+NEVERD_PPC_VMX_NATIVE(PPCVavgsb, 18059, 0x10000502, vavgsb, 1, SAvg)
+NEVERD_PPC_VMX_NATIVE(PPCVavgsh, 18060, 0x10000542, vavgsh, 2, SAvg)
+NEVERD_PPC_VMX_NATIVE(PPCVavgsw, 18061, 0x10000582, vavgsw, 4, SAvg)
+
+#undef NEVERD_PPC_VMX_NATIVE
 #undef NEVERD_PPC_VMX

@@ -114,6 +114,11 @@ public:
   setRISCVHPMReader(std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVHPMReader = std::move(Read);
   }
+  /// Observe a machine ID CSR by number. An inaccessible register has no value.
+  void setRISCVMachineIDReader(
+      std::function<std::optional<uint64_t>(unsigned)> Read) {
+    RISCVMachineIDReader = std::move(Read);
+  }
   void setRISCVCycleReader(std::function<std::optional<uint64_t>()> Read) {
     setRISCVCounterReader(riscv::Counter::Cycle, std::move(Read));
   }
@@ -367,10 +372,25 @@ private:
       RISCVCounterReaders;
   std::function<std::optional<uint64_t>(unsigned)> RISCVHPMReader;
   std::optional<uint8_t> RISCVFCSR;
+  std::function<std::optional<uint64_t>(unsigned)> RISCVMachineIDReader;
 
-  std::optional<uint64_t> findScalarOperand(const NdVar &Operand) const;
+  std::optional<uint64_t> findScalarOperand(const NdVar &Op) const {
+    auto Truncate = [&](uint64_t Value) {
+      if (Op.Size == 0 || Op.Size >= sizeof(Value))
+        return Value;
+      const unsigned Bits = Op.Size * 8;
+      return Value & ((UINT64_C(1) << Bits) - 1);
+    };
+    if (Op.isConst())
+      return Truncate(Op.Offset);
+    if (Op.isReg() || Op.isTemp()) {
+      auto It = Registers.find(Op.Offset);
+      if (It != Registers.end())
+        return Truncate(It->second);
+    }
+    return std::nullopt;
+  }
   uint64_t readOperand(const NdVar &Operand) const;
-  bool readScalarOperands(const LowOp &Op, uint64_t &A, uint64_t &B) const;
   bool executeMIPSScalar(const LowOp &Op);
   bool executeUncertainScalarCopy(const LowOp &Op);
   uint64_t unknownOperandBits(const NdVar &Operand) const;
@@ -393,6 +413,8 @@ private:
   std::optional<std::vector<uint8_t>>
   loadX86FPStateMemory(const LowOp &Op, uint16_t Bytes, unsigned Alignment);
   void writeOutput(const NdVar &Output, uint64_t Value, uint64_t Unknown = 0);
+  void writeOutputWithState(const NdVar &Output, uint64_t Value,
+                            uint64_t Unknown);
   void writeOutputBytes(const NdVar &Output, llvm::ArrayRef<uint8_t> Value);
   std::optional<std::vector<uint8_t>>
   loadMemoryBytes(uint64_t Addr, uint16_t Size, bool Wrap32 = false) const;
@@ -421,6 +443,7 @@ private:
                      OrderedAlignment Alignment,
                      std::optional<AArch64ScalarCPAControl> CPAChecks);
   bool executeArith(const LowOp &Op);
+  bool executeWideArith(const LowOp &Op);
   bool executeFloatArith(const LowOp &Op);
   bool executeFloatConvert(const LowOp &Op);
   bool executeLoad(const LowOp &Op);
@@ -433,6 +456,7 @@ private:
   bool executeMisc(const LowOp &Op);
   bool executeRISCVCounter(const LowOp &Op, const riscv::CounterRead &Read);
   bool executeRISCVHPMCounter(const LowOp &Op);
+  bool executeRISCVMachineID(const LowOp &Op);
   bool executeIntrinsic(const LowOp &Op);
   bool executeRISCVFloating(const LowOp &Op);
   bool executeX86Crypto(const LowOp &Op);
