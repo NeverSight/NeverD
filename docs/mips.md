@@ -260,6 +260,16 @@ collection. The TLS library fixture inserts its code after `.rel.dyn` and
 aligns the function inside its output section, leaving LLD to place the
 executable segment on a separate page.
 
+With garbage collection enabled, the same Release-built files ran on Malta
+Linux 6.1.128 at 4, 16 and 64 KiB. Each page size covered all 26 target
+configurations and 944 process runs. Big-endian Octeon III covered classic
+R2 o32, n32 and n64 at 8 and 32 KiB with 108 runs per page size. Across
+the 20 kernel boots, all 3,048 exit statuses and output streams matched
+their controls, including 672 same-process library reloads. The three-host
+relink workflow builds and runs the dynamic matrix with garbage collection
+both enabled and disabled for R2 and R6.
+[Kernel, toolchain and ELF identities](evidence/mips-elf-relink-glibc-gc.json).
+
 List each ordinary static library in `objects` at its original position,
 for example `["crt.o", "app.o", "calc.o", "libc.a"]`. Both LLD invocations
 use the same archive and select its members as needed. Thin archives refer to
