@@ -546,7 +546,10 @@ bool Worker::assume(Value Destination) {
       if (Found && (Found->Bits != Bits || Found->Address != Stored.Aux))
         return;
       if (!Found)
-        Found = Assumptions::Slot{Offset, Bits, Stored.Aux, S.Address};
+        Found = Assumptions::Slot{Offset, Bits, Stored.Aux, S.Address, {}};
+      else if (S.Address != Found->StoreAt &&
+               !llvm::is_contained(Found->Others, S.Address))
+        Found->Others.push_back(S.Address);
     }
     if (Found) {
       Given.Slots.push_back(*Found);

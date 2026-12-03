@@ -16229,7 +16229,8 @@ of one with floating arguments; a jump table found by the register that
 holds the image's table of addresses; x87 code that only a jump table
 leads to, read with its registers named in the order control reaches them;
 a jump table read by a constant the function
-keeps in a frame slot, and the same function left out where another value
+keeps in a frame slot, also where each of two paths stores it there by a
+store of its own, and the same function left out where another value
 is stored to the slot, where the address of a word below it is passed on,
 where the slot is a word a call is passed, where it is not stored on every
 path, and where a store is not placed in the frame; and a jump table read

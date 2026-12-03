@@ -15871,8 +15871,8 @@ and for a slot to which every store of a constant is of the same one. Where it
 finds any, the function is evaluated again with them taken to hold the
 constant (`Assumptions`): the register where a loop starts with an address of
 the image in it, which is all a jump asks for, so that a count the register
-holds in another loop does not give it up; the slot in every block that the
-block of its store comes before on every path. Both are checked against the
+holds in another loop does not give it up; the slot in every block that every
+path reaches past a block storing that constant to it, one store or another. Both are checked against the
 values the function then has. A register's constant has to come back on every
 edge that closes its loop, as the stack pointer's does; one that does not is
 dropped and the function evaluated without it. A slot has to pass

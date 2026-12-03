@@ -716,6 +716,60 @@ TEST(FastX86, ReadsAJumpTableByAConstantKeptInAFrameSlot) {
       << Function;
 }
 
+// A 32-bit image at 0x10000 of one function, its table at 0x30000:
+//
+//   switch_either: push %ebx; sub $8, %esp; call next; next: pop %ebx;
+//                  add $(word - next), %ebx; mov 16(%esp), %eax;
+//                  test %eax, %eax; je 2f; mov %ebx, 4(%esp);
+//                  movzbl (%eax), %ebx; jmp 3f; 2: mov %ebx, 4(%esp);
+//                  xor %ebx, %ebx; 3: cmp $1, %eax; ja 9f;
+//                  mov 4(%esp), %ecx; the table jump of switch_spilled and
+//                  its cases; 9: add $8, %esp; pop %ebx; ret
+//
+// with word at 0x20000, as in the image above.
+constexpr uint8_t EitherCode[] = {
+    0x53, 0x83, 0xec, 0x08, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x5b, 0x81,
+    0xc3, 0xf7, 0xff, 0x00, 0x00, 0x8b, 0x44, 0x24, 0x10, 0x85, 0xc0,
+    0x74, 0x09, 0x89, 0x5c, 0x24, 0x04, 0x0f, 0xb6, 0x18, 0xeb, 0x06,
+    0x89, 0x5c, 0x24, 0x04, 0x31, 0xdb, 0x83, 0xf8, 0x01, 0x77, 0x1b,
+    0x8b, 0x4c, 0x24, 0x04, 0x8b, 0x94, 0x81, 0x00, 0x00, 0x01, 0x00,
+    0x01, 0xca, 0xff, 0xe2, 0xb8, 0x0a, 0x00, 0x00, 0x00, 0xeb, 0x05,
+    0xb8, 0x14, 0x00, 0x00, 0x00, 0x83, 0xc4, 0x08, 0x5b, 0xc3,
+};
+constexpr uint8_t EitherTable[] = {
+    0x3b, 0x00, 0xff, 0xff, 0x42, 0x00, 0xff, 0xff,
+};
+constexpr uint8_t EitherWord[4] = {};
+
+std::string decompileEither() {
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Text;
+  Image.Entry = Text;
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(EitherCode), std::end(EitherCode));
+  fasttest::mapBytes(Image, ".data", DataAt,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(EitherWord), std::end(EitherWord));
+  fasttest::mapBytes(Image, ".rodata", TableAt, SegmentFlags::Readable,
+                     std::begin(EitherTable), std::end(EitherTable));
+  return fasttest::decompile(Image, {{Text, "switch_either"}});
+}
+
+// No one store of the constant comes before the load on every path, but
+// one of two does: each path keeps the address by a store of its own. The
+// load is the constant there all the same, and the table is read.
+TEST(FastX86, ReadsAJumpTableByAConstantEveryPathKeepsInAFrameSlot) {
+  const std::string Function = functionText(decompileEither(), "switch_either");
+  EXPECT_NE(Function.find("switch ("), std::string::npos) << Function;
+  for (const char *Case : {"case 0:", "case 1:", "0xa;", "0x14;"})
+    EXPECT_NE(Function.find(Case), std::string::npos) << Case << "\n"
+                                                      << Function;
+}
+
 // The slot is taken to hold the constant only where the function's own
 // values bear it out. Each of these has a jump table that would be read
 // with the constant, and is left out as it was without:

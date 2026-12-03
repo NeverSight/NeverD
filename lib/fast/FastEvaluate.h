@@ -290,8 +290,8 @@ struct Assumptions {
   /// they hold where the loop starts.
   uint64_t Cells = 0;
   /// A slot of the frame, as wide as an address, that holds a constant in
-  /// every block that the block of the store at StoreAt comes before on
-  /// every path.
+  /// every block every path reaches past a block that stores it there: the
+  /// store at StoreAt or one of Others.
   struct Slot {
     /// From the stack pointer the function starts with.
     int64_t Offset = 0;
@@ -300,6 +300,7 @@ struct Assumptions {
     uint64_t Bits = 0;
     uint8_t Address = 0;
     va_t StoreAt = 0;
+    llvm::SmallVector<va_t, 2> Others;
   };
   llvm::SmallVector<Slot, 2> Slots;
   bool empty() const { return Cells == 0 && Slots.empty(); }
@@ -634,7 +635,9 @@ private:
   bool bearsOutGiven(uint32_t Pred);
   /// By slot of Given: the block of its store in the graph evaluated, or
   /// NoBlock.
-  llvm::SmallVector<uint32_t, 2> SlotBlocks;
+  /// For each slot taken to hold a constant, by block: whether every path
+  /// enters the block past a block that stores the constant there.
+  llvm::SmallVector<std::vector<uint8_t>, 2> SlotCovered;
   /// What assumed each entry of FunctionBody::Assumed.
   enum class AssumedBy : uint8_t { StackPointer, FramePointer, Module, Given };
   std::vector<AssumedBy> AssumedWhy;

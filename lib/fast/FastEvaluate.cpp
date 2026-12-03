@@ -659,14 +659,13 @@ Value BlockEvaluator::loadAt(Value Address, unsigned Size, uint8_t Space) {
       if (Slot.Offset == Offset && Slot.After == After &&
           Values.node(Slot.V).Size == Size)
         return Slot.V;
-    // A slot taken to hold a constant, past the block that stores it.
+    // A slot taken to hold a constant, in a block every path enters past a
+    // block that stores it.
     if (Given && Size == Registers.AddressBytes && After == 0)
       for (size_t K = 0; K < Given->Slots.size(); ++K)
-        if (const Assumptions::Slot &Slot = Given->Slots[K];
-            Slot.Offset == Offset && SlotBlocks[K] != NoBlock &&
-            SlotBlocks[K] != Current &&
-            Graph->dominates(SlotBlocks[K], Current))
-          return Values.constant(Slot.Bits, Size, Slot.Address);
+        if (Given->Slots[K].Offset == Offset && SlotCovered[K][Current])
+          return Values.constant(Given->Slots[K].Bits, Size,
+                                 Given->Slots[K].Address);
   }
   // An address the image's own table holds, which only moves with the
   // image.
@@ -1757,19 +1756,41 @@ bool BlockEvaluator::evaluateOnce() {
   AssumedWhy.clear();
   GivenConstants.clear();
   LostAddresses = 0;
-  // Where the store of each slot that is taken to hold a constant lies.
-  SlotBlocks.clear();
+  // Where each slot that is taken to hold a constant holds it: in the
+  // blocks no path reaches from where paths start without passing a block
+  // that stores it there.
+  SlotCovered.clear();
   if (Given)
     for (const Assumptions::Slot &Slot : Given->Slots) {
-      uint32_t Storing = NoBlock;
+      std::vector<uint8_t> Open(G.Blocks.size(), 0);
+      std::vector<uint8_t> Storing(G.Blocks.size(), 0);
+      llvm::SmallVector<uint32_t, 16> Work;
       for (uint32_t Id : G.Order) {
         const Block &Candidate = G.Blocks[Id];
         for (uint32_t I = Candidate.First;
-             I != Candidate.First + Candidate.Count && Storing == NoBlock; ++I)
-          if (Function->Instructions[I].Address == Slot.StoreAt)
-            Storing = Id;
+             I != Candidate.First + Candidate.Count; ++I)
+          if (const va_t At = Function->Instructions[I].Address;
+              At == Slot.StoreAt || llvm::is_contained(Slot.Others, At))
+            Storing[Id] = 1;
+        if (Candidate.Dominator == NoBlock) {
+          Open[Id] = 1;
+          Work.push_back(Id);
+        }
       }
-      SlotBlocks.push_back(Storing);
+      while (!Work.empty()) {
+        const uint32_t Id = Work.pop_back_val();
+        if (Storing[Id])
+          continue;
+        G.forEachSuccessor(G.Blocks[Id], [&](uint32_t To) {
+          if (!Open[To]) {
+            Open[To] = 1;
+            Work.push_back(To);
+          }
+        });
+      }
+      for (uint8_t &Reached : Open)
+        Reached = !Reached;
+      SlotCovered.push_back(std::move(Open));
     }
   for (uint32_t Id : G.Order)
     if (!evaluateBlock(Id)) {

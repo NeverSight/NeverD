@@ -876,7 +876,8 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
   };
   // The words the block stored into the frame since its last call.
   llvm::SmallVector<int64_t, 16> Stored;
-  llvm::SmallVector<uint8_t, 2> Found(Slots.size(), 0);
+  // The stores the evaluation was given, of each slot, that store it.
+  llvm::SmallVector<llvm::SmallVector<va_t, 4>, 2> Found(Slots.size());
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     // Every store and every call has to be placed in the frame. Where
@@ -911,8 +912,10 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
           // Nothing else is stored to the slot, nor to a part of it.
           if (At != Slot.Offset || S.Size != Word || !Holds(S.B, Slot))
             return false;
-          if (S.Address == Slot.StoreAt)
-            Found[K] = 1;
+          if ((S.Address == Slot.StoreAt ||
+               llvm::is_contained(Slot.Others, S.Address)) &&
+              !llvm::is_contained(Found[K], S.Address))
+            Found[K].push_back(S.Address);
         }
         if (S.Size == Word)
           Stored.push_back(At);
@@ -949,8 +952,9 @@ bool FunctionFlow::slotsHold(const FunctionGraph &Graph,
       Stored.clear();
     }
   }
-  if (llvm::is_contained(Found, 0))
-    return false;
+  for (size_t K = 0; K < Slots.size(); ++K)
+    if (Found[K].size() != 1 + Slots[K].Others.size())
+      return false;
   // An address reaches up from where it points: none at or below a slot
   // is a value of its own.
   int64_t Highest = INT64_MIN;
