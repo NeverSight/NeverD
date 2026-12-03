@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d34999f236ebcadfbd44dd4fa2c9bf56c6ffcd1c924dffce76acc62f1dc3e7c9 -->
+<!-- i18n-source: 6e0fecd1eeb9b03aa5846e38331bfdbc640b308c41d6e7656eebdd6409e2e19e -->
 
 <div align="center">
 
@@ -72,7 +72,7 @@ CLI、集成方与 AI 智能体通过 **纯 C API** 使用同一个引擎 **`lib
 
 > 矩阵中的每个单元格都已实现，但集成测试深度不同。详见[架构覆盖矩阵](architecture.md#support-and-test-depth)。Mach-O i386 使用 `thin` 可重定位对象，因为现代 macOS 无法链接历史 i386 可执行文件。
 
-**MIPS ELF** 支持反汇编、控制流恢复以及 C 和 LLVM 输出。SDK 可调用 NeverSight LLVM fork 的 Mips 后端，将支持的函数重新编译为可重定位 ELF 目标文件，保留原有字节序和 o32、n32 或 n64 调用约定。对于固定地址可执行文件和 PIE，只要有原始目标文件、库和链接脚本，静态链接和动态链接都能使用两种更新方式。`neverd patch --relink` 可将更新后的函数放入独立节，也可保留原地址并检查函数大小是否超出原范围。 [MIPS 配置和原生输出（英文）](../mips.md)
+**MIPS ELF** 支持反汇编、控制流恢复以及 C 和 LLVM 输出。SDK 可调用 NeverSight LLVM fork 的 Mips 后端，将支持的函数重新编译为可重定位 ELF 目标文件，保留原有字节序和 o32、n32 或 n64 调用约定。对于固定地址可执行文件和 PIE，只要有原始目标文件、库和链接脚本，静态链接和动态链接都能使用两种更新方式。`neverd patch --relink` 可将更新后的函数放入独立节，也可保留原地址并检查函数大小是否超出原范围。 更新共享库时，在清单中设置 `"shared": true`。 [MIPS 配置和原生输出（英文）](../mips.md)
 
 实验性的整数 ELF 目标支持严格指令提升、控制流图恢复，并可输出结构化 C、LLVM IR 和由 LLVM IR 生成的 C。
 

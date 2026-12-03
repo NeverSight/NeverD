@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 from check_mips_elf_relink import ABIS, FIXTURES, MODES, Profile, c_target_flags, digest, encode, run, tools_in
+from mips_relink_shared_library import build_shared_library, execute_shared_library
 
 
 SHARED = "libarithmetic.so.1"
@@ -76,6 +77,8 @@ def build(profile, tools, cli, directory, sysroots):
                 if digest(target) != hashes[mode]:
                     raise ValueError(f"{profile.name}/{kind}/{mode} lost its previous output")
             encode(dest / "hashes.json", hashes)
+        build_shared_library(compiler, tools.lld, cli, work, directory / "library",
+                             SOURCES / "library.c", SHARED, libdir, loader)
 
 
 def execute(profile, directory):
@@ -124,6 +127,7 @@ def execute(profile, directory):
                     raise ValueError(f"{path}/{binding} returned {result.returncode}, "
                                      f"stdout={result.stdout!r}, stderr={result.stderr!r}")
                 results[f"{kind}/{mode}/{binding}"] = result.returncode
+    results.update(execute_shared_library(profile.qemu, cpu, directory, SHARED, loader))
     return results
 
 

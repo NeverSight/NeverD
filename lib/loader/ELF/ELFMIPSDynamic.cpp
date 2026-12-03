@@ -129,6 +129,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   // Runtime relocation admission is separate from the linker's retained
   // --emit-relocs records: those describe bytes already fixed in an ET_EXEC.
   std::vector<AbsolutePointerRelocation> LinkedPointers;
+  llvm::SmallVector<va_t, 0> TLSModuleSlots;
   for (const auto &Section : Sections) {
     const bool Runtime = Section.sh_flags & SHF_ALLOC;
     if (Runtime &&
@@ -192,6 +193,20 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
         }
         if (Type == R_MIPS_NONE)
           continue;
+        // With symbol zero the dynamic linker writes this object's module
+        // ID. The slot stays a runtime relocation, with no link-time address.
+        constexpr unsigned ModuleID =
+            ELFT::Is64Bits ? R_MIPS_TLS_DTPMOD64 : R_MIPS_TLS_DTPMOD32;
+        if (!Index && Type == ModuleID) {
+          constexpr size_t Width = sizeof(typename ELFT::Addr);
+          const auto *Storage = Img.getSegmentFor(Entry.r_offset);
+          if (!Storage || !Storage->isWritable() || Entry.r_offset % Width ||
+              !rangeInBounds(Entry.r_offset - Storage->VA, Width,
+                             Storage->Size))
+            return llvm::createStringError("elf: invalid MIPS TLS module slot");
+          TLSModuleSlots.push_back(Entry.r_offset);
+          continue;
+        }
         if (!Index || Index >= Symbols.size())
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
@@ -269,6 +284,11 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   if (!Owner || !rangeInBounds(GOT->second - Owner->VA, Size, Owner->Size) ||
       !Bytes)
     return Fail("is not mapped");
+  // The primary local and global GOT entries have address or binding
+  // semantics. LLD places TLS descriptors after that part of the table.
+  for (va_t Slot : TLSModuleSlots)
+    if (Slot >= GOT->second && Slot - GOT->second < Size)
+      return Fail("overlaps a TLS module slot");
   Img.recordRuntimeCallablePointerSlot(
       GOT->second, RuntimeCallablePointerSlotKind::ELFLazyResolver);
   if (const auto PLT = Tags.find(DT_MIPS_PLTGOT); PLT != Tags.end())

@@ -75,7 +75,8 @@ The public SDK can also recompile admitted functions to relocatable ELF using
 the NeverSight LLVM Mips backend. It preserves byte order and the o32, n32 or
 n64 calling convention. Given the original objects, libraries and linker layout,
 `neverd patch --relink` rebuilds fixed-address executables and PIEs with static or dynamic linkage.
-It can move an updated function to a separate section or retain its original address and size limit. See the
+It can move an updated function to a separate section or retain its original address and size limit.
+Set `"shared": true` in the manifest to update a shared library. See the
 [MIPS profiles, native output and relink manifest](docs/mips.md).
 
 Experimental integer ELF targets also support strict lifting, CFG recovery,

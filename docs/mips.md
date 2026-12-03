@@ -218,15 +218,16 @@ ratio included 1.
 [ELF execution and performance results](evidence/mips-llvm-r9-micromips64.json).
 
 <a id="relinking-a-static-mips-elf"></a>
+<a id="relinking-a-mips-elf-executable"></a>
 
-### Relinking a MIPS ELF executable
+### Relinking a MIPS ELF executable or shared library
 
-`neverd patch --relink` takes a linked executable, the original MIPS
+`neverd patch --relink` takes a linked executable or shared library, the original MIPS
 objects and libraries in link order, a rebuilt object and the original LLD
 script. It first reproduces the input ELF byte for byte. It then substitutes
 the rebuilt object at the same position and links the complete program. The
 original and rebuilt objects must each define the named global function with
-a nonzero ELF symbol size. Keep the symbol table in the executable.
+a nonzero ELF symbol size. Keep the symbol table in the linked ELF.
 The output inherits the permissions of the opened input ELF, including when
 a build replaces the input pathname while the linker runs.
 
@@ -334,12 +335,27 @@ interpreter, ordered library dependencies, search path and dynamic flags.
 Both links use private snapshots of the same inputs. Keep the target runtime
 libraries available when running the resulting executable.
 
+For a shared library, set `"shared": true` in the manifest. Supply its
+original link layout, ordered link inputs and rebuilt function object. LLD
+reproduces the original library with `-shared` and its recorded SONAME
+before creating the update. Keep the GNU version definitions in the layout
+used by each mode. NeverD compares the public dynamic symbols, their versions,
+bindings and data sizes, and the version definitions and their parents.
+This check requires the loadable dynamic symbol and version tables to have
+matching ELF section headers.
+
 The interpreted-program qualifier links against glibc and a shared library
 that uses thread-local storage. It checks fixed-address executables and PIEs
 for o32, n32 and n64 in both byte orders on MIPS Releases 2 and 6. It uses
 the appropriate target interpreter for each ABI, checks both patch modes
 against independent LLD output and runs the program with lazy and immediate
 binding.
+
+The same qualifier updates a versioned library in both modes and runs the
+same consumer against each result. An alternate library provides the
+function under a different version. The relink command preserves the
+previous output on that error, and glibc reports the missing version when
+given the alternate library directly.
 
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section
