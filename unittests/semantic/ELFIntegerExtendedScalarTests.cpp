@@ -661,6 +661,35 @@ TEST(RISCVCSR, MISAUpdatesRespectWARLAndTheFollowingInstructionAlignment) {
       EXPECT_EQ(Emu.getRegister(A0), Old.Bits & ~uint64_t(Mask));
     }
     EXPECT_EQ(Writes, 2u);
+    // Toggling F invalidates its private state, while a C-only change
+    // keeps an existing floating register and status word.
+    const auto FP = integerreg::riscv::fpr(3);
+    Emu.setRegister(FP, UINT64_C(0x1234567887654321));
+    Emu.setRISCVFCSR(0x63);
+    Emu.setRegister(A0, 4);
+    ASSERT_TRUE(Emu.step(Clear));
+    EXPECT_EQ(Emu.getRISCVFCSR(), 0x63u);
+    EXPECT_EQ(Emu.getRegister(FP), UINT64_C(0x1234567887654321));
+    Emu.setRegister(A0, 0x20);
+    ASSERT_TRUE(Emu.step(Clear));
+    EXPECT_FALSE(Emu.getRISCVFCSR());
+    EXPECT_FALSE(Emu.getRegister(FP));
+
+    Emu.setRISCVMISA({Old.Bits | 8, false},
+                     [](riscv::MISAValue, uint64_t Requested) {
+                       return riscv::MISAValue{Requested, false};
+                     });
+    Emu.setRegister(FP, UINT64_C(0x1234567887654321));
+    Emu.setRegister(A0, 8);
+    ASSERT_TRUE(Emu.step(Clear));
+    EXPECT_FALSE(Emu.getRegister(FP));
+    LowOp Single;
+    Single.Opcode = NdOp::SUBBYTES;
+    Single.Output = NdVar::reg(A0, 4);
+    Single.addInput(NdVar::reg(FP, 8));
+    Single.addInput(NdVar::scalar(0, 1));
+    ASSERT_TRUE(Emu.step(Single));
+    EXPECT_EQ(Emu.getRegister(A0), 0x87654321u);
     Emu.reset();
     EXPECT_FALSE(Emu.step(Read));
   }

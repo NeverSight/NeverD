@@ -42,6 +42,13 @@ NEVERD_RISCV_MISA_UPDATE(RISCVClearMISA, 18070, clear, csrrc)
 #undef NEVERD_RISCV_MISA_UPDATE
 #endif
 
+// MISA extension bits with private LowIR state and the size of the FP file.
+#ifdef NEVERD_RISCV_MISA_STATE
+NEVERD_RISCV_MISA_STATE(1u << ('A' - 'A'), 1u << ('D' - 'A'),
+                        1u << ('F' - 'A'), 32)
+#undef NEVERD_RISCV_MISA_STATE
+#endif
+
 #ifdef NEVERD_RISCV_MISA_ASM
 // C.NOP occupies the extra halfword only at an original halfword-offset site.
 NEVERD_RISCV_MISA_ASM(".p2align 2", ".2byte 0x0001", "zero", "=r,0,~{memory}",

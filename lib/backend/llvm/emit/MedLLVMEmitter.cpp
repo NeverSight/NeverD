@@ -31,6 +31,7 @@
 #include "neverd/backend/MIPS/MIPSBarrierSource.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
+#include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
 #include "neverd/backend/llvm/AArch64/LLVMEntryABI.h"
 #include "neverd/backend/llvm/LLVMCallContract.h"
@@ -968,6 +969,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   // named (RefusedBodies), and the rest are checked before the first refusal
   // is thrown, so that a unit that leaves such bodies out can emit again
   // without them. A malformed operation fails at once.
+  bool WritesMISA = false;
   bool PreserveDSPControl = mips::sourcePreservesDSPControl(TheArch, Img_);
   for (size_t Index = 0; Index != Funcs.size(); ++Index) {
     const MedFunc &Func = Funcs[Index];
@@ -1009,6 +1011,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
               "intrinsic has an invalid intrinsic ID shape");
         if (Op.Opcode == NdOp::INTRINSIC) {
           const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
+          WritesMISA |= riscv::isMISAUpdate(Id);
           if (mips::isDSPControlIntrinsic(Id)) {
             if (!mipsScalarMedShapeIsValid(Op, TheArch))
               throw std::invalid_argument(mips::kMalformedScalar);
@@ -1922,6 +1925,19 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   std::string VerifyErr;
   // The module is one DSP state context, including ordinary sibling bodies
   // and declarations whose state operations belong to another source shard.
+  // The hart can return into a sibling with C disabled. Prevent automatic
+  // compression in the whole unit, including bodies emitted by other shards.
+  if (WritesMISA && isRISCV(TheArch) && !PortableBody) {
+    Mod_->addModuleFlag(llvm::Module::Max, riscv::MISAModuleFlag, 1);
+    for (llvm::Function &Function : *Mod_)
+      if (!Function.isIntrinsic()) {
+        auto Features =
+            Function.getFnAttribute("target-features").getValueAsString().str();
+        if (!Features.empty())
+          Features += ',';
+        Function.addFnAttr("target-features", Features + riscv::MISAFeatures);
+      }
+  }
   const bool AvoidMSA = mips::sourceAvoidsMSA(TheArch, Img_);
   if (PreserveDSPControl || AvoidMSA)
     for (llvm::Function &Function : *Mod_)

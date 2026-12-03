@@ -30,6 +30,7 @@ namespace neverd::riscv {
   inline constexpr char MISAAlign[] = Align, MISAHalfword[] = Half,            \
                         MISAZero[] = Zero, MISATied[] = Tied,                  \
                         MISAInput[] = Input;
+#include "neverd/backend/RISCV/RISCVMISACodeGen.inc"
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
 
 struct MISAAssembly {

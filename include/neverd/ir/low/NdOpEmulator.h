@@ -143,8 +143,7 @@ public:
   void setRISCVMISA(riscv::MISAValue Initial, MISALegalizer Legalize) {
     if (isRISCV32(Img.Arch))
       Initial.Bits = uint32_t(Initial.Bits);
-    RISCVMISA = Initial;
-    LegalizeMISA = std::move(Legalize);
+    RISCVMISA.emplace(ConfiguredMISA{Initial, std::move(Legalize)});
   }
   void setRISCVCycleReader(std::function<std::optional<uint64_t>()> Read) {
     setRISCVCounterReader(riscv::Counter::Cycle, std::move(Read));
@@ -403,8 +402,11 @@ private:
   bool MachineIDsOnly = true;
   std::function<std::optional<uint64_t>(unsigned)> RISCVMachineCSRReader;
 
-  std::optional<riscv::MISAValue> RISCVMISA;
-  MISALegalizer LegalizeMISA;
+  struct ConfiguredMISA {
+    riscv::MISAValue Value;
+    MISALegalizer Legalize;
+  };
+  std::optional<ConfiguredMISA> RISCVMISA;
 
   std::optional<uint64_t> findScalarOperand(const NdVar &Op) const {
     auto Truncate = [&](uint64_t Value) {

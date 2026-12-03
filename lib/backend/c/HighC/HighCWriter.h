@@ -1563,6 +1563,7 @@ public:
   std::set<std::tuple<std::string, NdMemoryOrdering, NdMemoryAddressSpace>>
       AtomicStoreTypes;
   bool HasSegmentedMemory = false;
+  bool WritesMISA = false;
   /// An ordinary load or store has a type with an aligned(1), may_alias
   /// alias, so the aliases are declared when UseUnalignedPointers is set.
   bool NeedsUnalignedTypes = false;

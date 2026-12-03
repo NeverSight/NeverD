@@ -792,7 +792,7 @@ bool NdOpEmulator::executeRISCVMachineCSR(const LowOp &Op) {
     return false;
   if constexpr (Read == Intrinsic::RISCVMachineCSRRead) {
     if (RISCVMISA) {
-      writeOutput(Op.Output, RISCVMISA->Bits);
+      writeOutput(Op.Output, RISCVMISA->Value.Bits);
       return true;
     }
     if (MachineIDsOnly)
@@ -812,11 +812,18 @@ bool NdOpEmulator::executeRISCVMachineCSR(const LowOp &Op) {
       const LowOp &Op);
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
 
+namespace {
+#define NEVERD_RISCV_MISA_STATE(A, D, F, FPRs)                                 \
+  constexpr uint64_t MISAAtomic = A, MISADouble = D, MISAFloat = F;            \
+  constexpr unsigned MISAFPRegisterCount = FPRs;
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+} // namespace
+
 bool NdOpEmulator::executeMISAUpdate(const LowOp &Op, Intrinsic Id) {
   const unsigned XLen = Img.getPointerSize();
   const bool ReadOld = Id != Intrinsic::RISCVWriteMISA;
-  if (!isRISCV(Img.Arch) || !RISCVMISA || !LegalizeMISA || Op.NumInputs != 3 ||
-      Op.Inputs[0].Size != sizeof(Intrinsic) ||
+  if (!isRISCV(Img.Arch) || !RISCVMISA || !RISCVMISA->Legalize ||
+      Op.NumInputs != 3 || Op.Inputs[0].Size != sizeof(Intrinsic) ||
       Op.Inputs[0].Offset != unsigned(Id) ||
       Op.MemoryOrdering != NdMemoryOrdering::None ||
       Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
@@ -831,7 +838,7 @@ bool NdOpEmulator::executeMISAUpdate(const LowOp &Op, Intrinsic Id) {
       !Site.isConst() || Site.Size != 1 || !riscv::validMISAOffset(Site.Offset))
     return false;
 
-  const auto Old = *RISCVMISA;
+  const auto Old = RISCVMISA->Value;
   if (Site.Offset && Old.RequiresWordAlignment)
     return false;
   uint64_t Requested = readOperand(Source);
@@ -841,13 +848,35 @@ bool NdOpEmulator::executeMISAUpdate(const LowOp &Op, Intrinsic Id) {
     Requested = Old.Bits & ~Requested;
   if (XLen == sizeof(uint32_t))
     Requested = uint32_t(Requested);
-  auto Next = LegalizeMISA(Old, Requested);
+  auto Next = RISCVMISA->Legalize(Old, Requested);
   if (!Next)
     return false;
   if (!Site.Offset || !Next->RequiresWordAlignment) {
     if (XLen == sizeof(uint32_t))
       Next->Bits = uint32_t(Next->Bits);
-    RISCVMISA = *Next;
+    // State belonging to a disabled extension has no portable value on
+    // re-enable. Keep the unrelated integer and floating state intact.
+    const uint64_t Changed = Old.Bits ^ Next->Bits;
+    if (Changed & MISAAtomic)
+      forgetReservations();
+    if (Changed & MISAFloat)
+      RISCVFCSR.reset();
+    if (Changed & (MISAFloat | MISADouble)) {
+      for (unsigned I = 0; I != MISAFPRegisterCount; ++I) {
+        const auto Reg = integerreg::riscv::fpr(I);
+        if ((Changed & MISAFloat) || !(Next->Bits & MISAFloat)) {
+          Registers.erase(Reg);
+          WideRegisters.erase(Reg);
+          UnknownBits.erase(Reg);
+        } else if (Registers.contains(Reg)) {
+          // The low F view is shared with D. Only the high half lost its value.
+          const auto DoubleReg = NdVar::reg(Reg, sizeof(uint64_t));
+          setOutputUnknownBits(DoubleReg, unknownOperandBits(DoubleReg) |
+                                              ~uint64_t(UINT32_MAX));
+        }
+      }
+    }
+    RISCVMISA->Value = *Next;
   }
   if (ReadOld)
     writeOutput(Op.Output, Old.Bits);

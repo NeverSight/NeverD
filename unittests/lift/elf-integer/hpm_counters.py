@@ -54,7 +54,23 @@ def check_machine_csrs(args, work, profile, double_abi=False):
                  "machine-id-firmware.S", "read_mvendorid_csrrs", "_zicsr", ["-cpu", cpu, "-smp", "2"])
 
 
-def run_firmware(args, work, profile, double_abi, leaves, harness, entry, extensions, cpu_options):
+def check_misa_writes(args, work, profile, double_abi=False):
+    forms = {"swap_reg": "csrrw a0,misa,a0", "write_reg": "csrw misa,a0",
+             "set_reg": "csrrs a0,misa,a0", "clear_reg": "csrrc a0,misa,a0",
+             "swap_imm": "csrrwi a0,misa,4", "write_imm": "csrwi misa,4",
+             "set_imm": "csrrsi a0,misa,1", "clear_imm": "csrrci a0,misa,1",
+             "dead_swap": "csrrw t0,misa,a0", "discard_set": "csrrs zero,misa,a0"}
+    leaves = ".text\n.option norvc\n" + "".join(
+        ".balign 4\n" + function(name, instruction) for name, instruction in forms.items())
+    leaves += ".balign 4\n" + function("half_clear", ".2byte 0x0001\ncsrrc a0,misa,a0")
+    leaves += ".balign 4\n" + function("sibling", "addi a0,a0,1")
+    leaves += ".balign 4\n" + function("clear_difference", "csrrc a1,misa,a0\ncsrr a0,misa\nxor a0,a0,a1")
+    run_firmware(args, work, profile, double_abi, leaves, "misa-write-firmware.S",
+                 "swap_reg", "c_zicsr", [], spike=args.spike)
+
+
+def run_firmware(args, work, profile, double_abi, leaves, harness, entry, extensions, cpu_options,
+                 *, spike=None):
     bits = profile[-2:]
     isa = "ifd" if double_abi else "i"
     abi = ("ilp32" if bits == "32" else "lp64") + ("d" if double_abi else "")
@@ -62,7 +78,7 @@ def run_firmware(args, work, profile, double_abi, leaves, harness, entry, extens
     leaf, firmware, obj = work / "leaves.S", Path(__file__).with_name(harness), work / "firmware.o"
     leaf.write_text(leaves)
     (work / "string.h").write_text("#include <stddef.h>\nvoid *memcpy(void *, const void *, size_t);\n")
-    subprocess.run([args.clang, *compiler_flags(profile), *flags, "-I", work, "-c", firmware, "-o", obj],
+    subprocess.run([args.clang, *compiler_flags(profile), *flags, *(["-DMISA_WRITABLE"] if spike else []), "-I", work, "-c", firmware, "-o", obj],
                    check=True)
     script = work / "virt.ld"
     script.write_text("ENTRY(_start) SECTIONS { . = 0x80000000; .text : { *(.text.boot) *(.text*) } "
@@ -75,11 +91,14 @@ def run_firmware(args, work, profile, double_abi, leaves, harness, entry, extens
             compile_flags.append("-Werror=unused-value")
         compile_elf(args, work, profile, source, binary, "_start", optimization, [obj],
                     compile_flags)
-        qemu = "qemu-system-" + profile
-        subprocess.run([args.qemu_dir / qemu if args.qemu_dir else qemu,
-                        "-machine", "virt", *cpu_options,
-                        "-bios", "none", "-display", "none", "-monitor", "none", "-serial", "none",
-                        "-kernel", binary], check=True, timeout=30)
+        if spike:
+            subprocess.run([spike, f"--isa=RV{bits}IMAFDC", binary], check=True, timeout=30)
+        else:
+            qemu = "qemu-system-" + profile
+            subprocess.run([args.qemu_dir / qemu if args.qemu_dir else qemu,
+                            "-machine", "virt", *cpu_options,
+                            "-bios", "none", "-display", "none", "-monitor", "none", "-serial", "none",
+                            "-kernel", binary], check=True, timeout=30)
         print(f"{profile} {abi} {route} {optimization} executed", flush=True)
 
     execute(leaf, "original", "-O2")
@@ -98,9 +117,14 @@ def main():
     for name in ("neverd", "clang", "ld"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--qemu-dir", type=Path, help="directory containing qemu-system-riscv32 and riscv64")
-    parser.add_argument("--machine-csrs", "--machine-ids", action="store_true", help="exercise machine CSR reads")
+    parser.add_argument("--spike", type=Path, help="run misa writes on a writable Spike hart")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--misa-writes", action="store_true", help="exercise all misa update forms")
+    selection.add_argument("--machine-csrs", "--machine-ids", action="store_true", help="exercise machine CSR reads")
     args = parser.parse_args()
-    check = check_machine_csrs if args.machine_csrs else check_profile
+    if args.spike and not args.misa_writes:
+        parser.error("--spike requires --misa-writes")
+    check = check_misa_writes if args.misa_writes else check_machine_csrs if args.machine_csrs else check_profile
     with tempfile.TemporaryDirectory(prefix="neverd-zihpm-") as directory:
         for profile in ("riscv32", "riscv64"):
             for double_abi in (False, True):

@@ -38,6 +38,7 @@
 
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
+#include "neverd/backend/RISCV/RISCVCounterSource.h"
 #include "neverd/backend/c/FloatingPointContract.h"
 #include "neverd/backend/c/render/AArch64/AArch64AddressMemoryC.h"
 #include "neverd/backend/c/render/AArch64/AArch64PAuthC.h"
@@ -658,6 +659,7 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   AtomicLoadTypes.clear();
   AtomicStoreTypes.clear();
   HasSegmentedMemory = false;
+  WritesMISA = false;
   NeedsUnalignedTypes = false;
   Has256BitInteger = false;
   Has512BitInteger = false;
@@ -740,6 +742,8 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         It->second = GlobalIdentifierAllocator.allocate(
             "neverd_clz" + std::to_string(Bits), "nd_clz");
     }
+    if (E.Kind == ExprKind::Call && riscv::isMISAUpdate(E.IntrinsicId))
+      WritesMISA = true;
     if (E.Kind == ExprKind::Call && isScalarLSEBuiltin(E.IntrinsicId))
       ScalarLSEBuiltins.insert(E.IntrinsicId);
     if (E.Kind == ExprKind::Call && mips::isScalarIntrinsic(E.IntrinsicId)) {
@@ -5504,6 +5508,8 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   collectMemoryTypes(Funcs);
   discoverHiddenCxxThrowCtors(Funcs);
   writeIncludes(Funcs);
+  if (WritesMISA)
+    OS << riscv::MISACBegin;
   // Helpers are separate compiler functions even when spelled inline. Keep
   // their wide arithmetic from introducing unmodeled DSPControl writes too.
   const bool PreserveDSPControl =
@@ -5631,6 +5637,8 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
         OS << "\n";
     }
   recordSourceNames(Funcs);
+  if (WritesMISA)
+    OS << riscv::MISACEnd;
   if (PreserveDSPControl || AvoidMSA)
     OS << mips::DSPSourceCEnd;
 }
