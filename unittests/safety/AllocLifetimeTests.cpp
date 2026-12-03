@@ -1633,6 +1633,40 @@ TEST(AllocLifetime, AlternateFreeSitesProveWrapperReleased) {
   EXPECT_FALSE(has(audit({Helper.F, User.F}), VulnClass::HeapLeak));
 }
 
+TEST(AllocLifetime, UncalledEntryUsesTheTransitiveReleaseSummary) {
+  FB Release("release", 0x300);
+  Release.F.Params = {temp(0)};
+  const int ReleaseBlock = Release.block();
+  Release.call(ReleaseBlock, "free", MedVar{}, {temp(0)});
+  Release.ret(ReleaseBlock, {});
+
+  FB Forward("forward", 0x200);
+  Forward.F.Params = {temp(0)};
+  const int ForwardBlock = Forward.block();
+  Forward.call(ForwardBlock, "release", MedVar{}, {temp(0)}, Release.F.Entry);
+  Forward.ret(ForwardBlock, {});
+
+  FB Entry("entry", 0x100);
+  const int EntryBlock = Entry.block();
+  Entry.call(EntryBlock, "malloc", temp(1), {MedVar::makeConst(16, 8)}, 0x9000,
+             0x104);
+  Entry.call(EntryBlock, "forward", MedVar{}, {temp(1)}, Forward.F.Entry,
+             0x108);
+  Entry.call(EntryBlock, "malloc", temp(2), {MedVar::makeConst(16, 8)}, 0x9000,
+             0x10c);
+  Entry.ret(EntryBlock, {});
+
+  // Caller-first order requires revisiting forward after release is known.
+  for (auto Functions : {std::vector{Entry.F, Forward.F, Release.F},
+                         std::vector{Release.F, Forward.F, Entry.F}}) {
+    const auto Findings = audit(std::move(Functions));
+    ASSERT_EQ(Findings.size(), 1u);
+    EXPECT_EQ(Findings.front().Class, VulnClass::HeapLeak);
+    EXPECT_EQ(Findings.front().FuncEntry, Entry.F.Entry);
+    EXPECT_EQ(Findings.front().CallVA, 0x10cu);
+  }
+}
+
 TEST(AllocLifetime, ConditionalEscapeWrapperDoesNotHideCallerLeak) {
   FB Helper("conditional_escape", 0x200);
   Helper.F.Params = {temp(0)};

@@ -2021,12 +2021,6 @@ private:
     llvm::DenseSet<va_t> Queued;
     size_t SummaryStateUnits = In.MedFuncs->size();
 
-    for (const MedFunc &F : *In.MedFuncs) {
-      Functions[F.Entry] = &F;
-      Work.push_back(F.Entry);
-      Queued.insert(F.Entry);
-      SummaryStateUnits += F.Params.size() * 5;
-    }
     for (const MedFunc &F : *In.MedFuncs)
       for (const MedCallInfo &CI : F.CallInfos) {
         const MedFunc *Callee = internalCallee(CI);
@@ -2034,6 +2028,19 @@ private:
           continue;
         Callers[Callee->Entry].push_back(F.Entry);
       }
+
+    // Only a resolved internal call reads a lifetime summary. auditFunction
+    // still examines every body, including entries with no callers.
+    if (Callers.empty())
+      return;
+    for (const MedFunc &F : *In.MedFuncs) {
+      SummaryStateUnits += F.Params.size() * 5;
+      if (!Callers.contains(F.Entry))
+        continue;
+      Functions[F.Entry] = &F;
+      Work.push_back(F.Entry);
+      Queued.insert(F.Entry);
+    }
 
     // Each summary has one return fact plus a finite set of per-parameter
     // lifetime facts.  The input-scaled cap is only a termination guard for a
@@ -2049,11 +2056,7 @@ private:
       const va_t Entry = Work.front();
       Work.pop_front();
       Queued.erase(Entry);
-      auto FunctionIt = Functions.find(Entry);
-      if (FunctionIt == Functions.end())
-        continue;
-
-      Summary S = summarize(*FunctionIt->second);
+      Summary S = summarize(*Functions.find(Entry)->second);
       auto It = Summaries.find(Entry);
       if (It != Summaries.end() && sameSummary(It->second, S))
         continue;
@@ -2063,11 +2066,8 @@ private:
         break;
       }
 
-      auto CallerIt = Callers.find(Entry);
-      if (CallerIt == Callers.end())
-        continue;
-      for (va_t Caller : CallerIt->second)
-        if (Queued.insert(Caller).second)
+      for (va_t Caller : Callers.find(Entry)->second)
+        if (Functions.contains(Caller) && Queued.insert(Caller).second)
           Work.push_back(Caller);
     }
   }

@@ -1547,10 +1547,11 @@ void FuncDetector::scanCallTargets(
         AddRange(&Seg, Seg.VA, Seg.Data.size());
     }
 
-  // An x86 sweep reads sizes and ids, call targets and linked PE/ELF code
-  // addresses.
-  const bool SweepWithoutDetail =
-      Img.Arch == Arch::X86 || Img.Arch == Arch::X64;
+  // x86 uses decoded sizes and IDs. PowerPC and RISC-V classify control
+  // from the instruction bytes at the physical boundaries the decoder found.
+  const bool SweepWithoutDetail = Img.Arch == Arch::X86 ||
+                                  Img.Arch == Arch::X64 ||
+                                  isPowerPC(Img.Arch) || isRISCV(Img.Arch);
   const bool PreviousDetail = Dec.detailEnabled();
   const bool PreviousText = Dec.textEnabled();
   if (SweepWithoutDetail) {
