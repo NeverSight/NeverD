@@ -82,6 +82,23 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                 if digest(target) != digest(direct):
                     raise ValueError(f"{case} library differs from its direct link")
         hashes[case] = digest(target)
+    if isa == "mips16":
+        # Moving the library's accesses from initial-exec to dynamic TLS changes
+        # both the generated instructions and the GOT needed by the loader.
+        first_delta, _ = weight_deltas(isa)
+        run([*weight_compiler, "-ffunction-sections", "-ftls-model=initial-exec", "-DWITH_IMPORTED_TLS",
+             f"-DWEIGHT_DELTA={first_delta}", source, "-o", "weight.o"], cwd=work)
+        initial_exec = work / "initial-exec.so"
+        run([*link, "-T", "library.ld", "-o", initial_exec, "weight.o", *deps], cwd=work)
+        encode(path, manifest)
+        migrated = work / "migrated.so"
+        patch = [cli, "patch", initial_exec, f"--relink={path}", f"--linker-path={linker}", "-o", migrated]
+        run([*patch, "--mode=section"], cwd=work)
+        if digest(migrated) != hashes["section"]:
+            raise ValueError("MIPS16 TLS model change differs from the tested section update")
+        run([*patch, "--mode=inplace"], cwd=work, error="inplace function does not fit its original range")
+        if digest(migrated) != hashes["section"]:
+            raise ValueError("refused MIPS16 TLS model change replaced the previous library")
     encode(directory / "hashes.json", hashes)
 
 

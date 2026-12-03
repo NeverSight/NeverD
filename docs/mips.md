@@ -366,6 +366,13 @@ opening the library with `dlopen`. Both threads call the versioned function
 and check their own TLS state with lazy and immediate binding. The same
 consumer checks a missing version through `dlvsym`.
 
+Changing a MIPS16 library from initial-exec to dynamic TLS can move a
+function even when its machine-code size stays the same. In a tested o32
+library, the 34-byte entry moved by 108 bytes in both byte orders. The
+`section` update ran with the original consumer. `inplace` reported the
+range change and preserved the previous output. Keeping the original TLS
+model allowed an `inplace` update of the same entry.
+
 ```sh
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=section -o app.section
 neverd patch app --relink=build.json --linker-path=/path/to/ld.lld --mode=inplace -o app.inplace
