@@ -134,6 +134,43 @@ struct CellValue {
   Value V = NoValue;
 };
 
+/// Values of cells, each cell at most once: in the order the cells were
+/// given, with each cell's place among them, so that a cell is found in one
+/// step and the values are visited, and cleared, in as many as they are.
+class CellValueMap {
+public:
+  /// Takes cells below \p Cells.
+  void resize(size_t Cells) { Place.assign(Cells, Absent); }
+  void clear() {
+    for (const CellValue &Held : Values)
+      Place[Held.Cell] = Absent;
+    Values.clear();
+  }
+  /// The value of \p Cell, made NoValue where it has none yet.
+  Value &operator[](uint32_t Cell) {
+    uint32_t &At = Place[Cell];
+    if (At == Absent) {
+      At = static_cast<uint32_t>(Values.size());
+      Values.push_back({Cell, NoValue});
+    }
+    return Values[At].V;
+  }
+  /// The value of \p Cell, or null where it has none.
+  const Value *find(uint32_t Cell) const {
+    const uint32_t At = Place[Cell];
+    return At == Absent ? nullptr : &Values[At].V;
+  }
+  std::vector<CellValue>::const_iterator begin() const {
+    return Values.begin();
+  }
+  std::vector<CellValue>::const_iterator end() const { return Values.end(); }
+
+private:
+  static constexpr uint32_t Absent = UINT32_MAX;
+  std::vector<uint32_t> Place;
+  std::vector<CellValue> Values;
+};
+
 /// How the cell that carries a result's address stands at a transfer.
 enum ResultAddressUse : uint8_t {
   /// The block wrote it before the transfer and after any earlier call.
@@ -567,6 +604,9 @@ private:
   uint32_t LostTick[64] = {};
   uint32_t LostBy[64] = {};
   uint32_t WideLostTick = 0;
+  /// The cells below 64 a call of the block wrote: those whose LostTick is
+  /// not zero.
+  uint64_t LostCells = 0;
   uint32_t WideLostBy = NoStatement;
   /// Memory order: reads under one order see one memory.
   uint32_t Order = 0;
@@ -694,7 +734,7 @@ private:
   std::vector<uint32_t> LoopWork;
   uint32_t LoopStamp = 0;
   /// Entry facts of the block being evaluated, by cell.
-  llvm::DenseMap<uint32_t, Value> EntryFacts;
+  CellValueMap EntryFacts;
   std::vector<CellValue> Scratch;
 };
 

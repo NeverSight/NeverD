@@ -68,6 +68,7 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
     : Registers(Registers), Values(Graph), Cells(Registers.CellCount),
       ArgumentPosition(Registers.CellCount, 0),
       ResultPlace(Registers.CellCount, NoResult) {
+  EntryFacts.resize(Registers.CellCount);
   Values.setAddressBytes(Registers.AddressBytes);
   Values.setLittleEndian(Registers.LittleEndian);
   uint8_t Position = 0;
@@ -98,8 +99,8 @@ bool BlockEvaluator::fail(std::string Reason) {
 }
 
 Value BlockEvaluator::entryValue(uint32_t Cell) {
-  if (const auto Known = EntryFacts.find(Cell); Known != EntryFacts.end())
-    return Known->second;
+  if (const Value *Known = EntryFacts.find(Cell))
+    return *Known;
   return Values.entry(Cell, Current, Registers.cellBytes(Cell));
 }
 
@@ -1386,6 +1387,7 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             Registers.ModuleRegister < 64)
           Written &= ~(uint64_t(1) << Registers.ModuleRegister);
         const uint32_t Now = ++Tick;
+        LostCells |= Written;
         for (uint64_t Left = Written; Left; Left &= Left - 1) {
           const unsigned Cell = llvm::countr_zero(Left);
           LostTick[Cell] = Now;
@@ -1518,6 +1520,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
   LastCall = NoStatement;
   std::fill(std::begin(LostTick), std::end(LostTick), 0);
+  LostCells = 0;
   WideLostTick = 0;
   Frame.clear();
   EntryFacts.clear();
@@ -1674,10 +1677,12 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   llvm::sort(Touched);
   // What the calls left, less what the block wrote after them.
   Out.Lost = 0;
-  for (unsigned Cell = 0; Cell < 64; ++Cell)
-    if (LostTick[Cell] != 0 && !(Cells.size() > Cell && Cells[Cell].Touched &&
-                                 Cells[Cell].Stamp > LostTick[Cell]))
+  for (uint64_t Left = LostCells; Left; Left &= Left - 1) {
+    const unsigned Cell = llvm::countr_zero(Left);
+    if (!(Cells.size() > Cell && Cells[Cell].Touched &&
+          Cells[Cell].Stamp > LostTick[Cell]))
       Out.Lost |= uint64_t(1) << Cell;
+  }
   Out.WideLost = WideLostTick != 0;
   Out.ArgumentsSet = Out.ArgumentsLost = 0;
   unsigned Position = 0;

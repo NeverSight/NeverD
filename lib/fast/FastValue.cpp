@@ -54,12 +54,13 @@ uint64_t maskOf(unsigned Size) {
   return Size >= 8 ? ~uint64_t{0} : (uint64_t{1} << (Size * 8)) - 1;
 }
 
+// The node's two words, each multiplied apart so that neither waits on the
+// other, and the high half folded into the low bits the index uses.
 uint64_t hashOf(const ValueNode &N) {
-  uint64_t H = (uint64_t(N.Kind) << 24) | (uint64_t(N.Opcode) << 16) |
-               (uint64_t(N.Size) << 8) | N.Aux;
-  H = (H ^ N.A) * 0x9E3779B97F4A7C15ULL;
-  H = (H ^ (H >> 29) ^ N.B) * 0xBF58476D1CE4E5B9ULL;
-  H = (H ^ (H >> 31) ^ N.C) * 0x94D049BB133111EBULL;
+  uint64_t Words[2];
+  std::memcpy(Words, &N, sizeof Words);
+  const uint64_t H = (Words[0] * 0x9E3779B97F4A7C15ULL) ^
+                     ((Words[1] ^ (Words[1] >> 29)) * 0xBF58476D1CE4E5B9ULL);
   return H ^ (H >> 32);
 }
 
