@@ -10,6 +10,10 @@ permissions:
 jobs:
   model:
     if: github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/codex/linux-native-cpu-capabilities'
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -37,6 +41,6 @@ jobs:
           } | tee "$RUNNER_TEMP/native-cpu.txt"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: native-cpu
+          name: native-cpu-${{ matrix.sample }}
           path: ${{ runner.temp }}/native-cpu.txt
           if-no-files-found: error
