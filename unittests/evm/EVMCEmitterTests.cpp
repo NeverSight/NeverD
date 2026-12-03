@@ -52,6 +52,24 @@ TEST(EVMCEmitter, ProducesStandaloneCompilableC23) {
   std::filesystem::remove(Path, EC);
 }
 
+TEST(EVMCEmitter, EmitsTheDecodedDestinationsAtEveryJump) {
+  const std::vector<uint8_t> Code = {
+      0x60, 0x01, 0x60, 0x08, 0x57, // JUMPI to 8
+      0x60, 0x0d, 0x56,             // JUMP to 13
+      0x5b, 0x60, 0x5b, 0x50, 0x00, // JUMPDEST, PUSH1 0x5b, POP, STOP
+      0x5b, 0x00};                  // JUMPDEST, STOP
+  auto Program = analyze(Code);
+  ASSERT_TRUE(static_cast<bool>(Program))
+      << llvm::toString(Program.takeError());
+  auto Source = emitC(*Program);
+  ASSERT_TRUE(static_cast<bool>(Source)) << llvm::toString(Source.takeError());
+  const llvm::StringRef Text(*Source);
+  EXPECT_EQ(Text.count("  case 8: goto pc_8;"), 2u);
+  EXPECT_EQ(Text.count("  case 13: goto pc_13;"), 2u);
+  EXPECT_FALSE(Text.contains("  case 10:"));
+  EXPECT_EQ(Text.count("  default: evm_fault();"), 2u);
+}
+
 TEST(EVMCEmitter, ExecutesDifferentiallyAgainstInterpreter) {
   const std::vector<uint8_t> Code = differentialALUProgram();
   auto Program = analyze(Code);

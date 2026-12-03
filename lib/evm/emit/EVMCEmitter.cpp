@@ -270,6 +270,9 @@ llvm::Expected<std::string> emitC(const EVMProgram &Program,
     OS << "  (void)environment;\n"
        << "  return " << cExitStatusName(ExitStatus::Stopped) << ";\n";
 
+  // Every dynamic jump checks the same decoded JUMPDESTs. Format their cases
+  // once, and only when this program emits a jump.
+  std::string JumpDispatch;
   for (const auto &Instruction : Program.Low.Instructions) {
     const uint64_t PC = Instruction.PC;
     const Opcode Op = Instruction.opcode();
@@ -318,10 +321,14 @@ llvm::Expected<std::string> emitC(const EVMProgram &Program,
         OS << "  evm_word condition = evm_pop(evm_stack, &evm_sp);\n"
               "  if (condition == 0) { "
            << nextStatement(InstructionPCs, Instruction.NextPC) << " }\n";
-      OS << "  switch (destination) {\n";
-      for (uint64_t Target : Program.Low.JumpDestinations)
-        OS << "  case " << Target << ": goto pc_" << Target << ";\n";
-      OS << "  default: evm_fault();\n  }\n}\n";
+      if (JumpDispatch.empty()) {
+        llvm::raw_string_ostream DispatchOS(JumpDispatch);
+        DispatchOS << "  switch (destination) {\n";
+        for (uint64_t Target : Program.Low.JumpDestinations)
+          DispatchOS << "  case " << Target << ": goto pc_" << Target << ";\n";
+        DispatchOS << "  default: evm_fault();\n  }\n";
+      }
+      OS << JumpDispatch << "}\n";
       continue;
     }
 
