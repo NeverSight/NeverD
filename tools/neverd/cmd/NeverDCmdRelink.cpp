@@ -824,11 +824,23 @@ Error copyInput(const fs::path &Source, const fs::path &Dest) {
   return Error::success();
 }
 
-Expected<size_t> checkedLinkInputSize(StringRef Path, StringRef Function,
-                                      bool AllowShared = false) {
-  auto Buffer = readFile(Path);
+Expected<size_t> stageLinkInput(const fs::path &Source, const fs::path &Dest,
+                                StringRef Function, bool AllowShared = false) {
+  auto Buffer = readFile(pathToUTF8(Source));
   if (!Buffer)
     return Buffer.takeError();
+  const std::string Path = pathToUTF8(Dest);
+  std::error_code EC;
+  raw_fd_ostream Stream(Path, EC, sys::fs::OF_None);
+  if (EC)
+    return createFileError(Path, EC);
+  Stream << (*Buffer)->getBuffer();
+  Stream.close();
+  if (Stream.has_error()) {
+    EC = Stream.error();
+    Stream.clear_error();
+    return createFileError(Path, EC);
+  }
   if (identify_magic((*Buffer)->getBuffer()) == file_magic::archive) {
     if (!Function.empty())
       return createFileError(
@@ -1031,13 +1043,11 @@ Error relink(StringRef Output) {
       if (EC)
         return createFileError(pathToUTF8(Staged.parent_path()), EC);
     }
-    if (Error E = copyInput(Source(Name), Staged))
-      return E;
     Objects.push_back(std::move(Argument));
     const bool IsSelected = Name == M->Original;
-    auto Size =
-        checkedLinkInputSize(pathToUTF8(Staged), IsSelected ? M->Function : "",
-                             !IsSelected && Old->Layout.Runtime);
+    auto Size = stageLinkInput(Source(Name), Staged,
+                               IsSelected ? M->Function : "",
+                               !IsSelected && Old->Layout.Runtime);
     if (!Size)
       return Size.takeError();
     if (IsSelected) {
@@ -1061,10 +1071,8 @@ Error relink(StringRef Output) {
   if (auto EC = sys::fs::remove(Candidate))
     return createFileError(Candidate, EC);
 
-  if (Error E = copyInput(Source(M->Replacement), Selected))
-    return E;
   auto ReplacementBytes =
-      checkedLinkInputSize(pathToUTF8(Selected), M->Function);
+      stageLinkInput(Source(M->Replacement), Selected, M->Function);
   if (!ReplacementBytes)
     return ReplacementBytes.takeError();
   if (!Inplace)

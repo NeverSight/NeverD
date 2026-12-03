@@ -1,8 +1,9 @@
-name: MIPS retained archive reader timing
+name: MIPS source snapshot and linker timing
 on:
   push:
-    branches: [codex/mips-staged-archive-cost]
+    branches: [codex/mips-single-read-host-cost]
     paths:
+      - tools/neverd/cmd/NeverDCmdRelink.cpp
       - .github/scripts/mips-r25-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
 permissions:
@@ -12,7 +13,7 @@ env:
   SCCACHE_GHA_ENABLED: 'true'
 jobs:
   measure:
-    name: Measure both archive readers with stock LLD (${{ matrix.os }})
+    name: Measure one-pass staging with stock LLD (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +32,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts/mips-r25-command-cost
+          sparse-checkout: |
+            .github/scripts/mips-r25-command-cost
+            tools/neverd/cmd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -90,7 +93,7 @@ jobs:
           python scripts/build.py build-check --config Release --parallel 4 --target neverd
       - name: Build both stock LLDs using their own SDKs
         run: python -B .github/scripts/mips-r25-command-cost/stock_lld.py
-      - name: Measure native archive readers with both linker versions
+      - name: Measure both source snapshots and both linker versions
         run: python -B .github/scripts/mips-r25-command-cost/staged_reader.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

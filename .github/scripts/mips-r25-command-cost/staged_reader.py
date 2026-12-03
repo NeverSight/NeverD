@@ -22,25 +22,16 @@ from stock_lld import CLIENT, EXE, NEW, OLD, digest
 
 HERE = Path(__file__).resolve().parent
 PAIRS = {"a": ("stream", "r25"), "b": ("stream", "candidate"),
-         "c": ("eager", "r25"), "d": ("eager", "candidate")}
+         "c": ("snapshot", "r25"), "d": ("snapshot", "candidate")}
 SOURCE = "5c442c34a512d1d7d1ebfe002a7d3d652978abb2113517da307c6d7bd0b80a93"
 
 
 def candidate_source(original):
-    old = """  auto Buffer = readFile(Path);
-  if (!Buffer)
-    return Buffer.takeError();
-  if (identify_magic"""
-    new = """  // This path names the private copy made by the relink command. The
-  // caller finishes inspecting it before starting the linker.
-  auto Buffer = MemoryBuffer::getFile(Path, /*IsText=*/false,
-                                      /*RequiresNullTerminator=*/true,
-                                      /*IsVolatile=*/true);
-  if (!Buffer)
-    return createFileError(Path, Buffer.getError());
-  if (identify_magic"""
-    assert original.count(old) == 1
-    return original.replace(old, new)
+    assert hashlib.sha256(original.encode()).hexdigest() == SOURCE
+    path = HERE.parents[2] / "tools/neverd/cmd/NeverDCmdRelink.cpp"
+    source = path.read_text(encoding="utf-8")
+    assert hashlib.sha256(source.encode()).hexdigest() == "bfb239d13e063b394642bc3146a2cea727520476861c27fdc179115c5667016e"
+    return source
 
 
 def objects(build):
@@ -52,7 +43,7 @@ def build_clients(consumer):
     build = consumer / "build-check"
     program = build / "bin" / ("neverd" + EXE)
     old = program.with_name("stream-neverd" + EXE)
-    eager = program.with_name("eager-neverd" + EXE)
+    snapshot = program.with_name("snapshot-neverd" + EXE)
     source = consumer / "tools/neverd/cmd/NeverDCmdRelink.cpp"
     before = source.read_bytes()
     canonical = source.read_text(encoding="utf-8")
@@ -70,14 +61,14 @@ def build_clients(consumer):
         assert after.keys() == baseline.keys()
         changed = [path for path in baseline if baseline[path] != after[path]]
         assert len(changed) == 1 and "NeverDCmdRelink.cpp." in changed[0], changed
-        shutil.copy2(program, eager)
+        shutil.copy2(program, snapshot)
     finally:
         source.write_bytes(before)
-    assert digest(eager) != digest(old)
-    return {"stream": old, "eager": eager}, {
-        "sources": {"stream": SOURCE, "eager": hashlib.sha256(modified).hexdigest()},
+    assert digest(snapshot) != digest(old)
+    return {"stream": old, "snapshot": snapshot}, {
+        "sources": {"stream": SOURCE, "snapshot": hashlib.sha256(modified).hexdigest()},
         "objects_checked": len(after), "changed_object": changed[0],
-        "objects": {"stream": baseline[changed[0]], "eager": after[changed[0]]}}
+        "objects": {"stream": baseline[changed[0]], "snapshot": after[changed[0]]}}
 
 
 def fetch_libraries(root):
@@ -156,7 +147,7 @@ def summarize(rows, phases):
                 selected = [r for r in rows if r["size"] == size and r["mode"] == mode
                             and (group == "all" or r["case"].endswith("/" + group))]
                 for metric in ("cpu", "wall"):
-                    terms = {"eager-with-r26": ("d", "b"), "eager-with-r25": ("c", "a"),
+                    terms = {"snapshot-with-r26": ("d", "b"), "snapshot-with-r25": ("c", "a"),
                              "updated-toolchain-and-reader": ("d", "a"), "linker-alone": ("b", "a")}
                     for contrast, (new, old) in terms.items():
                         deltas = []
