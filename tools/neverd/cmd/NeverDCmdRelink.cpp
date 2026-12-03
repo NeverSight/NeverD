@@ -12,6 +12,7 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/FilePath.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/BinaryFormat/Magic.h"
@@ -29,6 +30,7 @@
 #include <algorithm>
 #include <array>
 #include <cinttypes>
+#include <compare>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -49,6 +51,7 @@ struct LinkManifest {
   std::vector<std::string> Objects;
   std::string Original, Replacement, Function, Layout, SectionLayout, Section;
   std::optional<uint64_t> LinuxPageSize;
+  bool Shared = false;
 };
 
 Expected<std::unique_ptr<MemoryBuffer>> readFile(StringRef Path) {
@@ -121,6 +124,7 @@ Expected<LinkManifest> readManifest(StringRef Path, bool Inplace) {
       !Fields.map("original", M.Original) ||
       !Fields.map("replacement", M.Replacement) ||
       !Fields.map("function", M.Function) || !Fields.map("layout", M.Layout) ||
+      !Fields.mapOptional("shared", M.Shared) ||
       (!Inplace && (!Fields.map("sectionLayout", M.SectionLayout) ||
                     !Fields.map("section", M.Section))))
     return createFileError(Path, Root.getError());
@@ -226,16 +230,22 @@ struct LoadSegment {
   }
 };
 
-struct InterpretedLink {
+struct DynamicLink {
   StringRef Interpreter;
   SmallVector<std::pair<int64_t, StringRef>, 0> Names;
   uint64_t Flags = 0, Flags1 = 0;
   bool BindNow = false;
-  bool operator==(const InterpretedLink &) const = default;
+  bool operator==(const DynamicLink &) const = default;
 
   SmallVector<std::string> linkerOptions() const {
-    SmallVector<std::string> Args{("--dynamic-linker=" + Interpreter).str()};
+    SmallVector<std::string> Args;
+    if (Interpreter.empty())
+      Args.push_back("-shared");
+    else
+      Args.push_back(("--dynamic-linker=" + Interpreter).str());
     for (const auto &[Tag, Name] : Names) {
+      if (Tag == ELF::DT_SONAME)
+        Args.push_back(("--soname=" + Name).str());
       if (Tag == ELF::DT_RPATH)
         Args.push_back("--disable-new-dtags");
       if (Tag == ELF::DT_RPATH || Tag == ELF::DT_RUNPATH)
@@ -249,18 +259,176 @@ struct InterpretedLink {
   }
 };
 
+struct SharedSymbol {
+  StringRef Name;
+  std::string Version;
+  uint64_t DataSize;
+  std::optional<uint64_t> AbsoluteValue;
+  uint8_t Binding, Type, Other;
+  bool DefaultVersion;
+  std::strong_ordering operator<=>(const SharedSymbol &) const = default;
+};
+
+struct SharedVersion {
+  std::string Name;
+  std::vector<std::string> Parents;
+  uint16_t Flags;
+  auto operator<=>(const SharedVersion &) const = default;
+};
+
+struct SharedInterface {
+  std::vector<SharedSymbol> Symbols;
+  std::vector<SharedVersion> Versions;
+  bool operator==(const SharedInterface &) const = default;
+};
+
 struct LoadLayout {
   std::vector<LoadSegment> Segments;
   bool MapsLinuxProgramHeaders = false;
   bool PIE = false;
-  std::unique_ptr<InterpretedLink> Runtime;
+  std::unique_ptr<DynamicLink> Runtime;
+  std::unique_ptr<SharedInterface> Exports;
 };
 
+// ld.so follows PT_DYNAMIC. Require the sections used by LLVM's symbol and
+// version readers to describe those same bytes before comparing public ABIs.
 template <typename ELFT>
-Expected<InterpretedLink>
-readInterpretedLink(const ELFFile<ELFT> &File,
-                    const typename ELFT::Phdr &Dynamic, StringRef Interpreter,
+Expected<SharedInterface>
+readSharedInterface(const ELFObjectFile<ELFT> &Obj,
+                    const typename ELFT::Phdr &Dynamic,
                     ArrayRef<LoadSegment> Loads) {
+  const auto &File = Obj.getELFFile();
+  auto Sections = File.sections();
+  if (!Sections)
+    return Sections.takeError();
+  auto Contents = File.getSegmentContents(Dynamic);
+  if (!Contents)
+    return Contents.takeError();
+  DenseMap<int64_t, uint64_t> Tags;
+  // readDynamicLink already checked the entry size and the terminator.
+  using Dyn = typename ELFT::Dyn;
+  for (ArrayRef<uint8_t> Bytes = *Contents; !Bytes.empty();
+       Bytes = Bytes.drop_front(sizeof(Dyn))) {
+    Dyn D;
+    std::memcpy(&D, Bytes.data(), sizeof(D));
+    if (D.d_tag == ELF::DT_NULL)
+      break;
+    Tags[D.d_tag] = D.d_un.d_val;
+  }
+  const auto Mapped = [&](const typename ELFT::Shdr &S, int64_t Tag) {
+    auto It = Tags.find(Tag);
+    return It != Tags.end() && It->second == S.sh_addr &&
+           llvm::any_of(Loads, [&](const LoadSegment &L) {
+             return S.sh_addr >= L.Address && S.sh_offset >= L.Offset &&
+                    S.sh_addr - L.Address == S.sh_offset - L.Offset &&
+                    rangeInBounds(S.sh_offset - L.Offset, S.sh_size,
+                                  L.FileSize);
+           });
+  };
+  SharedInterface Public;
+  const typename ELFT::Shdr *Dynsym = nullptr, *Indices = nullptr,
+                            *Definitions = nullptr, *Needs = nullptr;
+  for (const auto &S : *Sections) {
+    auto Assign = [&](const typename ELFT::Shdr *&Table, int64_t Tag) {
+      if (Table || !Mapped(S, Tag))
+        return false;
+      Table = &S;
+      return true;
+    };
+    if ((S.sh_type == ELF::SHT_DYNSYM && !Assign(Dynsym, ELF::DT_SYMTAB)) ||
+        (S.sh_type == ELF::SHT_GNU_versym &&
+         !Assign(Indices, ELF::DT_VERSYM)) ||
+        (S.sh_type == ELF::SHT_GNU_verdef &&
+         !Assign(Definitions, ELF::DT_VERDEF)) ||
+        (S.sh_type == ELF::SHT_GNU_verneed && !Assign(Needs, ELF::DT_VERNEED)))
+      return createStringError(
+          "inconsistent shared library symbol or version tables");
+  }
+  if (!Dynsym || Dynsym->sh_link >= Sections->size() ||
+      Tags.lookup(ELF::DT_SYMENT) != sizeof(typename ELFT::Sym) ||
+      Dynsym->sh_entsize != sizeof(typename ELFT::Sym))
+    return createStringError("shared library lacks its dynamic symbol table");
+  const auto &Strings = (*Sections)[Dynsym->sh_link];
+  if (Strings.sh_type != ELF::SHT_STRTAB || !Mapped(Strings, ELF::DT_STRTAB) ||
+      Tags.lookup(ELF::DT_STRSZ) != Strings.sh_size ||
+      Tags.contains(ELF::DT_VERSYM) != bool(Indices) ||
+      Tags.contains(ELF::DT_VERDEF) != bool(Definitions) ||
+      Tags.contains(ELF::DT_VERNEED) != bool(Needs) ||
+      (Indices && Indices->sh_link != unsigned(Dynsym - Sections->data())) ||
+      (Definitions &&
+       (Definitions->sh_link != Dynsym->sh_link ||
+        Definitions->sh_info != Tags.lookup(ELF::DT_VERDEFNUM))) ||
+      (Needs && (Needs->sh_link != Dynsym->sh_link ||
+                 Needs->sh_info != Tags.lookup(ELF::DT_VERNEEDNUM))))
+    return createStringError("inconsistent shared library strings or versions");
+  if (Definitions) {
+    auto Nodes = File.getVersionDefinitions(*Definitions);
+    if (!Nodes)
+      return Nodes.takeError();
+    for (auto &D : *Nodes) {
+      if (D.Version != ELF::VER_DEF_CURRENT || !D.Cnt ||
+          D.Hash != hashSysV(D.Name))
+        return createStringError("invalid shared library version definition");
+      SharedVersion V{std::move(D.Name), {}, D.Flags};
+      for (auto &A : D.AuxV)
+        V.Parents.push_back(std::move(A.Name));
+      Public.Versions.push_back(std::move(V));
+    }
+    llvm::sort(Public.Versions);
+  }
+  ArrayRef<typename ELFT::Versym> VersionIndices;
+  if (Indices) {
+    auto Values =
+        File.template getSectionContentsAsArray<typename ELFT::Versym>(
+            *Indices);
+    if (!Values)
+      return Values.takeError();
+    if (Values->size() != Dynsym->sh_size / Dynsym->sh_entsize)
+      return createStringError(
+          "inconsistent shared library version index count");
+    VersionIndices = *Values;
+  }
+  auto Versions = Obj.readDynsymVersions();
+  if (!Versions)
+    return Versions.takeError();
+  for (auto [I, S] : llvm::enumerate(Obj.getDynamicSymbolIterators())) {
+    auto Flags = S.getFlags();
+    if (!Flags)
+      return Flags.takeError();
+    if (!(*Flags & SymbolRef::SF_Exported) ||
+        (*Flags & SymbolRef::SF_Undefined))
+      continue;
+    // LLVM's symbol iterator skips the null symbol. GNU version index zero
+    // makes even a global-binding dynamic symbol local to this object.
+    if (!VersionIndices.empty() && (VersionIndices[I + 1].vs_index &
+                                    ELF::VERSYM_VERSION) == ELF::VER_NDX_LOCAL)
+      continue;
+    auto Name = S.getName();
+    if (!Name)
+      return Name.takeError();
+    VersionEntry V =
+        Versions->empty() ? VersionEntry{"", false} : std::move((*Versions)[I]);
+    const uint8_t Type = S.getELFType();
+    const bool Code = Type == ELF::STT_FUNC || Type == ELF::STT_GNU_IFUNC;
+    std::optional<uint64_t> Absolute;
+    if (*Flags & SymbolRef::SF_Absolute) {
+      auto Value = S.getValue();
+      if (!Value)
+        return Value.takeError();
+      Absolute = *Value;
+    }
+    Public.Symbols.push_back({*Name, std::move(V.Name), Code ? 0 : S.getSize(),
+                              Absolute, S.getBinding(), Type, S.getOther(),
+                              V.IsVerDef});
+  }
+  llvm::sort(Public.Symbols);
+  return Public;
+}
+
+template <typename ELFT>
+Expected<DynamicLink>
+readDynamicLink(const ELFFile<ELFT> &File, const typename ELFT::Phdr &Dynamic,
+                StringRef Interpreter, ArrayRef<LoadSegment> Loads) {
   auto Contents = File.getSegmentContents(Dynamic);
   if (!Contents)
     return Contents.takeError();
@@ -268,7 +436,7 @@ readInterpretedLink(const ELFFile<ELFT> &File,
   if (Contents->size() % sizeof(Dyn))
     return createStringError("invalid ELF dynamic table size");
 
-  InterpretedLink Link;
+  DynamicLink Link;
   Link.Interpreter = Interpreter;
   SmallVector<std::pair<int64_t, uint64_t>, 8> Offsets;
   uint64_t StringAddress = 0, StringSize = 0;
@@ -370,7 +538,8 @@ Error checkStaticPIE(const ELFFile<ELFT> &File, const typename ELFT::Phdr &P) {
 
 template <typename ELFT>
 Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
-                                std::optional<uint64_t> LinuxPageSize) {
+                                const LinkManifest &M) {
+  const auto LinuxPageSize = M.LinuxPageSize;
   const auto &File = Obj.getELFFile();
   const auto &Header = File.getHeader();
   // Linux uses the count in the ELF header, including non-PT_LOAD entries.
@@ -383,7 +552,7 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
   if (!Headers)
     return Headers.takeError();
   LoadLayout Layout;
-  Layout.PIE = Header.e_type == ELF::ET_DYN;
+  Layout.PIE = Header.e_type == ELF::ET_DYN && !M.Shared;
   const typename ELFT::Phdr *Dynamic = nullptr;
   StringRef Interpreter;
   for (const auto &P : *Headers) {
@@ -420,14 +589,25 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
     Layout.Segments.push_back({P.p_offset, P.p_vaddr, P.p_paddr, P.p_filesz,
                                P.p_memsz, P.p_align, P.p_flags});
   }
-  if (!Interpreter.empty()) {
+  if (M.Shared &&
+      (Header.e_type != ELF::ET_DYN || !Dynamic || !Interpreter.empty()))
+    return createStringError(
+        "shared relink requires an ET_DYN library without an interpreter");
+  if (!Interpreter.empty() || M.Shared) {
     if (!Dynamic)
       return createStringError("interpreted executable lacks PT_DYNAMIC");
-    auto Link =
-        readInterpretedLink(File, *Dynamic, Interpreter, Layout.Segments);
+    auto Link = readDynamicLink(File, *Dynamic, Interpreter, Layout.Segments);
     if (!Link)
       return Link.takeError();
-    Layout.Runtime = std::make_unique<InterpretedLink>(std::move(*Link));
+    if (M.Shared && (Link->Flags1 & ELF::DF_1_PIE))
+      return createStringError("shared relink cannot use a PIE executable");
+    if (M.Shared) {
+      auto Public = readSharedInterface(Obj, *Dynamic, Layout.Segments);
+      if (!Public)
+        return Public.takeError();
+      Layout.Exports = std::make_unique<SharedInterface>(std::move(*Public));
+    }
+    Layout.Runtime = std::make_unique<DynamicLink>(std::move(*Link));
   } else if (Dynamic) {
     if (!Layout.PIE)
       return createStringError("dynamic executable lacks an interpreter");
@@ -440,14 +620,14 @@ Expected<LoadLayout> loadLayout(const ELFObjectFile<ELFT> &Obj,
 }
 
 Expected<LoadLayout> loadLayout(const ELFObjectFileBase &Obj,
-                                std::optional<uint64_t> LinuxPageSize) {
+                                const LinkManifest &M) {
   if (const auto *O = dyn_cast<ELF32LEObjectFile>(&Obj))
-    return loadLayout(*O, LinuxPageSize);
+    return loadLayout(*O, M);
   if (const auto *O = dyn_cast<ELF32BEObjectFile>(&Obj))
-    return loadLayout(*O, LinuxPageSize);
+    return loadLayout(*O, M);
   if (const auto *O = dyn_cast<ELF64LEObjectFile>(&Obj))
-    return loadLayout(*O, LinuxPageSize);
-  return loadLayout(cast<ELF64BEObjectFile>(Obj), LinuxPageSize);
+    return loadLayout(*O, M);
+  return loadLayout(cast<ELF64BEObjectFile>(Obj), M);
 }
 
 Error verifyLinuxLoadPages(ArrayRef<LoadSegment> Loads, uint64_t PageSize,
@@ -508,7 +688,7 @@ Expected<LinkedImage> inspect(MemoryBufferRef Buffer, const LinkManifest &M) {
   auto F = findFunction(O, M.Function);
   if (!F)
     return F.takeError();
-  auto Layout = loadLayout(O, M.LinuxPageSize);
+  auto Layout = loadLayout(O, M);
   if (!Layout)
     return Layout.takeError();
   const auto &Loads = Layout->Segments;
@@ -537,7 +717,8 @@ Expected<LinkedImage> inspect(MemoryBufferRef Buffer, const LinkManifest &M) {
     return Entry.takeError();
   // Bit zero selects the MIPS instruction mode and is not part of the VA.
   const uint64_t EntryAddress = *Entry & ~uint64_t{1};
-  if (llvm::none_of(Loads, [&](const LoadSegment &Seg) {
+  if ((!M.Shared || *Entry) &&
+      llvm::none_of(Loads, [&](const LoadSegment &Seg) {
         return Seg.containsExecutableBytes(EntryAddress, 1);
       }))
     return createStringError(
@@ -592,6 +773,9 @@ Error verifyProduct(const LinkedImage &Old, const LinkedImage &New,
   if (Old.Layout.Runtime && *Old.Layout.Runtime != *New.Layout.Runtime)
     return createStringError("relink changed the dynamic interpreter, "
                              "libraries, search path or binding flags");
+  if (M.Shared && *Old.Layout.Exports != *New.Layout.Exports)
+    return createStringError(
+        "relink changed shared library exports or symbol versions");
   if (Old.Layout.MapsLinuxProgramHeaders && !New.Layout.MapsLinuxProgramHeaders)
     return createStringError(
         "relink removed the readable Linux AT_PHDR mapping");

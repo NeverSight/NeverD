@@ -763,6 +763,69 @@ TEST_P(MIPSLoader, RuntimeRelocationsCannotSilentlyKeepUnresolvedAddends) {
   }
 }
 
+TEST_P(MIPSLoader, LocalTLSModuleIDIsAnUnresolvedRuntimeWrite) {
+  ELFBytes File(GetParam());
+  const unsigned Width = File.Is64 ? 8 : 4;
+  const unsigned Type = File.Is64 ? llvm::ELF::R_MIPS_TLS_DTPMOD64
+                                  : llvm::ELF::R_MIPS_TLS_DTPMOD32;
+  File.runtimeRelocation(Type, false);
+  if (File.Is64)
+    File.put(0x3a8, 0, 4);
+  else
+    File.put(0x3a4, Type, 4);
+  ELFLoader Loader;
+  auto Image = Loader.loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  ASSERT_TRUE(llvm::any_of(Image->Relocations, [&](const auto &R) {
+    return R.Address == 0x103c0 && R.Type == Type && !R.SymbolIndex;
+  }));
+  EXPECT_FALSE(Image->DataPtrRelocSlots.contains(0x103c0));
+  EXPECT_FALSE(Image->CodePtrRelocSlots.contains(0x103c0));
+  EXPECT_EQ(Image->findImportAt(0x103c0), nullptr);
+
+  for (unsigned Address : {0x10100u, 0x10381u, 0x10380u, 0x10400u}) {
+    SCOPED_TRACE(Address);
+    File.put(0x3a0, Address, Width);
+    auto E = Loader.validateBuffer(File.buffer());
+    ASSERT_TRUE(bool(E));
+    EXPECT_NE(llvm::toString(std::move(E)).find("TLS slot"), std::string::npos);
+  }
+}
+
+TEST_P(MIPSLoader, SymbolicTLSRelocationsKeepTheirRuntimeIdentity) {
+  using namespace llvm::ELF;
+  const ELFBytes Base(GetParam());
+  const bool Is64 = Base.Is64;
+  const unsigned Width = Is64 ? 8 : 4;
+  for (unsigned Type : {Is64 ? R_MIPS_TLS_DTPMOD64 : R_MIPS_TLS_DTPMOD32,
+                        Is64 ? R_MIPS_TLS_DTPREL64 : R_MIPS_TLS_DTPREL32,
+                        Is64 ? R_MIPS_TLS_TPREL64 : R_MIPS_TLS_TPREL32}) {
+    SCOPED_TRACE(Type);
+    auto File = Base;
+    File.runtimeRelocation(Type, false);
+    // No global address cells. The TLS symbol only names a runtime write.
+    File.put(0x180 + 15 * Width, 2, Width);
+    const size_t Info = 0x300 + (Is64 ? 24 + 4 : 16 + 12);
+    File.Bytes[Info] = (STB_GLOBAL << 4) | STT_TLS;
+    ELFLoader Loader;
+    auto Image = Loader.loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    EXPECT_TRUE(llvm::any_of(Image->Relocations, [&](const auto &R) {
+      return R.Address == 0x103c0 && R.Type == Type && R.SymbolIndex == 1 &&
+             R.SymbolName == "fixture_import";
+    }));
+    EXPECT_FALSE(Image->DataPtrRelocSlots.contains(0x103c0));
+    EXPECT_FALSE(Image->CodePtrRelocSlots.contains(0x103c0));
+    EXPECT_EQ(Image->findImportAt(0x103c0), nullptr);
+
+    File.Bytes[Info] = (STB_GLOBAL << 4) | STT_FUNC;
+    auto Error = Loader.validateBuffer(File.buffer());
+    ASSERT_TRUE(bool(Error));
+    EXPECT_NE(llvm::toString(std::move(Error)).find("symbol for TLS"),
+              std::string::npos);
+  }
+}
+
 TEST_P(MIPSLoader, GOTMayEndInTheZeroFilledLoadTailButNotOutsideTheMapping) {
   ELFBytes File(GetParam());
   File.dynamicGOT();

@@ -89,23 +89,24 @@ static bool readVersionProviders(llvm::ArrayRef<uint8_t> Bytes, uint64_t Count,
     if (N.vn_version != VER_NEED_CURRENT || !N.vn_cnt ||
         N.vn_file >= Strings.size() || N.vn_aux < sizeof(N) ||
         (N.vn_next != 0) != (I + 1 < Count) ||
-        !rangeInBounds(Pos, N.vn_next, Bytes.size()))
-      return false;
-    const uint64_t End = N.vn_next ? Pos + N.vn_next : Bytes.size();
-    if (!rangeInBounds(Pos, N.vn_aux, End))
+        (N.vn_next && N.vn_next < sizeof(N)) ||
+        !rangeInBounds(Pos, N.vn_next, Bytes.size()) ||
+        !rangeInBounds(Pos, N.vn_aux, Bytes.size()))
       return false;
     const auto Library = Strings.drop_front(N.vn_file).split('\0').first;
+    // vn_next links providers. LLD places their auxiliary records after
+    // all provider headers, so vn_next does not bound this auxiliary list.
     uint64_t At = Pos + N.vn_aux;
     for (unsigned J = 0; J < N.vn_cnt; ++J) {
       Aux A;
-      if (!rangeInBounds(At, sizeof(A), End))
+      if (!rangeInBounds(At, sizeof(A), Bytes.size()))
         return false;
       std::memcpy(&A, Bytes.data() + At, sizeof(A));
       const unsigned Index = A.vna_other & VERSYM_VERSION;
       if (Index <= VER_NDX_GLOBAL || A.vna_name >= Strings.size() ||
           (A.vna_next != 0) != (J + 1 < N.vn_cnt) ||
           (A.vna_next && A.vna_next < sizeof(A)) ||
-          !rangeInBounds(At, A.vna_next, End))
+          !rangeInBounds(At, A.vna_next, Bytes.size()))
         return false;
       const auto Version = Strings.drop_front(A.vna_name).split('\0').first;
       if (A.vna_hash != llvm::object::hashSysV(Version) ||
@@ -116,7 +117,7 @@ static bool readVersionProviders(llvm::ArrayRef<uint8_t> Bytes, uint64_t Count,
         return false;
       At += A.vna_next;
     }
-    Pos = End;
+    Pos += N.vn_next;
   }
   return true;
 }
@@ -129,6 +130,7 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   // Runtime relocation admission is separate from the linker's retained
   // --emit-relocs records: those describe bytes already fixed in an ET_EXEC.
   std::vector<AbsolutePointerRelocation> LinkedPointers;
+  llvm::SmallVector<va_t, 0> TLSSlots;
   for (const auto &Section : Sections) {
     const bool Runtime = Section.sh_flags & SHF_ALLOC;
     if (Runtime &&
@@ -192,6 +194,29 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
         }
         if (Type == R_MIPS_NONE)
           continue;
+        // glibc fills these cells with a module ID or a TLS offset. The
+        // relocation record owns that runtime write, including its addend.
+        constexpr unsigned ModuleID =
+            ELFT::Is64Bits ? R_MIPS_TLS_DTPMOD64 : R_MIPS_TLS_DTPMOD32;
+        constexpr unsigned ModuleOffset =
+            ELFT::Is64Bits ? R_MIPS_TLS_DTPREL64 : R_MIPS_TLS_DTPREL32;
+        constexpr unsigned ThreadOffset =
+            ELFT::Is64Bits ? R_MIPS_TLS_TPREL64 : R_MIPS_TLS_TPREL32;
+        if (Type == ModuleID || Type == ModuleOffset || Type == ThreadOffset) {
+          if (Index && (Index >= Symbols.size() ||
+                        Sections[Section.sh_link].sh_type != SHT_DYNSYM ||
+                        Symbols[Index].getType() != STT_TLS))
+            return llvm::createStringError(
+                "elf: invalid MIPS runtime relocation symbol for TLS");
+          constexpr size_t Width = sizeof(typename ELFT::Addr);
+          const auto *Storage = Img.getSegmentFor(Entry.r_offset);
+          if (!Storage || !Storage->isWritable() || Entry.r_offset % Width ||
+              !rangeInBounds(Entry.r_offset - Storage->VA, Width,
+                             Storage->Size))
+            return llvm::createStringError("elf: invalid MIPS TLS slot");
+          TLSSlots.push_back(Entry.r_offset);
+          continue;
+        }
         if (!Index || Index >= Symbols.size())
           return llvm::createStringError(
               llvm::inconvertibleErrorCode(),
@@ -269,6 +294,11 @@ llvm::Error collectMIPSDynamicGOT(const llvm::object::ELFFile<ELFT> &ELF,
   if (!Owner || !rangeInBounds(GOT->second - Owner->VA, Size, Owner->Size) ||
       !Bytes)
     return Fail("is not mapped");
+  // The primary local and global GOT entries have address or binding
+  // semantics. LLD places TLS descriptors after that part of the table.
+  for (va_t Slot : TLSSlots)
+    if (Slot >= GOT->second && Slot - GOT->second < Size)
+      return Fail("overlaps a TLS slot");
   Img.recordRuntimeCallablePointerSlot(
       GOT->second, RuntimeCallablePointerSlotKind::ELFLazyResolver);
   if (const auto PLT = Tags.find(DT_MIPS_PLTGOT); PLT != Tags.end())

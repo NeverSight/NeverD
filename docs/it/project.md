@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: d34999f236ebcadfbd44dd4fa2c9bf56c6ffcd1c924dffce76acc62f1dc3e7c9 -->
+<!-- i18n-source: 6e0fecd1eeb9b03aa5846e38331bfdbc640b308c41d6e7656eebdd6409e2e19e -->
 
 <div align="center">
 
@@ -72,7 +72,7 @@ Le guide [EVM](evm.md), [Solana SBF](sbf.md), [recupero di sorgenti mobili](mobi
 
 > Ogni cella della matrice è implementata, ma la profondità dei test d’integrazione varia. Consulta la [matrice di copertura dell’architettura](architecture.md#support-and-test-depth). Mach-O i386 usa oggetti `thin` rilocabili perché macOS moderno non può collegare gli eseguibili i386 storici.
 
-**MIPS ELF** supporta il disassemblaggio, la ricostruzione del flusso di controllo e l’output C e LLVM. L’SDK ricompila le funzioni supportate in oggetti ELF rilocabili con il backend Mips del fork LLVM di NeverSight, mantenendo l’ordine dei byte e la convenzione di chiamata o32, n32 o n64. Con i file oggetto, le librerie e lo script di collegamento originali di un eseguibile a indirizzo fisso o indipendente dalla posizione, con collegamento statico o dinamico, `neverd patch --relink` può collocare la funzione aggiornata in una sezione separata oppure mantenerla al suo indirizzo entro la dimensione originale. [Profili MIPS e output nativo (in inglese)](../mips.md)
+**MIPS ELF** supporta il disassemblaggio, la ricostruzione del flusso di controllo e l’output C e LLVM. L’SDK ricompila le funzioni supportate in oggetti ELF rilocabili con il backend Mips del fork LLVM di NeverSight, mantenendo l’ordine dei byte e la convenzione di chiamata o32, n32 o n64. Con i file oggetto, le librerie e lo script di collegamento originali di un eseguibile a indirizzo fisso o indipendente dalla posizione, con collegamento statico o dinamico, `neverd patch --relink` può collocare la funzione aggiornata in una sezione separata oppure mantenerla al suo indirizzo entro la dimensione originale. Per aggiornare una libreria condivisa, impostare `"shared": true` nel manifesto. [Profili MIPS e output nativo (in inglese)](../mips.md)
 
 I target ELF sperimentali per le istruzioni intere supportano il lifting rigoroso, la ricostruzione del grafo di controllo e la generazione di C strutturato, IR LLVM e C derivato da tale IR.
 
