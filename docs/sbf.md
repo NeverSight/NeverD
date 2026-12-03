@@ -1117,6 +1117,16 @@ that supplies an address in the relocated, data-visible program image can
 still establish the loaded bytes. The guard composes through returned
 expressions, and each report retains its applicable runtime preconditions.
 
+Schema 21 records a `normal_return_word` witness for an indirect call after a normal
+invocation at the recorded entry. It follows a word loaded from a returned
+object through full-width stores, guest exits and caller arguments. A branch
+on the object can exclude a concrete return alternative. A read from a
+numeric address requires a complete word in the relocated, data-visible
+image. All contributing paths must yield the same target address. An
+overlapping or unknown write, an unresolved alternative, or exhausted work
+leaves the original evidence in place. These proofs use the remaining
+context-query budget and retain their invocation scope.
+
 `proven_target_set` evidence records complete sets of two to four literal
 in-range raw addresses separately from `proven_target`. Existing singleton
 `proven_contexts`, `callx_sites_with_proven_context` and

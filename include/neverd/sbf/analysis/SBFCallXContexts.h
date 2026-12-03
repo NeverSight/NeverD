@@ -121,6 +121,7 @@ struct CallXContextEvidence {
   bool IsRootContext = false;
   bool BeyondEntryBlock = false;
   bool EntryPrefixOnly = false;
+  bool ReturnedWordTarget = false;
   /// Proven by replaying this caller's known CFG path to its first call;
   /// the generic callee's return and memory effects remain unchanged.
   bool CallerSeededFirstCall = false;
