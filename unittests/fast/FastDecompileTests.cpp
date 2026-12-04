@@ -831,6 +831,13 @@ TEST(FastDecompile, WritesAnUnderscoreBeforeANameThatStartsWithADigit) {
   EXPECT_NE(Taken.find("\n_0add.one_401000(uint64_t rdi)\n"), std::string::npos)
       << Taken;
   EXPECT_NE(Taken.find("\n_0add.one()\n"), std::string::npos) << Taken;
+  // Sorting caller-supplied entries keeps the first name for an alias.
+  const std::string Unsorted =
+      fasttest::decompile(fixtureImage(), {{Tail, "tail"},
+                                           {AddOne, "0add.one"},
+                                           {Die, "_0add.one"},
+                                           {AddOne, "discarded_alias"}});
+  EXPECT_EQ(Unsorted, Taken);
 }
 
 // Two moves under one condition, the second of what the first made:
