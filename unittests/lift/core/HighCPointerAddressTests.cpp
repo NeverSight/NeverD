@@ -28049,7 +28049,7 @@ TEST(HighCPointerAddresses, TypedMapCursorComposesHashKeyNextValue) {
   EXPECT_EQ(Source.find("]->m_nHash"), std::string::npos) << Source;
 }
 
-TEST(HighCPointerAddresses, X86DivPreconditionSnipauxUsesStmtIndent) {
+TEST(HighCPointerAddresses, PlainUnsignedDivisionUsesOneCheckedComparison) {
   HighFunc Func;
   Func.Name = "div_check";
   Func.ReturnType = NdType::makeVoid();
@@ -28068,11 +28068,24 @@ TEST(HighCPointerAddresses, X86DivPreconditionSnipauxUsesStmtIndent) {
   Func.Body.push_back(std::move(Trap));
 
   const std::string Source = emitFunctions({Func});
-  EXPECT_NE(Source.find("    do {\n        uint64_t neverd_dividend"),
-            std::string::npos)
-      << Source;
-  EXPECT_NE(Source.find("    } while (0);"), std::string::npos) << Source;
-  EXPECT_EQ(Source.find("\n} while (0);"), std::string::npos) << Source;
+  EXPECT_NE(Source.find(">> 32) >= "), std::string::npos) << Source;
+  EXPECT_NE(Source.find(") __builtin_trap();"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("neverd_dividend_high"), std::string::npos) << Source;
+  const std::string Program =
+      "static int faults;\n#define __builtin_trap() (++faults)\n" + Source +
+      R"c(
+int main(void) {
+  div_check(0xffffffffULL, 1);
+  div_check(0x1ffffffffULL, 2);
+  if (faults) return 1;
+  div_check(0, 0);
+  div_check(0x100000000ULL, 1);
+  div_check(0x200000000ULL, 2);
+  return faults != 3;
+}
+)c";
+  for (llvm::StringRef Level : {"-O0", "-O2"})
+    source_call_execution_test::compileAndRun(Program, {Level});
 }
 
 TEST(HighCPointerAddresses, X86DivPreconditionPeelsTypedIntegerView) {
