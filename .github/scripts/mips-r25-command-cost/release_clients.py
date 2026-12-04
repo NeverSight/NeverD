@@ -175,15 +175,18 @@ def bind(directory):
         ]
     elif os.name == "nt":
         library = directory / "neverd.dll"
-        # The help text fills the unread pipe, keeping the normal CLI alive for a module query.
+        # Wait for actual CLI output before inspecting its loaded DLLs. A cold
+        # installation can still be starting when the process handle appears.
         with subprocess.Popen(
-            [program, "--help-hidden"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            [program, "--help-hidden"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0
         ) as child:
             try:
+                first = child.stdout.read(1)
                 script = (
-                    "(Get-Process -Id "
+                    "Get-Process -Id "
                     + str(child.pid)
-                    + ").Modules | Where-Object ModuleName -eq 'neverd.dll' | ForEach-Object FileName"
+                    + " -ErrorAction Stop | ForEach-Object { $_.Modules } "
+                    "| Where-Object ModuleName -eq 'neverd.dll' | ForEach-Object FileName"
                 )
                 found = output(
                     "powershell.exe",
@@ -194,7 +197,7 @@ def bind(directory):
                 )
                 paths = [Path(s) for s in found.splitlines() if s.strip()]
             finally:
-                helptext = child.communicate(timeout=45)[0]
+                helptext = first + child.communicate(timeout=45)[0]
             assert child.returncode == 0 and b"SUBCOMMANDS:" in helptext, (
                 child.returncode, helptext[:300]
             )
