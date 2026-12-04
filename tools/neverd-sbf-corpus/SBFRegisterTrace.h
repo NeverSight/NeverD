@@ -18,7 +18,9 @@ namespace neverd::sbf {
 struct SBFProgram;
 
 /// Compare a captured little-endian LiteSVM register trace with verified LowIR.
-/// Each observed target needs both its CALLX row and its successor row.
+/// Check consecutive PCs from the loader entry, including matched guest
+/// returns. Each observed target needs both its CALLX row and its successor
+/// row.
 llvm::Expected<llvm::json::Object>
 checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
                    std::filesystem::path Registers, llvm::StringRef ProgramID,
