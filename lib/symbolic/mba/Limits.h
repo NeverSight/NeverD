@@ -244,6 +244,8 @@ inline constexpr int kSymWideArithmeticRecoverSplitWordArithmeticSampleLimit =
 
 // lib/symbolic/mba/SymMBAMaskedSum.cpp
 inline constexpr int kMaxMaskedSumViewDepth = 64;
+// Accumulate bit-sliced mask counts in four consecutive native limbs.
+inline constexpr std::size_t kMaskCountBlockLimbs = 4;
 // Small coefficient tables are cheaper to scan than to partition.
 inline constexpr size_t kDenseMaskCoefficientBytes = 16 * 1024;
 

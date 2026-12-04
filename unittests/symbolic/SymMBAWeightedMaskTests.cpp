@@ -499,6 +499,33 @@ TEST(SymMBAWeightedMask, IndependentZ3ProvesFullWidthWeightedPartitions) {
   }
 }
 
+TEST(SymMBAWeightedMask, IndependentCountsCheckEveryLimbAcrossThePartialTail) {
+  constexpr unsigned Width = 1031;
+  SymContext C;
+  const auto X = C.mkVar("x", Width);
+  std::mt19937_64 Rng(9763);
+  const auto A = randomWord(Width, Rng), B = randomWord(Width, Rng);
+  const auto Target = randomWord(Width, Rng);
+  auto term = [&](int Weight, const llvm::APInt &Mask) {
+    return C.mkMul(C.mkConst(llvm::APInt(Width, Weight, true)),
+                   C.mkAnd(X, C.mkConst(Mask)));
+  };
+  const auto Ref = term(3, Target);
+  const auto Sum =
+      C.mkAdd({Ref, term(7, A), term(7, B), term(-7, A ^ B), term(-14, A & B)});
+  auto proved = [&](SymRef Candidate) {
+    detail::WorkBudget Work(1 << 20);
+    return detail::proveMaskedSumIdentity(C, Sum, Candidate, X, Work, 1 << 20);
+  };
+  EXPECT_TRUE(proved(Ref));
+  for (unsigned Bit : {0u, 63u, 64u, 127u, 128u, 192u, 255u, 256u, 511u, 767u,
+                       1023u, 1024u, Width - 1}) {
+    auto Wrong = Target;
+    Wrong.flipBit(Bit);
+    EXPECT_FALSE(proved(term(3, Wrong))) << Bit;
+  }
+}
+
 TEST(SymMBAWeightedMask, MixedScalesRecoverOnlyWholeWordEqualities) {
   for (unsigned Width : {8u, 31u, 65u, 255u, 256u, 257u, 513u, 4097u, 65536u}) {
     SCOPED_TRACE(Width);
