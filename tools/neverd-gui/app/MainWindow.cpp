@@ -24,6 +24,7 @@
 #include "HexView.h"
 #include "HighlightLocks.h"
 #include "Icons.h"
+#include "InstructionIRDialog.h"
 #include "ItemViewActivation.h"
 #include "JVMRecoveryDialog.h"
 #include "JumpDialog.h"
@@ -2646,6 +2647,11 @@ void MainWindow::connectActions() {
     QDesktopServices::openUrl(QUrl(QString::fromLatin1(DocumentationUrl)));
   });
   on(ActionId::HelpAbout, [this] { showAbout(); });
+  on(ActionId::ViewInstructionIR, [this] {
+    auto *view = disassembly_;
+    auto *dialog = new InstructionIRDialog(session_, *view);
+    showModelessDialog(dialog, view, &session_);
+  });
   on(ActionId::ViewUnwindInfo, [this] {
     const auto PC = currentAddress();
     if (!PC || !session_.loaded() || !session_.reportsUnwindFrames() ||
@@ -2844,6 +2850,10 @@ void MainWindow::updateActions() {
       format == QLatin1String("EVM") ||
       session_.architecture().compare(QLatin1String("sbf"),
                                       Qt::CaseInsensitive) == 0;
+  enable(ActionId::ViewInstructionIR,
+         location && !selfDescribed && !hexActive_ && !focusedCodeView() &&
+             session_.reportsInstructionIR() && disassembly_->onInstruction() &&
+             currentFunction().has_value());
   const bool loadsDebugFile = loaded && !session_.opening();
   enable(ActionId::FileLoadPdb, loadsDebugFile &&
                                     format == QLatin1String("PE") &&
@@ -5150,6 +5160,9 @@ void MainWindow::contextMenu(const QPoint &globalPosition) {
   for (const auto id : {ActionId::JumpOperand, ActionId::JumpXrefOperand,
                         ActionId::JumpXrefsTo, ActionId::JumpXrefsFrom})
     menu.addAction(actions_.action(id));
+  if (auto *inspect = actions_.action(ActionId::ViewInstructionIR);
+      inspect->isEnabled())
+    menu.addAction(inspect);
   // IDA offers the function's own dialog after its cross references.
   if (auto *edit = actions_.action(ActionId::EditFunction); edit->isEnabled())
     menu.addAction(edit);

@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 7b12b31b1946f9383eae794dfba3f2172fe265d9259c9f33fd6855097d058ea4 -->
+<!-- i18n-source: 274a55c974bb55765377d7708bfd0a1d3416419bf848aef8d86ee5825886cf7e -->
 
 <div align="center" dir="rtl">
 
@@ -352,7 +352,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |-------|--------|
 | `info` / `dashboard` / `headers` | بيانات وصفية ونظرة عامة |
 | `funcs` | الدوال المكتشفة |
-| `disasm` | تفكيك (`--func` اسم أو hex) |
+| `disasm` | يفكّك الدالة المحددة بالاسم أو العنوان باستخدام `--func`. أضف `--instruction` وعنوانًا سداسيًا عشريًا لعرض تمثيل LowIR المستعاد للتعليمة. |
 | `sym-explore` | استكشاف محدود لمسارات LowIR الأصلية (`--func`؛ خرج JSON) |
 | `scan --gguf` | [فحص النماذج المحلية ومقارنة الموترات والتحقق من ملف GGUF أُعيد بناؤه بشكل منفصل](../model-scan.md) |
 | `scan` | [فحص عمر الكائنات والتهيئة والحدود وسلاسل التنسيق (JSON)](../memory-safety-scan.md) |

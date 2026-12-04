@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7b12b31b1946f9383eae794dfba3f2172fe265d9259c9f33fd6855097d058ea4 -->
+<!-- i18n-source: 274a55c974bb55765377d7708bfd0a1d3416419bf848aef8d86ee5825886cf7e -->
 
 <div align="center">
 
@@ -352,7 +352,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |----------|------|
 | `info` / `dashboard` / `headers` | メタデータと概要 |
 | `funcs` | 検出された関数 |
-| `disasm` | 逆アセンブル（`--func` 名または hex） |
+| `disasm` | `--func` で名前またはアドレスを指定して関数を逆アセンブルする。`--instruction` に 16 進アドレスを指定すると、その命令の LowIR を確認できる。 |
 | `sym-explore` | ネイティブ LowIR の有界パス探索（`--func`、JSON 出力） |
 | `scan --gguf` | [ローカルモデルの検査、テンソルの比較、別ファイルに再構築した GGUF の検証](../model-scan.md) |
 | `scan` | [オブジェクトの寿命、初期化、境界、書式文字列を検査（JSON）](../memory-safety-scan.md) |

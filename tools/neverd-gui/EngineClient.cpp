@@ -21,7 +21,10 @@ void WorkerTransport::start(const QString &program, quint64 epoch) {
   connect(process_, &QProcess::errorOccurred, this,
           [this](QProcess::ProcessError error) {
             if (error == QProcess::FailedToStart) {
-              emit failure(process_->errorString(), epoch_);
+              emit failure(
+                  tr("Could not start analysis worker %1 (%2).")
+                      .arg(process_->program(), process_->errorString()),
+                  epoch_);
               emit stopped(epoch_);
             }
           });

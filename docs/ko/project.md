@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7b12b31b1946f9383eae794dfba3f2172fe265d9259c9f33fd6855097d058ea4 -->
+<!-- i18n-source: 274a55c974bb55765377d7708bfd0a1d3416419bf848aef8d86ee5825886cf7e -->
 
 <div align="center">
 
@@ -352,7 +352,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |------|------|
 | `info` / `dashboard` / `headers` | 메타데이터와 개요 |
 | `funcs` | 발견된 함수 |
-| `disasm` | 디스어셈블(`--func` 이름 또는 hex) |
+| `disasm` | `--func`에 이름이나 주소를 지정해 함수를 디스어셈블한다. `--instruction`에 16진수 주소를 지정하면 해당 명령의 LowIR을 확인할 수 있다. |
 | `sym-explore` | 제한된 네이티브 LowIR 경로 탐색(`--func`, JSON 출력) |
 | `scan --gguf` | [로컬 모델 검사, 텐서 비교 및 별도 파일로 재구성한 GGUF 검증](../model-scan.md) |
 | `scan` | [객체 수명, 초기화, 경계 및 서식 문자열 검사(JSON)](../memory-safety-scan.md) |

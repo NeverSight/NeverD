@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7b12b31b1946f9383eae794dfba3f2172fe265d9259c9f33fd6855097d058ea4 -->
+<!-- i18n-source: 274a55c974bb55765377d7708bfd0a1d3416419bf848aef8d86ee5825886cf7e -->
 
 <div align="center">
 
@@ -352,7 +352,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |------|------|
 | `info` / `dashboard` / `headers` | 元数据与概览 |
 | `funcs` | 发现的函数 |
-| `disasm` | 反汇编（`--func` 名称或十六进制） |
+| `disasm` | 用 `--func` 按名称或地址反汇编函数。加上 `--instruction` 和十六进制地址可查看该指令对应的 LowIR。 |
 | `sym-explore` | 有界原生 LowIR 路径探索（`--func`；JSON 输出） |
 | `scan --gguf` | [检查本地模型、比较张量并验证独立重建的 GGUF 文件](../model-scan.md) |
 | `scan` | [检查对象生命周期、初始化、访问边界和格式字符串，输出 JSON](../memory-safety-scan.md) |

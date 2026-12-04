@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7b12b31b1946f9383eae794dfba3f2172fe265d9259c9f33fd6855097d058ea4 -->
+<!-- i18n-source: 274a55c974bb55765377d7708bfd0a1d3416419bf848aef8d86ee5825886cf7e -->
 
 <div align="center">
 
@@ -353,7 +353,7 @@ Ripetere l’opzione per altri ingressi ambigui, usando `:arm` quando opportuno.
 |---------|-------|
 | `info` / `dashboard` / `headers` | Metadati e panoramica |
 | `funcs` | Funzioni scoperte |
-| `disasm` | Disassembla (`--func` nome o hex) |
+| `disasm` | Disassembla una funzione per nome o indirizzo con `--func`. Aggiungi `--instruction` e un indirizzo esadecimale per esaminare la LowIR di quella istruzione. |
 | `sym-explore` | Esplorazione limitata dei percorsi LowIR nativi (`--func`; output JSON) |
 | `scan --gguf` | [Ispezionare modelli locali, confrontare tensori e verificare un file GGUF ricostruito separatamente](../model-scan.md) |
 | `scan` | [Verifica durata degli oggetti, inizializzazione, limiti e stringhe di formato (JSON)](../memory-safety-scan.md) |

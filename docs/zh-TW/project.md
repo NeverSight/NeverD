@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7b12b31b1946f9383eae794dfba3f2172fe265d9259c9f33fd6855097d058ea4 -->
+<!-- i18n-source: 274a55c974bb55765377d7708bfd0a1d3416419bf848aef8d86ee5825886cf7e -->
 
 <div align="center">
 
@@ -352,7 +352,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |------|------|
 | `info` / `dashboard` / `headers` | 中繼資料與概覽 |
 | `funcs` | 發現的函式 |
-| `disasm` | 反組譯（`--func` 名稱或十六進位） |
+| `disasm` | 使用 `--func` 依名稱或位址反組譯函式。加上 `--instruction` 與十六進位位址可查看該指令對應的 LowIR。 |
 | `sym-explore` | 有界原生 LowIR 路徑探索（`--func`；JSON 輸出） |
 | `scan --gguf` | [檢查本機模型、比較張量並驗證另存的 GGUF 重建檔](../model-scan.md) |
 | `scan` | [檢查物件生命週期、初始化、存取邊界與格式字串，輸出 JSON](../memory-safety-scan.md) |

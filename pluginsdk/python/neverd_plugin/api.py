@@ -879,6 +879,15 @@ class Session:
         )
         return _decode_json("disassembly", value)
 
+    def instruction_ir(self, function: int, address: int) -> object:
+        """Return the recovered LowIR execution unit at a physical instruction start."""
+        return self._json(
+            "neverd_instruction_ir_json",
+            "instruction IR",
+            _unsigned("function", function, 64),
+            _unsigned("address", address, 64),
+        )
+
     def decompile(self, address: int, *, image_view: bool = False) -> str:
         """Return C for one function. An image view may refer to mapped storage by address."""
         value = self._owned_string(

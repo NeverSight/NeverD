@@ -167,6 +167,12 @@ class AgentBundleInputsTests(unittest.TestCase):
                 "Contents/PlugIns/neverd-agent-ui/plugin.json",
                 "Contents/PlugIns/neverd-agent-ui/libneverd-agent-ui.so",
             ])
+            joint_manifest = build / "tools/neverd-gui/agent-ui/plugin.json"
+            joint_manifest.parent.mkdir(parents=True)
+            manifest.rename(joint_manifest)
+            cache.write_text("CMAKE_PROJECT_NAME:STATIC=NeverD\nNEVERD_AGENT_ENABLED:INTERNAL=ON\n",
+                             encoding="utf-8")
+            self.assertEqual(PACKAGE.agent_inputs(build, bundle)[1][1], joint_manifest)
 
 
 class FrameworkDeploymentTests(unittest.TestCase):

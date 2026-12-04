@@ -103,6 +103,33 @@ TEST_P(MIPSSDK, FunctionPagesKeepTheHeadAndSlotAsSeparateRows) {
     EXPECT_EQ(Row->getInteger("size"), 4);
     EXPECT_EQ(Row->getString("addr"), I ? "0x10104" : "0x10100");
     EXPECT_EQ(Row->getInteger("sp"), I ? 16 : 0);
+    const std::string IR =
+        take(neverd_instruction_ir_json(Session, 0x10100, 0x10100 + 4 * I));
+    auto View = llvm::json::parse(IR);
+    ASSERT_TRUE(bool(View)) << IR << take(neverd_last_error(Session));
+    const auto *Occurrences = View->getAsObject()->getArray("occurrences");
+    ASSERT_NE(Occurrences, nullptr);
+    ASSERT_EQ(Occurrences->size(), 1u);
+    const auto &Unit = *Occurrences->front().getAsObject();
+    EXPECT_EQ(Unit.getString("unit_address"), "0x10100");
+    EXPECT_EQ(Unit.getString("addr"), Row->getString("addr"));
+    EXPECT_EQ(Unit.getString("bytes"), Row->getString("bytes"));
+    EXPECT_EQ(Unit.getInteger("unit_size"), 8);
+    const auto *Slot = Unit.getObject("delay_slot");
+    ASSERT_NE(Slot, nullptr);
+    ASSERT_EQ(Slot->getString("addr"), "0x10104");
+    const auto FirstOp = Slot->getInteger("first_op").value();
+    const auto Count = Slot->getInteger("op_count").value();
+    ASSERT_GT(Count, 0);
+    const auto *Ops = Unit.getArray("operations");
+    ASSERT_NE(Ops, nullptr);
+    ASSERT_GT(static_cast<int64_t>(Ops->size()), FirstOp + Count);
+    for (size_t J = 0; J < Ops->size(); ++J) {
+      const bool InSlot = static_cast<int64_t>(J) >= FirstOp &&
+                          static_cast<int64_t>(J) < FirstOp + Count;
+      EXPECT_EQ((*Ops)[J].getAsObject()->getString("addr"),
+                InSlot ? "0x10104" : "0x10100");
+    }
     if (!I) {
       EXPECT_EQ(Row->getString("mnemonic"), "jr");
       EXPECT_EQ(Object->getString("next_address"), "0x10104");
@@ -113,6 +140,22 @@ TEST_P(MIPSSDK, FunctionPagesKeepTheHeadAndSlotAsSeparateRows) {
       EXPECT_TRUE(Object->get("next_address")->getAsNull().has_value());
     }
   }
+  // The ordinary paged view should navigate to both original addresses.
+  auto Mapped = llvm::json::parse(
+      take(neverd_ir_view_json(Session, 0x10100, "low", 0, 200)));
+  ASSERT_TRUE(bool(Mapped)) << take(neverd_last_error(Session));
+  const auto *Lines = Mapped->getAsObject()->getArray("rows");
+  ASSERT_NE(Lines, nullptr);
+  bool HasSlotAnchor = false;
+  for (const auto &Line : *Lines) {
+    const auto &Object = *Line.getAsObject();
+    const auto *Addresses = Object.getArray("addresses");
+    if (Object.getString("mapping_status") == "instruction_anchor" &&
+        Addresses && !Addresses->empty() &&
+        Addresses->front().getAsString() == "0x10104")
+      HasSlotAnchor = true;
+  }
+  EXPECT_TRUE(HasSlotAnchor);
 }
 
 TEST_P(MIPSSDK, BenchmarkConsumesTheLoadedImageProfile) {

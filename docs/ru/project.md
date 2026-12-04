@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7b12b31b1946f9383eae794dfba3f2172fe265d9259c9f33fd6855097d058ea4 -->
+<!-- i18n-source: 274a55c974bb55765377d7708bfd0a1d3416419bf848aef8d86ee5825886cf7e -->
 
 <div align="center">
 
@@ -353,7 +353,7 @@ neverd decompile --arm-function-mode=0xADDRESS:thumb -o output.c binary
 |---------|------------|
 | `info` / `dashboard` / `headers` | Метаданные и обзор |
 | `funcs` | Найденные функции |
-| `disasm` | Дизассемблирование (`--func` имя или hex) |
+| `disasm` | Дизассемблирует функцию по имени или адресу с помощью `--func`. Параметр `--instruction` с шестнадцатеричным адресом показывает восстановленный LowIR инструкции. |
 | `sym-explore` | Ограниченное исследование путей нативного LowIR (`--func`; вывод JSON) |
 | `scan --gguf` | [Анализ локальных моделей, сравнение тензоров и проверка отдельно пересобранного файла GGUF](../model-scan.md) |
 | `scan` | [Проверка времени жизни и инициализации объектов, границ и строк формата (JSON)](../memory-safety-scan.md) |

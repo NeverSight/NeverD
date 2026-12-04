@@ -4,6 +4,14 @@
 <context>
     <name>Actions</name>
     <message>
+        <source>Inspect instruction LowIR…</source>
+        <translation>命令の LowIR を表示…</translation>
+    </message>
+    <message>
+        <source>Show the selected instruction&apos;s LowIR operations</source>
+        <translation>選択した命令の LowIR 操作を表示</translation>
+    </message>
+    <message>
         <source>Model Security Scan...</source>
         <translation>モデルのセキュリティスキャン...</translation>
     </message>
@@ -1946,6 +1954,10 @@
 </context>
 <context>
     <name>WorkerTransport</name>
+    <message>
+        <source>Could not start analysis worker %1 (%2).</source>
+        <translation>解析ワーカー %1 を起動できませんでした（%2）。</translation>
+    </message>
     <message>
         <source>Analysis worker exited (%1). Restart to continue.</source>
         <translation>解析プロセスが終了しました（%1）。続行するには再起動してください。</translation>
@@ -11779,6 +11791,77 @@ Your previous graph is still available.</source>
     <message>
         <source>Adapter matrices</source>
         <translation>アダプター行列</translation>
+    </message>
+</context>
+<context>
+    <name>neverd::gui::InstructionIRDialog</name>
+    <message>
+        <source>Step</source>
+        <translation>ステップ</translation>
+    </message>
+    <message>
+        <source>Copy JSON</source>
+        <translation>JSON をコピー</translation>
+    </message>
+    <message>
+        <source>Instruction LowIR</source>
+        <translation>命令の LowIR</translation>
+    </message>
+    <message>
+        <source>Source address</source>
+        <translation>元のアドレス</translation>
+    </message>
+    <message>
+        <source>Operation</source>
+        <translation>操作</translation>
+    </message>
+    <message>
+        <source>Output</source>
+        <translation>出力</translation>
+    </message>
+    <message>
+        <source>Inputs</source>
+        <translation>入力</translation>
+    </message>
+    <message>
+        <source>Operations</source>
+        <translation>操作一覧</translation>
+    </message>
+    <message>
+        <source>Select an instruction in the disassembly.</source>
+        <translation>逆アセンブリで命令を選択してください。</translation>
+    </message>
+    <message>
+        <source>Loading instruction LowIR…</source>
+        <translation>命令の LowIR を読み込み中…</translation>
+    </message>
+    <message>
+        <source>The engine returned an invalid instruction report.</source>
+        <translation>エンジンが無効な命令レポートを返しました。</translation>
+    </message>
+    <message>
+        <source>Function %1</source>
+        <translation>関数 %1</translation>
+    </message>
+    <message>
+        <source>Incomplete function lift</source>
+        <translation>関数の IR 変換が未完了</translation>
+    </message>
+    <message>
+        <source>Analysis only</source>
+        <translation>解析専用</translation>
+    </message>
+    <message>
+        <source>Block %1</source>
+        <translation>ブロック %1</translation>
+    </message>
+    <message>
+        <source>Unit %1 · delay slot %2</source>
+        <translation>実行単位 %1 · 遅延スロット %2</translation>
+    </message>
+    <message>
+        <source>No LowIR operations</source>
+        <translation>LowIR 操作なし</translation>
     </message>
 </context>
 </TS>

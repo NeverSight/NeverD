@@ -99,6 +99,7 @@ public:
   /// of binary loading, host probing or execution.
   static bool supportsSafetyScan();
   static bool reportsX87Capabilities();
+  static bool reportsInstructionIR();
   static bool reportsComputedStrings();
   /// Whether versioned machine-source recovery is available for source views.
   static bool recoversInterpreterSource();

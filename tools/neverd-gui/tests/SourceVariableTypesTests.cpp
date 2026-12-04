@@ -2,8 +2,10 @@
 #include "CodeView.h"
 #include "DisassemblyView.h"
 #include "Docking.h"
+#include "GraphView.h"
 #include "ListingView.h"
 #include "MainWindow.h"
+#include "OutputWindow.h"
 #include "PaintCheck.h"
 #include "Session.h"
 #include "SetTypeDialog.h"
@@ -13,6 +15,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QCompleter>
 #include <QDataStream>
 #include <QDialogButtonBox>
@@ -21,20 +24,25 @@
 #include <QFontInfo>
 #include <QInputDialog>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QTreeWidget>
 
 using namespace neverd::gui;
 
@@ -147,6 +155,130 @@ private slots:
                        Settings.path());
     configureDocking();
   }
+  void instructionIRFollowsTheDisassemblySelection() {
+    QTemporaryDir Directory;
+    const auto Path = createdFunctionFixture(
+        Directory, QByteArray::fromHex("b82a00000083c007b803000000c3"));
+    QVERIFY(!Path.isEmpty());
+    Session Session(QString::fromLocal8Bit(TEST_REAL_WORKER));
+    McpConnectionManager Mcp;
+    GuiSessionBroker Broker;
+    MainWindow Window(Session, Mcp, Broker);
+    Window.setAsksForDebugInfo(false);
+    Window.setLayoutPath(Directory.filePath("layout.json"));
+    Window.initializeLayout();
+    Window.show();
+    auto *Action = Window.actions().action(ActionId::ViewInstructionIR);
+    QCOMPARE(Action->shortcut(), QKeySequence(QStringLiteral("Shift+V")));
+    QCOMPARE(Action->shortcutContext(), Qt::WidgetWithChildrenShortcut);
+    QVERIFY(!Action->isEnabled());
+    Session.open(Path);
+    QTRY_VERIFY_WITH_TIMEOUT(Session.loaded(), 30000);
+    auto *View = Window.disassembly();
+    View->navigate(0x40007d);
+    View->listing()->setFocus();
+    QTRY_VERIFY_WITH_TIMEOUT(View->onInstruction() &&
+                                 View->currentAddress() == 0x40007d &&
+                                 Action->isEnabled(),
+                             30000);
+    bool InContextMenu = false;
+    QTimer::singleShot(0, this, [&] {
+      if (auto *Menu =
+              qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+        InContextMenu = Menu->actions().contains(Action);
+        Menu->close();
+      }
+    });
+    View->contextMenuRequested(View->mapToGlobal(View->rect().center()));
+    QVERIFY(InContextMenu);
+    Window.activateWindow();
+    Window.actions().action(ActionId::WindowsFocusCommand)->trigger();
+    auto *Output = Window.findChild<OutputWindow *>();
+    QVERIFY(Output);
+    auto *Command = qobject_cast<QLineEdit *>(Output->commandLine());
+    QVERIFY(Command);
+    Command->setFocus();
+    QTRY_VERIFY(Command->hasFocus());
+    QTest::keyClick(Command, 'V', Qt::ShiftModifier);
+    QCOMPARE(Command->text(), QStringLiteral("V"));
+    QVERIFY(!View->findChild<QDialog *>(QStringLiteral("instructionIRDialog")));
+    Window.activateWindow();
+    View->focusContent();
+    QTRY_VERIFY(View->listing()->hasFocus());
+    QTest::keyClick(View->listing(), Qt::Key_V, Qt::ShiftModifier);
+    auto *Dialog =
+        View->findChild<QDialog *>(QStringLiteral("instructionIRDialog"));
+    QVERIFY(Dialog && Dialog->isVisible() && !Dialog->isModal());
+    auto *Operations = Dialog->findChild<QTreeWidget *>();
+    auto *Tabs = Dialog->findChild<QTabWidget *>();
+    auto *Json = Dialog->findChild<QPlainTextEdit *>();
+    auto *Copy = Dialog->findChild<QPushButton *>("copyInstructionIR");
+    QVERIFY(Operations && Tabs && Json && Copy);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !Operations
+             ->findItems("INT_ADD", Qt::MatchExactly | Qt::MatchRecursive, 1)
+             .isEmpty(),
+        30000);
+    const auto *Add =
+        Operations->findItems("INT_ADD", Qt::MatchExactly, 1).value(0);
+    QVERIFY(Add && !Add->parent());
+    QVERIFY(!Add->icon(0).pixmap(Operations->iconSize()).isNull());
+    QCOMPARE(Add->text(2), QStringLiteral("EAX"));
+    QCOMPARE(Add->text(3), QStringLiteral("EAX, 0x7"));
+    QVERIFY(Add->toolTip(2).contains("4 B"));
+    QVERIFY(Operations->isColumnHidden(4));
+    QVERIFY(Copy->isEnabled() && Json->toPlainText().isEmpty());
+    if (QApplication::platformName() == QLatin1String("offscreen")) {
+      Copy->click();
+      const auto Copied =
+          QJsonDocument::fromJson(QApplication::clipboard()->text().toUtf8())
+              .object();
+      QCOMPARE(addressValue(Copied.value("address")),
+               std::optional<Address>(0x40007d));
+      QVERIFY(Json->toPlainText().isEmpty());
+    }
+    Tabs->setCurrentWidget(Json);
+    const auto ReportAddress = [Json] {
+      return addressValue(QJsonDocument::fromJson(Json->toPlainText().toUtf8())
+                              .object()
+                              .value("address"));
+    };
+    QTRY_COMPARE(ReportAddress(), std::optional<Address>(0x40007d));
+    View->navigate(0x400080);
+    QTRY_COMPARE_WITH_TIMEOUT(ReportAddress(), std::optional<Address>(0x400080),
+                              30000);
+    QVERIFY(Operations
+                ->findItems("INT_ADD", Qt::MatchExactly | Qt::MatchRecursive, 1)
+                .isEmpty());
+    QVERIFY(
+        !Operations->findItems("0x3", Qt::MatchContains | Qt::MatchRecursive, 3)
+             .isEmpty());
+    View->setGraphMode(true);
+    QTRY_VERIFY_WITH_TIMEOUT(View->graphMode() && View->graph()->loaded() &&
+                                 View->currentAddress() == 0x400080,
+                             30000);
+    QTest::keyClick(View->graph(), Qt::Key_Up);
+    QTRY_COMPARE_WITH_TIMEOUT(ReportAddress(), std::optional<Address>(0x40007d),
+                              30000);
+    QVERIFY(
+        !Operations
+             ->findItems("INT_ADD", Qt::MatchExactly | Qt::MatchRecursive, 1)
+             .isEmpty());
+    QPointer<QDialog> Closed = Dialog;
+    Dialog->close();
+    QTRY_VERIFY(!Closed);
+    Window.activateWindow();
+    View->focusContent();
+    QTRY_VERIFY(View->graph()->hasFocus());
+    QTest::keyClick(View->graph(), Qt::Key_V, Qt::ShiftModifier);
+    QPointer<QDialog> GraphDialog =
+        View->findChild<QDialog *>(QStringLiteral("instructionIRDialog"));
+    QVERIFY(GraphDialog && GraphDialog->isVisible());
+    QTRY_COMPARE(QApplication::activeWindow(), GraphDialog.data());
+    QTest::keyClick(GraphDialog.data(), Qt::Key_Escape);
+    QTRY_VERIFY(!GraphDialog);
+  }
+
   void longSourceSearchSurvivesResizing_data() {
     QTest::addColumn<QString>("Representation");
     QTest::newRow("pseudocode") << "source";

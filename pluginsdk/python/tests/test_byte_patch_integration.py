@@ -411,8 +411,15 @@ class BytePatchIntegrationTests(unittest.TestCase):
                                      symbols={"var_20": -32})
         self.assertEqual(assembled["hex"], "8b4424e0")
         plan = session.preview_byte_patch(self.entry, kind="constant", value=42)
+        before, = session.instruction_ir(self.entry, self.entry)["occurrences"]
+        self.assertEqual(before["bytes"], "b807000000")
+        with self.assertRaisesRegex(NeverDError, "no recovered instruction starts"):
+            session.instruction_ir(self.entry, self.entry + 1)
         session.apply_byte_patch(self.entry, kind="constant", value=42,
                                  expected=plan["original"])
+        after, = session.instruction_ir(self.entry, self.entry)["occurrences"]
+        self.assertEqual(after["bytes"], "b82a000000")
+        self.assertNotEqual(before["operations"], after["operations"])
         context = json.loads(host.owned_string("neverd_byte_patch_context_json",
                                                pointer, self.entry))
         self.assertEqual(context["text"], plan["decoded"][0]["text"])

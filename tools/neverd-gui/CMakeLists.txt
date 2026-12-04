@@ -155,6 +155,18 @@ if(NEVERD_TRANSLATIONS)
 endif()
 # The MCP server ships beside the workbench, whose sessions it can attach to.
 add_dependencies(neverd-gui neverd-worker neverd-mcp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  # The workbench always starts its sibling worker. In a build tree the
+  # worker lives beside the bundle, and both entry points share that worker.
+  add_custom_command(TARGET neverd-gui POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E create_symlink
+      "../../../$<TARGET_FILE_NAME:neverd-worker>"
+      "$<TARGET_FILE_DIR:neverd-gui>/$<TARGET_FILE_NAME:neverd-worker>"
+    COMMAND ${CMAKE_COMMAND} -E create_symlink
+      "neverd-gui.app/Contents/MacOS/neverd-gui"
+      "$<TARGET_FILE_DIR:neverd-worker>/neverd-gui"
+    VERBATIM)
+endif()
 install(TARGETS neverd-gui RUNTIME DESTINATION bin BUNDLE DESTINATION .)
 install(FILES ../../pluginsdk/gui/GuiPluginUi.h DESTINATION include/neverd/gui)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NEVERD_AGENT_ENABLED)
@@ -172,6 +184,21 @@ if(NEVERD_AGENT_ENABLED)
 endif()
 qt_generate_deploy_app_script(TARGET neverd-gui OUTPUT_SCRIPT deploy_script
   NO_UNSUPPORTED_PLATFORM_ERROR)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  # A prefix install places its worker in bin. The portable packaging helper
+  # instead embeds a private copy in Contents/MacOS.
+  install(CODE [[
+    set(prefix "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+    file(CREATE_LINK "../../../bin/neverd-worker"
+      "${prefix}/neverd-gui.app/Contents/MacOS/neverd-worker" SYMBOLIC)
+    if(IS_SYMLINK "${prefix}/bin/neverd-gui")
+      file(REMOVE "${prefix}/bin/neverd-gui")
+    endif()
+  ]])
+  # Starting through a symlink outside the installed bundle loses its Cocoa
+  # plugin search path. Exec the real bundle entry and forward all arguments.
+  install(PROGRAMS resources/macos-launcher.sh DESTINATION bin RENAME neverd-gui)
+endif()
 install(SCRIPT ${deploy_script})
 # Applications remain independent executables, with one build/install entry
 # for the enabled desktop product and its matching analysis helpers.
@@ -533,8 +560,7 @@ if(BUILD_TESTING)
   if(NEVERD_WORKER_REAL_ENGINE_TESTS)
     add_test(NAME NeverDGuiAnalysis COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/analysis_probe_test.py"
-      "$<TARGET_FILE:neverd-gui>" "$<TARGET_FILE:neverd_shared>"
-      "$<TARGET_FILE:neverd-worker>")
+      "$<TARGET_FILE:neverd-gui>" "$<TARGET_FILE:neverd_shared>")
     set_tests_properties(NeverDGuiAnalysis PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 SKIP_RETURN_CODE 77)
   endif()
   add_test(NAME NeverDGuiSmoke COMMAND neverd-gui --smoke-test)

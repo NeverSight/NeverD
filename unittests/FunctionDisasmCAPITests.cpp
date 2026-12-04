@@ -17,6 +17,7 @@
 #include "llvm/Support/Path.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
 #include <limits>
@@ -39,7 +40,8 @@ protected:
 
   /// Loads \p Code for ELF machine \p Machine as one executable segment
   /// whose first byte is the entry.
-  void load(uint16_t Machine, const std::vector<uint8_t> &Code) {
+  void load(uint16_t Machine, const std::vector<uint8_t> &Code,
+            uint32_t Flags = 0) {
     if (!Path.empty())
       (void)llvm::sys::fs::remove(Path);
     ASSERT_FALSE(
@@ -62,6 +64,7 @@ protected:
     Put(20, 1, 4);
     Put(24, Entry, 8);
     Put(32, 64, 8);
+    Put(48, Flags, 4);
     Put(52, 64, 2);
     Put(54, 56, 2);
     Put(56, 1, 2);
@@ -162,6 +165,121 @@ TEST_F(FunctionDisasmCAPI, AConditionalTailCallListsOnlyItsOwnCode) {
   ASSERT_EQ(Rows->size(), 2u);
   EXPECT_EQ(Rows->front().getAsObject()->getString("mnemonic"), "cbz");
   EXPECT_EQ(Rows->back().getAsObject()->getString("mnemonic"), "ret");
+  EXPECT_EQ(neverd_instruction_ir_json(Session, TailCaller, TailCaller + 8),
+            nullptr);
+  const auto Head =
+      take(neverd_instruction_ir_json(Session, TailCaller, TailCaller));
+  ASSERT_NE(Head.getAsObject(), nullptr);
+  EXPECT_EQ(Head.getAsObject()->getString("architecture"), "aarch64");
+}
+
+TEST_F(FunctionDisasmCAPI, OnlyExactRecoveredStartsHaveInstructionIR) {
+  for (uint64_t Offset : {1u, 10u, 12u}) {
+    EXPECT_EQ(neverd_instruction_ir_json(Session, Entry, Entry + Offset),
+              nullptr);
+    const char *Error = neverd_last_error(Session);
+    ASSERT_NE(Error, nullptr);
+    EXPECT_NE(std::string(Error).find("no recovered instruction starts"),
+              std::string::npos);
+    neverd_free_string(Error);
+  }
+  const auto Branch =
+      take(neverd_instruction_ir_json(Session, Entry, Entry + 8));
+  ASSERT_NE(Branch.getAsObject(), nullptr);
+  EXPECT_EQ(Branch.getAsObject()->getInteger("schema_version"), 1);
+  EXPECT_EQ(Branch.getAsObject()->getBoolean("analysis_only"), false);
+  EXPECT_EQ(Branch.getAsObject()->getBoolean("lift_complete"), true);
+  const auto *Rows = Branch.getAsObject()->getArray("occurrences");
+  ASSERT_NE(Rows, nullptr);
+  ASSERT_EQ(Rows->size(), 1u);
+  const auto &Row = *Rows->front().getAsObject();
+  EXPECT_EQ(Row.getString("bytes"), "ffe0");
+  const auto *Ops = Row.getArray("operations");
+  ASSERT_NE(Ops, nullptr);
+  ASSERT_FALSE(Ops->empty());
+  // Function recovery already resolved JMP RAX. An isolated lift would
+  // still have an INDIR_BR here.
+  const auto &Transfer = *Ops->back().getAsObject();
+  EXPECT_EQ(Transfer.getString("opcode"), "BRANCH");
+  EXPECT_EQ(
+      Transfer.getArray("inputs")->front().getAsObject()->getString("offset"),
+      "0x400083");
+}
+
+TEST_F(FunctionDisasmCAPI, RejectedBodiesReportTheFailingInstruction) {
+  // The first body ends inside a two-byte opcode. FNOP in the second body
+  // decodes but has no lifter semantics.
+  for (bool Truncated : {true, false}) {
+    if (Truncated)
+      load(62, {0x90, 0x0f});
+    else
+      load(62, {0x90, 0xd9, 0xd0, 0xc3});
+    EXPECT_EQ(neverd_instruction_ir_json(Session, Entry, Entry + 1), nullptr);
+    const char *Error = neverd_last_error(Session);
+    ASSERT_NE(Error, nullptr);
+    const std::string Message(Error);
+    neverd_free_string(Error);
+    EXPECT_NE(
+        Message.find(Truncated ? "decode failure" : "unsupported instruction"),
+        std::string::npos)
+        << Message;
+    EXPECT_NE(Message.find("0x400079"), std::string::npos) << Message;
+  }
+}
+
+TEST_F(FunctionDisasmCAPI, InstructionOperandsKeepWidthsAndAtomicMemoryFacts) {
+  // movabs rax, 0xfedcba9876543210; xchg gs:[rdi], rax; ret
+  load(62, {0x48, 0xb8, 0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe, 0x65,
+            0x48, 0x87, 0x07, 0xc3});
+  const auto Head = take(neverd_instruction_ir_json(Session, Entry, Entry));
+  ASSERT_NE(Head.getAsObject(), nullptr);
+  const auto &Row =
+      *Head.getAsObject()->getArray("occurrences")->front().getAsObject();
+  const auto &Move = *Row.getArray("operations")->back().getAsObject();
+  const auto &Value = *Move.getArray("inputs")->front().getAsObject();
+  EXPECT_EQ(Value.getString("space"), "constant");
+  EXPECT_EQ(Value.getInteger("size"), 8);
+  EXPECT_EQ(Value.getString("offset"), "0xFEDCBA9876543210");
+  EXPECT_EQ(Move.getObject("output")->getString("space"), "register");
+  const auto Exchange =
+      take(neverd_instruction_ir_json(Session, Entry, Entry + 10));
+  ASSERT_NE(Exchange.getAsObject(), nullptr);
+  const auto &Memory =
+      *Exchange.getAsObject()->getArray("occurrences")->front().getAsObject();
+  bool Found = false;
+  for (const auto &Item : *Memory.getArray("operations")) {
+    const auto &Op = *Item.getAsObject();
+    if (Op.getString("opcode") == "ATOMIC_XCHG") {
+      EXPECT_EQ(Op.getString("address_space"), "gs");
+      EXPECT_EQ(Op.getString("ordering"), "seq_cst");
+      Found = true;
+    }
+  }
+  EXPECT_TRUE(Found);
+}
+
+TEST_F(FunctionDisasmCAPI, IntegerELFTargetsExposeTheirOwnInstructionIR) {
+  // addi a0,a0,3; ret and addi r3,r3,3; blr, respectively.
+  for (bool PowerPC : {false, true}) {
+    SCOPED_TRACE(PowerPC);
+    if (PowerPC)
+      load(21, {0x03, 0x00, 0x63, 0x38, 0x20, 0x00, 0x80, 0x4e}, 2);
+    else
+      load(243, {0x13, 0x05, 0x35, 0x00, 0x67, 0x80, 0x00, 0x00});
+    const auto View = take(neverd_instruction_ir_json(Session, Entry, Entry));
+    ASSERT_NE(View.getAsObject(), nullptr);
+    EXPECT_EQ(View.getAsObject()->getString("architecture"),
+              PowerPC ? "powerpc64le" : "riscv64");
+    const auto &Row =
+        *View.getAsObject()->getArray("occurrences")->front().getAsObject();
+    EXPECT_EQ(Row.getInteger("size"), 4);
+    EXPECT_EQ(Row.getInteger("unit_size"), 4);
+    const auto *Ops = Row.getArray("operations");
+    ASSERT_NE(Ops, nullptr);
+    EXPECT_TRUE(std::any_of(Ops->begin(), Ops->end(), [](const auto &Value) {
+      return Value.getAsObject()->getString("opcode") == "INT_ADD";
+    }));
+  }
 }
 
 TEST(FunctionDisasmSize, RecoveredRangesStopBeforeAnotherEntry) {
@@ -189,9 +307,11 @@ TEST(FunctionDisasmSize, RecoveredRangesStopBeforeAnotherEntry) {
 
 TEST(FunctionDisasmFailure, RejectsNullAndUnloadedSessions) {
   EXPECT_EQ(neverd_function_disasm_json(nullptr, 0, 0, 1, 0), nullptr);
+  EXPECT_EQ(neverd_instruction_ir_json(nullptr, 0, 0), nullptr);
   auto Session = neverd_session_create();
   ASSERT_NE(Session, nullptr);
   EXPECT_EQ(neverd_function_disasm_json(Session, 0, 0, 1, 0), nullptr);
+  EXPECT_EQ(neverd_instruction_ir_json(Session, 0, 0), nullptr);
   const char *Error = neverd_last_error(Session);
   ASSERT_NE(Error, nullptr);
   EXPECT_NE(std::string(Error).find("loaded native"), std::string::npos);

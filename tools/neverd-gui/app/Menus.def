@@ -210,6 +210,7 @@ NEVERD_MENU_ITEM(OpenSubviews, ViewExtensions)
 NEVERD_MENU(IntermediateRepresentations, View,
             QT_TRANSLATE_NOOP("Menus", "&Intermediate representations"))
 NEVERD_MENU_ICON(IntermediateRepresentations, "ir")
+NEVERD_MENU_ITEM(IntermediateRepresentations, ViewInstructionIR)
 NEVERD_MENU_ITEM(IntermediateRepresentations, ViewLowIR)
 NEVERD_MENU_ITEM(IntermediateRepresentations, ViewMedIR)
 NEVERD_MENU_ITEM(IntermediateRepresentations, ViewHighIR)

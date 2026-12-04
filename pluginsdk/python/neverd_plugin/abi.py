@@ -1670,6 +1670,12 @@ _declare(
     ownership=Ownership.OWNED_STRING,
 )
 _declare(
+    "neverd_instruction_ir_json",
+    "const char *",
+    ["neverd_session_t", "neverd_va_t", "neverd_va_t"],
+    ownership=Ownership.OWNED_STRING,
+)
+_declare(
     "neverd_code_refs_json",
     "const char *",
     ["neverd_session_t", "neverd_va_t", "int"],

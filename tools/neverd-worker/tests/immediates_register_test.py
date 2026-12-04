@@ -34,6 +34,23 @@ def run(worker, executable=None):
         client = stack.enter_context(Client(worker))
         ok(client, "open", {"path": str(path), "analysis": False})
         before = source(client, "low")["text"]
+        params = {"address": hex(ENTRY), "instruction": hex(ENTRY + 7)}
+        instruction = ok(client, "instruction_ir", params)
+        row, = instruction["occurrences"]
+        assert row["bytes"] == "83c007" and any(
+            op["opcode"] == "INT_ADD" for op in row["operations"]), row
+        invalid = client.call("instruction_ir", {**params, "instruction": hex(ENTRY + 8)})
+        assert invalid["status"] == "error" and invalid["error"]["code"] == "instruction_ir_failed", invalid
+        if executable:
+            expected = cli(executable, "disasm", str(path), "--func", hex(ENTRY),
+                           "--instruction", hex(ENTRY + 7))
+            # The worker protocol spells address and addr fields in lowercase hex.
+            expected["address"] = expected["address"].lower()
+            for occurrence in expected["occurrences"]:
+                occurrence["addr"] = occurrence["addr"].lower()
+                for op in occurrence["operations"]:
+                    op["addr"] = op["addr"].lower()
+            assert instruction == expected, instruction
 
         def query(pc, name="eax", kind="value"):
             return ok(client, "register_flow", {"address": hex(ENTRY), "instruction": hex(ENTRY+pc), "register": name, "kind": kind})

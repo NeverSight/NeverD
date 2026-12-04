@@ -203,6 +203,10 @@ auto safetyScanFunction() {
       "neverd_session_scan_json");
 }
 using X87CapabilitiesFunction = const char *(*)(neverd_session_t);
+auto instructionIRFunction() {
+  return engineSymbol<decltype(&neverd_instruction_ir_json)>(
+      "neverd_instruction_ir_json");
+}
 X87CapabilitiesFunction x87CapabilitiesFunction() {
   return engineSymbol<X87CapabilitiesFunction>("neverd_x87_capabilities_json");
 }
@@ -889,6 +893,9 @@ Engine::~Engine() {
   neverd_session_destroy(session_);
 }
 std::string Engine::version() { return ownedString(neverd_version_number()); }
+bool Engine::reportsInstructionIR() {
+  return instructionIRFunction() != nullptr;
+}
 bool Engine::reportsUnwindFrames() {
   return unwind_query::function() != nullptr;
 }
@@ -6951,6 +6958,18 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       item.erase("addr");
     }
     return page(items, p, {"text"});
+  }
+  if (operation == "instruction_ir") {
+    const auto query = instructionIRFunction();
+    if (!query)
+      throw Error("unsupported",
+                  "This engine cannot inspect instruction LowIR");
+    const auto entry = parseAddress(stringField(p, "address"));
+    const auto pc = parseAddress(stringField(p, "instruction"));
+    const auto *result = query(session_, entry, pc);
+    if (!result)
+      throw Error("instruction_ir_failed", error());
+    return backendJson(result);
   }
   if (operation == "register_flow") {
     using Query = const char *(*)(neverd_session_t, neverd_va_t, neverd_va_t,

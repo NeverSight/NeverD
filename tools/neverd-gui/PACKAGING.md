@@ -143,13 +143,15 @@ the platform's signing and release qualification process.
 A joint CMake install with Agent enabled places `neverd-agent.app` and
 `neverd-gui.app` under the same prefix, with helpers in `bin` and the chat
 plugin inside the workbench bundle. The helper below produces the separate
-`NeverD.app` bundle. For an Agent-enabled build it includes the chat plugin and
+`neverd-gui.app` bundle. For an Agent-enabled build it includes the chat plugin and
 Agent CLI in the bundle. Place the separately deployed `neverd-agent.app`
-beside `NeverD.app` to open model settings from the chat panel. Each application
+beside `neverd-gui.app` to open model settings from the chat panel. Each application
 has its own bundle-local Qt deployment and requires native qualification.
 
 Build the GUI and worker in the same configuration as the selected engine, then
-run the packaging helper on macOS. The output path must not already exist.
+run the packaging helper on macOS. Pass the top-level build directory for a
+joint build or the desktop build directory for a standalone build. Supply a
+new output path.
 
 ```sh
 python3 tools/neverd-gui/package_macos.py \
@@ -158,7 +160,7 @@ python3 tools/neverd-gui/package_macos.py \
   --qt-dir /opt/homebrew/opt/qt \
   --kddw-source /path/to/KDDockWidgets-2.4.1 \
   --json-license build-gui/_deps/neverd_worker_json-src/LICENSE.MIT \
-  --output build-gui/dist/NeverD.app
+  --output build-gui/dist/neverd-gui.app
 ```
 
 KDDockWidgets and JSON license inputs must match the sources used by the build.
@@ -224,7 +226,7 @@ repair leaves an unfinished bundle whose Mach-O signatures are invalid.
 For a smaller portable GUI, configure the engine with
 `NEVERD_ENABLE_PYTHON_PLUGINS=OFF`; the GUI, worker and MCP server then do not
 require Python. The MCP server is the native executable
-`NeverD.app/Contents/MacOS/neverd-mcp`, which runs the bundled engine and, like
+`neverd-gui.app/Contents/MacOS/neverd-mcp`, which runs the bundled engine and, like
 the worker, keeps the Hypervisor entitlement. It requires an explicit `--file`
 input or `--attach` credential path, as described in the
 [MCP guide](../neverd-mcp/README.md).
@@ -235,11 +237,13 @@ Verify the bundle with a native Cocoa launch in a clean environment:
 env -u DYLD_LIBRARY_PATH -u DYLD_FRAMEWORK_PATH \
   -u QML2_IMPORT_PATH -u QML_IMPORT_PATH -u QT_PLUGIN_PATH -u QT_QPA_PLATFORM \
   PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-  build-gui/dist/NeverD.app/Contents/MacOS/neverd-gui --smoke-test
+  build-gui/dist/neverd-gui.app/Contents/MacOS/neverd-gui --smoke-test
 ```
 
 `macdeployqt` packages the native Cocoa platform plugin; the offscreen test
 plugin used by development CTest runs is not part of this application bundle.
+Available Qt base catalogs for the workbench languages ship in
+`Contents/Resources/translations` so standard buttons follow the selected language.
 The helper produces a local development artifact. It does not notarize an app,
 produce a universal binary, or publish a release. A public distribution also
 needs the matching complete corresponding sources and dependency sources

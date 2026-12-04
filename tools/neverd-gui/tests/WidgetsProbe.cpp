@@ -19,6 +19,7 @@
 #include "ListingView.h"
 #include "MainWindow.h"
 #include "Session.h"
+#include "Theme.h"
 
 #include <QAction>
 #include <QApplication>
@@ -209,6 +210,10 @@ private:
                          return (!jumpDialog_ || !jumpDialog_->isVisible()) &&
                                 disassembly()->currentItem() == jumpTarget_;
                        }});
+    // The visual probe captures the optional instruction inspector with a
+    // matching engine. Normal navigation also runs against older engines.
+    if (realEngine() && !captureDirectory_.isEmpty())
+      addInstructionIRStages();
     // Esc returns to the previous position.
     stages_.push_back(focusDisassembly("back-focus"));
     stages_.push_back(
@@ -389,11 +394,62 @@ private:
     window_.close();
   }
 
-  bool capture(const QString &name) {
+  void addInstructionIRStages() {
+    stages_.push_back(focusDisassembly("instruction-ir-focus"));
+    stages_.push_back(
+        {"instruction-ir",
+         [this] {
+           auto *inspect = action(ActionId::ViewInstructionIR);
+           if (inspect->icon().pixmap(16).isNull() ||
+               !inspect->isIconVisibleInMenu()) {
+             fail(QStringLiteral("Instruction LowIR has no visible menu icon"));
+             return;
+           }
+           press(Qt::Key_V, Qt::ShiftModifier);
+           inspector_ =
+               disassembly()->findChild<QDialog *>("instructionIRDialog");
+         },
+         [this] {
+           auto *copy =
+               inspector_
+                   ? inspector_->findChild<QPushButton *>("copyInstructionIR")
+                   : nullptr;
+           return copy && copy->isEnabled() && inspector_->isVisible() &&
+                  capture("instruction-lowir", inspector_);
+         }});
+    stages_.push_back(
+        {"instruction-ir-language",
+         [] { applyLanguage(QStringLiteral("zh-CN")); },
+         [this] {
+           auto *copy =
+               inspector_
+                   ? inspector_->findChild<QPushButton *>("copyInstructionIR")
+                   : nullptr;
+           return copy && copy->text() == QStringLiteral("复制 JSON") &&
+                  capture("instruction-lowir-zh", inspector_);
+         }});
+    const auto theme = Theme::instance().choice();
+    stages_.push_back(
+        {"instruction-ir-light",
+         [] { Theme::instance().setMode(Theme::Mode::Light); },
+         [this] { return capture("instruction-lowir-light", inspector_); }});
+    stages_.push_back(
+        {"instruction-ir-close",
+         [this, theme] {
+           inspector_->close();
+           Theme::instance().setChoice(theme);
+           applyLanguage(QStringLiteral("en"));
+         },
+         [this] { return !inspector_ || !inspector_->isVisible(); }});
+  }
+
+  bool capture(const QString &name, QWidget *widget = nullptr) {
     if (captureDirectory_.isEmpty())
       return true;
     QDir().mkpath(captureDirectory_);
-    if (!window_.grab().save(QDir(captureDirectory_).filePath(name + ".png")))
+    if (!(widget ? widget : &window_)
+             ->grab()
+             .save(QDir(captureDirectory_).filePath(name + ".png")))
       fail(QStringLiteral("Could not capture %1").arg(name));
     return true;
   }
@@ -486,6 +542,7 @@ private:
   QTemporaryDir fixtureDirectory_;
   QTimer timer_;
   QPointer<JumpDialog> jumpDialog_;
+  QPointer<QDialog> inspector_;
   QList<QPointer<QWidget>> floating_;
   QPointer<QDialog> auxiliary_;
   QElapsedTimer clock_;

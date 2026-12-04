@@ -565,6 +565,12 @@ NEVERD_ACTION(ViewPseudocode,
 NEVERD_ACTION(ViewLowIR, QT_TRANSLATE_NOOP("Actions", "Generate &LowIR"), "",
               "ir_low",
               QT_TRANSLATE_NOOP("Actions", "Show the current function's LowIR"))
+NEVERD_VIEW_ACTION(
+    ViewInstructionIR,
+    QT_TRANSLATE_NOOP("Actions", "Inspect instruction LowIR…"), "Shift+V",
+    "ir_low",
+    QT_TRANSLATE_NOOP("Actions",
+                      "Show the selected instruction's LowIR operations"))
 NEVERD_ACTION(ViewMedIR, QT_TRANSLATE_NOOP("Actions", "Generate &MedIR"),
               "Ctrl+Shift+F8", "ir_med",
               QT_TRANSLATE_NOOP("Actions", "Show the current function's MedIR"))
