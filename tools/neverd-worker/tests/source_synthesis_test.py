@@ -102,13 +102,38 @@ def mixed_weight_fields_elf():
         (6, 0x2f844524), (6, 0xda5f1a44), (-24, 0x63112946),
         (24, 0x800c21c9),
     )
+    return weighted_mask_elf(terms), "(6U * ((x ^ y ^ z) & 0x7b841404U))"
+
+
+def signed_weight_fields_elf():
+    rng = random.Random(88123)
+    positive = rng.getrandbits(32)
+    negative = rng.getrandbits(32) & ~positive
+    terms = []
+    for block in range(8):
+        weight = (block + 2) * (-1 if block % 2 else 1)
+        other = weight - 1 if block == 0 else weight
+        # Only the first pair of complete partitions leaves one signed unit.
+        for sign, field in ((1, positive), (-1, negative)):
+            a, b = rng.getrandbits(32), rng.getrandbits(32)
+            terms.extend(((sign * weight, field & a), (sign * weight, field & ~a),
+                          (-sign * other, field & b), (-sign * other, field & ~b)))
+        a, b = rng.getrandbits(32), rng.getrandbits(32)
+        k = 2 * block + 7
+        terms.extend(((k, a), (k, b), (-k, a ^ b), (-2 * k, a & b)))
+    rng.shuffle(terms)
+    return weighted_mask_elf(terms), (
+        f"(((x ^ y ^ z) & {positive}U) - ((x ^ y ^ z) & {negative}U))")
+
+
+def weighted_mask_elf(terms):
     code = bytearray.fromhex("89f8 31f0 31d0 31d2")
     for weight, mask in terms:
         code += bytes.fromhex("89c1 81e1") + struct.pack("<I", mask)
         code += bytes.fromhex("6bc9") + struct.pack("b", weight)
         code += bytes.fromhex("01ca")
     code += bytes.fromhex("89d0 c3")
-    return elf(code), "(6U * ((x ^ y ^ z) & 0x7b841404U))"
+    return elf(code)
 
 
 def frame_elf():
@@ -966,6 +991,8 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
             assert code.count("*") < int(kind.rsplit("-", 1)[1]) // 2, text
         elif kind.startswith("residue-"):
             assert "*" not in code and "<<" not in code, text
+        elif kind == "signed-weight-fields":
+            assert "*" not in code and code.count("&") <= 1, text
         elif kind in ("balanced-fields", "redistributed-fields", "mixed-weight-fields"):
             assert code.count("&") <= 1 and code.count("^") <= 2, text
         elif kind == "masked":
@@ -1024,7 +1051,8 @@ def run_fixture(worker, cli, compiler, kind, image, expected):
                     code = source_operations(ordinary)
                     if kind.startswith(("residue-", "multiple-residual-", "carry-product-", "carry-cofactor-", "power-group-", "high-perturbation-", "mixed-perturbation-", "truncated-perturbation-", "affine-perturbation-", "view-perturbation-", "dynamic-perturbation-", "spliced-perturbation-", "rotated-perturbation-", "shifted-perturbation-", "funnel-perturbation-")) or kind in ("affine-residue-neighbor", "prefix-residue-neighbor", "coarse-residue-neighbor", "distributed-residue-neighbor", "carry-mask-product-313", "sparse-mask-product-389"):
                         assert "*" in code, ordinary
-                    elif kind in ("balanced-fields", "redistributed-fields", "mixed-weight-fields"):
+                    elif kind in ("balanced-fields", "redistributed-fields",
+                                  "mixed-weight-fields", "signed-weight-fields"):
                         assert code.count("&") >= 3, ordinary
                     elif kind == "masked":
                         assert code.count("^") >= 3, ordinary
@@ -1209,6 +1237,7 @@ if __name__ == "__main__":
             ("balanced-fields", *balanced_fields_elf()),
             ("redistributed-fields", *redistributed_fields_elf()),
             ("mixed-weight-fields", *mixed_weight_fields_elf()),
+            ("signed-weight-fields", *signed_weight_fields_elf()),
             ("frame", frame_elf(), "2U*z-x"),
             ("weighted", weighted_elf(), f"37U*((x^y)&{WEIGHTED_UNION}U)+z"),
             ("bitwise", bitwise_elf(), f"37U*(x^y^{VIEW_KEY}U)+z"),
