@@ -27,7 +27,7 @@
 | [HTML 源码配置](web-html-profile.md) | 有界 C++ 脚本清单、捕获的本地引用与原始内联源码锚点 |
 | [MIPS 分析](mips.md) | MIPS32/64 ELF 配置、延迟槽、整数 ABI、验证与 TP-Link 固件示例 |
 | [测试](testing.md) | 测试套件、生成 fixture、Unicorn 往返与增量命令 |
-| [桌面工作台 (英文)](../gui.md) | 经典反汇编器布局、独立工作进程、项目数据库、本地化和 MCP 连接 |
+| [桌面工作台](gui.md) | 经典反汇编器布局、独立工作进程、项目数据库、本地化和 MCP 连接 |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | 项目对话、模型协议、委派分析、可移植记忆与 GUI 聊天插件 |
 | [分析镜像节区](analysis-sections.md) | 通过 C ABI、工作进程、CLI 和工作台添加已物化的代码与数据；原生视图和项目持久化 |
 | [库识别](library-recognition.md) | 基于证据的 STL、ATL/MFC、COM 和 libc 身份、配置与可恢复的 C 源码折叠 |

@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## Atelier de bureau
 
-L’[atelier de bureau (anglais)](../gui.md), optionnel, reprend la disposition et les raccourcis des désassembleurs interactifs classiques : vues désassemblage, graphe, pseudo-code, IR, hexadécimal et listes, thème inspiré de Visual Studio Code, 11 langues d’interface et bases de données de projet `.nddb`. L’analyse s’exécute dans un processus worker distinct, sans dépendance à Qt : une compilation CLI seule reste donc indépendante de Qt. Le [dossier de validation](gui-qualification.md) recense les flux de travail pris en charge et les validations de plateforme encore requises avant publication.
+L’[atelier de bureau](gui.md), optionnel, reprend la disposition et les raccourcis des désassembleurs interactifs classiques : vues désassemblage, graphe, pseudo-code, IR, hexadécimal et listes, thème inspiré de Visual Studio Code, 11 langues d’interface et bases de données de projet `.nddb`. L’analyse s’exécute dans un processus worker distinct, sans dépendance à Qt : une compilation CLI seule reste donc indépendante de Qt. Le [dossier de validation](gui-qualification.md) recense les flux de travail pris en charge et les validations de plateforme encore requises avant publication.
 
 <!-- i18n-section: cli -->
 

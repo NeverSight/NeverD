@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## Desktop-Arbeitsumgebung
 
-Die optionale [Desktop-Arbeitsumgebung (Englisch)](../gui.md) folgt Layout und Tastenkürzeln klassischer interaktiver Disassembler und bietet Ansichten für Disassembly, Graph, Pseudocode, IR, Hex und Listen, ein Theme im Stil von Visual Studio Code, 11 Oberflächensprachen und `.nddb`-Projektdatenbanken. Die Analyse läuft in einem separaten Worker-Prozess ohne Qt-Abhängigkeit, sodass reine CLI-Builds unabhängig von Qt bleiben. Der [Validierungsnachweis](gui-qualification.md) listet die unterstützten Workflows und die vor einem Release noch nötigen Plattformprüfungen auf.
+Die optionale [Desktop-Arbeitsumgebung](gui.md) folgt Layout und Tastenkürzeln klassischer interaktiver Disassembler und bietet Ansichten für Disassembly, Graph, Pseudocode, IR, Hex und Listen, ein Theme im Stil von Visual Studio Code, 11 Oberflächensprachen und `.nddb`-Projektdatenbanken. Die Analyse läuft in einem separaten Worker-Prozess ohne Qt-Abhängigkeit, sodass reine CLI-Builds unabhängig von Qt bleiben. Der [Validierungsnachweis](gui-qualification.md) listet die unterstützten Workflows und die vor einem Release noch nötigen Plattformprüfungen auf.
 
 <!-- i18n-section: cli -->
 

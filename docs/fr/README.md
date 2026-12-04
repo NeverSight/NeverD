@@ -27,7 +27,7 @@ Les guides anglais se trouvent directement dans `docs/`. Les traductions sont re
 | [Profil source HTML](web-html-profile.md) | Inventaire C++ borné des scripts, références locales capturées et ancres des sources intégrées originales |
 | [Analyse MIPS](mips.md) | Profils ELF MIPS32/64, delay slots, ABI entier, validation et exemple de firmware TP-Link |
 | [Tests](testing.md) | Suites, fixtures générées, allers-retours Unicorn et commandes incrémentales |
-| [Atelier de bureau (anglais)](../gui.md) | Disposition de désassembleur classique, worker séparé, bases de projet, localisation et connexions MCP |
+| [Atelier de bureau](gui.md) | Disposition de désassembleur classique, worker séparé, bases de projet, localisation et connexions MCP |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | Conversations par projet, protocoles de modèles, analyse déléguée, mémoire portable et plugin de discussion graphique |
 | [Sections de l’image d’analyse](analysis-sections.md) | Ajout de code et de données matérialisés via l’ABI C, le worker, la CLI et l’atelier ; vues natives et persistance du projet |
 | [Reconnaissance des bibliothèques](library-recognition.md) | Identités STL, ATL/MFC, COM et libc étayées, profils et repliage réversible du code C |

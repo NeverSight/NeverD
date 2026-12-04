@@ -175,7 +175,7 @@ cmake --build build --target check-neverd
 
 ## Ambiente desktop
 
-L’[ambiente desktop (inglese)](../gui.md) opzionale segue il layout e le scorciatoie dei classici disassemblatori interattivi, con viste di disassemblaggio, grafo, pseudocodice, IR, esadecimale ed elenchi, un tema in stile Visual Studio Code, 11 lingue dell’interfaccia e database di progetto `.nddb`. L’analisi viene eseguita in un processo worker separato che non dipende da Qt, quindi le build solo CLI restano indipendenti da Qt. Il [registro di validazione](gui-qualification.md) elenca i flussi di lavoro supportati e le verifiche di piattaforma ancora necessarie prima del rilascio.
+L’[ambiente desktop](gui.md) opzionale segue il layout e le scorciatoie dei classici disassemblatori interattivi, con viste di disassemblaggio, grafo, pseudocodice, IR, esadecimale ed elenchi, un tema in stile Visual Studio Code, 11 lingue dell’interfaccia e database di progetto `.nddb`. L’analisi viene eseguita in un processo worker separato che non dipende da Qt, quindi le build solo CLI restano indipendenti da Qt. Il [registro di validazione](gui-qualification.md) elenca i flussi di lavoro supportati e le verifiche di piattaforma ancora necessarie prima del rilascio.
 
 <!-- i18n-section: cli -->
 

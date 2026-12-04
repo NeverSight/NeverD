@@ -27,7 +27,7 @@ Le guide inglesi sono direttamente in `docs/`. Le traduzioni sono raggruppate in
 | [Profilo sorgente HTML](web-html-profile.md) | Inventario limitato degli script in C++, riferimenti locali acquisiti e ancore originali dei sorgenti incorporati |
 | [Analisi MIPS](mips.md) | Profili ELF MIPS32/64, delay slot, ABI intero, validazione ed esempio firmware TP-Link |
 | [Test](testing.md) | Suite, fixture generate, roundtrip Unicorn e comandi incrementali |
-| [Ambiente desktop (inglese)](../gui.md) | Disposizione da disassemblatore classico, worker separato, database di progetto, localizzazione e connessioni MCP |
+| [Ambiente desktop](gui.md) | Disposizione da disassemblatore classico, worker separato, database di progetto, localizzazione e connessioni MCP |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | Conversazioni di progetto, protocolli dei modelli, analisi delegata, memoria portabile e plugin di chat GUI |
 | [Sezioni dell’immagine di analisi](analysis-sections.md) | Aggiunta di codice e dati materializzati tramite ABI C, worker, CLI e ambiente di lavoro; viste native e persistenza del progetto |
 | [Riconoscimento delle librerie](library-recognition.md) | Identità STL, ATL/MFC, COM e libc con evidenze, profili e compressione reversibile del codice C |
