@@ -48,7 +48,7 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_r
             run([*compiler, SOURCES / "unused.S", "-o", "unused.o"], cwd=work)
         for source, target in (("start.S", "start.o"), ("entry.c", "entry.o")):
             run([*compiler, SOURCES / source, "-o", target], cwd=work)
-        # The retained r25 caller uses classic code when invoking the microMIPS DSO.
+        # Retain a classic r25 caller for both classic and compressed DSOs.
         consumer_compiler = compiler if update_tools else function_compiler
         run([*consumer_compiler, "-DDELTA=5", SOURCES / "calc.c", "-o", "calc.o"], cwd=work)
         build_shared_library(compiler, tools.lld, cli, work, directory / "library",
@@ -211,7 +211,7 @@ def main():
     builder = sub.add_parser("build")
     builder.add_argument("--tools", required=True, type=Path)
     builder.add_argument("--original-tools", type=Path,
-                         help="build microMIPS libraries and consumers with this older fork, then update twice with --tools")
+                         help="build libraries and consumers with this older fork, then update twice with --tools")
     builder.add_argument("--neverd", required=True, type=Path)
     builder.add_argument("--sysroots", required=True, type=Path)
     builder.add_argument("--all-micromips", action="store_true", help="include microMIPS on all three ABIs")
@@ -222,6 +222,8 @@ def main():
                         help="run all microMIPS profiles with the supplemental Linux-user interpreters")
     for cmd in (builder, runner):
         cmd.add_argument("--root", required=True, type=Path)
+        cmd.add_argument("--upgrade-isas", nargs="+", choices=("classic", "micromips", "mips16"), default=("micromips",),
+                         help="instruction encodings for consecutive library updates (default: micromips)")
         cmd.add_argument("--gc-releases", nargs="+", type=int, choices=(2, 6), default=(),
                          help="use --gc-sections for these ISA releases")
         cmd.add_argument("--emit-relocs", action="store_true", help="retain final static relocation records")
@@ -238,7 +240,7 @@ def main():
         library_upgrades = args.library_upgrades
         all_micromips = args.micro_qemu_dir is not None
     for name, profile in dynamic_profiles(args.releases, library_upgrades or all_micromips):
-        if library_upgrades and profile.isa != "micromips":
+        if library_upgrades and profile.isa not in args.upgrade_isas:
             continue
         directory = root / name
         gc_sections = profile.release in args.gc_releases

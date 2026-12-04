@@ -526,19 +526,29 @@ updates matched an independent link byte for byte. The original consumers
 started with each library and loaded it after creating a thread, for 336
 Linux executions with lazy and immediate binding. [Library results](evidence/mips-micromips-interpreted-2026-12-03.json).
 
-The same 12 configurations cover r25 libraries that retain instruction
-relocations, with section garbage collection both enabled and disabled.
-The `--original-tools` directory supplies r25 Clang and LLD for the
-original library and its consumers. `--tools` supplies r26 for the updates.
-Both build and execute use `--emit-relocs` and optionally `--gc-releases 2 6`.
-Each update matched an independent r26 link at all five supported Linux page
-sizes, for 720 byte comparisons. `execute --library-upgrades` used the
-supplemental interpreters from `--micro-qemu-dir` for 1,152 executions,
-including 384 same-process reloads. The startup and `dlopen` consumers
-returned 42, 46 and 50 for the three successive library versions. Under
-full-system emulation the same files ran on Linux 6.1.128 at 4, 16 and
-64 KiB. All 3,456 exit statuses and output streams matched the expected
-results, including 1,152 same-process reloads. [Retained relocation and runtime results](evidence/mips-elf-relink-glibc-gc.json).
+For r25 shared libraries with retained instruction relocations, the
+two-update test covers 26 profiles. Classic MIPS and microMIPS each cover
+R2 and R6 across o32, n32 and n64 in both byte orders. MIPS16 covers o32
+R2 in both byte orders. Pass `--upgrade-isas classic micromips mips16` to
+both `build` and `execute --library-upgrades`. The build uses
+`--original-tools` for r25 Clang and LLD and `--tools` for the r26 updates.
+Both commands use `--emit-relocs` and optionally `--gc-releases 2 6`.
+Execution uses `--micro-qemu-dir` for the supplemental microMIPS interpreters.
+
+The CLI products matched independent r26 links in 1,580 byte comparisons
+across five Linux page sizes and both garbage collection settings. The
+original r25 callers then made 2,496 Linux-user runs, including 832
+same-process reloads. Startup and late loading returned 38, 42 and 50 for
+three successive classic MIPS or MIPS16 libraries, and 42, 46 and 50 for
+microMIPS. In all four MIPS16 update sequences, the library kept initial-exec
+TLS until the first `section` update. The new helper then used local-dynamic
+and general-dynamic accesses alongside its explicit initial-exec import.
+
+All 26 profiles also ran on emulated Malta machines with Linux 6.1.128
+at 4, 16 and 64 KiB. Octeon III covered 8 and 32 KiB for big-endian classic
+R2 on all three ABIs. Across 64 boots, all 8,064 exits and output streams
+matched the reference, including 2,688 same-process reloads.
+[Retained relocation and runtime results](evidence/mips-elf-relink-glibc-gc.json).
 
 The full-system Linux 6.1.128 tests ran the earlier 16-configuration matrix
 at 4, 16 and 64 KiB on Malta in both byte orders. Each page size covered

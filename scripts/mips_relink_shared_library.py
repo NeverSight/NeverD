@@ -29,10 +29,20 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
          "-o", TLS_PROVIDER, "state.o"], cwd=work)
     run([*compiler, "-DWITH_IMPORTED_TLS", source.with_name("app.c"), "-o", "threaded.o"], cwd=work)
     original_delta, updated_delta = weight_deltas(isa)
+    migrate_tls = isa == "mips16" and update_tools is not None
+    if migrate_tls:
+        # The r25 MIPS16 compiler supports initial-exec. Give the exported
+        # entry a fixed-size call to a helper whose TLS sequence can change.
+        weight_compiler = [*weight_compiler, "-DSEPARATE_TLS_ENTRY"]
     updated_compiler = [update_tools.clang, *weight_compiler[1:]] if update_tools else weight_compiler
-    weights = [("weight.o", original_delta, weight_compiler), ("weight-new.o", updated_delta, updated_compiler)]
+    initial_exec = ["-ftls-model=initial-exec"] if migrate_tls else []
+    weights = [("weight.o", original_delta, [*weight_compiler, *initial_exec]),
+               ("weight-new.o", updated_delta, updated_compiler)]
     if update_tools:
         weights.append(("weight-next.o", SECOND_WEIGHT_DELTA, updated_compiler))
+    if migrate_tls:
+        weights.extend([("weight-new-ie.o", updated_delta, [*updated_compiler, *initial_exec]),
+                        ("weight-next-ie.o", SECOND_WEIGHT_DELTA, [*updated_compiler, *initial_exec])])
     for name, delta, compile_args in weights:
         run([*compile_args, "-ffunction-sections", "-DWITH_IMPORTED_TLS", f"-DWEIGHT_DELTA={delta}",
              source, "-o", name], cwd=work)
@@ -90,8 +100,9 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
             shutil.copyfile(original, target)
         else:
             layout = {"section": "separate.ld", "inplace": "library.ld", "incompatible": "incompatible.ld"}[case]
+            replacement = "weight-new-ie.o" if migrate_tls and case == "inplace" else "weight-new.o"
             direct = work / "reference.so"
-            run([*update_link, "-T", layout, "-o", direct, "weight-new.o", *deps], cwd=work)
+            run([*update_link, "-T", layout, "-o", direct, replacement, *deps], cwd=work)
             if case == "incompatible":
                 # This DSO has the expected function name and SONAME, but glibc
                 # cannot satisfy the consumer's version requirement with it.
@@ -106,20 +117,22 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
             else:
                 patch = [cli, "patch", original, f"--relink={path}", f"--mode={case}",
                          *original_driver, f"--linker-path={update_link[0]}", "-o", target]
-                check_linux_page_updates(patch, path, manifest, target, digest(direct))
+                check_linux_page_updates(patch, path, {**manifest, "replacement": replacement}, target, digest(direct))
         hashes[case] = digest(target)
     if update_tools:
         # The first update is now the input ELF. Replay its object and layout
         # with the current linker before installing the third function body.
-        shutil.copyfile(work / "weight-new.o", work / "weight.o")
         for first in MODES:
+            previous = "weight-new-ie.o" if migrate_tls and first == "inplace" else "weight-new.o"
+            shutil.copyfile(work / previous, work / "weight.o")
             if first == "section":
                 current, moved, section = "separate.ld", "library.ld", ".weight.base"
             else:
                 current, moved, section = "library.ld", "separate.ld", ".weight.update"
-            next_manifest = {**manifest, "layout": current, "sectionLayout": moved,
-                             "section": section, "replacement": "weight-next.o"}
             for second in MODES:
+                replacement = "weight-next-ie.o" if migrate_tls and first == second == "inplace" else "weight-next.o"
+                next_manifest = {**manifest, "layout": current, "sectionLayout": moved,
+                                 "section": section, "replacement": replacement}
                 stage = f"{first}-{second}"
                 dest = directory / stage
                 dest.mkdir(exist_ok=True)
@@ -127,7 +140,7 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                     shutil.copyfile(directory / first / name, dest / name)
                 direct = work / "reference.so"
                 run([*update_link, "-T", moved if second == "section" else current, "-o", direct,
-                     "weight-next.o", *deps], cwd=work)
+                     replacement, *deps], cwd=work)
                 patch = [cli, "patch", directory / first / soname, f"--relink={path}", f"--mode={second}",
                          f"--linker-path={update_tools.lld}", "-o", dest / soname]
                 hashes[stage] = digest(direct)
@@ -141,7 +154,8 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
         initial_exec = work / "initial-exec.so"
         run([*link, "-T", "library.ld", "-o", initial_exec, "weight.o", *deps], cwd=work)
         migrated = work / "migrated.so"
-        patch = [cli, "patch", initial_exec, f"--relink={path}", f"--linker-path={linker}", "-o", migrated]
+        patch = [cli, "patch", initial_exec, f"--relink={path}", *original_driver,
+                 f"--linker-path={update_link[0]}", "-o", migrated]
         check_linux_page_updates([*patch, "--mode=section"], path, manifest, migrated, hashes["section"])
         run([*patch, "--mode=inplace"], cwd=work, error="inplace function does not fit its original range")
         if digest(migrated) != hashes["section"]:
@@ -269,10 +283,12 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
             requirements = {v.name: [a.name for a in aux] for v, aux in needs.iter_versions()}
             relocs = {(r["r_info_type"], symbols.get_symbol(r["r_info_sym"]).name)
                       for r in image.get_section_by_name(".rel.dyn").iter_relocations()}
+            initial_exec = isa == "mips16" and second_updates and mode in ("original", "inplace", "inplace-inplace")
+            tls_kinds = ([("TPREL", name) for name in ("", "published", "other_counter", "other_fixed")] if initial_exec
+                         else [("DTPMOD", ""), ("DTPMOD", "published"), ("DTPREL", "published"),
+                               ("DTPMOD", "other_counter"), ("DTPREL", "other_counter"), ("TPREL", "other_fixed")])
             expected_tls = {(ENUM_RELOC_TYPE_MIPS[f"R_MIPS_TLS_{kind}{image.elfclass}"], symbol)
-                            for kind, symbol in (("DTPMOD", ""), ("DTPMOD", "published"), ("DTPREL", "published"),
-                                                 ("DTPMOD", "other_counter"), ("DTPREL", "other_counter"),
-                                                 ("TPREL", "other_fixed"))}
+                            for kind, symbol in tls_kinds}
             definitions = image.get_section_by_name(".gnu.version_d")
             versions = {a.name for _, aux in definitions.iter_versions() for a in aux}
             expected_version = "ARITH_2.0" if mode == "incompatible" else "ARITH_1.0"
@@ -280,6 +296,13 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
                 table = retained_code_relocations(image, section)
                 if isa == "micromips" and image.elfclass == 64:
                     check_micro_gp_displacement(image, table, exported)
+                if isa == "mips16" and second_updates:
+                    helpers = retained_code_relocations(image, ".text")
+                    # R_MIPS16_TLS_GD, LDM, DTPREL_HI16, DTPREL_LO16 and GOTTPREL.
+                    code_relocs = {r["r_info_type"] for r in helpers.iter_relocations()
+                                   if 106 <= r["r_info_type"] <= 110}
+                    if code_relocs != ({110} if initial_exec else {106, 107, 108, 109, 110}):
+                        raise ValueError(f"{library} retained the wrong MIPS16 TLS access sequence")
             if (image["e_type"] != "ET_DYN" or image["e_entry"] or list(image.iter_segments(type="PT_INTERP"))
                     or next(dynamic.iter_tags("DT_SONAME")).soname != soname
                     or [d.needed for d in dynamic.iter_tags("DT_NEEDED")] != [TLS_PROVIDER, "libc.so.6", loader]

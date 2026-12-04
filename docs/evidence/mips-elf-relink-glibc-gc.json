@@ -597,5 +597,92 @@
       "stdout_stderr_status_sha256": "855c08e578662b0cc4cf4f4ee4f8ea63fa4bcef2d24a26a44c0561be497eb922",
       "kernel_and_run_inventory_sha256": "06136d626b126cc252cd0db8422541065e65df7498b5c7c4b898d5125cc7b2c9"
     }
+  },
+  "r25_library_updates_all_encodings": {
+    "original_fork": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "update_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "native_host": "macOS arm64",
+    "sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "neverd_sha256": "cd214aaf8a0bf6d9eeac6bc0ecb756f4dc4d75cf7a57a701d859eb55adbccf2d",
+    "libneverd_sha256": "972c015a351884da8938940a5d9cb1d0366af75ba2b829cabbdcd4a05c36eb4e",
+    "fixture_sha256": "21d59c912d4a497d6b16f8ba14bd9382ed70a1fb04152307b011a0e6cce8fa3f",
+    "profiles": {
+      "classic": 12,
+      "micromips": 12,
+      "mips16_o32_r2": 2
+    },
+    "configurations": {
+      "cross-emit": {
+        "files": 754,
+        "independent_link_comparisons": 790,
+        "option_omission_controls": 158,
+        "incompatible_exports": 26,
+        "refused_mips16_tls_layout_changes": 2,
+        "linux_user_executions": 1248,
+        "same_process_reloads": 416,
+        "elf_inventory_sha256": "e9d83150581e2e3bef2869a66c59b45f5b7a44d8521981f32d64aaa3646ab540",
+        "placements_sha256": "3413692fa6b667c90284a4a089f9e9bfbc2361a96e700aab05ed6afb79f19532",
+        "execution_sha256": "8c723d98d8258544e084e515ce3eb8207d7ab283f35aee7a9d0e74d32813d0f5"
+      },
+      "cross-gc-emit": {
+        "files": 754,
+        "independent_link_comparisons": 790,
+        "option_omission_controls": 316,
+        "incompatible_exports": 26,
+        "refused_mips16_tls_layout_changes": 2,
+        "linux_user_executions": 1248,
+        "same_process_reloads": 416,
+        "elf_inventory_sha256": "26afd7a66b05353ff4abff282a77b2fed39dc2d3455e1f985c67d2ffcb030e4e",
+        "placements_sha256": "e36eab8d3feed83ec007d43b7b70b8cfd23be8daf2f27b1764e91489def72cbb",
+        "execution_sha256": "8c723d98d8258544e084e515ce3eb8207d7ab283f35aee7a9d0e74d32813d0f5"
+      }
+    },
+    "full_system": {
+      "kernel": "Linux 6.1.128",
+      "kernel_source_sha256": "874d67d3181570e69ac6b33853f0448f05fc90d4cf3e4baaadc4a9cede7c50f3",
+      "malta": {
+        "page_sizes_bytes": [
+          4096,
+          16384,
+          65536
+        ],
+        "boots": 60,
+        "processes": 7488,
+        "same_process_reloads": 2496
+      },
+      "octeon_iii": {
+        "page_sizes_bytes": [
+          8192,
+          32768
+        ],
+        "profiles": "big-endian classic R2 o32, n32 and n64",
+        "boots": 4,
+        "processes": 576,
+        "same_process_reloads": 192
+      },
+      "kernel_and_run_inventory_sha256": "5f71eb919c28c22c26200b1f599a3e3652d44fbf61950aa397be6e4b8a8004d3"
+    },
+    "mips16_tls_model_changes": {
+      "emit/be": {
+        "function_bytes": 34,
+        "address_displacement": 108,
+        "file_displacement": 108
+      },
+      "emit/le": {
+        "function_bytes": 34,
+        "address_displacement": 108,
+        "file_displacement": 108
+      },
+      "gc-emit/be": {
+        "function_bytes": 34,
+        "address_displacement": 108,
+        "file_displacement": 108
+      },
+      "gc-emit/le": {
+        "function_bytes": 34,
+        "address_displacement": 108,
+        "file_displacement": 108
+      }
+    }
   }
 }
