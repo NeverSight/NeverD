@@ -186,21 +186,79 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
         raise ValueError(f"{profile.name} skewed TLS update replaced the previous library")
 
 
-def protected_payload_bytes(reader, library, page_size=4096):
+def payload_and_relro(reader, library):
     args = [reader, "--elf-output-style=JSON", "--dyn-symbols", "--program-headers", library]
     elf, = json.loads(subprocess.check_output(args, text=True, timeout=60))
     symbol, = (row["Symbol"] for row in elf["DynamicSymbols"]
                if row["Symbol"]["Name"]["Name"] == "payload@@MIPS_1")
     relro, = (row["ProgramHeader"] for row in elf["ProgramHeaders"]
               if row["ProgramHeader"]["Type"]["Name"] == "PT_GNU_RELRO")
-    start = relro["VirtualAddress"]
-    value = symbol["Value"]
-    end = value + symbol["Size"]
-    if symbol["Size"] != 65 or value % 64 or end > start:
+    return (symbol["Value"], symbol["Size"], relro["VirtualAddress"], relro["MemSize"])
+
+
+def protected_payload_bytes(reader, library, page_size=4096):
+    value, size, start, length = payload_and_relro(reader, library)
+    end = value + size
+    if size != 65 or value % 64 or end > start:
         raise ValueError(f"{library} does not place the aligned payload before GNU RELRO")
     first = start & -page_size
-    last = (start + relro["MemSize"]) & -page_size
+    last = (start + length) & -page_size
     return max(0, min(end, last) - max(value, first))
+
+
+def check_export_write_offsets(profile, old, new, cli, work, runtime_page):
+    # The retained consumer probes offsets 0 and 64 in separate processes.
+    # A successful write to either half returns calc(1).
+    def observe(library, side, success):
+        if runtime_page == 4096:
+            for byte, status in (("first", success if side == "left" else 81),
+                                 ("last", 81 if side == "left" else success)):
+                run_version_consumer(profile, library, status, work, "libdual.so.1", byte, "4096")
+
+    def check_half(library, side):
+        value, size, start, length = payload_and_relro(new.readobj, library)
+        first = max(value, start & -4096) - value
+        last = min(value + size, (start + length) & -4096) - value
+        protected = (64, 128) if side == "left" else (0, 64)
+        if size != 128 or value % 64 or (first, last) != protected:
+            raise ValueError(f"{profile.name} unexpected protected half in {library}")
+
+    directory = work / "export-halves"
+    directory.mkdir()
+    layout = (SOURCES / "export_halves.ld.in").read_text()
+    for name, section in (("base.ld", ".calc.base"), ("moved.ld", ".calc.update ALIGN(4096) + 16384")):
+        (directory / name).write_text(layout.replace("CALC_SECTION", section))
+    for side in ("left", "right"):
+        for suite, role, delta in ((old, "old", 5), (new, "new", 9)):
+            run([suite.clang, *c_target_flags(profile), "-ffunction-sections", f"-DDELTA={delta}",
+                 f'-DEXPORT_SECTION=".fixture.{side}"', "-c", SOURCES / "export_halves.c",
+                 "-o", f"{role}-{side}.o"], cwd=directory)
+    options = ["-shared", "--soname=libdual.so.1", "-T"]
+    original = directory / "original.so"
+    output = directory / "updated.so"
+    direct = directory / "reference.so"
+    for side, opposite in (("left", "right"), ("right", "left")):
+        obj = f"old-{side}.o"
+        run([old.lld, *options, "base.ld", obj, "-o", original], cwd=directory)
+        check_half(original, side)
+        observe(original, side, 6)
+        manifest = dict(shared=True, objects=[obj], original=obj, function="calc", layout="base.ld",
+                        sectionLayout="moved.ld", section=".calc.update", linuxPageSize=4096)
+        for mode, script in (("section", "moved.ld"), ("inplace", "base.ld")):
+            for updated in (side, opposite):
+                replacement = f"new-{updated}.o"
+                run([new.lld, *options, script, replacement, "-o", direct], cwd=directory)
+                check_half(direct, updated)
+                (directory / "build.json").write_text(json.dumps({**manifest, "replacement": replacement}))
+                stable = updated == side
+                expected = direct.read_bytes() if stable else output.read_bytes()
+                error = None if stable else "relink removed write access for payload@@MIPS_1"
+                run([*patch_command(cli, directory, old, new), "--mode=" + mode], cwd=directory, error=error)
+                if output.read_bytes() != expected:
+                    raise ValueError(f"{profile.name} {mode} published the wrong writable half")
+                observe(output, side, 10)
+                if not stable:
+                    observe(direct, opposite, 10)
 
 
 def check_export_write_pages(profile, old, new, cli, work, sysroots=None):
@@ -279,6 +337,8 @@ def check_export_write_pages(profile, old, new, cli, work, sysroots=None):
                 run_export_consumer(profile, output, 6 if loses_writes else 10, page, work)
                 if loses_writes:
                     run_export_consumer(profile, reference, 81, page, work)
+
+    check_export_write_offsets(profile, old, new, cli, work, runtime_page)
 
 
 def main():

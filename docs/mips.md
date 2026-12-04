@@ -468,6 +468,10 @@ both lazy and immediate binding. On a 16 KiB guest it also opens the
 independently linked, incompatible library and checks that Linux reports
 `SEGV_ACCERR` at the requested byte. The [RELRO page qualification](evidence/mips-export-relro-pages.json)
 records the toolchain pairs, kernel builds, and observed exits.
+The 4 KiB test also moves a 128-byte object across opposite ends of RELRO.
+Each layout leaves exactly 64 bytes writable. The retained consumer writes at
+offsets 0 and 64 to check which half is writable. Both modes reject a change
+of half and preserve the last compatible output.
 
 For an exported TLS symbol, NeverD checks the alignment that its original
 section and TLS segment guarantee at startup and on dynamic allocation.
