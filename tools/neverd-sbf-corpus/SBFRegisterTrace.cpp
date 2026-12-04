@@ -17,6 +17,7 @@
 
 #include <fstream>
 #include <map>
+#include <vector>
 
 namespace neverd::sbf {
 namespace {
@@ -108,6 +109,7 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
     size_t Count;
   };
   std::map<std::pair<size_t, size_t>, Observation> Observations;
+  std::vector<size_t> ReturnSlots;
   llvm::json::Object Result;
   for (size_t Step = 0; Step < Steps; ++Step) {
     const uint64_t PC = Word(Step, kProgramCounterRegister);
@@ -122,21 +124,62 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
             llvm::ArrayRef<uint8_t>(Inst.Encoding))
       return llvm::createStringError(
           "trace instruction differs from decoded program at step %zu", Step);
-    if (Inst.Call != CallKind::Indirect)
-      continue;
+    const OpcodeInfo &Info = *Inst.Info;
     if (Step + 1 == Steps) {
-      Result["terminal_callx_slot"] = static_cast<int64_t>(PC);
+      if (Info.Op == Operation::CallX)
+        Result["terminal_callx_slot"] = static_cast<int64_t>(PC);
+      break;
+    }
+
+    const uint64_t Next = Word(Step + 1, kProgramCounterRegister);
+    size_t Expected = Inst.Slot + Inst.SlotWidth;
+    if (Info.Op == Operation::CallX) {
+      const auto Target =
+          rawCallXTargetSlot(Word(Step, Inst.CallRegister), Low.TextAddress,
+                             Low.Instructions.size());
+      if (!Target || *Target != Next)
+        return llvm::createStringError(
+            "CALLX target differs from next trace PC at step %zu", Step);
+      ReturnSlots.push_back(Expected);
+      auto &Hit = Observations.try_emplace({PC, *Target}, Observation{Step, 0})
+                      .first->second;
+      ++Hit.Count;
       continue;
     }
-    const auto Target =
-        rawCallXTargetSlot(Word(Step, Inst.CallRegister), Low.TextAddress,
-                           Low.Instructions.size());
-    if (!Target || *Target != Word(Step + 1, kProgramCounterRegister))
+    if (Inst.Call == CallKind::Internal && Inst.CallTarget) {
+      // A successful legacy runtime dispatch still enters the registered guest
+      // function when both registries contain the key.
+      ReturnSlots.push_back(Expected);
+      Expected = *Inst.CallTarget;
+    } else if (Info.isExit()) {
+      if (ReturnSlots.empty())
+        return llvm::createStringError(
+            "trace continues after the entry returned at step %zu", Step);
+      Expected = ReturnSlots.back();
+      ReturnSlots.pop_back();
+    } else if (Info.Op == Operation::Jump || Info.isConditionalBranch()) {
+      if (!Inst.BranchTarget)
+        return llvm::createStringError(
+            "missing trace branch target at step %zu", Step);
+      if (Info.Op == Operation::Jump) {
+        Expected = *Inst.BranchTarget;
+      } else {
+        const auto Traits = semanticTraits(Info, Low.TheVersion);
+        const uint64_t Source =
+            Traits.Source == OperandSourceKind::SourceRegister
+                ? Word(Step, Inst.Src)
+                : normalizeImmediate(Inst.Immediate, Traits.Immediate);
+        if (evaluateBranchCondition(Info.Op, Info.Width, Word(Step, Inst.Dst),
+                                    Source))
+          Expected = *Inst.BranchTarget;
+      }
+    } else if (Info.isCall() && Inst.Call != CallKind::Syscall) {
+      return llvm::createStringError("unresolved trace call at step %zu", Step);
+    }
+    if (Expected != Next)
       return llvm::createStringError(
-          "CALLX target differs from next trace PC at step %zu", Step);
-    auto &Hit = Observations.try_emplace({PC, *Target}, Observation{Step, 0})
-                    .first->second;
-    ++Hit.Count;
+          "control flow expects slot %zu after step %zu, trace records %llu",
+          Expected, Step, static_cast<unsigned long long>(Next));
   }
 
   llvm::json::Array Edges;
@@ -153,6 +196,7 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
   Result["executable_sha256"] = *CapturedHash;
   Result["registers_sha256"] = RegHash;
   Result["instructions_sha256"] = digest(*Insns);
+  Result["checked_pc_transitions"] = static_cast<int64_t>(Steps - 1);
   Result["steps"] = static_cast<int64_t>(Steps);
   Result["observed_edges"] = std::move(Edges);
   return Result;

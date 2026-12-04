@@ -64,13 +64,36 @@ The reader accepts little-endian LiteSVM captures with matching `.regs`,
 `.insns`, `.exec.sha256` and `.program_id` files. The input budget covers the
 ELF and all four files together. It checks the program ID, ELF digest, register
 digest in the filename, first PC and every recorded instruction against verified
-LowIR. A CALLX contributes an observed edge when its decoded source register
+LowIR. For every consecutive pair of rows it checks the expected successor,
+including wide instruction fallthrough, the branch outcome from the recorded
+operands, guest calls and their matching returns. A trace may end at any
+instruction. `checked_pc_transitions` counts the verified pairs. A CALLX contributes an observed edge when its decoded source register
 selects the next recorded PC. The last row can record a CALLX without a successor.
 The report includes that slot separately.
 
 Each edge describes its invocation. Keep the producer's input, runtime profile
 and transaction outcome alongside the trace. The default and conditional static
 coverage reports have their own denominators. [LiteSVM trace format](https://github.com/LiteSVM/litesvm/blob/v0.14.0/crates/litesvm/src/register_tracing.rs)
+
+### Check a path-conditional target
+
+Supply consecutive instruction slots from a single guest frame. The last slot
+must contain a CALLX. For example, a two-slot LDDW starting at slot 1 advances
+directly to slot 3.
+
+```sh
+build-sbf-qualification/bin/neverd-sbf-corpus "$ELF" \
+  --kind=callx-path --path-slots=0,1,3 --loader=loader-v3 --cluster=mainnet-beta \
+  --max-input-bytes=67108864 --max-output-bytes=536870912 --output=path.json
+```
+
+The replay starts with unknown registers. The MedIR transfer function can
+recover constants from immutable image reads. Each step must follow a compatible
+successor, and an intermediate call or return ends the single-frame path.
+When the target register resolves to an in-range raw PC, the result includes
+`target_slot`. Its scope is conditional on the exact listed path. An invocation
+can enter the final block through another predecessor with a different target.
+Entry reachability and observed execution require their own evidence.
 
 ### Repeated runs and artifact ownership
 
