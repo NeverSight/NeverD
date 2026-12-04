@@ -1,7 +1,7 @@
-name: Measure retained r24 and r25 MIPS objects on three native hosts
+name: Check native Windows MIPS performance tools
 on:
   push:
-    branches: [codex/mips-retained-age-native]
+    branches: [codex/mips-windows-release-bindings]
     paths:
       - .github/scripts/mips-r25-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
@@ -9,16 +9,10 @@ permissions:
   contents: read
   actions: read
 jobs:
-  measure:
-    name: Compare both producer ages (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 165
-    env:
-      BALANCED_REPLICA: ${{ matrix.os }}
+  startup:
+    name: Inspect the three packaged Windows consumers
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,39 +23,12 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: tools-stage-${{ runner.os }}
+          name: tools-stage-Windows
           github-token: ${{ github.token }}
           run-id: 47252993494
-      - name: Compare CPU, wall time and independent link outputs
-        shell: bash
-        run: python -B .github/scripts/mips-r25-command-cost/retained_age.py
+      - run: python -B .github/scripts/mips-r25-command-cost/windows_startup.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: retained-${{ runner.os }}
-          path: results/
-          if-no-files-found: error
-  execute:
-    name: Execute the actual ELF files from every release consumer
-    needs: measure
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/scripts/mips-r25-command-cost
-            scripts
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: 'retained-*'
-          path: artifacts
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y qemu-user python3-pyelftools
-          /usr/bin/python3 -B .github/scripts/mips-r25-command-cost/retained_age.py --execute artifacts
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: retained-age-runtime
-          path: artifacts/execution.json
+          name: windows-startup
+          path: windows-startup.json
           if-no-files-found: error
