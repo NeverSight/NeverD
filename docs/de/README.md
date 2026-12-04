@@ -29,9 +29,9 @@ Englische Anleitungen liegen direkt unter `docs/`. Übersetzungen sind in `ar/`,
 | [Tests](testing.md) | Testsuiten, generierte Fixtures, Unicorn-Roundtrips und inkrementelle Befehle |
 | [Desktop-Arbeitsplatz (Englisch)](../gui.md) | Klassische Disassembler-Aufteilung, separater Worker, Projektdatenbanken, Lokalisierung und MCP-Verbindungen |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | Projektgespräche, Modellprotokolle, delegierte Analyse, portable Erinnerungen und GUI-Chat-Plugin |
-| [Abschnitte des Analyseabbilds (Englisch)](../analysis-sections.md) | Materialisierten Code und Daten über C-ABI, Worker, CLI und Arbeitsoberfläche hinzufügen; native Ansichten und Projektspeicherung |
+| [Abschnitte des Analyseabbilds](analysis-sections.md) | Materialisierten Code und Daten über C-ABI, Worker, CLI und Arbeitsoberfläche hinzufügen; native Ansichten und Projektspeicherung |
 | [Bibliothekserkennung (Englisch)](../library-recognition.md) | Belegte STL-, ATL/MFC-, COM- und libc-Identitäten, Profile und umkehrbares Einklappen von C-Code |
-| [Desktop-Validierung (Englisch)](../gui-qualification.md) | Gemessene GUI-Nachweise, Paketierungsgrenzen und offene Plattformvalidierung |
+| [Desktop-Validierung](gui-qualification.md) | Gemessene GUI-Nachweise, Paketierungsgrenzen und offene Plattformvalidierung |
 | [Quelltextrekonstruktion aus Interpretern](interpreter-recovery.md) | Experimentelle Spezialisierung mit `--devirtualize`, CLI-Kontrollgrößen, Ausführungsvertrag, Nachweise und Grenzen; Beweisvorschläge für verschachtelte Schleifen; explizite Erkennungsbudgets und versionierte C-API; API für exakte Beweise von nativem Code zu LLVM |
 | [Windows-Ausnahmerekonstruktion](windows-exception-reconstruction.md) | SEH/C++-Supportmatrix, IR-Vertrag, native Patch-Regeln und PE-Validierung |
 | [CPU-Ausführung und Gastumgebungen](emulation.md) | Backend-Auswahl, Gastumgebungen, native Validierung und aktuelle Grenzen |
@@ -43,9 +43,9 @@ Englische Anleitungen liegen direkt unter `docs/`. Übersetzungen sind in `ar/`,
 | [Emulation von Windows-Treibern](driver-emulation.md) | Begrenzter x64-WDM/KMDF-Lebenszyklus, Anforderungen, Hardwareszenarien, SEH, PnP-Teilmengen, Backend-Auswahl und Grenzen |
 | [Speichersicherheitsprüfung](memory-safety.md) | Heap-Lebensdauer- und Copy-Überlaufanalyse: Identitätsvertrag je Format, Senken-/Quellenkatalog, Urteile, Budgets und JSON-Schema |
 | [Prozess-Plugin-SDK](process-plugin-sdk.md) | Eigenständiger Python-Helfer, Protokoll und unabhängige Beispiele |
-| [Tools-Schicht (Englisch)](../tools-layer.md) | Exakte Pluginaufrufe, eingefrorene Verbraucherschritte und Vorgangsprotokolle |
-| [GUI-Prozess-Plugins (Englisch)](../gui-plugins.md) | Manager, Menüplatzierung, Aufgabenergebnisse und Anbieterprotokoll |
-| [NPH-Prozess-Pluginhost (Englisch)](../plugin-host.md) | Gemeinsame Eigentümer, Aufgabenzulassung, Protokoll und Prozesslebensdauer |
+| [Tools-Schicht](tools-layer.md) | Exakte Pluginaufrufe, eingefrorene Verbraucherschritte und Vorgangsprotokolle |
+| [GUI-Prozess-Plugins](gui-plugins.md) | Manager, Menüplatzierung, Aufgabenergebnisse und Anbieterprotokoll |
+| [NPH-Prozess-Pluginhost](plugin-host.md) | Gemeinsame Eigentümer, Aufgabenzulassung, Protokoll und Prozesslebensdauer |
 | [Native Plugins](plugins.md) | Reine C-Deskriptor-ABI, Callbacks und Ereignisse, Build-/Link-Ablauf, Erkennung und Kompatibilitätsregeln |
 | [Java-Artefakte wiederherstellen](jvm-recovery.md) | JVM-Klassendateiversionen, JAR-Auswahl, typisierte IR und Rekonstruktion einzelner Java-Methoden |
 | [Python-Artefakte wiederherstellen](python-recovery.md) | CPython-Versionsmatrix, PyInstaller-Komponenten, native Analyse und Quelltextvalidierung |

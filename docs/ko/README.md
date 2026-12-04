@@ -29,9 +29,9 @@
 | [테스트](testing.md) | 테스트 스위트, 생성 fixture, Unicorn 왕복, 증분 명령 |
 | [데스크톱 워크벤치 (영문)](../gui.md) | 고전적인 디스어셈블러 레이아웃, 별도 작업 프로세스, 프로젝트 데이터베이스, 현지화와 MCP 연결 |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | 프로젝트 대화, 모델 프로토콜, 위임 분석, 이동 가능한 메모리 및 GUI 채팅 플러그인 |
-| [분석 이미지 섹션 (영어)](../analysis-sections.md) | C ABI, 워커, CLI, 워크벤치로 구체화된 코드와 데이터 추가; 네이티브 뷰와 프로젝트 저장 |
+| [분석 이미지 섹션](analysis-sections.md) | C ABI, 워커, CLI, 워크벤치로 구체화된 코드와 데이터 추가; 네이티브 뷰와 프로젝트 저장 |
 | [라이브러리 인식 (영문)](../library-recognition.md) | 근거에 따른 STL, ATL/MFC, COM, libc 식별, 프로필 및 복원 가능한 C 코드 접기 |
-| [데스크톱 검증 기록 (영문)](../gui-qualification.md) | 측정된 GUI 증거, 패키징 범위와 남은 플랫폼 검증 |
+| [데스크톱 검증 기록](gui-qualification.md) | 측정된 GUI 증거, 패키징 범위와 남은 플랫폼 검증 |
 | [인터프리터 소스 복원](interpreter-recovery.md) | 실험적 x64 인터프리터 특수화, HighC/LLVMC 출력, 실행 전제, 근거와 제한; 중첩 루프 증명 후보; 명시적 탐색 예산과 버전별 C API; 정확한 네이티브에서 LLVM으로의 증명 API |
 | [Windows 예외 재구성](windows-exception-reconstruction.md) | SEH/C++ 지원 표, IR 계약, 네이티브 patch 규칙 및 PE 검증 |
 | [CPU 실행과 게스트 환경](emulation.md) | 백엔드 선택, 게스트 환경, 네이티브 검증과 현재 제한 |
@@ -43,9 +43,9 @@
 | [Windows 드라이버 에뮬레이션](driver-emulation.md) | 제한된 x64 WDM/KMDF 수명 주기, 요청, 하드웨어 시나리오, SEH, PnP 하위 집합, 백엔드 선택 및 제한 |
 | [메모리 안전성 검사](memory-safety.md) | 힙 수명과 복사 오버플로 분석: 형식별 신원 계약, 싱크/소스 카탈로그, 판정, 예산, JSON 스키마 |
 | [프로세스 플러그인 SDK](process-plugin-sdk.md) | 독립 Python 도우미, 프로토콜 및 예제 |
-| [Tools 계층(영문)](../tools-layer.md) | 정확한 플러그인 호출, 고정된 소비자 단계 및 작업 기록 |
-| [GUI 프로세스 플러그인(영문)](../gui-plugins.md) | 관리자, 메뉴 배치, 작업 결과 및 프로세스 프로토콜 |
-| [NPH 프로세스 플러그인 호스트(영문)](../plugin-host.md) | 공유 소유권, 작업 수락, 프로토콜 및 프로세스 수명 |
+| [Tools 계층](tools-layer.md) | 정확한 플러그인 호출, 고정된 소비자 단계 및 작업 기록 |
+| [GUI 프로세스 플러그인](gui-plugins.md) | 관리자, 메뉴 배치, 작업 결과 및 프로세스 프로토콜 |
+| [NPH 프로세스 플러그인 호스트](plugin-host.md) | 공유 소유권, 작업 수락, 프로토콜 및 프로세스 수명 |
 | [네이티브 플러그인](plugins.md) | 순수 C descriptor ABI, callback과 event, build/link workflow, discovery 및 호환성 규칙 |
 | [Java 산출물 복원](jvm-recovery.md) | JVM 클래스 파일 버전, JAR 항목 선택, 타입이 지정된 IR 및 Java 메서드 복원 |
 | [Python 산출물 복원](python-recovery.md) | CPython 버전별 지원, PyInstaller 구성 요소, 네이티브 분석, 소스 검증 |

@@ -29,9 +29,9 @@ Las guías en inglés se encuentran directamente en `docs/`. Las traducciones se
 | [Pruebas](testing.md) | Suites, fixtures generadas, recorridos Unicorn y comandos incrementales |
 | [Banco de trabajo de escritorio (inglés)](../gui.md) | Disposición de desensamblador clásico, worker separado, bases de datos de proyecto, localización y conexiones MCP |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | Conversaciones de proyecto, protocolos de modelos, análisis delegado, memoria portátil y plugin de chat gráfico |
-| [Secciones de la imagen de análisis (inglés)](../analysis-sections.md) | Añadir código y datos materializados mediante la ABI C, el worker, la CLI y el entorno de trabajo; vistas nativas y persistencia del proyecto |
+| [Secciones de la imagen de análisis](analysis-sections.md) | Añadir código y datos materializados mediante la ABI C, el worker, la CLI y el entorno de trabajo; vistas nativas y persistencia del proyecto |
 | [Reconocimiento de bibliotecas (inglés)](../library-recognition.md) | Identidades de STL, ATL/MFC, COM y libc con evidencias, perfiles y plegado reversible de código C |
-| [Validación del escritorio (inglés)](../gui-qualification.md) | Evidencia GUI medida, límites del empaquetado y validación de plataformas pendiente |
+| [Validación del escritorio](gui-qualification.md) | Evidencia GUI medida, límites del empaquetado y validación de plataformas pendiente |
 | [Recuperación de código fuente de intérpretes](interpreter-recovery.md) | Especialización experimental con `--devirtualize`, controles CLI, contrato de ejecución, evidencias y límites; propuestas de prueba para bucles anidados; presupuestos de descubrimiento explícitos y API C versionada; API de prueba exacta de código nativo a LLVM |
 | [Reconstrucción de excepciones de Windows](windows-exception-reconstruction.md) | Matriz de soporte SEH/C++, contrato IR, reglas de patch nativo y validación PE |
 | [Ejecución CPU y entornos invitados](emulation.md) | Selección del backend, entornos invitados, validación nativa y límites actuales |
@@ -43,9 +43,9 @@ Las guías en inglés se encuentran directamente en `docs/`. Las traducciones se
 | [Emulación de controladores de Windows](driver-emulation.md) | Ciclo WDM/KMDF x64 acotado, solicitudes, escenarios de hardware, SEH, subconjuntos PnP, selección del motor y límites |
 | [Análisis de seguridad de memoria](memory-safety.md) | Análisis de vida del montón y desbordamiento de copia: contrato de identidad por formato, catálogo de sumideros/fuentes, veredictos, presupuestos y esquema JSON |
 | [SDK de plugins de proceso](process-plugin-sdk.md) | Ayudante Python autónomo, protocolo y ejemplos independientes |
-| [Capa Tools (inglés)](../tools-layer.md) | Llamadas exactas, pasos congelados del consumidor y registros de operaciones |
-| [Plugins de proceso GUI (inglés)](../gui-plugins.md) | Administrador, ubicación de menús, resultados y protocolo de proveedores |
-| [Host NPH de plugins de proceso (inglés)](../plugin-host.md) | Propietarios compartidos, admisión de tareas, protocolo y duración de procesos |
+| [Capa Tools](tools-layer.md) | Llamadas exactas, pasos congelados del consumidor y registros de operaciones |
+| [Plugins de proceso GUI](gui-plugins.md) | Administrador, ubicación de menús, resultados y protocolo de proveedores |
+| [Host NPH de plugins de proceso](plugin-host.md) | Propietarios compartidos, admisión de tareas, protocolo y duración de procesos |
 | [Plugins nativos](plugins.md) | ABI de descriptor en C puro, callbacks y eventos, flujo de compilación/enlace, descubrimiento y reglas de compatibilidad |
 | [Recuperación de artefactos Java](jvm-recovery.md) | Versiones de los archivos de clase, selección de JAR, IR tipada y reconstrucción de métodos Java |
 | [Recuperación de artefactos de Python](python-recovery.md) | Versiones de CPython, componentes de PyInstaller, análisis nativo y validación del código fuente |

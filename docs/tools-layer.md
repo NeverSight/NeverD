@@ -1,3 +1,5 @@
+**Languages**: [English](tools-layer.md) | [简体中文](zh-CN/tools-layer.md) | [繁體中文](zh-TW/tools-layer.md) | [日本語](ja/tools-layer.md) | [한국어](ko/tools-layer.md) | [Français](fr/tools-layer.md) | [Deutsch](de/tools-layer.md) | [Español](es/tools-layer.md) | [Italiano](it/tools-layer.md) | [Русский](ru/tools-layer.md) | [العربية](ar/tools-layer.md)
+
 # Tools: model-independent plugin calls
 
 `neverd_tools` is an implemented C++20 library above NPH. It discovers tools,
@@ -70,8 +72,8 @@ The owning interfaces are:
   installation into one component owner.
 
 Register handlers with `Actions::add(owner, definition, handler, error)`.
-Register tools with `ToolRegistry::add({toolId, actionToken, continuationOf},
-error)`. Tools inherit the action owner, parameter fields, schemas and execution
+Register tools with
+`ToolRegistry::add({toolId, actionToken, continuationOf}, error)`. Tools inherit the action owner, parameter fields, schemas and execution
 entry. Activating components stage definitions; consumers cannot discover or
 invoke them until activation succeeds. `failActivation` retires that component's
 registrations while unrelated components stay active.
@@ -199,7 +201,7 @@ path does not implicitly acquire write capabilities.
 
 ## Verification
 
-Use the [NPH standalone profile](plugin-host.md#build-and-verification):
+Use the [NPH standalone profile](plugin-host.md#build-and-verify):
 
 ```text
 python scripts/build.py build-nph --target neverd-plugin-host neverd-tools-tests neverd-tools-process-tests --parallel 4

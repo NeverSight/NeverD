@@ -66,6 +66,7 @@ MACOS_GUIDE_STEMS = ("macos-hvf", "darwin-emulation")
 CONDENSED_GUIDE_STEMS = (
     "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
     "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
+    "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
 )
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
@@ -742,6 +743,11 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "python-recovery": ("README.md", "project.md"),
     "model-scan": ("README.md", "project.md"),
     "memory-safety-scan": ("project.md",),
+    "gui-qualification": ("README.md",),
+    "gui-plugins": ("README.md",),
+    "plugin-host": ("README.md",),
+    "tools-layer": ("README.md",),
+    "analysis-sections": ("README.md",),
 }
 CONDENSED_GUIDE_CODE_TOKENS = {
     "mips": (
@@ -864,6 +870,48 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "malloc", "neverd_session_scan_json(session, NULL)", "neverd_scan_options", "struct_size",
         "NEVERD_SCAN_AUDIT", "NEVERD_SCAN_HUNT", "neverd_safety_options", "neverd_free_string",
         'Session.scan(analyzer="both")',
+    ),
+    "gui-qualification": (
+        ".nddb", "ls",
+    ),
+    "gui-plugins": (
+        "neverd.gui-plugin.v1", "neverd.gui-ui.v1", "--process-plugin",
+        "plugin.<plugin-id>:<action-id>", "protocol:1", '{type:"hello",protocol:1}',
+        "start.context", "task_id,action,context,parameters,output_dir",
+        "queued → starting → running → succeeded/failed", "image_addition", "context_menu:true",
+        "{title,path,sha256}", "python -m unittest discover -s pluginsdk/gui/tests -v",
+        "ctest --test-dir build-gui -R '^NeverDGuiPlugins$' --output-on-failure",
+    ),
+    "plugin-host": (
+        "neverd_plugin_host", "neverd_plugin_protocol", "include/neverd/plugin",
+        "analysis.<query-name>@1", "project.context@1", "type:host", "type:host_reply",
+        "services.call", "events.subscribe", "active:false", "--allow-project-writes",
+        "neverd-plugin-results",
+        "neverd-plugin-host tools <plugin.json> <tools.json> --output <new-directory>",
+        "cmake -S lib/plugin -B build-plugin-host -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON",
+        "neverd-plugin-host list E:/plugins/workbench-explorer/plugin-developer.json",
+        "neverd-plugin-host plugins E:/plugins/catalog.json import E:/plugins/workbench-explorer/plugin.json",
+    ),
+    "tools-layer": (
+        "neverd_tools", "neverd-plugin-host tools",
+        "ToolRegistry::add({toolId, actionToken, continuationOf}, error)", "call_conflict",
+        "outcome_unknown", "event:ready", "event:operation", "receipt.json", "command_reply",
+        "ProcessActions::shutdown(done)", "NeverDToolsWorker",
+        "python scripts/build.py build-nph --target neverd-plugin-host neverd-tools-tests neverd-tools-process-tests --parallel 4",
+        "neverd-plugin-host tools plugin.json tools.json --output <new-directory>",
+        "--allow-project-writes",
+        "python pluginsdk/common/examples/tool-roundtrip/prepare.py E:/plugins/tool-roundtrip",
+    ),
+    "analysis-sections": (
+        "include/neverd/sdk/NeverDCAPISession.h", "neverd_analysis_sections_import_json()",
+        'schema: "neverd.analysis-sections.v1"', "materialized_sz", "file_sz: 0",
+        "analysis_section_remove", "metadata.analysis_sections_supported",
+        "Session::addAnalysisSection()", "budget_exceeded",
+        "<input>.neverd/analysis-sections.json", "section.json", "NeverDWorkerAnalysisSections",
+        "int neverd_analysis_section_remove(neverd_session_t session, const char *name);",
+        "neverd_analysis_section_add(Session, Description, Code, sizeof(Code))",
+        "neverd analysis-sections original.sys --add section.json --data restored.bin --json",
+        "ctest --test-dir build -R '^NeverDAnalysisSectionsCLI$' --output-on-failure",
     ),
 }
 ENGLISH_DOCS = (
