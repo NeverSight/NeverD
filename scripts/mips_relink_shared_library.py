@@ -68,7 +68,8 @@ def build_shared_library(compiler, linker, cli, work, directory, source, soname,
                                    encoding="utf-8")
     run([linker, "-shared", "--soname", TLS_PROVIDER, "-T", "state.ld",
          "-o", TLS_PROVIDER, "state.o"], cwd=work)
-    run([*compiler, "-DWITH_IMPORTED_TLS", source.with_name("app.c"), "-o", "threaded.o"], cwd=work)
+    run([*compiler, "-isystem", include_dir, "-DWITH_IMPORTED_TLS",
+         source.with_name("app.c"), "-o", "threaded.o"], cwd=work)
     original_delta, updated_delta = weight_deltas(isa)
     migrate_tls = isa == "mips16" and update_tools is not None
     if migrate_tls:

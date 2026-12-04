@@ -17,6 +17,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 #include "neverd/loader/DWARF/EHFrame.h"
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/ELFLoader.h"
 #include "neverd/loader/ELF/ELFProgramMetadata.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -712,6 +713,68 @@ TEST_P(MIPSLoader, GlobalGOTSuffixBindsImportsWithoutPerCellRelocations) {
   const auto Message = llvm::toString(Invalid.takeError());
   EXPECT_NE(Message.find("inconsistent"), std::string::npos);
   EXPECT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), Message);
+}
+
+TEST_P(MIPSLoader, GlobalGOTObjectUsesTheDynamicSymbolBinding) {
+  using namespace llvm::ELF;
+  ELFBytes File(GetParam());
+  File.dynamicGOT();
+  const unsigned Width = File.Is64 ? 8 : 4;
+  const size_t Symbol = 0x300 + (File.Is64 ? 24 : 16);
+  const va_t Slot = 0x10380 + 2 * Width;
+  ELFLoader Loader;
+  for (bool N32 : {false, true}) {
+    if (N32 && File.Is64)
+      continue;
+    if (N32)
+      File.put(36, 0x80000020, 4); // MIPS64r2, ELFCLASS32, ABI2.
+    for (auto Binding : {STB_GLOBAL, STB_WEAK}) {
+      SCOPED_TRACE(N32);
+      SCOPED_TRACE(Binding);
+      File.Bytes[Symbol + (File.Is64 ? 4 : 12)] = (Binding << 4) | STT_OBJECT;
+      ASSERT_EQ(llvm::toString(Loader.validateBuffer(File.buffer())), "");
+      auto Image = Loader.loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+      EXPECT_EQ(isMIPSN32(Image->Arch), N32);
+      EXPECT_EQ(Image->getPointerSize(), Width);
+      const auto Objects = collectDataSymbolBindings(*Image);
+      ASSERT_EQ(Objects.size(), 1u);
+      ASSERT_TRUE(Objects.contains(Slot));
+      const auto &Object = Objects.at(Slot);
+      EXPECT_EQ(Object.Name, "fixture_import");
+      EXPECT_EQ(Object.Weak, Binding == STB_WEAK);
+      EXPECT_FALSE(Object.Definition);
+      EXPECT_FALSE(Object.Immutable);
+      EXPECT_EQ(Object.Addend, 0);
+      EXPECT_EQ(Image->findImportAt(Slot), nullptr);
+      EXPECT_FALSE(Image->ImportStorageSlots.contains(Slot));
+      EXPECT_FALSE(Image->DataPtrRelocSlots.contains(Slot));
+      EXPECT_FALSE(Image->CodePtrRelocSlots.contains(Slot));
+    }
+  }
+}
+
+TEST_P(MIPSLoader, GlobalGOTRejectsSymbolsWithoutAnExternalObjectAddress) {
+  using namespace llvm::ELF;
+  ELFBytes File(GetParam());
+  File.dynamicGOT();
+  const size_t Info = 0x300 + (File.Is64 ? 24 + 4 : 16 + 12);
+  ELFLoader Loader;
+  for (auto Type : {STT_TLS, STT_GNU_IFUNC}) {
+    File.Bytes[Info] = (STB_GLOBAL << 4) | Type;
+    EXPECT_NE(llvm::toString(Loader.validateBuffer(File.buffer()))
+                  .find("unsupported imported symbol type"),
+              std::string::npos);
+  }
+  File.Bytes[Info] = (STB_LOCAL << 4) | STT_OBJECT;
+  EXPECT_NE(llvm::toString(Loader.validateBuffer(File.buffer()))
+                .find("invalid external object binding"),
+            std::string::npos);
+  File.Bytes[Info] = (STB_WEAK << 4) | STT_OBJECT;
+  File.Bytes[Info + 1] = STV_HIDDEN;
+  EXPECT_NE(llvm::toString(Loader.validateBuffer(File.buffer()))
+                .find("invalid external object binding"),
+            std::string::npos);
 }
 
 TEST_P(MIPSLoader, Packed64RelocationsAreRejectedExplicitly) {

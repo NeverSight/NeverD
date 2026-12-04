@@ -1,4 +1,5 @@
-extern int puts(const char *);
+#include <stdio.h>
+
 extern int calc(int);
 extern int shared_weight(int);
 
@@ -23,7 +24,7 @@ static void *check_thread(void *arg) {
 int main(int argc, char **argv, char **environment) {
   if (argc != 2 || argv[1][0] != 'M' || !environment)
     return 98;
-  if (puts("MIPS dynamic runtime") < 0)
+  if (puts("MIPS dynamic runtime") < 0 || fflush(stdout) != 0)
     return 99;
   int value = calc(argc);
   int first = shared_weight(value);
