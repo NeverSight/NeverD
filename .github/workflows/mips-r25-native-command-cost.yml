@@ -34,6 +34,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             cmake
+            libunwind/include
             lld
             llvm
             third-party
