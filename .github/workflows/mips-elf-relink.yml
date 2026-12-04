@@ -1,4 +1,4 @@
-name: MIPS shared-library TLS in newly created threads on three hosts
+name: MIPS16 TLS upgrades with both generations of the original linker
 
 on:
   workflow_dispatch:
@@ -29,12 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 072add20c91dd656ed25e8705da6343007154b92
+          ref: eb22f51fa7f3cf903c6ddad50a04c1482ef6d6a9
           persist-credentials: false
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "072add20c91dd656ed25e8705da6343007154b92"
+          test "$(git rev-parse HEAD)" = "eb22f51fa7f3cf903c6ddad50a04c1482ef6d6a9"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,6 +204,47 @@ jobs:
             --upgrade-isas classic micromips mips16 --root "$root-shared-relocs" "${args[@]}"
           python scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
             --upgrade-isas classic micromips mips16 --root "$root-shared-gc-relocs" "${args[@]}"
+      - name: Check old and supporting replacement linkers with the MIPS16 DSO fixture
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from check_mips_relink_dynamic import build, dynamic_profiles
+          from check_mips_elf_relink import tools_in
+          def checksum(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          assert checksum(Path('scripts/mips_relink_shared_library.py')) == '4512fe5d91592a8983fdd349e2551a59948947358e323ad9765a985eac63cf58'
+          expected = {'r25/gc/r2-o32-be-mips16': 'b04da761ab96c7c33d36d4155d339c61d9d1832466b3b1e5be7db1e5bf55489d', 'r25/gc/r2-o32-le-mips16': '63ae1c90e0ef5e6b8b755b8aecb725701a5fcc50cf56ca82e4ee28702f5e8fc1', 'r25/keep/r2-o32-be-mips16': 'a0c1d22b80bd856e084ed15da9f7014fca56e5e19f35d66897882dfa8a91e71d', 'r25/keep/r2-o32-le-mips16': '567a09518cdd8fff61fee9cd24ec94898073b40f31550fd2816f38d605897004', 'r26/gc/r2-o32-be-mips16': 'bbeb58d49f9104cbd962e3f4d1c2a8af912ef2b8e6093963f1dfe4bffc131399', 'r26/gc/r2-o32-le-mips16': '0e7eaae128a3e4c037df5652a1453f12e01333f5425b55a445d8f8ecdc534c60', 'r26/keep/r2-o32-be-mips16': 'a699a8aeb68febe19c39ec0de52f60ba3881933c2787dbc2d7ad382a65bf589b', 'r26/keep/r2-o32-le-mips16': '2b63ea368cfe280f8f3e6bb679e74e6e64111e8a63b96519c1645e8ea001d9a8'}
+          cli = Path('build-check/bin', 'neverd.exe' if os.name == 'nt' else 'neverd').resolve()
+          tools = tools_in(Path('current-tools').resolve())
+          roots = Path('unwind-inputs').resolve()
+          observed = {}
+          for gc, flags in ((False, 'keep'), (True, 'gc')):
+              for tag, profile in dynamic_profiles([2]):
+                  if profile.isa != 'mips16':
+                      continue
+                  same = Path('products/compatible-original', flags, tag)
+                  same.mkdir(parents=True)
+                  build(profile, tools, cli, same.resolve(), roots, gc_sections=gc, emit_relocs=True, update_tools=tools)
+                  cross = Path('products/from-r25-shared-' + ('gc-' if gc else '') + 'relocs', tag)
+                  for kit, folder in (('r25',cross), ('r26',same)):
+                      files = {p.relative_to(folder).as_posix():checksum(p) for p in folder.rglob('*') if p.is_file()}
+                      assert len(files) == 29
+                      key = '/'.join((kit,flags,tag))
+                      canonical = json.dumps(files,sort_keys=True,separators=(',',':')).encode()
+                      actual = hashlib.sha256(canonical).hexdigest()
+                      assert actual == expected[key], (key,actual,expected[key])
+                      observed[key] = files
+          assert set(observed) == set(expected)
+          small = Path('original-linker-evidence'); small.mkdir()
+          (small/'files.json').write_text(json.dumps(observed,sort_keys=True))
+          (small/'provenance.json').write_text(json.dumps(dict(product=Path('products/neverd.txt').read_text().strip(),llvm=Path('products/llvm.txt').read_text().strip(),qualifier=checksum(Path('scripts/mips_relink_shared_library.py')),sdk=Path('products/BUILDINFO.txt').read_text(),r25=Path('products/r25-linker.txt').read_text(),r26=Path('products/linker.txt').read_text())))
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: original-linker-${{ runner.os }}
+          path: original-linker-evidence
+          if-no-files-found: error
       - name: Check every produced reload reader against independent fork links
         run: |
           python - <<'PY'
@@ -232,7 +273,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 072add20c91dd656ed25e8705da6343007154b92
+          ref: eb22f51fa7f3cf903c6ddad50a04c1482ef6d6a9
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -263,7 +304,7 @@ jobs:
             execute_dynamic "${upgrade[@]}" --root "$dir/from-r25-shared-relocs"
             execute_dynamic "${upgrade[@]}" --gc-releases 2 6 --root "$dir/from-r25-shared-gc-relocs"
           done
-          python3 - <<'PY'
+          /usr/bin/python3 - <<'PY'
           from pathlib import Path
           import json
           files = sorted(Path("products").glob("relink-*/interpreted*/execution.json"))
@@ -290,6 +331,23 @@ jobs:
                   assert row[f"library/{a}-{b}/{binding}"] == row[f"dlopen/{a}-{b}/{binding}"] == 50
                   assert row[f"reload/{a}-{b}/{binding}"] == 0
           print("All six r25 upgrade cohorts matched across 7,488 target executions.")
+          import sys
+          sys.path.insert(0,'scripts')
+          from check_mips_relink_dynamic import dynamic_profiles,execute
+          receipts = {}
+          for host in sorted(hosts):
+              for gc, flags in ((False,'keep'),(True,'gc')):
+                  for tag, profile in dynamic_profiles([2]):
+                      if profile.isa != 'mips16':
+                          continue
+                      folder = Path('products',host,'compatible-original',flags,tag)
+                      observed = execute(profile,folder.resolve(),gc_sections=gc,emit_relocs=True,library_upgrades=True)
+                      reference = Path('products',host,'from-r25-shared-'+('gc-' if gc else '')+'relocs','execution.json')
+                      assert observed == json.loads(reference.read_bytes())[tag] and len(observed) == 48
+                      receipts['/'.join((host,flags,tag))] = observed
+          assert len(receipts) == 12
+          Path('products/supporting-original.json').write_text(json.dumps(receipts,sort_keys=True))
+          print('576 additional target processes passed with r26 as both linkers.')
           PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -297,4 +355,5 @@ jobs:
           path: |
             products/*/interpreted*/execution.json
             products/*/from-r25-shared-*/execution.json
+            products/supporting-original.json
           if-no-files-found: error
