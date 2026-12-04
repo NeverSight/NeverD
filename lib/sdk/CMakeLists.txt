@@ -543,6 +543,7 @@ if(NEVERD_PYTHON_PLUGIN_HOST_ENABLED)
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/api.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/bytecode.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/ffi.py"
+    "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/lineage.py"
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/neverd_plugin/py.typed")
   set(NEVERD_PYTHON_SDK_EXAMPLE_FILES
     "${CMAKE_SOURCE_DIR}/pluginsdk/python/examples/analysis_report.py"
