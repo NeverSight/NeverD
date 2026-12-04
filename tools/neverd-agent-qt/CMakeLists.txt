@@ -76,14 +76,28 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   set_target_properties(neverd-agent-qt PROPERTIES OUTPUT_NAME "NeverD Agent"
     MACOSX_BUNDLE_BUNDLE_NAME "NeverD Agent" MACOSX_BUNDLE_GUI_IDENTIFIER "org.neversight.neverd-agent"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Applications")
+  # A split Qt kit can expose its QML modules through relative symlinks.
+  # Scan the original modules so Qt installs their descriptors and plugins as files.
+  set(qt_quick_qmldir "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}/QtQuick/qmldir")
+  if(IS_SYMLINK "${qt_quick_qmldir}")
+    file(REAL_PATH "${qt_quick_qmldir}" qt_quick_qmldir)
+    cmake_path(GET qt_quick_qmldir PARENT_PATH qt_quick_dir)
+    cmake_path(GET qt_quick_dir PARENT_PATH qt_qml_root)
+    set_property(TARGET neverd-agent-qt APPEND PROPERTY QT_QML_IMPORT_PATH "${qt_qml_root}")
+    # Qt 6.12 omits the scanner's response file from its build dependencies.
+    # Reconfigure must also refresh import paths in an existing build tree.
+    file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/.qt/qml_imports/neverd-agent-qt_build.cmake")
+  endif()
 endif()
 install(TARGETS neverd-agent-qt BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopIcons.cmake")
 neverd_desktop_icons(neverd-agent-qt "NeverD Agent")
 set(_agent_deploy_options)
 if(APPLE)
+  # macdeployqt runs in the install prefix. Keep its relative load commands
+  # valid when the prefix is reached through a symlink or moved after staging.
   list(APPEND _agent_deploy_options DEPLOY_TOOL_OPTIONS
-    "-executable=\${QT_DEPLOY_PREFIX}/bin/$<TARGET_FILE_NAME:neverd-agent>")
+    "-executable=bin/$<TARGET_FILE_NAME:neverd-agent>")
 endif()
 qt_generate_deploy_qml_app_script(TARGET neverd-agent-qt
   OUTPUT_SCRIPT _agent_deploy_script NO_UNSUPPORTED_PLATFORM_ERROR
