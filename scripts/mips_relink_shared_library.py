@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 
@@ -221,6 +222,64 @@ def check_micro_gp_displacement(image, table, function):
         raise ValueError(f"missing retained GP displacement in {function.name}")
 
 
+def check_mips16_tls_relocations(image, runtime_relocs, initial_exec):
+    from elftools.elf.enums import ENUM_RELOC_TYPE_MIPS
+
+    table = retained_code_relocations(image, ".text")
+    symbols = image.get_section(table["sh_link"])
+    function, _ = checked_mips_symbol(image, symbols, "observe_tls", "mips16")
+    gp, = symbols.get_symbol_by_name("_gp")
+    text = image.get_section(table["sh_info"])
+    code = text.data()
+    start = function["st_value"] & ~1
+    if function["st_shndx"] != table["sh_info"] or function["st_info"]["type"] != "STT_FUNC":
+        raise ValueError("observe_tls is outside the retained MIPS16 code")
+
+    # R_MIPS16_TLS_GD, LDM, DTPREL_HI16, DTPREL_LO16 and GOTTPREL.
+    gd, ldm, hi, lo, ie = range(106, 111)
+    expected = ({(ie, name) for name in ("adjustment", "published", "other_counter", "other_fixed")}
+                if initial_exec else {(gd, "published"), (gd, "other_counter"), (ldm, "adjustment"),
+                                      (hi, "adjustment"), (lo, "adjustment"), (ie, "other_fixed")})
+    seen = set()
+    sites = set()
+    for reloc in table.iter_relocations():
+        kind = reloc["r_info_type"]
+        if not gd <= kind <= 112:  # Includes the two local-exec TLS relocations.
+            continue
+        symbol = symbols.get_symbol(reloc["r_info_sym"])
+        address = reloc["r_offset"]
+        offset = address - text["sh_addr"]
+        if ((kind, symbol.name) not in expected or symbol["st_info"]["type"] != "STT_TLS"
+                or address & 1 or not start <= address <= start + function["st_size"] - 4
+                or not 0 <= offset <= len(code) - 4):
+            raise ValueError(f"unexpected MIPS16 TLS relocation {kind} for {symbol.name} at {address:#x}")
+        if address in sites:
+            raise ValueError(f"multiple MIPS16 TLS relocations at {address:#x}")
+        sites.add(address)
+        prefix, opcode = struct.unpack_from("<HH" if image.little_endian else ">HH", code, offset)
+        if prefix >> 11 != 0x1e:
+            raise ValueError(f"expected a MIPS16 EXTEND instruction at {address:#x}")
+        # EXTEND stores bits 15:11 and 10:5 in its prefix and 4:0 in the next halfword.
+        imm = (prefix & 0x1f) << 11 | (prefix & 0x7e0) | (opcode & 0x1f)
+        if kind in (hi, lo):
+            displacement = symbol["st_value"] - 0x8000  # MIPS dynamic thread pointer bias.
+            part = (displacement + 0x8000) >> 16 if kind == hi else displacement
+            if imm != (part & 0xffff):
+                raise ValueError(f"incorrect MIPS16 TLS displacement for {symbol.name} at {address:#x}")
+        else:
+            slot = gp["st_value"] + ((imm ^ 0x8000) - 0x8000)
+            name = "" if symbol["st_info"]["bind"] == "STB_LOCAL" else symbol.name
+            dynamic_kind = "R_MIPS_TLS_TPREL32" if kind == ie else "R_MIPS_TLS_DTPMOD32"
+            required = {(slot, ENUM_RELOC_TYPE_MIPS[dynamic_kind], name)}
+            if kind == gd:
+                required.add((slot + 4, ENUM_RELOC_TYPE_MIPS["R_MIPS_TLS_DTPREL32"], name))
+            if not required <= runtime_relocs:
+                raise ValueError(f"incorrect MIPS16 TLS GOT slot for {symbol.name} at {address:#x}")
+        seen.add((kind, symbol.name))
+    if seen != expected:
+        raise ValueError("observe_tls is missing a retained MIPS16 TLS reference")
+
+
 def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc_sections=False, emit_relocs=False,
                            second_updates=False):
     from elftools.elf.elffile import ELFFile
@@ -281,8 +340,8 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
             tls, = symbols.get_symbol_by_name("published")
             needs = image.get_section_by_name(".gnu.version_r")
             requirements = {v.name: [a.name for a in aux] for v, aux in needs.iter_versions()}
-            relocs = {(r["r_info_type"], symbols.get_symbol(r["r_info_sym"]).name)
-                      for r in image.get_section_by_name(".rel.dyn").iter_relocations()}
+            runtime_relocs = {(r["r_offset"], r["r_info_type"], symbols.get_symbol(r["r_info_sym"]).name)
+                              for r in image.get_section_by_name(".rel.dyn").iter_relocations()}
             initial_exec = isa == "mips16" and second_updates and mode in ("original", "inplace", "inplace-inplace")
             tls_kinds = ([("TPREL", name) for name in ("", "published", "other_counter", "other_fixed")] if initial_exec
                          else [("DTPMOD", ""), ("DTPMOD", "published"), ("DTPREL", "published"),
@@ -297,17 +356,13 @@ def execute_shared_library(qemu, cpu, root, soname, loader, *, isa="classic", gc
                 if isa == "micromips" and image.elfclass == 64:
                     check_micro_gp_displacement(image, table, exported)
                 if isa == "mips16" and second_updates:
-                    helpers = retained_code_relocations(image, ".text")
-                    # R_MIPS16_TLS_GD, LDM, DTPREL_HI16, DTPREL_LO16 and GOTTPREL.
-                    code_relocs = {r["r_info_type"] for r in helpers.iter_relocations()
-                                   if 106 <= r["r_info_type"] <= 110}
-                    if code_relocs != ({110} if initial_exec else {106, 107, 108, 109, 110}):
-                        raise ValueError(f"{library} retained the wrong MIPS16 TLS access sequence")
+                    check_mips16_tls_relocations(image, runtime_relocs, initial_exec)
             if (image["e_type"] != "ET_DYN" or image["e_entry"] or list(image.iter_segments(type="PT_INTERP"))
                     or next(dynamic.iter_tags("DT_SONAME")).soname != soname
                     or [d.needed for d in dynamic.iter_tags("DT_NEEDED")] != [TLS_PROVIDER, "libc.so.6", loader]
                     or requirements.get(TLS_PROVIDER) != ["STATE_1.0"]
-                    or tls["st_info"]["type"] != "STT_TLS" or tls["st_size"] != 4 or not expected_tls <= relocs
+                    or tls["st_info"]["type"] != "STT_TLS" or tls["st_size"] != 4
+                    or not expected_tls.issubset((kind, name) for _, kind, name in runtime_relocs)
                     or expected_version not in versions or image.get_section(exported["st_shndx"]).name != section):
                 raise ValueError(f"{library} has an unexpected runtime interface")
         expected = 33 + delta

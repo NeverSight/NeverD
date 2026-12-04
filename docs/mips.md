@@ -543,12 +543,31 @@ three successive classic MIPS or MIPS16 libraries, and 42, 46 and 50 for
 microMIPS. In all four MIPS16 update sequences, the library kept initial-exec
 TLS until the first `section` update. The new helper then used local-dynamic
 and general-dynamic accesses alongside its explicit initial-exec import.
+The MIPS16 check decodes each retained TLS instruction at its recorded
+address in `observe_tls`. For an initial-exec or dynamic GOT reference, the
+decoded displacement must reach the loader relocation for the named TLS
+object. Local-dynamic high and low parts must encode the object’s offset
+from the dynamic thread pointer. Both byte orders rejected swapped symbols,
+duplicate relocation sites, and incorrect GOT slots in the linked libraries.
 
 All 26 profiles also ran on emulated Malta machines with Linux 6.1.128
 at 4, 16 and 64 KiB. Octeon III covered 8 and 32 KiB for big-endian classic
 R2 on all three ABIs. Across 64 boots, all 8,064 exits and output streams
 matched the reference, including 2,688 same-process reloads.
 [Retained relocation and runtime results](evidence/mips-elf-relink-glibc-gc.json).
+
+The current reload consumer opens both files with the same SONAME before
+renaming the update over the original. Two existing threads alternate calls
+through the two handles and check their independent library TLS and shared
+provider counters. Closing both handles and reopening the published library
+resets its TLS in both threads. In six Linux-user configurations, 1,664
+reloads covered both binding modes and included 312 incompatible-version
+controls. Across these configurations, 4,820 CLI products matched direct
+LLD links, and all 6,272 target processes returned the expected results.
+The r25 reader also ran on the same Malta and Octeon III kernel configurations
+listed above. All 64 boots matched the expected exit statuses and output
+streams across 8,064 executions, including 2,688 overlapping reloads.
+[Shared library qualification](evidence/mips-elf-relink-glibc-gc.json).
 
 The full-system Linux 6.1.128 tests ran the earlier 16-configuration matrix
 at 4, 16 and 64 KiB on Malta in both byte orders. Each page size covered

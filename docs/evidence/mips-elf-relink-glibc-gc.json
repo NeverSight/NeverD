@@ -684,5 +684,140 @@
         "file_displacement": 108
       }
     }
+  },
+  "mips16_tls_relocation_sites": {
+    "fork_r25": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "fork_r26": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "profiles": [
+      "r2-o32-be-mips16",
+      "r2-o32-le-mips16"
+    ],
+    "flags": [
+      "--emit-relocs",
+      "--gc-sections --emit-relocs"
+    ],
+    "dsos_checked": 32,
+    "relocations_per_helper": [
+      4,
+      7
+    ],
+    "rejected_controls": {
+      "exchange-symbols": 32,
+      "incorrect-slot": 32,
+      "missing-extend": 32,
+      "outside-helper": 32,
+      "same-site-twice": 32,
+      "unaligned-site": 32,
+      "wrong-dtprel-108": 20,
+      "wrong-dtprel-109": 20,
+      "wrong-second-gd-slot": 20
+    },
+    "validator_sha256": "0a944f1575a9841175fb7842698e4155d4e14a601b52e8d2f86526c6059ad3da",
+    "per_image_results_sha256": "a5df270f6c93fe8e8433e3b428181daebe1d4c8985362b9a570bd84bfb3bda96"
+  },
+  "overlapping_versioned_libraries": {
+    "native_build_host": "macOS arm64",
+    "target_runtime": "MIPS Linux-user with glibc",
+    "update_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "sdk_sha256": "000aab770ff34a4e42e651b7e4fc802121504e648f4d42ace6cebb22fd4731a2",
+    "neverd_sha256": "cd214aaf8a0bf6d9eeac6bc0ecb756f4dc4d75cf7a57a701d859eb55adbccf2d",
+    "reader_source_sha256": "49edb8d288b1db1d4d9917878d6dde9d3bdac3d18817686b7404bbae92a1062d",
+    "profiles": {
+      "classic": 12,
+      "micromips": 12,
+      "mips16_o32_r2": 2
+    },
+    "binding_modes": [
+      "RTLD_LAZY",
+      "RTLD_NOW"
+    ],
+    "cohorts": {
+      "cross-emit": {
+        "original_fork": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+        "independent_links": 790,
+        "processes": 1248,
+        "overlapping_reloads": 416,
+        "incompatible_versions": 52,
+        "unchanged_artifacts": 702,
+        "inventory_sha256": "6474bc6b62c051d76020738d4d23fb27c7178a4b1fcb67ac3be16e864a9e625a",
+        "outcomes_sha256": "8c723d98d8258544e084e515ce3eb8207d7ab283f35aee7a9d0e74d32813d0f5"
+      },
+      "cross-gc-emit": {
+        "original_fork": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+        "independent_links": 790,
+        "processes": 1248,
+        "overlapping_reloads": 416,
+        "incompatible_versions": 52,
+        "unchanged_artifacts": 702,
+        "inventory_sha256": "66645635cf6522414249e75a55ae31af153bc5ba111447050e18f70a30ee330c",
+        "outcomes_sha256": "8c723d98d8258544e084e515ce3eb8207d7ab283f35aee7a9d0e74d32813d0f5"
+      },
+      "normal": {
+        "original_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "independent_links": 810,
+        "processes": 944,
+        "overlapping_reloads": 208,
+        "incompatible_versions": 52,
+        "unchanged_artifacts": 628,
+        "inventory_sha256": "2d4e71a262615f1bae59a7ebe4534966946d1e50c3064533912ac267afbc8f8c",
+        "outcomes_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      },
+      "normal-gc": {
+        "original_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "independent_links": 810,
+        "processes": 944,
+        "overlapping_reloads": 208,
+        "incompatible_versions": 52,
+        "unchanged_artifacts": 628,
+        "inventory_sha256": "b518282d846337240b77b54a0d994056c3f48571bcc58804cf5bd59eda3358ff",
+        "outcomes_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      },
+      "normal-emit": {
+        "original_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "independent_links": 810,
+        "processes": 944,
+        "overlapping_reloads": 208,
+        "incompatible_versions": 52,
+        "unchanged_artifacts": 628,
+        "inventory_sha256": "67137fbce0db5c4b224b6f1ec923f858e6e1b5f294760b32b596067172235c98",
+        "outcomes_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      },
+      "normal-gc-emit": {
+        "original_fork": "57b005c9e6d71aaa757007f17d2c079dae269838",
+        "independent_links": 810,
+        "processes": 944,
+        "overlapping_reloads": 208,
+        "incompatible_versions": 52,
+        "unchanged_artifacts": 628,
+        "inventory_sha256": "e42d07f283de3f96c649059f6481a9a5f52df6788a72e2d4ea1390cbafa8b29c",
+        "outcomes_sha256": "91b0ac312241a2f3bdde8cbce0722878b1421cde014c73a643a4d504656e2f11"
+      }
+    },
+    "full_system": {
+      "kernel": "Linux 6.1.128",
+      "reader_producer": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+      "malta": {
+        "page_sizes_bytes": [
+          4096,
+          16384,
+          65536
+        ],
+        "boots": 60,
+        "processes": 7488,
+        "overlapping_reloads": 2496,
+        "board_results_sha256": "d148bec46cba0cd3f5ed4b421bcc0e1bf29dee986999da514df0aa49f7060697"
+      },
+      "octeon_iii": {
+        "profiles": "Big-endian classic R2, o32/n32/n64",
+        "page_sizes_bytes": [
+          8192,
+          32768
+        ],
+        "boots": 4,
+        "processes": 576,
+        "overlapping_reloads": 192,
+        "board_results_sha256": "262df2969c5e6c8d397c96bc207679576b95c7f2d0c59ed576538184da699b58"
+      }
+    }
   }
 }
