@@ -28,7 +28,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts/mips-serial-thin-command-cost
+          sparse-checkout: |
+            .github/scripts/mips-serial-thin-command-cost
+            scripts/ci
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/llvm-project
@@ -52,6 +54,10 @@ jobs:
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
+      - if: runner.os == 'Windows'
+        name: Install the pinned host Clang for the MSVC standard library
+        shell: pwsh
+        run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
       - if: runner.os == 'macOS'
         run: brew install ninja
         env:
