@@ -210,6 +210,12 @@ endforeach()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopPackaging.cmake")
 
 if(BUILD_TESTING)
+  if(TARGET NeverDAgentTests)
+    add_test(NAME NeverDAgent.DesktopDiscovery
+      COMMAND NeverDAgentTests discoversInstalledDesktopProgramsFromTheCliDirectory)
+    set_tests_properties(NeverDAgent.DesktopDiscovery PROPERTIES LABELS "NeverDAgent"
+      ENVIRONMENT "NEVERD_TEST_QT_WORKBENCH=$<TARGET_FILE:neverd-qt>;NEVERD_TEST_QT_AGENT=$<TARGET_FILE:neverd-agent-qt>;NEVERD_TEST_AGENT_CLI=$<TARGET_FILE:neverd-agent>")
+  endif()
   option(NEVERD_GUI_CI_DIAGNOSTICS
     "Write file diagnostics for GitHub Actions GUI unit and controller test runners" OFF)
   set(_neverd_controller_test_log_args)
