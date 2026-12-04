@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-PRODUCT = "01ca3ae14b82cfcabfa6e53b843b9c9ec0a4c7d0"
+PRODUCT = "08703c6132a459f43e369a2bf21a52cddf82b36f"
 R25 = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
 R26 = "57b005c9e6d71aaa757007f17d2c079dae269838"
 PAIRS = ("r25-r25", "r25-r26", "r26-r26")
@@ -42,6 +42,7 @@ def build(args, q, profiles):
                 work = Path(tmp)
                 q.check(profile, source, update, args.neverd, work)
                 q.check_default_versions(profile, source, update, args.neverd, work)
+                q.check_export_write_pages(profile, source, update, args.neverd, work / "write-pages")
                 q.build_version_consumer(profile, source, args.sysroots, work)
                 shutil.copy2(work / "consumer", dest / "consumer")
                 shutil.copytree(work / "guest", dest / "guest")
