@@ -1,4 +1,4 @@
-name: Recover the Linux MIPS relink and replay all three native host products
+name: Execute all three authenticated native MIPS relink products
 
 on:
   workflow_dispatch:
@@ -8,361 +8,7 @@ permissions:
   actions: read
 
 jobs:
-  relink:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, sdk: neverd-llvm-linux-x86_64, sha256: 'b6effb3867abf27f68c682f6c89dee83cac955f79485fcc601c9a09df20e8054'}
-    runs-on: ${{ matrix.os }}
-    # Switching to r24 rebuilds Clang and LLVM users of DataLayout and Triple.
-    # Cold Linux and macOS jobs need more than 220 minutes through r13.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 220 || 300 }}
-    env:
-      SCCACHE_GHA_ENABLED: 'true'
-      LLVM_FORK_URL: https://github.com/NeverSight/llvm-project
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 257cffba4c2ad823a6d293c00ad66589cb41cc05
-          persist-credentials: false
-      - name: Check out the verified shared definition fixtures
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: NeverSight/NeverD
-          ref: 8854f067842e58533743095d91aeb0e61fd622f2
-          path: definition-qualification
-          sparse-checkout: .github/scripts/mips-defined-symbols
-          persist-credentials: false
-      - name: Fetch the exact previously qualified input sources
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: NeverSight/NeverD
-          ref: 77fbe754b827ed4db98bff1f19c1d40cf54c38db
-          path: retained-inputs
-          sparse-checkout: scripts
-          persist-credentials: false
-      - name: Verify retained inputs and the current CLI source
-        run: |
-          test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '257cffba4c2ad823a6d293c00ad66589cb41cc05'
-      - id: source
-        name: Identify the NeverSight LLVM fork revision
-        run: |
-          test "$(git rev-parse HEAD)" = "257cffba4c2ad823a6d293c00ad66589cb41cc05"
-          test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
-          echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: NeverSight/llvm-project
-          ref: ${{ steps.source.outputs.llvm }}
-          path: toolchain-src
-          sparse-checkout: |
-            cmake
-            clang
-            llvm
-            lld
-            libunwind
-            compiler-rt/lib/builtins
-            third-party
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.12'
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.16.0
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install --yes ninja-build clang-18 lld-18 g++-14 qemu-user
-      - if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: brew install ninja
-      - if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        with:
-          arch: x64
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/ci/Install-WindowsFixtureClang.ps1 -AddToPath
-      - if: runner.os == 'macOS'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          github-token: ${{ github.token }}
-          run-id: 47088712292
-          name: mips-source-tests-macOS
-          path: source-receipts
-      - if: runner.os == 'macOS'
-        name: Restore the qualification build of the fork tools
-        run: |
-          python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('source-receipts/mac-fork-tools.tar.gz').read_bytes()).hexdigest() == '6e2926a67525b7afbdfe33a48eb7c346de1035f51b750c900cf8e5cbe16b92ca'"
-          mkdir build-tools
-          tar -xzf source-receipts/mac-fork-tools.tar.gz -C build-tools
-      - if: runner.os != 'macOS'
-        name: Build the fork's MIPS frontend, code generator, assembler and linker
-        env:
-          CC: ${{ matrix.cc }}
-          CXX: ${{ matrix.cxx }}
-        run: |
-          test "$(git -C toolchain-src rev-parse HEAD)" = "57b005c9e6d71aaa757007f17d2c079dae269838"
-          git -C toolchain-src remote set-url origin "$LLVM_FORK_URL"
-          args=()
-          if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DLLVM_USE_LINKER=lld); fi
-          cmake -S toolchain-src/llvm -B build-tools -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            '-DLLVM_ENABLE_PROJECTS=clang;lld' -DLLVM_TARGETS_TO_BUILD=Mips \
-            -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_ASSERTIONS=ON \
-            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
-            -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF \
-            -DLLVM_PARALLEL_LINK_JOBS=1 "${args[@]}"
-          cmake --build build-tools --parallel 4 --target clang llc llvm-mc llvm-ar llvm-objdump llvm-readobj lld
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          github-token: ${{ github.token }}
-          run-id: 47088730230
-          name: ${{ matrix.sdk }}
-          path: candidate-sdk
-      - name: Build the native CLI with the authenticated r26 fork SDK
-        env:
-          CC: ${{ matrix.cc }}
-          CXX: ${{ matrix.cxx }}
-        run: |
-          git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
-          mirror=$(python -c 'from pathlib import Path; print(Path("candidate-sdk").resolve().as_uri())')
-          args=("-DNEVERD_LLVM_PREBUILT_BASE_URL=$mirror" -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r26
-                "-DNEVERD_LLVM_PREBUILT_SHA256=${{ matrix.sha256 }}")
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            args+=('-DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14')
-          fi
-          cmake -S . -B build-check -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            -DBUILD_TESTING=OFF -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_ENABLE_CPU_EMULATION=OFF \
-            -DNEVERD_ENABLE_WEB_ANALYSIS=OFF "${args[@]}"
-          python scripts/build.py build-check --config Release --parallel 4 --target neverd
-      - name: Relink and verify each ABI in both byte orders
-        run: |
-          suffix=
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          mkdir -p products
-          git rev-parse HEAD > products/neverd.txt
-          git -C toolchain-src rev-parse HEAD > products/llvm.txt
-          build-tools/bin/clang$suffix --version | tee products/clang.txt
-          build-tools/bin/ld.lld$suffix --version | tee products/linker.txt
-          grep -F "$LLVM_FORK_URL $(cat products/llvm.txt)" products/linker.txt
-          python - <<'PY'
-          from pathlib import Path
-          revision = Path("products/llvm.txt").read_text().strip()
-          assert revision in Path("products/clang.txt").read_text()
-          assert revision in Path("products/linker.txt").read_text()
-          cache = Path("build-check/CMakeCache.txt").read_text()
-          llvm_dir = next(row.split("=", 1)[1] for row in cache.splitlines() if row.startswith("LLVM_DIR:PATH="))
-          info = (Path(llvm_dir).parents[2] / "BUILDINFO.txt").read_text()
-          assert f"llvm_commit: {revision}" in info, info
-          Path("products/BUILDINFO.txt").write_text(info)
-          PY
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          github-token: ${{ github.token }}
-          run-id: 47184619923
-          name: mips-unwind-headers
-          path: unwind-inputs
-      - name: Relink interpreted ELFs and versioned TLS libraries in all four flag combinations
-        run: |
-          suffix=
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('unwind-inputs/mips-unwind-headers.tar.gz').read_bytes()).hexdigest() == '414b32ab0ff5e806009af8aab32fe5e2fe6a576f631fc5052beb43d0cb630aad'"
-          tar -xzf unwind-inputs/mips-unwind-headers.tar.gz -C unwind-inputs
-          build_dynamic() {
-            python retained-inputs/scripts/check_mips_relink_dynamic.py build --all-micromips \
-              --sysroots unwind-inputs --tools build-tools/bin --neverd "build-check/bin/neverd$suffix" "$@"
-          }
-          build_dynamic --root products/interpreted
-          build_dynamic --root products/interpreted-gc --gc-releases 2 6
-          build_dynamic --root products/interpreted-relocs --emit-relocs
-          build_dynamic --root products/interpreted-gc-relocs --gc-releases 2 6 --emit-relocs
-      - if: runner.os == 'macOS'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          github-token: ${{ github.token }}
-          run-id: 47014218214
-          name: mips-source-tests-macOS
-          path: r25-source
-      - name: Verify the original fork toolchain and relink its shared libraries twice
-        run: |
-          suffix=
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          python - <<'PY'
-          from pathlib import Path
-          import os
-          import shutil
-          import subprocess
-
-          def resources(clang):
-              return Path(subprocess.check_output([str(clang), "-print-resource-dir"], text=True).strip())
-
-          source = Path("build-tools/bin").resolve()
-          prefix = Path("current-tools").resolve()
-          target = prefix / "bin"
-          target.mkdir(parents=True)
-          suffix = ".exe" if os.name == "nt" else ""
-          for name in ("clang", "ld.lld"):
-              shutil.copy2(source / (name + suffix), target / (name + suffix))
-          driver = "clang" + suffix
-          original = resources(source / driver) / "include"
-          copied = resources(target / driver) / "include"
-          assert copied.is_relative_to(prefix) and copied != original, copied
-          shutil.copytree(original, copied)
-          assert (copied / "stddef.h").is_file()
-          PY
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            python -c "import hashlib, pathlib; assert hashlib.sha256(pathlib.Path('r25-source/mac-fork-tools.tar.gz').read_bytes()).hexdigest() == 'aa81a683db104394aa793ff094ab8efc78eb2b9a67d176c42ea0c43cd8a7497e'"
-            mkdir r25-tools
-            tar -xzf r25-source/mac-fork-tools.tar.gz -C r25-tools
-            old_tools=r25-tools/bin
-          else
-            git -C toolchain-src remote set-url origin "$LLVM_FORK_URL"
-            git -C toolchain-src fetch --depth 1 --no-tags origin a18ac53d7f062522d6667c2f6afc2236764e8c29
-            git -C toolchain-src checkout --detach a18ac53d7f062522d6667c2f6afc2236764e8c29
-            test "$(git -C toolchain-src rev-parse HEAD)" = a18ac53d7f062522d6667c2f6afc2236764e8c29
-            cmake -S toolchain-src/llvm -B build-tools
-            cmake --build build-tools --parallel 4 --target clang lld
-            old_tools=build-tools/bin
-          fi
-          "$old_tools/clang$suffix" --version | tee products/r25-clang.txt
-          "$old_tools/ld.lld$suffix" --version | tee products/r25-linker.txt
-          grep -F "$LLVM_FORK_URL a18ac53d7f062522d6667c2f6afc2236764e8c29" products/r25-clang.txt
-          grep -F "$LLVM_FORK_URL a18ac53d7f062522d6667c2f6afc2236764e8c29" products/r25-linker.txt
-          args=(--neverd "build-check/bin/neverd$suffix" --original-tools "$old_tools" --tools current-tools/bin)
-          root=products/from-r25
-          python retained-inputs/scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs \
-            --upgrade-isas classic micromips mips16 --root "$root-shared-relocs" "${args[@]}"
-          python retained-inputs/scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
-            --upgrade-isas classic micromips mips16 --root "$root-shared-gc-relocs" "${args[@]}"
-      - name: Check out the six-ABI versioned TLS runtime fixture
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: NeverSight/NeverD
-          ref: 70a97f39c8c85da9cea9c5b2b67ffd6291172abb
-          path: versioned-qualification
-          sparse-checkout: scripts
-          persist-credentials: false
-      - name: Check shared definitions under both source-backed relink layouts
-        run: |
-          suffix=
-          old_tools=build-tools/bin
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          if [[ "$RUNNER_OS" == macOS ]]; then old_tools=r25-tools/bin; fi
-          python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build \
-            --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
-            --sysroots unwind-inputs --root products/defined-library-symbols
-          python versioned-qualification/scripts/check_mips_relink_symbolic.py --neverd "build-check/bin/neverd$suffix" \
-            --original-tools "$old_tools" --tools current-tools/bin --execute-with-sysroots unwind-inputs
-          python definition-qualification/.github/scripts/mips-defined-symbols/verify.py build --binding-policies \
-            --old-tools "$old_tools" --new-tools current-tools/bin --neverd "build-check/bin/neverd$suffix" \
-            --sysroots unwind-inputs --root products/symbolic-policies
-      - name: Relink programs with external stdout and fflush initializers
-        run: |
-          python - <<'PY'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, "scripts")
-          from check_mips_relink_dynamic import build, dynamic_profiles
-          from check_mips_elf_relink import tools_in
-          old = Path("r25-tools/bin" if os.environ["RUNNER_OS"] == "macOS" else "build-tools/bin")
-          kits = {"r25": old, "r26": Path("current-tools/bin")}
-          cli = Path("build-check/bin", "neverd.exe" if os.name == "nt" else "neverd").resolve()
-          for label, path in kits.items():
-              for name, profile in dynamic_profiles([2]):
-                  if profile.isa != "classic":
-                      continue
-                  dest = Path("products/object-got", label, name).resolve()
-                  dest.mkdir(parents=True)
-                  build(profile, tools_in(path.resolve()), cli, dest, Path("unwind-inputs").resolve(), emit_relocs=True)
-          PY
-      - name: Check old and supporting replacement linkers with the MIPS16 DSO fixture
-        run: |
-          python - <<'PY'
-          import hashlib, json, os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'retained-inputs/scripts')
-          from check_mips_relink_dynamic import build, dynamic_profiles
-          from check_mips_elf_relink import tools_in
-          def checksum(p):
-              data = p.read_bytes()
-              if p.suffix == ".json":
-                  json.loads(data)
-                  data = data.replace(b"\r\n", b"\n")
-              return hashlib.sha256(data).hexdigest()
-          assert checksum(Path('retained-inputs/scripts/mips_relink_shared_library.py')) == 'aa5ae88c2de9caf3c2366a70c4155cd614f604b13c737846ffccdab7379c839a'
-          assert checksum(Path('scripts/mips_relink_shared_library.py')) == '1a84e7dd854c683fc1f21b2def034a8bef0a52f9989ed025393f874d65d6fc6d'
-          assert checksum(Path('scripts/fixtures/mips_relink/dynamic/reload.c')) == 'a3b4b855962ecf70dbcec39cebeb4a2bc8d70b22d41675b0f7807ba603c570ed'
-          expected = {'r25/gc/r2-o32-be-mips16': 'eee01cebff6b715f6e46865816500b877d57d797139525751baa71e3b02258b1', 'r25/gc/r2-o32-le-mips16': 'babe1b2e807dedef6df5cceb2653c96811cde2e5122ab4b74218a721d965f4ed', 'r25/keep/r2-o32-be-mips16': 'fe130612ae90a527b14c738cf5ef84cdb3d6f1d2f02d27b0c5a7101986f686e7', 'r25/keep/r2-o32-le-mips16': 'ff81b37e9045ae31568b941f75b5214330b9b27ce3fda881e376468989c5eb1c', 'r26/gc/r2-o32-be-mips16': 'd83db2c67ffb962fc7882abd3d8508aa7d59959c6b4a3573969e90727081280a', 'r26/gc/r2-o32-le-mips16': '7001cd04d7cabc5d45adaf7140eef4b59106472caef7e82d9ffad4a66ab8eb87', 'r26/keep/r2-o32-be-mips16': 'ebf67c19bab3b57fe1a4f93c09c0c6992a77d6c34dc1cf130f0f1c1374b5c09e', 'r26/keep/r2-o32-le-mips16': '958f9ccacfc69d81e9fed56cdf0e1741ce23949ecd06c4d8a70453966b8d5133'}
-          cli = Path('build-check/bin', 'neverd.exe' if os.name == 'nt' else 'neverd').resolve()
-          tools = tools_in(Path('current-tools/bin').resolve())
-          roots = Path('unwind-inputs').resolve()
-          observed = {}
-          for gc, flags in ((False, 'keep'), (True, 'gc')):
-              for tag, profile in dynamic_profiles([2]):
-                  if profile.isa != 'mips16':
-                      continue
-                  same = Path('products/compatible-original', flags, tag)
-                  same.mkdir(parents=True)
-                  build(profile, tools, cli, same.resolve(), roots, gc_sections=gc, emit_relocs=True, update_tools=tools)
-                  cross = Path('products/from-r25-shared-' + ('gc-' if gc else '') + 'relocs', tag)
-                  for kit, folder in (('r25',cross), ('r26',same)):
-                      files = {p.relative_to(folder).as_posix():checksum(p) for p in folder.rglob('*') if p.is_file()}
-                      assert len(files) == 31
-                      key = '/'.join((kit,flags,tag))
-                      canonical = json.dumps(files,sort_keys=True,separators=(',',':')).encode()
-                      actual = hashlib.sha256(canonical).hexdigest()
-                      assert actual == expected[key], (key,actual,expected[key])
-                      observed[key] = files
-          assert set(observed) == set(expected)
-          small = Path('original-linker-evidence'); small.mkdir()
-          (small/'files.json').write_text(json.dumps(observed,sort_keys=True))
-          expected_cohorts = {'interpreted': 'cdd4517028e25554994fe91fd675327cc39add0b7eb1e71c17da0204d4f2bfe0', 'interpreted-gc': '17b14233fbb575ee4ad4867af5f45cb1552c78c327bde1d7e10d19c3c101503a', 'interpreted-relocs': '59bc82790e5ddfe921be89d8a10c13b4209fc99c700230559e2253e7156d158f', 'interpreted-gc-relocs': '2616a807af55de65394ea1930f168f8b5e235a1d7bc069ca22cd3c7950f41219', 'from-r25-shared-relocs': '99b1d116ec8bec41cd82673bd819d1b131a43c5923effe563e4c32f28370370f', 'from-r25-shared-gc-relocs': 'c350f0725e75b8367124544eec43537d815bbc502f71b1bd4eb8e7a62d12e7a5'}
-          checked = {}
-          for name, target in expected_cohorts.items():
-              folder = Path("products", name)
-              files = {p.relative_to(folder).as_posix(): checksum(p) for p in folder.rglob("*") if p.is_file()}
-              result = hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-              assert result == target, (name, result, target)
-              checked[name] = files
-          (small/"all-cohorts.json").write_text(json.dumps(checked, sort_keys=True))
-          (small/'provenance.json').write_text(json.dumps(dict(product=Path('products/neverd.txt').read_text().strip(),llvm=Path('products/llvm.txt').read_text().strip(),qualifier=checksum(Path('retained-inputs/scripts/mips_relink_shared_library.py')),current_qualifier=checksum(Path('scripts/mips_relink_shared_library.py')),sdk=Path('products/BUILDINFO.txt').read_text(),r25=Path('products/r25-linker.txt').read_text(),r26=Path('products/linker.txt').read_text())))
-          PY
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: original-linker-${{ runner.os }}
-          path: original-linker-evidence
-          if-no-files-found: error
-      - name: Check every produced reload reader against independent fork links
-        run: |
-          python - <<'PY'
-          import hashlib, json
-          from pathlib import Path
-          expected = {'interpreted': '75c63519956ec704234fb2b8fc07f0e76eb85080ff8a916cb5ea3610a5905cb4', 'interpreted-gc': '75c63519956ec704234fb2b8fc07f0e76eb85080ff8a916cb5ea3610a5905cb4', 'interpreted-relocs': '75c63519956ec704234fb2b8fc07f0e76eb85080ff8a916cb5ea3610a5905cb4', 'interpreted-gc-relocs': '75c63519956ec704234fb2b8fc07f0e76eb85080ff8a916cb5ea3610a5905cb4', 'from-r25-shared-relocs': '4f865aa47811460ae7264baba26ff40a29111d4e8cebeb7d54310d8c40074269', 'from-r25-shared-gc-relocs': '4f865aa47811460ae7264baba26ff40a29111d4e8cebeb7d54310d8c40074269'}
-          observed = {}
-          for folder, checksum in expected.items():
-              paths = sorted(Path("products", folder).glob("*/library/reload-consumer"))
-              assert len(paths) == 26, folder
-              readers = {p.parents[1].name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
-              actual = hashlib.sha256(json.dumps(readers, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-              assert actual == checksum, (folder, readers)
-              observed[folder] = readers
-          Path("products/reload-readers.json").write_text(json.dumps(observed, indent=2) + "\n")
-          PY
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: relink-${{ runner.os }}
-          path: products
-          if-no-files-found: error
-
   execute:
-    needs: relink
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -389,17 +35,14 @@ jobs:
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
           test "$(git rev-parse HEAD)" = '257cffba4c2ad823a6d293c00ad66589cb41cc05'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: relink-*
-          path: products
-      - name: Restore the successful macOS and Windows outputs from the same product and fork revisions
+      - name: Restore the products of the three successful native jobs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           restore() {
             local name=$1 artifact=$2 expected=$3
+            test "$(gh api "repos/NeverSight/NeverD/actions/artifacts/$artifact" --jq .name)" = "$name"
             local archive="$RUNNER_TEMP/$name.zip"
             gh api "repos/NeverSight/NeverD/actions/artifacts/$artifact/zip" > "$archive"
             echo "$expected  $archive" | sha256sum --check --strict
@@ -407,8 +50,31 @@ jobs:
             unzip -q "$archive" -d "products/$name"
             rm -- "$archive"
           }
-          restore relink-macOS 15856838702 687724af25541306ef57eff775eb7be5019c463911bb641da01e678a11969a3f
-          restore relink-Windows 15859443880 3fdccd578dd7e106324a6e8cffc33e68997fac0668d0864a5bfefbed84a9cc11
+          python3 - <<'PY' > "$RUNNER_TEMP/mips-linux-product"
+          import json, subprocess
+          def api(path):
+              return json.loads(subprocess.check_output(["gh","api","repos/NeverSight/NeverD/"+path]))
+          run_id=47377580522
+          revision="04725c837e8787dd8fd3c46aa33f893e5b6b68b5"
+          run=api(f"actions/runs/{run_id}")
+          assert run["head_sha"]==revision and run["head_branch"]=="codex/mips-symbolic-linux-recovery"
+          job=api("actions/jobs/145196670141")
+          assert job["run_id"]==run_id and job["conclusion"]=="success" and "ubuntu-24.04" in job["name"]
+          entries=api(f"actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
+          value,=[a for a in entries if a["name"]=="relink-Linux"]
+          assert not value["expired"] and value["workflow_run"]["head_sha"]==revision and value["workflow_run"]["id"]==run_id
+          digest=value["digest"].removeprefix("sha256:")
+          assert len(digest)==64 and bytes.fromhex(digest)
+          print(value["id"],digest)
+          PY
+          read -r linux_id linux_sha < "$RUNNER_TEMP/mips-linux-product"
+          restore relink-Linux "$linux_id" "$linux_sha"
+          restore relink-macOS 15857081561 5803ef23914f5a8fbd159c64437d951961fa464fc3127a04fd7a4833f05c0ad8
+          restore relink-Windows 15862091565 e826facc9d74bfc30a55b6143dc55d66e841ac320391ccca8f911cb0262fa23b
+          for host in Linux macOS Windows; do
+            test "$(cat "products/relink-$host/neverd.txt")" = 257cffba4c2ad823a6d293c00ad66589cb41cc05
+            test "$(cat "products/relink-$host/llvm.txt")" = 57b005c9e6d71aaa757007f17d2c079dae269838
+          done
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           github-token: ${{ github.token }}
