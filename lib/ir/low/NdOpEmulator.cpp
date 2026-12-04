@@ -162,38 +162,6 @@ NdOpEmulator::ConfiguredMISA::operator()(unsigned CSR) const {
   return Fallback ? Fallback(CSR) : std::nullopt;
 }
 
-NdOpEmulator::MachineCSRReader &NdOpEmulator::counterCSRReader() {
-  if (auto *MISA = RISCVMachineCSRReader.target<ConfiguredMISA>())
-    return MISA->Fallback;
-  return RISCVMachineCSRReader;
-}
-
-void NdOpEmulator::replaceMachineCSRReader(MachineCSRReader Read,
-                                           MachineCSRAccess Access) {
-  forgetRISCVMISA();
-  CSRAccess = Access;
-  if (auto *Counters = RISCVMachineCSRReader.target<WritableCounters>())
-    Counters->Read = std::move(Read);
-  else
-    RISCVMachineCSRReader = std::move(Read);
-}
-
-void NdOpEmulator::setRISCVMachineCounterUpdater(MachineCounterUpdater Update) {
-  auto &Reader = counterCSRReader();
-  if (auto *Counters = Reader.target<WritableCounters>()) {
-    if (Update) {
-      Counters->Update = std::move(Update);
-    } else {
-      auto Prior = std::move(Counters->Read);
-      Reader.swap(Prior);
-    }
-  } else if (Update) {
-    MachineCSRReader Next = WritableCounters{{}, std::move(Update)};
-    Next.target<WritableCounters>()->Read.swap(Reader);
-    Reader.swap(Next);
-  }
-}
-
 void NdOpEmulator::setRISCVMISA(riscv::MISAValue Initial,
                                 MISALegalizer Legalize) {
   if (isRISCV32(Img.Arch))
@@ -780,6 +748,9 @@ NdOpEmulator::stepIntrinsic(const LowOp &Op, llvm::ArrayRef<LowOp> Following,
 #define NEVERD_RISCV_MACHINE_READ(Name, Value, Text)                           \
   case Intrinsic::Name:                                                        \
     return executeRISCVMachineCSR<Intrinsic::Name>(Op);
+#define NEVERD_RISCV_COUNTER_UPDATE(Name, ...)                                 \
+  case Intrinsic::Name:                                                        \
+    return executeMachineCounterUpdate(Op, Id);
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
     default:
       break;
@@ -805,8 +776,6 @@ bool NdOpEmulator::stepWithState(
       return executePowerPCFixedPoint(Op, *D, Following);
     if (riscv::isMISAUpdate(Id))
       return executeMISAUpdate(Op, Id);
-    if (riscv::isMachineCounterUpdate(Id))
-      return executeMachineCounterUpdate(Op, Id);
   }
   if (MIPSReservationGranule) {
     if (Op.NumInputs > std::size(Op.Inputs))
