@@ -33,6 +33,7 @@ def calc_update_deltas(profile):
 def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_relocs=False, update_tools=None):
     libdir, loader = glibc_loader(profile)
     interp = f"/{libdir}/{loader}"
+    include_dir = sysroots / profile.linux_sysroot / "include"
     runtime = directory / libdir
     runtime.mkdir(parents=True, exist_ok=True)
     compiler = [tools.clang, *c_target_flags(replace(profile, isa="classic")), "-c"]
@@ -55,11 +56,11 @@ def build(profile, tools, cli, directory, sysroots, *, gc_sections=False, emit_r
                              SOURCES / "library.c", SHARED, libdir, loader,
                              weight_compiler=function_compiler, isa=profile.isa,
                              gc_sections=gc_sections, emit_relocs=emit_relocs,
-                             include_dir=sysroots / profile.linux_sysroot / "include", update_tools=update_tools)
+                             include_dir=include_dir, update_tools=update_tools)
         if update_tools:
             return
         for source, target in (("app.c", "app.o"), ("library.c", "library.o")):
-            run([*compiler, SOURCES / source, "-o", target], cwd=work)
+            run([*compiler, "-isystem", include_dir, SOURCES / source, "-o", target], cwd=work)
         fitting, larger = calc_update_deltas(profile)
         run([*function_compiler, f"-DDELTA={fitting}", SOURCES / "calc.c", "-o", "updated.o"], cwd=work)
         if larger is not None:
