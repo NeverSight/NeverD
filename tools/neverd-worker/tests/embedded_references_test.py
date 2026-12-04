@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Embedded relocation evidence remains distinct under xref lookup and paging."""
+from collections import Counter
 from pathlib import Path
 import sys
 import tempfile
@@ -13,10 +14,25 @@ def ok(client, operation, payload):
     return response['payload']
 
 
+def check_outgoing(payload, source, expected):
+    rows = payload['items']
+    assert payload['complete'] and payload['next_offset'] is None, payload
+    assert payload['total'] == len(expected), payload
+    actual = Counter(
+        (int(row['from'], 16), int(row['to'], 16), row['type'],
+         row.get('provenance')) for row in rows
+    )
+    assert actual == Counter((source, *item) for item in expected), payload
+
+
 def run(server):
     base = int(BASE, 16)
     text = base + 0x3100
     source = base + 0x3010
+    # This is also the fixture's third ordinary read-only pointer slot.
+    ordinary = (base + 0x30, 'o', None)
+    prefix_edge = (text - 1, 'e', 'embedded_elf_relocation')
+    exact_edge = (text, 'e', 'embedded_elf_relocation')
     with tempfile.TemporaryDirectory(prefix='neverd-embedded-refs-') as directory:
         fixture = Path(directory) / 'embedded-refs.bin'
         fixture.write_bytes(b'independent contained-object reference fixture')
@@ -35,8 +51,7 @@ def run(server):
             exact = ok(client, 'xrefs', {'address': hex(text - 1)})['items']
             assert len(exact) == 1 and exact[0]['to'] == prefix['to'], exact
             outgoing = ok(client, 'xrefs', {'address': hex(source), 'direction': 'from'})
-            assert outgoing['total'] == 1 and len(outgoing['items']) == 1, outgoing
-            assert outgoing['items'][0]['to'] == prefix['to'], outgoing
+            check_outgoing(outgoing, source, [ordinary, prefix_edge])
             # Lookup of the visible text aliases the prefix; it never invents
             # a second source relocation or changes the true target.
             paged = []
@@ -69,8 +84,8 @@ def run(server):
             assert len(embedded) == 1, embedded
             assert int(embedded[0]['to'], 16) == text, embedded
             assert 'text_prefix_target' not in embedded[0], embedded
-            outgoing = ok(client, 'xrefs', {'address': hex(source), 'direction': 'from'})['items']
-            assert {int(r['to'], 16) for r in outgoing} == {text - 1, text}, outgoing
+            outgoing = ok(client, 'xrefs', {'address': hex(source), 'direction': 'from'})
+            check_outgoing(outgoing, source, [ordinary, prefix_edge, exact_edge])
     print('embedded refs: exact target, text-prefix alias, both directions and pages passed')
 
 
