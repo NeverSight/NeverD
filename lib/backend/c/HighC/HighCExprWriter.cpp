@@ -5696,8 +5696,13 @@ HighCWriter::typedArgumentText(const HighExpr &E, const TypeRef &Expected,
     unsigned Bytes = 0;
     if (DeferredPartialWidths.count(Name) && isPlainInteger(Expected) &&
         !isSourceBooleanType(Expected) && Expected->SourceName != "bool")
-      if (const auto Demand = deferredPrefixDemand(E, *Inner))
+      if (const auto Demand = deferredPrefixDemand(E, *Inner)) {
+        // A wider parameter must receive the converted expression. Passing
+        // its backing variable would expose bits removed by an inner cast.
+        if (Inner != &E && Demand < Expected->Size)
+          return exprStr(E);
         Bytes = std::min<unsigned>(Expected->Size, Demand);
+      }
     if (const auto Unknown =
             unknownVarUse(*Inner, Name, varName(Inner->Var), Bytes);
         !Unknown.empty())

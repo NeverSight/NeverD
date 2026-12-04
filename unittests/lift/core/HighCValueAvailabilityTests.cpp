@@ -162,6 +162,9 @@ TEST(HighCValueAvailability, PartialCopiesKeepJustTheBytesEachPathDefines) {
   auto Low =
       HighExpr::makeBinop(NdOp::SUBBYTES, Copy, HighExpr::makeConst(0, 4));
   Low->Type = NdType::makeInt(1, false);
+  auto Call = HighExpr::makeCall("take_word", 0x2000, {Low});
+  Call->Type = F.ReturnType;
+  Call->SourceCalleeType = NdType::makeFunc(F.ReturnType, {F.ReturnType});
   auto Next =
       HighExpr::makeBinop(NdOp::SUBBYTES, Copy, HighExpr::makeConst(1, 4));
   Next->Type = Low->Type;
@@ -184,6 +187,9 @@ TEST(HighCValueAvailability, PartialCopiesKeepJustTheBytesEachPathDefines) {
       condition(On(5), {assign(Word, ZeroLow, 0x102c)}),
       assign(Copy, Word, 0x1030),
       condition(HighExpr::makeBinop(NdOp::INT_EQUAL, Width,
+                                    HighExpr::makeConst(4, 1)),
+                {result(Call, 0x1033)}),
+      condition(HighExpr::makeBinop(NdOp::INT_EQUAL, Width,
                                     HighExpr::makeConst(3, 1)),
                 {assign(Truth, Copy, 0x1031), result(Truth, 0x1032)}),
       condition(HighExpr::makeBinop(NdOp::INT_EQUAL, Width,
@@ -196,8 +202,10 @@ TEST(HighCValueAvailability, PartialCopiesKeepJustTheBytesEachPathDefines) {
   const std::string Program =
       "static int faults;\n#define __builtin_trap() (++faults)\n" + Source +
       R"c(
+uint64_t take_word(uint64_t x) { return x; }
 int main(void) {
   if (observed(1, 1) != 0xa5 || observed(2, 1) != 0xb6 ||
+      observed(3, 4) != 0xa5 || observed(2, 4) != 0xb6 ||
       observed(2, 0) != 0x12b6 || observed(2, 2) != 0x12 ||
       observed(3, 1) != 0xa5 || observed(3, 2) != 0xc3 ||
       observed(4, 1) != 0 || observed(4, 3) != 1 || observed(5, 1) || faults) return 1;
@@ -208,7 +216,9 @@ int main(void) {
   observed(1, 2);
   if (faults != 3) return 4;
   observed(5, 3);
-  return faults != 4;
+  if (faults != 4) return 5;
+  observed(0, 4);
+  return faults != 5;
 }
 )c";
   for (const char *Level : {"-O0", "-O2"})
