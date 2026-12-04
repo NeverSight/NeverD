@@ -1037,7 +1037,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         const bool HandedBack =
             Op.Opcode == NdOp::LOAD && Address.K == StackValue::Range &&
             Address.Lo == Address.Hi &&
-            Address.Hi + static_cast<int64_t>(Op.Output.Size) <= 0 &&
+            Address.Hi <= -static_cast<int64_t>(Op.Output.Size) &&
             loadReadOnlyByReturn(Block, I);
         if (Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
             !HandedBack)
