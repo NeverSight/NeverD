@@ -46,8 +46,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cassert>
 #include <cstring>
 #include <map>
+#include <span>
 #include <utility>
 
 namespace neverd {
@@ -169,16 +171,17 @@ void NdOpEmulator::setRISCVMISA(riscv::MISAValue Initial,
     State->Legalize = std::move(Legalize);
     return;
   }
-  MachineCSRReader Next =
-      ConfiguredMISA{Initial, std::move(Legalize), {}, MachineIDsOnly};
+  MachineCSRReader Next = ConfiguredMISA{Initial, std::move(Legalize), {}};
   Next.target<ConfiguredMISA>()->Fallback.swap(RISCVMachineCSRReader);
   RISCVMachineCSRReader.swap(Next);
-  MachineIDsOnly = false;
+  if (CSRAccess == MachineCSRAccess::IDs)
+    CSRAccess = MachineCSRAccess::IDsAndMISA;
 }
 
 void NdOpEmulator::forgetRISCVMISA() {
   if (auto *State = RISCVMachineCSRReader.target<ConfiguredMISA>()) {
-    MachineIDsOnly = State->FallbackIDsOnly;
+    if (CSRAccess == MachineCSRAccess::IDsAndMISA)
+      CSRAccess = MachineCSRAccess::IDs;
     auto Prior = std::move(State->Fallback);
     RISCVMachineCSRReader.swap(Prior);
   }
@@ -327,7 +330,9 @@ bool NdOpEmulator::setX86EnqueueContext(uint8_t CurrentPrivilegeLevel,
 }
 
 uint64_t NdOpEmulator::readOperand(const NdVar &Op) const {
-  return findScalarOperand(Op).value_or(0);
+  uint64_t Value;
+  readScalarOperand(Op, Value);
+  return Value;
 }
 
 bool NdOpEmulator::availableOperandBytes(const NdVar &Operand, uint64_t Offset,
@@ -473,6 +478,26 @@ NdOpEmulator::writeOutputWithState(const NdVar &Output, uint64_t Value,
   }
 }
 
+namespace {
+
+// Update the bytes of an existing view and return its scalar mirror.
+template <size_t Extent>
+uint64_t updateWideRegisterView(std::vector<uint8_t> &Bytes,
+                                std::span<const uint8_t, Extent> Value,
+                                size_t Width) {
+  std::copy_n(Value.begin(), std::min(Width, Value.size()), Bytes.begin());
+  if (Value.size() < Width)
+    std::fill(Bytes.begin() + Value.size(), Bytes.begin() + Width, 0);
+  uint64_t Low = 0;
+  if constexpr (Extent != std::dynamic_extent && Extent >= sizeof(Low))
+    std::memcpy(&Low, Value.data(), sizeof(Low));
+  else
+    std::memcpy(&Low, Bytes.data(), std::min(Bytes.size(), sizeof(Low)));
+  return Low;
+}
+
+} // namespace
+
 void NdOpEmulator::writeOutputBytes(const NdVar &Output,
                                     llvm::ArrayRef<uint8_t> Value) {
   if (!Output.isReg() && !Output.isTemp())
@@ -485,18 +510,8 @@ void NdOpEmulator::writeOutputBytes(const NdVar &Output,
         (Existing->second.size() > Output.Size ||
          (Output.Size > sizeof(uint64_t) &&
           Existing->second.size() == Output.Size))) {
-      std::copy_n(Value.begin(), std::min<size_t>(Output.Size, Value.size()),
-                  Existing->second.begin());
-      if (Value.size() < Output.Size)
-        std::fill(Existing->second.begin() + Value.size(),
-                  Existing->second.begin() + Output.Size, 0);
-      uint64_t Low = 0;
-      // Wide register writes replace a full scalar word in the mirror.
-      if (Existing->second.size() >= sizeof(Low))
-        std::memcpy(&Low, Existing->second.data(), sizeof(Low));
-      else
-        std::memcpy(&Low, Existing->second.data(), Existing->second.size());
-      Registers[Output.Offset] = Low;
+      Registers[Output.Offset] = updateWideRegisterView(
+          Existing->second, std::span(Value.data(), Value.size()), Output.Size);
       return;
     }
     if (Output.Size <= sizeof(uint64_t)) {
@@ -1608,5 +1623,25 @@ void NdOpEmulator::collapseLoadRecords(std::vector<LoadRecord> &Records) {
   }
   Records = std::move(Collapsed);
 }
+
+template <size_t Extent>
+void NdOpEmulator::writeFullWidthOutput(
+    const NdVar &Output, std::span<const uint8_t, Extent> Value) {
+  static_assert(Extent != std::dynamic_extent && Extent > sizeof(uint64_t));
+  assert(Output.Size == Extent);
+  if (Output.isReg() && UnknownBits.empty()) {
+    auto Existing = WideRegisters.find(Output.Offset);
+    if (Existing != WideRegisters.end() && Existing->second.size() >= Extent) {
+      Registers[Output.Offset] =
+          updateWideRegisterView(Existing->second, Value, Extent);
+      return;
+    }
+  }
+  writeOutputBytes(Output, llvm::ArrayRef(Value.data(), Value.size()));
+}
+
+template void
+NdOpEmulator::writeFullWidthOutput(const NdVar &,
+                                   std::span<const uint8_t, ppc::VectorBytes>);
 
 } // namespace neverd

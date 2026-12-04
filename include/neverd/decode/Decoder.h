@@ -380,7 +380,10 @@ private:
   bool advanceAArch64DecodeGeneration();
   static uint64_t nextAArch64DecodeIdentity();
 
-  bool decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr);
+  template <bool X64Lift>
+  int decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
+                        DecodedInsn &Out);
+  bool decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr, Arch A);
   bool decodeMIPSProfile(const uint8_t *Bytes, size_t Len, va_t Addr);
   int decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                     DecodedInsn &Out);

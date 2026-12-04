@@ -1,10 +1,10 @@
-//===- RISCVCSR.def - Native CSR reads and machine information ------------===//
+//===- RISCVCSR.def - Machine CSR selectors and access forms --------------===//
 //
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Native CSR read spellings and machine information registers.
+/// Machine CSR selectors, widths and native access spellings.
 //===----------------------------------------------------------------------===//
 
 #ifdef NEVERD_RISCV_MACHINE_READ
@@ -18,18 +18,22 @@ NEVERD_RISCV_MACHINE_READ(RISCVMachineCSRRead, 18063,
 #if defined(NEVERD_RISCV_MISA_REGISTER) || defined(NEVERD_RISCV_MACHINE_CSR)
 #ifndef NEVERD_RISCV_MISA_REGISTER
 #define NEVERD_RISCV_MISA_REGISTER(Value, Name)                                \
-  NEVERD_RISCV_MACHINE_CSR(Value, Name, false, RISCVMachineCSRRead)
+  NEVERD_RISCV_MACHINE_CSR(Value, Name, XLen, RISCVMachineCSRRead)
 #endif
 NEVERD_RISCV_MISA_REGISTER(0x301, misa)
 #undef NEVERD_RISCV_MISA_REGISTER
 #endif
 
 #ifdef NEVERD_RISCV_MACHINE_CSR
-NEVERD_RISCV_MACHINE_CSR(0xf11, mvendorid, true, RISCVMachineIDRead)
-NEVERD_RISCV_MACHINE_CSR(0xf12, marchid, false, RISCVMachineIDRead)
-NEVERD_RISCV_MACHINE_CSR(0xf13, mimpid, false, RISCVMachineIDRead)
-NEVERD_RISCV_MACHINE_CSR(0xf14, mhartid, false, RISCVMachineIDRead)
-NEVERD_RISCV_MACHINE_CSR(0xf15, mconfigptr, false, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xb00, mcycle, XLen, RISCVMachineCSRRead)
+NEVERD_RISCV_MACHINE_CSR(0xb02, minstret, XLen, RISCVMachineCSRRead)
+NEVERD_RISCV_MACHINE_CSR(0xb80, mcycleh, RV32Only, RISCVMachineCSRRead)
+NEVERD_RISCV_MACHINE_CSR(0xb82, minstreth, RV32Only, RISCVMachineCSRRead)
+NEVERD_RISCV_MACHINE_CSR(0xf11, mvendorid, Word, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xf12, marchid, XLen, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xf13, mimpid, XLen, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xf14, mhartid, XLen, RISCVMachineIDRead)
+NEVERD_RISCV_MACHINE_CSR(0xf15, mconfigptr, XLen, RISCVMachineIDRead)
 #undef NEVERD_RISCV_MACHINE_CSR
 #endif
 

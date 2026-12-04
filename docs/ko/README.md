@@ -25,7 +25,7 @@
 | [ASAR 추출 프로필 (영문)](../web-asar-profile.md) | 내부·외부 파일 캡처 연결, 무결성 상태, 멤버 소비자 및 네이티브 Unicode 의존성 |
 | [Electron 증거 프로필 (영문)](../web-electron-profile.md) | 캡처한 진입 경로, 매니페스트·소스 범위, 창·브리지 증거 및 IPC 채널 후보 |
 | [HTML 소스 프로필 (영문)](../web-html-profile.md) | 유한 범위의 C++ 스크립트 목록, 캡처한 로컬 참조 및 원본 인라인 소스 앵커 |
-| [MIPS 분석(영문)](../mips.md) | MIPS32/64 ELF 프로필, 지연 슬롯, 정수 ABI, 검증 및 TP-Link 펌웨어 예제 |
+| [MIPS 분석](mips.md) | MIPS32/64 ELF 프로필, 지연 슬롯, 정수 ABI, 검증 및 TP-Link 펌웨어 예제 |
 | [테스트](testing.md) | 테스트 스위트, 생성 fixture, Unicorn 왕복, 증분 명령 |
 | [데스크톱 워크벤치 (영문)](../gui.md) | 고전적인 디스어셈블러 레이아웃, 별도 작업 프로세스, 프로젝트 데이터베이스, 현지화와 MCP 연결 |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | 프로젝트 대화, 모델 프로토콜, 위임 분석, 이동 가능한 메모리 및 GUI 채팅 플러그인 |

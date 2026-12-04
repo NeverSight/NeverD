@@ -1,3 +1,5 @@
+**Languages**: [English](mips.md) | [简体中文](zh-CN/mips.md) | [繁體中文](zh-TW/mips.md) | [日本語](ja/mips.md) | [한국어](ko/mips.md) | [Français](fr/mips.md) | [Deutsch](de/mips.md) | [Español](es/mips.md) | [Italiano](it/mips.md) | [Русский](ru/mips.md) | [العربية](ar/mips.md)
+
 # MIPS analysis
 
 The experimental MIPS analysis path targets linked ELF programs with classic
