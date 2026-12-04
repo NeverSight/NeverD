@@ -168,11 +168,11 @@ def execute(folder):
     for host in ("macOS", "Linux", "Windows"):
         root = folder / ("retained-" + host)
         proof = read(root / "measurement.json")
-        controller = os.environ["GITHUB_SHA"]
-        if host != "Windows":
-            controller = os.environ.get("UNIX_MEASUREMENT_CONTROLLER", controller)
+        producer = "WINDOWS_MEASUREMENT_CONTROLLER" if host == "Windows" else "UNIX_MEASUREMENT_CONTROLLER"
+        controller = os.environ.get(producer, os.environ["GITHUB_SHA"])
         assert proof["controller"] == controller and proof["commands"] == 3456
         assert digest(root / "timings.json") == proof["timings"]
+        assert digest(root / "startup.json") == proof["startup"]
         cases = {}
         for ref in sorted(root.glob("*/*/*/hashes.json")):
             cell, target, kind = ref.parent.relative_to(root).parts

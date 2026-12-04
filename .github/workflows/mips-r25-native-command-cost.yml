@@ -1,7 +1,7 @@
-name: Measure MIPS updates on Windows and run each host's linked executables
+name: Execute MIPS ELF files from the original native performance runs
 on:
   push:
-    branches: [codex/mips-windows-release-bindings]
+    branches: [codex/mips-measured-elf-replay]
     paths:
       - .github/scripts/mips-r25-command-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
@@ -9,49 +9,11 @@ permissions:
   contents: read
   actions: read
 jobs:
-  windows-staging:
-    name: Compare staging (${{ matrix.os }}, ${{ matrix.study }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-        study: [isolate, release]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 165
-    env:
-      BALANCED_REPLICA: ${{ matrix.os }}-${{ matrix.study }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts/mips-r25-command-cost
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: tools-stage-${{ runner.os }}
-          github-token: ${{ github.token }}
-          run-id: 47252993494
-      - name: Verify the Windows release kit used in both studies
-        shell: pwsh
-        run: |
-          if ((Get-FileHash -Algorithm SHA256 native-tools.tar.gz).Hash -ne '75c2068c028860c3dae9fc5b6ec441a78f1296ce435723216f43aaa91f196cce') {
-            throw 'Unexpected Windows tool archive'
-          }
-      - name: Compare CPU, wall time and independent link outputs
-        shell: bash
-        run: python -B .github/scripts/mips-r25-command-cost/selected_staging.py --measure ${{ matrix.study }}
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: stage-${{ runner.os }}-${{ matrix.study }}
-          path: results/
-          if-no-files-found: error
   execute-staging:
-    name: Execute the actual ELF files from every release consumer
-    needs: windows-staging
+    name: Run archive staging ELF files from all three hosts
     runs-on: ubuntu-24.04
     env:
+      WINDOWS_MEASUREMENT_CONTROLLER: '1810b054e8348ad420f40c4a3f4a8a278848df59'
       UNIX_MEASUREMENT_CONTROLLER: 'ed2e1442a270fd263b64f57061aef6847ab06c5c'
     timeout-minutes: 30
     steps:
@@ -63,20 +25,40 @@ jobs:
             scripts
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: 'stage-Linux-*'
-          path: artifacts
+          name: stage-Linux-isolate
+          path: artifacts/stage-Linux-isolate
           github-token: ${{ github.token }}
           run-id: 47252993494
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: 'stage-macOS-*'
-          path: artifacts
+          name: stage-Linux-release
+          path: artifacts/stage-Linux-release
           github-token: ${{ github.token }}
           run-id: 47252993494
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: 'stage-Windows-*'
-          path: artifacts
+          name: stage-macOS-isolate
+          path: artifacts/stage-macOS-isolate
+          github-token: ${{ github.token }}
+          run-id: 47252993494
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: stage-macOS-release
+          path: artifacts/stage-macOS-release
+          github-token: ${{ github.token }}
+          run-id: 47252993494
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: stage-Windows-isolate
+          path: artifacts/stage-Windows-isolate
+          github-token: ${{ github.token }}
+          run-id: 47288793207
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: stage-Windows-release
+          path: artifacts/stage-Windows-release
+          github-token: ${{ github.token }}
+          run-id: 47288793207
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y qemu-user python3-pyelftools
@@ -86,48 +68,11 @@ jobs:
           name: selected-object-runtime
           path: artifacts/execution.json
           if-no-files-found: error
-  windows-retained:
-    name: Compare both producer ages (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 165
-    env:
-      BALANCED_REPLICA: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts/mips-r25-command-cost
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: tools-stage-${{ runner.os }}
-          github-token: ${{ github.token }}
-          run-id: 47252993494
-      - name: Verify the Windows release kit used in both studies
-        shell: pwsh
-        run: |
-          if ((Get-FileHash -Algorithm SHA256 native-tools.tar.gz).Hash -ne '75c2068c028860c3dae9fc5b6ec441a78f1296ce435723216f43aaa91f196cce') {
-            throw 'Unexpected Windows tool archive'
-          }
-      - name: Compare CPU, wall time and independent link outputs
-        shell: bash
-        run: python -B .github/scripts/mips-r25-command-cost/retained_age.py
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: retained-${{ runner.os }}
-          path: results/
-          if-no-files-found: error
   execute-retained:
-    name: Execute the actual ELF files from every release consumer
-    needs: windows-retained
+    name: Run retained producer ELF files from all three hosts
     runs-on: ubuntu-24.04
     env:
+      WINDOWS_MEASUREMENT_CONTROLLER: '1810b054e8348ad420f40c4a3f4a8a278848df59'
       UNIX_MEASUREMENT_CONTROLLER: '7058d24c3b4f8e6d612d6fdce0b4b745cd8df47f'
     timeout-minutes: 30
     steps:
@@ -139,20 +84,22 @@ jobs:
             scripts
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: 'retained-Linux'
-          path: artifacts
+          name: retained-Linux
+          path: artifacts/retained-Linux
           github-token: ${{ github.token }}
           run-id: 47276358840
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: 'retained-macOS'
-          path: artifacts
+          name: retained-macOS
+          path: artifacts/retained-macOS
           github-token: ${{ github.token }}
           run-id: 47276358840
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: 'retained-Windows'
-          path: artifacts
+          name: retained-Windows
+          path: artifacts/retained-Windows
+          github-token: ${{ github.token }}
+          run-id: 47288793207
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y qemu-user python3-pyelftools
