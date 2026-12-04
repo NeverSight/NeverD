@@ -24,7 +24,7 @@ SHA = {
     "r26": "5705a0a551ef26c114e26db16a96353a21e3a793497706eb9797fe58d5c5d35a",
 }
 REVS = {"r25": "a18ac53d7f062522d6667c2f6afc2236764e8c29", "r26": "57b005c9e6d71aaa757007f17d2c079dae269838"}
-CLIENTS = {"base": "eb07df92f3a1d38197cb3c25961d7f44a2d66bcd", "current": "baecddd5636a93495877f9dd58c32b21ec09cf81"}
+CLIENTS = {"base": "baecddd5636a93495877f9dd58c32b21ec09cf81", "current": "0bc2b670fb45273d8f4b1e75c2451f46bdd5918a"}
 MODES = ("section", "inplace")
 OUT = ROOT / "results"
 

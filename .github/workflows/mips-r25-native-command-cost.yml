@@ -1,7 +1,7 @@
-name: Measure the MIPS object initializer change on two native Release clients
+name: Measure the MIPS function initializer change on two native Release clients
 on:
   push:
-    branches: [codex/mips-initializer-client-cost]
+    branches: [codex/mips-secondary-functions-cost]
     paths:
       - .github/scripts/mips-object-got-cost/**
       - .github/workflows/mips-r25-native-command-cost.yml
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NeverSight/NeverD
-          ref: eb07df92f3a1d38197cb3c25961d7f44a2d66bcd
+          ref: baecddd5636a93495877f9dd58c32b21ec09cf81
           path: product
           persist-credentials: false
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -59,13 +59,13 @@ jobs:
         working-directory: product
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = eb07df92f3a1d38197cb3c25961d7f44a2d66bcd
-          git fetch --no-tags --depth=2 origin baecddd5636a93495877f9dd58c32b21ec09cf81
-          test "$(git rev-parse baecddd5636a93495877f9dd58c32b21ec09cf81^)" = "$(git rev-parse HEAD)"
-          test "$(git diff --numstat HEAD baecddd5636a93495877f9dd58c32b21ec09cf81 | wc -l)" -eq 6
+          test "$(git rev-parse HEAD)" = baecddd5636a93495877f9dd58c32b21ec09cf81
+          git fetch --no-tags --depth=2 origin 0bc2b670fb45273d8f4b1e75c2451f46bdd5918a
+          test "$(git rev-parse 0bc2b670fb45273d8f4b1e75c2451f46bdd5918a^)" = "$(git rev-parse HEAD)"
+          test "$(git diff --numstat HEAD 0bc2b670fb45273d8f4b1e75c2451f46bdd5918a | wc -l)" -eq 7
           git submodule update --init --depth 1 third_party/capstone signatures third_party/unicorn
           for variant in base current; do
-            if [[ "$variant" = current ]]; then git checkout --detach baecddd5636a93495877f9dd58c32b21ec09cf81; fi
+            if [[ "$variant" = current ]]; then git checkout --detach 0bc2b670fb45273d8f4b1e75c2451f46bdd5918a; fi
             test "$(git rev-parse HEAD:third_party/llvm-project)" = a18ac53d7f062522d6667c2f6afc2236764e8c29
             cmake -S . -B build-check -GNinja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
               -DNEVERD_LLVM_PREBUILT=ON -DNEVERD_LLVM_PREBUILT_TAG=neverd-llvm-v23.0.0-r25 \
@@ -88,7 +88,7 @@ jobs:
         run: /usr/bin/python3 -B .github/scripts/mips-object-got-cost/measure.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: paired-mips-initializer-release-results
+          name: paired-mips-secondary-functions-release-results
           path: |
             results
             clients/*/revision
