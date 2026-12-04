@@ -20,9 +20,9 @@ Las guías en inglés se encuentran directamente en `docs/`. Las traducciones se
 | [Parches de código fuente y objetos nativos](source-patching.md) | Compiladores, objetos nativos, enlaces, excepciones, transacciones y perfiles verificados |
 | [Análisis de seguridad de modelos sin conexión](model-scan.md) | GGUF, fragmentos de Safetensors, plantillas adjuntas, estructura ONNX y referencias locales |
 | [Análisis web sin conexión (inglés)](../web-analysis.md) | Inspección C++ de artefactos, fuentes, enlaces y mapas, política de metadatos, SDK y validación actual |
-| [Reescrituras primitivas de JavaScript (inglés)](../web-source-rewrite-profile.md) | Pasadas explícitas, comprobaciones de sustitución local, inversa exacta y exportación local vinculada al comprobante |
+| [Reescrituras primitivas de JavaScript](web-source-rewrite-profile.md) | Pasadas explícitas, comprobaciones de sustitución local, inversa exacta y exportación local vinculada al comprobante |
 | [Perfil de Bun autónomo (inglés)](../web-bun-profile.md) | Extracción delimitada de ELF, Mach-O de una arquitectura y PE para x64/ARM64, rangos originales y procedencia de muestras fijadas |
-| [Perfil de extracción ASAR (inglés)](../web-asar-profile.md) | Asociación de capturas internas y externas, estados de integridad, consumidores de miembros y dependencia Unicode nativa |
+| [Perfil de extracción ASAR](web-asar-profile.md) | Asociación de capturas internas y externas, estados de integridad, consumidores de miembros y dependencia Unicode nativa |
 | [Perfil de evidencia Electron (inglés)](../web-electron-profile.md) | Rutas de entrada capturadas, alcance de manifiestos y fuentes, evidencia de ventanas y puentes, canales IPC candidatos |
 | [Perfil de fuentes HTML (inglés)](../web-html-profile.md) | Inventario acotado de scripts en C++, referencias locales capturadas y anclas originales de fuentes en línea |
 | [Análisis MIPS](mips.md) | Perfiles ELF MIPS32/64, ranuras de retardo, ABI entero, validación y ejemplo de firmware TP-Link |

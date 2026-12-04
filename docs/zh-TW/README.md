@@ -20,9 +20,9 @@
 | [原始碼與原生物件 patch](source-patching.md) | 編譯器選擇、原生物件、位址繫結、例外、發佈交易與已驗證設定 |
 | [離線模型安全掃描](model-scan.md) | GGUF、分片 Safetensors、配套範本、ONNX 結構與本機基準比對 |
 | [離線 Web 分析（英文）](../web-analysis.md) | C++ 製品、原始碼、繫結與映射檢查，中繼資料策略、SDK 與目前驗證範圍 |
-| [JavaScript 基礎重寫（英文）](../web-source-rewrite-profile.md) | 明確處理步驟、局部替換檢查、精確逆轉換與受驗證憑據約束的本機匯出 |
+| [JavaScript 基礎重寫](web-source-rewrite-profile.md) | 明確處理步驟、局部替換檢查、精確逆轉換與受驗證憑據約束的本機匯出 |
 | [Bun 獨立程式設定（英文）](../web-bun-profile.md) | 限定範圍的 x64/ARM64 ELF、單架構 Mach-O 與 PE 擷取、原始範圍及固定測試樣本的來源 |
-| [ASAR 擷取設定（英文）](../web-asar-profile.md) | 封裝內外擷取關聯、完整性狀態、成員使用者及原生 Unicode 相依項 |
+| [ASAR 擷取設定](web-asar-profile.md) | 封裝內外擷取關聯、完整性狀態、成員使用者及原生 Unicode 相依項 |
 | [Electron 證據設定（英文）](../web-electron-profile.md) | 擷取的進入路徑、清單與原始碼範圍、視窗和橋接證據及 IPC 通道候選 |
 | [HTML 原始碼設定（英文）](../web-html-profile.md) | 有界 C++ 指令碼清單、擷取的本機參照與原始行內原始碼錨點 |
 | [MIPS 分析](mips.md) | MIPS32/64 ELF 設定、延遲槽、整數 ABI、驗證與 TP-Link 韌體範例 |

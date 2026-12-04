@@ -1,3 +1,5 @@
+**Languages**: [English](web-asar-profile.md) | [简体中文](zh-CN/web-asar-profile.md) | [繁體中文](zh-TW/web-asar-profile.md) | [日本語](ja/web-asar-profile.md) | [한국어](ko/web-asar-profile.md) | [Français](fr/web-asar-profile.md) | [Deutsch](de/web-asar-profile.md) | [Español](es/web-asar-profile.md) | [Italiano](it/web-asar-profile.md) | [Русский](ru/web-asar-profile.md) | [العربية](ar/web-asar-profile.md)
+
 # ASAR extraction profile
 
 `asar-pickle-json-v1` is an offline, in-process C++ reader of explicitly

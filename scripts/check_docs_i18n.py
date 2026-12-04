@@ -67,7 +67,7 @@ CONDENSED_GUIDE_STEMS = (
     "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
     "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
     "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
-    "library-recognition",
+    "library-recognition", "web-source-rewrite-profile", "web-asar-profile",
 )
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
@@ -750,6 +750,8 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "tools-layer": ("README.md",),
     "analysis-sections": ("README.md",),
     "library-recognition": ("README.md",),
+    "web-source-rewrite-profile": ("README.md",),
+    "web-asar-profile": ("README.md",),
 }
 CONDENSED_GUIDE_CODE_TOKENS = {
     "mips": (
@@ -921,6 +923,20 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "NeverDLibraryRecognitionTests", "NeverDSessionCAPITests",
         "neverd funcs input.exe --auto --sig-base signatures --json",
         "--sig-file signatures/features/rules/msvc-14.44.35207-x64-release-stl.json",
+    ),
+    "web-source-rewrite-profile": (
+        "javascript-primitive-rewrite-v1", "source_rewrite_analyze", "source_rewrite_records",
+        "source_rewrite_export", "export_receipt",
+        "neverd web rewrite <root> <source-type> <pass> [artifact-index]",
+        "neverd web bun-rewrite-export <binary> <module-index> <source-type> <pass> <preview-receipt> <output-dir>",
+        "original.js", "candidate.js", "receipt.json",
+    ),
+    "web-asar-profile": (
+        "asar-pickle-json-v1", "icu-77.1-nfc-casefold-portable-v1", "8 + headerSize",
+        "verified_bytes", "extraction_status:partial", "neverd_web_asar_extract_json",
+        "neverd_web_asar_records_json", "web_asar_extract", "web_asar_records",
+        "NEVERD_ENABLE_WEB_ASAR=ON", "neverd web asar ./app.asar",
+        "neverd web asar-native ./app.asar 0 - 2",
     ),
 }
 ENGLISH_DOCS = (
