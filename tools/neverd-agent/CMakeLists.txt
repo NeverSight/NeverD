@@ -48,6 +48,11 @@ qt_add_executable(neverd-agent AgentCli.cpp bridge/AgentWorkbench.cpp
   bridge/AgentWorkspace.cpp)
 target_link_libraries(neverd-agent PRIVATE neverd-agent-objects)
 set_target_properties(neverd-agent PROPERTIES WIN32_EXECUTABLE FALSE MACOSX_BUNDLE FALSE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  # QtConcurrent::run uses QtCore at runtime. An unused framework linked only
+  # by the external CLI is outside macdeployqt's bundle signing traversal.
+  target_link_options(neverd-agent PRIVATE "LINKER:-dead_strip_dylibs")
+endif()
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   # A CLI-only install uses the Qt kit selected at configure time.
   set_property(TARGET neverd-agent PROPERTY INSTALL_RPATH_USE_LINK_PATH TRUE)

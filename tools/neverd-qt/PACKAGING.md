@@ -155,7 +155,13 @@ command-line programs and helpers in `bin/`. The workbench target is
 
 A joint CMake install with Agent enabled places `NeverD Agent.app` and
 `NeverD.app` under the same prefix, with helpers in `bin` and the chat
-plugin inside the workbench bundle. The helper below produces the separate
+plugin inside the workbench bundle. The public `bin/neverd-agent` loads Qt
+from `NeverD Agent.app/Contents/Frameworks`. Move the bundles and `bin/`
+together when relocating the installation. From the new prefix, run
+`bin/neverd-agent --help` and `codesign --verify --deep --strict "NeverD Agent.app"`
+to check the CLI and its bundled runtime.
+
+The helper below produces the separate
 `NeverD.app` bundle. For an Agent-enabled build it includes the chat plugin and
 Agent CLI in the bundle. Place the separately deployed `NeverD Agent.app`
 beside `NeverD.app` to open model settings from the chat panel. Each application
