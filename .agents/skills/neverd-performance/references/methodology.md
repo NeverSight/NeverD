@@ -276,6 +276,38 @@ compute-bound change, so the suffix check stayed. Revisit the choice if a
 supported input produces incorrect IR or a new comparison shows a repeatable
 gain. [Release comparison](https://github.com/NeverSight/NeverD/pull/2603)
 
+### Timing a command that reads files and launches a linker
+
+Measure elapsed time and CPU for the full process tree. Keep semantic checks
+outside the timed interval and verify every output against an independent
+link. Alternate the order, rotate the executable paths and include both
+small objects and archives with realistic member counts.
+
+For an LLVM fork upgrade, record the linker, CLI and the SDK library the
+host loader actually selected. The stock Linux r25 and r26 CLI executables
+had identical bytes and loaded different `libneverd.so` builds. Compare an
+update of retained objects with an update built entirely by the new fork.
+Keep CPU and elapsed results for each input size and placement. A faster
+large archive can hide a regression on small inputs.
+[Linux release comparison](https://github.com/NeverSight/NeverD/actions/runs/47171334217/job/144485206879).
+
+Two Linux runs using the same executable and library hashes found opposite
+CPU changes on small retained archives in both modes. When repeating a
+process benchmark, give each release the same number of timed and warmup
+starts. Rotate separate installations, include a same-release control, and
+measure CLI and linker startup independently. Report the intervals for each
+runner so a change in sign remains visible.
+[Independent Linux run](https://github.com/NeverSight/NeverD/actions/runs/47189145095/job/144549442056).
+
+On macOS, mapping the private MIPS relink inputs saved about 2 ms of CPU
+per update with 4.9–6.7 MB glibc archives. Elapsed time increased by 6.3 ms
+in `section` and 5.3 ms in `inplace`. A sized eager read reduced elapsed
+time by 3.2 and 3.1 ms in the same workloads. On small inputs, both
+variants' intervals included zero. Keep the host, input size, read strategy
+and both timing intervals with the decision. Test other supported hosts
+before adopting a change to shared file-reading code.
+[Archive inputs and paired results](../../../../docs/evidence/mips-r25-static-archive-upgrade.json).
+
 ### Comparing definition-file layouts
 
 Compile the same translation unit twice at the same path with its Release

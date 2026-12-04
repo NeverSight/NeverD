@@ -1,0 +1,269 @@
+{
+  "suite": "Interpreted MIPS ELF relinks with the original objects and link layouts",
+  "toolchain": {
+    "original": "a18ac53d7f062522d6667c2f6afc2236764e8c29",
+    "candidate": "57b005c9e6d71aaa757007f17d2c079dae269838",
+    "clang_sha256": "bfd52dacff40affa560d830a5ede66609bbfbde2c58cd2132660377954f42280",
+    "lld_sha256": "f058db52c1494a2491501c41061c589f3df84f03e0805ed1388f0b1546bcacd7",
+    "neverd_revision": "3d8b0efb91897ec916f716fc30c46d49f570991f",
+    "neverd_sha256": "ceac5022de8e03bcfccb20d8198a4ac84e9317ca5108d4c6fde3f216a523c3b4",
+    "libneverd_sha256": "2b29190ee61384cba3b15885aa4594705bea439c066414db437c1aee831b938c"
+  },
+  "fixture": {
+    "qualifier": "scripts/check_mips_relink_dynamic.py",
+    "qualifier_sha256": {
+      "check_mips_relink_dynamic.py": "5e8b84cea02a45c78a490dc5c21f1c2d9752418b46ab40b7f7b04fea29f1f0f9",
+      "mips_relink_shared_library.py": "fe65d975dd9c9696d4cd3b389776317fad34fd7c5fb9cff2613f758628ff8956",
+      "check_mips_elf_relink.py": "23934226bbc1821ef55bf7c769ea9fddf3dc9d283714d31d6c4bcfd4db0e5371"
+    },
+    "modes": [
+      "section",
+      "inplace"
+    ],
+    "target_page_bytes": [
+      4096,
+      8192,
+      16384,
+      32768,
+      65536
+    ],
+    "profiles": 16,
+    "successful_cli_updates": 490,
+    "expected_cli_refusals": 82,
+    "matched_archive_sha256": "f941507ff28a076384c8b8ed7ded8079184d2d59388e3959e670c5d25f2ba7f5",
+    "retained_r25_archive_sha256": "6b472237fcdcb5e3a92865f6c5817cf1b5117981670f6f4a61baf08afec3266d"
+  },
+  "linux": {
+    "version": "6.1.128",
+    "source_sha256": "874d67d3181570e69ac6b33853f0448f05fc90d4cf3e4baaadc4a9cede7c50f3",
+    "boots": 26,
+    "processes": 1680,
+    "checks": "Target AT_PAGESZ, exit or signal, exact stdout and stderr",
+    "per_page": {
+      "4096": [
+        {
+          "profile": "classic-r2/be",
+          "cpu": "MIPS64R2-generic",
+          "processes": 84,
+          "kernel": "5f72a7ba0ab53e8e3667eba456f90ac29de8fd8920937008264ec3f6899e8c15",
+          "serial": "dbffdcafff3936aa9edaf44c8c71ba7c0730f1d7a24d5773d9e7c797b9865680",
+          "observations": "21adf7e7cad2ab3f475b7c131de23ab773b4730017822ef5caf379e0ff0bef36"
+        },
+        {
+          "profile": "classic-r2/le",
+          "cpu": "MIPS64R2-generic",
+          "processes": 84,
+          "kernel": "98413412a2a9476ad2645b49b3ea79bc906c32d066f488fb0196c923a33d4b4c",
+          "serial": "52043acd5e39a1c7f8ba7e75b47250e989fa918a594b93fd1f0d1c50b35cb6c4",
+          "observations": "f354e354d24fd18b2f24ed97b86ddb3a4ac3af5a5f94178c1522d7fec574df3f"
+        },
+        {
+          "profile": "classic-r6/be",
+          "cpu": "I6400",
+          "processes": 84,
+          "kernel": "0d0502a08d1ca95a3534d60bd30d6de659ed00f5f476c30f45855cfa21c6e230",
+          "serial": "e6bce164dbe0aeb9956a562715be38adb4852e80bb53e3a7d981e9e494e68ea0",
+          "observations": "780d3ba839f0b85572304bfa4d6b6501b065b41c7505a2d916b1de11f7cd5d92"
+        },
+        {
+          "profile": "classic-r6/le",
+          "cpu": "I6400",
+          "processes": 84,
+          "kernel": "3949d387523dbc0766fd432eb666c24052efd998ddcb4598991631c3866715a8",
+          "serial": "8beab3e2bb2eda2c193a18a563a3b6efe58315dd439c09fbe3bebbbf00678c17",
+          "observations": "8a43510a1da7d21f46f3bcd8c390064dc93903bef3266f236090cf1657e56c14"
+        },
+        {
+          "profile": "micro-r6/be",
+          "cpu": "mips32r6-generic",
+          "processes": 28,
+          "kernel": "fdf05df6199480ae18b2b411bac5ecb10e3e3b33ad4783f9094df99273838158",
+          "serial": "9e72885f1aee3899f571885bf737629f174146ae845bd8a022905a10a9872e16",
+          "observations": "7a64a55fa93305aa2f1c82f9dc7787a9c36203d156f82a60fe5712a6b3441789"
+        },
+        {
+          "profile": "micro-r6/le",
+          "cpu": "mips32r6-generic",
+          "processes": 28,
+          "kernel": "2a04c96dbb79cadeec77efc4b2f1d0a6fe3bcbed55f088d38ad4967492705a5e",
+          "serial": "d1ff8179c809cdd5495ee83fc36e09cd5594c304a9ce7fdb85e54a8a897d4955",
+          "observations": "e06ff9533bbb321f5d3cdec0d5b5ea873972d66832e41b10aa6b8059f027656e"
+        },
+        {
+          "profile": "mips16/be",
+          "cpu": "74Kf",
+          "processes": 56,
+          "kernel": "1320a9779a9b311c2f59942ba474d1bee71c4384173a8252e3097554d5d19c22",
+          "serial": "44e1e880c4e278a327b71f2bae00523bc81b46fc717363547d45480fc832bf3e",
+          "observations": "1deb4d7bc104c2053572340923db81df995fb321a25d28a046152ecf45a03fe3"
+        },
+        {
+          "profile": "mips16/le",
+          "cpu": "74Kf",
+          "processes": 56,
+          "kernel": "4b3e5c79463eb6b1d6b4721d68d8e340388e88c62f71c39140a99c085c4c9c8a",
+          "serial": "282a7c16d6b118c06a2bc5c07c2bf199235a31f55ad860aa5216925491a51935",
+          "observations": "b9bded20f3c7b7a19c9e5f1b8f9f3747471494aab792223eced769e3be63f075"
+        }
+      ],
+      "8192": [
+        {
+          "profile": "classic-r2/be",
+          "cpu": "Cavium Octeon III",
+          "processes": 84,
+          "kernel": "da8c194bed8fe829c0035d39f9d1fe5d2a5a32db6b1be7be5ae89ca3a400e349",
+          "serial": "81d016d8ae98a00800e797c600f92b3bc4c5bcc38e213dcc16593a0abd6f07d5",
+          "observations": "21adf7e7cad2ab3f475b7c131de23ab773b4730017822ef5caf379e0ff0bef36"
+        }
+      ],
+      "16384": [
+        {
+          "profile": "classic-r2/be",
+          "cpu": "MIPS64R2-generic",
+          "processes": 84,
+          "kernel": "2f345600f552825bbb760946a897db54455114e22bd4d70788f8cbbcd475fe83",
+          "serial": "5924a6803e9aec010712357c7325af1506073a31dd43be336f4368a224985e74",
+          "observations": "21adf7e7cad2ab3f475b7c131de23ab773b4730017822ef5caf379e0ff0bef36"
+        },
+        {
+          "profile": "classic-r2/le",
+          "cpu": "MIPS64R2-generic",
+          "processes": 84,
+          "kernel": "42c4b152c0fc3c2b2c36c557d7cc8dcbf411682c09f303a6936c13dc0f3f392e",
+          "serial": "bc5396e16c568aa6467a70c3a5a2a03edfd93183d46d2a4109174e2ecebb8c23",
+          "observations": "f354e354d24fd18b2f24ed97b86ddb3a4ac3af5a5f94178c1522d7fec574df3f"
+        },
+        {
+          "profile": "classic-r6/be",
+          "cpu": "I6400",
+          "processes": 84,
+          "kernel": "a4fc8e741ccd144389103f5073fc399ba9a1600f7f372e9b0f6a6b138c99b885",
+          "serial": "f78178ee982fbd00a498238dc965f9878a0f26266dbdfa3b9af5501d6837b2ca",
+          "observations": "780d3ba839f0b85572304bfa4d6b6501b065b41c7505a2d916b1de11f7cd5d92"
+        },
+        {
+          "profile": "classic-r6/le",
+          "cpu": "I6400",
+          "processes": 84,
+          "kernel": "0f0cf2869664552051263e58d64c1671a56df8f7c07478a784f604a14e24b22e",
+          "serial": "618b1effd6cedeb1ce9e8b0c123ca0783edf3dc3eba0930ac658658694ec273c",
+          "observations": "8a43510a1da7d21f46f3bcd8c390064dc93903bef3266f236090cf1657e56c14"
+        },
+        {
+          "profile": "micro-r6/be",
+          "cpu": "mips32r6-generic",
+          "processes": 28,
+          "kernel": "952c6ccd489f941f86733eff00575108ade78acfbd4e5a9d8fadc1632c06d1e4",
+          "serial": "ba0d74e0a39149beec526d2cdc99639d79a2087e3f5dd7d89d340cafa94531ea",
+          "observations": "7a64a55fa93305aa2f1c82f9dc7787a9c36203d156f82a60fe5712a6b3441789"
+        },
+        {
+          "profile": "micro-r6/le",
+          "cpu": "mips32r6-generic",
+          "processes": 28,
+          "kernel": "3d72fa06ced5364366d4f5aff809f953e8b8312d7cf20274834d022ff395e8a3",
+          "serial": "2fda7225169352054cdfbf69e903e5ba3d73ad0fdee9322af272b46de6a0b075",
+          "observations": "e06ff9533bbb321f5d3cdec0d5b5ea873972d66832e41b10aa6b8059f027656e"
+        },
+        {
+          "profile": "mips16/be",
+          "cpu": "74Kf",
+          "processes": 56,
+          "kernel": "bf6f0d050d3df81a7964088327b7adc361cfff896eee70ed0df896693d5d60df",
+          "serial": "6cbdae4efcd5cbe9051f6eaf6bb66772288b9be6f5047a55775acfbe696ead46",
+          "observations": "1deb4d7bc104c2053572340923db81df995fb321a25d28a046152ecf45a03fe3"
+        },
+        {
+          "profile": "mips16/le",
+          "cpu": "74Kf",
+          "processes": 56,
+          "kernel": "3f565df0facc3a5804ea79833edd91d430368963ddff031b0f6e3b22264f76a8",
+          "serial": "6283987292d89aa3bec8abcc5dd4856e4f6fdc5e1b466cf31d0e3380e106fa8e",
+          "observations": "b9bded20f3c7b7a19c9e5f1b8f9f3747471494aab792223eced769e3be63f075"
+        }
+      ],
+      "32768": [
+        {
+          "profile": "classic-r2/be",
+          "cpu": "Cavium Octeon III",
+          "processes": 84,
+          "kernel": "561ab9554f01fd5e8b79adbb796df03f409f2d1ea481e99d818205c17513f055",
+          "serial": "1c352692d054956fdd657f7eea103b9d7272c1ba0a1888d3b2295e81e55657d7",
+          "observations": "21adf7e7cad2ab3f475b7c131de23ab773b4730017822ef5caf379e0ff0bef36"
+        }
+      ],
+      "65536": [
+        {
+          "profile": "classic-r2/be",
+          "cpu": "MIPS64R2-generic",
+          "processes": 84,
+          "kernel": "2547c9143a9925db3a277246a592bf7dcba6927de45cbfdba382980fe03d35f5",
+          "serial": "547371f12ebef08e0e5ff36fbfe8ceef482b5ca68d1a542b02d6ac0ddf53a80d",
+          "observations": "21adf7e7cad2ab3f475b7c131de23ab773b4730017822ef5caf379e0ff0bef36"
+        },
+        {
+          "profile": "classic-r2/le",
+          "cpu": "MIPS64R2-generic",
+          "processes": 84,
+          "kernel": "8fc860f58a9e86fe334b52cf62087187ba84ec1680b33d85c25fe3adc5202087",
+          "serial": "c0fb9ca62cfd2a9ad68378cae88f0db0e4e14af6a532f4903587a521658eb590",
+          "observations": "f354e354d24fd18b2f24ed97b86ddb3a4ac3af5a5f94178c1522d7fec574df3f"
+        },
+        {
+          "profile": "classic-r6/be",
+          "cpu": "I6400",
+          "processes": 84,
+          "kernel": "22c0b24688d9fc7b85b865ea0d04a7eda1116ddc9e2718025e9642834cb462b4",
+          "serial": "4ba5584ed9301772689ea188ae7688b37aaddf06e8fbfa5456e01b7a7d137c22",
+          "observations": "780d3ba839f0b85572304bfa4d6b6501b065b41c7505a2d916b1de11f7cd5d92"
+        },
+        {
+          "profile": "classic-r6/le",
+          "cpu": "I6400",
+          "processes": 84,
+          "kernel": "3a8b9cd0fbc6446900fee10d5320d55c54c577f1c1a8ce61945c7ad97a67a2a5",
+          "serial": "5cd88b2cc978b3096cf26c0fc4cb10a2622eebbc55a4a9bbdf5c9c90ca48f154",
+          "observations": "8a43510a1da7d21f46f3bcd8c390064dc93903bef3266f236090cf1657e56c14"
+        },
+        {
+          "profile": "micro-r6/be",
+          "cpu": "mips32r6-generic",
+          "processes": 28,
+          "kernel": "d199937843a11f2108327832973a85d6a5fd19e250c89a2db11d027d6cf08949",
+          "serial": "b238829616c0ebb33a24b7d87481220170d49a6df2e435115ace1b019215780f",
+          "observations": "7a64a55fa93305aa2f1c82f9dc7787a9c36203d156f82a60fe5712a6b3441789"
+        },
+        {
+          "profile": "micro-r6/le",
+          "cpu": "mips32r6-generic",
+          "processes": 28,
+          "kernel": "f5a5bc5574efb4606e434b2bdd79ddc298ad13603a19997d7e1ce22d011fdc6b",
+          "serial": "4c97c6090d41a35bc73d166f16d9d4dce0fd1c296cd4c1155efe5dcfcdd75236",
+          "observations": "e06ff9533bbb321f5d3cdec0d5b5ea873972d66832e41b10aa6b8059f027656e"
+        },
+        {
+          "profile": "mips16/be",
+          "cpu": "74Kf",
+          "processes": 56,
+          "kernel": "88a194e9cbaf89b79515bf4e1a901eb30492b4386b2e52fbfcd9d62422487e50",
+          "serial": "19f1907bbdd3644c6350096f1068da0feb71ea152b95e3c664bee4d6001ed446",
+          "observations": "1deb4d7bc104c2053572340923db81df995fb321a25d28a046152ecf45a03fe3"
+        },
+        {
+          "profile": "mips16/le",
+          "cpu": "74Kf",
+          "processes": 56,
+          "kernel": "023f5fdf0a5f0ec13a383b472d814c8a7ea2b96e8b2394206e427db56705e8b0",
+          "serial": "c075c665185ba5629f93444e7e8e90322ced5fe464986cb1d4e60bedab7e1d2c",
+          "observations": "b9bded20f3c7b7a19c9e5f1b8f9f3747471494aab792223eced769e3be63f075"
+        }
+      ]
+    }
+  },
+  "octeon": {
+    "board": "EBB7304",
+    "qemu_revision": "c5144642b37fc7f6e2fd42b018b3fca06360e1b7",
+    "u_boot_sha256": "7e519b2e52ba44b27bfafd16738c8f485e9eda5438b4899cf6a70520a6d34396",
+    "compatibility": "The same o32, n32 and n64 R2 big-endian glibc archive ran on both page sizes with CONFIG_COMPAT_32BIT_TIME=y. On the 8 KiB control kernel with this option disabled, 28 o32/n32 threaded invocations aborted in glibc, including originals. The other 56 matched."
+  }
+}

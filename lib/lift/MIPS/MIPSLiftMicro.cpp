@@ -15,6 +15,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
 #include "neverd/lift/MIPS/MicroMIPS64Release6.h"
+#include "neverd/lift/MIPS/MicroMIPSImmediate.h"
 #include "neverd/lift/MIPS/MicroMIPSLegacyFloat.h"
 #include "neverd/lift/MIPS/MicroMIPSRelease6.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -31,10 +32,7 @@ uint32_t registerForm(unsigned Function, unsigned RD, unsigned RS,
   return (RS << 21) | (RT << 16) | (RD << 11) | (Shift << 6) | Function;
 }
 
-uint32_t immediateForm(unsigned Opcode, unsigned RT, unsigned RS,
-                       uint16_t Immediate) {
-  return (Opcode << 26) | (RS << 21) | (RT << 16) | Immediate;
-}
+using mips::immediateForm;
 
 } // namespace
 
@@ -306,9 +304,9 @@ MIPSLifter::microEncoding(const cs_insn &Instruction) const {
       return Native(*Hardware);
     if (const auto Cache = mips::microR6Cache(Word))
       return Native(*Cache);
-    if (Major == 4) // AUI
+    if (mips::isMicroUpperImmediate(Major, RT, true))
       return release6Encoding(
-          immediateForm(mips::major::LUI, RT, RS, uint16_t(Word)));
+          mips::microUpperImmediateWord(RT, RS, uint16_t(Word), true));
     if (Major == 0x1e) // PCREL
       return Native((59u << 26) | (Word & 0x03ffffff));
     if (Major == 0) {
@@ -388,8 +386,9 @@ MIPSLifter::microEncoding(const cs_insn &Instruction) const {
       return Encoding{*Classic};
     return std::nullopt;
   case 0x10:
-    if (RT == 13) // Pre-R6 LUI: the destination occupies the rs field.
-      return Encoding{immediateForm(mips::major::LUI, RS, 0, uint16_t(Word))};
+    if (mips::isMicroUpperImmediate(Major, RT, false))
+      return Encoding{
+          mips::microUpperImmediateWord(RT, RS, uint16_t(Word), false)};
     return microLegacyJump(First, uint16_t(Word));
   case 0x18: { // Pre-R6 POOL32C, signed twelve-bit displacement.
     const unsigned Sub = (Word >> 12) & 15;
