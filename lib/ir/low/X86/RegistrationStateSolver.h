@@ -468,6 +468,8 @@ private:
   bool checkConditionalMemory(const FrameState &State, const LowOp &Op,
                               const FrameTransfer &Transfer,
                               const std::set<int32_t> *Initialized = nullptr);
+  bool intersectBorrowedWords(const FrameState &Frame, bool First,
+                              std::map<int32_t, uint32_t> &Words);
   bool conditionalReturn(const Domain &State, const LowOp &Op);
   bool conditionalCall(const Domain &State, const LowOp &Op,
                        std::optional<FrameValue> &ReturnValue,
