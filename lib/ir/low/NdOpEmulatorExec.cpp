@@ -356,11 +356,11 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
       (!knownOperandBytes(LHS, 0, LHS.Size) ||
        !knownOperandBytes(RHS, 0, RHS.Size)))
     return false;
-  const auto Left = findScalarOperand(LHS);
-  const auto Right = findScalarOperand(RHS);
-  if (StrictMode && (!Left || !Right))
+  uint64_t A, B;
+  const bool HasLeft = readScalarOperand(LHS, A);
+  const bool HasRight = readScalarOperand(RHS, B);
+  if (StrictMode && (!HasLeft || !HasRight))
     return false;
-  const uint64_t A = Left.value_or(0), B = Right.value_or(0);
   uint64_t Result = 0;
 
   switch (Op.Opcode) {

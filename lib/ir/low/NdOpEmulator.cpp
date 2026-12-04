@@ -330,7 +330,9 @@ bool NdOpEmulator::setX86EnqueueContext(uint8_t CurrentPrivilegeLevel,
 }
 
 uint64_t NdOpEmulator::readOperand(const NdVar &Op) const {
-  return findScalarOperand(Op).value_or(0);
+  uint64_t Value;
+  readScalarOperand(Op, Value);
+  return Value;
 }
 
 bool NdOpEmulator::availableOperandBytes(const NdVar &Operand, uint64_t Offset,
