@@ -690,10 +690,12 @@ ascending order and disjoint, including zero-filled tails. A conflicting
 layout reports the target page size and segment address. Omitting the
 field uses the target-independent MIPS checks. Read the deployment kernel's
 page size with `getconf PAGESIZE` or `getauxval(AT_PAGESZ)`. For deployment
-on several page sizes, run both checks against the same original link inputs,
-once with the smallest size for the header table and once with the largest
-size for the load mappings. On 4 KiB Linux the table can contain up to 128
-headers for o32 or n32, or 73 for n64. Non-loadable headers also count.
+on several page sizes, validate the same link inputs with each page size in
+use. In a shared library, glibc rounds both ends of GNU RELRO down to page
+boundaries. A data object that stays writable on 4 and 64 KiB kernels can
+become read-only on a 16 KiB kernel. On 4 KiB Linux the table can contain
+up to 128 headers for o32 or n32, or 73 for n64. Non-loadable headers also
+count.
 [Linux program header checks](https://github.com/gregkh/linux/blob/v6.1.128/fs/binfmt_elf.c#L466-L491).
 
 If the original maps its complete program header table in a readable

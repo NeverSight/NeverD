@@ -181,7 +181,7 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
         raise ValueError(f"{profile.name} skewed TLS update replaced the previous library")
 
 
-def protected_payload_bytes(reader, library):
+def protected_payload_bytes(reader, library, page_size=4096):
     args = [reader, "--elf-output-style=JSON", "--dyn-symbols", "--program-headers", library]
     elf, = json.loads(subprocess.check_output(args, text=True, timeout=60))
     symbol, = (row["Symbol"] for row in elf["DynamicSymbols"]
@@ -193,8 +193,8 @@ def protected_payload_bytes(reader, library):
     end = value + symbol["Size"]
     if symbol["Size"] != 65 or value % 64 or end > start:
         raise ValueError(f"{library} does not place the aligned payload before GNU RELRO")
-    first = start & -4096
-    last = (start + relro["MemSize"]) & -4096
+    first = start & -page_size
+    last = (start + relro["MemSize"]) & -page_size
     return max(0, min(end, last) - max(value, first))
 
 
@@ -235,6 +235,32 @@ def check_export_write_pages(profile, old, new, cli, work):
                 run([*patch_command(cli, work, old, new), "--mode=" + mode], cwd=work, error=error)
                 if output.read_bytes() != expected:
                     raise ValueError(f"{profile.name} {mode} produced the wrong file for {name} to {replacement}")
+
+    # Use the same ELF at every deployment page size. Extending the gap
+    # makes the next RELRO boundary cover payload only on 16 KiB kernels.
+    run([new.clang, *c_target_flags(profile), "-ffunction-sections", "-DPREFIX_SIZE=4032",
+         "-DGAP_SIZE=11264", "-DDELTA=9", "-c", SOURCES / "export_pages.c", "-o", "middle.o"], cwd=work)
+    original = "writable-base.o"
+    run([old.lld, *options, "base.ld", "-o", "original.so", original], cwd=work)
+    if protected_payload_bytes(new.readobj, work / "original.so", 16384) != 0:
+        raise ValueError(f"{profile.name} original payload is not writable on a 16 KiB page")
+    for mode, script, obj in (("section", "moved.ld", "middle.o"),
+                              ("inplace", "base.ld", "writable-update.o")):
+        run([new.lld, *options, script, "-o", reference, obj], cwd=work)
+        if protected_payload_bytes(new.readobj, reference, 16384) != (65 if mode == "section" else 0):
+            raise ValueError(f"{profile.name} unexpected 16 KiB RELRO coverage for {mode}")
+        linked = reference.read_bytes()
+        for page in (4096, 8192, 16384, 32768, 65536):
+            (work / "build.json").write_text(json.dumps({**manifest, "objects": [original], "original": original,
+                                                         "replacement": obj, "linuxPageSize": page}))
+            loses_writes = mode == "section" and page == 16384
+            if loses_writes:
+                shutil.copyfile(work / "original.so", output)
+            expected = output.read_bytes() if loses_writes else linked
+            error = "relink removed write access for payload@@MIPS_1" if loses_writes else None
+            run([*patch_command(cli, work, old, new), "--mode=" + mode], cwd=work, error=error)
+            if output.read_bytes() != expected:
+                raise ValueError(f"{profile.name} {mode} produced the wrong file for page size {page}")
 
 
 def main():
