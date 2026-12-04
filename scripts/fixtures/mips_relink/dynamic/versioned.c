@@ -4,6 +4,14 @@ int old_function(void) { return 3; }
 int new_function(void) { return 7; }
 int old_data = 11;
 int new_data = 19;
+#ifndef PAYLOAD_ALIGNMENT
+#define PAYLOAD_ALIGNMENT 64
+#endif
+__attribute__((used,
+               section(".public.prefix"))) static unsigned char prefix[4] = {2};
+_Alignas(PAYLOAD_ALIGNMENT)
+    __attribute__((section(".public.value"))) unsigned char payload[65] = {
+        [0] = 3, [64] = 7};
 __thread int old_tls = 11;
 __thread unsigned char old_scratch[17] = {[0] = 7, [16] = 11};
 #ifdef SHIFT_SCRATCH

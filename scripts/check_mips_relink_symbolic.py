@@ -112,6 +112,7 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
     for obj, tools, flags in (("base.o", old, ["-DDELTA=5"]), ("update.o", new, ["-DDELTA=9"]),
                               ("function.o", new, ["-DDELTA=9", "-DSWAP_FUNCTION"]),
                               ("data.o", new, ["-DDELTA=9", "-DSWAP_DATA"]),
+                              ("data-align.o", new, ["-DDELTA=9", "-DPAYLOAD_ALIGNMENT=4"]),
                               ("tls.o", new, ["-DDELTA=9", "-DSWAP_TLS"]),
                               ("tls-size.o", new, ["-DDELTA=9", "-DGROW_TLS"]),
                               ("tls-align.o", new, ["-DDELTA=9", "-DSCRATCH_ALIGNMENT=1"]),
@@ -119,9 +120,11 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
                               ("tls-strong.o", new, ["-DDELTA=9", "-DSCRATCH_ALIGNMENT=128"])):
         run([tools.clang, *c_target_flags(profile), "-ffunction-sections", *flags,
              "-c", SOURCES / "versioned.c", "-o", obj], cwd=work)
-    versions = "VERSION { MIPS_1 { }; MIPS_2 { global: hook; bias; counter; scratch; calc; local: *; } MIPS_1; }\n"
+    versions = "VERSION { MIPS_1 { }; MIPS_2 { global: hook; bias; counter; scratch; payload; calc; local: *; } MIPS_1; }\n"
+    data_layout = "SECTIONS { .api ALIGN(64) : { *(.public.prefix) *(.public.value) } } INSERT AFTER .data;\n"
     for name, placement in (("base.ld", ".calc.base"), ("moved.ld", ".calc.update ALIGN(4096) + 16384")):
-        (work / name).write_text(versions + f"SECTIONS {{ {placement} : {{ *(.text.calc) }} }} INSERT AFTER .text;\n")
+        (work / name).write_text(versions + f"SECTIONS {{ {placement} : {{ *(.text.calc) }} }} INSERT AFTER .text;\n" +
+                                 data_layout)
     options = ["-shared", "--soname=libdual.so.1"]
     run([old.lld, *options, "-T", "base.ld", "-o", "original.so", "base.o"], cwd=work)
     check_versioned_tls_storage(new.readobj, work / "original.so")
@@ -135,10 +138,12 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
     for mode in MODES:
         layout = "moved.ld" if mode == "section" else "base.ld"
         run([new.lld, *options, "-T", layout, "-o", "reference.so", "update.o"], cwd=work)
-        for obj in ("update.o", "function.o", "data.o", "tls.o", "tls-size.o", "tls-align.o", "tls-offset.o"):
+        for obj in ("update.o", "function.o", "data.o", "data-align.o", "tls.o", "tls-size.o", "tls-align.o", "tls-offset.o"):
             (work / "build.json").write_text(json.dumps({**manifest, "replacement": obj}))
             if obj == "update.o":
                 error = None
+            elif obj == "data-align.o":
+                error = "relink reduced data alignment for payload@@MIPS_2"
             elif obj in ("tls-align.o", "tls-offset.o"):
                 error = "relink reduced TLS alignment for scratch@@MIPS_2"
             else:

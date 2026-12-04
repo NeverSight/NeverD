@@ -299,6 +299,7 @@ struct SharedSymbol {
   std::optional<uint64_t> AbsoluteValue;
   uint8_t Binding, Type, Other;
   bool DefaultVersion;
+  Align ObjectAlignment;
   ExportTLSAlignment TLS;
 
   auto identity() const {
@@ -327,9 +328,12 @@ struct SharedInterface {
     for (const auto &[Old, New] : llvm::zip_equal(Symbols, Next.Symbols)) {
       if (Old.identity() != New.identity())
         return ExportsChanged();
-      if (Old.Type == ELF::STT_TLS && !Old.TLS.preservedBy(New.TLS))
+      const bool IsTLS = Old.Type == ELF::STT_TLS;
+      if (Old.ObjectAlignment > New.ObjectAlignment ||
+          (IsTLS && !Old.TLS.preservedBy(New.TLS)))
         return createStringError(
-            "relink reduced TLS alignment for " + Old.Name +
+            Twine("relink reduced ") + (IsTLS ? "TLS" : "data") +
+            " alignment for " + Old.Name +
             (Old.Version.empty()
                  ? Twine()
                  : (Old.DefaultVersion ? "@@" : "@") + Twine(Old.Version)));
@@ -465,8 +469,27 @@ Expected<SharedInterface> readSharedInterface(
         Versions->empty() ? VersionEntry{"", false} : std::move((*Versions)[I]);
     const uint8_t Type = S.getELFType();
     const bool Code = Type == ELF::STT_FUNC || Type == ELF::STT_GNU_IFUNC;
+    Align ObjectAlignment;
     ExportTLSAlignment Alignment;
-    if (Type == ELF::STT_TLS) {
+    if (Type == ELF::STT_OBJECT && !(*Flags & SymbolRef::SF_Absolute)) {
+      auto Section = S.getSection();
+      if (!Section)
+        return Section.takeError();
+      if (*Section != Obj.section_end()) {
+        const auto &H = *Obj.getSection((*Section)->getRawDataRefImpl());
+        if (H.sh_flags & ELF::SHF_ALLOC) {
+          auto Value = S.getValue();
+          if (!Value)
+            return Value.takeError();
+          const uint64_t SA = std::max<uint64_t>(1, H.sh_addralign);
+          if (!isPowerOf2_64(SA))
+            return createStringError("invalid exported data section alignment");
+          // A consumer linker uses both the section alignment and st_value
+          // when reserving storage for a copy relocation.
+          ObjectAlignment = commonAlignment(Align(SA), *Value);
+        }
+      }
+    } else if (Type == ELF::STT_TLS) {
       auto Section = S.getSection();
       if (!Section)
         return Section.takeError();
@@ -501,7 +524,7 @@ Expected<SharedInterface> readSharedInterface(
     }
     Public.Symbols.push_back({*Name, std::move(V.Name), Code ? 0 : S.getSize(),
                               Absolute, S.getBinding(), Type, S.getOther(),
-                              V.IsVerDef, Alignment});
+                              V.IsVerDef, ObjectAlignment, Alignment});
   }
   llvm::sort(Public.Symbols, [](const SharedSymbol &A, const SharedSymbol &B) {
     return A.identity() < B.identity();

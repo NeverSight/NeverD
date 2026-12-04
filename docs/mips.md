@@ -451,6 +451,11 @@ bindings and data sizes, and the version definitions and their parents.
 This check requires the loadable dynamic symbol and version tables to have
 matching ELF section headers.
 
+For a public data object, both modes preserve the alignment a consumer linker
+can infer from its allocated section and symbol address. A consumer may depend
+on that alignment when accessing the object in the library or when allocating
+storage for a copy relocation.
+
 For an exported TLS symbol, NeverD checks the alignment that its original
 section and TLS segment guarantee at startup and on dynamic allocation.
 A replacement can provide stronger alignment. Lowering the segment alignment

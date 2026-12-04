@@ -64,6 +64,10 @@ int main(int argc, char **argv, char **environment) {
   if (!check.library || !check_tls(check.library) ||
       !initialize_scratch(check.library, 71))
     return 81;
+  unsigned char *data = dlvsym(check.library, "payload", "MIPS_2");
+  if (!data || data != dlsym(check.library, "payload") ||
+      (uintptr_t)data % 64 || data[0] != 3 || data[64] != 7)
+    return 84;
   check.main_old = &old_counter;
   check.main_current = &counter;
   old_counter = 71;
