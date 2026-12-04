@@ -46,6 +46,27 @@ va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
   return AlignmentBits | (isMIPS64(Target) ? 0 : ~va_t(UINT32_MAX));
 }
 
+va_t integerInvalidAddressBits(Arch Target, const RISCVProfile &RV) {
+  const bool HalfwordAligned = isRISCV(Target) && RV.hasCompressed();
+  const va_t Alignment = HalfwordAligned ? sizeof(uint16_t) : sizeof(uint32_t);
+  const bool Wide = isRISCV64(Target) || isPowerPC64(Target);
+  return (Alignment - 1) | (Wide ? 0 : ~va_t(UINT32_MAX));
+}
+
+void clearDecodeEvidence(DecodedInsn &Out) {
+  Out.UD0Tail.Size = 0;
+  Out.AArch64Prefix.reset();
+  Out.AArch64Occurrence.reset();
+  Out.MIPSForbiddenFollower.reset();
+}
+
+void recordPhysicalInsn(cs_insn *I, DecodedInsn &Out) {
+  Out.Addr = I->address;
+  Out.Size = I->size;
+  Out.Id = I->id;
+  Out.Raw = I;
+}
+
 IntegerControl integerControl(Arch A, const RISCVProfile &RV,
                               const cs_insn &I) {
   if (isRISCV(A))
@@ -263,7 +284,6 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
       NewMIPS &&
       ((Revision == 1 && Mode != InstructionMode::MIPS16) || Revision == 6 ||
        Historical || (Revision == 5 && Mode == InstructionMode::MicroMIPS));
-  MIPSInvalidAddressBits = mipsInvalidAddressBits(TheArch, Mode);
   Detail = true;
   Text = true;
   X86 = std::move(NewX86);
@@ -271,12 +291,19 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   AArch64 = std::move(NewAArch64);
   MIPS = std::move(NewMIPS);
   RISCV = {};
+  InvalidInstructionAddressBits =
+      isRISCV(TheArch) || isPowerPC(TheArch)
+          ? integerInvalidAddressBits(TheArch, RISCV)
+          : mipsInvalidAddressBits(TheArch, Mode);
   GoModule = nullptr;
   return true;
 }
 
 void Decoder::configureFor(const BinaryImage &Img) {
   RISCV = Img.RISCV;
+  if (isRISCV(TargetArch))
+    InvalidInstructionAddressBits =
+        integerInvalidAddressBits(TargetArch, RISCV);
   configureX86For(Img);
   if (MIPS) {
     MIPS->setMIPS16Enabled(Img.MIPS && Img.MIPS->HasMIPS16);
@@ -370,10 +397,7 @@ void Decoder::setStrict(bool S) {
 }
 
 bool Decoder::beginDecode(DecodedInsn &Out) {
-  Out.UD0Tail.Size = 0;
-  Out.AArch64Prefix.reset();
-  Out.AArch64Occurrence.reset();
-  Out.MIPSForbiddenFollower.reset();
+  clearDecodeEvidence(Out);
   if (!AArch64)
     return true;
   Out.Raw = nullptr;
@@ -393,19 +417,30 @@ LLVM_ATTRIBUTE_NOINLINE bool historicalMIPSWordAvailable(const uint8_t *Bytes,
 }
 } // namespace
 
+// RISC-V and PowerPC consume the physical instruction directly in every
+// decode mode. The handle and instruction buffer were acquired together when
+// the target was installed.
+int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
+                              DecodedInsn &Out) {
+  clearDecodeEvidence(Out);
+  if ((Addr & InvalidInstructionAddressBits) || Len < sizeof(uint16_t))
+    return 0;
+
+  InsnBuf->illegal = false;
+  uint64_t PC = Addr;
+  if (!cs_disasm_iter(Handle, &Bytes, &Len, &PC, InsnBuf))
+    return 0;
+  if (InsnBuf->size == sizeof(uint16_t) && !RISCV.hasCompressed())
+    return 0;
+  if (InsnBuf->size == ppc::prefix::InstructionBytes && isPowerPC(TargetArch) &&
+      (!isPowerPC64(TargetArch) || !ppc::prefix::fitsFetchBlock(Addr)))
+    return 0;
+  recordPhysicalInsn(InsnBuf, Out);
+  return Out.Size;
+}
+
 LLVM_ATTRIBUTE_ALWAYS_INLINE bool
-Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr,
-                             Arch A) {
-  if (isRISCV(A)) {
-    const unsigned Alignment = RISCV.hasCompressed() ? 2 : 4;
-    if ((Addr & (Alignment - 1)) || Len < 2 ||
-        (!RISCV.hasCompressed() && (Bytes[0] & 3) != 3) ||
-        (isRISCV32(A) && Addr > UINT32_MAX))
-      return false;
-  } else if (isPowerPC(A) &&
-             ((Addr & 3) || (!isPowerPC64(A) && Addr > UINT32_MAX))) {
-    return false;
-  }
+Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr) {
   InsnBuf->illegal = false;
   const uint8_t *Code = Bytes;
   size_t Remaining = Len;
@@ -413,8 +448,6 @@ Decoder::decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr,
   const bool Decoded =
       X86 && Text ? X86_disasmIterText(Handle, &Code, &Remaining, &PC, InsnBuf)
                   : cs_disasm_iter(Handle, &Code, &Remaining, &PC, InsnBuf);
-  if (Decoded && InsnBuf->size == ppc::prefix::InstructionBytes && isPowerPC(A))
-    return isPowerPC64(A) && ppc::prefix::fitsFetchBlock(Addr);
   return Decoded || (X86 && (decodePrefixedX86Fence(Bytes, Len, Addr) ||
                              decodeX86MpxFallback(Bytes, Len, Addr)));
 }
@@ -465,11 +498,8 @@ LLVM_ATTRIBUTE_NOINLINE bool Decoder::decodeMIPSProfile(const uint8_t *Bytes,
 
 int Decoder::decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                            DecodedInsn &Out) {
-  Out.UD0Tail.Size = 0;
-  Out.AArch64Prefix.reset();
-  Out.AArch64Occurrence.reset();
-  Out.MIPSForbiddenFollower.reset();
-  if (Addr & MIPSInvalidAddressBits)
+  clearDecodeEvidence(Out);
+  if (Addr & InvalidInstructionAddressBits)
     return 0;
   InsnBuf->illegal = false;
   bool Decoded = false;
@@ -487,10 +517,7 @@ int Decoder::decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   if (!Decoded && !Mips_disasmOne(Handle, Bytes, Len, Addr, InsnBuf) &&
       !decodeMIPSASE(Bytes, Len, Addr))
     return 0;
-  Out.Addr = InsnBuf->address;
-  Out.Size = InsnBuf->size;
-  Out.Id = InsnBuf->id;
-  Out.Raw = InsnBuf;
+  recordPhysicalInsn(InsnBuf, Out);
   if (MIPSISARevision == 6 && CurrentMode != InstructionMode::MicroMIPS)
     Out.MIPSForbiddenFollower = MIPSLifter::r6ForbiddenFollower(
         {Bytes, Len}, archLittleEndian(TargetArch));
@@ -509,9 +536,13 @@ int Decoder::decodeOne(const uint8_t *Bytes, size_t Len, va_t Addr,
 template <bool X64Lift>
 int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                                DecodedInsn &Out) {
+  if constexpr (!X64Lift) {
+    if (isRISCV(TargetArch) || isPowerPC(TargetArch))
+      return decodeIntegerOne(Bytes, Len, Addr, Out);
+  }
   const Arch A = X64Lift ? Arch::X64 : TargetArch;
   if (!beginDecode(Out) || !Handle || !InsnBuf ||
-      !decodeOtherPhysical(Bytes, Len, Addr, A)) {
+      !decodeOtherPhysical(Bytes, Len, Addr)) {
     if constexpr (X64Lift) {
       if (Bytes && InsnBuf)
         return decodeX64LockedUD0ForLift(Bytes, Len, Addr, Out);
@@ -521,10 +552,7 @@ int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
 
   fixupDecodedInsn(InsnBuf);
 
-  Out.Addr = InsnBuf->address;
-  Out.Size = static_cast<uint16_t>(InsnBuf->size);
-  Out.Id = InsnBuf->id;
-  Out.Raw = InsnBuf;
+  recordPhysicalInsn(InsnBuf, Out);
   if (A == Arch::X64 && Out.Id == X86_INS_UD0)
     recordX64UD0Tail(Bytes, Len, Out);
   if (!X64Lift && AArch64)
@@ -552,17 +580,16 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
                             DecodedInsn &Out) {
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
+  if (isRISCV(TargetArch) || isPowerPC(TargetArch))
+    return decodeIntegerOne(Bytes, Len, Addr, Out);
   if (!beginDecode(Out) || !Handle || !InsnBuf)
     return 0;
-  if (!decodeOtherPhysical(Bytes, Len, Addr, TargetArch))
+  if (!decodeOtherPhysical(Bytes, Len, Addr))
     return 0;
 
   if (X86)
     fixupX86MpxDetail(InsnBuf);
-  Out.Addr = InsnBuf->address;
-  Out.Size = static_cast<uint16_t>(InsnBuf->size);
-  Out.Id = InsnBuf->id;
-  Out.Raw = InsnBuf;
+  recordPhysicalInsn(InsnBuf, Out);
   if (TargetArch == Arch::X64 && Out.Id == X86_INS_UD0)
     recordX64UD0Tail(Bytes, Len, Out);
   if (AArch64)
