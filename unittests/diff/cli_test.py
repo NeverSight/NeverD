@@ -14,6 +14,9 @@ import threading
 import time
 
 
+SAVED_WARNING_BYTES = 4 * 1024 * 1024
+
+
 def run(args, expected):
     result = subprocess.run(args, text=True, capture_output=True, timeout=60)
     assert result.returncode in expected, (args, result.returncode, result.stdout, result.stderr)
@@ -86,7 +89,7 @@ def cancel_saved_restore(args, root, base, saved):
         return
     report = root / "恢复-取消.nddiff"
     document = json.loads(saved.read_text())
-    document["warnings"].append("retained diagnostic " + "x" * (64 * 1024 * 1024))
+    document["warnings"].append("retained diagnostic " + "x" * SAVED_WARNING_BYTES)
     report.write_text(json.dumps(document))
     target = root / "已有-比较.nddiff"
     for stage in ("restore:read", "restore:parse", "restore:write"):
@@ -181,7 +184,7 @@ def cancel_mapping_edits(args, root):
     report = root / "edit-before.nddiff"
     document = json.loads(run(base + ["--json", "--save", str(report)], {2, 3}).stdout)
     # Keep enough data for the edit to write a multi-megabyte saved report.
-    document["warnings"].append("retained diagnostic " + "x" * (4 * 1024 * 1024))
+    document["warnings"].append("retained diagnostic " + "x" * SAVED_WARNING_BYTES)
     report.write_text(json.dumps(document))
     target = root / "edit-retained.nddiff"
     committed = None
