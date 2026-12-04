@@ -1291,10 +1291,25 @@ bool HighCWriter::integerText(const HighExpr &E, llvm::StringRef Text) const {
   return false;
 }
 
+std::string HighCWriter::integerReadText(const HighExpr &E, unsigned Bytes,
+                                         int ParentPrec) {
+  if (!ReadingDeferredPayload && !DeferredPartialWidths.empty() && Bytes &&
+      E.Type && E.Type->Kind == NdTypeKind::Int &&
+      (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi)) {
+    const std::string Raw = varName(E.Var);
+    const std::string Name = copyForwardName(Raw);
+    if (DeferredPartialWidths.count(Name))
+      return unknownVarUse(E, Name, Raw, Bytes);
+  }
+  return exprStr(E, ParentPrec);
+}
+
 std::string HighCWriter::integerView(const HighExpr &E, const TypeRef &To,
                                      int ParentPrec) {
   const uint16_t Width = To->Size;
   const bool Signed = To->IsSigned;
+  if (isSourceBooleanType(To) || To->SourceName == "bool")
+    return "(" + typeToC(To) + ")" + castOperandText(exprStr(E, ParentPrec));
   if (isPlainInteger(E.Type) && Width && Width < E.Type->Size && Width < 8) {
     auto Original = std::make_shared<HighExpr>(E);
     auto Projected =
@@ -1303,7 +1318,7 @@ std::string HighCWriter::integerView(const HighExpr &E, const TypeRef &To,
       return integerView(*Projected, To, ParentPrec);
   }
   const HighExpr *Source = &lowBytesSource(E, Width);
-  std::string Text = exprStr(*Source, ParentPrec);
+  std::string Text = integerReadText(*Source, Width, ParentPrec);
   if (Source != &E && !integerText(*Source, Text)) {
     Source = &E;
     Text = exprStr(E, ParentPrec);
@@ -1325,6 +1340,8 @@ std::optional<std::string>
 HighCWriter::implicitIntegerConversion(const HighExpr &E, const TypeRef &To) {
   if (!isPlainInteger(To))
     return std::nullopt;
+  if (isSourceBooleanType(To) || To->SourceName == "bool")
+    return exprStr(E);
   const uint16_t Width = To->Size;
   if (isPlainInteger(E.Type) && Width && Width < E.Type->Size && Width < 8) {
     auto Original = std::make_shared<HighExpr>(E);
@@ -1362,7 +1379,7 @@ HighCWriter::implicitIntegerConversion(const HighExpr &E, const TypeRef &To) {
                        NdType::makeInt(Source.Operands[0]->Type->Size,
                                        Source.Op == NdOp::INT_SEXT),
                        0);
-  std::string Text = exprStr(Source);
+  std::string Text = integerReadText(Source, Width, 0);
   if (!integerText(Source, Text))
     return std::nullopt;
   // A conditional move can select a full register before a byte store.
@@ -3024,7 +3041,7 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           Flag != DeferredUnknownFlags.end() && !ReadingDeferredPayload &&
           !ReadsParameter(*Defined, Source)) {
         DeferredBegin = S.size();
-        DeferredFlag = Flag->second;
+        DeferredFlag = deferredReadTest(Flag->first);
         ReadingDeferredPayload = true;
       }
     // <excpt.h>'s GetExceptionInformation() points to its own
@@ -5040,21 +5057,33 @@ bool HighCWriter::isDeferredUnknownInput(const HighExpr *Op) const {
     if (const auto *Source = deferredScalarSource(*Op);
         Source && Source != Op && isUnknownCallOperand(Source))
       return true;
-  if (Op->Kind != ExprKind::BinOp || Op->Op != NdOp::CONCAT ||
-      Op->Operands.size() != 2 || !isUnknownCallOperand(Op->Operands[0].get()))
-    return false;
-  // The complete carrier is unavailable, even though its incoming low bits
-  // are known. Copying it must not observe the missing suffix. Demanded-byte
-  // projection already removes the suffix from uses confined to known bits.
-  // Restrict the known side to an inert entry value; never discard effects.
-  const HighExpr *Low = Op->Operands[1].get();
+  return deferredLowPart(*Op, /*RequireIntegerPayload=*/false) != nullptr;
+}
+
+const HighExpr *HighCWriter::deferredLowPart(const HighExpr &Value,
+                                             bool RequireIntegerPayload) const {
+  if (Value.Kind != ExprKind::BinOp || Value.Op != NdOp::CONCAT ||
+      Value.Operands.size() != 2 || !Value.Operands[0] || !Value.Operands[1] ||
+      !isUnknownCallOperand(Value.Operands[0].get()))
+    return nullptr;
+  // A deferred write must never discard an observation on the known side.
+  const HighExpr *Low = Value.Operands[1].get();
   while (Low &&
          (Low->Kind == ExprKind::Cast || Low->Kind == ExprKind::BitCast) &&
          Low->Operands.size() == 1)
     Low = Low->Operands[0].get();
-  return Low &&
-         (Low->Kind == ExprKind::Const ||
-          (Low->Kind == ExprKind::Var && Low->Var.Kind == MedVar::Param));
+  if (!Low || (Low->Kind != ExprKind::Const &&
+               (Low->Kind != ExprKind::Var || Low->Var.Kind != MedVar::Param)))
+    return nullptr;
+  const auto &High = Value.Operands[0];
+  const auto &Payload = Value.Operands[1];
+  if (RequireIntegerPayload &&
+      (!deferredPrefixDemand(Value, Value) ||
+       !deferredPrefixDemand(*High, *High) ||
+       !deferredPrefixDemand(*Payload, *Low) ||
+       High->Type->Size + Payload->Type->Size != Value.Type->Size))
+    return nullptr;
+  return Payload.get();
 }
 
 bool HighCWriter::looksLikeHiddenSretOperand(const HighExpr *Op) const {
@@ -5664,7 +5693,18 @@ HighCWriter::typedArgumentText(const HighExpr &E, const TypeRef &Expected,
     if (auto Place = placeVarText(*Inner, 16))
       return *Place;
     const std::string Name = copyForwardName(varName(Inner->Var));
-    if (const auto Unknown = unknownVarUse(*Inner, Name, varName(Inner->Var));
+    unsigned Bytes = 0;
+    if (DeferredPartialWidths.count(Name) && isPlainInteger(Expected) &&
+        !isSourceBooleanType(Expected) && Expected->SourceName != "bool")
+      if (const auto Demand = deferredPrefixDemand(E, *Inner)) {
+        // A wider parameter must receive the converted expression. Passing
+        // its backing variable would expose bits removed by an inner cast.
+        if (Inner != &E && Demand < Expected->Size)
+          return exprStr(E);
+        Bytes = std::min<unsigned>(Expected->Size, Demand);
+      }
+    if (const auto Unknown =
+            unknownVarUse(*Inner, Name, varName(Inner->Var), Bytes);
         !Unknown.empty())
       return Unknown;
     if (auto Printed = printedForwardedVar(Name, 16); !Printed.empty()) {
@@ -7259,7 +7299,8 @@ bool HighCWriter::isPlatformRegisterEntry(const HighExpr &E) const {
 
 std::string HighCWriter::unknownVarUse(const HighExpr &E,
                                        const std::string &Name,
-                                       const std::string &RawName) {
+                                       const std::string &RawName,
+                                       unsigned Bytes) {
   if (!ReadingDeferredPayload)
     if (auto Flag = DeferredUnknownFlags.find(Name);
         Flag != DeferredUnknownFlags.end()) {
@@ -7267,7 +7308,7 @@ std::string HighCWriter::unknownVarUse(const HighExpr &E,
       if (DeferredFlagsProvedOne.count(Flag->second) ||
           deferredValueAvailable(Name))
         return Name;
-      return "(" + Flag->second + " ? " + Name + " : " +
+      return "(" + deferredReadTest(Name, Bytes) + " ? " + Name + " : " +
              unknownValueText(E, "value") + ")";
     }
   // Definitions consisting only of unknown values are omitted from C.

@@ -13,6 +13,7 @@
 #include "HighCWriter.h"
 
 #include "neverd/backend/Limits.h"
+#include "neverd/ir/SourceABI.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -20,6 +21,7 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -119,6 +121,16 @@ void compactFlow(
 
 } // namespace
 
+std::string HighCWriter::deferredReadTest(const std::string &Name,
+                                          unsigned Bytes) const {
+  const std::string &Flag = DeferredUnknownFlags.at(Name);
+  const auto Width = DeferredPartialWidths.find(Name);
+  if (Width == DeferredPartialWidths.end())
+    return Flag;
+  return Flag + " >= " +
+         std::to_string(Bytes ? std::min(Bytes, Width->second) : Width->second);
+}
+
 const HighExpr *HighCWriter::deferredScalarSource(const HighExpr &Value) const {
   const HighExpr *E = peelIntegerViewOps(&Value);
   // XOR with a literal is total and reversible. An unused updated payload can
@@ -132,6 +144,44 @@ const HighExpr *HighCWriter::deferredScalarSource(const HighExpr &Value) const {
   return E;
 }
 
+unsigned HighCWriter::deferredPrefixDemand(const HighExpr &Value,
+                                           const HighExpr &Source) {
+  // Full availability can cross other casts, but a partial payload can
+  // cross only operations whose low bits depend on the same input bits.
+  unsigned Bytes = 8;
+  const HighExpr *E = &Value;
+  for (unsigned I = 0; E && I < limits::kMaxIntegerViewUnwrapDepth; ++I) {
+    if (!E->Type || E->Type->Kind != NdTypeKind::Int || E->Type->IsEnum ||
+        isSourceBooleanType(E->Type) || E->Type->SourceName == "bool" ||
+        !E->Type->Size || E->Type->Size > 8 ||
+        E->MemoryOrdering != NdMemoryOrdering::None ||
+        E->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return 0;
+    Bytes = std::min<unsigned>(Bytes, E->Type->Size);
+    if (E == &Source)
+      return Bytes;
+    if (E->Operands.size() == 1 &&
+        (E->Kind == ExprKind::Cast || E->Kind == ExprKind::BitCast ||
+         (E->Kind == ExprKind::UnaryOp &&
+          (E->Op == NdOp::INT_ZEXT || E->Op == NdOp::INT_SEXT)))) {
+      E = E->Operands[0].get();
+    } else if (E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
+               E->Op == NdOp::SUBBYTES && E->Operands[1] &&
+               E->Operands[1]->Kind == ExprKind::Const &&
+               E->Operands[1]->ConstVal == 0) {
+      E = E->Operands[0].get();
+    } else if (E->Kind == ExprKind::BinOp && E->Op == NdOp::INT_XOR &&
+               E->Operands.size() == 2 && E->Operands[0] && E->Operands[1] &&
+               (E->Operands[0]->Kind == ExprKind::Const ||
+                E->Operands[1]->Kind == ExprKind::Const)) {
+      E = E->Operands[E->Operands[0]->Kind == ExprKind::Const ? 1 : 0].get();
+    } else {
+      return 0;
+    }
+  }
+  return 0;
+}
+
 HighCWriter::DeferredAssignment
 HighCWriter::deferredAssignment(const HighExpr &Value) const {
   using c_availability::FlagWrite;
@@ -141,8 +191,12 @@ HighCWriter::deferredAssignment(const HighExpr &Value) const {
   if (Source &&
       (Source->Kind == ExprKind::Var || Source->Kind == ExprKind::Phi)) {
     std::string Name = copyForwardName(varName(Source->Var));
-    if (DeferredUnknownFlags.count(Name))
-      return {FlagWrite::Copy, std::move(Name)};
+    if (DeferredUnknownFlags.count(Name)) {
+      const unsigned Bytes = DeferredPartialWidths.count(Name)
+                                 ? deferredPrefixDemand(Value, *Source)
+                                 : 0;
+      return {FlagWrite::Copy, std::move(Name), Bytes};
+    }
   }
   return {FlagWrite::Known, {}};
 }

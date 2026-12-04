@@ -819,7 +819,6 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
         return renderBinOp(Projected, ParentPrec);
       }
     }
-    std::string Src = exprStr(*E.Operands[0], 99);
     std::string Ty = typeToC(E.Type);
     if (ByteOff == 0 && E.Type && E.Type->Kind == NdTypeKind::Int &&
         !E.Type->IsEnum && E.Operands[0]->Type &&
@@ -828,7 +827,7 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       return typedText(E, integerView(*E.Operands[0], E.Type, ParentPrec),
                        E.Type->Size, E.Type->IsSigned);
     if (ByteOff == 0)
-      return "(" + Ty + ")" + Src;
+      return "(" + Ty + ")" + exprStr(*E.Operands[0], 99);
     // A slice at or past the operand's last byte reads the zeros it extends
     // with: a literal keeps its C width, as `(uint32_t)0` stands for a
     // 16-byte vector of zeros, and shifting by that width or more is
@@ -839,6 +838,12 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       return "(" + Ty + ")0";
     // Literals retain their C spelling width, which can be much narrower than
     // their IR carrier. Shift the unsigned source bits at their declared width.
+    const unsigned Prefix = ByteOff < 8 && E.Type &&
+                                    E.Type->Kind == NdTypeKind::Int &&
+                                    E.Type->Size <= 8
+                                ? unsigned(ByteOff + E.Type->Size)
+                                : 0;
+    std::string Src = integerReadText(*E.Operands[0], Prefix, 99);
     if (E.Operands[0]->Type && E.Operands[0]->Type->Kind == NdTypeKind::Int)
       Src = "(" + typeToC(NdType::makeInt(E.Operands[0]->Type->Size, false)) +
             ")" + Src;
@@ -899,6 +904,18 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       return "((" + Ty + ")" + constStr(HiE.ConstVal & HiMask, Carrier) +
              " << " + std::to_string(LoE.Type->Size * 8) + " | " +
              ZeroExtendedLow(Carrier) + ")";
+    }
+    if (Number(LoE) && E.Type && (E.Type->Size == 4 || E.Type->Size == 8) &&
+        HiE.Type && HiE.Type->Kind == NdTypeKind::Int && LoE.Type &&
+        LoE.Type->Kind == NdTypeKind::Int && HiE.Type->Size && LoE.Type->Size &&
+        HiE.Type->Size + LoE.Type->Size == E.Type->Size) {
+      // The unsigned result-width shift already discards bits beyond the
+      // high slice. Keep the known low literal visible and evaluate the
+      // (possibly checked) upper operand once.
+      const auto Carrier = NdType::makeInt(E.Type->Size, false);
+      return "(" + ZeroExtendedLow(Carrier) + " | ((" + typeToC(Carrier) +
+             ")(" + exprStr(HiE) + ") << " +
+             std::to_string(8 * LoE.Type->Size) + "))";
     }
     std::string Hi = exprStr(*E.Operands[0], 99);
     std::string Lo = exprStr(*E.Operands[1], 99);
