@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: baecddd5636a93495877f9dd58c32b21ec09cf81
+          ref: 0bc2b670fb45273d8f4b1e75c2451f46bdd5918a
           persist-credentials: false
       - name: Fetch the exact previously qualified input sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,11 +42,11 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = 'baecddd5636a93495877f9dd58c32b21ec09cf81'
+          test "$(git rev-parse HEAD)" = '0bc2b670fb45273d8f4b1e75c2451f46bdd5918a'
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "baecddd5636a93495877f9dd58c32b21ec09cf81"
+          test "$(git rev-parse HEAD)" = "0bc2b670fb45273d8f4b1e75c2451f46bdd5918a"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -235,7 +235,7 @@ jobs:
             --upgrade-isas classic micromips mips16 --root "$root-shared-relocs" "${args[@]}"
           python retained-inputs/scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
             --upgrade-isas classic micromips mips16 --root "$root-shared-gc-relocs" "${args[@]}"
-      - name: Relink programs with both a primary stdout GOT cell and an initialized pointer
+      - name: Relink programs with external stdout and fflush initializers
         run: |
           python - <<'PY'
           import os, sys
@@ -338,7 +338,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: baecddd5636a93495877f9dd58c32b21ec09cf81
+          ref: 0bc2b670fb45273d8f4b1e75c2451f46bdd5918a
           persist-credentials: false
       - name: Fetch the exact previously qualified input sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -351,7 +351,7 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = 'baecddd5636a93495877f9dd58c32b21ec09cf81'
+          test "$(git rev-parse HEAD)" = '0bc2b670fb45273d8f4b1e75c2451f46bdd5918a'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: relink-*
@@ -478,8 +478,19 @@ jobs:
                   fix, = records
                   assert fix["r_info_sym"] == index and fix["r_info_type"] == 3
                   assert width == 4 or (fix["r_info_type2"], fix["r_info_type3"], fix["r_info_ssym"]) == (18, 0, 0)
+                  fidx, fs = next((i, sym) for i, sym in enumerate(table.iter_symbols()) if sym.name == "fflush")
+                  assert fs["st_info"]["type"] == "STT_FUNC" and fs["st_info"]["bind"] == "STB_GLOBAL" and fs["st_shndx"] == "SHN_UNDEF"
+                  assert dyn["DT_MIPS_GOTSYM"] <= fidx < dyn["DT_MIPS_SYMTABNO"]
+                  cb, = symbols.get_symbol_by_name("flush_stream")
+                  cbfield = cb["st_value"]
+                  cbsec = img.get_section(cb["st_shndx"])
+                  cboff = cbfield - cbsec["sh_addr"]
+                  assert cb["st_size"] == width and cbsec["sh_flags"] & 1 and cbsec.data()[cboff:cboff+width] == bytes(width)
+                  cbrel, = [r for sh in img.iter_sections() if sh["sh_flags"] & 2 and sh["sh_type"] == "SHT_REL" for r in sh.iter_relocations() if r["r_offset"] == cbfield]
+                  assert cbrel["r_info_sym"] == fidx and cbrel["r_info_type"] == 3
+                  assert width == 4 or (cbrel["r_info_type2"], cbrel["r_info_type3"], cbrel["r_info_ssym"]) == (18, 0, 0)
                   function, = symbols.get_symbol_by_name("calc")
-                  return dict(sha256=hashlib.sha256(file.read_bytes()).hexdigest(), object_cell=cell, initializer=field, owner=storage.name, width=width, section=img.get_section(function["st_shndx"]).name, entry=function["st_value"])
+                  return dict(sha256=hashlib.sha256(file.read_bytes()).hexdigest(), object_cell=cell, initializer=field, callback=cbfield, owner=storage.name, width=width, section=img.get_section(function["st_shndx"]).name, entry=function["st_value"])
           first = None
           for host in ("Linux", "macOS", "Windows"):
               products = Path("products", "relink-" + host)
