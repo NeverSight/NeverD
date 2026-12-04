@@ -1,14 +1,14 @@
-name: Original PE32 xcpt4
+name: Original PE32 xcpt4 with SDK UCRT
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   original:
-    name: Original PE32 xcpt4 (${{ matrix.os }})
+    name: Original PE32 xcpt4 with SDK UCRT (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: [ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -42,11 +42,23 @@ jobs:
           path = pathlib.Path('original/corpus/windows-eh/msvc/vs2019/x86/native/no-gs/o0/windows-seh-tests/xcpt4-msvc-x86-native-no-gs-o0.exe').resolve()
           digest = hashlib.sha256(path.read_bytes()).hexdigest()
           assert digest == '57edc0c2dff4ea80b4a2f0a85acbd31be23238d03219d3448fec5470915a4ada'
+          import urllib.request, zipfile
+          package = json.loads(pathlib.Path('scripts/MicrosoftUCRTInputs.json').read_text())['import_packages']['x86']
+          archive = pathlib.Path(os.environ['RUNNER_TEMP']) / package['file']
+          subprocess.run(['curl','--fail','--silent','--show-error','--location','--retry','3','-o',str(archive),package['url']], check=True)
+          with archive.open('rb') as stream:
+              assert hashlib.file_digest(stream, 'sha256').hexdigest() == package['sha256']
+          with zipfile.ZipFile(archive) as z:
+              selected = [p for p in z.namelist() if p.lower() == 'c/redist/10.0.26100.0/ucrt/dlls/x86/ucrtbase.dll']
+              assert len(selected) == 1
+              data = z.read(selected[0])
+          assert hashlib.sha256(data).hexdigest() == 'af29d401f8872cd2d701f40ef54afc0de18c3c0386023bf82dc544d209c90f75'
+          (path.parent / 'ucrtbase.dll').write_bytes(data)
           env = os.environ.copy()
           launcher = []
           runtime = os.environ['RUNNER_OS']
           if runtime == 'Linux':
-              env.update(WINEARCH='win32', WINEDEBUG='-all', WINEPREFIX=str(pathlib.Path(env['RUNNER_TEMP']) / 'xcpt4-wine32'))
+              env.update(WINEARCH='win32', WINEDEBUG='+loaddll', WINEDLLOVERRIDES='ucrtbase=n;vcruntime140=b', WINEPREFIX=str(pathlib.Path(env['RUNNER_TEMP']) / 'xcpt4-wine32'))
               launcher = ['wine']
               runtime = subprocess.check_output(['wine','--version'], text=True).strip()
           result = run_image(path, launcher, env, 120)
@@ -55,6 +67,12 @@ jobs:
               report['cases'] = check_runtime(result, pe32=True)
           except ValueError as error:
               report['validation_error'] = str(error)
+          loads = [line for line in report['observation'].get('stderr', '').splitlines() if 'ucrtbase.dll' in line.lower() and ': native' in line]
+          report['ucrt_package'] = package['file']
+          report['ucrt_sha256'] = hashlib.sha256(data).hexdigest()
+          report['loaded_native_ucrt'] = loads
+          if not loads:
+              report['validation_error'] = 'the app-local Microsoft CRT load was not observed'
           pathlib.Path('xcpt4-results.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
           print(json.dumps(report.get('cases', report.get('validation_error'))))
           sys.exit(int('validation_error' in report))
