@@ -68,6 +68,12 @@ listed with its type in the header's `legend`; `exact: true` returns the
 engine's spelling. A matching x87 export, call and refresh read as one line
 marked with the synchronized handle. Use `exact: true` for the original calls.
 
+For fast pseudocode of one function, pass `"representation":"fast"`. Its
+analysis uses the image's known entry boundaries and names and reads the
+selected body. The same view is available from `neverd fast-decompile --func`
+with a name or address. Whole-image fast decompilation can infer additional
+facts from other functions.
+
 `read_disassembly` and `read_decompilation` accept `"format":"json"` for
 programmatic readers. The returned text parses as one JSON object containing
 the page metadata and a `text` string, including its original line breaks.

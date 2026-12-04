@@ -22,7 +22,23 @@ using namespace llvm;
 namespace neverd::cli {
 
 int runFastDecompile(neverd_session_t Sess) {
-  const char *Source = neverd_fast_decompile(Sess);
+  const char *Source = nullptr;
+  if (ExportFunc.empty()) {
+    Source = neverd_fast_decompile(Sess);
+  } else {
+    if (neverd_session_discover_functions(Sess) < 0) {
+      WithColor::error() << "function discovery failed: " << takeLastError(Sess)
+                         << "\n";
+      return 1;
+    }
+    const auto Entry = resolveDecompileEntry(Sess, ExportFunc.getValue());
+    if (!Entry) {
+      WithColor::error() << "function not found: " << ExportFunc.getValue()
+                         << "\n";
+      return 1;
+    }
+    Source = neverd_fast_decompile_function(Sess, *Entry);
+  }
   if (!Source) {
     WithColor::error() << "fast decompile failed: " << takeLastError(Sess)
                        << "\n";

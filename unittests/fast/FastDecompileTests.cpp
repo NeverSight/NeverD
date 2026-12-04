@@ -202,6 +202,24 @@ TEST(FastDecompile, WritesALoopWithoutGotos) {
   EXPECT_EQ(Function.find("goto"), std::string::npos) << Function;
 }
 
+TEST(FastDecompile, SelectedEntryReadsOnlyItsOwnInstructions) {
+  const auto Image = fixtureImage();
+  const auto Listed = fixtureFunctions();
+  fast::FastDecompileOutput Output;
+  fast::FastDecompileStats Stats;
+  auto Error =
+      fast::fastDecompileFunction(Image, Listed, AddOne, Output, &Stats);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Output.Functions.size(), 1u);
+  EXPECT_EQ(Output.Functions.front().Entry, AddOne);
+  EXPECT_EQ(Stats.Functions, 1u);
+  EXPECT_EQ(Stats.Instructions, 2u);
+  EXPECT_NE(Output.Functions.front().Text.find("add_one("), std::string::npos);
+  Error = fast::fastDecompileFunction(Image, Listed, AddOne + 1, Output);
+  EXPECT_NE(llvm::toString(std::move(Error)).find("no listed function"),
+            std::string::npos);
+}
+
 TEST(FastDecompile, ReadsAJumpTableAsFarAsItsGuardAllows) {
   const std::string Function =
       functionText(decompile(fixtureImage()), "classify");
@@ -984,6 +1002,34 @@ bool returnsAValue(const std::string &Function) {
     if (Function.compare(At, 7, "return;") != 0)
       return true;
   return false;
+}
+
+TEST(FastDecompile, ASelectedRecursiveFunctionCannotExcludeUnseenCallers) {
+  // caller uses the result. The recursive call inside selected discards it.
+  const uint8_t Code[] = {0xe8, 0x0b, 0,    0,    0,    0x83, 0xc0, 1,
+                          0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+                          0x85, 0xff, 0x74, 9,    0xff, 0xcf, 0xe8, 0xf5,
+                          0xff, 0xff, 0xff, 0x31, 0xc0, 0xc3};
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const va_t Selected = Image.Entry + 16;
+  const std::vector<std::pair<va_t, std::string>> Listed = {
+      {Image.Entry, "caller"}, {Selected, "selected"}};
+  EXPECT_TRUE(returnsAValue(
+      functionText(fasttest::decompile(Image, Listed), "selected")));
+  fast::FastDecompileOutput Output;
+  auto Error = fast::fastDecompileFunction(Image, Listed, Selected, Output);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Output.Functions.size(), 1u);
+  EXPECT_TRUE(returnsAValue(Output.Functions.front().Text))
+      << Output.Functions.front().Text;
 }
 
 // A function no caller reads the result of, that leaves the result register

@@ -29,7 +29,17 @@
 using namespace neverd;
 using namespace neverd::sdk;
 
-const char *neverd_fast_decompile(neverd_session_t Sess) {
+namespace {
+/// The session's functions with their names, as the route takes them.
+std::vector<std::pair<va_t, std::string>> listedFunctions(const Session &S) {
+  std::vector<std::pair<va_t, std::string>> Functions;
+  Functions.reserve(S.Functions.size());
+  for (const FuncInfo &Function : S.Functions)
+    Functions.emplace_back(Function.Entry, Function.Name);
+  return Functions;
+}
+
+const char *fastDecompileText(neverd_session_t Sess, std::optional<va_t> Only) {
   auto *S = toSession(Sess);
   if (!S)
     return nullptr;
@@ -49,10 +59,21 @@ const char *neverd_fast_decompile(neverd_session_t Sess) {
     if (neverd_session_discover_functions(Sess) < 0)
       return nullptr;
     S->clearError();
-    std::vector<std::pair<va_t, std::string>> Functions;
-    Functions.reserve(S->Functions.size());
-    for (const FuncInfo &Function : S->Functions)
-      Functions.emplace_back(Function.Entry, Function.Name);
+    const auto Functions = listedFunctions(*S);
+    if (Only) {
+      fast::FastDecompileOutput View;
+      if (auto Failure =
+              fast::fastDecompileFunction(S->Img, Functions, *Only, View)) {
+        S->setError(llvm::toString(std::move(Failure)));
+        return nullptr;
+      }
+      const auto &Function = View.Functions.front();
+      if (!Function.LeftOut.empty()) {
+        S->setError(Function.LeftOut);
+        return nullptr;
+      }
+      return dupStr(Function.Text);
+    }
     std::string Text;
     llvm::raw_string_ostream OS(Text);
     if (llvm::Error Failure = fast::fastDecompile(S->Img, Functions, OS)) {
@@ -66,21 +87,20 @@ const char *neverd_fast_decompile(neverd_session_t Sess) {
   }
 }
 
-namespace {
-
-/// The session's functions with their names, as the route takes them.
-std::vector<std::pair<va_t, std::string>> listedFunctions(const Session &S) {
-  std::vector<std::pair<va_t, std::string>> Functions;
-  Functions.reserve(S.Functions.size());
-  for (const FuncInfo &Function : S.Functions)
-    Functions.emplace_back(Function.Entry, Function.Name);
-  return Functions;
-}
-
 } // namespace
 
+const char *neverd_fast_decompile(neverd_session_t Sess) {
+  return fastDecompileText(Sess, std::nullopt);
+}
+
+const char *neverd_fast_decompile_function(neverd_session_t Sess,
+                                           neverd_va_t Entry) {
+  return fastDecompileText(Sess, Entry);
+}
+
 const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
-                                      va_t Entry, size_t Offset, size_t Limit) {
+                                      va_t Entry, size_t Offset, size_t Limit,
+                                      bool Local) {
   llvm::json::Object Result;
   Result["schema_version"] = 1;
   Result["address"] = vaHex(Entry);
@@ -101,6 +121,9 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   if (neverd_session_discover_functions(Handle) < 0)
     return nullptr;
   S.clearError();
+  const auto Only = Local ? std::optional<va_t>(Entry) : std::nullopt;
+  if (S.FastView && S.FastView->Only != Only)
+    S.FastView.reset();
   if (S.FastView && S.FastView->Revision != S.FunctionListRevision) {
     std::vector<std::pair<va_t, std::string>> Listed = listedFunctions(S);
     if (Listed == S.FastView->Listed)
@@ -111,10 +134,14 @@ const char *neverd::sdk::fastViewPage(Session &S, neverd_session_t Handle,
   }
   if (!S.FastView) {
     auto View = std::make_shared<FastFunctionsView>();
+    View->Only = Only;
     View->Revision = S.FunctionListRevision;
     View->Listed = listedFunctions(S);
     if (llvm::Error Failure =
-            fast::fastDecompileFunctions(S.Img, View->Listed, View->Output)) {
+            Local ? fast::fastDecompileFunction(S.Img, View->Listed, Entry,
+                                                View->Output)
+                  : fast::fastDecompileFunctions(S.Img, View->Listed,
+                                                 View->Output)) {
       S.setError(llvm::toString(std::move(Failure)));
       return nullptr;
     }

@@ -281,6 +281,8 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
     Arguments.erase(It);
   }
   const auto &Operation = Selected.Operation;
+  if (Operation == "decompile" && member(Arguments, "representation") == "fast")
+    Arguments["function_only"] = true;
   if (Operation == "strings" && !Arguments.contains("text_limit"))
     Arguments["text_limit"] = DefaultStringTextLimit;
   else if (Operation == "call_paths") {
@@ -352,6 +354,8 @@ Json Server::callTool(const Tool &Selected, Json Arguments) {
 namespace {
 /// Whether \p Payload is a page of C.
 bool cPage(const Json &Payload) {
+  if (member(Payload, "representation") == "fast")
+    return false;
   const auto &Dialect = member(Payload, "dialect");
   return (truthy(Dialect) ? Dialect : member(Payload, "representation")) == "c";
 }

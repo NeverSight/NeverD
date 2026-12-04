@@ -129,7 +129,7 @@ std::vector<Tool> catalog() {
                  {{"type", "string"},
                   {"enum",
                    {"source", "c", "rust", "go", "llvmc", "low", "med", "high",
-                    "llvm"}}}}}),
+                    "llvm", "fast"}}}}}),
           {"address"}),
       tool("read_bytes", "bytes",
            "Read up to 4096 mapped bytes at a virtual address.",
@@ -512,8 +512,11 @@ std::string decompilation(const Json &Payload, Ordered Out, bool Exact,
                           bool AsJSON) {
   Out["address"] = Ordered(member(Payload, "address"));
   const auto &Dialect = member(Payload, "dialect");
-  Out["representation"] =
-      Ordered(truthy(Dialect) ? Dialect : member(Payload, "representation"));
+  const auto &Representation = member(Payload, "representation");
+  Out["representation"] = Ordered(
+      Representation == "fast" || !truthy(Dialect) ? Representation : Dialect);
+  if (Representation == "fast")
+    copy(Payload, Out, {"mapping_status", "reason", "left_out"});
   for (const char *Key : {"prelude_lines", "offset", "total_lines",
                           "next_offset", "complete", "unread"}) {
     const auto &Value = member(Payload, Key);

@@ -1745,7 +1745,8 @@ namespace {
 llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
-                FastDecompileOutput *Apart);
+                FastDecompileOutput *Apart,
+                std::optional<va_t> Only = std::nullopt);
 
 } // namespace
 
@@ -1764,6 +1765,14 @@ llvm::Error neverd::fast::fastDecompileFunctions(
   return run(Image, Functions, nullptr, Stats, /*Walk=*/false, &Output);
 }
 
+llvm::Error neverd::fast::fastDecompileFunction(
+    const BinaryImage &Image,
+    llvm::ArrayRef<std::pair<va_t, std::string>> Functions, va_t Entry,
+    FastDecompileOutput &Output, FastDecompileStats *Stats) {
+  Output = FastDecompileOutput();
+  return run(Image, Functions, nullptr, Stats, false, &Output, Entry);
+}
+
 llvm::Error
 neverd::fast::fastWalk(const BinaryImage &Image,
                        llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
@@ -1776,7 +1785,7 @@ namespace {
 llvm::Error run(const BinaryImage &Image,
                 llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
                 llvm::raw_ostream *OS, FastDecompileStats *Stats, bool Walk,
-                FastDecompileOutput *Apart) {
+                FastDecompileOutput *Apart, std::optional<va_t> Only) {
   if (const std::optional<std::string> Why = fastDecompileRefusal(Image))
     return llvm::createStringError(llvm::inconvertibleErrorCode(), "%s",
                                    Why->c_str());
@@ -1793,10 +1802,17 @@ llvm::Error run(const BinaryImage &Image,
                             return Functions[A].first == Functions[B].first;
                           }),
               Order.end());
-  std::vector<va_t> Entries;
-  Entries.reserve(Order.size());
+  std::vector<va_t> Listed;
+  Listed.reserve(Order.size());
   for (size_t I : Order)
-    Entries.push_back(Functions[I].first);
+    Listed.push_back(Functions[I].first);
+  llvm::ArrayRef<va_t> Entries(Listed);
+  if (Only) {
+    if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
+      return llvm::createStringError(
+          "no listed function starts at this address");
+    Entries = llvm::ArrayRef<va_t>(*Only);
+  }
   const size_t Count = Entries.size();
   llvm::DenseMap<va_t, size_t> IndexOf;
   for (size_t I = 0; I < Count; ++I)
@@ -1983,7 +1999,7 @@ llvm::Error run(const BinaryImage &Image,
     parallelForEachWeighted(
         TodoWeight,
         [&](auto Claim, size_t Total) {
-          Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
+          Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
                    NeverReturns);
           for (size_t Slot = Claim(); Slot < Total; Slot = Claim()) {
             const size_t I = Todo[Slot];
@@ -2512,8 +2528,9 @@ llvm::Error run(const BinaryImage &Image,
   // result cells, and some way out of it leaves the integer one with
   // nothing it wrote there to return. Only a function the image calls,
   // does not export, and whose address nothing in code or data holds is
-  // known to have no other callers.
-  if (Count != 0) {
+  // known to have no other callers. A single-body reading cannot exclude
+  // result uses in the other listed functions, even for a recursive call.
+  if (!Only && Count != 0) {
     llvm::DenseSet<va_t> Read, SlotRead, Called, Taken, Exported;
     for (const Summary &S : Summaries) {
       Read.insert(S.ResultReads.begin(), S.ResultReads.end());
@@ -2688,7 +2705,7 @@ llvm::Error run(const BinaryImage &Image,
     parallelForEachWeighted(
         TodoWeight,
         [&](auto Claim, size_t Total) {
-          Worker W(Image, Entries, Owners, NoReturn, Registers, Names,
+          Worker W(Image, Listed, Owners, NoReturn, Registers, Names,
                    NeverReturns);
           size_t Left = 0;
           uint64_t Insns = 0, Ops = 0, Seen = 0;
