@@ -23,6 +23,18 @@ void RegistrationStateSolver::queueSEHScopes(const Domain &Before,
   if (!charge(Before.snapshotWork() + (DispatchAll ? 0 : Reaching.size()) + 1))
     return;
   Domain Snapshot = dispatchSource(Before);
+  // A generic root may run after another filter or termination handler.
+  // Its borrowed scalar storage is still initialized, but the pre-search
+  // value cannot cross callbacks whose writes have not been replayed.
+  if (Conditional)
+    for (const auto &[Offset, Value] : Conditional->ObjectCells) {
+      constexpr auto Width = sizeof(uint32_t);
+      if (!charge(Snapshot.Frame.memoryAccessWork(FrameValue::frame(Offset),
+                                                  Width) +
+                  1))
+        return;
+      Snapshot.Frame.forgetCellValues(Offset, Width);
+    }
   // dispatch replaces this exact cell with the selected root level. Every
   // inherited fact stays in the key, including captures, parent cells and
   // unknown provenance. The same owner projects facts for dispatch itself,

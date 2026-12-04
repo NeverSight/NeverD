@@ -214,6 +214,61 @@ TEST(RegistrationConditionalSEH, CallerWordMustAgreeOnEveryNormalExit) {
     }
 }
 
+TEST(RegistrationConditionalSEH, FilterWriteInvalidatesPreSearchReturnValues) {
+  constexpr uint32_t Base = 0x400000;
+  for (bool Overwrite : {false, true}) {
+    SCOPED_TRACE(Overwrite);
+    // Protect a call, leave the try, then return *arg. The handler restores
+    // ESP and joins the same return path. The filter increments *arg.
+    ScalarSEHFixture F(Base, {0xc7, 0x45, 0xfc, 0,    0,    0,    0,    0xe8,
+                              0x68, 1,    0,    0,    0xc7, 0x45, 0xfc, 0xfe,
+                              0xff, 0xff, 0xff, 0x8b, 0x4d, 8,    0xc7, 1,
+                              37,   0,    0,    0,    0x8b, 1});
+    auto &Text = F.Image.Segments.front().Data;
+    if (!Overwrite)
+      std::fill_n(Text.begin() + 0x22, 6, 0x90);
+    const uint8_t Filter[] = {0x8b, 0x4d, 8,    0x8b, 1, 0x83, 0xc0, 1,
+                              0x89, 1,    0xb8, 1,    0, 0,    0,    0xc3};
+    const uint8_t Handler[] = {0x8b, 0x65, 0xe8, 0xeb, 0xaa};
+    std::copy(std::begin(Filter), std::end(Filter), Text.begin() + 0x60);
+    std::copy(std::begin(Handler), std::end(Handler), Text.begin() + 0x70);
+    auto &Data = F.Image.Segments.back().Data;
+    writeLE<uint32_t>(Data.data() + 0x114, Base + 0x1060);
+    writeLE<uint32_t>(Data.data() + 0x118, Base + 0x1070);
+    F.Image.Symbols.push_back(Symbol::makeFunc(Base + 0x1180));
+    F.Image.ExceptionMetadata = {};
+    coff_loader::parseX86RegistrationExceptions(F.Image);
+    F.Parent.Registers[x86reg::RSP / x86reg::GeneralRegStride] =
+        FrameValue::frame(-200);
+    F.Parent.store(-200, 4, FrameValue::frame(-28));
+    F.Parent.store(-28, 4, FrameValue::constant(0));
+    for (int32_t Offset : {-200, -28})
+      for (int32_t Byte = Offset; Byte < Offset + 4; ++Byte)
+        F.Initialized.insert(Byte);
+
+    size_t Work = 0;
+    const auto Effect = proveBoundSEHCallee(F.Image, F.Call, F.Parent, Work,
+                                            nullptr, &F.Initialized);
+    ASSERT_TRUE(Effect);
+    ASSERT_TRUE(Effect->HasOrdinaryReturn);
+    ASSERT_EQ(Effect->Writes.size(), 1u);
+    EXPECT_EQ(Effect->Writes.front().Begin, -28);
+    EXPECT_EQ(Effect->Writes.front().End, -24);
+    if (Overwrite) {
+      const std::map<int32_t, uint32_t> Expected{{-28, 37}};
+      EXPECT_EQ(Effect->NormalReturnWords, Expected);
+      EXPECT_EQ(Effect->ReturnValue, FrameValue::constant(37));
+      if (Effect->NativeCall)
+        EXPECT_EQ(Effect->NativeCall->ConstantReturn, 37u);
+    } else {
+      EXPECT_TRUE(Effect->NormalReturnWords.empty());
+      EXPECT_EQ(Effect->ReturnValue, FrameValue{});
+      if (Effect->NativeCall)
+        EXPECT_FALSE(Effect->NativeCall->ConstantReturn);
+    }
+  }
+}
+
 TEST(RegistrationConditionalSEH, CompactBorrowFollowsTheCallersArgumentArea) {
   for (bool Wide : {false, true})
     for (uint32_t Cleanup : {0u, 4u, 8u, 16u, 20u, 6u, 252u})
