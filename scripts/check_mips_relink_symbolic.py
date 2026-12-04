@@ -113,6 +113,10 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
                               ("function.o", new, ["-DDELTA=9", "-DSWAP_FUNCTION"]),
                               ("data.o", new, ["-DDELTA=9", "-DSWAP_DATA"]),
                               ("data-align.o", new, ["-DDELTA=9", "-DPAYLOAD_ALIGNMENT=4"]),
+                              ("data-decl.o", new, ["-DDELTA=9", "-DPAYLOAD_ALIGNMENT=4",
+                                                    "-DPAYLOAD_PREFIX_SIZE=64"]),
+                              ("data-ro.o", new, ["-DDELTA=9", "-DREADONLY_PAYLOAD"]),
+                              ("data-relro.o", new, ["-DDELTA=9", "-DRELRO_PAYLOAD"]),
                               ("tls.o", new, ["-DDELTA=9", "-DSWAP_TLS"]),
                               ("tls-size.o", new, ["-DDELTA=9", "-DGROW_TLS"]),
                               ("tls-align.o", new, ["-DDELTA=9", "-DSCRATCH_ALIGNMENT=1"]),
@@ -138,12 +142,15 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
     for mode in MODES:
         layout = "moved.ld" if mode == "section" else "base.ld"
         run([new.lld, *options, "-T", layout, "-o", "reference.so", "update.o"], cwd=work)
-        for obj in ("update.o", "function.o", "data.o", "data-align.o", "tls.o", "tls-size.o", "tls-align.o", "tls-offset.o"):
+        for obj in ("update.o", "function.o", "data.o", "data-align.o", "data-decl.o",
+                    "data-ro.o", "data-relro.o", "tls.o", "tls-size.o", "tls-align.o", "tls-offset.o"):
             (work / "build.json").write_text(json.dumps({**manifest, "replacement": obj}))
             if obj == "update.o":
                 error = None
-            elif obj == "data-align.o":
+            elif obj in ("data-align.o", "data-decl.o"):
                 error = "relink reduced data alignment for payload@@MIPS_2"
+            elif obj in ("data-ro.o", "data-relro.o"):
+                error = "relink removed write access for payload@@MIPS_2"
             elif obj in ("tls-align.o", "tls-offset.o"):
                 error = "relink reduced TLS alignment for scratch@@MIPS_2"
             else:
@@ -174,6 +181,62 @@ def check_default_versions(profile, old, new, cli, work, sysroots=None):
         raise ValueError(f"{profile.name} skewed TLS update replaced the previous library")
 
 
+def protected_payload_bytes(reader, library):
+    args = [reader, "--elf-output-style=JSON", "--dyn-symbols", "--program-headers", library]
+    elf, = json.loads(subprocess.check_output(args, text=True, timeout=60))
+    symbol, = (row["Symbol"] for row in elf["DynamicSymbols"]
+               if row["Symbol"]["Name"]["Name"] == "payload@@MIPS_1")
+    relro, = (row["ProgramHeader"] for row in elf["ProgramHeaders"]
+              if row["ProgramHeader"]["Type"]["Name"] == "PT_GNU_RELRO")
+    start = relro["VirtualAddress"]
+    value = symbol["Value"]
+    end = value + symbol["Size"]
+    if symbol["Size"] != 65 or value % 64 or end > start:
+        raise ValueError(f"{library} does not place the aligned payload before GNU RELRO")
+    first = start & -4096
+    last = (start + relro["MemSize"]) & -4096
+    return max(0, min(end, last) - max(value, first))
+
+
+def check_export_write_pages(profile, old, new, cli, work):
+    work.mkdir()
+    layout = (SOURCES / "export_pages.ld.in").read_text()
+    for name, section in (("base.ld", ".calc.base"), ("moved.ld", ".calc.update ALIGN(4096) + 16384")):
+        (work / name).write_text(layout.replace("CALC_SECTION", section))
+    # The protected suffix of the object has length 0, 1 or 65 bytes.
+    variants = (("writable", 4032, 4160, 0), ("partial", 4032, 32, 1), ("readonly", 64, 32, 65))
+    for name, prefix, gap, _ in variants:
+        for tools, delta, suffix in ((old, 5, "base"), (new, 9, "update")):
+            run([tools.clang, *c_target_flags(profile), "-ffunction-sections", f"-DPREFIX_SIZE={prefix}",
+                 f"-DGAP_SIZE={gap}", f"-DDELTA={delta}", "-c", SOURCES / "export_pages.c",
+                 "-o", f"{name}-{suffix}.o"], cwd=work)
+    options = ["-shared", "--soname=libdual.so.1", "-T"]
+    output = work / "updated.so"
+    reference = work / "reference.so"
+    manifest = dict(shared=True, function="calc", layout="base.ld", sectionLayout="moved.ld",
+                    section=".calc.update", linuxPageSize=4096)
+    for index, (name, _, _, previous) in enumerate(variants):
+        original = name + "-base.o"
+        run([old.lld, *options, "base.ld", "-o", "original.so", original], cwd=work)
+        if protected_payload_bytes(new.readobj, work / "original.so") != previous:
+            raise ValueError(f"{profile.name} unexpected original protection for {name}")
+        for mode in MODES:
+            script = "moved.ld" if mode == "section" else "base.ld"
+            # First establish a compatible output, then try losing writes at each boundary.
+            for replacement, _, _, protected in variants[index:]:
+                obj = replacement + "-update.o"
+                run([new.lld, *options, script, "-o", reference, obj], cwd=work)
+                if protected_payload_bytes(new.readobj, reference) != protected:
+                    raise ValueError(f"{profile.name} unexpected updated protection for {replacement}")
+                (work / "build.json").write_text(json.dumps({**manifest, "objects": [original],
+                                                             "original": original, "replacement": obj}))
+                expected = reference.read_bytes() if previous == protected else output.read_bytes()
+                error = None if previous == protected else "relink removed write access for payload@@MIPS_1"
+                run([*patch_command(cli, work, old, new), "--mode=" + mode], cwd=work, error=error)
+                if output.read_bytes() != expected:
+                    raise ValueError(f"{profile.name} {mode} produced the wrong file for {name} to {replacement}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--neverd", required=True, type=Path)
@@ -189,7 +252,8 @@ def main():
             with tempfile.TemporaryDirectory(prefix=name + "-binding-") as temp:
                 check(profile, old, new, args.neverd.resolve(), Path(temp))
                 check_default_versions(profile, old, new, args.neverd.resolve(), Path(temp), args.execute_with_sysroots)
-            print(f"{name}: shared-library binding, default-version and TLS size checks passed")
+                check_export_write_pages(profile, old, new, args.neverd.resolve(), Path(temp) / "write-pages")
+            print(f"{name}: shared-library binding, versions, data write permissions and TLS checks passed")
 
 
 if __name__ == "__main__":

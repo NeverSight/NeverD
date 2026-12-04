@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 extern int calc(int);
+extern unsigned char payload[65];
 extern __thread int counter, old_counter;
 __asm__(".symver old_counter,counter@MIPS_1");
 extern __thread unsigned char scratch[65], old_scratch[17];
@@ -64,10 +65,14 @@ int main(int argc, char **argv, char **environment) {
   if (!check.library || !check_tls(check.library) ||
       !initialize_scratch(check.library, 71))
     return 81;
-  unsigned char *data = dlvsym(check.library, "payload", "MIPS_2");
+  volatile unsigned char *data = dlvsym(check.library, "payload", "MIPS_2");
   if (!data || data != dlsym(check.library, "payload") ||
       (uintptr_t)data % 64 || data[0] != 3 || data[64] != 7)
     return 84;
+  data[0] = 13;
+  data[64] = 17;
+  if (payload[0] != 13 || payload[64] != 17)
+    return 85;
   check.main_old = &old_counter;
   check.main_current = &counter;
   old_counter = 71;

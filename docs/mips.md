@@ -456,6 +456,13 @@ can infer from its allocated section and symbol address. A consumer may depend
 on that alignment when accessing the object in the library or when allocating
 storage for a copy relocation.
 
+An existing consumer can also write the bytes of an exported object that its
+original library mapped writable. Both modes preserve those writable bytes
+when the object moves, including zero-filled storage. Moving them into a
+read-only load segment or the declared GNU RELRO range rejects the update.
+With `linuxPageSize`, the check also accounts for the pages that glibc protects
+after relocation at startup or at the first `dlopen`.
+
 For an exported TLS symbol, NeverD checks the alignment that its original
 section and TLS segment guarantee at startup and on dynamic allocation.
 A replacement can provide stronger alignment. Lowering the segment alignment

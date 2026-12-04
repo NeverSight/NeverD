@@ -7,11 +7,20 @@ int new_data = 19;
 #ifndef PAYLOAD_ALIGNMENT
 #define PAYLOAD_ALIGNMENT 64
 #endif
-__attribute__((used,
-               section(".public.prefix"))) static unsigned char prefix[4] = {2};
-_Alignas(PAYLOAD_ALIGNMENT)
-    __attribute__((section(".public.value"))) unsigned char payload[65] = {
-        [0] = 3, [64] = 7};
+#ifndef PAYLOAD_PREFIX_SIZE
+#define PAYLOAD_PREFIX_SIZE 4
+#endif
+__attribute__((used, aligned(1), section(".public.prefix")))
+static unsigned char prefix[PAYLOAD_PREFIX_SIZE] = {2};
+#if defined(READONLY_PAYLOAD)
+#define PAYLOAD_STORAGE const
+#elif defined(RELRO_PAYLOAD)
+#define PAYLOAD_STORAGE __attribute__((section(".data.rel.ro")))
+#else
+#define PAYLOAD_STORAGE __attribute__((section(".public.value")))
+#endif
+_Alignas(PAYLOAD_ALIGNMENT) PAYLOAD_STORAGE unsigned char payload[65] = {
+    [0] = 3, [64] = 7};
 __thread int old_tls = 11;
 __thread unsigned char old_scratch[17] = {[0] = 7, [16] = 11};
 #ifdef SHIFT_SCRATCH
