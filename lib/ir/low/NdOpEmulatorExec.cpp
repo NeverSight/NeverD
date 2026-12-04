@@ -947,7 +947,7 @@ bool NdOpEmulator::executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form) {
   default:
     llvm_unreachable("invalid VMX lane width");
   }
-  writeOutputBytes(Op.Output, Result);
+  writeOutputSpan<ppc::VectorBytes>(Op.Output, Result);
   return true;
 }
 

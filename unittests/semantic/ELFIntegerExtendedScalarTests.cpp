@@ -831,21 +831,32 @@ TEST(PowerPCVMX, ConstantsAndWideViewsRespectTheOperandWidth) {
   Emu.setRegisterBytes(Temp.Offset,
                        std::vector<uint8_t>(2 * ppc::VectorBytes, 0xff));
   const std::vector<uint8_t> Original(ppc::VectorBytes + 1, 0x35);
+  const auto TempOut = NdVar::tmp(Temp.Offset + Temp.Size, Temp.Size);
   for (NdVar Other : {Literal, Temp}) {
-    auto Expected = Original;
-    const unsigned Inverted = Other.isConst() ? sizeof(uint64_t) : Other.Size;
-    for (unsigned I = 0; I != Inverted; ++I)
-      Expected[I] ^= 0xff;
-    for (bool Swap : {false, true}) {
-      Emu.setRegisterBytes(Reg.Offset, Original);
-      LowOp Op;
-      Op.Opcode = NdOp::INTRINSIC;
-      Op.Output = Reg;
-      Op.addInput(NdVar::cst(uint64_t(Intrinsic::PPCVxor), sizeof(Intrinsic)));
-      Op.addInput(Swap ? Other : Reg);
-      Op.addInput(Swap ? Reg : Other);
-      ASSERT_TRUE(Emu.step(Op));
-      EXPECT_EQ(Emu.getRegisterBytes(Reg.Offset), Expected);
+    for (NdVar Output : {Reg, TempOut}) {
+      // A register view preserves the upper bytes. A temporary replaces them.
+      auto Expected = Original;
+      if (Output.isTemp())
+        Expected.resize(Output.Size);
+      const unsigned Inverted = Other.isConst() ? sizeof(uint64_t) : Other.Size;
+      for (unsigned I = 0; I != Inverted; ++I)
+        Expected[I] ^= 0xff;
+      for (bool Swap : {false, true}) {
+        Emu.setRegisterBytes(Reg.Offset, Original);
+        if (Output.isTemp())
+          Emu.setRegisterBytes(Output.Offset, Original);
+        LowOp Op;
+        Op.Opcode = NdOp::INTRINSIC;
+        Op.Output = Output;
+        Op.addInput(
+            NdVar::cst(uint64_t(Intrinsic::PPCVxor), sizeof(Intrinsic)));
+        Op.addInput(Swap ? Other : Reg);
+        Op.addInput(Swap ? Reg : Other);
+        ASSERT_TRUE(Emu.step(Op));
+        EXPECT_EQ(Emu.getRegisterBytes(Output.Offset), Expected);
+        EXPECT_EQ(Emu.getRegister(Output.Offset),
+                  llvm::support::endian::read64le(Expected.data()));
+      }
     }
   }
 }

@@ -46,8 +46,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cassert>
 #include <cstring>
 #include <map>
+#include <span>
 #include <utility>
 
 namespace neverd {
@@ -476,6 +478,15 @@ NdOpEmulator::writeOutputWithState(const NdVar &Output, uint64_t Value,
 
 void NdOpEmulator::writeOutputBytes(const NdVar &Output,
                                     llvm::ArrayRef<uint8_t> Value) {
+  writeOutputSpan(Output, std::span(Value.data(), Value.size()));
+}
+
+template <size_t Extent>
+void NdOpEmulator::writeOutputSpan(const NdVar &Output,
+                                   std::span<const uint8_t, Extent> Value) {
+  // Fixed spans are full-width writes from an executor that checked the shape.
+  assert(Extent == std::dynamic_extent || Output.Size == Extent);
+  const size_t Width = Extent == std::dynamic_extent ? Output.Size : Extent;
   if (!Output.isReg() && !Output.isTemp())
     return;
   if (!UnknownBits.empty())
@@ -483,44 +494,48 @@ void NdOpEmulator::writeOutputBytes(const NdVar &Output,
   if (Output.isReg()) {
     auto Existing = WideRegisters.find(Output.Offset);
     if (Existing != WideRegisters.end() &&
-        (Existing->second.size() > Output.Size ||
-         (Output.Size > sizeof(uint64_t) &&
-          Existing->second.size() == Output.Size))) {
-      std::copy_n(Value.begin(), std::min<size_t>(Output.Size, Value.size()),
+        (Existing->second.size() > Width ||
+         (Width > sizeof(uint64_t) && Existing->second.size() == Width))) {
+      std::copy_n(Value.begin(), std::min<size_t>(Width, Value.size()),
                   Existing->second.begin());
-      if (Value.size() < Output.Size)
+      if (Value.size() < Width)
         std::fill(Existing->second.begin() + Value.size(),
-                  Existing->second.begin() + Output.Size, 0);
+                  Existing->second.begin() + Width, 0);
       uint64_t Low = 0;
-      // Wide register writes replace a full scalar word in the mirror.
-      if (Existing->second.size() >= sizeof(Low))
+      // A full-width write can update the scalar mirror from its input.
+      if constexpr (Extent != std::dynamic_extent && Extent >= sizeof(Low))
+        std::memcpy(&Low, Value.data(), sizeof(Low));
+      else if (Existing->second.size() >= sizeof(Low))
         std::memcpy(&Low, Existing->second.data(), sizeof(Low));
       else
         std::memcpy(&Low, Existing->second.data(), Existing->second.size());
       Registers[Output.Offset] = Low;
       return;
     }
-    if (Output.Size <= sizeof(uint64_t)) {
+    if (Width <= sizeof(uint64_t)) {
       uint64_t Low = 0;
       if (!Value.empty())
-        std::memcpy(&Low, Value.data(),
-                    std::min<size_t>(Output.Size, Value.size()));
+        std::memcpy(&Low, Value.data(), std::min<size_t>(Width, Value.size()));
       writeOutput(Output, Low);
       return;
     }
   }
-  std::vector<uint8_t> Bytes(Output.Size, 0);
+  std::vector<uint8_t> Bytes(Width, 0);
   std::copy_n(Value.begin(), std::min(Bytes.size(), Value.size()),
               Bytes.begin());
   uint64_t Low = 0;
   if (!Bytes.empty())
     std::memcpy(&Low, Bytes.data(), std::min(Bytes.size(), sizeof(Low)));
   Registers[Output.Offset] = Low;
-  if (Output.Size > sizeof(Low))
+  if (Width > sizeof(Low))
     WideRegisters[Output.Offset] = std::move(Bytes);
   else
     WideRegisters.erase(Output.Offset);
 }
+
+template void
+NdOpEmulator::writeOutputSpan(const NdVar &,
+                              std::span<const uint8_t, ppc::VectorBytes>);
 
 std::optional<std::vector<uint8_t>>
 NdOpEmulator::loadMemoryBytes(uint64_t Addr, uint16_t Size, bool Wrap32) const {
