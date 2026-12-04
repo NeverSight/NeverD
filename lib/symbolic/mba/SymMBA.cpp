@@ -2076,11 +2076,12 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     }
   // A reduced sum of literal fields over a free word has no opaque
   // descendants to recover. Unbounded requests still refine the reading.
-  SymRef Carrier;
+  MaskSumView View;
   const auto Balanced =
       Ctx.op(E) == SymOp::Add
-          ? foldBalancedMaskSum(Ctx, E, Budget, Opts.MaxTableBytes, &Carrier)
+          ? foldBalancedMaskSum(Ctx, E, Budget, Opts.MaxTableBytes, &View)
           : E;
+  const SymRef Carrier = View.Carrier;
   auto agreesWithRoot = [&](SymRef Answer) {
     if (Carrier && Answer == Balanced && Ctx.width(E) > 64 &&
         Opts.VerifySamples) {
@@ -2136,17 +2137,23 @@ MBAResult detail::MBADeepSimplifier::run(SymContext &Ctx, SymRef E,
     // If even one pass over the retained mask and word cannot fit, spend
     // the remaining search on the carrier. Reapply the exact mask after
     // the nested walk; a sample-only inner result cannot certify the root.
-    const bool WalkCarrier =
+    const bool WalkAnd =
         Carrier && Ctx.numOperands(E) > 3 && Ctx.op(Folded) == SymOp::And &&
         Ctx.numOperands(Folded) == 2 && Ctx.operand(Folded, 1) == Carrier &&
         !Budget.canConsume(2 * size_t(llvm::APInt::getNumWords(Ctx.width(E))));
+    if (WalkAnd)
+      View = {Carrier, Ctx.operand(Folded, 0), {}, {}, {}};
+    // A proved signed mask has just one nonliteral input. A bounded request
+    // can refine that word directly without searching its literal coefficients.
+    const bool WalkCarrier =
+        WalkAnd || (View.NegativeBits && !Budget.unlimited());
     const auto Finished =
         run(Ctx, WalkCarrier ? Carrier : Folded, Inner, Cache, Budget);
     Result.Expr = Finished.Expr;
     if (WalkCarrier) {
       Result.Expr = Folded;
       if (Finished.Changed && Finished.Evidence == MBAEvidence::Derivation) {
-        auto Refined = Ctx.mkAnd(Ctx.operand(Folded, 0), Finished.Expr);
+        auto Refined = View.apply(Ctx, Finished.Expr);
         if (readingScore(Ctx, Refined) <= readingScore(Ctx, Folded))
           Result.Expr = Refined;
       }

@@ -72,6 +72,12 @@ public:
       return Value * Scale.getZExtValue();
     if (Value.isIntN(64))
       return Scale * Value.getZExtValue();
+    // A sign-extended native coefficient still needs just one limb pass.
+    // Take its magnitude in unsigned arithmetic, including INT64_MIN.
+    if (Scale.isSignedIntN(64))
+      return -(Value * -uint64_t(Scale.getSExtValue()));
+    if (Value.isSignedIntN(64))
+      return -(Scale * -uint64_t(Value.getSExtValue()));
     return product(Words, Words) ? std::optional(Scale * Value) : std::nullopt;
   }
 };
@@ -158,29 +164,69 @@ std::optional<BitwiseView> collectView(SymContext &Ctx, SymRef R,
   return View;
 }
 
+// A constant left shift is stored as a product with a power of two.
+unsigned maskCarrierShift(const SymContext &Ctx, SymRef Word,
+                          MaskResources &Resources) {
+  if (Ctx.op(Word) != SymOp::Mul || Ctx.numOperands(Word) != 2 ||
+      !Ctx.isConst(Ctx.operand(Word, 0)))
+    return 0;
+  const auto Limbs = Ctx.constWords(Ctx.operand(Word, 0));
+  const uint64_t Low = Limbs.front();
+  if (Limbs.size() == 1 || (Low & (Low - 1)))
+    return std::has_single_bit(Low) ? std::countr_zero(Low) : 0;
+  if (!Resources.charge(Limbs.size() - 1))
+    return 0;
+  unsigned Shift = std::countr_zero(Low);
+  bool Found = Low != 0;
+  for (size_t I = 1; I < Limbs.size(); ++I) {
+    if (!Limbs[I])
+      continue;
+    if (Found || !std::has_single_bit(Limbs[I]))
+      return 0;
+    Shift = 64 * I + std::countr_zero(Limbs[I]);
+    Found = true;
+  }
+  return Found ? Shift : 0;
+}
+
+struct CheckedMaskView {
+  llvm::APInt Zero, One;
+  // Position in the output minus position in the input. Width is a constant.
+  unsigned Shift;
+};
+
 // This checker does not use collectView or the candidate's coefficient table.
 // Establish the pointwise grammar recursively, then evaluate its two Boolean
 // assignments using full-width bitwise operations. Checking arbitrary
 // arithmetic at zero/ones would not establish that grammar.
-std::optional<std::pair<llvm::APInt, llvm::APInt>>
-checkBitwiseView(const SymContext &Ctx, SymRef R, SymRef Carrier,
-                 MaskResources &Resources, unsigned Depth = 0) {
+std::optional<CheckedMaskView> checkBitwiseView(const SymContext &Ctx, SymRef R,
+                                                SymRef Carrier,
+                                                MaskResources &Resources,
+                                                unsigned Depth = 0) {
   const unsigned Width = Ctx.width(Carrier);
   const size_t Words = (size_t(Width) + 63) / 64;
   if (Depth == ::neverd::symbolic::detail::limits::kMaxMaskedSumViewDepth ||
       Ctx.width(R) != Width || !Resources.charge(1 + Words, 64 + 2 * Words * 8))
     return std::nullopt;
   if (R == Carrier)
-    return std::pair(llvm::APInt(Width, 0), llvm::APInt::getAllOnes(Width));
+    return CheckedMaskView{llvm::APInt(Width, 0),
+                           llvm::APInt::getAllOnes(Width), 0};
   if (Ctx.isConst(R))
-    return std::pair(Ctx.constValue(R), Ctx.constValue(R));
+    return CheckedMaskView{Ctx.constValue(R), Ctx.constValue(R), Width};
   const auto Op = Ctx.op(R);
+  if (Op == SymOp::Mul && Ctx.numOperands(R) == 2 &&
+      Ctx.operand(R, 1) == Carrier) {
+    if (unsigned Shift = maskCarrierShift(Ctx, R, Resources))
+      return CheckedMaskView{llvm::APInt(Width, 0),
+                             llvm::APInt::getHighBitsSet(Width, Width - Shift),
+                             Shift};
+  }
   if (Op == SymOp::Not) {
     auto Child =
         checkBitwiseView(Ctx, Ctx.operand(R, 0), Carrier, Resources, Depth + 1);
     if (!Child)
       return std::nullopt;
-    return std::pair(~Child->first, ~Child->second);
+    return CheckedMaskView{~Child->Zero, ~Child->One, Child->Shift};
   }
   if (Op != SymOp::And && Op != SymOp::Or && Op != SymOp::Xor)
     return std::nullopt;
@@ -192,30 +238,36 @@ checkBitwiseView(const SymContext &Ctx, SymRef R, SymRef Carrier,
       Ops.drop_front() == Ctx.operands(Carrier)) {
     const auto &K = Ctx.constValue(Ops[0]);
     if (Op == SymOp::And)
-      return std::pair(llvm::APInt(Width, 0), K);
+      return CheckedMaskView{llvm::APInt(Width, 0), K, 0};
     if (Op == SymOp::Or)
-      return std::pair(K, llvm::APInt::getAllOnes(Width));
-    return std::pair(K, ~K);
+      return CheckedMaskView{K, llvm::APInt::getAllOnes(Width), 0};
+    return CheckedMaskView{K, ~K, 0};
   }
   auto Zero =
       Op == SymOp::And ? llvm::APInt::getAllOnes(Width) : llvm::APInt(Width, 0);
   auto One = Zero;
+  unsigned Shift = Width;
   for (SymRef Child : Ops) {
     auto Value = checkBitwiseView(Ctx, Child, Carrier, Resources, Depth + 1);
     if (!Value)
       return std::nullopt;
+    if (Value->Shift != Width) {
+      if (Shift != Width && Shift != Value->Shift)
+        return std::nullopt;
+      Shift = Value->Shift;
+    }
     if (Op == SymOp::And) {
-      Zero &= Value->first;
-      One &= Value->second;
+      Zero &= Value->Zero;
+      One &= Value->One;
     } else if (Op == SymOp::Or) {
-      Zero |= Value->first;
-      One |= Value->second;
+      Zero |= Value->Zero;
+      One |= Value->One;
     } else {
-      Zero ^= Value->first;
-      One ^= Value->second;
+      Zero ^= Value->Zero;
+      One ^= Value->One;
     }
   }
-  return std::pair(std::move(Zero), std::move(One));
+  return CheckedMaskView{std::move(Zero), std::move(One), Shift};
 }
 
 // Carry mask memberships through independent unsigned counts on the two
@@ -381,14 +433,24 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
     auto Value = checkBitwiseView(Ctx, R, Carrier, Resources);
     if (!Value)
       return residual(R, Scale);
-    const auto &[Zero, One] = *Value;
+    const auto &[Zero, One, Shift] = *Value;
     auto Offset = Resources.scaled(Scale, Zero);
     if (!Offset)
       return false;
     Constant += *Offset;
     auto Positive = One & ~Zero, Negative = Zero & ~One;
-    return (Positive.isZero() || append(Scale, std::move(Positive))) &&
-           (Negative.isZero() || append(-Scale, std::move(Negative)));
+    auto appendBoth = [&](const llvm::APInt &Weight) {
+      return (Positive.isZero() || append(Weight, std::move(Positive))) &&
+             (Negative.isZero() || append(-Weight, std::move(Negative)));
+    };
+    if (Shift && Shift != Width) {
+      if (!Resources.charge(3 * Words))
+        return false;
+      Positive.lshrInPlace(Shift);
+      Negative.lshrInPlace(Shift);
+      return appendBoth(Scale.shl(Shift));
+    }
+    return appendBoth(Scale);
   };
   while (!Work.empty()) {
     Item Current = std::move(Work.back());
@@ -541,8 +603,9 @@ bool isMissingUnionBits(const SymContext &Ctx, SymRef Missing, SymRef Mask,
   }
   auto View = checkBitwiseView(Ctx, Missing, Word, Proof);
   const auto Words = llvm::APInt::getNumWords(Ctx.width(Word));
-  return View && Proof.charge(2 * Words) &&
-         View->first == Ctx.constValue(Mask) && View->second.isZero();
+  return View && (View->Shift == 0 || View->Shift == Ctx.width(Word)) &&
+         Proof.charge(2 * Words) && View->Zero == Ctx.constValue(Mask) &&
+         View->One.isZero();
 }
 
 using MaskDigit = llvm::SmallVector<uint64_t, 4>;
@@ -551,7 +614,7 @@ SymRef buildMaskDigits(SymContext &Ctx, SymRef E, SymRef Carrier,
                        const llvm::APInt &K, unsigned Live,
                        llvm::MutableArrayRef<MaskDigit> Digits,
                        MaskResources &Resources, WorkBudget &Budget,
-                       SymRef *ProvedCarrier, bool DisjointDigits) {
+                       MaskSumView *View, bool DisjointDigits) {
   const unsigned Width = Ctx.width(E);
   const size_t Words = llvm::APInt::getNumWords(Width);
   // A coefficient of two can also be read as the overlap of two unit
@@ -592,8 +655,8 @@ SymRef buildMaskDigits(SymContext &Ctx, SymRef E, SymRef Carrier,
   auto Candidate = Terms.empty() ? Ctx.mkZero(Width) : Ctx.mkAdd(Terms);
   if (readingScore(Ctx, Candidate) >= readingScore(Ctx, E))
     return E;
-  if (ProvedCarrier)
-    *ProvedCarrier = Carrier;
+  if (View)
+    View->Carrier = Carrier;
   return Candidate;
 }
 
@@ -626,12 +689,11 @@ struct CountedField {
 
 // At each input bit the sum has a scalar coefficient. For multiples of K,
 // insert each field at each occupied binary plane of its weight. Complementing
-// the negative fields adds a fixed offset N. A single signed field is exact iff
-// every column has count N or N +/- 1, modulo the bits observable above that
-// input position.
+// the negative fields adds a fixed offset N. A column contributes zero, +K
+// or -K when its count is N, N+1 or N-1 at its observable precision.
 SymRef foldMixedMaskField(SymContext &Ctx, SymRef E, SymRef Carrier,
                           llvm::MutableArrayRef<CountedField> Fields,
-                          MaskResources &Resources, SymRef *ProvedCarrier) {
+                          MaskResources &Resources, MaskSumView *View) {
   const unsigned Width = Ctx.width(E);
   // The normalized mask can be short while the scalar and its absolute
   // value still occupy the full word width.
@@ -670,7 +732,7 @@ SymRef foldMixedMaskField(SymContext &Ctx, SymRef E, SymRef Carrier,
     Zeros = K.countr_zero();
   const unsigned Live = Width - Zeros;
   const size_t Words = llvm::APInt::getNumWords(Live);
-  using Block = std::array<uint64_t, limits::kMaskCountBlockLimbs>;
+  using Block = std::array<uint64_t, limits::kSynthesisMaskBlockLimbs>;
   constexpr size_t Lanes = std::tuple_size_v<Block>;
   struct Row {
     const uint64_t *Mask;
@@ -718,8 +780,9 @@ SymRef foldMixedMaskField(SymContext &Ctx, SymRef E, SymRef Carrier,
       Same = Upper;
       Opposed = Missing;
     }
+    // A pair of rows needs at most one carry block.
     if (!Resources.array(std::popcount(Same) + std::popcount(Opposed),
-                         sizeof(Row) + sizeof(Block)))
+                         sizeof(Row) + sizeof(Block) / 2))
       return E;
     Total += Same + Opposed;
     Offset += Flip ? Same : Opposed;
@@ -749,14 +812,15 @@ SymRef foldMixedMaskField(SymContext &Ctx, SymRef E, SymRef Carrier,
     End.push_back(I);
   }
   llvm::SmallVector<Block, 8> Carries(Rows.size() / 2);
-  MaskDigit Mask(Words);
-  bool Positive = true, Negative = true;
+  MaskDigit Mask(Words), NegativeMask;
+  bool AllPositive = true, AllNegative = true;
+  const uint64_t PlusChange = Offset ^ (Offset + 1);
+  const uint64_t SignChange = (Offset + 1) ^ (Offset - 1);
   for (size_t I = 0; I < Words; I += Lanes) {
-    std::array<size_t, Lanes> Index;
-    for (size_t Lane = 0; Lane != Lanes; ++Lane)
-      Index[Lane] = std::min(I + Lane, Words - 1);
+    const size_t CountWords = std::min(Lanes, Words - I);
     size_t Begin = 0, Incoming = 0;
-    Block Members{};
+    Block Members{}, Minus{};
+    const bool PreviouslyNegative = !AllPositive;
     const unsigned Left = Live - unsigned(64 * I);
     for (unsigned J = 0; J < std::min(Depth, Left); ++J) {
       const size_t Count = Incoming + End[J] - Begin;
@@ -766,15 +830,21 @@ SymRef foldMixedMaskField(SymContext &Ctx, SymRef E, SymRef Carrier,
             if (T < Incoming)
               return Carries[T];
             const auto &F = Rows[Begin + (T - Incoming)];
-            Block Values;
-            for (size_t Lane = 0; Lane != Lanes; ++Lane)
-              Values[Lane] = F.Mask[Index[Lane]] ^ uint64_t(F.Flip);
+            Block Values{};
+            if (CountWords == Lanes)
+              std::copy_n(F.Mask + I, Lanes, Values.begin());
+            else
+              std::copy_n(F.Mask + I, CountWords, Values.begin());
+            for (auto &Value : Values)
+              Value ^= uint64_t(F.Flip);
             return Values;
           },
           Carries);
       Begin = End[J];
       Incoming = Count / 2;
       const auto Zero = -((Offset >> J) & 1);
+      const auto AddUnit = -((PlusChange >> J) & 1);
+      const auto SwitchSign = -((SignChange >> J) & 1);
       for (unsigned Lane = 0; Lane != Lanes && 64 * Lane + J < Left; ++Lane) {
         const auto LiveBits = llvm::maskTrailingOnes<uint64_t>(
             std::min(64u, Left - 64 * Lane - J));
@@ -784,31 +854,163 @@ SymRef foldMixedMaskField(SymContext &Ctx, SymRef E, SymRef Carrier,
           Members[Lane] = (Plane[Lane] ^ Zero) & LiveBits;
           Mask[I + Lane] = Members[Lane];
         } else {
-          const auto Base = Zero & ~Members[Lane];
-          const auto Plus = Base | (-(((Offset + 1) >> J) & 1) & Members[Lane]);
-          const auto Minus =
-              Base | (-(((Offset - 1) >> J) & 1) & Members[Lane]);
-          Positive &= ((Plane[Lane] ^ Plus) & LiveBits) == 0;
-          Negative &= ((Plane[Lane] ^ Minus) & LiveBits) == 0;
+          const uint64_t Plus = Zero ^ (Members[Lane] & AddUnit);
+          const uint64_t Difference = (Plane[Lane] ^ Plus) & LiveBits;
+          if (J == 1) {
+            // N+1 and N-1 differ by two, so their second bit always differs.
+            // A nonmember must still have the second bit of N.
+            if (Difference & ~Members[Lane])
+              return E;
+            Minus[Lane] = Difference;
+            AllPositive &= Difference == 0;
+            AllNegative &= (Members[Lane] & LiveBits) == Difference;
+          } else if (Difference != (Minus[Lane] & SwitchSign & LiveBits)) {
+            return E;
+          }
         }
       }
-      if (!Positive && !Negative)
-        return E;
+    }
+    if (!AllPositive && !AllNegative) {
+      if (NegativeMask.empty()) {
+        // Until both signs occur the previous blocks need only one mask.
+        // The flip mask and its additive inverse can both be full-width.
+        if (!Resources.charge(Words,
+                              (Words + 2 * K.getNumWords()) * sizeof(uint64_t)))
+          return E;
+        NegativeMask.resize(Words);
+        if (PreviouslyNegative)
+          std::copy_n(Mask.begin(), I, NegativeMask.begin());
+      }
+      std::copy_n(Minus.begin(), CountWords, NegativeMask.begin() + I);
     }
   }
   const llvm::APInt Bits(Width, Mask);
-  const auto Field =
-      Bits.isMask(Live) ? Carrier : Ctx.mkAnd(Ctx.mkConst(Bits), Carrier);
-  const auto Candidate = Ctx.mkMul(Ctx.mkConst(Positive ? K : -K), Field);
+  MaskSumView Signed;
+  Signed.Carrier = Carrier;
+  if (!Bits.isMask(Live))
+    Signed.Mask = Ctx.mkConst(Bits);
+  if (!NegativeMask.empty())
+    Signed.NegativeBits = Ctx.mkConst(llvm::APInt(Width, NegativeMask));
+  Signed.Scale = Ctx.mkConst(AllNegative && !AllPositive ? -K : K);
+  const auto Candidate = Signed.apply(Ctx, Carrier);
   if (readingScore(Ctx, Candidate) >= readingScore(Ctx, E))
     return E;
-  if (ProvedCarrier)
-    *ProvedCarrier = Carrier;
+  if (View)
+    *View = Signed;
   return Candidate;
 }
 
+// Anchor the signed-column fold on an actual shifted literal view. The
+// common flat case has at most an outer flip and a selection over the shift.
+// Once anchored, collectView reads the complete literal map of every term.
+SymRef foldAlignedMaskFields(SymContext &Ctx, SymRef E, WorkBudget &Budget,
+                             size_t MaxBytes, MaskSumView *View) {
+  const auto Ops = Ctx.operands(E);
+  if (!Budget.canConsume(Ops.size()))
+    return E;
+  const unsigned Width = Ctx.width(E);
+  const size_t Words = llvm::APInt::getNumWords(Width);
+  MaskResources Resources(Budget, MaxBytes);
+  auto unscale = [&](SymRef Term, SymRef &Scale) {
+    if (Ctx.op(Term) == SymOp::Mul && Ctx.numOperands(Term) == 2 &&
+        Ctx.isConst(Ctx.operand(Term, 0))) {
+      Scale = Ctx.operand(Term, 0);
+      return Ctx.operand(Term, 1);
+    }
+    return Term;
+  };
+  SymRef Carrier;
+  for (SymRef Term : Ops) {
+    SymRef Outer;
+    auto R = unscale(Term, Outer);
+    for (unsigned I = 0; I < 2 && isLiteralView(Ctx, R); ++I) {
+      if (Ctx.op(R) == SymOp::Not)
+        R = Ctx.operand(R, 0);
+      else if (Ctx.numOperands(R) == 2)
+        R = Ctx.operand(R, 1);
+      else
+        break;
+      if (maskCarrierShift(Ctx, R, Resources)) {
+        Carrier = Ctx.operand(R, 1);
+        break;
+      }
+    }
+    if (Carrier)
+      break;
+  }
+  // Account for the fixed full-width scratch before creating the zero
+  // assignment, the accumulated bias and the two directional masks.
+  if (!Carrier || !Resources.array(Ops.size(), sizeof(SymRef)) ||
+      !Resources.charge(0, 7 * Words * sizeof(uint64_t)))
+    return E;
+  // DAG construction may reallocate the operand pool. Gather mask words in
+  // owned APInts, then expose their storage only after the list is complete.
+  llvm::SmallVector<SymRef, 8> Summands(Ops);
+  llvm::SmallVector<std::pair<llvm::APInt, SymRef>, 16> Rows;
+  llvm::APInt Bias(Width, 0);
+  auto append = [&](llvm::APInt Mask, const llvm::APInt &Coefficient) {
+    if (Mask.isZero() || Coefficient.isZero())
+      return true;
+    if (!Resources.charge(Words, sizeof(CountedField) + sizeof(Rows[0]) +
+                                     2 * Words * sizeof(uint64_t)))
+      return false;
+    Rows.emplace_back(std::move(Mask), Ctx.mkConst(Coefficient));
+    return true;
+  };
+  for (auto Term : Summands) {
+    if (Ctx.isConst(Term)) {
+      if (!Resources.charge(Words))
+        return E;
+      Bias += Ctx.constValue(Term);
+      continue;
+    }
+    SymRef Outer;
+    auto R = unscale(Term, Outer);
+    auto Map = collectView(Ctx, R, Resources);
+    if (!Map)
+      return E;
+    unsigned Shift = 0;
+    if (Map->Carrier != Carrier) {
+      Shift = maskCarrierShift(Ctx, Map->Carrier, Resources);
+      if (!Shift || Ctx.operand(Map->Carrier, 1) != Carrier)
+        return E;
+    }
+    if (!Resources.charge(6 * Words))
+      return E;
+    auto Coefficient = Outer ? Ctx.constValue(Outer) : llvm::APInt(Width, 1);
+    if (!Map->Zero.isZero()) {
+      auto Offset = Resources.scaled(Coefficient, Map->Zero);
+      if (!Offset)
+        return E;
+      Bias += *Offset;
+    }
+    Coefficient <<= Shift;
+    if (!append((Map->One & ~Map->Zero).lshr(Shift), Coefficient) ||
+        !append((Map->Zero & ~Map->One).lshr(Shift), -Coefficient))
+      return E;
+  }
+  if (Rows.empty())
+    return E;
+  llvm::SmallVector<CountedField, 16> Fields;
+  for (const auto &[Mask, Scale] : Rows)
+    Fields.push_back({Mask.getRawData(), Scale});
+  MaskSumView Result;
+  auto Folded = foldMixedMaskField(Ctx, E, Carrier, Fields, Resources, &Result);
+  if (Folded == E)
+    return E;
+  if (!Bias.isZero()) {
+    Result.Bias = Ctx.mkConst(Bias);
+    Folded = Ctx.mkAdd(Result.Bias, Folded);
+    if (readingScore(Ctx, Folded) >= readingScore(Ctx, E))
+      return E;
+  }
+  if (View)
+    *View = Result;
+  return Folded;
+}
+
 SymRef foldMaskCounts(SymContext &Ctx, SymRef E, WorkBudget &Budget,
-                      size_t MaxBytes, SymRef *ProvedCarrier) {
+                      size_t MaxBytes, MaskSumView *View) {
   const auto Ops = Ctx.operands(E);
   if (!Budget.canConsume(Ops.size()) ||
       Ops.size() > MaxBytes / (sizeof(CountedField) + sizeof(MaskCountPair)))
@@ -851,12 +1053,10 @@ SymRef foldMaskCounts(SymContext &Ctx, SymRef E, WorkBudget &Budget,
   };
   MaskResources Resources(Budget, MaxBytes);
   if (MultipleScales)
-    return foldMixedMaskField(Ctx, E, Carrier, Fields, Resources,
-                              ProvedCarrier);
+    return foldMixedMaskField(Ctx, E, Carrier, Fields, Resources, View);
   auto K = value(First);
   if (-K != value(OtherScale))
-    return foldMixedMaskField(Ctx, E, Carrier, Fields, Resources,
-                              ProvedCarrier);
+    return foldMixedMaskField(Ctx, E, Carrier, Fields, Resources, View);
   if (K.isNegative()) {
     K.negate();
     for (auto &F : Fields)
@@ -938,10 +1138,30 @@ SymRef foldMaskCounts(SymContext &Ctx, SymRef E, WorkBudget &Budget,
     }
   }
   return buildMaskDigits(Ctx, E, Carrier, K, Live, Masks, Resources, Budget,
-                         ProvedCarrier, false);
+                         View, false);
 }
 
 } // namespace
+
+SymRef MaskSumView::apply(SymContext &Ctx, SymRef Word) const {
+  // Every negative bit is a member. Flip before masking so a carrier XOR
+  // can absorb the literal instead of becoming a separate intermediate word.
+  if (NegativeBits)
+    Word = Ctx.mkXor(Word, NegativeBits);
+  if (Mask)
+    Word = Ctx.mkAnd(Mask, Word);
+  // For machine words the scaled offset folds into a single literal. Wider
+  // coefficients retain the factored form without multiplying two large words.
+  if (NegativeBits && Ctx.width(Word) <= 64) {
+    Word = Ctx.mkSub(Ctx.mkMul(Scale, Word), Ctx.mkMul(Scale, NegativeBits));
+  } else {
+    if (NegativeBits)
+      Word = Ctx.mkSub(Word, NegativeBits);
+    if (Scale)
+      Word = Ctx.mkMul(Scale, Word);
+  }
+  return Bias ? Ctx.mkAdd(Bias, Word) : Word;
+}
 
 bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             SymRef Carrier, WorkBudget &Budget,
@@ -953,11 +1173,15 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
 }
 
 SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
-                           size_t MaxBytes, SymRef *ProvedCarrier) {
+                           size_t MaxBytes, MaskSumView *View) {
   if (Ctx.op(E) != SymOp::Add)
     return E;
-  if (Ctx.numOperands(E) > 3)
-    return foldMaskCounts(Ctx, E, Budget, MaxBytes, ProvedCarrier);
+  if (Ctx.numOperands(E) > 3) {
+    if (auto Folded = foldMaskCounts(Ctx, E, Budget, MaxBytes, View);
+        Folded != E)
+      return Folded;
+    return foldAlignedMaskFields(Ctx, E, Budget, MaxBytes, View);
+  }
   if (Ctx.numOperands(E) < 2)
     return E;
   // Read K*(X&A) + K*(X&B) - L*(X&C), with L equal to K or 2*K.
@@ -1069,7 +1293,7 @@ SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
     }
   }
   return buildMaskDigits(Ctx, E, Carrier, K, Live, Digits, Resources, Budget,
-                         ProvedCarrier, true);
+                         View, true);
 }
 
 SymRef factorShiftedMaskDifference(SymContext &Ctx, SymRef E,
@@ -1342,6 +1566,7 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   struct ViewTerm {
     SymRef Original;
     llvm::APInt Coefficient, Zero, One;
+    unsigned Shift;
   };
   std::map<uint32_t, std::vector<ViewTerm>> Groups;
   llvm::SmallVector<SymRef, 8> Kept;
@@ -1378,8 +1603,11 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
       return E;
     SymRef Original =
         Scale.isOne() ? Body : Ctx.mkMul(Ctx.mkConst(Scale), Body);
-    Groups[View->Carrier.index()].push_back(
-        {Original, Scale, View->Zero, View->One});
+    const unsigned Shift = maskCarrierShift(Ctx, View->Carrier, Resources);
+    const auto Origin = Shift ? Ctx.operand(View->Carrier, 1) : View->Carrier;
+    Groups[Origin.index()].push_back({Original, std::move(Scale),
+                                      std::move(View->Zero),
+                                      std::move(View->One), Shift});
   }
   // Several words may share enclosing scales and subtractions. Preserve the
   // distributed input before changing any group: a separate arithmetic proof
@@ -1417,7 +1645,7 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
   }
 
   bool Changed = false;
-  for (const auto &[Index, Terms] : Groups) {
+  for (auto &[Index, Terms] : Groups) {
     auto retain = [&] {
       for (const auto &Term : Terms)
         Kept.push_back(Term.Original);
@@ -1436,11 +1664,20 @@ SymRef solveWeightedMasks(SymContext &Ctx, SymRef E, const MBAOptions &Opts,
     if (Partition && !Resources.charge(0, 4 * Words * sizeof(uint64_t)))
       return E;
     llvm::APInt Changes(Width, 0);
-    for (const auto &Term : Terms) {
+    for (auto &Term : Terms) {
       auto Offset = Resources.scaled(Term.Coefficient, Term.Zero);
       if (!Offset)
         return E;
       Constant += *Offset;
+      // The zero assignment fixes the entire constant, including any forced
+      // low bits below the shift. Only the variable part changes coordinates.
+      if (Term.Shift) {
+        if (!Resources.charge(3 * Words))
+          return E;
+        Term.Coefficient <<= Term.Shift;
+        Term.Zero.lshrInPlace(Term.Shift);
+        Term.One.lshrInPlace(Term.Shift);
+      }
       if (Partition) {
         if (!Resources.charge(6 * Words))
           return E;

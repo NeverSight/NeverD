@@ -560,9 +560,21 @@ bool proveMaskedSumIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
                             SymRef Carrier, WorkBudget &Budget,
                             size_t MaxBytes = MBAOptions{}.MaxTableBytes);
 
+/// Retain the carrier when a mask sum folds. A signed field can be rebuilt
+/// around a further simplification of the carrier, even if XOR was flattened.
+struct MaskSumView {
+  SymRef Carrier;
+  SymRef Mask;
+  SymRef NegativeBits;
+  SymRef Scale;
+  SymRef Bias;
+
+  SymRef apply(SymContext &Ctx, SymRef Word) const;
+};
+
 /// Combine signed per-bit weights and identify the shared word on success.
 SymRef foldBalancedMaskSum(SymContext &Ctx, SymRef E, WorkBudget &Budget,
-                           size_t MaxBytes, SymRef *ProvedCarrier = nullptr);
+                           size_t MaxBytes, MaskSumView *View = nullptr);
 
 /// Move a common logical shift outside a difference of two literal masks.
 /// Require a free source word when the caller will finish at this reading.
