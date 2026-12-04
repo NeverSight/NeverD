@@ -30,28 +30,6 @@
 
 namespace neverd::symbolic {
 
-void SymContext::splitCoefficient(SymRef R, llvm::APInt &Coeff,
-                                  SymRef &Base) const {
-  uint32_t W = width(R);
-  if (op(R) == SymOp::Mul) {
-    llvm::ArrayRef<SymRef> Ops = operands(R);
-    if (!Ops.empty() && isConst(Ops[0])) {
-      Coeff = constValue(Ops[0]);
-      if (Ops.size() == 2) {
-        Base = Ops[1];
-        return;
-      }
-      // A product of three or more factors keeps its non-constant tail as the
-      // base.  Rebuilding it here would intern, which the caller is not
-      // prepared for, so the tail is reconstructed by the caller instead.
-      Base = SymRef();
-      return;
-    }
-  }
-  Coeff = llvm::APInt(W, 1);
-  Base = R;
-}
-
 SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
   assert(!Ops.empty() && "mkAdd needs at least one operand");
   uint32_t W = width(Ops[0]);
@@ -104,10 +82,41 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
   // Small sums need no separately allocated tree nodes. Sort the completed
   // entries by base index before rebuilding, preserving canonical order.
   struct Addend {
+    SymRef Original, Scale;
     llvm::APInt Coefficient;
-    SymRef Original;
   };
   llvm::SmallMapVector<uint32_t, Addend, 8> Terms;
+  auto collect = [&](SymRef R) {
+    SymRef Base = R, Scale;
+    if (op(R) == SymOp::Mul && isConst(operand(R, 0))) {
+      const auto Factors = operands(R).drop_front();
+      Scale = operand(R, 0);
+      if (Factors.size() == 1) {
+        Base = Factors.front();
+      } else {
+        llvm::SmallVector<SymRef, 4> Tail(Factors);
+        Base = mkMul(Tail);
+      }
+    }
+    auto [It, Added] = Terms.try_emplace(Base.index());
+    auto &Entry = It->second;
+    if (Added) {
+      Entry.Original = R;
+      Entry.Scale = Scale;
+      return;
+    }
+    // A unique term keeps its interned coefficient, including an implicit
+    // one. Allocate a full-width sum only when a second term shares its base.
+    if (Entry.Original) {
+      Entry.Coefficient =
+          Entry.Scale ? constValue(Entry.Scale) : llvm::APInt(W, 1);
+      Entry.Original = {};
+    }
+    if (Scale)
+      Entry.Coefficient += constValue(Scale);
+    else
+      ++Entry.Coefficient;
+  };
 
   llvm::SmallVector<SymRef, 8> Work(Ops.begin(), Ops.end());
   llvm::SmallVector<SymRef, 8> Masked;
@@ -132,23 +141,7 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
         continue;
       }
 
-      llvm::APInt Coeff(W, 1);
-      SymRef Base;
-      splitCoefficient(R, Coeff, Base);
-      if (!Base.isValid()) {
-        // Product with three or more factors: rebuild the non-constant tail.
-        llvm::SmallVector<SymRef, 4> Tail(operands(R).begin() + 1,
-                                          operands(R).end());
-        Base = mkMul(Tail);
-      }
-
-      auto It = Terms.find(Base.index());
-      if (It == Terms.end()) {
-        Terms.try_emplace(Base.index(), Addend{Coeff, R});
-      } else {
-        It->second.Coefficient += Coeff;
-        It->second.Original = {};
-      }
+      collect(R);
     }
     if (Masked.empty())
       break;
@@ -194,19 +187,7 @@ SymRef SymContext::mkAdd(llvm::ArrayRef<SymRef> Ops) {
         ConstTerm += constValue(R);
         continue;
       }
-      llvm::APInt Coeff(W, 1);
-      SymRef Base;
-      splitCoefficient(R, Coeff, Base);
-      if (!Base.isValid()) {
-        llvm::SmallVector<SymRef, 4> Tail(operands(R).begin() + 1,
-                                          operands(R).end());
-        Base = mkMul(Tail);
-      }
-      auto [It, Inserted] = Terms.try_emplace(Base.index(), Addend{Coeff, R});
-      if (!Inserted) {
-        It->second.Coefficient += Coeff;
-        It->second.Original = {};
-      }
+      collect(R);
     }
     Final.clear();
     if (!ConstTerm.isZero())
