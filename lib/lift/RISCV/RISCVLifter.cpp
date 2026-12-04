@@ -488,28 +488,36 @@ bool liftSystem(State &S, Arch A, const RISCVProfile &P, uint32_t W) {
     return true;
   const unsigned CSR = W >> opcode::CSRShift;
   if (R1 != 0 || !(F & opcode::CSRSetClearBit)) {
-    if (CSR != MISARegister || !P.hasZicsr())
+    const bool MISA = CSR == MISARegister;
+    if (!P.hasZicsr() || (!MISA && !machineCounter(CSR, A)))
       return false;
     Intrinsic Update;
     switch (F & ~opcode::CSRImmediateBit) {
     case opcode::CSRSwap:
-      Update = Rd ? Intrinsic::RISCVSwapMISA : Intrinsic::RISCVWriteMISA;
+      if (MISA)
+        Update = Rd ? Intrinsic::RISCVSwapMISA : Intrinsic::RISCVWriteMISA;
+      else
+        Update = Rd ? Intrinsic::RISCVSwapMachineCounter
+                    : Intrinsic::RISCVWriteMachineCounter;
       break;
     case opcode::CSRSet:
-      Update = Intrinsic::RISCVSetMISA;
+      Update =
+          MISA ? Intrinsic::RISCVSetMISA : Intrinsic::RISCVSetMachineCounter;
       break;
     case opcode::CSRClear:
-      Update = Intrinsic::RISCVClearMISA;
+      Update = MISA ? Intrinsic::RISCVClearMISA
+                    : Intrinsic::RISCVClearMachineCounter;
       break;
     default:
       return false;
     }
     NdVar Out = Rd ? S.reg(Rd) : NdVar{};
-    if (!Rd && Update != Intrinsic::RISCVWriteMISA)
+    if (!Rd && (F & ~opcode::CSRImmediateBit) != opcode::CSRSwap)
       Out = S.makeTemp(S.Width);
     const auto Source = (F & opcode::CSRImmediateBit) ? S.imm(R1) : S.read(R1);
-    S.emitIntrinsic(Update, Out,
-                    {Source, NdVar::scalar(S.Addr % sizeof(uint32_t), 1)});
+    const NdVar Selector = MISA ? NdVar::scalar(S.Addr % sizeof(uint32_t), 1)
+                                : NdVar::scalar(CSR, sizeof(uint16_t));
+    S.emitIntrinsic(Update, Out, {Source, Selector});
     return true;
   }
   Intrinsic Id;

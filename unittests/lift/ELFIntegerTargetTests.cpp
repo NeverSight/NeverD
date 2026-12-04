@@ -1425,6 +1425,11 @@ TEST(RISCVProfile, SplitExtensionsControlLiftingAndLLVMFeatures) {
         }
       for (const auto &Update : cycle_fixture::MISAUpdates)
         Check(Update.Word, C.Zicsr || C.Zicntr || C.Zihpm);
+      for (const auto &Counter : cycle_fixture::MachineCounters)
+        for (const auto &Form : cycle_fixture::CounterUpdates)
+          Check((Counter.CSR << cycle_fixture::CSRBit) | Form.Word,
+                (C.Zicsr || C.Zicntr || C.Zihpm) &&
+                    (!Counter.High || isRISCV32(A)));
       for (uint32_t Word : cycle_fixture::Other)
         Check(Word, false);
       Check(zicond_fixture::Eqz, C.Zicond);

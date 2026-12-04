@@ -9,6 +9,7 @@
 
 #include "neverd/Common.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/RISCV/RISCVCounter.h"
 
 namespace neverd::riscv {
 #define NEVERD_RISCV_MISA_REGISTER(Value, Name)                                \
@@ -37,6 +38,49 @@ constexpr bool validMISAOffset(uint64_t Offset) {
   return Offset == 0 || Offset == sizeof(uint16_t);
 }
 
+/// A masked update of the hart's 64-bit counter. The provider performs the
+/// update atomically with respect to other observations of the same counter.
+struct MachineCounterWrite {
+  Counter Kind;
+  uint64_t Mask;
+  uint64_t Bits;
+  bool ReadOld;
+
+  uint64_t apply(uint64_t Old) const { return (Old & ~Mask) | Bits; }
+};
+
+enum class CSRWidth { XLen, Word, RV32Only };
+
+struct MachineCounter {
+  Counter Kind;
+  bool HighHalf;
+  const char *Name;
+};
+
+inline const MachineCounter *machineCounter(uint64_t CSR, Arch A) {
+  switch (CSR) {
+#define NEVERD_RISCV_MACHINE_COUNTER(Value, Name, Size, Kind)                  \
+  case Value: {                                                                \
+    static constexpr MachineCounter C{                                         \
+        Counter::Kind, CSRWidth::Size == CSRWidth::RV32Only, #Name};           \
+    return isRISCV32(A) || (!C.HighHalf && isRISCV64(A)) ? &C : nullptr;       \
+  }
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+  default:
+    return nullptr;
+  }
+}
+
+constexpr bool isMachineCounterUpdate(Intrinsic Id) {
+  switch (Id) {
+#define NEVERD_RISCV_COUNTER_UPDATE(Name, ...) case Intrinsic::Name:
+#include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"
+    return true;
+  default:
+    return false;
+  }
+}
+
 struct MachineID {
   const char *Name;
   bool IsWord;
@@ -60,16 +104,15 @@ template <Intrinsic Expected = Intrinsic::None>
 inline const MachineCSRRead *machineCSR(uint64_t CSR, Arch A) {
   if (!isRISCV(A))
     return nullptr;
-  enum class Width { XLen, Word, RV32Only };
   switch (CSR) {
 #define NEVERD_RISCV_MACHINE_CSR(Value, Name, Size, Read)                      \
   case Value: {                                                                \
     if constexpr (Expected != Intrinsic::None && Expected != Intrinsic::Read)  \
       return nullptr;                                                          \
-    if (Width::Size == Width::RV32Only && !isRISCV32(A))                       \
+    if (CSRWidth::Size == CSRWidth::RV32Only && !isRISCV32(A))                 \
       return nullptr;                                                          \
-    static constexpr MachineCSRRead ID{{#Name, Width::Size != Width::XLen},    \
-                                       Intrinsic::Read};                       \
+    static constexpr MachineCSRRead ID{                                        \
+        {#Name, CSRWidth::Size != CSRWidth::XLen}, Intrinsic::Read};           \
     return &ID;                                                                \
   }
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.def"

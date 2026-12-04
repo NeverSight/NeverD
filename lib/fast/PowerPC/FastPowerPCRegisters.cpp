@@ -56,12 +56,17 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
     Model.ModuleSave = 0;
   Model.Ranges.push_back(
       {integerreg::ppc::crBit(0), integerreg::ppc::crBit(32), Integers, 1});
-  // The vector registers, which the convention passes vectors in, and the
-  // floating registers right after them, which it passes floating values
-  // in, in cells of eight bytes.
+  // The PPC64 ABI passes and returns a complete VMX register. Keep it in
+  // one cell so the function signature and return retain all 128 bits.
+  // Classic scalar FPRs occupy eight bytes in either ABI.
+  const auto VectorBytes = static_cast<uint8_t>(Model.Target->FPABIRegWidth);
+  const uint32_t FirstVector = Integers + 32;
+  const uint32_t FirstFPR =
+      FirstVector + ppc::VectorCount * ppc::VectorBytes / VectorBytes;
   static_assert(ppc::fpr(0) == ppc::vr(ppc::VectorCount),
                 "the floating registers follow the vector registers");
-  Model.Ranges.push_back({ppc::vr(0), ppc::fpr(32), Integers + 32, 8});
+  Model.Ranges.push_back({ppc::vr(0), ppc::fpr(0), FirstVector, VectorBytes});
+  Model.Ranges.push_back({ppc::fpr(0), ppc::fpr(32), FirstFPR, 8});
   Model.MatchJumpTable = matchPowerPCJumpTable;
   // A return or a call under a condition is lifted as a jump over it, and
   // the branch that always goes, which code takes its own address with,
@@ -127,14 +132,11 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
   Model.LinksFrames = true;
   // The vector registers are named v0 to v31.
   Model.TemporaryPrefix = "u";
-  // The 64-bit convention calls a function with its own address in r12,
-  // from which it makes the address of its table of contents, kept in r2;
-  // a caller of the same module goes in past that, with r2 as it has it.
-  // The loader knows both ways in, the table each function uses, and
-  // where the linkage code a call goes through ends up.
-  if (Width == 8) {
+  if (Width == ppc_elf::WordSize) {
     unsigned Within = 0;
-    Model.locate(integerreg::gpr(ppc_elf::GlobalEntryRegister),
+    const bool Descriptors = isPowerPC64ELFv1(Image.Arch);
+    Model.locate(integerreg::gpr(Descriptors ? ppc_elf::EnvironmentRegister
+                                             : ppc_elf::GlobalEntryRegister),
                  Model.EntryAddress, Within);
     Model.locate(integerreg::gpr(ppc_elf::TOCRegister), Model.ModuleRegister,
                  Within);
@@ -143,7 +145,8 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
     // function's own, and comes back to an instruction that loads it
     // from there; no callee writes that slot.
     Model.CallPreserved[Model.ModuleSave] = 1;
-    Model.ModuleSaveOffset = ppc_elf::ELFv2TOCSaveOffset;
+    Model.ModuleSaveOffset =
+        Descriptors ? ppc_elf::TOCSaveOffset : ppc_elf::ELFv2TOCSaveOffset;
     Model.ModuleRegisterAt = integerreg::gpr(ppc_elf::TOCRegister);
     Model.StackRegisterAt = Model.Target->StackPointer;
     Model.ModuleAddress = [](const BinaryImage &Image,
@@ -151,12 +154,34 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
       if (const auto Known = Image.PPC64EntryContexts.find(Entry);
           Known != Image.PPC64EntryContexts.end())
         return Known->second.TOC;
+      // A veneer records the TOC required for a particular binding. That
+      // condition does not establish its incoming r2 when explored alone.
+      if (isPowerPC64ELFv1(Image.Arch))
+        return std::nullopt;
       if (const auto Stub = Image.PPC64LinkageStubs.find(Entry);
           Stub != Image.PPC64LinkageStubs.end() &&
           Stub->second.IncomingTOC != InvalidVA)
         return Stub->second.IncomingTOC;
       return std::nullopt;
     };
+    if (Descriptors) {
+      Model.EntryRegisterAddress = [](const BinaryImage &Image,
+                                      va_t Entry) -> std::optional<va_t> {
+        const auto It = Image.PPC64EntryContexts.find(Entry);
+        if (It != Image.PPC64EntryContexts.end())
+          return It->second.Environment;
+        return std::nullopt;
+      };
+      Model.ResolveTarget = [](const BinaryImage &Image, va_t Target,
+                               bool &SavesModule, bool &) {
+        // The frame store precedes the descriptor loads for every incoming r2.
+        if (const auto Stub = Image.PPC64LinkageStubs.find(Target);
+            Stub != Image.PPC64LinkageStubs.end())
+          SavesModule = Stub->second.SavesTOC;
+        return Target;
+      };
+      return Model;
+    }
     Model.SharedModuleAddress =
         [](const BinaryImage &Image) -> std::optional<va_t> {
       std::optional<va_t> Shared;

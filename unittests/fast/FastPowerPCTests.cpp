@@ -20,6 +20,8 @@
 
 #include "FastTestImage.h"
 
+#include "llvm/Support/Endian.h"
+
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -439,6 +441,119 @@ TEST(FastPowerPC, ReadsBothByteOrders) {
   EXPECT_EQ(decompile32(/*Little=*/true), decompile32());
 }
 
+#include "PowerPCDescriptorEntry.inc"
+
+BinaryImage descriptorImage(llvm::ArrayRef<uint32_t> Code, bool Little) {
+  BinaryImage Image;
+  Image.Arch = Little ? Arch::PPC64LEELFv1 : Arch::PPC64ELFv1;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = Image.Entry = Text;
+  std::vector<uint8_t> Bytes(Code.size() * sizeof(uint32_t));
+  const auto Order = Little ? llvm::endianness::little : llvm::endianness::big;
+  for (size_t I = 0; I < Code.size(); ++I)
+    llvm::support::endian::write32(Bytes.data() + I * sizeof(uint32_t), Code[I],
+                                   Order);
+  fasttest::mapBytes(Image, ".text", Text,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Bytes.data(), Bytes.data() + Bytes.size());
+  uint8_t Contents[80]{};
+  fasttest::mapBytes(Image, ".data", Data,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Contents), std::end(Contents));
+  return Image;
+}
+
+TEST(FastPowerPC, SeedsEachELFv1EntryFromItsOwnDescriptor) {
+  for (bool Little : {false, true}) {
+    auto Image = descriptorImage(DescriptorEntryCode, Little);
+    const va_t Other = Text + sizeof(DescriptorEntryCode) - sizeof(uint32_t);
+    Image.PPC64EntryContexts[Other].TOC = Data;
+    auto &Context = Image.PPC64EntryContexts[Text];
+    Context.TOC = Data;
+    Context.Environment = Data + sizeof(uint64_t);
+    auto Body = [&] {
+      return functionText(
+          fasttest::decompile(Image, {{Text, "probe"}, {Other, "other"}}),
+          "probe");
+    };
+    std::string Known = Body();
+    EXPECT_NE(Known.find("&g_20000"), std::string::npos) << Known;
+    EXPECT_NE(Known.find("&g_20008"), std::string::npos) << Known;
+    EXPECT_NE(Known.find("r12"), std::string::npos) << Known;
+    // Descriptor aliases disagree on the TOC. The other code entry has one,
+    // and the static chain is still known at this entry.
+    Context.TOC.reset();
+    std::string Partial = Body();
+    EXPECT_EQ(Partial.find("&g_20000"), std::string::npos) << Partial;
+    EXPECT_NE(Partial.find("&g_20008"), std::string::npos) << Partial;
+    EXPECT_NE(Partial.find("r2"), std::string::npos) << Partial;
+    Context.Environment.reset();
+    std::string Ambiguous = Body();
+    EXPECT_EQ(Ambiguous.find("&g_20008"), std::string::npos) << Ambiguous;
+    EXPECT_NE(Ambiguous.find("r11"), std::string::npos) << Ambiguous;
+  }
+}
+
+TEST(FastPowerPC, KeepsTheWholeVMXArgumentAndResultOnPPC64) {
+  for (bool Little : {false, true})
+    for (bool Descriptors : {false, true}) {
+      auto Image = descriptorImage(VectorResultCode, Little);
+      if (!Descriptors)
+        Image.Arch = Little ? Arch::PPC64LE : Arch::PPC64;
+      const auto Body =
+          functionText(fasttest::decompile(Image, {{Text, "probe"}}), "probe");
+      EXPECT_NE(Body.find("probe(uint128_t v2, uint128_t v3)"),
+                std::string::npos)
+          << Body;
+      EXPECT_NE(Body.find("uint128_t u1 = __neverd_ppc_vsububs(v2, v3);"),
+                std::string::npos)
+          << Body;
+      EXPECT_NE(Body.find("return u1;"), std::string::npos) << Body;
+    }
+}
+
+TEST(FastPowerPC, BindsELFv1PLTCallsAtTheirLiveTOC) {
+  const va_t Stub = Text + DescriptorPLTStubOffset;
+  for (bool Little : {false, true}) {
+    for (bool Shifted : {false, true}) {
+      std::vector<uint32_t> Code(std::begin(DescriptorPLTCode),
+                                 std::end(DescriptorPLTCode));
+      if (Shifted)
+        Code[2] = ShiftPLTTOC;
+      auto Image = descriptorImage(Code, Little);
+      Image.PPC64EntryContexts[Text].TOC = Data;
+      Image.PPC64LinkageStubs[Stub] = {Data, Stub, true};
+      // ELFv1 stores an entire descriptor in the slot. Only the veneer
+      // has a callable address in the loader's import index.
+      fasttest::bindImport(Image, "remote_apply", 0);
+      ASSERT_TRUE(Image.recordImportStub(Stub, 0));
+      const auto Output =
+          fasttest::decompile(Image, {{Text, "cross"}, {Stub, "veneer"}});
+      const auto Caller = functionText(Output, "cross");
+      ASSERT_FALSE(Caller.empty()) << Output;
+      EXPECT_EQ(Caller.find("remote_apply(") != std::string::npos, !Shifted)
+          << Caller;
+      EXPECT_NE(Caller.find(Shifted ? "&g_20048" : "&g_20030"),
+                std::string::npos)
+          << Caller;
+      // A standalone veneer can be entered with either r2.
+      const auto Veneer = functionText(Output, "veneer");
+      ASSERT_FALSE(Veneer.empty()) << Output;
+      EXPECT_EQ(Veneer.find("remote_apply("), std::string::npos) << Veneer;
+      Image.Imports.front().Name = "abort";
+      const auto Ending = functionText(
+          fasttest::decompile(Image, {{Text, "cross"}, {Stub, "veneer"}}),
+          "cross");
+      ASSERT_FALSE(Ending.empty());
+      EXPECT_EQ(Ending.find("does not return") != std::string::npos, !Shifted)
+          << Ending;
+      EXPECT_EQ(Ending.find("&g_20048") != std::string::npos, Shifted)
+          << Ending;
+    }
+  }
+}
+
 TEST(FastPowerPC, ReadsItsCodeInELFImagesOnly) {
   EXPECT_EQ(fast::fastDecompileRefusal(image64()), std::nullopt);
   EXPECT_EQ(fast::fastDecompileRefusal(image32()), std::nullopt);
@@ -448,13 +563,13 @@ TEST(FastPowerPC, ReadsItsCodeInELFImagesOnly) {
   EXPECT_EQ(fast::fastDecompileRefusal(Other),
             std::optional<std::string>(
                 "fast decompile reads PowerPC code in ELF images only"));
-  // The convention of function descriptors is not read.
-  BinaryImage Descriptors = image64();
-  Descriptors.Arch = Arch::PPC64ELFv1;
-  EXPECT_EQ(fast::fastDecompileRefusal(Descriptors),
-            std::optional<std::string>(
-                "fast decompile reads x86-64, x86, AArch64, ARM, MIPS, PowerPC "
-                "and RISC-V code only"));
+  for (Arch A : {Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
+    BinaryImage Descriptors = image64();
+    Descriptors.Arch = A;
+    EXPECT_EQ(fast::fastDecompileRefusal(Descriptors), std::nullopt);
+    Descriptors.IsRelocatable = true;
+    EXPECT_TRUE(fast::fastDecompileRefusal(Descriptors));
+  }
 }
 
 } // namespace

@@ -6,6 +6,7 @@ import copy
 import itertools
 import operator
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -407,6 +408,14 @@ def check_profile(args, work, profile, name, words, elfv1=False, unused_vector=F
                     raise RuntimeError(f"{target}: compiler fixture contains no {mnemonic}")
     execute(linked)
     print(f"{target} original executed", flush=True)
+    if profile.startswith("powerpc64") and op is saturating_sub:
+        fast = subprocess.check_output([args.neverd, "fast-decompile", original], text=True)
+        result_op = "vor" if discard else first
+        result = re.search(rf"uint128_t (\w+) = __neverd_ppc_{result_op}\(", fast)
+        if ("1 functions, 0 left out" not in fast or "probe(uint128_t v2, uint128_t v3)" not in fast or
+                f"__neverd_ppc_{first}(v2, v3)" not in fast or not result or
+                f"return {result[1]};" not in fast):
+            raise RuntimeError(f"{target}: missing full VMX operation or return in fast output\n{fast}")
     for route in ("highc", "llvmc", "llvm"):
         output = project(args, work, original, route)
         # The native C builtins must accept the emitted lane types in both

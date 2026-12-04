@@ -773,6 +773,8 @@ bool NdOpEmulator::stepWithState(
       return executePowerPCFixedPoint(Op, *D, Following);
     if (riscv::isMISAUpdate(Id))
       return executeMISAUpdate(Op, Id);
+    if (riscv::isMachineCounterUpdate(Id))
+      return executeMachineCounterUpdate(Op, Id);
   }
   if (MIPSReservationGranule) {
     if (Op.NumInputs > std::size(Op.Inputs))

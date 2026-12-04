@@ -2479,6 +2479,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                ", " + Result + ")";
       return Result;
     }
+    if (const auto *Asm = riscv::machineCounterAssembly(E.IntrinsicId)) {
+      if (E.Operands.size() == 2 && E.Operands[0] && E.Operands[1] &&
+          E.Operands[1]->Kind == ExprKind::Const)
+        if (const auto *Counter =
+                riscv::machineCounter(E.Operands[1]->ConstVal, Opts.TheArch))
+          return Asm->source(*Counter, exprStr(*E.Operands[0]),
+                             &E != StatementCall);
+      throw std::runtime_error("invalid RISC-V machine counter update");
+    }
     if (riscv::isMISAUpdate(E.IntrinsicId)) {
       if (!isRISCV(Opts.TheArch) || E.Operands.size() != 2 || !E.Operands[0] ||
           !E.Operands[1] || E.Operands[1]->Kind != ExprKind::Const ||

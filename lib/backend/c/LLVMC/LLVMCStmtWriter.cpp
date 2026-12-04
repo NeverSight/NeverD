@@ -5177,6 +5177,35 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
          << ";\n";
       return true;
     }
+    if (Call.arg_size() == 2) {
+      for (const auto &Asm : riscv::MachineCounterForms) {
+        if (IA->getAsmString() != Asm.Text)
+          continue;
+        const auto *Selector =
+            llvm::dyn_cast<llvm::ConstantInt>(Call.getArgOperand(1));
+        const auto *Counter =
+            Selector && Selector->getType()->isIntegerTy(16)
+                ? riscv::machineCounter(Selector->getZExtValue(), Opts.TheArch)
+                : nullptr;
+        const unsigned Bits = getTargetRegInfo(Opts.TheArch).PointerSize * 8;
+        if (!Counter)
+          continue;
+        if (!IA->hasSideEffects() ||
+            IA->getConstraintString() != Asm.Constraints ||
+            !Call.getArgOperand(0)->getType()->isIntegerTy(Bits) ||
+            !(Asm.readsOld() ? Call.getType()->isIntegerTy(Bits)
+                             : Call.getType()->isVoidTy()))
+          throw std::invalid_argument(
+              "invalid RISC-V machine counter assembly");
+        emitIndent(Indent);
+        if (!Call.use_empty())
+          OS << Name << " = ";
+        OS << Asm.source(*Counter, valueStr(Call.getArgOperand(0)),
+                         !Call.use_empty())
+           << ";\n";
+        return true;
+      }
+    }
     if (llvm::StringRef(IA->getAsmString()).starts_with(riscv::MISAAlign)) {
       for (const auto &Asm : riscv::MISAForms) {
         for (bool Halfword : {false, true}) {

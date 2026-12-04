@@ -24,11 +24,19 @@ NEVERD_RISCV_MISA_REGISTER(0x301, misa)
 #undef NEVERD_RISCV_MISA_REGISTER
 #endif
 
+#if defined(NEVERD_RISCV_MACHINE_COUNTER) || defined(NEVERD_RISCV_MACHINE_CSR)
+#ifndef NEVERD_RISCV_MACHINE_COUNTER
+#define NEVERD_RISCV_MACHINE_COUNTER(Value, Name, Size, Kind)                  \
+  NEVERD_RISCV_MACHINE_CSR(Value, Name, Size, RISCVMachineCSRRead)
+#endif
+NEVERD_RISCV_MACHINE_COUNTER(0xb00, mcycle, XLen, Cycle)
+NEVERD_RISCV_MACHINE_COUNTER(0xb02, minstret, XLen, Instret)
+NEVERD_RISCV_MACHINE_COUNTER(0xb80, mcycleh, RV32Only, Cycle)
+NEVERD_RISCV_MACHINE_COUNTER(0xb82, minstreth, RV32Only, Instret)
+#undef NEVERD_RISCV_MACHINE_COUNTER
+#endif
+
 #ifdef NEVERD_RISCV_MACHINE_CSR
-NEVERD_RISCV_MACHINE_CSR(0xb00, mcycle, XLen, RISCVMachineCSRRead)
-NEVERD_RISCV_MACHINE_CSR(0xb02, minstret, XLen, RISCVMachineCSRRead)
-NEVERD_RISCV_MACHINE_CSR(0xb80, mcycleh, RV32Only, RISCVMachineCSRRead)
-NEVERD_RISCV_MACHINE_CSR(0xb82, minstreth, RV32Only, RISCVMachineCSRRead)
 NEVERD_RISCV_MACHINE_CSR(0xf11, mvendorid, Word, RISCVMachineIDRead)
 NEVERD_RISCV_MACHINE_CSR(0xf12, marchid, XLen, RISCVMachineIDRead)
 NEVERD_RISCV_MACHINE_CSR(0xf13, mimpid, XLen, RISCVMachineIDRead)
@@ -44,6 +52,21 @@ NEVERD_RISCV_MISA_UPDATE(RISCVSwapMISA, 18068, swap, csrrw)
 NEVERD_RISCV_MISA_UPDATE(RISCVSetMISA, 18069, set, csrrs)
 NEVERD_RISCV_MISA_UPDATE(RISCVClearMISA, 18070, clear, csrrc)
 #undef NEVERD_RISCV_MISA_UPDATE
+#endif
+
+// CSRRW x0 does not read. A tied output keeps a register mask out of x0
+// even when the result is dead and the mask is known to be zero.
+#ifdef NEVERD_RISCV_COUNTER_UPDATE
+#define NEVERD_RISCV_RETURNING_UPDATE(Id, Value, Name, Mnemonic)               \
+  NEVERD_RISCV_COUNTER_UPDATE(Id, Value, Name, Mnemonic,                       \
+                              #Mnemonic " $0, $2, $0", "=r,0,i,~{memory}")
+NEVERD_RISCV_COUNTER_UPDATE(RISCVWriteMachineCounter, 18074, write, csrrw,
+                            "csrrw zero, $1, $0", "r,i,~{memory}")
+NEVERD_RISCV_RETURNING_UPDATE(RISCVSwapMachineCounter, 18075, swap, csrrw)
+NEVERD_RISCV_RETURNING_UPDATE(RISCVSetMachineCounter, 18076, set, csrrs)
+NEVERD_RISCV_RETURNING_UPDATE(RISCVClearMachineCounter, 18077, clear, csrrc)
+#undef NEVERD_RISCV_RETURNING_UPDATE
+#undef NEVERD_RISCV_COUNTER_UPDATE
 #endif
 
 // MISA extension bits with private LowIR state and the size of the FP file.

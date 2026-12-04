@@ -1,0 +1,29 @@
+//===- FastTargets.def - Fast decompiler target models --------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Linked image formats and the register model for each fast target.
+//===----------------------------------------------------------------------===//
+
+NEVERD_FAST_TARGET(X64, "x86-64", x86RegisterModel, ELF_PE)
+NEVERD_FAST_TARGET(X86, "x86", x86RegisterModel, ELF_PE)
+NEVERD_FAST_TARGET(AArch64, "AArch64", aarch64RegisterModel, ELF)
+NEVERD_FAST_TARGET(ARM, "ARM", armRegisterModel, ELF)
+NEVERD_FAST_TARGET(MIPS32, "MIPS", mipsRegisterModel, ELF)
+NEVERD_FAST_TARGET(MIPS32EL, "MIPS", mipsRegisterModel, ELF)
+NEVERD_FAST_TARGET(MIPS64, "MIPS", mipsRegisterModel, ELF)
+NEVERD_FAST_TARGET(MIPS64EL, "MIPS", mipsRegisterModel, ELF)
+NEVERD_FAST_TARGET(PPC32, "PowerPC", powerPCRegisterModel, ELF)
+NEVERD_FAST_TARGET(PPC32LE, "PowerPC", powerPCRegisterModel, ELF)
+NEVERD_FAST_TARGET(PPC64, "PowerPC", powerPCRegisterModel, ELF)
+NEVERD_FAST_TARGET(PPC64LE, "PowerPC", powerPCRegisterModel, ELF)
+NEVERD_FAST_TARGET(PPC64ELFv1, "PowerPC", powerPCRegisterModel, ELF)
+NEVERD_FAST_TARGET(PPC64LEELFv1, "PowerPC", powerPCRegisterModel, ELF)
+NEVERD_FAST_TARGET(RISCV32, "RISC-V", riscvRegisterModel, ELF)
+NEVERD_FAST_TARGET(RISCV32D, "RISC-V", riscvRegisterModel, ELF)
+NEVERD_FAST_TARGET(RISCV64, "RISC-V", riscvRegisterModel, ELF)
+NEVERD_FAST_TARGET(RISCV64D, "RISC-V", riscvRegisterModel, ELF)
+
+#undef NEVERD_FAST_TARGET
