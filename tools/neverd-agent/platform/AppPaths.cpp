@@ -99,14 +99,23 @@ QStringList installationDirectories() {
   const QString app = QCoreApplication::applicationDirPath();
   QStringList directories{app};
 #ifdef Q_OS_MACOS
-  for (const auto &relative :
-       {"../../../NeverD.app/Contents/MacOS",
-        "../../../neverd-qt.app/Contents/MacOS",
-        "../../../neverd-agent-qt.app/Contents/MacOS", "../../..",
-        "../../../bin", "../NeverD.app/Contents/MacOS",
-        "../neverd-qt.app/Contents/MacOS",
-        "../neverd-agent-qt.app/Contents/MacOS"})
-    directories.append(QDir(app).absoluteFilePath(relative));
+  QDir siblings(app);
+  if (app.endsWith(QStringLiteral(".app/Contents/MacOS"))) {
+    siblings = QDir(QDir::cleanPath(siblings.filePath("../../..")));
+    directories.append(siblings.absolutePath());
+    directories.append(siblings.filePath("bin"));
+  }
+  // Build trees place bundles beside the CLI. Prefix installs place them
+  // one level above bin. A portable workbench can also carry its own CLI.
+  QStringList roots{siblings.absolutePath()};
+  if (siblings.dirName() == QStringLiteral("bin"))
+    roots.append(QDir::cleanPath(siblings.filePath("..")));
+  for (const auto &root : roots) {
+    for (const auto *entry :
+         {"neverd-qt.app/Contents/MacOS", "neverd-agent-qt.app/Contents/MacOS",
+          "NeverD.app/Contents/MacOS"})
+      directories.append(QDir(root).filePath(QLatin1String(entry)));
+  }
 #endif
   return directories;
 }

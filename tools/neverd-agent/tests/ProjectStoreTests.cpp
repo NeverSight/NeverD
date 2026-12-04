@@ -60,6 +60,17 @@ private slots:
       QVERIFY2(!isAgentStatePath(QString::fromLatin1(other)), other);
   }
 
+  void discoversInstalledDesktopProgramsFromTheCliDirectory() {
+    const auto workbench = qEnvironmentVariable("NEVERD_TEST_QT_WORKBENCH");
+    if (workbench.isEmpty())
+      QSKIP("Requires the joint desktop build.");
+    QCOMPARE(QFileInfo(findDesktopExecutable({})), QFileInfo(workbench));
+    QCOMPARE(QFileInfo(findAgentQtExecutable()),
+             QFileInfo(qEnvironmentVariable("NEVERD_TEST_QT_AGENT")));
+    QCOMPARE(QFileInfo(findAgentCliExecutable()),
+             QFileInfo(qEnvironmentVariable("NEVERD_TEST_AGENT_CLI")));
+  }
+
   void savedWorkbenchPathFollowsTheRenameInItsOwnInstallation() {
     QTemporaryDir installation;
     QVERIFY(installation.isValid());
