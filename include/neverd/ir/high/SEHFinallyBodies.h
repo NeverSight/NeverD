@@ -68,6 +68,22 @@ namespace neverd {
 void attachSEHFinallyBodies(std::vector<HighFunc> &Funcs, Arch TargetArch,
                             std::set<va_t> *Merged = nullptr);
 
+/// The termination handlers and filter callbacks of \p Funcs as each prints
+/// alone, outside its parent's clause.  AArch64's runtime enters one with its
+/// parent's callee-saved registers restored and its parent's frame pointer in
+/// the second argument register (MSVC's callbacks begin `mov x29, x1`).  A
+/// register the parent keeps at a fixed distance from that frame pointer, or
+/// keeps a constant in, throughout every range the callback ends
+/// (HighFunc::SEHFuncletRegisters) is, read by the callback, that argument
+/// plus the distance, or the constant; the callback takes the argument where
+/// it did not.  Only a callback with one parent in \p Funcs, which no function
+/// of \p Funcs calls or takes the address of, changes, since a call would pass
+/// it some other second argument.  32-bit ARM callbacks keep their reads
+/// unknown: MSVC's never read their second argument, so no code says which
+/// frame the runtime passes there.  Call it after attachSEHFinallyBodies,
+/// which projects each callback's own reads.
+void spellSEHCallbackFrames(std::vector<HighFunc> &Funcs, Arch TargetArch);
+
 } // namespace neverd
 
 #endif // NEVERD_IR_HIGH_SEHFINALLYBODIES_H

@@ -23359,7 +23359,16 @@ runs past the epilogue a branch around it skips to. `ARMSEHFilterValue.*`
 publishes the frame pointer for a filter callback, prints the callback that
 reads the homed Counter through x1 as its `__except` expression, and takes a
 frameless Thumb filter only the scope table names as a function whose value
-becomes the `__except` expression.
+becomes the `__except` expression. `ARMSEHCallbackFrame.*` prints the handler
+alone: one whose parent keeps x19 0x18 above its frame pointer stores through
+`arg1 + 0x18`, its new second parameter, with no unknown value, and through
+`arg1 + 0x1C` where it adds 4; one whose parent keeps 5 in x20 stores through
+5 and takes no frame; one whose parent keeps its argument in x19, one whose
+parent sets no frame pointer, one the parent also calls with one argument, and
+a Thumb handler keep their unknown read and their one parameter; and Thumb
+handlers with a frame of their own that read their parent's slot through r7,
+or through r11 under an unwind record of their own, name no `var_10` or
+`var_m8` of their own.
 `COFFExceptionIR.HighCSEHFilterCallTakesWhatItsDefinitionTakes` calls a filter
 that does not fold with no argument when its definition takes none, and with
 the exception pointers converted to the word its definition reads.

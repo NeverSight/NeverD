@@ -116,12 +116,18 @@ pcre2.
 - Decided (12-04): unknown values that only fill bytes no one reads take an
   arbitrary instance (0) on the ways that leave them unset, and only where
   that is proven; every other partially set value keeps its trap. Plan:
-  first, a value whose unset ways hold only what a call left in a register
-  the convention lets the call change (`ValuesLeftByCalls`), never an entry
-  value a missed parameter could explain (lua's `%d`), and whose uses are
-  only stores of it: the original stores an unspecified word there, so zero
-  is one of its behaviours. HighIR must carry each unset arm's origin to the
-  writer, which today names every deferred unknown alike. Later: register
+  a store of a register the code never set on a way stores what the
+  compiler held undefined there, so zero refines it, but only where "never
+  set" is exact. It is not for an argument register's entry value a missed
+  parameter explains (lua's `%d`), a callee's second result the return
+  contract does not model (arm64 `u8_value` leaves its payload in X1), a
+  register GCC's -fipa-ra keeps across a callee that never writes it, R10
+  (a nested function's static chain), or AL in a variadic function. First
+  step: what a call to an import whose known prototype returns nothing in
+  that register leaves there, stored and never otherwise read. HighIR must
+  carry each unset arm's origin (MedToHigh's `findCallClobber`) to the
+  writer, which today names every deferred unknown alike; HighExpr has no
+  field for it, so it changes HighIR.h. Later: register
   pairs passed by value whose callee reads the payload only past a test of
   the tag (the dual of `proveUnsetRecordFieldsUnread`), and stores proven
   padding by the variant the path stores (DWARF variant parts). Survey of the
@@ -141,6 +147,12 @@ pcre2.
 - CI infrastructure: Linux and Windows jobs hit GitHub's 6 h job cap before
   the main test profile finishes, and the macOS runner runs out of disk
   (`ld: write() failed, errno=28`) while linking the test binaries.
+- 32-bit ARM SEH callbacks printed alone read their parent's registers as
+  unknown values (about 5,500 placeholders in the 30 MSVC ARM images; the
+  parent's clause already prints each callback's work with those values).
+  Keep printing them so, or leave out of the whole-unit view a callback
+  every parent prints inside its clause and nothing else calls, as the
+  single-function view of a parent already does?
 - Known failures kept as decided earlier: `XCPT4` x3 (documented
   import-binding rule). The `a64cgo0` round trips pass since #2705.
 
@@ -163,6 +175,29 @@ typed call argument printed.
   `mov x29, sp`) now fail closed on 8 reads each where the old names were
   0x60 bytes off. Modeling the helper's write to x29 as part of the call
   would give them their real slots.
+- SEH callbacks printed alone named their parent's frame slots as locals of
+  their own: `frameDisplacement` took the r7, r11, x19 or x29 an ARM or
+  AArch64 callback is entered with, its parent's, for its own frame, so 197
+  reads in 10 MSVC images read a `var_N` nothing assigns, and stores to such
+  slots vanished as dead (xcpt4's ARM filters lost the exception code their
+  parent's `__except` arm reads). Now no slot of an out-of-line callback is
+  named through a register it never sets, and an AArch64 callback reads its
+  parent through x1, the frame pointer the runtime passes
+  (`spellSEHCallbackFrames`): AArch64 placeholders 1,067 to 528, ARM 4,563
+  to 5,475 (each a read the machine makes of the parent, now unknown).
+  Left:
+  - 32-bit ARM callbacks keep every read of their parent's registers
+    unknown: MSVC's ARM callbacks never read r1, and the images import
+    `__C_specific_handler`, so nothing in them says which frame the runtime
+    passes there (Wine passes the entry stack pointer). See section 3.
+  - The single-function view of an AArch64 callback (C API, GUI) prints those
+    reads unknown: the spelling runs in the whole-unit emitter, where the
+    parent and every caller are in the unit; the view would need the
+    parent's HighIR and a reference scan of the image.
+  - Untested guards: the several-parents check and the AArch64 gate in
+    `spellSEHCallbackFrames`, and the image half of
+    `collectOutOfLineSEHCallbacks` (`Opts.Image`, which only a view without
+    the parent needs).
 - Compile the rendered C. clang `-fsyntax-only` with `-Wuninitialized
   -Wsometimes-uninitialized` (Windows outputs against MinGW headers with
   `-fasm-blocks`, `__try`/`__except` approximated as `if`/`else if` and

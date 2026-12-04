@@ -5464,6 +5464,27 @@ void HighCWriter::writeX64WindowsSyscallHelper() {
         "}\n\n";
 }
 
+void HighCWriter::collectOutOfLineSEHCallbacks(
+    const std::vector<HighFunc> &Funcs) {
+  OutOfLineSEHCallbacks.clear();
+  const auto Note = [&](const ExceptionFunction &EH) {
+    if (!EH.SEH)
+      return;
+    for (const SEHScopeRecord &Scope : EH.SEH->Scopes)
+      if ((Scope.Kind == SEHScopeKind::Finally ||
+           Scope.Kind == SEHScopeKind::Filter) &&
+          Scope.FilterOrFinallyVA && !EH.ownsCode(Scope.FilterOrFinallyVA))
+        OutOfLineSEHCallbacks.insert(Scope.FilterOrFinallyVA);
+  };
+  // A view of the callback alone holds no parent; the image's tables name it.
+  for (const HighFunc &Func : Funcs)
+    if (Func.ExceptionMetadata)
+      Note(*Func.ExceptionMetadata);
+  if (Opts.Image)
+    for (const ExceptionFunction &EH : Opts.Image->ExceptionMetadata.Functions)
+      Note(EH);
+}
+
 void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   const auto TypeName = [this](llvm::StringRef Name) {
     return Opts.RecordTypeName ? Opts.RecordTypeName(Name) : std::string();
@@ -5476,6 +5497,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
     return recordTagKeyword(Name);
   };
   CRecordTagSpelling Tags(TagKeyword);
+  collectOutOfLineSEHCallbacks(Funcs);
   collectVirtualCallees(Funcs);
   prepareRecordDefinitions(Funcs);
   prepareFunctionIdentifiers(Funcs);
@@ -6017,6 +6039,9 @@ bool HighCEmitter::emit(const std::vector<HighFunc> &Funcs,
     // MSVC SEH `__try`/`__finally` is plain C, so a termination handler's body
     // fills its `__finally` in the plain-C view as well as the C++ one.
     attachSEHFinallyBodies(Working, Opts.TheArch);
+    // Each callback also prints alone, reading its parent through the frame
+    // the runtime passes it.
+    spellSEHCallbackFrames(Working, Opts.TheArch);
     if (Opts.StructuredExceptionSyntax) {
       attachCxxFuncletBodies(Working);
       for (HighFunc &Func : Working) {

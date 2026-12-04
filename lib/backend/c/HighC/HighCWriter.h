@@ -1874,6 +1874,12 @@ public:
   void noteCatchReaching(const HighStmt &Stmt);
   void simulateCatchReaching(const HighFunc &Func);
   std::map<int, std::string> ParamDisplayNames;
+  /// The termination handlers and filter callbacks a scope table of the unit
+  /// or of the image names out of line.  The runtime enters one with its
+  /// parent's callee-saved registers restored, so a register it never sets
+  /// holds the parent's value, which addresses no slot of the callback's own.
+  std::set<va_t> OutOfLineSEHCallbacks;
+  void collectOutOfLineSEHCallbacks(const std::vector<HighFunc> &Funcs);
   bool InEHClauseBody = false;
   bool FrameStorageActive = false;
   /// C++ destructor unwind funclets `ret` to the personality, not the parent.

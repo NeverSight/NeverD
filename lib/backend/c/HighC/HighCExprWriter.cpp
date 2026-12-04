@@ -8244,6 +8244,10 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
         if (!InEHClauseBody && Model != ExceptionModel::WindowsTable &&
             Model != ExceptionModel::WindowsRegistration)
           return std::nullopt;
+        // A callback printed alone has only its own frame: what its parent's
+        // frame pointer addresses is the parent's.
+        if (OutOfLineSEHCallbacks.count(CurrentFunc->Entry))
+          return std::nullopt;
         const int64_t Slot =
             static_cast<int64_t>(getTargetRegInfo(Opts.TheArch).PointerSize);
         // The x86 registration frame is restored explicitly by shared MedIR.
@@ -8263,12 +8267,15 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
       // what the caller left there, never this frame: Go passes arguments
       // and its closure context in such registers, and `[r9+8]` named the
       // slot of another argument.  A callee-saved one may hold the parent's
-      // frame, as an EH funclet's EBP, R11 or X19 does.
+      // frame, as an EH funclet's EBP, R11 or X19 does, but never in an SEH
+      // callback printed alone: its slot of that name would be a local of
+      // its own that nothing assigns, where the machine reads the parent's.
       if (Acc != 0 && CurrentFunc->FrameSize > 0 && Cur->Var.SSAVer == 0 &&
           Cur->Var.RenameTag < 0 && Cur->Var.Kind != MedVar::Param &&
           (Cur->Var.Kind != MedVar::Reg ||
-           getTargetRegInfo(Opts.TheArch)
-               .isCallPreserved(Cur->Var.RegOff, Cur->Var.Size, Opts.Format)) &&
+           (getTargetRegInfo(Opts.TheArch)
+                .isCallPreserved(Cur->Var.RegOff, Cur->Var.Size, Opts.Format) &&
+            !OutOfLineSEHCallbacks.count(CurrentFunc->Entry))) &&
           !Analysis.AssignedVars.count(varName(Cur->Var)))
         return Acc;
     }

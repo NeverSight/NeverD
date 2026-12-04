@@ -20,12 +20,14 @@
 #include "neverd/ir/TargetRegInfo.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace neverd {
@@ -318,6 +320,171 @@ private:
 std::unique_ptr<HandlerProjection> makeARMProjection(HighFunc &Parent,
                                                      Arch TargetArch) {
   return std::make_unique<ARMProjection>(Parent, TargetArch);
+}
+
+bool spellAArch64CallbackFrame(HighFunc &Callback, const HighFunc &Parent) {
+  constexpr Arch TargetArch = Arch::AArch64;
+  if (Callback.SourceTypeHint)
+    return false;
+  const auto Found = Parent.SEHFuncletRegisters.find(Callback.Entry);
+  if (Found == Parent.SEHFuncletRegisters.end())
+    return false;
+  const RegisterValues &Registers = Found->second;
+  const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
+  // The second argument is the parent's frame pointer where the exception
+  // struck, which the parent keeps this far from its entry stack pointer
+  // throughout the ranges.
+  const auto Frame = Registers.find(TRI.FramePointer);
+  if (Frame == Registers.end() ||
+      Frame->second.ValueKind !=
+          SEHFuncletRegisterValue::Kind::EntryStackOffset)
+    return false;
+  constexpr size_t FrameArgument = 1;
+  const IntegerArgumentLayout Arguments =
+      TRI.integerArgumentLayout(BinaryFormat::COFF);
+  if (Arguments.Registers.size() <= FrameArgument ||
+      Callback.Params.size() > FrameArgument + 1)
+    return false;
+  for (size_t I = 0; I < Callback.Params.size(); ++I)
+    if (Callback.Params[I].RegOff != Arguments.Registers[I])
+      return false;
+  const uint16_t Width = TRI.PointerSize;
+  const std::set<VarKey> Defined = definedVariables(Callback.Body);
+  // The parent's value of a register the callback reads on entry, when it is
+  // a fixed distance from the frame pointer or a constant.
+  auto Held = [&](const HighExpr &E) -> const SEHFuncletRegisterValue * {
+    if (E.Kind != ExprKind::Var || E.Var.Kind != MedVar::Reg || !E.Var.Size ||
+        E.Var.Size > Width || TRI.isStackPointer(E.Var.RegOff) ||
+        !isEntryValue(E.Var, Defined))
+      return nullptr;
+    const auto Value = Registers.find(E.Var.RegOff);
+    if (Value == Registers.end())
+      return nullptr;
+    switch (Value->second.ValueKind) {
+    case SEHFuncletRegisterValue::Kind::EntryStackOffset: {
+      int64_t Distance;
+      return llvm::SubOverflow(Value->second.Offset, Frame->second.Offset,
+                               Distance)
+                 ? nullptr
+                 : &Value->second;
+    }
+    case SEHFuncletRegisterValue::Kind::Constant:
+      return &Value->second;
+    case SEHFuncletRegisterValue::Kind::EntryRegister:
+    case SEHFuncletRegisterValue::Kind::EntryArgument:
+      // The parent's entry value or argument: nothing the callback is
+      // passed says what it is.
+      return nullptr;
+    }
+    return nullptr;
+  };
+  bool Reads = false;
+  std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
+    if (!E || Reads)
+      return;
+    if (Held(*E)) {
+      Reads = true;
+      return;
+    }
+    E->forEachChildExpr(Visit);
+  };
+  walkStmts(Callback.Body, [&](const HighStmt &S) {
+    forEachExpr(S, Visit);
+    for (const HighEHClause &Clause : S.EHClauses)
+      Visit(Clause.FilterValue);
+  });
+  if (!Reads)
+    return false;
+
+  MedVar FrameArg;
+  FrameArg.Kind = MedVar::Param;
+  FrameArg.TheArch = TargetArch;
+  FrameArg.Id = static_cast<int>(FrameArgument);
+  FrameArg.SSAVer = 0;
+  FrameArg.RenameTag = -1;
+  FrameArg.RegOff = Arguments.Registers[FrameArgument];
+  FrameArg.Size = Width;
+  // The body's expressions may be shared with other copies of this function.
+  std::vector<HighStmt> Body = cloneStmts(Callback.Body);
+  bool ReadsFrame = false;
+  // Each address this makes, by its distance from the frame, so a number
+  // added to it folds in: `(x1 - 0x1E0) + 0x23` is `x1 - 0x1BD`.
+  std::map<const HighExpr *, uint64_t> FrameDistance;
+  auto FrameAt = [&](uint64_t Distance, TypeRef Type) {
+    ReadsFrame = true;
+    ExprPtr Full = HighExpr::makeVar(FrameArg, NdType::makeInt(Width, false));
+    if (Distance) {
+      const bool Below = static_cast<int64_t>(Distance) < 0;
+      Full = HighExpr::makeBinop(
+          Below ? NdOp::INT_SUB : NdOp::INT_ADD, Full,
+          HighExpr::makeConst(Below ? 0 - Distance : Distance, Width,
+                              ConstantAddressProvenance::Scalar));
+    }
+    Full->Type = Type ? std::move(Type) : NdType::makeInt(Width, false);
+    FrameDistance.emplace(Full.get(), Distance);
+    return Full;
+  };
+  auto Number = [&](const ExprPtr &E) -> std::optional<uint64_t> {
+    if (!E || E->Kind != ExprKind::Const ||
+        (E->Type && E->Type->Size != Width) ||
+        (E->ConstProvenance != ConstantAddressProvenance::Unknown &&
+         E->ConstProvenance != ConstantAddressProvenance::Scalar))
+      return std::nullopt;
+    return E->ConstVal;
+  };
+  mapExprs(Body, [&](ExprPtr E) -> ExprPtr {
+    if (!E)
+      return E;
+    if (E->Kind == ExprKind::BinOp &&
+        (E->Op == NdOp::INT_ADD || E->Op == NdOp::INT_SUB) &&
+        E->Operands.size() == 2 && E->Type && E->Type->Size == Width) {
+      // Addresses wrap at the pointer's width, which the sum keeps.
+      const auto Base = FrameDistance.find(E->Operands[0].get());
+      if (const auto Added = Number(E->Operands[1]);
+          Base != FrameDistance.end() && Added)
+        return FrameAt(E->Op == NdOp::INT_ADD ? Base->second + *Added
+                                              : Base->second - *Added,
+                       E->Type);
+      const auto Other = FrameDistance.find(E->Operands[1].get());
+      if (const auto Added = Number(E->Operands[0]);
+          E->Op == NdOp::INT_ADD && Other != FrameDistance.end() && Added)
+        return FrameAt(Other->second + *Added, E->Type);
+    }
+    const SEHFuncletRegisterValue *Value = Held(*E);
+    if (!Value)
+      return E;
+    ExprPtr Full;
+    if (Value->ValueKind == SEHFuncletRegisterValue::Kind::Constant) {
+      Full = HighExpr::makeConst(Value->Value, Width, Value->Provenance,
+                                 Value->AddressOwnerVA);
+    } else {
+      const uint64_t Distance = static_cast<uint64_t>(Value->Offset) -
+                                static_cast<uint64_t>(Frame->second.Offset);
+      if (E->Var.Size == Width)
+        return FrameAt(Distance, E->Type);
+      Full = FrameAt(Distance, nullptr);
+    }
+    if (E->Var.Size == Width) {
+      Full->Type = E->Type ? E->Type : NdType::makeInt(Width, false);
+      return Full;
+    }
+    // A narrower view of the register is its low bytes.
+    ExprPtr Low =
+        HighExpr::makeBinop(NdOp::SUBBYTES, Full, HighExpr::makeConst(0, 4));
+    Low->Type = E->Type ? E->Type : NdType::makeInt(E->Var.Size, false);
+    return Low;
+  });
+  Callback.Body = std::move(Body);
+  while (ReadsFrame && Callback.Params.size() <= FrameArgument) {
+    const size_t Index = Callback.Params.size();
+    HighParam Param;
+    Param.Name = "arg" + std::to_string(Index);
+    Param.Type = NdType::makeInt(Width, false);
+    Param.RegOff = Arguments.Registers[Index];
+    Param.MedIndex = static_cast<int>(Index);
+    Callback.Params.push_back(std::move(Param));
+  }
+  return true;
 }
 
 } // namespace seh_finally

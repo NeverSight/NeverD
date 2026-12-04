@@ -23259,6 +23259,30 @@ such a call passed too few arguments. In each MSVC ARM copy of the EH corpus
 defined now call one it does; x64 and AArch64 had 346 calls of a filter that
 reads the frame with one argument.
 
+Each callback also prints alone in the whole-unit view, outside its parent's
+clause. There `spellSEHCallbackFrames` (run after `attachSEHFinallyBodies`)
+spells an AArch64 callback's reads of its parent's callee-saved registers
+through the frame the runtime passes it: the C-specific handler enters a filter
+or termination handler with the parent's frame pointer in x1, which MSVC's
+callbacks take as their own (`mov x29, x1`) to reach the parent's slots. A
+register the parent keeps at a fixed distance from its frame pointer throughout
+every range the callback ends is x1 plus that distance, with a number the
+callback adds to it folded in, one it keeps a constant in is the constant, and
+the callback takes x1 as its second parameter where it reads the frame and did
+not. Only a callback with one parent in the unit changes, and none that a
+function of the unit calls or takes the address of, since such a call passes
+some other x1. A register that holds the parent's entry value or argument stays
+unknown, and so does every register a 32-bit ARM callback reads: MSVC's ARM
+callbacks never read r1, so nothing in the code says which frame the runtime
+passes there. HighC's frame walk (`frameDisplacement`) also names no slot of
+a callback some scope table of the unit or the image names out of line through
+a register it never sets, by either its frame-pointer rule or its callee-saved
+fallback: that register holds the parent's value, so the slot of that name
+would be a local of the callback's own that nothing assigns, and a store to it
+would vanish as dead where the machine writes the parent's frame (xcpt4's ARM
+filters store the exception code into a slot their parent's `__except` arm
+reads). Such a read is the unknown register it is.
+
 Ordinary internal returns preserve both the callee PC and the parent entry PC. The same reaching-write proof checks both coordinates; writes into known allocated parent storage remain allowed.
 
 The LLVM emitter reuses completed default-budget frame-slot queries only within the current immutable MedFunc. Entry-SP requirements and complete value identity partition the answers. A bound query keeps its own default budget, so its answer is reused only for the same bindings in the same order. A shared-budget walk reads the budget only to stop, and fails once the budget is spent: a walk that needs N nodes repeats under any budget of at least N and runs out, spending all of it, under a smaller one. Complete walks replay with their answer, nodes and cache hits; a walk that ran out records only that it needs more than its budget, and replays its running out for any budget no larger. The answer and the remaining budget are always those of a fresh walk; a replayed run-out does not reproduce the cache-hit counter. Feasible-edge rebuilds and module emission clear all three caches, and a query spanning a rebuild cannot publish its result.

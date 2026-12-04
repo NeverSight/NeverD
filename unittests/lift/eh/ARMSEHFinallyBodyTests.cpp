@@ -25,6 +25,7 @@
 #include "neverd/pipeline/Pipeline.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -71,6 +72,18 @@ enum class Parent {
   /// xcpt4's nested handler at /O2: the range runs past the epilogue that a
   /// branch around the `__try` skips to.
   RangeRunsPastTheEpilogue,
+  /// `x29 = sp` under a 0x20-byte frame, and x19, saved, set to `sp + 0x18`
+  /// before the range, which only calls foo: x19 is 0x18 above the frame
+  /// pointer.
+  FramePointerAndBase,
+  /// The same, which then calls the handler itself with 0.
+  FramePointerAndBaseCallsTheHandler,
+  /// `x29 = sp` under a 0x20-byte frame, then `x19 = x0` and `x20 = 5`,
+  /// both saved, before the range.
+  FramePointerArgumentAndConstant,
+  /// FramePointerAndBase without `mov x29,sp`: x29 is saved, not set, so it
+  /// holds the caller's value throughout the range.
+  BaseWithoutFramePointer,
 };
 
 enum class Handler {
@@ -78,6 +91,8 @@ enum class Handler {
   StoresThroughX19,
   /// `if (abnormal) *(int *)x20 = 99`; the parent never sets x20.
   StoresThroughX20,
+  /// `if (abnormal) *(int *)(x19 + 4) = 99`.
+  StoresFourAboveX19,
   /// `if (abnormal) **(int **)(x1 + 0x18) = 99`, through the establisher
   /// frame.
   StoresThroughTheFrame,
@@ -131,6 +146,37 @@ BinaryImage makeImage(Parent P, Handler H) {
             0xaa0103f3, 0x9400000a, 0xaa1303e0, 0xa8c27bf3, Ret};
     Finally = {Entry + 0x18, Entry + 0x1c};
     break;
+  case Parent::FramePointerAndBase:
+    // stp x29,x30,[sp,#-0x20]!; mov x29,sp; str x19,[sp,#0x10];
+    // add x19,sp,#0x18; str wzr,[x19]; bl foo; ldr w0,[x19];
+    // ldr x19,[sp,#0x10]; ldp x29,x30,[sp],#0x20; ret
+    Body = {0xa9be7bfd, 0x910003fd, 0xf9000bf3, 0x910063f3, 0xb900027f,
+            0x9400000b, 0xb9400260, 0xf9400bf3, 0xa8c27bfd, Ret};
+    Finally = {Entry + 0x14, Entry + 0x18};
+    break;
+  case Parent::BaseWithoutFramePointer:
+    // stp x29,x30,[sp,#-0x20]!; str x19,[sp,#0x10]; add x19,sp,#0x18;
+    // str wzr,[x19]; bl foo; ldr w0,[x19]; ldr x19,[sp,#0x10];
+    // ldp x29,x30,[sp],#0x20; ret
+    Body = {0xa9be7bfd, 0xf9000bf3, 0x910063f3, 0xb900027f, 0x9400000c,
+            0xb9400260, 0xf9400bf3, 0xa8c27bfd, Ret};
+    Finally = {Entry + 0x10, Entry + 0x14};
+    break;
+  case Parent::FramePointerArgumentAndConstant:
+    // stp x29,x30,[sp,#-0x20]!; mov x29,sp; stp x19,x20,[sp,#0x10];
+    // mov x19,x0; mov x20,#5; bl foo; add x0,x19,x20;
+    // ldp x19,x20,[sp,#0x10]; ldp x29,x30,[sp],#0x20; ret
+    Body = {0xa9be7bfd, 0x910003fd, 0xa90153f3, 0xaa0003f3, 0xd28000b4,
+            0x9400000b, 0x8b140260, 0xa94153f3, 0xa8c27bfd, Ret};
+    Finally = {Entry + 0x14, Entry + 0x18};
+    break;
+  case Parent::FramePointerAndBaseCallsTheHandler:
+    // The same with `mov w0,#0; bl handler` before `ldr w0,[x19]`.
+    Body = {0xa9be7bfd, 0x910003fd, 0xf9000bf3, 0x910063f3,
+            0xb900027f, 0x9400000b, 0x52800000, 0x94000019,
+            0xb9400260, 0xf9400bf3, 0xa8c27bfd, Ret};
+    Finally = {Entry + 0x14, Entry + 0x18};
+    break;
   case Parent::RangeRunsPastTheEpilogue:
     // stp x29,x30,[sp,#-0x10]!; cbnz w0,tail; ldr w8,[x19]; add w8,w8,#3;
     // str w8,[x19] | tail: ldp x29,x30,[sp],#0x10; ret
@@ -166,8 +212,10 @@ BinaryImage makeImage(Parent P, Handler H) {
   const va_t End = Entry + Body.size() * 4;
   Words[(Callee - Entry) / 4] = Ret;
   // cbz w0,done; mov w8,#99; str w8,[x19 or x20] | done: ret
-  const uint32_t Store =
-      H == Handler::StoresThroughX19 ? 0xb9000268 : 0xb9000288;
+  // str w8,[x19], str w8,[x20] or str w8,[x19,#4]
+  const uint32_t Store = H == Handler::StoresThroughX19     ? 0xb9000268
+                         : H == Handler::StoresFourAboveX19 ? 0xb9000668
+                                                            : 0xb9000288;
   std::vector<uint32_t> HandlerCode = {0x34000060, 0x52800c68, Store, Ret};
   // ldr x8,[x1,#0x18]; cbz w0,done; mov w9,#99; str w9,[x8] | done: ret
   if (H == Handler::StoresThroughTheFrame)
@@ -690,6 +738,165 @@ TEST(ARMSEHFilterValue, AFilterReadingTheFrameIsItsExpression) {
   EXPECT_NE(E.find("var_m8"), std::string::npos) << P;
   EXPECT_EQ(E.find("sub_"), std::string::npos) << P;
   EXPECT_EQ(E.find("unknown"), std::string::npos) << P;
+}
+
+/// The function at \p At as the unit prints it alone, from its entry comment
+/// to the brace that closes its body.
+std::string functionText(const std::string &Source, va_t At) {
+  const size_t Start =
+      Source.find("/* neverd.entry: 0x" + llvm::utohexstr(At) + " */");
+  if (Start == std::string::npos)
+    return {};
+  const size_t Open = Source.find(") {\n", Start);
+  if (Open == std::string::npos)
+    return {};
+  int Depth = 0;
+  for (size_t I = Open + 2; I < Source.size(); ++I) {
+    if (Source[I] == '{')
+      ++Depth;
+    else if (Source[I] == '}' && --Depth == 0)
+      return Source.substr(Start, I - Start + 1);
+  }
+  return {};
+}
+
+TEST(ARMSEHCallbackFrame, ACallbackAloneReadsItsParentThroughItsFrame) {
+  // x29 is entry SP - 0x20 and x19 entry SP - 8 throughout the range.  The
+  // runtime passes the handler the parent's x29 in x1, so the x19 it reads
+  // is x1 + 0x18, which it now takes.
+  const std::string Source = decompileHighC(
+      makeImage(Parent::FramePointerAndBase, Handler::StoresThroughX19));
+  const std::string F = functionText(Source, Funclet);
+  ASSERT_FALSE(F.empty()) << Source;
+  EXPECT_TRUE(std::regex_search(
+      F, std::regex(R"(sub_140001080\(\w+ arg0, \w+ arg1\))")))
+      << F;
+  EXPECT_TRUE(std::regex_search(F, std::regex(R"(\(arg1 \+ 0x18\) = 99;)")))
+      << F;
+  EXPECT_EQ(F.find("__builtin_trap"), std::string::npos) << F;
+  // The parent's clause still stores through the parent's own local.
+  const std::string P = parentText(Source);
+  const std::string Local = clearedLocal(P);
+  ASSERT_FALSE(Local.empty()) << P;
+  EXPECT_NE(P.find(Local + " = 99;"), std::string::npos) << P;
+}
+
+TEST(ARMSEHCallbackFrame, AnOffsetFromTheParentsRegisterFoldsIntoItsDistance) {
+  // `[x19, #4]` is x1 + 0x18 + 4.
+  const std::string F =
+      functionText(decompileHighC(makeImage(Parent::FramePointerAndBase,
+                                            Handler::StoresFourAboveX19)),
+                   Funclet);
+  ASSERT_FALSE(F.empty());
+  EXPECT_TRUE(std::regex_search(F, std::regex(R"(\(arg1 \+ 0x1C\) = 99;)")))
+      << F;
+  EXPECT_EQ(F.find("__builtin_trap"), std::string::npos) << F;
+}
+
+TEST(ARMSEHCallbackFrame, ACallbackOfAParentWithoutAFramePointerKeepsItsRead) {
+  // The parent never sets x29, whether it names it or not: nothing the
+  // runtime passes the handler says where its x19 points.
+  for (Parent P : {Parent::FrameAddress, Parent::BaseWithoutFramePointer}) {
+    SCOPED_TRACE(P == Parent::FrameAddress ? "unnamed" : "saved");
+    const std::string F = functionText(
+        decompileHighC(makeImage(P, Handler::StoresThroughX19)), Funclet);
+    ASSERT_FALSE(F.empty());
+    EXPECT_EQ(F.find("arg1"), std::string::npos) << F;
+    EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
+  }
+}
+
+TEST(ARMSEHCallbackFrame, ACallbackAloneReadsTheConstantItsParentKeeps) {
+  // x20 holds 5 throughout the range: the handler stores through 5, and
+  // takes no frame it does not read.
+  const std::string F = functionText(
+      decompileHighC(makeImage(Parent::FramePointerArgumentAndConstant,
+                               Handler::StoresThroughX20)),
+      Funclet);
+  ASSERT_FALSE(F.empty());
+  EXPECT_EQ(F.find("__builtin_trap"), std::string::npos) << F;
+  EXPECT_NE(F.find("= 99;"), std::string::npos) << F;
+  EXPECT_EQ(F.find("arg1"), std::string::npos) << F;
+}
+
+TEST(ARMSEHCallbackFrame, ACallbackAloneKeepsItsParentsArgumentUnknown) {
+  // x19 holds the parent's incoming x0, which nothing the runtime passes the
+  // handler says.
+  const std::string F = functionText(
+      decompileHighC(makeImage(Parent::FramePointerArgumentAndConstant,
+                               Handler::StoresThroughX19)),
+      Funclet);
+  ASSERT_FALSE(F.empty());
+  EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
+  EXPECT_EQ(F.find("arg1"), std::string::npos) << F;
+}
+
+TEST(ARMSEHCallbackFrame, ACallbackTheParentCallsKeepsItsArguments) {
+  // The parent also calls the handler, with one argument: what its call
+  // leaves in x1 is no frame.
+  const std::string Source = decompileHighC(makeImage(
+      Parent::FramePointerAndBaseCallsTheHandler, Handler::StoresThroughX19));
+  const std::string F = functionText(Source, Funclet);
+  ASSERT_FALSE(F.empty()) << Source;
+  EXPECT_EQ(F.find("arg1"), std::string::npos) << F;
+  EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
+  EXPECT_TRUE(std::regex_search(parentText(Source),
+                                std::regex(R"(sub_140001080\([^,()]*\);)")))
+      << Source;
+}
+
+TEST(ARMSEHCallbackFrame, AThumbCallbackKeepsItsReadOfTheParentsRegister) {
+  // MSVC's ARM callbacks never read r1, so no code says which frame the
+  // runtime passes there: the handler's r4 stays unknown alone.
+  const std::string F =
+      functionText(decompileHighC(makeThumbImage()), ThumbFunclet);
+  ASSERT_FALSE(F.empty());
+  EXPECT_EQ(F.find("arg1"), std::string::npos) << F;
+  EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
+}
+
+/// makeThumbImage's parent with a handler that has a frame of its own and
+/// reads the parent's slot through r7, as xcpt4's MSVC ARM filters do:
+/// `push {r4,lr}; ldr r3,[r7,#0x10]; movs r2,#99; str r2,[r3];
+/// pop {r4,pc}`.  With \p ThroughR11 it reads `ldr.w r3,[r11,#-8]` instead,
+/// and an unwind record of its own covers it.
+BinaryImage makeThumbFramedHandlerImage(bool ThroughR11) {
+  BinaryImage Img = makeThumbImage();
+  const std::vector<uint16_t> Code =
+      ThroughR11
+          ? std::vector<uint16_t>{0xb510, 0xf85b, 0x3c08,
+                                  0x2263, 0x601a, 0xbd10}
+          : std::vector<uint16_t>{0xb510, 0x693b, 0x2263, 0x601a, 0xbd10};
+  std::memcpy(Img.Segments.front().Data.data() + (ThumbFunclet - ThumbEntry),
+              Code.data(), Code.size() * sizeof(uint16_t));
+  if (ThroughR11) {
+    ExceptionFunction Own;
+    Own.CodeRange = {ThumbFunclet,
+                     ThumbFunclet + Code.size() * sizeof(uint16_t)};
+    Own.Encoding = ExceptionEncoding::ARM32Unpacked;
+    Img.ExceptionMetadata.Functions.push_back(std::move(Own));
+    Img.ExceptionMetadata.rebuildIndex();
+  }
+  return Img;
+}
+
+TEST(ARMSEHCallbackFrame, ACallbackAloneNamesNoSlotOfItsOwnThroughR7) {
+  // r7 holds the parent's value, which the runtime restores: `[r7, #0x10]`
+  // is no local of the handler's own, which nothing would assign.
+  const std::string F = functionText(
+      decompileHighC(makeThumbFramedHandlerImage(false)), ThumbFunclet);
+  ASSERT_FALSE(F.empty());
+  EXPECT_EQ(F.find("var_10"), std::string::npos) << F;
+  EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
+}
+
+TEST(ARMSEHCallbackFrame, ACallbackAloneNamesNoSlotOfItsOwnThroughR11) {
+  // The same through the frame pointer, in a handler with an unwind record.
+  const std::string F = functionText(
+      decompileHighC(makeThumbFramedHandlerImage(true)), ThumbFunclet);
+  ASSERT_FALSE(F.empty());
+  EXPECT_EQ(F.find("var_m8"), std::string::npos) << F;
+  EXPECT_NE(F.find("__builtin_trap"), std::string::npos) << F;
 }
 
 TEST(ARMSEHFinallyBody, AThumbHandlerFillsTheClause) {
