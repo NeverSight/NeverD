@@ -150,14 +150,6 @@ void Decoder::recordX64UD0Tail(const uint8_t *Bytes, size_t Len,
   std::copy_n(Bytes + Out.Size, Out.UD0Tail.Size, Out.UD0Tail.Bytes.begin());
 }
 
-int Decoder::decodeX64ForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
-                              DecodedInsn &Out) {
-  const int Size = decodeOne(Bytes, Len, Addr, Out);
-  if (Size || !Bytes || !InsnBuf)
-    return Size;
-  return decodeX64LockedUD0ForLift(Bytes, Len, Addr, Out);
-}
-
 int Decoder::decodeX64LockedUD0ForLift(const uint8_t *Bytes, size_t Len,
                                        va_t Addr, DecodedInsn &Out) {
   // LOCK is illegal on UD0. Strict disassembly rejects it, but its fault is
