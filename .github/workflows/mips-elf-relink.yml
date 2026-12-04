@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 3450a52cf75d444ecbbd6d2ff2634210e465e614
+          ref: baecddd5636a93495877f9dd58c32b21ec09cf81
           persist-credentials: false
       - name: Fetch the exact previously qualified input sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,11 +42,11 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '3450a52cf75d444ecbbd6d2ff2634210e465e614'
+          test "$(git rev-parse HEAD)" = 'baecddd5636a93495877f9dd58c32b21ec09cf81'
       - id: source
         name: Identify the NeverSight LLVM fork revision
         run: |
-          test "$(git rev-parse HEAD)" = "3450a52cf75d444ecbbd6d2ff2634210e465e614"
+          test "$(git rev-parse HEAD)" = "baecddd5636a93495877f9dd58c32b21ec09cf81"
           test "$(git rev-parse HEAD:third_party/llvm-project)" = "a18ac53d7f062522d6667c2f6afc2236764e8c29"
           echo "llvm=57b005c9e6d71aaa757007f17d2c079dae269838" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -235,7 +235,7 @@ jobs:
             --upgrade-isas classic micromips mips16 --root "$root-shared-relocs" "${args[@]}"
           python retained-inputs/scripts/check_mips_relink_dynamic.py build --sysroots unwind-inputs --emit-relocs --gc-releases 2 6 \
             --upgrade-isas classic micromips mips16 --root "$root-shared-gc-relocs" "${args[@]}"
-      - name: Relink programs with a primary GOT import for stdout
+      - name: Relink programs with both a primary stdout GOT cell and an initialized pointer
         run: |
           python - <<'PY'
           import os, sys
@@ -338,7 +338,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 3450a52cf75d444ecbbd6d2ff2634210e465e614
+          ref: baecddd5636a93495877f9dd58c32b21ec09cf81
           persist-credentials: false
       - name: Fetch the exact previously qualified input sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -351,7 +351,7 @@ jobs:
       - name: Verify retained inputs and the current CLI source
         run: |
           test "$(git -C retained-inputs rev-parse HEAD)" = '77fbe754b827ed4db98bff1f19c1d40cf54c38db'
-          test "$(git rev-parse HEAD)" = '3450a52cf75d444ecbbd6d2ff2634210e465e614'
+          test "$(git rev-parse HEAD)" = 'baecddd5636a93495877f9dd58c32b21ec09cf81'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: relink-*
@@ -445,7 +445,7 @@ jobs:
           Path('products/supporting-original.json').write_text(json.dumps(receipts,sort_keys=True))
           print('672 additional target processes passed with r26 as both linkers.')
           PY
-      - name: Run each host's stdout programs and verify the ELF object cells and function layouts
+      - name: Run each host's external object initializers and verify the ELF fields and function layouts
         run: |
           /usr/bin/python3 - <<'PY'
           import hashlib, json, sys
@@ -467,8 +467,19 @@ jobs:
                   got = img.get_section_by_name(".got")
                   assert got["sh_addr"] <= cell and cell + width <= got["sh_addr"] + got["sh_size"]
                   assert all(r["r_offset"] != cell for sh in img.iter_sections() if sh["sh_flags"] & 2 and sh["sh_type"] in ("SHT_REL", "SHT_RELA") for r in sh.iter_relocations())
-                  function, = img.get_section_by_name(".symtab").get_symbol_by_name("calc")
-                  return dict(sha256=hashlib.sha256(file.read_bytes()).hexdigest(), object_cell=cell, width=width, section=img.get_section(function["st_shndx"]).name, entry=function["st_value"])
+                  symbols = img.get_section_by_name(".symtab")
+                  pointer, = symbols.get_symbol_by_name("output_stream")
+                  storage = img.get_section(pointer["st_shndx"])
+                  field = pointer["st_value"]
+                  offset = field - storage["sh_addr"]
+                  assert pointer["st_size"] == width and storage["sh_flags"] & 1
+                  assert storage.data()[offset:offset+width] == bytes(width)
+                  records = [r for sh in img.iter_sections() if sh["sh_flags"] & 2 and sh["sh_type"] == "SHT_REL" for r in sh.iter_relocations() if r["r_offset"] == field]
+                  fix, = records
+                  assert fix["r_info_sym"] == index and fix["r_info_type"] == 3
+                  assert width == 4 or (fix["r_info_type2"], fix["r_info_type3"], fix["r_info_ssym"]) == (18, 0, 0)
+                  function, = symbols.get_symbol_by_name("calc")
+                  return dict(sha256=hashlib.sha256(file.read_bytes()).hexdigest(), object_cell=cell, initializer=field, owner=storage.name, width=width, section=img.get_section(function["st_shndx"]).name, entry=function["st_value"])
           first = None
           for host in ("Linux", "macOS", "Windows"):
               products = Path("products", "relink-" + host)
