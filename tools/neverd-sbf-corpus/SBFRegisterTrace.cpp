@@ -12,6 +12,7 @@
 #include "neverd/support/FilePath.h"
 #include "neverd/support/SHA256.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 
@@ -49,12 +50,77 @@ std::string digest(llvm::StringRef Bytes) {
   return llvm::toHex(sha256(llvm::arrayRefFromStringRef(Bytes)), true);
 }
 
+// Only the words requested by this projection have to survive to the cutpoint.
+class ObservedScratchWords {
+public:
+  explicit ObservedScratchWords(llvm::ArrayRef<uint64_t> Addresses)
+      : Requested(Addresses.begin(), Addresses.end()) {
+    llvm::sort(Requested);
+  }
+
+  void observe(const LowInstruction &I, const SBFProgram &Program,
+               llvm::function_ref<uint64_t(unsigned)> Before,
+               llvm::function_ref<uint64_t(unsigned)> After) {
+    const Operation Op = I.Info->Op;
+    const unsigned Width = I.Info->Width / kBitsPerByte;
+    if (Op == Operation::Load) {
+      const uint64_t Address = Before(I.Src) + I.Offset;
+      if (Width == sizeof(uint64_t) && llvm::binary_search(Requested, Address))
+        Known[Address] = After(I.Dst);
+    } else if (Op == Operation::Store) {
+      const uint64_t Address = Before(I.Dst) + I.Offset;
+      invalidate(Address, Width);
+      if (Width == sizeof(uint64_t) && llvm::binary_search(Requested, Address))
+        Known[Address] =
+            I.Info->Form == OperandForm::StoreReg
+                ? Before(I.Src)
+                : normalizeImmediate(
+                      I.Immediate,
+                      semanticTraits(*I.Info, Program.Low.TheVersion)
+                          .Immediate);
+    } else if (I.Info->isCall() || I.Info->isExit()) {
+      if (I.Call == CallKind::Syscall ||
+          (I.Dispatch == CallDispatchPolicy::LegacyRuntimeThenFunction &&
+           Program.isSyscallRegistered(static_cast<uint32_t>(I.Immediate))) ||
+          versionHasFeature(Program.Low.TheVersion,
+                            VersionFeature::ManualStackFrames)) {
+        Known.clear();
+        return;
+      }
+      // A new or popped frame has no certified lifetime across the boundary.
+      const auto Top = I.Info->isExit() ? Before(kFramePointerRegister)
+                                        : After(kFramePointerRegister);
+      invalidate(Top - Program.Config.StackFrameSize,
+                 Program.Config.StackFrameSize);
+    }
+  }
+
+  void bind(MachineState &State) const {
+    for (const auto &[Address, Value] : Known)
+      State.Scratch.Values.write(Address,
+                                 {RegisterValue::Kind::Constant, Value, 0});
+  }
+
+private:
+  void invalidate(uint64_t Address, uint64_t Width) {
+    if (Address > UINT64_MAX - Width) {
+      Known.clear();
+      return;
+    }
+    constexpr auto LastByte = sizeof(uint64_t) - 1;
+    Known.erase(Known.lower_bound(Address < LastByte ? 0 : Address - LastByte),
+                Known.lower_bound(Address + Width));
+  }
+
+  std::vector<uint64_t> Requested;
+  std::map<uint64_t, uint64_t> Known;
+};
 } // namespace
 
 llvm::Expected<llvm::json::Object>
 checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
                    std::filesystem::path Registers, llvm::StringRef ProgramID,
-                   uint64_t ByteBudget) {
+                   uint64_t ByteBudget, RegisterTraceOrigin *Origin) {
   if (Registers.extension() != ".regs")
     return llvm::createStringError("expected a LiteSVM .regs file");
   if (auto Key = parsePubkey(ProgramID); !Key)
@@ -91,6 +157,17 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
       Insns->size() != Steps * kInstructionSize)
     return llvm::createStringError(
         "incomplete or mismatched register and instruction rows");
+  std::optional<ObservedScratchWords> Scratch;
+  if (Origin) {
+    if (Origin->Step >= Steps || Origin->Register >= kRegisterCount ||
+        llvm::any_of(Origin->WordAddresses, [](uint64_t Address) {
+          return !isScratchRange(Address, sizeof(uint64_t));
+        }))
+      return llvm::createStringError(
+          "invalid trace origin row, register or scratch word");
+    if (!Origin->WordAddresses.empty())
+      Scratch.emplace(Origin->WordAddresses);
+  }
   const std::string RegHash = digest(*Regs);
   if (pathToUTF8(Registers.stem()) != RegHash.substr(0, 16))
     return llvm::createStringError(
@@ -125,6 +202,20 @@ checkRegisterTrace(const SBFProgram &Program, llvm::ArrayRef<uint8_t> ELF,
       return llvm::createStringError(
           "trace instruction differs from decoded program at step %zu", Step);
     const OpcodeInfo &Info = *Inst.Info;
+    if (Origin && Step == Origin->Step) {
+      if (Origin->Slot != PC)
+        return llvm::createStringError(
+            "trace origin slot differs from route start");
+      Origin->Facts = {};
+      Origin->Facts.Registers[Origin->Register] = {
+          RegisterValue::Kind::Constant, Word(Step, Origin->Register), 0};
+      if (Scratch)
+        Scratch->bind(Origin->Facts);
+    }
+    if (Scratch && Step < Origin->Step)
+      Scratch->observe(
+          Inst, Program, [&](unsigned R) { return Word(Step, R); },
+          [&](unsigned R) { return Word(Step + 1, R); });
     if (Step + 1 == Steps) {
       if (Info.Op == Operation::CallX)
         Result["terminal_callx_slot"] = static_cast<int64_t>(PC);

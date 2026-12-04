@@ -1,14 +1,16 @@
+**Languages**: [English](riscv-powerpc.md) | [简体中文](zh-CN/riscv-powerpc.md) | [繁體中文](zh-TW/riscv-powerpc.md) | [日本語](ja/riscv-powerpc.md) | [한국어](ko/riscv-powerpc.md) | [Français](fr/riscv-powerpc.md) | [Deutsch](de/riscv-powerpc.md) | [Español](es/riscv-powerpc.md) | [Italiano](it/riscv-powerpc.md) | [Русский](ru/riscv-powerpc.md) | [العربية](ar/riscv-powerpc.md)
+
 # RISC-V and PowerPC ELF analysis
 
 ## Experimental ELF profiles
 
 | ELF machine | Class and byte order | ABI used for integer arguments and returns | Encoding |
 | --- | --- | --- | --- |
-| RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr base counters and Zihpm hardware performance counter reads, machine information reads and misa access |
-| RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr base counters and Zihpm hardware performance counter reads, machine information reads and misa access |
+| RISC-V | ELF32, little-endian | ILP32, a0–a7, word result in a0, double-word result in a0/a1 | RV32I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr base counters and Zihpm hardware performance counter reads, machine counter and information reads and misa access |
+| RISC-V | ELF64, little-endian | LP64, a0–a7, result in a0 | RV64I, M, A, integer C, Zcb, Zba, Zbb, Zbs, Zbkb, Zicond, Zicntr base counters and Zihpm hardware performance counter reads, machine counter and information reads and misa access |
 | RISC-V | ELF32 or ELF64, little-endian | ILP32D or LP64D, eight floating argument registers and two floating result registers | Integer profile plus scalar F/D arithmetic, conversions, comparisons, sign injection, register and memory transfers, compressed floating memory forms and floating-point control/status registers |
-| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max, rounded averages and saturating unsigned byte, halfword and word addition |
-| PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max, rounded averages and saturating unsigned byte, halfword and word addition |
+| PowerPC | ELF32, big- or little-endian | Classic System V, r3–r10, word result in r3, double-word result in r3/r4 | Fixed-width scalar subset and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max, rounded averages and saturating unsigned byte, halfword and word addition and subtraction |
+| PowerPC64 | ELF64, big- or little-endian | ELFv1 or explicit ELFv2, r3–r10, result in r3 | Classic scalar, POWER10 prefixed fixed-point forms and VMX modulo arithmetic, word carry-out, bitwise logic and signed and unsigned lane min/max, rounded averages and saturating unsigned byte, halfword and word addition and subtraction |
 
 For RISC-V, the ELF class selects XLEN. The float ABI flag selects the integer or double-float calling convention. A double-float image with an explicit ISA attribute must advertise D. The loader
 reads normalized `Tag_RISCV_arch` attributes for M, A and their integer
@@ -92,7 +94,9 @@ or an unavailable observation stops emulation at the read.
 With Zicsr 2.0, or an admitted extension that implies it, the four read-only
 CSR forms also read `misa`, `mvendorid`, `marchid`, `mimpid`, `mhartid` and `mconfigptr`.
 The 32-bit vendor ID is zero-extended to XLEN. The other registers have
-machine XLEN width. Generated code performs the native read even when the
+machine XLEN width. These forms also read the machine counters `mcycle` and
+`minstret`, returning all 64 bits on RV64 or the low word on RV32. RV32 can
+read the upper words through `mcycleh` and `minstreth`. Generated code performs the native read even when the
 destination is x0, preserving the privilege check. LowIR asks the callback
 installed with `setRISCVMachineCSRReader` for the numbered CSR once per read.
 A hart can report zero for `misa`. The ELF ISA attributes select the decoder
@@ -252,8 +256,10 @@ average toward positive infinity. The intermediate sum retains the carry or
 sign bit. [AltiVec instruction semantics](https://www.nxp.com/docs/en/reference-manual/ALTIVECPOWERISAPEM.pdf).
 
 `vaddubs`, `vadduhs` and `vadduws` add sixteen byte, eight halfword or four word
-pairs. Each sum clamps to the unsigned maximum for its lane. Any overflow
-sets the sticky VSCR[SAT] bit. A sum exactly equal to the maximum preserves it. Both C projections and native LLVM IR retain the instruction
+pairs with unsigned saturation. `vsububs`, `vsubuhs` and `vsubuws` subtract
+the same lane widths. A sum above the lane maximum or a difference below zero
+clamps to that bound and sets sticky VSCR[SAT]. An exact result at either
+bound preserves SAT. Both C projections and native LLVM IR retain the instruction
 when the destination is dead. LowIR exposes the bit via `getPowerPCVSCRSat`.
 
 Native LLVM output selects AltiVec with VSX disabled so these operations also
@@ -265,7 +271,7 @@ v13 and returns a vector in v2. [AltiVec Programming Environments Manual](https:
 | Stage | RISC-V | PowerPC |
 | --- | --- | --- |
 | Identify and load | ELF class, machine, flags and attributes | ELF class, machine, ABI flag and byte order |
-| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, Zca and Zcb integer compressed forms, fences, atomics, register packing and bit permutations, base and hardware performance counter reads, machine information reads and misa access, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX unsigned saturating byte, halfword and word addition, modulo byte, halfword, word and doubleword addition and subtraction, signed and unsigned lane min/max, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
+| Decode and lift | Integer ALU and word operations, loads/stores, branches, jumps, multiply/divide, Zca and Zcb integer compressed forms, fences, atomics, register packing and bit permutations, base and hardware performance counter reads, machine counter and information reads and misa access, scalar F/D operations and floating-point control/status registers | Integer ALU, signed and unsigned word/doubleword division, VMX unsigned saturating byte, halfword and word addition and subtraction, modulo byte, halfword, word and doubleword addition and subtraction, signed and unsigned lane min/max, word carry-out, per-lane population counts, CR compares and bit operations, LR/CTR transfers, carry and overflow forms, rotates/masks, ordinary, update-form and byte-reversed loads/stores, reservations and barriers |
 | CFG and calling convention | Direct and indirect jumps/calls, return through ra, integer and double-float ABI argument registers | Direct and conditional branches, CTR loops, conditional direct and indirect calls, CTR jumps and guarded LR returns, integer register arguments |
 | Source and LLVM | HighC, LLVM IR and LLVM-derived C for the qualified integer subset and scalar F/D operations, including RISC-V rounding and FCSR | Same stages in target byte order for the qualified PowerPC subset |
 | Native rewrite | Unsupported | Unsupported |
@@ -510,12 +516,12 @@ python3 unittests/lift/elf-integer/hpm_counters.py \
   --qemu-dir /usr/bin
 ```
 
-Pass `--machine-csrs` to the same fixture to run machine information and `misa` reads on
-hart 1. The machine-mode oracle compares every read form against the hardware
+Pass `--machine-csrs` to the same fixture to read machine information, `misa` and the frozen cycle and
+retired-instruction counters on hart 1. The machine-mode oracle compares every read form against the hardware
 CSR, then switches to user mode and checks the faulting selector for each
 discarded read. The VMX fixture above compares the six rounded averages
-against widened integer arithmetic, including every input byte pair. For all three
-unsigned saturating adds it checks the vector result and VSCR with each
+against widened integer arithmetic, including every input byte pair. For all six
+unsigned saturating adds and subtracts it checks the vector result and VSCR with each
 combination of initial SAT and NJ, including when only VSCR is observed.
 
 Pass `--misa-writes` to the CSR fixture for the fixed WARL register on QEMU

@@ -504,6 +504,8 @@ TEST(RISCVCSR, MachineCSRsObserveOneAccessibleValueAtXLEN) {
     NdOpEmulator Emu(Img);
     unsigned Reads = 0;
     for (const auto &ID : cycle_fixture::MachineCSRs) {
+      if (ID.RV32Only && isRISCV64(A))
+        continue;
       for (uint32_t Word : {ID.Word, ID.Discard}) {
         uint8_t Code[4];
         llvm::support::endian::write32le(Code, Word);
@@ -520,18 +522,32 @@ TEST(RISCVCSR, MachineCSRsObserveOneAccessibleValueAtXLEN) {
           ++Reads;
           return Accessible ? std::optional(Value) : std::nullopt;
         };
-        const bool ISA = ID.CSR == cycle_fixture::MISA.CSR;
+        const bool General = ID.Read == Intrinsic::RISCVMachineCSRRead;
         Emu.setRISCVMachineIDReader(Read);
         const unsigned Before = Reads;
-        if (ISA) {
+        if (General) {
           EXPECT_FALSE(Emu.step(Op));
           EXPECT_EQ(Reads, Before);
+          if (ID.CSR != cycle_fixture::MISA.CSR) {
+            // Configuring misa must preserve the ID-only reader's scope.
+            Emu.setRISCVMISA({0, false}, {});
+            EXPECT_FALSE(Emu.step(Op));
+            EXPECT_EQ(Reads, Before);
+          }
         }
         Emu.setRISCVMachineCSRReader(Read);
         LowOp Bad = Op;
-        Bad.Inputs[0].Offset = unsigned(ISA ? Intrinsic::RISCVMachineIDRead
-                                            : Intrinsic::RISCVMachineCSRRead);
+        Bad.Inputs[0].Offset =
+            unsigned(General ? Intrinsic::RISCVMachineIDRead
+                             : Intrinsic::RISCVMachineCSRRead);
         EXPECT_FALSE(Emu.step(Bad));
+        Bad = Op;
+        if (isRISCV64(A))
+          for (const auto &Half : cycle_fixture::MachineCSRs)
+            if (Half.RV32Only) {
+              Bad.Inputs[1].Offset = Half.CSR;
+              EXPECT_FALSE(Emu.step(Bad));
+            }
         Bad = Op;
         Bad.Inputs[1].Offset |= UINT64_C(1) << 32;
         EXPECT_FALSE(Emu.step(Bad));
@@ -539,6 +555,8 @@ TEST(RISCVCSR, MachineCSRsObserveOneAccessibleValueAtXLEN) {
         Bad.Inputs[1].Offset = cycle_fixture::FirstHPM >> cycle_fixture::CSRBit;
         EXPECT_FALSE(Emu.step(Bad));
         EXPECT_EQ(Reads, Before);
+        if (General && ID.CSR != cycle_fixture::MISA.CSR)
+          Emu.setRISCVMISA({0, false}, {});
         ASSERT_TRUE(Emu.step(Op));
         EXPECT_EQ(Reads, Before + 1);
         if (Word == ID.Word) {
@@ -552,7 +570,7 @@ TEST(RISCVCSR, MachineCSRsObserveOneAccessibleValueAtXLEN) {
         EXPECT_EQ(Reads, Before + 2);
         EXPECT_EQ(Emu.getRegister(integerreg::gpr(10)), 7u);
         EXPECT_EQ(Emu.getRegister(integerreg::gpr(0)).value_or(0), 0u);
-        if (ISA) {
+        if (General) {
           // A hart may report zero. A fresh sample must distinguish that from
           // an unavailable CSR and from the previous nonzero value.
           Accessible = true;
@@ -813,21 +831,32 @@ TEST(PowerPCVMX, ConstantsAndWideViewsRespectTheOperandWidth) {
   Emu.setRegisterBytes(Temp.Offset,
                        std::vector<uint8_t>(2 * ppc::VectorBytes, 0xff));
   const std::vector<uint8_t> Original(ppc::VectorBytes + 1, 0x35);
+  const auto TempOut = NdVar::tmp(Temp.Offset + Temp.Size, Temp.Size);
   for (NdVar Other : {Literal, Temp}) {
-    auto Expected = Original;
-    const unsigned Inverted = Other.isConst() ? sizeof(uint64_t) : Other.Size;
-    for (unsigned I = 0; I != Inverted; ++I)
-      Expected[I] ^= 0xff;
-    for (bool Swap : {false, true}) {
-      Emu.setRegisterBytes(Reg.Offset, Original);
-      LowOp Op;
-      Op.Opcode = NdOp::INTRINSIC;
-      Op.Output = Reg;
-      Op.addInput(NdVar::cst(uint64_t(Intrinsic::PPCVxor), sizeof(Intrinsic)));
-      Op.addInput(Swap ? Other : Reg);
-      Op.addInput(Swap ? Reg : Other);
-      ASSERT_TRUE(Emu.step(Op));
-      EXPECT_EQ(Emu.getRegisterBytes(Reg.Offset), Expected);
+    for (NdVar Output : {Reg, TempOut}) {
+      // A register view preserves the upper bytes. A temporary replaces them.
+      auto Expected = Original;
+      if (Output.isTemp())
+        Expected.resize(Output.Size);
+      const unsigned Inverted = Other.isConst() ? sizeof(uint64_t) : Other.Size;
+      for (unsigned I = 0; I != Inverted; ++I)
+        Expected[I] ^= 0xff;
+      for (bool Swap : {false, true}) {
+        Emu.setRegisterBytes(Reg.Offset, Original);
+        if (Output.isTemp())
+          Emu.setRegisterBytes(Output.Offset, Original);
+        LowOp Op;
+        Op.Opcode = NdOp::INTRINSIC;
+        Op.Output = Output;
+        Op.addInput(
+            NdVar::cst(uint64_t(Intrinsic::PPCVxor), sizeof(Intrinsic)));
+        Op.addInput(Swap ? Other : Reg);
+        Op.addInput(Swap ? Reg : Other);
+        ASSERT_TRUE(Emu.step(Op));
+        EXPECT_EQ(Emu.getRegisterBytes(Output.Offset), Expected);
+        EXPECT_EQ(Emu.getRegister(Output.Offset),
+                  llvm::support::endian::read64le(Expected.data()));
+      }
     }
   }
 }
@@ -903,21 +932,12 @@ TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
         Right[N] = Form.A == Form.B ? Left[N] : 1 + 19 * N;
       }
       using Op = vmx_fixture::Operation;
-      const bool Subtract = Form.Op == Op::Sub || Form.Op == Op::SubCarry;
+      const bool Subtract = Form.Op == Op::Sub || Form.Op == Op::SubCarry ||
+                            Form.Op == Op::USubSat;
+      const bool Saturating = Form.Op == Op::UAddSat || Form.Op == Op::USubSat;
+      bool Saturated = false;
       const bool CarryOnly = Form.Op == Op::AddCarry || Form.Op == Op::SubCarry;
       for (unsigned Lane = 0; Lane < Left.size(); Lane += Form.LaneBytes) {
-        if (Form.Op == Op::UAddSat) {
-          // Add bytewise with carry as an independent wide-lane oracle.
-          unsigned Carry = 0;
-          for (unsigned I = Lane; I != Lane + Form.LaneBytes; ++I) {
-            const unsigned Sum = Left[I] + Right[I] + Carry;
-            Expected[I] = uint8_t(Sum);
-            Carry = Sum >> 8;
-          }
-          if (Carry)
-            std::fill_n(Expected.begin() + Lane, Form.LaneBytes, 0xff);
-          continue;
-        }
         if (Form.Op == Op::SAvg || Form.Op == Op::UAvg) {
           auto Value = [&](const std::vector<uint8_t> &V) -> int64_t {
             uint64_t Bits = 0;
@@ -952,6 +972,11 @@ TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
           Expected[J] = CarryOnly ? 0 : static_cast<uint8_t>(Result);
           Carry = Result < 0 ? -1 : Result >> 8;
         }
+        if (Saturating && Carry) {
+          Saturated = true;
+          std::fill_n(Expected.begin() + Lane, Form.LaneBytes,
+                      Subtract ? 0 : 0xff);
+        }
         if (CarryOnly)
           Expected[Lane] = Subtract ? Carry == 0 : Carry != 0;
       }
@@ -984,9 +1009,11 @@ TEST(PowerPCVMX, LaneArithmeticAndOverlappingOperandsReadTheirOldValues) {
       Emu.setRegister(integerreg::ppc::crBit(0), 1);
       ASSERT_TRUE(Emu.step(Ops.front()));
       EXPECT_EQ(Emu.getRegisterBytes(ppc::vr(Form.Dst)), Expected);
-      if (Form.Op == Op::UAddSat) {
-        ASSERT_EQ(Emu.getPowerPCVSCRSat(), true);
-        // A nonoverflowing operation must retain a set, clear or unknown SAT.
+      if (Saturating) {
+        EXPECT_EQ(Emu.getPowerPCVSCRSat(),
+                  Saturated ? std::optional(true) : std::nullopt);
+        // Equal lanes neither borrow on subtraction nor overflow this addition.
+        Emu.setPowerPCVSCRSat(true);
         std::fill(Left.begin(), Left.end(), 127);
         Emu.setRegisterBytes(ppc::vr(Form.A), Left);
         Emu.setRegisterBytes(ppc::vr(Form.B), Left);

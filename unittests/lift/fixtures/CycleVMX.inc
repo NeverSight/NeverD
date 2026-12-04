@@ -26,15 +26,22 @@ struct MachineCSR {
   uint32_t Word, Discard;
   unsigned CSR;
   bool IsWord = false;
+  Intrinsic Read = Intrinsic::RISCVMachineIDRead;
+  bool RV32Only = false;
 };
-constexpr MachineCSR MISA{0x30102573, 0x30102073, 0x301};
+constexpr auto MachineRead = Intrinsic::RISCVMachineCSRRead;
+constexpr MachineCSR MISA{0x30102573, 0x30102073, 0x301, false, MachineRead};
 constexpr MachineCSR MachineCSRs[] = {
     MISA,
-    {0xf1102573, 0xf1102073, 0xf11, true}, // mvendorid
-    {0xf1202573, 0xf1202073, 0xf12},       // marchid
-    {0xf1302573, 0xf1302073, 0xf13},       // mimpid
-    {0xf1402573, 0xf1402073, 0xf14},       // mhartid
-    {0xf1502573, 0xf1502073, 0xf15},       // mconfigptr
+    {0xf1102573, 0xf1102073, 0xf11, true},                    // mvendorid
+    {0xf1202573, 0xf1202073, 0xf12},                          // marchid
+    {0xf1302573, 0xf1302073, 0xf13},                          // mimpid
+    {0xf1402573, 0xf1402073, 0xf14},                          // mhartid
+    {0xf1502573, 0xf1502073, 0xf15},                          // mconfigptr
+    {0xb0002573, 0xb0002073, 0xb00, false, MachineRead},      // mcycle
+    {0xb0202573, 0xb0202073, 0xb02, false, MachineRead},      // minstret
+    {0xb8002573, 0xb8002073, 0xb80, true, MachineRead, true}, // mcycleh
+    {0xb8202573, 0xb8202073, 0xb82, true, MachineRead, true}, // minstreth
 };
 constexpr unsigned CSRBit = 20;
 constexpr uint32_t HPMDiscard = 0xc0302073; // csrr zero,hpmcounter3
@@ -66,6 +73,12 @@ constexpr uint32_t Other[] = {
     0xf1205073, // csrrwi zero,marchid,0
     0xf1312073, // csrrs zero,mimpid,sp
     0xf140f573, // csrrci a0,mhartid,1
+    0xb0001573, // csrrw a0,mcycle,zero
+    0xb0205073, // csrwi minstret,0
+    0xb8052073, // csrs mcycleh,a0
+    0xb820f573, // csrrci a0,minstreth,1
+    0xb0102573, // reserved machine counter selector
+    0xb8102573, // reserved machine high-half selector
     0x30002573, // csrr a0,mstatus
     0x30202573, // csrr a0,medeleg
     0xf1602573, // next CSR is outside the machine information group
@@ -95,7 +108,8 @@ enum class Operation {
   SMax,
   UAvg,
   SAvg,
-  UAddSat
+  UAddSat,
+  USubSat
 };
 struct VectorBinary {
   uint32_t Word;
@@ -159,6 +173,12 @@ constexpr VectorBinary Operations[] = {
     {0x10431200, 2, 3, 2, 1, Operation::UAddSat},     // vaddubs v2,v3,v2
     {0x1000fa00, 0, 0, 31, 1, Operation::UAddSat},    // vaddubs v0,v0,v31
     {0x13fffa00, 31, 31, 31, 1, Operation::UAddSat},  // vaddubs v31,v31,v31
+    {0x10431600, 2, 3, 2, 1, Operation::USubSat},     // vsububs v2,v3,v2
+    {0x13fffe00, 31, 31, 31, 1, Operation::USubSat},  // vsububs v31,v31,v31
+    {0x10421e40, 2, 2, 3, 2, Operation::USubSat},     // vsubuhs v2,v2,v3
+    {0x13fffe40, 31, 31, 31, 2, Operation::USubSat},  // vsubuhs v31,v31,v31
+    {0x10431680, 2, 3, 2, 4, Operation::USubSat},     // vsubuws v2,v3,v2
+    {0x13fffe80, 31, 31, 31, 4, Operation::USubSat},  // vsubuws v31,v31,v31
     {0x13fffa82, 31, 31, 31, 4, Operation::UMin},     // vminuw v31,v31,v31
 };
 // Expected byte for v3=0xcc and v2=0xaa. All forms write v2.
@@ -180,9 +200,7 @@ constexpr LogicalForm Logical[] = {
 };
 constexpr uint32_t Other[] = {
     0x10431001, // same register fields, different low bit
-    0x10431600, // vsububs (saturating)
-    0x10431640, // vsubuhs
-    0x10431680, // vsubuws
+    0x10431700, // vsubsbs (signed saturation)
     0x10431584, // vnand
     0x10431544, // vorc
     0x10431684, // veqv

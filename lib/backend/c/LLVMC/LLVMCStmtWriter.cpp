@@ -5106,7 +5106,8 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
         Call.getType() != Vector || Call.arg_size() != 2 ||
         Call.getArgOperand(0)->getType() != Vector ||
         Call.getArgOperand(1)->getType() != Vector)
-      throw std::invalid_argument("invalid PowerPC saturating vector add");
+      throw std::invalid_argument(
+          "invalid PowerPC saturating vector operation");
     emitIndent(Indent);
     if (!Call.use_empty())
       OS << Name << " = ";

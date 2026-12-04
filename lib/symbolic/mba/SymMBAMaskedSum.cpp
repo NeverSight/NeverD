@@ -15,6 +15,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/MathExtras.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <limits>
@@ -233,6 +234,7 @@ std::optional<bool> equalMaskMultiplicities(llvm::ArrayRef<MaskTerm> Terms,
     const uint64_t *Mask;
     unsigned Shift;
     bool Negative;
+    unsigned char End = 0;
   };
   llvm::SmallVector<Input, 16> Inputs;
   unsigned Trailing = Weight.countr_zero();
@@ -280,8 +282,46 @@ std::optional<bool> equalMaskMultiplicities(llvm::ArrayRef<MaskTerm> Terms,
                          llvm::SaturatingMultiply(Inputs.size(), Depth + 2)) ||
       !Resources.array(Depth, sizeof(Counts)))
     return std::nullopt;
+  size_t I = 0;
+  // In these complete limbs, every bit observes every count plane. Keep
+  // the scalar ripple for the high, partially observable columns and when
+  // there is no room for a larger temporary table.
+  using Block = std::array<uint64_t, limits::kMaskCountBlockLimbs>;
+  using BlockCounts = std::array<Block, 2>;
+  constexpr size_t Lanes = std::tuple_size_v<Block>;
+  const size_t Complete = Live >= Depth ? (Live - Depth + 1) / 64 : 0;
+  if (Complete >= Lanes && Depth * (sizeof(BlockCounts) - sizeof(Counts)) <=
+                               Resources.remainingBytes()) {
+    // No sum on a side can carry past the sum of its weights. A bound per
+    // input removes the data-dependent carry branch from the four-limb loop.
+    std::array<uint64_t, 2> Capacity{};
+    for (auto &Field : Inputs) {
+      Capacity[Field.Negative] += uint64_t{1} << Field.Shift;
+      Field.End =
+          static_cast<unsigned char>(std::bit_width(Capacity[Field.Negative]));
+    }
+    llvm::SmallVector<BlockCounts, 8> Planes(Depth);
+    for (; I + Lanes <= Complete; I += Lanes) {
+      llvm::fill(Planes, BlockCounts{});
+      for (const auto &Field : Inputs) {
+        Block Carry;
+        std::copy_n(Field.Mask + I, Lanes, Carry.begin());
+        for (unsigned J = Field.Shift; J < Field.End; ++J) {
+          auto &Plane = Planes[J][Field.Negative];
+          for (size_t Lane = 0; Lane < Lanes; ++Lane) {
+            const uint64_t Next = Plane[Lane] & Carry[Lane];
+            Plane[Lane] ^= Carry[Lane];
+            Carry[Lane] = Next;
+          }
+        }
+      }
+      if (llvm::any_of(Planes,
+                       [](const BlockCounts &P) { return P[0] != P[1]; }))
+        return false;
+    }
+  }
   llvm::SmallVector<Counts, 8> Planes(Depth);
-  for (size_t I = 0; I != Words; ++I) {
+  for (; I != Words; ++I) {
     llvm::fill(Planes, Counts{});
     for (const auto &Field : Inputs) {
       uint64_t Carry = Field.Mask[I];
@@ -324,10 +364,10 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
   std::vector<MaskTerm> Terms;
   std::map<uint32_t, llvm::APInt> Residuals;
   llvm::APInt Constant(Width, 0);
-  auto append = [&](const llvm::APInt &Scale, const llvm::APInt &Mask) {
+  auto append = [&](const llvm::APInt &Scale, llvm::APInt Mask) {
     if (!Resources.charge(Words, EntryBytes))
       return false;
-    Terms.push_back({{}, Scale, Mask});
+    Terms.push_back({{}, Scale, std::move(Mask)});
     return true;
   };
   auto residual = [&](SymRef R, const llvm::APInt &Scale) {
@@ -347,8 +387,8 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
       return false;
     Constant += *Offset;
     auto Positive = One & ~Zero, Negative = Zero & ~One;
-    return (Positive.isZero() || append(Scale, Positive)) &&
-           (Negative.isZero() || append(-Scale, Negative));
+    return (Positive.isZero() || append(Scale, std::move(Positive))) &&
+           (Negative.isZero() || append(-Scale, std::move(Negative)));
   };
   while (!Work.empty()) {
     Item Current = std::move(Work.back());
@@ -375,14 +415,13 @@ bool proveMaskIdentity(const SymContext &Ctx, SymRef Before, SymRef After,
       for (SymRef Operand : Ops)
         Work.push_back({Operand, Current.Scale});
     } else if (Ctx.op(R) == SymOp::Mul && Ctx.isConst(Ops[0])) {
-      const auto Scale =
-          Resources.scaled(Current.Scale, Ctx.constValue(Ops[0]));
+      auto Scale = Resources.scaled(Current.Scale, Ctx.constValue(Ops[0]));
       if (!Scale)
         return false;
       if (Ops.size() == 2) {
         if (!Resources.charge(0, EntryBytes))
           return false;
-        Work.push_back({Ops[1], *Scale});
+        Work.push_back({Ops[1], std::move(*Scale)});
       } else {
         // The canonical builder flattens K * (x * y) into K * x * y.
         // Match all factors exactly; unrelated products remain unsupported.
@@ -631,7 +670,7 @@ SymRef foldMixedMaskField(SymContext &Ctx, SymRef E, SymRef Carrier,
     Zeros = K.countr_zero();
   const unsigned Live = Width - Zeros;
   const size_t Words = llvm::APInt::getNumWords(Live);
-  using Block = std::array<uint64_t, 4>;
+  using Block = std::array<uint64_t, limits::kMaskCountBlockLimbs>;
   constexpr size_t Lanes = std::tuple_size_v<Block>;
   struct Row {
     const uint64_t *Mask;

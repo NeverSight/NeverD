@@ -63,6 +63,7 @@ ARCHITECTURE_CAPABILITY_TOKENS = {
 }
 GUIDE_STEMS = ("evm", "sbf", "android", "ios")
 MACOS_GUIDE_STEMS = ("macos-hvf", "darwin-emulation")
+ISA_GUIDE_STEMS = ("mips", "riscv-powerpc")
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
     r'NEVERD_EMULATION_DOC_GUIDE\(\s*"([^\"]+)"\s*\)',
@@ -722,6 +723,58 @@ UNPACK_REQUIRED_TOKENS = (
     "windows-pe64-v1",
     "NeverDUnpackExecutionTests",
 )
+# The instruction-set guides are condensed translations of long English
+# evidence ledgers, so they are checked against that ledger instead of an
+# i18n-source revision: commands and identifiers must come from it unchanged.
+ISA_GUIDE_INDEX_FILES = {
+    "mips": ("README.md", "project.md"),
+    "riscv-powerpc": ("project.md",),
+}
+ISA_GUIDE_CODE_TOKENS = {
+    "mips": (
+        "neverd patch --relink", "EF_MIPS_ABI2", ".MIPS.abiflags", "R_MIPS16_PC16_S1",
+        "-save-temps=obj", "addPassesToEmitBinaryRewrite", '"emitRelocs": true',
+        '"gcSections": true', "KEEP()", '"../objects/unit.o"(.text.calc)',
+        "*(.text.calc)", "PT_LOAD", "PF_X", "ET_DYN", "DF_1_PIE",
+        "ld.lld -r -o calc.o calc.bc", '"linuxPageSize": 65536', "getconf PAGESIZE",
+        "getauxval(AT_PAGESZ)", "NdOpEmulator::setMIPSReservationModel",
+        "MIPSSystemContext", "MIPSSystemContext::Historical", "MIPSCP0Platform",
+        "MIPSCachePlatform", "MIPSMSA.def", "MIPSMSAFloat.def", "MIPS32R6_GENERIC",
+        "I6400", "EF_MIPS_FP64", "LUXC1", "BPOSGE32C", "-DLLVM_TARGETS_TO_BUILD=Mips",
+        "neverd patch app --relink=build.json --linker-path=/path/to/ld.lld "
+        "--mode=section -o app.section",
+        "neverd patch app --relink=build.json --linker-path=/path/to/ld.lld "
+        "--mode=inplace -o app.inplace",
+        "python3 scripts/build.py build-mips --target NeverDMIPSTests "
+        "NeverDMIPSIntegerTests NeverDMIPSFlowTests NeverDMIPSSDKTests "
+        "NeverDMIPSPipelineTests neverd --parallel 4",
+        "ctest --test-dir build-mips --build-config Release -L '^NeverDMIPS.*Tests$' "
+        "--output-on-failure --parallel 4",
+    ),
+    "riscv-powerpc": (
+        "Tag_RISCV_arch", "fa0", "fa7", "a0", "a7", "zicond1p0", "+zicond",
+        "czero.eqz", "czero.nez", "hpmcounter3", "hpmcounter31", "hpmcounter3h",
+        "hpmcounter31h", "setRISCVCounterReader", "setRISCVHPMReader",
+        "setRISCVMachineCSRReader", "setRISCVMachineIDReader", "setRISCVMISA",
+        "mcycle", "minstret", "mcycleh", "minstreth",
+        "R_RISCV_JUMP_SLOT", "R_PPC_JMP_SLOT", "DT_PPC_GOT", "DT_PPC64_OPD",
+        "DT_PPC64_OPDSZ", "R_PPC64_JMP_SLOT", "R_PPC64_TOCSAVE", "st_other", ".opd",
+        "--emit-relocs", "isel", "mtctr", "lui", "addi", "getPowerPCVSCRSat",
+        "vminub", "vaddubs", "vsububs", "vsubuhs", "vsubuws", "__ashldi3", "__ashrdi3",
+        "__lshrdi3", "slw", "srw",
+        "mullw", "mullwo", "mulldo", "mulhw", "mulhwu", "mfocrf", "mtocrf", "lhbrx",
+        "ldbrx", "paddi", "pstd", "-mabi=elfv1", "-mabi=elfv2",
+        "python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests "
+        "NeverDELFIntegerSemanticTests --parallel 4",
+        "-L '^NeverDELFInteger(Target|Semantic)Tests$' --output-on-failure --parallel 4",
+        "python3 unittests/lift/elf-integer/roundtrip.py", "ppc_products.py",
+        "wide_shifts.py", "bit_operations.py", "conditional_branches.py",
+        "counter_vmx.py", "hpm_counters.py", "extended_scalar.py", "riscv_plt.py",
+        "ppc64_elfv1.py", "ppc64_elfv1_plt.py", "ppc32_plt.py", "ppc64_elfv2.py",
+        "--qemu-dir /usr/bin", "--builtins", "--machine-csrs", "--misa-writes",
+        "--spike /path/to/spike", "--elfv1-ld /path/to/powerpc64-linux-gnu-ld",
+    ),
+}
 ENGLISH_DOCS = (
     Path("README.md"),
     Path("CONTRIBUTING.md"),
@@ -783,6 +836,9 @@ MARKDOWN_DOCS = ENGLISH_DOCS + LOCALIZED_DOCS + (
     Path("docs/source-patching-details.md"),
     Path("docs/driver-scheduling.md"),
     *(Path(f"docs/{locale}/driver-scheduling.md") for locale in LOCALES),
+    *(Path(f"docs/{stem}.md") for stem in ISA_GUIDE_STEMS),
+    *(Path(f"docs/{locale}/{stem}.md")
+      for locale in LOCALES for stem in ISA_GUIDE_STEMS),
     *(Path(f"docs/{stem}.md") for stem in EMULATION_GUIDE_STEMS),
     *(Path(f"docs/{locale}/{stem}.md")
       for locale in LOCALES for stem in EMULATION_GUIDE_STEMS),
@@ -3116,6 +3172,77 @@ def validate_macos_guides(errors: list[str], view: RepositoryView) -> None:
                 report(errors, f"{index}: missing local Mac guide link: {stem}.md")
 
 
+def isa_guide_code(text: str) -> tuple[Counter[str], str]:
+    """Return a guide's inline code spans and the text of its fenced blocks."""
+    spans = Counter(re.findall(r"`([^`\n]+)`", without_markdown_fences(text)))
+    blocks = "\n".join(body for _, body in markdown_fenced_blocks(text))
+    return spans, blocks
+
+
+ISA_GUIDE_SIGNATURE_PARTS = ("headings", "anchors", "tables", "examples", "code spans")
+
+
+def isa_guide_signature(text: str) -> tuple[object, ...]:
+    """Describe a guide's shape, commands and identifiers without its prose."""
+    visible = without_markdown_fences(text)
+    spans, _ = isa_guide_code(text)
+    return (
+        tuple(len(level) for level in re.findall(r"^(#{1,6})\s", visible, re.MULTILINE)),
+        tuple(EXPLICIT_ANCHOR_RE.findall(visible)),
+        tuple(tuple(table) for table in readme_table_signature(text)),
+        tuple((info, body.strip()) for info, body in markdown_fenced_blocks(text)),
+        tuple(sorted(spans.items())),
+    )
+
+
+def validate_isa_guides(errors: list[str], view: RepositoryView) -> None:
+    """Keep each instruction-set guide reachable, exact and consistent.
+
+    A translation condenses its English ledger. It may not invent a command or
+    identifier, drop a required one, or differ in shape from its siblings.
+    """
+    for stem in ISA_GUIDE_STEMS:
+        source = Path(f"docs/{stem}.md")
+        english = view.read_text(source)
+        english_words = set(english.split())
+        english_blocks = {(info, body.strip()) for info, body in markdown_fenced_blocks(english)}
+        validate_language_selector(source, stem, None, errors, view)
+        signatures: dict[Path, tuple[object, ...]] = {}
+        for locale in LOCALES:
+            path = Path(f"docs/{locale}/{stem}.md")
+            text = view.read_text(path)
+            validate_language_selector(path, stem, locale, errors, view)
+            note = "\n".join(line for line in text.splitlines() if line.startswith(">"))
+            if f"../{stem}.md" not in LINK_RE.findall(note):
+                report(errors, f"{path}: the opening note must link the English ledger "
+                       f"../{stem}.md")
+            spans, blocks = isa_guide_code(text)
+            for token in ISA_GUIDE_CODE_TOKENS[stem]:
+                if token not in spans and token not in blocks:
+                    report(errors, f"{path}: missing required code token {token!r}")
+            for info, body in markdown_fenced_blocks(text):
+                if (info, body.strip()) not in english_blocks:
+                    report(errors, f"{path}: executable example differs from {source}: "
+                           f"{body.strip().splitlines()[0]!r}")
+            for span in sorted(spans):
+                if span not in english and not all(
+                        word in english_words for word in span.split()):
+                    report(errors, f"{path}: code span is not in {source}: {span!r}")
+            signatures[path] = isa_guide_signature(text)
+            for filename in ISA_GUIDE_INDEX_FILES[stem]:
+                index = Path(f"docs/{locale}/{filename}")
+                if f"{stem}.md" not in readme_urls(view.read_text(index)):
+                    report(errors, f"{index}: missing local {stem} guide link")
+        reference = Counter(signatures.values()).most_common(1)[0][0]
+        for path, signature in signatures.items():
+            differing = [name for name, actual, expected
+                         in zip(ISA_GUIDE_SIGNATURE_PARTS, signature, reference)
+                         if actual != expected]
+            if differing:
+                report(errors, f"{path}: {', '.join(differing)} differ from the other "
+                       "translations of the guide")
+
+
 def validate_emulation_overview(errors: list[str], view: RepositoryView) -> None:
     """Keep relocated contracts reviewed and reachable in every language."""
     stem = "emulation"
@@ -3205,6 +3332,7 @@ def validate_matrix(errors: list[str], view: RepositoryView) -> None:
     validate_synced_guide_examples(errors, view)
     validate_source_patch_guides(errors, view)
     validate_macos_guides(errors, view)
+    validate_isa_guides(errors, view)
     validate_driver_documents(errors, view)
     validate_architecture_semantics(errors, view)
     validate_sbf_evidence(errors, view)

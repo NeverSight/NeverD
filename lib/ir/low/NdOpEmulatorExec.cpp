@@ -42,6 +42,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -85,19 +86,25 @@ void applyVMXLanes(std::array<uint8_t, ppc::VectorBytes> &Output,
     }
     Output = Result;
   };
-  switch (Operation) {
-  case ppc::VMXOperation::UAddSat: {
+  auto ApplySaturating = [&](auto Combine) {
     bool Saturated = false;
-    Apply([&](T A, T B) {
+    Apply([&](T A, T B) { return Combine(A, B, Saturated); });
+    if (Saturated)
+      VSCRSat = true;
+  };
+  switch (Operation) {
+  case ppc::VMXOperation::UAddSat:
+    return ApplySaturating([](T A, T B, bool &Saturated) {
       bool Overflow;
       const T Sum = llvm::SaturatingAdd(A, B, &Overflow);
       Saturated |= Overflow;
       return Sum;
     });
-    if (Saturated)
-      VSCRSat = true;
-    return;
-  }
+  case ppc::VMXOperation::USubSat:
+    return ApplySaturating([](T A, T B, bool &Saturated) {
+      Saturated |= A < B;
+      return A < B ? T(0) : T(A - B);
+    });
   case ppc::VMXOperation::Add:
     return Apply(std::plus<>{});
   case ppc::VMXOperation::Sub:
@@ -349,11 +356,11 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
       (!knownOperandBytes(LHS, 0, LHS.Size) ||
        !knownOperandBytes(RHS, 0, RHS.Size)))
     return false;
-  const auto Left = findScalarOperand(LHS);
-  const auto Right = findScalarOperand(RHS);
-  if (StrictMode && (!Left || !Right))
+  uint64_t A, B;
+  const bool HasLeft = readScalarOperand(LHS, A);
+  const bool HasRight = readScalarOperand(RHS, B);
+  if (StrictMode && (!HasLeft || !HasRight))
     return false;
-  const uint64_t A = Left.value_or(0), B = Right.value_or(0);
   uint64_t Result = 0;
 
   switch (Op.Opcode) {
@@ -389,10 +396,13 @@ bool NdOpEmulator::executeArith(const LowOp &Op) {
     Result = B < sizeof(A) * 8 ? A >> B : 0;
     break;
   case NdOp::INT_ASHR: {
-    const unsigned Width =
-        Op.Inputs[0].Size ? unsigned(Op.Inputs[0].Size) * 8 : 64;
-    Result = shiftInteger(Op.Opcode, llvm::APInt(Width, A), llvm::APInt(64, B))
-                 .getZExtValue();
+    const unsigned Width = LHS.Size ? LHS.Size * kBitsPerByte
+                                    : std::numeric_limits<uint64_t>::digits;
+    const unsigned Amount =
+        static_cast<unsigned>(std::min<uint64_t>(B, Width - 1));
+    // A wider output receives the zero-extended input-width bit pattern.
+    Result = static_cast<uint64_t>(llvm::SignExtend64(A, Width) >> Amount) &
+             llvm::maskTrailingOnes<uint64_t>(Width);
     break;
   }
   case NdOp::INT_DIV:
@@ -785,17 +795,30 @@ bool NdOpEmulator::executeRISCVMachineCSR(const LowOp &Op) {
   if (Op.NumInputs != 2 || !hasRISCVObservationOutput(Op, Img))
     return false;
   const auto &CSR = Op.Inputs[1];
-  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) ||
-      !RISCVMachineCSRReader ||
-      (Read != Intrinsic::RISCVMachineIDRead && MachineIDsOnly))
+  if (!CSR.isConst() || CSR.Size != sizeof(uint16_t) || !RISCVMachineCSRReader)
     return false;
-  const auto *Info = riscv::machineCSR<Read>(CSR.Offset, Img.Arch);
-  if (!Info)
-    return false;
+  // Configuring misa grants an ID-only reader access to this one extra CSR.
+  // Resolve its fixed selector and width before invoking the hart callback.
+  bool IsWord;
+  if (Read == Intrinsic::RISCVMachineCSRRead &&
+      CSR.Offset == riscv::MISARegister) {
+    const auto *MISA = riscv::machineCSR<Read>(riscv::MISARegister, Img.Arch);
+    if (CSRAccess == MachineCSRAccess::IDs || !MISA)
+      return false;
+    IsWord = MISA->IsWord;
+  } else {
+    if constexpr (Read != Intrinsic::RISCVMachineIDRead)
+      if (CSRAccess != MachineCSRAccess::All)
+        return false;
+    const auto *Info = riscv::machineCSR<Read>(CSR.Offset, Img.Arch);
+    if (!Info)
+      return false;
+    IsWord = Info->IsWord;
+  }
   const auto Value = RISCVMachineCSRReader(static_cast<unsigned>(CSR.Offset));
   if (!Value)
     return false;
-  writeOutput(Op.Output, Info->IsWord ? uint32_t(*Value) : *Value);
+  writeOutput(Op.Output, IsWord ? uint32_t(*Value) : *Value);
   return true;
 }
 
@@ -928,7 +951,7 @@ bool NdOpEmulator::executePowerPCVMX(const LowOp &Op, ppc::VMXBinaryForm Form) {
   default:
     llvm_unreachable("invalid VMX lane width");
   }
-  writeOutputBytes(Op.Output, Result);
+  writeFullWidthOutput<ppc::VectorBytes>(Op.Output, Result);
   return true;
 }
 

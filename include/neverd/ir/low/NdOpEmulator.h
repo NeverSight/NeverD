@@ -40,6 +40,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -123,14 +124,15 @@ public:
   void setRISCVMachineIDReader(
       std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVMachineCSRReader = std::move(Read);
-    MachineIDsOnly = true;
+    CSRAccess = MachineCSRAccess::IDs;
   }
   /// Sample a supported machine CSR at the current privilege on each read.
+  /// RV32 high-half selectors request the value of that CSR (bits 63:32).
   /// This replaces the reader installed by either machine CSR setter.
   void setRISCVMachineCSRReader(
       std::function<std::optional<uint64_t>(unsigned)> Read) {
     RISCVMachineCSRReader = std::move(Read);
-    MachineIDsOnly = false;
+    CSRAccess = MachineCSRAccess::All;
   }
   /// Seed an accessible hart's misa. Legalize proposes its WARL configuration
   /// without committing it, or returns nullopt for a denied write. The emulator
@@ -394,7 +396,8 @@ private:
   std::function<std::optional<uint64_t>(unsigned)> RISCVHPMReader;
   std::optional<uint8_t> RISCVFCSR;
   std::optional<bool> PowerPCVSCRSat;
-  bool MachineIDsOnly = true;
+  enum class MachineCSRAccess : uint8_t { IDs, IDsAndMISA, All };
+  MachineCSRAccess CSRAccess = MachineCSRAccess::IDs;
   using MachineCSRReader = std::function<std::optional<uint64_t>(unsigned)>;
   MachineCSRReader RISCVMachineCSRReader;
 
@@ -404,25 +407,33 @@ private:
     riscv::MISAValue Value;
     MISALegalizer Legalize;
     MachineCSRReader Fallback;
-    bool FallbackIDsOnly;
 
     std::optional<uint64_t> operator()(unsigned CSR) const;
   };
 
-  std::optional<uint64_t> findScalarOperand(const NdVar &Op) const {
-    auto Truncate = [&](uint64_t Value) {
-      if (Op.Size == 0 || Op.Size >= sizeof(Value))
-        return Value;
-      const unsigned Bits = Op.Size * 8;
-      return Value & ((UINT64_C(1) << Bits) - 1);
-    };
-    if (Op.isConst())
-      return Truncate(Op.Offset);
-    if (Op.isReg() || Op.isTemp()) {
+  /// Return the scalar value, or zero and false for an unavailable operand.
+  bool readScalarOperand(const NdVar &Op, uint64_t &Value) const {
+    Value = Op.Offset;
+    if (!Op.isConst()) {
+      if (!Op.isReg() && !Op.isTemp()) {
+        Value = 0;
+        return false;
+      }
       auto It = Registers.find(Op.Offset);
-      if (It != Registers.end())
-        return Truncate(It->second);
+      if (It == Registers.end()) {
+        Value = 0;
+        return false;
+      }
+      Value = It->second;
     }
+    if (Op.Size && Op.Size < sizeof(Value))
+      Value &= (UINT64_C(1) << (Op.Size * 8)) - 1;
+    return true;
+  }
+  std::optional<uint64_t> findScalarOperand(const NdVar &Op) const {
+    uint64_t Value;
+    if (readScalarOperand(Op, Value))
+      return Value;
     return std::nullopt;
   }
   uint64_t readOperand(const NdVar &Operand) const;
@@ -453,6 +464,10 @@ private:
   void writeOutputWithState(const NdVar &Output, uint64_t Value,
                             uint64_t Unknown);
   void writeOutputBytes(const NdVar &Output, llvm::ArrayRef<uint8_t> Value);
+  /// Write a full-width vector, preserving bytes beyond a register view.
+  template <size_t Extent>
+  void writeFullWidthOutput(const NdVar &Output,
+                            std::span<const uint8_t, Extent> Value);
   std::optional<std::vector<uint8_t>>
   loadMemoryBytes(uint64_t Addr, uint16_t Size, bool Wrap32 = false) const;
   std::optional<uint64_t> loadMemory(uint64_t Addr, uint16_t Size,

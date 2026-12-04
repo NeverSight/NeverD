@@ -25,6 +25,7 @@ import tempfile
 import time
 
 import macos_file_pages
+import macos_join
 from macos_sdk_load import digest
 from macos_warm_report import QUIET_BACKGROUND_MAX
 
@@ -285,6 +286,10 @@ def measure(args, scratch, output):
     counters = getattr(args, "entry_counters", False) or extra_files is not None
     clock, marked = prepare(args.build, scratch, counters)
     run = partial(observe, entry_counters=counters)
+    join_library = None
+    if getattr(args, "join_trace", False):
+        join_library = macos_join.build_library(scratch, marked)
+        run = partial(macos_join.observe, run, join_library, scratch / "join-record")
     cli = args.build / "bin/neverd"
     sdk_name = "libneverd.dylib"
     sides = {"A": args.baseline_sdk, "B": args.candidate_sdk,
@@ -336,6 +341,8 @@ def measure(args, scratch, output):
     if counters:
         setup["boot_session_uuid"] = subprocess.check_output(
             ["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], text=True).strip()
+    if join_library:
+        setup["join_probe_sha256"] = digest(join_library)
     if extra_files is not None:
         setup["entry_file_paths"] = {label: str(path) for label, path in
                                      [("sdk", common), ("executable", marked), *extra_files]}
@@ -403,6 +410,8 @@ def main():
     parser.add_argument("--pairs", type=int, default=64)
     parser.add_argument("--entry-counters", action="store_true",
                         help="sample the blocked initial thread just after main entry")
+    parser.add_argument("--join-trace", action="store_true",
+                        help="trace the marked CLI worker's return and the initial thread's native join")
     parser.add_argument("--entry-files", nargs="*", metavar="LABEL=PATH",
                         help="also sample resident pages of the SDK, marked CLI and named files")
     parser.add_argument("--control-load", action="store_true",
