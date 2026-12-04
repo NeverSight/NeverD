@@ -83,6 +83,9 @@ int main(int argc, char **argv) {
   QCoreApplication::setApplicationName("neverd-agent-qt");
   QCoreApplication::setApplicationVersion("0.1.0");
   QCoreApplication::setOrganizationName("NeverSight");
+#ifdef Q_OS_MACOS
+  app.setApplicationDisplayName(QStringLiteral("NeverD Agent"));
+#endif
   app.setDesktopFileName(QStringLiteral("neverd-agent-qt"));
   app.setWindowIcon(QIcon(":/agent/icons/brand.svg"));
   for (const char *name :

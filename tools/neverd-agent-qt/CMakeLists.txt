@@ -72,9 +72,11 @@ qt_add_resources(neverd-agent-qt agent_fonts PREFIX "/agent/fonts" BASE "${_agen
 install(FILES "${_agent_font_dir}/NotoSans-OFL.txt" "${_agent_font_dir}/NotoSansCJK-OFL.txt"
   "${_agent_font_dir}/JetBrainsMonoNL-OFL.txt" DESTINATION share/neverd-agent-qt/licenses/fonts)
 
-set_target_properties(neverd-agent-qt PROPERTIES
-  MACOSX_BUNDLE_BUNDLE_NAME "NeverD Agent"
-  MACOSX_BUNDLE_GUI_IDENTIFIER "org.neversight.neverd-agent")
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set_target_properties(neverd-agent-qt PROPERTIES OUTPUT_NAME "NeverD Agent"
+    MACOSX_BUNDLE_BUNDLE_NAME "NeverD Agent" MACOSX_BUNDLE_GUI_IDENTIFIER "org.neversight.neverd-agent"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/Applications")
+endif()
 install(TARGETS neverd-agent-qt BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/NeverDDesktopIcons.cmake")
 neverd_desktop_icons(neverd-agent-qt "NeverD Agent")

@@ -10,15 +10,19 @@ from tempfile import TemporaryDirectory
 
 
 def main():
-    executable, build, artwork = map(Path, sys.argv[1:])
+    executable, build, artwork = map(Path, sys.argv[1:4])
     assert executable.is_file(), executable
     name = executable.stem
     if sys.platform == "darwin":
         bundle = executable.parents[2]
-        assert bundle.name == name + ".app"
+        product = {"neverd-qt": "NeverD", "neverd-agent-qt": "NeverD Agent"}[sys.argv[4]]
+        assert bundle.name == product + ".app" and name == product, bundle
+        assert "Applications" in (bundle.parent.name, bundle.parent.parent.name), bundle
         assert not os.path.lexists(bundle.parent / name), "duplicate Finder entry"
         with (bundle / "Contents/Info.plist").open("rb") as stream:
-            icon = plistlib.load(stream)["CFBundleIconFile"]
+            info = plistlib.load(stream)
+        assert info["CFBundleName"] == product and info["CFBundleExecutable"] == name
+        icon = info["CFBundleIconFile"]
         assert (bundle / "Contents/Resources" / icon).read_bytes() == artwork.read_bytes()
     elif sys.platform == "win32":
         import ctypes

@@ -141,6 +141,22 @@ class SqlDriverDeploymentTests(unittest.TestCase):
                 self.assertFalse((bundle / "Contents/PlugIns/sqldrivers").exists())
 
 
+class WorkbenchInputTests(unittest.TestCase):
+    def test_product_bundle_precedes_older_gui_layouts_and_excludes_cli(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = Path(folder)
+            (build / "bin").mkdir()
+            (build / "bin/neverd").touch()
+            with self.assertRaises(FileNotFoundError):
+                PACKAGE.workbench_input(build)
+            for relative in ("bin/neverd-qt", "bin/neverd-qt.app/Contents/MacOS/neverd-qt",
+                             "Applications/NeverD.app/Contents/MacOS/NeverD"):
+                executable = build / relative
+                executable.parent.mkdir(parents=True, exist_ok=True)
+                executable.touch()
+                self.assertEqual(PACKAGE.workbench_input(build), executable)
+
+
 class AgentBundleInputsTests(unittest.TestCase):
     def test_build_option_selects_the_bundled_agent(self):
         with tempfile.TemporaryDirectory() as root:
@@ -204,7 +220,7 @@ class HypervisorSigningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             bundle = Path(root) / "NeverD.app"
             paths = [bundle / name for name in ("Contents/MacOS/neverd-mcp", "Contents/MacOS/neverd-worker",
-                     "Contents/MacOS/neverd-qt", "Contents/Frameworks/libneverd.dylib")]
+                     "Contents/MacOS/NeverD", "Contents/Frameworks/libneverd.dylib")]
             for path in paths:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(bytes.fromhex("cffaedfe"))

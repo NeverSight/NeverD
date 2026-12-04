@@ -42,8 +42,10 @@ ctest --test-dir build-gui --output-on-failure
 
 Windows adds `.exe` to each name. The two CLI programs can be invoked from a
 terminal, script or another process.
-On macOS, open `bin/neverd-qt.app` in Finder. To pass a file or options in
-Terminal, run `build-gui/bin/neverd-qt.app/Contents/MacOS/neverd-qt FILE`.
+On macOS, open `Applications/NeverD.app` or `Applications/NeverD Agent.app`
+in the build directory. To pass a file from Terminal, run
+`build-gui/Applications/NeverD.app/Contents/MacOS/NeverD FILE`.
+The two public command-line programs are `bin/neverd` and `bin/neverd-agent`.
 The development bundle uses the matching `bin/neverd-worker`. Finder shows
 one application each for Workbench and Agent, both with the NeverD icon.
 After `cmake --install`, the prefix's `bin/neverd-qt` launches the installed
@@ -1938,7 +1940,7 @@ development bundle with:
 ```sh
 python3 tools/neverd-qt/package_macos.py --build-dir build-gui \
   --engine /absolute/path/to/libneverd.dylib \
-  --qt-dir /path/to/Qt/6.12.0/macos --output dist/neverd-qt.app
+  --qt-dir /path/to/Qt/6.12.0/macos --output dist/NeverD.app
 ```
 
 This produces an ad-hoc signed development application, not a notarized
