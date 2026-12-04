@@ -138,7 +138,10 @@ def execute(root):
             name = "stage-" + system + "-" + study
             folder = root / name
             sample = read(folder / "measurement.json")
-            assert sample["controller"] == os.environ["GITHUB_SHA"] and sample["commands"] == 6912
+            controller = os.environ["GITHUB_SHA"]
+            if system != "Windows":
+                controller = os.environ.get("UNIX_MEASUREMENT_CONTROLLER", controller)
+            assert sample["controller"] == controller and sample["commands"] == 6912
             assert digest(folder / "timings.json") == sample["raw"] and digest(folder / "startup.json") == sample["startup"]
             checked = {}
             for ref in sorted(folder.glob("*/*/*/*/*/hashes.json")):

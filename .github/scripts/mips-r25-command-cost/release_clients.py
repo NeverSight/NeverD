@@ -195,7 +195,9 @@ def bind(directory):
                 paths = [Path(s) for s in found.splitlines() if s.strip()]
             finally:
                 helptext = child.communicate(timeout=45)[0]
-            assert child.returncode == 0 and len(helptext) > 16384
+            assert child.returncode == 0 and b"SUBCOMMANDS:" in helptext, (
+                child.returncode, helptext[:300]
+            )
     else:
         library = directory / "libneverd.so"
         os.environ["LD_LIBRARY_PATH"] = str(directory)
