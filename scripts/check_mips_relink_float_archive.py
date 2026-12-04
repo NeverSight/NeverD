@@ -17,8 +17,11 @@ EXITS = {"original": 41, "section": 73, "inplace": 73}
 SOURCES = FIXTURES / "float_archive"
 
 
-def build(profile, caller_encoding, tools, cli, work, out, *, callee_encoding=None, compressed=()):
-    compiler = [tools.clang, *c_target_flags(profile), "-c"]
+def build(profile, caller_encoding, tools, cli, work, out, *, callee_encoding=None, compressed=(),
+          original_tools=None):
+    original_tools = original_tools or tools
+    flags = [*c_target_flags(profile), "-c"]
+    compiler = [original_tools.clang, *flags]
     if callee_encoding is None:
         callee_encoding = caller_encoding
     run([*compiler, SOURCES / "start.c", "-o", "start.o"], cwd=work)
@@ -40,12 +43,13 @@ def build(profile, caller_encoding, tools, cli, work, out, *, callee_encoding=No
     if "select" in compressed:
         run([*compiler, SOURCES / "return_double.s", "-o", "return_double.o"], cwd=work)
         members.append("return_double.o")
-    ar = tools.clang.with_name("llvm-ar" + tools.clang.suffix)
+    ar = original_tools.clang.with_name("llvm-ar" + original_tools.clang.suffix)
     run([ar, "rcsD", "retained.a", *members], cwd=work)
 
     for obj, prefix, which in (("calc.o", "regular", 0), ("updated.o", "regular", 1),
                                ("incompatible.o", "alternate", 1)):
-        run([*compiler, "-DVERIFY=" + prefix + "_path", "-DUPDATED=" + str(which),
+        clang = original_tools.clang if obj == "calc.o" else tools.clang
+        run([clang, *flags, "-DVERIFY=" + prefix + "_path", "-DUPDATED=" + str(which),
              SOURCES / "calc.c", "-o", obj], cwd=work)
     (work / "base.ld").write_text("ENTRY(_start)\n")
     (work / "section.ld").write_text("ENTRY(_start)\nSECTIONS { .calc.update ALIGN(0x1000) :"
@@ -56,12 +60,14 @@ def build(profile, caller_encoding, tools, cli, work, out, *, callee_encoding=No
                 "section": ".calc.update", "linuxPageSize": 65536}
     out.mkdir(parents=True, exist_ok=True)
     original = out / "original.elf"
-    run([tools.lld, "-static", "-T", "base.ld", "-o", original, *retained, "calc.o"], cwd=work)
+    run([original_tools.lld, "-static", "-T", "base.ld", "-o", original, *retained, "calc.o"], cwd=work)
     hashes = {"original": digest(original)}
     for mode in MODES:
         layout = manifest["sectionLayout" if mode == "section" else "layout"]
         command = [cli, "patch", original, "--mode=" + mode, "--relink=build.json",
                    "--linker-path=" + str(tools.lld)]
+        if original_tools.lld != tools.lld:
+            command.append("--original-linker-path=" + str(original_tools.lld))
         output = out / (mode + ".elf")
         encode(work / "build.json", manifest)
         run([*command, "-o", output], cwd=work)
@@ -141,6 +147,8 @@ def main():
     build_parser = commands.add_parser("build")
     build_parser.add_argument("--tools", type=Path, required=True)
     build_parser.add_argument("--neverd", type=Path, required=True)
+    build_parser.add_argument("--original-tools", type=Path,
+                              help="fork tools that built the original ELF and retained archive")
     for command in (build_parser, commands.add_parser("execute")):
         command.add_argument("--root", type=Path, required=True)
         command.add_argument("--mixed-members", action="store_true",
@@ -151,6 +159,7 @@ def main():
     root = args.root.resolve()
     receipt = root / "programs.json"
     tools = tools_in(args.tools.resolve()) if args.operation == "build" else None
+    original = tools_in(args.original_tools.resolve()) if tools and args.original_tools else tools
     hashes = None if args.operation == "build" else json.loads(receipt.read_bytes())
     rows = {}
     pairs = [(caller, callee) for caller in ENCODINGS for callee in ENCODINGS
@@ -159,7 +168,7 @@ def main():
         if args.operation == "build":
             with tempfile.TemporaryDirectory() as work:
                 rows[key] = build(profile, caller, tools, args.neverd.resolve(), Path(work),
-                                  root / key, callee_encoding=callee, compressed=compressed)
+                                  root / key, callee_encoding=callee, compressed=compressed, original_tools=original)
         else:
             rows[key] = execute(profile, root / key, hashes[key], compressed=compressed)
     if hashes is not None and hashes.keys() != rows.keys():
