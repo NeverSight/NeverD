@@ -30,7 +30,7 @@
 | [桌面工作台 (英文)](../gui.md) | 經典反組譯器版面、獨立工作行程、專案資料庫、在地化與 MCP 連線 |
 | [NeverD Agent](../../tools/neverd-agent/README.md) | 專案對話、模型協定、委派分析、可攜式記憶與 GUI 聊天外掛 |
 | [分析映像區段](analysis-sections.md) | 透過 C ABI、工作處理序、CLI 與工作台加入已具體化的程式碼與資料；原生檢視及專案持久化 |
-| [函式庫識別（英文）](../library-recognition.md) | 以證據支持的 STL、ATL/MFC、COM 與 libc 身分、設定及可還原的 C 原始碼摺疊 |
+| [函式庫識別](library-recognition.md) | 以證據支持的 STL、ATL/MFC、COM 與 libc 身分、設定及可還原的 C 原始碼摺疊 |
 | [桌面驗收紀錄](gui-qualification.md) | 已量測的 GUI 證據、封裝邊界與尚未完成的平台驗收 |
 | [直譯器原始碼還原](interpreter-recovery.md) | 實驗性 x64 直譯器特化、HighC/LLVMC 輸出、執行前提、證據與限制; 巢狀迴圈證明候選; 明確的探索預算與版本化 C API; 精確的原生到 LLVM 證明 API |
 | [Windows 例外重建](windows-exception-reconstruction.md) | SEH/C++ 展開支援矩陣、IR 契約、原生 patch 規則與 PE 驗證 |

@@ -67,6 +67,7 @@ CONDENSED_GUIDE_STEMS = (
     "mips", "riscv-powerpc", "jvm-recovery", "prebuilt-llvm", "signature-selection",
     "process-plugin-sdk", "lua-recovery", "python-recovery", "model-scan", "memory-safety-scan",
     "gui-qualification", "gui-plugins", "plugin-host", "tools-layer", "analysis-sections",
+    "library-recognition",
 )
 EMULATION_DOC_INVENTORY = Path("scripts/EmulationDocumentation.def")
 EMULATION_GUIDE_STEMS = tuple(re.findall(
@@ -748,6 +749,7 @@ CONDENSED_GUIDE_INDEX_FILES = {
     "plugin-host": ("README.md",),
     "tools-layer": ("README.md",),
     "analysis-sections": ("README.md",),
+    "library-recognition": ("README.md",),
 }
 CONDENSED_GUIDE_CODE_TOKENS = {
     "mips": (
@@ -912,6 +914,13 @@ CONDENSED_GUIDE_CODE_TOKENS = {
         "neverd_analysis_section_add(Session, Description, Code, sizeof(Code))",
         "neverd analysis-sections original.sys --add section.json --data restored.bin --json",
         "ctest --test-dir build -R '^NeverDAnalysisSectionsCLI$' --output-on-failure",
+    ),
+    "library-recognition": (
+        "signatures/features", "signatures/features/COVERAGE.md", "schema_version:1",
+        "neverd_resolve_addr", "neverd_ir_view_json", "library_regions",
+        "NeverDLibraryRecognitionTests", "NeverDSessionCAPITests",
+        "neverd funcs input.exe --auto --sig-base signatures --json",
+        "--sig-file signatures/features/rules/msvc-14.44.35207-x64-release-stl.json",
     ),
 }
 ENGLISH_DOCS = (
