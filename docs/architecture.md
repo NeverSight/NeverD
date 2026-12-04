@@ -23283,6 +23283,18 @@ would vanish as dead where the machine writes the parent's frame (xcpt4's ARM
 filters store the exception code into a slot their parent's `__except` arm
 reads). Such a read is the unknown register it is.
 
+HighC leaves out a store of an argument, or of another value nothing else
+needs, to a frame slot no printed statement reads or addresses. A temporary
+that copies a slot prints as the slot, so a statement that reads such a copy
+reads the slot too. In xcpt4's AArch64 /O2 image a `__finally` clause passes
+`longjmp` the buffer its parent homed at `x29 + 0x18` through such a copy; the
+parent's store of that argument now stays, where it used to leave the clause
+reading a local nothing assigns. The frame walk's fallback for a callee-saved
+register a function never sets also leaves out the platform register: Windows
+ARM64 keeps the TEB in x18, so the CRT's `ldr x19, [x18, #8]` reads the
+thread's stack base through `__getReg(18)`, not a frame slot `var_8` nothing
+assigns.
+
 Ordinary internal returns preserve both the callee PC and the parent entry PC. The same reaching-write proof checks both coordinates; writes into known allocated parent storage remain allowed.
 
 The LLVM emitter reuses completed default-budget frame-slot queries only within the current immutable MedFunc. Entry-SP requirements and complete value identity partition the answers. A bound query keeps its own default budget, so its answer is reused only for the same bindings in the same order. A shared-budget walk reads the budget only to stop, and fails once the budget is spent: a walk that needs N nodes repeats under any budget of at least N and runs out, spending all of it, under a smaller one. Complete walks replay with their answer, nodes and cache hits; a walk that ran out records only that it needs more than its budget, and replays its running out for any budget no larger. The answer and the remaining budget are always those of a fresh walk; a replayed run-out does not reproduce the cache-hit counter. Feasible-edge rebuilds and module emission clear all three caches, and a query spanning a rebuild cannot publish its result.

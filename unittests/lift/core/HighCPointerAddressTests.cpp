@@ -38952,6 +38952,59 @@ static std::string windowsEHCorpusFunction(const char *Probe, va_t Entry) {
   return {};
 }
 
+/// The whole HighC unit of a windows-eh corpus image, where each `__finally`
+/// clause takes its handler's body; empty when the corpus is unavailable.
+static std::string windowsEHCorpusUnit(const char *Probe) {
+  if (NEVERD_BINARY_CORPUS_ROOT[0] == '\0')
+    return {};
+  const auto Path = std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                    "corpus/windows-eh" / Probe;
+  if (!std::filesystem::exists(Path))
+    return {};
+  auto Img = loadBinary(Path, BinaryLoadOptions());
+  if (!Img) {
+    ADD_FAILURE() << llvm::toString(Img.takeError());
+    return {};
+  }
+  llvm::LLVMContext Ctx;
+  PipelineOptions Pipe;
+  Pipe.EmitDumpOutput = false;
+  const auto Result = Pipeline().run(*Img, Ctx, Pipe);
+  if (!Result.Success) {
+    ADD_FAILURE() << Result.Error;
+    return {};
+  }
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.TheArch = Img->Arch;
+  Options.Format = Img->Format;
+  Options.Image = &*Img;
+  EXPECT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Options));
+  OS.flush();
+  return Source;
+}
+
+TEST(HighCPointerAddresses, AHomeOnlyAFinallyClauseReadsStays) {
+  // xcpt4's AArch64 /O2 `sub_140001350` homes its arguments with
+  // `stp x19, x20, [x29, #0x10]`; only its outer `__finally` handler reads
+  // the jmp_buf back, `ldp x9, x0, [x29, #0x10]`, for longjmp.  The clause
+  // passes on a copy of that home, so the parent's store of x0 stays.
+  const std::string Unit =
+      windowsEHCorpusUnit("msvc/aarch64/native/gs/o2/windows-seh-tests/"
+                          "xcpt4-msvc-aarch64-native-gs-o2.exe");
+  if (Unit.empty())
+    GTEST_SKIP() << "windows-eh corpus is not available";
+  const size_t Start = Unit.find("/* neverd.entry: 0x140001350 */");
+  ASSERT_NE(Start, std::string::npos);
+  const std::string F =
+      Unit.substr(Start, Unit.find("/* neverd.entry:", Start + 1) - Start);
+  ASSERT_NE(F.find("longjmp((void *)(uintptr_t)var_m18"), std::string::npos)
+      << F;
+  EXPECT_NE(F.find("var_m18 = arg0;"), std::string::npos) << F;
+}
+
 TEST(HighCPointerAddresses, AnSEHFilterReturnsItsDisposition) {
   // clang-cl's AArch64 filter is `mov w0, wzr; b count`, which hands back
   // EXCEPTION_CONTINUE_SEARCH through a tail-called body that never writes
@@ -52536,6 +52589,39 @@ TEST(HighCPointerAddresses, PlatformRegisterReadRequiresAReservingABI) {
       expectCSyntax(Source, "aarch64-pc-windows-msvc");
     }
   }
+}
+
+TEST(HighCPointerAddresses, APlatformRegisterAddressesNoFrameSlot) {
+  // Windows keeps the TEB in x18: `ldr x0, [x18, #8]` in a function with a
+  // frame of its own reads the TEB's stack base, not a slot of that frame,
+  // which would be a local nothing assigns.
+  HighFunc Func;
+  Func.Name = "read_stack_base";
+  Func.ReturnType = NdType::makeInt(8, false);
+  Func.FrameSize = 16;
+  MedVar Register;
+  Register.Kind = MedVar::Reg;
+  Register.Id = 18;
+  Register.Size = 8;
+  Register.RegOff = a64reg::X18;
+  Register.TheArch = Arch::AArch64;
+  auto Address = HighExpr::makeBinop(
+      NdOp::INT_ADD, HighExpr::makeVar(Register, NdType::makeInt(8, false)),
+      HighExpr::makeConst(8, 8));
+  Address->Type = NdType::makeInt(8, false);
+  auto Load = std::make_shared<HighExpr>();
+  Load->Kind = ExprKind::Load;
+  Load->Type = NdType::makeInt(8, false);
+  Load->Operands = {std::move(Address)};
+  returnValue(Func, std::move(Load));
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions Options;
+  Options.TheArch = Arch::AArch64;
+  Options.Format = BinaryFormat::COFF;
+  ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+  EXPECT_NE(Source.find("__getReg(18)"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("var_8"), std::string::npos) << Source;
 }
 
 namespace {

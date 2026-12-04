@@ -23359,7 +23359,13 @@ runs past the epilogue a branch around it skips to. `ARMSEHFilterValue.*`
 publishes the frame pointer for a filter callback, prints the callback that
 reads the homed Counter through x1 as its `__except` expression, and takes a
 frameless Thumb filter only the scope table names as a function whose value
-becomes the `__except` expression. `ARMSEHCallbackFrame.*` prints the handler
+becomes the `__except` expression.
+`HighCPointerAddresses.AHomeOnlyAFinallyClauseReadsStays` prints xcpt4's
+AArch64 /O2 `sub_140001350` with `var_m18 = arg0;`, the home whose copy its
+outer `__finally` clause passes to longjmp.
+`HighCPointerAddresses.APlatformRegisterAddressesNoFrameSlot` reads
+`[x18 + 8]` in a function with a frame through `__getReg(18)`, with no
+`var_8`. `ARMSEHCallbackFrame.*` prints the handler
 alone: one whose parent keeps x19 0x18 above its frame pointer stores through
 `arg1 + 0x18`, its new second parameter, with no unknown value, and through
 `arg1 + 0x1C` where it adds 4; one whose parent keeps 5 in x20 stores through

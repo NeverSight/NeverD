@@ -8270,11 +8270,15 @@ HighCWriter::frameDisplacement(const HighExpr &E, bool RequireKnownRoot) const {
       // frame, as an EH funclet's EBP, R11 or X19 does, but never in an SEH
       // callback printed alone: its slot of that name would be a local of
       // its own that nothing assigns, where the machine reads the parent's.
+      // The platform register holds the platform's state, Windows' TEB in
+      // x18, never a frame.
       if (Acc != 0 && CurrentFunc->FrameSize > 0 && Cur->Var.SSAVer == 0 &&
           Cur->Var.RenameTag < 0 && Cur->Var.Kind != MedVar::Param &&
           (Cur->Var.Kind != MedVar::Reg ||
            (getTargetRegInfo(Opts.TheArch)
                 .isCallPreserved(Cur->Var.RegOff, Cur->Var.Size, Opts.Format) &&
+            !getTargetRegInfo(Opts.TheArch)
+                 .isPlatformRegister(Cur->Var.RegOff, Opts.Format) &&
             !OutOfLineSEHCallbacks.count(CurrentFunc->Entry))) &&
           !Analysis.AssignedVars.count(varName(Cur->Var)))
         return Acc;

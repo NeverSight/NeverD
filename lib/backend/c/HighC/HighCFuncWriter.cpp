@@ -7136,6 +7136,11 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   std::set<std::string> PrintedAddrSlots;
   std::set<std::string> PrintedSlotStores;
   std::set<std::string> PrintedSlotLoads;
+  std::set<std::string> SlotNames;
+  for (const auto &[Disp, Slot] : FrameSlots)
+    SlotNames.insert(Slot.Name);
+  for (const auto &[Disp, Slot] : FrameStorageSlots)
+    SlotNames.insert(Slot.Name);
   auto WalkPrintedAddr = [&](const HighExpr &Root, bool AsAddress = false) {
     std::function<void(const HighExpr &, bool)> Walk = [&](const HighExpr &N,
                                                            bool AsAddress) {
@@ -7143,7 +7148,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
         if (!AsAddress)
           if (auto Slot = namedFrameSlot(N))
             PrintedAddrSlots.insert(*Slot);
-        const std::string Name = copyForwardName(varName(N.Var));
+        const std::string Own = varName(N.Var);
+        const std::string Name = copyForwardName(Own);
+        // A copy of a slot prints as the slot, which it reads there: a
+        // clause's `t3 = var_m18` printed `longjmp(var_m18, 1)`, and the
+        // parent's store of its argument to that home must stay.
+        if (Name != Own && SlotNames.count(Name))
+          PrintedSlotLoads.insert(Name);
         if (auto Fwd = ValueForward.find(Name);
             Fwd != ValueForward.end() && Fwd->second)
           Walk(*Fwd->second, AsAddress);
